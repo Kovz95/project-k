@@ -46,7 +46,7 @@ sys.path.append(str(BASE_DIR))
 from data_access.alert_repository import list_alerts  # noqa: E402
 from data_access.document_store import load_document, save_document  # noqa: E402
 from data_access.metadata_repository import fetch_stock_metadata_df  # noqa: E402
-from exchange_schedule_config_v2 import (  # noqa: E402
+from src.config.exchange_schedule_config import (  # noqa: E402
     EXCHANGE_SCHEDULES,
     get_exchanges_by_closing_time,
     get_market_days_for_exchange,
