@@ -1,11 +1,11 @@
 import streamlit as st
-import json
 import os
 import sys
 
 # Ensure project root on path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+from src.data_access.document_store import clear_cache, save_document  # noqa: E402
 from src.services.discord_routing import DiscordEconomyRouter, get_stock_economy_classification  # noqa: E402
 
 st.set_page_config(
@@ -43,8 +43,12 @@ def main():
             if name in hourly_mapping and daily_cfg.get('webhook_url'):
                 hourly_mapping[name]['webhook_url'] = daily_cfg['webhook_url']
         config['channel_mappings_hourly'] = hourly_mapping
-        with open('discord_channels_config.json', 'w', encoding='utf-8') as f:
-            json.dump(config, f, indent=2, ensure_ascii=False)
+        save_document(
+            "discord_channels_config",
+            config,
+            fallback_path="discord_channels_config.json",
+        )
+        clear_cache("discord_channels_config")
         st.success("Copied daily webhooks into hourly configuration.")
         st.rerun()
 
@@ -156,5 +160,5 @@ def main():
             st.error(f"Error sending test message: {e}")
 
 
-if __name__ == "__main__":
-    main()
+# Run when loaded as Streamlit page or as script
+main()
