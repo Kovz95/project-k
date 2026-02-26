@@ -6,9 +6,10 @@ WORKDIR /build
 
 # Copy go.work and all module files first for caching
 COPY go.work go.work
-COPY apps/grpc/alert_service/go.mod apps/grpc/alert_service/go.sum apps/grpc/alert_service/
-COPY database/go.mod database/go.sum database/
-COPY gen/go/go.mod gen/go/go.sum gen/go/
+COPY gen/go ./gen/go
+COPY database ./database
+COPY apps/grpc/ ./apps/grpc/
+COPY core ./core
 
 # Download dependencies
 WORKDIR /build/apps/grpc/alert_service
