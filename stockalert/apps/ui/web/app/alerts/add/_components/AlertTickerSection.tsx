@@ -8,7 +8,6 @@ import {
   FieldContent,
   FieldLegend,
 } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -26,6 +25,7 @@ import {
   addAlertStockName2Atom,
   addAlertAdjustmentMethodAtom,
 } from "@/lib/store/add-alert";
+import { AssetAutocomplete } from "./AssetAutocomplete";
 
 const ADJUSTMENT_METHODS = ["None", "split", "dividend"] as const;
 
@@ -70,22 +70,16 @@ export function AlertTickerSection() {
       {!isRatio ? (
         <>
           <Field>
-            <FieldLabel>Stock / asset name</FieldLabel>
+            <FieldLabel>Stock / asset *</FieldLabel>
             <FieldContent>
-              <Input
-                placeholder="e.g. Apple Inc."
-                value={stockName}
-                onChange={(e) => setStockName(e.target.value)}
-              />
-            </FieldContent>
-          </Field>
-          <Field>
-            <FieldLabel>Ticker symbol *</FieldLabel>
-            <FieldContent>
-              <Input
-                placeholder="e.g. AAPL"
-                value={ticker}
-                onChange={(e) => setTicker(e.target.value)}
+              <AssetAutocomplete
+                placeholder="Search by ticker or company name"
+                ticker={ticker}
+                stockName={stockName}
+                onSelect={({ symbol, name }) => {
+                  setTicker(symbol);
+                  setStockName(name);
+                }}
               />
             </FieldContent>
           </Field>
@@ -93,42 +87,30 @@ export function AlertTickerSection() {
       ) : (
         <>
           <Field>
-            <FieldLabel>First asset name</FieldLabel>
+            <FieldLabel>First asset *</FieldLabel>
             <FieldContent>
-              <Input
-                placeholder="e.g. SPY"
-                value={stockName1}
-                onChange={(e) => setStockName1(e.target.value)}
+              <AssetAutocomplete
+                placeholder="Search first asset"
+                ticker={ticker1}
+                stockName={stockName1}
+                onSelect={({ symbol, name }) => {
+                  setTicker1(symbol);
+                  setStockName1(name);
+                }}
               />
             </FieldContent>
           </Field>
           <Field>
-            <FieldLabel>First ticker *</FieldLabel>
+            <FieldLabel>Second asset *</FieldLabel>
             <FieldContent>
-              <Input
-                placeholder="e.g. SPY"
-                value={ticker1}
-                onChange={(e) => setTicker1(e.target.value)}
-              />
-            </FieldContent>
-          </Field>
-          <Field>
-            <FieldLabel>Second asset name</FieldLabel>
-            <FieldContent>
-              <Input
-                placeholder="e.g. QQQ"
-                value={stockName2}
-                onChange={(e) => setStockName2(e.target.value)}
-              />
-            </FieldContent>
-          </Field>
-          <Field>
-            <FieldLabel>Second ticker *</FieldLabel>
-            <FieldContent>
-              <Input
-                placeholder="e.g. QQQ"
-                value={ticker2}
-                onChange={(e) => setTicker2(e.target.value)}
+              <AssetAutocomplete
+                placeholder="Search second asset"
+                ticker={ticker2}
+                stockName={stockName2}
+                onSelect={({ symbol, name }) => {
+                  setTicker2(symbol);
+                  setStockName2(name);
+                }}
               />
             </FieldContent>
           </Field>
