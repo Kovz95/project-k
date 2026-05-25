@@ -8,6 +8,7 @@ import {
   type IndustryFilters,
   type EtfFilters,
   type AssetType,
+  type TimeframeGroup,
 } from "@/app/alerts/add/_components/types";
 import { DEFAULT_TIMEFRAME, DEFAULT_COUNTRY } from "@/app/alerts/add/_components/constants";
 
@@ -49,6 +50,8 @@ export const addAlertCombinationLogicAtom = atom<"AND" | "OR">("AND");
 export const addAlertEnableMultiTimeframeAtom = atom<boolean>(false);
 export const addAlertComparisonTimeframeAtom = atom<string>("1wk");
 export const addAlertEnableMixedTimeframeAtom = atom<boolean>(false);
+export const timeframeGroupsAtom = atom<TimeframeGroup[]>([]);
+export const interGroupLogicAtom = atom<"AND" | "OR">("AND");
 
 // ─── UI-only state ────────────────────────────────────────────────────────────
 export const addAlertBulkModeAtom = atom<boolean>(false);

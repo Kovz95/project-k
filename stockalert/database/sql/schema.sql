@@ -97,7 +97,8 @@ CREATE TABLE IF NOT EXISTS alert_audits (
     execution_time_ms       INTEGER,
     cache_hit               BOOLEAN,
     error_message           TEXT,
-    additional_data         JSONB
+    additional_data         JSONB,
+    is_mixed_timeframe      BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE INDEX IF NOT EXISTS idx_alert_audits_ticker_ts

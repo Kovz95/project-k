@@ -51,6 +51,11 @@ test_*.py
 *.egg-info/
 dist/
 build/
+node_modules/
+**/node_modules/
+.next/
+**/.next/
+*.tsbuildinfo
 
 # Excel/data files not needed at runtime
 *.xlsx

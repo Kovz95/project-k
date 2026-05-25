@@ -40,8 +40,10 @@ import { AlertIndustryFilters } from "./AlertIndustryFilters";
 import { AlertEtfFilters } from "./AlertEtfFilters";
 import {
   buildConditionsStruct,
+  buildMixedTimeframeParams,
   generateAlertNameFromConditions,
 } from "./types";
+import { AlertTimeframeGroupsSection } from "./AlertTimeframeGroupsSection";
 import { TIMEFRAMES } from "./constants";
 import {
   addAlertNameAtom,
@@ -65,6 +67,8 @@ import {
   addAlertEnableMultiTimeframeAtom,
   addAlertComparisonTimeframeAtom,
   addAlertEnableMixedTimeframeAtom,
+  timeframeGroupsAtom,
+  interGroupLogicAtom,
   addAlertBulkModeAtom,
   addAlertBulkTickersTextAtom,
   addAlertApplyToFilteredAtom,
@@ -414,6 +418,11 @@ export function AddAlertForm() {
   const bulkTickersText = useAtomValue(addAlertBulkTickersTextAtom);
 
   const isPending = createAlert.isPending || createAlertsBulk.isPending;
+  const enableMixedTimeframe = useAtomValue(addAlertEnableMixedTimeframeAtom);
+  const tfGroups = useAtomValue(timeframeGroupsAtom);
+  const mixedTimeframeInvalid =
+    enableMixedTimeframe &&
+    (tfGroups.length === 0 || tfGroups.some((g) => g.conditions.length === 0));
 
   // Keep each Server Action request comfortably under Next's default 1MB body limit.
   const BULK_CREATE_BATCH_SIZE = 300;
@@ -429,12 +438,15 @@ export function AddAlertForm() {
     const ticker1 = store.get(addAlertTicker1Atom);
     const ticker2 = store.get(addAlertTicker2Atom);
     const adjustmentMethod = store.get(addAlertAdjustmentMethodAtom);
+    const enableMixedTimeframe = store.get(addAlertEnableMixedTimeframeAtom);
+    const tfGroups = store.get(timeframeGroupsAtom);
+    const igl = store.get(interGroupLogicAtom);
 
     const conditionsStruct = buildConditionsStruct(conditions, combinationLogic);
     const validExchanges = exchanges.filter((e) => e !== "All");
     const exchange = validExchanges.length > 0 ? validExchanges[0] : "";
 
-    return {
+    const base: Omit<CreateAlertInput, "name" | "stockName" | "ticker"> = {
       ticker1: isRatio ? ticker1 : "",
       ticker2: isRatio ? ticker2 : "",
       combinationLogic,
@@ -445,10 +457,15 @@ export function AddAlertForm() {
       ratio: isRatio ? "Yes" : "No",
       isRatio,
       adjustmentMethod: adjustmentMethod || "",
-      ...(Object.keys(conditionsStruct).length > 0 && {
-        conditions: conditionsStruct as unknown as CreateAlertInput["conditions"],
-      }),
     };
+
+    if (enableMixedTimeframe && tfGroups.length > 0) {
+      base.mixedTimeframeParams = buildMixedTimeframeParams(tfGroups, igl);
+    } else if (Object.keys(conditionsStruct).length > 0) {
+      base.conditions = conditionsStruct as unknown as CreateAlertInput["conditions"];
+    }
+
+    return base;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -479,6 +496,21 @@ export function AddAlertForm() {
     } else {
       if (!ticker.trim() && !bulkModeVal && !applyToFiltered) {
         toast.error("Please enter a ticker symbol.");
+        return;
+      }
+    }
+
+    // Mixed-timeframe validation guard (client-side only).
+    const enableMixedTimeframe = store.get(addAlertEnableMixedTimeframeAtom);
+    const tfGroups = store.get(timeframeGroupsAtom);
+    if (enableMixedTimeframe) {
+      if (tfGroups.length === 0) {
+        toast.error("Add at least one timeframe group.");
+        return;
+      }
+      const emptyGroup = tfGroups.find((g) => g.conditions.length === 0);
+      if (emptyGroup) {
+        toast.error("Each timeframe group needs at least one condition.");
         return;
       }
     }
@@ -692,17 +724,29 @@ export function AddAlertForm() {
           <ConditionsCard />
           <TimeframeOptionsCard />
         </FieldSet>
+        {enableMixedTimeframe && (
+          <div className="mt-4">
+            <AlertTimeframeGroupsSection />
+          </div>
+        )}
 
         <BulkProgressDisplay />
 
         <div className="flex flex-wrap gap-3 mt-3">
-          <Button type="submit" disabled={isPending}>
+          <Button type="submit" disabled={isPending || mixedTimeframeInvalid}>
             {isPending
               ? "Creating..."
               : bulkMode && bulkTickersText.trim()
                 ? "Create alerts"
                 : "Add alert"}
           </Button>
+          {mixedTimeframeInvalid && (
+            <p className="text-xs text-destructive self-center">
+              {tfGroups.length === 0
+                ? "Add at least one timeframe group."
+                : "Each timeframe group needs at least one condition."}
+            </p>
+          )}
           <Button
             type="button"
             variant="outline"

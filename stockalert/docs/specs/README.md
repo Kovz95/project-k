@@ -1,5 +1,14 @@
 # Specs Index
 
+### 08 - Mixed-Timeframe Alerts ✅ Implemented
+
+- Folder: `08-spec-mixed-timeframe-alerts/`
+- Spec: `08-spec-mixed-timeframe-alerts/08-spec-mixed-timeframe-alerts.md`
+- Tasks: `08-spec-mixed-timeframe-alerts/08-tasks-mixed-timeframe-alerts.md`
+- Validation: `08-spec-mixed-timeframe-alerts/08-validation-mixed-timeframe-alerts.md`
+- Questions: `08-spec-mixed-timeframe-alerts/08-questions-1-mixed-timeframe-alerts.md`
+- Proofs: `08-spec-mixed-timeframe-alerts/08-proofs/`
+
 ### 07 - Scanner Weekly Fixes
 
 - Folder: `07-spec-scanner-weekly-fixes/`

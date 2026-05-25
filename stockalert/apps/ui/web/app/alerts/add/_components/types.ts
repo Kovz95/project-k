@@ -1203,6 +1203,13 @@ export const emptyEtfFilters: EtfFilters = {
 
 export type AssetType = "All" | "Stocks" | "ETFs";
 
+export interface TimeframeGroup {
+  id: string;
+  timeframe: string;
+  combinationLogic: "AND" | "OR";
+  conditions: ConditionEntry[];
+}
+
 export interface AddAlertFormState {
   name: string;
   action: "Buy" | "Sell";
@@ -1225,8 +1232,29 @@ export interface AddAlertFormState {
   // Multi-timeframe (Task 3)
   enableMultiTimeframe: boolean;
   comparisonTimeframe: string;
-  // Mixed timeframe (Task 4)
+  // Mixed timeframe (Spec 08)
   enableMixedTimeframe: boolean;
+  timeframeGroups: TimeframeGroup[];
+  interGroupLogic: "AND" | "OR";
+}
+
+/**
+ * Serialize mixed-timeframe groups into the backend mixed_timeframe_params shape.
+ */
+export function buildMixedTimeframeParams(
+  groups: TimeframeGroup[],
+  interGroupLogic: "AND" | "OR"
+): Record<string, unknown> {
+  return {
+    timeframe_groups: groups.map((g) => ({
+      timeframe: g.timeframe,
+      combination_logic: g.combinationLogic,
+      conditions: g.conditions
+        .map(conditionEntryToExpression)
+        .filter((s) => s.length > 0),
+    })),
+    inter_group_logic: interGroupLogic,
+  };
 }
 
 /** One item for bulk create: same conditions, different ticker. */

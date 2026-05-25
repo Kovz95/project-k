@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,7 @@ type DeferredAudit struct {
 	ExecutionTimeMs     int
 	CacheHit            bool
 	ErrorMessage        string
+	IsMixedTimeframe    bool
 }
 
 // DeferredTrigger records an alert that was triggered and needs its
@@ -226,12 +228,108 @@ func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timefram
 	}
 
 	log.Printf("alert/checker: pre-warmed cache with %d entries for %s", ch.cache.Len(), normalizedTF)
+
+	// Second pass: pre-warm secondary timeframes for mixed-timeframe alerts.
+	// Build a map of secondary-TF → set of tickers that need it.
+	secondaryByTF := make(map[string]map[string]bool)
+	for _, a := range alerts {
+		if !HasMixedTimeframeGroups(a.MixedTimeframeParams) {
+			continue
+		}
+		params, perr := ParseMixedTimeframeParams(a.MixedTimeframeParams)
+		if perr != nil {
+			log.Printf("alert/checker: skipping secondary-TF prewarm for alert %s: parse error: %v", uuidStr(a.AlertID), perr)
+			continue
+		}
+		for _, g := range params.TimeframeGroups {
+			tfKey := NormalizeTimeframe(g.Timeframe)
+			if tfKey == normalizedTF {
+				continue // already loaded by primary pass
+			}
+			if secondaryByTF[tfKey] == nil {
+				secondaryByTF[tfKey] = make(map[string]bool)
+			}
+			for _, t := range alertTickers(a) {
+				if t != "" {
+					secondaryByTF[tfKey][t] = true
+				}
+			}
+		}
+	}
+
+	var secondarySummary []string
+	for tf, tickerSet := range secondaryByTF {
+		var secTickers []string
+		for t := range tickerSet {
+			secTickers = append(secTickers, t)
+		}
+		sort.Strings(secTickers)
+		if len(secTickers) == 0 {
+			continue
+		}
+		sinceDate := secondaryLookback(tf)
+		var queryErr error
+		switch tf {
+		case "daily":
+			rows, err := ch.queries.GetDailyPricesBatch(ctx, db.GetDailyPricesBatchParams{
+				Tickers:   secTickers,
+				SinceDate: pgtype.Date{Time: sinceDate, Valid: true},
+			})
+			queryErr = err
+			if err == nil {
+				ch.cacheDailyRows(rows, tf)
+			}
+		case "weekly":
+			rows, err := ch.queries.GetWeeklyPricesBatch(ctx, db.GetWeeklyPricesBatchParams{
+				Tickers:   secTickers,
+				SinceDate: pgtype.Date{Time: sinceDate, Valid: true},
+			})
+			queryErr = err
+			if err == nil {
+				ch.cacheWeeklyRows(rows, tf)
+			}
+		case "hourly":
+			rows, err := ch.queries.GetHourlyPricesBatch(ctx, db.GetHourlyPricesBatchParams{
+				Tickers: secTickers,
+				SinceTs: pgtype.Timestamptz{Time: sinceDate, Valid: true},
+			})
+			queryErr = err
+			if err == nil {
+				ch.cacheHourlyRows(rows, tf)
+			}
+		}
+		if queryErr != nil {
+			log.Printf("alert/checker: failed secondary prewarm for %s: %v", tf, queryErr)
+			continue
+		}
+		secondarySummary = append(secondarySummary, fmt.Sprintf("%s:%d", tf, len(secTickers)))
+	}
+	sort.Strings(secondarySummary)
+
+	if len(secondarySummary) > 0 {
+		log.Printf("alert/checker: secondary-TF prewarm complete: %s", strings.Join(secondarySummary, ", "))
+	}
 	return nil
 }
 
 // Cache returns the underlying PriceCache for external population (e.g., FMP fallback).
 func (ch *Checker) Cache() *PriceCache {
 	return ch.cache
+}
+
+// secondaryLookback returns an appropriate sinceDate for secondary-timeframe pre-warming.
+// The caller's sinceDate is sized for the primary timeframe only; weekly needs years of
+// history, hourly needs weeks. This keeps the policy in one place.
+func secondaryLookback(tf string) time.Time {
+	now := time.Now().UTC()
+	switch tf {
+	case "weekly":
+		return now.AddDate(-5, 0, 0)  // ~5 years for sma(200) on weekly
+	case "hourly":
+		return now.AddDate(0, 0, -60) // ~60 days
+	default: // "daily"
+		return now.AddDate(0, 0, -750) // matches FMP max
+	}
 }
 
 // checkSingleAlert evaluates one alert against cached price data.
@@ -277,21 +375,67 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		return result
 	}
 
-	// Get price data from cache
-	data, ok := ch.cache.Get(ticker, normalizedTF)
-	if !ok || data == nil || data.Len() == 0 {
-		audit.ErrorMessage = "no price data available"
-		result.Error = fmt.Errorf("no price data for %s (%s)", ticker, normalizedTF)
-		return result
+	var (
+		triggered bool
+		err       error
+	)
+
+	if HasMixedTimeframeGroups(alert.MixedTimeframeParams) {
+		// Defensive guard: ratio alerts are unsupported on the mixed-timeframe path.
+		// The migration excludes them, but a UI regression or direct DB insert could
+		// still land us here. Reject loudly rather than silently evaluating only ticker1.
+		if alert.IsRatio.Bool && alert.IsRatio.Valid {
+			rerr := fmt.Errorf("mixed-timeframe evaluation does not support ratio alerts")
+			audit.ErrorMessage = rerr.Error()
+			result.Error = rerr
+			return result
+		}
+
+		audit.IsMixedTimeframe = true
+
+		params, perr := ParseMixedTimeframeParams(alert.MixedTimeframeParams)
+		if perr != nil {
+			audit.ErrorMessage = fmt.Sprintf("parse mixed_timeframe_params: %v", perr)
+			result.Error = perr
+			return result
+		}
+
+		dataMap := make(map[string]*indicator.OHLCV, len(params.TimeframeGroups))
+		for _, g := range params.TimeframeGroups {
+			tfKey := NormalizeTimeframe(g.Timeframe)
+			if _, already := dataMap[tfKey]; already {
+				continue
+			}
+			d, ok := ch.cache.Get(ticker, tfKey)
+			if !ok || d == nil || d.Len() == 0 {
+				audit.ErrorMessage = fmt.Sprintf("no price data for %s (%s)", ticker, tfKey)
+				result.Error = fmt.Errorf("no price data for %s (%s)", ticker, tfKey)
+				return result
+			}
+			dataMap[tfKey] = d
+		}
+
+		audit.PriceDataPulled = true
+		audit.PriceDataSource = "cache"
+		audit.CacheHit = true
+
+		triggered, err = ch.evaluator.EvaluateAlertMixed(dataMap, params, ticker)
+	} else {
+		data, ok := ch.cache.Get(ticker, normalizedTF)
+		if !ok || data == nil || data.Len() == 0 {
+			audit.ErrorMessage = "no price data available"
+			result.Error = fmt.Errorf("no price data for %s (%s)", ticker, normalizedTF)
+			return result
+		}
+
+		audit.PriceDataPulled = true
+		audit.PriceDataSource = "cache"
+		audit.CacheHit = true
+
+		combinationLogic := textStr(alert.CombinationLogic)
+		triggered, err = ch.evaluator.EvaluateAlert(data, alert.Conditions, combinationLogic, ticker)
 	}
 
-	audit.PriceDataPulled = true
-	audit.PriceDataSource = "cache"
-	audit.CacheHit = true
-
-	// Evaluate conditions
-	combinationLogic := textStr(alert.CombinationLogic)
-	triggered, err := ch.evaluator.EvaluateAlert(data, alert.Conditions, combinationLogic, ticker)
 	audit.ConditionsEvaluated = true
 
 	if err != nil {
@@ -367,6 +511,7 @@ func (ch *Checker) flushAudits(ctx context.Context) error {
 			ExecutionTimeMs:     pgtype.Int4{Int32: int32(a.ExecutionTimeMs), Valid: true},
 			CacheHit:            pgtype.Bool{Bool: a.CacheHit, Valid: true},
 			ErrorMessage:        pgtype.Text{String: a.ErrorMessage, Valid: a.ErrorMessage != ""},
+			IsMixedTimeframe:    a.IsMixedTimeframe,
 		})
 	}
 

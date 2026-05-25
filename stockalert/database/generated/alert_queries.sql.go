@@ -58,6 +58,7 @@ type CopyAlertAuditsParams struct {
 	CacheHit            pgtype.Bool
 	ErrorMessage        pgtype.Text
 	AdditionalData      []byte
+	IsMixedTimeframe    bool
 }
 
 const countAlerts = `-- name: CountAlerts :one
@@ -263,12 +264,12 @@ INSERT INTO alert_audits (
     timestamp, alert_id, ticker, stock_name, exchange, timeframe, action,
     evaluation_type, price_data_pulled, price_data_source, conditions_evaluated,
     alert_triggered, trigger_reason, execution_time_ms, cache_hit,
-    error_message, additional_data
+    error_message, additional_data, is_mixed_timeframe
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11,
     $12, $13, $14, $15,
-    $16, $17
+    $16, $17, $18
 )
 `
 
@@ -290,6 +291,7 @@ type InsertAlertAuditParams struct {
 	CacheHit            pgtype.Bool
 	ErrorMessage        pgtype.Text
 	AdditionalData      []byte
+	IsMixedTimeframe    bool
 }
 
 // Audit trail: single insert for deferred audit records.
@@ -312,6 +314,7 @@ func (q *Queries) InsertAlertAudit(ctx context.Context, arg InsertAlertAuditPara
 		arg.CacheHit,
 		arg.ErrorMessage,
 		arg.AdditionalData,
+		arg.IsMixedTimeframe,
 	)
 	return err
 }

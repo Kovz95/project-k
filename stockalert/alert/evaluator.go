@@ -158,6 +158,95 @@ func ExtractConditions(raw []byte) ([]string, error) {
 	return nil, fmt.Errorf("unsupported conditions format: %s", string(raw[:min(len(raw), 50)]))
 }
 
+// TimeframeGroup holds one group of conditions scoped to a specific timeframe.
+type TimeframeGroup struct {
+	Timeframe        string   `json:"timeframe"`
+	CombinationLogic string   `json:"combination_logic"`
+	Conditions       []string `json:"conditions"`
+}
+
+// MixedTimeframeParams holds multiple groups evaluated with inter-group logic.
+type MixedTimeframeParams struct {
+	TimeframeGroups []TimeframeGroup `json:"timeframe_groups"`
+	InterGroupLogic string           `json:"inter_group_logic"`
+}
+
+// ParseMixedTimeframeParams parses raw JSONB bytes from the mixed_timeframe_params column.
+// Returns (nil, nil) for nil/empty/null/"{}" inputs.
+func ParseMixedTimeframeParams(raw []byte) (*MixedTimeframeParams, error) {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" || s == "{}" {
+		return nil, nil
+	}
+	var p MixedTimeframeParams
+	if err := json.Unmarshal([]byte(s), &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// HasMixedTimeframeGroups is the canonical routing predicate. Returns true only when
+// raw parses to a non-nil MixedTimeframeParams with at least one group.
+// Do NOT use len(raw) > 0 — bytes can legitimately be "null" (4) or "{}" (2).
+func HasMixedTimeframeGroups(raw []byte) bool {
+	p, err := ParseMixedTimeframeParams(raw)
+	if err != nil || p == nil {
+		return false
+	}
+	return len(p.TimeframeGroups) > 0
+}
+
+// EvaluateAlertMixed evaluates mixed-timeframe groups against a map of OHLCV data
+// keyed by normalized timeframe ("daily"/"weekly"/"hourly").
+func (e *Evaluator) EvaluateAlertMixed(
+	dataMap map[string]*indicator.OHLCV,
+	params *MixedTimeframeParams,
+	ticker string,
+) (bool, error) {
+	if params == nil || len(params.TimeframeGroups) == 0 {
+		return false, nil
+	}
+
+	interLogic := strings.ToUpper(strings.TrimSpace(params.InterGroupLogic))
+	if interLogic == "" {
+		interLogic = "AND"
+	}
+
+	ctx := map[string]interface{}{"ticker": ticker}
+
+	for _, group := range params.TimeframeGroups {
+		tfKey := NormalizeTimeframe(group.Timeframe)
+		data, ok := dataMap[tfKey]
+		if !ok || data == nil || data.Len() == 0 {
+			return false, fmt.Errorf("no price data for timeframe %q", group.Timeframe)
+		}
+
+		cl := group.CombinationLogic
+		if strings.TrimSpace(cl) == "" {
+			cl = "AND"
+		}
+
+		groupResult, gerr := e.exprEval.EvalConditionList(data, group.Conditions, cl, ctx)
+		if gerr != nil {
+			return false, gerr
+		}
+
+		// Inter-group short-circuit
+		if interLogic == "AND" && !groupResult {
+			return false, nil
+		}
+		if interLogic == "OR" && groupResult {
+			return true, nil
+		}
+	}
+
+	// After loop: AND means all passed, OR means none passed
+	if interLogic == "AND" {
+		return true, nil
+	}
+	return false, nil
+}
+
 // NormalizeTimeframe normalizes timeframe strings to one of: "daily", "weekly", "hourly".
 func NormalizeTimeframe(tf string) string {
 	switch strings.ToLower(strings.TrimSpace(tf)) {

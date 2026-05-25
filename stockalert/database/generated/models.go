@@ -52,6 +52,7 @@ type AlertAudit struct {
 	CacheHit            pgtype.Bool
 	ErrorMessage        pgtype.Text
 	AdditionalData      []byte
+	IsMixedTimeframe    bool
 }
 
 type AppDocument struct {

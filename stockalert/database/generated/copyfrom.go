@@ -46,6 +46,7 @@ func (r iteratorForCopyAlertAudits) Values() ([]interface{}, error) {
 		r.rows[0].CacheHit,
 		r.rows[0].ErrorMessage,
 		r.rows[0].AdditionalData,
+		r.rows[0].IsMixedTimeframe,
 	}, nil
 }
 
@@ -55,7 +56,7 @@ func (r iteratorForCopyAlertAudits) Err() error {
 
 // Bulk audit insert via COPY protocol (pgx CopyFrom).
 func (q *Queries) CopyAlertAudits(ctx context.Context, arg []CopyAlertAuditsParams) (int64, error) {
-	return q.db.CopyFrom(ctx, []string{"alert_audits"}, []string{"timestamp", "alert_id", "ticker", "stock_name", "exchange", "timeframe", "action", "evaluation_type", "price_data_pulled", "price_data_source", "conditions_evaluated", "alert_triggered", "trigger_reason", "execution_time_ms", "cache_hit", "error_message", "additional_data"}, &iteratorForCopyAlertAudits{rows: arg})
+	return q.db.CopyFrom(ctx, []string{"alert_audits"}, []string{"timestamp", "alert_id", "ticker", "stock_name", "exchange", "timeframe", "action", "evaluation_type", "price_data_pulled", "price_data_source", "conditions_evaluated", "alert_triggered", "trigger_reason", "execution_time_ms", "cache_hit", "error_message", "additional_data", "is_mixed_timeframe"}, &iteratorForCopyAlertAudits{rows: arg})
 }
 
 // iteratorForCopyDailyPrices implements pgx.CopyFromSource.

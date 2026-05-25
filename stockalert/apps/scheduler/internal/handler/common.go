@@ -253,7 +253,20 @@ func (c *Common) dispatchTriggered(ctx context.Context, a db.Alert, result alert
 	if result.Triggered {
 		if parsed, err := alert.ExtractConditions(a.Conditions); err == nil && len(parsed) > 0 {
 			conditions = parsed
-		} else {
+		} else if alert.HasMixedTimeframeGroups(a.MixedTimeframeParams) {
+			if params, perr := alert.ParseMixedTimeframeParams(a.MixedTimeframeParams); perr == nil && params != nil {
+				for _, g := range params.TimeframeGroups {
+					tf := g.Timeframe
+					if tf == "" {
+						tf = "?"
+					}
+					for _, c := range g.Conditions {
+						conditions = append(conditions, fmt.Sprintf("[%s] %s", tf, c))
+					}
+				}
+			}
+		}
+		if len(conditions) == 0 {
 			conditions = []string{"Conditions met"}
 		}
 	}

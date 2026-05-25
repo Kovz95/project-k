@@ -180,12 +180,12 @@ INSERT INTO alert_audits (
     timestamp, alert_id, ticker, stock_name, exchange, timeframe, action,
     evaluation_type, price_data_pulled, price_data_source, conditions_evaluated,
     alert_triggered, trigger_reason, execution_time_ms, cache_hit,
-    error_message, additional_data
+    error_message, additional_data, is_mixed_timeframe
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11,
     $12, $13, $14, $15,
-    $16, $17
+    $16, $17, $18
 );
 
 -- Bulk audit insert via COPY protocol (pgx CopyFrom).
@@ -195,10 +195,10 @@ INSERT INTO alert_audits (
     timestamp, alert_id, ticker, stock_name, exchange, timeframe, action,
     evaluation_type, price_data_pulled, price_data_source, conditions_evaluated,
     alert_triggered, trigger_reason, execution_time_ms, cache_hit,
-    error_message, additional_data
+    error_message, additional_data, is_mixed_timeframe
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11,
     $12, $13, $14, $15,
-    $16, $17
+    $16, $17, $18
 );

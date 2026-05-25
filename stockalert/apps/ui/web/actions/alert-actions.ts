@@ -222,6 +222,8 @@ export type CreateAlertInput = Partial<CreateAlertRequest> & {
   ratio: string;
   isRatio: boolean;
   adjustmentMethod: string;
+  /** Mixed-timeframe params (Spec 08). Forwarded directly to gRPC CreateAlert. */
+  mixedTimeframeParams?: unknown;
 };
 
 export async function createAlert(data: CreateAlertInput): Promise<AlertData | null> {
