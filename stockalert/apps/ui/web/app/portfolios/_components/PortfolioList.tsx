@@ -45,6 +45,7 @@ export function PortfolioList({
             </div>
             <div className="mt-1 flex items-center gap-3 text-xs text-muted-foreground">
               <span>{p.tickers.length} stocks</span>
+              <span>{p.pairs.length} pairs</span>
               {p.discordWebhook ? (
                 <span className="text-green-600">Webhook set</span>
               ) : (

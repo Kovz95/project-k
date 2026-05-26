@@ -222,6 +222,7 @@ func (s *Server) ListPortfolios(ctx context.Context, req *alertv1.ListPortfolios
 			CreatedDate:    createdDate,
 			LastUpdated:    lastUpdated,
 			Tickers:        nil, // filled below
+			Pairs:          nil, // filled below
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -250,6 +251,34 @@ func (s *Server) ListPortfolios(ctx context.Context, req *alertv1.ListPortfolios
 			return nil, status.Errorf(codes.Internal, "portfolio tickers rows: %v", err)
 		}
 		p.Tickers = tickers
+
+		pairRows, err := conn.Query(ctx, `
+			SELECT ticker1, ticker2, COALESCE(created_date::text, '')
+			FROM portfolio_pairs
+			WHERE portfolio_id = $1
+			ORDER BY ticker1, ticker2
+		`, p.PortfolioId)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "portfolio pairs query: %v", err)
+		}
+		var pairs []*alertv1.PortfolioPair
+		for pairRows.Next() {
+			var ticker1, ticker2, createdDate string
+			if err := pairRows.Scan(&ticker1, &ticker2, &createdDate); err != nil {
+				pairRows.Close()
+				return nil, status.Errorf(codes.Internal, "scan portfolio pair: %v", err)
+			}
+			pairs = append(pairs, &alertv1.PortfolioPair{
+				Ticker1:     ticker1,
+				Ticker2:     ticker2,
+				CreatedDate: createdDate,
+			})
+		}
+		pairRows.Close()
+		if err := pairRows.Err(); err != nil {
+			return nil, status.Errorf(codes.Internal, "portfolio pairs rows: %v", err)
+		}
+		p.Pairs = pairs
 	}
 
 	return &alertv1.ListPortfoliosResponse{Portfolios: portfolios}, nil

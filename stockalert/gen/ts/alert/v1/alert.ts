@@ -415,6 +415,12 @@ export interface SearchStocksResponse {
 export interface ListPortfoliosRequest {
 }
 
+export interface PortfolioPair {
+  ticker1: string;
+  ticker2: string;
+  createdDate: string;
+}
+
 export interface Portfolio {
   portfolioId: string;
   name: string;
@@ -423,6 +429,7 @@ export interface Portfolio {
   enabled: boolean;
   createdDate: string;
   lastUpdated: string;
+  pairs: PortfolioPair[];
 }
 
 export interface ListPortfoliosResponse {
@@ -485,6 +492,28 @@ export interface RemoveStocksFromPortfolioRequest {
 }
 
 export interface RemoveStocksFromPortfolioResponse {
+  portfolio?: Portfolio | undefined;
+}
+
+/** AddPairToPortfolio */
+export interface AddPairToPortfolioRequest {
+  portfolioId: string;
+  ticker1: string;
+  ticker2: string;
+}
+
+export interface AddPairToPortfolioResponse {
+  portfolio?: Portfolio | undefined;
+}
+
+/** RemovePairFromPortfolio */
+export interface RemovePairFromPortfolioRequest {
+  portfolioId: string;
+  ticker1: string;
+  ticker2: string;
+}
+
+export interface RemovePairFromPortfolioResponse {
   portfolio?: Portfolio | undefined;
 }
 
@@ -6632,6 +6661,102 @@ export const ListPortfoliosRequest: MessageFns<ListPortfoliosRequest> = {
   },
 };
 
+function createBasePortfolioPair(): PortfolioPair {
+  return { ticker1: "", ticker2: "", createdDate: "" };
+}
+
+export const PortfolioPair: MessageFns<PortfolioPair> = {
+  encode(message: PortfolioPair, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker1 !== "") {
+      writer.uint32(10).string(message.ticker1);
+    }
+    if (message.ticker2 !== "") {
+      writer.uint32(18).string(message.ticker2);
+    }
+    if (message.createdDate !== "") {
+      writer.uint32(26).string(message.createdDate);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PortfolioPair {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBasePortfolioPair();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker1 = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.ticker2 = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.createdDate = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): PortfolioPair {
+    return {
+      ticker1: isSet(object.ticker1) ? globalThis.String(object.ticker1) : "",
+      ticker2: isSet(object.ticker2) ? globalThis.String(object.ticker2) : "",
+      createdDate: isSet(object.createdDate)
+        ? globalThis.String(object.createdDate)
+        : isSet(object.created_date)
+        ? globalThis.String(object.created_date)
+        : "",
+    };
+  },
+
+  toJSON(message: PortfolioPair): unknown {
+    const obj: any = {};
+    if (message.ticker1 !== "") {
+      obj.ticker1 = message.ticker1;
+    }
+    if (message.ticker2 !== "") {
+      obj.ticker2 = message.ticker2;
+    }
+    if (message.createdDate !== "") {
+      obj.createdDate = message.createdDate;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PortfolioPair>, I>>(base?: I): PortfolioPair {
+    return PortfolioPair.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PortfolioPair>, I>>(object: I): PortfolioPair {
+    const message = createBasePortfolioPair();
+    message.ticker1 = object.ticker1 ?? "";
+    message.ticker2 = object.ticker2 ?? "";
+    message.createdDate = object.createdDate ?? "";
+    return message;
+  },
+};
+
 function createBasePortfolio(): Portfolio {
   return {
     portfolioId: "",
@@ -6641,6 +6766,7 @@ function createBasePortfolio(): Portfolio {
     enabled: false,
     createdDate: "",
     lastUpdated: "",
+    pairs: [],
   };
 }
 
@@ -6666,6 +6792,9 @@ export const Portfolio: MessageFns<Portfolio> = {
     }
     if (message.lastUpdated !== "") {
       writer.uint32(58).string(message.lastUpdated);
+    }
+    for (const v of message.pairs) {
+      PortfolioPair.encode(v!, writer.uint32(66).fork()).join();
     }
     return writer;
   },
@@ -6733,6 +6862,14 @@ export const Portfolio: MessageFns<Portfolio> = {
           message.lastUpdated = reader.string();
           continue;
         }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.pairs.push(PortfolioPair.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -6767,6 +6904,9 @@ export const Portfolio: MessageFns<Portfolio> = {
         : isSet(object.last_updated)
         ? globalThis.String(object.last_updated)
         : "",
+      pairs: globalThis.Array.isArray(object?.pairs)
+        ? object.pairs.map((e: any) => PortfolioPair.fromJSON(e))
+        : [],
     };
   },
 
@@ -6793,6 +6933,9 @@ export const Portfolio: MessageFns<Portfolio> = {
     if (message.lastUpdated !== "") {
       obj.lastUpdated = message.lastUpdated;
     }
+    if (message.pairs?.length) {
+      obj.pairs = message.pairs.map((e) => PortfolioPair.toJSON(e));
+    }
     return obj;
   },
 
@@ -6808,6 +6951,7 @@ export const Portfolio: MessageFns<Portfolio> = {
     message.enabled = object.enabled ?? false;
     message.createdDate = object.createdDate ?? "";
     message.lastUpdated = object.lastUpdated ?? "";
+    message.pairs = object.pairs?.map((e) => PortfolioPair.fromPartial(e)) || [];
     return message;
   },
 };
@@ -7709,6 +7853,322 @@ export const RemoveStocksFromPortfolioResponse: MessageFns<RemoveStocksFromPortf
   },
 };
 
+function createBaseAddPairToPortfolioRequest(): AddPairToPortfolioRequest {
+  return { portfolioId: "", ticker1: "", ticker2: "" };
+}
+
+export const AddPairToPortfolioRequest: MessageFns<AddPairToPortfolioRequest> = {
+  encode(message: AddPairToPortfolioRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.portfolioId !== "") {
+      writer.uint32(10).string(message.portfolioId);
+    }
+    if (message.ticker1 !== "") {
+      writer.uint32(18).string(message.ticker1);
+    }
+    if (message.ticker2 !== "") {
+      writer.uint32(26).string(message.ticker2);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AddPairToPortfolioRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseAddPairToPortfolioRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.portfolioId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.ticker1 = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.ticker2 = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): AddPairToPortfolioRequest {
+    return {
+      portfolioId: isSet(object.portfolioId)
+        ? globalThis.String(object.portfolioId)
+        : isSet(object.portfolio_id)
+        ? globalThis.String(object.portfolio_id)
+        : "",
+      ticker1: isSet(object.ticker1) ? globalThis.String(object.ticker1) : "",
+      ticker2: isSet(object.ticker2) ? globalThis.String(object.ticker2) : "",
+    };
+  },
+
+  toJSON(message: AddPairToPortfolioRequest): unknown {
+    const obj: any = {};
+    if (message.portfolioId !== "") {
+      obj.portfolioId = message.portfolioId;
+    }
+    if (message.ticker1 !== "") {
+      obj.ticker1 = message.ticker1;
+    }
+    if (message.ticker2 !== "") {
+      obj.ticker2 = message.ticker2;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AddPairToPortfolioRequest>, I>>(base?: I): AddPairToPortfolioRequest {
+    return AddPairToPortfolioRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AddPairToPortfolioRequest>, I>>(object: I): AddPairToPortfolioRequest {
+    const message = createBaseAddPairToPortfolioRequest();
+    message.portfolioId = object.portfolioId ?? "";
+    message.ticker1 = object.ticker1 ?? "";
+    message.ticker2 = object.ticker2 ?? "";
+    return message;
+  },
+};
+
+function createBaseAddPairToPortfolioResponse(): AddPairToPortfolioResponse {
+  return { portfolio: undefined };
+}
+
+export const AddPairToPortfolioResponse: MessageFns<AddPairToPortfolioResponse> = {
+  encode(message: AddPairToPortfolioResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.portfolio !== undefined) {
+      Portfolio.encode(message.portfolio, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AddPairToPortfolioResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseAddPairToPortfolioResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.portfolio = Portfolio.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): AddPairToPortfolioResponse {
+    return { portfolio: isSet(object.portfolio) ? Portfolio.fromJSON(object.portfolio) : undefined };
+  },
+
+  toJSON(message: AddPairToPortfolioResponse): unknown {
+    const obj: any = {};
+    if (message.portfolio !== undefined) {
+      obj.portfolio = Portfolio.toJSON(message.portfolio);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AddPairToPortfolioResponse>, I>>(base?: I): AddPairToPortfolioResponse {
+    return AddPairToPortfolioResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AddPairToPortfolioResponse>, I>>(object: I): AddPairToPortfolioResponse {
+    const message = createBaseAddPairToPortfolioResponse();
+    message.portfolio = (object.portfolio !== undefined && object.portfolio !== null)
+      ? Portfolio.fromPartial(object.portfolio)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseRemovePairFromPortfolioRequest(): RemovePairFromPortfolioRequest {
+  return { portfolioId: "", ticker1: "", ticker2: "" };
+}
+
+export const RemovePairFromPortfolioRequest: MessageFns<RemovePairFromPortfolioRequest> = {
+  encode(message: RemovePairFromPortfolioRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.portfolioId !== "") {
+      writer.uint32(10).string(message.portfolioId);
+    }
+    if (message.ticker1 !== "") {
+      writer.uint32(18).string(message.ticker1);
+    }
+    if (message.ticker2 !== "") {
+      writer.uint32(26).string(message.ticker2);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RemovePairFromPortfolioRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseRemovePairFromPortfolioRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.portfolioId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.ticker1 = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.ticker2 = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): RemovePairFromPortfolioRequest {
+    return {
+      portfolioId: isSet(object.portfolioId)
+        ? globalThis.String(object.portfolioId)
+        : isSet(object.portfolio_id)
+        ? globalThis.String(object.portfolio_id)
+        : "",
+      ticker1: isSet(object.ticker1) ? globalThis.String(object.ticker1) : "",
+      ticker2: isSet(object.ticker2) ? globalThis.String(object.ticker2) : "",
+    };
+  },
+
+  toJSON(message: RemovePairFromPortfolioRequest): unknown {
+    const obj: any = {};
+    if (message.portfolioId !== "") {
+      obj.portfolioId = message.portfolioId;
+    }
+    if (message.ticker1 !== "") {
+      obj.ticker1 = message.ticker1;
+    }
+    if (message.ticker2 !== "") {
+      obj.ticker2 = message.ticker2;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<RemovePairFromPortfolioRequest>, I>>(base?: I): RemovePairFromPortfolioRequest {
+    return RemovePairFromPortfolioRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RemovePairFromPortfolioRequest>, I>>(
+    object: I,
+  ): RemovePairFromPortfolioRequest {
+    const message = createBaseRemovePairFromPortfolioRequest();
+    message.portfolioId = object.portfolioId ?? "";
+    message.ticker1 = object.ticker1 ?? "";
+    message.ticker2 = object.ticker2 ?? "";
+    return message;
+  },
+};
+
+function createBaseRemovePairFromPortfolioResponse(): RemovePairFromPortfolioResponse {
+  return { portfolio: undefined };
+}
+
+export const RemovePairFromPortfolioResponse: MessageFns<RemovePairFromPortfolioResponse> = {
+  encode(message: RemovePairFromPortfolioResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.portfolio !== undefined) {
+      Portfolio.encode(message.portfolio, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RemovePairFromPortfolioResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseRemovePairFromPortfolioResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.portfolio = Portfolio.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): RemovePairFromPortfolioResponse {
+    return { portfolio: isSet(object.portfolio) ? Portfolio.fromJSON(object.portfolio) : undefined };
+  },
+
+  toJSON(message: RemovePairFromPortfolioResponse): unknown {
+    const obj: any = {};
+    if (message.portfolio !== undefined) {
+      obj.portfolio = Portfolio.toJSON(message.portfolio);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<RemovePairFromPortfolioResponse>, I>>(base?: I): RemovePairFromPortfolioResponse {
+    return RemovePairFromPortfolioResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RemovePairFromPortfolioResponse>, I>>(
+    object: I,
+  ): RemovePairFromPortfolioResponse {
+    const message = createBaseRemovePairFromPortfolioResponse();
+    message.portfolio = (object.portfolio !== undefined && object.portfolio !== null)
+      ? Portfolio.fromPartial(object.portfolio)
+      : undefined;
+    return message;
+  },
+};
+
 function createBaseEvaluateExchangeRequest(): EvaluateExchangeRequest {
   return { exchange: "", timeframe: "" };
 }
@@ -8158,6 +8618,22 @@ export const AlertServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    addPairToPortfolio: {
+      name: "AddPairToPortfolio",
+      requestType: AddPairToPortfolioRequest,
+      requestStream: false,
+      responseType: AddPairToPortfolioResponse,
+      responseStream: false,
+      options: {},
+    },
+    removePairFromPortfolio: {
+      name: "RemovePairFromPortfolio",
+      requestType: RemovePairFromPortfolioRequest,
+      requestStream: false,
+      responseType: RemovePairFromPortfolioResponse,
+      responseStream: false,
+      options: {},
+    },
     /** Synchronous evaluation: update prices, evaluate alerts, send Discord notifications */
     evaluateExchange: {
       name: "EvaluateExchange",
@@ -8275,6 +8751,14 @@ export interface AlertServiceImplementation<CallContextExt = {}> {
     request: RemoveStocksFromPortfolioRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<RemoveStocksFromPortfolioResponse>>;
+  addPairToPortfolio(
+    request: AddPairToPortfolioRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<AddPairToPortfolioResponse>>;
+  removePairFromPortfolio(
+    request: RemovePairFromPortfolioRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<RemovePairFromPortfolioResponse>>;
   /** Synchronous evaluation: update prices, evaluate alerts, send Discord notifications */
   evaluateExchange(
     request: EvaluateExchangeRequest,
@@ -8387,6 +8871,14 @@ export interface AlertServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<RemoveStocksFromPortfolioRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<RemoveStocksFromPortfolioResponse>;
+  addPairToPortfolio(
+    request: DeepPartial<AddPairToPortfolioRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<AddPairToPortfolioResponse>;
+  removePairFromPortfolio(
+    request: DeepPartial<RemovePairFromPortfolioRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<RemovePairFromPortfolioResponse>;
   /** Synchronous evaluation: update prices, evaluate alerts, send Discord notifications */
   evaluateExchange(
     request: DeepPartial<EvaluateExchangeRequest>,

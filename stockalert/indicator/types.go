@@ -60,6 +60,8 @@ func (o *OHLCV) Column(name string) ([]float64, error) {
 		return o.hlc3(), nil
 	case "OHLC4":
 		return o.ohlc4(), nil
+	case "HLCC4":
+		return o.hlcc4(), nil
 	default:
 		return nil, fmt.Errorf("unknown column %q", name)
 	}
@@ -85,6 +87,14 @@ func (o *OHLCV) ohlc4() []float64 {
 	out := make([]float64, o.Len())
 	for i := range out {
 		out[i] = (o.Open[i] + o.High[i] + o.Low[i] + o.Close[i]) / 4
+	}
+	return out
+}
+
+func (o *OHLCV) hlcc4() []float64 {
+	out := make([]float64, o.Len())
+	for i := range out {
+		out[i] = (o.High[i] + o.Low[i] + 2*o.Close[i]) / 4
 	}
 	return out
 }

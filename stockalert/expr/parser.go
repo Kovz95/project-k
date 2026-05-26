@@ -439,6 +439,24 @@ func remapPositionalParams(op *Operand) {
 			op.Params["offset"] = v
 			delete(op.Params, "_pos_1")
 		}
+	case "t3":
+		if v, ok := op.Params["period"]; ok {
+			op.Params["length"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["vfactor"] = v
+			delete(op.Params, "_pos_1")
+		}
+	case "lsma", "slsma":
+		if v, ok := op.Params["period"]; ok {
+			op.Params["length"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["offset"] = v
+			delete(op.Params, "_pos_1")
+		}
 	case "frama", "kama":
 		// Discard the Python 'df' dataframe positional arg that the frontend emits
 		delete(op.Params, "period")

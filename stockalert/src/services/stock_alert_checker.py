@@ -36,6 +36,7 @@ from src.utils.discord_message_accumulator import DiscordMessageAccumulator
 from src.utils.discord_rate_limiter import get_rate_limiter
 from src.data_access.daily_price_repository import DailyPriceRepository
 from src.services.portfolio_discord import portfolio_manager
+from src.utils.utils import calculate_cross_exchange_ratio
 from src.services.alert_audit_logger import (
     DeferredAuditRecord,
     audit_logger,
@@ -89,6 +90,10 @@ class StockAlertChecker:
 
         if self.async_discord:
             logger.info("Using async Discord notifications (background queue)")
+
+    @staticmethod
+    def _is_ratio_alert(alert: Dict[str, Any]) -> bool:
+        return bool(alert.get("ratio") == "Yes" or alert.get("is_ratio"))
 
     def get_price_data(
         self,
@@ -203,6 +208,39 @@ class StockAlertChecker:
 
         return result
 
+    def get_ratio_price_data(
+        self,
+        ticker1: str,
+        ticker2: str,
+        timeframe: str = "1d",
+        days: int = 200,
+    ) -> tuple[Optional[pd.DataFrame], str, bool]:
+        """
+        Build a derived ratio OHLCV dataframe from two symbols.
+
+        Returns:
+            (ratio_df, source_label, cache_hit)
+        """
+        df1 = self.get_price_data(ticker1, timeframe, days)
+        source1 = getattr(self._thread_local, "last_price_source", "unknown")
+        if df1 is None or df1.empty:
+            return None, source1, source1 == "cache"
+
+        df2 = self.get_price_data(ticker2, timeframe, days)
+        source2 = getattr(self._thread_local, "last_price_source", "unknown")
+        if df2 is None or df2.empty:
+            cache_hit = source1 == "cache" and source2 == "cache"
+            return None, f"{source1}+{source2}", cache_hit
+
+        ratio_df = calculate_cross_exchange_ratio(df1.copy(), df2.copy(), ticker1, ticker2)
+        if ratio_df is None or ratio_df.empty:
+            cache_hit = source1 == "cache" and source2 == "cache"
+            return None, f"{source1}+{source2}", cache_hit
+
+        source_label = source1 if source1 == source2 else f"{source1}+{source2}"
+        cache_hit = source1 == "cache" and source2 == "cache"
+        return ratio_df, source_label, cache_hit
+
     def evaluate_alert(self, alert: Dict[str, Any], df: pd.DataFrame) -> bool:
         """
         Evaluate an alert's conditions against price data.
@@ -221,7 +259,11 @@ class StockAlertChecker:
                 return False
 
             combination = alert.get("combination_logic", "AND")
-            vals = {"ticker": alert.get("ticker", "UNKNOWN")}
+            vals = {
+                "ticker": alert.get("ticker", alert.get("ticker1", "UNKNOWN")),
+                "ticker1": alert.get("ticker1", ""),
+                "ticker2": alert.get("ticker2", ""),
+            }
 
             # Use evaluate_expression_list for multiple conditions
             result = evaluate_expression_list(
@@ -252,10 +294,14 @@ class StockAlertChecker:
         name = alert.get("name", alert.get("stock_name", "Unnamed Alert"))
         current_price = df["Close"].iloc[-1] if not df.empty else 0
         timeframe = alert.get("timeframe", "daily")
+        is_ratio_alert = self._is_ratio_alert(alert)
+        ticker1 = alert.get("ticker1", "")
+        ticker2 = alert.get("ticker2", "")
 
         # Get stock metadata for economy classification and ISIN
         stock_metadata = fetch_stock_metadata_map()
-        stock_info = stock_metadata.get(ticker, {})
+        metadata_ticker = ticker1 if is_ratio_alert and ticker1 else ticker
+        stock_info = stock_metadata.get(metadata_ticker, {})
         economy = stock_info.get("rbics_economy", "Unknown")
         isin = stock_info.get("isin", "N/A")
 
@@ -267,14 +313,18 @@ class StockAlertChecker:
 
         exchange = alert.get("exchange", "Unknown")
 
+        instrument_lines = [f"• Exchange: {exchange}", f"• Economy: {economy}", f"• ISIN: {isin}"]
+        if is_ratio_alert and ticker1 and ticker2:
+            instrument_lines.insert(0, f"• Pair: `{ticker1}/{ticker2}`")
+            instrument_lines.insert(1, f"• Ratio Close: {current_price:.4f}")
+        else:
+            instrument_lines.insert(0, f"• Ticker: `{ticker}`")
+            instrument_lines.insert(1, f"• Price: ${current_price:.2f}")
+
         message = f"""🚨 **Stock Alert Triggered**
 
 **{name}**
-• Ticker: `{ticker}`
-• Exchange: {exchange}
-• Economy: {economy}
-• ISIN: {isin}
-• Price: ${current_price:.2f}
+{chr(10).join(instrument_lines)}
 • Timeframe: {timeframe}
 
 **Conditions Met:**
@@ -365,32 +415,39 @@ class StockAlertChecker:
                 return result
 
             # Get ticker - handle ratio alerts
-            if alert.get("ratio") == "Yes" or alert.get("is_ratio"):
+            if self._is_ratio_alert(alert):
                 ticker1 = alert.get("ticker1", "")
                 ticker2 = alert.get("ticker2", "")
                 if not ticker1 or not ticker2:
                     result["error"] = "Missing ticker1 or ticker2 for ratio alert"
                     audit_record.set_error(result["error"])
                     return result
-                ticker = ticker1  # Use ticker1 as primary for data fetch
+                ticker = ticker1
             elif not ticker:
                 result["error"] = "No ticker specified"
                 audit_record.set_error(result["error"])
                 return result
 
-            # Get price data
             timeframe = alert.get("timeframe", "1d")
-            df = self.get_price_data(ticker, timeframe)
+            if self._is_ratio_alert(alert):
+                ratio_df, price_source, cache_hit = self.get_ratio_price_data(
+                    ticker1, ticker2, timeframe
+                )
+                if ratio_df is None or ratio_df.empty:
+                    result["error"] = f"No price data for ratio pair {ticker1}/{ticker2}"
+                    audit_record.set_no_data(f"{ticker1}/{ticker2}")
+                    return result
+                df = ratio_df
+            else:
+                df = self.get_price_data(ticker, timeframe)
+                if df is None or df.empty:
+                    result["error"] = f"No price data for {ticker}"
+                    audit_record.set_no_data(ticker)
+                    return result
+                price_source = getattr(self._thread_local, "last_price_source", "unknown")
+                cache_hit = price_source == "cache"
 
-            if df is None or df.empty:
-                result["error"] = f"No price data for {ticker}"
-                audit_record.set_no_data(ticker)
-                return result
-
-            # Record price source from thread-local (set by get_price_data)
-            price_source = getattr(self._thread_local, "last_price_source", "unknown")
-            cache_key = f"{ticker}_{timeframe}"
-            audit_record.set_price_pulled(price_source, cache_hit=(price_source == "cache"))
+            audit_record.set_price_pulled(price_source, cache_hit=cache_hit)
 
             # Evaluate conditions
             triggered = self.evaluate_alert(alert, df)
@@ -561,10 +618,19 @@ class StockAlertChecker:
         # reduces ~1,800 sequential DB queries to a handful of batch queries.
         unique_tickers = set()
         for a in filtered_alerts:
-            t = a.get("ticker") or a.get("ticker1", "")
+            is_ratio_alert = self._is_ratio_alert(a)
             tf = a.get("timeframe", "1d")
-            if t:
-                unique_tickers.add((t, tf))
+            if is_ratio_alert:
+                ticker1 = a.get("ticker1", "")
+                ticker2 = a.get("ticker2", "")
+                if ticker1:
+                    unique_tickers.add((ticker1, tf))
+                if ticker2:
+                    unique_tickers.add((ticker2, tf))
+            else:
+                t = a.get("ticker") or a.get("ticker1", "")
+                if t:
+                    unique_tickers.add((t, tf))
         if unique_tickers:
             logger.info(
                 "Pre-warming price cache for %d unique tickers (daily=%s, weekly=%s, hourly=%s)",

@@ -53,7 +53,10 @@ import {
   generateAlertNameFromConditions,
 } from "./types";
 import type { ConditionEntry, AssetType } from "./types";
-import { addStocksToPortfolio } from "@/actions/portfolio-actions";
+import {
+  addPairToPortfolio,
+  addStocksToPortfolio,
+} from "@/actions/portfolio-actions";
 import { AlertTimeframeGroupsSection } from "./AlertTimeframeGroupsSection";
 import { TIMEFRAMES, EXCHANGES, COUNTRIES, COUNTRY_CODE_TO_NAME } from "./constants";
 import { cn } from "@/lib/utils";
@@ -703,6 +706,34 @@ export function AddAlertForm() {
     }
   };
 
+  const addRatioPairToPortfolios = async (
+    portfolioIds: string[],
+    ticker1: string,
+    ticker2: string
+  ) => {
+    if (portfolioIds.length === 0 || !ticker1.trim() || !ticker2.trim()) return;
+
+    const results = await Promise.allSettled(
+      portfolioIds.map((id) => addPairToPortfolio({ portfolioId: id, ticker1, ticker2 }))
+    );
+
+    const failed = results.filter((result) => {
+      if (result.status === "fulfilled") return false;
+      const message =
+        result.reason instanceof Error
+          ? result.reason.message
+          : String(result.reason ?? "");
+      return !message.toLowerCase().includes("pair already exists");
+    });
+
+    if (failed.length > 0) {
+      toast.warning("Ratio alert created but failed to save pair(s) to portfolio(s).");
+      return;
+    }
+
+    toast.success(`Pair saved to ${portfolioIds.length} portfolio(s).`);
+  };
+
   const buildSharedPayload = (): Omit<
     CreateAlertInput,
     "name" | "stockName" | "ticker"
@@ -988,6 +1019,7 @@ export function AddAlertForm() {
         if (data) {
           toast.success("Ratio alert created successfully.");
           await addTickersToPortfolios(selectedPortfolioIds, [ticker1, ticker2]);
+          await addRatioPairToPortfolios(selectedPortfolioIds, ticker1, ticker2);
           router.push("/alerts");
         } else {
           toast.error("Failed to create alert.");

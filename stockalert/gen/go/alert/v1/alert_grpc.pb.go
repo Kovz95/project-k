@@ -45,6 +45,8 @@ const (
 	AlertService_DeletePortfolio_FullMethodName           = "/stockalert.alert.v1.AlertService/DeletePortfolio"
 	AlertService_AddStocksToPortfolio_FullMethodName      = "/stockalert.alert.v1.AlertService/AddStocksToPortfolio"
 	AlertService_RemoveStocksFromPortfolio_FullMethodName = "/stockalert.alert.v1.AlertService/RemoveStocksFromPortfolio"
+	AlertService_AddPairToPortfolio_FullMethodName        = "/stockalert.alert.v1.AlertService/AddPairToPortfolio"
+	AlertService_RemovePairFromPortfolio_FullMethodName   = "/stockalert.alert.v1.AlertService/RemovePairFromPortfolio"
 	AlertService_EvaluateExchange_FullMethodName          = "/stockalert.alert.v1.AlertService/EvaluateExchange"
 )
 
@@ -83,6 +85,8 @@ type AlertServiceClient interface {
 	DeletePortfolio(ctx context.Context, in *DeletePortfolioRequest, opts ...grpc.CallOption) (*DeletePortfolioResponse, error)
 	AddStocksToPortfolio(ctx context.Context, in *AddStocksToPortfolioRequest, opts ...grpc.CallOption) (*AddStocksToPortfolioResponse, error)
 	RemoveStocksFromPortfolio(ctx context.Context, in *RemoveStocksFromPortfolioRequest, opts ...grpc.CallOption) (*RemoveStocksFromPortfolioResponse, error)
+	AddPairToPortfolio(ctx context.Context, in *AddPairToPortfolioRequest, opts ...grpc.CallOption) (*AddPairToPortfolioResponse, error)
+	RemovePairFromPortfolio(ctx context.Context, in *RemovePairFromPortfolioRequest, opts ...grpc.CallOption) (*RemovePairFromPortfolioResponse, error)
 	// Synchronous evaluation: update prices, evaluate alerts, send Discord notifications
 	EvaluateExchange(ctx context.Context, in *EvaluateExchangeRequest, opts ...grpc.CallOption) (*EvaluateExchangeResponse, error)
 }
@@ -364,6 +368,26 @@ func (c *alertServiceClient) RemoveStocksFromPortfolio(ctx context.Context, in *
 	return out, nil
 }
 
+func (c *alertServiceClient) AddPairToPortfolio(ctx context.Context, in *AddPairToPortfolioRequest, opts ...grpc.CallOption) (*AddPairToPortfolioResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AddPairToPortfolioResponse)
+	err := c.cc.Invoke(ctx, AlertService_AddPairToPortfolio_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *alertServiceClient) RemovePairFromPortfolio(ctx context.Context, in *RemovePairFromPortfolioRequest, opts ...grpc.CallOption) (*RemovePairFromPortfolioResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemovePairFromPortfolioResponse)
+	err := c.cc.Invoke(ctx, AlertService_RemovePairFromPortfolio_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *alertServiceClient) EvaluateExchange(ctx context.Context, in *EvaluateExchangeRequest, opts ...grpc.CallOption) (*EvaluateExchangeResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(EvaluateExchangeResponse)
@@ -409,6 +433,8 @@ type AlertServiceServer interface {
 	DeletePortfolio(context.Context, *DeletePortfolioRequest) (*DeletePortfolioResponse, error)
 	AddStocksToPortfolio(context.Context, *AddStocksToPortfolioRequest) (*AddStocksToPortfolioResponse, error)
 	RemoveStocksFromPortfolio(context.Context, *RemoveStocksFromPortfolioRequest) (*RemoveStocksFromPortfolioResponse, error)
+	AddPairToPortfolio(context.Context, *AddPairToPortfolioRequest) (*AddPairToPortfolioResponse, error)
+	RemovePairFromPortfolio(context.Context, *RemovePairFromPortfolioRequest) (*RemovePairFromPortfolioResponse, error)
 	// Synchronous evaluation: update prices, evaluate alerts, send Discord notifications
 	EvaluateExchange(context.Context, *EvaluateExchangeRequest) (*EvaluateExchangeResponse, error)
 	mustEmbedUnimplementedAlertServiceServer()
@@ -498,6 +524,12 @@ func (UnimplementedAlertServiceServer) AddStocksToPortfolio(context.Context, *Ad
 }
 func (UnimplementedAlertServiceServer) RemoveStocksFromPortfolio(context.Context, *RemoveStocksFromPortfolioRequest) (*RemoveStocksFromPortfolioResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RemoveStocksFromPortfolio not implemented")
+}
+func (UnimplementedAlertServiceServer) AddPairToPortfolio(context.Context, *AddPairToPortfolioRequest) (*AddPairToPortfolioResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AddPairToPortfolio not implemented")
+}
+func (UnimplementedAlertServiceServer) RemovePairFromPortfolio(context.Context, *RemovePairFromPortfolioRequest) (*RemovePairFromPortfolioResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemovePairFromPortfolio not implemented")
 }
 func (UnimplementedAlertServiceServer) EvaluateExchange(context.Context, *EvaluateExchangeRequest) (*EvaluateExchangeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method EvaluateExchange not implemented")
@@ -984,6 +1016,42 @@ func _AlertService_RemoveStocksFromPortfolio_Handler(srv interface{}, ctx contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AlertService_AddPairToPortfolio_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddPairToPortfolioRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AlertServiceServer).AddPairToPortfolio(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AlertService_AddPairToPortfolio_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AlertServiceServer).AddPairToPortfolio(ctx, req.(*AddPairToPortfolioRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AlertService_RemovePairFromPortfolio_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemovePairFromPortfolioRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AlertServiceServer).RemovePairFromPortfolio(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AlertService_RemovePairFromPortfolio_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AlertServiceServer).RemovePairFromPortfolio(ctx, req.(*RemovePairFromPortfolioRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AlertService_EvaluateExchange_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(EvaluateExchangeRequest)
 	if err := dec(in); err != nil {
@@ -1108,6 +1176,14 @@ var AlertService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RemoveStocksFromPortfolio",
 			Handler:    _AlertService_RemoveStocksFromPortfolio_Handler,
+		},
+		{
+			MethodName: "AddPairToPortfolio",
+			Handler:    _AlertService_AddPairToPortfolio_Handler,
+		},
+		{
+			MethodName: "RemovePairFromPortfolio",
+			Handler:    _AlertService_RemovePairFromPortfolio_Handler,
 		},
 		{
 			MethodName: "EvaluateExchange",

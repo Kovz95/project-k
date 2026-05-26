@@ -27,6 +27,7 @@ export function PortfolioSummaryTable({ portfolios }: PortfolioSummaryTableProps
             <TableRow>
               <TableHead>Name</TableHead>
               <TableHead className="text-right">Stocks</TableHead>
+              <TableHead className="text-right">Pairs</TableHead>
               <TableHead>Discord</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Last Updated</TableHead>
@@ -37,6 +38,7 @@ export function PortfolioSummaryTable({ portfolios }: PortfolioSummaryTableProps
               <TableRow key={p.portfolioId}>
                 <TableCell className="font-medium">{p.name}</TableCell>
                 <TableCell className="text-right">{p.tickers.length}</TableCell>
+                <TableCell className="text-right">{p.pairs.length}</TableCell>
                 <TableCell>
                   {p.discordWebhook ? (
                     <Badge variant="default" className="text-xs">Set</Badge>

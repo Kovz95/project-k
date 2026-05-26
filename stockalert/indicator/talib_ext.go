@@ -145,6 +145,58 @@ func LinearReg(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	return talib.LinearReg(input, period), nil
 }
 
+// T3 returns the Tillson T3 Moving Average.
+// Default source is HLCC4 = (High + Low + 2*Close) / 4, matching the original Pine Script.
+// Params: length (int, default 8), vfactor (float64, default 0.7), input (string, default "HLCC4").
+func T3(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	length := paramInt(params, "length", 8)
+	vFactor := paramFloat(params, "vfactor", 0.7)
+	var input []float64
+	if _, hasComputed := params["_computed_input"]; hasComputed {
+		input = resolveInput(data, params)
+	} else {
+		srcName := paramString(params, "input", "HLCC4")
+		col, err := data.Column(srcName)
+		if err != nil {
+			return nil, err
+		}
+		input = col
+	}
+	return talib.T3(input, length, vFactor), nil
+}
+
+// LSMA returns the Least Squares Moving Average (linear regression endpoint).
+// Equivalent to ta.linreg(src, length, offset) in Pine Script.
+// Params: length (int, default 25), offset (int, default 0), input (string, default "Close").
+func LSMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	length := paramInt(params, "length", 25)
+	offset := paramInt(params, "offset", 0)
+	input := resolveInput(data, params)
+	result := talib.LinearReg(input, length)
+	if offset != 0 {
+		result = Shift(result, offset)
+	}
+	return result, nil
+}
+
+// SLSMA returns the Smooth LSMA — a double-pass linear regression (linreg of linreg).
+// Equivalent to: lsma = linreg(src, length, offset); slsma = linreg(lsma, length, offset).
+// Params: length (int, default 21), offset (int, default 0), input (string, default "Close").
+func SLSMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	length := paramInt(params, "length", 21)
+	offset := paramInt(params, "offset", 0)
+	input := resolveInput(data, params)
+	lsma := talib.LinearReg(input, length)
+	if offset != 0 {
+		lsma = Shift(lsma, offset)
+	}
+	slsma := talib.LinearReg(lsma, length)
+	if offset != 0 {
+		slsma = Shift(slsma, offset)
+	}
+	return slsma, nil
+}
+
 // StdDev returns the rolling standard deviation over the period.
 // Params: timeperiod (int, default 20), nb_dev (float64, default 1.0), input (string, default "Close").
 func StdDev(data *OHLCV, params map[string]interface{}) ([]float64, error) {

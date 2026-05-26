@@ -542,9 +542,54 @@ class TestCheckAlert:
     def test_ratio_alert_uses_ticker1_for_data_fetch(
         self, mock_start, _mock_pulled, _mock_eval, _mock_completion, _mock_discord, _mock_update
     ):
-        """Ratio alert with ticker1/ticker2 uses ticker1 for get_price_data (not ticker)."""
+        """Ratio alert fetches both tickers and evaluates against the derived ratio dataframe."""
         checker = StockAlertChecker()
-        df = pd.DataFrame({"Close": [100.0], "Open": [99.0], "High": [101.0], "Low": [98.0], "Volume": [1e6]})
+        df1 = pd.DataFrame({
+            "Close": [100.0, 120.0],
+            "Open": [99.0, 119.0],
+            "High": [101.0, 121.0],
+            "Low": [98.0, 118.0],
+            "Volume": [1e6, 1e6],
+        })
+        df2 = pd.DataFrame({
+            "Close": [50.0, 60.0],
+            "Open": [49.0, 59.0],
+            "High": [51.0, 61.0],
+            "Low": [48.0, 58.0],
+            "Volume": [2e6, 2e6],
+        })
+        alert = {
+            "alert_id": "a1",
+            "ticker": "",
+            "ticker1": "AAPL",
+            "ticker2": "MSFT",
+            "ratio": "Yes",
+            "action": "on",
+            "conditions": [{"conditions": "Close[-1] >= 2"}],
+            "timeframe": "1d",
+        }
+        with patch.object(checker, "get_price_data", side_effect=[df1, df2]) as mock_get:
+            result = checker.check_alert(alert)
+        assert result["triggered"] is True
+        assert mock_get.call_count == 2
+        assert mock_get.call_args_list[0][0][0] == "AAPL"
+        assert mock_get.call_args_list[1][0][0] == "MSFT"
+
+    @patch("src.services.stock_alert_checker.log_completion")
+    @patch("src.services.stock_alert_checker.log_no_data_available")
+    @patch("src.services.stock_alert_checker.log_alert_check_start", return_value="audit-1")
+    def test_ratio_alert_missing_second_symbol_data_returns_pair_error(
+        self, mock_start, _mock_no_data, _mock_completion
+    ):
+        """Ratio alert returns a pair-specific no-data error if one leg has no data."""
+        checker = StockAlertChecker()
+        df1 = pd.DataFrame({
+            "Close": [100.0],
+            "Open": [99.0],
+            "High": [101.0],
+            "Low": [98.0],
+            "Volume": [1e6],
+        })
         alert = {
             "alert_id": "a1",
             "ticker": "",
@@ -555,10 +600,10 @@ class TestCheckAlert:
             "conditions": [{"conditions": "Close[-1] > 0"}],
             "timeframe": "1d",
         }
-        with patch.object(checker, "get_price_data", return_value=df) as mock_get:
-            checker.check_alert(alert)
-        mock_get.assert_called_once()
-        assert mock_get.call_args[0][0] == "AAPL"
+        with patch.object(checker, "get_price_data", side_effect=[df1, None]):
+            result = checker.check_alert(alert)
+        assert result["triggered"] is False
+        assert result["error"] == "No price data for ratio pair AAPL/MSFT"
 
     @patch("src.services.stock_alert_checker.log_completion")
     @patch("src.services.stock_alert_checker.log_error")

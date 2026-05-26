@@ -63,6 +63,12 @@ func maIndicator(maType string) string {
 		return "ema"
 	case "HMA":
 		return "hma"
+	case "LSMA":
+		return "lsma"
+	case "SLSMA":
+		return "slsma"
+	case "T3":
+		return "t3"
 	default:
 		return "sma"
 	}

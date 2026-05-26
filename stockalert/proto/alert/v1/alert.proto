@@ -381,6 +381,12 @@ message SearchStocksResponse {
 
 message ListPortfoliosRequest {}
 
+message PortfolioPair {
+  string ticker1 = 1;
+  string ticker2 = 2;
+  string created_date = 3;
+}
+
 message Portfolio {
   string portfolio_id = 1;
   string name = 2;
@@ -389,6 +395,7 @@ message Portfolio {
   bool enabled = 5;
   string created_date = 6;
   string last_updated = 7;
+  repeated PortfolioPair pairs = 8;
 }
 
 message ListPortfoliosResponse {
@@ -453,6 +460,28 @@ message RemoveStocksFromPortfolioResponse {
   Portfolio portfolio = 1;
 }
 
+// AddPairToPortfolio
+message AddPairToPortfolioRequest {
+  string portfolio_id = 1;
+  string ticker1 = 2;
+  string ticker2 = 3;
+}
+
+message AddPairToPortfolioResponse {
+  Portfolio portfolio = 1;
+}
+
+// RemovePairFromPortfolio
+message RemovePairFromPortfolioRequest {
+  string portfolio_id = 1;
+  string ticker1 = 2;
+  string ticker2 = 3;
+}
+
+message RemovePairFromPortfolioResponse {
+  Portfolio portfolio = 1;
+}
+
 // ---------------------------------------------------------------------------
 // EvaluateExchange — synchronous alert evaluation with price update + Discord
 // ---------------------------------------------------------------------------
@@ -507,6 +536,8 @@ service AlertService {
   rpc DeletePortfolio(DeletePortfolioRequest) returns (DeletePortfolioResponse);
   rpc AddStocksToPortfolio(AddStocksToPortfolioRequest) returns (AddStocksToPortfolioResponse);
   rpc RemoveStocksFromPortfolio(RemoveStocksFromPortfolioRequest) returns (RemoveStocksFromPortfolioResponse);
+  rpc AddPairToPortfolio(AddPairToPortfolioRequest) returns (AddPairToPortfolioResponse);
+  rpc RemovePairFromPortfolio(RemovePairFromPortfolioRequest) returns (RemovePairFromPortfolioResponse);
 
   // Synchronous evaluation: update prices, evaluate alerts, send Discord notifications
   rpc EvaluateExchange(EvaluateExchangeRequest) returns (EvaluateExchangeResponse);

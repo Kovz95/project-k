@@ -66,3 +66,29 @@ export async function removeStocksFromPortfolio(
   });
   return response.portfolio ?? undefined;
 }
+
+export async function addPairToPortfolio(params: {
+  portfolioId: string;
+  ticker1: string;
+  ticker2: string;
+}): Promise<Portfolio | undefined> {
+  const response = await alertClient.addPairToPortfolio({
+    portfolioId: params.portfolioId,
+    ticker1: params.ticker1,
+    ticker2: params.ticker2,
+  });
+  return response.portfolio ?? undefined;
+}
+
+export async function removePairFromPortfolio(params: {
+  portfolioId: string;
+  ticker1: string;
+  ticker2: string;
+}): Promise<Portfolio | undefined> {
+  const response = await alertClient.removePairFromPortfolio({
+    portfolioId: params.portfolioId,
+    ticker1: params.ticker1,
+    ticker2: params.ticker2,
+  });
+  return response.portfolio ?? undefined;
+}

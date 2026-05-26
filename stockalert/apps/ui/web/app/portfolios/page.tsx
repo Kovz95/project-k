@@ -11,6 +11,7 @@ import {
   PortfolioSettings,
   PortfolioHoldings,
   AddStocksSection,
+  PortfolioPairsSection,
   PortfolioSummaryTable,
 } from "./_components";
 
@@ -94,6 +95,7 @@ export default function PortfoliosPage() {
               <div className="grid gap-6 xl:grid-cols-[1fr_300px]">
                 <div className="space-y-6">
                   <PortfolioHoldings portfolio={selectedPortfolio} />
+                  <PortfolioPairsSection portfolio={selectedPortfolio} />
                 </div>
                 <div className="space-y-6">
                   <AddStocksSection portfolio={selectedPortfolio} />

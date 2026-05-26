@@ -9,6 +9,8 @@ import {
   deletePortfolio,
   addStocksToPortfolio,
   removeStocksFromPortfolio,
+  addPairToPortfolio,
+  removePairFromPortfolio,
 } from "@/actions/portfolio-actions";
 
 export const PORTFOLIOS_KEY = ["portfolios"] as const;
@@ -75,6 +77,26 @@ export function useRemoveStocks() {
   return useMutation({
     mutationFn: ({ portfolioId, tickers }: { portfolioId: string; tickers: string[] }) =>
       removeStocksFromPortfolio(portfolioId, tickers),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: PORTFOLIOS_KEY });
+    },
+  });
+}
+
+export function useAddPair() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: addPairToPortfolio,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: PORTFOLIOS_KEY });
+    },
+  });
+}
+
+export function useRemovePair() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: removePairFromPortfolio,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: PORTFOLIOS_KEY });
     },
