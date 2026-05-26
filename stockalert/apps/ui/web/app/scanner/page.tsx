@@ -19,6 +19,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -26,6 +36,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Trash2Icon } from "lucide-react";
 import { Timeframe } from "../../../../../gen/ts/price/v1/price";
 import {
   scannerFiltersAtom,
@@ -351,6 +362,7 @@ function ScannerResultsSection() {
 }
 
 function ScannerPresetSection() {
+  const [presetToDelete, setPresetToDelete] = React.useState<string | null>(null);
   const presetName = useAtomValue(scannerPresetNameAtom);
   const setPresetName = useSetAtom(scannerPresetNameAtom);
   const presets = useAtomValue(scannerPresetsAtom);
@@ -417,8 +429,21 @@ function ScannerPresetSection() {
     setSelectedPreset("");
   };
 
+  const handleDeletePreset = () => {
+    if (!presetToDelete) return;
+    setPresets((prev) => prev.filter((preset) => preset.name !== presetToDelete));
+    if (selectedPreset === presetToDelete) {
+      setSelectedPreset("");
+    }
+    if (presetName === presetToDelete) {
+      setPresetName("");
+    }
+    setPresetToDelete(null);
+  };
+
   return (
-    <div className="rounded-lg border bg-muted/20 p-4 space-y-4">
+    <>
+      <div className="rounded-lg border bg-muted/20 p-4 space-y-4">
       <h3 className="font-semibold">Save / Load preset</h3>
       <div className="flex flex-wrap gap-2 items-end">
         <div className="space-y-1">
@@ -451,9 +476,37 @@ function ScannerPresetSection() {
           <Button size="sm" variant="outline" onClick={handleLoadPreset} disabled={!selectedPreset}>
             Load
           </Button>
+          <Button
+            size="sm"
+            variant="destructive"
+            onClick={() => setPresetToDelete(selectedPreset)}
+            disabled={!selectedPreset}
+          >
+            <Trash2Icon className="mr-1 size-4" />
+            Delete
+          </Button>
         </div>
       )}
-    </div>
+      </div>
+      <AlertDialog open={presetToDelete !== null} onOpenChange={(open) => !open && setPresetToDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete preset?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {presetToDelete
+                ? `This will permanently remove "${presetToDelete}" from your saved scanner presets.`
+                : "This will permanently remove the selected scanner preset."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={handleDeletePreset}>
+              Delete preset
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }
 

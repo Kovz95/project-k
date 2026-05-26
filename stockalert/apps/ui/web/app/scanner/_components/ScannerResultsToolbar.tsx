@@ -68,7 +68,10 @@ interface ScannerResultsToolbarProps {
 }
 
 export function ScannerResultsToolbar({ table }: ScannerResultsToolbarProps) {
-  const matchDateColumn = table.getColumn("matchDate");
+  const matchDateColumn = React.useMemo(
+    () => table.getAllLeafColumns().find((column) => column.id === "matchDate"),
+    [table]
+  );
 
   return (
     <div className="flex flex-wrap items-center gap-2">
