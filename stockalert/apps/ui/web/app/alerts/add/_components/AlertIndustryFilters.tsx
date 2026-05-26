@@ -162,7 +162,7 @@ export function AlertIndustryFilters() {
                 items={levelOptions.map((o) => ({ value: o, label: o }))}
                 multiple
               >
-                <ComboboxChips ref={anchor}>
+                <ComboboxChips ref={anchor} className="w-full">
                   {selected.map((v) => (
                     <ComboboxChip key={v}>{v}</ComboboxChip>
                   ))}

@@ -28,7 +28,6 @@ export function AlertPortfolioSection() {
 
   return (
     <Field>
-      <FieldLegend>Portfolios</FieldLegend>
       <FieldContent>
         <Combobox
           value={selectedIds}
@@ -36,7 +35,7 @@ export function AlertPortfolioSection() {
           items={items}
           multiple
         >
-          <ComboboxChips ref={anchor}>
+          <ComboboxChips ref={anchor} className="w-full">
             {selectedIds.map((id) => (
               <ComboboxChip key={id}>{nameById[id] ?? id}</ComboboxChip>
             ))}

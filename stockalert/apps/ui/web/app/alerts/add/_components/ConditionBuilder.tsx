@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,7 +13,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
 import {
   Select,
   SelectContent,
@@ -37,6 +36,8 @@ interface SearchableEntry {
   label: string;
   categoryLabel: string;
 }
+
+const DEFAULT_VISIBLE_CONDITIONS = 50;
 
 const ALL_CONDITIONS: SearchableEntry[] = [
   // Price
@@ -229,7 +230,7 @@ const ALL_CONDITIONS: SearchableEntry[] = [
 
 function filterConditions(query: string): SearchableEntry[] {
   const q = query.toLowerCase().trim();
-  if (!q) return [];
+  if (!q) return ALL_CONDITIONS.slice(0, DEFAULT_VISIBLE_CONDITIONS);
   return ALL_CONDITIONS.filter(
     (e) =>
       e.label.toLowerCase().includes(q) ||
@@ -237,6 +238,10 @@ function filterConditions(query: string): SearchableEntry[] {
       e.category.includes(q) ||
       e.type.includes(q)
   );
+}
+
+function formatConditionLabel(entry: SearchableEntry): string {
+  return `${entry.label} (${entry.categoryLabel})`;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -431,10 +436,32 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedEntry, setSelectedEntry] = useState<SearchableEntry | null>(null);
   const [focusedIdx, setFocusedIdx] = useState(0);
+  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const blurTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isMaSlopeCurve = category === "ma_slope_curve";
-  const filtered = filterConditions(searchTerm);
+  const filtered = useMemo(() => filterConditions(searchTerm), [searchTerm]);
+
+  function cancelPendingClose() {
+    if (blurTimeoutRef.current) {
+      clearTimeout(blurTimeoutRef.current);
+      blurTimeoutRef.current = null;
+    }
+  }
+
+  function openDropdown() {
+    cancelPendingClose();
+    if (!selectedEntry) {
+      setIsDropdownOpen(true);
+    }
+  }
+
+  function closeDropdown() {
+    cancelPendingClose();
+    setIsDropdownOpen(false);
+    setFocusedIdx(0);
+  }
 
   function selectEntry(entry: SearchableEntry) {
     setCategory(entry.category);
@@ -443,12 +470,14 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
     setSelectedEntry(entry);
     setSearchTerm(entry.label);
     setFocusedIdx(0);
+    setIsDropdownOpen(false);
   }
 
   function clearSelection() {
     setSelectedEntry(null);
     setSearchTerm("");
     setFocusedIdx(0);
+    setIsDropdownOpen(true);
     setTimeout(() => searchRef.current?.focus(), 0);
   }
 
@@ -468,21 +497,28 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
     setFocusedIdx(0);
     setCategory("price");
     setType("price_above");
+    setIsDropdownOpen(true);
     setTimeout(() => searchRef.current?.focus(), 0);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
+      openDropdown();
       setFocusedIdx((i) => Math.min(i + 1, filtered.length - 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
+      openDropdown();
       setFocusedIdx((i) => Math.max(i - 1, 0));
     } else if (e.key === "Enter" && !selectedEntry) {
       e.preventDefault();
       if (filtered[focusedIdx]) selectEntry(filtered[focusedIdx]);
     } else if (e.key === "Escape") {
-      clearSelection();
+      if (selectedEntry) {
+        clearSelection();
+      } else {
+        closeDropdown();
+      }
     }
   };
 
@@ -501,12 +537,20 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                 setSearchTerm(e.target.value);
                 setSelectedEntry(null);
                 setFocusedIdx(0);
+                setIsDropdownOpen(true);
+              }}
+              onFocus={openDropdown}
+              onClick={openDropdown}
+              onBlur={() => {
+                blurTimeoutRef.current = setTimeout(() => {
+                  closeDropdown();
+                }, 100);
               }}
               onKeyDown={handleKeyDown}
               autoComplete="off"
             />
             {/* Dropdown results */}
-            {!selectedEntry && filtered.length > 0 && (
+            {!selectedEntry && isDropdownOpen && filtered.length > 0 && (
               <ul className="absolute z-50 mt-1 w-full rounded-md border bg-popover shadow-md max-h-52 overflow-y-auto divide-y divide-border">
                 {filtered.map((entry, i) => (
                   <li
@@ -521,15 +565,12 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                       selectEntry(entry);
                     }}
                   >
-                    <span>{entry.label}</span>
-                    <Badge variant="outline" className="text-xs ml-2 shrink-0">
-                      {entry.categoryLabel}
-                    </Badge>
+                    <span>{formatConditionLabel(entry)}</span>
                   </li>
                 ))}
               </ul>
             )}
-            {!selectedEntry && searchTerm.trim() && filtered.length === 0 && (
+            {!selectedEntry && isDropdownOpen && searchTerm.trim() && filtered.length === 0 && (
               <div className="absolute z-50 mt-1 w-full rounded-md border bg-popover shadow-md px-3 py-2 text-sm text-muted-foreground">
                 No matches
               </div>
@@ -540,8 +581,7 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
         {/* ── Selected entry header ── */}
         {selectedEntry && (
           <div className="flex items-center gap-2 rounded-md border bg-muted/30 px-3 py-2">
-            <span className="text-sm font-medium">{selectedEntry.label}</span>
-            <Badge variant="secondary" className="text-xs">{selectedEntry.categoryLabel}</Badge>
+            <span className="text-sm font-medium">{formatConditionLabel(selectedEntry)}</span>
             <button
               type="button"
               onClick={clearSelection}

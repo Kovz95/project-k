@@ -302,7 +302,7 @@ function CompactSettings() {
   const exchangeAnchor = useComboboxAnchor();
 
   return (
-    <div className="rounded-lg border p-3 space-y-3">
+    <CollapsibleSection title="Settings" defaultOpen>
       {/* Alert name */}
       <div className="space-y-1">
         <label className="text-xs font-medium text-muted-foreground">
@@ -360,7 +360,7 @@ function CompactSettings() {
           Timeframe
         </label>
         <Select value={timeframe} onValueChange={setTimeframe}>
-          <SelectTrigger className="h-8 text-sm">
+          <SelectTrigger className="h-8 w-full text-sm">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -388,7 +388,7 @@ function CompactSettings() {
           items={EXCHANGES.map((ex) => ({ value: ex, label: ex }))}
           multiple
         >
-          <ComboboxChips ref={exchangeAnchor}>
+          <ComboboxChips ref={exchangeAnchor} className="w-full">
             {exchanges.map((ex) => (
               <ComboboxChip key={ex}>{ex}</ComboboxChip>
             ))}
@@ -413,7 +413,7 @@ function CompactSettings() {
           Country
         </label>
         <Select value={country} onValueChange={setCountry}>
-          <SelectTrigger className="h-8 text-sm">
+          <SelectTrigger className="h-8 w-full text-sm">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -435,7 +435,7 @@ function CompactSettings() {
           value={assetType}
           onValueChange={(v) => setAssetType(v as AssetType)}
         >
-          <SelectTrigger className="h-8 text-sm">
+          <SelectTrigger className="h-8 w-full text-sm">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -461,7 +461,7 @@ function CompactSettings() {
           )}
         </div>
       )}
-    </div>
+    </CollapsibleSection>
   );
 }
 
@@ -487,7 +487,7 @@ function TickerControls() {
   const PORTFOLIO_FILTER_ALL = "__all__";
 
   return (
-    <div className="rounded-lg border p-3 space-y-3">
+    <CollapsibleSection title="Ticker Selection" defaultOpen>
       <AlertTickerSection />
 
       {!isRatio && (
@@ -586,7 +586,7 @@ function TickerControls() {
           )}
         </div>
       )}
-    </div>
+    </CollapsibleSection>
   );
 }
 
@@ -644,7 +644,7 @@ function AdvancedTimeframeSection() {
                 value={comparisonTimeframe}
                 onValueChange={setComparisonTimeframe}
               >
-                <SelectTrigger className="h-8 text-sm">
+                <SelectTrigger className="h-8 w-full text-sm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
