@@ -11,7 +11,9 @@ import {
   addAlertEtfFiltersAtom,
   addAlertExchangesAtom,
   addAlertIndustryFiltersAtom,
+  addAlertPortfolioFilterIdAtom,
 } from "@/lib/store/add-alert";
+import { usePortfoliosList } from "@/lib/hooks/usePortfolios";
 
 export type AssetOption = {
   symbol: string;
@@ -119,17 +121,27 @@ export function useFilteredAssetOptions(searchTerm: string) {
   const assetType = useAtomValue(addAlertAssetTypeAtom);
   const industryFilters = useAtomValue(addAlertIndustryFiltersAtom);
   const etfFilters = useAtomValue(addAlertEtfFiltersAtom);
+  const portfolioFilterId = useAtomValue(addAlertPortfolioFilterIdAtom);
   const metadataQuery = useFullStockMetadata();
+  const portfoliosQuery = usePortfoliosList();
 
   const options = useMemo(() => {
     const allItems = metadataQuery.data ?? [];
+    const selectedPortfolio = (portfoliosQuery.data ?? []).find(
+      (portfolio) => portfolio.portfolioId === portfolioFilterId
+    );
+    const allowedSymbols = selectedPortfolio
+      ? new Set(selectedPortfolio.tickers.map((ticker) => ticker.toUpperCase()))
+      : null;
     const filteredUniverse = applyAssetUniverseFilters(allItems, {
       exchanges,
       country,
       assetType,
       industry: industryFilters,
       etf: etfFilters,
-    });
+    }).filter((item) =>
+      allowedSymbols ? allowedSymbols.has(item.symbol.toUpperCase()) : true
+    );
     const normalizedSearch = searchTerm.trim().toLowerCase();
     const searchedItems =
       normalizedSearch.length === 0
@@ -154,11 +166,13 @@ export function useFilteredAssetOptions(searchTerm: string) {
     exchanges,
     industryFilters,
     metadataQuery.data,
+    portfolioFilterId,
+    portfoliosQuery.data,
     searchTerm,
   ]);
 
   return {
     options,
-    isLoading: metadataQuery.isLoading,
+    isLoading: metadataQuery.isLoading || portfoliosQuery.isLoading,
   };
 }

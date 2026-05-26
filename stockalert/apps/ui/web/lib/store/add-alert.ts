@@ -40,6 +40,7 @@ export const addAlertTicker1Atom = atom<string>("");
 export const addAlertTicker2Atom = atom<string>("");
 export const addAlertStockName1Atom = atom<string>("");
 export const addAlertStockName2Atom = atom<string>("");
+export const addAlertPortfolioFilterIdAtom = atom<string>("");
 
 // ─── Conditions ───────────────────────────────────────────────────────────────
 export const addAlertConditionsAtom = atom<ConditionEntry[]>([]);

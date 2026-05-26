@@ -10,6 +10,8 @@ import {
   ComboboxList,
 } from "@/components/ui/combobox";
 import { useFilteredAssetOptions } from "./useFilteredAssetOptions";
+import { useAtomValue } from "jotai";
+import { addAlertPortfolioFilterIdAtom } from "@/lib/store/add-alert";
 
 type AssetAutocompleteProps = {
   placeholder: string;
@@ -29,6 +31,7 @@ export function AssetAutocomplete({
   emptyMessage = "No matching assets found.",
 }: AssetAutocompleteProps) {
   const [searchTerm, setSearchTerm] = useState("");
+  const portfolioFilterId = useAtomValue(addAlertPortfolioFilterIdAtom);
   const { options, isLoading } = useFilteredAssetOptions(searchTerm);
 
   const selectedLabel = useMemo(() => {
@@ -68,7 +71,13 @@ export function AssetAutocomplete({
         showClear={Boolean(searchTerm)}
       />
       <ComboboxContent>
-        <ComboboxEmpty>{isLoading ? "Loading assets..." : emptyMessage}</ComboboxEmpty>
+        <ComboboxEmpty>
+          {isLoading
+            ? "Loading assets..."
+            : portfolioFilterId
+              ? "No matching assets found in the selected portfolio."
+              : emptyMessage}
+        </ComboboxEmpty>
         <ComboboxList>
           {options.map((option) => (
             <ComboboxItem key={option.symbol} value={option.symbol}>

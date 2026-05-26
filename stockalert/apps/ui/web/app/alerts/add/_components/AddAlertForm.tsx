@@ -10,7 +10,7 @@ import { useCreateAlert, useCreateAlertsBulk } from "@/lib/hooks/useAlerts";
 import type { CreateAlertInput } from "@/actions/alert-actions";
 import {
   getSymbolsByFilters,
-  countSymbolsByFilters,
+  type SymbolInfo,
 } from "@/actions/stock-database-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -89,7 +89,9 @@ import {
   addAlertFilteredSymbolCountAtom,
   addAlertBulkProgressAtom,
   addAlertPortfolioIdsAtom,
+  addAlertPortfolioFilterIdAtom,
 } from "@/lib/store/add-alert";
+import { usePortfoliosList } from "@/lib/hooks/usePortfolios";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -106,6 +108,18 @@ function parseBulkTickers(text: string): { ticker: string; stockName: string }[]
       return true;
     })
     .map((ticker) => ({ ticker, stockName: ticker }));
+}
+
+function filterSymbolsByPortfolio(
+  symbols: SymbolInfo[],
+  portfolioTickers: string[] | undefined
+) {
+  if (!portfolioTickers || portfolioTickers.length === 0) {
+    return portfolioTickers ? [] : symbols;
+  }
+
+  const allowedSymbols = new Set(portfolioTickers.map((ticker) => ticker.toUpperCase()));
+  return symbols.filter((symbol) => allowedSymbols.has(symbol.symbol.toUpperCase()));
 }
 
 // ─── CollapsibleSection ───────────────────────────────────────────────────────
@@ -209,9 +223,11 @@ function CompactSettings() {
   const setAssetType = useSetAtom(addAlertAssetTypeAtom);
   const industryFilters = useAtomValue(addAlertIndustryFiltersAtom);
   const etfFilters = useAtomValue(addAlertEtfFiltersAtom);
+  const portfolioFilterId = useAtomValue(addAlertPortfolioFilterIdAtom);
   const setFilteredSymbolCount = useSetAtom(addAlertFilteredSymbolCountAtom);
   const conditions = useAtomValue(addAlertConditionsAtom);
   const combinationLogic = useAtomValue(addAlertCombinationLogicAtom);
+  const { data: portfolios } = usePortfoliosList();
 
   const [symbolCount, setSymbolCount] = useState<number | null>(null);
   const [isCountingSymbols, setIsCountingSymbols] = useState(false);
@@ -221,7 +237,7 @@ function CompactSettings() {
     const fetchCount = async () => {
       setIsCountingSymbols(true);
       try {
-        const result = await countSymbolsByFilters({
+        const result = await getSymbolsByFilters({
           exchanges,
           country,
           assetType,
@@ -236,12 +252,29 @@ function CompactSettings() {
                 }
               : undefined,
         });
-        if (!cancelled && !result.error) {
-          setSymbolCount(result.count);
-          setFilteredSymbolCount(result.count);
+        if (!cancelled) {
+          if (result.error) {
+            setSymbolCount(0);
+            setFilteredSymbolCount(0);
+            return;
+          }
+
+          const selectedPortfolio = (portfolios ?? []).find(
+            (portfolio) => portfolio.portfolioId === portfolioFilterId
+          );
+          const filteredSymbols = filterSymbolsByPortfolio(
+            result.symbols,
+            selectedPortfolio?.tickers
+          );
+
+          setSymbolCount(filteredSymbols.length);
+          setFilteredSymbolCount(filteredSymbols.length);
         }
       } catch {
-        // silent
+        if (!cancelled) {
+          setSymbolCount(0);
+          setFilteredSymbolCount(0);
+        }
       } finally {
         if (!cancelled) setIsCountingSymbols(false);
       }
@@ -250,7 +283,16 @@ function CompactSettings() {
     return () => {
       cancelled = true;
     };
-  }, [exchanges, country, assetType, industryFilters, etfFilters, setFilteredSymbolCount]);
+  }, [
+    assetType,
+    country,
+    etfFilters,
+    exchanges,
+    industryFilters,
+    portfolioFilterId,
+    portfolios,
+    setFilteredSymbolCount,
+  ]);
 
   const namePreview =
     !name.trim() && conditions.length > 0
@@ -434,6 +476,15 @@ function TickerControls() {
   const bulkTickersText = useAtomValue(addAlertBulkTickersTextAtom);
   const setBulkTickersText = useSetAtom(addAlertBulkTickersTextAtom);
   const filteredSymbolCount = useAtomValue(addAlertFilteredSymbolCountAtom);
+  const portfolioFilterId = useAtomValue(addAlertPortfolioFilterIdAtom);
+  const setPortfolioFilterId = useSetAtom(addAlertPortfolioFilterIdAtom);
+  const { data: portfolios, isLoading: portfoliosLoading } = usePortfoliosList();
+
+  const portfolioList = portfolios ?? [];
+  const selectedPortfolio = portfolioList.find(
+    (portfolio) => portfolio.portfolioId === portfolioFilterId
+  );
+  const PORTFOLIO_FILTER_ALL = "__all__";
 
   return (
     <div className="rounded-lg border p-3 space-y-3">
@@ -441,6 +492,40 @@ function TickerControls() {
 
       {!isRatio && (
         <div className="space-y-3">
+          <Field>
+            <FieldLegend>Portfolio ticker filter</FieldLegend>
+            <FieldContent>
+              <Select
+                value={portfolioFilterId || PORTFOLIO_FILTER_ALL}
+                onValueChange={(value) =>
+                  setPortfolioFilterId(value === PORTFOLIO_FILTER_ALL ? "" : value)
+                }
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue
+                    placeholder={
+                      portfoliosLoading ? "Loading portfolios..." : "Filter by portfolio"
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={PORTFOLIO_FILTER_ALL}>All portfolios</SelectItem>
+                  {portfolioList.map((portfolio) => (
+                    <SelectItem key={portfolio.portfolioId} value={portfolio.portfolioId}>
+                      {portfolio.name} ({portfolio.tickers.length})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {selectedPortfolio ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Limiting ticker suggestions to {selectedPortfolio.tickers.length} holding(s)
+                  in {selectedPortfolio.name}.
+                </p>
+              ) : null}
+            </FieldContent>
+          </Field>
+
           <Field>
             <div className="flex items-center gap-2">
               <Checkbox
@@ -674,6 +759,7 @@ function RightConditionsPanel() {
 export function AddAlertForm() {
   const router = useRouter();
   const store = useStore();
+  const { data: portfolios } = usePortfoliosList();
   const createAlert = useCreateAlert();
   const createAlertsBulk = useCreateAlertsBulk();
   const setBulkProgress = useSetAtom(addAlertBulkProgressAtom);
@@ -796,6 +882,10 @@ export function AddAlertForm() {
     const industryFilters = store.get(addAlertIndustryFiltersAtom);
     const etfFilters = store.get(addAlertEtfFiltersAtom);
     const selectedPortfolioIds = store.get(addAlertPortfolioIdsAtom);
+    const portfolioFilterId = store.get(addAlertPortfolioFilterIdAtom);
+    const selectedPortfolio = (portfolios ?? []).find(
+      (portfolio) => portfolio.portfolioId === portfolioFilterId
+    );
 
     if (isRatio) {
       if (!ticker1.trim() || !ticker2.trim()) {
@@ -842,11 +932,15 @@ export function AddAlertForm() {
               }
             : undefined,
       });
-      if (result.error || result.symbols.length === 0) {
+      const filteredSymbols = result.error
+        ? []
+        : filterSymbolsByPortfolio(result.symbols, selectedPortfolio?.tickers);
+
+      if (result.error || filteredSymbols.length === 0) {
         toast.error(result.error || "No symbols found matching the filters.");
         return;
       }
-      const items = result.symbols.map((sym) => ({
+      const items = filteredSymbols.map((sym) => ({
         ticker: sym.symbol,
         // Avoid sending large `stockName` payloads from client -> server action.
         // Server action will fall back to `ticker` as stockName.
