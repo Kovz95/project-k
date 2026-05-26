@@ -1,23 +1,21 @@
 "use client";
 
 import * as React from "react";
+import { useState, useEffect } from "react";
 import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { ChevronDownIcon } from "lucide-react";
 import { useCreateAlert, useCreateAlertsBulk } from "@/lib/hooks/useAlerts";
 import type { CreateAlertInput } from "@/actions/alert-actions";
-import { getSymbolsByFilters } from "@/actions/stock-database-actions";
-import { Button } from "@/components/ui/button";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  getSymbolsByFilters,
+  countSymbolsByFilters,
+} from "@/actions/stock-database-actions";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Field,
-  FieldSet,
   FieldContent,
   FieldLegend,
 } from "@/components/ui/field";
@@ -32,19 +30,33 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { AlertBasicFields } from "./AlertBasicFields";
+import {
+  Combobox,
+  ComboboxChips,
+  ComboboxChip,
+  ComboboxChipsInput,
+  ComboboxContent,
+  ComboboxList,
+  ComboboxItem,
+  ComboboxEmpty,
+  useComboboxAnchor,
+} from "@/components/ui/combobox";
 import { AlertTickerSection } from "./AlertTickerSection";
-import { AlertConditionsSection } from "./AlertConditionsSection";
-import { IndicatorGuide } from "./IndicatorGuide";
 import { AlertIndustryFilters } from "./AlertIndustryFilters";
 import { AlertEtfFilters } from "./AlertEtfFilters";
+import { AlertPortfolioSection } from "./AlertPortfolioSection";
+import { ConditionBuilder } from "./ConditionBuilder";
+import { ConditionRow } from "./ConditionRow";
 import {
   buildConditionsStruct,
   buildMixedTimeframeParams,
   generateAlertNameFromConditions,
 } from "./types";
+import type { ConditionEntry, AssetType } from "./types";
+import { addStocksToPortfolio } from "@/actions/portfolio-actions";
 import { AlertTimeframeGroupsSection } from "./AlertTimeframeGroupsSection";
-import { TIMEFRAMES } from "./constants";
+import { TIMEFRAMES, EXCHANGES, COUNTRIES, COUNTRY_CODE_TO_NAME } from "./constants";
+import { cn } from "@/lib/utils";
 import {
   addAlertNameAtom,
   addAlertActionAtom,
@@ -74,7 +86,10 @@ import {
   addAlertApplyToFilteredAtom,
   addAlertFilteredSymbolCountAtom,
   addAlertBulkProgressAtom,
+  addAlertPortfolioIdsAtom,
 } from "@/lib/store/add-alert";
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function parseBulkTickers(text: string): { ticker: string; stockName: string }[] {
   const lines = text
@@ -91,307 +106,75 @@ function parseBulkTickers(text: string): { ticker: string; stockName: string }[]
     .map((ticker) => ({ ticker, stockName: ticker }));
 }
 
-// ─── BasicSettingsCard ────────────────────────────────────────────────────────
-function BasicSettingsCard() {
-  const name = useAtomValue(addAlertNameAtom);
-  const conditions = useAtomValue(addAlertConditionsAtom);
-  const combinationLogic = useAtomValue(addAlertCombinationLogicAtom);
+// ─── CollapsibleSection ───────────────────────────────────────────────────────
 
-  const namePreview =
-    !name.trim() && conditions.length > 0
-      ? generateAlertNameFromConditions(conditions, combinationLogic)
-      : "";
-
+function CollapsibleSection({
+  title,
+  badge,
+  children,
+  defaultOpen = false,
+}: {
+  title: string;
+  badge?: string;
+  children: React.ReactNode;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Basic settings</CardTitle>
-        <CardDescription>
-          Name, timeframe, exchange, country, and asset type.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <AlertBasicFields />
-        {namePreview && (
-          <div className="mt-3 rounded-lg border bg-muted/30 p-3">
-            <p className="text-xs text-muted-foreground">Auto-generated name preview:</p>
-            <p className="text-sm font-medium">{namePreview}</p>
-          </div>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-// ─── IndustryFiltersCard ──────────────────────────────────────────────────────
-function IndustryFiltersCard() {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Industry Filters</CardTitle>
-        <CardDescription>
-          Narrow symbols by RBICS classification (cascading).
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <AlertIndustryFilters />
-      </CardContent>
-    </Card>
-  );
-}
-
-// ─── EtfFiltersCard ───────────────────────────────────────────────────────────
-function EtfFiltersCard() {
-  const assetType = useAtomValue(addAlertAssetTypeAtom);
-  if (assetType !== "ETFs" && assetType !== "All") return null;
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>ETF Filters</CardTitle>
-        <CardDescription>
-          Narrow ETFs by issuer, asset class, focus, and niche.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <AlertEtfFilters />
-      </CardContent>
-    </Card>
-  );
-}
-
-// ─── TickerCard ───────────────────────────────────────────────────────────────
-function TickerCard() {
-  const isRatio = useAtomValue(addAlertIsRatioAtom);
-  const applyToFiltered = useAtomValue(addAlertApplyToFilteredAtom);
-  const setApplyToFiltered = useSetAtom(addAlertApplyToFilteredAtom);
-  const bulkMode = useAtomValue(addAlertBulkModeAtom);
-  const setBulkMode = useSetAtom(addAlertBulkModeAtom);
-  const bulkTickersText = useAtomValue(addAlertBulkTickersTextAtom);
-  const setBulkTickersText = useSetAtom(addAlertBulkTickersTextAtom);
-  const filteredSymbolCount = useAtomValue(addAlertFilteredSymbolCountAtom);
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Ticker / assets</CardTitle>
-        <CardDescription>Single symbol or ratio of two assets.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <AlertTickerSection />
-
-        {!isRatio && (
-          <div className="mt-4 space-y-4">
-            <Field>
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="apply-to-filtered"
-                  checked={applyToFiltered}
-                  onCheckedChange={(c) => {
-                    setApplyToFiltered(!!c);
-                    if (c) setBulkMode(false);
-                  }}
-                  disabled={filteredSymbolCount === 0}
-                />
-                <Label htmlFor="apply-to-filtered">
-                  Apply to ALL {filteredSymbolCount.toLocaleString()} filtered symbols
-                </Label>
-              </div>
-              {applyToFiltered && filteredSymbolCount > 100 && (
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Creating alerts for {filteredSymbolCount.toLocaleString()} symbols may take some time.
-                </p>
-              )}
-              {applyToFiltered && filteredSymbolCount > 500 && (
-                <p className="mt-1 text-sm text-destructive">
-                  WARNING: Creating {filteredSymbolCount.toLocaleString()} alerts may fail. Consider using more specific filters.
-                </p>
-              )}
-            </Field>
-
-            {!applyToFiltered && (
-              <Field>
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="bulk-mode"
-                    checked={bulkMode}
-                    onCheckedChange={(c) => setBulkMode(!!c)}
-                  />
-                  <Label htmlFor="bulk-mode">
-                    Create for multiple tickers (same conditions)
-                  </Label>
-                </div>
-                {bulkMode && (
-                  <FieldContent className="mt-2">
-                    <Textarea
-                      placeholder="Enter tickers, one per line or comma-separated (e.g. AAPL, MSFT, GOOGL)"
-                      value={bulkTickersText}
-                      onChange={(e) => setBulkTickersText(e.target.value)}
-                      rows={4}
-                      className="font-mono text-sm"
-                    />
-                  </FieldContent>
-                )}
-              </Field>
-            )}
-          </div>
-        )}
-
-        <div className="mt-4 rounded-lg border bg-muted/30 p-3">
-          <p className="text-xs text-muted-foreground">
-            Smart duplicate detection: allows multiple alerts for the same stock with the same conditions if they have different names.
-          </p>
+    <div className="rounded-lg border overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-center justify-between px-3 py-2 text-sm font-medium hover:bg-muted/50 transition-colors"
+      >
+        <span>{title}</span>
+        <div className="flex items-center gap-2">
+          {badge && (
+            <Badge variant="secondary" className="text-xs">
+              {badge}
+            </Badge>
+          )}
+          <ChevronDownIcon
+            className={cn("size-4 transition-transform", open && "rotate-180")}
+          />
         </div>
-      </CardContent>
-    </Card>
+      </button>
+      {open && <div className="px-3 pb-3 pt-2 space-y-3">{children}</div>}
+    </div>
   );
 }
 
-// ─── ConditionsCard ───────────────────────────────────────────────────────────
-function ConditionsCard() {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Conditions</CardTitle>
-        <CardDescription>
-          Add one or more conditions; combine with AND or OR.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <AlertConditionsSection />
-      </CardContent>
-    </Card>
+// ─── useActiveFilterCount ─────────────────────────────────────────────────────
+
+function useActiveFilterCount() {
+  const industryFilters = useAtomValue(addAlertIndustryFiltersAtom);
+  const etfFilters = useAtomValue(addAlertEtfFiltersAtom);
+  const industryActive = Object.values(industryFilters).some(
+    (arr) => (arr as string[]).length > 0
   );
+  const etfActive = Object.values(etfFilters).some(
+    (arr) => (arr as string[]).length > 0
+  );
+  return (industryActive ? 1 : 0) + (etfActive ? 1 : 0);
 }
 
-// ─── TimeframeOptionsCard ─────────────────────────────────────────────────────
-function TimeframeOptionsCard() {
-  const timeframe = useAtomValue(addAlertTimeframeAtom);
-  const setTimeframe = useSetAtom(addAlertTimeframeAtom);
-  const enableMultiTimeframe = useAtomValue(addAlertEnableMultiTimeframeAtom);
-  const setEnableMultiTimeframe = useSetAtom(addAlertEnableMultiTimeframeAtom);
-  const comparisonTimeframe = useAtomValue(addAlertComparisonTimeframeAtom);
-  const setComparisonTimeframe = useSetAtom(addAlertComparisonTimeframeAtom);
-  const enableMixedTimeframe = useAtomValue(addAlertEnableMixedTimeframeAtom);
-  const setEnableMixedTimeframe = useSetAtom(addAlertEnableMixedTimeframeAtom);
+// ─── BulkProgressDisplay ─────────────────────────────────────────────────────
 
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Timeframe Options</CardTitle>
-        <CardDescription>
-          Multi-timeframe comparison and mixed timeframe conditions.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <Field>
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="multi-timeframe"
-              checked={enableMultiTimeframe}
-              onCheckedChange={(c) => setEnableMultiTimeframe(!!c)}
-            />
-            <Label htmlFor="multi-timeframe">Enable Multi-Timeframe Comparison</Label>
-          </div>
-        </Field>
-
-        {enableMultiTimeframe && (
-          <div className="space-y-3 ml-6">
-            <Field>
-              <FieldLegend>Primary timeframe</FieldLegend>
-              <FieldContent>
-                <Select value={timeframe} onValueChange={setTimeframe}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {TIMEFRAMES.map((tf) => (
-                      <SelectItem key={tf.value} value={tf.value}>
-                        {tf.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </FieldContent>
-            </Field>
-            <Field>
-              <FieldLegend>Comparison timeframe</FieldLegend>
-              <FieldContent>
-                <Select value={comparisonTimeframe} onValueChange={setComparisonTimeframe}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {TIMEFRAMES.map((tf) => (
-                      <SelectItem key={tf.value} value={tf.value}>
-                        {tf.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </FieldContent>
-            </Field>
-            {timeframe === comparisonTimeframe && (
-              <p className="text-sm text-destructive">
-                Primary and comparison timeframes are the same. Select different timeframes for meaningful comparison.
-              </p>
-            )}
-            <div className="rounded-lg border bg-muted/30 p-3">
-              <p className="text-xs text-muted-foreground">
-                Use <code className="text-xs">Close[-1]</code> for primary timeframe and{" "}
-                <code className="text-xs">Close_{comparisonTimeframe}[-1]</code> for comparison timeframe in your conditions.
-              </p>
-            </div>
-          </div>
-        )}
-
-        <Field>
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="mixed-timeframe"
-              checked={enableMixedTimeframe}
-              onCheckedChange={(c) => setEnableMixedTimeframe(!!c)}
-            />
-            <Label htmlFor="mixed-timeframe">Enable Mixed Timeframe Conditions</Label>
-          </div>
-        </Field>
-
-        {enableMixedTimeframe && (
-          <div className="ml-6 rounded-lg border bg-muted/30 p-3 space-y-2">
-            <p className="text-xs text-muted-foreground">
-              Mix indicators from different timeframes in your conditions. Examples:
-            </p>
-            <ul className="text-xs text-muted-foreground list-disc ml-4 space-y-1">
-              <li><code>rsi(14)[-1] &lt; 30</code> (daily RSI)</li>
-              <li><code>sma(50)_weekly[-1] &gt; sma(200)_weekly[-1]</code> (weekly MA cross)</li>
-              <li><code>Close[-1] &gt; sma(20)[-1] AND Close_weekly[-1] &gt; sma(50)_weekly[-1]</code></li>
-            </ul>
-            <p className="text-xs text-muted-foreground">
-              Enter mixed timeframe expressions in the condition builder using the &quot;Custom expression&quot; category.
-            </p>
-          </div>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-// ─── BulkProgressDisplay ──────────────────────────────────────────────────────
 function BulkProgressDisplay() {
   const bulkProgress = useAtomValue(addAlertBulkProgressAtom);
   if (!bulkProgress) return null;
   return (
-    <div className="mt-3 rounded-lg border p-4">
-      <div className="flex items-center gap-3">
+    <div className="rounded-lg border p-3">
+      <div className="flex items-center gap-2">
         <span className="text-sm font-medium">
           {bulkProgress.creating ? "Creating alerts..." : "Bulk creation complete"}
         </span>
         {bulkProgress.creating && (
-          <Badge variant="secondary">Processing {bulkProgress.total} alerts</Badge>
+          <Badge variant="secondary">Processing {bulkProgress.total}</Badge>
         )}
       </div>
       {!bulkProgress.creating && (
-        <div className="mt-2 flex gap-3">
+        <div className="mt-2 flex flex-wrap gap-2">
           {bulkProgress.created > 0 && (
             <Badge variant="default">{bulkProgress.created} created</Badge>
           )}
@@ -407,7 +190,485 @@ function BulkProgressDisplay() {
   );
 }
 
+// ─── CompactSettings ─────────────────────────────────────────────────────────
+
+function CompactSettings() {
+  const name = useAtomValue(addAlertNameAtom);
+  const setName = useSetAtom(addAlertNameAtom);
+  const action = useAtomValue(addAlertActionAtom);
+  const setAction = useSetAtom(addAlertActionAtom);
+  const timeframe = useAtomValue(addAlertTimeframeAtom);
+  const setTimeframe = useSetAtom(addAlertTimeframeAtom);
+  const exchanges = useAtomValue(addAlertExchangesAtom);
+  const setExchanges = useSetAtom(addAlertExchangesAtom);
+  const country = useAtomValue(addAlertCountryAtom);
+  const setCountry = useSetAtom(addAlertCountryAtom);
+  const assetType = useAtomValue(addAlertAssetTypeAtom);
+  const setAssetType = useSetAtom(addAlertAssetTypeAtom);
+  const industryFilters = useAtomValue(addAlertIndustryFiltersAtom);
+  const etfFilters = useAtomValue(addAlertEtfFiltersAtom);
+  const setFilteredSymbolCount = useSetAtom(addAlertFilteredSymbolCountAtom);
+  const conditions = useAtomValue(addAlertConditionsAtom);
+  const combinationLogic = useAtomValue(addAlertCombinationLogicAtom);
+
+  const [symbolCount, setSymbolCount] = useState<number | null>(null);
+  const [isCountingSymbols, setIsCountingSymbols] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchCount = async () => {
+      setIsCountingSymbols(true);
+      try {
+        const result = await countSymbolsByFilters({
+          exchanges,
+          country,
+          assetType,
+          industry: industryFilters,
+          etf:
+            assetType !== "Stocks"
+              ? {
+                  etfIssuers: etfFilters.etfIssuers,
+                  assetClasses: etfFilters.assetClasses,
+                  etfFocuses: etfFilters.etfFocuses,
+                  etfNiches: etfFilters.etfNiches,
+                }
+              : undefined,
+        });
+        if (!cancelled && !result.error) {
+          setSymbolCount(result.count);
+          setFilteredSymbolCount(result.count);
+        }
+      } catch {
+        // silent
+      } finally {
+        if (!cancelled) setIsCountingSymbols(false);
+      }
+    };
+    fetchCount();
+    return () => {
+      cancelled = true;
+    };
+  }, [exchanges, country, assetType, industryFilters, etfFilters, setFilteredSymbolCount]);
+
+  const namePreview =
+    !name.trim() && conditions.length > 0
+      ? generateAlertNameFromConditions(conditions, combinationLogic)
+      : "";
+
+  const exchangeAnchor = useComboboxAnchor();
+
+  return (
+    <div className="rounded-lg border p-3 space-y-3">
+      {/* Alert name */}
+      <div className="space-y-1">
+        <label className="text-xs font-medium text-muted-foreground">
+          Alert name
+        </label>
+        <Input
+          placeholder="e.g. AAPL Price Alert"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className="h-8 text-sm"
+        />
+        {namePreview && (
+          <p className="text-xs text-muted-foreground truncate">
+            Auto: {namePreview}
+          </p>
+        )}
+      </div>
+
+      {/* Buy/Sell toggle */}
+      <div className="space-y-1">
+        <label className="text-xs font-medium text-muted-foreground">
+          Action
+        </label>
+        <div className="flex rounded-md border overflow-hidden text-sm">
+          <button
+            type="button"
+            onClick={() => setAction("Buy")}
+            className={cn(
+              "flex-1 px-3 py-1.5 transition-colors",
+              action === "Buy"
+                ? "bg-primary text-primary-foreground"
+                : "hover:bg-muted/50"
+            )}
+          >
+            Buy
+          </button>
+          <button
+            type="button"
+            onClick={() => setAction("Sell")}
+            className={cn(
+              "flex-1 px-3 py-1.5 transition-colors",
+              action === "Sell"
+                ? "bg-primary text-primary-foreground"
+                : "hover:bg-muted/50"
+            )}
+          >
+            Sell
+          </button>
+        </div>
+      </div>
+
+      {/* Timeframe */}
+      <div className="space-y-1">
+        <label className="text-xs font-medium text-muted-foreground">
+          Timeframe
+        </label>
+        <Select value={timeframe} onValueChange={setTimeframe}>
+          <SelectTrigger className="h-8 text-sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {TIMEFRAMES.map((tf) => (
+              <SelectItem key={tf.value} value={tf.value}>
+                {tf.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      {/* Exchanges */}
+      <div className="space-y-1">
+        <label className="text-xs font-medium text-muted-foreground">
+          Exchange(s)
+        </label>
+        <Combobox
+          value={exchanges}
+          onValueChange={(v) => {
+            if (Array.isArray(v)) setExchanges(v);
+            else if (v) setExchanges([v]);
+            else setExchanges([]);
+          }}
+          items={EXCHANGES.map((ex) => ({ value: ex, label: ex }))}
+          multiple
+        >
+          <ComboboxChips ref={exchangeAnchor}>
+            {exchanges.map((ex) => (
+              <ComboboxChip key={ex}>{ex}</ComboboxChip>
+            ))}
+            <ComboboxChipsInput placeholder="Select exchanges..." />
+          </ComboboxChips>
+          <ComboboxContent anchor={exchangeAnchor.current}>
+            <ComboboxList>
+              {EXCHANGES.map((ex) => (
+                <ComboboxItem key={ex} value={ex}>
+                  {ex}
+                </ComboboxItem>
+              ))}
+              <ComboboxEmpty>No exchanges found</ComboboxEmpty>
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+      </div>
+
+      {/* Country */}
+      <div className="space-y-1">
+        <label className="text-xs font-medium text-muted-foreground">
+          Country
+        </label>
+        <Select value={country} onValueChange={setCountry}>
+          <SelectTrigger className="h-8 text-sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {COUNTRIES.map((code) => (
+              <SelectItem key={code} value={code}>
+                {COUNTRY_CODE_TO_NAME[code] ?? code} ({code})
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      {/* Asset type */}
+      <div className="space-y-1">
+        <label className="text-xs font-medium text-muted-foreground">
+          Asset type
+        </label>
+        <Select
+          value={assetType}
+          onValueChange={(v) => setAssetType(v as AssetType)}
+        >
+          <SelectTrigger className="h-8 text-sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="All">All</SelectItem>
+            <SelectItem value="Stocks">Stocks</SelectItem>
+            <SelectItem value="ETFs">ETFs</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {/* Symbol count */}
+      {symbolCount !== null && (
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-muted-foreground">Symbols:</span>
+          {isCountingSymbols ? (
+            <Badge variant="secondary" className="text-xs">
+              Loading...
+            </Badge>
+          ) : (
+            <Badge variant="default" className="font-mono text-xs">
+              {symbolCount.toLocaleString()}
+            </Badge>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── TickerControls ───────────────────────────────────────────────────────────
+
+function TickerControls() {
+  const isRatio = useAtomValue(addAlertIsRatioAtom);
+  const applyToFiltered = useAtomValue(addAlertApplyToFilteredAtom);
+  const setApplyToFiltered = useSetAtom(addAlertApplyToFilteredAtom);
+  const bulkMode = useAtomValue(addAlertBulkModeAtom);
+  const setBulkMode = useSetAtom(addAlertBulkModeAtom);
+  const bulkTickersText = useAtomValue(addAlertBulkTickersTextAtom);
+  const setBulkTickersText = useSetAtom(addAlertBulkTickersTextAtom);
+  const filteredSymbolCount = useAtomValue(addAlertFilteredSymbolCountAtom);
+
+  return (
+    <div className="rounded-lg border p-3 space-y-3">
+      <AlertTickerSection />
+
+      {!isRatio && (
+        <div className="space-y-3">
+          <Field>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="apply-to-filtered"
+                checked={applyToFiltered}
+                onCheckedChange={(c) => {
+                  setApplyToFiltered(!!c);
+                  if (c) setBulkMode(false);
+                }}
+                disabled={filteredSymbolCount === 0}
+              />
+              <Label
+                htmlFor="apply-to-filtered"
+                className="text-sm leading-tight"
+              >
+                Apply to ALL {filteredSymbolCount.toLocaleString()} filtered
+                symbols
+              </Label>
+            </div>
+            {applyToFiltered && filteredSymbolCount > 100 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Creating {filteredSymbolCount.toLocaleString()} alerts may take
+                some time.
+              </p>
+            )}
+            {applyToFiltered && filteredSymbolCount > 500 && (
+              <p className="mt-1 text-xs text-destructive">
+                WARNING: {filteredSymbolCount.toLocaleString()} alerts may fail.
+                Use more specific filters.
+              </p>
+            )}
+          </Field>
+
+          {!applyToFiltered && (
+            <Field>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="bulk-mode"
+                  checked={bulkMode}
+                  onCheckedChange={(c) => setBulkMode(!!c)}
+                />
+                <Label htmlFor="bulk-mode" className="text-sm leading-tight">
+                  Multiple tickers (same conditions)
+                </Label>
+              </div>
+              {bulkMode && (
+                <FieldContent className="mt-2">
+                  <Textarea
+                    placeholder="AAPL, MSFT, GOOGL"
+                    value={bulkTickersText}
+                    onChange={(e) => setBulkTickersText(e.target.value)}
+                    rows={3}
+                    className="font-mono text-sm"
+                  />
+                </FieldContent>
+              )}
+            </Field>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── FiltersSection ───────────────────────────────────────────────────────────
+
+function FiltersSection() {
+  const assetType = useAtomValue(addAlertAssetTypeAtom);
+  const activeCount = useActiveFilterCount();
+
+  return (
+    <CollapsibleSection
+      title="Filters"
+      badge={activeCount > 0 ? `${activeCount} active` : undefined}
+    >
+      {(assetType === "All" || assetType === "Stocks") && (
+        <AlertIndustryFilters />
+      )}
+      {(assetType === "All" || assetType === "ETFs") && <AlertEtfFilters />}
+    </CollapsibleSection>
+  );
+}
+
+// ─── AdvancedTimeframeSection ─────────────────────────────────────────────────
+
+function AdvancedTimeframeSection() {
+  const enableMultiTimeframe = useAtomValue(addAlertEnableMultiTimeframeAtom);
+  const setEnableMultiTimeframe = useSetAtom(addAlertEnableMultiTimeframeAtom);
+  const timeframe = useAtomValue(addAlertTimeframeAtom);
+  const comparisonTimeframe = useAtomValue(addAlertComparisonTimeframeAtom);
+  const setComparisonTimeframe = useSetAtom(addAlertComparisonTimeframeAtom);
+  const enableMixedTimeframe = useAtomValue(addAlertEnableMixedTimeframeAtom);
+  const setEnableMixedTimeframe = useSetAtom(addAlertEnableMixedTimeframeAtom);
+
+  return (
+    <CollapsibleSection title="Advanced Timeframe">
+      <Field>
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="multi-timeframe"
+            checked={enableMultiTimeframe}
+            onCheckedChange={(c) => setEnableMultiTimeframe(!!c)}
+          />
+          <Label htmlFor="multi-timeframe" className="text-sm">
+            Multi-Timeframe Comparison
+          </Label>
+        </div>
+      </Field>
+
+      {enableMultiTimeframe && (
+        <div className="space-y-3 ml-5">
+          <Field>
+            <FieldLegend>Comparison timeframe</FieldLegend>
+            <FieldContent>
+              <Select
+                value={comparisonTimeframe}
+                onValueChange={setComparisonTimeframe}
+              >
+                <SelectTrigger className="h-8 text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {TIMEFRAMES.map((tf) => (
+                    <SelectItem key={tf.value} value={tf.value}>
+                      {tf.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FieldContent>
+          </Field>
+          {timeframe === comparisonTimeframe && (
+            <p className="text-xs text-destructive">
+              Primary and comparison timeframes are the same.
+            </p>
+          )}
+          <p className="text-xs text-muted-foreground">
+            Use <code className="text-xs">Close[-1]</code> for primary and{" "}
+            <code className="text-xs">Close_{comparisonTimeframe}[-1]</code>{" "}
+            for comparison.
+          </p>
+        </div>
+      )}
+
+      <Field>
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="mixed-timeframe"
+            checked={enableMixedTimeframe}
+            onCheckedChange={(c) => setEnableMixedTimeframe(!!c)}
+          />
+          <Label htmlFor="mixed-timeframe" className="text-sm">
+            Mixed Timeframe Conditions
+          </Label>
+        </div>
+        {enableMixedTimeframe && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            Define per-timeframe conditions in the right panel.
+          </p>
+        )}
+      </Field>
+    </CollapsibleSection>
+  );
+}
+
+// ─── RightConditionsPanel ─────────────────────────────────────────────────────
+
+function RightConditionsPanel() {
+  const enableMixedTimeframe = useAtomValue(addAlertEnableMixedTimeframeAtom);
+  const conditions = useAtomValue(addAlertConditionsAtom);
+  const setConditions = useSetAtom(addAlertConditionsAtom);
+  const combinationLogic = useAtomValue(addAlertCombinationLogicAtom);
+  const setCombinationLogic = useSetAtom(addAlertCombinationLogicAtom);
+
+  const handleAdd = (entry: ConditionEntry) =>
+    setConditions([...conditions, entry]);
+  const handleRemove = (id: string) =>
+    setConditions(conditions.filter((c) => c.id !== id));
+
+  if (enableMixedTimeframe) {
+    return (
+      <div className="rounded-lg border p-4">
+        <AlertTimeframeGroupsSection />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* AND/OR combination logic */}
+      <div className="rounded-lg border p-3 flex items-center gap-3">
+        <span className="text-sm font-medium">Combine conditions with</span>
+        <Select
+          value={combinationLogic}
+          onValueChange={(v) => setCombinationLogic(v as "AND" | "OR")}
+        >
+          <SelectTrigger className="w-24 h-8 text-sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="AND">AND</SelectItem>
+            <SelectItem value="OR">OR</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {/* Condition builder (search-first) */}
+      <ConditionBuilder onAdd={handleAdd} />
+
+      {/* Added conditions list */}
+      {conditions.length > 0 && (
+        <div className="rounded-lg border p-3 space-y-2">
+          <p className="text-sm font-medium text-muted-foreground">
+            Conditions ({conditions.length})
+          </p>
+          {conditions.map((entry) => (
+            <ConditionRow
+              key={entry.id}
+              entry={entry}
+              onRemove={() => handleRemove(entry.id)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── AddAlertForm ─────────────────────────────────────────────────────────────
+
 export function AddAlertForm() {
   const router = useRouter();
   const store = useStore();
@@ -427,7 +688,25 @@ export function AddAlertForm() {
   // Keep each Server Action request comfortably under Next's default 1MB body limit.
   const BULK_CREATE_BATCH_SIZE = 300;
 
-  const buildSharedPayload = (): Omit<CreateAlertInput, "name" | "stockName" | "ticker"> => {
+  const addTickersToPortfolios = async (
+    portfolioIds: string[],
+    tickers: string[]
+  ) => {
+    if (portfolioIds.length === 0 || tickers.length === 0) return;
+    try {
+      await Promise.all(
+        portfolioIds.map((id) => addStocksToPortfolio(id, tickers))
+      );
+      toast.success(`Ticker(s) added to ${portfolioIds.length} portfolio(s).`);
+    } catch {
+      toast.warning("Alert created but failed to add to portfolio(s).");
+    }
+  };
+
+  const buildSharedPayload = (): Omit<
+    CreateAlertInput,
+    "name" | "stockName" | "ticker"
+  > => {
     const conditions = store.get(addAlertConditionsAtom);
     const combinationLogic = store.get(addAlertCombinationLogicAtom);
     const action = store.get(addAlertActionAtom);
@@ -462,7 +741,8 @@ export function AddAlertForm() {
     if (enableMixedTimeframe && tfGroups.length > 0) {
       base.mixedTimeframeParams = buildMixedTimeframeParams(tfGroups, igl);
     } else if (Object.keys(conditionsStruct).length > 0) {
-      base.conditions = conditionsStruct as unknown as CreateAlertInput["conditions"];
+      base.conditions =
+        conditionsStruct as unknown as CreateAlertInput["conditions"];
     }
 
     return base;
@@ -487,6 +767,7 @@ export function AddAlertForm() {
     const assetType = store.get(addAlertAssetTypeAtom);
     const industryFilters = store.get(addAlertIndustryFiltersAtom);
     const etfFilters = store.get(addAlertEtfFiltersAtom);
+    const selectedPortfolioIds = store.get(addAlertPortfolioIdsAtom);
 
     if (isRatio) {
       if (!ticker1.trim() || !ticker2.trim()) {
@@ -562,7 +843,10 @@ export function AddAlertForm() {
       try {
         for (let i = 0; i < items.length; i += BULK_CREATE_BATCH_SIZE) {
           const batchItems = items.slice(i, i + BULK_CREATE_BATCH_SIZE);
-          const res = await createAlertsBulk.mutateAsync({ shared, items: batchItems });
+          const res = await createAlertsBulk.mutateAsync({
+            shared,
+            items: batchItems,
+          });
 
           createdTotal += res.created;
           failedTotal += res.failed;
@@ -586,12 +870,22 @@ export function AddAlertForm() {
         });
 
         if (createdTotal > 0) toast.success(`Created ${createdTotal} alert(s).`);
-        if (failedTotal > 0) toast.error(`Failed to create ${failedTotal} alert(s).`);
-        if (allErrors.length > 0) allErrors.slice(0, 3).forEach((err) => toast.error(err));
-        if (createdTotal > 0) router.push("/alerts");
+        if (failedTotal > 0)
+          toast.error(`Failed to create ${failedTotal} alert(s).`);
+        if (allErrors.length > 0)
+          allErrors.slice(0, 3).forEach((err) => toast.error(err));
+        if (createdTotal > 0) {
+          await addTickersToPortfolios(
+            selectedPortfolioIds,
+            items.map((item) => item.ticker)
+          );
+          router.push("/alerts");
+        }
       } catch (err) {
         setBulkProgress(null);
-        toast.error(err instanceof Error ? err.message : "Bulk create failed.");
+        toast.error(
+          err instanceof Error ? err.message : "Bulk create failed."
+        );
       }
       return;
     }
@@ -599,7 +893,9 @@ export function AddAlertForm() {
     if (bulkModeVal && bulkTickersTextVal.trim()) {
       const items = parseBulkTickers(bulkTickersTextVal);
       if (items.length === 0) {
-        toast.error("Enter at least one ticker (one per line or comma-separated).");
+        toast.error(
+          "Enter at least one ticker (one per line or comma-separated)."
+        );
         return;
       }
       const nameTemplate = name.trim() || undefined;
@@ -626,7 +922,10 @@ export function AddAlertForm() {
       try {
         for (let i = 0; i < bulkItems.length; i += BULK_CREATE_BATCH_SIZE) {
           const batchItems = bulkItems.slice(i, i + BULK_CREATE_BATCH_SIZE);
-          const res = await createAlertsBulk.mutateAsync({ shared, items: batchItems });
+          const res = await createAlertsBulk.mutateAsync({
+            shared,
+            items: batchItems,
+          });
 
           createdTotal += res.created;
           failedTotal += res.failed;
@@ -650,12 +949,22 @@ export function AddAlertForm() {
         });
 
         if (createdTotal > 0) toast.success(`Created ${createdTotal} alert(s).`);
-        if (failedTotal > 0) toast.error(`Failed to create ${failedTotal} alert(s).`);
-        if (allErrors.length > 0) allErrors.slice(0, 3).forEach((err) => toast.error(err));
-        if (createdTotal > 0) router.push("/alerts");
+        if (failedTotal > 0)
+          toast.error(`Failed to create ${failedTotal} alert(s).`);
+        if (allErrors.length > 0)
+          allErrors.slice(0, 3).forEach((err) => toast.error(err));
+        if (createdTotal > 0) {
+          await addTickersToPortfolios(
+            selectedPortfolioIds,
+            bulkItems.map((item) => item.ticker)
+          );
+          router.push("/alerts");
+        }
       } catch (err) {
         setBulkProgress(null);
-        toast.error(err instanceof Error ? err.message : "Bulk create failed.");
+        toast.error(
+          err instanceof Error ? err.message : "Bulk create failed."
+        );
       }
       return;
     }
@@ -664,99 +973,110 @@ export function AddAlertForm() {
       const alertName =
         name.trim() ||
         `${stockName1 || ticker1}/${stockName2 || ticker2} Ratio Alert`;
-      const alertStockName = `${stockName1 || ticker1}/${stockName2 || ticker2}`;
-      createAlert.mutate(
-        {
+      const alertStockName = `${stockName1 || ticker1}/${
+        stockName2 || ticker2
+      }`;
+      try {
+        const data = await createAlert.mutateAsync({
           ...shared,
           name: alertName,
           stockName: alertStockName,
           ticker: ticker1,
           ticker1,
           ticker2,
-        } as CreateAlertInput,
-        {
-          onSuccess: (data) => {
-            if (data) {
-              toast.success("Ratio alert created successfully.");
-              router.push("/alerts");
-            } else toast.error("Failed to create alert.");
-          },
-          onError: (err) => {
-            toast.error(err.message ?? "Failed to create alert.");
-          },
+        } as CreateAlertInput);
+        if (data) {
+          toast.success("Ratio alert created successfully.");
+          await addTickersToPortfolios(selectedPortfolioIds, [ticker1, ticker2]);
+          router.push("/alerts");
+        } else {
+          toast.error("Failed to create alert.");
         }
-      );
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Failed to create alert."
+        );
+      }
     } else {
       const alertName =
         name.trim() ||
         (stockName.trim() ? `${stockName.trim()} Alert` : "New Alert");
       const alertStockName = stockName.trim() || ticker.trim() || "Unknown";
-      createAlert.mutate(
-        {
+      try {
+        const data = await createAlert.mutateAsync({
           ...shared,
           name: alertName,
           stockName: alertStockName,
           ticker: ticker.trim(),
-        } as CreateAlertInput,
-        {
-          onSuccess: (data) => {
-            if (data) {
-              toast.success("Alert created successfully.");
-              router.push("/alerts");
-            } else toast.error("Failed to create alert.");
-          },
-          onError: (err) => {
-            toast.error(err.message ?? "Failed to create alert.");
-          },
+        } as CreateAlertInput);
+        if (data) {
+          toast.success("Alert created successfully.");
+          await addTickersToPortfolios(selectedPortfolioIds, [ticker.trim()]);
+          router.push("/alerts");
+        } else {
+          toast.error("Failed to create alert.");
         }
-      );
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Failed to create alert."
+        );
+      }
     }
   };
 
   return (
-    <div className="space-y-8">
-      <form onSubmit={handleSubmit}>
-        <FieldSet className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <BasicSettingsCard />
-          <IndustryFiltersCard />
-          <EtfFiltersCard />
-          <TickerCard />
-          <ConditionsCard />
-          <TimeframeOptionsCard />
-        </FieldSet>
-        {enableMixedTimeframe && (
-          <div className="mt-4">
-            <AlertTimeframeGroupsSection />
+    <form onSubmit={handleSubmit}>
+      <div className="flex gap-6 items-start">
+        {/* ── Left: sticky settings panel ── */}
+        <div className="w-72 xl:w-80 shrink-0 sticky top-4 max-h-[calc(100vh-5rem)] flex flex-col gap-2">
+          {/* Scrollable settings */}
+          <div className="flex-1 overflow-y-auto min-h-0 space-y-2 pr-1">
+            <CompactSettings />
+            <TickerControls />
+            <FiltersSection />
+            <AdvancedTimeframeSection />
+            <CollapsibleSection title="Portfolios">
+              <AlertPortfolioSection />
+            </CollapsibleSection>
           </div>
-        )}
 
-        <BulkProgressDisplay />
-
-        <div className="flex flex-wrap gap-3 mt-3">
-          <Button type="submit" disabled={isPending || mixedTimeframeInvalid}>
-            {isPending
-              ? "Creating..."
-              : bulkMode && bulkTickersText.trim()
-                ? "Create alerts"
-                : "Add alert"}
-          </Button>
-          {mixedTimeframeInvalid && (
-            <p className="text-xs text-destructive self-center">
-              {tfGroups.length === 0
-                ? "Add at least one timeframe group."
-                : "Each timeframe group needs at least one condition."}
-            </p>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => router.push("/alerts")}
-          >
-            Cancel
-          </Button>
+          {/* Always-visible submit area */}
+          <div className="shrink-0 border-t pt-2 space-y-2">
+            <BulkProgressDisplay />
+            {mixedTimeframeInvalid && (
+              <p className="text-xs text-destructive">
+                {tfGroups.length === 0
+                  ? "Add at least one timeframe group."
+                  : "Each timeframe group needs at least one condition."}
+              </p>
+            )}
+            <Button
+              type="submit"
+              disabled={isPending || mixedTimeframeInvalid}
+              className="w-full"
+            >
+              {isPending
+                ? "Creating..."
+                : bulkMode && bulkTickersText.trim()
+                  ? "Create alerts"
+                  : "Add alert"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              onClick={() => router.push("/alerts")}
+            >
+              Cancel
+            </Button>
+          </div>
         </div>
-      </form>
-      <IndicatorGuide />
-    </div>
+
+        {/* ── Right: conditions panel ── */}
+        <div className="flex-1 min-w-0">
+          <RightConditionsPanel />
+        </div>
+      </div>
+    </form>
   );
 }

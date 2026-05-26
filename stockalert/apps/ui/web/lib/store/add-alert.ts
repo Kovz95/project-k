@@ -59,3 +59,6 @@ export const addAlertBulkTickersTextAtom = atom<string>("");
 export const addAlertApplyToFilteredAtom = atom<boolean>(false);
 export const addAlertFilteredSymbolCountAtom = atom<number>(0);
 export const addAlertBulkProgressAtom = atom<BulkProgress | null>(null);
+
+// ─── Portfolio assignment ─────────────────────────────────────────────────────
+export const addAlertPortfolioIdsAtom = atom<string[]>([]);
