@@ -23,11 +23,8 @@ import {
   addAlertTicker2Atom,
   addAlertStockName1Atom,
   addAlertStockName2Atom,
-  addAlertAdjustmentMethodAtom,
 } from "@/lib/store/add-alert";
 import { AssetAutocomplete } from "./AssetAutocomplete";
-
-const ADJUSTMENT_METHODS = ["None", "split", "dividend"] as const;
 
 export function AlertTickerSection() {
   const isRatio = useAtomValue(addAlertIsRatioAtom);
@@ -44,8 +41,6 @@ export function AlertTickerSection() {
   const setStockName1 = useSetAtom(addAlertStockName1Atom);
   const stockName2 = useAtomValue(addAlertStockName2Atom);
   const setStockName2 = useSetAtom(addAlertStockName2Atom);
-  const adjustmentMethod = useAtomValue(addAlertAdjustmentMethodAtom);
-  const setAdjustmentMethod = useSetAtom(addAlertAdjustmentMethodAtom);
 
   return (
     <FieldGroup>
@@ -112,26 +107,6 @@ export function AlertTickerSection() {
                   setStockName2(name);
                 }}
               />
-            </FieldContent>
-          </Field>
-          <Field>
-            <FieldLegend>Adjustment method (futures/ratio)</FieldLegend>
-            <FieldContent>
-              <Select
-                value={adjustmentMethod || "None"}
-                onValueChange={setAdjustmentMethod}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ADJUSTMENT_METHODS.map((m) => (
-                    <SelectItem key={m} value={m}>
-                      {m}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
             </FieldContent>
           </Field>
         </>

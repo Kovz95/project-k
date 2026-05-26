@@ -221,7 +221,7 @@ export type CreateAlertInput = Partial<CreateAlertRequest> & {
   country: string;
   ratio: string;
   isRatio: boolean;
-  adjustmentMethod: string;
+  adjustmentMethod?: string;
   /** Mixed-timeframe params (Spec 08). Forwarded directly to gRPC CreateAlert. */
   mixedTimeframeParams?: unknown;
 };

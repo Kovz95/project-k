@@ -75,7 +75,6 @@ import {
   addAlertTicker2Atom,
   addAlertStockName1Atom,
   addAlertStockName2Atom,
-  addAlertAdjustmentMethodAtom,
   addAlertConditionsAtom,
   addAlertCombinationLogicAtom,
   addAlertTimeframeAtom,
@@ -747,7 +746,6 @@ export function AddAlertForm() {
     const isRatio = store.get(addAlertIsRatioAtom);
     const ticker1 = store.get(addAlertTicker1Atom);
     const ticker2 = store.get(addAlertTicker2Atom);
-    const adjustmentMethod = store.get(addAlertAdjustmentMethodAtom);
     const enableMixedTimeframe = store.get(addAlertEnableMixedTimeframeAtom);
     const tfGroups = store.get(timeframeGroupsAtom);
     const igl = store.get(interGroupLogicAtom);
@@ -766,7 +764,6 @@ export function AddAlertForm() {
       country: country === "All" ? "" : country,
       ratio: isRatio ? "Yes" : "No",
       isRatio,
-      adjustmentMethod: adjustmentMethod || "",
     };
 
     if (enableMixedTimeframe && tfGroups.length > 0) {

@@ -1225,7 +1225,6 @@ export interface AddAlertFormState {
   ticker2: string;
   stockName1: string;
   stockName2: string;
-  adjustmentMethod: string;
   conditions: ConditionEntry[];
   combinationLogic: "AND" | "OR";
   timeframe: string;
