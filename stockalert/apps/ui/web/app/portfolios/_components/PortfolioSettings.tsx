@@ -19,6 +19,13 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useUpdatePortfolio, useDeletePortfolio } from "@/lib/hooks/usePortfolios";
 import { toast } from "sonner";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 
 type PortfolioSettingsProps = {
   portfolio: Portfolio;
@@ -70,71 +77,122 @@ export function PortfolioSettings({ portfolio, onDeleted }: PortfolioSettingsPro
   };
 
   return (
-    <div className="space-y-4 rounded-lg border p-4">
-      <h3 className="font-semibold text-sm">Portfolio Settings</h3>
-      <div className="space-y-3">
-        <div className="space-y-1">
-          <Label htmlFor="edit-name" className="text-xs">Name</Label>
-          <Input
-            id="edit-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="h-8"
-          />
+    <Card className="border-border/70">
+      <CardHeader>
+        <CardTitle>Routing and portfolio settings</CardTitle>
+        <CardDescription>
+          Control naming, Discord destination, and whether this workspace is
+          allowed to emit alerts.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border bg-muted/20 p-3">
+            <p className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
+              Status
+            </p>
+            <p className="mt-2 font-semibold">{enabled ? "Enabled" : "Disabled"}</p>
+          </div>
+          <div className="rounded-xl border bg-muted/20 p-3">
+            <p className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
+              Webhook
+            </p>
+            <p className="mt-2 font-semibold">
+              {webhook.trim() ? "Configured" : "Missing"}
+            </p>
+          </div>
+          <div className="rounded-xl border bg-muted/20 p-3">
+            <p className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
+              Holdings
+            </p>
+            <p className="mt-2 font-semibold">{portfolio.tickers.length} tracked</p>
+          </div>
         </div>
-        <div className="space-y-1">
-          <Label htmlFor="edit-webhook" className="text-xs">Discord Webhook URL</Label>
-          <Input
-            id="edit-webhook"
-            type="password"
-            value={webhook}
-            onChange={(e) => setWebhook(e.target.value)}
-            placeholder="https://discord.com/api/webhooks/..."
-            className="h-8"
-          />
+
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <Label htmlFor="edit-name" className="text-xs">Portfolio name</Label>
+            <Input
+              id="edit-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="edit-webhook" className="text-xs">
+              Discord webhook URL
+            </Label>
+            <Input
+              id="edit-webhook"
+              type="url"
+              value={webhook}
+              onChange={(e) => setWebhook(e.target.value)}
+              placeholder="https://discord.com/api/webhooks/..."
+            />
+            <p className="text-muted-foreground">
+              Portfolio alerts route here. Leave blank only if this workspace
+              should stay unassigned for now.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 rounded-lg border bg-muted/20 p-3">
+            <Checkbox
+              id="edit-enabled"
+              checked={enabled}
+              onCheckedChange={(checked) => setEnabled(checked === true)}
+            />
+            <Label htmlFor="edit-enabled" className="text-xs">
+              Enable portfolio alerts
+            </Label>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id="edit-enabled"
-            checked={enabled}
-            onCheckedChange={(checked) => setEnabled(checked === true)}
-          />
-          <Label htmlFor="edit-enabled" className="text-xs">
-            Enable portfolio alerts
-          </Label>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            onClick={handleSave}
+            disabled={!isDirty || !name.trim() || updateMutation.isPending}
+          >
+            {updateMutation.isPending ? "Saving..." : "Save changes"}
+          </Button>
+          <span className="text-muted-foreground">
+            {isDirty ? "Unsaved changes" : "All changes saved"}
+          </span>
         </div>
-      </div>
-      <div className="flex items-center gap-2">
-        <Button
-          size="sm"
-          onClick={handleSave}
-          disabled={!isDirty || !name.trim() || updateMutation.isPending}
-        >
-          {updateMutation.isPending ? "Saving..." : "Save Changes"}
-        </Button>
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button size="sm" variant="destructive" disabled={deleteMutation.isPending}>
-              Delete Portfolio
-            </Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Delete portfolio?</AlertDialogTitle>
-              <AlertDialogDescription>
-                This will permanently delete &quot;{portfolio.name}&quot; and remove all
-                its stock associations. This action cannot be undone.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction onClick={handleDelete}>
-                Delete
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      </div>
-    </div>
+
+        <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4">
+          <p className="font-medium text-destructive">Danger zone</p>
+          <p className="mt-1 text-muted-foreground">
+            Deleting a portfolio removes its stock associations and pair setup permanently.
+          </p>
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button
+                className="mt-3"
+                size="sm"
+                variant="destructive"
+                disabled={deleteMutation.isPending}
+              >
+                Delete portfolio
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete portfolio?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  This will permanently delete &quot;{portfolio.name}&quot; and remove all
+                  its stock associations. This action cannot be undone.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction onClick={handleDelete}>
+                  Delete
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
+      </CardContent>
+    </Card>
   );
 }

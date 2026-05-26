@@ -3,6 +3,7 @@
 import { Metadata } from "nice-grpc-common";
 import { priceClient } from "@/lib/grpc/channel";
 import type {
+  MixedTimeframeScanParams,
   RunScanRequest,
   RunScanResponse,
   ScanMatch,
@@ -25,6 +26,7 @@ export async function runScan(request: {
   symbolFilter?: SymbolFilter;
   maxTickers?: number;
   lookbackDays?: number;
+  mixedTimeframeParams?: MixedTimeframeScanParams;
 }): Promise<RunScanResult> {
   try {
     const req: RunScanRequest = {
@@ -35,6 +37,7 @@ export async function runScan(request: {
       symbolFilter: request.symbolFilter,
       maxTickers: request.maxTickers ?? 20000,
       lookbackDays: request.lookbackDays ?? 0,
+      mixedTimeframeParams: request.mixedTimeframeParams,
     };
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), RUN_SCAN_TIMEOUT_MS);

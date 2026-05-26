@@ -12,6 +12,45 @@ import { Timestamp } from "../../google/protobuf/timestamp";
 
 export const protobufPackage = "stockalert.alert.v1";
 
+export enum PortfolioImportMode {
+  PORTFOLIO_IMPORT_MODE_UNSPECIFIED = 0,
+  PORTFOLIO_IMPORT_MODE_HOLDINGS = 1,
+  PORTFOLIO_IMPORT_MODE_PAIRS = 2,
+  UNRECOGNIZED = -1,
+}
+
+export function portfolioImportModeFromJSON(object: any): PortfolioImportMode {
+  switch (object) {
+    case 0:
+    case "PORTFOLIO_IMPORT_MODE_UNSPECIFIED":
+      return PortfolioImportMode.PORTFOLIO_IMPORT_MODE_UNSPECIFIED;
+    case 1:
+    case "PORTFOLIO_IMPORT_MODE_HOLDINGS":
+      return PortfolioImportMode.PORTFOLIO_IMPORT_MODE_HOLDINGS;
+    case 2:
+    case "PORTFOLIO_IMPORT_MODE_PAIRS":
+      return PortfolioImportMode.PORTFOLIO_IMPORT_MODE_PAIRS;
+    case -1:
+    case "UNRECOGNIZED":
+    default:
+      return PortfolioImportMode.UNRECOGNIZED;
+  }
+}
+
+export function portfolioImportModeToJSON(object: PortfolioImportMode): string {
+  switch (object) {
+    case PortfolioImportMode.PORTFOLIO_IMPORT_MODE_UNSPECIFIED:
+      return "PORTFOLIO_IMPORT_MODE_UNSPECIFIED";
+    case PortfolioImportMode.PORTFOLIO_IMPORT_MODE_HOLDINGS:
+      return "PORTFOLIO_IMPORT_MODE_HOLDINGS";
+    case PortfolioImportMode.PORTFOLIO_IMPORT_MODE_PAIRS:
+      return "PORTFOLIO_IMPORT_MODE_PAIRS";
+    case PortfolioImportMode.UNRECOGNIZED:
+    default:
+      return "UNRECOGNIZED";
+  }
+}
+
 /** Alert represents a stock alert configuration. */
 export interface Alert {
   alertId: string;
@@ -504,6 +543,42 @@ export interface AddPairToPortfolioRequest {
 
 export interface AddPairToPortfolioResponse {
   portfolio?: Portfolio | undefined;
+}
+
+export interface PortfolioImportRow {
+  rowNumber: number;
+  symbol: string;
+  ticker1: string;
+  ticker2: string;
+}
+
+export interface PortfolioImportRowError {
+  rowNumber: number;
+  code: string;
+  message: string;
+  rawValue: string;
+}
+
+export interface ImportPortfolioCsvRequest {
+  portfolioId: string;
+  mode: PortfolioImportMode;
+  rows: PortfolioImportRow[];
+}
+
+export interface ImportPortfolioCsvSummary {
+  rowsReceived: number;
+  holdingsAdded: number;
+  pairsAdded: number;
+  duplicateHoldingsSkipped: number;
+  duplicatePairsSkipped: number;
+  invalidRows: number;
+  autoAddedHoldings: number;
+}
+
+export interface ImportPortfolioCsvResponse {
+  portfolio?: Portfolio | undefined;
+  summary?: ImportPortfolioCsvSummary | undefined;
+  errors: PortfolioImportRowError[];
 }
 
 /** RemovePairFromPortfolio */
@@ -8009,6 +8084,620 @@ export const AddPairToPortfolioResponse: MessageFns<AddPairToPortfolioResponse> 
   },
 };
 
+function createBasePortfolioImportRow(): PortfolioImportRow {
+  return { rowNumber: 0, symbol: "", ticker1: "", ticker2: "" };
+}
+
+export const PortfolioImportRow: MessageFns<PortfolioImportRow> = {
+  encode(message: PortfolioImportRow, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.rowNumber !== 0) {
+      writer.uint32(8).int32(message.rowNumber);
+    }
+    if (message.symbol !== "") {
+      writer.uint32(18).string(message.symbol);
+    }
+    if (message.ticker1 !== "") {
+      writer.uint32(26).string(message.ticker1);
+    }
+    if (message.ticker2 !== "") {
+      writer.uint32(34).string(message.ticker2);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PortfolioImportRow {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBasePortfolioImportRow();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.rowNumber = reader.int32();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.symbol = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.ticker1 = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.ticker2 = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): PortfolioImportRow {
+    return {
+      rowNumber: isSet(object.rowNumber)
+        ? globalThis.Number(object.rowNumber)
+        : isSet(object.row_number)
+        ? globalThis.Number(object.row_number)
+        : 0,
+      symbol: isSet(object.symbol) ? globalThis.String(object.symbol) : "",
+      ticker1: isSet(object.ticker1) ? globalThis.String(object.ticker1) : "",
+      ticker2: isSet(object.ticker2) ? globalThis.String(object.ticker2) : "",
+    };
+  },
+
+  toJSON(message: PortfolioImportRow): unknown {
+    const obj: any = {};
+    if (message.rowNumber !== 0) {
+      obj.rowNumber = Math.round(message.rowNumber);
+    }
+    if (message.symbol !== "") {
+      obj.symbol = message.symbol;
+    }
+    if (message.ticker1 !== "") {
+      obj.ticker1 = message.ticker1;
+    }
+    if (message.ticker2 !== "") {
+      obj.ticker2 = message.ticker2;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PortfolioImportRow>, I>>(base?: I): PortfolioImportRow {
+    return PortfolioImportRow.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PortfolioImportRow>, I>>(object: I): PortfolioImportRow {
+    const message = createBasePortfolioImportRow();
+    message.rowNumber = object.rowNumber ?? 0;
+    message.symbol = object.symbol ?? "";
+    message.ticker1 = object.ticker1 ?? "";
+    message.ticker2 = object.ticker2 ?? "";
+    return message;
+  },
+};
+
+function createBasePortfolioImportRowError(): PortfolioImportRowError {
+  return { rowNumber: 0, code: "", message: "", rawValue: "" };
+}
+
+export const PortfolioImportRowError: MessageFns<PortfolioImportRowError> = {
+  encode(message: PortfolioImportRowError, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.rowNumber !== 0) {
+      writer.uint32(8).int32(message.rowNumber);
+    }
+    if (message.code !== "") {
+      writer.uint32(18).string(message.code);
+    }
+    if (message.message !== "") {
+      writer.uint32(26).string(message.message);
+    }
+    if (message.rawValue !== "") {
+      writer.uint32(34).string(message.rawValue);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PortfolioImportRowError {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBasePortfolioImportRowError();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.rowNumber = reader.int32();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.code = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.message = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.rawValue = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): PortfolioImportRowError {
+    return {
+      rowNumber: isSet(object.rowNumber)
+        ? globalThis.Number(object.rowNumber)
+        : isSet(object.row_number)
+        ? globalThis.Number(object.row_number)
+        : 0,
+      code: isSet(object.code) ? globalThis.String(object.code) : "",
+      message: isSet(object.message) ? globalThis.String(object.message) : "",
+      rawValue: isSet(object.rawValue)
+        ? globalThis.String(object.rawValue)
+        : isSet(object.raw_value)
+        ? globalThis.String(object.raw_value)
+        : "",
+    };
+  },
+
+  toJSON(message: PortfolioImportRowError): unknown {
+    const obj: any = {};
+    if (message.rowNumber !== 0) {
+      obj.rowNumber = Math.round(message.rowNumber);
+    }
+    if (message.code !== "") {
+      obj.code = message.code;
+    }
+    if (message.message !== "") {
+      obj.message = message.message;
+    }
+    if (message.rawValue !== "") {
+      obj.rawValue = message.rawValue;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PortfolioImportRowError>, I>>(base?: I): PortfolioImportRowError {
+    return PortfolioImportRowError.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PortfolioImportRowError>, I>>(object: I): PortfolioImportRowError {
+    const message = createBasePortfolioImportRowError();
+    message.rowNumber = object.rowNumber ?? 0;
+    message.code = object.code ?? "";
+    message.message = object.message ?? "";
+    message.rawValue = object.rawValue ?? "";
+    return message;
+  },
+};
+
+function createBaseImportPortfolioCsvRequest(): ImportPortfolioCsvRequest {
+  return { portfolioId: "", mode: 0, rows: [] };
+}
+
+export const ImportPortfolioCsvRequest: MessageFns<ImportPortfolioCsvRequest> = {
+  encode(message: ImportPortfolioCsvRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.portfolioId !== "") {
+      writer.uint32(10).string(message.portfolioId);
+    }
+    if (message.mode !== 0) {
+      writer.uint32(16).int32(message.mode);
+    }
+    for (const v of message.rows) {
+      PortfolioImportRow.encode(v!, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ImportPortfolioCsvRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseImportPortfolioCsvRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.portfolioId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.mode = reader.int32() as any;
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.rows.push(PortfolioImportRow.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ImportPortfolioCsvRequest {
+    return {
+      portfolioId: isSet(object.portfolioId)
+        ? globalThis.String(object.portfolioId)
+        : isSet(object.portfolio_id)
+        ? globalThis.String(object.portfolio_id)
+        : "",
+      mode: isSet(object.mode) ? portfolioImportModeFromJSON(object.mode) : 0,
+      rows: globalThis.Array.isArray(object?.rows) ? object.rows.map((e: any) => PortfolioImportRow.fromJSON(e)) : [],
+    };
+  },
+
+  toJSON(message: ImportPortfolioCsvRequest): unknown {
+    const obj: any = {};
+    if (message.portfolioId !== "") {
+      obj.portfolioId = message.portfolioId;
+    }
+    if (message.mode !== 0) {
+      obj.mode = portfolioImportModeToJSON(message.mode);
+    }
+    if (message.rows?.length) {
+      obj.rows = message.rows.map((e) => PortfolioImportRow.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ImportPortfolioCsvRequest>, I>>(base?: I): ImportPortfolioCsvRequest {
+    return ImportPortfolioCsvRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ImportPortfolioCsvRequest>, I>>(object: I): ImportPortfolioCsvRequest {
+    const message = createBaseImportPortfolioCsvRequest();
+    message.portfolioId = object.portfolioId ?? "";
+    message.mode = object.mode ?? 0;
+    message.rows = object.rows?.map((e) => PortfolioImportRow.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseImportPortfolioCsvSummary(): ImportPortfolioCsvSummary {
+  return {
+    rowsReceived: 0,
+    holdingsAdded: 0,
+    pairsAdded: 0,
+    duplicateHoldingsSkipped: 0,
+    duplicatePairsSkipped: 0,
+    invalidRows: 0,
+    autoAddedHoldings: 0,
+  };
+}
+
+export const ImportPortfolioCsvSummary: MessageFns<ImportPortfolioCsvSummary> = {
+  encode(message: ImportPortfolioCsvSummary, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.rowsReceived !== 0) {
+      writer.uint32(8).int32(message.rowsReceived);
+    }
+    if (message.holdingsAdded !== 0) {
+      writer.uint32(16).int32(message.holdingsAdded);
+    }
+    if (message.pairsAdded !== 0) {
+      writer.uint32(24).int32(message.pairsAdded);
+    }
+    if (message.duplicateHoldingsSkipped !== 0) {
+      writer.uint32(32).int32(message.duplicateHoldingsSkipped);
+    }
+    if (message.duplicatePairsSkipped !== 0) {
+      writer.uint32(40).int32(message.duplicatePairsSkipped);
+    }
+    if (message.invalidRows !== 0) {
+      writer.uint32(48).int32(message.invalidRows);
+    }
+    if (message.autoAddedHoldings !== 0) {
+      writer.uint32(56).int32(message.autoAddedHoldings);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ImportPortfolioCsvSummary {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseImportPortfolioCsvSummary();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.rowsReceived = reader.int32();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.holdingsAdded = reader.int32();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.pairsAdded = reader.int32();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.duplicateHoldingsSkipped = reader.int32();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.duplicatePairsSkipped = reader.int32();
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.invalidRows = reader.int32();
+          continue;
+        }
+        case 7: {
+          if (tag !== 56) {
+            break;
+          }
+
+          message.autoAddedHoldings = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ImportPortfolioCsvSummary {
+    return {
+      rowsReceived: isSet(object.rowsReceived)
+        ? globalThis.Number(object.rowsReceived)
+        : isSet(object.rows_received)
+        ? globalThis.Number(object.rows_received)
+        : 0,
+      holdingsAdded: isSet(object.holdingsAdded)
+        ? globalThis.Number(object.holdingsAdded)
+        : isSet(object.holdings_added)
+        ? globalThis.Number(object.holdings_added)
+        : 0,
+      pairsAdded: isSet(object.pairsAdded)
+        ? globalThis.Number(object.pairsAdded)
+        : isSet(object.pairs_added)
+        ? globalThis.Number(object.pairs_added)
+        : 0,
+      duplicateHoldingsSkipped: isSet(object.duplicateHoldingsSkipped)
+        ? globalThis.Number(object.duplicateHoldingsSkipped)
+        : isSet(object.duplicate_holdings_skipped)
+        ? globalThis.Number(object.duplicate_holdings_skipped)
+        : 0,
+      duplicatePairsSkipped: isSet(object.duplicatePairsSkipped)
+        ? globalThis.Number(object.duplicatePairsSkipped)
+        : isSet(object.duplicate_pairs_skipped)
+        ? globalThis.Number(object.duplicate_pairs_skipped)
+        : 0,
+      invalidRows: isSet(object.invalidRows)
+        ? globalThis.Number(object.invalidRows)
+        : isSet(object.invalid_rows)
+        ? globalThis.Number(object.invalid_rows)
+        : 0,
+      autoAddedHoldings: isSet(object.autoAddedHoldings)
+        ? globalThis.Number(object.autoAddedHoldings)
+        : isSet(object.auto_added_holdings)
+        ? globalThis.Number(object.auto_added_holdings)
+        : 0,
+    };
+  },
+
+  toJSON(message: ImportPortfolioCsvSummary): unknown {
+    const obj: any = {};
+    if (message.rowsReceived !== 0) {
+      obj.rowsReceived = Math.round(message.rowsReceived);
+    }
+    if (message.holdingsAdded !== 0) {
+      obj.holdingsAdded = Math.round(message.holdingsAdded);
+    }
+    if (message.pairsAdded !== 0) {
+      obj.pairsAdded = Math.round(message.pairsAdded);
+    }
+    if (message.duplicateHoldingsSkipped !== 0) {
+      obj.duplicateHoldingsSkipped = Math.round(message.duplicateHoldingsSkipped);
+    }
+    if (message.duplicatePairsSkipped !== 0) {
+      obj.duplicatePairsSkipped = Math.round(message.duplicatePairsSkipped);
+    }
+    if (message.invalidRows !== 0) {
+      obj.invalidRows = Math.round(message.invalidRows);
+    }
+    if (message.autoAddedHoldings !== 0) {
+      obj.autoAddedHoldings = Math.round(message.autoAddedHoldings);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ImportPortfolioCsvSummary>, I>>(base?: I): ImportPortfolioCsvSummary {
+    return ImportPortfolioCsvSummary.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ImportPortfolioCsvSummary>, I>>(object: I): ImportPortfolioCsvSummary {
+    const message = createBaseImportPortfolioCsvSummary();
+    message.rowsReceived = object.rowsReceived ?? 0;
+    message.holdingsAdded = object.holdingsAdded ?? 0;
+    message.pairsAdded = object.pairsAdded ?? 0;
+    message.duplicateHoldingsSkipped = object.duplicateHoldingsSkipped ?? 0;
+    message.duplicatePairsSkipped = object.duplicatePairsSkipped ?? 0;
+    message.invalidRows = object.invalidRows ?? 0;
+    message.autoAddedHoldings = object.autoAddedHoldings ?? 0;
+    return message;
+  },
+};
+
+function createBaseImportPortfolioCsvResponse(): ImportPortfolioCsvResponse {
+  return { portfolio: undefined, summary: undefined, errors: [] };
+}
+
+export const ImportPortfolioCsvResponse: MessageFns<ImportPortfolioCsvResponse> = {
+  encode(message: ImportPortfolioCsvResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.portfolio !== undefined) {
+      Portfolio.encode(message.portfolio, writer.uint32(10).fork()).join();
+    }
+    if (message.summary !== undefined) {
+      ImportPortfolioCsvSummary.encode(message.summary, writer.uint32(18).fork()).join();
+    }
+    for (const v of message.errors) {
+      PortfolioImportRowError.encode(v!, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ImportPortfolioCsvResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseImportPortfolioCsvResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.portfolio = Portfolio.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.summary = ImportPortfolioCsvSummary.decode(reader, reader.uint32());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.errors.push(PortfolioImportRowError.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ImportPortfolioCsvResponse {
+    return {
+      portfolio: isSet(object.portfolio) ? Portfolio.fromJSON(object.portfolio) : undefined,
+      summary: isSet(object.summary) ? ImportPortfolioCsvSummary.fromJSON(object.summary) : undefined,
+      errors: globalThis.Array.isArray(object?.errors)
+        ? object.errors.map((e: any) => PortfolioImportRowError.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: ImportPortfolioCsvResponse): unknown {
+    const obj: any = {};
+    if (message.portfolio !== undefined) {
+      obj.portfolio = Portfolio.toJSON(message.portfolio);
+    }
+    if (message.summary !== undefined) {
+      obj.summary = ImportPortfolioCsvSummary.toJSON(message.summary);
+    }
+    if (message.errors?.length) {
+      obj.errors = message.errors.map((e) => PortfolioImportRowError.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ImportPortfolioCsvResponse>, I>>(base?: I): ImportPortfolioCsvResponse {
+    return ImportPortfolioCsvResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ImportPortfolioCsvResponse>, I>>(object: I): ImportPortfolioCsvResponse {
+    const message = createBaseImportPortfolioCsvResponse();
+    message.portfolio = (object.portfolio !== undefined && object.portfolio !== null)
+      ? Portfolio.fromPartial(object.portfolio)
+      : undefined;
+    message.summary = (object.summary !== undefined && object.summary !== null)
+      ? ImportPortfolioCsvSummary.fromPartial(object.summary)
+      : undefined;
+    message.errors = object.errors?.map((e) => PortfolioImportRowError.fromPartial(e)) || [];
+    return message;
+  },
+};
+
 function createBaseRemovePairFromPortfolioRequest(): RemovePairFromPortfolioRequest {
   return { portfolioId: "", ticker1: "", ticker2: "" };
 }
@@ -8626,6 +9315,14 @@ export const AlertServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    importPortfolioCsv: {
+      name: "ImportPortfolioCsv",
+      requestType: ImportPortfolioCsvRequest,
+      requestStream: false,
+      responseType: ImportPortfolioCsvResponse,
+      responseStream: false,
+      options: {},
+    },
     removePairFromPortfolio: {
       name: "RemovePairFromPortfolio",
       requestType: RemovePairFromPortfolioRequest,
@@ -8755,6 +9452,10 @@ export interface AlertServiceImplementation<CallContextExt = {}> {
     request: AddPairToPortfolioRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<AddPairToPortfolioResponse>>;
+  importPortfolioCsv(
+    request: ImportPortfolioCsvRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<ImportPortfolioCsvResponse>>;
   removePairFromPortfolio(
     request: RemovePairFromPortfolioRequest,
     context: CallContext & CallContextExt,
@@ -8875,6 +9576,10 @@ export interface AlertServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<AddPairToPortfolioRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<AddPairToPortfolioResponse>;
+  importPortfolioCsv(
+    request: DeepPartial<ImportPortfolioCsvRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<ImportPortfolioCsvResponse>;
   removePairFromPortfolio(
     request: DeepPartial<RemovePairFromPortfolioRequest>,
     options?: CallOptions & CallOptionsExt,

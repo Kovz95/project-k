@@ -9,7 +9,19 @@ import { useStockSearch } from "@/lib/hooks/useAlertHistory";
 import { useAddStocks } from "@/lib/hooks/usePortfolios";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
-import { XIcon } from "lucide-react";
+import {
+  PlusIcon,
+  SearchIcon,
+  SparklesIcon,
+  XIcon,
+} from "lucide-react";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 
 type AddStocksSectionProps = {
   portfolio: Portfolio;
@@ -85,94 +97,120 @@ export function AddStocksSection({ portfolio }: AddStocksSectionProps) {
   };
 
   return (
-    <div className="space-y-4">
-      <h3 className="font-semibold text-sm">Add Stocks</h3>
+    <Card className="border-border/70 bg-gradient-to-b from-card via-card to-muted/20">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <PlusIcon className="size-4 text-muted-foreground" />
+          Add holdings
+        </CardTitle>
+        <CardDescription>
+          Search for symbols or paste a comma-separated list to bulk-load a
+          portfolio quickly.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <div className="space-y-2">
+          <Label className="text-xs">Search stocks</Label>
+          <div className="relative">
+            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              placeholder="Search by ticker or company name"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-9"
+            />
+          </div>
+          {filteredResults.length > 0 && searchQuery.length >= 2 && (
+            <div className="max-h-56 overflow-auto rounded-xl border bg-background/80">
+              {filteredResults.slice(0, 20).map((result) => (
+                <button
+                  key={result.ticker}
+                  type="button"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-accent/50"
+                  onClick={() => addTicker(result.ticker)}
+                >
+                  <span className="font-mono font-semibold">{result.ticker}</span>
+                  <span className="truncate text-muted-foreground">
+                    {result.name}
+                  </span>
+                  <span className="ml-auto text-muted-foreground">
+                    {result.exchange}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
-      {/* Search-based add */}
-      <div className="space-y-2">
-        <Label className="text-xs">Search stocks</Label>
-        <Input
-          placeholder="Search by ticker or name..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="h-8"
-        />
-        {filteredResults.length > 0 && searchQuery.length >= 2 && (
-          <div className="rounded-md border max-h-48 overflow-auto">
-            {filteredResults.slice(0, 20).map((result) => (
-              <button
-                key={result.ticker}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-xs hover:bg-accent/50 text-left"
-                onClick={() => addTicker(result.ticker)}
+        {selectedTickers.length > 0 && (
+          <div className="rounded-xl border bg-background/80 p-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="font-medium">Staged for add</p>
+                <p className="text-muted-foreground">
+                  Review the symbols below before adding them to the portfolio.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                onClick={handleAddToPortfolio}
+                disabled={addMutation.isPending}
               >
-                <span className="font-mono font-medium">{result.ticker}</span>
-                <span className="text-muted-foreground truncate">
-                  {result.name}
-                </span>
-                <span className="ml-auto text-muted-foreground">
-                  {result.exchange}
-                </span>
-              </button>
-            ))}
+                {addMutation.isPending
+                  ? "Adding..."
+                  : `Add ${selectedTickers.length} stock(s)`}
+              </Button>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {selectedTickers.map((ticker) => (
+                <Badge key={ticker} variant="secondary" className="gap-1 pr-1">
+                  {ticker}
+                  <button
+                    type="button"
+                    onClick={() => removeTicker(ticker)}
+                    className="ml-0.5 rounded-full p-0.5 hover:bg-foreground/10"
+                    aria-label={`Remove ${ticker}`}
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </Badge>
+              ))}
+            </div>
           </div>
         )}
-      </div>
 
-      {/* Selected chips */}
-      {selectedTickers.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex flex-wrap gap-1">
-            {selectedTickers.map((ticker) => (
-              <Badge key={ticker} variant="secondary" className="gap-1 pr-1">
-                {ticker}
-                <button
-                  onClick={() => removeTicker(ticker)}
-                  className="ml-0.5 rounded-full hover:bg-foreground/10 p-0.5"
-                  aria-label={`Remove ${ticker}`}
-                >
-                  <XIcon className="size-3" />
-                </button>
-              </Badge>
-            ))}
+        <div className="rounded-xl border bg-background/80 p-3">
+          <div className="flex items-center gap-2 font-medium">
+            <SparklesIcon className="size-4 text-muted-foreground" />
+            Quick add
           </div>
-          <Button
-            size="sm"
-            onClick={handleAddToPortfolio}
-            disabled={addMutation.isPending}
-          >
-            {addMutation.isPending
-              ? "Adding..."
-              : `Add ${selectedTickers.length} stock(s)`}
-          </Button>
+          <p className="mt-1 text-muted-foreground">
+            Paste multiple tickers at once. Existing holdings are skipped
+            automatically.
+          </p>
+          <div className="mt-3 flex gap-2">
+            <Input
+              placeholder="AAPL, MSFT, GOOGL"
+              value={quickAdd}
+              onChange={(e) => setQuickAdd(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleQuickAdd();
+                }
+              }}
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={handleQuickAdd}
+              disabled={!quickAdd.trim() || addMutation.isPending}
+            >
+              Add
+            </Button>
+          </div>
         </div>
-      )}
-
-      {/* Quick add */}
-      <div className="space-y-2 border-t pt-4">
-        <Label className="text-xs">Quick add (comma-separated)</Label>
-        <div className="flex gap-2">
-          <Input
-            placeholder="AAPL, MSFT, GOOGL"
-            value={quickAdd}
-            onChange={(e) => setQuickAdd(e.target.value)}
-            className="h-8"
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                handleQuickAdd();
-              }
-            }}
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={handleQuickAdd}
-            disabled={!quickAdd.trim() || addMutation.isPending}
-          >
-            Add
-          </Button>
-        </div>
-      </div>
-    </div>
+      </CardContent>
+    </Card>
   );
 }

@@ -10,18 +10,27 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 type PortfolioSummaryTableProps = {
   portfolios: Portfolio[];
+  showTitle?: boolean;
 };
 
-export function PortfolioSummaryTable({ portfolios }: PortfolioSummaryTableProps) {
+export function PortfolioSummaryTable({
+  portfolios,
+  showTitle = true,
+}: PortfolioSummaryTableProps) {
   if (portfolios.length === 0) return null;
 
   return (
-    <div className="space-y-2">
-      <h3 className="font-semibold text-sm">All Portfolios Summary</h3>
-      <div className="rounded-lg border">
+    <Card className="border-border/70">
+      {showTitle ? (
+        <CardHeader>
+          <CardTitle>All portfolios summary</CardTitle>
+        </CardHeader>
+      ) : null}
+      <CardContent>
         <Table>
           <TableHeader>
             <TableRow>
@@ -58,7 +67,7 @@ export function PortfolioSummaryTable({ portfolios }: PortfolioSummaryTableProps
             ))}
           </TableBody>
         </Table>
-      </div>
-    </div>
+      </CardContent>
+    </Card>
   );
 }

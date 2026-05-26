@@ -7,6 +7,7 @@ WORKDIR /build
 # Copy go.work and all module files first for caching
 COPY gen/go ./gen/go
 COPY database ./database
+COPY alert ./alert
 COPY apps/grpc/ ./apps/grpc/
 COPY calendar ./calendar
 COPY discord ./discord
@@ -20,6 +21,7 @@ RUN go mod download
 
 # Copy all source code
 WORKDIR /build
+COPY alert/ alert/
 COPY database/ database/
 COPY gen/go/ gen/go/
 COPY apps/grpc/price_service/ apps/grpc/price_service/

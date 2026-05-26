@@ -1,7 +1,226 @@
 "use server";
 
 import { alertClient } from "@/lib/grpc/channel";
-import type { Portfolio } from "../../../../gen/ts/alert/v1/alert";
+import {
+  PortfolioImportMode,
+  type ImportPortfolioCsvResponse,
+  type Portfolio,
+  type PortfolioImportRow,
+} from "../../../../gen/ts/alert/v1/alert";
+
+const MAX_PORTFOLIO_IMPORT_ROWS = 1000;
+
+export type PortfolioCsvImportMode = "holdings" | "pairs";
+
+export type ImportPortfolioCsvSummaryResult = {
+  rowsReceived: number;
+  holdingsAdded: number;
+  pairsAdded: number;
+  duplicateHoldingsSkipped: number;
+  duplicatePairsSkipped: number;
+  invalidRows: number;
+  autoAddedHoldings: number;
+};
+
+export type ImportPortfolioCsvRowErrorResult = {
+  rowNumber: number;
+  code: string;
+  message: string;
+  rawValue: string;
+};
+
+export type ImportPortfolioCsvResult = {
+  portfolio?: Portfolio;
+  summary: ImportPortfolioCsvSummaryResult;
+  errors: ImportPortfolioCsvRowErrorResult[];
+};
+
+export type ImportPortfolioCsvActionInput = {
+  portfolioId: string;
+  mode: PortfolioCsvImportMode;
+  file: File;
+};
+
+function isUploadedCsvFile(value: FormDataEntryValue | null): value is File {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "name" in value &&
+    "text" in value &&
+    typeof value.text === "function"
+  );
+}
+
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentCell = "";
+  let inQuotes = false;
+
+  const pushCell = () => {
+    currentRow.push(currentCell);
+    currentCell = "";
+  };
+
+  const pushRow = () => {
+    rows.push(currentRow);
+    currentRow = [];
+  };
+
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+
+    if (inQuotes) {
+      if (char === '"') {
+        if (text[index + 1] === '"') {
+          currentCell += '"';
+          index += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        currentCell += char;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inQuotes = true;
+      continue;
+    }
+
+    if (char === ",") {
+      pushCell();
+      continue;
+    }
+
+    if (char === "\n") {
+      pushCell();
+      pushRow();
+      continue;
+    }
+
+    if (char === "\r") {
+      if (text[index + 1] === "\n") {
+        index += 1;
+      }
+      pushCell();
+      pushRow();
+      continue;
+    }
+
+    currentCell += char;
+  }
+
+  if (inQuotes) {
+    throw new Error("CSV contains an unclosed quoted field.");
+  }
+
+  if (currentCell.length > 0 || currentRow.length > 0) {
+    pushCell();
+    pushRow();
+  }
+
+  return rows.filter((row) => row.length > 0);
+}
+
+function isBlankCsvRow(row: string[]): boolean {
+  return row.every((value) => value.trim() === "");
+}
+
+function parsePortfolioCsvRows(params: {
+  mode: PortfolioCsvImportMode;
+  text: string;
+}): PortfolioImportRow[] {
+  const csvRows = parseCsv(params.text);
+  if (csvRows.length === 0) {
+    throw new Error("CSV file is empty.");
+  }
+
+  const header = csvRows[0].map((value) => value.trim().toLowerCase());
+  const dataRows = csvRows.slice(1);
+
+  if (params.mode === "holdings") {
+    if (
+      header.length !== 1 ||
+      (header[0] !== "symbol" && header[0] !== "ticker")
+    ) {
+      throw new Error(
+        'Holdings CSV must use exactly one header column: "symbol" or "ticker".'
+      );
+    }
+  } else if (
+    header.length !== 2 ||
+    header[0] !== "ticker1" ||
+    header[1] !== "ticker2"
+  ) {
+    throw new Error('Pairs CSV must use exactly these headers: "ticker1,ticker2".');
+  }
+
+  if (dataRows.length > MAX_PORTFOLIO_IMPORT_ROWS) {
+    throw new Error("CSV file cannot contain more than 1000 data rows.");
+  }
+
+  const parsedRows: PortfolioImportRow[] = [];
+  for (const [index, row] of dataRows.entries()) {
+    if (isBlankCsvRow(row)) {
+      continue;
+    }
+
+    const rowNumber = index + 1;
+    if (params.mode === "holdings") {
+      if (row.length !== 1) {
+        throw new Error(`Holdings CSV row ${rowNumber} must contain exactly 1 column.`);
+      }
+
+      parsedRows.push({
+        rowNumber,
+        symbol: row[0],
+        ticker1: "",
+        ticker2: "",
+      });
+      continue;
+    }
+
+    if (row.length !== 2) {
+      throw new Error(`Pairs CSV row ${rowNumber} must contain exactly 2 columns.`);
+    }
+
+    parsedRows.push({
+      rowNumber,
+      symbol: "",
+      ticker1: row[0],
+      ticker2: row[1],
+    });
+  }
+
+  if (parsedRows.length === 0) {
+    throw new Error("CSV file does not contain any importable rows.");
+  }
+
+  return parsedRows;
+}
+
+function mapImportResponse(response: ImportPortfolioCsvResponse): ImportPortfolioCsvResult {
+  return {
+    portfolio: response.portfolio,
+    summary: {
+      rowsReceived: response.summary?.rowsReceived ?? 0,
+      holdingsAdded: response.summary?.holdingsAdded ?? 0,
+      pairsAdded: response.summary?.pairsAdded ?? 0,
+      duplicateHoldingsSkipped: response.summary?.duplicateHoldingsSkipped ?? 0,
+      duplicatePairsSkipped: response.summary?.duplicatePairsSkipped ?? 0,
+      invalidRows: response.summary?.invalidRows ?? 0,
+      autoAddedHoldings: response.summary?.autoAddedHoldings ?? 0,
+    },
+    errors: (response.errors ?? []).map((error) => ({
+      rowNumber: error.rowNumber ?? 0,
+      code: error.code ?? "",
+      message: error.message ?? "",
+      rawValue: error.rawValue ?? "",
+    })),
+  };
+}
 
 export async function listPortfolios(): Promise<Portfolio[]> {
   const response = await alertClient.listPortfolios({});
@@ -91,4 +310,45 @@ export async function removePairFromPortfolio(params: {
     ticker2: params.ticker2,
   });
   return response.portfolio ?? undefined;
+}
+
+export async function importPortfolioCsv(
+  formData: FormData
+): Promise<ImportPortfolioCsvResult> {
+  const portfolioId = formData.get("portfolioId");
+  if (typeof portfolioId !== "string" || portfolioId.trim() === "") {
+    throw new Error("portfolioId is required.");
+  }
+
+  const modeValue = formData.get("mode");
+  if (modeValue !== "holdings" && modeValue !== "pairs") {
+    throw new Error('mode must be "holdings" or "pairs".');
+  }
+
+  const fileValue = formData.get("file");
+  if (!isUploadedCsvFile(fileValue)) {
+    throw new Error("CSV file is required.");
+  }
+
+  const fileName = (fileValue.name ?? "").trim().toLowerCase();
+  if (!fileName.endsWith(".csv")) {
+    throw new Error("Please upload a .csv file.");
+  }
+
+  const text = await fileValue.text();
+  const rows = parsePortfolioCsvRows({
+    mode: modeValue,
+    text,
+  });
+
+  const response = await alertClient.importPortfolioCsv({
+    portfolioId: portfolioId.trim(),
+    mode:
+      modeValue === "holdings"
+        ? PortfolioImportMode.PORTFOLIO_IMPORT_MODE_HOLDINGS
+        : PortfolioImportMode.PORTFOLIO_IMPORT_MODE_PAIRS,
+    rows,
+  });
+
+  return mapImportResponse(response);
 }

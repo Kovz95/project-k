@@ -11,6 +11,8 @@ import {
   removeStocksFromPortfolio,
   addPairToPortfolio,
   removePairFromPortfolio,
+  type ImportPortfolioCsvActionInput,
+  importPortfolioCsv,
 } from "@/actions/portfolio-actions";
 
 export const PORTFOLIOS_KEY = ["portfolios"] as const;
@@ -97,6 +99,22 @@ export function useRemovePair() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: removePairFromPortfolio,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: PORTFOLIOS_KEY });
+    },
+  });
+}
+
+export function useImportPortfolioCsv() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: ImportPortfolioCsvActionInput) => {
+      const formData = new FormData();
+      formData.set("portfolioId", params.portfolioId);
+      formData.set("mode", params.mode);
+      formData.set("file", params.file);
+      return importPortfolioCsv(formData);
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: PORTFOLIOS_KEY });
     },

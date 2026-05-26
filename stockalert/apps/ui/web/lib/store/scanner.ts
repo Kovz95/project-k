@@ -7,6 +7,7 @@ import {
   defaultStockDatabaseFilters,
   type StockDatabaseFiltersState,
 } from "@/app/database/stock/_components";
+import type { TimeframeGroup } from "@/app/alerts/add/_components/types";
 
 const SCANNER_PRESETS_KEY = "scanner_presets";
 
@@ -17,6 +18,9 @@ export type SavedPreset = {
   conditions: string[];
   combinationLogic: string;
   timeframe: string;
+  enableMixedTimeframe: boolean;
+  timeframeGroups: TimeframeGroup[];
+  interGroupLogic: "AND" | "OR";
   filters: StockDatabaseFiltersState;
   portfolioId: string;
   lookbackDays: number;
@@ -32,11 +36,46 @@ function isSavedPresetArray(value: unknown): value is SavedPreset[] {
       Array.isArray(item.conditions) &&
       typeof item.combinationLogic === "string" &&
       typeof item.timeframe === "string" &&
+      typeof item.enableMixedTimeframe === "boolean" &&
+      Array.isArray(item.timeframeGroups) &&
+      (item.interGroupLogic === "AND" || item.interGroupLogic === "OR") &&
       typeof item.filters === "object" &&
       typeof item.portfolioId === "string" &&
       typeof item.lookbackDays === "number" &&
       typeof item.savedAt === "string"
   );
+}
+
+function normalizeSavedPreset(value: unknown): SavedPreset | null {
+  if (!value || typeof value !== "object") return null;
+  const item = value as Partial<SavedPreset>;
+  if (
+    typeof item.name !== "string" ||
+    !Array.isArray(item.conditions) ||
+    typeof item.combinationLogic !== "string" ||
+    typeof item.timeframe !== "string" ||
+    !item.filters ||
+    typeof item.filters !== "object" ||
+    typeof item.portfolioId !== "string" ||
+    typeof item.lookbackDays !== "number" ||
+    typeof item.savedAt !== "string"
+  ) {
+    return null;
+  }
+
+  return {
+    name: item.name,
+    conditions: item.conditions.filter((condition): condition is string => typeof condition === "string"),
+    combinationLogic: item.combinationLogic,
+    timeframe: item.timeframe,
+    enableMixedTimeframe: item.enableMixedTimeframe ?? false,
+    timeframeGroups: Array.isArray(item.timeframeGroups) ? item.timeframeGroups : [],
+    interGroupLogic: item.interGroupLogic === "OR" ? "OR" : "AND",
+    filters: item.filters as StockDatabaseFiltersState,
+    portfolioId: item.portfolioId,
+    lookbackDays: item.lookbackDays,
+    savedAt: item.savedAt,
+  };
 }
 
 const validatedPresetsStorage = {
@@ -46,7 +85,12 @@ const validatedPresetsStorage = {
       const raw = localStorage.getItem(key);
       if (raw == null) return initialValue;
       const value = JSON.parse(raw) as unknown;
-      return isSavedPresetArray(value) ? value : initialValue;
+      if (isSavedPresetArray(value)) return value;
+      if (!Array.isArray(value)) return initialValue;
+      const normalized = value
+        .map(normalizeSavedPreset)
+        .filter((preset): preset is SavedPreset => preset !== null);
+      return normalized.length > 0 ? normalized : initialValue;
     } catch {
       return initialValue;
     }
@@ -68,6 +112,9 @@ export const scannerPortfolioIdAtom = atom<string>("All");
 // ─── Conditions ──────────────────────────────────────────────────────────────
 export const scannerConditionsAtom = atom<string[]>([]);
 export const scannerCombinationLogicAtom = atom<string>("AND");
+export const scannerEnableMixedTimeframeAtom = atom<boolean>(false);
+export const scannerTimeframeGroupsAtom = atom<TimeframeGroup[]>([]);
+export const scannerInterGroupLogicAtom = atom<"AND" | "OR">("AND");
 
 // ─── Scan params ─────────────────────────────────────────────────────────────
 export const scannerTimeframeAtom = atom<ScannerTimeframe>("1d");

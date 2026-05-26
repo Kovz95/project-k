@@ -193,6 +193,19 @@ message SymbolFilter {
   repeated string rbics_subindustry = 9;
 }
 
+// ScanTimeframeGroup scopes one condition group to a specific timeframe.
+message ScanTimeframeGroup {
+  string timeframe = 1;             // "1h", "1d", "1wk" (or normalized variants)
+  string combination_logic = 2;     // "AND" or "OR" within the group
+  repeated string conditions = 3;
+}
+
+// MixedTimeframeScanParams combines multiple timeframe groups into one scan.
+message MixedTimeframeScanParams {
+  repeated ScanTimeframeGroup timeframe_groups = 1;
+  string inter_group_logic = 2;     // "AND" or "OR" across groups
+}
+
 // RunScanRequest runs a single-symbol scan. Either tickers or symbol_filter is used.
 message RunScanRequest {
   Timeframe timeframe = 1;
@@ -202,6 +215,7 @@ message RunScanRequest {
   SymbolFilter symbol_filter = 5;
   int32 max_tickers = 6;            // cap on symbols to scan (e.g. 20000), 0 = no limit
   int32 lookback_days = 7;          // 0 = today only, 1–100 = scan last X trading days
+  MixedTimeframeScanParams mixed_timeframe_params = 8;
 }
 
 // ScanMatch is one symbol that matched the scan conditions.

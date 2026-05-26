@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -33,6 +35,110 @@ func normalizePair(ticker1 string, ticker2 string) (string, string, error) {
 	pair := []string{left, right}
 	slices.Sort(pair)
 	return pair[0], pair[1], nil
+}
+
+func normalizeTicker(raw string) string {
+	return strings.TrimSpace(strings.ToUpper(raw))
+}
+
+func makeImportRowError(rowNumber int32, code string, message string, rawValue string) *alertv1.PortfolioImportRowError {
+	return &alertv1.PortfolioImportRowError{
+		RowNumber: rowNumber,
+		Code:      code,
+		Message:   message,
+		RawValue:  rawValue,
+	}
+}
+
+func formatImportRawValue(parts ...string) string {
+	trimmed := make([]string, 0, len(parts))
+	for _, part := range parts {
+		trimmed = append(trimmed, strings.TrimSpace(part))
+	}
+	return strings.Join(trimmed, ",")
+}
+
+func portfolioExists(ctx context.Context, tx pgx.Tx, portfolioID string) (bool, error) {
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM portfolios WHERE id = $1)`, portfolioID).Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
+func loadPortfolioHoldings(ctx context.Context, tx pgx.Tx, portfolioID string) (map[string]struct{}, error) {
+	rows, err := tx.Query(ctx, `SELECT ticker FROM portfolio_stocks WHERE portfolio_id = $1`, portfolioID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	holdings := make(map[string]struct{})
+	for rows.Next() {
+		var ticker string
+		if err := rows.Scan(&ticker); err != nil {
+			return nil, err
+		}
+		holdings[ticker] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return holdings, nil
+}
+
+func loadPortfolioPairs(ctx context.Context, tx pgx.Tx, portfolioID string) (map[string]struct{}, error) {
+	rows, err := tx.Query(ctx, `SELECT ticker1, ticker2 FROM portfolio_pairs WHERE portfolio_id = $1`, portfolioID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	pairs := make(map[string]struct{})
+	for rows.Next() {
+		var ticker1, ticker2 string
+		if err := rows.Scan(&ticker1, &ticker2); err != nil {
+			return nil, err
+		}
+		pairs[ticker1+"/"+ticker2] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return pairs, nil
+}
+
+type portfolioExecer interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+}
+
+func insertPortfolioHoldingIfMissing(ctx context.Context, db portfolioExecer, portfolioID string, ticker string) error {
+	_, err := db.Exec(ctx, `
+		INSERT INTO portfolio_stocks (portfolio_id, ticker)
+		SELECT $1, $2
+		WHERE NOT EXISTS (
+			SELECT 1
+			FROM portfolio_stocks
+			WHERE portfolio_id = $1 AND ticker = $2
+		)
+	`, portfolioID, ticker)
+	return err
+}
+
+func insertPortfolioPairIfMissing(ctx context.Context, db portfolioExecer, portfolioID string, ticker1 string, ticker2 string) (int64, error) {
+	tag, err := db.Exec(ctx, `
+		INSERT INTO portfolio_pairs (portfolio_id, ticker1, ticker2)
+		SELECT $1, $2, $3
+		WHERE NOT EXISTS (
+			SELECT 1
+			FROM portfolio_pairs
+			WHERE portfolio_id = $1 AND ticker1 = $2 AND ticker2 = $3
+		)
+	`, portfolioID, ticker1, ticker2)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // loadPortfolio is a helper that loads a single portfolio (with tickers) from the DB.
@@ -255,11 +361,7 @@ func (s *Server) AddStocksToPortfolio(ctx context.Context, req *alertv1.AddStock
 		if t == "" {
 			continue
 		}
-		_, err = conn.Exec(ctx, `
-			INSERT INTO portfolio_stocks (portfolio_id, ticker)
-			VALUES ($1, $2)
-			ON CONFLICT (portfolio_id, ticker) DO NOTHING
-		`, pid, t)
+		err = insertPortfolioHoldingIfMissing(ctx, conn, pid, t)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "add stock %q: %v", t, err)
 		}
@@ -374,15 +476,11 @@ func (s *Server) AddPairToPortfolio(ctx context.Context, req *alertv1.AddPairToP
 		return nil, status.Error(codes.InvalidArgument, "both tickers must already exist in the portfolio holdings")
 	}
 
-	tag, err := conn.Exec(ctx, `
-		INSERT INTO portfolio_pairs (portfolio_id, ticker1, ticker2)
-		VALUES ($1, $2, $3)
-		ON CONFLICT DO NOTHING
-	`, pid, ticker1, ticker2)
+	rowsAffected, err := insertPortfolioPairIfMissing(ctx, conn, pid, ticker1, ticker2)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "add pair: %v", err)
 	}
-	if tag.RowsAffected() == 0 {
+	if rowsAffected == 0 {
 		return nil, status.Error(codes.InvalidArgument, "pair already exists in this portfolio")
 	}
 
@@ -397,6 +495,220 @@ func (s *Server) AddPairToPortfolio(ctx context.Context, req *alertv1.AddPairToP
 		return nil, loadErr
 	}
 	return &alertv1.AddPairToPortfolioResponse{Portfolio: p}, nil
+}
+
+func (s *Server) ImportPortfolioCsv(ctx context.Context, req *alertv1.ImportPortfolioCsvRequest) (*alertv1.ImportPortfolioCsvResponse, error) {
+	pid := strings.TrimSpace(req.GetPortfolioId())
+	if pid == "" {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
+	}
+	if req.GetMode() == alertv1.PortfolioImportMode_PORTFOLIO_IMPORT_MODE_UNSPECIFIED {
+		return nil, status.Error(codes.InvalidArgument, "mode is required")
+	}
+	rows := req.GetRows()
+	if len(rows) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "rows is required")
+	}
+	if len(rows) > 1000 {
+		return nil, status.Error(codes.InvalidArgument, "rows must not exceed 1000")
+	}
+
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to acquire connection: %v", err)
+	}
+	defer conn.Release()
+
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "begin import transaction: %v", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	exists, err := portfolioExists(ctx, tx, pid)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "validate portfolio: %v", err)
+	}
+	if !exists {
+		return nil, status.Errorf(codes.NotFound, "portfolio %q not found", pid)
+	}
+
+	holdingsSet, err := loadPortfolioHoldings(ctx, tx, pid)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "load portfolio holdings: %v", err)
+	}
+
+	summary := &alertv1.ImportPortfolioCsvSummary{
+		RowsReceived: int32(len(rows)),
+	}
+	errors := make([]*alertv1.PortfolioImportRowError, 0)
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	switch req.GetMode() {
+	case alertv1.PortfolioImportMode_PORTFOLIO_IMPORT_MODE_HOLDINGS:
+		pendingHoldings := make([]string, 0, len(rows))
+		seenHoldings := make(map[string]struct{}, len(holdingsSet))
+		for ticker := range holdingsSet {
+			seenHoldings[ticker] = struct{}{}
+		}
+
+		for _, row := range rows {
+			if strings.TrimSpace(row.GetTicker1()) != "" || strings.TrimSpace(row.GetTicker2()) != "" {
+				errors = append(errors, makeImportRowError(
+					row.GetRowNumber(),
+					"UNEXPECTED_PAIR_COLUMNS",
+					"holdings rows must only provide symbol",
+					formatImportRawValue(row.GetSymbol(), row.GetTicker1(), row.GetTicker2()),
+				))
+				continue
+			}
+
+			symbol := normalizeTicker(row.GetSymbol())
+			if symbol == "" {
+				errors = append(errors, makeImportRowError(
+					row.GetRowNumber(),
+					"INVALID_SYMBOL",
+					"symbol is required",
+					row.GetSymbol(),
+				))
+				continue
+			}
+
+			if _, exists := seenHoldings[symbol]; exists {
+				summary.DuplicateHoldingsSkipped++
+				continue
+			}
+
+			seenHoldings[symbol] = struct{}{}
+			pendingHoldings = append(pendingHoldings, symbol)
+		}
+
+		for _, ticker := range pendingHoldings {
+			if err := insertPortfolioHoldingIfMissing(ctx, tx, pid, ticker); err != nil {
+				return nil, status.Errorf(codes.Internal, "insert portfolio holding %q: %v", ticker, err)
+			}
+			summary.HoldingsAdded++
+		}
+
+	case alertv1.PortfolioImportMode_PORTFOLIO_IMPORT_MODE_PAIRS:
+		pairsSet, err := loadPortfolioPairs(ctx, tx, pid)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "load portfolio pairs: %v", err)
+		}
+
+		type normalizedPair struct {
+			left  string
+			right string
+		}
+
+		pendingPairs := make([]normalizedPair, 0, len(rows))
+		seenPairs := make(map[string]struct{}, len(pairsSet))
+		for pairKey := range pairsSet {
+			seenPairs[pairKey] = struct{}{}
+		}
+
+		autoAddedHoldings := make([]string, 0)
+		autoAddedSet := make(map[string]struct{})
+
+		for _, row := range rows {
+			if strings.TrimSpace(row.GetSymbol()) != "" {
+				errors = append(errors, makeImportRowError(
+					row.GetRowNumber(),
+					"UNEXPECTED_SYMBOL_COLUMN",
+					"pairs rows must only provide ticker1 and ticker2",
+					formatImportRawValue(row.GetSymbol(), row.GetTicker1(), row.GetTicker2()),
+				))
+				continue
+			}
+
+			left := normalizeTicker(row.GetTicker1())
+			right := normalizeTicker(row.GetTicker2())
+			rawValue := formatImportRawValue(row.GetTicker1(), row.GetTicker2())
+			if left == "" || right == "" {
+				errors = append(errors, makeImportRowError(
+					row.GetRowNumber(),
+					"MISSING_TICKER",
+					"ticker1 and ticker2 are required",
+					rawValue,
+				))
+				continue
+			}
+			if left == right {
+				errors = append(errors, makeImportRowError(
+					row.GetRowNumber(),
+					"SAME_TICKER",
+					"ticker1 and ticker2 must be different",
+					rawValue,
+				))
+				continue
+			}
+
+			left, right, err = normalizePair(left, right)
+			if err != nil {
+				return nil, err
+			}
+			pairKey := left + "/" + right
+			if _, exists := seenPairs[pairKey]; exists {
+				summary.DuplicatePairsSkipped++
+				continue
+			}
+
+			seenPairs[pairKey] = struct{}{}
+			pendingPairs = append(pendingPairs, normalizedPair{left: left, right: right})
+
+			for _, ticker := range []string{left, right} {
+				if _, exists := holdingsSet[ticker]; exists {
+					continue
+				}
+				if _, exists := autoAddedSet[ticker]; exists {
+					continue
+				}
+				autoAddedSet[ticker] = struct{}{}
+				autoAddedHoldings = append(autoAddedHoldings, ticker)
+			}
+		}
+
+		for _, ticker := range autoAddedHoldings {
+			if err := insertPortfolioHoldingIfMissing(ctx, tx, pid, ticker); err != nil {
+				return nil, status.Errorf(codes.Internal, "insert auto-added holding %q: %v", ticker, err)
+			}
+			holdingsSet[ticker] = struct{}{}
+			summary.AutoAddedHoldings++
+			summary.HoldingsAdded++
+		}
+
+		for _, pair := range pendingPairs {
+			if _, err := insertPortfolioPairIfMissing(ctx, tx, pid, pair.left, pair.right); err != nil {
+				return nil, status.Errorf(codes.Internal, "insert portfolio pair %q/%q: %v", pair.left, pair.right, err)
+			}
+			summary.PairsAdded++
+		}
+
+	default:
+		return nil, status.Error(codes.InvalidArgument, "unsupported import mode")
+	}
+
+	summary.InvalidRows = int32(len(errors))
+	if summary.HoldingsAdded > 0 || summary.PairsAdded > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE portfolios SET last_updated = $2 WHERE id = $1`, pid, now); err != nil {
+			return nil, status.Errorf(codes.Internal, "update last_updated: %v", err)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, status.Errorf(codes.Internal, "commit import transaction: %v", err)
+	}
+
+	p, err := s.loadPortfolio(ctx, pid)
+	if err != nil {
+		return nil, err
+	}
+
+	return &alertv1.ImportPortfolioCsvResponse{
+		Portfolio: p,
+		Summary:   summary,
+		Errors:    errors,
+	}, nil
 }
 
 func (s *Server) RemovePairFromPortfolio(ctx context.Context, req *alertv1.RemovePairFromPortfolioRequest) (*alertv1.RemovePairFromPortfolioResponse, error) {

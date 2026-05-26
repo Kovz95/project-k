@@ -2,29 +2,30 @@ package main
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
+	alertpkg "stockalert/alert"
 	db "stockalert/database/generated"
 	"stockalert/expr"
 	pricev1 "stockalert/gen/go/price/v1"
 	"stockalert/indicator"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
 	scanLookbackDaysDaily  = 400  // ~280 trading days; supports SMA(200) + buffer
-	// keep aligned with sinceDateForTimeframe("weekly") in apps/scheduler/internal/handler/common.go
 	scanLookbackDaysWeekly = 2000 // ~285 weekly bars; supports SMA(200) weekly + buffer
-	scanLookbackDaysHourly = 90   // ~60 trading days × 6.5h ≈ 390 hourly bars
+	scanLookbackDaysHourly = 90   // ~60 trading days x 6.5h ~= 390 hourly bars
 	scanMinBars            = 50
-	scanMaxConcurrency  = 20
-	scanMaxTickersCap   = 20000
-	scanMaxLookback     = 250
-	scanMaxTotalMatches = 50000
+	scanMaxConcurrency     = 20
+	scanMaxTickersCap      = 20000
+	scanMaxLookback        = 250
+	scanMaxTotalMatches    = 50000
 )
 
 // metaRow is a convenience view of ListFullStockMetadataRow for filtering and building ScanMatch.
@@ -42,6 +43,11 @@ type metaRow struct {
 	rbicsSubindustry   string
 }
 
+type scanSeries struct {
+	data  *indicator.OHLCV
+	times []time.Time
+}
+
 func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp *pricev1.RunScanResponse, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -49,11 +55,13 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 			err = status.Errorf(codes.Internal, "RunScan panic: %v", r)
 		}
 	}()
-	if len(req.Conditions) == 0 {
+
+	if len(req.GetConditions()) == 0 && !hasMixedTimeframeScan(req) {
 		return &pricev1.RunScanResponse{}, nil
 	}
 
-	// Use a dedicated connection for metadata only; workers acquire their own (pgx conns are not concurrent-safe).
+	// Use a dedicated connection for metadata only; workers acquire their own
+	// connections because pgx connections are not concurrent-safe.
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to acquire connection: %v", err)
@@ -64,7 +72,7 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 		return nil, status.Errorf(codes.Internal, "list full stock metadata: %v", err)
 	}
 
-	metaBySymbol := make(map[string]metaRow)
+	metaBySymbol := make(map[string]metaRow, len(metaRows))
 	for _, r := range metaRows {
 		metaBySymbol[r.Symbol] = metaRow{
 			symbol:             r.Symbol,
@@ -88,7 +96,7 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 		tickers = resolveTickersFromFilter(metaRows, req.GetSymbolFilter())
 	}
 
-	maxTickers := int(req.MaxTickers)
+	maxTickers := int(req.GetMaxTickers())
 	if maxTickers <= 0 {
 		maxTickers = scanMaxTickersCap
 	}
@@ -97,19 +105,22 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 	}
 
 	registry := indicator.NewDefaultRegistry()
-	eval := expr.NewEvaluator(registry)
-	combinationLogic := req.CombinationLogic
+	legacyEval := expr.NewEvaluator(registry)
+	mixedEval := alertpkg.NewEvaluator(registry)
+	combinationLogic := req.GetCombinationLogic()
 	if combinationLogic == "" {
 		combinationLogic = "AND"
 	}
 
-	lookbackDays := int(req.LookbackDays)
+	lookbackDays := int(req.GetLookbackDays())
 	if lookbackDays < 0 {
 		lookbackDays = 0
 	}
 	if lookbackDays > scanMaxLookback {
 		lookbackDays = scanMaxLookback
 	}
+
+	mixedParams := scanParamsToAlertParams(req.GetMixedTimeframeParams())
 
 	var mu sync.Mutex
 	var matches []*pricev1.ScanMatch
@@ -122,8 +133,11 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {
-			defer func() { <-sem; wg.Done() }()
-			// Check if we've already hit the cap.
+			defer func() {
+				<-sem
+				wg.Done()
+			}()
+
 			mu.Lock()
 			if len(matches) >= scanMaxTotalMatches {
 				truncated = true
@@ -138,15 +152,43 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 			}
 			defer workerConn.Release()
 			q := db.New(workerConn)
-			tickerMatches := s.scanOneTicker(ctx, q, eval, ticker, metaBySymbol[ticker], req.Timeframe, req.Conditions, combinationLogic, lookbackDays)
-			if len(tickerMatches) > 0 {
-				mu.Lock()
-				matches = append(matches, tickerMatches...)
-				if len(matches) >= scanMaxTotalMatches {
-					truncated = true
-				}
-				mu.Unlock()
+
+			var tickerMatches []*pricev1.ScanMatch
+			if mixedParams != nil && len(mixedParams.TimeframeGroups) > 0 {
+				tickerMatches = s.scanOneTickerMixed(
+					ctx,
+					q,
+					mixedEval,
+					ticker,
+					metaBySymbol[ticker],
+					req.GetTimeframe(),
+					mixedParams,
+					lookbackDays,
+				)
+			} else {
+				tickerMatches = s.scanOneTicker(
+					ctx,
+					q,
+					legacyEval,
+					ticker,
+					metaBySymbol[ticker],
+					req.GetTimeframe(),
+					req.GetConditions(),
+					combinationLogic,
+					lookbackDays,
+				)
 			}
+
+			if len(tickerMatches) == 0 {
+				return
+			}
+
+			mu.Lock()
+			matches = append(matches, tickerMatches...)
+			if len(matches) >= scanMaxTotalMatches {
+				truncated = true
+			}
+			mu.Unlock()
 		}()
 	}
 
@@ -167,6 +209,7 @@ func resolveTickersFromFilter(rows []db.ListFullStockMetadataRow, filter *pricev
 		}
 		return out
 	}
+
 	assetTypes := stringSet(filter.AssetTypes)
 	countries := stringSet(filter.Countries)
 	exchanges := stringSet(filter.Exchanges)
@@ -211,12 +254,55 @@ func resolveTickersFromFilter(rows []db.ListFullStockMetadataRow, filter *pricev
 	return out
 }
 
-func stringSet(s []string) map[string]bool {
-	m := make(map[string]bool, len(s))
-	for _, v := range s {
-		m[v] = true
+func stringSet(values []string) map[string]bool {
+	m := make(map[string]bool, len(values))
+	for _, value := range values {
+		m[value] = true
 	}
 	return m
+}
+
+func hasMixedTimeframeScan(req *pricev1.RunScanRequest) bool {
+	params := req.GetMixedTimeframeParams()
+	return params != nil && len(params.GetTimeframeGroups()) > 0
+}
+
+func scanParamsToAlertParams(params *pricev1.MixedTimeframeScanParams) *alertpkg.MixedTimeframeParams {
+	if params == nil || len(params.GetTimeframeGroups()) == 0 {
+		return nil
+	}
+
+	groups := make([]alertpkg.TimeframeGroup, 0, len(params.GetTimeframeGroups()))
+	for _, group := range params.GetTimeframeGroups() {
+		if group == nil {
+			continue
+		}
+		groups = append(groups, alertpkg.TimeframeGroup{
+			Timeframe:        group.GetTimeframe(),
+			CombinationLogic: group.GetCombinationLogic(),
+			Conditions:       append([]string(nil), group.GetConditions()...),
+		})
+	}
+
+	if len(groups) == 0 {
+		return nil
+	}
+
+	return &alertpkg.MixedTimeframeParams{
+		TimeframeGroups: groups,
+		InterGroupLogic: params.GetInterGroupLogic(),
+	}
+}
+
+func timeframeEnumToKey(timeframe pricev1.Timeframe) string {
+	switch timeframe {
+	case pricev1.Timeframe_TIMEFRAME_HOURLY:
+		return "hourly"
+	case pricev1.Timeframe_TIMEFRAME_WEEKLY:
+		return "weekly"
+	default:
+		return "daily"
+	}
 }
 
 func (s *Server) scanOneTicker(
@@ -230,24 +316,12 @@ func (s *Server) scanOneTicker(
 	combinationLogic string,
 	lookbackDays int,
 ) []*pricev1.ScanMatch {
-	var ohlcv *indicator.OHLCV
-	switch timeframe {
-	case pricev1.Timeframe_TIMEFRAME_HOURLY:
-		ohlcv = s.loadHourlyOHLCV(ctx, q, ticker)
-	case pricev1.Timeframe_TIMEFRAME_WEEKLY:
-		ohlcv = s.loadWeeklyOHLCV(ctx, q, ticker)
-	default:
-		ohlcv = s.loadDailyOHLCV(ctx, q, ticker)
-	}
+	ohlcv := s.loadOHLCVForKey(ctx, q, ticker, timeframeEnumToKey(timeframe))
 	if ohlcv == nil || ohlcv.Len() < scanMinBars {
 		return nil
 	}
 
 	totalBars := ohlcv.Len()
-
-	// Determine the range of bars to evaluate.
-	// startBar is the earliest bar index (inclusive) to use as "last bar" of a sub-slice.
-	// endBar is the latest bar index (inclusive) — always totalBars-1.
 	startBar := totalBars - 1
 	if lookbackDays > 0 {
 		startBar = totalBars - lookbackDays
@@ -260,10 +334,8 @@ func (s *Server) scanOneTicker(
 	ctxMap := map[string]interface{}{"ticker": ticker}
 
 	for barIdx := startBar; barIdx < totalBars; barIdx++ {
-		var evalOHLCV *indicator.OHLCV
-		if barIdx == totalBars-1 {
-			evalOHLCV = ohlcv // no slicing needed for the last bar
-		} else {
+		evalOHLCV := ohlcv
+		if barIdx != totalBars-1 {
 			evalOHLCV = ohlcv.Slice(barIdx + 1)
 		}
 
@@ -272,29 +344,203 @@ func (s *Server) scanOneTicker(
 			continue
 		}
 
-		lastClose := evalOHLCV.Close[evalOHLCV.Len()-1]
-		matchDate := ""
-		if lookbackDays > 0 && len(ohlcv.Dates) > barIdx {
-			matchDate = ohlcv.Dates[barIdx]
+		matches = append(matches, buildScanMatch(ticker, meta, evalOHLCV, ohlcv.Dates, barIdx, lookbackDays))
+	}
+
+	return matches
+}
+
+func (s *Server) scanOneTickerMixed(
+	ctx context.Context,
+	q *db.Queries,
+	eval *alertpkg.Evaluator,
+	ticker string,
+	meta metaRow,
+	anchorTimeframe pricev1.Timeframe,
+	params *alertpkg.MixedTimeframeParams,
+	lookbackDays int,
+) []*pricev1.ScanMatch {
+	if params == nil || len(params.TimeframeGroups) == 0 {
+		return nil
+	}
+
+	anchorKey := timeframeEnumToKey(anchorTimeframe)
+	anchorSeries := s.loadSeriesForKey(ctx, q, ticker, anchorKey)
+	if anchorSeries == nil || anchorSeries.data == nil || anchorSeries.data.Len() < scanMinBars {
+		return nil
+	}
+
+	seriesByTF := map[string]*scanSeries{
+		anchorKey: anchorSeries,
+	}
+
+	for _, group := range params.TimeframeGroups {
+		tfKey := alertpkg.NormalizeTimeframe(group.Timeframe)
+		if _, exists := seriesByTF[tfKey]; exists {
+			continue
+		}
+		series := s.loadSeriesForKey(ctx, q, ticker, tfKey)
+		if series == nil || series.data == nil || series.data.Len() == 0 {
+			return nil
+		}
+		seriesByTF[tfKey] = series
+	}
+
+	return scanOneTickerMixedSeries(eval, ticker, meta, anchorKey, anchorSeries, seriesByTF, params, lookbackDays)
+}
+
+func scanOneTickerMixedSeries(
+	eval *alertpkg.Evaluator,
+	ticker string,
+	meta metaRow,
+	anchorKey string,
+	anchorSeries *scanSeries,
+	seriesByTF map[string]*scanSeries,
+	params *alertpkg.MixedTimeframeParams,
+	lookbackDays int,
+) []*pricev1.ScanMatch {
+	totalBars := anchorSeries.data.Len()
+	startBar := totalBars - 1
+	if lookbackDays > 0 {
+		startBar = totalBars - lookbackDays
+		if startBar < scanMinBars {
+			startBar = scanMinBars
+		}
+	}
+
+	var matches []*pricev1.ScanMatch
+	for barIdx := startBar; barIdx < totalBars; barIdx++ {
+		anchorSlice := anchorSeries.data
+		if barIdx != totalBars-1 {
+			anchorSlice = anchorSeries.data.Slice(barIdx + 1)
 		}
 
-		matches = append(matches, &pricev1.ScanMatch{
-			Ticker:             ticker,
-			Name:               meta.name,
-			Exchange:           meta.exchange,
-			Country:            meta.country,
-			AssetType:          meta.assetType,
-			Price:              lastClose,
-			RbicsEconomy:       meta.rbicsEconomy,
-			RbicsSector:        meta.rbicsSector,
-			RbicsSubsector:     meta.rbicsSubsector,
-			RbicsIndustryGroup: meta.rbicsIndustryGroup,
-			RbicsIndustry:      meta.rbicsIndustry,
-			RbicsSubindustry:   meta.rbicsSubindustry,
-			MatchDate:          matchDate,
-		})
+		anchorTime := anchorSeries.times[barIdx]
+		dataMap := map[string]*indicator.OHLCV{
+			anchorKey: anchorSlice,
+		}
+
+		skipBar := false
+		for tfKey, series := range seriesByTF {
+			if tfKey == anchorKey {
+				continue
+			}
+			secondarySlice, ok := sliceSeriesAtOrBefore(series, anchorTime)
+			if !ok {
+				skipBar = true
+				break
+			}
+			dataMap[tfKey] = secondarySlice
+		}
+		if skipBar {
+			continue
+		}
+
+		ok, err := eval.EvaluateAlertMixed(dataMap, params, ticker)
+		if err != nil || !ok {
+			continue
+		}
+
+		matches = append(matches, buildScanMatch(ticker, meta, anchorSlice, anchorSeries.data.Dates, barIdx, lookbackDays))
 	}
+
 	return matches
+}
+
+func buildScanMatch(
+	ticker string,
+	meta metaRow,
+	evalOHLCV *indicator.OHLCV,
+	dates []string,
+	barIdx int,
+	lookbackDays int,
+) *pricev1.ScanMatch {
+	matchDate := ""
+	if lookbackDays > 0 && len(dates) > barIdx {
+		matchDate = dates[barIdx]
+	}
+
+	return &pricev1.ScanMatch{
+		Ticker:             ticker,
+		Name:               meta.name,
+		Exchange:           meta.exchange,
+		Country:            meta.country,
+		AssetType:          meta.assetType,
+		Price:              evalOHLCV.Close[evalOHLCV.Len()-1],
+		RbicsEconomy:       meta.rbicsEconomy,
+		RbicsSector:        meta.rbicsSector,
+		RbicsSubsector:     meta.rbicsSubsector,
+		RbicsIndustryGroup: meta.rbicsIndustryGroup,
+		RbicsIndustry:      meta.rbicsIndustry,
+		RbicsSubindustry:   meta.rbicsSubindustry,
+		MatchDate:          matchDate,
+	}
+}
+
+func sliceSeriesAtOrBefore(series *scanSeries, cutoff time.Time) (*indicator.OHLCV, bool) {
+	if series == nil || series.data == nil || len(series.times) == 0 {
+		return nil, false
+	}
+
+	end := sort.Search(len(series.times), func(i int) bool {
+		return series.times[i].After(cutoff)
+	})
+	if end == 0 {
+		return nil, false
+	}
+	if end > series.data.Len() {
+		end = series.data.Len()
+	}
+	return series.data.Slice(end), true
+}
+
+func (s *Server) loadOHLCVForKey(ctx context.Context, q *db.Queries, ticker, timeframeKey string) *indicator.OHLCV {
+	switch timeframeKey {
+	case "hourly":
+		return s.loadHourlyOHLCV(ctx, q, ticker)
+	case "weekly":
+		return s.loadWeeklyOHLCV(ctx, q, ticker)
+	default:
+		return s.loadDailyOHLCV(ctx, q, ticker)
+	}
+}
+
+func (s *Server) loadSeriesForKey(ctx context.Context, q *db.Queries, ticker, timeframeKey string) *scanSeries {
+	data := s.loadOHLCVForKey(ctx, q, ticker, timeframeKey)
+	if data == nil || data.Len() == 0 {
+		return nil
+	}
+
+	times, ok := parseSeriesTimes(data.Dates, timeframeKey)
+	if !ok || len(times) != data.Len() {
+		return nil
+	}
+
+	return &scanSeries{
+		data:  data,
+		times: times,
+	}
+}
+
+func parseSeriesTimes(dates []string, timeframeKey string) ([]time.Time, bool) {
+	times := make([]time.Time, 0, len(dates))
+	for _, raw := range dates {
+		var (
+			parsed time.Time
+			err    error
+		)
+		switch timeframeKey {
+		case "hourly":
+			parsed, err = time.Parse(time.RFC3339, raw)
+		default:
+			parsed, err = time.Parse("2006-01-02", raw)
+		}
+		if err != nil {
+			return nil, false
+		}
+		times = append(times, parsed.UTC())
+	}
+	return times, true
 }
 
 func (s *Server) loadDailyOHLCV(ctx context.Context, q *db.Queries, ticker string) *indicator.OHLCV {
@@ -330,19 +576,19 @@ func (s *Server) loadWeeklyOHLCV(ctx context.Context, q *db.Queries, ticker stri
 	if err != nil || len(rows) == 0 {
 		return nil
 	}
+
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	filtered := rows[:0]
-	for _, r := range rows {
-		if r.WeekEnding.Valid && r.WeekEnding.Time.After(today) {
+	for _, row := range rows {
+		if row.WeekEnding.Valid && row.WeekEnding.Time.After(today) {
 			continue
 		}
-		filtered = append(filtered, r)
+		filtered = append(filtered, row)
 	}
-	rows = filtered
-	if len(rows) == 0 {
+	if len(filtered) == 0 {
 		return nil
 	}
-	return rowsToOHLCVWeekly(rows)
+	return rowsToOHLCVWeekly(filtered)
 }
 
 func rowsToOHLCVDaily(rows []db.GetDailyPricesBatchRow) *indicator.OHLCV {
@@ -355,14 +601,14 @@ func rowsToOHLCVDaily(rows []db.GetDailyPricesBatchRow) *indicator.OHLCV {
 		Volume: make([]float64, n),
 		Dates:  make([]string, n),
 	}
-	for i, r := range rows {
-		ohlcv.Open[i] = r.Open.Float64
-		ohlcv.High[i] = r.High.Float64
-		ohlcv.Low[i] = r.Low.Float64
-		ohlcv.Close[i] = r.Close
-		ohlcv.Volume[i] = float64(r.Volume.Int64)
-		if r.Date.Valid {
-			ohlcv.Dates[i] = r.Date.Time.Format("2006-01-02")
+	for i, row := range rows {
+		ohlcv.Open[i] = row.Open.Float64
+		ohlcv.High[i] = row.High.Float64
+		ohlcv.Low[i] = row.Low.Float64
+		ohlcv.Close[i] = row.Close
+		ohlcv.Volume[i] = float64(row.Volume.Int64)
+		if row.Date.Valid {
+			ohlcv.Dates[i] = row.Date.Time.Format("2006-01-02")
 		}
 	}
 	return ohlcv
@@ -378,14 +624,14 @@ func rowsToOHLCVHourly(rows []db.GetHourlyPricesBatchRow) *indicator.OHLCV {
 		Volume: make([]float64, n),
 		Dates:  make([]string, n),
 	}
-	for i, r := range rows {
-		ohlcv.Open[i] = r.Open.Float64
-		ohlcv.High[i] = r.High.Float64
-		ohlcv.Low[i] = r.Low.Float64
-		ohlcv.Close[i] = r.Close
-		ohlcv.Volume[i] = float64(r.Volume.Int64)
-		if r.Datetime.Valid {
-			ohlcv.Dates[i] = r.Datetime.Time.Format(time.RFC3339)
+	for i, row := range rows {
+		ohlcv.Open[i] = row.Open.Float64
+		ohlcv.High[i] = row.High.Float64
+		ohlcv.Low[i] = row.Low.Float64
+		ohlcv.Close[i] = row.Close
+		ohlcv.Volume[i] = float64(row.Volume.Int64)
+		if row.Datetime.Valid {
+			ohlcv.Dates[i] = row.Datetime.Time.Format(time.RFC3339)
 		}
 	}
 	return ohlcv
@@ -401,14 +647,14 @@ func rowsToOHLCVWeekly(rows []db.GetWeeklyPricesBatchRow) *indicator.OHLCV {
 		Volume: make([]float64, n),
 		Dates:  make([]string, n),
 	}
-	for i, r := range rows {
-		ohlcv.Open[i] = r.Open.Float64
-		ohlcv.High[i] = r.High.Float64
-		ohlcv.Low[i] = r.Low.Float64
-		ohlcv.Close[i] = r.Close
-		ohlcv.Volume[i] = float64(r.Volume.Int64)
-		if r.WeekEnding.Valid {
-			ohlcv.Dates[i] = r.WeekEnding.Time.Format("2006-01-02")
+	for i, row := range rows {
+		ohlcv.Open[i] = row.Open.Float64
+		ohlcv.High[i] = row.High.Float64
+		ohlcv.Low[i] = row.Low.Float64
+		ohlcv.Close[i] = row.Close
+		ohlcv.Volume[i] = float64(row.Volume.Int64)
+		if row.WeekEnding.Valid {
+			ohlcv.Dates[i] = row.WeekEnding.Time.Format("2006-01-02")
 		}
 	}
 	return ohlcv

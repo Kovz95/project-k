@@ -14,6 +14,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { useRemoveStocks } from "@/lib/hooks/usePortfolios";
 import { toast } from "sonner";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 
 type PortfolioHoldingsProps = {
   portfolio: Portfolio;
@@ -81,71 +88,85 @@ export function PortfolioHoldings({ portfolio }: PortfolioHoldingsProps) {
 
   if (portfolio.tickers.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed p-8 text-center">
-        <p className="text-muted-foreground text-sm">
-          This portfolio is empty. Add stocks to get started.
-        </p>
-      </div>
+      <Card className="border-dashed bg-muted/20">
+        <CardContent className="flex min-h-[320px] items-center justify-center text-center">
+          <div>
+            <p className="text-base font-semibold">No holdings yet</p>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Use the add panel to stage symbols or bulk-paste a list into this
+              portfolio.
+            </p>
+          </div>
+        </CardContent>
+      </Card>
     );
   }
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold text-sm">
-          Holdings ({portfolio.tickers.length} stocks)
-        </h3>
-        <div className="flex items-center gap-2">
-          {selected.size > 0 && (
-            <Button
-              size="sm"
-              variant="destructive"
-              onClick={handleRemove}
-              disabled={removeMutation.isPending}
-            >
-              {removeMutation.isPending
-                ? "Removing..."
-                : `Remove ${selected.size} selected`}
+    <Card className="border-border/70 bg-card">
+      <CardHeader>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <CardTitle>Holdings inventory</CardTitle>
+            <CardDescription>
+              {portfolio.tickers.length} tracked symbol
+              {portfolio.tickers.length === 1 ? "" : "s"} in this workspace.
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {selected.size > 0 && (
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={handleRemove}
+                disabled={removeMutation.isPending}
+              >
+                {removeMutation.isPending
+                  ? "Removing..."
+                  : `Remove ${selected.size} selected`}
+              </Button>
+            )}
+            <Button size="sm" variant="outline" onClick={handleExport}>
+              Export JSON
             </Button>
-          )}
-          <Button size="sm" variant="outline" onClick={handleExport}>
-            Export JSON
-          </Button>
+          </div>
         </div>
-      </div>
-      <div className="rounded-lg border max-h-[400px] overflow-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="w-10">
-                <Checkbox
-                  checked={
-                    selected.size === portfolio.tickers.length &&
-                    portfolio.tickers.length > 0
-                  }
-                  onCheckedChange={toggleAll}
-                  aria-label="Select all"
-                />
-              </TableHead>
-              <TableHead>Symbol</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {portfolio.tickers.map((ticker) => (
-              <TableRow key={ticker}>
-                <TableCell>
+      </CardHeader>
+      <CardContent>
+        <div className="max-h-[520px] overflow-auto rounded-xl border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-10">
                   <Checkbox
-                    checked={selected.has(ticker)}
-                    onCheckedChange={() => toggleTicker(ticker)}
-                    aria-label={`Select ${ticker}`}
+                    checked={
+                      selected.size === portfolio.tickers.length &&
+                      portfolio.tickers.length > 0
+                    }
+                    onCheckedChange={toggleAll}
+                    aria-label="Select all"
                   />
-                </TableCell>
-                <TableCell className="font-mono font-medium">{ticker}</TableCell>
+                </TableHead>
+                <TableHead>Symbol</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-    </div>
+            </TableHeader>
+            <TableBody>
+              {portfolio.tickers.map((ticker) => (
+                <TableRow key={ticker}>
+                  <TableCell>
+                    <Checkbox
+                      checked={selected.has(ticker)}
+                      onCheckedChange={() => toggleTicker(ticker)}
+                      aria-label={`Select ${ticker}`}
+                    />
+                  </TableCell>
+                  <TableCell className="font-mono font-medium">{ticker}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      </CardContent>
+    </Card>
   );
 }

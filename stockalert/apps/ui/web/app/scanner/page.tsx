@@ -5,6 +5,7 @@ import { useAtomValue, useSetAtom } from "jotai";
 import { useFullStockMetadata } from "@/lib/hooks/useStockDatabase";
 import { usePortfolios } from "@/lib/hooks/useAlertHistory";
 import { runScan } from "@/actions/scanner-actions";
+import { conditionEntryToExpression } from "@/app/alerts/add/_components/types";
 import type { ScanMatch } from "../../../../../gen/ts/price/v1/price";
 import {
   ScannerFilters,
@@ -31,6 +32,9 @@ import {
   scannerPortfolioIdAtom,
   scannerConditionsAtom,
   scannerCombinationLogicAtom,
+  scannerEnableMixedTimeframeAtom,
+  scannerTimeframeGroupsAtom,
+  scannerInterGroupLogicAtom,
   scannerTimeframeAtom,
   scannerLookbackDaysAtom,
   scannerLookbackInputAtom,
@@ -161,6 +165,9 @@ function RunScanSection({
   const portfolioId = useAtomValue(scannerPortfolioIdAtom);
   const conditions = useAtomValue(scannerConditionsAtom);
   const combinationLogic = useAtomValue(scannerCombinationLogicAtom);
+  const enableMixedTimeframe = useAtomValue(scannerEnableMixedTimeframeAtom);
+  const timeframeGroups = useAtomValue(scannerTimeframeGroupsAtom);
+  const interGroupLogic = useAtomValue(scannerInterGroupLogicAtom);
   const timeframe = useAtomValue(scannerTimeframeAtom);
   const lookbackDays = useAtomValue(scannerLookbackDaysAtom);
   const scanning = useAtomValue(scannerScanningAtom);
@@ -189,10 +196,38 @@ function RunScanSection({
   }, [metadata, filters, portfolioId, portfolioOptions]);
 
   const handleRunScan = React.useCallback(async () => {
-    if (conditions.length === 0) {
+    const mixedTimeframeInvalid =
+      enableMixedTimeframe &&
+      (timeframeGroups.length === 0 ||
+        timeframeGroups.some((group) => group.conditions.length === 0));
+
+    if (mixedTimeframeInvalid) {
+      setScanError(
+        timeframeGroups.length === 0
+          ? "Add at least one timeframe group."
+          : "Each timeframe group needs at least one condition."
+      );
+      return;
+    }
+
+    if (!enableMixedTimeframe && conditions.length === 0) {
       setScanError("Add at least one condition.");
       return;
     }
+
+    const mixedTimeframeParams = enableMixedTimeframe
+      ? {
+          timeframeGroups: timeframeGroups.map((group) => ({
+            timeframe: group.timeframe,
+            combinationLogic: group.combinationLogic,
+            conditions: group.conditions
+              .map((condition) => conditionEntryToExpression(condition))
+              .filter((condition) => condition.length > 0),
+          })),
+          interGroupLogic,
+        }
+      : undefined;
+
     cancelledRef.current = false;
     setScanning(true);
     setScanError(null);
@@ -205,11 +240,12 @@ function RunScanSection({
       setScanProgress({ batch: i + 1, totalBatches: batches.length });
       const res = await runScan({
         timeframe: timeframeToEnum(timeframe),
-        conditions,
+        conditions: enableMixedTimeframe ? [] : conditions,
         combinationLogic: combinationLogic || "AND",
         tickers: batches[i],
         maxTickers: SCAN_BATCH_SIZE,
         lookbackDays,
+        mixedTimeframeParams,
       });
       if ("error" in res) {
         setScanError(res.error);
@@ -225,8 +261,11 @@ function RunScanSection({
     setScanProgress(null);
     setResults(allMatches);
   }, [
+    enableMixedTimeframe,
     conditions,
     combinationLogic,
+    timeframeGroups,
+    interGroupLogic,
     timeframe,
     lookbackDays,
     filteredSymbolsForScan,
@@ -236,8 +275,12 @@ function RunScanSection({
     setScanProgress,
   ]);
 
-  const conditionsLength = conditions.length;
-  const canRun = scanning === false && conditionsLength > 0 && filteredSymbolsForScan.length > 0;
+  const mixedTimeframeInvalid =
+    enableMixedTimeframe &&
+    (timeframeGroups.length === 0 ||
+      timeframeGroups.some((group) => group.conditions.length === 0));
+  const hasScanCriteria = enableMixedTimeframe ? !mixedTimeframeInvalid : conditions.length > 0;
+  const canRun = scanning === false && hasScanCriteria && filteredSymbolsForScan.length > 0;
 
   return (
     <>
@@ -316,12 +359,18 @@ function ScannerPresetSection() {
   const setSelectedPreset = useSetAtom(scannerSelectedPresetAtom);
   const conditions = useAtomValue(scannerConditionsAtom);
   const combinationLogic = useAtomValue(scannerCombinationLogicAtom);
+  const enableMixedTimeframe = useAtomValue(scannerEnableMixedTimeframeAtom);
+  const timeframeGroups = useAtomValue(scannerTimeframeGroupsAtom);
+  const interGroupLogic = useAtomValue(scannerInterGroupLogicAtom);
   const timeframe = useAtomValue(scannerTimeframeAtom);
   const filters = useAtomValue(scannerFiltersAtom);
   const portfolioId = useAtomValue(scannerPortfolioIdAtom);
   const lookbackDays = useAtomValue(scannerLookbackDaysAtom);
   const setConditions = useSetAtom(scannerConditionsAtom);
   const setCombinationLogic = useSetAtom(scannerCombinationLogicAtom);
+  const setEnableMixedTimeframe = useSetAtom(scannerEnableMixedTimeframeAtom);
+  const setTimeframeGroups = useSetAtom(scannerTimeframeGroupsAtom);
+  const setInterGroupLogic = useSetAtom(scannerInterGroupLogicAtom);
   const setTimeframe = useSetAtom(scannerTimeframeAtom);
   const setFilters = useSetAtom(scannerFiltersAtom);
   const setPortfolioId = useSetAtom(scannerPortfolioIdAtom);
@@ -335,6 +384,9 @@ function ScannerPresetSection() {
       conditions: [...conditions],
       combinationLogic,
       timeframe,
+      enableMixedTimeframe,
+      timeframeGroups: [...timeframeGroups],
+      interGroupLogic,
       filters: { ...filters },
       portfolioId,
       lookbackDays,
@@ -354,6 +406,9 @@ function ScannerPresetSection() {
     setConditions(p.conditions);
     setCombinationLogic(p.combinationLogic);
     setTimeframe(p.timeframe as ScannerTimeframe);
+    setEnableMixedTimeframe(p.enableMixedTimeframe ?? false);
+    setTimeframeGroups(p.timeframeGroups ?? []);
+    setInterGroupLogic(p.interGroupLogic ?? "AND");
     setFilters(p.filters);
     setPortfolioId(p.portfolioId);
     const days = p.lookbackDays ?? 0;

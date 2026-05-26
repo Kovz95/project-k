@@ -471,6 +471,48 @@ message AddPairToPortfolioResponse {
   Portfolio portfolio = 1;
 }
 
+enum PortfolioImportMode {
+  PORTFOLIO_IMPORT_MODE_UNSPECIFIED = 0;
+  PORTFOLIO_IMPORT_MODE_HOLDINGS = 1;
+  PORTFOLIO_IMPORT_MODE_PAIRS = 2;
+}
+
+message PortfolioImportRow {
+  int32 row_number = 1;
+  string symbol = 2;
+  string ticker1 = 3;
+  string ticker2 = 4;
+}
+
+message PortfolioImportRowError {
+  int32 row_number = 1;
+  string code = 2;
+  string message = 3;
+  string raw_value = 4;
+}
+
+message ImportPortfolioCsvRequest {
+  string portfolio_id = 1;
+  PortfolioImportMode mode = 2;
+  repeated PortfolioImportRow rows = 3;
+}
+
+message ImportPortfolioCsvSummary {
+  int32 rows_received = 1;
+  int32 holdings_added = 2;
+  int32 pairs_added = 3;
+  int32 duplicate_holdings_skipped = 4;
+  int32 duplicate_pairs_skipped = 5;
+  int32 invalid_rows = 6;
+  int32 auto_added_holdings = 7;
+}
+
+message ImportPortfolioCsvResponse {
+  Portfolio portfolio = 1;
+  ImportPortfolioCsvSummary summary = 2;
+  repeated PortfolioImportRowError errors = 3;
+}
+
 // RemovePairFromPortfolio
 message RemovePairFromPortfolioRequest {
   string portfolio_id = 1;
@@ -537,6 +579,7 @@ service AlertService {
   rpc AddStocksToPortfolio(AddStocksToPortfolioRequest) returns (AddStocksToPortfolioResponse);
   rpc RemoveStocksFromPortfolio(RemoveStocksFromPortfolioRequest) returns (RemoveStocksFromPortfolioResponse);
   rpc AddPairToPortfolio(AddPairToPortfolioRequest) returns (AddPairToPortfolioResponse);
+  rpc ImportPortfolioCsv(ImportPortfolioCsvRequest) returns (ImportPortfolioCsvResponse);
   rpc RemovePairFromPortfolio(RemovePairFromPortfolioRequest) returns (RemovePairFromPortfolioResponse);
 
   // Synchronous evaluation: update prices, evaluate alerts, send Discord notifications

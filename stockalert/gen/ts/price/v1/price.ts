@@ -290,6 +290,22 @@ export interface SymbolFilter {
   rbicsSubindustry: string[];
 }
 
+/** ScanTimeframeGroup scopes one condition group to a specific timeframe. */
+export interface ScanTimeframeGroup {
+  /** "1h", "1d", "1wk" (or normalized variants) */
+  timeframe: string;
+  /** "AND" or "OR" within the group */
+  combinationLogic: string;
+  conditions: string[];
+}
+
+/** MixedTimeframeScanParams combines multiple timeframe groups into one scan. */
+export interface MixedTimeframeScanParams {
+  timeframeGroups: ScanTimeframeGroup[];
+  /** "AND" or "OR" across groups */
+  interGroupLogic: string;
+}
+
 /** RunScanRequest runs a single-symbol scan. Either tickers or symbol_filter is used. */
 export interface RunScanRequest {
   timeframe: Timeframe;
@@ -305,6 +321,7 @@ export interface RunScanRequest {
   maxTickers: number;
   /** 0 = today only, 1–100 = scan last X trading days */
   lookbackDays: number;
+  mixedTimeframeParams?: MixedTimeframeScanParams | undefined;
 }
 
 /** ScanMatch is one symbol that matched the scan conditions. */
@@ -3098,6 +3115,188 @@ export const SymbolFilter: MessageFns<SymbolFilter> = {
   },
 };
 
+function createBaseScanTimeframeGroup(): ScanTimeframeGroup {
+  return { timeframe: "", combinationLogic: "", conditions: [] };
+}
+
+export const ScanTimeframeGroup: MessageFns<ScanTimeframeGroup> = {
+  encode(message: ScanTimeframeGroup, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.timeframe !== "") {
+      writer.uint32(10).string(message.timeframe);
+    }
+    if (message.combinationLogic !== "") {
+      writer.uint32(18).string(message.combinationLogic);
+    }
+    for (const v of message.conditions) {
+      writer.uint32(26).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScanTimeframeGroup {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScanTimeframeGroup();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.timeframe = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.combinationLogic = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.conditions.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScanTimeframeGroup {
+    return {
+      timeframe: isSet(object.timeframe) ? globalThis.String(object.timeframe) : "",
+      combinationLogic: isSet(object.combinationLogic)
+        ? globalThis.String(object.combinationLogic)
+        : isSet(object.combination_logic)
+        ? globalThis.String(object.combination_logic)
+        : "",
+      conditions: globalThis.Array.isArray(object?.conditions)
+        ? object.conditions.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: ScanTimeframeGroup): unknown {
+    const obj: any = {};
+    if (message.timeframe !== "") {
+      obj.timeframe = message.timeframe;
+    }
+    if (message.combinationLogic !== "") {
+      obj.combinationLogic = message.combinationLogic;
+    }
+    if (message.conditions?.length) {
+      obj.conditions = message.conditions;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScanTimeframeGroup>, I>>(base?: I): ScanTimeframeGroup {
+    return ScanTimeframeGroup.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScanTimeframeGroup>, I>>(object: I): ScanTimeframeGroup {
+    const message = createBaseScanTimeframeGroup();
+    message.timeframe = object.timeframe ?? "";
+    message.combinationLogic = object.combinationLogic ?? "";
+    message.conditions = object.conditions?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseMixedTimeframeScanParams(): MixedTimeframeScanParams {
+  return { timeframeGroups: [], interGroupLogic: "" };
+}
+
+export const MixedTimeframeScanParams: MessageFns<MixedTimeframeScanParams> = {
+  encode(message: MixedTimeframeScanParams, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.timeframeGroups) {
+      ScanTimeframeGroup.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.interGroupLogic !== "") {
+      writer.uint32(18).string(message.interGroupLogic);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MixedTimeframeScanParams {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseMixedTimeframeScanParams();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.timeframeGroups.push(ScanTimeframeGroup.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.interGroupLogic = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): MixedTimeframeScanParams {
+    return {
+      timeframeGroups: globalThis.Array.isArray(object?.timeframeGroups)
+        ? object.timeframeGroups.map((e: any) => ScanTimeframeGroup.fromJSON(e))
+        : globalThis.Array.isArray(object?.timeframe_groups)
+        ? object.timeframe_groups.map((e: any) => ScanTimeframeGroup.fromJSON(e))
+        : [],
+      interGroupLogic: isSet(object.interGroupLogic)
+        ? globalThis.String(object.interGroupLogic)
+        : isSet(object.inter_group_logic)
+        ? globalThis.String(object.inter_group_logic)
+        : "",
+    };
+  },
+
+  toJSON(message: MixedTimeframeScanParams): unknown {
+    const obj: any = {};
+    if (message.timeframeGroups?.length) {
+      obj.timeframeGroups = message.timeframeGroups.map((e) => ScanTimeframeGroup.toJSON(e));
+    }
+    if (message.interGroupLogic !== "") {
+      obj.interGroupLogic = message.interGroupLogic;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<MixedTimeframeScanParams>, I>>(base?: I): MixedTimeframeScanParams {
+    return MixedTimeframeScanParams.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MixedTimeframeScanParams>, I>>(object: I): MixedTimeframeScanParams {
+    const message = createBaseMixedTimeframeScanParams();
+    message.timeframeGroups = object.timeframeGroups?.map((e) => ScanTimeframeGroup.fromPartial(e)) || [];
+    message.interGroupLogic = object.interGroupLogic ?? "";
+    return message;
+  },
+};
+
 function createBaseRunScanRequest(): RunScanRequest {
   return {
     timeframe: 0,
@@ -3107,6 +3306,7 @@ function createBaseRunScanRequest(): RunScanRequest {
     symbolFilter: undefined,
     maxTickers: 0,
     lookbackDays: 0,
+    mixedTimeframeParams: undefined,
   };
 }
 
@@ -3132,6 +3332,9 @@ export const RunScanRequest: MessageFns<RunScanRequest> = {
     }
     if (message.lookbackDays !== 0) {
       writer.uint32(56).int32(message.lookbackDays);
+    }
+    if (message.mixedTimeframeParams !== undefined) {
+      MixedTimeframeScanParams.encode(message.mixedTimeframeParams, writer.uint32(66).fork()).join();
     }
     return writer;
   },
@@ -3199,6 +3402,14 @@ export const RunScanRequest: MessageFns<RunScanRequest> = {
           message.lookbackDays = reader.int32();
           continue;
         }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.mixedTimeframeParams = MixedTimeframeScanParams.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3235,6 +3446,11 @@ export const RunScanRequest: MessageFns<RunScanRequest> = {
         : isSet(object.lookback_days)
         ? globalThis.Number(object.lookback_days)
         : 0,
+      mixedTimeframeParams: isSet(object.mixedTimeframeParams)
+        ? MixedTimeframeScanParams.fromJSON(object.mixedTimeframeParams)
+        : isSet(object.mixed_timeframe_params)
+        ? MixedTimeframeScanParams.fromJSON(object.mixed_timeframe_params)
+        : undefined,
     };
   },
 
@@ -3261,6 +3477,9 @@ export const RunScanRequest: MessageFns<RunScanRequest> = {
     if (message.lookbackDays !== 0) {
       obj.lookbackDays = Math.round(message.lookbackDays);
     }
+    if (message.mixedTimeframeParams !== undefined) {
+      obj.mixedTimeframeParams = MixedTimeframeScanParams.toJSON(message.mixedTimeframeParams);
+    }
     return obj;
   },
 
@@ -3278,6 +3497,9 @@ export const RunScanRequest: MessageFns<RunScanRequest> = {
       : undefined;
     message.maxTickers = object.maxTickers ?? 0;
     message.lookbackDays = object.lookbackDays ?? 0;
+    message.mixedTimeframeParams = (object.mixedTimeframeParams !== undefined && object.mixedTimeframeParams !== null)
+      ? MixedTimeframeScanParams.fromPartial(object.mixedTimeframeParams)
+      : undefined;
     return message;
   },
 };

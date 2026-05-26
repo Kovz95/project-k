@@ -1,6 +1,14 @@
 # Specs Index
 
-### 08 - Mixed-Timeframe Alerts ✅ Implemented
+### 09 - Portfolio CSV Import
+
+- Folder: `09-spec-portfolio-csv-import/`
+- Spec: `09-spec-portfolio-csv-import/09-spec-portfolio-csv-import.md`
+- Tasks: `09-spec-portfolio-csv-import/09-tasks-portfolio-csv-import.md`
+- Validation: `09-spec-portfolio-csv-import/09-validation-portfolio-csv-import.md`
+- Questions: `09-spec-portfolio-csv-import/09-questions-1-portfolio-csv-import.md`
+
+### 08 - Mixed-Timeframe Alerts Implemented
 
 - Folder: `08-spec-mixed-timeframe-alerts/`
 - Spec: `08-spec-mixed-timeframe-alerts/08-spec-mixed-timeframe-alerts.md`
