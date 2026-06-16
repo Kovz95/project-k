@@ -24,6 +24,12 @@ const (
 	dailyUnique   = 12 * time.Hour
 	hourlyUnique  = 1 * time.Hour
 	hourlyOffset  = 20 * time.Minute
+	// dailyJobTimeout caps a daily/weekly task. It must exceed asynq's 30m default
+	// so large exchanges (e.g. NASDAQ/NYSE with ~2000 tickers doing full backfills)
+	// can finish the price update AND still reach alert evaluation, which the handler
+	// reserves a window for. Steady-state runs finish in minutes; this is a safety
+	// ceiling, not a target.
+	dailyJobTimeout = 90 * time.Minute
 )
 
 // Scheduler runs scheduleAll on startup and every 15 minutes, enqueueing
@@ -144,7 +150,7 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 		nextDaily := calendar.GetNextDailyRunTime(exchange, now)
 		payload, _ := json.Marshal(tasks.Payload{Exchange: exchange, Timeframe: "daily"})
 		task := asynq.NewTask(tasks.TypeDaily, payload)
-		_, err := s.client.EnqueueContext(ctx, task, asynq.ProcessAt(nextDaily), asynq.Unique(dailyUnique))
+		_, err := s.client.EnqueueContext(ctx, task, asynq.ProcessAt(nextDaily), asynq.Unique(dailyUnique), asynq.Timeout(dailyJobTimeout))
 		if err != nil {
 			if isUniqueConflict(err) {
 				s.logger.Debug("schedule daily skipped (already enqueued)", "exchange", exchange)
@@ -163,7 +169,7 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 		if nextDaily.Weekday() == time.Friday {
 			payloadWeekly, _ := json.Marshal(tasks.Payload{Exchange: exchange, Timeframe: "weekly"})
 			taskWeekly := asynq.NewTask(tasks.TypeWeekly, payloadWeekly)
-			_, err = s.client.EnqueueContext(ctx, taskWeekly, asynq.ProcessAt(nextDaily), asynq.Unique(dailyUnique))
+			_, err = s.client.EnqueueContext(ctx, taskWeekly, asynq.ProcessAt(nextDaily), asynq.Unique(dailyUnique), asynq.Timeout(dailyJobTimeout))
 			if err != nil {
 				if isUniqueConflict(err) {
 					s.logger.Debug("schedule weekly skipped (already enqueued)", "exchange", exchange)

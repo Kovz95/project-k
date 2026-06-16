@@ -74,6 +74,16 @@ def to_fmp(fds: str) -> str:
         return fds.replace("-", ".")
     suf = SUFFIX[reg]
     if suf == "":
+        # US: dual-class shares use a hyphen in FMP (BRK.B -> BRK-B, MOG.A -> MOG-A);
+        # strip the FactSet ".EQ" equity-line indicator (COMP.EQ -> COMP). Mirrors
+        # src/utils/utils.py:get_fmp_ticker. SPAC unit ".UT" symbols are left as-is
+        # (FMP has no equivalent; stripping would collide with an unrelated ticker).
+        if "." in base:
+            parts = base.rsplit(".", 1)
+            if len(parts) == 2 and len(parts[1]) == 1 and parts[1].isalpha():
+                return f"{parts[0]}-{parts[1]}"
+            if base.endswith(".EQ"):
+                return base[:-3]
         return base
     if reg in ("SE", "DK", "NO", "FI", "CA") and "." in base:
         parts = base.rsplit(".", 1)
