@@ -214,6 +214,22 @@ func GetCalendarTimezone(exchange string) string {
 	return ""
 }
 
+// LocationFor returns the IANA *time.Location used to interpret FMP intraday
+// candle timestamps for the exchange (FMP reports candles in the exchange's
+// local time, not UTC). Falls back to America/New_York for unknown exchanges
+// and to UTC only if the zone fails to load.
+func LocationFor(exchange string) *time.Location {
+	tzName := GetCalendarTimezone(exchange)
+	if tzName == "" {
+		tzName = "America/New_York"
+	}
+	loc, err := time.LoadLocation(tzName)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
+}
+
 // Local session open/close for IsExchangeOpen fallback (hour, minute in exchange local time).
 var localSessionOpen = map[string]struct{ H, M int }{
 	ExchangeLondon: {8, 0},

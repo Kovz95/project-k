@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"stockalert/calendar"
 	db "stockalert/database/generated"
 )
 
@@ -313,6 +314,10 @@ func resampleDailyToWeekly(rows []dailyRow) []weeklyBar {
 }
 
 func (u *priceUpdater) updateHourly(ctx context.Context, q *db.Queries, exchange string, tickers []string) (updated, failed int) {
+	// FMP returns intraday candle timestamps in the exchange's local time; load
+	// that zone so they convert to true UTC before storage.
+	loc := calendar.LocationFor(exchange)
+
 	// Pre-fetch latest hourly datetimes for all tickers to skip already-stored rows.
 	lastDTs := make(map[string]time.Time)
 	if rows, err := q.LastHourlyPerTicker(ctx); err == nil {
@@ -339,7 +344,7 @@ func (u *priceUpdater) updateHourly(ctx context.Context, q *db.Queries, exchange
 		}
 
 		for _, r := range rows {
-			t, err := time.Parse("2006-01-02 15:04:05", r.Date)
+			t, err := time.ParseInLocation("2006-01-02 15:04:05", r.Date, loc)
 			if err != nil {
 				t, _ = time.Parse(time.RFC3339, r.Date)
 			}

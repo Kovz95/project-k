@@ -384,6 +384,10 @@ func (u *Updater) updateHourly(ctx context.Context, exchange string, tickers []s
 	var closesCol []float64
 	var volumesCol []int64
 
+	// FMP returns intraday candle timestamps in the exchange's local time; load
+	// that zone so they convert to true UTC before storage.
+	loc := fmpTimezoneFor(exchange)
+
 	for r := range results {
 		if r.err != nil {
 			u.logger.Warn("FMP hourly fetch error", "ticker", r.ticker, "error", r.err)
@@ -391,7 +395,7 @@ func (u *Updater) updateHourly(ctx context.Context, exchange string, tickers []s
 			continue
 		}
 		for _, row := range r.rows {
-			t, err := time.Parse("2006-01-02 15:04:05", row.Date)
+			t, err := time.ParseInLocation("2006-01-02 15:04:05", row.Date, loc)
 			if err != nil {
 				t, _ = time.Parse(time.RFC3339, row.Date)
 			}

@@ -198,6 +198,9 @@ func (u *priceUpdater) bulkUpsertWeekly(ctx context.Context, rows []db.CopyWeekl
 }
 
 func (u *priceUpdater) updateHourly(ctx context.Context, exchange string, tickers []string) (updated, failed int) {
+	// FMP returns intraday candle timestamps in the exchange's local time; load
+	// that zone so they convert to true UTC before storage.
+	loc := calendar.LocationFor(exchange)
 	var allRows []db.CopyHourlyPricesParams
 	for _, ticker := range tickers {
 		rows, err := u.fmp.FetchHourly(ticker)
@@ -207,7 +210,7 @@ func (u *priceUpdater) updateHourly(ctx context.Context, exchange string, ticker
 			continue
 		}
 		for _, r := range rows {
-			t, err := time.Parse("2006-01-02 15:04:05", r.Date)
+			t, err := time.ParseInLocation("2006-01-02 15:04:05", r.Date, loc)
 			if err != nil {
 				t, _ = time.Parse(time.RFC3339, r.Date)
 			}

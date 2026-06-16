@@ -7,27 +7,86 @@ const facetedFilterFn: FilterFn<ScanMatch> = (row, columnId, filterValue: string
 };
 facetedFilterFn.autoRemove = (val: unknown) => !val || (Array.isArray(val) && val.length === 0);
 
+// FMP intraday bars are stored as true UTC. The ticker suffix identifies the
+// exchange, so we can render each hourly bar in its own market's local time.
+// Kept in sync with the Go/Python ingestion and the hourly_prices migration.
+const SUFFIX_TZ: Record<string, string> = {
+  "": "America/New_York", // US (no suffix)
+  TO: "America/New_York",
+  MX: "America/Mexico_City",
+  SA: "America/Sao_Paulo",
+  BA: "America/Argentina/Buenos_Aires",
+  SN: "America/Santiago",
+  CL: "America/Bogota",
+  L: "Europe/London",
+  IL: "Europe/London",
+  IR: "Europe/Dublin",
+  DE: "Europe/Berlin",
+  F: "Europe/Berlin",
+  BE: "Europe/Berlin",
+  PA: "Europe/Paris",
+  AS: "Europe/Amsterdam",
+  BR: "Europe/Brussels",
+  LS: "Europe/Lisbon",
+  MI: "Europe/Rome",
+  MC: "Europe/Madrid",
+  SW: "Europe/Zurich",
+  VI: "Europe/Vienna",
+  ST: "Europe/Stockholm",
+  CO: "Europe/Copenhagen",
+  HE: "Europe/Helsinki",
+  IC: "Atlantic/Reykjavik",
+  OL: "Europe/Oslo",
+  WA: "Europe/Warsaw",
+  PR: "Europe/Prague",
+  BD: "Europe/Budapest",
+  AT: "Europe/Athens",
+  IS: "Europe/Istanbul",
+  JO: "Africa/Johannesburg",
+  T: "Asia/Tokyo",
+  HK: "Asia/Hong_Kong",
+  SI: "Asia/Singapore",
+  AX: "Australia/Sydney",
+  TW: "Asia/Taipei",
+  TWO: "Asia/Taipei",
+  NS: "Asia/Kolkata",
+  BO: "Asia/Kolkata",
+  JK: "Asia/Jakarta",
+  BK: "Asia/Bangkok",
+  KL: "Asia/Kuala_Lumpur",
+};
+
+function tzForTicker(ticker: string): string {
+  const suffix = ticker.includes(".") ? ticker.slice(ticker.lastIndexOf(".") + 1) : "";
+  return SUFFIX_TZ[suffix] ?? "America/New_York";
+}
+
 /**
- * Format the scanner's match_date for display.
- *
- * Hourly bars arrive as RFC3339 strings whose wall-clock time is US/Eastern but
- * are labelled UTC ("Z") by the backend (e.g. "2026-06-15T15:30:00Z" is really
- * 3:30 PM ET, the day's final bar). We therefore read the wall-clock fields
- * as-is via the UTC getters — which avoids any browser-local timezone shift —
- * and render them as 12-hour Eastern. Daily/weekly values are date-only
- * ("YYYY-MM-DD") and are shown unchanged.
+ * Format the scanner's match_date for display. Hourly values are RFC3339 UTC
+ * instants; we render them in the bar's own exchange-local time as 12-hour with
+ * a short timezone label (US is shown as "ET" per preference). Daily/weekly
+ * values are date-only and shown unchanged.
  */
-function formatMatchDate(value: unknown): string {
+function formatMatchDate(value: unknown, ticker: string): string {
   if (typeof value !== "string" || value === "") return "";
   if (!value.includes("T")) return value; // date-only (daily/weekly)
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return value;
-  const date = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
-  const hours24 = d.getUTCHours();
-  const minutes = String(d.getUTCMinutes()).padStart(2, "0");
-  const period = hours24 >= 12 ? "PM" : "AM";
-  const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
-  return `${date} ${hours12}:${minutes} ${period} ET`;
+  const tz = tzForTicker(ticker);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    timeZoneName: "short",
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  const label = tz === "America/New_York" ? "ET" : get("timeZoneName");
+  const date = `${get("year")}-${get("month")}-${get("day")}`;
+  return `${date} ${get("hour")}:${get("minute")} ${get("dayPeriod")} ${label}`;
 }
 
 export function getScannerColumns(hasMatchDates: boolean): ColumnDef<ScanMatch>[] {
@@ -52,7 +111,7 @@ export function getScannerColumns(hasMatchDates: boolean): ColumnDef<ScanMatch>[
       header: "Match Date",
       enableSorting: true,
       enableColumnFilter: true,
-      cell: ({ getValue }) => formatMatchDate(getValue()),
+      cell: ({ row, getValue }) => formatMatchDate(getValue(), row.original.ticker),
     });
   }
 

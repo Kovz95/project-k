@@ -18,6 +18,63 @@ from src.data_access.db_config import db_config
 
 logger = logging.getLogger(__name__)
 
+# FMP returns intraday candle timestamps in each exchange's *local* time (e.g. a
+# NYSE 3:30 PM bar arrives as "15:30:00"). The ticker suffix identifies the
+# exchange; map it to an IANA zone so hourly bars can be normalised to true UTC
+# before storage. Keep this in sync with the Go ingestion (calendar.LocationFor)
+# and the hourly_prices timezone migration.
+_HOURLY_FMP_TZ: Dict[str, str] = {
+    "": "America/New_York",  # US (no suffix)
+    "TO": "America/New_York",
+    "MX": "America/Mexico_City",
+    "SA": "America/Sao_Paulo",
+    "BA": "America/Argentina/Buenos_Aires",
+    "SN": "America/Santiago",
+    "CL": "America/Bogota",
+    "L": "Europe/London",
+    "IL": "Europe/London",
+    "IR": "Europe/Dublin",
+    "DE": "Europe/Berlin",
+    "F": "Europe/Berlin",
+    "BE": "Europe/Berlin",
+    "PA": "Europe/Paris",
+    "AS": "Europe/Amsterdam",
+    "BR": "Europe/Brussels",
+    "LS": "Europe/Lisbon",
+    "MI": "Europe/Rome",
+    "MC": "Europe/Madrid",
+    "SW": "Europe/Zurich",
+    "VI": "Europe/Vienna",
+    "ST": "Europe/Stockholm",
+    "CO": "Europe/Copenhagen",
+    "HE": "Europe/Helsinki",
+    "IC": "Atlantic/Reykjavik",
+    "OL": "Europe/Oslo",
+    "WA": "Europe/Warsaw",
+    "PR": "Europe/Prague",
+    "BD": "Europe/Budapest",
+    "AT": "Europe/Athens",
+    "IS": "Europe/Istanbul",
+    "JO": "Africa/Johannesburg",
+    "T": "Asia/Tokyo",
+    "HK": "Asia/Hong_Kong",
+    "SI": "Asia/Singapore",
+    "AX": "Australia/Sydney",
+    "TW": "Asia/Taipei",
+    "TWO": "Asia/Taipei",
+    "NS": "Asia/Kolkata",
+    "BO": "Asia/Kolkata",
+    "JK": "Asia/Jakarta",
+    "BK": "Asia/Bangkok",
+    "KL": "Asia/Kuala_Lumpur",
+}
+
+
+def _iana_tz_for_ticker(ticker: str) -> str:
+    """Return the IANA timezone FMP uses for this ticker's intraday candles."""
+    suffix = ticker.rsplit(".", 1)[1] if "." in ticker else ""
+    return _HOURLY_FMP_TZ.get(suffix, "America/New_York")
+
 
 def _drop_tz(ts: Any) -> Any:
     """Return a tz-naive Timestamp/Datetime if tz-aware, otherwise unchanged."""
@@ -364,6 +421,25 @@ class DailyPriceRepository:
                 "%s: Hourly DataFrame index is not DatetimeIndex, type: %s",
                 ticker,
                 type(df.index),
+            )
+            return 0
+        # FMP hourly timestamps are naive exchange-local time; normalise to true
+        # UTC so the timestamptz column stores the correct instant.
+        tz_name = _iana_tz_for_ticker(ticker)
+        try:
+            index = df.index
+            if index.tz is None:
+                index = index.tz_localize(
+                    tz_name, ambiguous=True, nonexistent="shift_forward"
+                )
+            df = df.copy()
+            df.index = index.tz_convert("UTC")
+        except Exception as e:
+            logger.error(
+                "%s: failed to normalise hourly timestamps to UTC (tz=%s): %s",
+                ticker,
+                tz_name,
+                e,
             )
             return 0
         records = []
