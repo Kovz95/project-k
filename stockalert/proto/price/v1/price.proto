@@ -233,7 +233,7 @@ message ScanMatch {
   string rbics_industry = 11;
   string rbics_subindustry = 12;
   string condition_values = 13;     // optional display string for condition values
-  string match_date = 14;           // YYYY-MM-DD (or RFC3339 for hourly) when lookback_days > 0
+  string match_date = 14;           // YYYY-MM-DD (or RFC3339 for hourly): date of the latest bar used in the calc
 }
 
 message RunScanResponse {

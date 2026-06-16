@@ -344,7 +344,7 @@ func (s *Server) scanOneTicker(
 			continue
 		}
 
-		matches = append(matches, buildScanMatch(ticker, meta, evalOHLCV, ohlcv.Dates, barIdx, lookbackDays))
+		matches = append(matches, buildScanMatch(ticker, meta, evalOHLCV, ohlcv.Dates, barIdx))
 	}
 
 	return matches
@@ -441,7 +441,7 @@ func scanOneTickerMixedSeries(
 			continue
 		}
 
-		matches = append(matches, buildScanMatch(ticker, meta, anchorSlice, anchorSeries.data.Dates, barIdx, lookbackDays))
+		matches = append(matches, buildScanMatch(ticker, meta, anchorSlice, anchorSeries.data.Dates, barIdx))
 	}
 
 	return matches
@@ -453,10 +453,12 @@ func buildScanMatch(
 	evalOHLCV *indicator.OHLCV,
 	dates []string,
 	barIdx int,
-	lookbackDays int,
 ) *pricev1.ScanMatch {
+	// Always report the date of the bar whose close is used in the calc
+	// (dates[barIdx]). With lookbackDays == 0 this is simply the latest bar,
+	// so the scanner UI can show a "latest bar" date for every match.
 	matchDate := ""
-	if lookbackDays > 0 && len(dates) > barIdx {
+	if barIdx >= 0 && len(dates) > barIdx {
 		matchDate = dates[barIdx]
 	}
 
