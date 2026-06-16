@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -138,13 +139,39 @@ func (c *Common) Execute(ctx context.Context, exchange, timeframe string, status
 		logger.Warn("failed to update status to running", "error", err)
 	}
 
-	// 1. Update prices
+	// 1. Update prices.
+	// Reserve a window for alert evaluation so a slow/large price update (e.g. big
+	// exchanges with many symbols backfilling) can't consume the entire job deadline
+	// and starve the alert step below. The alert load + evaluation run on the parent
+	// ctx, which retains at least alertReserve once priceCtx expires.
 	priceStart := time.Now()
-	priceStats, err = c.Updater.UpdateForExchange(ctx, exchange, timeframe)
+	priceCtx := ctx
+	const alertReserve = 5 * time.Minute
+	if dl, ok := ctx.Deadline(); ok {
+		if budget := time.Until(dl) - alertReserve; budget > time.Minute {
+			var cancel context.CancelFunc
+			priceCtx, cancel = context.WithTimeout(ctx, budget)
+			defer cancel()
+		}
+	}
+	priceStats, err = c.Updater.UpdateForExchange(priceCtx, exchange, timeframe)
 	if err != nil {
-		logger.Error("price update failed", "error", err)
-		c.reportError(ctx, runTime, exchange, timeframe, err, statusNotifier)
-		return nil, nil, err
+		if errors.Is(err, context.DeadlineExceeded) {
+			// Price update was truncated by its reserved budget; proceed to alert
+			// evaluation with whatever prices were written rather than aborting.
+			logger.Warn("price update truncated by deadline; proceeding to alert evaluation with partial prices",
+				"error", err,
+				"duration_ms", time.Since(priceStart).Milliseconds(),
+			)
+			err = nil
+		} else {
+			logger.Error("price update failed", "error", err)
+			c.reportError(ctx, runTime, exchange, timeframe, err, statusNotifier)
+			return nil, nil, err
+		}
+	}
+	if priceStats == nil {
+		priceStats = &discord.PriceStats{}
 	}
 	logger.Info("prices updated",
 		"updated", priceStats.Updated,
