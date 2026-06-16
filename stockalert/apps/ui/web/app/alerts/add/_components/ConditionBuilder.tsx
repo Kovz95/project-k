@@ -1,7 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { XIcon } from "lucide-react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Field,
@@ -20,7 +19,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { cn } from "@/lib/utils";
 import {
   type ConditionEntry,
   type ConditionCategory,
@@ -36,8 +34,6 @@ interface SearchableEntry {
   label: string;
   categoryLabel: string;
 }
-
-const DEFAULT_VISIBLE_CONDITIONS = 50;
 
 const ALL_CONDITIONS: SearchableEntry[] = [
   // Price
@@ -239,21 +235,18 @@ const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "custom",    type: "custom_expr",        label: "Custom Expression",         categoryLabel: "Custom" },
 ];
 
-function filterConditions(query: string): SearchableEntry[] {
-  const q = query.toLowerCase().trim();
-  if (!q) return ALL_CONDITIONS.slice(0, DEFAULT_VISIBLE_CONDITIONS);
-  return ALL_CONDITIONS.filter(
-    (e) =>
-      e.label.toLowerCase().includes(q) ||
-      e.categoryLabel.toLowerCase().includes(q) ||
-      e.category.includes(q) ||
-      e.type.includes(q)
-  );
-}
-
-function formatConditionLabel(entry: SearchableEntry): string {
-  return `${entry.label} (${entry.categoryLabel})`;
-}
+// Distinct indicator categories in first-seen order, for the type dropdown.
+const CATEGORY_OPTIONS: { value: ConditionCategory; label: string }[] = (() => {
+  const seen = new Set<string>();
+  const out: { value: ConditionCategory; label: string }[] = [];
+  for (const e of ALL_CONDITIONS) {
+    if (!seen.has(e.category)) {
+      seen.add(e.category);
+      out.push({ value: e.category, label: e.categoryLabel });
+    }
+  }
+  return out;
+})();
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -445,54 +438,28 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
   const [category, setCategory] = useState<ConditionCategory>("price");
   const [type, setType] = useState<string>("price_above");
   const [params, setParams] = useState<ConditionParams>({});
-
-  // Search state
-  const [searchTerm, setSearchTerm] = useState("");
   const [selectedEntry, setSelectedEntry] = useState<SearchableEntry | null>(null);
-  const [focusedIdx, setFocusedIdx] = useState(0);
-  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const blurTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isMaSlopeCurve = category === "ma_slope_curve";
-  const filtered = useMemo(() => filterConditions(searchTerm), [searchTerm]);
+  const signalsForCategory = useMemo(
+    () => ALL_CONDITIONS.filter((e) => e.category === category),
+    [category]
+  );
 
-  function cancelPendingClose() {
-    if (blurTimeoutRef.current) {
-      clearTimeout(blurTimeoutRef.current);
-      blurTimeoutRef.current = null;
-    }
+  function selectCategory(newCategory: ConditionCategory) {
+    setCategory(newCategory);
+    setType("");
+    setParams({});
+    setSelectedEntry(null);
   }
 
-  function openDropdown() {
-    cancelPendingClose();
-    if (!selectedEntry) {
-      setIsDropdownOpen(true);
-    }
-  }
-
-  function closeDropdown() {
-    cancelPendingClose();
-    setIsDropdownOpen(false);
-    setFocusedIdx(0);
-  }
-
-  function selectEntry(entry: SearchableEntry) {
-    setCategory(entry.category);
-    setType(entry.type);
+  function selectSignal(newType: string) {
+    const entry =
+      ALL_CONDITIONS.find((e) => e.category === category && e.type === newType) ??
+      null;
+    setType(newType);
     setParams({});
     setSelectedEntry(entry);
-    setSearchTerm(entry.label);
-    setFocusedIdx(0);
-    setIsDropdownOpen(false);
-  }
-
-  function clearSelection() {
-    setSelectedEntry(null);
-    setSearchTerm("");
-    setFocusedIdx(0);
-    setIsDropdownOpen(true);
-    setTimeout(() => searchRef.current?.focus(), 0);
   }
 
   const handleAdd = () => {
@@ -507,105 +474,53 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
     // Reset for next condition
     setParams({});
     setSelectedEntry(null);
-    setSearchTerm("");
-    setFocusedIdx(0);
     setCategory("price");
-    setType("price_above");
-    setIsDropdownOpen(true);
-    setTimeout(() => searchRef.current?.focus(), 0);
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      openDropdown();
-      setFocusedIdx((i) => Math.min(i + 1, filtered.length - 1));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      openDropdown();
-      setFocusedIdx((i) => Math.max(i - 1, 0));
-    } else if (e.key === "Enter" && !selectedEntry) {
-      e.preventDefault();
-      if (filtered[focusedIdx]) selectEntry(filtered[focusedIdx]);
-    } else if (e.key === "Escape") {
-      if (selectedEntry) {
-        clearSelection();
-      } else {
-        closeDropdown();
-      }
-    }
+    setType("");
   };
 
   return (
     <div className="space-y-4 rounded-lg border bg-muted/20 p-4">
       <FieldLegend>Add condition</FieldLegend>
       <FieldGroup>
-        {/* ── Search input ── */}
+        {/* ── Indicator type → Signal (stacked dropdowns) ── */}
         <Field>
-          <FieldContent className="relative">
-            <Input
-              ref={searchRef}
-              placeholder="Search: rsi, macd, sma, bollinger, supertrend…"
-              value={searchTerm}
-              onChange={(e) => {
-                setSearchTerm(e.target.value);
-                setSelectedEntry(null);
-                setFocusedIdx(0);
-                setIsDropdownOpen(true);
-              }}
-              onFocus={openDropdown}
-              onClick={openDropdown}
-              onBlur={() => {
-                blurTimeoutRef.current = setTimeout(() => {
-                  closeDropdown();
-                }, 100);
-              }}
-              onKeyDown={handleKeyDown}
-              autoComplete="off"
-            />
-            {/* Dropdown results */}
-            {!selectedEntry && isDropdownOpen && filtered.length > 0 && (
-              <ul className="absolute z-50 mt-1 w-full rounded-md border bg-popover shadow-md max-h-52 overflow-y-auto divide-y divide-border">
-                {filtered.map((entry, i) => (
-                  <li
-                    key={`${entry.category}-${entry.type}`}
-                    className={cn(
-                      "flex items-center justify-between px-3 py-2 cursor-pointer text-sm",
-                      i === focusedIdx ? "bg-accent text-accent-foreground" : "hover:bg-muted/50"
-                    )}
-                    onMouseEnter={() => setFocusedIdx(i)}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      selectEntry(entry);
-                    }}
-                  >
-                    <span>{formatConditionLabel(entry)}</span>
-                  </li>
+          <FieldLabel>Indicator type</FieldLabel>
+          <FieldContent>
+            <Select
+              value={category}
+              onValueChange={(v) => selectCategory(v as ConditionCategory)}
+            >
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder="Select indicator type" />
+              </SelectTrigger>
+              <SelectContent>
+                {CATEGORY_OPTIONS.map((c) => (
+                  <SelectItem key={c.value} value={c.value}>
+                    {c.label}
+                  </SelectItem>
                 ))}
-              </ul>
-            )}
-            {!selectedEntry && isDropdownOpen && searchTerm.trim() && filtered.length === 0 && (
-              <div className="absolute z-50 mt-1 w-full rounded-md border bg-popover shadow-md px-3 py-2 text-sm text-muted-foreground">
-                No matches
-              </div>
-            )}
+              </SelectContent>
+            </Select>
           </FieldContent>
         </Field>
 
-        {/* ── Selected entry header ── */}
-        {selectedEntry && (
-          <div className="flex items-center gap-2 rounded-md border bg-muted/30 px-3 py-2">
-            <span className="text-sm font-medium">{formatConditionLabel(selectedEntry)}</span>
-            <button
-              type="button"
-              onClick={clearSelection}
-              className="ml-auto text-muted-foreground hover:text-foreground"
-              title="Clear selection"
-            >
-              <XIcon className="size-3.5" />
-            </button>
-          </div>
-        )}
+        <Field>
+          <FieldLabel>Signal</FieldLabel>
+          <FieldContent>
+            <Select value={selectedEntry?.type ?? ""} onValueChange={selectSignal}>
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder="Select a signal" />
+              </SelectTrigger>
+              <SelectContent>
+                {signalsForCategory.map((e) => (
+                  <SelectItem key={e.type} value={e.type}>
+                    {e.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </FieldContent>
+        </Field>
 
         {/* ── Parameter fields (unchanged logic, gated on selectedEntry) ── */}
         {selectedEntry && (
