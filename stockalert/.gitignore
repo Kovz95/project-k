@@ -48,3 +48,8 @@ go.work.sum
 # Node
 node_modules/
 .next/
+
+# Database dumps / backups (large; never commit)
+db_backup.dump
+db_backup.sql
+*.dump
