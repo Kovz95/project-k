@@ -73,7 +73,14 @@ func FormatAlertEmbed(info AlertInfo) Embed {
 	et := toET(now)
 
 	envTag := EnvironmentTag()
-	title := fmt.Sprintf("%s — %s", info.Ticker, info.StockName)
+	// Company name first, then ticker (e.g. "Berkshire Hathaway Inc. — BRK-B").
+	// Fall back to just the ticker when no distinct company name is available,
+	// so we never render "TICKER — TICKER".
+	name := strings.TrimSpace(info.StockName)
+	title := info.Ticker
+	if name != "" && !strings.EqualFold(name, info.Ticker) {
+		title = fmt.Sprintf("%s — %s", name, info.Ticker)
+	}
 	if envTag != "" {
 		title = strings.TrimSpace(envTag) + " " + title
 	}

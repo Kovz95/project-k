@@ -55,6 +55,7 @@ type fixedRouter struct{ url string }
 func (f *fixedRouter) ResolveWebhookURL(_, _, _ string, _ bool) string { return f.url }
 func (f *fixedRouter) GetEconomy(_ string) string                       { return "" }
 func (f *fixedRouter) GetISIN(_ string) string                          { return "" }
+func (f *fixedRouter) GetName(_ string) string                          { return "" }
 
 // ---- Fake portfolio queries ----
 

@@ -297,9 +297,15 @@ func (c *Common) dispatchTriggered(ctx context.Context, a db.Alert, result alert
 			conditions = []string{"Conditions met"}
 		}
 	}
+	// Prefer the real company name from stock metadata; the alert's own
+	// stock_name often just repeats the ticker (which produced "TICKER — TICKER").
+	stockName := c.Router.GetName(ticker)
+	if stockName == "" {
+		stockName = textStr(a.StockName)
+	}
 	embed := discord.FormatAlertEmbed(discord.AlertInfo{
 		Ticker:     ticker,
-		StockName:  textStr(a.StockName),
+		StockName:  stockName,
 		Action:     textStr(a.Action),
 		Timeframe:  timeframe,
 		Exchange:   textStr(a.Exchange),

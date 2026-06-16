@@ -17,6 +17,7 @@ type WebhookRouter interface {
 	ResolveWebhookURL(ticker, timeframe, exchange string, isRatio bool) string
 	GetEconomy(ticker string) string
 	GetISIN(ticker string) string
+	GetName(ticker string) string
 }
 
 // Router determines which Discord webhook URL to use for a given alert
@@ -145,6 +146,20 @@ func (r *Router) GetISIN(ticker string) string {
 	if !strings.Contains(ticker, "-") {
 		if meta, ok := r.metadata[ticker+"-US"]; ok {
 			return meta.ISIN
+		}
+	}
+	return ""
+}
+
+// GetName returns the company name for a ticker from cached metadata.
+func (r *Router) GetName(ticker string) string {
+	if meta, ok := r.metadata[ticker]; ok && meta.Name != "" {
+		return meta.Name
+	}
+	// Try with -US suffix
+	if !strings.Contains(ticker, "-") {
+		if meta, ok := r.metadata[ticker+"-US"]; ok && meta.Name != "" {
+			return meta.Name
 		}
 	}
 	return ""
