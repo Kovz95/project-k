@@ -27,6 +27,7 @@ export type ConditionCategory =
   | "atr"
   | "kalman_roc_stoch"
   | "slow_stoch"
+  | "auto_trendline"
   | "indicator"
   | "custom";
 
@@ -242,6 +243,22 @@ export type KalmanROCConditionType =
   // Value
   | "krs_value";
 
+export type AutoTrendlineConditionType =
+  // Breaks (directional cross of a trendline)
+  | "break_resistance"
+  | "break_support"
+  // Crosses (either direction)
+  | "cross_resistance"
+  | "cross_support"
+  | "cross_any"
+  // Price vs line
+  | "above_resistance"
+  | "below_support"
+  // Line redraw pulses
+  | "resistance_changed"
+  | "support_changed"
+  | "new_trendline";
+
 export type ConditionParams = {
   // Price
   priceValue?: number;
@@ -381,6 +398,8 @@ export type ConditionParams = {
   // KAMA params (Task 8)
   kamaFastEnd?: number;
   kamaSlowEnd?: number;
+  // Auto Trendline
+  autoTrendlineLength?: number;
 };
 
 export interface ConditionEntry {
@@ -831,6 +850,33 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "auto_trendline": {
+      const length = params.autoTrendlineLength ?? 8;
+      switch (type) {
+        case "break_resistance":
+          return `auto_trendline_break_up(length=${length})[-1] == 1`;
+        case "break_support":
+          return `auto_trendline_break_down(length=${length})[-1] == 1`;
+        case "cross_resistance":
+          return `auto_trendline_cross_upper(length=${length})[-1] == 1`;
+        case "cross_support":
+          return `auto_trendline_cross_lower(length=${length})[-1] == 1`;
+        case "cross_any":
+          return `auto_trendline_cross_any(length=${length})[-1] == 1`;
+        case "above_resistance":
+          return `Close[-1] > auto_trendline_upper(length=${length})[-1]`;
+        case "below_support":
+          return `Close[-1] < auto_trendline_lower(length=${length})[-1]`;
+        case "resistance_changed":
+          return `auto_trendline_resistance_changed(length=${length})[-1] == 1`;
+        case "support_changed":
+          return `auto_trendline_support_changed(length=${length})[-1] == 1`;
+        case "new_trendline":
+          return `auto_trendline_new(length=${length})[-1] == 1`;
+        default:
+          return "";
+      }
+    }
     case "sar": {
       const acc = params.sarAcceleration ?? 0.02;
       const maxAcc = params.sarMaxAcceleration ?? 0.2;
@@ -1161,6 +1207,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
   const presetCategories: ConditionCategory[] = [
     "donchian", "pivot_sr", "ichimoku", "trend_magic", "supertrend", "sar",
     "obv_macd", "harsi", "ma_zscore", "ewo", "roc", "willr", "cci", "atr", "kalman_roc_stoch", "slow_stoch",
+    "auto_trendline",
   ];
   if (presetCategories.includes(entry.category)) {
     const expr = conditionEntryToExpression(entry);

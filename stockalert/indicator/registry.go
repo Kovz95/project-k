@@ -153,6 +153,18 @@ func NewDefaultRegistry() *Registry {
 	r.Register("pivot_sr_crossover", PivotSRCrossover)
 	r.Register("pivot_sr_proximity", PivotSRProximity)
 
+	// Auto Trendline
+	r.Register("auto_trendline_upper", AutoTrendlineUpper)
+	r.Register("auto_trendline_lower", AutoTrendlineLower)
+	r.Register("auto_trendline_break_up", AutoTrendlineBreakUp)
+	r.Register("auto_trendline_break_down", AutoTrendlineBreakDown)
+	r.Register("auto_trendline_cross_upper", AutoTrendlineCrossUpper)
+	r.Register("auto_trendline_cross_lower", AutoTrendlineCrossLower)
+	r.Register("auto_trendline_cross_any", AutoTrendlineCrossAny)
+	r.Register("auto_trendline_resistance_changed", AutoTrendlineResistanceChanged)
+	r.Register("auto_trendline_support_changed", AutoTrendlineSupportChanged)
+	r.Register("auto_trendline_new", AutoTrendlineNew)
+
 	// Custom (e.g. from TradingView / Pine Script — add more in indicator/custom.go)
 	r.Register("my_smoothed_rsi", MySmoothedRSI)
 

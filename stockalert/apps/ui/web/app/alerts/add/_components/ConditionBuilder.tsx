@@ -223,6 +223,17 @@ const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "kalman_roc_stoch", type: "krs_below_50",    label: "KRS Below 50",             categoryLabel: "Kalman ROC" },
   { category: "kalman_roc_stoch", type: "krs_between_10_60",label: "KRS Between 10 and 60",   categoryLabel: "Kalman ROC" },
   { category: "kalman_roc_stoch", type: "krs_value",       label: "KRS Raw Value",            categoryLabel: "Kalman ROC" },
+  // Auto Trendline
+  { category: "auto_trendline", type: "break_resistance",   label: "Close breaks above resistance",   categoryLabel: "Auto Trendline" },
+  { category: "auto_trendline", type: "break_support",      label: "Close breaks below support",      categoryLabel: "Auto Trendline" },
+  { category: "auto_trendline", type: "cross_resistance",   label: "Close crosses resistance (either way)", categoryLabel: "Auto Trendline" },
+  { category: "auto_trendline", type: "cross_support",      label: "Close crosses support (either way)",    categoryLabel: "Auto Trendline" },
+  { category: "auto_trendline", type: "cross_any",          label: "Close crosses either trendline",  categoryLabel: "Auto Trendline" },
+  { category: "auto_trendline", type: "above_resistance",   label: "Price above resistance line",     categoryLabel: "Auto Trendline" },
+  { category: "auto_trendline", type: "below_support",      label: "Price below support line",        categoryLabel: "Auto Trendline" },
+  { category: "auto_trendline", type: "resistance_changed", label: "Resistance line changed",         categoryLabel: "Auto Trendline" },
+  { category: "auto_trendline", type: "support_changed",    label: "Support line changed",            categoryLabel: "Auto Trendline" },
+  { category: "auto_trendline", type: "new_trendline",      label: "Any trendline changed",           categoryLabel: "Auto Trendline" },
   // Special / free-form
   { category: "indicator", type: "indicator_compare", label: "Any Indicator (free-form)", categoryLabel: "Indicator" },
   { category: "custom",    type: "custom_expr",        label: "Custom Expression",         categoryLabel: "Custom" },
@@ -417,6 +428,9 @@ function resolveParamsForAdd(
     p.krsStochLen = p.krsStochLen ?? 14;
     p.krsSmoothK = p.krsSmoothK ?? 1;
     p.krsSmoothD = p.krsSmoothD ?? 3;
+  }
+  if (category === "auto_trendline") {
+    p.autoTrendlineLength = p.autoTrendlineLength ?? 8;
   }
   return p;
 }
@@ -1093,6 +1107,26 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                   </FieldContent>
                 </Field>
               </>
+            )}
+
+            {category === "auto_trendline" && (
+              <Field>
+                <FieldLabel>Pivot length</FieldLabel>
+                <FieldContent>
+                  <Input
+                    type="number"
+                    min={2}
+                    max={100}
+                    value={params.autoTrendlineLength ?? 8}
+                    onChange={(e) =>
+                      setParams({
+                        ...params,
+                        autoTrendlineLength: e.target.value ? Number(e.target.value) : undefined,
+                      })
+                    }
+                  />
+                </FieldContent>
+              </Field>
             )}
 
             {category === "ichimoku" && (

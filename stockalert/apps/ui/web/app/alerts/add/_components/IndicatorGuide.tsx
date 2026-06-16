@@ -67,6 +67,30 @@ export function IndicatorGuide() {
             <li>Volume above average (e.g. 1.5x)</li>
           </ul>
         </details>
+        <details className="group">
+          <summary className="cursor-pointer list-none font-medium text-foreground">
+            Auto Trendline
+          </summary>
+          <ul className="mt-2 list-disc pl-4 space-y-1">
+            <li>
+              Projects a resistance line through the last two pivot highs and a
+              support line through the last two pivot lows (pivot length adjustable).
+            </li>
+            <li>
+              Break: <code>auto_trendline_break_up(length=8)[-1] == 1</code> /{" "}
+              <code>auto_trendline_break_down(length=8)[-1] == 1</code>
+            </li>
+            <li>
+              Cross either way: <code>auto_trendline_cross_any(length=8)[-1] == 1</code>
+            </li>
+            <li>
+              Price vs line: <code>Close[-1] &gt; auto_trendline_upper(length=8)[-1]</code>
+            </li>
+            <li>
+              Line redrawn: <code>auto_trendline_new(length=8)[-1] == 1</code>
+            </li>
+          </ul>
+        </details>
       </CardContent>
     </Card>
   );
