@@ -109,6 +109,11 @@ export interface ExchangeScheduleRow {
    * this exchange+timeframe. -1 means "no run recorded yet" (UI shows "—").
    */
   stocksPriced: number;
+  /**
+   * is_open: whether the exchange's market is currently open
+   * (calendar.IsExchangeOpen). Drives the Status column on all timeframes.
+   */
+  isOpen: boolean;
 }
 
 export interface GetExchangeScheduleResponse {
@@ -957,6 +962,7 @@ function createBaseExchangeScheduleRow(): ExchangeScheduleRow {
     stocksExpected: 0,
     alertsTied: 0,
     stocksPriced: 0,
+    isOpen: false,
   };
 }
 
@@ -1009,6 +1015,9 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     }
     if (message.stocksPriced !== 0) {
       writer.uint32(128).int64(message.stocksPriced);
+    }
+    if (message.isOpen !== false) {
+      writer.uint32(136).bool(message.isOpen);
     }
     return writer;
   },
@@ -1148,6 +1157,14 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
           message.stocksPriced = longToNumber(reader.int64());
           continue;
         }
+        case 17: {
+          if (tag !== 136) {
+            break;
+          }
+
+          message.isOpen = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1227,6 +1244,11 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
         : isSet(object.stocks_priced)
         ? globalThis.Number(object.stocks_priced)
         : 0,
+      isOpen: isSet(object.isOpen)
+        ? globalThis.Boolean(object.isOpen)
+        : isSet(object.is_open)
+        ? globalThis.Boolean(object.is_open)
+        : false,
     };
   },
 
@@ -1280,6 +1302,9 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     if (message.stocksPriced !== 0) {
       obj.stocksPriced = Math.round(message.stocksPriced);
     }
+    if (message.isOpen !== false) {
+      obj.isOpen = message.isOpen;
+    }
     return obj;
   },
 
@@ -1304,6 +1329,7 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     message.stocksExpected = object.stocksExpected ?? 0;
     message.alertsTied = object.alertsTied ?? 0;
     message.stocksPriced = object.stocksPriced ?? 0;
+    message.isOpen = object.isOpen ?? false;
     return message;
   },
 };

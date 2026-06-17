@@ -516,7 +516,10 @@ type ExchangeScheduleRow struct {
 	AlertsTied int64 `protobuf:"varint,15,opt,name=alerts_tied,json=alertsTied,proto3" json:"alerts_tied,omitempty"`
 	// stocks_priced: number of stocks that got price updates in the LAST run of
 	// this exchange+timeframe. -1 means "no run recorded yet" (UI shows "—").
-	StocksPriced  int64 `protobuf:"varint,16,opt,name=stocks_priced,json=stocksPriced,proto3" json:"stocks_priced,omitempty"`
+	StocksPriced int64 `protobuf:"varint,16,opt,name=stocks_priced,json=stocksPriced,proto3" json:"stocks_priced,omitempty"`
+	// is_open: whether the exchange's market is currently open
+	// (calendar.IsExchangeOpen). Drives the Status column on all timeframes.
+	IsOpen        bool `protobuf:"varint,17,opt,name=is_open,json=isOpen,proto3" json:"is_open,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -661,6 +664,13 @@ func (x *ExchangeScheduleRow) GetStocksPriced() int64 {
 		return x.StocksPriced
 	}
 	return 0
+}
+
+func (x *ExchangeScheduleRow) GetIsOpen() bool {
+	if x != nil {
+		return x.IsOpen
+	}
+	return false
 }
 
 type GetExchangeScheduleResponse struct {
@@ -1202,7 +1212,7 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\fqueue_paused\x18\n" +
 	" \x01(\bR\vqueuePaused\":\n" +
 	"\x1aGetExchangeScheduleRequest\x12\x1c\n" +
-	"\ttimeframe\x18\x01 \x01(\tR\ttimeframe\"\xb3\x04\n" +
+	"\ttimeframe\x18\x01 \x01(\tR\ttimeframe\"\xcc\x04\n" +
 	"\x13ExchangeScheduleRow\x12\x1a\n" +
 	"\bexchange\x18\x01 \x01(\tR\bexchange\x12\x16\n" +
 	"\x06symbol\x18\x02 \x01(\tR\x06symbol\x12\x16\n" +
@@ -1224,7 +1234,8 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\x0fstocks_expected\x18\x0e \x01(\x03R\x0estocksExpected\x12\x1f\n" +
 	"\valerts_tied\x18\x0f \x01(\x03R\n" +
 	"alertsTied\x12#\n" +
-	"\rstocks_priced\x18\x10 \x01(\x03R\fstocksPriced\"_\n" +
+	"\rstocks_priced\x18\x10 \x01(\x03R\fstocksPriced\x12\x17\n" +
+	"\ais_open\x18\x11 \x01(\bR\x06isOpen\"_\n" +
 	"\x1bGetExchangeScheduleResponse\x12@\n" +
 	"\x04rows\x18\x01 \x03(\v2,.stockalert.scheduler.v1.ExchangeScheduleRowR\x04rows\"\x17\n" +
 	"\x15StartSchedulerRequest\"L\n" +

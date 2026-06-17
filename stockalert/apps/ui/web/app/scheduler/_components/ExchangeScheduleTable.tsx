@@ -110,7 +110,7 @@ const SORT_ACCESSORS: Record<string, (r: ExchangeScheduleRow) => number | string
   exchange: (r) => r.exchange.toLowerCase(),
   symbol: (r) => r.symbol.toLowerCase(),
   region: (r) => r.region.toLowerCase(),
-  status: (r) => (r.timeRemainingSeconds > 0 ? 1 : 0),
+  status: (r) => (r.isOpen ? 1 : 0),
   nextRunEt: (r) => clockToMinutes(r.nextRunEt),
   runTimeEt: (r) => clockToMinutes(r.runTimeEt),
   runTimeUtc: (r) => clockToMinutes(r.runTimeUtc),
@@ -361,9 +361,9 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                       <SortableHead label="Exchange" sortId="exchange" {...sp} />
                       <SortableHead label="Symbol" sortId="symbol" {...sp} />
                       <SortableHead label="Region" sortId="region" {...sp} />
+                      <SortableHead label="Status" sortId="status" {...sp} />
                       {timeframe === "hourly" ? (
                         <>
-                          <SortableHead label="Status" sortId="status" {...sp} />
                           <SortableHead label="Next Run (ET)" sortId="nextRunEt" {...sp} />
                           <SortableHead label="Next Candle (ET)" sortId="runTimeEt" {...sp} />
                           <SortableHead label="Next Candle (UTC)" sortId="runTimeUtc" {...sp} />
@@ -391,7 +391,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
             <TableBody>
               {filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={timeframe === "hourly" ? 15 : 13} className="text-center text-muted-foreground">
+                  <TableCell colSpan={timeframe === "hourly" ? 15 : 14} className="text-center text-muted-foreground">
                     No exchanges found.
                   </TableCell>
                 </TableRow>
@@ -401,15 +401,15 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                     <TableCell className="font-medium">{row.exchange}</TableCell>
                     <TableCell>{row.symbol}</TableCell>
                     <TableCell>{row.region}</TableCell>
+                    <TableCell>
+                      {row.isOpen ? (
+                        <Badge variant="default" className="text-xs">Open</Badge>
+                      ) : (
+                        <Badge variant="secondary" className="text-xs">Closed</Badge>
+                      )}
+                    </TableCell>
                     {timeframe === "hourly" ? (
                       <>
-                        <TableCell>
-                          {row.timeRemainingSeconds > 0 ? (
-                            <Badge variant="default" className="text-xs">Open</Badge>
-                          ) : (
-                            <Badge variant="secondary" className="text-xs">Closed</Badge>
-                          )}
-                        </TableCell>
                         <TableCell className="tabular-nums">{row.nextRunEt || "—"}</TableCell>
                         <TableCell className="tabular-nums">{row.runTimeEt || "—"}</TableCell>
                         <TableCell className="tabular-nums">{row.runTimeUtc || "—"}</TableCell>

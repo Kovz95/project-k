@@ -55,6 +55,7 @@ export type ExchangeScheduleRow = {
   stocksExpected: number;
   alertsTied: number;
   stocksPriced: number; // -1 = no run recorded yet
+  isOpen: boolean;
 };
 
 export type ControlResult = {
@@ -151,6 +152,7 @@ export async function getExchangeSchedule(timeframe: string = "daily"): Promise<
     stocksExpected: Number(row.stocksExpected ?? 0),
     alertsTied: Number(row.alertsTied ?? 0),
     stocksPriced: Number(row.stocksPriced ?? -1),
+    isOpen: Boolean(row.isOpen),
   }));
 }
 

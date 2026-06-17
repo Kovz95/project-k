@@ -206,6 +206,7 @@ func buildDailyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[s
 			LocalClose:           closeEt,
 			LocalTz:              tz,
 			TimeRemainingSeconds: remaining,
+			IsOpen:               calendar.IsExchangeOpen(sym, now),
 		}
 		if lr, ok := lastRuns[sym]; ok {
 			row.LastRunDate = lr.day
@@ -248,6 +249,7 @@ func buildWeeklyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 			LocalClose:           closeEt,
 			LocalTz:              tz,
 			TimeRemainingSeconds: remaining,
+			IsOpen:               calendar.IsExchangeOpen(sym, now),
 		}
 		if lr, ok := lastRuns[sym]; ok {
 			row.LastRunDate = lr.day
@@ -335,6 +337,7 @@ func buildHourlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 			TimeRemainingSeconds: remaining,
 			CandleClose:          candleCloseLabel(sym),
 			NextRunEt:            nextRunEt,
+			IsOpen:               isOpen,
 		}
 		if lr, ok := lastRuns[sym]; ok {
 			row.LastRunDate = lr.day

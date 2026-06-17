@@ -94,6 +94,9 @@ message ExchangeScheduleRow {
   // stocks_priced: number of stocks that got price updates in the LAST run of
   // this exchange+timeframe. -1 means "no run recorded yet" (UI shows "—").
   int64 stocks_priced = 16;
+  // is_open: whether the exchange's market is currently open
+  // (calendar.IsExchangeOpen). Drives the Status column on all timeframes.
+  bool is_open = 17;
 }
 
 message GetExchangeScheduleResponse {
