@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -223,7 +224,7 @@ func buildHourlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 			LocalClose:           closeEt,
 			LocalTz:              tz,
 			TimeRemainingSeconds: remaining,
-			Alignment:            alignment,
+			CandleClose:          candleCloseLabel(sym),
 		}
 		if lr, ok := lastRuns[sym]; ok {
 			row.LastRunDate = lr.day
@@ -233,6 +234,20 @@ func buildHourlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// candleCloseLabel returns a human label for when this exchange's hourly candles
+// close: ":MM" for 60-minute candles (e.g. ":30" for NYSE, which opens 9:30),
+// ":00 / :30" for 30-minute candles, ":00/:15/:30/:45" for 15-minute candles.
+func candleCloseLabel(sym string) string {
+	switch calendar.GetHourlyAlignment(sym) {
+	case "quarter":
+		return ":00/:15/:30/:45"
+	case "half":
+		return ":00 / :30"
+	default: // "hour" — one candle per hour, closing at the open minute
+		return fmt.Sprintf(":%02d", calendar.GetHourlyOpenMinute(sym))
+	}
 }
 
 // nextHourlyCandle returns the next candle close time after now.
