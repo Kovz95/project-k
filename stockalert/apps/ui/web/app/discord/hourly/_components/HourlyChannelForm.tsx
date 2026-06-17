@@ -16,7 +16,8 @@ export function HourlyChannelForm({
   channel: HourlyChannelInfo;
   prefixIcon: string;
 }) {
-  const [webhookUrl, setWebhookUrl] = useState("");
+  // Pre-fill with the currently-configured webhook URL so it's visible/editable.
+  const [webhookUrl, setWebhookUrl] = useState(channel.webhookUrl ?? "");
   const updateWebhook = useUpdateHourlyChannelWebhook();
 
   async function handleSave() {
@@ -30,7 +31,7 @@ export function HourlyChannelForm({
     });
     if (result.success) {
       toast.success(`Updated hourly webhook for ${channel.name}`);
-      setWebhookUrl("");
+      setWebhookUrl(webhookUrl.trim());
     } else {
       toast.error(result.errorMessage ?? `Failed to update ${channel.name}`);
     }
@@ -51,8 +52,8 @@ export function HourlyChannelForm({
           <Label htmlFor={`webhook-${channel.name}`}>Webhook URL</Label>
           <Input
             id={`webhook-${channel.name}`}
-            type="password"
-            placeholder="Paste webhook URL to update"
+            type="text"
+            placeholder="No webhook configured — paste one to set it"
             value={webhookUrl}
             onChange={(e) => setWebhookUrl(e.target.value)}
             className="font-mono text-xs"

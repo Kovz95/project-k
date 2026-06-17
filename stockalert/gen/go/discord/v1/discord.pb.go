@@ -63,7 +63,8 @@ type HourlyChannelInfo struct {
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`                                  // economy or special channel key (e.g. Technology, ETFs)
 	ChannelName   string                 `protobuf:"bytes,2,opt,name=channel_name,json=channelName,proto3" json:"channel_name,omitempty"` // display name (e.g. tech-hourly-alerts)
 	Description   string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	Configured    bool                   `protobuf:"varint,4,opt,name=configured,proto3" json:"configured,omitempty"` // has non-placeholder webhook
+	Configured    bool                   `protobuf:"varint,4,opt,name=configured,proto3" json:"configured,omitempty"`                  // has non-placeholder webhook
+	WebhookUrl    string                 `protobuf:"bytes,5,opt,name=webhook_url,json=webhookUrl,proto3" json:"webhook_url,omitempty"` // currently-configured webhook URL (empty if unset); shown in the UI
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -124,6 +125,13 @@ func (x *HourlyChannelInfo) GetConfigured() bool {
 		return x.Configured
 	}
 	return false
+}
+
+func (x *HourlyChannelInfo) GetWebhookUrl() string {
+	if x != nil {
+		return x.WebhookUrl
+	}
+	return ""
 }
 
 type GetHourlyDiscordConfigResponse struct {
@@ -1659,14 +1667,16 @@ var File_discord_v1_discord_proto protoreflect.FileDescriptor
 const file_discord_v1_discord_proto_rawDesc = "" +
 	"\n" +
 	"\x18discord/v1/discord.proto\x12\x15stockalert.discord.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x1f\n" +
-	"\x1dGetHourlyDiscordConfigRequest\"\x8c\x01\n" +
+	"\x1dGetHourlyDiscordConfigRequest\"\xad\x01\n" +
 	"\x11HourlyChannelInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12!\n" +
 	"\fchannel_name\x18\x02 \x01(\tR\vchannelName\x12 \n" +
 	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x1e\n" +
 	"\n" +
 	"configured\x18\x04 \x01(\bR\n" +
-	"configured\"\x9e\x02\n" +
+	"configured\x12\x1f\n" +
+	"\vwebhook_url\x18\x05 \x01(\tR\n" +
+	"webhookUrl\"\x9e\x02\n" +
 	"\x1eGetHourlyDiscordConfigResponse\x126\n" +
 	"\x17enable_industry_routing\x18\x01 \x01(\bR\x15enableIndustryRouting\x122\n" +
 	"\x15log_routing_decisions\x18\x02 \x01(\bR\x13logRoutingDecisions\x12D\n" +
