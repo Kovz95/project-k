@@ -315,62 +315,12 @@ type localClose struct {
 	M  int
 }
 
-// RegularSessionClose maps each exchange to its REAL regular-session close in
-// LOCAL time. Daily/weekly runs fire dailyRunOffset (40 min) after this, computed
-// in the exchange's own IANA zone so DST is handled automatically. This is the
-// source of truth for run scheduling — distinct from the legacy ET close
-// constants in ExchangeSchedules (which baked in an extra offset inconsistently).
-//
-// The three NYSE-tracking Latin American venues (Sao Paulo, Santiago, Colombia)
-// shadow the NYSE close year-round, so they are anchored to America/New_York 16:00
-// rather than a fixed local wall-clock that would drift half the year.
-// Source: researched 2026-06 from official exchange trading-hours pages.
-var RegularSessionClose = map[string]localClose{
-	ExchangeNASDAQ:              {"America/New_York", 16, 0},
-	ExchangeNYSE:                {"America/New_York", 16, 0},
-	ExchangeNYSEAmerican:        {"America/New_York", 16, 0},
-	ExchangeNYSEArca:            {"America/New_York", 16, 0},
-	ExchangeCBOEBZX:             {"America/New_York", 16, 0},
-	ExchangeToronto:             {"America/Toronto", 16, 0},
-	ExchangeSaoPaulo:            {"America/New_York", 16, 0}, // tracks NYSE
-	ExchangeMexico:              {"America/Mexico_City", 14, 0},
-	ExchangeBuenosAires:         {"America/Argentina/Buenos_Aires", 17, 0},
-	ExchangeSantiago:            {"America/New_York", 16, 0}, // tracks NYSE
-	ExchangeLondon:              {"Europe/London", 16, 30},
-	ExchangeEuronextDublin:      {"Europe/Dublin", 16, 30},
-	ExchangeXetra:               {"Europe/Berlin", 17, 30},
-	ExchangeEuronextParis:       {"Europe/Paris", 17, 30},
-	ExchangeEuronextAmsterdam:   {"Europe/Amsterdam", 17, 30},
-	ExchangeEuronextBrussels:    {"Europe/Brussels", 17, 30},
-	ExchangeMilan:               {"Europe/Rome", 17, 30},
-	ExchangeSpain:               {"Europe/Madrid", 17, 30},
-	ExchangeSixSwiss:            {"Europe/Zurich", 17, 30},
-	ExchangeVienna:              {"Europe/Vienna", 17, 30},
-	ExchangeEuronextLisbon:      {"Europe/Lisbon", 17, 30},
-	ExchangeOMXNordicStockholm:  {"Europe/Stockholm", 17, 30},
-	ExchangeOMXNordicCopenhagen: {"Europe/Copenhagen", 17, 30},
-	ExchangeOMXNordicHelsinki:   {"Europe/Helsinki", 17, 30},
-	ExchangeOMXNordicIceland:    {"Atlantic/Reykjavik", 15, 30},
-	ExchangeOslo:                {"Europe/Oslo", 16, 30},
-	ExchangeWarsaw:              {"Europe/Warsaw", 17, 0},
-	ExchangePrague:              {"Europe/Prague", 16, 15},
-	ExchangeBudapest:            {"Europe/Budapest", 17, 0},
-	ExchangeAthens:              {"Europe/Athens", 17, 20},
-	ExchangeIstanbul:            {"Europe/Istanbul", 18, 0},
-	ExchangeJSE:                 {"Africa/Johannesburg", 17, 0},
-	ExchangeTokyo:               {"Asia/Tokyo", 15, 30},
-	ExchangeHongKong:            {"Asia/Hong_Kong", 16, 0},
-	ExchangeSingapore:           {"Asia/Singapore", 17, 0},
-	ExchangeASX:                 {"Australia/Sydney", 16, 0},
-	ExchangeTaiwan:              {"Asia/Taipei", 13, 30},
-	ExchangeNSEIndia:            {"Asia/Kolkata", 15, 30},
-	ExchangeIndonesia:           {"Asia/Jakarta", 16, 0},
-	ExchangeThailand:            {"Asia/Bangkok", 16, 40},
-	ExchangeMalaysia:            {"Asia/Kuala_Lumpur", 17, 0},
-	ExchangeBSEIndia:            {"Asia/Kolkata", 15, 30},
-	ExchangeBucharestSpot:       {"Europe/Bucharest", 17, 45},
-	ExchangeColombia:            {"America/New_York", 16, 0}, // tracks NYSE
-}
+// RegularSessionClose (each exchange's real local close, source of truth for daily/
+// weekly run scheduling at close + dailyRunOffset) is GENERATED from the
+// exchange_calendars library into sessions_generated.go. Do not hand-edit the map
+// there; change scripts/codegen/gen_calendar.py and regenerate. The three
+// NYSE-tracking LatAm venues and the two exchanges not in exchange_calendars
+// (Bucharest, Colombia) are supplied via overrides in that generator.
 
 // closeLocation returns the IANA location and local close (hour, minute) for the
 // exchange, plus ok=false if the exchange is unknown or its timezone won't load.
