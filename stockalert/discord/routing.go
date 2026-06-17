@@ -5,11 +5,18 @@ import (
 	"encoding/json"
 	"log"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	db "stockalert/database/generated"
 )
+
+// routingReloadInterval is how often the Router refreshes its config + stock
+// metadata from the database, so changes (webhook edits in the UI, newly
+// classified tickers) take effect without a worker restart.
+const routingReloadInterval = 5 * time.Minute
 
 // WebhookRouter resolves the Discord webhook URL for an alert and provides
 // ticker metadata lookups. *Router satisfies this interface.
@@ -27,9 +34,13 @@ type WebhookRouter interface {
 // which contains channel_mappings, channel_mappings_daily, channel_mappings_hourly,
 // and channel_mappings_weekly entries.
 type Router struct {
-	queries  *db.Queries
-	config   routerConfig
-	metadata map[string]stockMeta // symbol -> metadata
+	queries *db.Queries
+
+	mu       sync.RWMutex         // guards config + metadata (read by routing, swapped by reload)
+	config   routerConfig         // protected by mu
+	metadata map[string]stockMeta // symbol -> metadata; protected by mu
+
+	reloadInterval time.Duration // 0 disables the background reloader (e.g. in tests)
 }
 
 type stockMeta struct {
@@ -58,30 +69,77 @@ type routerConfig struct {
 	ChannelMappingsHourly map[string]channelMapping `json:"channel_mappings_hourly"`
 }
 
-// NewRouter creates a Router, loading config from app_documents and stock metadata.
+// NewRouter creates a Router, loading config from app_documents and stock
+// metadata, and starts a background reloader that refreshes both every
+// routingReloadInterval so config/metadata changes apply without a restart.
 func NewRouter(ctx context.Context, queries *db.Queries) (*Router, error) {
 	r := &Router{
-		queries:  queries,
-		metadata: make(map[string]stockMeta),
+		queries:        queries,
+		metadata:       make(map[string]stockMeta),
+		reloadInterval: routingReloadInterval,
 	}
 
-	// Load routing config
-	if err := r.loadConfig(ctx); err != nil {
+	cfg, err := r.fetchConfig(ctx)
+	if err != nil {
 		log.Printf("discord/routing: failed to load config, using defaults: %v", err)
-		r.config = defaultConfig()
+		cfg = defaultConfig()
 	}
+	r.config = cfg
 
-	// Load stock metadata for economy lookup
-	if err := r.loadMetadata(ctx); err != nil {
+	if md, err := r.fetchMetadata(ctx); err != nil {
 		log.Printf("discord/routing: failed to load metadata: %v", err)
+	} else {
+		r.metadata = md
 	}
 
+	if r.reloadInterval > 0 {
+		go r.reloadLoop()
+	}
 	return r, nil
+}
+
+// reloadLoop periodically refreshes config + metadata until the process exits.
+func (r *Router) reloadLoop() {
+	t := time.NewTicker(r.reloadInterval)
+	defer t.Stop()
+	for range t.C {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		r.reload(ctx)
+		cancel()
+	}
+}
+
+// reload fetches fresh config + metadata OUTSIDE the lock (DB queries are slow),
+// then swaps them in under a brief write lock. On a fetch error the existing
+// data is kept rather than clobbered.
+func (r *Router) reload(ctx context.Context) {
+	cfg, cfgErr := r.fetchConfig(ctx)
+	md, mdErr := r.fetchMetadata(ctx)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if cfgErr != nil {
+		log.Printf("discord/routing: config reload failed, keeping existing: %v", cfgErr)
+	} else {
+		r.config = cfg
+	}
+	if mdErr != nil {
+		log.Printf("discord/routing: metadata reload failed, keeping existing: %v", mdErr)
+	} else {
+		r.metadata = md
+	}
 }
 
 // ResolveWebhookURL determines the webhook URL for a triggered alert.
 // Returns empty string if no valid webhook is configured.
 func (r *Router) ResolveWebhookURL(ticker, timeframe, exchange string, isRatio bool) string {
+	// Hold a read lock for the whole resolution so config + metadata are a
+	// consistent snapshot even if the background reloader swaps them. Internal
+	// helpers (getEconomy/getChannelInfo/getMappingForTimeframe) assume the lock
+	// is held and never lock themselves.
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
 	if !r.config.EnableIndustryRouting {
 		_, url := r.getChannelInfo(r.config.DefaultChannel, "")
 		return url
@@ -108,7 +166,7 @@ func (r *Router) ResolveWebhookURL(ticker, timeframe, exchange string, isRatio b
 	}
 
 	// Route by economy
-	economy := r.GetEconomy(ticker)
+	economy := r.getEconomy(ticker)
 	if economy != "" {
 		mapping := r.getMappingForTimeframe(normalizedTF)
 		if _, ok := mapping[economy]; ok {
@@ -119,13 +177,30 @@ func (r *Router) ResolveWebhookURL(ticker, timeframe, exchange string, isRatio b
 		}
 	}
 
-	// Fallback to default
-	_, url := r.getChannelInfo(r.config.DefaultChannel, normalizedTF)
+	// Fallback to the default channel. This is where a ticker with no economy
+	// (or an economy missing from the timeframe mapping) lands — the usual cause
+	// of "why did this trigger go to #general?".
+	name, url := r.getChannelInfo(r.config.DefaultChannel, normalizedTF)
+	if r.config.LogRoutingDecisions {
+		reason := "economy not in mapping"
+		if economy == "" {
+			reason = "ticker has no economy"
+		}
+		log.Printf("discord/routing: %s (%s) -> default channel %q [%s, economy=%q]",
+			ticker, normalizedTF, name, reason, economy)
+	}
 	return url
 }
 
 // GetEconomy returns the RBICS economy classification for a ticker.
 func (r *Router) GetEconomy(ticker string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.getEconomy(ticker)
+}
+
+// getEconomy is the unlocked implementation; callers must hold at least RLock.
+func (r *Router) getEconomy(ticker string) string {
 	if meta, ok := r.metadata[ticker]; ok && meta.Economy != "" {
 		return meta.Economy
 	}
@@ -140,6 +215,8 @@ func (r *Router) GetEconomy(ticker string) string {
 
 // GetISIN returns the ISIN for a ticker from cached metadata.
 func (r *Router) GetISIN(ticker string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if meta, ok := r.metadata[ticker]; ok {
 		return meta.ISIN
 	}
@@ -153,6 +230,8 @@ func (r *Router) GetISIN(ticker string) string {
 
 // GetName returns the company name for a ticker from cached metadata.
 func (r *Router) GetName(ticker string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if meta, ok := r.metadata[ticker]; ok && meta.Name != "" {
 		return meta.Name
 	}
@@ -167,24 +246,34 @@ func (r *Router) GetName(ticker string) string {
 
 // GetMetadata returns the cached stock metadata for a ticker.
 func (r *Router) GetMetadata(ticker string) (stockMeta, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	m, ok := r.metadata[ticker]
 	return m, ok
 }
 
-// MetadataMap returns the full metadata map (for alert formatting).
+// MetadataMap returns a copy of the metadata map (safe for the caller to read
+// after the reloader swaps the internal map).
 func (r *Router) MetadataMap() map[string]stockMeta {
-	return r.metadata
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make(map[string]stockMeta, len(r.metadata))
+	for k, v := range r.metadata {
+		out[k] = v
+	}
+	return out
 }
 
-func (r *Router) loadConfig(ctx context.Context) error {
+// fetchConfig reads and parses the routing config from app_documents (no mutation).
+func (r *Router) fetchConfig(ctx context.Context) (routerConfig, error) {
 	doc, err := r.queries.GetAppDocument(ctx, "discord_channels_config")
 	if err != nil {
-		return err
+		return routerConfig{}, err
 	}
 
 	var cfg routerConfig
 	if err := json.Unmarshal(doc.Payload, &cfg); err != nil {
-		return err
+		return routerConfig{}, err
 	}
 
 	// Inherit base mappings into daily/weekly/hourly if not set
@@ -201,18 +290,20 @@ func (r *Router) loadConfig(ctx context.Context) error {
 		cfg.DefaultChannel = "General"
 	}
 
-	r.config = cfg
-	return nil
+	return cfg, nil
 }
 
-func (r *Router) loadMetadata(ctx context.Context) error {
+// fetchMetadata loads stock metadata into a FRESH map (no mutation), so a reload
+// drops tickers that no longer exist instead of accumulating stale entries.
+func (r *Router) fetchMetadata(ctx context.Context) (map[string]stockMeta, error) {
 	rows, err := r.queries.ListStockMetadataForAlerts(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
+	md := make(map[string]stockMeta, len(rows))
 	for _, row := range rows {
-		r.metadata[row.Symbol] = stockMeta{
+		md[row.Symbol] = stockMeta{
 			Name:      textVal(row.Name),
 			Economy:   textVal(row.RbicsEconomy),
 			AssetType: textVal(row.AssetType),
@@ -222,8 +313,8 @@ func (r *Router) loadMetadata(ctx context.Context) error {
 		}
 	}
 
-	log.Printf("discord/routing: loaded %d stock metadata entries", len(r.metadata))
-	return nil
+	log.Printf("discord/routing: loaded %d stock metadata entries", len(md))
+	return md, nil
 }
 
 func (r *Router) getMappingForTimeframe(normalizedTF string) map[string]channelMapping {
