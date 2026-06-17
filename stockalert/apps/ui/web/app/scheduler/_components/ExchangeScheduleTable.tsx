@@ -27,6 +27,15 @@ import {
 } from "@/lib/hooks/useScheduler";
 import { toast } from "sonner";
 import type { Timeframe } from "@/lib/hooks/useScheduler";
+import { updatePrices } from "@/actions/price-database-actions";
+
+// PriceService Timeframe enum values (gen/ts/price/v1/price.ts):
+// TIMEFRAME_HOURLY=1, TIMEFRAME_DAILY=2, TIMEFRAME_WEEKLY=3
+const PRICE_TIMEFRAME: Record<Timeframe, number> = {
+  hourly: 1,
+  daily: 2,
+  weekly: 3,
+};
 
 function formatCountdown(totalSeconds: number): string {
   if (totalSeconds <= 0) return "done";
@@ -88,19 +97,30 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
 
   async function handleRunNow(exchange: string) {
     setRunningExchange(exchange);
-    const toastId = toast.loading(`Evaluating ${exchange} (${timeframe})…`);
+    const toastId = toast.loading(`Updating prices for ${exchange} (${timeframe})…`);
     try {
+      // 1. Refresh prices first so alerts evaluate against the latest data.
+      //    This runs on the PriceService route (longer Envoy timeout); large
+      //    exchanges can take several minutes.
+      await updatePrices({
+        timeframe: PRICE_TIMEFRAME[timeframe],
+        exchanges: [exchange],
+        tickers: [],
+      });
+
+      // 2. Evaluate alerts now that prices are current.
+      toast.loading(`Evaluating ${exchange} (${timeframe})…`, { id: toastId });
       const result = await evaluate.mutateAsync({ exchange, timeframe });
       if (result.success) {
         toast.success(
-          `${exchange} complete — ${result.alertsTriggered}/${result.alertsTotal} triggered · ${result.pricesUpdated} prices updated · ${result.durationSeconds.toFixed(1)}s`,
+          `${exchange} complete — prices refreshed · ${result.alertsTriggered}/${result.alertsTotal} triggered · ${result.durationSeconds.toFixed(1)}s`,
           { id: toastId }
         );
       } else {
         toast.error(result.message, { id: toastId });
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Evaluation failed", { id: toastId });
+      toast.error(err instanceof Error ? err.message : "Run failed", { id: toastId });
     } finally {
       setRunningExchange(null);
     }
