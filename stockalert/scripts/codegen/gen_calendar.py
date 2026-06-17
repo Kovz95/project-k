@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
 """
-Generate calendar/sessions_generated.go from the exchange_calendars library.
+Generate Go trading-calendar data from the exchange_calendars library.
 
-The live Go scheduler schedules daily/weekly runs at each exchange's real session
-close + 40 min. This script is the source of truth for those close times: it pulls
-each exchange's regular-session close (local time + IANA timezone) from
-exchange_calendars and emits a generated Go map (RegularSessionClose).
+Outputs two generated Go files (in the calendar/ package):
+  - calendar/sessions_generated.go : RegularSessionClose (real local close per
+    exchange) — daily/weekly runs fire at close + 40 min.
+  - calendar/holidays_generated.go : ExchangeHolidays (full-day closures) and
+    ExchangeEarlyCloses (half-day early-close local times), for a rolling window
+    of HORIZON_YEARS years from the current year.
 
-Run it in an environment that has exchange_calendars installed (the local Windows
-box does not — use Docker; see scripts/codegen/README or the Makefile target):
+Run it in an environment with exchange_calendars installed (the local Windows box
+does not — use Docker; see scripts/codegen/README.md):
 
-    docker run --rm -v "$PWD":/work -w /work python:3.13-slim bash -c \
-      "pip install --quiet exchange_calendars && python scripts/codegen/gen_calendar.py"
-
-Output is written to calendar/sessions_generated.go (relative to repo root).
-
-Phase 1 emits close times only. Phase 2 will extend this generator to also emit
-per-exchange holiday and early-close tables.
+    MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/work" -w /work python:3.13-slim \
+      bash -c "pip install --quiet --no-input exchange_calendars && python scripts/codegen/gen_calendar.py"
+    gofmt -w calendar/sessions_generated.go calendar/holidays_generated.go
 """
 
 from __future__ import annotations
@@ -25,62 +23,30 @@ import datetime as dt
 import os
 import sys
 
-OUT_PATH = os.path.join("calendar", "sessions_generated.go")
+SESSIONS_OUT = os.path.join("calendar", "sessions_generated.go")
+HOLIDAYS_OUT = os.path.join("calendar", "holidays_generated.go")
 
-# Internal exchange name -> exchange_calendars MIC code.
-# Mirrors src/services/calendar_adapter.py. 42 of our 44 exchanges are covered.
+# How many years of holiday/early-close data to emit, starting at the current year.
+HORIZON_YEARS = 3
+
+# Internal exchange name -> exchange_calendars MIC code (mirrors calendar_adapter.py).
 INTERNAL_TO_MIC: dict[str, str] = {
-    "NASDAQ": "XNAS",
-    "NYSE": "XNYS",
-    "NYSE AMERICAN": "XASE",
-    "NYSE ARCA": "ARCX",
-    "CBOE BZX": "BATS",
-    "TORONTO": "XTSE",
-    "SAO PAULO": "BVMF",
-    "MEXICO": "XMEX",
-    "BUENOS AIRES": "XBUE",
-    "SANTIAGO": "XSGO",
-    "LONDON": "XLON",
-    "EURONEXT DUBLIN": "XDUB",
-    "XETRA": "XFRA",
-    "EURONEXT PARIS": "XPAR",
-    "EURONEXT AMSTERDAM": "XAMS",
-    "EURONEXT BRUSSELS": "XBRU",
-    "MILAN": "XMIL",
-    "SPAIN": "XMAD",
-    "SIX SWISS": "XSWX",
-    "VIENNA": "XWBO",
-    "EURONEXT LISBON": "XLIS",
-    "OMX NORDIC STOCKHOLM": "XSTO",
-    "OMX NORDIC COPENHAGEN": "XCSE",
-    "OMX NORDIC HELSINKI": "XHEL",
-    "OMX NORDIC ICELAND": "XICE",
-    "OSLO": "XOSL",
-    "WARSAW": "XWAR",
-    "PRAGUE": "XPRA",
-    "BUDAPEST": "XBUD",
-    "ATHENS": "ASEX",
-    "ISTANBUL": "XIST",
-    "JSE": "XJSE",
-    "TOKYO": "XTKS",
-    "HONG KONG": "XHKG",
-    "SINGAPORE": "XSES",
-    "ASX": "XASX",
-    "TAIWAN": "XTAI",
-    "NSE INDIA": "XBOM",  # NSE shares BSE hours/holidays in exchange_calendars
-    "INDONESIA": "XIDX",
-    "THAILAND": "XBKK",
-    "MALAYSIA": "XKLS",
-    "BSE INDIA": "XBOM",
+    "NASDAQ": "XNAS", "NYSE": "XNYS", "NYSE AMERICAN": "XASE", "NYSE ARCA": "ARCX",
+    "CBOE BZX": "BATS", "TORONTO": "XTSE", "SAO PAULO": "BVMF", "MEXICO": "XMEX",
+    "BUENOS AIRES": "XBUE", "SANTIAGO": "XSGO", "LONDON": "XLON",
+    "EURONEXT DUBLIN": "XDUB", "XETRA": "XFRA", "EURONEXT PARIS": "XPAR",
+    "EURONEXT AMSTERDAM": "XAMS", "EURONEXT BRUSSELS": "XBRU", "MILAN": "XMIL",
+    "SPAIN": "XMAD", "SIX SWISS": "XSWX", "VIENNA": "XWBO", "EURONEXT LISBON": "XLIS",
+    "OMX NORDIC STOCKHOLM": "XSTO", "OMX NORDIC COPENHAGEN": "XCSE",
+    "OMX NORDIC HELSINKI": "XHEL", "OMX NORDIC ICELAND": "XICE", "OSLO": "XOSL",
+    "WARSAW": "XWAR", "PRAGUE": "XPRA", "BUDAPEST": "XBUD", "ATHENS": "ASEX",
+    "ISTANBUL": "XIST", "JSE": "XJSE", "TOKYO": "XTKS", "HONG KONG": "XHKG",
+    "SINGAPORE": "XSES", "ASX": "XASX", "TAIWAN": "XTAI", "NSE INDIA": "XBOM",
+    "INDONESIA": "XIDX", "THAILAND": "XBKK", "MALAYSIA": "XKLS", "BSE INDIA": "XBOM",
 }
 
-# Manual overrides. Two reasons:
-#  1. NYSE-tracking venues (Sao Paulo, Santiago, Colombia) shift their LOCAL
-#     wall-clock seasonally to shadow the NYSE close, so a single (local time, tz)
-#     pair would be wrong half the year. Anchor them to the NYSE close instead.
-#  2. Exchanges not covered by exchange_calendars (Bucharest, Colombia) use the
-#     researched real close.
-# Values: (tz, hour, minute, reason)
+# Manual close overrides (NYSE-trackers + exchanges not in exchange_calendars).
+# Value: (tz, hour, minute, reason). These get NO generated holiday/early-close data.
 OVERRIDES: dict[str, tuple[str, int, int, str]] = {
     "SAO PAULO": ("America/New_York", 16, 0, "tracks NYSE close (seasonal local shift)"),
     "SANTIAGO": ("America/New_York", 16, 0, "tracks NYSE close (seasonal local shift)"),
@@ -88,69 +54,140 @@ OVERRIDES: dict[str, tuple[str, int, int, str]] = {
     "BUCHAREST SPOT": ("Europe/Bucharest", 17, 45, "not in exchange_calendars; researched close"),
 }
 
-# Full set of exchanges we schedule (44). Order is preserved in the output.
 ALL_EXCHANGES = list(INTERNAL_TO_MIC.keys()) + ["BUCHAREST SPOT", "COLOMBIA"]
 
 
-def close_from_xcals(mic: str) -> tuple[str, int, int]:
-    """Return (tz, hour, minute) of the current regular-session close for a MIC."""
-    import exchange_calendars as xcals
-
-    cal = xcals.get_calendar(mic)
-    # close_times is a list of (effective_date_or_None, datetime.time) in local time;
-    # the last entry is the currently-effective close.
-    close_t: dt.time = cal.close_times[-1][1]
-    tz = str(cal.tz)
-    return tz, close_t.hour, close_t.minute
+def go_header(extra: str) -> list[str]:
+    return [
+        "// Code generated by scripts/codegen/gen_calendar.py; DO NOT EDIT.",
+        f"// Source: exchange_calendars. {extra}",
+        "",
+        "package calendar",
+        "",
+    ]
 
 
-def main() -> int:
-    rows: list[tuple[str, str, int, int, str]] = []  # (exchange, tz, h, m, note)
+def gen_sessions(get_calendar) -> str:
+    rows: list[tuple[str, str, int, int, str]] = []
     errors: list[str] = []
-
     for ex in ALL_EXCHANGES:
         if ex in OVERRIDES:
             tz, h, m, reason = OVERRIDES[ex]
             rows.append((ex, tz, h, m, reason))
             continue
-        mic = INTERNAL_TO_MIC.get(ex)
-        if not mic:
-            errors.append(f"{ex}: no MIC mapping and no override")
-            continue
+        mic = INTERNAL_TO_MIC[ex]
         try:
-            tz, h, m = close_from_xcals(mic)
-            rows.append((ex, tz, h, m, f"exchange_calendars {mic}"))
-        except Exception as e:  # noqa: BLE001 - report and continue
-            errors.append(f"{ex} ({mic}): {e}")
-
+            cal = get_calendar(mic)
+            ct = cal.close_times[-1][1]
+            rows.append((ex, str(cal.tz), ct.hour, ct.minute, f"exchange_calendars {mic}"))
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{ex} ({mic}) close: {e}")
     if errors:
-        print("ERRORS while generating:", file=sys.stderr)
-        for e in errors:
-            print("  -", e, file=sys.stderr)
-        return 1
+        raise RuntimeError("; ".join(errors))
 
     width = max(len(f'"{ex}":') for ex, *_ in rows)
-    lines = [
-        "// Code generated by scripts/codegen/gen_calendar.py; DO NOT EDIT.",
-        "// Source: exchange_calendars (regular-session close per exchange).",
-        "// Regenerate with the scripts/codegen Docker command after a library bump.",
-        "",
-        "package calendar",
-        "",
+    lines = go_header("Regular-session close per exchange (local time + IANA tz).")
+    lines += [
         "// RegularSessionClose maps each exchange to its REAL regular-session close in",
-        "// LOCAL time. Daily/weekly runs fire dailyRunOffset (40 min) after this,",
-        "// computed in the exchange's IANA zone so DST is handled automatically.",
+        "// LOCAL time. Daily/weekly runs fire dailyRunOffset (40 min) after this.",
         "var RegularSessionClose = map[string]localClose{",
     ]
     for ex, tz, h, m, note in rows:
         key = f'"{ex}":'.ljust(width)
         lines.append(f'\t{key} {{"{tz}", {h}, {m}}}, // {note}')
     lines.append("}")
-    out = "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n"
 
-    with open(OUT_PATH, "w", encoding="utf-8", newline="\n") as f:
-        f.write(out)
-    print(f"wrote {OUT_PATH} with {len(rows)} exchanges")
+
+def gen_holidays(get_calendar, ts) -> str:
+    import pandas as pd
+
+    year0 = dt.date.today().year
+    start = ts(f"{year0}-01-01")
+    req_end = ts(f"{year0 + HORIZON_YEARS - 1}-12-31")
+
+    holidays: dict[str, list[str]] = {}
+    earlies: dict[str, list[tuple[str, int, int]]] = {}
+    errors: list[str] = []
+    min_through = None  # weakest coverage across exchanges (library bounds vary)
+
+    for ex, mic in INTERNAL_TO_MIC.items():
+        if ex in OVERRIDES:
+            continue
+        try:
+            cal = get_calendar(mic)
+            # exchange_calendars only extends ~1yr out, and some calendars end sooner.
+            eff_end = min(req_end, ts(cal.last_session))
+            min_through = eff_end if min_through is None else min(min_through, eff_end)
+
+            weekdays = {d.strftime("%Y-%m-%d") for d in pd.bdate_range(start, eff_end)}
+            sessions = {d.strftime("%Y-%m-%d") for d in cal.sessions_in_range(start, eff_end)}
+            holidays[ex] = sorted(weekdays - sessions)
+
+            sched = cal.schedule.loc[start.strftime("%Y-%m-%d"):eff_end.strftime("%Y-%m-%d")]
+            closes_local = sched["close"].dt.tz_convert(cal.tz)
+            hm = closes_local.dt.strftime("%H:%M")
+            regular = hm.mode().iloc[0]
+            ec: list[tuple[str, int, int]] = []
+            for session, val in hm.items():
+                if val < regular:  # earlier-than-normal close = half day
+                    t = closes_local.loc[session]
+                    ec.append((session.strftime("%Y-%m-%d"), int(t.hour), int(t.minute)))
+            earlies[ex] = ec
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{ex} ({mic}) holidays: {e}")
+    if errors:
+        raise RuntimeError("; ".join(errors))
+
+    through = min_through.strftime("%Y-%m-%d")
+
+    lines = go_header(f"Holidays + early closes, {year0}-01-01 through {through}.")
+    lines += [
+        "// HolidayDataThrough is the last date covered by the generated holiday data.",
+        f'const HolidayDataThrough = "{through}"',
+        "",
+        "// ExchangeHolidays[exchange] is the set of LOCAL dates (YYYY-MM-DD) the exchange",
+        "// is fully closed (weekday non-sessions). Exchanges absent here (Bucharest,",
+        "// Colombia) are not in exchange_calendars and have no holiday data.",
+        "var ExchangeHolidays = map[string]map[string]bool{",
+    ]
+    for ex in sorted(holidays):
+        if not holidays[ex]:
+            continue
+        lines.append(f'\t"{ex}": {{')
+        for d in holidays[ex]:
+            lines.append(f'\t\t"{d}": true,')
+        lines.append("\t},")
+    lines.append("}")
+    lines.append("")
+    lines += [
+        "// ExchangeEarlyCloses[exchange][YYYY-MM-DD] is the LOCAL early close time on a",
+        "// half-day session (earlier than the exchange's normal close).",
+        "var ExchangeEarlyCloses = map[string]map[string]clockHM{",
+    ]
+    for ex in sorted(earlies):
+        if not earlies[ex]:
+            continue
+        lines.append(f'\t"{ex}": {{')
+        for d, h, m in earlies[ex]:
+            lines.append(f'\t\t"{d}": {{{h}, {m}}},')
+        lines.append("\t},")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    import exchange_calendars as xcals
+    import pandas as pd
+
+    sessions_src = gen_sessions(xcals.get_calendar)
+    holidays_src = gen_holidays(xcals.get_calendar, pd.Timestamp)
+
+    with open(SESSIONS_OUT, "w", encoding="utf-8", newline="\n") as f:
+        f.write(sessions_src)
+    with open(HOLIDAYS_OUT, "w", encoding="utf-8", newline="\n") as f:
+        f.write(holidays_src)
+    print(f"wrote {SESSIONS_OUT} and {HOLIDAYS_OUT}")
     return 0
 
 
