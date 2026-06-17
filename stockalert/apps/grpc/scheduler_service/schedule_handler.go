@@ -308,8 +308,7 @@ func fetchLastRuns(ctx context.Context, pool *pgxpool.Pool, exchanges []string, 
 				MAX(timestamp) AS end_ts
 			FROM alert_audits
 			WHERE exchange = ANY($1)
-			  AND evaluation_type IN ('scheduled', 'parallel')
-			  AND timeframe = $2
+			  AND LOWER(TRIM(COALESCE(evaluation_type, ''))) = LOWER(TRIM($2))
 			GROUP BY exchange, DATE(timestamp)
 		),
 		latest AS (
