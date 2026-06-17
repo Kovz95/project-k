@@ -121,11 +121,22 @@ jobs:
             ${{ secrets.SSH_USER }}@${{ secrets.SERVER_HOST }} \
             "docker system prune -af 2>/dev/null || true"
 
-      - name: Build and start Docker containers
+      - name: Build Docker images
         run: |
+          # Build FIRST. If any image fails to build, this step fails and the
+          # recreate step below never runs, so the currently-running containers
+          # are left serving traffic (no down-then-broken-build outage).
           sshpass -e ssh -o StrictHostKeyChecking=no \
             ${{ secrets.SSH_USER }}@${{ secrets.SERVER_HOST }} \
-            "cd ${{ secrets.DEPLOY_PATH }} && docker-compose down && docker-compose up -d --build"
+            "cd ${{ secrets.DEPLOY_PATH }} && docker-compose build"
+
+      - name: Recreate containers with new images
+        run: |
+          # Only reached when the build succeeded. `up -d` recreates just the
+          # services whose image/config changed, in place — no full-stack `down`.
+          sshpass -e ssh -o StrictHostKeyChecking=no \
+            ${{ secrets.SSH_USER }}@${{ secrets.SERVER_HOST }} \
+            "cd ${{ secrets.DEPLOY_PATH }} && docker-compose up -d --remove-orphans"
 
       - name: Check container status
         run: |
