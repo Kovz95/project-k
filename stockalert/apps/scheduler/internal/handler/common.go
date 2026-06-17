@@ -359,6 +359,9 @@ func (c *Common) dispatchTriggered(ctx context.Context, a db.Alert, result alert
 func (c *Common) reportSuccess(ctx context.Context, runTime, start time.Time, exchange, timeframe string, priceStats *discord.PriceStats, alertStats *discord.AlertStats, statusNotifier *discord.StatusNotifier) {
 	durationSec := time.Since(start).Seconds()
 	c.Status.UpdateSuccess(ctx, exchange, timeframe, priceStats, alertStats)
+	// Best-effort per-exchange price-run record for the scheduler UI's "Priced" column.
+	// A failure here must not affect the job outcome (UpdatePriceRun logs its own errors).
+	_ = c.Status.UpdatePriceRun(ctx, exchange, timeframe, priceStats)
 	if statusNotifier != nil {
 		statusNotifier.NotifyComplete(runTime, durationSec, exchange, priceStats, alertStats)
 	}

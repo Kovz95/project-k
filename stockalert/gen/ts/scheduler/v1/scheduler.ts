@@ -91,6 +91,24 @@ export interface ExchangeScheduleRow {
    * ":00", ":00 / :30", or ":00/:15/:30/:45". Empty for daily/weekly rows.
    */
   candleClose: string;
+  /**
+   * next_run_et: hourly only — when the hourly job actually fires, i.e. the
+   * next candle close + the 10-minute run offset, formatted "3:04 PM" ET.
+   * Empty when the exchange is closed and for daily/weekly rows.
+   */
+  nextRunEt: string;
+  /**
+   * stocks_expected: number of stocks on this exchange that a run price-updates
+   * (live count from stock_metadata). Same across timeframes.
+   */
+  stocksExpected: number;
+  /** alerts_tied: number of alerts configured for this exchange+timeframe (live). */
+  alertsTied: number;
+  /**
+   * stocks_priced: number of stocks that got price updates in the LAST run of
+   * this exchange+timeframe. -1 means "no run recorded yet" (UI shows "—").
+   */
+  stocksPriced: number;
 }
 
 export interface GetExchangeScheduleResponse {
@@ -935,6 +953,10 @@ function createBaseExchangeScheduleRow(): ExchangeScheduleRow {
     lastRunStart: "",
     lastRunEnd: "",
     candleClose: "",
+    nextRunEt: "",
+    stocksExpected: 0,
+    alertsTied: 0,
+    stocksPriced: 0,
   };
 }
 
@@ -975,6 +997,18 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     }
     if (message.candleClose !== "") {
       writer.uint32(98).string(message.candleClose);
+    }
+    if (message.nextRunEt !== "") {
+      writer.uint32(106).string(message.nextRunEt);
+    }
+    if (message.stocksExpected !== 0) {
+      writer.uint32(112).int64(message.stocksExpected);
+    }
+    if (message.alertsTied !== 0) {
+      writer.uint32(120).int64(message.alertsTied);
+    }
+    if (message.stocksPriced !== 0) {
+      writer.uint32(128).int64(message.stocksPriced);
     }
     return writer;
   },
@@ -1082,6 +1116,38 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
           message.candleClose = reader.string();
           continue;
         }
+        case 13: {
+          if (tag !== 106) {
+            break;
+          }
+
+          message.nextRunEt = reader.string();
+          continue;
+        }
+        case 14: {
+          if (tag !== 112) {
+            break;
+          }
+
+          message.stocksExpected = longToNumber(reader.int64());
+          continue;
+        }
+        case 15: {
+          if (tag !== 120) {
+            break;
+          }
+
+          message.alertsTied = longToNumber(reader.int64());
+          continue;
+        }
+        case 16: {
+          if (tag !== 128) {
+            break;
+          }
+
+          message.stocksPriced = longToNumber(reader.int64());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1141,6 +1207,26 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
         : isSet(object.candle_close)
         ? globalThis.String(object.candle_close)
         : "",
+      nextRunEt: isSet(object.nextRunEt)
+        ? globalThis.String(object.nextRunEt)
+        : isSet(object.next_run_et)
+        ? globalThis.String(object.next_run_et)
+        : "",
+      stocksExpected: isSet(object.stocksExpected)
+        ? globalThis.Number(object.stocksExpected)
+        : isSet(object.stocks_expected)
+        ? globalThis.Number(object.stocks_expected)
+        : 0,
+      alertsTied: isSet(object.alertsTied)
+        ? globalThis.Number(object.alertsTied)
+        : isSet(object.alerts_tied)
+        ? globalThis.Number(object.alerts_tied)
+        : 0,
+      stocksPriced: isSet(object.stocksPriced)
+        ? globalThis.Number(object.stocksPriced)
+        : isSet(object.stocks_priced)
+        ? globalThis.Number(object.stocks_priced)
+        : 0,
     };
   },
 
@@ -1182,6 +1268,18 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     if (message.candleClose !== "") {
       obj.candleClose = message.candleClose;
     }
+    if (message.nextRunEt !== "") {
+      obj.nextRunEt = message.nextRunEt;
+    }
+    if (message.stocksExpected !== 0) {
+      obj.stocksExpected = Math.round(message.stocksExpected);
+    }
+    if (message.alertsTied !== 0) {
+      obj.alertsTied = Math.round(message.alertsTied);
+    }
+    if (message.stocksPriced !== 0) {
+      obj.stocksPriced = Math.round(message.stocksPriced);
+    }
     return obj;
   },
 
@@ -1202,6 +1300,10 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     message.lastRunStart = object.lastRunStart ?? "";
     message.lastRunEnd = object.lastRunEnd ?? "";
     message.candleClose = object.candleClose ?? "";
+    message.nextRunEt = object.nextRunEt ?? "";
+    message.stocksExpected = object.stocksExpected ?? 0;
+    message.alertsTied = object.alertsTied ?? 0;
+    message.stocksPriced = object.stocksPriced ?? 0;
     return message;
   },
 };

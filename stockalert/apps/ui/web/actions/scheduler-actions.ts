@@ -51,6 +51,10 @@ export type ExchangeScheduleRow = {
   lastRunStart: string;
   lastRunEnd: string;
   candleClose: string;
+  nextRunEt: string;
+  stocksExpected: number;
+  alertsTied: number;
+  stocksPriced: number; // -1 = no run recorded yet
 };
 
 export type ControlResult = {
@@ -143,6 +147,10 @@ export async function getExchangeSchedule(timeframe: string = "daily"): Promise<
     lastRunStart: row.lastRunStart,
     lastRunEnd: row.lastRunEnd,
     candleClose: row.candleClose,
+    nextRunEt: row.nextRunEt,
+    stocksExpected: Number(row.stocksExpected ?? 0),
+    alertsTied: Number(row.alertsTied ?? 0),
+    stocksPriced: Number(row.stocksPriced ?? -1),
   }));
 }
 

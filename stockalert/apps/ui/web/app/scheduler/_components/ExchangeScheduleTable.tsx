@@ -58,9 +58,33 @@ function formatCountdown(totalSeconds: number): string {
   return `${m}m`;
 }
 
-function formatLastRun(row: ExchangeScheduleRow): string {
-  if (!row.lastRunDate) return "—";
-  return row.lastRunDate;
+// Relative label for a past timestamp ("just now", "5m ago", "2h ago", "3d ago"),
+// falling back to a local date for anything older than a week.
+function formatRelativeTime(d: Date, nowMs: number): string {
+  const sec = Math.floor((nowMs - d.getTime()) / 1000);
+  if (sec < 60) return "just now";
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const days = Math.floor(hr / 24);
+  if (days < 7) return `${days}d ago`;
+  return d.toLocaleDateString();
+}
+
+type LastRunDisplay = { relative: string; exact: string | null };
+
+// "Last Run" uses lastRunStart (RFC3339 UTC start of the run). The relative label
+// shows inline; `exact` is the full local date+time (with seconds) for the hover
+// tooltip. When there is no run on record, returns a "Never run" placeholder.
+function formatLastRun(row: ExchangeScheduleRow): LastRunDisplay {
+  if (!row.lastRunStart) return { relative: "Never run", exact: null };
+  const d = new Date(row.lastRunStart);
+  if (Number.isNaN(d.getTime())) return { relative: "Never run", exact: null };
+  return {
+    relative: formatRelativeTime(d, Date.now()),
+    exact: d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" }),
+  };
 }
 
 const REGIONS = ["All", "Asia-Pacific", "Europe", "Americas"] as const;
@@ -237,6 +261,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                 {timeframe === "hourly" ? (
                   <>
                     <TableHead>Status</TableHead>
+                    <TableHead>Next Run (ET)</TableHead>
                     <TableHead>Next Candle (ET)</TableHead>
                     <TableHead>Next Candle (UTC)</TableHead>
                     <TableHead>Candle Close</TableHead>
@@ -251,13 +276,16 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                 <TableHead>Local TZ</TableHead>
                 <TableHead>Time Remaining</TableHead>
                 <TableHead>Last Run</TableHead>
+                <TableHead title="Stocks on this exchange that a run price-updates">Stocks</TableHead>
+                <TableHead title="Alerts configured for this exchange + timeframe">Alerts</TableHead>
+                <TableHead title="Stocks that got price updates in the last run">Priced</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={timeframe === "hourly" ? 11 : 10} className="text-center text-muted-foreground">
+                  <TableCell colSpan={timeframe === "hourly" ? 15 : 13} className="text-center text-muted-foreground">
                     No exchanges found.
                   </TableCell>
                 </TableRow>
@@ -276,6 +304,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                             <Badge variant="secondary" className="text-xs">Closed</Badge>
                           )}
                         </TableCell>
+                        <TableCell className="tabular-nums">{row.nextRunEt || "—"}</TableCell>
                         <TableCell className="tabular-nums">{row.runTimeEt || "—"}</TableCell>
                         <TableCell className="tabular-nums">{row.runTimeUtc || "—"}</TableCell>
                         <TableCell className="tabular-nums">{row.candleClose || "—"}</TableCell>
@@ -293,7 +322,23 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                         ? "—"
                         : formatCountdown(row.timeRemainingSeconds)}
                     </TableCell>
-                    <TableCell>{formatLastRun(row)}</TableCell>
+                    <TableCell>
+                      {(() => {
+                        const lr = formatLastRun(row);
+                        return lr.exact ? (
+                          <span title={lr.exact} className="cursor-default tabular-nums">
+                            {lr.relative}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">{lr.relative}</span>
+                        );
+                      })()}
+                    </TableCell>
+                    <TableCell className="tabular-nums">{row.stocksExpected.toLocaleString()}</TableCell>
+                    <TableCell className="tabular-nums">{row.alertsTied.toLocaleString()}</TableCell>
+                    <TableCell className="tabular-nums">
+                      {row.stocksPriced < 0 ? "—" : row.stocksPriced.toLocaleString()}
+                    </TableCell>
                     <TableCell className="text-right">
                       <Button
                         size="sm"

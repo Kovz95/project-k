@@ -13,6 +13,11 @@ import (
 	schedulerv1 "stockalert/gen/go/scheduler/v1"
 )
 
+// hourlyRunOffset is how long after a candle closes the hourly job actually
+// fires. Mirrors hourlyOffset in apps/scheduler/internal/schedule/scheduler.go
+// (kept in sync manually, like the daily close+40min offset duplicated here).
+const hourlyRunOffset = 10 * time.Minute
+
 func (s *Server) GetExchangeSchedule(ctx context.Context, req *schedulerv1.GetExchangeScheduleRequest) (*schedulerv1.GetExchangeScheduleResponse, error) {
 	timeframe := req.GetTimeframe()
 	if timeframe == "" {
@@ -68,7 +73,108 @@ func (s *Server) GetExchangeSchedule(ctx context.Context, req *schedulerv1.GetEx
 		"build_duration_ms", time.Since(buildStart).Milliseconds(),
 	)
 
+	// Enrich each row with run-volume counts: stocks on the exchange (universe),
+	// alerts configured for this timeframe, and stocks priced in the last run.
+	stockCounts := fetchStockCounts(ctx, s.pool)
+	alertCounts := fetchAlertCounts(ctx, s.pool, timeframe)
+	priceRuns := fetchPriceRuns(ctx, s.pool, timeframe)
+	for _, row := range rows {
+		row.StocksExpected = stockCounts[row.Symbol]
+		row.AlertsTied = alertCounts[row.Symbol]
+		if v, ok := priceRuns[row.Symbol]; ok {
+			row.StocksPriced = v
+		} else {
+			row.StocksPriced = -1 // no run recorded yet → UI shows "—"
+		}
+	}
+
 	return &schedulerv1.GetExchangeScheduleResponse{Rows: rows}, nil
+}
+
+// timeframeQueryVariants returns the alerts.timeframe string variants that map to
+// the given job timeframe. Mirrors alert.TimeframeQueryVariants (kept inline to
+// avoid importing the heavy alert package into the gRPC service).
+func timeframeQueryVariants(tf string) []string {
+	switch strings.ToLower(strings.TrimSpace(tf)) {
+	case "weekly", "1wk", "1w":
+		return []string{"weekly", "1wk", "1w"}
+	case "hourly", "1h", "1hr":
+		return []string{"hourly", "1h", "1hr"}
+	default:
+		return []string{"daily", "1d"}
+	}
+}
+
+// fetchStockCounts returns, per exchange, the number of stocks in stock_metadata
+// (the universe a run price-updates). Keyed by the exchange name (= calendar key).
+func fetchStockCounts(ctx context.Context, pool *pgxpool.Pool) map[string]int64 {
+	res := make(map[string]int64)
+	rows, err := pool.Query(ctx,
+		`SELECT exchange, COUNT(*) FROM stock_metadata WHERE exchange IS NOT NULL GROUP BY exchange`)
+	if err != nil {
+		slog.Default().Error("fetchStockCounts: query failed", "error", err)
+		return res
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ex string
+		var n int64
+		if err := rows.Scan(&ex, &n); err != nil {
+			continue
+		}
+		res[ex] = n
+	}
+	return res
+}
+
+// fetchAlertCounts returns, per exchange, the number of alerts configured for the
+// given timeframe (matching all DB timeframe variants).
+func fetchAlertCounts(ctx context.Context, pool *pgxpool.Pool, timeframe string) map[string]int64 {
+	res := make(map[string]int64)
+	rows, err := pool.Query(ctx,
+		`SELECT exchange, COUNT(*) FROM alerts WHERE exchange IS NOT NULL AND timeframe = ANY($1) GROUP BY exchange`,
+		timeframeQueryVariants(timeframe))
+	if err != nil {
+		slog.Default().Error("fetchAlertCounts: query failed", "timeframe", timeframe, "error", err)
+		return res
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ex string
+		var n int64
+		if err := rows.Scan(&ex, &n); err != nil {
+			continue
+		}
+		res[ex] = n
+	}
+	return res
+}
+
+// fetchPriceRuns returns, per exchange, how many stocks got price updates in the
+// last run for this timeframe. Reads the per-exchange "price_run:<exchange>:<timeframe>"
+// documents the worker writes to app_documents after each successful job.
+func fetchPriceRuns(ctx context.Context, pool *pgxpool.Pool, timeframe string) map[string]int64 {
+	res := make(map[string]int64)
+	rows, err := pool.Query(ctx,
+		`SELECT document_key, (payload->>'updated')::bigint
+		 FROM app_documents
+		 WHERE document_key LIKE 'price_run:%:' || $1`, timeframe)
+	if err != nil {
+		slog.Default().Error("fetchPriceRuns: query failed", "timeframe", timeframe, "error", err)
+		return res
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var updated int64
+		if err := rows.Scan(&key, &updated); err != nil {
+			continue
+		}
+		// key = "price_run:<exchange>:<timeframe>" → recover <exchange>.
+		ex := strings.TrimSuffix(strings.TrimPrefix(key, "price_run:"), ":"+timeframe)
+		res[ex] = updated
+	}
+	return res
 }
 
 // buildDailyRows computes the daily schedule: run at session close + 40 min.
@@ -205,9 +311,12 @@ func buildHourlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 
 		runTimeEt := ""
 		runTimeUtc := ""
+		nextRunEt := ""
 		if isOpen {
 			runTimeEt = nextCandleClose.In(eastern).Format("3:04 PM")
 			runTimeUtc = nextCandleClose.UTC().Format("3:04 PM")
+			// Actual job fire time = candle close + run offset.
+			nextRunEt = nextCandleClose.Add(hourlyRunOffset).In(eastern).Format("3:04 PM")
 		}
 
 		// Close (ET): exchange session close time in Eastern
@@ -225,6 +334,7 @@ func buildHourlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 			LocalTz:              tz,
 			TimeRemainingSeconds: remaining,
 			CandleClose:          candleCloseLabel(sym),
+			NextRunEt:            nextRunEt,
 		}
 		if lr, ok := lastRuns[sym]; ok {
 			row.LastRunDate = lr.day

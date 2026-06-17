@@ -14,6 +14,11 @@ import (
 
 const documentKey = "scheduler_status"
 
+// priceRunKeyPrefix is the app_documents key prefix for the per-exchange price-run
+// stats written after each successful job. Full key: "price_run:<exchange>:<timeframe>".
+// The scheduler UI reads these to show how many stocks got price updates per exchange.
+const priceRunKeyPrefix = "price_run:"
+
 // Manager updates scheduler status in app_documents for monitoring.
 type Manager struct {
 	queries *db.Queries
@@ -68,6 +73,37 @@ func (m *Manager) UpdateSuccess(ctx context.Context, exchange, timeframe string,
 		},
 	}
 	return m.upsert(ctx, payload)
+}
+
+// UpdatePriceRun records the price-update outcome for one exchange+timeframe run
+// as a per-exchange app_documents row (key "price_run:<exchange>:<timeframe>"), so
+// the scheduler UI can show, per exchange, how many stocks got price updates in the
+// last run. Best-effort: callers should ignore the error (it must not affect the job).
+func (m *Manager) UpdatePriceRun(ctx context.Context, exchange, timeframe string, priceStats *discord.PriceStats) error {
+	if priceStats == nil {
+		return nil
+	}
+	payload := map[string]interface{}{
+		"exchange":     exchange,
+		"timeframe":    timeframe,
+		"total":        priceStats.Total,
+		"updated":      priceStats.Updated,
+		"failed":       priceStats.Failed,
+		"completed_at": time.Now().UTC().Format(time.RFC3339),
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	err = m.queries.UpsertAppDocument(ctx, db.UpsertAppDocumentParams{
+		DocumentKey: priceRunKeyPrefix + exchange + ":" + timeframe,
+		Payload:     raw,
+		SourcePath:  pgtype.Text{},
+	})
+	if err != nil {
+		m.logger.Error("price-run upsert failed", "exchange", exchange, "timeframe", timeframe, "error", err)
+	}
+	return err
 }
 
 // UpdateError sets status to "error" and last_error.

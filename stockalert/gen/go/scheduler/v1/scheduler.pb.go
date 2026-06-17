@@ -504,7 +504,19 @@ type ExchangeScheduleRow struct {
 	LastRunEnd           string                 `protobuf:"bytes,11,opt,name=last_run_end,json=lastRunEnd,proto3" json:"last_run_end,omitempty"`
 	// candle_close: when this exchange's hourly candles close, e.g. ":30",
 	// ":00", ":00 / :30", or ":00/:15/:30/:45". Empty for daily/weekly rows.
-	CandleClose   string `protobuf:"bytes,12,opt,name=candle_close,json=candleClose,proto3" json:"candle_close,omitempty"`
+	CandleClose string `protobuf:"bytes,12,opt,name=candle_close,json=candleClose,proto3" json:"candle_close,omitempty"`
+	// next_run_et: hourly only — when the hourly job actually fires, i.e. the
+	// next candle close + the 10-minute run offset, formatted "3:04 PM" ET.
+	// Empty when the exchange is closed and for daily/weekly rows.
+	NextRunEt string `protobuf:"bytes,13,opt,name=next_run_et,json=nextRunEt,proto3" json:"next_run_et,omitempty"`
+	// stocks_expected: number of stocks on this exchange that a run price-updates
+	// (live count from stock_metadata). Same across timeframes.
+	StocksExpected int64 `protobuf:"varint,14,opt,name=stocks_expected,json=stocksExpected,proto3" json:"stocks_expected,omitempty"`
+	// alerts_tied: number of alerts configured for this exchange+timeframe (live).
+	AlertsTied int64 `protobuf:"varint,15,opt,name=alerts_tied,json=alertsTied,proto3" json:"alerts_tied,omitempty"`
+	// stocks_priced: number of stocks that got price updates in the LAST run of
+	// this exchange+timeframe. -1 means "no run recorded yet" (UI shows "—").
+	StocksPriced  int64 `protobuf:"varint,16,opt,name=stocks_priced,json=stocksPriced,proto3" json:"stocks_priced,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -621,6 +633,34 @@ func (x *ExchangeScheduleRow) GetCandleClose() string {
 		return x.CandleClose
 	}
 	return ""
+}
+
+func (x *ExchangeScheduleRow) GetNextRunEt() string {
+	if x != nil {
+		return x.NextRunEt
+	}
+	return ""
+}
+
+func (x *ExchangeScheduleRow) GetStocksExpected() int64 {
+	if x != nil {
+		return x.StocksExpected
+	}
+	return 0
+}
+
+func (x *ExchangeScheduleRow) GetAlertsTied() int64 {
+	if x != nil {
+		return x.AlertsTied
+	}
+	return 0
+}
+
+func (x *ExchangeScheduleRow) GetStocksPriced() int64 {
+	if x != nil {
+		return x.StocksPriced
+	}
+	return 0
 }
 
 type GetExchangeScheduleResponse struct {
@@ -1162,7 +1202,7 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\fqueue_paused\x18\n" +
 	" \x01(\bR\vqueuePaused\":\n" +
 	"\x1aGetExchangeScheduleRequest\x12\x1c\n" +
-	"\ttimeframe\x18\x01 \x01(\tR\ttimeframe\"\xa4\x03\n" +
+	"\ttimeframe\x18\x01 \x01(\tR\ttimeframe\"\xb3\x04\n" +
 	"\x13ExchangeScheduleRow\x12\x1a\n" +
 	"\bexchange\x18\x01 \x01(\tR\bexchange\x12\x16\n" +
 	"\x06symbol\x18\x02 \x01(\tR\x06symbol\x12\x16\n" +
@@ -1179,7 +1219,12 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	" \x01(\tR\flastRunStart\x12 \n" +
 	"\flast_run_end\x18\v \x01(\tR\n" +
 	"lastRunEnd\x12!\n" +
-	"\fcandle_close\x18\f \x01(\tR\vcandleClose\"_\n" +
+	"\fcandle_close\x18\f \x01(\tR\vcandleClose\x12\x1e\n" +
+	"\vnext_run_et\x18\r \x01(\tR\tnextRunEt\x12'\n" +
+	"\x0fstocks_expected\x18\x0e \x01(\x03R\x0estocksExpected\x12\x1f\n" +
+	"\valerts_tied\x18\x0f \x01(\x03R\n" +
+	"alertsTied\x12#\n" +
+	"\rstocks_priced\x18\x10 \x01(\x03R\fstocksPriced\"_\n" +
 	"\x1bGetExchangeScheduleResponse\x12@\n" +
 	"\x04rows\x18\x01 \x03(\v2,.stockalert.scheduler.v1.ExchangeScheduleRowR\x04rows\"\x17\n" +
 	"\x15StartSchedulerRequest\"L\n" +

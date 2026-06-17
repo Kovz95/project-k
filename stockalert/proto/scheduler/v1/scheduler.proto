@@ -82,6 +82,18 @@ message ExchangeScheduleRow {
   // candle_close: when this exchange's hourly candles close, e.g. ":30",
   // ":00", ":00 / :30", or ":00/:15/:30/:45". Empty for daily/weekly rows.
   string candle_close = 12;
+  // next_run_et: hourly only — when the hourly job actually fires, i.e. the
+  // next candle close + the 10-minute run offset, formatted "3:04 PM" ET.
+  // Empty when the exchange is closed and for daily/weekly rows.
+  string next_run_et = 13;
+  // stocks_expected: number of stocks on this exchange that a run price-updates
+  // (live count from stock_metadata). Same across timeframes.
+  int64 stocks_expected = 14;
+  // alerts_tied: number of alerts configured for this exchange+timeframe (live).
+  int64 alerts_tied = 15;
+  // stocks_priced: number of stocks that got price updates in the LAST run of
+  // this exchange+timeframe. -1 means "no run recorded yet" (UI shows "—").
+  int64 stocks_priced = 16;
 }
 
 message GetExchangeScheduleResponse {
