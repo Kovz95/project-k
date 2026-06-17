@@ -1,0 +1,55 @@
+name: Set hourly Discord webhook on Vultr
+
+# One-off, manual. Sets DISCORD_WEBHOOK_HOURLY in the server .env from the
+# DISCORD_WEBHOOK_HOURLY repo secret and recreates the worker so hourly
+# "Alert Check Started/Complete" status messages are delivered.
+#
+# Requires repo secrets: SERVER_HOST, SSH_USER, SSH_PASSWORD, DEPLOY_PATH
+# (already used by sync-db-to-vultr.yml) plus a new DISCORD_WEBHOOK_HOURLY secret.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  set-hourly-webhook:
+    name: Set hourly webhook + recreate worker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install sshpass
+        run: sudo apt-get update && sudo apt-get install -y sshpass
+
+      - name: Set up SSH known hosts
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H ${{ secrets.SERVER_HOST }} >> ~/.ssh/known_hosts
+
+      - name: Set up SSH environment
+        run: echo "SSHPASS=${{ secrets.SSH_PASSWORD }}" >> $GITHUB_ENV
+
+      - name: Copy script to server
+        run: |
+          sshpass -e scp -o StrictHostKeyChecking=no \
+            scripts/maintenance/set_hourly_webhook_vultr.sh \
+            ${{ secrets.SSH_USER }}@${{ secrets.SERVER_HOST }}:/tmp/set_hourly_webhook_vultr.sh
+
+      - name: Run on server
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_HOURLY }}
+        run: |
+          if [ -z "$WEBHOOK" ]; then
+            echo "ERROR: DISCORD_WEBHOOK_HOURLY repo secret is not set."; exit 1
+          fi
+          # Pass the webhook via an inline env var so it is not a positional arg on
+          # the server. GitHub masks the secret value in these logs.
+          sshpass -e ssh -o StrictHostKeyChecking=no \
+            ${{ secrets.SSH_USER }}@${{ secrets.SERVER_HOST }} \
+            "DISCORD_WEBHOOK_HOURLY='$WEBHOOK' bash /tmp/set_hourly_webhook_vultr.sh '${{ secrets.DEPLOY_PATH }}'"
+
+      - name: Cleanup script on server
+        if: always()
+        run: |
+          sshpass -e ssh -o StrictHostKeyChecking=no \
+            ${{ secrets.SSH_USER }}@${{ secrets.SERVER_HOST }} \
+            "rm -f /tmp/set_hourly_webhook_vultr.sh || true"
