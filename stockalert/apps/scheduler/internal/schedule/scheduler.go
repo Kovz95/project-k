@@ -170,7 +170,7 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 			)
 		}
 
-		if nextDaily.Weekday() == time.Friday {
+		if calendar.IsLastTradingDayOfWeek(exchange, nextDaily) {
 			payloadWeekly, _ := json.Marshal(tasks.Payload{Exchange: exchange, Timeframe: "weekly"})
 			taskWeekly := asynq.NewTask(tasks.TypeWeekly, payloadWeekly)
 			_, err = s.client.EnqueueContext(ctx, taskWeekly, asynq.ProcessAt(nextDaily), asynq.Unique(dailyUnique), asynq.Timeout(dailyJobTimeout), asynq.Queue(tasks.QueueWeekly))
