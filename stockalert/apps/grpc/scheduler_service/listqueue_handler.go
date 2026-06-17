@@ -17,51 +17,68 @@ type payloadFields struct {
 }
 
 func (s *Server) ListQueueTasks(ctx context.Context, req *schedulerv1.ListQueueTasksRequest) (*schedulerv1.ListQueueTasksResponse, error) {
-	queue := req.Queue
-	if queue == "" {
-		queue = defaultQueue
+	// Tasks live in one queue per cadence. An empty request queue means "all
+	// cadences" (the UI fetches everything and filters by timeframe client-side);
+	// a named queue restricts to that cadence.
+	var queues []string
+	if req.Queue == "" {
+		queues = []string{queueHourly, queueDaily, queueWeekly}
+	} else {
+		queues = []string{req.Queue}
 	}
-	s.logger.Debug("ListQueueTasks: request received", "queue", queue)
+	s.logger.Debug("ListQueueTasks: request received", "queues", queues)
 
 	var out []*schedulerv1.QueueTask
 
-	opts := []asynq.ListOption{}
-	opts = append(opts, asynq.PageSize(100))
+	// asynq's List*Tasks are paginated; a single page silently caps the count.
+	// Page through each state until a short page so the UI's per-cadence totals
+	// stay accurate if a queue ever grows past one page (e.g. ~44 per cadence
+	// today, but weekly+daily backlogs or a stalled worker could exceed this).
+	const pageSize = 100
 
-	for _, state := range []string{"scheduled", "pending", "active"} {
-		var infos []*asynq.TaskInfo
-		var err error
-		switch state {
-		case "scheduled":
-			infos, err = s.inspector.ListScheduledTasks(queue, opts...)
-		case "pending":
-			infos, err = s.inspector.ListPendingTasks(queue, opts...)
-		case "active":
-			infos, err = s.inspector.ListActiveTasks(queue, opts...)
-		default:
-			continue
-		}
-		if err != nil {
-			s.logger.Warn("ListQueueTasks: list failed", "queue", queue, "state", state, "error", err)
-			continue
-		}
-		for _, info := range infos {
-			exchange, timeframe := decodePayload(info.Payload)
-			t := &schedulerv1.QueueTask{
-				State:     state,
-				Type:      info.Type,
-				Exchange:  exchange,
-				Timeframe: timeframe,
-				Id:        info.ID,
+	for _, queue := range queues {
+		for _, state := range []string{"scheduled", "pending", "active"} {
+			var lister func(string, ...asynq.ListOption) ([]*asynq.TaskInfo, error)
+			switch state {
+			case "scheduled":
+				lister = s.inspector.ListScheduledTasks
+			case "pending":
+				lister = s.inspector.ListPendingTasks
+			case "active":
+				lister = s.inspector.ListActiveTasks
+			default:
+				continue
 			}
-			if !info.NextProcessAt.IsZero() {
-				t.NextProcessAt = timestamppb.New(info.NextProcessAt)
+
+			for page := 1; ; page++ {
+				infos, err := lister(queue, asynq.PageSize(pageSize), asynq.Page(page))
+				if err != nil {
+					// Queue may not exist yet (no task enqueued) — skip quietly.
+					s.logger.Debug("ListQueueTasks: list failed (queue may be empty)", "queue", queue, "state", state, "page", page, "error", err)
+					break
+				}
+				for _, info := range infos {
+					exchange, timeframe := decodePayload(info.Payload)
+					t := &schedulerv1.QueueTask{
+						State:     state,
+						Type:      info.Type,
+						Exchange:  exchange,
+						Timeframe: timeframe,
+						Id:        info.ID,
+					}
+					if !info.NextProcessAt.IsZero() {
+						t.NextProcessAt = timestamppb.New(info.NextProcessAt)
+					}
+					out = append(out, t)
+				}
+				if len(infos) < pageSize {
+					break
+				}
 			}
-			out = append(out, t)
 		}
 	}
 
-	s.logger.Info("ListQueueTasks: returning tasks", "queue", queue, "count", len(out))
+	s.logger.Info("ListQueueTasks: returning tasks", "queues", queues, "count", len(out))
 	return &schedulerv1.ListQueueTasksResponse{Tasks: out}, nil
 }
 
