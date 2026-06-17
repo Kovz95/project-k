@@ -29,6 +29,7 @@ import {
 import { toast } from "sonner";
 import type { Timeframe } from "@/lib/hooks/useScheduler";
 import { updatePrices } from "@/actions/price-database-actions";
+import { ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 
 // PriceService Timeframe enum values (gen/ts/price/v1/price.ts):
 // TIMEFRAME_HOURLY=1, TIMEFRAME_DAILY=2, TIMEFRAME_WEEKLY=3
@@ -72,19 +73,96 @@ function formatRelativeTime(d: Date, nowMs: number): string {
   return d.toLocaleDateString();
 }
 
-type LastRunDisplay = { relative: string; exact: string | null };
+type LastRunDisplay = { relative: string; time: string | null; full: string | null };
 
-// "Last Run" uses lastRunStart (RFC3339 UTC start of the run). The relative label
-// shows inline; `exact` is the full local date+time (with seconds) for the hover
-// tooltip. When there is no run on record, returns a "Never run" placeholder.
+// "Last Run" uses lastRunStart (RFC3339 UTC start of the run). Shows the relative
+// label and the local clock time inline on one line; `full` is the complete local
+// date+time (with seconds) kept as a title for extra context. When there is no run
+// on record, returns a "Never run" placeholder.
 function formatLastRun(row: ExchangeScheduleRow): LastRunDisplay {
-  if (!row.lastRunStart) return { relative: "Never run", exact: null };
+  if (!row.lastRunStart) return { relative: "Never run", time: null, full: null };
   const d = new Date(row.lastRunStart);
-  if (Number.isNaN(d.getTime())) return { relative: "Never run", exact: null };
+  if (Number.isNaN(d.getTime())) return { relative: "Never run", time: null, full: null };
   return {
     relative: formatRelativeTime(d, Date.now()),
-    exact: d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" }),
+    time: d.toLocaleTimeString(),
+    full: d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" }),
   };
+}
+
+// clockToMinutes parses a "h:mm AM/PM" label into minutes-since-midnight so the
+// time-of-day columns sort chronologically rather than alphabetically. Blank or
+// "—" values sort to the bottom (ascending).
+function clockToMinutes(s: string): number {
+  if (!s) return Number.POSITIVE_INFINITY;
+  const m = s.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!m) return Number.POSITIVE_INFINITY;
+  let h = parseInt(m[1], 10) % 12;
+  if (m[3].toUpperCase() === "PM") h += 12;
+  return h * 60 + parseInt(m[2], 10);
+}
+
+type SortDir = "asc" | "desc";
+
+// Per-column sort key extractor. Every accessor reads a field present on all rows
+// (regardless of timeframe), so a sort key set on one tab is safe on the others.
+const SORT_ACCESSORS: Record<string, (r: ExchangeScheduleRow) => number | string> = {
+  exchange: (r) => r.exchange.toLowerCase(),
+  symbol: (r) => r.symbol.toLowerCase(),
+  region: (r) => r.region.toLowerCase(),
+  status: (r) => (r.timeRemainingSeconds > 0 ? 1 : 0),
+  nextRunEt: (r) => clockToMinutes(r.nextRunEt),
+  runTimeEt: (r) => clockToMinutes(r.runTimeEt),
+  runTimeUtc: (r) => clockToMinutes(r.runTimeUtc),
+  localClose: (r) => clockToMinutes(r.localClose),
+  candleClose: (r) => r.candleClose,
+  localTz: (r) => r.localTz.toLowerCase(),
+  timeRemaining: (r) => r.timeRemainingSeconds,
+  lastRun: (r) => (r.lastRunStart ? Date.parse(r.lastRunStart) || 0 : Number.NEGATIVE_INFINITY),
+  stocks: (r) => r.stocksExpected,
+  alerts: (r) => r.alertsTied,
+  priced: (r) => r.stocksPriced,
+};
+
+// SortableHead renders a clickable column header with an active/idle sort arrow.
+function SortableHead({
+  label,
+  sortId,
+  sortKey,
+  sortDir,
+  onSort,
+  className,
+  title,
+}: {
+  label: string;
+  sortId: string;
+  sortKey: string | null;
+  sortDir: SortDir;
+  onSort: (key: string) => void;
+  className?: string;
+  title?: string;
+}) {
+  const active = sortKey === sortId;
+  return (
+    <TableHead className={className} title={title}>
+      <button
+        type="button"
+        onClick={() => onSort(sortId)}
+        className="inline-flex items-center gap-1 select-none hover:text-foreground"
+      >
+        {label}
+        {active ? (
+          sortDir === "asc" ? (
+            <ArrowUp className="size-3" />
+          ) : (
+            <ArrowDown className="size-3" />
+          )
+        ) : (
+          <ArrowUpDown className="size-3 opacity-40" />
+        )}
+      </button>
+    </TableHead>
+  );
 }
 
 const REGIONS = ["All", "Asia-Pacific", "Europe", "Americas"] as const;
@@ -96,6 +174,17 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
   const [regionFilter, setRegionFilter] = useState<string>("All");
   const [search, setSearch] = useState("");
   const [runningExchange, setRunningExchange] = useState<string | null>(null);
+  const [sortKey, setSortKey] = useState<string | null>(null);
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
+
+  function toggleSort(key: string) {
+    if (sortKey === key) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortDir("asc");
+    }
+  }
 
   const filtered = useMemo(() => {
     if (!schedule) return [];
@@ -111,9 +200,18 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
           r.symbol.toLowerCase().includes(q)
       );
     }
-    // For hourly: open exchanges first (soonest candle), then closed (alphabetical).
-    // For daily/weekly: soonest run first, with 0 (done) at the end.
-    if (timeframe === "hourly") {
+    const accessor = sortKey ? SORT_ACCESSORS[sortKey] : undefined;
+    if (accessor) {
+      // Explicit column sort (header clicked).
+      const dir = sortDir === "asc" ? 1 : -1;
+      rows.sort((a, b) => {
+        const av = accessor(a);
+        const bv = accessor(b);
+        if (typeof av === "number" && typeof bv === "number") return (av - bv) * dir;
+        return String(av).localeCompare(String(bv)) * dir;
+      });
+    } else if (timeframe === "hourly") {
+      // Default — hourly: open exchanges first (soonest candle), then closed (alphabetical).
       rows.sort((a, b) => {
         const aOpen = a.timeRemainingSeconds > 0;
         const bOpen = b.timeRemainingSeconds > 0;
@@ -123,6 +221,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
         return a.exchange.localeCompare(b.exchange);
       });
     } else {
+      // Default — daily/weekly: soonest run first, with 0 (done) at the end.
       rows.sort((a, b) => {
         if (a.timeRemainingSeconds === 0 && b.timeRemainingSeconds === 0) return 0;
         if (a.timeRemainingSeconds === 0) return 1;
@@ -131,7 +230,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
       });
     }
     return rows;
-  }, [schedule, regionFilter, search]);
+  }, [schedule, regionFilter, search, sortKey, sortDir, timeframe]);
 
   async function handleRunNow(exchange: string) {
     // Large exchanges: a synchronous price update would exceed the gateway
@@ -255,31 +354,38 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Exchange</TableHead>
-                <TableHead>Symbol</TableHead>
-                <TableHead>Region</TableHead>
-                {timeframe === "hourly" ? (
-                  <>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Next Run (ET)</TableHead>
-                    <TableHead>Next Candle (ET)</TableHead>
-                    <TableHead>Next Candle (UTC)</TableHead>
-                    <TableHead>Candle Close</TableHead>
-                  </>
-                ) : (
-                  <>
-                    <TableHead>Run (ET)</TableHead>
-                    <TableHead>Run (UTC)</TableHead>
-                    <TableHead>Close (ET)</TableHead>
-                  </>
-                )}
-                <TableHead>Local TZ</TableHead>
-                <TableHead>Time Remaining</TableHead>
-                <TableHead>Last Run</TableHead>
-                <TableHead title="Stocks on this exchange that a run price-updates">Stocks</TableHead>
-                <TableHead title="Alerts configured for this exchange + timeframe">Alerts</TableHead>
-                <TableHead title="Stocks that got price updates in the last run">Priced</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
+                {(() => {
+                  const sp = { sortKey, sortDir, onSort: toggleSort };
+                  return (
+                    <>
+                      <SortableHead label="Exchange" sortId="exchange" {...sp} />
+                      <SortableHead label="Symbol" sortId="symbol" {...sp} />
+                      <SortableHead label="Region" sortId="region" {...sp} />
+                      {timeframe === "hourly" ? (
+                        <>
+                          <SortableHead label="Status" sortId="status" {...sp} />
+                          <SortableHead label="Next Run (ET)" sortId="nextRunEt" {...sp} />
+                          <SortableHead label="Next Candle (ET)" sortId="runTimeEt" {...sp} />
+                          <SortableHead label="Next Candle (UTC)" sortId="runTimeUtc" {...sp} />
+                          <SortableHead label="Candle Close" sortId="candleClose" {...sp} />
+                        </>
+                      ) : (
+                        <>
+                          <SortableHead label="Run (ET)" sortId="runTimeEt" {...sp} />
+                          <SortableHead label="Run (UTC)" sortId="runTimeUtc" {...sp} />
+                          <SortableHead label="Close (ET)" sortId="localClose" {...sp} />
+                        </>
+                      )}
+                      <SortableHead label="Local TZ" sortId="localTz" {...sp} />
+                      <SortableHead label="Time Remaining" sortId="timeRemaining" {...sp} />
+                      <SortableHead label="Last Run" sortId="lastRun" {...sp} />
+                      <SortableHead label="Stocks" sortId="stocks" title="Stocks on this exchange that a run price-updates" {...sp} />
+                      <SortableHead label="Alerts" sortId="alerts" title="Alerts configured for this exchange + timeframe" {...sp} />
+                      <SortableHead label="Priced" sortId="priced" title="Stocks that got price updates in the last run" {...sp} />
+                      <TableHead className="text-right">Actions</TableHead>
+                    </>
+                  );
+                })()}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -322,12 +428,13 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                         ? "—"
                         : formatCountdown(row.timeRemainingSeconds)}
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="whitespace-nowrap">
                       {(() => {
                         const lr = formatLastRun(row);
-                        return lr.exact ? (
-                          <span title={lr.exact} className="cursor-default tabular-nums">
+                        return lr.time ? (
+                          <span title={lr.full ?? undefined} className="tabular-nums">
                             {lr.relative}
+                            <span className="text-muted-foreground"> · {lr.time}</span>
                           </span>
                         ) : (
                           <span className="text-muted-foreground">{lr.relative}</span>
