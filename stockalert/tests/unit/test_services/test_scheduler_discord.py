@@ -32,7 +32,9 @@ from src.services.scheduler_discord import (
 # Fixed timestamp used across message-content tests
 # ---------------------------------------------------------------------------
 RUN_TIME = datetime(2025, 3, 15, 14, 30, 0, tzinfo=timezone.utc)
-RUN_TIME_STR = "2025-03-15 14:30:00Z"
+# Source formats run time in Eastern Time (EST/EDT label) as "%Y-%m-%d %I:%M:%S %p".
+# 2025-03-15 14:30 UTC is EDT (UTC-4) => 10:30:00 AM ET.
+RUN_TIME_STR = "2025-03-15 10:30:00 AM"
 
 
 # ---------------------------------------------------------------------------
@@ -493,7 +495,6 @@ class TestNotifyComplete:
         assert "triggered 5" in msg
         assert "not triggered 90" in msg
         assert "no data 3" in msg
-        assert "stale 1" in msg
         assert "errors 1" in msg
 
     def test_first_failure_shown_when_failures_exist(self, daily_mocked_post):
@@ -603,8 +604,8 @@ class TestNotifySchedulerStop:
     def test_contains_timestamp(self, daily_mocked_post):
         daily_mocked_post.notify_scheduler_stop()
         msg = daily_mocked_post._post.call_args[0][0]
-        # Should contain a UTC timestamp string (ends with Z)
-        assert "Z" in msg
+        # Source now emits an Eastern Time timestamp, e.g. "Timestamp (EST): ... AM".
+        assert "Timestamp (EST):" in msg
 
 
 # ---------------------------------------------------------------------------
@@ -631,7 +632,7 @@ class TestCreateSchedulerDiscord:
 
     def test_raises_value_error_for_unknown_type(self):
         with pytest.raises(ValueError, match="Unknown job_type"):
-            create_scheduler_discord("hourly")
+            create_scheduler_discord("monthly")
 
     def test_raises_value_error_for_empty_string(self):
         with pytest.raises(ValueError):

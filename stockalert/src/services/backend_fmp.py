@@ -379,7 +379,9 @@ class FMPDataFetcher:
             
             # Group by week and aggregate
             weekly_data = []
-            today = pd.Timestamp(datetime.now(tz=timezone.utc)).normalize()
+            # Use a tz-naive "today" so comparisons work against tz-naive
+            # DataFrame indices (avoids "Cannot compare tz-naive and tz-aware").
+            today = pd.Timestamp(datetime.now(tz=timezone.utc)).tz_localize(None).normalize()
             current_week_start = today - pd.Timedelta(days=today.weekday() + 1)
             
             for year_week, week_df in df_copy.groupby('year_week'):

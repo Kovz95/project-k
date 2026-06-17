@@ -165,8 +165,8 @@ class TestBuildPortfolioMap:
 
         assert "p4" in result
         assert len(result["p4"]["stocks"]) == 2
-        assert {"symbol": "AAPL"} in result["p4"]["stocks"]
-        assert {"symbol": "GOOGL"} in result["p4"]["stocks"]
+        assert {"symbol": "AAPL", "name": "AAPL", "added_date": ""} in result["p4"]["stocks"]
+        assert {"symbol": "GOOGL", "name": "GOOGL", "added_date": ""} in result["p4"]["stocks"]
 
     def test_build_portfolio_with_stocks_in_raw_payload(self):
         """Test that stocks in raw_payload are replaced by links."""
@@ -188,7 +188,7 @@ class TestBuildPortfolioMap:
 
         assert "p5" in result
         # stocks should be reset to empty list then populated from links
-        assert result["p5"]["stocks"] == [{"symbol": "TSLA"}]
+        assert result["p5"]["stocks"] == [{"symbol": "TSLA", "name": "TSLA", "added_date": ""}]
 
 
 @patch("src.data_access.portfolio_repository.get_json")

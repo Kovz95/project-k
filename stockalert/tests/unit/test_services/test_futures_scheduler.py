@@ -515,9 +515,12 @@ class TestAlertChecking:
 class TestDiscordNotifications:
     """Tests for Discord notification sending."""
 
+    @patch("src.utils.discord_env.is_discord_send_enabled", return_value=True)
     @patch("src.services.futures_scheduler.requests.post")
     @patch("src.services.futures_scheduler.load_scheduler_config")
-    def test_send_scheduler_notification_sends_when_enabled(self, mock_config, mock_post):
+    def test_send_scheduler_notification_sends_when_enabled(
+        self, mock_config, mock_post, mock_enabled
+    ):
         """Should send notification when webhook is configured and enabled."""
         mock_config.return_value = {
             "scheduler_webhook": {

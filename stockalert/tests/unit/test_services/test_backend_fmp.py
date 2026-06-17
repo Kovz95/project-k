@@ -18,6 +18,7 @@ import pandas as pd
 from unittest.mock import MagicMock, patch, Mock
 from datetime import datetime, timedelta
 import json
+import os
 
 
 # =============================================================================
@@ -200,13 +201,15 @@ class TestFMPDataFetcherInit:
         assert fetcher.api_key is not None
 
     def test_init_uses_default_key_when_no_env(self):
-        """Test initialization uses default key when no env var."""
+        """Test initialization falls back to env var (None) when no key given."""
         from src.services.backend_fmp import FMPDataFetcher
-        
-        # Note: The class has a hardcoded default key
-        fetcher = FMPDataFetcher()
-        
-        assert fetcher.api_key is not None
+
+        # The hardcoded default key was removed; without an env var the
+        # api_key falls back to os.getenv('FMP_API_KEY'), which is None here.
+        with patch.dict("os.environ", {}, clear=True):
+            fetcher = FMPDataFetcher()
+
+        assert fetcher.api_key == os.getenv("FMP_API_KEY")
 
 
 # =============================================================================

@@ -398,8 +398,8 @@ class TestCheckAlertsAccumulatorLifecycle:
         # flush_all was called
         mock_accumulator_instance.flush_all.assert_called_once()
 
-        # get_stats was called (for logging)
-        mock_accumulator_instance.get_stats.assert_called_once()
+        # get_stats is called twice (before and after flush_all, for logging)
+        assert mock_accumulator_instance.get_stats.call_count == 2
 
     def test_accumulator_flushed_even_on_empty_alerts(
         self, _real_checker_module, StockAlertChecker
@@ -535,4 +535,6 @@ class TestCheckAlertsAccumulatorLifecycle:
             checker = StockAlertChecker(async_discord=False)
             checker.check_alerts([], max_workers=1)
 
-        mock_accumulator_cls.assert_called_once_with(rate_limiter=mock_rl)
+        mock_accumulator_cls.assert_called_once_with(
+            rate_limiter=mock_rl, auto_flush=False
+        )

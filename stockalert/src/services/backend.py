@@ -1050,9 +1050,11 @@ def evaluate_expression_list(
         except Exception:
             results.append(False)
 
-    # Handle single condition
+    # Handle single condition (only short-circuit for trivial combinations;
+    # expressions like "NOT 1" must still be applied)
     if len(results) == 1:
-        return results[0]
+        if not combination or combination.upper().strip() in ("", "1", "AND", "OR"):
+            return results[0]
 
     # Normalize combination logic
     if not combination or combination == "1":

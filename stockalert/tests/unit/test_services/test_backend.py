@@ -1189,8 +1189,9 @@ class TestEwoExpression:
         """Test EWO upward crossover detection."""
         from src.services.backend import _try_evaluate_ewo_cross
         
-        # EWO crosses from negative to positive
-        mock_ewo.return_value = pd.Series([-0.5, -0.3, -0.1, 0.2, 0.5])
+        # EWO crosses from negative to positive on the last bar
+        # (prev bar must be <= 0, last bar > 0)
+        mock_ewo.return_value = pd.Series([-0.5, -0.3, -0.1, -0.05, 0.5])
         
         exp = "(EWO(sma1_length=5, sma2_length=35)[-1] > 0) & (EWO(sma1_length=5, sma2_length=35)[-2] <= 0)"
         

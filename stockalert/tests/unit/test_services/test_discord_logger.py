@@ -30,6 +30,23 @@ from src.services.discord_logger import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _enable_discord(monkeypatch):
+    """Enable Discord send/logging gates for every test.
+
+    The source gates both _send_to_discord and log_to_discord_async behind
+    DISCORD_SEND_ENABLED (env, read live) and DISCORD_LOGGING_ENABLED
+    (module global, evaluated at import time). Set the env vars and override
+    the already-computed module global so sends/queuing actually run. Pin
+    ENVIRONMENT so the prepended tag is deterministically "[DEV] ".
+    """
+    monkeypatch.setenv("DISCORD_SEND_ENABLED", "true")
+    monkeypatch.setenv("DISCORD_LOGGING_ENABLED", "true")
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setattr(discord_logger, "DISCORD_LOGGING_ENABLED", True, raising=False)
+    yield
+
+
 class TestSplitMessage:
     """Tests for the split_message function."""
 
@@ -138,7 +155,7 @@ class TestSendToDiscord:
         assert result is True
         mock_post.assert_called_once()
         call_args = mock_post.call_args
-        assert call_args[1]['json']['content'] == "```Test message```"
+        assert call_args[1]['json']['content'] == "[DEV] ```Test message```"
 
     @patch('src.services.discord_logger.requests.post')
     def test_failed_send_non_204_status(self, mock_post):
@@ -561,6 +578,14 @@ class TestIntegration:
 
         # Flush all messages
         flush_discord_logs()
+
+        # flush_discord_logs() returns once messages are dequeued; the worker
+        # batches and sends them shortly after (within BATCH_DELAY). Wait for
+        # the async send so the assertion is deterministic.
+        import time
+        deadline = time.time() + BATCH_DELAY + 2.0
+        while not mock_send.called and time.time() < deadline:
+            time.sleep(0.05)
 
         # All messages should be sent
         mock_send.assert_called()

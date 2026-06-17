@@ -56,8 +56,8 @@ class TestFetchAlertDataframe:
         """Test that alerts are fetched from database as DataFrame."""
         from src.data_access.alert_repository import _fetch_alert_dataframe
 
-        mock_conn = MagicMock()
-        mock_db_config.get_connection.return_value = mock_conn
+        mock_engine = MagicMock()
+        mock_db_config.get_sqlalchemy_engine.return_value = mock_engine
 
         test_df = pd.DataFrame({
             "alert_id": ["123"],
@@ -71,7 +71,7 @@ class TestFetchAlertDataframe:
         mock_read_sql.assert_called_once()
         assert "SELECT" in mock_read_sql.call_args[0][0]
         assert "FROM alerts" in mock_read_sql.call_args[0][0]
-        mock_db_config.close_connection.assert_called_once_with(mock_conn)
+        mock_db_config.get_sqlalchemy_engine.assert_called_once()
 
     @patch("src.data_access.alert_repository.pd.read_sql_query")
     @patch("src.data_access.alert_repository.db_config")
