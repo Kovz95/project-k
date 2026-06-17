@@ -1,6 +1,8 @@
 name: Deploy to Vultr
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       skip_tests:
@@ -12,6 +14,12 @@ on:
         description: "SSH Password (leave blank to use stored secret)"
         required: false
         type: string
+
+# Serialize deploys: a new run waits for an in-progress one to finish rather than
+# colliding on the server (the deploy does `docker-compose down && up --build`).
+concurrency:
+  group: deploy-vultr
+  cancel-in-progress: false
 
 env:
   PYTHON_VERSION: "3.13"
