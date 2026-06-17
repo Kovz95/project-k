@@ -34,8 +34,12 @@ export type SchedulerStatusData = {
   workerProcesses: number;
   /** Breakdown: pending, scheduled, active, retry, archived (from Asynq) */
   queueBreakdown: QueueBreakdown | null;
-  /** When true, queue is paused (Stop clicked); workers will not process tasks */
+  /** Aggregate: true only when ALL cadence queues are paused */
   queuePaused: boolean;
+  /** Per-cadence paused state (Stop clicked for that tab) */
+  hourlyPaused: boolean;
+  dailyPaused: boolean;
+  weeklyPaused: boolean;
 };
 
 export type ExchangeScheduleRow = {
@@ -130,6 +134,9 @@ export async function getSchedulerStatus(): Promise<SchedulerStatusData> {
         }
       : null,
     queuePaused: res.queuePaused ?? false,
+    hourlyPaused: res.hourlyPaused ?? false,
+    dailyPaused: res.dailyPaused ?? false,
+    weeklyPaused: res.weeklyPaused ?? false,
   };
 }
 
@@ -156,16 +163,24 @@ export async function getExchangeSchedule(timeframe: string = "daily"): Promise<
   }));
 }
 
-export async function startScheduler(): Promise<ControlResult> {
-  const res = await schedulerClient.startScheduler({});
+/**
+ * Start the scheduler for a single cadence ("hourly" | "daily" | "weekly").
+ * An empty cadence starts all cadences (legacy behavior).
+ */
+export async function startScheduler(cadence: string = ""): Promise<ControlResult> {
+  const res = await schedulerClient.startScheduler({ cadence });
   return {
     success: res.success,
     message: res.message,
   };
 }
 
-export async function stopScheduler(): Promise<ControlResult> {
-  const res = await schedulerClient.stopScheduler({});
+/**
+ * Stop the scheduler for a single cadence ("hourly" | "daily" | "weekly").
+ * An empty cadence stops all cadences (legacy behavior).
+ */
+export async function stopScheduler(cadence: string = ""): Promise<ControlResult> {
+  const res = await schedulerClient.stopScheduler({ cadence });
   return {
     success: res.success,
     message: res.message,

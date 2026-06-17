@@ -65,8 +65,18 @@ export interface GetSchedulerStatusResponse {
   queueBreakdown?:
     | QueueBreakdown
     | undefined;
-  /** queue_paused: when true, the queue is paused (Stop was clicked); workers will not process tasks */
+  /**
+   * queue_paused: aggregate pause flag — true only when ALL cadence queues
+   * (hourly, daily, weekly) are paused. Kept for backward compatibility.
+   */
   queuePaused: boolean;
+  /**
+   * Per-cadence paused state. True = that cadence's queue is paused (Stop was
+   * clicked for that tab); its workers will not process tasks.
+   */
+  hourlyPaused: boolean;
+  dailyPaused: boolean;
+  weeklyPaused: boolean;
 }
 
 export interface GetExchangeScheduleRequest {
@@ -121,6 +131,8 @@ export interface GetExchangeScheduleResponse {
 }
 
 export interface StartSchedulerRequest {
+  /** cadence: "hourly", "daily", or "weekly". Empty means all cadences (legacy behavior). */
+  cadence: string;
 }
 
 export interface StartSchedulerResponse {
@@ -129,6 +141,8 @@ export interface StartSchedulerResponse {
 }
 
 export interface StopSchedulerRequest {
+  /** cadence: "hourly", "daily", or "weekly". Empty means all cadences (legacy behavior). */
+  cadence: string;
 }
 
 export interface StopSchedulerResponse {
@@ -643,6 +657,9 @@ function createBaseGetSchedulerStatusResponse(): GetSchedulerStatusResponse {
     workerProcesses: 0,
     queueBreakdown: undefined,
     queuePaused: false,
+    hourlyPaused: false,
+    dailyPaused: false,
+    weeklyPaused: false,
   };
 }
 
@@ -677,6 +694,15 @@ export const GetSchedulerStatusResponse: MessageFns<GetSchedulerStatusResponse> 
     }
     if (message.queuePaused !== false) {
       writer.uint32(80).bool(message.queuePaused);
+    }
+    if (message.hourlyPaused !== false) {
+      writer.uint32(88).bool(message.hourlyPaused);
+    }
+    if (message.dailyPaused !== false) {
+      writer.uint32(96).bool(message.dailyPaused);
+    }
+    if (message.weeklyPaused !== false) {
+      writer.uint32(104).bool(message.weeklyPaused);
     }
     return writer;
   },
@@ -768,6 +794,30 @@ export const GetSchedulerStatusResponse: MessageFns<GetSchedulerStatusResponse> 
           message.queuePaused = reader.bool();
           continue;
         }
+        case 11: {
+          if (tag !== 88) {
+            break;
+          }
+
+          message.hourlyPaused = reader.bool();
+          continue;
+        }
+        case 12: {
+          if (tag !== 96) {
+            break;
+          }
+
+          message.dailyPaused = reader.bool();
+          continue;
+        }
+        case 13: {
+          if (tag !== 104) {
+            break;
+          }
+
+          message.weeklyPaused = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -821,6 +871,21 @@ export const GetSchedulerStatusResponse: MessageFns<GetSchedulerStatusResponse> 
         : isSet(object.queue_paused)
         ? globalThis.Boolean(object.queue_paused)
         : false,
+      hourlyPaused: isSet(object.hourlyPaused)
+        ? globalThis.Boolean(object.hourlyPaused)
+        : isSet(object.hourly_paused)
+        ? globalThis.Boolean(object.hourly_paused)
+        : false,
+      dailyPaused: isSet(object.dailyPaused)
+        ? globalThis.Boolean(object.dailyPaused)
+        : isSet(object.daily_paused)
+        ? globalThis.Boolean(object.daily_paused)
+        : false,
+      weeklyPaused: isSet(object.weeklyPaused)
+        ? globalThis.Boolean(object.weeklyPaused)
+        : isSet(object.weekly_paused)
+        ? globalThis.Boolean(object.weekly_paused)
+        : false,
     };
   },
 
@@ -856,6 +921,15 @@ export const GetSchedulerStatusResponse: MessageFns<GetSchedulerStatusResponse> 
     if (message.queuePaused !== false) {
       obj.queuePaused = message.queuePaused;
     }
+    if (message.hourlyPaused !== false) {
+      obj.hourlyPaused = message.hourlyPaused;
+    }
+    if (message.dailyPaused !== false) {
+      obj.dailyPaused = message.dailyPaused;
+    }
+    if (message.weeklyPaused !== false) {
+      obj.weeklyPaused = message.weeklyPaused;
+    }
     return obj;
   },
 
@@ -882,6 +956,9 @@ export const GetSchedulerStatusResponse: MessageFns<GetSchedulerStatusResponse> 
       ? QueueBreakdown.fromPartial(object.queueBreakdown)
       : undefined;
     message.queuePaused = object.queuePaused ?? false;
+    message.hourlyPaused = object.hourlyPaused ?? false;
+    message.dailyPaused = object.dailyPaused ?? false;
+    message.weeklyPaused = object.weeklyPaused ?? false;
     return message;
   },
 };
@@ -1395,11 +1472,14 @@ export const GetExchangeScheduleResponse: MessageFns<GetExchangeScheduleResponse
 };
 
 function createBaseStartSchedulerRequest(): StartSchedulerRequest {
-  return {};
+  return { cadence: "" };
 }
 
 export const StartSchedulerRequest: MessageFns<StartSchedulerRequest> = {
-  encode(_: StartSchedulerRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: StartSchedulerRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.cadence !== "") {
+      writer.uint32(10).string(message.cadence);
+    }
     return writer;
   },
 
@@ -1410,6 +1490,14 @@ export const StartSchedulerRequest: MessageFns<StartSchedulerRequest> = {
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.cadence = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1419,20 +1507,24 @@ export const StartSchedulerRequest: MessageFns<StartSchedulerRequest> = {
     return message;
   },
 
-  fromJSON(_: any): StartSchedulerRequest {
-    return {};
+  fromJSON(object: any): StartSchedulerRequest {
+    return { cadence: isSet(object.cadence) ? globalThis.String(object.cadence) : "" };
   },
 
-  toJSON(_: StartSchedulerRequest): unknown {
+  toJSON(message: StartSchedulerRequest): unknown {
     const obj: any = {};
+    if (message.cadence !== "") {
+      obj.cadence = message.cadence;
+    }
     return obj;
   },
 
   create<I extends Exact<DeepPartial<StartSchedulerRequest>, I>>(base?: I): StartSchedulerRequest {
     return StartSchedulerRequest.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<StartSchedulerRequest>, I>>(_: I): StartSchedulerRequest {
+  fromPartial<I extends Exact<DeepPartial<StartSchedulerRequest>, I>>(object: I): StartSchedulerRequest {
     const message = createBaseStartSchedulerRequest();
+    message.cadence = object.cadence ?? "";
     return message;
   },
 };
@@ -1514,11 +1606,14 @@ export const StartSchedulerResponse: MessageFns<StartSchedulerResponse> = {
 };
 
 function createBaseStopSchedulerRequest(): StopSchedulerRequest {
-  return {};
+  return { cadence: "" };
 }
 
 export const StopSchedulerRequest: MessageFns<StopSchedulerRequest> = {
-  encode(_: StopSchedulerRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: StopSchedulerRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.cadence !== "") {
+      writer.uint32(10).string(message.cadence);
+    }
     return writer;
   },
 
@@ -1529,6 +1624,14 @@ export const StopSchedulerRequest: MessageFns<StopSchedulerRequest> = {
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.cadence = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1538,20 +1641,24 @@ export const StopSchedulerRequest: MessageFns<StopSchedulerRequest> = {
     return message;
   },
 
-  fromJSON(_: any): StopSchedulerRequest {
-    return {};
+  fromJSON(object: any): StopSchedulerRequest {
+    return { cadence: isSet(object.cadence) ? globalThis.String(object.cadence) : "" };
   },
 
-  toJSON(_: StopSchedulerRequest): unknown {
+  toJSON(message: StopSchedulerRequest): unknown {
     const obj: any = {};
+    if (message.cadence !== "") {
+      obj.cadence = message.cadence;
+    }
     return obj;
   },
 
   create<I extends Exact<DeepPartial<StopSchedulerRequest>, I>>(base?: I): StopSchedulerRequest {
     return StopSchedulerRequest.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<StopSchedulerRequest>, I>>(_: I): StopSchedulerRequest {
+  fromPartial<I extends Exact<DeepPartial<StopSchedulerRequest>, I>>(object: I): StopSchedulerRequest {
     const message = createBaseStopSchedulerRequest();
+    message.cadence = object.cadence ?? "";
     return message;
   },
 };

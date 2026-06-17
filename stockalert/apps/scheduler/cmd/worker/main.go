@@ -162,6 +162,16 @@ func main() {
 		asynq.Config{
 			Concurrency: concurrency,
 			LogLevel:    asynq.InfoLevel,
+			// One queue per cadence so each can be paused/resumed independently
+			// (per-cadence Start/Stop). Weighted (non-strict) priority: all three
+			// drain concurrently, hourly gets proportionally more worker slots
+			// since it is the most time-sensitive. Without this map asynq would
+			// only process the implicit "default" queue and ignore these entirely.
+			Queues: map[string]int{
+				tasks.QueueHourly: 3,
+				tasks.QueueDaily:  2,
+				tasks.QueueWeekly: 1,
+			},
 		},
 	)
 

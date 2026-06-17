@@ -147,31 +147,64 @@ func (s *Server) GetSchedulerStatus(ctx context.Context, _ *schedulerv1.GetSched
 	}
 
 	if s.inspector != nil {
-		s.logger.Debug("GetSchedulerStatus: fetching asynq queue info", "queue", "default")
-		if info, err := s.inspector.GetQueueInfo("default"); err == nil {
-			resp.QueueSize = int32(info.Size)
-			resp.ActiveWorkers = int32(info.Active)
-			resp.QueuePaused = info.Paused
-			resp.QueueBreakdown = &schedulerv1.QueueBreakdown{
-				Pending:   int32(info.Pending),
-				Scheduled: int32(info.Scheduled),
-				Active:    int32(info.Active),
-				Retry:     int32(info.Retry),
-				Archived:  int32(info.Archived),
+		// Aggregate counts across the three per-cadence queues, and report each
+		// queue's paused state independently so the UI can show per-tab status.
+		var size, active, pending, scheduled, retry, archived int
+		pausedCount := 0
+		queues := []struct {
+			name string
+			set  func(bool)
+		}{
+			{queueHourly, func(p bool) { resp.HourlyPaused = p }},
+			{queueDaily, func(p bool) { resp.DailyPaused = p }},
+			{queueWeekly, func(p bool) { resp.WeeklyPaused = p }},
+		}
+		for _, q := range queues {
+			info, err := s.inspector.GetQueueInfo(q.name)
+			if err != nil {
+				// A queue with no task ever enqueued does not exist yet; treat it
+				// as running (not paused) with zero counts. Common on fresh deploy
+				// before the first schedule cycle.
+				s.logger.Warn("GetSchedulerStatus: failed to get queue info (treating as empty/running)", "queue", q.name, "error", err)
+				q.set(false)
+				continue
 			}
-			s.logger.Info("GetSchedulerStatus: queue info fetched",
-				"queue", "default",
+			q.set(info.Paused)
+			if info.Paused {
+				pausedCount++
+			}
+			size += info.Size
+			active += info.Active
+			pending += info.Pending
+			scheduled += info.Scheduled
+			retry += info.Retry
+			archived += info.Archived
+			s.logger.Debug("GetSchedulerStatus: queue info fetched",
+				"queue", q.name,
 				"size", info.Size,
 				"active", info.Active,
 				"pending", info.Pending,
-				"retry", info.Retry,
-				"archived", info.Archived,
-				"completed", info.Completed,
 				"paused", info.Paused,
 			)
-		} else {
-			s.logger.Warn("GetSchedulerStatus: failed to get queue info", "queue", "default", "error", err)
 		}
+		resp.QueueSize = int32(size)
+		resp.ActiveWorkers = int32(active)
+		// queue_paused stays an aggregate: true only when ALL cadences are paused.
+		resp.QueuePaused = pausedCount == len(queues)
+		resp.QueueBreakdown = &schedulerv1.QueueBreakdown{
+			Pending:   int32(pending),
+			Scheduled: int32(scheduled),
+			Active:    int32(active),
+			Retry:     int32(retry),
+			Archived:  int32(archived),
+		}
+		s.logger.Info("GetSchedulerStatus: queue info aggregated",
+			"size", size,
+			"active", active,
+			"hourly_paused", resp.HourlyPaused,
+			"daily_paused", resp.DailyPaused,
+			"weekly_paused", resp.WeeklyPaused,
+		)
 
 		s.logger.Debug("GetSchedulerStatus: fetching asynq server list")
 		if servers, err := s.inspector.Servers(); err == nil {

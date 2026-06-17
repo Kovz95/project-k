@@ -22,9 +22,12 @@ import (
 	"github.com/hibiken/asynq"
 
 	"stockalert/apps/scheduler/internal/config"
+	"stockalert/apps/scheduler/internal/tasks"
 )
 
-const defaultQueue = "default"
+// cadenceQueues is the set of per-cadence queues the scheduler uses. Tasks live
+// in one queue per cadence (no longer a single "default" queue).
+var cadenceQueues = []string{tasks.QueueHourly, tasks.QueueDaily, tasks.QueueWeekly}
 
 func main() {
 	confirm := flag.Bool("yes", false, "confirm reset (required to actually delete tasks)")
@@ -34,7 +37,7 @@ func main() {
 	inspector := asynq.NewInspector(asynq.RedisClientOpt{Addr: cfg.RedisAddr})
 	defer inspector.Close()
 
-	fmt.Fprintf(os.Stderr, "Redis: %s  Queue: %s\n", cfg.RedisAddr, defaultQueue)
+	fmt.Fprintf(os.Stderr, "Redis: %s  Queues: %v\n", cfg.RedisAddr, cadenceQueues)
 	if !*confirm {
 		fmt.Fprintf(os.Stderr, "Dry run (use --yes to delete).\n\n")
 	}
@@ -54,31 +57,31 @@ func main() {
 	}
 
 	var total int
-	for _, t := range types {
-		var n int
-		var err error
-		if *confirm {
-			n, err = t.del(defaultQueue)
-		} else {
-			var infos []*asynq.TaskInfo
-			infos, err = t.list(defaultQueue)
-			n = len(infos)
-		}
-		if err != nil {
-			op := "List"
+	for _, queue := range cadenceQueues {
+		for _, t := range types {
+			var n int
+			var err error
 			if *confirm {
-				op = "Delete"
+				n, err = t.del(queue)
+			} else {
+				var infos []*asynq.TaskInfo
+				infos, err = t.list(queue)
+				n = len(infos)
 			}
-			fmt.Fprintf(os.Stderr, "%s %s: %v\n", op, t.name, err)
-			os.Exit(1)
-		}
-		if n > 0 {
-			verb := "Would delete"
-			if *confirm {
-				verb = "Deleted"
+			if err != nil {
+				// A queue with no task ever enqueued does not exist yet; that is
+				// not a failure for a reset — skip it and continue.
+				fmt.Fprintf(os.Stderr, "skip %s/%s: %v\n", queue, t.name, err)
+				continue
 			}
-			fmt.Fprintf(os.Stderr, "%s %d %s task(s).\n", verb, n, t.name)
-			total += n
+			if n > 0 {
+				verb := "Would delete"
+				if *confirm {
+					verb = "Deleted"
+				}
+				fmt.Fprintf(os.Stderr, "%s %d %s/%s task(s).\n", verb, n, queue, t.name)
+				total += n
+			}
 		}
 	}
 

@@ -47,7 +47,8 @@ export function useQueueTasks(queue: string = "") {
 export function useStartScheduler() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: startScheduler,
+    // cadence: "" starts all; a Timeframe starts just that cadence.
+    mutationFn: (cadence: Timeframe | "" = "") => startScheduler(cadence),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [...SCHEDULER_STATUS_KEY] });
       queryClient.invalidateQueries({ queryKey: [...SCHEDULER_QUEUE_TASKS_KEY] });
@@ -58,7 +59,8 @@ export function useStartScheduler() {
 export function useStopScheduler() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: stopScheduler,
+    // cadence: "" stops all; a Timeframe stops just that cadence.
+    mutationFn: (cadence: Timeframe | "" = "") => stopScheduler(cadence),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [...SCHEDULER_STATUS_KEY] });
       queryClient.invalidateQueries({ queryKey: [...SCHEDULER_QUEUE_TASKS_KEY] });
