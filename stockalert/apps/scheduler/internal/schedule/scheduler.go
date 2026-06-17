@@ -23,7 +23,11 @@ const (
 	cycleInterval = 15 * time.Minute
 	dailyUnique   = 12 * time.Hour
 	hourlyUnique  = 1 * time.Hour
-	hourlyOffset  = 20 * time.Minute
+	// hourlyOffset delays the hourly job until after the candle closes so FMP has
+	// published the just-closed candle before we fetch/evaluate. Keep this large
+	// enough to clear FMP's hourly-candle publish lag; if hourly runs start
+	// evaluating on stale/partial latest candles, raise it back toward 20 min.
+	hourlyOffset = 10 * time.Minute
 	// dailyJobTimeout caps a daily/weekly task. It must exceed asynq's 30m default
 	// so large exchanges (e.g. NASDAQ/NYSE with ~2000 tickers doing full backfills)
 	// can finish the price update AND still reach alert evaluation, which the handler
@@ -231,7 +235,7 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 }
 
 // nextHourlyRunTime returns the UTC time to run the hourly task for the given exchange:
-// 20 minutes after the next candle close.
+// hourlyOffset after the next candle close.
 //
 // When an FMP fetcher is available it calls price.NextHourlyCandleEnd to get
 // the actual candle end time from live data — this handles exchanges with lunch

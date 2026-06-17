@@ -186,6 +186,25 @@ func main() {
 		common.NotifyWorkerLifecycle(jt, "start")
 	}
 
+	// A missing hourly webhook fails silently: statusNotifierFor("hourly") returns
+	// nil, so no hourly start/complete/skipped messages are ever sent. Surface that
+	// in a channel that IS configured (daily, else weekly) so the gap is visible
+	// without reading worker logs.
+	if cfg.DiscordWebhookHourly == "" {
+		alertURL := cfg.DiscordWebhookDaily
+		if alertURL == "" {
+			alertURL = cfg.DiscordWebhookWeekly
+		}
+		if alertURL != "" {
+			msg := "⚠️ **Hourly status webhook not configured** — DISCORD_WEBHOOK_HOURLY is empty, so no hourly alert-check messages will be sent. Set it and restart the worker."
+			if err := notifier.SendMessage(alertURL, msg); err != nil {
+				logger.Warn("failed to send missing-hourly-webhook warning", "error", err)
+			}
+		} else {
+			logger.Warn("DISCORD_WEBHOOK_HOURLY is empty and no daily/weekly webhook is set to surface the warning")
+		}
+	}
+
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	received := <-sig
