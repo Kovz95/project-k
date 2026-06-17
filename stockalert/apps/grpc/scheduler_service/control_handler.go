@@ -274,7 +274,11 @@ func (s *Server) RunExchangeJob(ctx context.Context, req *schedulerv1.RunExchang
 	)
 
 	enqueueStart := time.Now()
-	info, err := s.client.Enqueue(task, asynq.Unique(30*time.Minute))
+	// Timeout(90m) mirrors the scheduled daily/weekly enqueues so a manually
+	// triggered job for a large exchange (NYSE/NASDAQ, full price backfill) can
+	// finish the price update and still reach alert evaluation, rather than being
+	// cut off by asynq's 30m default.
+	info, err := s.client.Enqueue(task, asynq.Unique(30*time.Minute), asynq.Timeout(90*time.Minute))
 	if err != nil {
 		s.logger.Error("RunExchangeJob: failed to enqueue task",
 			"task_type", taskName(timeframe),

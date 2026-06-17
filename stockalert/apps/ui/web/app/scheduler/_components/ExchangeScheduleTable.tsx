@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import {
   useExchangeSchedule,
   useEvaluateExchange,
+  useRunExchangeJob,
   type ExchangeScheduleRow,
 } from "@/lib/hooks/useScheduler";
 import { toast } from "sonner";
@@ -36,6 +37,18 @@ const PRICE_TIMEFRAME: Record<Timeframe, number> = {
   daily: 2,
   weekly: 3,
 };
+
+// Exchanges large enough that a synchronous price update would exceed the
+// PriceService gateway timeout (~10 min). For these, "Run now" queues a
+// background worker job (full price-update + evaluate + Discord, 90 min budget)
+// instead of running synchronously. Tunable as the universe changes.
+const ASYNC_RUN_EXCHANGES = new Set<string>([
+  "NYSE",
+  "NASDAQ",
+  "TOKYO",
+  "NYSE ARCA",
+  "HONG KONG",
+]);
 
 function formatCountdown(totalSeconds: number): string {
   if (totalSeconds <= 0) return "done";
@@ -55,6 +68,7 @@ const REGIONS = ["All", "Asia-Pacific", "Europe", "Americas"] as const;
 export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
   const { data: schedule, isLoading, error } = useExchangeSchedule(timeframe);
   const evaluate = useEvaluateExchange();
+  const runJob = useRunExchangeJob();
   const [regionFilter, setRegionFilter] = useState<string>("All");
   const [search, setSearch] = useState("");
   const [runningExchange, setRunningExchange] = useState<string | null>(null);
@@ -96,6 +110,34 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
   }, [schedule, regionFilter, search]);
 
   async function handleRunNow(exchange: string) {
+    // Large exchanges: a synchronous price update would exceed the gateway
+    // timeout, so queue a background worker job (price update + evaluate +
+    // Discord) instead. Returns immediately; results post to Discord and the
+    // row's Last Run updates when the worker finishes.
+    if (ASYNC_RUN_EXCHANGES.has(exchange)) {
+      setRunningExchange(exchange);
+      const toastId = toast.loading(`Queuing ${exchange} (${timeframe})…`);
+      try {
+        const res = await runJob.mutateAsync({ exchange, timeframe });
+        if (res.success) {
+          toast.success(
+            `${exchange} queued — updating prices and evaluating in the background. ` +
+              `Triggered alerts post to Discord; "Last Run" updates when it finishes.`,
+            { id: toastId, duration: 8000 }
+          );
+        } else {
+          toast.error(res.message, { id: toastId });
+        }
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to queue job", {
+          id: toastId,
+        });
+      } finally {
+        setRunningExchange(null);
+      }
+      return;
+    }
+
     setRunningExchange(exchange);
     const toastId = toast.loading(`Updating prices for ${exchange} (${timeframe})…`);
     try {
