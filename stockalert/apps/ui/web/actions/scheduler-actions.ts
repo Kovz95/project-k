@@ -50,7 +50,7 @@ export type ExchangeScheduleRow = {
   lastRunDate: string;
   lastRunStart: string;
   lastRunEnd: string;
-  alignment: string;
+  candleClose: string;
 };
 
 export type ControlResult = {
@@ -142,7 +142,7 @@ export async function getExchangeSchedule(timeframe: string = "daily"): Promise<
     lastRunDate: row.lastRunDate,
     lastRunStart: row.lastRunStart,
     lastRunEnd: row.lastRunEnd,
-    alignment: row.alignment,
+    candleClose: row.candleClose,
   }));
 }
 

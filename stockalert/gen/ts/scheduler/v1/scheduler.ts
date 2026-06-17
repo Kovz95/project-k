@@ -87,10 +87,10 @@ export interface ExchangeScheduleRow {
   lastRunStart: string;
   lastRunEnd: string;
   /**
-   * alignment: hourly candle spacing for this exchange — "hour", "half", or
-   * "quarter". Empty for daily/weekly rows.
+   * candle_close: when this exchange's hourly candles close, e.g. ":30",
+   * ":00", ":00 / :30", or ":00/:15/:30/:45". Empty for daily/weekly rows.
    */
-  alignment: string;
+  candleClose: string;
 }
 
 export interface GetExchangeScheduleResponse {
@@ -934,7 +934,7 @@ function createBaseExchangeScheduleRow(): ExchangeScheduleRow {
     lastRunDate: "",
     lastRunStart: "",
     lastRunEnd: "",
-    alignment: "",
+    candleClose: "",
   };
 }
 
@@ -973,8 +973,8 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     if (message.lastRunEnd !== "") {
       writer.uint32(90).string(message.lastRunEnd);
     }
-    if (message.alignment !== "") {
-      writer.uint32(98).string(message.alignment);
+    if (message.candleClose !== "") {
+      writer.uint32(98).string(message.candleClose);
     }
     return writer;
   },
@@ -1079,7 +1079,7 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
             break;
           }
 
-          message.alignment = reader.string();
+          message.candleClose = reader.string();
           continue;
         }
       }
@@ -1136,7 +1136,11 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
         : isSet(object.last_run_end)
         ? globalThis.String(object.last_run_end)
         : "",
-      alignment: isSet(object.alignment) ? globalThis.String(object.alignment) : "",
+      candleClose: isSet(object.candleClose)
+        ? globalThis.String(object.candleClose)
+        : isSet(object.candle_close)
+        ? globalThis.String(object.candle_close)
+        : "",
     };
   },
 
@@ -1175,8 +1179,8 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     if (message.lastRunEnd !== "") {
       obj.lastRunEnd = message.lastRunEnd;
     }
-    if (message.alignment !== "") {
-      obj.alignment = message.alignment;
+    if (message.candleClose !== "") {
+      obj.candleClose = message.candleClose;
     }
     return obj;
   },
@@ -1197,7 +1201,7 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     message.lastRunDate = object.lastRunDate ?? "";
     message.lastRunStart = object.lastRunStart ?? "";
     message.lastRunEnd = object.lastRunEnd ?? "";
-    message.alignment = object.alignment ?? "";
+    message.candleClose = object.candleClose ?? "";
     return message;
   },
 };

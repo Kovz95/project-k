@@ -239,7 +239,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                     <TableHead>Status</TableHead>
                     <TableHead>Next Candle (ET)</TableHead>
                     <TableHead>Next Candle (UTC)</TableHead>
-                    <TableHead>Alignment</TableHead>
+                    <TableHead>Candle Close</TableHead>
                   </>
                 ) : (
                   <>
@@ -278,7 +278,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                         </TableCell>
                         <TableCell className="tabular-nums">{row.runTimeEt || "—"}</TableCell>
                         <TableCell className="tabular-nums">{row.runTimeUtc || "—"}</TableCell>
-                        <TableCell className="capitalize">{row.alignment || "—"}</TableCell>
+                        <TableCell className="tabular-nums">{row.candleClose || "—"}</TableCell>
                       </>
                     ) : (
                       <>

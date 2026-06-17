@@ -502,9 +502,9 @@ type ExchangeScheduleRow struct {
 	LastRunDate          string                 `protobuf:"bytes,9,opt,name=last_run_date,json=lastRunDate,proto3" json:"last_run_date,omitempty"`
 	LastRunStart         string                 `protobuf:"bytes,10,opt,name=last_run_start,json=lastRunStart,proto3" json:"last_run_start,omitempty"`
 	LastRunEnd           string                 `protobuf:"bytes,11,opt,name=last_run_end,json=lastRunEnd,proto3" json:"last_run_end,omitempty"`
-	// alignment: hourly candle spacing for this exchange — "hour", "half", or
-	// "quarter". Empty for daily/weekly rows.
-	Alignment     string `protobuf:"bytes,12,opt,name=alignment,proto3" json:"alignment,omitempty"`
+	// candle_close: when this exchange's hourly candles close, e.g. ":30",
+	// ":00", ":00 / :30", or ":00/:15/:30/:45". Empty for daily/weekly rows.
+	CandleClose   string `protobuf:"bytes,12,opt,name=candle_close,json=candleClose,proto3" json:"candle_close,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -616,9 +616,9 @@ func (x *ExchangeScheduleRow) GetLastRunEnd() string {
 	return ""
 }
 
-func (x *ExchangeScheduleRow) GetAlignment() string {
+func (x *ExchangeScheduleRow) GetCandleClose() string {
 	if x != nil {
-		return x.Alignment
+		return x.CandleClose
 	}
 	return ""
 }
@@ -1162,7 +1162,7 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\fqueue_paused\x18\n" +
 	" \x01(\bR\vqueuePaused\":\n" +
 	"\x1aGetExchangeScheduleRequest\x12\x1c\n" +
-	"\ttimeframe\x18\x01 \x01(\tR\ttimeframe\"\x9f\x03\n" +
+	"\ttimeframe\x18\x01 \x01(\tR\ttimeframe\"\xa4\x03\n" +
 	"\x13ExchangeScheduleRow\x12\x1a\n" +
 	"\bexchange\x18\x01 \x01(\tR\bexchange\x12\x16\n" +
 	"\x06symbol\x18\x02 \x01(\tR\x06symbol\x12\x16\n" +
@@ -1178,8 +1178,8 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\x0elast_run_start\x18\n" +
 	" \x01(\tR\flastRunStart\x12 \n" +
 	"\flast_run_end\x18\v \x01(\tR\n" +
-	"lastRunEnd\x12\x1c\n" +
-	"\talignment\x18\f \x01(\tR\talignment\"_\n" +
+	"lastRunEnd\x12!\n" +
+	"\fcandle_close\x18\f \x01(\tR\vcandleClose\"_\n" +
 	"\x1bGetExchangeScheduleResponse\x12@\n" +
 	"\x04rows\x18\x01 \x03(\v2,.stockalert.scheduler.v1.ExchangeScheduleRowR\x04rows\"\x17\n" +
 	"\x15StartSchedulerRequest\"L\n" +
