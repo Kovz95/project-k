@@ -9,6 +9,7 @@ export type HourlyChannelInfo = {
   channelName: string;
   description: string;
   configured: boolean;
+  webhookUrl: string;
 };
 
 export type HourlyDiscordConfig = {

@@ -45,6 +45,7 @@ func (s *Server) GetHourlyDiscordConfig(ctx context.Context, req *discordv1.GetH
 			ChannelName: chName,
 			Description: entry.Description,
 			Configured:  ok,
+			WebhookUrl:  webhook,
 		})
 	}
 	return &discordv1.GetHourlyDiscordConfigResponse{
