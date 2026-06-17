@@ -502,8 +502,11 @@ type ExchangeScheduleRow struct {
 	LastRunDate          string                 `protobuf:"bytes,9,opt,name=last_run_date,json=lastRunDate,proto3" json:"last_run_date,omitempty"`
 	LastRunStart         string                 `protobuf:"bytes,10,opt,name=last_run_start,json=lastRunStart,proto3" json:"last_run_start,omitempty"`
 	LastRunEnd           string                 `protobuf:"bytes,11,opt,name=last_run_end,json=lastRunEnd,proto3" json:"last_run_end,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// alignment: hourly candle spacing for this exchange — "hour", "half", or
+	// "quarter". Empty for daily/weekly rows.
+	Alignment     string `protobuf:"bytes,12,opt,name=alignment,proto3" json:"alignment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ExchangeScheduleRow) Reset() {
@@ -609,6 +612,13 @@ func (x *ExchangeScheduleRow) GetLastRunStart() string {
 func (x *ExchangeScheduleRow) GetLastRunEnd() string {
 	if x != nil {
 		return x.LastRunEnd
+	}
+	return ""
+}
+
+func (x *ExchangeScheduleRow) GetAlignment() string {
+	if x != nil {
+		return x.Alignment
 	}
 	return ""
 }
@@ -1152,7 +1162,7 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\fqueue_paused\x18\n" +
 	" \x01(\bR\vqueuePaused\":\n" +
 	"\x1aGetExchangeScheduleRequest\x12\x1c\n" +
-	"\ttimeframe\x18\x01 \x01(\tR\ttimeframe\"\x81\x03\n" +
+	"\ttimeframe\x18\x01 \x01(\tR\ttimeframe\"\x9f\x03\n" +
 	"\x13ExchangeScheduleRow\x12\x1a\n" +
 	"\bexchange\x18\x01 \x01(\tR\bexchange\x12\x16\n" +
 	"\x06symbol\x18\x02 \x01(\tR\x06symbol\x12\x16\n" +
@@ -1168,7 +1178,8 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\x0elast_run_start\x18\n" +
 	" \x01(\tR\flastRunStart\x12 \n" +
 	"\flast_run_end\x18\v \x01(\tR\n" +
-	"lastRunEnd\"_\n" +
+	"lastRunEnd\x12\x1c\n" +
+	"\talignment\x18\f \x01(\tR\talignment\"_\n" +
 	"\x1bGetExchangeScheduleResponse\x12@\n" +
 	"\x04rows\x18\x01 \x03(\v2,.stockalert.scheduler.v1.ExchangeScheduleRowR\x04rows\"\x17\n" +
 	"\x15StartSchedulerRequest\"L\n" +
