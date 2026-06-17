@@ -304,36 +304,148 @@ func fmtHHMM(h, m int) string {
 	return fmt.Sprintf("%02d:%02d", h, m)
 }
 
-// GetNextDailyRunTime returns the next run time (session close + 40 minutes) in Eastern for the exchange.
-// ref is the reference time; the returned time is in UTC.
-func GetNextDailyRunTime(exchange string, ref time.Time) time.Time {
-	if _, ok := ExchangeSchedules[exchange]; !ok {
-		return ref.Add(24 * time.Hour)
-	}
-	refET := ref.In(eastern)
+// dailyRunOffset is the delay after an exchange's REAL session close at which the
+// daily and weekly jobs run (gives FMP time to publish the just-closed candle).
+const dailyRunOffset = 40 * time.Minute
 
-	// Start from today, skipping weekend days (no market on Sat/Sun).
-	candidate := refET
+// localClose is an exchange's real regular-session close in its own local time.
+type localClose struct {
+	TZ string // IANA timezone
+	H  int
+	M  int
+}
+
+// RegularSessionClose maps each exchange to its REAL regular-session close in
+// LOCAL time. Daily/weekly runs fire dailyRunOffset (40 min) after this, computed
+// in the exchange's own IANA zone so DST is handled automatically. This is the
+// source of truth for run scheduling — distinct from the legacy ET close
+// constants in ExchangeSchedules (which baked in an extra offset inconsistently).
+//
+// The three NYSE-tracking Latin American venues (Sao Paulo, Santiago, Colombia)
+// shadow the NYSE close year-round, so they are anchored to America/New_York 16:00
+// rather than a fixed local wall-clock that would drift half the year.
+// Source: researched 2026-06 from official exchange trading-hours pages.
+var RegularSessionClose = map[string]localClose{
+	ExchangeNASDAQ:              {"America/New_York", 16, 0},
+	ExchangeNYSE:                {"America/New_York", 16, 0},
+	ExchangeNYSEAmerican:        {"America/New_York", 16, 0},
+	ExchangeNYSEArca:            {"America/New_York", 16, 0},
+	ExchangeCBOEBZX:             {"America/New_York", 16, 0},
+	ExchangeToronto:             {"America/Toronto", 16, 0},
+	ExchangeSaoPaulo:            {"America/New_York", 16, 0}, // tracks NYSE
+	ExchangeMexico:              {"America/Mexico_City", 14, 0},
+	ExchangeBuenosAires:         {"America/Argentina/Buenos_Aires", 17, 0},
+	ExchangeSantiago:            {"America/New_York", 16, 0}, // tracks NYSE
+	ExchangeLondon:              {"Europe/London", 16, 30},
+	ExchangeEuronextDublin:      {"Europe/Dublin", 16, 30},
+	ExchangeXetra:               {"Europe/Berlin", 17, 30},
+	ExchangeEuronextParis:       {"Europe/Paris", 17, 30},
+	ExchangeEuronextAmsterdam:   {"Europe/Amsterdam", 17, 30},
+	ExchangeEuronextBrussels:    {"Europe/Brussels", 17, 30},
+	ExchangeMilan:               {"Europe/Rome", 17, 30},
+	ExchangeSpain:               {"Europe/Madrid", 17, 30},
+	ExchangeSixSwiss:            {"Europe/Zurich", 17, 30},
+	ExchangeVienna:              {"Europe/Vienna", 17, 30},
+	ExchangeEuronextLisbon:      {"Europe/Lisbon", 17, 30},
+	ExchangeOMXNordicStockholm:  {"Europe/Stockholm", 17, 30},
+	ExchangeOMXNordicCopenhagen: {"Europe/Copenhagen", 17, 30},
+	ExchangeOMXNordicHelsinki:   {"Europe/Helsinki", 17, 30},
+	ExchangeOMXNordicIceland:    {"Atlantic/Reykjavik", 15, 30},
+	ExchangeOslo:                {"Europe/Oslo", 16, 30},
+	ExchangeWarsaw:              {"Europe/Warsaw", 17, 0},
+	ExchangePrague:              {"Europe/Prague", 16, 15},
+	ExchangeBudapest:            {"Europe/Budapest", 17, 0},
+	ExchangeAthens:              {"Europe/Athens", 17, 20},
+	ExchangeIstanbul:            {"Europe/Istanbul", 18, 0},
+	ExchangeJSE:                 {"Africa/Johannesburg", 17, 0},
+	ExchangeTokyo:               {"Asia/Tokyo", 15, 30},
+	ExchangeHongKong:            {"Asia/Hong_Kong", 16, 0},
+	ExchangeSingapore:           {"Asia/Singapore", 17, 0},
+	ExchangeASX:                 {"Australia/Sydney", 16, 0},
+	ExchangeTaiwan:              {"Asia/Taipei", 13, 30},
+	ExchangeNSEIndia:            {"Asia/Kolkata", 15, 30},
+	ExchangeIndonesia:           {"Asia/Jakarta", 16, 0},
+	ExchangeThailand:            {"Asia/Bangkok", 16, 40},
+	ExchangeMalaysia:            {"Asia/Kuala_Lumpur", 17, 0},
+	ExchangeBSEIndia:            {"Asia/Kolkata", 15, 30},
+	ExchangeBucharestSpot:       {"Europe/Bucharest", 17, 45},
+	ExchangeColombia:            {"America/New_York", 16, 0}, // tracks NYSE
+}
+
+// closeLocation returns the IANA location and local close (hour, minute) for the
+// exchange, plus ok=false if the exchange is unknown or its timezone won't load.
+func closeLocation(exchange string) (loc *time.Location, h, m int, ok bool) {
+	spec, found := RegularSessionClose[exchange]
+	if !found {
+		return nil, 0, 0, false
+	}
+	l, err := time.LoadLocation(spec.TZ)
+	if err != nil {
+		return nil, 0, 0, false
+	}
+	return l, spec.H, spec.M, true
+}
+
+// dailyRunForLocalDay returns the run instant (UTC) = local close + dailyRunOffset
+// for the trading day on which `dayLocal` falls (caller ensures it is a weekday).
+func dailyRunForLocalDay(loc *time.Location, dayLocal time.Time, h, m int) time.Time {
+	closeLocal := time.Date(dayLocal.Year(), dayLocal.Month(), dayLocal.Day(), h, m, 0, 0, loc)
+	return closeLocal.Add(dailyRunOffset).UTC()
+}
+
+// GetNextDailyRunTime returns the next daily run time (REAL session close + 40 min)
+// for the exchange, computed in the exchange's own timezone (DST-correct). ref is
+// the reference instant; the returned time is in UTC.
+func GetNextDailyRunTime(exchange string, ref time.Time) time.Time {
+	loc, h, m, ok := closeLocation(exchange)
+	if !ok {
+		if _, exists := ExchangeSchedules[exchange]; !exists {
+			return ref.Add(24 * time.Hour)
+		}
+		// Exchange known but missing from RegularSessionClose: fall back to the
+		// legacy ET close so we never fail to schedule.
+		loc = eastern
+		h, m = GetExchangeCloseTime(exchange, ref)
+	}
+
+	// Work in the exchange's local time. Start today, skipping weekends.
+	candidate := ref.In(loc)
 	for candidate.Weekday() == time.Saturday || candidate.Weekday() == time.Sunday {
 		candidate = candidate.AddDate(0, 0, 1)
 	}
+	run := dailyRunForLocalDay(loc, candidate, h, m)
 
-	hour, minute := GetExchangeCloseTime(exchange, candidate)
-	closeET := time.Date(candidate.Year(), candidate.Month(), candidate.Day(), hour, minute, 0, 0, eastern)
-	runET := closeET.Add(40 * time.Minute)
-
-	// Advance to the next business day only after the run time (close+40min) has passed.
-	if !refET.Before(runET) {
-		nextDay := candidate.AddDate(0, 0, 1)
-		for nextDay.Weekday() == time.Saturday || nextDay.Weekday() == time.Sunday {
-			nextDay = nextDay.AddDate(0, 0, 1)
+	// Advance to the next business day only after this run time has passed.
+	if !ref.Before(run) {
+		next := candidate.AddDate(0, 0, 1)
+		for next.Weekday() == time.Saturday || next.Weekday() == time.Sunday {
+			next = next.AddDate(0, 0, 1)
 		}
-		hour, minute = GetExchangeCloseTime(exchange, nextDay)
-		closeET = time.Date(nextDay.Year(), nextDay.Month(), nextDay.Day(), hour, minute, 0, 0, eastern)
-		runET = closeET.Add(40 * time.Minute)
+		run = dailyRunForLocalDay(loc, next, h, m)
 	}
 
-	return runET.UTC()
+	return run
+}
+
+// GetNextWeeklyRunTime returns the next weekly run time for the exchange: the
+// REAL session close + 40 min on the upcoming Friday, in the exchange's timezone.
+func GetNextWeeklyRunTime(exchange string, ref time.Time) time.Time {
+	loc, h, m, ok := closeLocation(exchange)
+	if !ok {
+		if _, exists := ExchangeSchedules[exchange]; !exists {
+			return ref.Add(7 * 24 * time.Hour)
+		}
+		loc = eastern
+		h, m = GetExchangeCloseTime(exchange, ref)
+	}
+	local := ref.In(loc)
+	daysUntilFriday := (int(time.Friday) - int(local.Weekday()) + 7) % 7
+	friday := local.AddDate(0, 0, daysUntilFriday)
+	run := dailyRunForLocalDay(loc, friday, h, m)
+	if !ref.Before(run) {
+		run = dailyRunForLocalDay(loc, friday.AddDate(0, 0, 7), h, m)
+	}
+	return run
 }
 
 // ExpectedLastTradingDate returns the calendar date (as UTC midnight) of the most recent trading day
