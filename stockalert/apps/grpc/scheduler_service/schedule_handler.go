@@ -269,16 +269,15 @@ func buildWeeklyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 		tz := calendar.GetCalendarTimezone(sym)
 		region := regionFromTZ(tz)
 
-		closeHour, closeMin := calendar.GetExchangeCloseTime(sym, nowET)
-		closeET := time.Date(nowET.Year(), nowET.Month(), nowET.Day(), closeHour, closeMin, 0, 0, eastern)
-		runET := closeET.Add(40 * time.Minute)
-		runUTC := runET.UTC()
+		// Weekly runs on the next Friday at the exchange's real close + 40 min.
+		// Derive the displayed close from the run so they stay consistent.
+		nextFriday := calendar.GetNextWeeklyRunTime(sym, now)
+		runET := nextFriday.In(eastern)
+		runUTC := nextFriday.UTC()
 
-		// Close (ET): exchange close time in Eastern
-		closeEt := closeET.Format("3:04 PM")
+		// Close (ET): exchange close = run - 40 min, shown in Eastern.
+		closeEt := runET.Add(-40 * time.Minute).Format("3:04 PM")
 
-		// For weekly, find the next Friday at the daily run time.
-		nextFriday := nextWeeklyRunTime(sym, now, eastern)
 		remaining := int64(nextFriday.Sub(now).Seconds())
 		if remaining < 0 {
 			remaining = 0
@@ -305,22 +304,6 @@ func buildWeeklyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 	return rows
 }
 
-// nextWeeklyRunTime returns the next Friday's daily run time (close+40min) in UTC.
-func nextWeeklyRunTime(exchange string, now time.Time, eastern *time.Location) time.Time {
-	ref := now.In(eastern)
-	// Find the next Friday (could be today if it's Friday and run hasn't happened yet).
-	daysUntilFriday := (int(time.Friday) - int(ref.Weekday()) + 7) % 7
-	candidate := ref.AddDate(0, 0, daysUntilFriday)
-	closeHour, closeMin := calendar.GetExchangeCloseTime(exchange, candidate)
-	runTime := time.Date(candidate.Year(), candidate.Month(), candidate.Day(), closeHour, closeMin+40, 0, 0, eastern)
-	// If today is Friday but the run time has already passed, advance by one week.
-	if daysUntilFriday == 0 && now.After(runTime) {
-		candidate = ref.AddDate(0, 0, 7)
-		closeHour, closeMin = calendar.GetExchangeCloseTime(exchange, candidate)
-		runTime = time.Date(candidate.Year(), candidate.Month(), candidate.Day(), closeHour, closeMin+40, 0, 0, eastern)
-	}
-	return runTime.UTC()
-}
 
 // buildHourlyRows computes the hourly schedule: next aligned candle close time
 // while the exchange is open. LocalClose shows the session close in Eastern.

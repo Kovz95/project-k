@@ -222,12 +222,12 @@ func TestExchangeOpenStatus_AllExchanges(t *testing.T) {
 }
 
 func TestGetNextDailyRunTime(t *testing.T) {
-	// Tuesday 10 AM ET -> next run is same day 16:40 + 40 min = 17:20 ET
+	// Tuesday 10 AM ET -> next run is same day at the REAL close (16:00 ET) + 40 = 16:40 ET
 	tue := time.Date(2025, 1, 7, 15, 0, 0, 0, time.UTC) // 10 AM ET
 	run := GetNextDailyRunTime(ExchangeNYSE, tue)
 	runET := run.In(eastern)
-	if runET.Hour() != 17 || runET.Minute() != 20 {
-		t.Errorf("Next run for NYSE: got %d:%02d ET, want 17:20", runET.Hour(), runET.Minute())
+	if runET.Hour() != 16 || runET.Minute() != 40 {
+		t.Errorf("Next run for NYSE: got %d:%02d ET, want 16:40", runET.Hour(), runET.Minute())
 	}
 	if runET.YearDay() != tue.In(eastern).YearDay() {
 		t.Error("Next run should be same calendar day for NYSE when before close")
