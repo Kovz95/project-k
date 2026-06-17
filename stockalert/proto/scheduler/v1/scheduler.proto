@@ -79,6 +79,9 @@ message ExchangeScheduleRow {
   string last_run_date = 9;
   string last_run_start = 10;
   string last_run_end = 11;
+  // alignment: hourly candle spacing for this exchange — "hour", "half", or
+  // "quarter". Empty for daily/weekly rows.
+  string alignment = 12;
 }
 
 message GetExchangeScheduleResponse {

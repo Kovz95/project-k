@@ -278,7 +278,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                         </TableCell>
                         <TableCell className="tabular-nums">{row.runTimeEt || "—"}</TableCell>
                         <TableCell className="tabular-nums">{row.runTimeUtc || "—"}</TableCell>
-                        <TableCell className="tabular-nums">{row.localClose || "—"}</TableCell>
+                        <TableCell className="capitalize">{row.alignment || "—"}</TableCell>
                       </>
                     ) : (
                       <>

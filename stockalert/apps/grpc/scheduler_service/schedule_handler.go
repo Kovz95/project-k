@@ -223,6 +223,7 @@ func buildHourlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 			LocalClose:           closeEt,
 			LocalTz:              tz,
 			TimeRemainingSeconds: remaining,
+			Alignment:            alignment,
 		}
 		if lr, ok := lastRuns[sym]; ok {
 			row.LastRunDate = lr.day

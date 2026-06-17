@@ -86,6 +86,11 @@ export interface ExchangeScheduleRow {
   lastRunDate: string;
   lastRunStart: string;
   lastRunEnd: string;
+  /**
+   * alignment: hourly candle spacing for this exchange — "hour", "half", or
+   * "quarter". Empty for daily/weekly rows.
+   */
+  alignment: string;
 }
 
 export interface GetExchangeScheduleResponse {
@@ -929,6 +934,7 @@ function createBaseExchangeScheduleRow(): ExchangeScheduleRow {
     lastRunDate: "",
     lastRunStart: "",
     lastRunEnd: "",
+    alignment: "",
   };
 }
 
@@ -966,6 +972,9 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     }
     if (message.lastRunEnd !== "") {
       writer.uint32(90).string(message.lastRunEnd);
+    }
+    if (message.alignment !== "") {
+      writer.uint32(98).string(message.alignment);
     }
     return writer;
   },
@@ -1065,6 +1074,14 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
           message.lastRunEnd = reader.string();
           continue;
         }
+        case 12: {
+          if (tag !== 98) {
+            break;
+          }
+
+          message.alignment = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1119,6 +1136,7 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
         : isSet(object.last_run_end)
         ? globalThis.String(object.last_run_end)
         : "",
+      alignment: isSet(object.alignment) ? globalThis.String(object.alignment) : "",
     };
   },
 
@@ -1157,6 +1175,9 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     if (message.lastRunEnd !== "") {
       obj.lastRunEnd = message.lastRunEnd;
     }
+    if (message.alignment !== "") {
+      obj.alignment = message.alignment;
+    }
     return obj;
   },
 
@@ -1176,6 +1197,7 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     message.lastRunDate = object.lastRunDate ?? "";
     message.lastRunStart = object.lastRunStart ?? "";
     message.lastRunEnd = object.lastRunEnd ?? "";
+    message.alignment = object.alignment ?? "";
     return message;
   },
 };
