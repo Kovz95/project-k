@@ -338,8 +338,14 @@ type GetSchedulerStatusResponse struct {
 	WorkerProcesses int32 `protobuf:"varint,8,opt,name=worker_processes,json=workerProcesses,proto3" json:"worker_processes,omitempty"`
 	// Breakdown by state so UI can show e.g. "124 (80 scheduled, 44 pending)"
 	QueueBreakdown *QueueBreakdown `protobuf:"bytes,9,opt,name=queue_breakdown,json=queueBreakdown,proto3" json:"queue_breakdown,omitempty"`
-	// queue_paused: when true, the queue is paused (Stop was clicked); workers will not process tasks
-	QueuePaused   bool `protobuf:"varint,10,opt,name=queue_paused,json=queuePaused,proto3" json:"queue_paused,omitempty"`
+	// queue_paused: aggregate pause flag — true only when ALL cadence queues
+	// (hourly, daily, weekly) are paused. Kept for backward compatibility.
+	QueuePaused bool `protobuf:"varint,10,opt,name=queue_paused,json=queuePaused,proto3" json:"queue_paused,omitempty"`
+	// Per-cadence paused state. True = that cadence's queue is paused (Stop was
+	// clicked for that tab); its workers will not process tasks.
+	HourlyPaused  bool `protobuf:"varint,11,opt,name=hourly_paused,json=hourlyPaused,proto3" json:"hourly_paused,omitempty"`
+	DailyPaused   bool `protobuf:"varint,12,opt,name=daily_paused,json=dailyPaused,proto3" json:"daily_paused,omitempty"`
+	WeeklyPaused  bool `protobuf:"varint,13,opt,name=weekly_paused,json=weeklyPaused,proto3" json:"weekly_paused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -440,6 +446,27 @@ func (x *GetSchedulerStatusResponse) GetQueueBreakdown() *QueueBreakdown {
 func (x *GetSchedulerStatusResponse) GetQueuePaused() bool {
 	if x != nil {
 		return x.QueuePaused
+	}
+	return false
+}
+
+func (x *GetSchedulerStatusResponse) GetHourlyPaused() bool {
+	if x != nil {
+		return x.HourlyPaused
+	}
+	return false
+}
+
+func (x *GetSchedulerStatusResponse) GetDailyPaused() bool {
+	if x != nil {
+		return x.DailyPaused
+	}
+	return false
+}
+
+func (x *GetSchedulerStatusResponse) GetWeeklyPaused() bool {
+	if x != nil {
+		return x.WeeklyPaused
 	}
 	return false
 }
@@ -718,7 +745,9 @@ func (x *GetExchangeScheduleResponse) GetRows() []*ExchangeScheduleRow {
 }
 
 type StartSchedulerRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// cadence: "hourly", "daily", or "weekly". Empty means all cadences (legacy behavior).
+	Cadence       string `protobuf:"bytes,1,opt,name=cadence,proto3" json:"cadence,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -751,6 +780,13 @@ func (x *StartSchedulerRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use StartSchedulerRequest.ProtoReflect.Descriptor instead.
 func (*StartSchedulerRequest) Descriptor() ([]byte, []int) {
 	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *StartSchedulerRequest) GetCadence() string {
+	if x != nil {
+		return x.Cadence
+	}
+	return ""
 }
 
 type StartSchedulerResponse struct {
@@ -806,7 +842,9 @@ func (x *StartSchedulerResponse) GetMessage() string {
 }
 
 type StopSchedulerRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// cadence: "hourly", "daily", or "weekly". Empty means all cadences (legacy behavior).
+	Cadence       string `protobuf:"bytes,1,opt,name=cadence,proto3" json:"cadence,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -839,6 +877,13 @@ func (x *StopSchedulerRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use StopSchedulerRequest.ProtoReflect.Descriptor instead.
 func (*StopSchedulerRequest) Descriptor() ([]byte, []int) {
 	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *StopSchedulerRequest) GetCadence() string {
+	if x != nil {
+		return x.Cadence
+	}
+	return ""
 }
 
 type StopSchedulerResponse struct {
@@ -1195,7 +1240,7 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\tscheduled\x18\x02 \x01(\x05R\tscheduled\x12\x16\n" +
 	"\x06active\x18\x03 \x01(\x05R\x06active\x12\x14\n" +
 	"\x05retry\x18\x04 \x01(\x05R\x05retry\x12\x1a\n" +
-	"\barchived\x18\x05 \x01(\x05R\barchived\"\x9a\x04\n" +
+	"\barchived\x18\x05 \x01(\x05R\barchived\"\x87\x05\n" +
 	"\x1aGetSchedulerStatusResponse\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\tR\x06status\x128\n" +
 	"\theartbeat\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\theartbeat\x12D\n" +
@@ -1210,7 +1255,10 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\x10worker_processes\x18\b \x01(\x05R\x0fworkerProcesses\x12P\n" +
 	"\x0fqueue_breakdown\x18\t \x01(\v2'.stockalert.scheduler.v1.QueueBreakdownR\x0equeueBreakdown\x12!\n" +
 	"\fqueue_paused\x18\n" +
-	" \x01(\bR\vqueuePaused\":\n" +
+	" \x01(\bR\vqueuePaused\x12#\n" +
+	"\rhourly_paused\x18\v \x01(\bR\fhourlyPaused\x12!\n" +
+	"\fdaily_paused\x18\f \x01(\bR\vdailyPaused\x12#\n" +
+	"\rweekly_paused\x18\r \x01(\bR\fweeklyPaused\":\n" +
 	"\x1aGetExchangeScheduleRequest\x12\x1c\n" +
 	"\ttimeframe\x18\x01 \x01(\tR\ttimeframe\"\xcc\x04\n" +
 	"\x13ExchangeScheduleRow\x12\x1a\n" +
@@ -1237,12 +1285,14 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\rstocks_priced\x18\x10 \x01(\x03R\fstocksPriced\x12\x17\n" +
 	"\ais_open\x18\x11 \x01(\bR\x06isOpen\"_\n" +
 	"\x1bGetExchangeScheduleResponse\x12@\n" +
-	"\x04rows\x18\x01 \x03(\v2,.stockalert.scheduler.v1.ExchangeScheduleRowR\x04rows\"\x17\n" +
-	"\x15StartSchedulerRequest\"L\n" +
+	"\x04rows\x18\x01 \x03(\v2,.stockalert.scheduler.v1.ExchangeScheduleRowR\x04rows\"1\n" +
+	"\x15StartSchedulerRequest\x12\x18\n" +
+	"\acadence\x18\x01 \x01(\tR\acadence\"L\n" +
 	"\x16StartSchedulerResponse\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\x16\n" +
-	"\x14StopSchedulerRequest\"K\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"0\n" +
+	"\x14StopSchedulerRequest\x12\x18\n" +
+	"\acadence\x18\x01 \x01(\tR\acadence\"K\n" +
 	"\x15StopSchedulerResponse\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\"Q\n" +

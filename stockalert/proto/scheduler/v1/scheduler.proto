@@ -54,8 +54,14 @@ message GetSchedulerStatusResponse {
   int32 worker_processes = 8;
   // Breakdown by state so UI can show e.g. "124 (80 scheduled, 44 pending)"
   QueueBreakdown queue_breakdown = 9;
-  // queue_paused: when true, the queue is paused (Stop was clicked); workers will not process tasks
+  // queue_paused: aggregate pause flag — true only when ALL cadence queues
+  // (hourly, daily, weekly) are paused. Kept for backward compatibility.
   bool queue_paused = 10;
+  // Per-cadence paused state. True = that cadence's queue is paused (Stop was
+  // clicked for that tab); its workers will not process tasks.
+  bool hourly_paused = 11;
+  bool daily_paused = 12;
+  bool weekly_paused = 13;
 }
 
 // ---------------------------------------------------------------------------
@@ -107,14 +113,20 @@ message GetExchangeScheduleResponse {
 // StartScheduler / StopScheduler (Asynq queue pause/unpause)
 // ---------------------------------------------------------------------------
 
-message StartSchedulerRequest {}
+message StartSchedulerRequest {
+  // cadence: "hourly", "daily", or "weekly". Empty means all cadences (legacy behavior).
+  string cadence = 1;
+}
 
 message StartSchedulerResponse {
   bool success = 1;
   string message = 2;
 }
 
-message StopSchedulerRequest {}
+message StopSchedulerRequest {
+  // cadence: "hourly", "daily", or "weekly". Empty means all cadences (legacy behavior).
+  string cadence = 1;
+}
 
 message StopSchedulerResponse {
   bool success = 1;
