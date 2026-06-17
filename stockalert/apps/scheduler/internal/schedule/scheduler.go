@@ -154,7 +154,7 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 		nextDaily := calendar.GetNextDailyRunTime(exchange, now)
 		payload, _ := json.Marshal(tasks.Payload{Exchange: exchange, Timeframe: "daily"})
 		task := asynq.NewTask(tasks.TypeDaily, payload)
-		_, err := s.client.EnqueueContext(ctx, task, asynq.ProcessAt(nextDaily), asynq.Unique(dailyUnique), asynq.Timeout(dailyJobTimeout), asynq.Queue(tasks.QueueDaily))
+		_, err := s.client.EnqueueContext(ctx, task, asynq.ProcessAt(nextDaily), asynq.Unique(dailyUnique), asynq.Timeout(dailyJobTimeout))
 		if err != nil {
 			if isUniqueConflict(err) {
 				s.logger.Debug("schedule daily skipped (already enqueued)", "exchange", exchange)
@@ -173,7 +173,7 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 		if nextDaily.Weekday() == time.Friday {
 			payloadWeekly, _ := json.Marshal(tasks.Payload{Exchange: exchange, Timeframe: "weekly"})
 			taskWeekly := asynq.NewTask(tasks.TypeWeekly, payloadWeekly)
-			_, err = s.client.EnqueueContext(ctx, taskWeekly, asynq.ProcessAt(nextDaily), asynq.Unique(dailyUnique), asynq.Timeout(dailyJobTimeout), asynq.Queue(tasks.QueueWeekly))
+			_, err = s.client.EnqueueContext(ctx, taskWeekly, asynq.ProcessAt(nextDaily), asynq.Unique(dailyUnique), asynq.Timeout(dailyJobTimeout))
 			if err != nil {
 				if isUniqueConflict(err) {
 					s.logger.Debug("schedule weekly skipped (already enqueued)", "exchange", exchange)
@@ -190,16 +190,18 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 			}
 		}
 
-		// Trust the FMP snapshot only for exchanges it actually reports; fall back
-		// to the local calendar for venues FMP omits (e.g. NYSE ARCA, South
-		// American exchanges) so their hourly tasks are not silently dropped.
-		open := calendar.IsExchangeOpenWithFallback(exchange, fmpSnapshot, now)
+		open := false
+		if fmpSnapshot != nil {
+			open = calendar.IsExchangeOpenFromSnapshot(exchange, fmpSnapshot)
+		} else {
+			open = calendar.IsExchangeOpen(exchange, now)
+		}
 		if open {
 			openExchangeCount++
 			payloadHourly, _ := json.Marshal(tasks.Payload{Exchange: exchange, Timeframe: "hourly"})
 			taskHourly := asynq.NewTask(tasks.TypeHourly, payloadHourly)
 			nextHourly := s.nextHourlyRunTime(now, exchange)
-			_, err = s.client.EnqueueContext(ctx, taskHourly, asynq.ProcessAt(nextHourly), asynq.Unique(hourlyUnique), asynq.Queue(tasks.QueueHourly))
+			_, err = s.client.EnqueueContext(ctx, taskHourly, asynq.ProcessAt(nextHourly), asynq.Unique(hourlyUnique))
 			if err != nil {
 				if isUniqueConflict(err) {
 					s.logger.Debug("schedule hourly skipped (already enqueued)", "exchange", exchange)

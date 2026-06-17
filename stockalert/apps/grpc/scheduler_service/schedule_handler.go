@@ -78,7 +78,6 @@ func (s *Server) GetExchangeSchedule(ctx context.Context, req *schedulerv1.GetEx
 	stockCounts := fetchStockCounts(ctx, s.pool)
 	alertCounts := fetchAlertCounts(ctx, s.pool, timeframe)
 	priceRuns := fetchPriceRuns(ctx, s.pool, timeframe)
-	priceRunTimes := fetchPriceRunTimes(ctx, s.pool, timeframe)
 	for _, row := range rows {
 		row.StocksExpected = stockCounts[row.Symbol]
 		row.AlertsTied = alertCounts[row.Symbol]
@@ -86,17 +85,6 @@ func (s *Server) GetExchangeSchedule(ctx context.Context, req *schedulerv1.GetEx
 			row.StocksPriced = v
 		} else {
 			row.StocksPriced = -1 // no run recorded yet → UI shows "—"
-		}
-		// Last-run fallback: alert_audits only records a row when alerts are
-		// actually evaluated, so timeframes with no configured alerts (commonly
-		// hourly) would show "Never run" even though the price job ran. The
-		// per-exchange price_run document carries a completed_at written on every
-		// successful run, so use it when there's no audit-based last run.
-		if row.LastRunStart == "" {
-			if t, ok := priceRunTimes[row.Symbol]; ok {
-				row.LastRunStart = t.UTC().Format(time.RFC3339)
-				row.LastRunDate = t.UTC().Format("2006-01-02")
-			}
 		}
 	}
 
@@ -185,38 +173,6 @@ func fetchPriceRuns(ctx context.Context, pool *pgxpool.Pool, timeframe string) m
 		// key = "price_run:<exchange>:<timeframe>" → recover <exchange>.
 		ex := strings.TrimSuffix(strings.TrimPrefix(key, "price_run:"), ":"+timeframe)
 		res[ex] = updated
-	}
-	return res
-}
-
-// fetchPriceRunTimes returns, per exchange, when the last successful price-update
-// run completed for this timeframe. Reads completed_at from the per-exchange
-// "price_run:<exchange>:<timeframe>" documents the worker writes after each job.
-// Used as the "Last Run" fallback when alert_audits has no row (e.g. a timeframe
-// with no configured alerts still updates prices and writes this document).
-func fetchPriceRunTimes(ctx context.Context, pool *pgxpool.Pool, timeframe string) map[string]time.Time {
-	res := make(map[string]time.Time)
-	rows, err := pool.Query(ctx,
-		`SELECT document_key, payload->>'completed_at'
-		 FROM app_documents
-		 WHERE document_key LIKE 'price_run:%:' || $1`, timeframe)
-	if err != nil {
-		slog.Default().Error("fetchPriceRunTimes: query failed", "timeframe", timeframe, "error", err)
-		return res
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key, completedAt string
-		if err := rows.Scan(&key, &completedAt); err != nil {
-			continue
-		}
-		t, err := time.Parse(time.RFC3339, completedAt)
-		if err != nil {
-			continue
-		}
-		// key = "price_run:<exchange>:<timeframe>" → recover <exchange>.
-		ex := strings.TrimSuffix(strings.TrimPrefix(key, "price_run:"), ":"+timeframe)
-		res[ex] = t
 	}
 	return res
 }

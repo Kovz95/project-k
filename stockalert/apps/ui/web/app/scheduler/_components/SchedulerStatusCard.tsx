@@ -71,15 +71,8 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
     return { scheduled, pending, active };
   }, [enqueuedForTimeframe]);
 
-  // The specific tasks currently being processed (Asynq "active" state), so the
-  // card can list which exchanges are running, not just a count.
-  const activeForTimeframe = useMemo(
-    () => enqueuedForTimeframe.filter((t) => t.state === "active"),
-    [enqueuedForTimeframe]
-  );
-
   async function handleStart() {
-    const result = await startMutation.mutateAsync(timeframe);
+    const result = await startMutation.mutateAsync();
     if (result.success) {
       toast.success(result.message);
     } else {
@@ -88,7 +81,7 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
   }
 
   async function handleStop() {
-    const result = await stopMutation.mutateAsync(timeframe);
+    const result = await stopMutation.mutateAsync();
     if (result.success) {
       toast.success(result.message);
     } else {
@@ -99,15 +92,6 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
   const isLoading = statusLoading || !status;
   const timeframeLabel =
     timeframe.charAt(0).toUpperCase() + timeframe.slice(1);
-
-  // Per-cadence paused state — the Start/Stop buttons control only this tab's queue.
-  const cadencePaused = status
-    ? timeframe === "hourly"
-      ? status.hourlyPaused
-      : timeframe === "weekly"
-        ? status.weeklyPaused
-        : status.dailyPaused
-    : false;
 
   if (isLoading) {
     return (
@@ -144,9 +128,9 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
       <CardContent className="space-y-4">
         <div className="grid gap-3 text-sm">
           <div className="flex justify-between items-center">
-            <span className="text-muted-foreground">Queue ({timeframeLabel})</span>
-            <Badge variant={cadencePaused ? "secondary" : "default"}>
-              {cadencePaused ? "Stopped" : "Started"}
+            <span className="text-muted-foreground">Queue</span>
+            <Badge variant={status.queuePaused ? "secondary" : "default"}>
+              {status.queuePaused ? "Stopped" : "Started"}
             </Badge>
           </div>
           <div className="flex justify-between">
@@ -165,28 +149,9 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
               })}
             </span>
           </div>
-          <div className="space-y-1">
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Tasks in progress ({timeframeLabel})</span>
-              <span>{activeForTimeframe.length}</span>
-            </div>
-            {activeForTimeframe.length > 0 ? (
-              <ul className="space-y-0.5">
-                {activeForTimeframe.map((t) => (
-                  <li
-                    key={t.id}
-                    className="flex items-center justify-between gap-2 text-xs"
-                  >
-                    <span className="text-foreground truncate">{t.exchange}</span>
-                    <Badge variant="default" className="text-xs">
-                      running
-                    </Badge>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-xs text-muted-foreground">None currently running</p>
-            )}
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Tasks in progress ({timeframeLabel})</span>
+            <span>{queueBreakdownByTimeframe.active}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-muted-foreground" title="Asynq worker processes connected to Redis">
@@ -245,7 +210,7 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
             onClick={handleStart}
             disabled={startMutation.isPending}
           >
-            {startMutation.isPending ? "Starting..." : `Start ${timeframeLabel}`}
+            {startMutation.isPending ? "Starting..." : "Start"}
           </Button>
           <Button
             size="sm"
@@ -253,7 +218,7 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
             onClick={handleStop}
             disabled={stopMutation.isPending}
           >
-            {stopMutation.isPending ? "Stopping..." : `Stop ${timeframeLabel}`}
+            {stopMutation.isPending ? "Stopping..." : "Stop"}
           </Button>
         </div>
       </CardContent>

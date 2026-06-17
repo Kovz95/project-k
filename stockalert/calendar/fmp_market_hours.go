@@ -226,21 +226,3 @@ func IsExchangeOpenFromSnapshot(exchange string, snapshot *MarketHoursSnapshot) 
 	}
 	return h.IsMarketOpen
 }
-
-// IsExchangeOpenWithFallback returns whether the exchange is open, trusting the
-// FMP snapshot only when it actually contains the exchange and otherwise deferring
-// to the local calendar.
-//
-// FMP's all-exchange-market-hours response omits several venues we track (e.g.
-// NYSE ARCA and the South American exchanges). The old behaviour treated those
-// omissions as "closed" via IsExchangeOpenFromSnapshot, which silently dropped
-// their hourly tasks even while their sessions were open. Falling back to
-// IsExchangeOpen for un-reported exchanges restores those hourly enqueues.
-func IsExchangeOpenWithFallback(exchange string, snapshot *MarketHoursSnapshot, now time.Time) bool {
-	if snapshot != nil && snapshot.ByExchange != nil {
-		if h, ok := snapshot.ByExchange[exchange]; ok {
-			return h.IsMarketOpen
-		}
-	}
-	return IsExchangeOpen(exchange, now)
-}
