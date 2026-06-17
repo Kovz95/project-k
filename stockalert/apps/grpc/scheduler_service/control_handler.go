@@ -16,8 +16,6 @@ import (
 	schedulerv1 "stockalert/gen/go/scheduler/v1"
 )
 
-const defaultQueue = "default"
-
 // taskPayload matches apps/scheduler/internal/tasks.Payload.
 type taskPayload struct {
 	Exchange  string `json:"exchange"`
@@ -35,8 +33,52 @@ func taskName(timeframe string) string {
 	}
 }
 
-func (s *Server) StartScheduler(ctx context.Context, _ *schedulerv1.StartSchedulerRequest) (*schedulerv1.StartSchedulerResponse, error) {
-	s.logger.Info("StartScheduler: request received", "queue", defaultQueue)
+// Asynq queue names per cadence. MUST match apps/scheduler/internal/tasks
+// (QueueHourly/QueueDaily/QueueWeekly) exactly — the worker only processes
+// these queues, so a mismatch means tasks silently never run.
+const (
+	queueHourly = "hourly"
+	queueDaily  = "daily"
+	queueWeekly = "weekly"
+)
+
+// queueName returns the Asynq queue for the given timeframe (mirrors taskName).
+func queueName(timeframe string) string {
+	switch timeframe {
+	case "weekly":
+		return queueWeekly
+	case "hourly":
+		return queueHourly
+	default:
+		return queueDaily
+	}
+}
+
+// cadenceQueues resolves a request cadence to the queue(s) it targets. An empty
+// cadence means "all cadences" (legacy behavior). Returns an error for an
+// unrecognized cadence so callers can reject it rather than silently no-op.
+func cadenceQueues(cadence string) ([]string, error) {
+	switch cadence {
+	case "":
+		return []string{queueHourly, queueDaily, queueWeekly}, nil
+	case "hourly", "daily", "weekly":
+		return []string{queueName(cadence)}, nil
+	default:
+		return nil, fmt.Errorf("invalid cadence %q (want hourly, daily, weekly, or empty)", cadence)
+	}
+}
+
+// cadenceLabel is a human-friendly name for log/response messages.
+func cadenceLabel(cadence string) string {
+	if cadence == "" {
+		return "all"
+	}
+	return cadence
+}
+
+func (s *Server) StartScheduler(ctx context.Context, req *schedulerv1.StartSchedulerRequest) (*schedulerv1.StartSchedulerResponse, error) {
+	cadence := req.GetCadence()
+	s.logger.Info("StartScheduler: request received", "cadence", cadenceLabel(cadence))
 
 	if s.inspector == nil {
 		s.logger.Warn("StartScheduler: inspector not available")
@@ -46,33 +88,39 @@ func (s *Server) StartScheduler(ctx context.Context, _ *schedulerv1.StartSchedul
 		}, nil
 	}
 
-	s.logger.Debug("StartScheduler: unpausing queue", "queue", defaultQueue)
-	if err := s.inspector.UnpauseQueue(defaultQueue); err != nil {
-		s.logger.Error("StartScheduler: failed to unpause queue",
-			"queue", defaultQueue,
-			"error", err,
-		)
-		return &schedulerv1.StartSchedulerResponse{
-			Success: false,
-			Message: fmt.Sprintf("failed to unpause queue: %v", err),
-		}, nil
+	queues, err := cadenceQueues(cadence)
+	if err != nil {
+		s.logger.Warn("StartScheduler: invalid cadence", "cadence", cadence, "error", err)
+		return &schedulerv1.StartSchedulerResponse{Success: false, Message: err.Error()}, nil
 	}
 
-	// Enqueue all scheduled tasks so the queue is populated immediately (worker also runs schedule every 15 min).
+	for _, q := range queues {
+		s.logger.Debug("StartScheduler: unpausing queue", "queue", q)
+		if err := s.inspector.UnpauseQueue(q); err != nil {
+			// A queue that has never had a task may not exist yet; unpausing it
+			// errors. That is benign — the schedule loop will create it on the
+			// next cycle and it starts unpaused. Log and continue.
+			s.logger.Warn("StartScheduler: unpause queue failed (continuing)", "queue", q, "error", err)
+		}
+	}
+
+	// Enqueue this cadence's scheduled tasks so the queue is populated
+	// immediately (worker also runs the schedule every 15 min).
 	if s.client != nil {
-		n := enqueueScheduleAll(ctx, s.client, s.logger)
-		s.logger.Info("StartScheduler: enqueued tasks on start", "count", n)
+		n := enqueueScheduleAll(ctx, s.client, s.logger, cadence)
+		s.logger.Info("StartScheduler: enqueued tasks on start", "cadence", cadenceLabel(cadence), "count", n)
 	}
 
-	s.logger.Info("StartScheduler: queue successfully unpaused", "queue", defaultQueue)
+	s.logger.Info("StartScheduler: queue(s) resumed", "queues", queues)
 	return &schedulerv1.StartSchedulerResponse{
 		Success: true,
-		Message: "Scheduler queue resumed",
+		Message: fmt.Sprintf("%s scheduler queue resumed", cadenceLabel(cadence)),
 	}, nil
 }
 
-func (s *Server) StopScheduler(ctx context.Context, _ *schedulerv1.StopSchedulerRequest) (*schedulerv1.StopSchedulerResponse, error) {
-	s.logger.Info("StopScheduler: request received", "queue", defaultQueue)
+func (s *Server) StopScheduler(_ context.Context, req *schedulerv1.StopSchedulerRequest) (*schedulerv1.StopSchedulerResponse, error) {
+	cadence := req.GetCadence()
+	s.logger.Info("StopScheduler: request received", "cadence", cadenceLabel(cadence))
 
 	if s.inspector == nil {
 		s.logger.Warn("StopScheduler: inspector not available")
@@ -82,30 +130,36 @@ func (s *Server) StopScheduler(ctx context.Context, _ *schedulerv1.StopScheduler
 		}, nil
 	}
 
-	s.logger.Debug("StopScheduler: pausing queue", "queue", defaultQueue)
-	if err := s.inspector.PauseQueue(defaultQueue); err != nil {
-		s.logger.Error("StopScheduler: failed to pause queue",
-			"queue", defaultQueue,
-			"error", err,
-		)
-		return &schedulerv1.StopSchedulerResponse{
-			Success: false,
-			Message: fmt.Sprintf("failed to pause queue: %v", err),
-		}, nil
-	}
-
-	total, err := purgeQueue(s.inspector, defaultQueue, s.logger)
+	queues, err := cadenceQueues(cadence)
 	if err != nil {
-		s.logger.Warn("StopScheduler: purge had errors (queue already paused)", "error", err, "deleted", total)
-		// Queue is already paused; report success and that we cleared what we could
-	}
-	if total > 0 {
-		s.logger.Info("StopScheduler: queue purged", "queue", defaultQueue, "tasks_removed", total)
+		s.logger.Warn("StopScheduler: invalid cadence", "cadence", cadence, "error", err)
+		return &schedulerv1.StopSchedulerResponse{Success: false, Message: err.Error()}, nil
 	}
 
+	var grandTotal int
+	for _, q := range queues {
+		s.logger.Debug("StopScheduler: pausing queue", "queue", q)
+		if err := s.inspector.PauseQueue(q); err != nil {
+			// Queue may not exist yet (no task ever enqueued) — nothing to stop.
+			// Treat as already-stopped and continue to the next queue.
+			s.logger.Warn("StopScheduler: pause queue failed (continuing)", "queue", q, "error", err)
+			continue
+		}
+
+		total, err := purgeQueue(s.inspector, q, s.logger)
+		if err != nil {
+			s.logger.Warn("StopScheduler: purge had errors (queue is paused)", "queue", q, "error", err, "deleted", total)
+		}
+		if total > 0 {
+			s.logger.Info("StopScheduler: queue purged", "queue", q, "tasks_removed", total)
+		}
+		grandTotal += total
+	}
+
+	s.logger.Info("StopScheduler: queue(s) paused and cleared", "queues", queues, "tasks_removed", grandTotal)
 	return &schedulerv1.StopSchedulerResponse{
 		Success: true,
-		Message: "Scheduler queue paused and cleared",
+		Message: fmt.Sprintf("%s scheduler queue paused and cleared", cadenceLabel(cadence)),
 	}, nil
 }
 
@@ -169,9 +223,16 @@ func isUniqueConflict(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "task already exists")
 }
 
-// enqueueScheduleAll enqueues daily, weekly (if Friday), and hourly (if exchange open) tasks for all exchanges.
-// Matches the worker's schedule logic so Start immediately repopulates the queue. Returns number enqueued.
-func enqueueScheduleAll(ctx context.Context, client *asynq.Client, logger *slog.Logger) int {
+// enqueueScheduleAll enqueues daily, weekly (if Friday), and hourly (if exchange
+// open) tasks for all exchanges, restricted to the requested cadence. An empty
+// cadence enqueues all three. Each task goes to its per-cadence queue. Matches
+// the worker's schedule logic so Start immediately repopulates the queue.
+// Returns number enqueued.
+func enqueueScheduleAll(ctx context.Context, client *asynq.Client, logger *slog.Logger, cadence string) int {
+	wantDaily := cadence == "" || cadence == "daily"
+	wantWeekly := cadence == "" || cadence == "weekly"
+	wantHourly := cadence == "" || cadence == "hourly"
+
 	now := time.Now().UTC()
 	exchanges := make([]string, 0, len(calendar.ExchangeSchedules))
 	for exchange := range calendar.ExchangeSchedules {
@@ -181,23 +242,25 @@ func enqueueScheduleAll(ctx context.Context, client *asynq.Client, logger *slog.
 	var enqueued int
 	for _, exchange := range exchanges {
 		nextDaily := calendar.GetNextDailyRunTime(exchange, now)
-		payload, _ := json.Marshal(taskPayload{Exchange: exchange, Timeframe: "daily"})
-		task := asynq.NewTask(taskName("daily"), payload)
-		_, err := client.EnqueueContext(ctx, task, asynq.ProcessAt(nextDaily), asynq.Unique(enqueueDailyUnique))
-		if err != nil {
-			if isUniqueConflict(err) {
-				logger.Debug("enqueueScheduleAll: daily skipped (already enqueued)", "exchange", exchange)
+		if wantDaily {
+			payload, _ := json.Marshal(taskPayload{Exchange: exchange, Timeframe: "daily"})
+			task := asynq.NewTask(taskName("daily"), payload)
+			_, err := client.EnqueueContext(ctx, task, asynq.ProcessAt(nextDaily), asynq.Unique(enqueueDailyUnique), asynq.Queue(queueDaily))
+			if err != nil {
+				if isUniqueConflict(err) {
+					logger.Debug("enqueueScheduleAll: daily skipped (already enqueued)", "exchange", exchange)
+				} else {
+					logger.Warn("enqueueScheduleAll: daily failed", "exchange", exchange, "error", err)
+				}
 			} else {
-				logger.Warn("enqueueScheduleAll: daily failed", "exchange", exchange, "error", err)
+				enqueued++
 			}
-		} else {
-			enqueued++
 		}
 
-		if nextDaily.Weekday() == time.Friday {
+		if wantWeekly && nextDaily.Weekday() == time.Friday {
 			payloadWeekly, _ := json.Marshal(taskPayload{Exchange: exchange, Timeframe: "weekly"})
 			taskWeekly := asynq.NewTask(taskName("weekly"), payloadWeekly)
-			_, err = client.EnqueueContext(ctx, taskWeekly, asynq.ProcessAt(nextDaily), asynq.Unique(enqueueDailyUnique))
+			_, err := client.EnqueueContext(ctx, taskWeekly, asynq.ProcessAt(nextDaily), asynq.Unique(enqueueDailyUnique), asynq.Queue(queueWeekly))
 			if err != nil {
 				if isUniqueConflict(err) {
 					logger.Debug("enqueueScheduleAll: weekly skipped (already enqueued)", "exchange", exchange)
@@ -209,11 +272,11 @@ func enqueueScheduleAll(ctx context.Context, client *asynq.Client, logger *slog.
 			}
 		}
 
-		if calendar.IsExchangeOpen(exchange, now) {
+		if wantHourly && calendar.IsExchangeOpen(exchange, now) {
 			payloadHourly, _ := json.Marshal(taskPayload{Exchange: exchange, Timeframe: "hourly"})
 			taskHourly := asynq.NewTask(taskName("hourly"), payloadHourly)
 			nextHourly := now.Add(enqueueHourlyUnique)
-			_, err = client.EnqueueContext(ctx, taskHourly, asynq.ProcessAt(nextHourly), asynq.Unique(enqueueHourlyUnique))
+			_, err := client.EnqueueContext(ctx, taskHourly, asynq.ProcessAt(nextHourly), asynq.Unique(enqueueHourlyUnique), asynq.Queue(queueHourly))
 			if err != nil {
 				if isUniqueConflict(err) {
 					logger.Debug("enqueueScheduleAll: hourly skipped (already enqueued)", "exchange", exchange)
@@ -281,7 +344,7 @@ func (s *Server) RunExchangeJob(ctx context.Context, req *schedulerv1.RunExchang
 	// mirrors the scheduled enqueues so a large exchange (NYSE/NASDAQ full
 	// backfill) can finish the price update and still reach alert evaluation,
 	// rather than being cut off by asynq's 30m default.
-	info, err := s.client.Enqueue(task, asynq.Timeout(90*time.Minute))
+	info, err := s.client.Enqueue(task, asynq.Timeout(90*time.Minute), asynq.Queue(queueName(timeframe)))
 	if err != nil {
 		s.logger.Error("RunExchangeJob: failed to enqueue task",
 			"task_type", taskName(timeframe),

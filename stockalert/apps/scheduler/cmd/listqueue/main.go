@@ -21,37 +21,43 @@ import (
 )
 
 const (
-	defaultQueue   = "default"
-	listPageSize   = 500 // asynq defaults to 30; use 500 to show all exchanges (44 daily + 44 weekly + 44 hourly)
+	listPageSize = 500 // asynq defaults to 30; use 500 to show all exchanges (44 daily + 44 weekly + 44 hourly)
 )
+
+// cadenceQueues is the set of per-cadence queues the scheduler uses. Tasks live
+// in one queue per cadence (no longer a single "default" queue).
+var cadenceQueues = []string{tasks.QueueHourly, tasks.QueueDaily, tasks.QueueWeekly}
 
 func main() {
 	cfg := config.Load()
 	inspector := asynq.NewInspector(asynq.RedisClientOpt{Addr: cfg.RedisAddr})
 	defer inspector.Close()
 
-	fmt.Fprintf(os.Stderr, "Redis: %s  Queue: %s\n\n", cfg.RedisAddr, defaultQueue)
+	fmt.Fprintf(os.Stderr, "Redis: %s  Queues: %v\n\n", cfg.RedisAddr, cadenceQueues)
 
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	defer tw.Flush()
 
 	// Header
-	fmt.Fprintln(tw, "State\tType\tExchange\tTimeframe\tNext process at\tID")
-	fmt.Fprintln(tw, "-----\t----\t--------\t---------\t---------------\t---")
+	fmt.Fprintln(tw, "Queue\tState\tType\tExchange\tTimeframe\tNext process at\tID")
+	fmt.Fprintln(tw, "-----\t-----\t----\t--------\t---------\t---------------\t---")
 
-	printTasks(tw, inspector, "scheduled", defaultQueue, inspector.ListScheduledTasks)
-	printTasks(tw, inspector, "pending", defaultQueue, inspector.ListPendingTasks)
-	printTasks(tw, inspector, "active", defaultQueue, inspector.ListActiveTasks)
+	for _, queue := range cadenceQueues {
+		printTasks(tw, "scheduled", queue, inspector.ListScheduledTasks)
+		printTasks(tw, "pending", queue, inspector.ListPendingTasks)
+		printTasks(tw, "active", queue, inspector.ListActiveTasks)
+	}
 
 	fmt.Fprintf(os.Stderr, "\nUse asynq dash (go install github.com/hibiken/asynq/tools/asynq@latest) for a live UI.\n")
 }
 
 type listFunc func(queue string, opts ...asynq.ListOption) ([]*asynq.TaskInfo, error)
 
-func printTasks(tw *tabwriter.Writer, inspector *asynq.Inspector, state, queue string, list listFunc) {
+func printTasks(tw *tabwriter.Writer, state, queue string, list listFunc) {
 	infos, err := list(queue, asynq.PageSize(listPageSize))
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "List %s: %v\n", state, err)
+		// Queue may not exist yet (no task ever enqueued) — note and skip.
+		fmt.Fprintf(os.Stderr, "List %s/%s: %v\n", queue, state, err)
 		return
 	}
 	if len(infos) == 0 {
@@ -63,7 +69,8 @@ func printTasks(tw *tabwriter.Writer, inspector *asynq.Inspector, state, queue s
 		if !info.NextProcessAt.IsZero() {
 			nextAt = info.NextProcessAt.UTC().Format(time.RFC3339)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			queue,
 			state,
 			info.Type,
 			exchange,
