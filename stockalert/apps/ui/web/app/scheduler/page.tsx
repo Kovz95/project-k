@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { SchedulerStatusCard } from "./_components/SchedulerStatusCard";
 import { TimeInfoBar } from "./_components/TimeInfoBar";
-import { UpcomingChecks } from "./_components/UpcomingChecks";
 import { ExchangeScheduleTable } from "./_components/ExchangeScheduleTable";
 import {
   ToggleGroup,
@@ -35,10 +34,7 @@ export default function SchedulerPage() {
 
       <TimeInfoBar />
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <SchedulerStatusCard timeframe={timeframe} />
-        <UpcomingChecks timeframe={timeframe} />
-      </div>
+      <SchedulerStatusCard timeframe={timeframe} />
 
       <ExchangeScheduleTable timeframe={timeframe} />
     </div>
