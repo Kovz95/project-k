@@ -239,7 +239,7 @@ See `expr/CLAUDE.md` for detailed documentation of the expression language.
 The schedule loop runs every 15 minutes and enqueues tasks with **`ProcessAt`** (future execution time) and **`Unique`** (dedup window). This is intentional — it allows DST-correct scheduling and handles the fact that different exchanges close at different times.
 
 - Daily/weekly: `ProcessAt(market close + 40 min)`, `Unique(12h)`
-- Hourly: `ProcessAt(candle close + 20 min)`, `Unique(1h)`
+- Hourly: `ProcessAt(candle close + 10 min)`, `Unique(1h)`
 
 ### Deferred Bulk Writes
 
