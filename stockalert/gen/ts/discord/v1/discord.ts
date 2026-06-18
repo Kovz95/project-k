@@ -22,6 +22,8 @@ export interface HourlyChannelInfo {
   description: string;
   /** has non-placeholder webhook */
   configured: boolean;
+  /** currently-configured webhook URL (empty if unset); shown in the UI */
+  webhookUrl: string;
 }
 
 export interface GetHourlyDiscordConfigResponse {
@@ -220,7 +222,7 @@ export const GetHourlyDiscordConfigRequest: MessageFns<GetHourlyDiscordConfigReq
 };
 
 function createBaseHourlyChannelInfo(): HourlyChannelInfo {
-  return { name: "", channelName: "", description: "", configured: false };
+  return { name: "", channelName: "", description: "", configured: false, webhookUrl: "" };
 }
 
 export const HourlyChannelInfo: MessageFns<HourlyChannelInfo> = {
@@ -236,6 +238,9 @@ export const HourlyChannelInfo: MessageFns<HourlyChannelInfo> = {
     }
     if (message.configured !== false) {
       writer.uint32(32).bool(message.configured);
+    }
+    if (message.webhookUrl !== "") {
+      writer.uint32(42).string(message.webhookUrl);
     }
     return writer;
   },
@@ -279,6 +284,14 @@ export const HourlyChannelInfo: MessageFns<HourlyChannelInfo> = {
           message.configured = reader.bool();
           continue;
         }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.webhookUrl = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -298,6 +311,11 @@ export const HourlyChannelInfo: MessageFns<HourlyChannelInfo> = {
         : "",
       description: isSet(object.description) ? globalThis.String(object.description) : "",
       configured: isSet(object.configured) ? globalThis.Boolean(object.configured) : false,
+      webhookUrl: isSet(object.webhookUrl)
+        ? globalThis.String(object.webhookUrl)
+        : isSet(object.webhook_url)
+        ? globalThis.String(object.webhook_url)
+        : "",
     };
   },
 
@@ -315,6 +333,9 @@ export const HourlyChannelInfo: MessageFns<HourlyChannelInfo> = {
     if (message.configured !== false) {
       obj.configured = message.configured;
     }
+    if (message.webhookUrl !== "") {
+      obj.webhookUrl = message.webhookUrl;
+    }
     return obj;
   },
 
@@ -327,6 +348,7 @@ export const HourlyChannelInfo: MessageFns<HourlyChannelInfo> = {
     message.channelName = object.channelName ?? "";
     message.description = object.description ?? "";
     message.configured = object.configured ?? false;
+    message.webhookUrl = object.webhookUrl ?? "";
     return message;
   },
 };

@@ -118,13 +118,15 @@ func (c *Common) Execute(ctx context.Context, exchange, timeframe string, status
 	start := runTime
 	logger := c.Logger.With("exchange", exchange, "timeframe", timeframe)
 
-	// Hourly: skip if exchange is closed
+	// Hourly: skip if exchange is closed.
+	// This is an expected, routine outcome — an hourly task is enqueued while the
+	// market is open but can run (candle close + offset) just after the session
+	// ends, or the exchange may close between enqueue and run. We log it for
+	// diagnostics but intentionally do NOT post a Discord "skipped" status message,
+	// which the operator treated as noise (e.g. recurring "ATHENS is closed").
 	if timeframe == "hourly" {
 		if !calendar.IsExchangeOpen(exchange, runTime) {
-			logger.Info("exchange closed, skipping hourly job")
-			if statusNotifier != nil {
-				statusNotifier.NotifySkipped(runTime, exchange+" is closed")
-			}
+			logger.Info("exchange closed, skipping hourly job (no Discord notification)")
 			return nil, nil, fmt.Errorf("%s is closed: %w", exchange, asynq.SkipRetry)
 		}
 	}

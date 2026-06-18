@@ -61,6 +61,7 @@ func buildConfigResponse(cfg *DiscordChannelsConfig, mapping map[string]ChannelE
 			ChannelName: chName,
 			Description: entry.Description,
 			Configured:  ok,
+			WebhookUrl:  entry.WebhookURL,
 		})
 	}
 	return &discordv1.GetHourlyDiscordConfigResponse{

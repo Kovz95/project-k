@@ -284,6 +284,12 @@ func isExchangeOpenDetail(exchange string, t time.Time) (localStr, sessionStr st
 		localStr := "utc=" + utc.Format(time.RFC3339) + " local=" + local.Format(time.RFC3339) + " weekday=" + wd.String()
 		return localStr, "", false
 	}
+	// Market holiday: fully closed even though it is a weekday.
+	localDate := local.Format(dateLayout)
+	if isHoliday(exchange, localDate) {
+		localStr := "utc=" + utc.Format(time.RFC3339) + " " + exchange + "_local=" + local.Format(time.RFC3339) + " holiday"
+		return localStr, "holiday", false
+	}
 	openH, openM := defaultOpenH, defaultOpenM
 	if o, ok := localSessionOpen[exchange]; ok {
 		openH, openM = o.H, o.M
@@ -291,6 +297,10 @@ func isExchangeOpenDetail(exchange string, t time.Time) (localStr, sessionStr st
 	closeH, closeM := defaultCloseH, defaultCloseM
 	if c, ok := localSessionClose[exchange]; ok {
 		closeH, closeM = c.H, c.M
+	}
+	// Half-day: the session ends at the early close instead of the regular close.
+	if ec, ok := earlyCloseFor(exchange, localDate); ok {
+		closeH, closeM = ec.H, ec.M
 	}
 	openT := time.Date(local.Year(), local.Month(), local.Day(), openH, openM, 0, 0, loc)
 	closeT := time.Date(local.Year(), local.Month(), local.Day(), closeH, closeM, 0, 0, loc)
@@ -304,36 +314,100 @@ func fmtHHMM(h, m int) string {
 	return fmt.Sprintf("%02d:%02d", h, m)
 }
 
-// GetNextDailyRunTime returns the next run time (session close + 40 minutes) in Eastern for the exchange.
-// ref is the reference time; the returned time is in UTC.
+// dailyRunOffset is the delay after an exchange's REAL session close at which the
+// daily and weekly jobs run (gives FMP time to publish the just-closed candle).
+const dailyRunOffset = 40 * time.Minute
+
+// localClose is an exchange's real regular-session close in its own local time.
+type localClose struct {
+	TZ string // IANA timezone
+	H  int
+	M  int
+}
+
+// RegularSessionClose (each exchange's real local close, source of truth for daily/
+// weekly run scheduling at close + dailyRunOffset) is GENERATED from the
+// exchange_calendars library into sessions_generated.go. Do not hand-edit the map
+// there; change scripts/codegen/gen_calendar.py and regenerate. The three
+// NYSE-tracking LatAm venues and the two exchanges not in exchange_calendars
+// (Bucharest, Colombia) are supplied via overrides in that generator.
+
+// closeLocation returns the IANA location and local close (hour, minute) for the
+// exchange, plus ok=false if the exchange is unknown or its timezone won't load.
+func closeLocation(exchange string) (loc *time.Location, h, m int, ok bool) {
+	spec, found := RegularSessionClose[exchange]
+	if !found {
+		return nil, 0, 0, false
+	}
+	l, err := time.LoadLocation(spec.TZ)
+	if err != nil {
+		return nil, 0, 0, false
+	}
+	return l, spec.H, spec.M, true
+}
+
+// dailyRunForLocalDay returns the run instant (UTC) = local close + dailyRunOffset
+// for the trading day on which `dayLocal` falls (caller ensures it is a weekday).
+func dailyRunForLocalDay(loc *time.Location, dayLocal time.Time, h, m int) time.Time {
+	closeLocal := time.Date(dayLocal.Year(), dayLocal.Month(), dayLocal.Day(), h, m, 0, 0, loc)
+	return closeLocal.Add(dailyRunOffset).UTC()
+}
+
+// GetNextDailyRunTime returns the next daily run time (REAL session close + 40 min)
+// for the exchange, computed in the exchange's own timezone (DST-correct). ref is
+// the reference instant; the returned time is in UTC.
 func GetNextDailyRunTime(exchange string, ref time.Time) time.Time {
-	if _, ok := ExchangeSchedules[exchange]; !ok {
-		return ref.Add(24 * time.Hour)
-	}
-	refET := ref.In(eastern)
-
-	// Start from today, skipping weekend days (no market on Sat/Sun).
-	candidate := refET
-	for candidate.Weekday() == time.Saturday || candidate.Weekday() == time.Sunday {
-		candidate = candidate.AddDate(0, 0, 1)
-	}
-
-	hour, minute := GetExchangeCloseTime(exchange, candidate)
-	closeET := time.Date(candidate.Year(), candidate.Month(), candidate.Day(), hour, minute, 0, 0, eastern)
-	runET := closeET.Add(40 * time.Minute)
-
-	// Advance to the next business day only after the run time (close+40min) has passed.
-	if !refET.Before(runET) {
-		nextDay := candidate.AddDate(0, 0, 1)
-		for nextDay.Weekday() == time.Saturday || nextDay.Weekday() == time.Sunday {
-			nextDay = nextDay.AddDate(0, 0, 1)
+	loc, h, m, ok := closeLocation(exchange)
+	if !ok {
+		if _, exists := ExchangeSchedules[exchange]; !exists {
+			return ref.Add(24 * time.Hour)
 		}
-		hour, minute = GetExchangeCloseTime(exchange, nextDay)
-		closeET = time.Date(nextDay.Year(), nextDay.Month(), nextDay.Day(), hour, minute, 0, 0, eastern)
-		runET = closeET.Add(40 * time.Minute)
+		// Exchange known but missing from RegularSessionClose: fall back to the
+		// legacy ET close so we never fail to schedule.
+		loc = eastern
+		h, m = GetExchangeCloseTime(exchange, ref)
 	}
 
-	return runET.UTC()
+	// Work in the exchange's local time. Start on the next trading day (skipping
+	// weekends AND holidays), and use the early close on half-day sessions.
+	candidate := nextTradingDayOnOrAfter(exchange, ref.In(loc))
+	ch, cm := closeHMForDate(exchange, candidate, h, m)
+	run := dailyRunForLocalDay(loc, candidate, ch, cm)
+
+	// Advance to the next trading day only after this run time has passed.
+	if !ref.Before(run) {
+		candidate = nextTradingDayOnOrAfter(exchange, candidate.AddDate(0, 0, 1))
+		ch, cm = closeHMForDate(exchange, candidate, h, m)
+		run = dailyRunForLocalDay(loc, candidate, ch, cm)
+	}
+
+	return run
+}
+
+// GetNextWeeklyRunTime returns the next weekly run time for the exchange: the
+// REAL session close + 40 min on the week's last trading day (Friday normally, or
+// the preceding trading day when Friday is a holiday), in the exchange's timezone.
+func GetNextWeeklyRunTime(exchange string, ref time.Time) time.Time {
+	loc, h, m, ok := closeLocation(exchange)
+	if !ok {
+		if _, exists := ExchangeSchedules[exchange]; !exists {
+			return ref.Add(7 * 24 * time.Hour)
+		}
+		loc = eastern
+		h, m = GetExchangeCloseTime(exchange, ref)
+	}
+	local := ref.In(loc)
+	daysUntilFriday := (int(time.Friday) - int(local.Weekday()) + 7) % 7
+	friday := local.AddDate(0, 0, daysUntilFriday)
+	lastDay := lastTradingDayOfWeekFor(exchange, friday)
+	ch, cm := closeHMForDate(exchange, lastDay, h, m)
+	run := dailyRunForLocalDay(loc, lastDay, ch, cm)
+	if !ref.Before(run) {
+		lastDay = lastTradingDayOfWeekFor(exchange, friday.AddDate(0, 0, 7))
+		ch, cm = closeHMForDate(exchange, lastDay, h, m)
+		run = dailyRunForLocalDay(loc, lastDay, ch, cm)
+	}
+	return run
 }
 
 // ExpectedLastTradingDate returns the calendar date (as UTC midnight) of the most recent trading day
