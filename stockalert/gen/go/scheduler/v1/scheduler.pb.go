@@ -1215,6 +1215,214 @@ func (x *ListQueueTasksResponse) GetTasks() []*QueueTask {
 	return nil
 }
 
+type ListExchangeHoursRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListExchangeHoursRequest) Reset() {
+	*x = ListExchangeHoursRequest{}
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListExchangeHoursRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListExchangeHoursRequest) ProtoMessage() {}
+
+func (x *ListExchangeHoursRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListExchangeHoursRequest.ProtoReflect.Descriptor instead.
+func (*ListExchangeHoursRequest) Descriptor() ([]byte, []int) {
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{18}
+}
+
+// ExchangeHoursRow is one exchange's regular session, shown in both the
+// exchange's local time and US Eastern (ET).
+type ExchangeHoursRow struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Exchange      string                 `protobuf:"bytes,1,opt,name=exchange,proto3" json:"exchange,omitempty"`                          // exchange label as stored in stock_metadata
+	DisplayName   string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"` // human-friendly name from the calendar
+	Timezone      string                 `protobuf:"bytes,3,opt,name=timezone,proto3" json:"timezone,omitempty"`                          // IANA timezone (empty if unsupported)
+	OpenLocal     string                 `protobuf:"bytes,4,opt,name=open_local,json=openLocal,proto3" json:"open_local,omitempty"`       // "HH:MM" local open ("" if unsupported)
+	CloseLocal    string                 `protobuf:"bytes,5,opt,name=close_local,json=closeLocal,proto3" json:"close_local,omitempty"`    // "HH:MM" local close ("" if unsupported)
+	OpenEt        string                 `protobuf:"bytes,6,opt,name=open_et,json=openEt,proto3" json:"open_et,omitempty"`                // "HH:MM" open in US Eastern ("" if unsupported)
+	CloseEt       string                 `protobuf:"bytes,7,opt,name=close_et,json=closeEt,proto3" json:"close_et,omitempty"`             // "HH:MM" close in US Eastern ("" if unsupported)
+	IsOpen        bool                   `protobuf:"varint,8,opt,name=is_open,json=isOpen,proto3" json:"is_open,omitempty"`               // whether the market is open right now
+	Supported     bool                   `protobuf:"varint,9,opt,name=supported,proto3" json:"supported,omitempty"`                       // false = no calendar/session data for this exchange
+	StockCount    int64                  `protobuf:"varint,10,opt,name=stock_count,json=stockCount,proto3" json:"stock_count,omitempty"`  // number of stocks on this exchange in stock_metadata
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExchangeHoursRow) Reset() {
+	*x = ExchangeHoursRow{}
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExchangeHoursRow) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExchangeHoursRow) ProtoMessage() {}
+
+func (x *ExchangeHoursRow) ProtoReflect() protoreflect.Message {
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExchangeHoursRow.ProtoReflect.Descriptor instead.
+func (*ExchangeHoursRow) Descriptor() ([]byte, []int) {
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ExchangeHoursRow) GetExchange() string {
+	if x != nil {
+		return x.Exchange
+	}
+	return ""
+}
+
+func (x *ExchangeHoursRow) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *ExchangeHoursRow) GetTimezone() string {
+	if x != nil {
+		return x.Timezone
+	}
+	return ""
+}
+
+func (x *ExchangeHoursRow) GetOpenLocal() string {
+	if x != nil {
+		return x.OpenLocal
+	}
+	return ""
+}
+
+func (x *ExchangeHoursRow) GetCloseLocal() string {
+	if x != nil {
+		return x.CloseLocal
+	}
+	return ""
+}
+
+func (x *ExchangeHoursRow) GetOpenEt() string {
+	if x != nil {
+		return x.OpenEt
+	}
+	return ""
+}
+
+func (x *ExchangeHoursRow) GetCloseEt() string {
+	if x != nil {
+		return x.CloseEt
+	}
+	return ""
+}
+
+func (x *ExchangeHoursRow) GetIsOpen() bool {
+	if x != nil {
+		return x.IsOpen
+	}
+	return false
+}
+
+func (x *ExchangeHoursRow) GetSupported() bool {
+	if x != nil {
+		return x.Supported
+	}
+	return false
+}
+
+func (x *ExchangeHoursRow) GetStockCount() int64 {
+	if x != nil {
+		return x.StockCount
+	}
+	return 0
+}
+
+type ListExchangeHoursResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Rows  []*ExchangeHoursRow    `protobuf:"bytes,1,rep,name=rows,proto3" json:"rows,omitempty"`
+	// reference_et: the ET instant the open/close/is_open values were computed for,
+	// formatted "2006-01-02 3:04 PM ET".
+	ReferenceEt   string `protobuf:"bytes,2,opt,name=reference_et,json=referenceEt,proto3" json:"reference_et,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListExchangeHoursResponse) Reset() {
+	*x = ListExchangeHoursResponse{}
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListExchangeHoursResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListExchangeHoursResponse) ProtoMessage() {}
+
+func (x *ListExchangeHoursResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListExchangeHoursResponse.ProtoReflect.Descriptor instead.
+func (*ListExchangeHoursResponse) Descriptor() ([]byte, []int) {
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ListExchangeHoursResponse) GetRows() []*ExchangeHoursRow {
+	if x != nil {
+		return x.Rows
+	}
+	return nil
+}
+
+func (x *ListExchangeHoursResponse) GetReferenceEt() string {
+	if x != nil {
+		return x.ReferenceEt
+	}
+	return ""
+}
+
 var File_scheduler_v1_scheduler_proto protoreflect.FileDescriptor
 
 const file_scheduler_v1_scheduler_proto_rawDesc = "" +
@@ -1312,14 +1520,34 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\x0fnext_process_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\rnextProcessAt\x12\x0e\n" +
 	"\x02id\x18\x06 \x01(\tR\x02id\"R\n" +
 	"\x16ListQueueTasksResponse\x128\n" +
-	"\x05tasks\x18\x01 \x03(\v2\".stockalert.scheduler.v1.QueueTaskR\x05tasks2\xdd\x05\n" +
+	"\x05tasks\x18\x01 \x03(\v2\".stockalert.scheduler.v1.QueueTaskR\x05tasks\"\x1a\n" +
+	"\x18ListExchangeHoursRequest\"\xb9\x02\n" +
+	"\x10ExchangeHoursRow\x12\x1a\n" +
+	"\bexchange\x18\x01 \x01(\tR\bexchange\x12!\n" +
+	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x1a\n" +
+	"\btimezone\x18\x03 \x01(\tR\btimezone\x12\x1d\n" +
+	"\n" +
+	"open_local\x18\x04 \x01(\tR\topenLocal\x12\x1f\n" +
+	"\vclose_local\x18\x05 \x01(\tR\n" +
+	"closeLocal\x12\x17\n" +
+	"\aopen_et\x18\x06 \x01(\tR\x06openEt\x12\x19\n" +
+	"\bclose_et\x18\a \x01(\tR\acloseEt\x12\x17\n" +
+	"\ais_open\x18\b \x01(\bR\x06isOpen\x12\x1c\n" +
+	"\tsupported\x18\t \x01(\bR\tsupported\x12\x1f\n" +
+	"\vstock_count\x18\n" +
+	" \x01(\x03R\n" +
+	"stockCount\"}\n" +
+	"\x19ListExchangeHoursResponse\x12=\n" +
+	"\x04rows\x18\x01 \x03(\v2).stockalert.scheduler.v1.ExchangeHoursRowR\x04rows\x12!\n" +
+	"\freference_et\x18\x02 \x01(\tR\vreferenceEt2\xd9\x06\n" +
 	"\x10SchedulerService\x12}\n" +
 	"\x12GetSchedulerStatus\x122.stockalert.scheduler.v1.GetSchedulerStatusRequest\x1a3.stockalert.scheduler.v1.GetSchedulerStatusResponse\x12\x80\x01\n" +
 	"\x13GetExchangeSchedule\x123.stockalert.scheduler.v1.GetExchangeScheduleRequest\x1a4.stockalert.scheduler.v1.GetExchangeScheduleResponse\x12q\n" +
 	"\x0eStartScheduler\x12..stockalert.scheduler.v1.StartSchedulerRequest\x1a/.stockalert.scheduler.v1.StartSchedulerResponse\x12n\n" +
 	"\rStopScheduler\x12-.stockalert.scheduler.v1.StopSchedulerRequest\x1a..stockalert.scheduler.v1.StopSchedulerResponse\x12q\n" +
 	"\x0eRunExchangeJob\x12..stockalert.scheduler.v1.RunExchangeJobRequest\x1a/.stockalert.scheduler.v1.RunExchangeJobResponse\x12q\n" +
-	"\x0eListQueueTasks\x12..stockalert.scheduler.v1.ListQueueTasksRequest\x1a/.stockalert.scheduler.v1.ListQueueTasksResponseB\xd7\x01\n" +
+	"\x0eListQueueTasks\x12..stockalert.scheduler.v1.ListQueueTasksRequest\x1a/.stockalert.scheduler.v1.ListQueueTasksResponse\x12z\n" +
+	"\x11ListExchangeHours\x121.stockalert.scheduler.v1.ListExchangeHoursRequest\x1a2.stockalert.scheduler.v1.ListExchangeHoursResponseB\xd7\x01\n" +
 	"\x1bcom.stockalert.scheduler.v1B\x0eSchedulerProtoP\x01Z*stockalert/gen/go/scheduler/v1;schedulerv1\xa2\x02\x03SSX\xaa\x02\x17Stockalert.Scheduler.V1\xca\x02\x17Stockalert\\Scheduler\\V1\xe2\x02#Stockalert\\Scheduler\\V1\\GPBMetadata\xea\x02\x19Stockalert::Scheduler::V1b\x06proto3"
 
 var (
@@ -1334,7 +1562,7 @@ func file_scheduler_v1_scheduler_proto_rawDescGZIP() []byte {
 	return file_scheduler_v1_scheduler_proto_rawDescData
 }
 
-var file_scheduler_v1_scheduler_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_scheduler_v1_scheduler_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_scheduler_v1_scheduler_proto_goTypes = []any{
 	(*GetSchedulerStatusRequest)(nil),   // 0: stockalert.scheduler.v1.GetSchedulerStatusRequest
 	(*CurrentJob)(nil),                  // 1: stockalert.scheduler.v1.CurrentJob
@@ -1354,37 +1582,43 @@ var file_scheduler_v1_scheduler_proto_goTypes = []any{
 	(*ListQueueTasksRequest)(nil),       // 15: stockalert.scheduler.v1.ListQueueTasksRequest
 	(*QueueTask)(nil),                   // 16: stockalert.scheduler.v1.QueueTask
 	(*ListQueueTasksResponse)(nil),      // 17: stockalert.scheduler.v1.ListQueueTasksResponse
-	(*timestamppb.Timestamp)(nil),       // 18: google.protobuf.Timestamp
+	(*ListExchangeHoursRequest)(nil),    // 18: stockalert.scheduler.v1.ListExchangeHoursRequest
+	(*ExchangeHoursRow)(nil),            // 19: stockalert.scheduler.v1.ExchangeHoursRow
+	(*ListExchangeHoursResponse)(nil),   // 20: stockalert.scheduler.v1.ListExchangeHoursResponse
+	(*timestamppb.Timestamp)(nil),       // 21: google.protobuf.Timestamp
 }
 var file_scheduler_v1_scheduler_proto_depIdxs = []int32{
-	18, // 0: stockalert.scheduler.v1.CurrentJob.started:type_name -> google.protobuf.Timestamp
-	18, // 1: stockalert.scheduler.v1.LastRun.completed_at:type_name -> google.protobuf.Timestamp
-	18, // 2: stockalert.scheduler.v1.LastError.time:type_name -> google.protobuf.Timestamp
-	18, // 3: stockalert.scheduler.v1.GetSchedulerStatusResponse.heartbeat:type_name -> google.protobuf.Timestamp
+	21, // 0: stockalert.scheduler.v1.CurrentJob.started:type_name -> google.protobuf.Timestamp
+	21, // 1: stockalert.scheduler.v1.LastRun.completed_at:type_name -> google.protobuf.Timestamp
+	21, // 2: stockalert.scheduler.v1.LastError.time:type_name -> google.protobuf.Timestamp
+	21, // 3: stockalert.scheduler.v1.GetSchedulerStatusResponse.heartbeat:type_name -> google.protobuf.Timestamp
 	1,  // 4: stockalert.scheduler.v1.GetSchedulerStatusResponse.current_job:type_name -> stockalert.scheduler.v1.CurrentJob
 	2,  // 5: stockalert.scheduler.v1.GetSchedulerStatusResponse.last_run:type_name -> stockalert.scheduler.v1.LastRun
 	3,  // 6: stockalert.scheduler.v1.GetSchedulerStatusResponse.last_error:type_name -> stockalert.scheduler.v1.LastError
 	4,  // 7: stockalert.scheduler.v1.GetSchedulerStatusResponse.queue_breakdown:type_name -> stockalert.scheduler.v1.QueueBreakdown
 	7,  // 8: stockalert.scheduler.v1.GetExchangeScheduleResponse.rows:type_name -> stockalert.scheduler.v1.ExchangeScheduleRow
-	18, // 9: stockalert.scheduler.v1.QueueTask.next_process_at:type_name -> google.protobuf.Timestamp
+	21, // 9: stockalert.scheduler.v1.QueueTask.next_process_at:type_name -> google.protobuf.Timestamp
 	16, // 10: stockalert.scheduler.v1.ListQueueTasksResponse.tasks:type_name -> stockalert.scheduler.v1.QueueTask
-	0,  // 11: stockalert.scheduler.v1.SchedulerService.GetSchedulerStatus:input_type -> stockalert.scheduler.v1.GetSchedulerStatusRequest
-	6,  // 12: stockalert.scheduler.v1.SchedulerService.GetExchangeSchedule:input_type -> stockalert.scheduler.v1.GetExchangeScheduleRequest
-	9,  // 13: stockalert.scheduler.v1.SchedulerService.StartScheduler:input_type -> stockalert.scheduler.v1.StartSchedulerRequest
-	11, // 14: stockalert.scheduler.v1.SchedulerService.StopScheduler:input_type -> stockalert.scheduler.v1.StopSchedulerRequest
-	13, // 15: stockalert.scheduler.v1.SchedulerService.RunExchangeJob:input_type -> stockalert.scheduler.v1.RunExchangeJobRequest
-	15, // 16: stockalert.scheduler.v1.SchedulerService.ListQueueTasks:input_type -> stockalert.scheduler.v1.ListQueueTasksRequest
-	5,  // 17: stockalert.scheduler.v1.SchedulerService.GetSchedulerStatus:output_type -> stockalert.scheduler.v1.GetSchedulerStatusResponse
-	8,  // 18: stockalert.scheduler.v1.SchedulerService.GetExchangeSchedule:output_type -> stockalert.scheduler.v1.GetExchangeScheduleResponse
-	10, // 19: stockalert.scheduler.v1.SchedulerService.StartScheduler:output_type -> stockalert.scheduler.v1.StartSchedulerResponse
-	12, // 20: stockalert.scheduler.v1.SchedulerService.StopScheduler:output_type -> stockalert.scheduler.v1.StopSchedulerResponse
-	14, // 21: stockalert.scheduler.v1.SchedulerService.RunExchangeJob:output_type -> stockalert.scheduler.v1.RunExchangeJobResponse
-	17, // 22: stockalert.scheduler.v1.SchedulerService.ListQueueTasks:output_type -> stockalert.scheduler.v1.ListQueueTasksResponse
-	17, // [17:23] is the sub-list for method output_type
-	11, // [11:17] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	19, // 11: stockalert.scheduler.v1.ListExchangeHoursResponse.rows:type_name -> stockalert.scheduler.v1.ExchangeHoursRow
+	0,  // 12: stockalert.scheduler.v1.SchedulerService.GetSchedulerStatus:input_type -> stockalert.scheduler.v1.GetSchedulerStatusRequest
+	6,  // 13: stockalert.scheduler.v1.SchedulerService.GetExchangeSchedule:input_type -> stockalert.scheduler.v1.GetExchangeScheduleRequest
+	9,  // 14: stockalert.scheduler.v1.SchedulerService.StartScheduler:input_type -> stockalert.scheduler.v1.StartSchedulerRequest
+	11, // 15: stockalert.scheduler.v1.SchedulerService.StopScheduler:input_type -> stockalert.scheduler.v1.StopSchedulerRequest
+	13, // 16: stockalert.scheduler.v1.SchedulerService.RunExchangeJob:input_type -> stockalert.scheduler.v1.RunExchangeJobRequest
+	15, // 17: stockalert.scheduler.v1.SchedulerService.ListQueueTasks:input_type -> stockalert.scheduler.v1.ListQueueTasksRequest
+	18, // 18: stockalert.scheduler.v1.SchedulerService.ListExchangeHours:input_type -> stockalert.scheduler.v1.ListExchangeHoursRequest
+	5,  // 19: stockalert.scheduler.v1.SchedulerService.GetSchedulerStatus:output_type -> stockalert.scheduler.v1.GetSchedulerStatusResponse
+	8,  // 20: stockalert.scheduler.v1.SchedulerService.GetExchangeSchedule:output_type -> stockalert.scheduler.v1.GetExchangeScheduleResponse
+	10, // 21: stockalert.scheduler.v1.SchedulerService.StartScheduler:output_type -> stockalert.scheduler.v1.StartSchedulerResponse
+	12, // 22: stockalert.scheduler.v1.SchedulerService.StopScheduler:output_type -> stockalert.scheduler.v1.StopSchedulerResponse
+	14, // 23: stockalert.scheduler.v1.SchedulerService.RunExchangeJob:output_type -> stockalert.scheduler.v1.RunExchangeJobResponse
+	17, // 24: stockalert.scheduler.v1.SchedulerService.ListQueueTasks:output_type -> stockalert.scheduler.v1.ListQueueTasksResponse
+	20, // 25: stockalert.scheduler.v1.SchedulerService.ListExchangeHours:output_type -> stockalert.scheduler.v1.ListExchangeHoursResponse
+	19, // [19:26] is the sub-list for method output_type
+	12, // [12:19] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_scheduler_v1_scheduler_proto_init() }
@@ -1398,7 +1632,7 @@ func file_scheduler_v1_scheduler_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_scheduler_v1_scheduler_proto_rawDesc), len(file_scheduler_v1_scheduler_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -25,6 +25,7 @@ const (
 	SchedulerService_StopScheduler_FullMethodName       = "/stockalert.scheduler.v1.SchedulerService/StopScheduler"
 	SchedulerService_RunExchangeJob_FullMethodName      = "/stockalert.scheduler.v1.SchedulerService/RunExchangeJob"
 	SchedulerService_ListQueueTasks_FullMethodName      = "/stockalert.scheduler.v1.SchedulerService/ListQueueTasks"
+	SchedulerService_ListExchangeHours_FullMethodName   = "/stockalert.scheduler.v1.SchedulerService/ListExchangeHours"
 )
 
 // SchedulerServiceClient is the client API for SchedulerService service.
@@ -39,6 +40,7 @@ type SchedulerServiceClient interface {
 	StopScheduler(ctx context.Context, in *StopSchedulerRequest, opts ...grpc.CallOption) (*StopSchedulerResponse, error)
 	RunExchangeJob(ctx context.Context, in *RunExchangeJobRequest, opts ...grpc.CallOption) (*RunExchangeJobResponse, error)
 	ListQueueTasks(ctx context.Context, in *ListQueueTasksRequest, opts ...grpc.CallOption) (*ListQueueTasksResponse, error)
+	ListExchangeHours(ctx context.Context, in *ListExchangeHoursRequest, opts ...grpc.CallOption) (*ListExchangeHoursResponse, error)
 }
 
 type schedulerServiceClient struct {
@@ -109,6 +111,16 @@ func (c *schedulerServiceClient) ListQueueTasks(ctx context.Context, in *ListQue
 	return out, nil
 }
 
+func (c *schedulerServiceClient) ListExchangeHours(ctx context.Context, in *ListExchangeHoursRequest, opts ...grpc.CallOption) (*ListExchangeHoursResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListExchangeHoursResponse)
+	err := c.cc.Invoke(ctx, SchedulerService_ListExchangeHours_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SchedulerServiceServer is the server API for SchedulerService service.
 // All implementations must embed UnimplementedSchedulerServiceServer
 // for forward compatibility.
@@ -121,6 +133,7 @@ type SchedulerServiceServer interface {
 	StopScheduler(context.Context, *StopSchedulerRequest) (*StopSchedulerResponse, error)
 	RunExchangeJob(context.Context, *RunExchangeJobRequest) (*RunExchangeJobResponse, error)
 	ListQueueTasks(context.Context, *ListQueueTasksRequest) (*ListQueueTasksResponse, error)
+	ListExchangeHours(context.Context, *ListExchangeHoursRequest) (*ListExchangeHoursResponse, error)
 	mustEmbedUnimplementedSchedulerServiceServer()
 }
 
@@ -148,6 +161,9 @@ func (UnimplementedSchedulerServiceServer) RunExchangeJob(context.Context, *RunE
 }
 func (UnimplementedSchedulerServiceServer) ListQueueTasks(context.Context, *ListQueueTasksRequest) (*ListQueueTasksResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListQueueTasks not implemented")
+}
+func (UnimplementedSchedulerServiceServer) ListExchangeHours(context.Context, *ListExchangeHoursRequest) (*ListExchangeHoursResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListExchangeHours not implemented")
 }
 func (UnimplementedSchedulerServiceServer) mustEmbedUnimplementedSchedulerServiceServer() {}
 func (UnimplementedSchedulerServiceServer) testEmbeddedByValue()                          {}
@@ -278,6 +294,24 @@ func _SchedulerService_ListQueueTasks_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SchedulerService_ListExchangeHours_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListExchangeHoursRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SchedulerServiceServer).ListExchangeHours(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SchedulerService_ListExchangeHours_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SchedulerServiceServer).ListExchangeHours(ctx, req.(*ListExchangeHoursRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SchedulerService_ServiceDesc is the grpc.ServiceDesc for SchedulerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -308,6 +342,10 @@ var SchedulerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListQueueTasks",
 			Handler:    _SchedulerService_ListQueueTasks_Handler,
+		},
+		{
+			MethodName: "ListExchangeHours",
+			Handler:    _SchedulerService_ListExchangeHours_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

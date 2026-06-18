@@ -88,6 +88,43 @@ export async function listQueueTasks(queue: string = ""): Promise<QueueTaskData[
   }));
 }
 
+export type ExchangeHoursRow = {
+  exchange: string;
+  displayName: string;
+  timezone: string;
+  openLocal: string;
+  closeLocal: string;
+  openEt: string;
+  closeEt: string;
+  isOpen: boolean;
+  supported: boolean;
+  stockCount: number;
+};
+
+export type ExchangeHoursData = {
+  rows: ExchangeHoursRow[];
+  referenceEt: string;
+};
+
+export async function listExchangeHours(): Promise<ExchangeHoursData> {
+  const res = await schedulerClient.listExchangeHours({});
+  return {
+    referenceEt: res.referenceEt,
+    rows: (res.rows ?? []).map((row) => ({
+      exchange: row.exchange,
+      displayName: row.displayName,
+      timezone: row.timezone,
+      openLocal: row.openLocal,
+      closeLocal: row.closeLocal,
+      openEt: row.openEt,
+      closeEt: row.closeEt,
+      isOpen: Boolean(row.isOpen),
+      supported: Boolean(row.supported),
+      stockCount: Number(row.stockCount ?? 0),
+    })),
+  };
+}
+
 export async function getSchedulerStatus(): Promise<SchedulerStatusData> {
   const res = await schedulerClient.getSchedulerStatus({});
   return {

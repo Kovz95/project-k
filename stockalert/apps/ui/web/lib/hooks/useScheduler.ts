@@ -9,14 +9,17 @@ import {
   stopScheduler,
   runExchangeJob,
   evaluateExchange,
+  listExchangeHours,
   type SchedulerStatusData,
   type ExchangeScheduleRow,
   type QueueTaskData,
+  type ExchangeHoursData,
 } from "@/actions/scheduler-actions";
 
 export const SCHEDULER_STATUS_KEY = ["scheduler", "status"] as const;
 export const SCHEDULER_SCHEDULE_KEY = ["scheduler", "schedule"] as const;
 export const SCHEDULER_QUEUE_TASKS_KEY = ["scheduler", "queue-tasks"] as const;
+export const SCHEDULER_EXCHANGE_HOURS_KEY = ["scheduler", "exchange-hours"] as const;
 
 export type Timeframe = "daily" | "weekly" | "hourly";
 
@@ -33,6 +36,14 @@ export function useExchangeSchedule(timeframe: Timeframe = "daily") {
     queryKey: [...SCHEDULER_SCHEDULE_KEY, timeframe],
     queryFn: () => getExchangeSchedule(timeframe),
     refetchInterval: timeframe === "hourly" ? 30_000 : 60_000,
+  });
+}
+
+export function useExchangeHours() {
+  return useQuery<ExchangeHoursData>({
+    queryKey: [...SCHEDULER_EXCHANGE_HOURS_KEY],
+    queryFn: listExchangeHours,
+    refetchInterval: 60_000,
   });
 }
 
@@ -94,4 +105,4 @@ export function useEvaluateExchange() {
   });
 }
 
-export type { SchedulerStatusData, ExchangeScheduleRow, QueueTaskData };
+export type { SchedulerStatusData, ExchangeScheduleRow, QueueTaskData, ExchangeHoursData };

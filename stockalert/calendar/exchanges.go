@@ -78,6 +78,14 @@ const (
 	ExchangeBSEIndia       = "BSE INDIA"
 	ExchangeBucharestSpot  = "BUCHAREST SPOT"
 	ExchangeColombia       = "COLOMBIA"
+	// Smaller venues that hold stocks in stock_metadata but were previously
+	// missing from the calendar (no schedule / no open-close status). SIX is the
+	// same venue as SIX SWISS (Zurich) under a different metadata label.
+	ExchangeSIX       = "SIX"
+	ExchangeBulgaria  = "BULGARIA"
+	ExchangeLjubljana = "LJUBLJANA"
+	ExchangeSpotlight = "SPOTLIGHT"
+	ExchangeZagreb    = "ZAGREB"
 )
 
 // misalignedOverride is the common European override: 12:50 or 13:10 etc. EDT during transition.
@@ -87,7 +95,7 @@ var misalignedOverride = &DSTOverride{
 	EDTCloseMin:  10,
 }
 
-// ExchangeSchedules holds all 42 exchange definitions (EST/EDT close times, DST overrides, day offsets).
+// ExchangeSchedules holds all exchange definitions (EST/EDT close times, DST overrides, day offsets).
 var ExchangeSchedules = map[string]ExchangeSchedule{
 	ExchangeNASDAQ: {
 		ESTCloseHour: 16, ESTCloseMinute: 40,
@@ -391,6 +399,48 @@ var ExchangeSchedules = map[string]ExchangeSchedule{
 		Notes: "4:40 PM EST / 3:40 PM EDT",
 		DayOffset: 0,
 	},
+	// SIX is the same venue as SIX SWISS (Zurich); mirror its schedule so the
+	// SIX-labelled stocks get the same hours and scheduling.
+	ExchangeSIX: {
+		ESTCloseHour: 12, ESTCloseMinute: 10,
+		EDTCloseHour: 12, EDTCloseMinute: 10,
+		Name: "SIX Swiss Exchange (SIX label)",
+		Notes: "Alias of SIX SWISS (Zurich); 11:50 AM EST / 11:50 AM EDT (12:50 PM EDT during DST transition periods)",
+		Timezone: "Europe/Zurich",
+		DSTOverride: misalignedOverride,
+	},
+	ExchangeBulgaria: {
+		ESTCloseHour: 7, ESTCloseMinute: 25,
+		EDTCloseHour: 7, EDTCloseMinute: 25,
+		Name: "Bulgarian Stock Exchange (Sofia)",
+		Notes: "Local 09:20-13:45 Europe/Sofia (13:45 close + 40 min)",
+		Timezone: "Europe/Sofia",
+		DayOffset: 0,
+	},
+	ExchangeLjubljana: {
+		ESTCloseHour: 9, ESTCloseMinute: 0,
+		EDTCloseHour: 9, EDTCloseMinute: 0,
+		Name: "Ljubljana Stock Exchange",
+		Notes: "Local 09:15-14:20 Europe/Ljubljana (14:20 close + 40 min)",
+		Timezone: "Europe/Ljubljana",
+		DayOffset: 0,
+	},
+	ExchangeSpotlight: {
+		ESTCloseHour: 12, ESTCloseMinute: 10,
+		EDTCloseHour: 12, EDTCloseMinute: 10,
+		Name: "Spotlight Stock Market (Sweden)",
+		Notes: "Local 09:00-17:30 Europe/Stockholm (17:30 close + 40 min)",
+		Timezone: "Europe/Stockholm",
+		DayOffset: 0,
+	},
+	ExchangeZagreb: {
+		ESTCloseHour: 10, ESTCloseMinute: 40,
+		EDTCloseHour: 10, EDTCloseMinute: 40,
+		Name: "Zagreb Stock Exchange",
+		Notes: "Local 10:00-16:00 Europe/Zagreb (16:00 close + 40 min)",
+		Timezone: "Europe/Zagreb",
+		DayOffset: 0,
+	},
 }
 
 // EXCHANGE_TIMEZONES maps exchange name to IANA timezone for European and other exchanges.
@@ -418,6 +468,10 @@ var ExchangeTimezones = map[string]string{
 	ExchangeBudapest:           "Europe/Budapest",
 	ExchangeBucharestSpot:      "Europe/Bucharest",
 	ExchangeColombia:           "America/Bogota",
+	ExchangeBulgaria:           "Europe/Sofia",
+	ExchangeLjubljana:          "Europe/Ljubljana",
+	ExchangeSpotlight:          "Europe/Stockholm",
+	ExchangeZagreb:             "Europe/Zagreb",
 }
 
 // HourlyOpenMinute maps exchange name to the minute-of-hour at which its
@@ -485,6 +539,10 @@ var HourlyAlignment = map[string]string{
 	ExchangeAthens:             "half",
 	ExchangeOMXNordicIceland:   "half",
 	"SIX":                      "hour", // alias for SIX SWISS
+	ExchangeBulgaria:           "hour",
+	ExchangeLjubljana:          "hour",
+	ExchangeSpotlight:          "hour",
+	ExchangeZagreb:             "hour",
 }
 
 // IsDateInPeriod reports whether d falls within the period (handles wrap-around across year).

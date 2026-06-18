@@ -68,6 +68,14 @@ var ExchangeRepresentativeTicker = map[string]string{
 
 	// Other
 	calendar.ExchangeColombia: "PFBCOLOM.CL",
+
+	// Smaller venues. SIX shares the Zurich session with SIX SWISS.
+	// Ljubljana is intentionally omitted: its FMP suffix (.SI) collides with
+	// Singapore's namespace, so it falls back to arithmetic candle timing.
+	calendar.ExchangeSIX:       "VONN.SW",
+	calendar.ExchangeBulgaria:  "GR6.BG",
+	calendar.ExchangeSpotlight: "PLEJD.ST",
+	calendar.ExchangeZagreb:    "KOEI.HR",
 }
 
 // fmpCandleTimezone is the IANA timezone name used to interpret FMP candle
@@ -118,6 +126,11 @@ var fmpCandleTimezone = map[string]string{
 	calendar.ExchangeIndonesia:           "Asia/Jakarta",
 	calendar.ExchangeThailand:            "Asia/Bangkok",
 	calendar.ExchangeMalaysia:            "Asia/Kuala_Lumpur",
+	calendar.ExchangeSIX:                 "Europe/Zurich",
+	calendar.ExchangeBulgaria:            "Europe/Sofia",
+	calendar.ExchangeLjubljana:           "Europe/Ljubljana",
+	calendar.ExchangeSpotlight:           "Europe/Stockholm",
+	calendar.ExchangeZagreb:              "Europe/Zagreb",
 }
 
 // NextHourlyCandleEnd detects the true candle duration for the exchange by
