@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-A stock-market alerting platform that ingests OHLCV price data for 49 global
+A stock-market alerting platform that ingests OHLCV price data for 50 global
 exchanges, evaluates user-defined alert conditions (expression language + 60+
 technical indicators), and routes triggered alerts to Discord. It runs on a
 recurring schedule (hourly / daily / weekly) driven by an Asynq worker, and is
