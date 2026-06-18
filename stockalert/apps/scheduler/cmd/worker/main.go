@@ -196,22 +196,41 @@ func main() {
 		common.NotifyWorkerLifecycle(jt, "start")
 	}
 
-	// A missing hourly webhook fails silently: statusNotifierFor("hourly") returns
-	// nil, so no hourly start/complete/skipped messages are ever sent. Surface that
-	// in a channel that IS configured (daily, else weekly) so the gap is visible
-	// without reading worker logs.
-	if cfg.DiscordWebhookHourly == "" {
-		alertURL := cfg.DiscordWebhookDaily
-		if alertURL == "" {
-			alertURL = cfg.DiscordWebhookWeekly
+	// A missing per-cadence status webhook fails silently: statusNotifierFor returns
+	// nil, so no start/complete/skipped messages are ever sent for that cadence.
+	// Surface every gap — log each missing one, and post a single warning to a
+	// channel that IS configured so it's visible without reading worker logs.
+	cadenceWebhooks := []struct {
+		label string // "Daily" / "Weekly" / "Hourly"
+		env   string // env var name
+		url   string
+	}{
+		{"Daily", "DISCORD_WEBHOOK_DAILY", cfg.DiscordWebhookDaily},
+		{"Weekly", "DISCORD_WEBHOOK_WEEKLY", cfg.DiscordWebhookWeekly},
+		{"Hourly", "DISCORD_WEBHOOK_HOURLY", cfg.DiscordWebhookHourly},
+	}
+	missingList, configuredURL := "", ""
+	for _, c := range cadenceWebhooks {
+		if c.url == "" {
+			logger.Warn("status webhook not configured — no status messages will be sent for this cadence",
+				"cadence", c.label, "env", c.env)
+			if missingList != "" {
+				missingList += ", "
+			}
+			missingList += c.label + " (" + c.env + ")"
+		} else if configuredURL == "" {
+			configuredURL = c.url
 		}
-		if alertURL != "" {
-			msg := "⚠️ **Hourly status webhook not configured** — DISCORD_WEBHOOK_HOURLY is empty, so no hourly alert-check messages will be sent. Set it and restart the worker."
-			if err := notifier.SendMessage(alertURL, msg); err != nil {
-				logger.Warn("failed to send missing-hourly-webhook warning", "error", err)
+	}
+	if missingList != "" {
+		if configuredURL != "" {
+			msg := "⚠️ **Status webhook(s) not configured** — no alert-check messages will be sent for: " +
+				missingList + ". Set the env var(s) and restart the worker."
+			if err := notifier.SendMessage(configuredURL, msg); err != nil {
+				logger.Warn("failed to send missing-webhook warning", "error", err)
 			}
 		} else {
-			logger.Warn("DISCORD_WEBHOOK_HOURLY is empty and no daily/weekly webhook is set to surface the warning")
+			logger.Warn("all status webhooks are empty — no status messages will be sent for any cadence, and no channel is available to surface this")
 		}
 	}
 
