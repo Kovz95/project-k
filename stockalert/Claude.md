@@ -1,830 +1,400 @@
-# Claude.md - AI Assistant Instructions for Streamlit Application
+# Claude.md — AI Assistant Instructions for the Stock Market Alert App
 
 ## Project Overview
 
-This is a Streamlit web application. When working on this project, follow the conventions, patterns, and best practices outlined in this document to ensure consistent, high-quality code and helpful assistance.
+A stock-market alerting platform that ingests OHLCV price data for 40+ global
+exchanges, evaluates user-defined alert conditions (expression language + 60+
+technical indicators), and routes triggered alerts to Discord. It runs on a
+recurring schedule (hourly / daily / weekly) driven by an Asynq worker, and is
+operated through a Next.js web UI.
+
+The system is a set of **Go microservices** exposed over **gRPC**, a **Next.js**
+front-end that talks to them through an **Envoy** gRPC-Web proxy, with
+**PostgreSQL** for persistence and **Redis** (Asynq) for the job queue. The whole
+stack is orchestrated with `docker compose`.
+
+> History: this repo previously contained a Python/Streamlit application
+> (`Home.py`, `pages/`, `src/`, `scripts/`, `tests/`, `pyproject.toml`). That
+> stack was **removed** in favour of the Go/Next.js stack documented here. If you
+> see references to Streamlit, `st.*`, or `src.services.*` anywhere, they are
+> stale — do not reintroduce them.
+
+---
+
+## Architecture at a Glance
+
+```
+Browser
+  │  HTTP (Next.js pages, server-rendered)
+  ▼
+Next.js UI  (apps/ui/web)              ← container :3000, host :8501
+  │  Server Actions ("use server") call nice-grpc clients
+  ▼
+Envoy proxy (envoy.yaml)               ← :8081  (gRPC-Web → gRPC, CORS)
+  │  routes by path prefix /stockalert.<svc>.v1.<Service>/
+  ├──────────────┬──────────────┬─────────────────┐
+  ▼              ▼              ▼                 ▼
+AlertService  PriceService  DiscordConfigSvc  SchedulerService   ← each gRPC :50051
+(apps/grpc/*)                                                      (separate containers)
+  │              │              │                 │
+  └──────────────┴──────────────┴─────────────────┘
+                 │  pgx/v5 pool                 │  Asynq (Redis)
+                 ▼                              ▼
+           PostgreSQL  (host :5433)        Redis (host :6378)
+                 ▲                              ▲
+                 │                              │
+            Asynq worker (apps/scheduler) ──────┘
+            enqueues task:daily/weekly/hourly, fetches FMP prices,
+            upserts to DB, evaluates alerts, sends to Discord
+```
+
+Key fact: the UI is published on **host port 8501** (the container listens on
+3000). When someone says "the app on 8501", they mean this Next.js UI.
 
 ---
 
 ## Technology Stack
 
-### Core Framework
-- **Streamlit**: Primary web framework for building the application UI
-- **Python**: 3.13+ (ensure compatibility with type hints and modern Python features)
-- **UV** Package Manager: For managing dependencies and ensuring compatibility with modern Python features
+### Backend (Go)
+- **Go** 1.24 workspace (`go.work`), multiple local modules under `stockalert/*`
+- **gRPC** services; protobuf API in `proto/`, generated with **buf**
+- **pgx/v5** (`pgxpool`) for PostgreSQL; **sqlc** generates the query layer
+- **Asynq** (`hibiken/asynq`) over Redis for the recurring job queue
+- **go-talib** + custom code for technical indicators
+- **FMP API** (Financial Modeling Prep) as the price data source
 
-### Common Dependencies
-- `streamlit` - Web application framework
-- `pandas` - Data manipulation and analysis
-- `numpy` - Numerical computing
-- `plotly` / `altair` / `matplotlib` - Data visualization
-- `sqlalchemy` - Database ORM (if applicable)
-- `requests` - HTTP client for API calls
-- `python-dotenv` - Environment variable management
+### Frontend (TypeScript)
+- **Next.js 16** (App Router, Turbopack, `standalone` output) + **React 19**
+- **TypeScript 5**, **Tailwind CSS v4**, **shadcn/ui** (Radix primitives)
+- **TanStack Query v5** + **Jotai** (via `jotai-tanstack-query`) for data/state
+- **nice-grpc** client (server-side only) talking to Envoy
+- **pnpm 10** workspaces (`apps/ui/*`, `gen/ts/*`)
+
+### Infra
+- **Envoy** v1.31 (gRPC-Web proxy, CORS)
+- **PostgreSQL 16**, **Redis 7**
+- **Docker Compose** for local + production; **GitHub Actions** for deploy
 
 ---
 
-## Project Structure
+## Repository Structure
 
 ```
-project_root/
-├── .streamlit/
-│   ├── config.toml          # Streamlit configuration
-│   └── secrets.toml         # Secrets (API keys, DB credentials) - DO NOT COMMIT
-├── src/
-│   ├── __init__.py
-│   ├── components/          # Reusable UI components
-│   │   ├── __init__.py
-│   │   ├── sidebar.py
-│   │   ├── charts.py
-│   │   └── forms.py
-│   ├── utils/               # Utility functions
-│   │   ├── __init__.py
-│   │   ├── data_processing.py
-│   │   ├── api_client.py
-│   │   └── validators.py
-│   ├── models/              # Data models and schemas
-│   │   ├── __init__.py
-│   │   └── schemas.py
-│   ├── services/            # Business logic and external services
-│   │   ├── __init__.py
-│   │   ├── auth.py
-│   └── data_access/         # Data access layer (database queries, ORM)
-│       ├── __init__.py
-│       └── database.py
-├── pages/                   # Multi-page app pages (Streamlit convention)
-│   ├── 1_Dashboard.py
-│   ├── 2_Analytics.py
-│   └── 3_Settings.py
-├── scripts/                 # Utility and operational scripts
-│   ├── analysis/            # Analysis and monitoring scripts
-│   │   ├── analyze_alerts.py
-│   │   └── check_scheduler_status.py
-│   ├── maintenance/         # Database and system maintenance scripts
-│   │   ├── fix_database_constraints.py
-│   │   └── cleanup_old_data.py
-│   └── migration/           # Data migration and schema update scripts
-│       └── migrate_legacy_data.py
-├── data/                    # Static data files
-├── tests/                   # Test files
-│   ├── __init__.py
-│   ├── test_utils.py
-│   └── test_components.py
-├── pyproject.toml          # Project metadata and tool configuration
-├── .env.example            # Example environment variables
-├── .gitignore
-├── .venv                   # Virtual environment (DO NOT COMMIT)
-├── uv.lock                 # Virtual environment lock file
-├── README.md
-└── Claude.md               # This file
+.
+├── proto/                     # Protobuf API definitions (source of truth)
+│   ├── alert/v1/alert.proto
+│   ├── price/v1/price.proto
+│   ├── discord/v1/discord.proto
+│   └── scheduler/v1/scheduler.proto
+├── gen/
+│   ├── go/                    # buf-generated Go stubs (do not edit) — a go.work module
+│   └── ts/                    # buf-generated TS stubs (do not edit) — a pnpm workspace
+├── apps/
+│   ├── grpc/
+│   │   ├── alert_service/     # AlertService gRPC server (CRUD, audit, portfolios, evaluate)
+│   │   ├── price_service/     # PriceService gRPC server (metadata, scanner, price updates)
+│   │   ├── discord_service/   # DiscordConfigService gRPC server (webhook config)
+│   │   └── scheduler_service/ # SchedulerService gRPC server (status, control, queue)
+│   ├── scheduler/             # Asynq worker + schedule loop (cmd/worker, cmd/listqueue, …)
+│   └── ui/web/                # Next.js front-end (App Router)
+├── alert/                     # lib: alert evaluation orchestrator (Checker, PriceCache)
+├── expr/                      # lib: condition expression parser + evaluator
+├── indicator/                 # lib: 60+ technical indicators registry
+├── calendar/                  # lib: exchange schedules, market hours, DST, next-run
+├── discord/                   # lib: webhook routing, accumulator, notifier, formatter
+├── database/                  # sqlc config, SQL schema/queries/migrations, generated/ Go
+├── db/                        # postgres_schema.sql (Docker init bootstrap)
+├── db_snapshot/               # full pg_dump (Git LFS) + restore instructions
+├── deploy/                    # deploy-docker.sh / .ps1 (manual deploy to Vultr)
+├── docs/                      # project documentation
+├── .github/workflows/         # deploy.yml, sync-db-to-vultr.yml, verify-discord-vultr.yml
+├── go.work                    # Go workspace (lists all modules)
+├── buf.yaml / buf.gen.yaml    # protobuf lint + codegen config
+├── docker-compose.yml         # full-stack orchestration
+├── envoy.yaml                 # gRPC-Web proxy config
+├── package.json / pnpm-workspace.yaml
+└── Claude.md                  # this file
 ```
 
 ---
 
-## Scripts Directory Organization
+## Go Workspace & Modules
 
-The `scripts/` directory contains operational and utility scripts that are not part of the core application but support development, operations, and maintenance tasks.
+`go.work` (Go 1.24) wires together local modules — there are no remote imports of
+our own code; everything is referenced as `stockalert/<module>`.
 
-### Directory Structure
-
-```
-scripts/
-├── analysis/          # Analysis, monitoring, and diagnostic scripts
-├── maintenance/       # Database and system maintenance scripts
-└── migration/         # Data migration and schema update scripts
-```
-
-### Script Categories
-
-#### 1. Analysis Scripts (`scripts/analysis/`)
-Scripts for analyzing system behavior, monitoring, and diagnostics.
-
-**Examples:**
-- Alert system performance analysis
-- Scheduler status checking
-- Log analysis and reporting
-- Data quality audits
-- System health checks
-
-**Characteristics:**
-- Read-only operations (no data modification)
-- Generate reports and insights
-- CLI-based with argument parsing
-- Can be run on production data safely
-
-#### 2. Maintenance Scripts (`scripts/maintenance/`)
-Scripts for routine maintenance, cleanup, and system upkeep.
-
-**Examples:**
-- Database constraint fixes
-- Data cleanup and archival
-- Index rebuilding
-- Cache clearing
-- Backup verification
-
-**Characteristics:**
-- May modify data or system state
-- Should have confirmation prompts for destructive operations
-- Often scheduled or run periodically
-- Should include logging and error handling
-
-#### 3. Migration Scripts (`scripts/migration/`)
-Scripts for one-time or periodic data migrations and schema updates.
-
-**Examples:**
-- Legacy data format conversions
-- Schema migrations not handled by ORM
-- Bulk data transformations
-- Historical data imports
-- Database version upgrades
-
-**Characteristics:**
-- Typically run once or infrequently
-- Should be idempotent when possible
-- Include rollback capabilities
-- Extensive logging and validation
-
-### Script Development Guidelines
-
-When creating new scripts:
-
-1. **Choose the Right Location**:
-   - Analysis scripts → `scripts/analysis/`
-   - Maintenance scripts → `scripts/maintenance/`
-   - Migration scripts → `scripts/migration/`
-
-2. **Script Template**:
-   ```python
-   #!/usr/bin/env python3
-   """
-   Brief description of what this script does.
-
-   Usage:
-       python scripts/category/script_name.py [options]
-
-   Examples:
-       python scripts/analysis/analyze_alerts.py --days 7
-   """
-
-   import sys
-   import os
-   from pathlib import Path
-   from datetime import datetime
-   import argparse
-
-   # Set UTF-8 encoding for Windows console
-   if sys.platform == 'win32':
-       import codecs
-       sys.stdout = codecs.getwriter('utf-8')(sys.stdout.buffer, 'strict')
-       sys.stderr = codecs.getwriter('utf-8')(sys.stderr.buffer, 'strict')
-
-   # Add project root to path
-   BASE_DIR = Path(__file__).resolve().parent.parent
-   sys.path.append(str(BASE_DIR))
-
-
-   def main():
-       """Main script logic."""
-       parser = argparse.ArgumentParser(description="Script description")
-       parser.add_argument('--option', type=str, help='Option description')
-       args = parser.parse_args()
-
-       # Script logic here
-       print(f"Script executed at {datetime.now()}")
-
-
-   if __name__ == "__main__":
-       main()
-   ```
-
-3. **Best Practices**:
-   - Use shebang (`#!/usr/bin/env python3`) for direct execution
-   - Include comprehensive docstrings
-   - Use argparse for CLI arguments
-   - Handle errors gracefully with try/except blocks
-   - Include progress indicators for long-running operations
-   - Log important actions and errors
-   - Use type hints for function signatures
-   - Make scripts executable: `chmod +x scripts/category/script_name.py`
-
-4. **Documentation Requirements**:
-   - Clear description at the top of the file
-   - Usage examples in docstring
-   - Inline comments for complex logic
-   - Document any prerequisites or dependencies
-   - Note any required environment variables or configuration
-
-5. **Safety Considerations**:
-   - For destructive operations, require explicit confirmation
-   - Include dry-run mode for testing (`--dry-run`)
-   - Validate inputs before processing
-   - Backup data before modifications
-   - Include rollback procedures for migrations
-
-### Common Script Patterns
-
-#### Progress Indicators
-```python
-from tqdm import tqdm
-
-def process_items(items: list):
-    """Process items with progress bar."""
-    for item in tqdm(items, desc="Processing"):
-        process_single_item(item)
-```
-
-#### Confirmation Prompts
-```python
-def confirm_action(message: str) -> bool:
-    """Prompt user for confirmation."""
-    response = input(f"{message} (yes/no): ").lower().strip()
-    return response in ['yes', 'y']
-
-# Usage
-if not confirm_action("This will delete old records. Continue?"):
-    print("Operation cancelled.")
-    sys.exit(0)
-```
-
-#### Dry Run Mode
-```python
-def delete_records(dry_run: bool = False):
-    """Delete records with dry-run support."""
-    if dry_run:
-        print("[DRY RUN] Would delete 100 records")
-    else:
-        print("Deleting 100 records...")
-        # Actual deletion logic
-```
+| Module | Purpose | Key exports |
+|--------|---------|-------------|
+| `apps/grpc/alert_service` | AlertService gRPC server | `main` |
+| `apps/grpc/price_service` | PriceService gRPC server | `main` |
+| `apps/grpc/discord_service` | DiscordConfigService gRPC server | `main` |
+| `apps/grpc/scheduler_service` | SchedulerService gRPC server | `main` |
+| `apps/scheduler` | Asynq worker + schedule loop | `cmd/worker`, `cmd/listqueue`, `cmd/resetqueue`, `cmd/migrate-alerts` |
+| `alert` | Evaluation orchestrator | `Checker`, `CheckAlerts()`, `PreWarmCache()`, `PriceCache` |
+| `expr` | Alert condition language | `ParseCondition()`, `ParseConditionList()`, `Evaluator`, `EvalConditionList()` |
+| `indicator` | Indicator registry | `Registry`, `NewDefaultRegistry()`, `OHLCV`, `Series`, `IndicatorFunc` |
+| `calendar` | Market hours / scheduling | `IsExchangeOpen()`, `ExchangeSchedules`, `GetNextDailyRunTime()`, `IsDSTActive()` |
+| `discord` | Discord delivery | `Router`, `Notifier`, `Accumulator`, `NewRouter()` |
+| `database` | sqlc query layer | `Queries` (+ generated query methods) |
+| `gen/go` | Generated protobuf/gRPC | (generated — do not edit) |
 
 ---
 
-## Coding Standards and Conventions
+## gRPC Services
 
-### Python Style Guide
+Each service is its own binary, listens on gRPC **:50051** inside its container
+(override with the `PORT` env var), and connects to Postgres via a `pgxpool`.
+Envoy fronts all four on **:8081** and routes by proto path prefix.
 
-1. **Follow PEP 8** with these specific preferences:
-   - Line length: 88 characters (Black formatter default)
-   - Use 4 spaces for indentation
-   - Use double quotes for strings (consistent with Black)
+| Service | Proto package | Envoy route prefix | Notes |
+|---------|---------------|--------------------|-------|
+| **AlertService** | `stockalert.alert.v1` | `/stockalert.alert.v1.AlertService/` | Alert CRUD, search (streaming), bulk ops, dashboard/audit analytics, portfolios, `EvaluateExchange` (sync eval + Discord). Depends on `alert.Checker`, `discord.Router/Accumulator`, FMP. |
+| **PriceService** | `stockalert.price.v1` | `/stockalert.price.v1.PriceService/` | Metadata, DB stats, stale scans, `UpdatePrices` (streaming progress), `RunScan`, ticker delete. Envoy timeout **600s** (long streams). |
+| **DiscordConfigService** | `stockalert.discord.v1` | `/stockalert.discord.v1.DiscordConfigService/` | Per-timeframe webhook config (hourly/daily/weekly), custom channels, routing resolution + test messages. |
+| **SchedulerService** | `stockalert.scheduler.v1` | `/stockalert.scheduler.v1.SchedulerService/` | `GetSchedulerStatus`, `GetExchangeSchedule`, `Start/StopScheduler`, `RunExchangeJob`, `ListQueueTasks`. Talks to Asynq (Redis) + Postgres. |
 
-2. **Type Hints**: Always use type hints for function signatures
-   ```python
-   def process_data(df: pd.DataFrame, column: str) -> pd.DataFrame:
-       """Process the dataframe and return filtered results."""
-       return df[df[column].notna()]
-   ```
-
-3. **Docstrings**: Use Google-style docstrings for all functions and classes
-   ```python
-   def calculate_metrics(data: list[float], threshold: float = 0.5) -> dict[str, float]:
-       """Calculate statistical metrics from the provided data.
-
-       Args:
-           data: A list of numerical values to analyze.
-           threshold: Minimum value threshold for filtering. Defaults to 0.5.
-
-       Returns:
-           A dictionary containing 'mean', 'median', and 'std' keys.
-
-       Raises:
-           ValueError: If data is empty or contains non-numeric values.
-       """
-       pass
-   ```
-
-4. **Import Organization**:
-   ```python
-   # Standard library imports
-   import os
-   from datetime import datetime
-   from typing import Optional, Union
-
-   # Third-party imports
-   import pandas as pd
-   import streamlit as st
-
-   # Local imports
-   from src.utils.data_processing import clean_data
-   from src.components.charts import render_chart
-   ```
-
-### Streamlit-Specific Conventions
-
-1. **Page Configuration**: Always set at the top of the main file
-   ```python
-   st.set_page_config(
-       page_title="App Title",
-       page_icon="🚀",
-       layout="wide",
-       initial_sidebar_state="expanded",
-       menu_items={
-           "Get Help": "https://docs.example.com",
-           "Report a bug": "https://github.com/user/repo/issues",
-           "About": "# App Description\nVersion 1.0.0"
-       }
-   )
-   ```
-
-2. **Session State Management**: Use structured patterns
-   ```python
-   # Initialize session state with defaults
-   def init_session_state():
-       """Initialize all session state variables with defaults."""
-       defaults = {
-           "user_data": None,
-           "current_page": "home",
-           "filters": {},
-           "is_authenticated": False,
-       }
-       for key, value in defaults.items():
-           if key not in st.session_state:
-               st.session_state[key] = value
-
-   # Call at app start
-   init_session_state()
-   ```
-
-3. **Caching Strategy**:
-   ```python
-   # For data that doesn't change often
-   @st.cache_data(ttl=3600)  # Cache for 1 hour
-   def load_data(file_path: str) -> pd.DataFrame:
-       """Load and cache data from file."""
-       return pd.read_csv(file_path)
-
-   # For resources like database connections
-   @st.cache_resource
-   def get_database_connection():
-       """Create and cache database connection."""
-       return create_engine(st.secrets["database"]["url"])
-   ```
-
-4. **Component Organization**: Create reusable components
-   ```python
-   # src/components/sidebar.py
-   def render_sidebar() -> dict:
-       """Render sidebar and return selected filter values."""
-       with st.sidebar:
-           st.header("Filters")
-           date_range = st.date_input("Date Range", value=[])
-           category = st.selectbox("Category", options=["All", "A", "B", "C"])
-           
-           return {
-               "date_range": date_range,
-               "category": category
-           }
-   ```
-
----
-
-## State Management Patterns
-
-### Callback Pattern for Forms
-```python
-def on_form_submit():
-    """Handle form submission."""
-    st.session_state.form_submitted = True
-    st.session_state.form_data = {
-        "name": st.session_state.input_name,
-        "email": st.session_state.input_email,
-    }
-
-with st.form("user_form"):
-    st.text_input("Name", key="input_name")
-    st.text_input("Email", key="input_email")
-    st.form_submit_button("Submit", on_click=on_form_submit)
-```
-
-### Navigation State Pattern
-```python
-def navigate_to(page: str):
-    """Navigate to a different page."""
-    st.session_state.current_page = page
-    st.rerun()
-
-# Usage in sidebar
-if st.sidebar.button("Go to Dashboard"):
-    navigate_to("dashboard")
-```
-
----
-
-## Error Handling
-
-### Standard Error Handling Pattern
-```python
-import logging
-from contextlib import contextmanager
-
-logger = logging.getLogger(__name__)
-
-@contextmanager
-def handle_errors(operation_name: str):
-    """Context manager for consistent error handling."""
-    try:
-        yield
-    except FileNotFoundError as e:
-        logger.error(f"{operation_name} failed: File not found - {e}")
-        st.error(f"❌ File not found. Please check the file path.")
-    except pd.errors.EmptyDataError:
-        logger.error(f"{operation_name} failed: Empty data")
-        st.warning("⚠️ The data source is empty.")
-    except Exception as e:
-        logger.exception(f"{operation_name} failed with unexpected error")
-        st.error(f"❌ An unexpected error occurred: {str(e)}")
-
-# Usage
-with handle_errors("Data loading"):
-    data = load_data("data.csv")
-    st.dataframe(data)
-```
-
-### User-Friendly Error Messages
-```python
-def display_error(error_type: str, details: str = ""):
-    """Display a user-friendly error message."""
-    error_messages = {
-        "auth": "🔐 Authentication failed. Please check your credentials.",
-        "network": "🌐 Network error. Please check your connection.",
-        "data": "📊 Data processing error. Please verify your input.",
-        "permission": "🚫 You don't have permission to perform this action.",
-    }
-    message = error_messages.get(error_type, "❌ An error occurred.")
-    if details:
-        message += f"\n\nDetails: {details}"
-    st.error(message)
-```
-
----
-
-## Performance Optimization
-
-### Data Loading Best Practices
-```python
-@st.cache_data(ttl=1800, show_spinner="Loading data...")
-def load_large_dataset(query: str) -> pd.DataFrame:
-    """Load large dataset with progress indication."""
-    # Use chunked reading for very large files
-    chunks = []
-    for chunk in pd.read_csv("large_file.csv", chunksize=10000):
-        chunks.append(chunk)
-    return pd.concat(chunks, ignore_index=True)
-```
-
-### Lazy Loading Pattern
-```python
-def render_dashboard():
-    """Render dashboard with lazy-loaded components."""
-    tab1, tab2, tab3 = st.tabs(["Overview", "Details", "Export"])
-    
-    with tab1:
-        # Load only what's needed for this tab
-        summary_data = load_summary_data()
-        render_summary_charts(summary_data)
-    
-    with tab2:
-        # Data loads only when tab is selected
-        if st.session_state.get("details_loaded") is None:
-            with st.spinner("Loading details..."):
-                st.session_state.details_loaded = load_detailed_data()
-        render_details(st.session_state.details_loaded)
-```
-
----
-
-## Security Guidelines
-
-### Secrets Management
-```python
-# Access secrets securely
-api_key = st.secrets["api"]["key"]
-db_url = st.secrets["database"]["url"]
-
-# Never do this:
-# api_key = "hardcoded_key_123"  # ❌ NEVER hardcode secrets
-```
-
-### Input Validation
-```python
-import re
-from typing import Optional
-
-def validate_email(email: str) -> Optional[str]:
-    """Validate email format and return cleaned email or None."""
-    pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
-    email = email.strip().lower()
-    if re.match(pattern, email):
-        return email
-    return None
-
-def sanitize_input(text: str, max_length: int = 1000) -> str:
-    """Sanitize user input text."""
-    # Remove potentially dangerous characters
-    text = text.strip()
-    text = re.sub(r'[<>]', '', text)
-    return text[:max_length]
-```
-
-### SQL Injection Prevention
-```python
-from sqlalchemy import text
-
-# Always use parameterized queries
-def get_user_data(user_id: int) -> pd.DataFrame:
-    """Fetch user data safely."""
-    query = text("SELECT * FROM users WHERE id = :user_id")
-    return pd.read_sql(query, engine, params={"user_id": user_id})
-```
-
----
-
-## Testing Guidelines
-
-### Unit Test Structure
-```python
-# tests/test_utils.py
-import pytest
-import pandas as pd
-from src.utils.data_processing import clean_data, calculate_metrics
-
-class TestDataProcessing:
-    """Tests for data processing utilities."""
-
-    @pytest.fixture
-    def sample_dataframe(self):
-        """Create sample dataframe for testing."""
-        return pd.DataFrame({
-            "name": ["Alice", "Bob", None, "Charlie"],
-            "value": [10, 20, 30, 40]
-        })
-
-    def test_clean_data_removes_nulls(self, sample_dataframe):
-        """Test that clean_data removes null values."""
-        result = clean_data(sample_dataframe, "name")
-        assert len(result) == 3
-        assert result["name"].isna().sum() == 0
-
-    def test_calculate_metrics_returns_expected_keys(self):
-        """Test that calculate_metrics returns all expected keys."""
-        data = [1, 2, 3, 4, 5]
-        result = calculate_metrics(data)
-        assert "mean" in result
-        assert "median" in result
-        assert "std" in result
-```
-
-### Running Tests
+**Verifying gRPC directly** (Envoy has no server reflection — pass the proto):
 ```bash
-# Run all tests
-pytest tests/ -v
-
-# Run with coverage
-pytest tests/ --cov=src --cov-report=html
-
-# Run specific test file
-pytest tests/test_utils.py -v
+grpcurl -import-path proto -proto scheduler/v1/scheduler.proto \
+  -plaintext localhost:8081 \
+  stockalert.scheduler.v1.SchedulerService/GetSchedulerStatus
 ```
 
 ---
 
-## Deployment Checklist
+## The Asynq Worker (`apps/scheduler`)
 
-### Pre-Deployment
-- [ ] All tests passing
-- [ ] No hardcoded secrets or credentials
-- [ ] `requirements.txt` is up to date
-- [ ] `.gitignore` includes sensitive files
-- [ ] Error handling covers edge cases
-- [ ] Performance tested with expected data volumes
-- [ ] Mobile responsiveness verified (if applicable)
+The recurring engine, separate from the gRPC services:
+- A **schedule loop** enqueues `task:daily`, `task:weekly`, `task:hourly` with
+  DST-correct `ProcessAt` times (dedup window ~12h daily/weekly, ~1h hourly).
+- Handlers fetch prices from **FMP**, upsert to Postgres, run `alert.Checker`,
+  and route triggered alerts to Discord via the accumulator.
+- **Scheduling rule (by design):** daily/weekly runs fire at the exchange's
+  **real session close + 40 minutes** (e.g. NYSE 4:40 PM ET) to allow data to
+  settle. See `calendar.GetNextDailyRunTime`.
+- The Go `calendar` package **hand-rolls** its market schedule (close times, DST,
+  weekend skips). It is *not* holiday-aware — there is no `exchange_calendars`
+  dependency (that was the old Python stack).
 
-### Streamlit Cloud Deployment
-```toml
-# .streamlit/config.toml
-[server]
-headless = true
-port = 8501
-enableCORS = false
+CLI helpers: `go run ./apps/scheduler/cmd/listqueue` (inspect), `.../resetqueue`
+(purge).
 
-[browser]
-gatherUsageStats = false
+---
 
-[theme]
-primaryColor = "#FF6B6B"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F0F2F6"
-textColor = "#262730"
-font = "sans serif"
+## Front-End (`apps/ui/web`)
+
+Next.js 16 App Router. Pages live in `app/<route>/page.tsx` with route-local
+`_components/`. Shared UI in `components/` (shadcn/ui in `components/ui/`).
+
+**Data flow (one direction, server-side gRPC):**
+```
+Client component ("use client")
+  → TanStack Query hook (lib/hooks/use*.ts)
+    → Server Action ("use server", actions/*.ts)
+      → nice-grpc client (lib/grpc/channel.ts)
+        → Envoy (GRPC_ENDPOINT, default 127.0.0.1:8081)
+          → Go gRPC service
 ```
 
-### Environment Variables
+- **gRPC clients are server-only** (`lib/grpc/channel.ts`): `alertClient`,
+  `priceClient`, `discordClient`, `schedulerClient`. The browser never speaks
+  gRPC directly — Server Actions are the boundary. Endpoint comes from
+  `process.env.GRPC_ENDPOINT` (default `127.0.0.1:8081`).
+- **Proto types** are imported from `gen/ts` (alias `@gen`, configured in
+  `next.config.ts` `turbopack.resolveAlias`).
+- **Serialization rule:** convert protobuf types before returning from a Server
+  Action — `Timestamp` → `.toISOString()`, `int64` → `Number(...)`, messages →
+  plain `*Data` objects. Keep proto types out of client components.
+- State: Jotai atoms (`lib/store/`) + TanStack Query hooks (`lib/hooks/`).
+
+Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
+`/delete`), `/portfolios`, `/discord/{hourly,daily,weekly,custom}`, `/scanner`,
+`/price-database`, `/database/stock`, `/scheduler`.
+
+---
+
+## Data Layer
+
+### PostgreSQL (sqlc + pgx)
+- Connection string via `DATABASE_URL`; pool created with `pgxpool.New`.
+- **Schema source of truth:** `database/sql/schema.sql`. Queries in
+  `database/sql/queries/*.sql`. Numbered DDL in `database/sql/migrations/`.
+- `database/generated/` is **sqlc output — do not edit by hand**. Regenerate:
+  ```bash
+  cd database && sqlc generate
+  ```
+- `db/postgres_schema.sql` is the bootstrap schema Docker loads on first
+  Postgres start.
+- Notable tables: `alerts`, `alert_audits`, `daily_prices`, `weekly_prices`,
+  `hourly_prices`, `continuous_prices`, `stock_metadata`, `futures_metadata`,
+  `portfolios`, `portfolio_stocks`, `portfolio_pairs`, and `app_documents`
+  (JSON blobs for Discord routing config + scheduler status).
+- Local Postgres is `user=stockalertapp`, `db=stockalertapp`, host port **5433**.
+- A full data snapshot lives in `db_snapshot/stockalert_full.dump` (Git LFS) with
+  restore instructions in `db_snapshot/README.md`.
+
+### Redis (Asynq)
+- Job queue only. Address via `REDIS_ADDR` (`redis:6379` in compose; host **6378**).
+
+### Discord routing
+- `discord.Router` loads `discord_channels_config` from `app_documents` at
+  startup and caches `stock_metadata`, mapping ticker/timeframe/economy →
+  webhook URL. Embeds are batched (≤10/message) and rate-limited (~2s/webhook).
+
+---
+
+## Code Generation (proto-first)
+
+The protobuf files in `proto/` are the API contract. After editing any `.proto`:
+
 ```bash
-# .env.example (commit this)
-DATABASE_URL=postgresql://user:password@localhost:5432/dbname
-API_KEY=your_api_key_here
-DEBUG=false
+buf generate
+```
 
-# .env (DO NOT commit)
-DATABASE_URL=postgresql://actual_user:actual_password@production:5432/proddb
-API_KEY=actual_api_key_12345
-DEBUG=false
+This writes Go stubs to `gen/go/` and TypeScript stubs to `gen/ts/` per
+`buf.gen.yaml` (plugins: `protoc-gen-go`, remote `grpc/go`, local
+`protoc-gen-ts_proto` → nice-grpc-compatible).
+
+**Windows quirk:** `protoc-gen-ts_proto` is provided by the UI's node_modules.
+Ensure it's installed (`pnpm install`) and on `PATH` before generating:
+```powershell
+$env:PATH = "$(Resolve-Path apps\ui\web\node_modules\.bin);$env:PATH"
+buf generate
+```
+After regenerating, rebuild the affected Go service / restart the UI. Never edit
+files under `gen/` by hand.
+
+---
+
+## Local Development
+
+**Canonical full stack** (closest to production):
+```bash
+cp .env.example .env          # set POSTGRES_PASSWORD, FMP_API_KEY, Discord webhooks
+docker compose up --build -d
+# UI:    http://localhost:8501
+# Envoy: localhost:8081
+docker compose logs -f worker
+```
+
+**Infra-only + run a service from source:**
+```bash
+docker compose up postgres redis envoy -d
+# Run a single gRPC service against local infra (override PORT to avoid clashes
+# if running more than one on the host — each defaults to 50051):
+cd apps/grpc/alert_service
+DATABASE_URL=postgresql://stockalertapp:<pw>@localhost:5433/stockalertapp \
+  PORT=50051 go run .
+```
+
+**Front-end dev server (hot reload):**
+```bash
+cd apps/ui/web
+pnpm install
+GRPC_ENDPOINT=127.0.0.1:8081 pnpm dev   # http://localhost:3000
 ```
 
 ---
 
-## Common Patterns and Solutions
+## Ports Reference
 
-### Multi-Page Navigation
-```python
-# app.py - Main entry point
-import streamlit as st
-
-# Define pages
-pages = {
-    "Home": "pages/home.py",
-    "Dashboard": "pages/dashboard.py",
-    "Settings": "pages/settings.py",
-}
-
-# Sidebar navigation
-selected_page = st.sidebar.radio("Navigation", list(pages.keys()))
-
-# This is handled automatically by Streamlit's pages/ folder convention
-```
-
-### Data Upload and Processing
-```python
-def handle_file_upload() -> Optional[pd.DataFrame]:
-    """Handle file upload with validation."""
-    uploaded_file = st.file_uploader(
-        "Upload your data",
-        type=["csv", "xlsx", "json"],
-        help="Supported formats: CSV, Excel, JSON"
-    )
-    
-    if uploaded_file is None:
-        return None
-    
-    try:
-        if uploaded_file.name.endswith(".csv"):
-            df = pd.read_csv(uploaded_file)
-        elif uploaded_file.name.endswith(".xlsx"):
-            df = pd.read_excel(uploaded_file)
-        elif uploaded_file.name.endswith(".json"):
-            df = pd.read_json(uploaded_file)
-        
-        st.success(f"✅ Loaded {len(df)} rows from {uploaded_file.name}")
-        return df
-        
-    except Exception as e:
-        st.error(f"❌ Error reading file: {str(e)}")
-        return None
-```
-
-### Authentication Pattern
-```python
-def check_authentication() -> bool:
-    """Check if user is authenticated."""
-    if st.session_state.get("authenticated"):
-        return True
-    
-    with st.form("login_form"):
-        st.subheader("🔐 Login")
-        username = st.text_input("Username")
-        password = st.text_input("Password", type="password")
-        submitted = st.form_submit_button("Login")
-        
-        if submitted:
-            if authenticate_user(username, password):
-                st.session_state.authenticated = True
-                st.session_state.username = username
-                st.rerun()
-            else:
-                st.error("Invalid credentials")
-    
-    return False
-
-# Usage in main app
-if not check_authentication():
-    st.stop()
-
-# Rest of the app (only runs if authenticated)
-st.write(f"Welcome, {st.session_state.username}!")
-```
-
-### Progress Indicators
-```python
-def process_with_progress(items: list) -> list:
-    """Process items with progress bar."""
-    results = []
-    progress_bar = st.progress(0)
-    status_text = st.empty()
-    
-    for i, item in enumerate(items):
-        status_text.text(f"Processing item {i + 1} of {len(items)}...")
-        result = process_item(item)
-        results.append(result)
-        progress_bar.progress((i + 1) / len(items))
-    
-    status_text.text("✅ Processing complete!")
-    return results
-```
+| Service | Container port | Host port | In-cluster address |
+|---------|----------------|-----------|--------------------|
+| Next.js UI | 3000 | **8501** | `web:3000` |
+| Envoy (gRPC-Web) | 8081 | **8081** | `envoy:8081` |
+| PostgreSQL | 5432 | **5433** | `postgres:5432` |
+| Redis | 6379 | **6378** | `redis:6379` |
+| Each gRPC service | 50051 | (not published) | `<service>:50051` |
 
 ---
 
-## Debugging Tips
+## Key Environment Variables
 
-### Enable Debug Mode
-```python
-import streamlit as st
-import logging
+| Variable | Used by | Notes |
+|----------|---------|-------|
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | postgres, services | default user/db `stockalertapp` |
+| `DATABASE_URL` | all services + worker | full Postgres DSN |
+| `REDIS_ADDR` | scheduler_service, worker | `redis:6379` (compose) |
+| `GRPC_ENDPOINT` | UI (server) | default `127.0.0.1:8081` (Envoy) |
+| `FMP_API_KEY` | price/alert services, worker | required for any price fetch |
+| `PORT` | gRPC services | gRPC listen port (default 50051) |
+| `SCHEDULER_CONCURRENCY`, `SCHEDULER_JOB_TIMEOUT`, `SCHEDULER_FMP_*_CONCURRENCY` | worker | tuning |
+| `DISCORD_SEND_ENABLED`, `DISCORD_ENVIRONMENT`, `DISCORD_WEBHOOK_{DAILY,WEEKLY,HOURLY}` | worker | sending + status pings |
 
-# Set up logging
-logging.basicConfig(level=logging.DEBUG)
-logger = logging.getLogger(__name__)
-
-# Debug session state
-if st.secrets.get("debug", False):
-    with st.expander("🔧 Debug: Session State"):
-        st.json(dict(st.session_state))
-```
-
-### Common Issues and Solutions
-
-| Issue | Cause | Solution |
-|-------|-------|----------|
-| Widget state reset | Missing unique keys | Add `key` parameter to all widgets |
-| Slow performance | Uncached data operations | Use `@st.cache_data` or `@st.cache_resource` |
-| Memory issues | Large dataframes in session state | Store file paths instead, load on demand |
-| Duplicate content | Missing `st.rerun()` | Add rerun after state changes |
+Secrets belong in `.env` (gitignored) — never hard-code them.
 
 ---
 
-## AI Assistant Guidelines
+## Deployment
 
-When assisting with this Streamlit project:
+Deployment targets a **Vultr** server (`/opt/stockalert`) via Docker Compose.
 
-1. **Always consider Streamlit's execution model**: Code runs top-to-bottom on every interaction; use session state for persistence.
+- **Auto-deploy on push to `main`.** `.github/workflows/deploy.yml` triggers on
+  **`push` to `main`** *and* `workflow_dispatch`. **Merging or pushing to `main`
+  redeploys production** — don't merge unless you mean to deploy. A
+  `concurrency: {group, cancel-in-progress: false}` guard serializes runs so
+  overlapping deploys queue instead of colliding.
+- **Flow:** a `test` job (`uv sync --frozen` + `uv run pytest tests/unit`, skip
+  with the `skip_tests` input) gates a `deploy` job that tars the repo, `scp`s it
+  to the server, then **builds images first and only recreates changed containers**
+  (`docker-compose build` → `docker-compose up -d --remove-orphans`, **no `down`**).
+  A failing build therefore leaves the running containers serving — no outage.
+- **Manual scripts:** `deploy/deploy-docker.sh` (Linux) / `deploy/deploy-docker.ps1`
+  (Windows) do an equivalent package → scp → rebuild flow.
+- Other workflows: `sync-db-to-vultr.yml` (restore DB snapshot via Git LFS),
+  `verify-discord-vultr.yml`.
 
-2. **Prefer built-in Streamlit components**: Use native widgets before reaching for custom solutions.
-
-3. **Follow the established patterns**: Match existing code style, component structure, and naming conventions in the project.
-
-4. **Scripts directory organization**: When creating utility or operational scripts, always place them in the appropriate `scripts/` subdirectory:
-   - Analysis/monitoring scripts → `scripts/analysis/`
-   - Maintenance/cleanup scripts → `scripts/maintenance/`
-   - Migration/data conversion scripts → `scripts/migration/`
-   - Never place operational scripts in the project root
-
-5. **Consider performance**: Suggest caching strategies for data operations and avoid unnecessary reruns.
-
-6. **Security first**: Never suggest hardcoding secrets; always use `st.secrets` or environment variables.
-
-7. **Test suggestions**: Provide testable code with clear input/output expectations.
-
-8. **Explain trade-offs**: When suggesting alternatives, explain the pros and cons of each approach.
-
-9. **Incremental improvements**: Suggest small, focused changes rather than large rewrites unless explicitly requested.
+> ⚠️ **Before merging the Python-removal to `main`:** the `deploy.yml` `test` job
+> still runs `uv sync --frozen` + `uv run pytest tests/unit`. Once `pyproject.toml`,
+> `uv.lock`, and `tests/` are gone, that gate fails — and because the workflow
+> auto-deploys on push to `main`, the merge would trigger a failing deploy. Update
+> the `test` job to Go/JS (`go test ./...`, `pnpm -r lint/build`) or remove it
+> first. (Note: as of this writing the auto-deploy + build-first deploy live on
+> `main`; older feature branches may still carry the manual `workflow_dispatch`-only
+> + `down && up --build` version.)
 
 ---
 
-## Quick Reference
+## Coding Conventions
 
-### Essential Streamlit Commands
-```python
-# Display
-st.write()           # Universal display
-st.markdown()        # Markdown text
-st.dataframe()       # Interactive table
-st.table()           # Static table
-st.metric()          # KPI display
-st.json()            # JSON viewer
+### Go
+- Standard `gofmt`/`goimports`; package-per-directory; small focused packages.
+- Services own a `pgxpool` and the generated `database.Queries`; pass `context`
+  through. Don't open ad-hoc DB connections.
+- Business logic lives in the shared libs (`alert`, `expr`, `indicator`,
+  `calendar`, `discord`); gRPC handlers stay thin (decode → call lib → encode).
+- Never edit `gen/go` or `database/generated` — regenerate instead.
 
-# Input
-st.text_input()      # Text field
-st.number_input()    # Number field
-st.selectbox()       # Dropdown
-st.multiselect()     # Multi-select
-st.slider()          # Slider
-st.file_uploader()   # File upload
-st.button()          # Button
-st.form()            # Form container
+### TypeScript / Next.js
+- App Router only. Pages server-render; data goes through Server Actions, not
+  direct client fetches to gRPC.
+- All gRPC access funnels through `lib/grpc/channel.ts`. Convert proto types to
+  plain serializable objects at the Server Action boundary.
+- Use the existing shadcn/ui primitives in `components/ui` before adding new UI
+  libs. State via Jotai + TanStack Query as already established.
+- pnpm (workspace-aware); run scripts from `apps/ui/web` or root `pnpm -r`.
 
-# Layout
-st.columns()         # Side-by-side columns
-st.tabs()            # Tabbed interface
-st.expander()        # Collapsible section
-st.sidebar           # Sidebar container
-st.container()       # Generic container
+### Protobuf
+- `proto/` is the contract. Change proto → `buf generate` → update both Go and TS
+  callers in the same change. Keep `buf lint` clean.
 
-# State & Control
-st.session_state     # Persistent state
-st.rerun()           # Trigger rerun
-st.stop()            # Stop execution
-st.cache_data()      # Cache data
-st.cache_resource()  # Cache resources
-```
+---
+
+## Common Commands
+
+| Command | Purpose |
+|---------|---------|
+| `docker compose up --build -d` | Start the whole stack (UI on :8501) |
+| `docker compose up postgres redis envoy -d` | Infra only for local service dev |
+| `docker compose logs -f worker` | Tail the scheduler worker |
+| `buf generate` | Regenerate Go + TS from `proto/` |
+| `cd database && sqlc generate` | Regenerate the Go DB query layer |
+| `go test ./...` | Run Go tests across the workspace |
+| `go run ./apps/scheduler/cmd/listqueue` | Inspect the Asynq queue |
+| `go run ./apps/scheduler/cmd/resetqueue` | Purge the Asynq queue |
+| `cd apps/ui/web && pnpm dev` | Front-end dev server (:3000) |
+| `pnpm -r build` / `pnpm -r lint` | Build / lint all JS workspaces |
+| `grpcurl -import-path proto -proto <svc>.proto -plaintext localhost:8081 …` | Call a gRPC method through Envoy |
 
 ---
 
@@ -832,9 +402,10 @@ st.cache_resource()  # Cache resources
 
 | Version | Date | Changes |
 |---------|------|---------|
-| 1.1.0 | 2026-01-31 | Added Scripts Directory Organization section with subdirectory structure and guidelines |
-| 1.0.0 | Initial | Initial Claude.md creation |
+| 2.0.0 | 2026-06-17 | Rewritten for the Go microservices + Next.js stack (Streamlit/Python stack removed) |
+| 1.1.0 | 2026-01-31 | (legacy) Scripts directory organization |
+| 1.0.0 | Initial | (legacy) Initial Streamlit Claude.md |
 
 ---
 
-*This document should be updated as the project evolves. Keep it in sync with actual project practices.*
+*Keep this in sync with the codebase as it evolves.*
