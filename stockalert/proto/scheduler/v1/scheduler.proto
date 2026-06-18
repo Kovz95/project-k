@@ -188,6 +188,10 @@ message ExchangeHoursRow {
   bool is_open = 8;          // whether the market is open right now
   bool supported = 9;        // false = no calendar/session data for this exchange
   int64 stock_count = 10;    // number of stocks on this exchange in stock_metadata
+  // next_open_unix: Unix seconds of the exchange's next regular-session open,
+  // skipping weekends/holidays (DST-correct). 0 when the market is open right now
+  // or the exchange is unsupported. The UI counts down to this instant.
+  int64 next_open_unix = 11;
 }
 
 message ListExchangeHoursResponse {

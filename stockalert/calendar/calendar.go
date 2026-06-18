@@ -443,6 +443,41 @@ func GetNextWeeklyRunTime(exchange string, ref time.Time) time.Time {
 	return run
 }
 
+// GetNextOpen returns the next regular-session open instant (UTC) strictly after
+// ref for the exchange, computed in the exchange's own timezone (DST-correct) and
+// skipping weekends and holidays. The session open is constant per exchange
+// (unlike closes, there is no "early open" on half-day sessions). Returns the zero
+// time.Time when the exchange has no generated session data.
+//
+// Note: if the exchange is currently open, this returns the open of the *next*
+// session, not the current one. Callers that want a "time until open" figure
+// should treat an already-open exchange as "open now" rather than counting down.
+func GetNextOpen(exchange string, ref time.Time) time.Time {
+	openSpec, ok := RegularSessionOpen[exchange]
+	if !ok {
+		return time.Time{}
+	}
+	// The IANA timezone is carried on the close spec (open uses the same zone).
+	closeSpec, ok := RegularSessionClose[exchange]
+	if !ok {
+		return time.Time{}
+	}
+	loc, err := time.LoadLocation(closeSpec.TZ)
+	if err != nil {
+		return time.Time{}
+	}
+
+	// Work in the exchange's local time. Start on the next trading day (skipping
+	// weekends AND holidays), then advance until the open instant is after ref.
+	candidate := nextTradingDayOnOrAfter(exchange, ref.In(loc))
+	open := time.Date(candidate.Year(), candidate.Month(), candidate.Day(), openSpec.H, openSpec.M, 0, 0, loc)
+	if !open.After(ref) {
+		candidate = nextTradingDayOnOrAfter(exchange, candidate.AddDate(0, 0, 1))
+		open = time.Date(candidate.Year(), candidate.Month(), candidate.Day(), openSpec.H, openSpec.M, 0, 0, loc)
+	}
+	return open.UTC()
+}
+
 // ExpectedLastTradingDate returns the calendar date (as UTC midnight) of the most recent trading day
 // that has closed for the exchange (i.e. we expect daily data to be available for this date).
 // Uses the same close+40min convention as GetNextDailyRunTime.
