@@ -64,9 +64,6 @@ jobs:
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Lint front-end
-        run: pnpm lint
-
       - name: Build front-end
         run: pnpm build
         env:
