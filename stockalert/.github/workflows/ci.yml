@@ -1,0 +1,67 @@
+name: CI
+
+# Pre-merge gate: runs the same Go + front-end checks as the deploy workflow's
+# `test` job, but on pull requests so PRs get visible, watchable checks before
+# anything reaches `main` (where a push auto-deploys).
+on:
+  pull_request:
+    branches: [main]
+
+# Cancel superseded runs for the same PR to save CI minutes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go build & test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+
+      - name: Build & test all workspace modules
+        run: |
+          set -euo pipefail
+          # Iterate the modules listed in go.work so this stays in sync with the
+          # workspace without hard-coding paths.
+          for dir in $(go work edit -json | jq -r '.Use[].DiskPath'); do
+            echo "::group::go build/test $dir"
+            ( cd "$dir" && go build ./... && go test ./... )
+            echo "::endgroup::"
+          done
+
+  web:
+    name: Front-end lint & build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Build
+        run: pnpm build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
