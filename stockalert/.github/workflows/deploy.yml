@@ -1,6 +1,8 @@
 name: Deploy to Vultr
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       skip_tests:
@@ -13,8 +15,11 @@ on:
         required: false
         type: string
 
-env:
-  PYTHON_VERSION: "3.13"
+# Serialize deploys: a new run waits for an in-progress one to finish rather than
+# colliding on the server (the deploy builds images first, then `up -d` to recreate).
+concurrency:
+  group: deploy-vultr
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -26,21 +31,46 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v4
+      # --- Go: build + test every module in the workspace ---
+      - name: Set up Go
+        uses: actions/setup-go@v5
         with:
-          version: "latest"
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
 
-      - name: Set up Python
-        run: uv python install ${{ env.PYTHON_VERSION }}
+      - name: Go build & test (all workspace modules)
+        run: |
+          set -euo pipefail
+          # Iterate the modules listed in go.work so this stays in sync with the
+          # workspace without hard-coding paths.
+          for dir in $(go work edit -json | jq -r '.Use[].DiskPath'); do
+            echo "::group::go build/test $dir"
+            ( cd "$dir" && go build ./... && go test ./... )
+            echo "::endgroup::"
+          done
 
-      - name: Install dependencies
-        run: uv sync --frozen
+      # --- Front-end: install, lint, build (Next.js build also type-checks) ---
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
 
-      - name: Run unit tests
-        run: uv run pytest tests/unit -v --tb=short
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint front-end
+        run: pnpm lint
+
+      - name: Build front-end
+        run: pnpm build
         env:
-          ENVIRONMENT: development
+          NEXT_TELEMETRY_DISABLED: "1"
 
   deploy:
     name: Deploy to Server
@@ -113,11 +143,22 @@ jobs:
             ${{ secrets.SSH_USER }}@${{ secrets.SERVER_HOST }} \
             "docker system prune -af 2>/dev/null || true"
 
-      - name: Build and start Docker containers
+      - name: Build Docker images
         run: |
+          # Build FIRST. If any image fails to build, this step fails and the
+          # recreate step below never runs, so the currently-running containers
+          # are left serving traffic (no down-then-broken-build outage).
           sshpass -e ssh -o StrictHostKeyChecking=no \
             ${{ secrets.SSH_USER }}@${{ secrets.SERVER_HOST }} \
-            "cd ${{ secrets.DEPLOY_PATH }} && docker-compose down && docker-compose up -d --build"
+            "cd ${{ secrets.DEPLOY_PATH }} && docker-compose build"
+
+      - name: Recreate containers with new images
+        run: |
+          # Only reached when the build succeeded. `up -d` recreates just the
+          # services whose image/config changed, in place — no full-stack `down`.
+          sshpass -e ssh -o StrictHostKeyChecking=no \
+            ${{ secrets.SSH_USER }}@${{ secrets.SERVER_HOST }} \
+            "cd ${{ secrets.DEPLOY_PATH }} && docker-compose up -d --remove-orphans"
 
       - name: Check container status
         run: |
