@@ -2,7 +2,7 @@
 
 ## What This Service Is
 
-The scheduler is an **Asynq-based Go worker** that processes stock market price updates and alert evaluations across 49 global exchanges. It runs three task types (`task:daily`, `task:weekly`, `task:hourly`) and a **schedule loop** that enqueues those tasks every 15 minutes with DST-correct timing.
+The scheduler is an **Asynq-based Go worker** that processes stock market price updates and alert evaluations across 50 global exchanges. It runs three task types (`task:daily`, `task:weekly`, `task:hourly`) and a **schedule loop** that enqueues those tasks every 15 minutes with DST-correct timing.
 
 This is the Go port of the original Python scheduler, using Asynq for task queuing and go-talib for indicator computation.
 
@@ -71,7 +71,7 @@ The main binary that starts everything:
 
 ### `cmd/listqueue/main.go` — Queue Inspection
 
-Prints a table of scheduled, pending, and active tasks. Useful for verifying task state without Asynqmon. Uses page size 500 to show all ~147 tasks (49 exchanges x 3 timeframes).
+Prints a table of scheduled, pending, and active tasks. Useful for verifying task state without Asynqmon. Uses page size 500 to show all ~150 tasks (50 exchanges x 3 timeframes).
 
 ### `cmd/resetqueue/main.go` — Queue Reset
 
@@ -379,9 +379,9 @@ asynq dash --redis-addr=localhost:6379
 
 | Metric | Value |
 |---|---|
-| Exchanges supported | 49 |
+| Exchanges supported | 50 |
 | Indicators available | 60+ |
-| Tasks per 15-min cycle | ~147 (49 daily + 49 weekly + 49 hourly) |
+| Tasks per 15-min cycle | ~150 (50 daily + 50 weekly + 50 hourly) |
 | FMP rate limit | ~5 req/s (~300/min) at default 200ms interval |
 | Discord rate limit | 2s min interval per webhook (~30 req/min) |
 | Hourly upsert chunk size | 10,000 rows per bulk upsert |

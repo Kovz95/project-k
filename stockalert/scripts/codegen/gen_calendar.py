@@ -44,6 +44,7 @@ INTERNAL_TO_MIC: dict[str, str] = {
     "WARSAW": "XWAR", "PRAGUE": "XPRA", "BUDAPEST": "XBUD", "ATHENS": "ASEX",
     "ISTANBUL": "XIST", "JSE": "XJSE", "TOKYO": "XTKS", "HONG KONG": "XHKG",
     "SINGAPORE": "XSES", "ASX": "XASX", "TAIWAN": "XTAI", "NSE INDIA": "XBOM",
+    "KOREA": "XKRX",
     "INDONESIA": "XIDX", "THAILAND": "XBKK", "MALAYSIA": "XKLS", "BSE INDIA": "XBOM",
 }
 

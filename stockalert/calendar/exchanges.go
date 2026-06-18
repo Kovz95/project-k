@@ -72,6 +72,7 @@ const (
 	ExchangeASX            = "ASX"
 	ExchangeTaiwan         = "TAIWAN"
 	ExchangeNSEIndia       = "NSE INDIA"
+	ExchangeKorea          = "KOREA"
 	ExchangeIndonesia      = "INDONESIA"
 	ExchangeThailand       = "THAILAND"
 	ExchangeMalaysia       = "MALAYSIA"
@@ -357,6 +358,14 @@ var ExchangeSchedules = map[string]ExchangeSchedule{
 		Notes: "5:20 AM EST / 6:20 AM EDT",
 		DayOffset: -1,
 	},
+	ExchangeKorea: {
+		ESTCloseHour: 2, ESTCloseMinute: 45,
+		EDTCloseHour: 3, EDTCloseMinute: 45,
+		Name: "Korea Exchange (KRX)",
+		Notes: "2:10 AM EST / 3:10 AM EDT (KOSPI + KOSDAQ, 09:00-15:30 KST; Korea doesn't observe DST)",
+		Timezone: "Asia/Seoul",
+		DayOffset: -1,
+	},
 	ExchangeIndonesia: {
 		ESTCloseHour: 4, ESTCloseMinute: 40,
 		EDTCloseHour: 5, EDTCloseMinute: 40,
@@ -468,6 +477,7 @@ var ExchangeTimezones = map[string]string{
 	ExchangeBudapest:           "Europe/Budapest",
 	ExchangeBucharestSpot:      "Europe/Bucharest",
 	ExchangeColombia:           "America/Bogota",
+	ExchangeKorea:              "Asia/Seoul",
 	ExchangeBulgaria:           "Europe/Sofia",
 	ExchangeLjubljana:          "Europe/Ljubljana",
 	ExchangeSpotlight:          "Europe/Stockholm",
@@ -525,6 +535,7 @@ var HourlyAlignment = map[string]string{
 	ExchangeIstanbul:           "hour",
 	ExchangeTokyo:              "hour",
 	ExchangeTaiwan:             "hour",
+	ExchangeKorea:              "hour",
 	ExchangeASX:                "hour",
 	ExchangeSingapore:          "hour",
 	ExchangeMalaysia:           "hour",

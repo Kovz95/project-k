@@ -44,6 +44,7 @@ var RegularSessionClose = map[string]localClose{
 	"ASX":                   {"Australia/Sydney", 16, 0},               // exchange_calendars XASX
 	"TAIWAN":                {"Asia/Taipei", 13, 30},                   // exchange_calendars XTAI
 	"NSE INDIA":             {"Asia/Kolkata", 15, 30},                  // exchange_calendars XBOM
+	"KOREA":                 {"Asia/Seoul", 15, 30},                    // exchange_calendars XKRX
 	"INDONESIA":             {"Asia/Jakarta", 15, 50},                  // exchange_calendars XIDX
 	"THAILAND":              {"Asia/Bangkok", 16, 30},                  // exchange_calendars XBKK
 	"MALAYSIA":              {"Asia/Kuala_Lumpur", 17, 0},              // exchange_calendars XKLS
@@ -99,6 +100,7 @@ var RegularSessionOpen = map[string]clockHM{
 	"ASX":                   {10, 0}, // exchange_calendars XASX
 	"TAIWAN":                {9, 0},  // exchange_calendars XTAI
 	"NSE INDIA":             {9, 15}, // exchange_calendars XBOM
+	"KOREA":                 {9, 0},  // exchange_calendars XKRX
 	"INDONESIA":             {9, 0},  // exchange_calendars XIDX
 	"THAILAND":              {10, 0}, // exchange_calendars XBKK
 	"MALAYSIA":              {9, 0},  // exchange_calendars XKLS

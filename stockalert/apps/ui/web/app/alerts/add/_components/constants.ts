@@ -42,6 +42,7 @@ export const EXCHANGES = [
   "SIX SWISS",
   "TOKYO",
   "TAIWAN",
+  "KOREA",
   "HONG KONG",
   "SINGAPORE",
   "MALAYSIA",
