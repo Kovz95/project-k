@@ -310,6 +310,40 @@ func TestGetNextDailyRunTime(t *testing.T) {
 	}
 }
 
+func TestGetNextOpen(t *testing.T) {
+	// helper: assert the open lands on the expected ET calendar date at 9:30 ET.
+	wantOpen := func(t *testing.T, name string, got time.Time, y int, mo time.Month, d int) {
+		t.Helper()
+		et := got.In(eastern)
+		if et.Year() != y || et.Month() != mo || et.Day() != d || et.Hour() != 9 || et.Minute() != 30 {
+			t.Errorf("%s: got %s ET, want %04d-%02d-%02d 09:30 ET", name, et.Format("2006-01-02 15:04"), y, mo, d)
+		}
+	}
+
+	// Tuesday 7 AM ET (before the 9:30 open) -> open is later the SAME day.
+	tueBeforeOpen := time.Date(2025, 1, 7, 12, 0, 0, 0, time.UTC) // 7 AM ET
+	wantOpen(t, "before open", GetNextOpen(ExchangeNYSE, tueBeforeOpen), 2025, 1, 7)
+
+	// Tuesday 10 AM ET (already open) -> next open is the NEXT trading day.
+	tueDuringSession := time.Date(2025, 1, 7, 15, 0, 0, 0, time.UTC) // 10 AM ET
+	wantOpen(t, "during session", GetNextOpen(ExchangeNYSE, tueDuringSession), 2025, 1, 8)
+
+	// Friday 6 PM ET -> skip the weekend, next open is Monday.
+	friAfterClose := time.Date(2025, 1, 10, 23, 0, 0, 0, time.UTC) // 6 PM ET
+	wantOpen(t, "weekend skip", GetNextOpen(ExchangeNYSE, friAfterClose), 2025, 1, 13)
+
+	// Wed Dec 31 2025 11 AM ET (after open) -> skip the Thu Jan 1 2026 (New Year)
+	// holiday, next open is Friday Jan 2 2026. (Generated holiday data is
+	// forward-looking, so this uses 2026 dates that exist in holidays_generated.go.)
+	nyeDuringSession := time.Date(2025, 12, 31, 16, 0, 0, 0, time.UTC) // 11 AM ET
+	wantOpen(t, "holiday skip", GetNextOpen(ExchangeNYSE, nyeDuringSession), 2026, 1, 2)
+
+	// Unsupported exchange -> zero time.
+	if got := GetNextOpen("NOT_A_REAL_EXCHANGE", tueBeforeOpen); !got.IsZero() {
+		t.Errorf("unsupported exchange: got %s, want zero time", got)
+	}
+}
+
 func TestIsDateInPeriod(t *testing.T) {
 	// Period March 10 - March 20 (no wrap)
 	d := time.Date(2025, 3, 15, 12, 0, 0, 0, time.UTC)

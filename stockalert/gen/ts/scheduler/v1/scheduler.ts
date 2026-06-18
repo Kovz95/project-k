@@ -210,6 +210,12 @@ export interface ExchangeHoursRow {
   supported: boolean;
   /** number of stocks on this exchange in stock_metadata */
   stockCount: number;
+  /**
+   * next_open_unix: Unix seconds of the exchange's next regular-session open,
+   * skipping weekends/holidays (DST-correct). 0 when the market is open right now
+   * or the exchange is unsupported. The UI counts down to this instant.
+   */
+  nextOpenUnix: number;
 }
 
 export interface ListExchangeHoursResponse {
@@ -2247,6 +2253,7 @@ function createBaseExchangeHoursRow(): ExchangeHoursRow {
     isOpen: false,
     supported: false,
     stockCount: 0,
+    nextOpenUnix: 0,
   };
 }
 
@@ -2281,6 +2288,9 @@ export const ExchangeHoursRow: MessageFns<ExchangeHoursRow> = {
     }
     if (message.stockCount !== 0) {
       writer.uint32(80).int64(message.stockCount);
+    }
+    if (message.nextOpenUnix !== 0) {
+      writer.uint32(88).int64(message.nextOpenUnix);
     }
     return writer;
   },
@@ -2372,6 +2382,14 @@ export const ExchangeHoursRow: MessageFns<ExchangeHoursRow> = {
           message.stockCount = longToNumber(reader.int64());
           continue;
         }
+        case 11: {
+          if (tag !== 88) {
+            break;
+          }
+
+          message.nextOpenUnix = longToNumber(reader.int64());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2421,6 +2439,11 @@ export const ExchangeHoursRow: MessageFns<ExchangeHoursRow> = {
         : isSet(object.stock_count)
         ? globalThis.Number(object.stock_count)
         : 0,
+      nextOpenUnix: isSet(object.nextOpenUnix)
+        ? globalThis.Number(object.nextOpenUnix)
+        : isSet(object.next_open_unix)
+        ? globalThis.Number(object.next_open_unix)
+        : 0,
     };
   },
 
@@ -2456,6 +2479,9 @@ export const ExchangeHoursRow: MessageFns<ExchangeHoursRow> = {
     if (message.stockCount !== 0) {
       obj.stockCount = Math.round(message.stockCount);
     }
+    if (message.nextOpenUnix !== 0) {
+      obj.nextOpenUnix = Math.round(message.nextOpenUnix);
+    }
     return obj;
   },
 
@@ -2474,6 +2500,7 @@ export const ExchangeHoursRow: MessageFns<ExchangeHoursRow> = {
     message.isOpen = object.isOpen ?? false;
     message.supported = object.supported ?? false;
     message.stockCount = object.stockCount ?? 0;
+    message.nextOpenUnix = object.nextOpenUnix ?? 0;
     return message;
   },
 };

@@ -37,17 +37,27 @@ func (s *Server) ListExchangeHours(ctx context.Context, _ *schedulerv1.ListExcha
 		if sched, ok := calendar.ExchangeSchedules[ex]; ok && sched.Name != "" {
 			name = sched.Name
 		}
+		// next_open_unix drives the UI countdown. It is only meaningful when the
+		// market is closed but has a known schedule; 0 otherwise (open now /
+		// unsupported), which the UI renders as "Open" / "—".
+		var nextOpenUnix int64
+		if h.Supported && !h.IsOpen {
+			if nextOpen := calendar.GetNextOpen(ex, now); !nextOpen.IsZero() {
+				nextOpenUnix = nextOpen.Unix()
+			}
+		}
 		rows = append(rows, &schedulerv1.ExchangeHoursRow{
-			Exchange:    ex,
-			DisplayName: name,
-			Timezone:    h.Timezone,
-			OpenLocal:   h.OpenLocal,
-			CloseLocal:  h.CloseLocal,
-			OpenEt:      h.OpenET,
-			CloseEt:     h.CloseET,
-			IsOpen:      h.IsOpen,
-			Supported:   h.Supported,
-			StockCount:  counts[ex],
+			Exchange:     ex,
+			DisplayName:  name,
+			Timezone:     h.Timezone,
+			OpenLocal:    h.OpenLocal,
+			CloseLocal:   h.CloseLocal,
+			OpenEt:       h.OpenET,
+			CloseEt:      h.CloseET,
+			IsOpen:       h.IsOpen,
+			Supported:    h.Supported,
+			StockCount:   counts[ex],
+			NextOpenUnix: nextOpenUnix,
 		})
 	}
 

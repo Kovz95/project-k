@@ -1254,17 +1254,21 @@ func (*ListExchangeHoursRequest) Descriptor() ([]byte, []int) {
 // ExchangeHoursRow is one exchange's regular session, shown in both the
 // exchange's local time and US Eastern (ET).
 type ExchangeHoursRow struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Exchange      string                 `protobuf:"bytes,1,opt,name=exchange,proto3" json:"exchange,omitempty"`                          // exchange label as stored in stock_metadata
-	DisplayName   string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"` // human-friendly name from the calendar
-	Timezone      string                 `protobuf:"bytes,3,opt,name=timezone,proto3" json:"timezone,omitempty"`                          // IANA timezone (empty if unsupported)
-	OpenLocal     string                 `protobuf:"bytes,4,opt,name=open_local,json=openLocal,proto3" json:"open_local,omitempty"`       // "HH:MM" local open ("" if unsupported)
-	CloseLocal    string                 `protobuf:"bytes,5,opt,name=close_local,json=closeLocal,proto3" json:"close_local,omitempty"`    // "HH:MM" local close ("" if unsupported)
-	OpenEt        string                 `protobuf:"bytes,6,opt,name=open_et,json=openEt,proto3" json:"open_et,omitempty"`                // "HH:MM" open in US Eastern ("" if unsupported)
-	CloseEt       string                 `protobuf:"bytes,7,opt,name=close_et,json=closeEt,proto3" json:"close_et,omitempty"`             // "HH:MM" close in US Eastern ("" if unsupported)
-	IsOpen        bool                   `protobuf:"varint,8,opt,name=is_open,json=isOpen,proto3" json:"is_open,omitempty"`               // whether the market is open right now
-	Supported     bool                   `protobuf:"varint,9,opt,name=supported,proto3" json:"supported,omitempty"`                       // false = no calendar/session data for this exchange
-	StockCount    int64                  `protobuf:"varint,10,opt,name=stock_count,json=stockCount,proto3" json:"stock_count,omitempty"`  // number of stocks on this exchange in stock_metadata
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Exchange    string                 `protobuf:"bytes,1,opt,name=exchange,proto3" json:"exchange,omitempty"`                          // exchange label as stored in stock_metadata
+	DisplayName string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"` // human-friendly name from the calendar
+	Timezone    string                 `protobuf:"bytes,3,opt,name=timezone,proto3" json:"timezone,omitempty"`                          // IANA timezone (empty if unsupported)
+	OpenLocal   string                 `protobuf:"bytes,4,opt,name=open_local,json=openLocal,proto3" json:"open_local,omitempty"`       // "HH:MM" local open ("" if unsupported)
+	CloseLocal  string                 `protobuf:"bytes,5,opt,name=close_local,json=closeLocal,proto3" json:"close_local,omitempty"`    // "HH:MM" local close ("" if unsupported)
+	OpenEt      string                 `protobuf:"bytes,6,opt,name=open_et,json=openEt,proto3" json:"open_et,omitempty"`                // "HH:MM" open in US Eastern ("" if unsupported)
+	CloseEt     string                 `protobuf:"bytes,7,opt,name=close_et,json=closeEt,proto3" json:"close_et,omitempty"`             // "HH:MM" close in US Eastern ("" if unsupported)
+	IsOpen      bool                   `protobuf:"varint,8,opt,name=is_open,json=isOpen,proto3" json:"is_open,omitempty"`               // whether the market is open right now
+	Supported   bool                   `protobuf:"varint,9,opt,name=supported,proto3" json:"supported,omitempty"`                       // false = no calendar/session data for this exchange
+	StockCount  int64                  `protobuf:"varint,10,opt,name=stock_count,json=stockCount,proto3" json:"stock_count,omitempty"`  // number of stocks on this exchange in stock_metadata
+	// next_open_unix: Unix seconds of the exchange's next regular-session open,
+	// skipping weekends/holidays (DST-correct). 0 when the market is open right now
+	// or the exchange is unsupported. The UI counts down to this instant.
+	NextOpenUnix  int64 `protobuf:"varint,11,opt,name=next_open_unix,json=nextOpenUnix,proto3" json:"next_open_unix,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1365,6 +1369,13 @@ func (x *ExchangeHoursRow) GetSupported() bool {
 func (x *ExchangeHoursRow) GetStockCount() int64 {
 	if x != nil {
 		return x.StockCount
+	}
+	return 0
+}
+
+func (x *ExchangeHoursRow) GetNextOpenUnix() int64 {
+	if x != nil {
+		return x.NextOpenUnix
 	}
 	return 0
 }
@@ -1521,7 +1532,7 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\x02id\x18\x06 \x01(\tR\x02id\"R\n" +
 	"\x16ListQueueTasksResponse\x128\n" +
 	"\x05tasks\x18\x01 \x03(\v2\".stockalert.scheduler.v1.QueueTaskR\x05tasks\"\x1a\n" +
-	"\x18ListExchangeHoursRequest\"\xb9\x02\n" +
+	"\x18ListExchangeHoursRequest\"\xdf\x02\n" +
 	"\x10ExchangeHoursRow\x12\x1a\n" +
 	"\bexchange\x18\x01 \x01(\tR\bexchange\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x1a\n" +
@@ -1536,7 +1547,8 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\tsupported\x18\t \x01(\bR\tsupported\x12\x1f\n" +
 	"\vstock_count\x18\n" +
 	" \x01(\x03R\n" +
-	"stockCount\"}\n" +
+	"stockCount\x12$\n" +
+	"\x0enext_open_unix\x18\v \x01(\x03R\fnextOpenUnix\"}\n" +
 	"\x19ListExchangeHoursResponse\x12=\n" +
 	"\x04rows\x18\x01 \x03(\v2).stockalert.scheduler.v1.ExchangeHoursRowR\x04rows\x12!\n" +
 	"\freference_et\x18\x02 \x01(\tR\vreferenceEt2\xd9\x06\n" +

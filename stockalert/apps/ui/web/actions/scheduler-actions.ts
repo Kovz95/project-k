@@ -99,6 +99,8 @@ export type ExchangeHoursRow = {
   isOpen: boolean;
   supported: boolean;
   stockCount: number;
+  /** Unix seconds of the next session open; 0 when open now or unsupported. */
+  nextOpenUnix: number;
 };
 
 export type ExchangeHoursData = {
@@ -121,6 +123,7 @@ export async function listExchangeHours(): Promise<ExchangeHoursData> {
       isOpen: Boolean(row.isOpen),
       supported: Boolean(row.supported),
       stockCount: Number(row.stockCount ?? 0),
+      nextOpenUnix: Number(row.nextOpenUnix ?? 0),
     })),
   };
 }
