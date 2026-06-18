@@ -108,6 +108,7 @@ var ExchangeHolidays = map[string]map[string]bool{
 		"2027-03-26": true,
 		"2027-04-02": true,
 		"2027-05-25": true,
+		"2027-06-17": true,
 	},
 	"CBOE BZX": {
 		"2026-01-01": true,
@@ -470,6 +471,7 @@ var ExchangeHolidays = map[string]map[string]bool{
 		"2027-04-22": true,
 		"2027-05-06": true,
 		"2027-05-17": true,
+		"2027-06-17": true,
 	},
 	"OMX NORDIC STOCKHOLM": {
 		"2026-01-01": true,

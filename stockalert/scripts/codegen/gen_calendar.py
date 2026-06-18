@@ -3,8 +3,10 @@
 Generate Go trading-calendar data from the exchange_calendars library.
 
 Outputs two generated Go files (in the calendar/ package):
-  - calendar/sessions_generated.go : RegularSessionClose (real local close per
-    exchange) — daily/weekly runs fire at close + 40 min.
+  - calendar/sessions_generated.go : RegularSessionOpen (real local open per
+    exchange, hour:minute) and RegularSessionClose (real local close per
+    exchange, tz + hour:minute). Daily/weekly runs fire at close + 40 min;
+    the live open/closed status uses open→close.
   - calendar/holidays_generated.go : ExchangeHolidays (full-day closures) and
     ExchangeEarlyCloses (half-day early-close local times), for a rolling window
     of HORIZON_YEARS years from the current year.
@@ -45,16 +47,26 @@ INTERNAL_TO_MIC: dict[str, str] = {
     "INDONESIA": "XIDX", "THAILAND": "XBKK", "MALAYSIA": "XKLS", "BSE INDIA": "XBOM",
 }
 
-# Manual close overrides (NYSE-trackers + exchanges not in exchange_calendars).
-# Value: (tz, hour, minute, reason). These get NO generated holiday/early-close data.
-OVERRIDES: dict[str, tuple[str, int, int, str]] = {
-    "SAO PAULO": ("America/New_York", 16, 0, "tracks NYSE close (seasonal local shift)"),
-    "SANTIAGO": ("America/New_York", 16, 0, "tracks NYSE close (seasonal local shift)"),
-    "COLOMBIA": ("America/New_York", 16, 0, "tracks NYSE close; not in exchange_calendars"),
-    "BUCHAREST SPOT": ("Europe/Bucharest", 17, 45, "not in exchange_calendars; researched close"),
+# Manual session overrides (NYSE-trackers + exchanges not in exchange_calendars).
+# Value: (tz, open_hour, open_min, close_hour, close_min, reason). These get NO
+# generated holiday/early-close data.
+OVERRIDES: dict[str, tuple[str, int, int, int, int, str]] = {
+    "SAO PAULO": ("America/New_York", 9, 30, 16, 0, "tracks NYSE session (seasonal local shift)"),
+    "SANTIAGO": ("America/New_York", 9, 30, 16, 0, "tracks NYSE session (seasonal local shift)"),
+    "COLOMBIA": ("America/New_York", 9, 30, 16, 0, "tracks NYSE session; not in exchange_calendars"),
+    "BUCHAREST SPOT": ("Europe/Bucharest", 10, 0, 17, 45, "not in exchange_calendars; researched session"),
+    # SIX is the same venue as SIX SWISS (XSWX); given as an alias override.
+    "SIX": ("Europe/Zurich", 9, 0, 17, 30, "alias of SIX SWISS (Zurich)"),
+    # Small venues not in exchange_calendars; researched regular sessions.
+    "BULGARIA": ("Europe/Sofia", 9, 20, 13, 45, "not in exchange_calendars; researched session"),
+    "LJUBLJANA": ("Europe/Ljubljana", 9, 15, 14, 20, "not in exchange_calendars; researched session"),
+    "SPOTLIGHT": ("Europe/Stockholm", 9, 0, 17, 30, "not in exchange_calendars; researched session"),
+    "ZAGREB": ("Europe/Zagreb", 10, 0, 16, 0, "not in exchange_calendars; researched session"),
 }
 
-ALL_EXCHANGES = list(INTERNAL_TO_MIC.keys()) + ["BUCHAREST SPOT", "COLOMBIA"]
+ALL_EXCHANGES = list(INTERNAL_TO_MIC.keys()) + [
+    "BUCHAREST SPOT", "COLOMBIA", "SIX", "BULGARIA", "LJUBLJANA", "SPOTLIGHT", "ZAGREB",
+]
 
 
 def go_header(extra: str) -> list[str]:
@@ -68,33 +80,46 @@ def go_header(extra: str) -> list[str]:
 
 
 def gen_sessions(get_calendar) -> str:
-    rows: list[tuple[str, str, int, int, str]] = []
+    # rows: (ex, tz, open_h, open_m, close_h, close_m, note)
+    rows: list[tuple[str, str, int, int, int, int, str]] = []
     errors: list[str] = []
     for ex in ALL_EXCHANGES:
         if ex in OVERRIDES:
-            tz, h, m, reason = OVERRIDES[ex]
-            rows.append((ex, tz, h, m, reason))
+            tz, oh, om, ch, cm, reason = OVERRIDES[ex]
+            rows.append((ex, tz, oh, om, ch, cm, reason))
             continue
         mic = INTERNAL_TO_MIC[ex]
         try:
             cal = get_calendar(mic)
+            ot = cal.open_times[-1][1]
             ct = cal.close_times[-1][1]
-            rows.append((ex, str(cal.tz), ct.hour, ct.minute, f"exchange_calendars {mic}"))
+            rows.append((ex, str(cal.tz), ot.hour, ot.minute, ct.hour, ct.minute, f"exchange_calendars {mic}"))
         except Exception as e:  # noqa: BLE001
-            errors.append(f"{ex} ({mic}) close: {e}")
+            errors.append(f"{ex} ({mic}) session: {e}")
     if errors:
         raise RuntimeError("; ".join(errors))
 
     width = max(len(f'"{ex}":') for ex, *_ in rows)
-    lines = go_header("Regular-session close per exchange (local time + IANA tz).")
+    lines = go_header("Regular-session open + close per exchange (local time + IANA tz).")
     lines += [
         "// RegularSessionClose maps each exchange to its REAL regular-session close in",
         "// LOCAL time. Daily/weekly runs fire dailyRunOffset (40 min) after this.",
         "var RegularSessionClose = map[string]localClose{",
     ]
-    for ex, tz, h, m, note in rows:
+    for ex, tz, _oh, _om, ch, cm, note in rows:
         key = f'"{ex}":'.ljust(width)
-        lines.append(f'\t{key} {{"{tz}", {h}, {m}}}, // {note}')
+        lines.append(f'\t{key} {{"{tz}", {ch}, {cm}}}, // {note}')
+    lines.append("}")
+    lines.append("")
+    lines += [
+        "// RegularSessionOpen maps each exchange to its REAL regular-session open in",
+        "// LOCAL time (hour:minute). The IANA timezone is shared with RegularSessionClose.",
+        "// Used by IsExchangeOpen to decide whether the market is currently trading.",
+        "var RegularSessionOpen = map[string]clockHM{",
+    ]
+    for ex, _tz, oh, om, _ch, _cm, note in rows:
+        key = f'"{ex}":'.ljust(width)
+        lines.append(f'\t{key} {{{oh}, {om}}}, // {note}')
     lines.append("}")
     return "\n".join(lines) + "\n"
 

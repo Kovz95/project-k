@@ -169,6 +169,34 @@ message ListQueueTasksResponse {
   repeated QueueTask tasks = 1;
 }
 
+// ---------------------------------------------------------------------------
+// ListExchangeHours
+// ---------------------------------------------------------------------------
+
+message ListExchangeHoursRequest {}
+
+// ExchangeHoursRow is one exchange's regular session, shown in both the
+// exchange's local time and US Eastern (ET).
+message ExchangeHoursRow {
+  string exchange = 1;       // exchange label as stored in stock_metadata
+  string display_name = 2;   // human-friendly name from the calendar
+  string timezone = 3;       // IANA timezone (empty if unsupported)
+  string open_local = 4;     // "HH:MM" local open ("" if unsupported)
+  string close_local = 5;    // "HH:MM" local close ("" if unsupported)
+  string open_et = 6;        // "HH:MM" open in US Eastern ("" if unsupported)
+  string close_et = 7;       // "HH:MM" close in US Eastern ("" if unsupported)
+  bool is_open = 8;          // whether the market is open right now
+  bool supported = 9;        // false = no calendar/session data for this exchange
+  int64 stock_count = 10;    // number of stocks on this exchange in stock_metadata
+}
+
+message ListExchangeHoursResponse {
+  repeated ExchangeHoursRow rows = 1;
+  // reference_et: the ET instant the open/close/is_open values were computed for,
+  // formatted "2006-01-02 3:04 PM ET".
+  string reference_et = 2;
+}
+
 // SchedulerService provides scheduler monitoring and control.
 service SchedulerService {
   rpc GetSchedulerStatus(GetSchedulerStatusRequest) returns (GetSchedulerStatusResponse);
@@ -177,4 +205,5 @@ service SchedulerService {
   rpc StopScheduler(StopSchedulerRequest) returns (StopSchedulerResponse);
   rpc RunExchangeJob(RunExchangeJobRequest) returns (RunExchangeJobResponse);
   rpc ListQueueTasks(ListQueueTasksRequest) returns (ListQueueTasksResponse);
+  rpc ListExchangeHours(ListExchangeHoursRequest) returns (ListExchangeHoursResponse);
 }

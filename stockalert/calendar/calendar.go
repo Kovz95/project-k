@@ -230,20 +230,52 @@ func LocationFor(exchange string) *time.Location {
 	return loc
 }
 
-// Local session open/close for IsExchangeOpen fallback (hour, minute in exchange local time).
-var localSessionOpen = map[string]struct{ H, M int }{
-	ExchangeLondon: {8, 0},
-	ExchangeXetra:  {8, 0},
-	ExchangeTokyo:  {9, 0},
-}
-var localSessionClose = map[string]struct{ H, M int }{
-	ExchangeLondon: {16, 30},
-	ExchangeXetra:  {16, 30},
-	ExchangeTokyo:  {15, 0},
+// ExchangeHours describes an exchange's regular session for the local trading day
+// containing a reference instant, expressed both in the exchange's own timezone and
+// in US Eastern (ET). Supported is false for exchanges without generated session data.
+type ExchangeHours struct {
+	Exchange   string
+	Timezone   string // IANA timezone of the exchange
+	OpenLocal  string // "HH:MM" in the exchange's local time
+	CloseLocal string // "HH:MM" in the exchange's local time
+	OpenET     string // "HH:MM" in US Eastern on the reference date
+	CloseET    string // "HH:MM" in US Eastern on the reference date
+	IsOpen     bool   // whether the market is open at the reference instant
+	Supported  bool   // false when no generated session data exists for the exchange
 }
 
-const defaultOpenH, defaultOpenM = 9, 30
-const defaultCloseH, defaultCloseM = 16, 0
+// GetExchangeHours returns the regular-session open/close for the exchange on the
+// local trading day containing ref, in both local time and US Eastern. The ET
+// fields are computed for ref's date, so they reflect the correct EST/EDT offset.
+// For exchanges in a timezone far from ET, the ET open/close may fall on the prior
+// or next ET calendar day (e.g. Tokyo's open is the previous evening in ET).
+func GetExchangeHours(exchange string, ref time.Time) ExchangeHours {
+	closeSpec, ok := RegularSessionClose[exchange]
+	if !ok {
+		return ExchangeHours{Exchange: exchange, Supported: false}
+	}
+	openSpec, okOpen := RegularSessionOpen[exchange]
+	if !okOpen {
+		return ExchangeHours{Exchange: exchange, Timezone: closeSpec.TZ, Supported: false}
+	}
+	loc, err := time.LoadLocation(closeSpec.TZ)
+	if err != nil {
+		return ExchangeHours{Exchange: exchange, Timezone: closeSpec.TZ, Supported: false}
+	}
+	local := ref.In(loc)
+	openLocal := time.Date(local.Year(), local.Month(), local.Day(), openSpec.H, openSpec.M, 0, 0, loc)
+	closeLocal := time.Date(local.Year(), local.Month(), local.Day(), closeSpec.H, closeSpec.M, 0, 0, loc)
+	return ExchangeHours{
+		Exchange:   exchange,
+		Timezone:   closeSpec.TZ,
+		OpenLocal:  fmtHHMM(openSpec.H, openSpec.M),
+		CloseLocal: fmtHHMM(closeSpec.H, closeSpec.M),
+		OpenET:     openLocal.In(eastern).Format("15:04"),
+		CloseET:    closeLocal.In(eastern).Format("15:04"),
+		IsOpen:     IsExchangeOpen(exchange, ref),
+		Supported:  true,
+	}
+}
 
 // IsExchangeOpen reports whether the exchange is open at t (schedule-based fallback: weekday + local open/close).
 // t should be the current time as a UTC instant (e.g. time.Now().UTC()); it is converted to the exchange's
@@ -264,17 +296,24 @@ func ExchangeOpenStatus(exchange string, t time.Time) string {
 }
 
 // isExchangeOpenDetail returns local time string, session string, and open result.
+//
+// Session bounds come from the generated RegularSessionOpen / RegularSessionClose
+// maps (exchange_calendars), interpreted in the exchange's own timezone. Lunch
+// breaks are treated as open (we report open for the whole open→close span).
+// Holidays and half-day early closes are honored via the generated holiday data.
 func isExchangeOpenDetail(exchange string, t time.Time) (localStr, sessionStr string, open bool) {
-	if _, ok := ExchangeSchedules[exchange]; !ok {
-		return "", "", false
+	closeSpec, ok := RegularSessionClose[exchange]
+	if !ok {
+		// Unknown / unsupported exchange: no session data to evaluate.
+		return "no_session_data=" + exchange, "", false
 	}
-	tzName := GetCalendarTimezone(exchange)
-	if tzName == "" {
-		tzName = "UTC"
+	openSpec, ok := RegularSessionOpen[exchange]
+	if !ok {
+		return "no_open_time=" + exchange, "", false
 	}
-	loc, err := time.LoadLocation(tzName)
+	loc, err := time.LoadLocation(closeSpec.TZ)
 	if err != nil {
-		return "tz_error=" + tzName, "", false
+		return "tz_error=" + closeSpec.TZ, "", false
 	}
 	// Normalize to UTC instant so wall clock is unambiguous, then convert to exchange local.
 	utc := t.UTC()
@@ -290,14 +329,8 @@ func isExchangeOpenDetail(exchange string, t time.Time) (localStr, sessionStr st
 		localStr := "utc=" + utc.Format(time.RFC3339) + " " + exchange + "_local=" + local.Format(time.RFC3339) + " holiday"
 		return localStr, "holiday", false
 	}
-	openH, openM := defaultOpenH, defaultOpenM
-	if o, ok := localSessionOpen[exchange]; ok {
-		openH, openM = o.H, o.M
-	}
-	closeH, closeM := defaultCloseH, defaultCloseM
-	if c, ok := localSessionClose[exchange]; ok {
-		closeH, closeM = c.H, c.M
-	}
+	openH, openM := openSpec.H, openSpec.M
+	closeH, closeM := closeSpec.H, closeSpec.M
 	// Half-day: the session ends at the early close instead of the regular close.
 	if ec, ok := earlyCloseFor(exchange, localDate); ok {
 		closeH, closeM = ec.H, ec.M

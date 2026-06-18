@@ -1,6 +1,7 @@
 package calendar
 
 import (
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -153,6 +154,81 @@ func TestIsExchangeOpen(t *testing.T) {
 	marchOpen := time.Date(2025, 3, 4, 19, 0, 0, 0, time.UTC)
 	if !IsExchangeOpen(ExchangeNYSE, marchOpen) {
 		t.Error("NYSE should be open Tuesday 3 PM ET (19:00 UTC in March)")
+	}
+}
+
+// TestAuditExchangeHours prints every exchange's regular session (local + ET) for a
+// fixed weekday, and asserts the local open is before the local close. Run with
+// `go test ./calendar/ -run TestAuditExchangeHours -v` to eyeball the full table.
+func TestAuditExchangeHours(t *testing.T) {
+	ref := time.Date(2025, 6, 17, 12, 0, 0, 0, time.UTC) // Tuesday
+	names := make([]string, 0, len(RegularSessionClose))
+	for ex := range RegularSessionClose {
+		names = append(names, ex)
+	}
+	sort.Strings(names)
+	t.Logf("%-22s %-22s  local %-12s  ET %-12s", "EXCHANGE", "TIMEZONE", "open-close", "open-close")
+	for _, ex := range names {
+		h := GetExchangeHours(ex, ref)
+		if !h.Supported {
+			t.Errorf("%s: GetExchangeHours reported unsupported but it is in RegularSessionClose", ex)
+			continue
+		}
+		t.Logf("%-22s %-22s  local %s-%s  ET %s-%s", ex, h.Timezone, h.OpenLocal, h.CloseLocal, h.OpenET, h.CloseET)
+		oh, om := RegularSessionOpen[ex].H, RegularSessionOpen[ex].M
+		ch, cm := RegularSessionClose[ex].H, RegularSessionClose[ex].M
+		if oh*60+om >= ch*60+cm {
+			t.Errorf("%s: local open %02d:%02d is not before close %02d:%02d", ex, oh, om, ch, cm)
+		}
+	}
+}
+
+// TestIsExchangeOpen_RealSessionHours guards the fix that replaced the hard-coded
+// 09:30-16:00 stub with real per-exchange session hours from exchange_calendars.
+// Before the fix, Singapore/Malaysia (open 09:00 local) were wrongly reported
+// closed between 09:00 and 09:30, and every non-US exchange used a 16:00 close.
+// All reference dates are weekdays outside the generated holiday window so only
+// session hours decide the result.
+func TestIsExchangeOpen_RealSessionHours(t *testing.T) {
+	// Helper: instant from a local wall clock in the given IANA zone.
+	at := func(tz string, y int, mo time.Month, d, h, m int) time.Time {
+		loc, err := time.LoadLocation(tz)
+		if err != nil {
+			t.Fatalf("LoadLocation(%q): %v", tz, err)
+		}
+		return time.Date(y, mo, d, h, m, 0, 0, loc)
+	}
+
+	cases := []struct {
+		name     string
+		exchange string
+		when     time.Time
+		wantOpen bool
+	}{
+		// Singapore opens 09:00 SGT, closes 17:00 SGT (Tue 2025-06-17).
+		{"SGX 09:15 open (was closed by 09:30 stub)", ExchangeSingapore, at("Asia/Singapore", 2025, 6, 17, 9, 15), true},
+		{"SGX 08:45 before open", ExchangeSingapore, at("Asia/Singapore", 2025, 6, 17, 8, 45), false},
+		{"SGX 16:30 open (was closed by 16:00 stub)", ExchangeSingapore, at("Asia/Singapore", 2025, 6, 17, 16, 30), true},
+		{"SGX 17:30 after close", ExchangeSingapore, at("Asia/Singapore", 2025, 6, 17, 17, 30), false},
+
+		// Bursa Malaysia opens 09:00 MYT, closes 17:00 MYT.
+		{"KLSE 09:15 open", ExchangeMalaysia, at("Asia/Kuala_Lumpur", 2025, 6, 17, 9, 15), true},
+		{"KLSE 16:30 open (was closed by 16:00 stub)", ExchangeMalaysia, at("Asia/Kuala_Lumpur", 2025, 6, 17, 16, 30), true},
+
+		// Tokyo opens 09:00 JST, closes 15:30 JST (extended from 15:00 in Nov 2024).
+		{"TSE 15:15 open", ExchangeTokyo, at("Asia/Tokyo", 2025, 6, 17, 15, 15), true},
+		{"TSE 15:45 after close", ExchangeTokyo, at("Asia/Tokyo", 2025, 6, 17, 15, 45), false},
+
+		// NYSE 09:30-16:00 ET boundaries.
+		{"NYSE 15:50 open", ExchangeNYSE, at("America/New_York", 2025, 6, 17, 15, 50), true},
+		{"NYSE 16:10 after close", ExchangeNYSE, at("America/New_York", 2025, 6, 17, 16, 10), false},
+	}
+	for _, c := range cases {
+		if got := IsExchangeOpen(c.exchange, c.when); got != c.wantOpen {
+			t.Errorf("%s: IsExchangeOpen(%q,%s)=%v, want %v [%s]",
+				c.name, c.exchange, c.when.Format(time.RFC3339), got, c.wantOpen,
+				ExchangeOpenStatus(c.exchange, c.when))
+		}
 	}
 }
 

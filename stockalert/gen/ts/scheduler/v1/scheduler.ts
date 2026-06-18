@@ -182,6 +182,45 @@ export interface ListQueueTasksResponse {
   tasks: QueueTask[];
 }
 
+export interface ListExchangeHoursRequest {
+}
+
+/**
+ * ExchangeHoursRow is one exchange's regular session, shown in both the
+ * exchange's local time and US Eastern (ET).
+ */
+export interface ExchangeHoursRow {
+  /** exchange label as stored in stock_metadata */
+  exchange: string;
+  /** human-friendly name from the calendar */
+  displayName: string;
+  /** IANA timezone (empty if unsupported) */
+  timezone: string;
+  /** "HH:MM" local open ("" if unsupported) */
+  openLocal: string;
+  /** "HH:MM" local close ("" if unsupported) */
+  closeLocal: string;
+  /** "HH:MM" open in US Eastern ("" if unsupported) */
+  openEt: string;
+  /** "HH:MM" close in US Eastern ("" if unsupported) */
+  closeEt: string;
+  /** whether the market is open right now */
+  isOpen: boolean;
+  /** false = no calendar/session data for this exchange */
+  supported: boolean;
+  /** number of stocks on this exchange in stock_metadata */
+  stockCount: number;
+}
+
+export interface ListExchangeHoursResponse {
+  rows: ExchangeHoursRow[];
+  /**
+   * reference_et: the ET instant the open/close/is_open values were computed for,
+   * formatted "2006-01-02 3:04 PM ET".
+   */
+  referenceEt: string;
+}
+
 function createBaseGetSchedulerStatusRequest(): GetSchedulerStatusRequest {
   return {};
 }
@@ -2153,6 +2192,372 @@ export const ListQueueTasksResponse: MessageFns<ListQueueTasksResponse> = {
   },
 };
 
+function createBaseListExchangeHoursRequest(): ListExchangeHoursRequest {
+  return {};
+}
+
+export const ListExchangeHoursRequest: MessageFns<ListExchangeHoursRequest> = {
+  encode(_: ListExchangeHoursRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListExchangeHoursRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseListExchangeHoursRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): ListExchangeHoursRequest {
+    return {};
+  },
+
+  toJSON(_: ListExchangeHoursRequest): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ListExchangeHoursRequest>, I>>(base?: I): ListExchangeHoursRequest {
+    return ListExchangeHoursRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListExchangeHoursRequest>, I>>(_: I): ListExchangeHoursRequest {
+    const message = createBaseListExchangeHoursRequest();
+    return message;
+  },
+};
+
+function createBaseExchangeHoursRow(): ExchangeHoursRow {
+  return {
+    exchange: "",
+    displayName: "",
+    timezone: "",
+    openLocal: "",
+    closeLocal: "",
+    openEt: "",
+    closeEt: "",
+    isOpen: false,
+    supported: false,
+    stockCount: 0,
+  };
+}
+
+export const ExchangeHoursRow: MessageFns<ExchangeHoursRow> = {
+  encode(message: ExchangeHoursRow, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.exchange !== "") {
+      writer.uint32(10).string(message.exchange);
+    }
+    if (message.displayName !== "") {
+      writer.uint32(18).string(message.displayName);
+    }
+    if (message.timezone !== "") {
+      writer.uint32(26).string(message.timezone);
+    }
+    if (message.openLocal !== "") {
+      writer.uint32(34).string(message.openLocal);
+    }
+    if (message.closeLocal !== "") {
+      writer.uint32(42).string(message.closeLocal);
+    }
+    if (message.openEt !== "") {
+      writer.uint32(50).string(message.openEt);
+    }
+    if (message.closeEt !== "") {
+      writer.uint32(58).string(message.closeEt);
+    }
+    if (message.isOpen !== false) {
+      writer.uint32(64).bool(message.isOpen);
+    }
+    if (message.supported !== false) {
+      writer.uint32(72).bool(message.supported);
+    }
+    if (message.stockCount !== 0) {
+      writer.uint32(80).int64(message.stockCount);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ExchangeHoursRow {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseExchangeHoursRow();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.exchange = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.displayName = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.timezone = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.openLocal = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.closeLocal = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.openEt = reader.string();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.closeEt = reader.string();
+          continue;
+        }
+        case 8: {
+          if (tag !== 64) {
+            break;
+          }
+
+          message.isOpen = reader.bool();
+          continue;
+        }
+        case 9: {
+          if (tag !== 72) {
+            break;
+          }
+
+          message.supported = reader.bool();
+          continue;
+        }
+        case 10: {
+          if (tag !== 80) {
+            break;
+          }
+
+          message.stockCount = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ExchangeHoursRow {
+    return {
+      exchange: isSet(object.exchange) ? globalThis.String(object.exchange) : "",
+      displayName: isSet(object.displayName)
+        ? globalThis.String(object.displayName)
+        : isSet(object.display_name)
+        ? globalThis.String(object.display_name)
+        : "",
+      timezone: isSet(object.timezone) ? globalThis.String(object.timezone) : "",
+      openLocal: isSet(object.openLocal)
+        ? globalThis.String(object.openLocal)
+        : isSet(object.open_local)
+        ? globalThis.String(object.open_local)
+        : "",
+      closeLocal: isSet(object.closeLocal)
+        ? globalThis.String(object.closeLocal)
+        : isSet(object.close_local)
+        ? globalThis.String(object.close_local)
+        : "",
+      openEt: isSet(object.openEt)
+        ? globalThis.String(object.openEt)
+        : isSet(object.open_et)
+        ? globalThis.String(object.open_et)
+        : "",
+      closeEt: isSet(object.closeEt)
+        ? globalThis.String(object.closeEt)
+        : isSet(object.close_et)
+        ? globalThis.String(object.close_et)
+        : "",
+      isOpen: isSet(object.isOpen)
+        ? globalThis.Boolean(object.isOpen)
+        : isSet(object.is_open)
+        ? globalThis.Boolean(object.is_open)
+        : false,
+      supported: isSet(object.supported) ? globalThis.Boolean(object.supported) : false,
+      stockCount: isSet(object.stockCount)
+        ? globalThis.Number(object.stockCount)
+        : isSet(object.stock_count)
+        ? globalThis.Number(object.stock_count)
+        : 0,
+    };
+  },
+
+  toJSON(message: ExchangeHoursRow): unknown {
+    const obj: any = {};
+    if (message.exchange !== "") {
+      obj.exchange = message.exchange;
+    }
+    if (message.displayName !== "") {
+      obj.displayName = message.displayName;
+    }
+    if (message.timezone !== "") {
+      obj.timezone = message.timezone;
+    }
+    if (message.openLocal !== "") {
+      obj.openLocal = message.openLocal;
+    }
+    if (message.closeLocal !== "") {
+      obj.closeLocal = message.closeLocal;
+    }
+    if (message.openEt !== "") {
+      obj.openEt = message.openEt;
+    }
+    if (message.closeEt !== "") {
+      obj.closeEt = message.closeEt;
+    }
+    if (message.isOpen !== false) {
+      obj.isOpen = message.isOpen;
+    }
+    if (message.supported !== false) {
+      obj.supported = message.supported;
+    }
+    if (message.stockCount !== 0) {
+      obj.stockCount = Math.round(message.stockCount);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ExchangeHoursRow>, I>>(base?: I): ExchangeHoursRow {
+    return ExchangeHoursRow.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ExchangeHoursRow>, I>>(object: I): ExchangeHoursRow {
+    const message = createBaseExchangeHoursRow();
+    message.exchange = object.exchange ?? "";
+    message.displayName = object.displayName ?? "";
+    message.timezone = object.timezone ?? "";
+    message.openLocal = object.openLocal ?? "";
+    message.closeLocal = object.closeLocal ?? "";
+    message.openEt = object.openEt ?? "";
+    message.closeEt = object.closeEt ?? "";
+    message.isOpen = object.isOpen ?? false;
+    message.supported = object.supported ?? false;
+    message.stockCount = object.stockCount ?? 0;
+    return message;
+  },
+};
+
+function createBaseListExchangeHoursResponse(): ListExchangeHoursResponse {
+  return { rows: [], referenceEt: "" };
+}
+
+export const ListExchangeHoursResponse: MessageFns<ListExchangeHoursResponse> = {
+  encode(message: ListExchangeHoursResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.rows) {
+      ExchangeHoursRow.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.referenceEt !== "") {
+      writer.uint32(18).string(message.referenceEt);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListExchangeHoursResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseListExchangeHoursResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.rows.push(ExchangeHoursRow.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.referenceEt = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ListExchangeHoursResponse {
+    return {
+      rows: globalThis.Array.isArray(object?.rows) ? object.rows.map((e: any) => ExchangeHoursRow.fromJSON(e)) : [],
+      referenceEt: isSet(object.referenceEt)
+        ? globalThis.String(object.referenceEt)
+        : isSet(object.reference_et)
+        ? globalThis.String(object.reference_et)
+        : "",
+    };
+  },
+
+  toJSON(message: ListExchangeHoursResponse): unknown {
+    const obj: any = {};
+    if (message.rows?.length) {
+      obj.rows = message.rows.map((e) => ExchangeHoursRow.toJSON(e));
+    }
+    if (message.referenceEt !== "") {
+      obj.referenceEt = message.referenceEt;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ListExchangeHoursResponse>, I>>(base?: I): ListExchangeHoursResponse {
+    return ListExchangeHoursResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListExchangeHoursResponse>, I>>(object: I): ListExchangeHoursResponse {
+    const message = createBaseListExchangeHoursResponse();
+    message.rows = object.rows?.map((e) => ExchangeHoursRow.fromPartial(e)) || [];
+    message.referenceEt = object.referenceEt ?? "";
+    return message;
+  },
+};
+
 /** SchedulerService provides scheduler monitoring and control. */
 export type SchedulerServiceDefinition = typeof SchedulerServiceDefinition;
 export const SchedulerServiceDefinition = {
@@ -2207,6 +2612,14 @@ export const SchedulerServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    listExchangeHours: {
+      name: "ListExchangeHours",
+      requestType: ListExchangeHoursRequest,
+      requestStream: false,
+      responseType: ListExchangeHoursResponse,
+      responseStream: false,
+      options: {},
+    },
   },
 } as const;
 
@@ -2235,6 +2648,10 @@ export interface SchedulerServiceImplementation<CallContextExt = {}> {
     request: ListQueueTasksRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<ListQueueTasksResponse>>;
+  listExchangeHours(
+    request: ListExchangeHoursRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<ListExchangeHoursResponse>>;
 }
 
 export interface SchedulerServiceClient<CallOptionsExt = {}> {
@@ -2262,6 +2679,10 @@ export interface SchedulerServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<ListQueueTasksRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<ListQueueTasksResponse>;
+  listExchangeHours(
+    request: DeepPartial<ListExchangeHoursRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<ListExchangeHoursResponse>;
 }
 
 type Builtin = Date | Function | Uint8Array | string | number | boolean | undefined;
