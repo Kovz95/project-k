@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-A stock-market alerting platform that ingests OHLCV price data for 40+ global
+A stock-market alerting platform that ingests OHLCV price data for 49 global
 exchanges, evaluates user-defined alert conditions (expression language + 60+
 technical indicators), and routes triggered alerts to Discord. It runs on a
 recurring schedule (hourly / daily / weekly) driven by an Asynq worker, and is
@@ -172,9 +172,10 @@ The recurring engine, separate from the gRPC services:
 - **Scheduling rule (by design):** daily/weekly runs fire at the exchange's
   **real session close + 40 minutes** (e.g. NYSE 4:40 PM ET) to allow data to
   settle. See `calendar.GetNextDailyRunTime`.
-- The Go `calendar` package **hand-rolls** its market schedule (close times, DST,
-  weekend skips). It is *not* holiday-aware — there is no `exchange_calendars`
-  dependency (that was the old Python stack).
+- The Go `calendar` package's session hours, holidays, and early closes are
+  **generated offline from `exchange_calendars`** (`scripts/codegen/gen_calendar.py`
+  → `calendar/sessions_generated.go`, `holidays_generated.go`); there is no runtime
+  Python dependency. It handles DST, weekend skips, holidays, and half-day closes.
 
 CLI helpers: `go run ./apps/scheduler/cmd/listqueue` (inspect), `.../resetqueue`
 (purge).
