@@ -40,6 +40,7 @@ const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "price", type: "price_above",  label: "Price Above",  categoryLabel: "Price" },
   { category: "price", type: "price_below",  label: "Price Below",  categoryLabel: "Price" },
   { category: "price", type: "price_equals", label: "Price Equals", categoryLabel: "Price" },
+  { category: "price", type: "price_between", label: "Price Between", categoryLabel: "Price" },
   // Moving Average
   { category: "moving_average", type: "price_above_ma",       label: "Price Above MA",         categoryLabel: "MA" },
   { category: "moving_average", type: "price_below_ma",       label: "Price Below MA",         categoryLabel: "MA" },
@@ -257,6 +258,7 @@ const INDICATOR_OPERATORS: { value: string; label: string }[] = [
   { value: "<=", label: "≤ (at most)" },
   { value: "==", label: "= (equals)" },
   { value: "!=", label: "≠ (not equals)" },
+  { value: "between", label: "between (range)" },
 ];
 
 function generateId(): string {
@@ -277,6 +279,7 @@ function resolveParamsForAdd(
     if (type === "rsi_level") {
       p.rsiLevel = p.rsiLevel ?? 50;
       p.rsiLevelOperator = p.rsiLevelOperator ?? ">";
+      if (p.rsiLevelOperator === "between") p.rsiLevel2 = p.rsiLevel2 ?? 70;
     }
   }
   if (category === "moving_average") {
@@ -310,6 +313,7 @@ function resolveParamsForAdd(
   if (category === "indicator") {
     p.indicatorOperator = p.indicatorOperator ?? ">";
     p.indicatorValue = p.indicatorValue ?? 0;
+    if (p.indicatorOperator === "between") p.indicatorValue2 = p.indicatorValue2 ?? 0;
   }
   if (category === "donchian") {
     p.donchianLength = p.donchianLength ?? 20;
@@ -365,6 +369,7 @@ function resolveParamsForAdd(
     p.maZScorePriceCol = p.maZScorePriceCol ?? "Close";
     p.maZScoreUsePercent = p.maZScoreUsePercent ?? true;
     p.maZScoreOperator = p.maZScoreOperator ?? ">";
+    if (p.maZScoreOperator === "between") p.maZScoreThreshold2 = p.maZScoreThreshold2 ?? 2;
   }
   if (category === "ewo") {
     p.ewoSma1Length = p.ewoSma1Length ?? 5;
@@ -373,22 +378,26 @@ function resolveParamsForAdd(
     p.ewoUsePercent = p.ewoUsePercent ?? true;
     p.ewoOperator = p.ewoOperator ?? ">";
     p.ewoValue = p.ewoValue ?? 0;
+    if (p.ewoOperator === "between") p.ewoValue2 = p.ewoValue2 ?? 0;
   }
   if (category === "roc") {
     p.rocPeriod = p.rocPeriod ?? 12;
     p.rocLevel = p.rocLevel ?? 0;
     p.rocOperator = p.rocOperator ?? ">";
+    if (p.rocOperator === "between") p.rocLevel2 = p.rocLevel2 ?? 0;
   }
   if (category === "willr") p.willrPeriod = p.willrPeriod ?? 14;
   if (category === "cci") {
     p.cciPeriod = p.cciPeriod ?? 20;
     p.cciOperator = p.cciOperator ?? ">";
     p.cciLevel = p.cciLevel ?? 100;
+    if (p.cciOperator === "between") p.cciLevel2 = p.cciLevel2 ?? 100;
   }
   if (category === "atr") {
     p.atrPeriod = p.atrPeriod ?? 14;
     p.atrValue = p.atrValue ?? 2;
     p.atrOperator = p.atrOperator ?? ">";
+    if (p.atrOperator === "between") p.atrValue2 = p.atrValue2 ?? 2;
   }
   if (category === "slow_stoch") {
     p.slowStochSmoothK = p.slowStochSmoothK ?? 14;
@@ -526,23 +535,44 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
         {selectedEntry && (
           <>
             {category === "price" && (
-              <Field>
-                <FieldLabel>Price value</FieldLabel>
-                <FieldContent>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    placeholder="e.g. 150"
-                    value={params.priceValue ?? ""}
-                    onChange={(e) =>
-                      setParams({
-                        ...params,
-                        priceValue: e.target.value ? Number(e.target.value) : undefined,
-                      })
-                    }
-                  />
-                </FieldContent>
-              </Field>
+              <>
+                <Field>
+                  <FieldLabel>{type === "price_between" ? "Lower bound" : "Price value"}</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      placeholder="e.g. 150"
+                      value={params.priceValue ?? ""}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          priceValue: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "price_between" && (
+                  <Field>
+                    <FieldLabel>Upper bound</FieldLabel>
+                    <FieldContent>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        placeholder="e.g. 200"
+                        value={params.priceValue2 ?? ""}
+                        onChange={(e) =>
+                          setParams({
+                            ...params,
+                            priceValue2: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                      />
+                    </FieldContent>
+                  </Field>
+                )}
+              </>
             )}
 
             {(category === "moving_average" &&
@@ -900,12 +930,17 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                             <SelectItem value="<">{"<"} (below)</SelectItem>
                             <SelectItem value=">=">{"≥"} (at or above)</SelectItem>
                             <SelectItem value="<=">{"≤"} (at or below)</SelectItem>
+                            <SelectItem value="between">between (range)</SelectItem>
                           </SelectContent>
                         </Select>
                       </FieldContent>
                     </Field>
                     <Field>
-                      <FieldLabel>RSI level (0–100)</FieldLabel>
+                      <FieldLabel>
+                        {(params.rsiLevelOperator ?? ">") === "between"
+                          ? "Lower bound (0–100)"
+                          : "RSI level (0–100)"}
+                      </FieldLabel>
                       <FieldContent>
                         <Input
                           type="number"
@@ -923,6 +958,27 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                         />
                       </FieldContent>
                     </Field>
+                    {(params.rsiLevelOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound (0–100)</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={params.rsiLevel2 ?? 70}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                rsiLevel2: e.target.value
+                                  ? Number(e.target.value)
+                                  : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
                   </>
                 )}
               </>
@@ -1658,12 +1714,17 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                             <SelectItem value=">=">{">="} (at or above)</SelectItem>
                             <SelectItem value="<">{"<"} (below)</SelectItem>
                             <SelectItem value="<=">{"<="} (at or below)</SelectItem>
+                            <SelectItem value="between">between (range)</SelectItem>
                           </SelectContent>
                         </Select>
                       </FieldContent>
                     </Field>
                     <Field>
-                      <FieldLabel>Z-Score threshold</FieldLabel>
+                      <FieldLabel>
+                        {(params.maZScoreOperator ?? ">") === "between"
+                          ? "Lower bound"
+                          : "Z-Score threshold"}
+                      </FieldLabel>
                       <FieldContent>
                         <Input
                           type="number"
@@ -1678,6 +1739,24 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                         />
                       </FieldContent>
                     </Field>
+                    {(params.maZScoreOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            step="0.1"
+                            value={params.maZScoreThreshold2 ?? 2}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                maZScoreThreshold2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
                   </>
                 )}
               </>
@@ -1769,12 +1848,15 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                             <SelectItem value=">=">{">="} (at or above)</SelectItem>
                             <SelectItem value="<=">{"<="} (at or below)</SelectItem>
                             <SelectItem value="==">{"=="} (equal)</SelectItem>
+                            <SelectItem value="between">between (range)</SelectItem>
                           </SelectContent>
                         </Select>
                       </FieldContent>
                     </Field>
                     <Field>
-                      <FieldLabel>Value</FieldLabel>
+                      <FieldLabel>
+                        {(params.ewoOperator ?? ">") === "between" ? "Lower bound" : "Value"}
+                      </FieldLabel>
                       <FieldContent>
                         <Input
                           type="number"
@@ -1789,6 +1871,24 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                         />
                       </FieldContent>
                     </Field>
+                    {(params.ewoOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            step="0.1"
+                            value={params.ewoValue2 ?? 0}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                ewoValue2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
                   </>
                 )}
               </>
@@ -1830,12 +1930,15 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                             <SelectItem value="<">{"<"} (below)</SelectItem>
                             <SelectItem value=">=">{">="} (at or above)</SelectItem>
                             <SelectItem value="<=">{"<="} (at or below)</SelectItem>
+                            <SelectItem value="between">between (range)</SelectItem>
                           </SelectContent>
                         </Select>
                       </FieldContent>
                     </Field>
                     <Field>
-                      <FieldLabel>Value</FieldLabel>
+                      <FieldLabel>
+                        {(params.rocOperator ?? ">") === "between" ? "Lower bound" : "Value"}
+                      </FieldLabel>
                       <FieldContent>
                         <Input
                           type="number"
@@ -1850,6 +1953,24 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                         />
                       </FieldContent>
                     </Field>
+                    {(params.rocOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            step="0.1"
+                            value={params.rocLevel2 ?? 0}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                rocLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
                   </>
                 )}
               </>
@@ -1910,12 +2031,15 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                             <SelectItem value="<">{"<"} (below)</SelectItem>
                             <SelectItem value=">=">{">="} (at or above)</SelectItem>
                             <SelectItem value="<=">{"<="} (at or below)</SelectItem>
+                            <SelectItem value="between">between (range)</SelectItem>
                           </SelectContent>
                         </Select>
                       </FieldContent>
                     </Field>
                     <Field>
-                      <FieldLabel>Level</FieldLabel>
+                      <FieldLabel>
+                        {(params.cciOperator ?? ">") === "between" ? "Lower bound" : "Level"}
+                      </FieldLabel>
                       <FieldContent>
                         <Input
                           type="number"
@@ -1930,6 +2054,24 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                         />
                       </FieldContent>
                     </Field>
+                    {(params.cciOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            step="1"
+                            value={params.cciLevel2 ?? 100}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                cciLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
                   </>
                 )}
               </>
@@ -1971,12 +2113,15 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                             <SelectItem value="<">{"<"} (below)</SelectItem>
                             <SelectItem value=">=">{">="} (at or above)</SelectItem>
                             <SelectItem value="<=">{"<="} (at or below)</SelectItem>
+                            <SelectItem value="between">between (range)</SelectItem>
                           </SelectContent>
                         </Select>
                       </FieldContent>
                     </Field>
                     <Field>
-                      <FieldLabel>Value</FieldLabel>
+                      <FieldLabel>
+                        {(params.atrOperator ?? ">") === "between" ? "Lower bound" : "Value"}
+                      </FieldLabel>
                       <FieldContent>
                         <Input
                           type="number"
@@ -1991,6 +2136,24 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                         />
                       </FieldContent>
                     </Field>
+                    {(params.atrOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            step="0.01"
+                            value={params.atrValue2 ?? 2}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                atrValue2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
                   </>
                 )}
               </>
@@ -2520,7 +2683,9 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                   </FieldContent>
                 </Field>
                 <Field>
-                  <FieldLabel>Value</FieldLabel>
+                  <FieldLabel>
+                    {(params.indicatorOperator ?? ">") === "between" ? "Lower bound" : "Value"}
+                  </FieldLabel>
                   <FieldContent>
                     <Input
                       type="number"
@@ -2543,6 +2708,32 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                     />
                   </FieldContent>
                 </Field>
+                {(params.indicatorOperator ?? ">") === "between" && (
+                  <Field>
+                    <FieldLabel>Upper bound</FieldLabel>
+                    <FieldContent>
+                      <Input
+                        type="number"
+                        step="any"
+                        placeholder="e.g. 70"
+                        value={
+                          params.indicatorValue2 !== undefined &&
+                          params.indicatorValue2 !== null
+                            ? params.indicatorValue2
+                            : ""
+                        }
+                        onChange={(e) =>
+                          setParams({
+                            ...params,
+                            indicatorValue2: e.target.value
+                              ? Number(e.target.value)
+                              : undefined,
+                          })
+                        }
+                      />
+                    </FieldContent>
+                  </Field>
+                )}
               </>
             )}
 

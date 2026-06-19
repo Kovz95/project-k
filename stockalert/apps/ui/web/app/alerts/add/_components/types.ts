@@ -262,6 +262,7 @@ export type AutoTrendlineConditionType =
 export type ConditionParams = {
   // Price
   priceValue?: number;
+  priceValue2?: number; // upper bound for price_between
   // MA (moving_average: SMA etc.; ma_slope_curve: HMA, EMA, SMA, WMA, RMA)
   maType?: string;
   maPeriod?: number;
@@ -270,7 +271,8 @@ export type ConditionParams = {
   // RSI
   rsiPeriod?: number;
   rsiLevel?: number;
-  rsiLevelOperator?: string; // ">", "<", ">=", "<=" for rsi_level
+  rsiLevel2?: number; // upper bound when rsiLevelOperator is "between"
+  rsiLevelOperator?: string; // ">", "<", ">=", "<=", "between" for rsi_level
   oversoldLevel?: number;
   overboughtLevel?: number;
   // MACD
@@ -297,6 +299,7 @@ export type ConditionParams = {
   indicatorParams?: string;
   indicatorOperator?: string;
   indicatorValue?: number;
+  indicatorValue2?: number; // upper bound when indicatorOperator is "between"
   // Custom
   customExpression?: string;
   // Trend Magic
@@ -338,6 +341,7 @@ export type ConditionParams = {
   harsiSmoothing?: number;
   // MA Z-Score
   maZScoreThreshold?: number;
+  maZScoreThreshold2?: number; // upper bound when maZScoreOperator is "between"
   maZScoreMaLength?: number;
   maZScoreMaType?: string;
   maZScoreMeanWindow?: number;
@@ -352,16 +356,20 @@ export type ConditionParams = {
   ewoUsePercent?: boolean;
   ewoOperator?: string;
   ewoValue?: number;
+  ewoValue2?: number; // upper bound when ewoOperator is "between"
   // ROC / Williams %R / CCI / ATR
   rocPeriod?: number;
   rocLevel?: number;
+  rocLevel2?: number; // upper bound when rocOperator is "between"
   rocOperator?: string;
   willrPeriod?: number;
   cciPeriod?: number;
   cciOperator?: string;
   cciLevel?: number;
+  cciLevel2?: number; // upper bound when cciOperator is "between"
   atrPeriod?: number;
   atrValue?: number;
+  atrValue2?: number; // upper bound when atrOperator is "between"
   atrOperator?: string;
   // Slow Stochastic
   slowStochSmoothK?: number;
@@ -457,6 +465,25 @@ function maybeWrapZScore(expr: string, params: ConditionParams): string {
   return expr;
 }
 
+/**
+ * Operator value representing an inclusive "between A and B" range.
+ * Selectable wherever an indicator value comparison is offered. When chosen,
+ * the serializer emits a compound `(left >= lo) and (left <= hi)` expression,
+ * which the Go evaluator handles as a single condition (see expr.tryEvalCompound).
+ */
+export const BETWEEN_OPERATOR = "between";
+
+/**
+ * Build an inclusive range expression for a "between" operator selection.
+ * `left` is the full left operand including its bracket index, e.g. "rsi(14)[-1]".
+ * Bounds are sorted so the lower value is always on the `>=` side.
+ */
+function buildBetweenExpr(left: string, lo: number, hi: number): string {
+  const a = Math.min(lo, hi);
+  const b = Math.max(lo, hi);
+  return `(${left} >= ${a}) and (${left} <= ${b})`;
+}
+
 export function conditionEntryToExpression(entry: ConditionEntry): string {
   const raw = conditionEntryToExpressionRaw(entry);
   return maybeWrapZScore(raw, entry.params);
@@ -472,6 +499,12 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
         return `price_below: ${params.priceValue}`;
       if (type === "price_equals" && params.priceValue != null)
         return `price_equals: ${params.priceValue}`;
+      if (
+        type === "price_between" &&
+        params.priceValue != null &&
+        params.priceValue2 != null
+      )
+        return buildBetweenExpr("Close[-1]", params.priceValue, params.priceValue2);
       break;
     case "moving_average": {
       const maType = params.maType ?? "SMA";
@@ -563,8 +596,13 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
         return `rsi(${params.rsiPeriod})[-1] < ${params.oversoldLevel ?? 30}`;
       if (type === "rsi_overbought" && params.rsiPeriod != null)
         return `rsi(${params.rsiPeriod})[-1] > ${params.overboughtLevel ?? 70}`;
-      if (type === "rsi_level" && params.rsiPeriod != null && params.rsiLevel != null)
-        return `rsi(${params.rsiPeriod})[-1] ${params.rsiLevelOperator ?? ">"} ${params.rsiLevel}`;
+      if (type === "rsi_level" && params.rsiPeriod != null && params.rsiLevel != null) {
+        const left = `rsi(${params.rsiPeriod})[-1]`;
+        const op = params.rsiLevelOperator ?? ">";
+        if (op === BETWEEN_OPERATOR)
+          return buildBetweenExpr(left, params.rsiLevel, params.rsiLevel2 ?? params.rsiLevel);
+        return `${left} ${op} ${params.rsiLevel}`;
+      }
       break;
     case "macd":
       if (type === "macd_bullish_crossover")
@@ -593,8 +631,10 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
       if (!name) return "";
       const paramStr = params.indicatorParams?.trim();
       const args = paramStr ? paramStr : "";
-      const expr = args ? `${name}(${args})[-1] ${op} ${val}` : `${name}()[-1] ${op} ${val}`;
-      return expr;
+      const left = args ? `${name}(${args})[-1]` : `${name}()[-1]`;
+      if (op === BETWEEN_OPERATOR)
+        return buildBetweenExpr(left, val, params.indicatorValue2 ?? val);
+      return `${left} ${op} ${val}`;
     }
     case "ma_slope_curve": {
       const maLen = params.maLen ?? 200;
@@ -963,6 +1003,8 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
       const zs = `ma_spread_zscore(${zsArgs})`;
       switch (type) {
         case "ma_zscore_compare":
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${zs}[-1]`, threshold, params.maZScoreThreshold2 ?? threshold);
           return `${zs}[-1] ${op} ${threshold}`;
         case "ma_zscore_value":
           return `${zs}[-1]`;
@@ -991,6 +1033,8 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
         case "ewo_compare": {
           const op = params.ewoOperator ?? ">";
           const val = params.ewoValue ?? 0;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${ewo}[-1]`, val, params.ewoValue2 ?? val);
           return `${ewo}[-1] ${op} ${val}`;
         }
         case "ewo_value":
@@ -1016,6 +1060,8 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
         case "roc_compare": {
           const op = params.rocOperator ?? ">";
           const level = params.rocLevel ?? 0;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${r}[-1]`, level, params.rocLevel2 ?? level);
           return `${r}[-1] ${op} ${level}`;
         }
         case "roc_value":
@@ -1042,6 +1088,8 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
         case "cci_compare": {
           const op = params.cciOperator ?? ">";
           const level = params.cciLevel ?? 100;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${c}[-1]`, level, params.cciLevel2 ?? level);
           return `${c}[-1] ${op} ${level}`;
         }
         case "cci_value":
@@ -1057,6 +1105,8 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
         case "atr_compare": {
           const op = params.atrOperator ?? ">";
           const val = params.atrValue ?? 2;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${a}[-1]`, val, params.atrValue2 ?? val);
           return `${a}[-1] ${op} ${val}`;
         }
         case "atr_value":
