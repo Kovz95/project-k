@@ -3,7 +3,11 @@
 import * as React from "react";
 import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { toast } from "sonner";
-import { useSearchAlerts, useBulkDeleteAlerts } from "@/lib/hooks/useAlerts";
+import {
+  useSearchAlerts,
+  useSearchAlertsStream,
+  useBulkDeleteAlerts,
+} from "@/lib/hooks/useAlerts";
 import { useFullStockMetadata } from "@/lib/hooks/useStockDatabase";
 import { searchAlertsStream } from "@/actions/alert-actions";
 import type { AlertData, SearchAlertsFilters } from "@/actions/alert-actions";
@@ -48,6 +52,23 @@ function hasMarketDataFilters(filters: DeleteAlertsFiltersState): boolean {
     filters.focuses.length > 0 ||
     filters.niches.length > 0
   );
+}
+
+/**
+ * True when the visible result set can't be produced by the server alone, so
+ * every match has to be fetched and filtered in the browser.
+ *
+ * Covers the market-data filters plus the two residual text cases the server
+ * can't express: `nameSearch` alongside `searchText` (only one becomes the
+ * server `search` term) and `conditionSearch` alongside a `conditionType`
+ * (only one becomes the server `conditionSearch`). Paginating server-side in
+ * any of these cases filters a single 100-row window and hides the rest.
+ */
+function needsClientFiltering(filters: DeleteAlertsFiltersState): boolean {
+  if (hasMarketDataFilters(filters)) return true;
+  if (filters.nameSearch.trim() && filters.searchText.trim()) return true;
+  if (filters.conditionType !== "All" && filters.conditionSearch.trim()) return true;
+  return false;
 }
 
 /** Build the server-side filter object from the full filter state. */
@@ -161,18 +182,23 @@ export function DeleteAlertsContainer() {
     [debouncedFilters]
   );
 
-  // When market-data filters are active we need to fetch a larger page
-  // from the server so client-side filtering has enough data.
-  const hasClientFilters = hasMarketDataFilters(debouncedFilters);
-  const serverPageSize = hasClientFilters ? 100 : PAGE_SIZE;
-  const serverPage = hasClientFilters ? 1 : page;
+  // When a filter can only be evaluated in the browser we must pull every
+  // server match up front — filtering one page would hide the rest.
+  const hasClientFilters = needsClientFiltering(debouncedFilters);
 
-  const {
-    data: searchResult,
-    isLoading: alertsLoading,
-    error: alertsError,
-    isFetching,
-  } = useSearchAlerts(serverFilters, serverPage, serverPageSize);
+  const paginated = useSearchAlerts(
+    serverFilters,
+    page,
+    PAGE_SIZE,
+    !hasClientFilters
+  );
+  const streamed = useSearchAlertsStream(serverFilters, hasClientFilters);
+
+  // Keep this a stable array reference — the filter memo below is expensive.
+  const sourceAlerts = hasClientFilters ? streamed.data : paginated.data?.alerts;
+  const alertsLoading = hasClientFilters ? streamed.isLoading : paginated.isLoading;
+  const alertsError = hasClientFilters ? streamed.error : paginated.error;
+  const isFetching = hasClientFilters ? streamed.isFetching : paginated.isFetching;
 
   // Build ticker → metadata map
   const metadataMap = React.useMemo(() => {
@@ -188,12 +214,13 @@ export function DeleteAlertsContainer() {
 
   // Apply client-side market-data filters
   const filteredAlerts = React.useMemo(() => {
-    if (!searchResult?.alerts) return [];
-    return applyClientFilters(searchResult.alerts, debouncedFilters, metadataMap);
-  }, [searchResult, debouncedFilters, metadataMap]);
+    if (!sourceAlerts) return [];
+    return applyClientFilters(sourceAlerts, debouncedFilters, metadataMap);
+  }, [sourceAlerts, debouncedFilters, metadataMap]);
 
-  // Pagination
-  const serverTotalCount = searchResult?.totalCount ?? 0;
+  // Pagination. With client-side filtering the full set is already in memory,
+  // so the true match count is the filtered length, not the server's count.
+  const serverTotalCount = paginated.data?.totalCount ?? 0;
   const displayAlerts = hasClientFilters
     ? filteredAlerts.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
     : filteredAlerts;
@@ -209,12 +236,26 @@ export function DeleteAlertsContainer() {
     }
     setIsSelectingAll(true);
     try {
-      const alerts = await searchAlertsStream(serverFilters);
+      // Run the streamed set through the same client-side filters as the table,
+      // so selection can never be a superset of what the user is looking at.
+      const alerts = applyClientFilters(
+        await searchAlertsStream(serverFilters),
+        debouncedFilters,
+        metadataMap
+      );
       setSelected(new Set(alerts.map((a) => a.alertId)));
     } finally {
       setIsSelectingAll(false);
     }
-  }, [serverFilters, totalFiltered, filteredAlerts, setSelected, setIsSelectingAll]);
+  }, [
+    serverFilters,
+    debouncedFilters,
+    metadataMap,
+    totalFiltered,
+    filteredAlerts,
+    setSelected,
+    setIsSelectingAll,
+  ]);
 
   const handleDelete = () => {
     const ids = Array.from(store.get(deleteAlertsSelectedAtom));

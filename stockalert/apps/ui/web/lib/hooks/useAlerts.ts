@@ -10,6 +10,7 @@ import {
   deleteAlert,
   bulkDeleteAlerts,
   searchAlerts,
+  searchAlertsStream,
 } from "@/actions/alert-actions";
 import type { SearchAlertsFilters } from "@/actions/alert-actions";
 import {
@@ -85,12 +86,33 @@ const SEARCH_ALERTS_KEY = [...ALERTS_KEY, "search"] as const;
 export function useSearchAlerts(
   filters: SearchAlertsFilters,
   page: number,
-  pageSize: number
+  pageSize: number,
+  enabled = true
 ) {
   return useQuery({
     queryKey: [...SEARCH_ALERTS_KEY, filters, page, pageSize],
     queryFn: () => searchAlerts(filters, page, pageSize),
     placeholderData: (prev) => prev,
+    enabled,
+  });
+}
+
+/**
+ * Every alert matching the server filters, in one streamed request.
+ *
+ * Needed when a filter can only be evaluated in the browser (market-data /
+ * RBICS joins), since paginating server-side would filter a 100-row window and
+ * silently hide the rest of the matches.
+ */
+export function useSearchAlertsStream(
+  filters: SearchAlertsFilters,
+  enabled: boolean
+) {
+  return useQuery({
+    queryKey: [...SEARCH_ALERTS_KEY, "stream", filters],
+    queryFn: () => searchAlertsStream(filters),
+    placeholderData: (prev) => prev,
+    enabled,
   });
 }
 
