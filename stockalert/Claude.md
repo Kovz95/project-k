@@ -220,6 +220,17 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
 - Connection string via `DATABASE_URL`; pool created with `pgxpool.New`.
 - **Schema source of truth:** `database/sql/schema.sql`. Queries in
   `database/sql/queries/*.sql`. Numbered DDL in `database/sql/migrations/`.
+- **Migrations run automatically at service startup.** `database.RunMigrations`
+  (`database/migrate.go`) embeds `database/sql/migrations/*.sql`, applies any not
+  recorded in the `schema_migrations` table in filename order, each in its own
+  transaction, and is called by all four gRPC services and the worker. A Postgres
+  advisory lock serialises the concurrent starts; a failure is fatal, on the
+  grounds that serving against an unexpected schema is worse than not starting.
+  When adding DDL: add it to **both** `schema.sql` (for fresh databases) and a
+  new numbered migration, and **write it idempotently** (`CREATE ... IF NOT
+  EXISTS`, `ADD COLUMN IF NOT EXISTS`, guarded `DO $$` blocks) — migrations
+  predating the runner were applied by hand, so the first run against an existing
+  database replays every file.
 - `database/generated/` is **sqlc output — do not edit by hand**. Regenerate:
   ```bash
   cd database && sqlc generate

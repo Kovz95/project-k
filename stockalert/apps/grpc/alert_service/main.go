@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/reflection"
 
 	"stockalert/alert"
+	"stockalert/database"
 	db "stockalert/database/generated"
 	"stockalert/discord"
 	alertv1 "stockalert/gen/go/alert/v1"
@@ -51,6 +52,17 @@ func main() {
 		log.Fatalf("failed to ping database: %v", err)
 	}
 	log.Println("connected to database")
+
+	// Fatal on failure: serving against a schema the code doesn't expect is
+	// worse than not starting. Concurrent services serialise on an advisory
+	// lock, so whichever wins applies and the rest see the work already done.
+	migrated, err := database.RunMigrations(ctx, pool)
+	if err != nil {
+		log.Fatalf("failed to apply migrations: %v", err)
+	}
+	if len(migrated) > 0 {
+		log.Printf("applied migrations: %v", migrated)
+	}
 
 	queries := db.New(pool)
 

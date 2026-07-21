@@ -15,6 +15,7 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
 
+	"stockalert/database"
 	discordv1 "stockalert/gen/go/discord/v1"
 )
 
@@ -42,6 +43,14 @@ func main() {
 		log.Fatalf("failed to ping database: %v", err)
 	}
 	log.Println("connected to database")
+
+	migrated, err := database.RunMigrations(ctx, pool)
+	if err != nil {
+		log.Fatalf("failed to apply migrations: %v", err)
+	}
+	if len(migrated) > 0 {
+		log.Printf("applied migrations: %v", migrated)
+	}
 
 	grpcServer := grpc.NewServer()
 	discordv1.RegisterDiscordConfigServiceServer(grpcServer, NewServer(pool))

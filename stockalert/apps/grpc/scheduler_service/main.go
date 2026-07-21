@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/reflection"
 	"google.golang.org/grpc/status"
 
+	"stockalert/database"
 	schedulerv1 "stockalert/gen/go/scheduler/v1"
 )
 
@@ -68,6 +69,15 @@ func main() {
 		"max_conns", pool.Config().MaxConns,
 		"min_conns", pool.Config().MinConns,
 	)
+
+	migrated, err := database.RunMigrations(ctx, pool)
+	if err != nil {
+		logger.Error("failed to apply migrations", "error", err)
+		os.Exit(1)
+	}
+	if len(migrated) > 0 {
+		logger.Info("applied migrations", "versions", migrated)
+	}
 
 	logger.Info("connecting to Redis", "addr", redisAddr)
 	redisOpt := asynq.RedisClientOpt{Addr: redisAddr}

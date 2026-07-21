@@ -17,6 +17,7 @@ import (
 	"stockalert/alert"
 	"stockalert/discord"
 	"stockalert/indicator"
+	"stockalert/database"
 	db "stockalert/database/generated"
 
 	"stockalert/apps/scheduler/internal/config"
@@ -107,6 +108,15 @@ func main() {
 		"max_conns", poolStats.MaxConns(),
 		"total_conns", poolStats.TotalConns(),
 	)
+
+	migrated, err := database.RunMigrations(ctx, pool)
+	if err != nil {
+		logger.Error("failed to apply migrations", "error", err)
+		os.Exit(1)
+	}
+	if len(migrated) > 0 {
+		logger.Info("applied migrations", "versions", migrated)
+	}
 
 	queries := db.New(pool)
 

@@ -9,5 +9,7 @@
 --   SELECT COUNT(*) FROM alert_audits WHERE is_mixed_timeframe IS NULL;
 -- Expected result: 0
 
+-- IF NOT EXISTS because this file predates the startup migration runner and was
+-- applied by hand on some databases; the runner must be able to replay it.
 ALTER TABLE alert_audits
-  ADD COLUMN is_mixed_timeframe BOOLEAN NOT NULL DEFAULT FALSE;
+  ADD COLUMN IF NOT EXISTS is_mixed_timeframe BOOLEAN NOT NULL DEFAULT FALSE;

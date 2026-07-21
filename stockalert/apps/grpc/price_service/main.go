@@ -16,6 +16,7 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
 
+	"stockalert/database"
 	pricev1 "stockalert/gen/go/price/v1"
 )
 
@@ -45,6 +46,14 @@ func main() {
 		log.Fatalf("failed to ping database: %v", err)
 	}
 	logger.Info("database connected", "max_conns", pool.Stat().MaxConns())
+
+	migrated, err := database.RunMigrations(ctx, pool)
+	if err != nil {
+		log.Fatalf("failed to apply migrations: %v", err)
+	}
+	if len(migrated) > 0 {
+		logger.Info("applied migrations", "versions", migrated)
+	}
 
 	fmpAPIKey := os.Getenv("FMP_API_KEY")
 	fmpSet := fmpAPIKey != ""
