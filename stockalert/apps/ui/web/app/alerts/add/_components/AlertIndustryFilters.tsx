@@ -159,7 +159,7 @@ export function AlertIndustryFilters() {
               <Combobox
                 value={selected}
                 onValueChange={(v) => handleChange(key, v)}
-                items={levelOptions.map((o) => ({ value: o, label: o }))}
+                items={levelOptions}
                 multiple
               >
                 <ComboboxChips ref={anchor} className="w-full">
@@ -177,13 +177,15 @@ export function AlertIndustryFilters() {
                   />
                 </ComboboxChips>
                 <ComboboxContent anchor={anchor.current}>
+                  <ComboboxEmpty>No {label.toLowerCase()} found</ComboboxEmpty>
+                  {/* Render prop receives the items left after the typed filter;
+                      mapping levelOptions here instead would never narrow. */}
                   <ComboboxList>
-                    {levelOptions.map((o) => (
-                      <ComboboxItem key={o} value={o}>
-                        {o}
+                    {(item: string) => (
+                      <ComboboxItem key={item} value={item}>
+                        {item}
                       </ComboboxItem>
-                    ))}
-                    <ComboboxEmpty>No {label.toLowerCase()} found</ComboboxEmpty>
+                    )}
                   </ComboboxList>
                 </ComboboxContent>
               </Combobox>
