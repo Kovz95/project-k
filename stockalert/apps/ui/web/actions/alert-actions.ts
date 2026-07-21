@@ -129,7 +129,51 @@ export type SearchAlertsFilters = {
   countries?: string[];
   triggeredFilter?: string;
   conditionSearch?: string;
+  // Market-data filters, resolved server-side against stock_metadata.
+  assetTypes?: string[];
+  economies?: string[];
+  sectors?: string[];
+  subsectors?: string[];
+  industryGroups?: string[];
+  industries?: string[];
+  subindustries?: string[];
+  etfIssuers?: string[];
+  assetClasses?: string[];
+  etfFocuses?: string[];
+  etfNiches?: string[];
 };
+
+const TRIGGERED_FILTER_MAP: Record<string, string> = {
+  Never: "never",
+  Today: "today",
+  "This Week": "this_week",
+  "This Month": "this_month",
+  "This Year": "this_year",
+};
+
+/** Shared request fields for listAlerts / searchAlertsStream. */
+function toFilterRequest(filters: SearchAlertsFilters) {
+  return {
+    search: filters.search || "",
+    exchanges: filters.exchanges || [],
+    timeframes: filters.timeframes || [],
+    countries: filters.countries || [],
+    triggeredFilter:
+      TRIGGERED_FILTER_MAP[filters.triggeredFilter || ""] || filters.triggeredFilter || "",
+    conditionSearch: filters.conditionSearch || "",
+    assetTypes: filters.assetTypes || [],
+    economies: filters.economies || [],
+    sectors: filters.sectors || [],
+    subsectors: filters.subsectors || [],
+    industryGroups: filters.industryGroups || [],
+    industries: filters.industries || [],
+    subindustries: filters.subindustries || [],
+    etfIssuers: filters.etfIssuers || [],
+    assetClasses: filters.assetClasses || [],
+    etfFocuses: filters.etfFocuses || [],
+    etfNiches: filters.etfNiches || [],
+  };
+}
 
 /** Server-side filtered + paginated alert search. */
 export async function searchAlerts(
@@ -140,24 +184,10 @@ export async function searchAlerts(
   const size = Math.min(Math.max(1, pageSize), MAX_PAGE_SIZE);
   const pageNum = Math.max(1, page);
 
-  // Map triggered filter labels to server values
-  const triggeredMap: Record<string, string> = {
-    "Never": "never",
-    "Today": "today",
-    "This Week": "this_week",
-    "This Month": "this_month",
-    "This Year": "this_year",
-  };
-
   const response = await alertClient.listAlerts({
     pageSize: size,
     page: pageNum,
-    search: filters.search || "",
-    exchanges: filters.exchanges || [],
-    timeframes: filters.timeframes || [],
-    countries: filters.countries || [],
-    triggeredFilter: triggeredMap[filters.triggeredFilter || ""] || filters.triggeredFilter || "",
-    conditionSearch: filters.conditionSearch || "",
+    ...toFilterRequest(filters),
   });
   return {
     alerts: response.alerts.map(toAlertData),
@@ -170,22 +200,7 @@ export async function searchAlerts(
 export async function searchAlertsStream(
   filters: SearchAlertsFilters
 ): Promise<AlertData[]> {
-  const triggeredMap: Record<string, string> = {
-    "Never": "never",
-    "Today": "today",
-    "This Week": "this_week",
-    "This Month": "this_month",
-    "This Year": "this_year",
-  };
-
-  const stream = alertClient.searchAlertsStream({
-    search: filters.search || "",
-    exchanges: filters.exchanges || [],
-    timeframes: filters.timeframes || [],
-    countries: filters.countries || [],
-    triggeredFilter: triggeredMap[filters.triggeredFilter || ""] || filters.triggeredFilter || "",
-    conditionSearch: filters.conditionSearch || "",
-  });
+  const stream = alertClient.searchAlertsStream(toFilterRequest(filters));
 
   const all: AlertData[] = [];
   for await (const chunk of stream) {

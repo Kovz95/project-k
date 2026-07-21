@@ -17,6 +17,148 @@ import (
 	db "stockalert/database/generated"
 )
 
+// nonNilStrings returns a non-nil slice so pgx sends PostgreSQL '{}' rather
+// than NULL. NULL would make cardinality(NULL) evaluate to NULL, and the
+// filter guards in the search queries would then exclude every row.
+func nonNilStrings(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// alertSearchFilters is the filter set shared by ListAlerts and
+// SearchAlertsStream. Keeping it in one place means a newly added filter can't
+// be threaded into one query but forgotten in the other (or left out of the
+// "any filters set?" check, which would silently fall back to the unfiltered
+// query and ignore the filter entirely).
+type alertSearchFilters struct {
+	search          string
+	triggeredFilter string
+	conditionSearch string
+	exchanges       []string
+	timeframes      []string
+	countries       []string
+	assetTypes      []string
+	economies       []string
+	sectors         []string
+	subsectors      []string
+	industryGroups  []string
+	industries      []string
+	subindustries   []string
+	etfIssuers      []string
+	assetClasses    []string
+	etfFocuses      []string
+	etfNiches       []string
+}
+
+func (f alertSearchFilters) any() bool {
+	if f.search != "" || f.triggeredFilter != "" || f.conditionSearch != "" {
+		return true
+	}
+	for _, s := range [][]string{
+		f.exchanges, f.timeframes, f.countries,
+		f.assetTypes, f.economies, f.sectors, f.subsectors,
+		f.industryGroups, f.industries, f.subindustries,
+		f.etfIssuers, f.assetClasses, f.etfFocuses, f.etfNiches,
+	} {
+		if len(s) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (f alertSearchFilters) searchParams(lim, off int32) db.SearchAlertsPaginatedParams {
+	return db.SearchAlertsPaginatedParams{
+		Search:               f.search,
+		FilterExchanges:      f.exchanges,
+		FilterTimeframes:     f.timeframes,
+		FilterCountries:      f.countries,
+		TriggeredFilter:      f.triggeredFilter,
+		ConditionSearch:      f.conditionSearch,
+		FilterAssetTypes:     f.assetTypes,
+		FilterEconomies:      f.economies,
+		FilterSectors:        f.sectors,
+		FilterSubsectors:     f.subsectors,
+		FilterIndustryGroups: f.industryGroups,
+		FilterIndustries:     f.industries,
+		FilterSubindustries:  f.subindustries,
+		FilterEtfIssuers:     f.etfIssuers,
+		FilterAssetClasses:   f.assetClasses,
+		FilterEtfFocuses:     f.etfFocuses,
+		FilterEtfNiches:      f.etfNiches,
+		Lim:                  lim,
+		Off:                  off,
+	}
+}
+
+func (f alertSearchFilters) countParams() db.CountSearchAlertsParams {
+	return db.CountSearchAlertsParams{
+		Search:               f.search,
+		FilterExchanges:      f.exchanges,
+		FilterTimeframes:     f.timeframes,
+		FilterCountries:      f.countries,
+		TriggeredFilter:      f.triggeredFilter,
+		ConditionSearch:      f.conditionSearch,
+		FilterAssetTypes:     f.assetTypes,
+		FilterEconomies:      f.economies,
+		FilterSectors:        f.sectors,
+		FilterSubsectors:     f.subsectors,
+		FilterIndustryGroups: f.industryGroups,
+		FilterIndustries:     f.industries,
+		FilterSubindustries:  f.subindustries,
+		FilterEtfIssuers:     f.etfIssuers,
+		FilterAssetClasses:   f.assetClasses,
+		FilterEtfFocuses:     f.etfFocuses,
+		FilterEtfNiches:      f.etfNiches,
+	}
+}
+
+func filtersFromListRequest(req *alertv1.ListAlertsRequest) alertSearchFilters {
+	return alertSearchFilters{
+		search:          req.GetSearch(),
+		triggeredFilter: req.GetTriggeredFilter(),
+		conditionSearch: req.GetConditionSearch(),
+		exchanges:       nonNilStrings(req.GetExchanges()),
+		timeframes:      nonNilStrings(req.GetTimeframes()),
+		countries:       nonNilStrings(req.GetCountries()),
+		assetTypes:      nonNilStrings(req.GetAssetTypes()),
+		economies:       nonNilStrings(req.GetEconomies()),
+		sectors:         nonNilStrings(req.GetSectors()),
+		subsectors:      nonNilStrings(req.GetSubsectors()),
+		industryGroups:  nonNilStrings(req.GetIndustryGroups()),
+		industries:      nonNilStrings(req.GetIndustries()),
+		subindustries:   nonNilStrings(req.GetSubindustries()),
+		etfIssuers:      nonNilStrings(req.GetEtfIssuers()),
+		assetClasses:    nonNilStrings(req.GetAssetClasses()),
+		etfFocuses:      nonNilStrings(req.GetEtfFocuses()),
+		etfNiches:       nonNilStrings(req.GetEtfNiches()),
+	}
+}
+
+func filtersFromStreamRequest(req *alertv1.SearchAlertsStreamRequest) alertSearchFilters {
+	return alertSearchFilters{
+		search:          req.GetSearch(),
+		triggeredFilter: req.GetTriggeredFilter(),
+		conditionSearch: req.GetConditionSearch(),
+		exchanges:       nonNilStrings(req.GetExchanges()),
+		timeframes:      nonNilStrings(req.GetTimeframes()),
+		countries:       nonNilStrings(req.GetCountries()),
+		assetTypes:      nonNilStrings(req.GetAssetTypes()),
+		economies:       nonNilStrings(req.GetEconomies()),
+		sectors:         nonNilStrings(req.GetSectors()),
+		subsectors:      nonNilStrings(req.GetSubsectors()),
+		industryGroups:  nonNilStrings(req.GetIndustryGroups()),
+		industries:      nonNilStrings(req.GetIndustries()),
+		subindustries:   nonNilStrings(req.GetSubindustries()),
+		etfIssuers:      nonNilStrings(req.GetEtfIssuers()),
+		assetClasses:    nonNilStrings(req.GetAssetClasses()),
+		etfFocuses:      nonNilStrings(req.GetEtfFocuses()),
+		etfNiches:       nonNilStrings(req.GetEtfNiches()),
+	}
+}
+
 func (s *Server) ListAlerts(ctx context.Context, req *alertv1.ListAlertsRequest) (*alertv1.ListAlertsResponse, error) {
 	pageSize := req.GetPageSize()
 	if pageSize <= 0 {
@@ -39,52 +181,17 @@ func (s *Server) ListAlerts(ctx context.Context, req *alertv1.ListAlertsRequest)
 
 	q := db.New(conn)
 
-	hasFilters := req.GetSearch() != "" ||
-		len(req.GetExchanges()) > 0 ||
-		len(req.GetTimeframes()) > 0 ||
-		len(req.GetCountries()) > 0 ||
-		req.GetTriggeredFilter() != "" ||
-		req.GetConditionSearch() != ""
+	filters := filtersFromListRequest(req)
 
 	var alerts []db.Alert
 	var totalCount int64
 
-	if hasFilters {
-		// Use non-nil slices so pgx sends PostgreSQL '{}' instead of NULL;
-		// NULL would make cardinality(NULL)=NULL and exclude all rows.
-		exchanges := req.GetExchanges()
-		if exchanges == nil {
-			exchanges = []string{}
-		}
-		timeframes := req.GetTimeframes()
-		if timeframes == nil {
-			timeframes = []string{}
-		}
-		countries := req.GetCountries()
-		if countries == nil {
-			countries = []string{}
-		}
-		alerts, err = q.SearchAlertsPaginated(ctx, db.SearchAlertsPaginatedParams{
-			Search:           req.GetSearch(),
-			FilterExchanges:  exchanges,
-			FilterTimeframes: timeframes,
-			FilterCountries:  countries,
-			TriggeredFilter:  req.GetTriggeredFilter(),
-			ConditionSearch:  req.GetConditionSearch(),
-			Lim:              pageSize,
-			Off:              offset,
-		})
+	if filters.any() {
+		alerts, err = q.SearchAlertsPaginated(ctx, filters.searchParams(pageSize, offset))
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "failed to search alerts: %v", err)
 		}
-		totalCount, err = q.CountSearchAlerts(ctx, db.CountSearchAlertsParams{
-			Search:           req.GetSearch(),
-			FilterExchanges:  exchanges,
-			FilterTimeframes: timeframes,
-			FilterCountries:  countries,
-			TriggeredFilter:  req.GetTriggeredFilter(),
-			ConditionSearch:  req.GetConditionSearch(),
-		})
+		totalCount, err = q.CountSearchAlerts(ctx, filters.countParams())
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "failed to count search alerts: %v", err)
 		}
@@ -120,18 +227,7 @@ const searchAlertsStreamChunkSize = 100
 
 func (s *Server) SearchAlertsStream(req *alertv1.SearchAlertsStreamRequest, stream grpc.ServerStreamingServer[alertv1.SearchAlertsStreamChunk]) error {
 	ctx := stream.Context()
-	exchanges := req.GetExchanges()
-	if exchanges == nil {
-		exchanges = []string{}
-	}
-	timeframes := req.GetTimeframes()
-	if timeframes == nil {
-		timeframes = []string{}
-	}
-	countries := req.GetCountries()
-	if countries == nil {
-		countries = []string{}
-	}
+	filters := filtersFromStreamRequest(req)
 
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
@@ -142,16 +238,8 @@ func (s *Server) SearchAlertsStream(req *alertv1.SearchAlertsStreamRequest, stre
 	q := db.New(conn)
 	offset := int32(0)
 	for {
-		alerts, err := q.SearchAlertsPaginated(ctx, db.SearchAlertsPaginatedParams{
-			Search:           req.GetSearch(),
-			FilterExchanges:  exchanges,
-			FilterTimeframes: timeframes,
-			FilterCountries:  countries,
-			TriggeredFilter:  req.GetTriggeredFilter(),
-			ConditionSearch:  req.GetConditionSearch(),
-			Lim:              searchAlertsStreamChunkSize,
-			Off:              offset,
-		})
+		alerts, err := q.SearchAlertsPaginated(ctx,
+			filters.searchParams(searchAlertsStreamChunkSize, offset))
 		if err != nil {
 			return status.Errorf(codes.Internal, "failed to search alerts: %v", err)
 		}

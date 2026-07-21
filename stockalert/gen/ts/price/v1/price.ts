@@ -340,7 +340,7 @@ export interface ScanMatch {
   rbicsSubindustry: string;
   /** optional display string for condition values */
   conditionValues: string;
-  /** YYYY-MM-DD (or RFC3339 for hourly) when lookback_days > 0 */
+  /** YYYY-MM-DD (or RFC3339 for hourly): date of the latest bar used in the calc */
   matchDate: string;
 }
 

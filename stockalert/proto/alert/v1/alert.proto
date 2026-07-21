@@ -44,6 +44,20 @@ message ListAlertsRequest {
   repeated string countries = 6;
   string triggered_filter = 7; // "never", "today", "this_week", "this_month", "this_year"
   string condition_search = 8; // text search in conditions JSON
+  // Market-data filters, resolved against stock_metadata by ticker.
+  // Empty = no filter. RBICS levels are columns; the ETF fields live in
+  // stock_metadata.raw_payload.
+  repeated string asset_types = 9;
+  repeated string economies = 10;
+  repeated string sectors = 11;
+  repeated string subsectors = 12;
+  repeated string industry_groups = 13;
+  repeated string industries = 14;
+  repeated string subindustries = 15;
+  repeated string etf_issuers = 16;
+  repeated string asset_classes = 17;
+  repeated string etf_focuses = 18;
+  repeated string etf_niches = 19;
 }
 
 message ListAlertsResponse {
@@ -60,6 +74,18 @@ message SearchAlertsStreamRequest {
   repeated string countries = 4;
   string triggered_filter = 5;
   string condition_search = 6;
+  // Same market-data filters as ListAlertsRequest.
+  repeated string asset_types = 7;
+  repeated string economies = 8;
+  repeated string sectors = 9;
+  repeated string subsectors = 10;
+  repeated string industry_groups = 11;
+  repeated string industries = 12;
+  repeated string subindustries = 13;
+  repeated string etf_issuers = 14;
+  repeated string asset_classes = 15;
+  repeated string etf_focuses = 16;
+  repeated string etf_niches = 17;
 }
 
 message SearchAlertsStreamChunk {

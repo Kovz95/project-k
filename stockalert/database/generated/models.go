@@ -136,6 +136,13 @@ type Portfolio struct {
 	RawPayload     []byte
 }
 
+type PortfolioPair struct {
+	PortfolioID string
+	Ticker1     string
+	Ticker2     string
+	CreatedDate pgtype.Timestamptz
+}
+
 type PortfolioStock struct {
 	PortfolioID string
 	Ticker      string

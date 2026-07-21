@@ -112,6 +112,41 @@ WHERE
     ELSE TRUE END)
   AND (sqlc.arg(condition_search)::text = '' OR
     conditions::text ILIKE '%' || sqlc.arg(condition_search)::text || '%')
+  -- Market-data filters (RBICS / asset type / ETF) live on stock_metadata, so
+  -- they are applied as a semi-join. When no market-data filter is set the
+  -- guard short-circuits, keeping alerts whose ticker has no metadata row.
+  -- The symbol predicate mirrors the UI's matching: exact, base (suffix
+  -- stripped), or base + '-US'. Served by idx_stock_metadata_symbol_upper.
+  AND (cardinality(
+        COALESCE(sqlc.arg(filter_asset_types)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_economies)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_sectors)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_subsectors)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_industry_groups)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_industries)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_subindustries)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_etf_issuers)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_asset_classes)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_etf_focuses)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_etf_niches)::text[], '{}'::text[])) = 0
+    OR EXISTS (
+      SELECT 1 FROM stock_metadata m
+      WHERE upper(m.symbol) IN (
+              upper(alerts.ticker),
+              upper(split_part(alerts.ticker, '-', 1)),
+              upper(split_part(alerts.ticker, '-', 1)) || '-US')
+        AND (cardinality(COALESCE(sqlc.arg(filter_asset_types)::text[], '{}'::text[])) = 0 OR m.asset_type = ANY(COALESCE(sqlc.arg(filter_asset_types)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_economies)::text[], '{}'::text[])) = 0 OR m.rbics_economy = ANY(COALESCE(sqlc.arg(filter_economies)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_sectors)::text[], '{}'::text[])) = 0 OR m.rbics_sector = ANY(COALESCE(sqlc.arg(filter_sectors)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_subsectors)::text[], '{}'::text[])) = 0 OR m.rbics_subsector = ANY(COALESCE(sqlc.arg(filter_subsectors)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_industry_groups)::text[], '{}'::text[])) = 0 OR m.rbics_industry_group = ANY(COALESCE(sqlc.arg(filter_industry_groups)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_industries)::text[], '{}'::text[])) = 0 OR m.rbics_industry = ANY(COALESCE(sqlc.arg(filter_industries)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_subindustries)::text[], '{}'::text[])) = 0 OR m.rbics_subindustry = ANY(COALESCE(sqlc.arg(filter_subindustries)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_etf_issuers)::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_issuer' = ANY(COALESCE(sqlc.arg(filter_etf_issuers)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_asset_classes)::text[], '{}'::text[])) = 0 OR m.raw_payload->>'asset_class' = ANY(COALESCE(sqlc.arg(filter_asset_classes)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_etf_focuses)::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_focus' = ANY(COALESCE(sqlc.arg(filter_etf_focuses)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_etf_niches)::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_niche' = ANY(COALESCE(sqlc.arg(filter_etf_niches)::text[], '{}'::text[])))
+    ))
 ORDER BY updated_at DESC, name ASC
 LIMIT sqlc.arg(lim) OFFSET sqlc.arg(off);
 
@@ -134,7 +169,39 @@ WHERE
     WHEN 'this_year' THEN date_trunc('year', last_triggered) = date_trunc('year', CURRENT_DATE)
     ELSE TRUE END)
   AND (sqlc.arg(condition_search)::text = '' OR
-    conditions::text ILIKE '%' || sqlc.arg(condition_search)::text || '%');
+    conditions::text ILIKE '%' || sqlc.arg(condition_search)::text || '%')
+  -- Must stay identical to SearchAlertsPaginated's market-data clause, or the
+  -- reported total will disagree with the rows actually returned.
+  AND (cardinality(
+        COALESCE(sqlc.arg(filter_asset_types)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_economies)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_sectors)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_subsectors)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_industry_groups)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_industries)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_subindustries)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_etf_issuers)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_asset_classes)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_etf_focuses)::text[], '{}'::text[]) ||
+        COALESCE(sqlc.arg(filter_etf_niches)::text[], '{}'::text[])) = 0
+    OR EXISTS (
+      SELECT 1 FROM stock_metadata m
+      WHERE upper(m.symbol) IN (
+              upper(alerts.ticker),
+              upper(split_part(alerts.ticker, '-', 1)),
+              upper(split_part(alerts.ticker, '-', 1)) || '-US')
+        AND (cardinality(COALESCE(sqlc.arg(filter_asset_types)::text[], '{}'::text[])) = 0 OR m.asset_type = ANY(COALESCE(sqlc.arg(filter_asset_types)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_economies)::text[], '{}'::text[])) = 0 OR m.rbics_economy = ANY(COALESCE(sqlc.arg(filter_economies)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_sectors)::text[], '{}'::text[])) = 0 OR m.rbics_sector = ANY(COALESCE(sqlc.arg(filter_sectors)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_subsectors)::text[], '{}'::text[])) = 0 OR m.rbics_subsector = ANY(COALESCE(sqlc.arg(filter_subsectors)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_industry_groups)::text[], '{}'::text[])) = 0 OR m.rbics_industry_group = ANY(COALESCE(sqlc.arg(filter_industry_groups)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_industries)::text[], '{}'::text[])) = 0 OR m.rbics_industry = ANY(COALESCE(sqlc.arg(filter_industries)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_subindustries)::text[], '{}'::text[])) = 0 OR m.rbics_subindustry = ANY(COALESCE(sqlc.arg(filter_subindustries)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_etf_issuers)::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_issuer' = ANY(COALESCE(sqlc.arg(filter_etf_issuers)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_asset_classes)::text[], '{}'::text[])) = 0 OR m.raw_payload->>'asset_class' = ANY(COALESCE(sqlc.arg(filter_asset_classes)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_etf_focuses)::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_focus' = ANY(COALESCE(sqlc.arg(filter_etf_focuses)::text[], '{}'::text[])))
+        AND (cardinality(COALESCE(sqlc.arg(filter_etf_niches)::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_niche' = ANY(COALESCE(sqlc.arg(filter_etf_niches)::text[], '{}'::text[])))
+    ));
 
 -- Scheduler queries: filter alerts by exchange(s) for a specific job run.
 

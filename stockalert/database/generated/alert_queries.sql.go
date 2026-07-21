@@ -92,15 +92,58 @@ WHERE
     ELSE TRUE END)
   AND ($6::text = '' OR
     conditions::text ILIKE '%' || $6::text || '%')
+  -- Must stay identical to SearchAlertsPaginated's market-data clause, or the
+  -- reported total will disagree with the rows actually returned.
+  AND (cardinality(
+        COALESCE($7::text[], '{}'::text[]) ||
+        COALESCE($8::text[], '{}'::text[]) ||
+        COALESCE($9::text[], '{}'::text[]) ||
+        COALESCE($10::text[], '{}'::text[]) ||
+        COALESCE($11::text[], '{}'::text[]) ||
+        COALESCE($12::text[], '{}'::text[]) ||
+        COALESCE($13::text[], '{}'::text[]) ||
+        COALESCE($14::text[], '{}'::text[]) ||
+        COALESCE($15::text[], '{}'::text[]) ||
+        COALESCE($16::text[], '{}'::text[]) ||
+        COALESCE($17::text[], '{}'::text[])) = 0
+    OR EXISTS (
+      SELECT 1 FROM stock_metadata m
+      WHERE upper(m.symbol) IN (
+              upper(alerts.ticker),
+              upper(split_part(alerts.ticker, '-', 1)),
+              upper(split_part(alerts.ticker, '-', 1)) || '-US')
+        AND (cardinality(COALESCE($7::text[], '{}'::text[])) = 0 OR m.asset_type = ANY(COALESCE($7::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($8::text[], '{}'::text[])) = 0 OR m.rbics_economy = ANY(COALESCE($8::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($9::text[], '{}'::text[])) = 0 OR m.rbics_sector = ANY(COALESCE($9::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($10::text[], '{}'::text[])) = 0 OR m.rbics_subsector = ANY(COALESCE($10::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($11::text[], '{}'::text[])) = 0 OR m.rbics_industry_group = ANY(COALESCE($11::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($12::text[], '{}'::text[])) = 0 OR m.rbics_industry = ANY(COALESCE($12::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($13::text[], '{}'::text[])) = 0 OR m.rbics_subindustry = ANY(COALESCE($13::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($14::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_issuer' = ANY(COALESCE($14::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($15::text[], '{}'::text[])) = 0 OR m.raw_payload->>'asset_class' = ANY(COALESCE($15::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($16::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_focus' = ANY(COALESCE($16::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($17::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_niche' = ANY(COALESCE($17::text[], '{}'::text[])))
+    ))
 `
 
 type CountSearchAlertsParams struct {
-	Search           string
-	FilterExchanges  []string
-	FilterTimeframes []string
-	FilterCountries  []string
-	TriggeredFilter  string
-	ConditionSearch  string
+	Search               string
+	FilterExchanges      []string
+	FilterTimeframes     []string
+	FilterCountries      []string
+	TriggeredFilter      string
+	ConditionSearch      string
+	FilterAssetTypes     []string
+	FilterEconomies      []string
+	FilterSectors        []string
+	FilterSubsectors     []string
+	FilterIndustryGroups []string
+	FilterIndustries     []string
+	FilterSubindustries  []string
+	FilterEtfIssuers     []string
+	FilterAssetClasses   []string
+	FilterEtfFocuses     []string
+	FilterEtfNiches      []string
 }
 
 func (q *Queries) CountSearchAlerts(ctx context.Context, arg CountSearchAlertsParams) (int64, error) {
@@ -111,6 +154,17 @@ func (q *Queries) CountSearchAlerts(ctx context.Context, arg CountSearchAlertsPa
 		arg.FilterCountries,
 		arg.TriggeredFilter,
 		arg.ConditionSearch,
+		arg.FilterAssetTypes,
+		arg.FilterEconomies,
+		arg.FilterSectors,
+		arg.FilterSubsectors,
+		arg.FilterIndustryGroups,
+		arg.FilterIndustries,
+		arg.FilterSubindustries,
+		arg.FilterEtfIssuers,
+		arg.FilterAssetClasses,
+		arg.FilterEtfFocuses,
+		arg.FilterEtfNiches,
 	)
 	var count int64
 	err := row.Scan(&count)
@@ -639,19 +693,65 @@ WHERE
     ELSE TRUE END)
   AND ($6::text = '' OR
     conditions::text ILIKE '%' || $6::text || '%')
+  -- Market-data filters (RBICS / asset type / ETF) live on stock_metadata, so
+  -- they are applied as a semi-join. When no market-data filter is set the
+  -- guard short-circuits, keeping alerts whose ticker has no metadata row.
+  -- The symbol predicate mirrors the UI's matching: exact, base (suffix
+  -- stripped), or base + '-US'. Served by idx_stock_metadata_symbol_upper.
+  AND (cardinality(
+        COALESCE($7::text[], '{}'::text[]) ||
+        COALESCE($8::text[], '{}'::text[]) ||
+        COALESCE($9::text[], '{}'::text[]) ||
+        COALESCE($10::text[], '{}'::text[]) ||
+        COALESCE($11::text[], '{}'::text[]) ||
+        COALESCE($12::text[], '{}'::text[]) ||
+        COALESCE($13::text[], '{}'::text[]) ||
+        COALESCE($14::text[], '{}'::text[]) ||
+        COALESCE($15::text[], '{}'::text[]) ||
+        COALESCE($16::text[], '{}'::text[]) ||
+        COALESCE($17::text[], '{}'::text[])) = 0
+    OR EXISTS (
+      SELECT 1 FROM stock_metadata m
+      WHERE upper(m.symbol) IN (
+              upper(alerts.ticker),
+              upper(split_part(alerts.ticker, '-', 1)),
+              upper(split_part(alerts.ticker, '-', 1)) || '-US')
+        AND (cardinality(COALESCE($7::text[], '{}'::text[])) = 0 OR m.asset_type = ANY(COALESCE($7::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($8::text[], '{}'::text[])) = 0 OR m.rbics_economy = ANY(COALESCE($8::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($9::text[], '{}'::text[])) = 0 OR m.rbics_sector = ANY(COALESCE($9::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($10::text[], '{}'::text[])) = 0 OR m.rbics_subsector = ANY(COALESCE($10::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($11::text[], '{}'::text[])) = 0 OR m.rbics_industry_group = ANY(COALESCE($11::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($12::text[], '{}'::text[])) = 0 OR m.rbics_industry = ANY(COALESCE($12::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($13::text[], '{}'::text[])) = 0 OR m.rbics_subindustry = ANY(COALESCE($13::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($14::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_issuer' = ANY(COALESCE($14::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($15::text[], '{}'::text[])) = 0 OR m.raw_payload->>'asset_class' = ANY(COALESCE($15::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($16::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_focus' = ANY(COALESCE($16::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($17::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_niche' = ANY(COALESCE($17::text[], '{}'::text[])))
+    ))
 ORDER BY updated_at DESC, name ASC
-LIMIT $8 OFFSET $7
+LIMIT $19 OFFSET $18
 `
 
 type SearchAlertsPaginatedParams struct {
-	Search           string
-	FilterExchanges  []string
-	FilterTimeframes []string
-	FilterCountries  []string
-	TriggeredFilter  string
-	ConditionSearch  string
-	Off              int32
-	Lim              int32
+	Search               string
+	FilterExchanges      []string
+	FilterTimeframes     []string
+	FilterCountries      []string
+	TriggeredFilter      string
+	ConditionSearch      string
+	FilterAssetTypes     []string
+	FilterEconomies      []string
+	FilterSectors        []string
+	FilterSubsectors     []string
+	FilterIndustryGroups []string
+	FilterIndustries     []string
+	FilterSubindustries  []string
+	FilterEtfIssuers     []string
+	FilterAssetClasses   []string
+	FilterEtfFocuses     []string
+	FilterEtfNiches      []string
+	Off                  int32
+	Lim                  int32
 }
 
 // Server-side filtered + paginated alert search (delete alerts page).
@@ -663,6 +763,17 @@ func (q *Queries) SearchAlertsPaginated(ctx context.Context, arg SearchAlertsPag
 		arg.FilterCountries,
 		arg.TriggeredFilter,
 		arg.ConditionSearch,
+		arg.FilterAssetTypes,
+		arg.FilterEconomies,
+		arg.FilterSectors,
+		arg.FilterSubsectors,
+		arg.FilterIndustryGroups,
+		arg.FilterIndustries,
+		arg.FilterSubindustries,
+		arg.FilterEtfIssuers,
+		arg.FilterAssetClasses,
+		arg.FilterEtfFocuses,
+		arg.FilterEtfNiches,
 		arg.Off,
 		arg.Lim,
 	)

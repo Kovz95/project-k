@@ -1912,7 +1912,7 @@ type ScanMatch struct {
 	RbicsIndustry      string                 `protobuf:"bytes,11,opt,name=rbics_industry,json=rbicsIndustry,proto3" json:"rbics_industry,omitempty"`
 	RbicsSubindustry   string                 `protobuf:"bytes,12,opt,name=rbics_subindustry,json=rbicsSubindustry,proto3" json:"rbics_subindustry,omitempty"`
 	ConditionValues    string                 `protobuf:"bytes,13,opt,name=condition_values,json=conditionValues,proto3" json:"condition_values,omitempty"` // optional display string for condition values
-	MatchDate          string                 `protobuf:"bytes,14,opt,name=match_date,json=matchDate,proto3" json:"match_date,omitempty"`                   // YYYY-MM-DD (or RFC3339 for hourly) when lookback_days > 0
+	MatchDate          string                 `protobuf:"bytes,14,opt,name=match_date,json=matchDate,proto3" json:"match_date,omitempty"`                   // YYYY-MM-DD (or RFC3339 for hourly): date of the latest bar used in the calc
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }

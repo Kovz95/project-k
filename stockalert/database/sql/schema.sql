@@ -171,6 +171,11 @@ CREATE INDEX IF NOT EXISTS idx_stock_metadata_exchange
 CREATE INDEX IF NOT EXISTS idx_stock_metadata_country
     ON stock_metadata (country);
 
+-- Serves the case-insensitive, suffix-tolerant alerts.ticker -> symbol lookup
+-- used by market-data filtering. See migrations/003.
+CREATE INDEX IF NOT EXISTS idx_stock_metadata_symbol_upper
+    ON stock_metadata (upper(symbol));
+
 -- ---------------------------------------------------------------------------
 -- Alerts previously stored in alerts.json
 -- ---------------------------------------------------------------------------

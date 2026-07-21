@@ -297,8 +297,22 @@ type ListAlertsRequest struct {
 	Countries       []string `protobuf:"bytes,6,rep,name=countries,proto3" json:"countries,omitempty"`
 	TriggeredFilter string   `protobuf:"bytes,7,opt,name=triggered_filter,json=triggeredFilter,proto3" json:"triggered_filter,omitempty"` // "never", "today", "this_week", "this_month", "this_year"
 	ConditionSearch string   `protobuf:"bytes,8,opt,name=condition_search,json=conditionSearch,proto3" json:"condition_search,omitempty"` // text search in conditions JSON
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Market-data filters, resolved against stock_metadata by ticker.
+	// Empty = no filter. RBICS levels are columns; the ETF fields live in
+	// stock_metadata.raw_payload.
+	AssetTypes     []string `protobuf:"bytes,9,rep,name=asset_types,json=assetTypes,proto3" json:"asset_types,omitempty"`
+	Economies      []string `protobuf:"bytes,10,rep,name=economies,proto3" json:"economies,omitempty"`
+	Sectors        []string `protobuf:"bytes,11,rep,name=sectors,proto3" json:"sectors,omitempty"`
+	Subsectors     []string `protobuf:"bytes,12,rep,name=subsectors,proto3" json:"subsectors,omitempty"`
+	IndustryGroups []string `protobuf:"bytes,13,rep,name=industry_groups,json=industryGroups,proto3" json:"industry_groups,omitempty"`
+	Industries     []string `protobuf:"bytes,14,rep,name=industries,proto3" json:"industries,omitempty"`
+	Subindustries  []string `protobuf:"bytes,15,rep,name=subindustries,proto3" json:"subindustries,omitempty"`
+	EtfIssuers     []string `protobuf:"bytes,16,rep,name=etf_issuers,json=etfIssuers,proto3" json:"etf_issuers,omitempty"`
+	AssetClasses   []string `protobuf:"bytes,17,rep,name=asset_classes,json=assetClasses,proto3" json:"asset_classes,omitempty"`
+	EtfFocuses     []string `protobuf:"bytes,18,rep,name=etf_focuses,json=etfFocuses,proto3" json:"etf_focuses,omitempty"`
+	EtfNiches      []string `protobuf:"bytes,19,rep,name=etf_niches,json=etfNiches,proto3" json:"etf_niches,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ListAlertsRequest) Reset() {
@@ -387,6 +401,83 @@ func (x *ListAlertsRequest) GetConditionSearch() string {
 	return ""
 }
 
+func (x *ListAlertsRequest) GetAssetTypes() []string {
+	if x != nil {
+		return x.AssetTypes
+	}
+	return nil
+}
+
+func (x *ListAlertsRequest) GetEconomies() []string {
+	if x != nil {
+		return x.Economies
+	}
+	return nil
+}
+
+func (x *ListAlertsRequest) GetSectors() []string {
+	if x != nil {
+		return x.Sectors
+	}
+	return nil
+}
+
+func (x *ListAlertsRequest) GetSubsectors() []string {
+	if x != nil {
+		return x.Subsectors
+	}
+	return nil
+}
+
+func (x *ListAlertsRequest) GetIndustryGroups() []string {
+	if x != nil {
+		return x.IndustryGroups
+	}
+	return nil
+}
+
+func (x *ListAlertsRequest) GetIndustries() []string {
+	if x != nil {
+		return x.Industries
+	}
+	return nil
+}
+
+func (x *ListAlertsRequest) GetSubindustries() []string {
+	if x != nil {
+		return x.Subindustries
+	}
+	return nil
+}
+
+func (x *ListAlertsRequest) GetEtfIssuers() []string {
+	if x != nil {
+		return x.EtfIssuers
+	}
+	return nil
+}
+
+func (x *ListAlertsRequest) GetAssetClasses() []string {
+	if x != nil {
+		return x.AssetClasses
+	}
+	return nil
+}
+
+func (x *ListAlertsRequest) GetEtfFocuses() []string {
+	if x != nil {
+		return x.EtfFocuses
+	}
+	return nil
+}
+
+func (x *ListAlertsRequest) GetEtfNiches() []string {
+	if x != nil {
+		return x.EtfNiches
+	}
+	return nil
+}
+
 type ListAlertsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Alerts        []*Alert               `protobuf:"bytes,1,rep,name=alerts,proto3" json:"alerts,omitempty"`
@@ -456,8 +547,20 @@ type SearchAlertsStreamRequest struct {
 	Countries       []string               `protobuf:"bytes,4,rep,name=countries,proto3" json:"countries,omitempty"`
 	TriggeredFilter string                 `protobuf:"bytes,5,opt,name=triggered_filter,json=triggeredFilter,proto3" json:"triggered_filter,omitempty"`
 	ConditionSearch string                 `protobuf:"bytes,6,opt,name=condition_search,json=conditionSearch,proto3" json:"condition_search,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Same market-data filters as ListAlertsRequest.
+	AssetTypes     []string `protobuf:"bytes,7,rep,name=asset_types,json=assetTypes,proto3" json:"asset_types,omitempty"`
+	Economies      []string `protobuf:"bytes,8,rep,name=economies,proto3" json:"economies,omitempty"`
+	Sectors        []string `protobuf:"bytes,9,rep,name=sectors,proto3" json:"sectors,omitempty"`
+	Subsectors     []string `protobuf:"bytes,10,rep,name=subsectors,proto3" json:"subsectors,omitempty"`
+	IndustryGroups []string `protobuf:"bytes,11,rep,name=industry_groups,json=industryGroups,proto3" json:"industry_groups,omitempty"`
+	Industries     []string `protobuf:"bytes,12,rep,name=industries,proto3" json:"industries,omitempty"`
+	Subindustries  []string `protobuf:"bytes,13,rep,name=subindustries,proto3" json:"subindustries,omitempty"`
+	EtfIssuers     []string `protobuf:"bytes,14,rep,name=etf_issuers,json=etfIssuers,proto3" json:"etf_issuers,omitempty"`
+	AssetClasses   []string `protobuf:"bytes,15,rep,name=asset_classes,json=assetClasses,proto3" json:"asset_classes,omitempty"`
+	EtfFocuses     []string `protobuf:"bytes,16,rep,name=etf_focuses,json=etfFocuses,proto3" json:"etf_focuses,omitempty"`
+	EtfNiches      []string `protobuf:"bytes,17,rep,name=etf_niches,json=etfNiches,proto3" json:"etf_niches,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SearchAlertsStreamRequest) Reset() {
@@ -530,6 +633,83 @@ func (x *SearchAlertsStreamRequest) GetConditionSearch() string {
 		return x.ConditionSearch
 	}
 	return ""
+}
+
+func (x *SearchAlertsStreamRequest) GetAssetTypes() []string {
+	if x != nil {
+		return x.AssetTypes
+	}
+	return nil
+}
+
+func (x *SearchAlertsStreamRequest) GetEconomies() []string {
+	if x != nil {
+		return x.Economies
+	}
+	return nil
+}
+
+func (x *SearchAlertsStreamRequest) GetSectors() []string {
+	if x != nil {
+		return x.Sectors
+	}
+	return nil
+}
+
+func (x *SearchAlertsStreamRequest) GetSubsectors() []string {
+	if x != nil {
+		return x.Subsectors
+	}
+	return nil
+}
+
+func (x *SearchAlertsStreamRequest) GetIndustryGroups() []string {
+	if x != nil {
+		return x.IndustryGroups
+	}
+	return nil
+}
+
+func (x *SearchAlertsStreamRequest) GetIndustries() []string {
+	if x != nil {
+		return x.Industries
+	}
+	return nil
+}
+
+func (x *SearchAlertsStreamRequest) GetSubindustries() []string {
+	if x != nil {
+		return x.Subindustries
+	}
+	return nil
+}
+
+func (x *SearchAlertsStreamRequest) GetEtfIssuers() []string {
+	if x != nil {
+		return x.EtfIssuers
+	}
+	return nil
+}
+
+func (x *SearchAlertsStreamRequest) GetAssetClasses() []string {
+	if x != nil {
+		return x.AssetClasses
+	}
+	return nil
+}
+
+func (x *SearchAlertsStreamRequest) GetEtfFocuses() []string {
+	if x != nil {
+		return x.EtfFocuses
+	}
+	return nil
+}
+
+func (x *SearchAlertsStreamRequest) GetEtfNiches() []string {
+	if x != nil {
+		return x.EtfNiches
+	}
+	return nil
 }
 
 type SearchAlertsStreamChunk struct {
@@ -5044,7 +5224,7 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\x8e\x02\n" +
+	"updated_at\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xfc\x04\n" +
 	"\x11ListAlertsRequest\x12\x1b\n" +
 	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x12\n" +
 	"\x04page\x18\x02 \x01(\x05R\x04page\x12\x16\n" +
@@ -5055,12 +5235,32 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"timeframes\x12\x1c\n" +
 	"\tcountries\x18\x06 \x03(\tR\tcountries\x12)\n" +
 	"\x10triggered_filter\x18\a \x01(\tR\x0ftriggeredFilter\x12)\n" +
-	"\x10condition_search\x18\b \x01(\tR\x0fconditionSearch\"\x8d\x01\n" +
+	"\x10condition_search\x18\b \x01(\tR\x0fconditionSearch\x12\x1f\n" +
+	"\vasset_types\x18\t \x03(\tR\n" +
+	"assetTypes\x12\x1c\n" +
+	"\teconomies\x18\n" +
+	" \x03(\tR\teconomies\x12\x18\n" +
+	"\asectors\x18\v \x03(\tR\asectors\x12\x1e\n" +
+	"\n" +
+	"subsectors\x18\f \x03(\tR\n" +
+	"subsectors\x12'\n" +
+	"\x0findustry_groups\x18\r \x03(\tR\x0eindustryGroups\x12\x1e\n" +
+	"\n" +
+	"industries\x18\x0e \x03(\tR\n" +
+	"industries\x12$\n" +
+	"\rsubindustries\x18\x0f \x03(\tR\rsubindustries\x12\x1f\n" +
+	"\vetf_issuers\x18\x10 \x03(\tR\n" +
+	"etfIssuers\x12#\n" +
+	"\rasset_classes\x18\x11 \x03(\tR\fassetClasses\x12\x1f\n" +
+	"\vetf_focuses\x18\x12 \x03(\tR\n" +
+	"etfFocuses\x12\x1d\n" +
+	"\n" +
+	"etf_niches\x18\x13 \x03(\tR\tetfNiches\"\x8d\x01\n" +
 	"\x12ListAlertsResponse\x122\n" +
 	"\x06alerts\x18\x01 \x03(\v2\x1a.stockalert.alert.v1.AlertR\x06alerts\x12\"\n" +
 	"\rhas_next_page\x18\x02 \x01(\bR\vhasNextPage\x12\x1f\n" +
 	"\vtotal_count\x18\x03 \x01(\x05R\n" +
-	"totalCount\"\xe5\x01\n" +
+	"totalCount\"\xd3\x04\n" +
 	"\x19SearchAlertsStreamRequest\x12\x16\n" +
 	"\x06search\x18\x01 \x01(\tR\x06search\x12\x1c\n" +
 	"\texchanges\x18\x02 \x03(\tR\texchanges\x12\x1e\n" +
@@ -5069,7 +5269,27 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"timeframes\x12\x1c\n" +
 	"\tcountries\x18\x04 \x03(\tR\tcountries\x12)\n" +
 	"\x10triggered_filter\x18\x05 \x01(\tR\x0ftriggeredFilter\x12)\n" +
-	"\x10condition_search\x18\x06 \x01(\tR\x0fconditionSearch\"a\n" +
+	"\x10condition_search\x18\x06 \x01(\tR\x0fconditionSearch\x12\x1f\n" +
+	"\vasset_types\x18\a \x03(\tR\n" +
+	"assetTypes\x12\x1c\n" +
+	"\teconomies\x18\b \x03(\tR\teconomies\x12\x18\n" +
+	"\asectors\x18\t \x03(\tR\asectors\x12\x1e\n" +
+	"\n" +
+	"subsectors\x18\n" +
+	" \x03(\tR\n" +
+	"subsectors\x12'\n" +
+	"\x0findustry_groups\x18\v \x03(\tR\x0eindustryGroups\x12\x1e\n" +
+	"\n" +
+	"industries\x18\f \x03(\tR\n" +
+	"industries\x12$\n" +
+	"\rsubindustries\x18\r \x03(\tR\rsubindustries\x12\x1f\n" +
+	"\vetf_issuers\x18\x0e \x03(\tR\n" +
+	"etfIssuers\x12#\n" +
+	"\rasset_classes\x18\x0f \x03(\tR\fassetClasses\x12\x1f\n" +
+	"\vetf_focuses\x18\x10 \x03(\tR\n" +
+	"etfFocuses\x12\x1d\n" +
+	"\n" +
+	"etf_niches\x18\x11 \x03(\tR\tetfNiches\"a\n" +
 	"\x17SearchAlertsStreamChunk\x122\n" +
 	"\x06alerts\x18\x01 \x03(\v2\x1a.stockalert.alert.v1.AlertR\x06alerts\x12\x12\n" +
 	"\x04done\x18\x02 \x01(\bR\x04done\",\n" +

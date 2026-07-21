@@ -92,6 +92,22 @@ export interface ListAlertsRequest {
   triggeredFilter: string;
   /** text search in conditions JSON */
   conditionSearch: string;
+  /**
+   * Market-data filters, resolved against stock_metadata by ticker.
+   * Empty = no filter. RBICS levels are columns; the ETF fields live in
+   * stock_metadata.raw_payload.
+   */
+  assetTypes: string[];
+  economies: string[];
+  sectors: string[];
+  subsectors: string[];
+  industryGroups: string[];
+  industries: string[];
+  subindustries: string[];
+  etfIssuers: string[];
+  assetClasses: string[];
+  etfFocuses: string[];
+  etfNiches: string[];
 }
 
 export interface ListAlertsResponse {
@@ -108,6 +124,18 @@ export interface SearchAlertsStreamRequest {
   countries: string[];
   triggeredFilter: string;
   conditionSearch: string;
+  /** Same market-data filters as ListAlertsRequest. */
+  assetTypes: string[];
+  economies: string[];
+  sectors: string[];
+  subsectors: string[];
+  industryGroups: string[];
+  industries: string[];
+  subindustries: string[];
+  etfIssuers: string[];
+  assetClasses: string[];
+  etfFocuses: string[];
+  etfNiches: string[];
 }
 
 export interface SearchAlertsStreamChunk {
@@ -1085,6 +1113,17 @@ function createBaseListAlertsRequest(): ListAlertsRequest {
     countries: [],
     triggeredFilter: "",
     conditionSearch: "",
+    assetTypes: [],
+    economies: [],
+    sectors: [],
+    subsectors: [],
+    industryGroups: [],
+    industries: [],
+    subindustries: [],
+    etfIssuers: [],
+    assetClasses: [],
+    etfFocuses: [],
+    etfNiches: [],
   };
 }
 
@@ -1113,6 +1152,39 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     }
     if (message.conditionSearch !== "") {
       writer.uint32(66).string(message.conditionSearch);
+    }
+    for (const v of message.assetTypes) {
+      writer.uint32(74).string(v!);
+    }
+    for (const v of message.economies) {
+      writer.uint32(82).string(v!);
+    }
+    for (const v of message.sectors) {
+      writer.uint32(90).string(v!);
+    }
+    for (const v of message.subsectors) {
+      writer.uint32(98).string(v!);
+    }
+    for (const v of message.industryGroups) {
+      writer.uint32(106).string(v!);
+    }
+    for (const v of message.industries) {
+      writer.uint32(114).string(v!);
+    }
+    for (const v of message.subindustries) {
+      writer.uint32(122).string(v!);
+    }
+    for (const v of message.etfIssuers) {
+      writer.uint32(130).string(v!);
+    }
+    for (const v of message.assetClasses) {
+      writer.uint32(138).string(v!);
+    }
+    for (const v of message.etfFocuses) {
+      writer.uint32(146).string(v!);
+    }
+    for (const v of message.etfNiches) {
+      writer.uint32(154).string(v!);
     }
     return writer;
   },
@@ -1188,6 +1260,94 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
           message.conditionSearch = reader.string();
           continue;
         }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.assetTypes.push(reader.string());
+          continue;
+        }
+        case 10: {
+          if (tag !== 82) {
+            break;
+          }
+
+          message.economies.push(reader.string());
+          continue;
+        }
+        case 11: {
+          if (tag !== 90) {
+            break;
+          }
+
+          message.sectors.push(reader.string());
+          continue;
+        }
+        case 12: {
+          if (tag !== 98) {
+            break;
+          }
+
+          message.subsectors.push(reader.string());
+          continue;
+        }
+        case 13: {
+          if (tag !== 106) {
+            break;
+          }
+
+          message.industryGroups.push(reader.string());
+          continue;
+        }
+        case 14: {
+          if (tag !== 114) {
+            break;
+          }
+
+          message.industries.push(reader.string());
+          continue;
+        }
+        case 15: {
+          if (tag !== 122) {
+            break;
+          }
+
+          message.subindustries.push(reader.string());
+          continue;
+        }
+        case 16: {
+          if (tag !== 130) {
+            break;
+          }
+
+          message.etfIssuers.push(reader.string());
+          continue;
+        }
+        case 17: {
+          if (tag !== 138) {
+            break;
+          }
+
+          message.assetClasses.push(reader.string());
+          continue;
+        }
+        case 18: {
+          if (tag !== 146) {
+            break;
+          }
+
+          message.etfFocuses.push(reader.string());
+          continue;
+        }
+        case 19: {
+          if (tag !== 154) {
+            break;
+          }
+
+          message.etfNiches.push(reader.string());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1225,6 +1385,51 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
         : isSet(object.condition_search)
         ? globalThis.String(object.condition_search)
         : "",
+      assetTypes: globalThis.Array.isArray(object?.assetTypes)
+        ? object.assetTypes.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.asset_types)
+        ? object.asset_types.map((e: any) => globalThis.String(e))
+        : [],
+      economies: globalThis.Array.isArray(object?.economies)
+        ? object.economies.map((e: any) => globalThis.String(e))
+        : [],
+      sectors: globalThis.Array.isArray(object?.sectors)
+        ? object.sectors.map((e: any) => globalThis.String(e))
+        : [],
+      subsectors: globalThis.Array.isArray(object?.subsectors)
+        ? object.subsectors.map((e: any) => globalThis.String(e))
+        : [],
+      industryGroups: globalThis.Array.isArray(object?.industryGroups)
+        ? object.industryGroups.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.industry_groups)
+        ? object.industry_groups.map((e: any) => globalThis.String(e))
+        : [],
+      industries: globalThis.Array.isArray(object?.industries)
+        ? object.industries.map((e: any) => globalThis.String(e))
+        : [],
+      subindustries: globalThis.Array.isArray(object?.subindustries)
+        ? object.subindustries.map((e: any) => globalThis.String(e))
+        : [],
+      etfIssuers: globalThis.Array.isArray(object?.etfIssuers)
+        ? object.etfIssuers.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.etf_issuers)
+        ? object.etf_issuers.map((e: any) => globalThis.String(e))
+        : [],
+      assetClasses: globalThis.Array.isArray(object?.assetClasses)
+        ? object.assetClasses.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.asset_classes)
+        ? object.asset_classes.map((e: any) => globalThis.String(e))
+        : [],
+      etfFocuses: globalThis.Array.isArray(object?.etfFocuses)
+        ? object.etfFocuses.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.etf_focuses)
+        ? object.etf_focuses.map((e: any) => globalThis.String(e))
+        : [],
+      etfNiches: globalThis.Array.isArray(object?.etfNiches)
+        ? object.etfNiches.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.etf_niches)
+        ? object.etf_niches.map((e: any) => globalThis.String(e))
+        : [],
     };
   },
 
@@ -1254,6 +1459,39 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     if (message.conditionSearch !== "") {
       obj.conditionSearch = message.conditionSearch;
     }
+    if (message.assetTypes?.length) {
+      obj.assetTypes = message.assetTypes;
+    }
+    if (message.economies?.length) {
+      obj.economies = message.economies;
+    }
+    if (message.sectors?.length) {
+      obj.sectors = message.sectors;
+    }
+    if (message.subsectors?.length) {
+      obj.subsectors = message.subsectors;
+    }
+    if (message.industryGroups?.length) {
+      obj.industryGroups = message.industryGroups;
+    }
+    if (message.industries?.length) {
+      obj.industries = message.industries;
+    }
+    if (message.subindustries?.length) {
+      obj.subindustries = message.subindustries;
+    }
+    if (message.etfIssuers?.length) {
+      obj.etfIssuers = message.etfIssuers;
+    }
+    if (message.assetClasses?.length) {
+      obj.assetClasses = message.assetClasses;
+    }
+    if (message.etfFocuses?.length) {
+      obj.etfFocuses = message.etfFocuses;
+    }
+    if (message.etfNiches?.length) {
+      obj.etfNiches = message.etfNiches;
+    }
     return obj;
   },
 
@@ -1270,6 +1508,17 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     message.countries = object.countries?.map((e) => e) || [];
     message.triggeredFilter = object.triggeredFilter ?? "";
     message.conditionSearch = object.conditionSearch ?? "";
+    message.assetTypes = object.assetTypes?.map((e) => e) || [];
+    message.economies = object.economies?.map((e) => e) || [];
+    message.sectors = object.sectors?.map((e) => e) || [];
+    message.subsectors = object.subsectors?.map((e) => e) || [];
+    message.industryGroups = object.industryGroups?.map((e) => e) || [];
+    message.industries = object.industries?.map((e) => e) || [];
+    message.subindustries = object.subindustries?.map((e) => e) || [];
+    message.etfIssuers = object.etfIssuers?.map((e) => e) || [];
+    message.assetClasses = object.assetClasses?.map((e) => e) || [];
+    message.etfFocuses = object.etfFocuses?.map((e) => e) || [];
+    message.etfNiches = object.etfNiches?.map((e) => e) || [];
     return message;
   },
 };
@@ -1375,7 +1624,25 @@ export const ListAlertsResponse: MessageFns<ListAlertsResponse> = {
 };
 
 function createBaseSearchAlertsStreamRequest(): SearchAlertsStreamRequest {
-  return { search: "", exchanges: [], timeframes: [], countries: [], triggeredFilter: "", conditionSearch: "" };
+  return {
+    search: "",
+    exchanges: [],
+    timeframes: [],
+    countries: [],
+    triggeredFilter: "",
+    conditionSearch: "",
+    assetTypes: [],
+    economies: [],
+    sectors: [],
+    subsectors: [],
+    industryGroups: [],
+    industries: [],
+    subindustries: [],
+    etfIssuers: [],
+    assetClasses: [],
+    etfFocuses: [],
+    etfNiches: [],
+  };
 }
 
 export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = {
@@ -1397,6 +1664,39 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
     }
     if (message.conditionSearch !== "") {
       writer.uint32(50).string(message.conditionSearch);
+    }
+    for (const v of message.assetTypes) {
+      writer.uint32(58).string(v!);
+    }
+    for (const v of message.economies) {
+      writer.uint32(66).string(v!);
+    }
+    for (const v of message.sectors) {
+      writer.uint32(74).string(v!);
+    }
+    for (const v of message.subsectors) {
+      writer.uint32(82).string(v!);
+    }
+    for (const v of message.industryGroups) {
+      writer.uint32(90).string(v!);
+    }
+    for (const v of message.industries) {
+      writer.uint32(98).string(v!);
+    }
+    for (const v of message.subindustries) {
+      writer.uint32(106).string(v!);
+    }
+    for (const v of message.etfIssuers) {
+      writer.uint32(114).string(v!);
+    }
+    for (const v of message.assetClasses) {
+      writer.uint32(122).string(v!);
+    }
+    for (const v of message.etfFocuses) {
+      writer.uint32(130).string(v!);
+    }
+    for (const v of message.etfNiches) {
+      writer.uint32(138).string(v!);
     }
     return writer;
   },
@@ -1456,6 +1756,94 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
           message.conditionSearch = reader.string();
           continue;
         }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.assetTypes.push(reader.string());
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.economies.push(reader.string());
+          continue;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.sectors.push(reader.string());
+          continue;
+        }
+        case 10: {
+          if (tag !== 82) {
+            break;
+          }
+
+          message.subsectors.push(reader.string());
+          continue;
+        }
+        case 11: {
+          if (tag !== 90) {
+            break;
+          }
+
+          message.industryGroups.push(reader.string());
+          continue;
+        }
+        case 12: {
+          if (tag !== 98) {
+            break;
+          }
+
+          message.industries.push(reader.string());
+          continue;
+        }
+        case 13: {
+          if (tag !== 106) {
+            break;
+          }
+
+          message.subindustries.push(reader.string());
+          continue;
+        }
+        case 14: {
+          if (tag !== 114) {
+            break;
+          }
+
+          message.etfIssuers.push(reader.string());
+          continue;
+        }
+        case 15: {
+          if (tag !== 122) {
+            break;
+          }
+
+          message.assetClasses.push(reader.string());
+          continue;
+        }
+        case 16: {
+          if (tag !== 130) {
+            break;
+          }
+
+          message.etfFocuses.push(reader.string());
+          continue;
+        }
+        case 17: {
+          if (tag !== 138) {
+            break;
+          }
+
+          message.etfNiches.push(reader.string());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1487,6 +1875,49 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
         : isSet(object.condition_search)
         ? globalThis.String(object.condition_search)
         : "",
+      assetTypes: globalThis.Array.isArray(object?.assetTypes)
+        ? object.assetTypes.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.asset_types)
+        ? object.asset_types.map((e: any) => globalThis.String(e))
+        : [],
+      economies: globalThis.Array.isArray(object?.economies)
+        ? object.economies.map((e: any) => globalThis.String(e))
+        : [],
+      sectors: globalThis.Array.isArray(object?.sectors) ? object.sectors.map((e: any) => globalThis.String(e)) : [],
+      subsectors: globalThis.Array.isArray(object?.subsectors)
+        ? object.subsectors.map((e: any) => globalThis.String(e))
+        : [],
+      industryGroups: globalThis.Array.isArray(object?.industryGroups)
+        ? object.industryGroups.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.industry_groups)
+        ? object.industry_groups.map((e: any) => globalThis.String(e))
+        : [],
+      industries: globalThis.Array.isArray(object?.industries)
+        ? object.industries.map((e: any) => globalThis.String(e))
+        : [],
+      subindustries: globalThis.Array.isArray(object?.subindustries)
+        ? object.subindustries.map((e: any) => globalThis.String(e))
+        : [],
+      etfIssuers: globalThis.Array.isArray(object?.etfIssuers)
+        ? object.etfIssuers.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.etf_issuers)
+        ? object.etf_issuers.map((e: any) => globalThis.String(e))
+        : [],
+      assetClasses: globalThis.Array.isArray(object?.assetClasses)
+        ? object.assetClasses.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.asset_classes)
+        ? object.asset_classes.map((e: any) => globalThis.String(e))
+        : [],
+      etfFocuses: globalThis.Array.isArray(object?.etfFocuses)
+        ? object.etfFocuses.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.etf_focuses)
+        ? object.etf_focuses.map((e: any) => globalThis.String(e))
+        : [],
+      etfNiches: globalThis.Array.isArray(object?.etfNiches)
+        ? object.etfNiches.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.etf_niches)
+        ? object.etf_niches.map((e: any) => globalThis.String(e))
+        : [],
     };
   },
 
@@ -1510,6 +1941,39 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
     if (message.conditionSearch !== "") {
       obj.conditionSearch = message.conditionSearch;
     }
+    if (message.assetTypes?.length) {
+      obj.assetTypes = message.assetTypes;
+    }
+    if (message.economies?.length) {
+      obj.economies = message.economies;
+    }
+    if (message.sectors?.length) {
+      obj.sectors = message.sectors;
+    }
+    if (message.subsectors?.length) {
+      obj.subsectors = message.subsectors;
+    }
+    if (message.industryGroups?.length) {
+      obj.industryGroups = message.industryGroups;
+    }
+    if (message.industries?.length) {
+      obj.industries = message.industries;
+    }
+    if (message.subindustries?.length) {
+      obj.subindustries = message.subindustries;
+    }
+    if (message.etfIssuers?.length) {
+      obj.etfIssuers = message.etfIssuers;
+    }
+    if (message.assetClasses?.length) {
+      obj.assetClasses = message.assetClasses;
+    }
+    if (message.etfFocuses?.length) {
+      obj.etfFocuses = message.etfFocuses;
+    }
+    if (message.etfNiches?.length) {
+      obj.etfNiches = message.etfNiches;
+    }
     return obj;
   },
 
@@ -1524,6 +1988,17 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
     message.countries = object.countries?.map((e) => e) || [];
     message.triggeredFilter = object.triggeredFilter ?? "";
     message.conditionSearch = object.conditionSearch ?? "";
+    message.assetTypes = object.assetTypes?.map((e) => e) || [];
+    message.economies = object.economies?.map((e) => e) || [];
+    message.sectors = object.sectors?.map((e) => e) || [];
+    message.subsectors = object.subsectors?.map((e) => e) || [];
+    message.industryGroups = object.industryGroups?.map((e) => e) || [];
+    message.industries = object.industries?.map((e) => e) || [];
+    message.subindustries = object.subindustries?.map((e) => e) || [];
+    message.etfIssuers = object.etfIssuers?.map((e) => e) || [];
+    message.assetClasses = object.assetClasses?.map((e) => e) || [];
+    message.etfFocuses = object.etfFocuses?.map((e) => e) || [];
+    message.etfNiches = object.etfNiches?.map((e) => e) || [];
     return message;
   },
 };

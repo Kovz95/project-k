@@ -8,11 +8,8 @@ import {
   useSearchAlertsStream,
   useBulkDeleteAlerts,
 } from "@/lib/hooks/useAlerts";
-import { useFullStockMetadata } from "@/lib/hooks/useStockDatabase";
 import { searchAlertsStream } from "@/actions/alert-actions";
 import type { AlertData, SearchAlertsFilters } from "@/actions/alert-actions";
-import type { FullStockMetadataRow } from "@/actions/stock-database-actions";
-import { applyStockDatabaseFilters } from "@/app/database/stock/_components/types";
 import { DeleteAlertsFilters } from "./DeleteAlertsFilters";
 import { DeleteAlertsTable } from "./DeleteAlertsTable";
 import { DeleteAlertsActionBar } from "./DeleteAlertsActionBar";
@@ -33,39 +30,17 @@ import {
 const PAGE_SIZE = 100;
 
 /**
- * Check if any market-data (client-side) filters are active.
- * These require joining alert tickers to stock metadata, so they must be
- * applied client-side. Country and exchange are NOT included here — they
- * are sent as server-side SQL filters on the alerts table directly.
- */
-function hasMarketDataFilters(filters: DeleteAlertsFiltersState): boolean {
-  return (
-    filters.assetType !== "All" ||
-    filters.economies.length > 0 ||
-    filters.sectors.length > 0 ||
-    filters.subsectors.length > 0 ||
-    filters.industryGroups.length > 0 ||
-    filters.industries.length > 0 ||
-    filters.subindustries.length > 0 ||
-    filters.issuers.length > 0 ||
-    filters.assetClasses.length > 0 ||
-    filters.focuses.length > 0 ||
-    filters.niches.length > 0
-  );
-}
-
-/**
  * True when the visible result set can't be produced by the server alone, so
  * every match has to be fetched and filtered in the browser.
  *
- * Covers the market-data filters plus the two residual text cases the server
- * can't express: `nameSearch` alongside `searchText` (only one becomes the
- * server `search` term) and `conditionSearch` alongside a `conditionType`
- * (only one becomes the server `conditionSearch`). Paginating server-side in
- * any of these cases filters a single 100-row window and hides the rest.
+ * Market-data (RBICS / asset type / ETF) filters used to land here, which meant
+ * pulling every alert into the browser to join against stock_metadata. They are
+ * now resolved in SQL, leaving only the two residual text cases the request
+ * shape can't express: `nameSearch` alongside `searchText` (only one becomes
+ * the server `search` term) and `conditionSearch` alongside a `conditionType`
+ * (only one becomes the server `conditionSearch`).
  */
 function needsClientFiltering(filters: DeleteAlertsFiltersState): boolean {
-  if (hasMarketDataFilters(filters)) return true;
   if (filters.nameSearch.trim() && filters.searchText.trim()) return true;
   if (filters.conditionType !== "All" && filters.conditionSearch.trim()) return true;
   return false;
@@ -80,14 +55,28 @@ function toServerFilters(filters: DeleteAlertsFiltersState): SearchAlertsFilters
 
   const search = filters.searchText.trim() || filters.nameSearch.trim() || undefined;
 
+  const list = (values: string[]) => (values.length > 0 ? values : undefined);
+
   return {
     search,
-    exchanges: filters.exchanges.length > 0 ? filters.exchanges : undefined,
-    timeframes: filters.timeframes.length > 0 ? filters.timeframes : undefined,
-    countries: filters.countries.length > 0 ? filters.countries : undefined,
+    exchanges: list(filters.exchanges),
+    timeframes: list(filters.timeframes),
+    countries: list(filters.countries),
     triggeredFilter:
       filters.triggeredFilter !== "All" ? filters.triggeredFilter : undefined,
     conditionSearch,
+    // Market-data filters — joined to stock_metadata by the alert service.
+    assetTypes: filters.assetType !== "All" ? [filters.assetType] : undefined,
+    economies: list(filters.economies),
+    sectors: list(filters.sectors),
+    subsectors: list(filters.subsectors),
+    industryGroups: list(filters.industryGroups),
+    industries: list(filters.industries),
+    subindustries: list(filters.subindustries),
+    etfIssuers: list(filters.issuers),
+    assetClasses: list(filters.assetClasses),
+    etfFocuses: list(filters.focuses),
+    etfNiches: list(filters.niches),
   };
 }
 
@@ -103,15 +92,12 @@ function extractConditionText(conditions: unknown): string {
 }
 
 /**
- * Apply client-side post-filters to server results.
- * Handles: market-data filters (RBICS/ETF), and residual text filters
- * that couldn't be fully handled server-side (e.g. nameSearch when
- * searchText is also set, or conditionSearch when conditionType is set).
+ * Residual text filters the request shape can't express server-side. Market-data
+ * filtering is done in SQL — see needsClientFiltering.
  */
 function applyClientFilters(
   alerts: AlertData[],
-  filters: DeleteAlertsFiltersState,
-  metadataMap: Map<string, FullStockMetadataRow>
+  filters: DeleteAlertsFiltersState
 ): AlertData[] {
   let result = alerts;
 
@@ -129,32 +115,12 @@ function applyClientFilters(
     });
   }
 
-  if (hasMarketDataFilters(filters) && metadataMap.size > 0) {
-    const allMetadata = Array.from(metadataMap.values());
-    const filteredMetadata = applyStockDatabaseFilters(allMetadata, filters);
-    const allowedSymbols = new Set(
-      filteredMetadata.map((r) => r.symbol.toUpperCase())
-    );
-
-    result = result.filter((a) => {
-      const ticker = a.ticker.toUpperCase();
-      if (allowedSymbols.has(ticker)) return true;
-      const base = ticker.split("-")[0];
-      if (base !== ticker && allowedSymbols.has(base)) return true;
-      if (allowedSymbols.has(`${base}-US`)) return true;
-      return false;
-    });
-  }
-
   return result;
 }
 
 export function DeleteAlertsContainer() {
   const store = useStore();
   const bulkDelete = useBulkDeleteAlerts();
-
-  // Stock data needed for client-side market-data filtering
-  const { data: stockData } = useFullStockMetadata();
 
   const filters = useAtomValue(deleteAlertsFiltersAtom);
   const page = useAtomValue(deleteAlertsPageAtom);
@@ -200,23 +166,10 @@ export function DeleteAlertsContainer() {
   const alertsError = hasClientFilters ? streamed.error : paginated.error;
   const isFetching = hasClientFilters ? streamed.isFetching : paginated.isFetching;
 
-  // Build ticker → metadata map
-  const metadataMap = React.useMemo(() => {
-    const map = new Map<string, FullStockMetadataRow>();
-    if (!stockData) return map;
-    for (const row of stockData) {
-      if (row.symbol) {
-        map.set(row.symbol.toUpperCase(), row);
-      }
-    }
-    return map;
-  }, [stockData]);
-
-  // Apply client-side market-data filters
   const filteredAlerts = React.useMemo(() => {
     if (!sourceAlerts) return [];
-    return applyClientFilters(sourceAlerts, debouncedFilters, metadataMap);
-  }, [sourceAlerts, debouncedFilters, metadataMap]);
+    return applyClientFilters(sourceAlerts, debouncedFilters);
+  }, [sourceAlerts, debouncedFilters]);
 
   // Pagination. With client-side filtering the full set is already in memory,
   // so the true match count is the filtered length, not the server's count.
@@ -240,8 +193,7 @@ export function DeleteAlertsContainer() {
       // so selection can never be a superset of what the user is looking at.
       const alerts = applyClientFilters(
         await searchAlertsStream(serverFilters),
-        debouncedFilters,
-        metadataMap
+        debouncedFilters
       );
       setSelected(new Set(alerts.map((a) => a.alertId)));
     } finally {
@@ -250,7 +202,6 @@ export function DeleteAlertsContainer() {
   }, [
     serverFilters,
     debouncedFilters,
-    metadataMap,
     totalFiltered,
     filteredAlerts,
     setSelected,
