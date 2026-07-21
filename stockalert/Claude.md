@@ -335,8 +335,9 @@ Deployment targets a **Vultr** server (`/opt/stockalert`) via Docker Compose.
   redeploys production** — don't merge unless you mean to deploy. A
   `concurrency: {group, cancel-in-progress: false}` guard serializes runs so
   overlapping deploys queue instead of colliding.
-- **Flow:** a `test` job (`uv sync --frozen` + `uv run pytest tests/unit`, skip
-  with the `skip_tests` input) gates a `deploy` job that tars the repo, `scp`s it
+- **Flow:** a `test` job (Go build + test across every `go.work` module, then
+  pnpm lint/build for the UI; skip with the `skip_tests` input) gates a `deploy`
+  job that tars the repo, `scp`s it
   to the server, then **builds images first and only recreates changed containers**
   (`docker-compose build` → `docker-compose up -d --remove-orphans`, **no `down`**).
   A failing build therefore leaves the running containers serving — no outage.
@@ -345,14 +346,12 @@ Deployment targets a **Vultr** server (`/opt/stockalert`) via Docker Compose.
 - Other workflows: `sync-db-to-vultr.yml` (restore DB snapshot via Git LFS),
   `verify-discord-vultr.yml`.
 
-> ⚠️ **Before merging the Python-removal to `main`:** the `deploy.yml` `test` job
-> still runs `uv sync --frozen` + `uv run pytest tests/unit`. Once `pyproject.toml`,
-> `uv.lock`, and `tests/` are gone, that gate fails — and because the workflow
-> auto-deploys on push to `main`, the merge would trigger a failing deploy. Update
-> the `test` job to Go/JS (`go test ./...`, `pnpm -r lint/build`) or remove it
-> first. (Note: as of this writing the auto-deploy + build-first deploy live on
-> `main`; older feature branches may still carry the manual `workflow_dispatch`-only
-> + `down && up --build` version.)
+> ℹ️ The `test` job used to run `uv sync --frozen` + `uv run pytest tests/unit`,
+> which would have failed once the Python stack was removed. That migration is
+> **done** — the job now iterates the modules from `go work edit -json` running
+> `go build ./... && go test ./...`, then sets up pnpm/Node and lints + builds the
+> UI. No Python remains on `main`. Older feature branches may still carry the
+> manual `workflow_dispatch`-only + `down && up --build` version of this workflow.
 
 ---
 

@@ -104,10 +104,30 @@ export function useDeleteAlert() {
   });
 }
 
+/**
+ * Ids per BulkDeleteAlerts call. A UUID costs ~38 bytes on the wire, so 1000 ids
+ * is ~38 KB — well under the Next.js Server Action body limit (1 MB by default)
+ * and small enough that each call finishes inside Envoy's 30s alert-route timeout.
+ */
+export const BULK_DELETE_CHUNK_SIZE = 1000;
+
+export type BulkDeleteVars = {
+  alertIds: string[];
+  onProgress?: (completed: number, total: number) => void;
+};
+
 export function useBulkDeleteAlerts() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (alertIds: string[]) => bulkDeleteAlerts(alertIds),
+    mutationFn: async ({ alertIds, onProgress }: BulkDeleteVars) => {
+      let deleted = 0;
+      for (let i = 0; i < alertIds.length; i += BULK_DELETE_CHUNK_SIZE) {
+        const chunk = alertIds.slice(i, i + BULK_DELETE_CHUNK_SIZE);
+        deleted += await bulkDeleteAlerts(chunk);
+        onProgress?.(Math.min(i + chunk.length, alertIds.length), alertIds.length);
+      }
+      return deleted;
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ALERTS_KEY });
     },

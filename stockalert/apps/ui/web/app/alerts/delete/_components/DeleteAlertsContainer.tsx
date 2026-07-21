@@ -220,7 +220,10 @@ export function DeleteAlertsContainer() {
     const ids = Array.from(store.get(deleteAlertsSelectedAtom));
     setIsDeleting(true);
     setProgress({ completed: 0, total: ids.length });
-    bulkDelete.mutate(ids, {
+    bulkDelete.mutate({
+      alertIds: ids,
+      onProgress: (completed, total) => setProgress({ completed, total }),
+    }, {
       onSuccess: (deletedCount) => {
         setIsDeleting(false);
         setProgress(null);
