@@ -65,6 +65,7 @@ func NewDefaultRegistry() *Registry {
 	r.Register("atr", ATR)
 	r.Register("cci", CCI)
 	r.Register("willr", WILLR)
+	r.Register("ma_distance_pct", MADistancePct)
 
 	// Additional TA-Lib (talib_ext.go)
 	r.Register("adx", ADX)

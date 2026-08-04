@@ -2,6 +2,7 @@ package indicator
 
 import (
 	"math"
+	"strings"
 
 	"github.com/markcheno/go-talib"
 )
@@ -63,6 +64,35 @@ func CCI(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 func WILLR(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 14)
 	return talib.WillR(data.High, data.Low, data.Close, period), nil
+}
+
+// MADistancePct returns the absolute percent distance of the price from a
+// moving average: abs(price - ma) / ma * 100. Compare it to a bare number to
+// scan for stocks trading within ±x% of a moving average, e.g.
+// ma_distance_pct(50)[-1] < 2 (within 2% of the 50-period SMA).
+// Params: timeperiod (int, default 20), ma_type (string, default "SMA";
+// one of SMA/EMA/HMA/WMA/RMA), input (string, default "Close"). The MA is
+// computed on the input series and the distance is measured from that same
+// series, so a custom input compares that series to its own MA.
+func MADistancePct(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	period := paramInt(params, "timeperiod", 20)
+	maType := strings.ToUpper(paramString(params, "ma_type", "SMA"))
+	price := resolveInput(data, params)
+	ma := fMa(price, maType, period)
+
+	n := len(price)
+	out := make([]float64, n)
+	for i := 0; i < n; i++ {
+		p, m := price[i], ma[i]
+		// Guard the warmup window (talib returns 0), a zero MA, and NaN on
+		// either side — otherwise the division yields Inf/NaN silently.
+		if m == 0 || p != p || m != m {
+			out[i] = math.NaN()
+			continue
+		}
+		out[i] = math.Abs((p-m)/m) * 100
+	}
+	return out, nil
 }
 
 // VolumeRatio returns volume / SMA(volume, period) for each bar.

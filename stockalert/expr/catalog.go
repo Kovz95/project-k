@@ -56,6 +56,33 @@ func parseMACrossoverValue(s string) (fast, slow int, maType string) {
 	return f, sl, maType
 }
 
+// parseMANearValue extracts period, tolerance percent, and optional MA type from
+// strings like "50 within 2", "50 within 2.5 (EMA)", or the terse "50 2 (HMA)".
+func parseMANearValue(s string) (period int, tolPct float64, maType string) {
+	period, tolPct, maType = 20, 2, "SMA"
+	s = strings.TrimSpace(s)
+	if idx := strings.Index(s, " ("); idx > 0 {
+		typePart := s[idx+2:]
+		typePart = strings.TrimSuffix(typePart, ")")
+		typePart = strings.TrimSpace(typePart)
+		if typePart != "" {
+			maType = strings.ToUpper(typePart)
+		}
+		s = strings.TrimSpace(s[:idx])
+	}
+	// "50 within 2" or "50 2"
+	parts := regexp.MustCompile(`\s+within\s+|\s+`).Split(s, 2)
+	if len(parts) == 2 {
+		if p, err := strconv.Atoi(strings.TrimSpace(parts[0])); err == nil && p > 0 {
+			period = p
+		}
+		if t, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64); err == nil && t > 0 {
+			tolPct = t
+		}
+	}
+	return period, tolPct, maType
+}
+
 // maIndicator returns the indicator name for the MA type (sma, ema, hma). Default sma.
 func maIndicator(maType string) string {
 	switch maType {
@@ -80,7 +107,8 @@ func maIndicator(maType string) string {
 //
 // Supported catalog forms (aligned with Python scanner/alerts):
 //   - price: price_above / price_below / price_equals with numeric value
-//   - MA: price_above_ma / price_below_ma (period and optional SMA/EMA/HMA), ma_crossover (fast > slow)
+//   - MA: price_above_ma / price_below_ma (period and optional SMA/EMA/HMA), ma_crossover (fast > slow),
+//     price_near_ma (price within ±tol% of a moving average, e.g. "50 within 2 (EMA)")
 //   - RSI: rsi_oversold / rsi_overbought with level (default period 14)
 //   - MACD: macd_bullish_crossover, macd_bearish_crossover, macd_histogram_positive (default 12,26,9)
 //   - Bollinger: price_above_upper_band, price_below_lower_band (default 20, 2)
@@ -144,6 +172,11 @@ func ExpandCatalogCondition(condition string) string {
 		period, maType := parseMAValue(valueStr)
 		ind := maIndicator(maType)
 		return fmt.Sprintf("(close[-1] < %s(%d)[-1]) and (close[-2] >= %s(%d)[-2])", ind, period, ind, period)
+	case "price_near_ma":
+		// "price_near_ma: 50 within 2 (EMA)" → within ±2% of the 50-period EMA.
+		// ma_type supports SMA/EMA/HMA/WMA/RMA (see indicator.fMa).
+		period, tolPct, maType := parseMANearValue(valueStr)
+		return fmt.Sprintf("ma_distance_pct(%d, ma_type='%s')[-1] < %g", period, maType, tolPct)
 
 	// --- RSI (default period 14) ---
 	case "rsi_oversold":

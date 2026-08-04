@@ -46,6 +46,7 @@ const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "moving_average", type: "price_below_ma",       label: "Price Below MA",         categoryLabel: "MA" },
   { category: "moving_average", type: "price_cross_above_ma", label: "Price Cross Above MA",   categoryLabel: "MA" },
   { category: "moving_average", type: "price_cross_below_ma", label: "Price Cross Below MA",   categoryLabel: "MA" },
+  { category: "moving_average", type: "price_near_ma",        label: "Price Near MA (±%)",     categoryLabel: "MA" },
   { category: "moving_average", type: "ma_crossover",         label: "MA Crossover",           categoryLabel: "MA" },
   // RSI
   { category: "rsi", type: "rsi_oversold",  label: "RSI Oversold",  categoryLabel: "RSI" },
@@ -286,6 +287,11 @@ function resolveParamsForAdd(
     if (type === "price_above_ma" || type === "price_below_ma" || type === "price_cross_above_ma" || type === "price_cross_below_ma") {
       p.maPeriod = p.maPeriod ?? 20;
       p.maType = p.maType ?? "SMA";
+    }
+    if (type === "price_near_ma") {
+      p.maPeriod = p.maPeriod ?? 20;
+      p.maType = p.maType ?? "SMA";
+      p.maTolerancePct = p.maTolerancePct ?? 2;
     }
     if (type === "ma_crossover") {
       p.fastPeriod = p.fastPeriod ?? 10;
@@ -830,6 +836,64 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                     </Field>
                   </>
                 )}
+              </>
+            )}
+
+            {category === "moving_average" && type === "price_near_ma" && (
+              <>
+                <Field>
+                  <FieldLabel>MA type</FieldLabel>
+                  <FieldContent>
+                    <Select
+                      value={params.maType ?? "SMA"}
+                      onValueChange={(v) => setParams({ ...params, maType: v })}
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="SMA">SMA</SelectItem>
+                        <SelectItem value="EMA">EMA</SelectItem>
+                        <SelectItem value="HMA">HMA</SelectItem>
+                        <SelectItem value="WMA">WMA</SelectItem>
+                        <SelectItem value="RMA">RMA</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      value={params.maPeriod ?? 20}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          maPeriod: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Tolerance (± %)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      step="0.1"
+                      min={0.1}
+                      value={params.maTolerancePct ?? 2}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          maTolerancePct: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
               </>
             )}
 

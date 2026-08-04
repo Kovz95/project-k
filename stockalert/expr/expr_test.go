@@ -387,6 +387,8 @@ func TestExpandCatalogCondition(t *testing.T) {
 		{"price_below_ma: 50 (EMA)", "close[-1] < ema(50)[-1]"},
 		{"ma_crossover: 10 > 20", "sma(10)[-1] > sma(20)[-1]"},
 		{"ma_crossover: 10 > 20 (SMA)", "sma(10)[-1] > sma(20)[-1]"},
+		{"price_near_ma: 50 within 2", "ma_distance_pct(50, ma_type='SMA')[-1] < 2"},
+		{"price_near_ma: 50 within 2.5 (EMA)", "ma_distance_pct(50, ma_type='EMA')[-1] < 2.5"},
 		// RSI
 		{"rsi_oversold: 30", "rsi(14)[-1] < 30"},
 		{"rsi_overbought: 70", "rsi(14)[-1] > 70"},

@@ -37,6 +37,7 @@ export type MAConditionType =
   | "price_below_ma"
   | "price_cross_above_ma"
   | "price_cross_below_ma"
+  | "price_near_ma"
   | "ma_crossover";
 export type RSIConditionType = "rsi_oversold" | "rsi_overbought" | "rsi_level";
 export type MACDConditionType =
@@ -266,6 +267,7 @@ export type ConditionParams = {
   // MA (moving_average: SMA etc.; ma_slope_curve: HMA, EMA, SMA, WMA, RMA)
   maType?: string;
   maPeriod?: number;
+  maTolerancePct?: number; // ± tolerance band for price_near_ma
   fastPeriod?: number;
   slowPeriod?: number;
   // RSI
@@ -582,6 +584,12 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return `(${maFn}[-1] > Close[-1]) and (${maFn}[-2] <= Close[-2])`;
         }
         return `price_cross_below_ma: ${period} (${maType})`;
+      }
+      if (type === "price_near_ma" && params.maPeriod != null) {
+        // Within ±tol% of the MA. ma_type supports SMA/EMA/HMA/WMA/RMA only
+        // (the ma_distance_pct indicator's fMa dispatcher).
+        const tol = params.maTolerancePct ?? 2;
+        return `price_near_ma: ${period} within ${tol} (${maType})`;
       }
       if (
         type === "ma_crossover" &&
