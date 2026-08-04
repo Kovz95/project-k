@@ -2140,3 +2140,55 @@ func TestEvalSlowStoch_AllUIExpressions(t *testing.T) {
 		}
 	}
 }
+
+// TestEvalHARSI_AllUIExpressions exercises every expression string that the UI's
+// conditionEntryToExpression can generate for the "harsi" category — including the
+// new harsi_close / harsi_rsi / harsi_ma family — confirming each parses and
+// evaluates without error on both uptrend and downtrend data.
+func TestEvalHARSI_AllUIExpressions(t *testing.T) {
+	reg := indicator.NewDefaultRegistry()
+	eval := NewEvaluator(reg)
+	up := testOHLCV(150)
+	down := testDowntrendOHLCV(150)
+
+	const hArgs = "period=14, smoothing=1"
+	const hClose = "harsi_close(" + hArgs + ")"
+	const hRsi = "harsi_rsi(" + hArgs + ")"
+	const hMa = "harsi_ma(period=9, ma_type='EMA', harsi_period=14, smoothing=1)"
+
+	exprs := []string{
+		hClose + "[-1] > 0",                                // harsi_bullish
+		hClose + "[-1] < 0",                                // harsi_bearish
+		"harsi_flip(" + hArgs + ")[-1] == 2",               // harsi_flip_buy
+		hMa + "[-1] > 0",                                   // harsi_ma_compare (>)
+		"(" + hMa + "[-1] >= -10) and (" + hMa + "[-1] <= 10)", // harsi_ma_compare (between)
+		hClose + "[-1] > " + hMa + "[-1]",                  // harsi_above_ma
+		hClose + "[-1] < " + hMa + "[-1]",                  // harsi_below_ma
+		"(" + hRsi + "[-1] >= -20) and (" + hRsi + "[-1] <= 20)", // harsi_rsi_level (between)
+		hRsi + "[-1] > 20",                                 // harsi_rsi_level (>)
+	}
+
+	for _, expr := range exprs {
+		for _, data := range []*indicator.OHLCV{up, down} {
+			if _, err := eval.EvalCondition(data, expr, nil); err != nil {
+				t.Errorf("EvalCondition(%q) returned error: %v", expr, err)
+			}
+		}
+	}
+
+	// The built-in RSI line is the standard RSI centered at zero (RSI - 50).
+	fRsi := reg.MustGet("harsi_rsi")
+	fPlain := reg.MustGet("rsi")
+	hr, err := fRsi(up, map[string]interface{}{"timeperiod": 14, "smoothing": 1})
+	if err != nil {
+		t.Fatalf("harsi_rsi error: %v", err)
+	}
+	pr, err := fPlain(up, map[string]interface{}{"timeperiod": 14})
+	if err != nil {
+		t.Fatalf("rsi error: %v", err)
+	}
+	i := len(hr) - 1
+	if diff := hr[i] - (pr[i] - 50); diff > 1e-9 || diff < -1e-9 {
+		t.Errorf("harsi_rsi should equal rsi-50: got %.4f vs %.4f", hr[i], pr[i]-50)
+	}
+}

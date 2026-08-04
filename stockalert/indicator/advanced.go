@@ -2,6 +2,7 @@ package indicator
 
 import (
 	"math"
+	"strings"
 
 	"github.com/markcheno/go-talib"
 )
@@ -318,16 +319,20 @@ func MASpreadZscore(data *OHLCV, params map[string]interface{}) ([]float64, erro
 	return zscore, nil
 }
 
-// HARSIFlip computes the Heikin-Ashi RSI Flip indicator.
-// Returns: 0 = no change, 1 = green to red (sell), 2 = red to green (buy).
-// Params: timeperiod (int, default 14), smoothing (int, default 1).
-func HARSIFlip(data *OHLCV, params map[string]interface{}) ([]float64, error) {
-	period := paramInt(params, "timeperiod", 14)
-	smoothing := paramInt(params, "smoothing", 1)
+// harsiComponents holds the intermediate series of the Heikin-Ashi RSI, shared
+// by all the harsi_* indicators so their maths cannot drift apart.
+type harsiComponents struct {
+	cRSI    []float64 // RSI(close) - 50: the RSI line the HARSI is built on, centered at zero
+	openHA  []float64 // HA-RSI candle open
+	closeHA []float64 // HA-RSI candle close: the HARSI oscillator value (~ -50..+50)
+}
 
+// computeHARSI builds the Heikin-Ashi RSI candle series from OHLCV data.
+// period is the RSI length; smoothing controls the recursive HA-open blend.
+func computeHARSI(data *OHLCV, period, smoothing int) harsiComponents {
 	n := data.Len()
 
-	// Calculate RSI for Close, High, Low then subtract 50
+	// Calculate RSI for Close, High, Low then subtract 50 (center at zero)
 	cRSI := talib.Rsi(data.Close, period)
 	hRSI := talib.Rsi(data.High, period)
 	lRSI := talib.Rsi(data.Low, period)
@@ -344,18 +349,12 @@ func HARSIFlip(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		oRSI[0] = cRSI[0]
 	}
 
-	// hRSImax = max(hRSI, lRSI), lRSImin = min(hRSI, lRSI)
-	hRSImax := make([]float64, n)
-	lRSImin := make([]float64, n)
-	for i := range hRSImax {
-		hRSImax[i] = math.Max(hRSI[i], lRSI[i])
-		lRSImin[i] = math.Min(hRSI[i], lRSI[i])
-	}
-
-	// HA Close = (oRSI + hRSImax + lRSImin + cRSI) / 4
+	// HA Close = (oRSI + max(hRSI,lRSI) + min(hRSI,lRSI) + cRSI) / 4
 	closeHA := make([]float64, n)
-	for i := range closeHA {
-		closeHA[i] = (oRSI[i] + hRSImax[i] + lRSImin[i] + cRSI[i]) / 4
+	for i := 0; i < n; i++ {
+		hi := math.Max(hRSI[i], lRSI[i])
+		lo := math.Min(hRSI[i], lRSI[i])
+		closeHA[i] = (oRSI[i] + hi + lo + cRSI[i]) / 4
 	}
 
 	// HA Open (recursive)
@@ -368,10 +367,22 @@ func HARSIFlip(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		}
 	}
 
+	return harsiComponents{cRSI: cRSI, openHA: openHA, closeHA: closeHA}
+}
+
+// HARSIFlip computes the Heikin-Ashi RSI Flip indicator.
+// Returns: 0 = no change, 1 = green to red (sell), 2 = red to green (buy).
+// Params: timeperiod (int, default 14), smoothing (int, default 1).
+func HARSIFlip(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	period := paramInt(params, "timeperiod", 14)
+	smoothing := paramInt(params, "smoothing", 1)
+	c := computeHARSI(data, period, smoothing)
+	n := data.Len()
+
 	// Colors: green if close > open, else red
 	colors := make([]int, n) // 0=red, 1=green
 	for i := range colors {
-		if closeHA[i] > openHA[i] {
+		if c.closeHA[i] > c.openHA[i] {
 			colors[i] = 1
 		}
 	}
@@ -387,6 +398,42 @@ func HARSIFlip(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	}
 
 	return out, nil
+}
+
+// HARSIClose returns the Heikin-Ashi RSI candle close — the HARSI oscillator
+// value that swings roughly within -50..+50 (above zero = bullish candle).
+// Params: timeperiod (int, default 14), smoothing (int, default 1).
+func HARSIClose(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	period := paramInt(params, "timeperiod", 14)
+	smoothing := paramInt(params, "smoothing", 1)
+	return computeHARSI(data, period, smoothing).closeHA, nil
+}
+
+// HARSIRsi returns the RSI line the HARSI candles are built on, centered at
+// zero (RSI(close) - 50, so +20 ≈ RSI 70 and -20 ≈ RSI 30). When smoothing > 1
+// the line is EMA-smoothed, matching the HARSI "RSI Plot" overlay.
+// Params: timeperiod (int, default 14), smoothing (int, default 1 = raw).
+func HARSIRsi(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	period := paramInt(params, "timeperiod", 14)
+	smoothing := paramInt(params, "smoothing", 1)
+	cRSI := computeHARSI(data, period, smoothing).cRSI
+	if smoothing > 1 {
+		return talib.Ema(cRSI, smoothing), nil
+	}
+	return cRSI, nil
+}
+
+// HARSIMa returns a moving average of the HARSI candle close — the signal line
+// you draw over the Heikin-Ashi RSI candles.
+// Params: period (MA length, default 9), ma_type (SMA/EMA/HMA/WMA/RMA, default
+// EMA), harsi_period (RSI length, default 14), smoothing (HA smoothing, default 1).
+func HARSIMa(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	maPeriod := paramInt(params, "period", 9)
+	maType := strings.ToUpper(paramString(params, "ma_type", "EMA"))
+	harsiPeriod := paramInt(params, "harsi_period", 14)
+	smoothing := paramInt(params, "smoothing", 1)
+	closeHA := computeHARSI(data, harsiPeriod, smoothing).closeHA
+	return fMa(closeHA, maType, maPeriod), nil
 }
 
 // ZScore computes a rolling z-score of the input series.

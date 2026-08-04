@@ -167,14 +167,20 @@ export type OBVMACDConditionType =
   | "obv_macd_signal_bullish"
   | "obv_macd_signal_bearish";
 export type HARSIConditionType =
-  // HARSI Value
+  // HARSI Value (the HA-RSI candle close)
   | "harsi_value"
   | "harsi_bullish"
   | "harsi_bearish"
   // HARSI Flip
   | "harsi_flip_buy"
   | "harsi_flip_sell"
-  | "harsi_flip_any";
+  | "harsi_flip_any"
+  // MA of HARSI (signal line over the HA-RSI candles)
+  | "harsi_ma_compare"
+  | "harsi_above_ma"
+  | "harsi_below_ma"
+  // Built-in RSI line (centered at zero: +20 ≈ RSI 70, -20 ≈ RSI 30)
+  | "harsi_rsi_level";
 export type MAZScoreConditionType =
   | "ma_zscore_compare"
   | "ma_zscore_value";
@@ -341,6 +347,16 @@ export type ConditionParams = {
   // HARSI
   harsiPeriod?: number;
   harsiSmoothing?: number;
+  // MA of HARSI
+  harsiMaType?: string;
+  harsiMaPeriod?: number;
+  harsiMaOperator?: string; // ">", "<", ">=", "<=", "between" for harsi_ma_compare
+  harsiMaValue?: number;
+  harsiMaValue2?: number; // upper bound when harsiMaOperator is "between"
+  // HARSI built-in RSI line (centered at zero)
+  harsiRsiOperator?: string; // ">", "<", ">=", "<=", "between" for harsi_rsi_level
+  harsiRsiLevel?: number;
+  harsiRsiLevel2?: number; // upper bound when harsiRsiOperator is "between"
   // MA Z-Score
   maZScoreThreshold?: number;
   maZScoreThreshold2?: number; // upper bound when maZScoreOperator is "between"
@@ -977,16 +993,21 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
       const period = params.harsiPeriod ?? 14;
       const smooth = params.harsiSmoothing ?? 1;
       const hArgs = `period=${period}, smoothing=${smooth}`;
-      const h = `harsi(${hArgs})`;
+      // The HA-RSI candle close (the oscillator value), not the flip signal.
+      const hClose = `harsi_close(${hArgs})`;
       const hFlip = `harsi_flip(${hArgs})`;
+      const hRsi = `harsi_rsi(${hArgs})`;
+      const maType = params.harsiMaType ?? "EMA";
+      const maPeriod = params.harsiMaPeriod ?? 9;
+      const hMa = `harsi_ma(period=${maPeriod}, ma_type='${maType}', harsi_period=${period}, smoothing=${smooth})`;
       switch (type) {
-        // Value
+        // Value (HA-RSI candle close)
         case "harsi_value":
-          return `${h}[-1]`;
+          return `${hClose}[-1]`;
         case "harsi_bullish":
-          return `${h}[-1] > 0`;
+          return `${hClose}[-1] > 0`;
         case "harsi_bearish":
-          return `${h}[-1] < 0`;
+          return `${hClose}[-1] < 0`;
         // Flip
         case "harsi_flip_buy":
           return `${hFlip}[-1] == 2`;
@@ -994,6 +1015,28 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return `${hFlip}[-1] == 1`;
         case "harsi_flip_any":
           return `${hFlip}[-1] > 0`;
+        // MA of HARSI
+        case "harsi_ma_compare": {
+          const op = params.harsiMaOperator ?? ">";
+          const val = params.harsiMaValue ?? 0;
+          const left = `${hMa}[-1]`;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(left, val, params.harsiMaValue2 ?? val);
+          return `${left} ${op} ${val}`;
+        }
+        case "harsi_above_ma":
+          return `${hClose}[-1] > ${hMa}[-1]`;
+        case "harsi_below_ma":
+          return `${hClose}[-1] < ${hMa}[-1]`;
+        // Built-in RSI line (centered at zero)
+        case "harsi_rsi_level": {
+          const op = params.harsiRsiOperator ?? BETWEEN_OPERATOR;
+          const lo = params.harsiRsiLevel ?? -20;
+          const left = `${hRsi}[-1]`;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(left, lo, params.harsiRsiLevel2 ?? 20);
+          return `${left} ${op} ${lo}`;
+        }
         default:
           return "";
       }

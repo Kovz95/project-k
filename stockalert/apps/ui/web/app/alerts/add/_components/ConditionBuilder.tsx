@@ -166,6 +166,10 @@ const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "harsi", type: "harsi_flip_buy", label: "Red to Green (Buy flip)", categoryLabel: "HARSI" },
   { category: "harsi", type: "harsi_flip_sell",label: "Green to Red (Sell flip)",categoryLabel: "HARSI" },
   { category: "harsi", type: "harsi_flip_any", label: "Any Flip",                categoryLabel: "HARSI" },
+  { category: "harsi", type: "harsi_ma_compare", label: "MA of HARSI (level)",    categoryLabel: "HARSI" },
+  { category: "harsi", type: "harsi_above_ma",   label: "HARSI Above its MA",     categoryLabel: "HARSI" },
+  { category: "harsi", type: "harsi_below_ma",   label: "HARSI Below its MA",     categoryLabel: "HARSI" },
+  { category: "harsi", type: "harsi_rsi_level",  label: "HARSI RSI (level/band)", categoryLabel: "HARSI" },
   // MA Z-Score
   { category: "ma_zscore", type: "ma_zscore_compare", label: "Z-Score vs Threshold", categoryLabel: "MA Z-Score" },
   { category: "ma_zscore", type: "ma_zscore_value",   label: "Z-Score Raw Value",    categoryLabel: "MA Z-Score" },
@@ -365,6 +369,19 @@ function resolveParamsForAdd(
   if (category === "harsi") {
     p.harsiPeriod = p.harsiPeriod ?? 14;
     p.harsiSmoothing = p.harsiSmoothing ?? 1;
+    if (type === "harsi_ma_compare" || type === "harsi_above_ma" || type === "harsi_below_ma") {
+      p.harsiMaType = p.harsiMaType ?? "EMA";
+      p.harsiMaPeriod = p.harsiMaPeriod ?? 9;
+    }
+    if (type === "harsi_ma_compare") {
+      p.harsiMaOperator = p.harsiMaOperator ?? ">";
+      p.harsiMaValue = p.harsiMaValue ?? 0;
+    }
+    if (type === "harsi_rsi_level") {
+      p.harsiRsiOperator = p.harsiRsiOperator ?? "between";
+      p.harsiRsiLevel = p.harsiRsiLevel ?? -20;
+      p.harsiRsiLevel2 = p.harsiRsiLevel2 ?? 20;
+    }
   }
   if (category === "ma_zscore") {
     p.maZScoreThreshold = p.maZScoreThreshold ?? 2;
@@ -1655,6 +1672,172 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                     />
                   </FieldContent>
                 </Field>
+                {(type === "harsi_ma_compare" || type === "harsi_above_ma" || type === "harsi_below_ma") && (
+                  <>
+                    <Field>
+                      <FieldLabel>MA type</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.harsiMaType ?? "EMA"}
+                          onValueChange={(v) => setParams({ ...params, harsiMaType: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {["SMA", "EMA", "HMA", "WMA", "RMA"].map((ma) => (
+                              <SelectItem key={ma} value={ma}>{ma}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>MA period</FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          min={1}
+                          max={200}
+                          value={params.harsiMaPeriod ?? 9}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              harsiMaPeriod: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                  </>
+                )}
+                {type === "harsi_ma_compare" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Condition</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.harsiMaOperator ?? ">"}
+                          onValueChange={(v) => setParams({ ...params, harsiMaOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value=">">{">"} (above)</SelectItem>
+                            <SelectItem value=">=">{">="} (at or above)</SelectItem>
+                            <SelectItem value="<">{"<"} (below)</SelectItem>
+                            <SelectItem value="<=">{"<="} (at or below)</SelectItem>
+                            <SelectItem value="between">between (range)</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.harsiMaOperator ?? ">") === "between" ? "Lower bound" : "Value"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          step="0.1"
+                          value={params.harsiMaValue ?? 0}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              harsiMaValue: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.harsiMaOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            step="0.1"
+                            value={params.harsiMaValue2 ?? 0}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                harsiMaValue2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
+                {type === "harsi_rsi_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Condition</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.harsiRsiOperator ?? "between"}
+                          onValueChange={(v) => setParams({ ...params, harsiRsiOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="between">between (range)</SelectItem>
+                            <SelectItem value=">">{">"} (above)</SelectItem>
+                            <SelectItem value=">=">{">="} (at or above)</SelectItem>
+                            <SelectItem value="<">{"<"} (below)</SelectItem>
+                            <SelectItem value="<=">{"<="} (at or below)</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.harsiRsiOperator ?? "between") === "between" ? "Lower bound" : "Level"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          step="1"
+                          min={-50}
+                          max={50}
+                          value={params.harsiRsiLevel ?? -20}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              harsiRsiLevel: e.target.value !== "" ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.harsiRsiOperator ?? "between") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            step="1"
+                            min={-50}
+                            max={50}
+                            value={params.harsiRsiLevel2 ?? 20}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                harsiRsiLevel2: e.target.value !== "" ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      Centered at zero: +20 ≈ RSI 70, −20 ≈ RSI 30.
+                    </p>
+                  </>
+                )}
               </>
             )}
 

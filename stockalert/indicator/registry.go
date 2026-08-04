@@ -108,6 +108,9 @@ func NewDefaultRegistry() *Registry {
 	r.Register("ma_spread_zscore", MASpreadZscore)
 	r.Register("zscore", ZScore)
 	r.Register("harsi_flip", HARSIFlip)
+	r.Register("harsi_close", HARSIClose)
+	r.Register("harsi_rsi", HARSIRsi)
+	r.Register("harsi_ma", HARSIMa)
 
 	// Slope indicators
 	r.Register("slope_sma", SlopeSMA)

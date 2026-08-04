@@ -342,7 +342,7 @@ func remapPositionalParams(op *Operand) {
 	// Map "period" to indicator-specific param names
 	if period, ok := op.Params["period"]; ok {
 		switch ind {
-		case "sma", "ema", "hma", "rsi", "roc", "atr", "cci", "willr", "volume_ratio", "ma_distance_pct", "my_smoothed_rsi", "adx", "mfi", "mom", "stoch_rsi_k", "stoch_rsi_d", "plus_di", "minus_di", "natr", "linear_reg_slope", "linear_reg", "aroon_osc", "cmo", "stddev":
+		case "sma", "ema", "hma", "rsi", "roc", "atr", "cci", "willr", "volume_ratio", "ma_distance_pct", "harsi_close", "harsi_rsi", "my_smoothed_rsi", "adx", "mfi", "mom", "stoch_rsi_k", "stoch_rsi_d", "plus_di", "minus_di", "natr", "linear_reg_slope", "linear_reg", "aroon_osc", "cmo", "stddev":
 			op.Params["timeperiod"] = period
 			delete(op.Params, "period")
 		}
