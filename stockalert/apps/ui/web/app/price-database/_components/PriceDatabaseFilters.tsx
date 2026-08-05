@@ -145,6 +145,14 @@ export function PriceDatabaseFilters({
     onFiltersChange({ ...filters, exchanges: next });
   };
 
+  const selectAllExchanges = () => {
+    onFiltersChange({ ...filters, exchanges: uniqueExchanges });
+  };
+
+  const clearExchanges = () => {
+    onFiltersChange({ ...filters, exchanges: [] });
+  };
+
   const toggleTicker = (symbol: string) => {
     const next = filters.selectedTickers.includes(symbol)
       ? filters.selectedTickers.filter((t) => t !== symbol)
@@ -191,7 +199,35 @@ export function PriceDatabaseFilters({
       </div>
 
       <div className="space-y-2">
-        <Label>Exchanges</Label>
+        <div className="flex items-center justify-between">
+          <Label>
+            Exchanges
+            {filters.exchanges.length > 0 && (
+              <span className="ml-1 text-xs font-normal text-muted-foreground">
+                ({filters.exchanges.length} selected)
+              </span>
+            )}
+          </Label>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={selectAllExchanges}
+              disabled={metadataLoading || uniqueExchanges.length === 0}
+              className="text-xs text-primary hover:underline disabled:opacity-50"
+            >
+              Select all
+            </button>
+            <span className="text-muted-foreground text-xs">·</span>
+            <button
+              type="button"
+              onClick={clearExchanges}
+              disabled={filters.exchanges.length === 0}
+              className="text-xs text-primary hover:underline disabled:opacity-50"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
         <div className="max-h-32 overflow-y-auto rounded border bg-muted/30 p-2 space-y-1">
           {metadataLoading ? (
             <p className="text-muted-foreground text-xs">Loading…</p>
