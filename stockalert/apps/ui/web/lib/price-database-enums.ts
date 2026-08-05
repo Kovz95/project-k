@@ -8,6 +8,7 @@ export const Timeframe = {
   HOURLY: 1,
   DAILY: 2,
   WEEKLY: 3,
+  MONTHLY: 4,
 } as const;
 
 export type TimeframeValue = (typeof Timeframe)[keyof typeof Timeframe];

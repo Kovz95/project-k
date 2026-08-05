@@ -79,6 +79,8 @@ function timeframeToEnum(timeframe: ScannerTimeframe): Timeframe {
       return Timeframe.TIMEFRAME_HOURLY;
     case "1wk":
       return Timeframe.TIMEFRAME_WEEKLY;
+    case "1mo":
+      return Timeframe.TIMEFRAME_MONTHLY;
     default:
       return Timeframe.TIMEFRAME_DAILY;
   }
@@ -139,6 +141,7 @@ function ScannerTimeframeAndLookback() {
             <SelectItem value="1h">Hourly</SelectItem>
             <SelectItem value="1d">Daily</SelectItem>
             <SelectItem value="1wk">Weekly</SelectItem>
+            <SelectItem value="1mo">Monthly</SelectItem>
           </SelectContent>
         </Select>
       </div>

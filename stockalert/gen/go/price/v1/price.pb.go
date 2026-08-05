@@ -30,6 +30,7 @@ const (
 	Timeframe_TIMEFRAME_HOURLY      Timeframe = 1
 	Timeframe_TIMEFRAME_DAILY       Timeframe = 2
 	Timeframe_TIMEFRAME_WEEKLY      Timeframe = 3
+	Timeframe_TIMEFRAME_MONTHLY     Timeframe = 4
 )
 
 // Enum value maps for Timeframe.
@@ -39,12 +40,14 @@ var (
 		1: "TIMEFRAME_HOURLY",
 		2: "TIMEFRAME_DAILY",
 		3: "TIMEFRAME_WEEKLY",
+		4: "TIMEFRAME_MONTHLY",
 	}
 	Timeframe_value = map[string]int32{
 		"TIMEFRAME_UNSPECIFIED": 0,
 		"TIMEFRAME_HOURLY":      1,
 		"TIMEFRAME_DAILY":       2,
 		"TIMEFRAME_WEEKLY":      3,
+		"TIMEFRAME_MONTHLY":     4,
 	}
 )
 
@@ -590,21 +593,25 @@ func (x *GetFullStockMetadataResponse) GetItems() []*FullStockMetadata {
 
 // DatabaseStats holds record counts, ticker counts, and date ranges per timeframe.
 type DatabaseStats struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	HourlyRecords int64                  `protobuf:"varint,1,opt,name=hourly_records,json=hourlyRecords,proto3" json:"hourly_records,omitempty"`
-	DailyRecords  int64                  `protobuf:"varint,2,opt,name=daily_records,json=dailyRecords,proto3" json:"daily_records,omitempty"`
-	WeeklyRecords int64                  `protobuf:"varint,3,opt,name=weekly_records,json=weeklyRecords,proto3" json:"weekly_records,omitempty"`
-	HourlyTickers int32                  `protobuf:"varint,4,opt,name=hourly_tickers,json=hourlyTickers,proto3" json:"hourly_tickers,omitempty"`
-	DailyTickers  int32                  `protobuf:"varint,5,opt,name=daily_tickers,json=dailyTickers,proto3" json:"daily_tickers,omitempty"`
-	WeeklyTickers int32                  `protobuf:"varint,6,opt,name=weekly_tickers,json=weeklyTickers,proto3" json:"weekly_tickers,omitempty"`
-	HourlyMin     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=hourly_min,json=hourlyMin,proto3" json:"hourly_min,omitempty"`
-	HourlyMax     *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=hourly_max,json=hourlyMax,proto3" json:"hourly_max,omitempty"`
-	DailyMin      *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=daily_min,json=dailyMin,proto3" json:"daily_min,omitempty"`
-	DailyMax      *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=daily_max,json=dailyMax,proto3" json:"daily_max,omitempty"`
-	WeeklyMin     *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=weekly_min,json=weeklyMin,proto3" json:"weekly_min,omitempty"`
-	WeeklyMax     *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=weekly_max,json=weeklyMax,proto3" json:"weekly_max,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	HourlyRecords  int64                  `protobuf:"varint,1,opt,name=hourly_records,json=hourlyRecords,proto3" json:"hourly_records,omitempty"`
+	DailyRecords   int64                  `protobuf:"varint,2,opt,name=daily_records,json=dailyRecords,proto3" json:"daily_records,omitempty"`
+	WeeklyRecords  int64                  `protobuf:"varint,3,opt,name=weekly_records,json=weeklyRecords,proto3" json:"weekly_records,omitempty"`
+	HourlyTickers  int32                  `protobuf:"varint,4,opt,name=hourly_tickers,json=hourlyTickers,proto3" json:"hourly_tickers,omitempty"`
+	DailyTickers   int32                  `protobuf:"varint,5,opt,name=daily_tickers,json=dailyTickers,proto3" json:"daily_tickers,omitempty"`
+	WeeklyTickers  int32                  `protobuf:"varint,6,opt,name=weekly_tickers,json=weeklyTickers,proto3" json:"weekly_tickers,omitempty"`
+	HourlyMin      *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=hourly_min,json=hourlyMin,proto3" json:"hourly_min,omitempty"`
+	HourlyMax      *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=hourly_max,json=hourlyMax,proto3" json:"hourly_max,omitempty"`
+	DailyMin       *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=daily_min,json=dailyMin,proto3" json:"daily_min,omitempty"`
+	DailyMax       *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=daily_max,json=dailyMax,proto3" json:"daily_max,omitempty"`
+	WeeklyMin      *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=weekly_min,json=weeklyMin,proto3" json:"weekly_min,omitempty"`
+	WeeklyMax      *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=weekly_max,json=weeklyMax,proto3" json:"weekly_max,omitempty"`
+	MonthlyRecords int64                  `protobuf:"varint,13,opt,name=monthly_records,json=monthlyRecords,proto3" json:"monthly_records,omitempty"`
+	MonthlyTickers int32                  `protobuf:"varint,14,opt,name=monthly_tickers,json=monthlyTickers,proto3" json:"monthly_tickers,omitempty"`
+	MonthlyMin     *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=monthly_min,json=monthlyMin,proto3" json:"monthly_min,omitempty"`
+	MonthlyMax     *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=monthly_max,json=monthlyMax,proto3" json:"monthly_max,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *DatabaseStats) Reset() {
@@ -717,6 +724,34 @@ func (x *DatabaseStats) GetWeeklyMin() *timestamppb.Timestamp {
 func (x *DatabaseStats) GetWeeklyMax() *timestamppb.Timestamp {
 	if x != nil {
 		return x.WeeklyMax
+	}
+	return nil
+}
+
+func (x *DatabaseStats) GetMonthlyRecords() int64 {
+	if x != nil {
+		return x.MonthlyRecords
+	}
+	return 0
+}
+
+func (x *DatabaseStats) GetMonthlyTickers() int32 {
+	if x != nil {
+		return x.MonthlyTickers
+	}
+	return 0
+}
+
+func (x *DatabaseStats) GetMonthlyMin() *timestamppb.Timestamp {
+	if x != nil {
+		return x.MonthlyMin
+	}
+	return nil
+}
+
+func (x *DatabaseStats) GetMonthlyMax() *timestamppb.Timestamp {
+	if x != nil {
+		return x.MonthlyMax
 	}
 	return nil
 }
@@ -1277,6 +1312,95 @@ func (x *ScanStaleWeeklyResponse) GetRows() []*StaleTickerRow {
 	return nil
 }
 
+// ScanStaleMonthly: tickers where last month_ending < expected month-end.
+type ScanStaleMonthlyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Limit         int32                  `protobuf:"varint,1,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScanStaleMonthlyRequest) Reset() {
+	*x = ScanStaleMonthlyRequest{}
+	mi := &file_price_v1_price_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScanStaleMonthlyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScanStaleMonthlyRequest) ProtoMessage() {}
+
+func (x *ScanStaleMonthlyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScanStaleMonthlyRequest.ProtoReflect.Descriptor instead.
+func (*ScanStaleMonthlyRequest) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ScanStaleMonthlyRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type ScanStaleMonthlyResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Rows          []*StaleTickerRow      `protobuf:"bytes,1,rep,name=rows,proto3" json:"rows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScanStaleMonthlyResponse) Reset() {
+	*x = ScanStaleMonthlyResponse{}
+	mi := &file_price_v1_price_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScanStaleMonthlyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScanStaleMonthlyResponse) ProtoMessage() {}
+
+func (x *ScanStaleMonthlyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScanStaleMonthlyResponse.ProtoReflect.Descriptor instead.
+func (*ScanStaleMonthlyResponse) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ScanStaleMonthlyResponse) GetRows() []*StaleTickerRow {
+	if x != nil {
+		return x.Rows
+	}
+	return nil
+}
+
 // StaleHourlyRow: one ticker behind on hourly data.
 type StaleHourlyRow struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1289,7 +1413,7 @@ type StaleHourlyRow struct {
 
 func (x *StaleHourlyRow) Reset() {
 	*x = StaleHourlyRow{}
-	mi := &file_price_v1_price_proto_msgTypes[17]
+	mi := &file_price_v1_price_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1301,7 +1425,7 @@ func (x *StaleHourlyRow) String() string {
 func (*StaleHourlyRow) ProtoMessage() {}
 
 func (x *StaleHourlyRow) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[17]
+	mi := &file_price_v1_price_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1314,7 +1438,7 @@ func (x *StaleHourlyRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StaleHourlyRow.ProtoReflect.Descriptor instead.
 func (*StaleHourlyRow) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{17}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *StaleHourlyRow) GetTicker() string {
@@ -1348,7 +1472,7 @@ type ScanStaleHourlyRequest struct {
 
 func (x *ScanStaleHourlyRequest) Reset() {
 	*x = ScanStaleHourlyRequest{}
-	mi := &file_price_v1_price_proto_msgTypes[18]
+	mi := &file_price_v1_price_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1360,7 +1484,7 @@ func (x *ScanStaleHourlyRequest) String() string {
 func (*ScanStaleHourlyRequest) ProtoMessage() {}
 
 func (x *ScanStaleHourlyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[18]
+	mi := &file_price_v1_price_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1373,7 +1497,7 @@ func (x *ScanStaleHourlyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScanStaleHourlyRequest.ProtoReflect.Descriptor instead.
 func (*ScanStaleHourlyRequest) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{18}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ScanStaleHourlyRequest) GetLimit() int32 {
@@ -1395,7 +1519,7 @@ type ScanStaleHourlyResponse struct {
 
 func (x *ScanStaleHourlyResponse) Reset() {
 	*x = ScanStaleHourlyResponse{}
-	mi := &file_price_v1_price_proto_msgTypes[19]
+	mi := &file_price_v1_price_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1407,7 +1531,7 @@ func (x *ScanStaleHourlyResponse) String() string {
 func (*ScanStaleHourlyResponse) ProtoMessage() {}
 
 func (x *ScanStaleHourlyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[19]
+	mi := &file_price_v1_price_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1420,7 +1544,7 @@ func (x *ScanStaleHourlyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScanStaleHourlyResponse.ProtoReflect.Descriptor instead.
 func (*ScanStaleHourlyResponse) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{19}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ScanStaleHourlyResponse) GetRows() []*StaleHourlyRow {
@@ -1460,7 +1584,7 @@ type GetHourlyDataQualityRequest struct {
 
 func (x *GetHourlyDataQualityRequest) Reset() {
 	*x = GetHourlyDataQualityRequest{}
-	mi := &file_price_v1_price_proto_msgTypes[20]
+	mi := &file_price_v1_price_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1472,7 +1596,7 @@ func (x *GetHourlyDataQualityRequest) String() string {
 func (*GetHourlyDataQualityRequest) ProtoMessage() {}
 
 func (x *GetHourlyDataQualityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[20]
+	mi := &file_price_v1_price_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1485,7 +1609,7 @@ func (x *GetHourlyDataQualityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetHourlyDataQualityRequest.ProtoReflect.Descriptor instead.
 func (*GetHourlyDataQualityRequest) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{20}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{22}
 }
 
 type GetHourlyDataQualityResponse struct {
@@ -1502,7 +1626,7 @@ type GetHourlyDataQualityResponse struct {
 
 func (x *GetHourlyDataQualityResponse) Reset() {
 	*x = GetHourlyDataQualityResponse{}
-	mi := &file_price_v1_price_proto_msgTypes[21]
+	mi := &file_price_v1_price_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1514,7 +1638,7 @@ func (x *GetHourlyDataQualityResponse) String() string {
 func (*GetHourlyDataQualityResponse) ProtoMessage() {}
 
 func (x *GetHourlyDataQualityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[21]
+	mi := &file_price_v1_price_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1527,7 +1651,7 @@ func (x *GetHourlyDataQualityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetHourlyDataQualityResponse.ProtoReflect.Descriptor instead.
 func (*GetHourlyDataQualityResponse) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{21}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *GetHourlyDataQualityResponse) GetTotalTickers() int32 {
@@ -1590,7 +1714,7 @@ type SymbolFilter struct {
 
 func (x *SymbolFilter) Reset() {
 	*x = SymbolFilter{}
-	mi := &file_price_v1_price_proto_msgTypes[22]
+	mi := &file_price_v1_price_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1602,7 +1726,7 @@ func (x *SymbolFilter) String() string {
 func (*SymbolFilter) ProtoMessage() {}
 
 func (x *SymbolFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[22]
+	mi := &file_price_v1_price_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1615,7 +1739,7 @@ func (x *SymbolFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SymbolFilter.ProtoReflect.Descriptor instead.
 func (*SymbolFilter) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{22}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *SymbolFilter) GetAssetTypes() []string {
@@ -1693,7 +1817,7 @@ type ScanTimeframeGroup struct {
 
 func (x *ScanTimeframeGroup) Reset() {
 	*x = ScanTimeframeGroup{}
-	mi := &file_price_v1_price_proto_msgTypes[23]
+	mi := &file_price_v1_price_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1705,7 +1829,7 @@ func (x *ScanTimeframeGroup) String() string {
 func (*ScanTimeframeGroup) ProtoMessage() {}
 
 func (x *ScanTimeframeGroup) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[23]
+	mi := &file_price_v1_price_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1718,7 +1842,7 @@ func (x *ScanTimeframeGroup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScanTimeframeGroup.ProtoReflect.Descriptor instead.
 func (*ScanTimeframeGroup) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{23}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ScanTimeframeGroup) GetTimeframe() string {
@@ -1753,7 +1877,7 @@ type MixedTimeframeScanParams struct {
 
 func (x *MixedTimeframeScanParams) Reset() {
 	*x = MixedTimeframeScanParams{}
-	mi := &file_price_v1_price_proto_msgTypes[24]
+	mi := &file_price_v1_price_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1765,7 +1889,7 @@ func (x *MixedTimeframeScanParams) String() string {
 func (*MixedTimeframeScanParams) ProtoMessage() {}
 
 func (x *MixedTimeframeScanParams) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[24]
+	mi := &file_price_v1_price_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1778,7 +1902,7 @@ func (x *MixedTimeframeScanParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MixedTimeframeScanParams.ProtoReflect.Descriptor instead.
 func (*MixedTimeframeScanParams) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{24}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *MixedTimeframeScanParams) GetTimeframeGroups() []*ScanTimeframeGroup {
@@ -1812,7 +1936,7 @@ type RunScanRequest struct {
 
 func (x *RunScanRequest) Reset() {
 	*x = RunScanRequest{}
-	mi := &file_price_v1_price_proto_msgTypes[25]
+	mi := &file_price_v1_price_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1824,7 +1948,7 @@ func (x *RunScanRequest) String() string {
 func (*RunScanRequest) ProtoMessage() {}
 
 func (x *RunScanRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[25]
+	mi := &file_price_v1_price_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1837,7 +1961,7 @@ func (x *RunScanRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunScanRequest.ProtoReflect.Descriptor instead.
 func (*RunScanRequest) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{25}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *RunScanRequest) GetTimeframe() Timeframe {
@@ -1919,7 +2043,7 @@ type ScanMatch struct {
 
 func (x *ScanMatch) Reset() {
 	*x = ScanMatch{}
-	mi := &file_price_v1_price_proto_msgTypes[26]
+	mi := &file_price_v1_price_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1931,7 +2055,7 @@ func (x *ScanMatch) String() string {
 func (*ScanMatch) ProtoMessage() {}
 
 func (x *ScanMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[26]
+	mi := &file_price_v1_price_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1944,7 +2068,7 @@ func (x *ScanMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScanMatch.ProtoReflect.Descriptor instead.
 func (*ScanMatch) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{26}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ScanMatch) GetTicker() string {
@@ -2055,7 +2179,7 @@ type RunScanResponse struct {
 
 func (x *RunScanResponse) Reset() {
 	*x = RunScanResponse{}
-	mi := &file_price_v1_price_proto_msgTypes[27]
+	mi := &file_price_v1_price_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2067,7 +2191,7 @@ func (x *RunScanResponse) String() string {
 func (*RunScanResponse) ProtoMessage() {}
 
 func (x *RunScanResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[27]
+	mi := &file_price_v1_price_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2080,7 +2204,7 @@ func (x *RunScanResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunScanResponse.ProtoReflect.Descriptor instead.
 func (*RunScanResponse) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{27}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RunScanResponse) GetMatches() []*ScanMatch {
@@ -2111,7 +2235,7 @@ type GetIndicatorSeriesRequest struct {
 
 func (x *GetIndicatorSeriesRequest) Reset() {
 	*x = GetIndicatorSeriesRequest{}
-	mi := &file_price_v1_price_proto_msgTypes[28]
+	mi := &file_price_v1_price_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2123,7 +2247,7 @@ func (x *GetIndicatorSeriesRequest) String() string {
 func (*GetIndicatorSeriesRequest) ProtoMessage() {}
 
 func (x *GetIndicatorSeriesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[28]
+	mi := &file_price_v1_price_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2136,7 +2260,7 @@ func (x *GetIndicatorSeriesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetIndicatorSeriesRequest.ProtoReflect.Descriptor instead.
 func (*GetIndicatorSeriesRequest) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{28}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *GetIndicatorSeriesRequest) GetTicker() string {
@@ -2179,7 +2303,7 @@ type IndicatorSeries struct {
 
 func (x *IndicatorSeries) Reset() {
 	*x = IndicatorSeries{}
-	mi := &file_price_v1_price_proto_msgTypes[29]
+	mi := &file_price_v1_price_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2191,7 +2315,7 @@ func (x *IndicatorSeries) String() string {
 func (*IndicatorSeries) ProtoMessage() {}
 
 func (x *IndicatorSeries) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[29]
+	mi := &file_price_v1_price_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2204,7 +2328,7 @@ func (x *IndicatorSeries) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IndicatorSeries.ProtoReflect.Descriptor instead.
 func (*IndicatorSeries) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{29}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *IndicatorSeries) GetLabel() string {
@@ -2239,7 +2363,7 @@ type GetIndicatorSeriesResponse struct {
 
 func (x *GetIndicatorSeriesResponse) Reset() {
 	*x = GetIndicatorSeriesResponse{}
-	mi := &file_price_v1_price_proto_msgTypes[30]
+	mi := &file_price_v1_price_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2251,7 +2375,7 @@ func (x *GetIndicatorSeriesResponse) String() string {
 func (*GetIndicatorSeriesResponse) ProtoMessage() {}
 
 func (x *GetIndicatorSeriesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[30]
+	mi := &file_price_v1_price_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2264,7 +2388,7 @@ func (x *GetIndicatorSeriesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetIndicatorSeriesResponse.ProtoReflect.Descriptor instead.
 func (*GetIndicatorSeriesResponse) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{30}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *GetIndicatorSeriesResponse) GetBars() []*PriceRow {
@@ -2300,7 +2424,7 @@ type UpdatePricesRequest struct {
 
 func (x *UpdatePricesRequest) Reset() {
 	*x = UpdatePricesRequest{}
-	mi := &file_price_v1_price_proto_msgTypes[31]
+	mi := &file_price_v1_price_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2312,7 +2436,7 @@ func (x *UpdatePricesRequest) String() string {
 func (*UpdatePricesRequest) ProtoMessage() {}
 
 func (x *UpdatePricesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[31]
+	mi := &file_price_v1_price_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2325,7 +2449,7 @@ func (x *UpdatePricesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatePricesRequest.ProtoReflect.Descriptor instead.
 func (*UpdatePricesRequest) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{31}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *UpdatePricesRequest) GetExchanges() []string {
@@ -2365,7 +2489,7 @@ type UpdatePricesProgress struct {
 
 func (x *UpdatePricesProgress) Reset() {
 	*x = UpdatePricesProgress{}
-	mi := &file_price_v1_price_proto_msgTypes[32]
+	mi := &file_price_v1_price_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2377,7 +2501,7 @@ func (x *UpdatePricesProgress) String() string {
 func (*UpdatePricesProgress) ProtoMessage() {}
 
 func (x *UpdatePricesProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[32]
+	mi := &file_price_v1_price_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2390,7 +2514,7 @@ func (x *UpdatePricesProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatePricesProgress.ProtoReflect.Descriptor instead.
 func (*UpdatePricesProgress) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{32}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *UpdatePricesProgress) GetExchange() string {
@@ -2457,13 +2581,14 @@ type TickerDeletionCounts struct {
 	AlertsRatio      int64                  `protobuf:"varint,10,opt,name=alerts_ratio,json=alertsRatio,proto3" json:"alerts_ratio,omitempty"`            // alerts where ticker1 = $1 OR ticker2 = $1
 	AlertAudits      int64                  `protobuf:"varint,11,opt,name=alert_audits,json=alertAudits,proto3" json:"alert_audits,omitempty"`
 	PortfolioStocks  int64                  `protobuf:"varint,12,opt,name=portfolio_stocks,json=portfolioStocks,proto3" json:"portfolio_stocks,omitempty"`
+	MonthlyPrices    int64                  `protobuf:"varint,13,opt,name=monthly_prices,json=monthlyPrices,proto3" json:"monthly_prices,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
 
 func (x *TickerDeletionCounts) Reset() {
 	*x = TickerDeletionCounts{}
-	mi := &file_price_v1_price_proto_msgTypes[33]
+	mi := &file_price_v1_price_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2475,7 +2600,7 @@ func (x *TickerDeletionCounts) String() string {
 func (*TickerDeletionCounts) ProtoMessage() {}
 
 func (x *TickerDeletionCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[33]
+	mi := &file_price_v1_price_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2488,7 +2613,7 @@ func (x *TickerDeletionCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TickerDeletionCounts.ProtoReflect.Descriptor instead.
 func (*TickerDeletionCounts) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{33}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *TickerDeletionCounts) GetStockMetadata() int64 {
@@ -2575,6 +2700,13 @@ func (x *TickerDeletionCounts) GetPortfolioStocks() int64 {
 	return 0
 }
 
+func (x *TickerDeletionCounts) GetMonthlyPrices() int64 {
+	if x != nil {
+		return x.MonthlyPrices
+	}
+	return 0
+}
+
 type PreviewDeleteTickerRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ticker        string                 `protobuf:"bytes,1,opt,name=ticker,proto3" json:"ticker,omitempty"`
@@ -2584,7 +2716,7 @@ type PreviewDeleteTickerRequest struct {
 
 func (x *PreviewDeleteTickerRequest) Reset() {
 	*x = PreviewDeleteTickerRequest{}
-	mi := &file_price_v1_price_proto_msgTypes[34]
+	mi := &file_price_v1_price_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2596,7 +2728,7 @@ func (x *PreviewDeleteTickerRequest) String() string {
 func (*PreviewDeleteTickerRequest) ProtoMessage() {}
 
 func (x *PreviewDeleteTickerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[34]
+	mi := &file_price_v1_price_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2609,7 +2741,7 @@ func (x *PreviewDeleteTickerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewDeleteTickerRequest.ProtoReflect.Descriptor instead.
 func (*PreviewDeleteTickerRequest) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{34}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *PreviewDeleteTickerRequest) GetTicker() string {
@@ -2630,7 +2762,7 @@ type PreviewDeleteTickerResponse struct {
 
 func (x *PreviewDeleteTickerResponse) Reset() {
 	*x = PreviewDeleteTickerResponse{}
-	mi := &file_price_v1_price_proto_msgTypes[35]
+	mi := &file_price_v1_price_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2642,7 +2774,7 @@ func (x *PreviewDeleteTickerResponse) String() string {
 func (*PreviewDeleteTickerResponse) ProtoMessage() {}
 
 func (x *PreviewDeleteTickerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[35]
+	mi := &file_price_v1_price_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2655,7 +2787,7 @@ func (x *PreviewDeleteTickerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewDeleteTickerResponse.ProtoReflect.Descriptor instead.
 func (*PreviewDeleteTickerResponse) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{35}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *PreviewDeleteTickerResponse) GetTicker() string {
@@ -2688,7 +2820,7 @@ type DeleteTickerRequest struct {
 
 func (x *DeleteTickerRequest) Reset() {
 	*x = DeleteTickerRequest{}
-	mi := &file_price_v1_price_proto_msgTypes[36]
+	mi := &file_price_v1_price_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2700,7 +2832,7 @@ func (x *DeleteTickerRequest) String() string {
 func (*DeleteTickerRequest) ProtoMessage() {}
 
 func (x *DeleteTickerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[36]
+	mi := &file_price_v1_price_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2713,7 +2845,7 @@ func (x *DeleteTickerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteTickerRequest.ProtoReflect.Descriptor instead.
 func (*DeleteTickerRequest) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{36}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *DeleteTickerRequest) GetTicker() string {
@@ -2735,7 +2867,7 @@ type DeleteTickerResponse struct {
 
 func (x *DeleteTickerResponse) Reset() {
 	*x = DeleteTickerResponse{}
-	mi := &file_price_v1_price_proto_msgTypes[37]
+	mi := &file_price_v1_price_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2747,7 +2879,7 @@ func (x *DeleteTickerResponse) String() string {
 func (*DeleteTickerResponse) ProtoMessage() {}
 
 func (x *DeleteTickerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[37]
+	mi := &file_price_v1_price_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2760,7 +2892,7 @@ func (x *DeleteTickerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteTickerResponse.ProtoReflect.Descriptor instead.
 func (*DeleteTickerResponse) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{37}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *DeleteTickerResponse) GetSuccess() bool {
@@ -2841,7 +2973,7 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\x04_aum\"\x1d\n" +
 	"\x1bGetFullStockMetadataRequest\"\\\n" +
 	"\x1cGetFullStockMetadataResponse\x12<\n" +
-	"\x05items\x18\x01 \x03(\v2&.stockalert.price.v1.FullStockMetadataR\x05items\"\xd3\x04\n" +
+	"\x05items\x18\x01 \x03(\v2&.stockalert.price.v1.FullStockMetadataR\x05items\"\x9f\x06\n" +
 	"\rDatabaseStats\x12%\n" +
 	"\x0ehourly_records\x18\x01 \x01(\x03R\rhourlyRecords\x12#\n" +
 	"\rdaily_records\x18\x02 \x01(\x03R\fdailyRecords\x12%\n" +
@@ -2859,7 +2991,13 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\n" +
 	"weekly_min\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tweeklyMin\x129\n" +
 	"\n" +
-	"weekly_max\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tweeklyMax\"\x19\n" +
+	"weekly_max\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tweeklyMax\x12'\n" +
+	"\x0fmonthly_records\x18\r \x01(\x03R\x0emonthlyRecords\x12'\n" +
+	"\x0fmonthly_tickers\x18\x0e \x01(\x05R\x0emonthlyTickers\x12;\n" +
+	"\vmonthly_min\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"monthlyMin\x12;\n" +
+	"\vmonthly_max\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"monthlyMax\"\x19\n" +
 	"\x17GetDatabaseStatsRequest\"T\n" +
 	"\x18GetDatabaseStatsResponse\x128\n" +
 	"\x05stats\x18\x01 \x01(\v2\".stockalert.price.v1.DatabaseStatsR\x05stats\"\xba\x01\n" +
@@ -2896,6 +3034,10 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\x16ScanStaleWeeklyRequest\x12\x14\n" +
 	"\x05limit\x18\x01 \x01(\x05R\x05limit\"R\n" +
 	"\x17ScanStaleWeeklyResponse\x127\n" +
+	"\x04rows\x18\x01 \x03(\v2#.stockalert.price.v1.StaleTickerRowR\x04rows\"/\n" +
+	"\x17ScanStaleMonthlyRequest\x12\x14\n" +
+	"\x05limit\x18\x01 \x01(\x05R\x05limit\"S\n" +
+	"\x18ScanStaleMonthlyResponse\x127\n" +
 	"\x04rows\x18\x01 \x03(\v2#.stockalert.price.v1.StaleTickerRowR\x04rows\"\x84\x01\n" +
 	"\x0eStaleHourlyRow\x12\x16\n" +
 	"\x06ticker\x18\x01 \x01(\tR\x06ticker\x127\n" +
@@ -2997,7 +3139,7 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\x0ftickers_updated\x18\x04 \x01(\x05R\x0etickersUpdated\x12%\n" +
 	"\x0etickers_failed\x18\x05 \x01(\x05R\rtickersFailed\x12\x12\n" +
 	"\x04done\x18\x06 \x01(\bR\x04done\x12#\n" +
-	"\rerror_message\x18\a \x01(\tR\ferrorMessage\"\xeb\x03\n" +
+	"\rerror_message\x18\a \x01(\tR\ferrorMessage\"\x92\x04\n" +
 	"\x14TickerDeletionCounts\x12%\n" +
 	"\x0estock_metadata\x18\x01 \x01(\x03R\rstockMetadata\x12'\n" +
 	"\x0fticker_metadata\x18\x02 \x01(\x03R\x0etickerMetadata\x12!\n" +
@@ -3011,7 +3153,8 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\falerts_ratio\x18\n" +
 	" \x01(\x03R\valertsRatio\x12!\n" +
 	"\falert_audits\x18\v \x01(\x03R\valertAudits\x12)\n" +
-	"\x10portfolio_stocks\x18\f \x01(\x03R\x0fportfolioStocks\"4\n" +
+	"\x10portfolio_stocks\x18\f \x01(\x03R\x0fportfolioStocks\x12%\n" +
+	"\x0emonthly_prices\x18\r \x01(\x03R\rmonthlyPrices\"4\n" +
 	"\x1aPreviewDeleteTickerRequest\x12\x16\n" +
 	"\x06ticker\x18\x01 \x01(\tR\x06ticker\"\x90\x01\n" +
 	"\x1bPreviewDeleteTickerResponse\x12\x16\n" +
@@ -3024,24 +3167,26 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12#\n" +
 	"\rerror_message\x18\x02 \x01(\tR\ferrorMessage\x12\x16\n" +
 	"\x06ticker\x18\x03 \x01(\tR\x06ticker\x12A\n" +
-	"\x06counts\x18\x04 \x01(\v2).stockalert.price.v1.TickerDeletionCountsR\x06counts*g\n" +
+	"\x06counts\x18\x04 \x01(\v2).stockalert.price.v1.TickerDeletionCountsR\x06counts*~\n" +
 	"\tTimeframe\x12\x19\n" +
 	"\x15TIMEFRAME_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10TIMEFRAME_HOURLY\x10\x01\x12\x13\n" +
 	"\x0fTIMEFRAME_DAILY\x10\x02\x12\x14\n" +
-	"\x10TIMEFRAME_WEEKLY\x10\x03*m\n" +
+	"\x10TIMEFRAME_WEEKLY\x10\x03\x12\x15\n" +
+	"\x11TIMEFRAME_MONTHLY\x10\x04*m\n" +
 	"\tDayFilter\x12\x1a\n" +
 	"\x16DAY_FILTER_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eDAY_FILTER_ALL\x10\x01\x12\x17\n" +
 	"\x13DAY_FILTER_WEEKDAYS\x10\x02\x12\x17\n" +
-	"\x13DAY_FILTER_WEEKENDS\x10\x032\xb5\v\n" +
+	"\x13DAY_FILTER_WEEKENDS\x10\x032\xa6\f\n" +
 	"\fPriceService\x12x\n" +
 	"\x13GetStockMetadataMap\x12/.stockalert.price.v1.GetStockMetadataMapRequest\x1a0.stockalert.price.v1.GetStockMetadataMapResponse\x12{\n" +
 	"\x14GetFullStockMetadata\x120.stockalert.price.v1.GetFullStockMetadataRequest\x1a1.stockalert.price.v1.GetFullStockMetadataResponse\x12o\n" +
 	"\x10GetDatabaseStats\x12,.stockalert.price.v1.GetDatabaseStatsRequest\x1a-.stockalert.price.v1.GetDatabaseStatsResponse\x12f\n" +
 	"\rLoadPriceData\x12).stockalert.price.v1.LoadPriceDataRequest\x1a*.stockalert.price.v1.LoadPriceDataResponse\x12i\n" +
 	"\x0eScanStaleDaily\x12*.stockalert.price.v1.ScanStaleDailyRequest\x1a+.stockalert.price.v1.ScanStaleDailyResponse\x12l\n" +
-	"\x0fScanStaleWeekly\x12+.stockalert.price.v1.ScanStaleWeeklyRequest\x1a,.stockalert.price.v1.ScanStaleWeeklyResponse\x12l\n" +
+	"\x0fScanStaleWeekly\x12+.stockalert.price.v1.ScanStaleWeeklyRequest\x1a,.stockalert.price.v1.ScanStaleWeeklyResponse\x12o\n" +
+	"\x10ScanStaleMonthly\x12,.stockalert.price.v1.ScanStaleMonthlyRequest\x1a-.stockalert.price.v1.ScanStaleMonthlyResponse\x12l\n" +
 	"\x0fScanStaleHourly\x12+.stockalert.price.v1.ScanStaleHourlyRequest\x1a,.stockalert.price.v1.ScanStaleHourlyResponse\x12{\n" +
 	"\x14GetHourlyDataQuality\x120.stockalert.price.v1.GetHourlyDataQualityRequest\x1a1.stockalert.price.v1.GetHourlyDataQualityResponse\x12T\n" +
 	"\aRunScan\x12#.stockalert.price.v1.RunScanRequest\x1a$.stockalert.price.v1.RunScanResponse\x12u\n" +
@@ -3065,7 +3210,7 @@ func file_price_v1_price_proto_rawDescGZIP() []byte {
 }
 
 var file_price_v1_price_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_price_v1_price_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
+var file_price_v1_price_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
 var file_price_v1_price_proto_goTypes = []any{
 	(Timeframe)(0),                       // 0: stockalert.price.v1.Timeframe
 	(DayFilter)(0),                       // 1: stockalert.price.v1.DayFilter
@@ -3086,95 +3231,102 @@ var file_price_v1_price_proto_goTypes = []any{
 	(*ScanStaleDailyResponse)(nil),       // 16: stockalert.price.v1.ScanStaleDailyResponse
 	(*ScanStaleWeeklyRequest)(nil),       // 17: stockalert.price.v1.ScanStaleWeeklyRequest
 	(*ScanStaleWeeklyResponse)(nil),      // 18: stockalert.price.v1.ScanStaleWeeklyResponse
-	(*StaleHourlyRow)(nil),               // 19: stockalert.price.v1.StaleHourlyRow
-	(*ScanStaleHourlyRequest)(nil),       // 20: stockalert.price.v1.ScanStaleHourlyRequest
-	(*ScanStaleHourlyResponse)(nil),      // 21: stockalert.price.v1.ScanStaleHourlyResponse
-	(*GetHourlyDataQualityRequest)(nil),  // 22: stockalert.price.v1.GetHourlyDataQualityRequest
-	(*GetHourlyDataQualityResponse)(nil), // 23: stockalert.price.v1.GetHourlyDataQualityResponse
-	(*SymbolFilter)(nil),                 // 24: stockalert.price.v1.SymbolFilter
-	(*ScanTimeframeGroup)(nil),           // 25: stockalert.price.v1.ScanTimeframeGroup
-	(*MixedTimeframeScanParams)(nil),     // 26: stockalert.price.v1.MixedTimeframeScanParams
-	(*RunScanRequest)(nil),               // 27: stockalert.price.v1.RunScanRequest
-	(*ScanMatch)(nil),                    // 28: stockalert.price.v1.ScanMatch
-	(*RunScanResponse)(nil),              // 29: stockalert.price.v1.RunScanResponse
-	(*GetIndicatorSeriesRequest)(nil),    // 30: stockalert.price.v1.GetIndicatorSeriesRequest
-	(*IndicatorSeries)(nil),              // 31: stockalert.price.v1.IndicatorSeries
-	(*GetIndicatorSeriesResponse)(nil),   // 32: stockalert.price.v1.GetIndicatorSeriesResponse
-	(*UpdatePricesRequest)(nil),          // 33: stockalert.price.v1.UpdatePricesRequest
-	(*UpdatePricesProgress)(nil),         // 34: stockalert.price.v1.UpdatePricesProgress
-	(*TickerDeletionCounts)(nil),         // 35: stockalert.price.v1.TickerDeletionCounts
-	(*PreviewDeleteTickerRequest)(nil),   // 36: stockalert.price.v1.PreviewDeleteTickerRequest
-	(*PreviewDeleteTickerResponse)(nil),  // 37: stockalert.price.v1.PreviewDeleteTickerResponse
-	(*DeleteTickerRequest)(nil),          // 38: stockalert.price.v1.DeleteTickerRequest
-	(*DeleteTickerResponse)(nil),         // 39: stockalert.price.v1.DeleteTickerResponse
-	(*timestamppb.Timestamp)(nil),        // 40: google.protobuf.Timestamp
+	(*ScanStaleMonthlyRequest)(nil),      // 19: stockalert.price.v1.ScanStaleMonthlyRequest
+	(*ScanStaleMonthlyResponse)(nil),     // 20: stockalert.price.v1.ScanStaleMonthlyResponse
+	(*StaleHourlyRow)(nil),               // 21: stockalert.price.v1.StaleHourlyRow
+	(*ScanStaleHourlyRequest)(nil),       // 22: stockalert.price.v1.ScanStaleHourlyRequest
+	(*ScanStaleHourlyResponse)(nil),      // 23: stockalert.price.v1.ScanStaleHourlyResponse
+	(*GetHourlyDataQualityRequest)(nil),  // 24: stockalert.price.v1.GetHourlyDataQualityRequest
+	(*GetHourlyDataQualityResponse)(nil), // 25: stockalert.price.v1.GetHourlyDataQualityResponse
+	(*SymbolFilter)(nil),                 // 26: stockalert.price.v1.SymbolFilter
+	(*ScanTimeframeGroup)(nil),           // 27: stockalert.price.v1.ScanTimeframeGroup
+	(*MixedTimeframeScanParams)(nil),     // 28: stockalert.price.v1.MixedTimeframeScanParams
+	(*RunScanRequest)(nil),               // 29: stockalert.price.v1.RunScanRequest
+	(*ScanMatch)(nil),                    // 30: stockalert.price.v1.ScanMatch
+	(*RunScanResponse)(nil),              // 31: stockalert.price.v1.RunScanResponse
+	(*GetIndicatorSeriesRequest)(nil),    // 32: stockalert.price.v1.GetIndicatorSeriesRequest
+	(*IndicatorSeries)(nil),              // 33: stockalert.price.v1.IndicatorSeries
+	(*GetIndicatorSeriesResponse)(nil),   // 34: stockalert.price.v1.GetIndicatorSeriesResponse
+	(*UpdatePricesRequest)(nil),          // 35: stockalert.price.v1.UpdatePricesRequest
+	(*UpdatePricesProgress)(nil),         // 36: stockalert.price.v1.UpdatePricesProgress
+	(*TickerDeletionCounts)(nil),         // 37: stockalert.price.v1.TickerDeletionCounts
+	(*PreviewDeleteTickerRequest)(nil),   // 38: stockalert.price.v1.PreviewDeleteTickerRequest
+	(*PreviewDeleteTickerResponse)(nil),  // 39: stockalert.price.v1.PreviewDeleteTickerResponse
+	(*DeleteTickerRequest)(nil),          // 40: stockalert.price.v1.DeleteTickerRequest
+	(*DeleteTickerResponse)(nil),         // 41: stockalert.price.v1.DeleteTickerResponse
+	(*timestamppb.Timestamp)(nil),        // 42: google.protobuf.Timestamp
 }
 var file_price_v1_price_proto_depIdxs = []int32{
 	2,  // 0: stockalert.price.v1.GetStockMetadataMapResponse.items:type_name -> stockalert.price.v1.StockMetadata
-	40, // 1: stockalert.price.v1.FullStockMetadata.last_updated:type_name -> google.protobuf.Timestamp
+	42, // 1: stockalert.price.v1.FullStockMetadata.last_updated:type_name -> google.protobuf.Timestamp
 	5,  // 2: stockalert.price.v1.GetFullStockMetadataResponse.items:type_name -> stockalert.price.v1.FullStockMetadata
-	40, // 3: stockalert.price.v1.DatabaseStats.hourly_min:type_name -> google.protobuf.Timestamp
-	40, // 4: stockalert.price.v1.DatabaseStats.hourly_max:type_name -> google.protobuf.Timestamp
-	40, // 5: stockalert.price.v1.DatabaseStats.daily_min:type_name -> google.protobuf.Timestamp
-	40, // 6: stockalert.price.v1.DatabaseStats.daily_max:type_name -> google.protobuf.Timestamp
-	40, // 7: stockalert.price.v1.DatabaseStats.weekly_min:type_name -> google.protobuf.Timestamp
-	40, // 8: stockalert.price.v1.DatabaseStats.weekly_max:type_name -> google.protobuf.Timestamp
-	8,  // 9: stockalert.price.v1.GetDatabaseStatsResponse.stats:type_name -> stockalert.price.v1.DatabaseStats
-	40, // 10: stockalert.price.v1.PriceRow.time:type_name -> google.protobuf.Timestamp
-	0,  // 11: stockalert.price.v1.LoadPriceDataRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
-	40, // 12: stockalert.price.v1.LoadPriceDataRequest.start_date:type_name -> google.protobuf.Timestamp
-	40, // 13: stockalert.price.v1.LoadPriceDataRequest.end_date:type_name -> google.protobuf.Timestamp
-	1,  // 14: stockalert.price.v1.LoadPriceDataRequest.day_filter:type_name -> stockalert.price.v1.DayFilter
-	11, // 15: stockalert.price.v1.LoadPriceDataResponse.rows:type_name -> stockalert.price.v1.PriceRow
-	40, // 16: stockalert.price.v1.StaleTickerRow.last_update:type_name -> google.protobuf.Timestamp
-	14, // 17: stockalert.price.v1.ScanStaleDailyResponse.rows:type_name -> stockalert.price.v1.StaleTickerRow
-	14, // 18: stockalert.price.v1.ScanStaleWeeklyResponse.rows:type_name -> stockalert.price.v1.StaleTickerRow
-	40, // 19: stockalert.price.v1.StaleHourlyRow.last_hour:type_name -> google.protobuf.Timestamp
-	19, // 20: stockalert.price.v1.ScanStaleHourlyResponse.rows:type_name -> stockalert.price.v1.StaleHourlyRow
-	40, // 21: stockalert.price.v1.ScanStaleHourlyResponse.latest_hour:type_name -> google.protobuf.Timestamp
-	40, // 22: stockalert.price.v1.GetHourlyDataQualityResponse.oldest_stale:type_name -> google.protobuf.Timestamp
-	25, // 23: stockalert.price.v1.MixedTimeframeScanParams.timeframe_groups:type_name -> stockalert.price.v1.ScanTimeframeGroup
-	0,  // 24: stockalert.price.v1.RunScanRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
-	24, // 25: stockalert.price.v1.RunScanRequest.symbol_filter:type_name -> stockalert.price.v1.SymbolFilter
-	26, // 26: stockalert.price.v1.RunScanRequest.mixed_timeframe_params:type_name -> stockalert.price.v1.MixedTimeframeScanParams
-	28, // 27: stockalert.price.v1.RunScanResponse.matches:type_name -> stockalert.price.v1.ScanMatch
-	0,  // 28: stockalert.price.v1.GetIndicatorSeriesRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
-	11, // 29: stockalert.price.v1.GetIndicatorSeriesResponse.bars:type_name -> stockalert.price.v1.PriceRow
-	31, // 30: stockalert.price.v1.GetIndicatorSeriesResponse.series:type_name -> stockalert.price.v1.IndicatorSeries
-	0,  // 31: stockalert.price.v1.UpdatePricesRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
-	35, // 32: stockalert.price.v1.PreviewDeleteTickerResponse.counts:type_name -> stockalert.price.v1.TickerDeletionCounts
-	35, // 33: stockalert.price.v1.DeleteTickerResponse.counts:type_name -> stockalert.price.v1.TickerDeletionCounts
-	3,  // 34: stockalert.price.v1.PriceService.GetStockMetadataMap:input_type -> stockalert.price.v1.GetStockMetadataMapRequest
-	6,  // 35: stockalert.price.v1.PriceService.GetFullStockMetadata:input_type -> stockalert.price.v1.GetFullStockMetadataRequest
-	9,  // 36: stockalert.price.v1.PriceService.GetDatabaseStats:input_type -> stockalert.price.v1.GetDatabaseStatsRequest
-	12, // 37: stockalert.price.v1.PriceService.LoadPriceData:input_type -> stockalert.price.v1.LoadPriceDataRequest
-	15, // 38: stockalert.price.v1.PriceService.ScanStaleDaily:input_type -> stockalert.price.v1.ScanStaleDailyRequest
-	17, // 39: stockalert.price.v1.PriceService.ScanStaleWeekly:input_type -> stockalert.price.v1.ScanStaleWeeklyRequest
-	20, // 40: stockalert.price.v1.PriceService.ScanStaleHourly:input_type -> stockalert.price.v1.ScanStaleHourlyRequest
-	22, // 41: stockalert.price.v1.PriceService.GetHourlyDataQuality:input_type -> stockalert.price.v1.GetHourlyDataQualityRequest
-	27, // 42: stockalert.price.v1.PriceService.RunScan:input_type -> stockalert.price.v1.RunScanRequest
-	30, // 43: stockalert.price.v1.PriceService.GetIndicatorSeries:input_type -> stockalert.price.v1.GetIndicatorSeriesRequest
-	33, // 44: stockalert.price.v1.PriceService.UpdatePrices:input_type -> stockalert.price.v1.UpdatePricesRequest
-	36, // 45: stockalert.price.v1.PriceService.PreviewDeleteTicker:input_type -> stockalert.price.v1.PreviewDeleteTickerRequest
-	38, // 46: stockalert.price.v1.PriceService.DeleteTicker:input_type -> stockalert.price.v1.DeleteTickerRequest
-	4,  // 47: stockalert.price.v1.PriceService.GetStockMetadataMap:output_type -> stockalert.price.v1.GetStockMetadataMapResponse
-	7,  // 48: stockalert.price.v1.PriceService.GetFullStockMetadata:output_type -> stockalert.price.v1.GetFullStockMetadataResponse
-	10, // 49: stockalert.price.v1.PriceService.GetDatabaseStats:output_type -> stockalert.price.v1.GetDatabaseStatsResponse
-	13, // 50: stockalert.price.v1.PriceService.LoadPriceData:output_type -> stockalert.price.v1.LoadPriceDataResponse
-	16, // 51: stockalert.price.v1.PriceService.ScanStaleDaily:output_type -> stockalert.price.v1.ScanStaleDailyResponse
-	18, // 52: stockalert.price.v1.PriceService.ScanStaleWeekly:output_type -> stockalert.price.v1.ScanStaleWeeklyResponse
-	21, // 53: stockalert.price.v1.PriceService.ScanStaleHourly:output_type -> stockalert.price.v1.ScanStaleHourlyResponse
-	23, // 54: stockalert.price.v1.PriceService.GetHourlyDataQuality:output_type -> stockalert.price.v1.GetHourlyDataQualityResponse
-	29, // 55: stockalert.price.v1.PriceService.RunScan:output_type -> stockalert.price.v1.RunScanResponse
-	32, // 56: stockalert.price.v1.PriceService.GetIndicatorSeries:output_type -> stockalert.price.v1.GetIndicatorSeriesResponse
-	34, // 57: stockalert.price.v1.PriceService.UpdatePrices:output_type -> stockalert.price.v1.UpdatePricesProgress
-	37, // 58: stockalert.price.v1.PriceService.PreviewDeleteTicker:output_type -> stockalert.price.v1.PreviewDeleteTickerResponse
-	39, // 59: stockalert.price.v1.PriceService.DeleteTicker:output_type -> stockalert.price.v1.DeleteTickerResponse
-	47, // [47:60] is the sub-list for method output_type
-	34, // [34:47] is the sub-list for method input_type
-	34, // [34:34] is the sub-list for extension type_name
-	34, // [34:34] is the sub-list for extension extendee
-	0,  // [0:34] is the sub-list for field type_name
+	42, // 3: stockalert.price.v1.DatabaseStats.hourly_min:type_name -> google.protobuf.Timestamp
+	42, // 4: stockalert.price.v1.DatabaseStats.hourly_max:type_name -> google.protobuf.Timestamp
+	42, // 5: stockalert.price.v1.DatabaseStats.daily_min:type_name -> google.protobuf.Timestamp
+	42, // 6: stockalert.price.v1.DatabaseStats.daily_max:type_name -> google.protobuf.Timestamp
+	42, // 7: stockalert.price.v1.DatabaseStats.weekly_min:type_name -> google.protobuf.Timestamp
+	42, // 8: stockalert.price.v1.DatabaseStats.weekly_max:type_name -> google.protobuf.Timestamp
+	42, // 9: stockalert.price.v1.DatabaseStats.monthly_min:type_name -> google.protobuf.Timestamp
+	42, // 10: stockalert.price.v1.DatabaseStats.monthly_max:type_name -> google.protobuf.Timestamp
+	8,  // 11: stockalert.price.v1.GetDatabaseStatsResponse.stats:type_name -> stockalert.price.v1.DatabaseStats
+	42, // 12: stockalert.price.v1.PriceRow.time:type_name -> google.protobuf.Timestamp
+	0,  // 13: stockalert.price.v1.LoadPriceDataRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
+	42, // 14: stockalert.price.v1.LoadPriceDataRequest.start_date:type_name -> google.protobuf.Timestamp
+	42, // 15: stockalert.price.v1.LoadPriceDataRequest.end_date:type_name -> google.protobuf.Timestamp
+	1,  // 16: stockalert.price.v1.LoadPriceDataRequest.day_filter:type_name -> stockalert.price.v1.DayFilter
+	11, // 17: stockalert.price.v1.LoadPriceDataResponse.rows:type_name -> stockalert.price.v1.PriceRow
+	42, // 18: stockalert.price.v1.StaleTickerRow.last_update:type_name -> google.protobuf.Timestamp
+	14, // 19: stockalert.price.v1.ScanStaleDailyResponse.rows:type_name -> stockalert.price.v1.StaleTickerRow
+	14, // 20: stockalert.price.v1.ScanStaleWeeklyResponse.rows:type_name -> stockalert.price.v1.StaleTickerRow
+	14, // 21: stockalert.price.v1.ScanStaleMonthlyResponse.rows:type_name -> stockalert.price.v1.StaleTickerRow
+	42, // 22: stockalert.price.v1.StaleHourlyRow.last_hour:type_name -> google.protobuf.Timestamp
+	21, // 23: stockalert.price.v1.ScanStaleHourlyResponse.rows:type_name -> stockalert.price.v1.StaleHourlyRow
+	42, // 24: stockalert.price.v1.ScanStaleHourlyResponse.latest_hour:type_name -> google.protobuf.Timestamp
+	42, // 25: stockalert.price.v1.GetHourlyDataQualityResponse.oldest_stale:type_name -> google.protobuf.Timestamp
+	27, // 26: stockalert.price.v1.MixedTimeframeScanParams.timeframe_groups:type_name -> stockalert.price.v1.ScanTimeframeGroup
+	0,  // 27: stockalert.price.v1.RunScanRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
+	26, // 28: stockalert.price.v1.RunScanRequest.symbol_filter:type_name -> stockalert.price.v1.SymbolFilter
+	28, // 29: stockalert.price.v1.RunScanRequest.mixed_timeframe_params:type_name -> stockalert.price.v1.MixedTimeframeScanParams
+	30, // 30: stockalert.price.v1.RunScanResponse.matches:type_name -> stockalert.price.v1.ScanMatch
+	0,  // 31: stockalert.price.v1.GetIndicatorSeriesRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
+	11, // 32: stockalert.price.v1.GetIndicatorSeriesResponse.bars:type_name -> stockalert.price.v1.PriceRow
+	33, // 33: stockalert.price.v1.GetIndicatorSeriesResponse.series:type_name -> stockalert.price.v1.IndicatorSeries
+	0,  // 34: stockalert.price.v1.UpdatePricesRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
+	37, // 35: stockalert.price.v1.PreviewDeleteTickerResponse.counts:type_name -> stockalert.price.v1.TickerDeletionCounts
+	37, // 36: stockalert.price.v1.DeleteTickerResponse.counts:type_name -> stockalert.price.v1.TickerDeletionCounts
+	3,  // 37: stockalert.price.v1.PriceService.GetStockMetadataMap:input_type -> stockalert.price.v1.GetStockMetadataMapRequest
+	6,  // 38: stockalert.price.v1.PriceService.GetFullStockMetadata:input_type -> stockalert.price.v1.GetFullStockMetadataRequest
+	9,  // 39: stockalert.price.v1.PriceService.GetDatabaseStats:input_type -> stockalert.price.v1.GetDatabaseStatsRequest
+	12, // 40: stockalert.price.v1.PriceService.LoadPriceData:input_type -> stockalert.price.v1.LoadPriceDataRequest
+	15, // 41: stockalert.price.v1.PriceService.ScanStaleDaily:input_type -> stockalert.price.v1.ScanStaleDailyRequest
+	17, // 42: stockalert.price.v1.PriceService.ScanStaleWeekly:input_type -> stockalert.price.v1.ScanStaleWeeklyRequest
+	19, // 43: stockalert.price.v1.PriceService.ScanStaleMonthly:input_type -> stockalert.price.v1.ScanStaleMonthlyRequest
+	22, // 44: stockalert.price.v1.PriceService.ScanStaleHourly:input_type -> stockalert.price.v1.ScanStaleHourlyRequest
+	24, // 45: stockalert.price.v1.PriceService.GetHourlyDataQuality:input_type -> stockalert.price.v1.GetHourlyDataQualityRequest
+	29, // 46: stockalert.price.v1.PriceService.RunScan:input_type -> stockalert.price.v1.RunScanRequest
+	32, // 47: stockalert.price.v1.PriceService.GetIndicatorSeries:input_type -> stockalert.price.v1.GetIndicatorSeriesRequest
+	35, // 48: stockalert.price.v1.PriceService.UpdatePrices:input_type -> stockalert.price.v1.UpdatePricesRequest
+	38, // 49: stockalert.price.v1.PriceService.PreviewDeleteTicker:input_type -> stockalert.price.v1.PreviewDeleteTickerRequest
+	40, // 50: stockalert.price.v1.PriceService.DeleteTicker:input_type -> stockalert.price.v1.DeleteTickerRequest
+	4,  // 51: stockalert.price.v1.PriceService.GetStockMetadataMap:output_type -> stockalert.price.v1.GetStockMetadataMapResponse
+	7,  // 52: stockalert.price.v1.PriceService.GetFullStockMetadata:output_type -> stockalert.price.v1.GetFullStockMetadataResponse
+	10, // 53: stockalert.price.v1.PriceService.GetDatabaseStats:output_type -> stockalert.price.v1.GetDatabaseStatsResponse
+	13, // 54: stockalert.price.v1.PriceService.LoadPriceData:output_type -> stockalert.price.v1.LoadPriceDataResponse
+	16, // 55: stockalert.price.v1.PriceService.ScanStaleDaily:output_type -> stockalert.price.v1.ScanStaleDailyResponse
+	18, // 56: stockalert.price.v1.PriceService.ScanStaleWeekly:output_type -> stockalert.price.v1.ScanStaleWeeklyResponse
+	20, // 57: stockalert.price.v1.PriceService.ScanStaleMonthly:output_type -> stockalert.price.v1.ScanStaleMonthlyResponse
+	23, // 58: stockalert.price.v1.PriceService.ScanStaleHourly:output_type -> stockalert.price.v1.ScanStaleHourlyResponse
+	25, // 59: stockalert.price.v1.PriceService.GetHourlyDataQuality:output_type -> stockalert.price.v1.GetHourlyDataQualityResponse
+	31, // 60: stockalert.price.v1.PriceService.RunScan:output_type -> stockalert.price.v1.RunScanResponse
+	34, // 61: stockalert.price.v1.PriceService.GetIndicatorSeries:output_type -> stockalert.price.v1.GetIndicatorSeriesResponse
+	36, // 62: stockalert.price.v1.PriceService.UpdatePrices:output_type -> stockalert.price.v1.UpdatePricesProgress
+	39, // 63: stockalert.price.v1.PriceService.PreviewDeleteTicker:output_type -> stockalert.price.v1.PreviewDeleteTickerResponse
+	41, // 64: stockalert.price.v1.PriceService.DeleteTicker:output_type -> stockalert.price.v1.DeleteTickerResponse
+	51, // [51:65] is the sub-list for method output_type
+	37, // [37:51] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_price_v1_price_proto_init() }
@@ -3189,7 +3341,7 @@ func file_price_v1_price_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_price_v1_price_proto_rawDesc), len(file_price_v1_price_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   38,
+			NumMessages:   40,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

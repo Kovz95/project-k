@@ -8,8 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"stockalert/discord"
 	db "stockalert/database/generated"
+	"stockalert/discord"
 )
 
 const documentKey = "scheduler_status"
@@ -41,8 +41,8 @@ func (m *Manager) UpdateRunning(ctx context.Context, exchange, timeframe string)
 		"timeframe", timeframe,
 	)
 	payload := map[string]interface{}{
-		"status":      "running",
-		"heartbeat":   time.Now().UTC().Format(time.RFC3339),
+		"status":    "running",
+		"heartbeat": time.Now().UTC().Format(time.RFC3339),
 		"current_job": map[string]string{
 			"exchange":  exchange,
 			"timeframe": timeframe,

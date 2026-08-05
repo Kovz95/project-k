@@ -136,6 +136,44 @@ func (q *Queries) CopyHourlyPrices(ctx context.Context, arg []CopyHourlyPricesPa
 	return q.db.CopyFrom(ctx, []string{"hourly_prices"}, []string{"ticker", "datetime", "open", "high", "low", "close", "volume"}, &iteratorForCopyHourlyPrices{rows: arg})
 }
 
+// iteratorForCopyMonthlyPrices implements pgx.CopyFromSource.
+type iteratorForCopyMonthlyPrices struct {
+	rows                 []CopyMonthlyPricesParams
+	skippedFirstNextCall bool
+}
+
+func (r *iteratorForCopyMonthlyPrices) Next() bool {
+	if len(r.rows) == 0 {
+		return false
+	}
+	if !r.skippedFirstNextCall {
+		r.skippedFirstNextCall = true
+		return true
+	}
+	r.rows = r.rows[1:]
+	return len(r.rows) > 0
+}
+
+func (r iteratorForCopyMonthlyPrices) Values() ([]interface{}, error) {
+	return []interface{}{
+		r.rows[0].Ticker,
+		r.rows[0].MonthEnding,
+		r.rows[0].Open,
+		r.rows[0].High,
+		r.rows[0].Low,
+		r.rows[0].Close,
+		r.rows[0].Volume,
+	}, nil
+}
+
+func (r iteratorForCopyMonthlyPrices) Err() error {
+	return nil
+}
+
+func (q *Queries) CopyMonthlyPrices(ctx context.Context, arg []CopyMonthlyPricesParams) (int64, error) {
+	return q.db.CopyFrom(ctx, []string{"monthly_prices"}, []string{"ticker", "month_ending", "open", "high", "low", "close", "volume"}, &iteratorForCopyMonthlyPrices{rows: arg})
+}
+
 // iteratorForCopyWeeklyPrices implements pgx.CopyFromSource.
 type iteratorForCopyWeeklyPrices struct {
 	rows                 []CopyWeeklyPricesParams

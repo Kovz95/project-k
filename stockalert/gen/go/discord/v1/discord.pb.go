@@ -1026,6 +1026,218 @@ func (x *SendWeeklyTestMessageRequest) GetChannelName() string {
 	return ""
 }
 
+type GetMonthlyDiscordConfigRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetMonthlyDiscordConfigRequest) Reset() {
+	*x = GetMonthlyDiscordConfigRequest{}
+	mi := &file_discord_v1_discord_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetMonthlyDiscordConfigRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetMonthlyDiscordConfigRequest) ProtoMessage() {}
+
+func (x *GetMonthlyDiscordConfigRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_discord_v1_discord_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetMonthlyDiscordConfigRequest.ProtoReflect.Descriptor instead.
+func (*GetMonthlyDiscordConfigRequest) Descriptor() ([]byte, []int) {
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{21}
+}
+
+type CopyBaseToMonthlyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CopyBaseToMonthlyRequest) Reset() {
+	*x = CopyBaseToMonthlyRequest{}
+	mi := &file_discord_v1_discord_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CopyBaseToMonthlyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CopyBaseToMonthlyRequest) ProtoMessage() {}
+
+func (x *CopyBaseToMonthlyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_discord_v1_discord_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CopyBaseToMonthlyRequest.ProtoReflect.Descriptor instead.
+func (*CopyBaseToMonthlyRequest) Descriptor() ([]byte, []int) {
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{22}
+}
+
+type UpdateMonthlyChannelWebhookRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ChannelName   string                 `protobuf:"bytes,1,opt,name=channel_name,json=channelName,proto3" json:"channel_name,omitempty"`
+	WebhookUrl    string                 `protobuf:"bytes,2,opt,name=webhook_url,json=webhookUrl,proto3" json:"webhook_url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateMonthlyChannelWebhookRequest) Reset() {
+	*x = UpdateMonthlyChannelWebhookRequest{}
+	mi := &file_discord_v1_discord_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateMonthlyChannelWebhookRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateMonthlyChannelWebhookRequest) ProtoMessage() {}
+
+func (x *UpdateMonthlyChannelWebhookRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_discord_v1_discord_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateMonthlyChannelWebhookRequest.ProtoReflect.Descriptor instead.
+func (*UpdateMonthlyChannelWebhookRequest) Descriptor() ([]byte, []int) {
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *UpdateMonthlyChannelWebhookRequest) GetChannelName() string {
+	if x != nil {
+		return x.ChannelName
+	}
+	return ""
+}
+
+func (x *UpdateMonthlyChannelWebhookRequest) GetWebhookUrl() string {
+	if x != nil {
+		return x.WebhookUrl
+	}
+	return ""
+}
+
+type ResolveMonthlyChannelForTickerRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ticker        string                 `protobuf:"bytes,1,opt,name=ticker,proto3" json:"ticker,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolveMonthlyChannelForTickerRequest) Reset() {
+	*x = ResolveMonthlyChannelForTickerRequest{}
+	mi := &file_discord_v1_discord_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveMonthlyChannelForTickerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveMonthlyChannelForTickerRequest) ProtoMessage() {}
+
+func (x *ResolveMonthlyChannelForTickerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_discord_v1_discord_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveMonthlyChannelForTickerRequest.ProtoReflect.Descriptor instead.
+func (*ResolveMonthlyChannelForTickerRequest) Descriptor() ([]byte, []int) {
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ResolveMonthlyChannelForTickerRequest) GetTicker() string {
+	if x != nil {
+		return x.Ticker
+	}
+	return ""
+}
+
+type SendMonthlyTestMessageRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ChannelName   string                 `protobuf:"bytes,1,opt,name=channel_name,json=channelName,proto3" json:"channel_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SendMonthlyTestMessageRequest) Reset() {
+	*x = SendMonthlyTestMessageRequest{}
+	mi := &file_discord_v1_discord_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SendMonthlyTestMessageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SendMonthlyTestMessageRequest) ProtoMessage() {}
+
+func (x *SendMonthlyTestMessageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_discord_v1_discord_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SendMonthlyTestMessageRequest.ProtoReflect.Descriptor instead.
+func (*SendMonthlyTestMessageRequest) Descriptor() ([]byte, []int) {
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *SendMonthlyTestMessageRequest) GetChannelName() string {
+	if x != nil {
+		return x.ChannelName
+	}
+	return ""
+}
+
 type CustomDiscordChannel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1041,7 +1253,7 @@ type CustomDiscordChannel struct {
 
 func (x *CustomDiscordChannel) Reset() {
 	*x = CustomDiscordChannel{}
-	mi := &file_discord_v1_discord_proto_msgTypes[21]
+	mi := &file_discord_v1_discord_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1053,7 +1265,7 @@ func (x *CustomDiscordChannel) String() string {
 func (*CustomDiscordChannel) ProtoMessage() {}
 
 func (x *CustomDiscordChannel) ProtoReflect() protoreflect.Message {
-	mi := &file_discord_v1_discord_proto_msgTypes[21]
+	mi := &file_discord_v1_discord_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1066,7 +1278,7 @@ func (x *CustomDiscordChannel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CustomDiscordChannel.ProtoReflect.Descriptor instead.
 func (*CustomDiscordChannel) Descriptor() ([]byte, []int) {
-	return file_discord_v1_discord_proto_rawDescGZIP(), []int{21}
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *CustomDiscordChannel) GetName() string {
@@ -1126,7 +1338,7 @@ type ListCustomDiscordChannelsRequest struct {
 
 func (x *ListCustomDiscordChannelsRequest) Reset() {
 	*x = ListCustomDiscordChannelsRequest{}
-	mi := &file_discord_v1_discord_proto_msgTypes[22]
+	mi := &file_discord_v1_discord_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1138,7 +1350,7 @@ func (x *ListCustomDiscordChannelsRequest) String() string {
 func (*ListCustomDiscordChannelsRequest) ProtoMessage() {}
 
 func (x *ListCustomDiscordChannelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_discord_v1_discord_proto_msgTypes[22]
+	mi := &file_discord_v1_discord_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1151,7 +1363,7 @@ func (x *ListCustomDiscordChannelsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCustomDiscordChannelsRequest.ProtoReflect.Descriptor instead.
 func (*ListCustomDiscordChannelsRequest) Descriptor() ([]byte, []int) {
-	return file_discord_v1_discord_proto_rawDescGZIP(), []int{22}
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{27}
 }
 
 type ListCustomDiscordChannelsResponse struct {
@@ -1163,7 +1375,7 @@ type ListCustomDiscordChannelsResponse struct {
 
 func (x *ListCustomDiscordChannelsResponse) Reset() {
 	*x = ListCustomDiscordChannelsResponse{}
-	mi := &file_discord_v1_discord_proto_msgTypes[23]
+	mi := &file_discord_v1_discord_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1175,7 +1387,7 @@ func (x *ListCustomDiscordChannelsResponse) String() string {
 func (*ListCustomDiscordChannelsResponse) ProtoMessage() {}
 
 func (x *ListCustomDiscordChannelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_discord_v1_discord_proto_msgTypes[23]
+	mi := &file_discord_v1_discord_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1188,7 +1400,7 @@ func (x *ListCustomDiscordChannelsResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use ListCustomDiscordChannelsResponse.ProtoReflect.Descriptor instead.
 func (*ListCustomDiscordChannelsResponse) Descriptor() ([]byte, []int) {
-	return file_discord_v1_discord_proto_rawDescGZIP(), []int{23}
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ListCustomDiscordChannelsResponse) GetChannels() []*CustomDiscordChannel {
@@ -1211,7 +1423,7 @@ type CreateCustomDiscordChannelRequest struct {
 
 func (x *CreateCustomDiscordChannelRequest) Reset() {
 	*x = CreateCustomDiscordChannelRequest{}
-	mi := &file_discord_v1_discord_proto_msgTypes[24]
+	mi := &file_discord_v1_discord_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1223,7 +1435,7 @@ func (x *CreateCustomDiscordChannelRequest) String() string {
 func (*CreateCustomDiscordChannelRequest) ProtoMessage() {}
 
 func (x *CreateCustomDiscordChannelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_discord_v1_discord_proto_msgTypes[24]
+	mi := &file_discord_v1_discord_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1236,7 +1448,7 @@ func (x *CreateCustomDiscordChannelRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use CreateCustomDiscordChannelRequest.ProtoReflect.Descriptor instead.
 func (*CreateCustomDiscordChannelRequest) Descriptor() ([]byte, []int) {
-	return file_discord_v1_discord_proto_rawDescGZIP(), []int{24}
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *CreateCustomDiscordChannelRequest) GetName() string {
@@ -1285,7 +1497,7 @@ type CreateCustomDiscordChannelResponse struct {
 
 func (x *CreateCustomDiscordChannelResponse) Reset() {
 	*x = CreateCustomDiscordChannelResponse{}
-	mi := &file_discord_v1_discord_proto_msgTypes[25]
+	mi := &file_discord_v1_discord_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1297,7 +1509,7 @@ func (x *CreateCustomDiscordChannelResponse) String() string {
 func (*CreateCustomDiscordChannelResponse) ProtoMessage() {}
 
 func (x *CreateCustomDiscordChannelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_discord_v1_discord_proto_msgTypes[25]
+	mi := &file_discord_v1_discord_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1310,7 +1522,7 @@ func (x *CreateCustomDiscordChannelResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use CreateCustomDiscordChannelResponse.ProtoReflect.Descriptor instead.
 func (*CreateCustomDiscordChannelResponse) Descriptor() ([]byte, []int) {
-	return file_discord_v1_discord_proto_rawDescGZIP(), []int{25}
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *CreateCustomDiscordChannelResponse) GetSuccess() bool {
@@ -1347,7 +1559,7 @@ type UpdateCustomDiscordChannelRequest struct {
 
 func (x *UpdateCustomDiscordChannelRequest) Reset() {
 	*x = UpdateCustomDiscordChannelRequest{}
-	mi := &file_discord_v1_discord_proto_msgTypes[26]
+	mi := &file_discord_v1_discord_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1359,7 +1571,7 @@ func (x *UpdateCustomDiscordChannelRequest) String() string {
 func (*UpdateCustomDiscordChannelRequest) ProtoMessage() {}
 
 func (x *UpdateCustomDiscordChannelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_discord_v1_discord_proto_msgTypes[26]
+	mi := &file_discord_v1_discord_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1372,7 +1584,7 @@ func (x *UpdateCustomDiscordChannelRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use UpdateCustomDiscordChannelRequest.ProtoReflect.Descriptor instead.
 func (*UpdateCustomDiscordChannelRequest) Descriptor() ([]byte, []int) {
-	return file_discord_v1_discord_proto_rawDescGZIP(), []int{26}
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *UpdateCustomDiscordChannelRequest) GetName() string {
@@ -1421,7 +1633,7 @@ type UpdateCustomDiscordChannelResponse struct {
 
 func (x *UpdateCustomDiscordChannelResponse) Reset() {
 	*x = UpdateCustomDiscordChannelResponse{}
-	mi := &file_discord_v1_discord_proto_msgTypes[27]
+	mi := &file_discord_v1_discord_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1433,7 +1645,7 @@ func (x *UpdateCustomDiscordChannelResponse) String() string {
 func (*UpdateCustomDiscordChannelResponse) ProtoMessage() {}
 
 func (x *UpdateCustomDiscordChannelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_discord_v1_discord_proto_msgTypes[27]
+	mi := &file_discord_v1_discord_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1446,7 +1658,7 @@ func (x *UpdateCustomDiscordChannelResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use UpdateCustomDiscordChannelResponse.ProtoReflect.Descriptor instead.
 func (*UpdateCustomDiscordChannelResponse) Descriptor() ([]byte, []int) {
-	return file_discord_v1_discord_proto_rawDescGZIP(), []int{27}
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *UpdateCustomDiscordChannelResponse) GetSuccess() bool {
@@ -1479,7 +1691,7 @@ type DeleteCustomDiscordChannelRequest struct {
 
 func (x *DeleteCustomDiscordChannelRequest) Reset() {
 	*x = DeleteCustomDiscordChannelRequest{}
-	mi := &file_discord_v1_discord_proto_msgTypes[28]
+	mi := &file_discord_v1_discord_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1491,7 +1703,7 @@ func (x *DeleteCustomDiscordChannelRequest) String() string {
 func (*DeleteCustomDiscordChannelRequest) ProtoMessage() {}
 
 func (x *DeleteCustomDiscordChannelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_discord_v1_discord_proto_msgTypes[28]
+	mi := &file_discord_v1_discord_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1504,7 +1716,7 @@ func (x *DeleteCustomDiscordChannelRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use DeleteCustomDiscordChannelRequest.ProtoReflect.Descriptor instead.
 func (*DeleteCustomDiscordChannelRequest) Descriptor() ([]byte, []int) {
-	return file_discord_v1_discord_proto_rawDescGZIP(), []int{28}
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *DeleteCustomDiscordChannelRequest) GetName() string {
@@ -1524,7 +1736,7 @@ type DeleteCustomDiscordChannelResponse struct {
 
 func (x *DeleteCustomDiscordChannelResponse) Reset() {
 	*x = DeleteCustomDiscordChannelResponse{}
-	mi := &file_discord_v1_discord_proto_msgTypes[29]
+	mi := &file_discord_v1_discord_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1536,7 +1748,7 @@ func (x *DeleteCustomDiscordChannelResponse) String() string {
 func (*DeleteCustomDiscordChannelResponse) ProtoMessage() {}
 
 func (x *DeleteCustomDiscordChannelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_discord_v1_discord_proto_msgTypes[29]
+	mi := &file_discord_v1_discord_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1549,7 +1761,7 @@ func (x *DeleteCustomDiscordChannelResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use DeleteCustomDiscordChannelResponse.ProtoReflect.Descriptor instead.
 func (*DeleteCustomDiscordChannelResponse) Descriptor() ([]byte, []int) {
-	return file_discord_v1_discord_proto_rawDescGZIP(), []int{29}
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *DeleteCustomDiscordChannelResponse) GetSuccess() bool {
@@ -1575,7 +1787,7 @@ type SendCustomDiscordChannelTestMessageRequest struct {
 
 func (x *SendCustomDiscordChannelTestMessageRequest) Reset() {
 	*x = SendCustomDiscordChannelTestMessageRequest{}
-	mi := &file_discord_v1_discord_proto_msgTypes[30]
+	mi := &file_discord_v1_discord_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1587,7 +1799,7 @@ func (x *SendCustomDiscordChannelTestMessageRequest) String() string {
 func (*SendCustomDiscordChannelTestMessageRequest) ProtoMessage() {}
 
 func (x *SendCustomDiscordChannelTestMessageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_discord_v1_discord_proto_msgTypes[30]
+	mi := &file_discord_v1_discord_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1600,7 +1812,7 @@ func (x *SendCustomDiscordChannelTestMessageRequest) ProtoReflect() protoreflect
 
 // Deprecated: Use SendCustomDiscordChannelTestMessageRequest.ProtoReflect.Descriptor instead.
 func (*SendCustomDiscordChannelTestMessageRequest) Descriptor() ([]byte, []int) {
-	return file_discord_v1_discord_proto_rawDescGZIP(), []int{30}
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *SendCustomDiscordChannelTestMessageRequest) GetName() string {
@@ -1620,7 +1832,7 @@ type SendCustomDiscordChannelTestMessageResponse struct {
 
 func (x *SendCustomDiscordChannelTestMessageResponse) Reset() {
 	*x = SendCustomDiscordChannelTestMessageResponse{}
-	mi := &file_discord_v1_discord_proto_msgTypes[31]
+	mi := &file_discord_v1_discord_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1632,7 +1844,7 @@ func (x *SendCustomDiscordChannelTestMessageResponse) String() string {
 func (*SendCustomDiscordChannelTestMessageResponse) ProtoMessage() {}
 
 func (x *SendCustomDiscordChannelTestMessageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_discord_v1_discord_proto_msgTypes[31]
+	mi := &file_discord_v1_discord_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1645,7 +1857,7 @@ func (x *SendCustomDiscordChannelTestMessageResponse) ProtoReflect() protoreflec
 
 // Deprecated: Use SendCustomDiscordChannelTestMessageResponse.ProtoReflect.Descriptor instead.
 func (*SendCustomDiscordChannelTestMessageResponse) Descriptor() ([]byte, []int) {
-	return file_discord_v1_discord_proto_rawDescGZIP(), []int{31}
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *SendCustomDiscordChannelTestMessageResponse) GetSuccess() bool {
@@ -1725,6 +1937,16 @@ const file_discord_v1_discord_proto_rawDesc = "" +
 	"$ResolveWeeklyChannelForTickerRequest\x12\x16\n" +
 	"\x06ticker\x18\x01 \x01(\tR\x06ticker\"A\n" +
 	"\x1cSendWeeklyTestMessageRequest\x12!\n" +
+	"\fchannel_name\x18\x01 \x01(\tR\vchannelName\" \n" +
+	"\x1eGetMonthlyDiscordConfigRequest\"\x1a\n" +
+	"\x18CopyBaseToMonthlyRequest\"h\n" +
+	"\"UpdateMonthlyChannelWebhookRequest\x12!\n" +
+	"\fchannel_name\x18\x01 \x01(\tR\vchannelName\x12\x1f\n" +
+	"\vwebhook_url\x18\x02 \x01(\tR\n" +
+	"webhookUrl\"?\n" +
+	"%ResolveMonthlyChannelForTickerRequest\x12\x16\n" +
+	"\x06ticker\x18\x01 \x01(\tR\x06ticker\"B\n" +
+	"\x1dSendMonthlyTestMessageRequest\x12!\n" +
 	"\fchannel_name\x18\x01 \x01(\tR\vchannelName\"\x83\x02\n" +
 	"\x14CustomDiscordChannel\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12!\n" +
@@ -1776,7 +1998,7 @@ const file_discord_v1_discord_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"l\n" +
 	"+SendCustomDiscordChannelTestMessageResponse\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12#\n" +
-	"\rerror_message\x18\x02 \x01(\tR\ferrorMessage2\xa6\x16\n" +
+	"\rerror_message\x18\x02 \x01(\tR\ferrorMessage2\xe4\x1b\n" +
 	"\x14DiscordConfigService\x12\x85\x01\n" +
 	"\x16GetHourlyDiscordConfig\x124.stockalert.discord.v1.GetHourlyDiscordConfigRequest\x1a5.stockalert.discord.v1.GetHourlyDiscordConfigResponse\x12v\n" +
 	"\x11CopyDailyToHourly\x12/.stockalert.discord.v1.CopyDailyToHourlyRequest\x1a0.stockalert.discord.v1.CopyDailyToHourlyResponse\x12\x91\x01\n" +
@@ -1792,7 +2014,12 @@ const file_discord_v1_discord_proto_rawDesc = "" +
 	"\x10CopyBaseToWeekly\x12..stockalert.discord.v1.CopyBaseToWeeklyRequest\x1a0.stockalert.discord.v1.CopyDailyToHourlyResponse\x12\x91\x01\n" +
 	"\x1aUpdateWeeklyChannelWebhook\x128.stockalert.discord.v1.UpdateWeeklyChannelWebhookRequest\x1a9.stockalert.discord.v1.UpdateHourlyChannelWebhookResponse\x12\x9a\x01\n" +
 	"\x1dResolveWeeklyChannelForTicker\x12;.stockalert.discord.v1.ResolveWeeklyChannelForTickerRequest\x1a<.stockalert.discord.v1.ResolveHourlyChannelForTickerResponse\x12\x82\x01\n" +
-	"\x15SendWeeklyTestMessage\x123.stockalert.discord.v1.SendWeeklyTestMessageRequest\x1a4.stockalert.discord.v1.SendHourlyTestMessageResponse\x12\x8e\x01\n" +
+	"\x15SendWeeklyTestMessage\x123.stockalert.discord.v1.SendWeeklyTestMessageRequest\x1a4.stockalert.discord.v1.SendHourlyTestMessageResponse\x12\x87\x01\n" +
+	"\x17GetMonthlyDiscordConfig\x125.stockalert.discord.v1.GetMonthlyDiscordConfigRequest\x1a5.stockalert.discord.v1.GetHourlyDiscordConfigResponse\x12v\n" +
+	"\x11CopyBaseToMonthly\x12/.stockalert.discord.v1.CopyBaseToMonthlyRequest\x1a0.stockalert.discord.v1.CopyDailyToHourlyResponse\x12\x93\x01\n" +
+	"\x1bUpdateMonthlyChannelWebhook\x129.stockalert.discord.v1.UpdateMonthlyChannelWebhookRequest\x1a9.stockalert.discord.v1.UpdateHourlyChannelWebhookResponse\x12\x9c\x01\n" +
+	"\x1eResolveMonthlyChannelForTicker\x12<.stockalert.discord.v1.ResolveMonthlyChannelForTickerRequest\x1a<.stockalert.discord.v1.ResolveHourlyChannelForTickerResponse\x12\x84\x01\n" +
+	"\x16SendMonthlyTestMessage\x124.stockalert.discord.v1.SendMonthlyTestMessageRequest\x1a4.stockalert.discord.v1.SendHourlyTestMessageResponse\x12\x8e\x01\n" +
 	"\x19ListCustomDiscordChannels\x127.stockalert.discord.v1.ListCustomDiscordChannelsRequest\x1a8.stockalert.discord.v1.ListCustomDiscordChannelsResponse\x12\x91\x01\n" +
 	"\x1aCreateCustomDiscordChannel\x128.stockalert.discord.v1.CreateCustomDiscordChannelRequest\x1a9.stockalert.discord.v1.CreateCustomDiscordChannelResponse\x12\x91\x01\n" +
 	"\x1aUpdateCustomDiscordChannel\x128.stockalert.discord.v1.UpdateCustomDiscordChannelRequest\x1a9.stockalert.discord.v1.UpdateCustomDiscordChannelResponse\x12\x91\x01\n" +
@@ -1812,7 +2039,7 @@ func file_discord_v1_discord_proto_rawDescGZIP() []byte {
 	return file_discord_v1_discord_proto_rawDescData
 }
 
-var file_discord_v1_discord_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
+var file_discord_v1_discord_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
 var file_discord_v1_discord_proto_goTypes = []any{
 	(*GetHourlyDiscordConfigRequest)(nil),               // 0: stockalert.discord.v1.GetHourlyDiscordConfigRequest
 	(*HourlyChannelInfo)(nil),                           // 1: stockalert.discord.v1.HourlyChannelInfo
@@ -1835,25 +2062,30 @@ var file_discord_v1_discord_proto_goTypes = []any{
 	(*UpdateWeeklyChannelWebhookRequest)(nil),           // 18: stockalert.discord.v1.UpdateWeeklyChannelWebhookRequest
 	(*ResolveWeeklyChannelForTickerRequest)(nil),        // 19: stockalert.discord.v1.ResolveWeeklyChannelForTickerRequest
 	(*SendWeeklyTestMessageRequest)(nil),                // 20: stockalert.discord.v1.SendWeeklyTestMessageRequest
-	(*CustomDiscordChannel)(nil),                        // 21: stockalert.discord.v1.CustomDiscordChannel
-	(*ListCustomDiscordChannelsRequest)(nil),            // 22: stockalert.discord.v1.ListCustomDiscordChannelsRequest
-	(*ListCustomDiscordChannelsResponse)(nil),           // 23: stockalert.discord.v1.ListCustomDiscordChannelsResponse
-	(*CreateCustomDiscordChannelRequest)(nil),           // 24: stockalert.discord.v1.CreateCustomDiscordChannelRequest
-	(*CreateCustomDiscordChannelResponse)(nil),          // 25: stockalert.discord.v1.CreateCustomDiscordChannelResponse
-	(*UpdateCustomDiscordChannelRequest)(nil),           // 26: stockalert.discord.v1.UpdateCustomDiscordChannelRequest
-	(*UpdateCustomDiscordChannelResponse)(nil),          // 27: stockalert.discord.v1.UpdateCustomDiscordChannelResponse
-	(*DeleteCustomDiscordChannelRequest)(nil),           // 28: stockalert.discord.v1.DeleteCustomDiscordChannelRequest
-	(*DeleteCustomDiscordChannelResponse)(nil),          // 29: stockalert.discord.v1.DeleteCustomDiscordChannelResponse
-	(*SendCustomDiscordChannelTestMessageRequest)(nil),  // 30: stockalert.discord.v1.SendCustomDiscordChannelTestMessageRequest
-	(*SendCustomDiscordChannelTestMessageResponse)(nil), // 31: stockalert.discord.v1.SendCustomDiscordChannelTestMessageResponse
-	(*timestamppb.Timestamp)(nil),                       // 32: google.protobuf.Timestamp
+	(*GetMonthlyDiscordConfigRequest)(nil),              // 21: stockalert.discord.v1.GetMonthlyDiscordConfigRequest
+	(*CopyBaseToMonthlyRequest)(nil),                    // 22: stockalert.discord.v1.CopyBaseToMonthlyRequest
+	(*UpdateMonthlyChannelWebhookRequest)(nil),          // 23: stockalert.discord.v1.UpdateMonthlyChannelWebhookRequest
+	(*ResolveMonthlyChannelForTickerRequest)(nil),       // 24: stockalert.discord.v1.ResolveMonthlyChannelForTickerRequest
+	(*SendMonthlyTestMessageRequest)(nil),               // 25: stockalert.discord.v1.SendMonthlyTestMessageRequest
+	(*CustomDiscordChannel)(nil),                        // 26: stockalert.discord.v1.CustomDiscordChannel
+	(*ListCustomDiscordChannelsRequest)(nil),            // 27: stockalert.discord.v1.ListCustomDiscordChannelsRequest
+	(*ListCustomDiscordChannelsResponse)(nil),           // 28: stockalert.discord.v1.ListCustomDiscordChannelsResponse
+	(*CreateCustomDiscordChannelRequest)(nil),           // 29: stockalert.discord.v1.CreateCustomDiscordChannelRequest
+	(*CreateCustomDiscordChannelResponse)(nil),          // 30: stockalert.discord.v1.CreateCustomDiscordChannelResponse
+	(*UpdateCustomDiscordChannelRequest)(nil),           // 31: stockalert.discord.v1.UpdateCustomDiscordChannelRequest
+	(*UpdateCustomDiscordChannelResponse)(nil),          // 32: stockalert.discord.v1.UpdateCustomDiscordChannelResponse
+	(*DeleteCustomDiscordChannelRequest)(nil),           // 33: stockalert.discord.v1.DeleteCustomDiscordChannelRequest
+	(*DeleteCustomDiscordChannelResponse)(nil),          // 34: stockalert.discord.v1.DeleteCustomDiscordChannelResponse
+	(*SendCustomDiscordChannelTestMessageRequest)(nil),  // 35: stockalert.discord.v1.SendCustomDiscordChannelTestMessageRequest
+	(*SendCustomDiscordChannelTestMessageResponse)(nil), // 36: stockalert.discord.v1.SendCustomDiscordChannelTestMessageResponse
+	(*timestamppb.Timestamp)(nil),                       // 37: google.protobuf.Timestamp
 }
 var file_discord_v1_discord_proto_depIdxs = []int32{
 	1,  // 0: stockalert.discord.v1.GetHourlyDiscordConfigResponse.channels:type_name -> stockalert.discord.v1.HourlyChannelInfo
-	32, // 1: stockalert.discord.v1.CustomDiscordChannel.created_at:type_name -> google.protobuf.Timestamp
-	21, // 2: stockalert.discord.v1.ListCustomDiscordChannelsResponse.channels:type_name -> stockalert.discord.v1.CustomDiscordChannel
-	21, // 3: stockalert.discord.v1.CreateCustomDiscordChannelResponse.channel:type_name -> stockalert.discord.v1.CustomDiscordChannel
-	21, // 4: stockalert.discord.v1.UpdateCustomDiscordChannelResponse.channel:type_name -> stockalert.discord.v1.CustomDiscordChannel
+	37, // 1: stockalert.discord.v1.CustomDiscordChannel.created_at:type_name -> google.protobuf.Timestamp
+	26, // 2: stockalert.discord.v1.ListCustomDiscordChannelsResponse.channels:type_name -> stockalert.discord.v1.CustomDiscordChannel
+	26, // 3: stockalert.discord.v1.CreateCustomDiscordChannelResponse.channel:type_name -> stockalert.discord.v1.CustomDiscordChannel
+	26, // 4: stockalert.discord.v1.UpdateCustomDiscordChannelResponse.channel:type_name -> stockalert.discord.v1.CustomDiscordChannel
 	0,  // 5: stockalert.discord.v1.DiscordConfigService.GetHourlyDiscordConfig:input_type -> stockalert.discord.v1.GetHourlyDiscordConfigRequest
 	3,  // 6: stockalert.discord.v1.DiscordConfigService.CopyDailyToHourly:input_type -> stockalert.discord.v1.CopyDailyToHourlyRequest
 	5,  // 7: stockalert.discord.v1.DiscordConfigService.UpdateHourlyChannelWebhook:input_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookRequest
@@ -1869,33 +2101,43 @@ var file_discord_v1_discord_proto_depIdxs = []int32{
 	18, // 17: stockalert.discord.v1.DiscordConfigService.UpdateWeeklyChannelWebhook:input_type -> stockalert.discord.v1.UpdateWeeklyChannelWebhookRequest
 	19, // 18: stockalert.discord.v1.DiscordConfigService.ResolveWeeklyChannelForTicker:input_type -> stockalert.discord.v1.ResolveWeeklyChannelForTickerRequest
 	20, // 19: stockalert.discord.v1.DiscordConfigService.SendWeeklyTestMessage:input_type -> stockalert.discord.v1.SendWeeklyTestMessageRequest
-	22, // 20: stockalert.discord.v1.DiscordConfigService.ListCustomDiscordChannels:input_type -> stockalert.discord.v1.ListCustomDiscordChannelsRequest
-	24, // 21: stockalert.discord.v1.DiscordConfigService.CreateCustomDiscordChannel:input_type -> stockalert.discord.v1.CreateCustomDiscordChannelRequest
-	26, // 22: stockalert.discord.v1.DiscordConfigService.UpdateCustomDiscordChannel:input_type -> stockalert.discord.v1.UpdateCustomDiscordChannelRequest
-	28, // 23: stockalert.discord.v1.DiscordConfigService.DeleteCustomDiscordChannel:input_type -> stockalert.discord.v1.DeleteCustomDiscordChannelRequest
-	30, // 24: stockalert.discord.v1.DiscordConfigService.SendCustomDiscordChannelTestMessage:input_type -> stockalert.discord.v1.SendCustomDiscordChannelTestMessageRequest
-	2,  // 25: stockalert.discord.v1.DiscordConfigService.GetHourlyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
-	4,  // 26: stockalert.discord.v1.DiscordConfigService.CopyDailyToHourly:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
-	6,  // 27: stockalert.discord.v1.DiscordConfigService.UpdateHourlyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
-	8,  // 28: stockalert.discord.v1.DiscordConfigService.ResolveHourlyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
-	10, // 29: stockalert.discord.v1.DiscordConfigService.SendHourlyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
-	2,  // 30: stockalert.discord.v1.DiscordConfigService.GetDailyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
-	4,  // 31: stockalert.discord.v1.DiscordConfigService.CopyBaseToDaily:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
-	6,  // 32: stockalert.discord.v1.DiscordConfigService.UpdateDailyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
-	8,  // 33: stockalert.discord.v1.DiscordConfigService.ResolveDailyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
-	10, // 34: stockalert.discord.v1.DiscordConfigService.SendDailyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
-	2,  // 35: stockalert.discord.v1.DiscordConfigService.GetWeeklyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
-	4,  // 36: stockalert.discord.v1.DiscordConfigService.CopyBaseToWeekly:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
-	6,  // 37: stockalert.discord.v1.DiscordConfigService.UpdateWeeklyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
-	8,  // 38: stockalert.discord.v1.DiscordConfigService.ResolveWeeklyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
-	10, // 39: stockalert.discord.v1.DiscordConfigService.SendWeeklyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
-	23, // 40: stockalert.discord.v1.DiscordConfigService.ListCustomDiscordChannels:output_type -> stockalert.discord.v1.ListCustomDiscordChannelsResponse
-	25, // 41: stockalert.discord.v1.DiscordConfigService.CreateCustomDiscordChannel:output_type -> stockalert.discord.v1.CreateCustomDiscordChannelResponse
-	27, // 42: stockalert.discord.v1.DiscordConfigService.UpdateCustomDiscordChannel:output_type -> stockalert.discord.v1.UpdateCustomDiscordChannelResponse
-	29, // 43: stockalert.discord.v1.DiscordConfigService.DeleteCustomDiscordChannel:output_type -> stockalert.discord.v1.DeleteCustomDiscordChannelResponse
-	31, // 44: stockalert.discord.v1.DiscordConfigService.SendCustomDiscordChannelTestMessage:output_type -> stockalert.discord.v1.SendCustomDiscordChannelTestMessageResponse
-	25, // [25:45] is the sub-list for method output_type
-	5,  // [5:25] is the sub-list for method input_type
+	21, // 20: stockalert.discord.v1.DiscordConfigService.GetMonthlyDiscordConfig:input_type -> stockalert.discord.v1.GetMonthlyDiscordConfigRequest
+	22, // 21: stockalert.discord.v1.DiscordConfigService.CopyBaseToMonthly:input_type -> stockalert.discord.v1.CopyBaseToMonthlyRequest
+	23, // 22: stockalert.discord.v1.DiscordConfigService.UpdateMonthlyChannelWebhook:input_type -> stockalert.discord.v1.UpdateMonthlyChannelWebhookRequest
+	24, // 23: stockalert.discord.v1.DiscordConfigService.ResolveMonthlyChannelForTicker:input_type -> stockalert.discord.v1.ResolveMonthlyChannelForTickerRequest
+	25, // 24: stockalert.discord.v1.DiscordConfigService.SendMonthlyTestMessage:input_type -> stockalert.discord.v1.SendMonthlyTestMessageRequest
+	27, // 25: stockalert.discord.v1.DiscordConfigService.ListCustomDiscordChannels:input_type -> stockalert.discord.v1.ListCustomDiscordChannelsRequest
+	29, // 26: stockalert.discord.v1.DiscordConfigService.CreateCustomDiscordChannel:input_type -> stockalert.discord.v1.CreateCustomDiscordChannelRequest
+	31, // 27: stockalert.discord.v1.DiscordConfigService.UpdateCustomDiscordChannel:input_type -> stockalert.discord.v1.UpdateCustomDiscordChannelRequest
+	33, // 28: stockalert.discord.v1.DiscordConfigService.DeleteCustomDiscordChannel:input_type -> stockalert.discord.v1.DeleteCustomDiscordChannelRequest
+	35, // 29: stockalert.discord.v1.DiscordConfigService.SendCustomDiscordChannelTestMessage:input_type -> stockalert.discord.v1.SendCustomDiscordChannelTestMessageRequest
+	2,  // 30: stockalert.discord.v1.DiscordConfigService.GetHourlyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
+	4,  // 31: stockalert.discord.v1.DiscordConfigService.CopyDailyToHourly:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
+	6,  // 32: stockalert.discord.v1.DiscordConfigService.UpdateHourlyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
+	8,  // 33: stockalert.discord.v1.DiscordConfigService.ResolveHourlyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
+	10, // 34: stockalert.discord.v1.DiscordConfigService.SendHourlyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
+	2,  // 35: stockalert.discord.v1.DiscordConfigService.GetDailyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
+	4,  // 36: stockalert.discord.v1.DiscordConfigService.CopyBaseToDaily:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
+	6,  // 37: stockalert.discord.v1.DiscordConfigService.UpdateDailyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
+	8,  // 38: stockalert.discord.v1.DiscordConfigService.ResolveDailyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
+	10, // 39: stockalert.discord.v1.DiscordConfigService.SendDailyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
+	2,  // 40: stockalert.discord.v1.DiscordConfigService.GetWeeklyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
+	4,  // 41: stockalert.discord.v1.DiscordConfigService.CopyBaseToWeekly:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
+	6,  // 42: stockalert.discord.v1.DiscordConfigService.UpdateWeeklyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
+	8,  // 43: stockalert.discord.v1.DiscordConfigService.ResolveWeeklyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
+	10, // 44: stockalert.discord.v1.DiscordConfigService.SendWeeklyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
+	2,  // 45: stockalert.discord.v1.DiscordConfigService.GetMonthlyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
+	4,  // 46: stockalert.discord.v1.DiscordConfigService.CopyBaseToMonthly:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
+	6,  // 47: stockalert.discord.v1.DiscordConfigService.UpdateMonthlyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
+	8,  // 48: stockalert.discord.v1.DiscordConfigService.ResolveMonthlyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
+	10, // 49: stockalert.discord.v1.DiscordConfigService.SendMonthlyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
+	28, // 50: stockalert.discord.v1.DiscordConfigService.ListCustomDiscordChannels:output_type -> stockalert.discord.v1.ListCustomDiscordChannelsResponse
+	30, // 51: stockalert.discord.v1.DiscordConfigService.CreateCustomDiscordChannel:output_type -> stockalert.discord.v1.CreateCustomDiscordChannelResponse
+	32, // 52: stockalert.discord.v1.DiscordConfigService.UpdateCustomDiscordChannel:output_type -> stockalert.discord.v1.UpdateCustomDiscordChannelResponse
+	34, // 53: stockalert.discord.v1.DiscordConfigService.DeleteCustomDiscordChannel:output_type -> stockalert.discord.v1.DeleteCustomDiscordChannelResponse
+	36, // 54: stockalert.discord.v1.DiscordConfigService.SendCustomDiscordChannelTestMessage:output_type -> stockalert.discord.v1.SendCustomDiscordChannelTestMessageResponse
+	30, // [30:55] is the sub-list for method output_type
+	5,  // [5:30] is the sub-list for method input_type
 	5,  // [5:5] is the sub-list for extension type_name
 	5,  // [5:5] is the sub-list for extension extendee
 	0,  // [0:5] is the sub-list for field type_name
@@ -1906,14 +2148,14 @@ func file_discord_v1_discord_proto_init() {
 	if File_discord_v1_discord_proto != nil {
 		return
 	}
-	file_discord_v1_discord_proto_msgTypes[26].OneofWrappers = []any{}
+	file_discord_v1_discord_proto_msgTypes[31].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_discord_v1_discord_proto_rawDesc), len(file_discord_v1_discord_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   32,
+			NumMessages:   37,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

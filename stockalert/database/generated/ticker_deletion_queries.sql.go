@@ -18,6 +18,7 @@ SELECT
     (SELECT COUNT(*) FROM daily_prices dp      WHERE dp.ticker  = $1)::bigint AS daily_prices,
     (SELECT COUNT(*) FROM hourly_prices hp     WHERE hp.ticker  = $1)::bigint AS hourly_prices,
     (SELECT COUNT(*) FROM weekly_prices wp     WHERE wp.ticker  = $1)::bigint AS weekly_prices,
+    (SELECT COUNT(*) FROM monthly_prices mp    WHERE mp.ticker  = $1)::bigint AS monthly_prices,
     (SELECT COUNT(*) FROM continuous_prices cp WHERE cp.symbol  = $1)::bigint AS continuous_prices,
     (SELECT COUNT(*) FROM daily_move_stats dms WHERE dms.ticker = $1)::bigint AS daily_move_stats,
     (SELECT COUNT(*) FROM futures_metadata fm  WHERE fm.symbol  = $1)::bigint AS futures_metadata,
@@ -33,6 +34,7 @@ type CountTickerReferencesRow struct {
 	DailyPrices      int64
 	HourlyPrices     int64
 	WeeklyPrices     int64
+	MonthlyPrices    int64
 	ContinuousPrices int64
 	DailyMoveStats   int64
 	FuturesMetadata  int64
@@ -51,6 +53,7 @@ func (q *Queries) CountTickerReferences(ctx context.Context, symbol string) (Cou
 		&i.DailyPrices,
 		&i.HourlyPrices,
 		&i.WeeklyPrices,
+		&i.MonthlyPrices,
 		&i.ContinuousPrices,
 		&i.DailyMoveStats,
 		&i.FuturesMetadata,
@@ -152,6 +155,18 @@ DELETE FROM hourly_prices WHERE ticker = $1
 
 func (q *Queries) DeleteTickerFromHourlyPrices(ctx context.Context, ticker string) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteTickerFromHourlyPrices, ticker)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteTickerFromMonthlyPrices = `-- name: DeleteTickerFromMonthlyPrices :execrows
+DELETE FROM monthly_prices WHERE ticker = $1
+`
+
+func (q *Queries) DeleteTickerFromMonthlyPrices(ctx context.Context, ticker string) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteTickerFromMonthlyPrices, ticker)
 	if err != nil {
 		return 0, err
 	}

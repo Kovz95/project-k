@@ -15,8 +15,8 @@ import (
 
 	"stockalert/alert"
 	"stockalert/calendar"
-	"stockalert/discord"
 	db "stockalert/database/generated"
+	"stockalert/discord"
 
 	"stockalert/apps/scheduler/internal/price"
 	"stockalert/apps/scheduler/internal/status"
@@ -56,9 +56,10 @@ type Common struct {
 	CustomChannels *discord.CustomChannelResolver
 
 	// Discord webhooks for status (start/complete/error). Empty = no status notifications.
-	WebhookDaily  string
-	WebhookWeekly string
-	WebhookHourly string
+	WebhookDaily   string
+	WebhookWeekly  string
+	WebhookMonthly string
+	WebhookHourly  string
 
 	// ShadowDir: when non-empty, write trigger results to this dir for Go vs Python comparison.
 	ShadowDir string
@@ -70,9 +71,10 @@ type Common struct {
 func (c *Common) NotifyWorkerLifecycle(taskType, event string) {
 	type mapping struct{ label, tf string }
 	labels := map[string]mapping{
-		"daily":  {"daily", "1d"},
-		"weekly": {"weekly", "1wk"},
-		"hourly": {"hourly", "1h"},
+		"daily":   {"daily", "1d"},
+		"weekly":  {"weekly", "1wk"},
+		"monthly": {"monthly", "1mo"},
+		"hourly":  {"hourly", "1h"},
 	}
 	info, ok := labels[taskType]
 	if !ok {
@@ -99,6 +101,8 @@ func (c *Common) statusNotifierFor(jobLabel, timeframe string) *discord.StatusNo
 		url = c.WebhookDaily
 	case "weekly":
 		url = c.WebhookWeekly
+	case "monthly":
+		url = c.WebhookMonthly
 	case "hourly":
 		url = c.WebhookHourly
 	default:
@@ -384,6 +388,9 @@ func sinceDateForTimeframe(timeframe string) time.Time {
 	case "weekly":
 		// keep aligned with scanLookbackDaysWeekly in apps/grpc/price_service/scan.go
 		return now.AddDate(0, 0, -2000)
+	case "monthly":
+		// keep aligned with scanLookbackDaysMonthly in apps/grpc/price_service/scan.go
+		return now.AddDate(0, 0, -11000)
 	default:
 		return now.AddDate(0, 0, -365)
 	}

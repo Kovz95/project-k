@@ -11,7 +11,7 @@ import type { TimeframeGroup } from "@/app/alerts/add/_components/types";
 
 const SCANNER_PRESETS_KEY = "scanner_presets";
 
-export type ScannerTimeframe = "1h" | "1d" | "1wk";
+export type ScannerTimeframe = "1h" | "1d" | "1wk" | "1mo";
 
 export type SavedPreset = {
   name: string;

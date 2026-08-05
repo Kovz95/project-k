@@ -22,7 +22,7 @@ func (s *Server) ListQueueTasks(ctx context.Context, req *schedulerv1.ListQueueT
 	// a named queue restricts to that cadence.
 	var queues []string
 	if req.Queue == "" {
-		queues = []string{queueHourly, queueDaily, queueWeekly}
+		queues = []string{queueHourly, queueDaily, queueWeekly, queueMonthly}
 	} else {
 		queues = []string{req.Queue}
 	}

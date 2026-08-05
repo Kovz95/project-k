@@ -225,6 +225,16 @@ func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timefram
 			return fmt.Errorf("batch load weekly prices: %w", err)
 		}
 		ch.cacheWeeklyRows(rows, normalizedTF)
+
+	case "monthly":
+		rows, err := ch.queries.GetMonthlyPricesBatch(ctx, db.GetMonthlyPricesBatchParams{
+			Tickers:   tickers,
+			SinceDate: pgtype.Date{Time: sinceDate, Valid: true},
+		})
+		if err != nil {
+			return fmt.Errorf("batch load monthly prices: %w", err)
+		}
+		ch.cacheMonthlyRows(rows, normalizedTF)
 	}
 
 	log.Printf("alert/checker: pre-warmed cache with %d entries for %s", ch.cache.Len(), normalizedTF)
@@ -288,6 +298,15 @@ func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timefram
 			if err == nil {
 				ch.cacheWeeklyRows(rows, tf)
 			}
+		case "monthly":
+			rows, err := ch.queries.GetMonthlyPricesBatch(ctx, db.GetMonthlyPricesBatchParams{
+				Tickers:   secTickers,
+				SinceDate: pgtype.Date{Time: sinceDate, Valid: true},
+			})
+			queryErr = err
+			if err == nil {
+				ch.cacheMonthlyRows(rows, tf)
+			}
 		case "hourly":
 			rows, err := ch.queries.GetHourlyPricesBatch(ctx, db.GetHourlyPricesBatchParams{
 				Tickers: secTickers,
@@ -324,7 +343,9 @@ func secondaryLookback(tf string) time.Time {
 	now := time.Now().UTC()
 	switch tf {
 	case "weekly":
-		return now.AddDate(-5, 0, 0)  // ~5 years for sma(200) on weekly
+		return now.AddDate(-5, 0, 0) // ~5 years for sma(200) on weekly
+	case "monthly":
+		return now.AddDate(-30, 0, 0) // ~30 years; whatever monthly history exists
 	case "hourly":
 		return now.AddDate(0, 0, -60) // ~60 days
 	default: // "daily"
@@ -622,6 +643,30 @@ func (ch *Checker) cacheWeeklyRows(rows []db.GetWeeklyPricesBatchRow, tf string)
 	}
 }
 
+func (ch *Checker) cacheMonthlyRows(rows []db.GetMonthlyPricesBatchRow, tf string) {
+	grouped := make(map[string][]db.GetMonthlyPricesBatchRow)
+	for _, r := range rows {
+		grouped[r.Ticker] = append(grouped[r.Ticker], r)
+	}
+	for ticker, rowGroup := range grouped {
+		ohlcv := &indicator.OHLCV{
+			Open:   make([]float64, len(rowGroup)),
+			High:   make([]float64, len(rowGroup)),
+			Low:    make([]float64, len(rowGroup)),
+			Close:  make([]float64, len(rowGroup)),
+			Volume: make([]float64, len(rowGroup)),
+		}
+		for i, r := range rowGroup {
+			ohlcv.Open[i] = r.Open.Float64
+			ohlcv.High[i] = r.High.Float64
+			ohlcv.Low[i] = r.Low.Float64
+			ohlcv.Close[i] = r.Close
+			ohlcv.Volume[i] = float64(r.Volume.Int64)
+		}
+		ch.cache.Set(ticker, tf, ohlcv)
+	}
+}
+
 // --- Alert field helpers ---
 
 // alertPrimaryTicker returns the main ticker for an alert.
@@ -678,4 +723,3 @@ func uuidStr(u pgtype.UUID) string {
 	b := u.Bytes
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
-

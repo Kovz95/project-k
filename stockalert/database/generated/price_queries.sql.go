@@ -68,6 +68,16 @@ type CopyHourlyPricesParams struct {
 	Volume   pgtype.Int8
 }
 
+type CopyMonthlyPricesParams struct {
+	Ticker      string
+	MonthEnding pgtype.Date
+	Open        pgtype.Float8
+	High        pgtype.Float8
+	Low         pgtype.Float8
+	Close       float64
+	Volume      pgtype.Int8
+}
+
 type CopyWeeklyPricesParams struct {
 	Ticker     string
 	WeekEnding pgtype.Date
@@ -237,6 +247,85 @@ func (q *Queries) GetHourlyStats(ctx context.Context) (GetHourlyStatsRow, error)
 		&i.TickerCount,
 		&i.MinDatetime,
 		&i.MaxDatetime,
+	)
+	return i, err
+}
+
+const getMonthlyPricesBatch = `-- name: GetMonthlyPricesBatch :many
+SELECT ticker, month_ending, open, high, low, close, volume
+FROM monthly_prices
+WHERE ticker = ANY($1::text[])
+  AND month_ending >= $2::date
+ORDER BY ticker, month_ending ASC
+`
+
+type GetMonthlyPricesBatchParams struct {
+	Tickers   []string
+	SinceDate pgtype.Date
+}
+
+type GetMonthlyPricesBatchRow struct {
+	Ticker      string
+	MonthEnding pgtype.Date
+	Open        pgtype.Float8
+	High        pgtype.Float8
+	Low         pgtype.Float8
+	Close       float64
+	Volume      pgtype.Int8
+}
+
+func (q *Queries) GetMonthlyPricesBatch(ctx context.Context, arg GetMonthlyPricesBatchParams) ([]GetMonthlyPricesBatchRow, error) {
+	rows, err := q.db.Query(ctx, getMonthlyPricesBatch, arg.Tickers, arg.SinceDate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetMonthlyPricesBatchRow
+	for rows.Next() {
+		var i GetMonthlyPricesBatchRow
+		if err := rows.Scan(
+			&i.Ticker,
+			&i.MonthEnding,
+			&i.Open,
+			&i.High,
+			&i.Low,
+			&i.Close,
+			&i.Volume,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getMonthlyStats = `-- name: GetMonthlyStats :one
+SELECT
+    COUNT(*)::bigint AS record_count,
+    COUNT(DISTINCT ticker)::int AS ticker_count,
+    MIN(month_ending)::date AS min_date,
+    MAX(month_ending)::date AS max_date
+FROM monthly_prices
+`
+
+type GetMonthlyStatsRow struct {
+	RecordCount int64
+	TickerCount int32
+	MinDate     pgtype.Date
+	MaxDate     pgtype.Date
+}
+
+func (q *Queries) GetMonthlyStats(ctx context.Context) (GetMonthlyStatsRow, error) {
+	row := q.db.QueryRow(ctx, getMonthlyStats)
+	var i GetMonthlyStatsRow
+	err := row.Scan(
+		&i.RecordCount,
+		&i.TickerCount,
+		&i.MinDate,
+		&i.MaxDate,
 	)
 	return i, err
 }
@@ -454,6 +543,39 @@ func (q *Queries) LastHourlyPerTicker(ctx context.Context) ([]LastHourlyPerTicke
 	for rows.Next() {
 		var i LastHourlyPerTickerRow
 		if err := rows.Scan(&i.Ticker, &i.LastDt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lastMonthlyPerTicker = `-- name: LastMonthlyPerTicker :many
+SELECT ticker, MAX(month_ending)::date AS last_date
+FROM monthly_prices
+GROUP BY ticker
+ORDER BY MAX(month_ending) ASC
+`
+
+type LastMonthlyPerTickerRow struct {
+	Ticker   string
+	LastDate pgtype.Date
+}
+
+// Stale monthly: last month_ending per ticker (used by smart price updater to compute fetch limits).
+func (q *Queries) LastMonthlyPerTicker(ctx context.Context) ([]LastMonthlyPerTickerRow, error) {
+	rows, err := q.db.Query(ctx, lastMonthlyPerTicker)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LastMonthlyPerTickerRow
+	for rows.Next() {
+		var i LastMonthlyPerTickerRow
+		if err := rows.Scan(&i.Ticker, &i.LastDate); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -735,6 +857,73 @@ func (q *Queries) ListHourlyPrices(ctx context.Context, arg ListHourlyPricesPara
 	return items, nil
 }
 
+const listMonthlyPrices = `-- name: ListMonthlyPrices :many
+SELECT ticker, month_ending, open, high, low, close, volume
+FROM monthly_prices
+WHERE (COALESCE(array_length($1::text[], 1), 0) = 0 OR ticker = ANY($1))
+  AND ($2::date IS NULL OR month_ending >= $2)
+  AND ($3::date IS NULL OR month_ending <= $3)
+  AND (
+    $4::int IS NULL OR $4 = 0
+    OR ($4 = 1 AND EXTRACT(ISODOW FROM month_ending) BETWEEN 1 AND 5)
+    OR ($4 = 2 AND EXTRACT(ISODOW FROM month_ending) IN (6, 7))
+  )
+ORDER BY ticker, month_ending DESC
+LIMIT $5
+`
+
+type ListMonthlyPricesParams struct {
+	Tickers   []string
+	StartDate pgtype.Date
+	EndDate   pgtype.Date
+	DayFilter int32
+	LimitRows int32
+}
+
+type ListMonthlyPricesRow struct {
+	Ticker      string
+	MonthEnding pgtype.Date
+	Open        pgtype.Float8
+	High        pgtype.Float8
+	Low         pgtype.Float8
+	Close       float64
+	Volume      pgtype.Int8
+}
+
+func (q *Queries) ListMonthlyPrices(ctx context.Context, arg ListMonthlyPricesParams) ([]ListMonthlyPricesRow, error) {
+	rows, err := q.db.Query(ctx, listMonthlyPrices,
+		arg.Tickers,
+		arg.StartDate,
+		arg.EndDate,
+		arg.DayFilter,
+		arg.LimitRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMonthlyPricesRow
+	for rows.Next() {
+		var i ListMonthlyPricesRow
+		if err := rows.Scan(
+			&i.Ticker,
+			&i.MonthEnding,
+			&i.Open,
+			&i.High,
+			&i.Low,
+			&i.Close,
+			&i.Volume,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStockMetadataForPriceDb = `-- name: ListStockMetadataForPriceDb :many
 SELECT symbol, name, exchange, isin
 FROM stock_metadata
@@ -829,6 +1018,59 @@ func (q *Queries) ListWeeklyPrices(ctx context.Context, arg ListWeeklyPricesPara
 			&i.Low,
 			&i.Close,
 			&i.Volume,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const staleMonthlyTickers = `-- name: StaleMonthlyTickers :many
+SELECT m.ticker, m.last_date, ($1::date - m.last_date)::int AS days_old, sm.name, sm.exchange
+FROM (
+    SELECT ticker, MAX(month_ending)::date AS last_date
+    FROM monthly_prices
+    GROUP BY ticker
+    HAVING MAX(month_ending) < $1::date
+) m
+LEFT JOIN stock_metadata sm ON sm.symbol = m.ticker
+ORDER BY m.last_date ASC
+LIMIT $2
+`
+
+type StaleMonthlyTickersParams struct {
+	ExpectedMonthEnding pgtype.Date
+	LimitRows           int32
+}
+
+type StaleMonthlyTickersRow struct {
+	Ticker   string
+	LastDate pgtype.Date
+	DaysOld  int32
+	Name     pgtype.Text
+	Exchange pgtype.Text
+}
+
+// Stale monthly: tickers where max(month_ending) < expected_month_ending; optional limit.
+func (q *Queries) StaleMonthlyTickers(ctx context.Context, arg StaleMonthlyTickersParams) ([]StaleMonthlyTickersRow, error) {
+	rows, err := q.db.Query(ctx, staleMonthlyTickers, arg.ExpectedMonthEnding, arg.LimitRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StaleMonthlyTickersRow
+	for rows.Next() {
+		var i StaleMonthlyTickersRow
+		if err := rows.Scan(
+			&i.Ticker,
+			&i.LastDate,
+			&i.DaysOld,
+			&i.Name,
+			&i.Exchange,
 		); err != nil {
 			return nil, err
 		}
@@ -956,6 +1198,41 @@ func (q *Queries) UpsertHourlyPrice(ctx context.Context, arg UpsertHourlyPricePa
 	_, err := q.db.Exec(ctx, upsertHourlyPrice,
 		arg.Ticker,
 		arg.Datetime,
+		arg.Open,
+		arg.High,
+		arg.Low,
+		arg.Close,
+		arg.Volume,
+	)
+	return err
+}
+
+const upsertMonthlyPrice = `-- name: UpsertMonthlyPrice :exec
+INSERT INTO monthly_prices (ticker, month_ending, open, high, low, close, volume, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+ON CONFLICT (ticker, month_ending) DO UPDATE SET
+    open = EXCLUDED.open,
+    high = EXCLUDED.high,
+    low = EXCLUDED.low,
+    close = EXCLUDED.close,
+    volume = EXCLUDED.volume,
+    updated_at = NOW()
+`
+
+type UpsertMonthlyPriceParams struct {
+	Ticker      string
+	MonthEnding pgtype.Date
+	Open        pgtype.Float8
+	High        pgtype.Float8
+	Low         pgtype.Float8
+	Close       float64
+	Volume      pgtype.Int8
+}
+
+func (q *Queries) UpsertMonthlyPrice(ctx context.Context, arg UpsertMonthlyPriceParams) error {
+	_, err := q.db.Exec(ctx, upsertMonthlyPrice,
+		arg.Ticker,
+		arg.MonthEnding,
 		arg.Open,
 		arg.High,
 		arg.Low,

@@ -153,6 +153,14 @@ const data = {
       ),
     },
     {
+      title: "Monthly Discord Management",
+      url: "/discord/monthly",
+      icon: (
+        <FolderIcon
+        />
+      ),
+    },
+    {
       title: "Custom Channels",
       url: "/discord/custom",
       icon: (

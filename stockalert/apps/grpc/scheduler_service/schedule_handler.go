@@ -63,6 +63,9 @@ func (s *Server) GetExchangeSchedule(ctx context.Context, req *schedulerv1.GetEx
 	case "weekly":
 		s.logger.Debug("GetExchangeSchedule: building weekly rows")
 		rows = buildWeeklyRows(nowET, now, eastern, lastRuns)
+	case "monthly":
+		s.logger.Debug("GetExchangeSchedule: building monthly rows")
+		rows = buildMonthlyRows(nowET, now, eastern, lastRuns)
 	default:
 		s.logger.Debug("GetExchangeSchedule: building daily rows")
 		rows = buildDailyRows(nowET, now, eastern, lastRuns)
@@ -110,6 +113,8 @@ func timeframeQueryVariants(tf string) []string {
 	switch strings.ToLower(strings.TrimSpace(tf)) {
 	case "weekly", "1wk", "1w":
 		return []string{"weekly", "1wk", "1w"}
+	case "monthly", "1mo", "1m":
+		return []string{"monthly", "1mo", "1m"}
 	case "hourly", "1h", "1hr":
 		return []string{"hourly", "1h", "1hr"}
 	default:
@@ -304,6 +309,46 @@ func buildWeeklyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 	return rows
 }
 
+// buildMonthlyRows: same close times as daily but time-remaining is to the
+// month's last-trading-day run.
+func buildMonthlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[string]lastRunInfo) []*schedulerv1.ExchangeScheduleRow {
+	rows := make([]*schedulerv1.ExchangeScheduleRow, 0, len(calendar.ExchangeSchedules))
+	for sym, sched := range calendar.ExchangeSchedules {
+		tz := calendar.GetCalendarTimezone(sym)
+		region := regionFromTZ(tz)
+
+		// Monthly runs on the month's last trading day at the exchange's real close + 40 min.
+		nextRun := calendar.GetNextMonthlyRunTime(sym, now)
+		runET := nextRun.In(eastern)
+		runUTC := nextRun.UTC()
+
+		closeEt := runET.Add(-40 * time.Minute).Format("3:04 PM")
+
+		remaining := int64(nextRun.Sub(now).Seconds())
+		if remaining < 0 {
+			remaining = 0
+		}
+
+		row := &schedulerv1.ExchangeScheduleRow{
+			Exchange:             sched.Name,
+			Symbol:               sym,
+			Region:               region,
+			RunTimeEt:            runET.Format("3:04 PM"),
+			RunTimeUtc:           runUTC.Format("3:04 PM"),
+			LocalClose:           closeEt,
+			LocalTz:              tz,
+			TimeRemainingSeconds: remaining,
+			IsOpen:               calendar.IsExchangeOpen(sym, now),
+		}
+		if lr, ok := lastRuns[sym]; ok {
+			row.LastRunDate = lr.day
+			row.LastRunStart = lr.start
+			row.LastRunEnd = lr.end
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
 
 // buildHourlyRows computes the hourly schedule: next aligned candle close time
 // while the exchange is open. LocalClose shows the session close in Eastern.

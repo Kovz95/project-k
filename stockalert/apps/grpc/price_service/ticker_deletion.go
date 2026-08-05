@@ -108,6 +108,12 @@ func (s *Server) DeleteTicker(ctx context.Context, req *pricev1.DeleteTickerRequ
 	}
 	c.WeeklyPrices = n
 
+	n, err = q.DeleteTickerFromMonthlyPrices(ctx, ticker)
+	if err != nil {
+		return failDelete("delete_from_monthly_prices", err), nil
+	}
+	c.MonthlyPrices = n
+
 	n, err = q.DeleteTickerFromContinuousPrices(ctx, ticker)
 	if err != nil {
 		return failDelete("delete_from_continuous_prices", err), nil
@@ -161,6 +167,7 @@ func countRowToCounts(r db.CountTickerReferencesRow) *pricev1.TickerDeletionCoun
 		DailyPrices:     r.DailyPrices,
 		HourlyPrices:    r.HourlyPrices,
 		WeeklyPrices:    r.WeeklyPrices,
+		MonthlyPrices:   r.MonthlyPrices,
 		ContinuousPrices: r.ContinuousPrices,
 		DailyMoveStats:  r.DailyMoveStats,
 		FuturesMetadata: r.FuturesMetadata,

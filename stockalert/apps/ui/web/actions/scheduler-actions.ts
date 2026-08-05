@@ -40,6 +40,7 @@ export type SchedulerStatusData = {
   hourlyPaused: boolean;
   dailyPaused: boolean;
   weeklyPaused: boolean;
+  monthlyPaused: boolean;
 };
 
 export type ExchangeScheduleRow = {
@@ -177,6 +178,7 @@ export async function getSchedulerStatus(): Promise<SchedulerStatusData> {
     hourlyPaused: res.hourlyPaused ?? false,
     dailyPaused: res.dailyPaused ?? false,
     weeklyPaused: res.weeklyPaused ?? false,
+    monthlyPaused: res.monthlyPaused ?? false,
   };
 }
 

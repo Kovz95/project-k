@@ -17,6 +17,11 @@ import {
   updateWeeklyChannelWebhook,
   resolveWeeklyChannelForTicker,
   sendWeeklyTestMessage,
+  getMonthlyDiscordConfig,
+  copyBaseToMonthly,
+  updateMonthlyChannelWebhook,
+  resolveMonthlyChannelForTicker,
+  sendMonthlyTestMessage,
   type HourlyDiscordConfig,
   type ResolveHourlyResult,
 } from "@/actions/discord-hourly-actions";
@@ -24,6 +29,7 @@ import {
 export const HOURLY_DISCORD_KEY = ["discord", "hourly"] as const;
 export const DAILY_DISCORD_KEY = ["discord", "daily"] as const;
 export const WEEKLY_DISCORD_KEY = ["discord", "weekly"] as const;
+export const MONTHLY_DISCORD_KEY = ["discord", "monthly"] as const;
 
 export function useHourlyDiscordConfig() {
   return useQuery({
@@ -159,6 +165,52 @@ export function useResolveWeeklyChannelForTicker() {
 export function useSendWeeklyTestMessage() {
   return useMutation({
     mutationFn: (channelName: string) => sendWeeklyTestMessage(channelName),
+  });
+}
+
+// Monthly
+export function useMonthlyDiscordConfig() {
+  return useQuery({
+    queryKey: MONTHLY_DISCORD_KEY,
+    queryFn: getMonthlyDiscordConfig,
+  });
+}
+
+export function useCopyBaseToMonthly() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: copyBaseToMonthly,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: MONTHLY_DISCORD_KEY });
+    },
+  });
+}
+
+export function useUpdateMonthlyChannelWebhook() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      channelName,
+      webhookUrl,
+    }: {
+      channelName: string;
+      webhookUrl: string;
+    }) => updateMonthlyChannelWebhook(channelName, webhookUrl),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: MONTHLY_DISCORD_KEY });
+    },
+  });
+}
+
+export function useResolveMonthlyChannelForTicker() {
+  return useMutation({
+    mutationFn: (ticker: string) => resolveMonthlyChannelForTicker(ticker),
+  });
+}
+
+export function useSendMonthlyTestMessage() {
+  return useMutation({
+    mutationFn: (channelName: string) => sendMonthlyTestMessage(channelName),
   });
 }
 

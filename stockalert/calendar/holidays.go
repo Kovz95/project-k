@@ -97,3 +97,39 @@ func IsLastTradingDayOfWeek(exchange string, t time.Time) bool {
 	}
 	return true
 }
+
+// lastTradingDayOfMonthFor returns the final trading day of the calendar month
+// containing dayLocal — the last calendar day of the month, walked back to a
+// trading day when it lands on a weekend or holiday.
+func lastTradingDayOfMonthFor(exchange string, dayLocal time.Time) time.Time {
+	firstOfNext := time.Date(dayLocal.Year(), dayLocal.Month(), 1, 0, 0, 0, 0, dayLocal.Location()).AddDate(0, 1, 0)
+	d := firstOfNext.AddDate(0, 0, -1) // last calendar day of dayLocal's month
+	last := d
+	for i := 0; i < 10; i++ {
+		if isTradingDay(exchange, d) {
+			return d
+		}
+		d = d.AddDate(0, 0, -1)
+	}
+	return last
+}
+
+// IsLastTradingDayOfMonth reports whether the exchange's local date for instant t
+// is the final trading day of its calendar month (no trading day falls after it
+// within the same month). The scheduler uses this to decide when the monthly job runs.
+func IsLastTradingDayOfMonth(exchange string, t time.Time) bool {
+	loc, _, _, ok := closeLocation(exchange)
+	if !ok {
+		loc = eastern
+	}
+	day := t.In(loc)
+	if !isTradingDay(exchange, day) {
+		return false
+	}
+	for d := day.AddDate(0, 0, 1); d.Month() == day.Month(); d = d.AddDate(0, 0, 1) {
+		if isTradingDay(exchange, d) {
+			return false
+		}
+	}
+	return true
+}

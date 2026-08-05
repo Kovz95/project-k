@@ -126,6 +126,17 @@ type HourlyPrice struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type MonthlyPrice struct {
+	Ticker      string
+	MonthEnding pgtype.Date
+	Open        pgtype.Float8
+	High        pgtype.Float8
+	Low         pgtype.Float8
+	Close       float64
+	Volume      pgtype.Int8
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type Portfolio struct {
 	ID             string
 	Name           string

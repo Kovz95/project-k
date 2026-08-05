@@ -8,6 +8,7 @@ export const TIMEFRAMES = [
   { value: "1h", label: "1h (Hourly)" },
   { value: "1d", label: "1d (Daily)" },
   { value: "1wk", label: "1wk (Weekly)" },
+  { value: "1mo", label: "1mo (Monthly)" },
 ] as const;
 
 export const DEFAULT_TIMEFRAME = "1d";

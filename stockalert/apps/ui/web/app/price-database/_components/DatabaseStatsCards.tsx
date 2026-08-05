@@ -14,7 +14,7 @@ function formatDate(iso: string | null): string {
   }
 }
 
-export type TimeframeKind = "hourly" | "daily" | "weekly";
+export type TimeframeKind = "hourly" | "daily" | "weekly" | "monthly";
 
 export type DatabaseStatsCardsProps = {
   stats: DatabaseStatsData;
@@ -34,7 +34,7 @@ export function DatabaseStatsCards({
   const canUpdate = exchanges.length > 0;
 
   return (
-    <div className="grid gap-4 md:grid-cols-3">
+    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm font-medium text-muted-foreground">
@@ -122,6 +122,37 @@ export function DatabaseStatsCards({
               size="sm"
               disabled={!canUpdate}
               onClick={() => onUpdate("weekly")}
+            >
+              Update
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm font-medium text-muted-foreground">
+            Monthly
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <p className="text-2xl font-bold">
+            {stats.monthlyRecords.toLocaleString()} records
+          </p>
+          <p className="text-muted-foreground text-xs">
+            {stats.monthlyTickers} tickers · {formatDate(stats.monthlyMin)} –{" "}
+            {formatDate(stats.monthlyMax)}
+          </p>
+          {updatePending.monthly ? (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2Icon className="size-4 animate-spin" />
+              Updating…
+            </p>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!canUpdate}
+              onClick={() => onUpdate("monthly")}
             >
               Update
             </Button>

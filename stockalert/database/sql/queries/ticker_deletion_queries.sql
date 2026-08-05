@@ -12,6 +12,7 @@ SELECT
     (SELECT COUNT(*) FROM daily_prices dp      WHERE dp.ticker  = $1)::bigint AS daily_prices,
     (SELECT COUNT(*) FROM hourly_prices hp     WHERE hp.ticker  = $1)::bigint AS hourly_prices,
     (SELECT COUNT(*) FROM weekly_prices wp     WHERE wp.ticker  = $1)::bigint AS weekly_prices,
+    (SELECT COUNT(*) FROM monthly_prices mp    WHERE mp.ticker  = $1)::bigint AS monthly_prices,
     (SELECT COUNT(*) FROM continuous_prices cp WHERE cp.symbol  = $1)::bigint AS continuous_prices,
     (SELECT COUNT(*) FROM daily_move_stats dms WHERE dms.ticker = $1)::bigint AS daily_move_stats,
     (SELECT COUNT(*) FROM futures_metadata fm  WHERE fm.symbol  = $1)::bigint AS futures_metadata,
@@ -43,6 +44,9 @@ DELETE FROM hourly_prices WHERE ticker = $1;
 
 -- name: DeleteTickerFromWeeklyPrices :execrows
 DELETE FROM weekly_prices WHERE ticker = $1;
+
+-- name: DeleteTickerFromMonthlyPrices :execrows
+DELETE FROM monthly_prices WHERE ticker = $1;
 
 -- name: DeleteTickerFromContinuousPrices :execrows
 DELETE FROM continuous_prices WHERE symbol = $1;

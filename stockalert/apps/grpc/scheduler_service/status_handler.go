@@ -158,6 +158,7 @@ func (s *Server) GetSchedulerStatus(ctx context.Context, _ *schedulerv1.GetSched
 			{queueHourly, func(p bool) { resp.HourlyPaused = p }},
 			{queueDaily, func(p bool) { resp.DailyPaused = p }},
 			{queueWeekly, func(p bool) { resp.WeeklyPaused = p }},
+			{queueMonthly, func(p bool) { resp.MonthlyPaused = p }},
 		}
 		for _, q := range queues {
 			info, err := s.inspector.GetQueueInfo(q.name)
@@ -204,6 +205,7 @@ func (s *Server) GetSchedulerStatus(ctx context.Context, _ *schedulerv1.GetSched
 			"hourly_paused", resp.HourlyPaused,
 			"daily_paused", resp.DailyPaused,
 			"weekly_paused", resp.WeeklyPaused,
+			"monthly_paused", resp.MonthlyPaused,
 		)
 
 		s.logger.Debug("GetSchedulerStatus: fetching asynq server list")

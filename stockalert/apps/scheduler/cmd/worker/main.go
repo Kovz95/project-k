@@ -15,10 +15,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"stockalert/alert"
-	"stockalert/discord"
-	"stockalert/indicator"
 	"stockalert/database"
 	db "stockalert/database/generated"
+	"stockalert/discord"
+	"stockalert/indicator"
 
 	"stockalert/apps/scheduler/internal/config"
 	"stockalert/apps/scheduler/internal/handler"
@@ -131,7 +131,7 @@ func main() {
 	notifier := discord.NewNotifier()
 	accum := discord.NewAccumulator(notifier)
 	fmpClient := price.NewFMPClient(cfg.FMPAPIKey)
-	updater := price.NewUpdater(queries, fmpClient, logger, cfg.FMPDailyConcurrency, cfg.FMPWeeklyConcurrency, cfg.FMPHourlyConcurrency)
+	updater := price.NewUpdater(queries, fmpClient, logger, cfg.FMPDailyConcurrency, cfg.FMPWeeklyConcurrency, cfg.FMPMonthlyConcurrency, cfg.FMPHourlyConcurrency)
 	statusMgr := status.NewManager(queries, logger)
 
 	portfolioResolver := discord.NewPortfolioResolver(pool, discord.DefaultResolverTTL, logger)
@@ -151,6 +151,7 @@ func main() {
 		CustomChannels: customChannelResolver,
 		WebhookDaily:   cfg.DiscordWebhookDaily,
 		WebhookWeekly:  cfg.DiscordWebhookWeekly,
+		WebhookMonthly: cfg.DiscordWebhookMonthly,
 		WebhookHourly:  cfg.DiscordWebhookHourly,
 		ShadowDir:      "",
 	}
@@ -178,9 +179,10 @@ func main() {
 			// since it is the most time-sensitive. Without this map asynq would
 			// only process the implicit "default" queue and ignore these entirely.
 			Queues: map[string]int{
-				tasks.QueueHourly: 3,
-				tasks.QueueDaily:  2,
-				tasks.QueueWeekly: 1,
+				tasks.QueueHourly:  3,
+				tasks.QueueDaily:   2,
+				tasks.QueueWeekly:  1,
+				tasks.QueueMonthly: 1,
 			},
 		},
 	)
@@ -188,8 +190,9 @@ func main() {
 	mux := asynq.NewServeMux()
 	mux.Handle(tasks.TypeDaily, handler.NewDailyHandler(common))
 	mux.Handle(tasks.TypeWeekly, handler.NewWeeklyHandler(common))
+	mux.Handle(tasks.TypeMonthly, handler.NewMonthlyHandler(common))
 	mux.Handle(tasks.TypeHourly, handler.NewHourlyHandler(common))
-	logger.Info("registered handlers", "task_types", []string{"daily", "weekly", "hourly"})
+	logger.Info("registered handlers", "task_types", []string{"daily", "weekly", "monthly", "hourly"})
 
 	go func() {
 		if err := srv.Run(mux); err != nil {
@@ -200,7 +203,7 @@ func main() {
 	sched := schedule.New(asynqClient, logger, cfg.FMPAPIKey, fmpClient)
 	sched.Start(ctx)
 
-	jobTypes := []string{"daily", "weekly", "hourly"}
+	jobTypes := []string{"daily", "weekly", "monthly", "hourly"}
 	for _, jt := range jobTypes {
 		logger.Info("worker starting", "job_type", jt)
 		common.NotifyWorkerLifecycle(jt, "start")
@@ -217,6 +220,7 @@ func main() {
 	}{
 		{"Daily", "DISCORD_WEBHOOK_DAILY", cfg.DiscordWebhookDaily},
 		{"Weekly", "DISCORD_WEBHOOK_WEEKLY", cfg.DiscordWebhookWeekly},
+		{"Monthly", "DISCORD_WEBHOOK_MONTHLY", cfg.DiscordWebhookMonthly},
 		{"Hourly", "DISCORD_WEBHOOK_HOURLY", cfg.DiscordWebhookHourly},
 	}
 	missingList, configuredURL := "", ""

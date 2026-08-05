@@ -24,6 +24,14 @@ SELECT
     MAX(week_ending)::date AS max_date
 FROM weekly_prices;
 
+-- name: GetMonthlyStats :one
+SELECT
+    COUNT(*)::bigint AS record_count,
+    COUNT(DISTINCT ticker)::int AS ticker_count,
+    MIN(month_ending)::date AS min_date,
+    MAX(month_ending)::date AS max_date
+FROM monthly_prices;
+
 -- name: ListStockMetadataForPriceDb :many
 SELECT symbol, name, exchange, isin
 FROM stock_metadata
@@ -102,6 +110,20 @@ WHERE (COALESCE(array_length(sqlc.arg(tickers)::text[], 1), 0) = 0 OR ticker = A
 ORDER BY ticker, week_ending DESC
 LIMIT sqlc.arg(limit_rows);
 
+-- name: ListMonthlyPrices :many
+SELECT ticker, month_ending, open, high, low, close, volume
+FROM monthly_prices
+WHERE (COALESCE(array_length(sqlc.arg(tickers)::text[], 1), 0) = 0 OR ticker = ANY(sqlc.arg(tickers)))
+  AND (sqlc.arg(start_date)::date IS NULL OR month_ending >= sqlc.arg(start_date))
+  AND (sqlc.arg(end_date)::date IS NULL OR month_ending <= sqlc.arg(end_date))
+  AND (
+    sqlc.arg(day_filter)::int IS NULL OR sqlc.arg(day_filter) = 0
+    OR (sqlc.arg(day_filter) = 1 AND EXTRACT(ISODOW FROM month_ending) BETWEEN 1 AND 5)
+    OR (sqlc.arg(day_filter) = 2 AND EXTRACT(ISODOW FROM month_ending) IN (6, 7))
+  )
+ORDER BY ticker, month_ending DESC
+LIMIT sqlc.arg(limit_rows);
+
 -- Stale scan: last date per ticker for daily (join metadata for exchange/name; Go filters by expected date).
 -- name: LastDailyPerTicker :many
 SELECT d.ticker, d.last_date, m.name, m.exchange
@@ -132,6 +154,26 @@ SELECT ticker, MAX(week_ending)::date AS last_date
 FROM weekly_prices
 GROUP BY ticker
 ORDER BY MAX(week_ending) ASC;
+
+-- Stale monthly: tickers where max(month_ending) < expected_month_ending; optional limit.
+-- name: StaleMonthlyTickers :many
+SELECT m.ticker, m.last_date, (sqlc.arg(expected_month_ending)::date - m.last_date)::int AS days_old, sm.name, sm.exchange
+FROM (
+    SELECT ticker, MAX(month_ending)::date AS last_date
+    FROM monthly_prices
+    GROUP BY ticker
+    HAVING MAX(month_ending) < sqlc.arg(expected_month_ending)::date
+) m
+LEFT JOIN stock_metadata sm ON sm.symbol = m.ticker
+ORDER BY m.last_date ASC
+LIMIT sqlc.arg(limit_rows);
+
+-- Stale monthly: last month_ending per ticker (used by smart price updater to compute fetch limits).
+-- name: LastMonthlyPerTicker :many
+SELECT ticker, MAX(month_ending)::date AS last_date
+FROM monthly_prices
+GROUP BY ticker
+ORDER BY MAX(month_ending) ASC;
 
 -- Stale hourly: last datetime per ticker (Go computes expected hour and hours_behind).
 -- name: LastHourlyPerTicker :many
@@ -177,6 +219,13 @@ WHERE ticker = ANY(sqlc.arg(tickers)::text[])
   AND week_ending >= sqlc.arg(since_date)::date
 ORDER BY ticker, week_ending ASC;
 
+-- name: GetMonthlyPricesBatch :many
+SELECT ticker, month_ending, open, high, low, close, volume
+FROM monthly_prices
+WHERE ticker = ANY(sqlc.arg(tickers)::text[])
+  AND month_ending >= sqlc.arg(since_date)::date
+ORDER BY ticker, month_ending ASC;
+
 -- Scheduler price upserts: insert or update a single price row.
 
 -- name: UpsertDailyPrice :exec
@@ -212,6 +261,17 @@ ON CONFLICT (ticker, week_ending) DO UPDATE SET
     volume = EXCLUDED.volume,
     updated_at = NOW();
 
+-- name: UpsertMonthlyPrice :exec
+INSERT INTO monthly_prices (ticker, month_ending, open, high, low, close, volume, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+ON CONFLICT (ticker, month_ending) DO UPDATE SET
+    open = EXCLUDED.open,
+    high = EXCLUDED.high,
+    low = EXCLUDED.low,
+    close = EXCLUDED.close,
+    volume = EXCLUDED.volume,
+    updated_at = NOW();
+
 -- Bulk price upserts via COPY protocol (used by scheduler price updater).
 
 -- name: CopyDailyPrices :copyfrom
@@ -235,6 +295,9 @@ ON CONFLICT (ticker, datetime) DO UPDATE SET
 
 -- name: CopyWeeklyPrices :copyfrom
 INSERT INTO weekly_prices (ticker, week_ending, open, high, low, close, volume) VALUES ($1, $2, $3, $4, $5, $6, $7);
+
+-- name: CopyMonthlyPrices :copyfrom
+INSERT INTO monthly_prices (ticker, month_ending, open, high, low, close, volume) VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- Hourly data quality: gap metrics (trading-hour gaps in last 60 days).
 -- name: HourlyQualityGaps :one

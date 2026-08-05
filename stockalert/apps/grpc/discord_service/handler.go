@@ -167,9 +167,9 @@ func (s *Server) ResolveHourlyChannelForTicker(ctx context.Context, req *discord
 	}
 	webhookOK := entry.WebhookURL != "" && !isPlaceholderWebhook(entry.WebhookURL)
 	return &discordv1.ResolveHourlyChannelForTickerResponse{
-		Economy:             economy,
-		HourlyChannelName:   chName,
-		WebhookConfigured:   webhookOK,
+		Economy:           economy,
+		HourlyChannelName: chName,
+		WebhookConfigured: webhookOK,
 	}, nil
 }
 

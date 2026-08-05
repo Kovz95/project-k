@@ -20,6 +20,7 @@ const TIMEFRAME_OPTIONS: { value: number; label: string }[] = [
   { value: Timeframe.HOURLY, label: "Hourly" },
   { value: Timeframe.DAILY, label: "Daily" },
   { value: Timeframe.WEEKLY, label: "Weekly" },
+  { value: Timeframe.MONTHLY, label: "Monthly" },
 ];
 
 const DAY_FILTER_OPTIONS: { value: number; label: string }[] = [

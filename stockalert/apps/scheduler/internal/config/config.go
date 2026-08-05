@@ -13,9 +13,10 @@ type Config struct {
 	FMPAPIKey   string
 
 	// Discord webhooks (optional). If set, status notifications are sent.
-	DiscordWebhookDaily  string
-	DiscordWebhookWeekly string
-	DiscordWebhookHourly string
+	DiscordWebhookDaily   string
+	DiscordWebhookWeekly  string
+	DiscordWebhookMonthly string
+	DiscordWebhookHourly  string
 
 	JobTimeoutSec int
 
@@ -30,6 +31,10 @@ type Config struct {
 	// FMPWeeklyConcurrency is how many FMP API calls run in parallel during weekly price update.
 	// Weekly uses daily data from FMP then resamples; this limits parallel fetches.
 	FMPWeeklyConcurrency int
+
+	// FMPMonthlyConcurrency is how many FMP API calls run in parallel during monthly price update.
+	// Monthly uses daily data from FMP then resamples; this limits parallel fetches.
+	FMPMonthlyConcurrency int
 
 	// FMPHourlyConcurrency is how many FMP API calls run in parallel during hourly price update.
 	// Throughput is still capped by FMP client rate limit. Lower = safer for 429s.
@@ -47,15 +52,17 @@ func Load() *Config {
 		RedisAddr:   os.Getenv("REDIS_ADDR"),
 		FMPAPIKey:   os.Getenv("FMP_API_KEY"),
 
-		DiscordWebhookDaily:  os.Getenv("DISCORD_WEBHOOK_DAILY"),
-		DiscordWebhookWeekly: os.Getenv("DISCORD_WEBHOOK_WEEKLY"),
-		DiscordWebhookHourly: os.Getenv("DISCORD_WEBHOOK_HOURLY"),
+		DiscordWebhookDaily:   os.Getenv("DISCORD_WEBHOOK_DAILY"),
+		DiscordWebhookWeekly:  os.Getenv("DISCORD_WEBHOOK_WEEKLY"),
+		DiscordWebhookMonthly: os.Getenv("DISCORD_WEBHOOK_MONTHLY"),
+		DiscordWebhookHourly:  os.Getenv("DISCORD_WEBHOOK_HOURLY"),
 
-		JobTimeoutSec:        900,
-		Concurrency:          2,  // two jobs at a time per process by default
-		FMPDailyConcurrency:  10, // parallel FMP fetches; client rate limit (FMP_MIN_INTERVAL_MS) caps throughput
-		FMPWeeklyConcurrency: 10,
-		FMPHourlyConcurrency: 10,
+		JobTimeoutSec:         900,
+		Concurrency:           2,  // two jobs at a time per process by default
+		FMPDailyConcurrency:   10, // parallel FMP fetches; client rate limit (FMP_MIN_INTERVAL_MS) caps throughput
+		FMPWeeklyConcurrency:  10,
+		FMPMonthlyConcurrency: 10,
+		FMPHourlyConcurrency:  10,
 
 		ShadowMode:      os.Getenv("SCHEDULER_SHADOW_MODE") == "true" || os.Getenv("SCHEDULER_SHADOW_MODE") == "1",
 		ShadowOutputDir: os.Getenv("SCHEDULER_SHADOW_OUTPUT_DIR"),
@@ -81,6 +88,11 @@ func Load() *Config {
 	if v := os.Getenv("SCHEDULER_FMP_WEEKLY_CONCURRENCY"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 1 {
 			c.FMPWeeklyConcurrency = n
+		}
+	}
+	if v := os.Getenv("SCHEDULER_FMP_MONTHLY_CONCURRENCY"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 {
+			c.FMPMonthlyConcurrency = n
 		}
 	}
 	if v := os.Getenv("SCHEDULER_FMP_HOURLY_CONCURRENCY"); v != "" {

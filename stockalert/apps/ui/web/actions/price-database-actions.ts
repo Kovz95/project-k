@@ -23,15 +23,19 @@ export type DatabaseStatsData = {
   hourlyRecords: number;
   dailyRecords: number;
   weeklyRecords: number;
+  monthlyRecords: number;
   hourlyTickers: number;
   dailyTickers: number;
   weeklyTickers: number;
+  monthlyTickers: number;
   hourlyMin: string | null;
   hourlyMax: string | null;
   dailyMin: string | null;
   dailyMax: string | null;
   weeklyMin: string | null;
   weeklyMax: string | null;
+  monthlyMin: string | null;
+  monthlyMax: string | null;
 };
 
 export type PriceRowData = {
@@ -62,30 +66,38 @@ export async function getDatabaseStats(): Promise<DatabaseStatsData> {
       hourlyRecords: 0,
       dailyRecords: 0,
       weeklyRecords: 0,
+      monthlyRecords: 0,
       hourlyTickers: 0,
       dailyTickers: 0,
       weeklyTickers: 0,
+      monthlyTickers: 0,
       hourlyMin: null,
       hourlyMax: null,
       dailyMin: null,
       dailyMax: null,
       weeklyMin: null,
       weeklyMax: null,
+      monthlyMin: null,
+      monthlyMax: null,
     };
   }
   return {
     hourlyRecords: Number(s.hourlyRecords ?? 0),
     dailyRecords: Number(s.dailyRecords ?? 0),
     weeklyRecords: Number(s.weeklyRecords ?? 0),
+    monthlyRecords: Number(s.monthlyRecords ?? 0),
     hourlyTickers: Number(s.hourlyTickers ?? 0),
     dailyTickers: Number(s.dailyTickers ?? 0),
     weeklyTickers: Number(s.weeklyTickers ?? 0),
+    monthlyTickers: Number(s.monthlyTickers ?? 0),
     hourlyMin: s.hourlyMin ? s.hourlyMin.toISOString() : null,
     hourlyMax: s.hourlyMax ? s.hourlyMax.toISOString() : null,
     dailyMin: s.dailyMin ? s.dailyMin.toISOString() : null,
     dailyMax: s.dailyMax ? s.dailyMax.toISOString() : null,
     weeklyMin: s.weeklyMin ? s.weeklyMin.toISOString() : null,
     weeklyMax: s.weeklyMax ? s.weeklyMax.toISOString() : null,
+    monthlyMin: s.monthlyMin ? s.monthlyMin.toISOString() : null,
+    monthlyMax: s.monthlyMax ? s.monthlyMax.toISOString() : null,
   };
 }
 

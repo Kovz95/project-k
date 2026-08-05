@@ -115,6 +115,25 @@ export interface SendWeeklyTestMessageRequest {
   channelName: string;
 }
 
+export interface GetMonthlyDiscordConfigRequest {
+}
+
+export interface CopyBaseToMonthlyRequest {
+}
+
+export interface UpdateMonthlyChannelWebhookRequest {
+  channelName: string;
+  webhookUrl: string;
+}
+
+export interface ResolveMonthlyChannelForTickerRequest {
+  ticker: string;
+}
+
+export interface SendMonthlyTestMessageRequest {
+  channelName: string;
+}
+
 export interface CustomDiscordChannel {
   name: string;
   channelName: string;
@@ -1704,6 +1723,308 @@ export const SendWeeklyTestMessageRequest: MessageFns<SendWeeklyTestMessageReque
   },
 };
 
+function createBaseGetMonthlyDiscordConfigRequest(): GetMonthlyDiscordConfigRequest {
+  return {};
+}
+
+export const GetMonthlyDiscordConfigRequest: MessageFns<GetMonthlyDiscordConfigRequest> = {
+  encode(_: GetMonthlyDiscordConfigRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetMonthlyDiscordConfigRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetMonthlyDiscordConfigRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): GetMonthlyDiscordConfigRequest {
+    return {};
+  },
+
+  toJSON(_: GetMonthlyDiscordConfigRequest): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetMonthlyDiscordConfigRequest>, I>>(base?: I): GetMonthlyDiscordConfigRequest {
+    return GetMonthlyDiscordConfigRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetMonthlyDiscordConfigRequest>, I>>(_: I): GetMonthlyDiscordConfigRequest {
+    const message = createBaseGetMonthlyDiscordConfigRequest();
+    return message;
+  },
+};
+
+function createBaseCopyBaseToMonthlyRequest(): CopyBaseToMonthlyRequest {
+  return {};
+}
+
+export const CopyBaseToMonthlyRequest: MessageFns<CopyBaseToMonthlyRequest> = {
+  encode(_: CopyBaseToMonthlyRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CopyBaseToMonthlyRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCopyBaseToMonthlyRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): CopyBaseToMonthlyRequest {
+    return {};
+  },
+
+  toJSON(_: CopyBaseToMonthlyRequest): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CopyBaseToMonthlyRequest>, I>>(base?: I): CopyBaseToMonthlyRequest {
+    return CopyBaseToMonthlyRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CopyBaseToMonthlyRequest>, I>>(_: I): CopyBaseToMonthlyRequest {
+    const message = createBaseCopyBaseToMonthlyRequest();
+    return message;
+  },
+};
+
+function createBaseUpdateMonthlyChannelWebhookRequest(): UpdateMonthlyChannelWebhookRequest {
+  return { channelName: "", webhookUrl: "" };
+}
+
+export const UpdateMonthlyChannelWebhookRequest: MessageFns<UpdateMonthlyChannelWebhookRequest> = {
+  encode(message: UpdateMonthlyChannelWebhookRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.channelName !== "") {
+      writer.uint32(10).string(message.channelName);
+    }
+    if (message.webhookUrl !== "") {
+      writer.uint32(18).string(message.webhookUrl);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): UpdateMonthlyChannelWebhookRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseUpdateMonthlyChannelWebhookRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.channelName = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.webhookUrl = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): UpdateMonthlyChannelWebhookRequest {
+    return {
+      channelName: isSet(object.channelName)
+        ? globalThis.String(object.channelName)
+        : isSet(object.channel_name)
+        ? globalThis.String(object.channel_name)
+        : "",
+      webhookUrl: isSet(object.webhookUrl)
+        ? globalThis.String(object.webhookUrl)
+        : isSet(object.webhook_url)
+        ? globalThis.String(object.webhook_url)
+        : "",
+    };
+  },
+
+  toJSON(message: UpdateMonthlyChannelWebhookRequest): unknown {
+    const obj: any = {};
+    if (message.channelName !== "") {
+      obj.channelName = message.channelName;
+    }
+    if (message.webhookUrl !== "") {
+      obj.webhookUrl = message.webhookUrl;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<UpdateMonthlyChannelWebhookRequest>, I>>(
+    base?: I,
+  ): UpdateMonthlyChannelWebhookRequest {
+    return UpdateMonthlyChannelWebhookRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<UpdateMonthlyChannelWebhookRequest>, I>>(
+    object: I,
+  ): UpdateMonthlyChannelWebhookRequest {
+    const message = createBaseUpdateMonthlyChannelWebhookRequest();
+    message.channelName = object.channelName ?? "";
+    message.webhookUrl = object.webhookUrl ?? "";
+    return message;
+  },
+};
+
+function createBaseResolveMonthlyChannelForTickerRequest(): ResolveMonthlyChannelForTickerRequest {
+  return { ticker: "" };
+}
+
+export const ResolveMonthlyChannelForTickerRequest: MessageFns<ResolveMonthlyChannelForTickerRequest> = {
+  encode(message: ResolveMonthlyChannelForTickerRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ResolveMonthlyChannelForTickerRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseResolveMonthlyChannelForTickerRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ResolveMonthlyChannelForTickerRequest {
+    return { ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "" };
+  },
+
+  toJSON(message: ResolveMonthlyChannelForTickerRequest): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ResolveMonthlyChannelForTickerRequest>, I>>(
+    base?: I,
+  ): ResolveMonthlyChannelForTickerRequest {
+    return ResolveMonthlyChannelForTickerRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ResolveMonthlyChannelForTickerRequest>, I>>(
+    object: I,
+  ): ResolveMonthlyChannelForTickerRequest {
+    const message = createBaseResolveMonthlyChannelForTickerRequest();
+    message.ticker = object.ticker ?? "";
+    return message;
+  },
+};
+
+function createBaseSendMonthlyTestMessageRequest(): SendMonthlyTestMessageRequest {
+  return { channelName: "" };
+}
+
+export const SendMonthlyTestMessageRequest: MessageFns<SendMonthlyTestMessageRequest> = {
+  encode(message: SendMonthlyTestMessageRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.channelName !== "") {
+      writer.uint32(10).string(message.channelName);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SendMonthlyTestMessageRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSendMonthlyTestMessageRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.channelName = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SendMonthlyTestMessageRequest {
+    return {
+      channelName: isSet(object.channelName)
+        ? globalThis.String(object.channelName)
+        : isSet(object.channel_name)
+        ? globalThis.String(object.channel_name)
+        : "",
+    };
+  },
+
+  toJSON(message: SendMonthlyTestMessageRequest): unknown {
+    const obj: any = {};
+    if (message.channelName !== "") {
+      obj.channelName = message.channelName;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SendMonthlyTestMessageRequest>, I>>(base?: I): SendMonthlyTestMessageRequest {
+    return SendMonthlyTestMessageRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SendMonthlyTestMessageRequest>, I>>(
+    object: I,
+  ): SendMonthlyTestMessageRequest {
+    const message = createBaseSendMonthlyTestMessageRequest();
+    message.channelName = object.channelName ?? "";
+    return message;
+  },
+};
+
 function createBaseCustomDiscordChannel(): CustomDiscordChannel {
   return {
     name: "",
@@ -2884,6 +3205,47 @@ export const DiscordConfigServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    /** Monthly */
+    getMonthlyDiscordConfig: {
+      name: "GetMonthlyDiscordConfig",
+      requestType: GetMonthlyDiscordConfigRequest,
+      requestStream: false,
+      responseType: GetHourlyDiscordConfigResponse,
+      responseStream: false,
+      options: {},
+    },
+    copyBaseToMonthly: {
+      name: "CopyBaseToMonthly",
+      requestType: CopyBaseToMonthlyRequest,
+      requestStream: false,
+      responseType: CopyDailyToHourlyResponse,
+      responseStream: false,
+      options: {},
+    },
+    updateMonthlyChannelWebhook: {
+      name: "UpdateMonthlyChannelWebhook",
+      requestType: UpdateMonthlyChannelWebhookRequest,
+      requestStream: false,
+      responseType: UpdateHourlyChannelWebhookResponse,
+      responseStream: false,
+      options: {},
+    },
+    resolveMonthlyChannelForTicker: {
+      name: "ResolveMonthlyChannelForTicker",
+      requestType: ResolveMonthlyChannelForTickerRequest,
+      requestStream: false,
+      responseType: ResolveHourlyChannelForTickerResponse,
+      responseStream: false,
+      options: {},
+    },
+    sendMonthlyTestMessage: {
+      name: "SendMonthlyTestMessage",
+      requestType: SendMonthlyTestMessageRequest,
+      requestStream: false,
+      responseType: SendHourlyTestMessageResponse,
+      responseStream: false,
+      options: {},
+    },
     /** Custom condition channels */
     listCustomDiscordChannels: {
       name: "ListCustomDiscordChannels",
@@ -2992,6 +3354,27 @@ export interface DiscordConfigServiceImplementation<CallContextExt = {}> {
     request: SendWeeklyTestMessageRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<SendHourlyTestMessageResponse>>;
+  /** Monthly */
+  getMonthlyDiscordConfig(
+    request: GetMonthlyDiscordConfigRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<GetHourlyDiscordConfigResponse>>;
+  copyBaseToMonthly(
+    request: CopyBaseToMonthlyRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<CopyDailyToHourlyResponse>>;
+  updateMonthlyChannelWebhook(
+    request: UpdateMonthlyChannelWebhookRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<UpdateHourlyChannelWebhookResponse>>;
+  resolveMonthlyChannelForTicker(
+    request: ResolveMonthlyChannelForTickerRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<ResolveHourlyChannelForTickerResponse>>;
+  sendMonthlyTestMessage(
+    request: SendMonthlyTestMessageRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<SendHourlyTestMessageResponse>>;
   /** Custom condition channels */
   listCustomDiscordChannels(
     request: ListCustomDiscordChannelsRequest,
@@ -3077,6 +3460,27 @@ export interface DiscordConfigServiceClient<CallOptionsExt = {}> {
   ): Promise<ResolveHourlyChannelForTickerResponse>;
   sendWeeklyTestMessage(
     request: DeepPartial<SendWeeklyTestMessageRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<SendHourlyTestMessageResponse>;
+  /** Monthly */
+  getMonthlyDiscordConfig(
+    request: DeepPartial<GetMonthlyDiscordConfigRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<GetHourlyDiscordConfigResponse>;
+  copyBaseToMonthly(
+    request: DeepPartial<CopyBaseToMonthlyRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<CopyDailyToHourlyResponse>;
+  updateMonthlyChannelWebhook(
+    request: DeepPartial<UpdateMonthlyChannelWebhookRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<UpdateHourlyChannelWebhookResponse>;
+  resolveMonthlyChannelForTicker(
+    request: DeepPartial<ResolveMonthlyChannelForTickerRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<ResolveHourlyChannelForTickerResponse>;
+  sendMonthlyTestMessage(
+    request: DeepPartial<SendMonthlyTestMessageRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<SendHourlyTestMessageResponse>;
   /** Custom condition channels */

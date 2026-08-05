@@ -148,7 +148,7 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 		"fmp_snapshot", fmpSnapshot != nil,
 	)
 	start := time.Now()
-	var scheduledDaily, scheduledWeekly, scheduledHourly, openExchangeCount int
+	var scheduledDaily, scheduledWeekly, scheduledMonthly, scheduledHourly, openExchangeCount int
 
 	for _, exchange := range exchanges {
 		nextDaily := calendar.GetNextDailyRunTime(exchange, now)
@@ -190,6 +190,26 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 			}
 		}
 
+		if calendar.IsLastTradingDayOfMonth(exchange, nextDaily) {
+			payloadMonthly, _ := json.Marshal(tasks.Payload{Exchange: exchange, Timeframe: "monthly"})
+			taskMonthly := asynq.NewTask(tasks.TypeMonthly, payloadMonthly)
+			_, err = s.client.EnqueueContext(ctx, taskMonthly, asynq.ProcessAt(nextDaily), asynq.Unique(dailyUnique), asynq.Timeout(dailyJobTimeout), asynq.Queue(tasks.QueueMonthly))
+			if err != nil {
+				if isUniqueConflict(err) {
+					s.logger.Debug("schedule monthly skipped (already enqueued)", "exchange", exchange)
+				} else {
+					s.logger.Warn("schedule monthly failed", "exchange", exchange, "error", err)
+				}
+			} else {
+				scheduledMonthly++
+				s.logger.Debug("task scheduled",
+					"exchange", exchange,
+					"timeframe", "monthly",
+					"process_at", nextDaily.Format(time.RFC3339),
+				)
+			}
+		}
+
 		// Trust the FMP snapshot only for exchanges it actually reports; fall back
 		// to the local calendar for venues FMP omits (e.g. NYSE ARCA, South
 		// American exchanges) so their hourly tasks are not silently dropped.
@@ -220,6 +240,7 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 	s.logger.Info("schedule cycle complete",
 		"scheduled_daily", scheduledDaily,
 		"scheduled_weekly", scheduledWeekly,
+		"scheduled_monthly", scheduledMonthly,
 		"scheduled_hourly", scheduledHourly,
 		"open_exchanges", openExchangeCount,
 		"duration_ms", time.Since(start).Milliseconds(),

@@ -53,9 +53,9 @@ func (a *recordingAccum) URLs() []string {
 type fixedRouter struct{ url string }
 
 func (f *fixedRouter) ResolveWebhookURL(_, _, _ string, _ bool) string { return f.url }
-func (f *fixedRouter) GetEconomy(_ string) string                       { return "" }
-func (f *fixedRouter) GetISIN(_ string) string                          { return "" }
-func (f *fixedRouter) GetName(_ string) string                          { return "" }
+func (f *fixedRouter) GetEconomy(_ string) string                      { return "" }
+func (f *fixedRouter) GetISIN(_ string) string                         { return "" }
+func (f *fixedRouter) GetName(_ string) string                         { return "" }
 
 // ---- Fake portfolio queries ----
 
@@ -205,7 +205,7 @@ func TestFanout_Dedup(t *testing.T) {
 	accum := &recordingAccum{}
 	pq := &fakePortfolioQueriesFanout{
 		portfolios: []db.ListPortfoliosForFanoutRow{
-			{ID: "p1", Name: "P1", DiscordWebhook: textPF(sharedURL), Enabled: boolPF(true)},   // same as economy
+			{ID: "p1", Name: "P1", DiscordWebhook: textPF(sharedURL), Enabled: boolPF(true)},    // same as economy
 			{ID: "p2", Name: "P2", DiscordWebhook: textPF(portfolioURL), Enabled: boolPF(true)}, // unique
 		},
 		stocks: []db.PortfolioStock{

@@ -70,6 +70,10 @@ message DatabaseStats {
   google.protobuf.Timestamp daily_max = 10;
   google.protobuf.Timestamp weekly_min = 11;
   google.protobuf.Timestamp weekly_max = 12;
+  int64 monthly_records = 13;
+  int32 monthly_tickers = 14;
+  google.protobuf.Timestamp monthly_min = 15;
+  google.protobuf.Timestamp monthly_max = 16;
 }
 
 message GetDatabaseStatsRequest {}
@@ -84,6 +88,7 @@ enum Timeframe {
   TIMEFRAME_HOURLY = 1;
   TIMEFRAME_DAILY = 2;
   TIMEFRAME_WEEKLY = 3;
+  TIMEFRAME_MONTHLY = 4;
 }
 
 // DayFilter for filtering by weekdays/weekends.
@@ -144,6 +149,15 @@ message ScanStaleWeeklyRequest {
 }
 
 message ScanStaleWeeklyResponse {
+  repeated StaleTickerRow rows = 1;
+}
+
+// ScanStaleMonthly: tickers where last month_ending < expected month-end.
+message ScanStaleMonthlyRequest {
+  int32 limit = 1;
+}
+
+message ScanStaleMonthlyResponse {
   repeated StaleTickerRow rows = 1;
 }
 
@@ -299,6 +313,7 @@ message TickerDeletionCounts {
   int64 alerts_ratio      = 10; // alerts where ticker1 = $1 OR ticker2 = $1
   int64 alert_audits      = 11;
   int64 portfolio_stocks  = 12;
+  int64 monthly_prices    = 13;
 }
 
 message PreviewDeleteTickerRequest {
@@ -328,6 +343,7 @@ service PriceService {
   rpc LoadPriceData(LoadPriceDataRequest) returns (LoadPriceDataResponse);
   rpc ScanStaleDaily(ScanStaleDailyRequest) returns (ScanStaleDailyResponse);
   rpc ScanStaleWeekly(ScanStaleWeeklyRequest) returns (ScanStaleWeeklyResponse);
+  rpc ScanStaleMonthly(ScanStaleMonthlyRequest) returns (ScanStaleMonthlyResponse);
   rpc ScanStaleHourly(ScanStaleHourlyRequest) returns (ScanStaleHourlyResponse);
   rpc GetHourlyDataQuality(GetHourlyDataQualityRequest) returns (GetHourlyDataQualityResponse);
   rpc RunScan(RunScanRequest) returns (RunScanResponse);

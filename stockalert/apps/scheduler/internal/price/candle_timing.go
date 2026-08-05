@@ -16,16 +16,16 @@ import (
 // data.
 var ExchangeRepresentativeTicker = map[string]string{
 	// North America
-	calendar.ExchangeNYSE:           "AAPL",
-	calendar.ExchangeNASDAQ:         "AAPL",
-	calendar.ExchangeNYSEAmerican:   "SPY",
-	calendar.ExchangeNYSEArca:       "SPY",
-	calendar.ExchangeCBOEBZX:        "SPY",
-	calendar.ExchangeToronto:        "SHOP.TO",
-	calendar.ExchangeSaoPaulo:       "PETR4.SA",
-	calendar.ExchangeMexico:         "AMX.MX",
-	calendar.ExchangeBuenosAires:    "GGAL.BA",
-	calendar.ExchangeSantiago:       "ITAUCL.SN",
+	calendar.ExchangeNYSE:         "AAPL",
+	calendar.ExchangeNASDAQ:       "AAPL",
+	calendar.ExchangeNYSEAmerican: "SPY",
+	calendar.ExchangeNYSEArca:     "SPY",
+	calendar.ExchangeCBOEBZX:      "SPY",
+	calendar.ExchangeToronto:      "SHOP.TO",
+	calendar.ExchangeSaoPaulo:     "PETR4.SA",
+	calendar.ExchangeMexico:       "AMX.MX",
+	calendar.ExchangeBuenosAires:  "GGAL.BA",
+	calendar.ExchangeSantiago:     "ITAUCL.SN",
 
 	// Europe
 	calendar.ExchangeLondon:              "SHEL.L",

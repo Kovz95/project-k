@@ -5,7 +5,8 @@ type DiscordChannelsConfig struct {
 	ChannelMappings        map[string]ChannelEntry `json:"channel_mappings"`
 	ChannelMappingsDaily   map[string]ChannelEntry `json:"channel_mappings_daily"`
 	ChannelMappingsHourly  map[string]ChannelEntry `json:"channel_mappings_hourly"`
-	ChannelMappingsWeekly map[string]ChannelEntry `json:"channel_mappings_weekly"`
+	ChannelMappingsWeekly  map[string]ChannelEntry `json:"channel_mappings_weekly"`
+	ChannelMappingsMonthly map[string]ChannelEntry `json:"channel_mappings_monthly"`
 	DefaultChannel         string                  `json:"default_channel"`
 	EnableIndustryRouting  bool                    `json:"enable_industry_routing"`
 	LogRoutingDecisions    bool                    `json:"log_routing_decisions"`

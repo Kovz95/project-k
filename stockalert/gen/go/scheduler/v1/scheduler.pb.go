@@ -346,6 +346,7 @@ type GetSchedulerStatusResponse struct {
 	HourlyPaused  bool `protobuf:"varint,11,opt,name=hourly_paused,json=hourlyPaused,proto3" json:"hourly_paused,omitempty"`
 	DailyPaused   bool `protobuf:"varint,12,opt,name=daily_paused,json=dailyPaused,proto3" json:"daily_paused,omitempty"`
 	WeeklyPaused  bool `protobuf:"varint,13,opt,name=weekly_paused,json=weeklyPaused,proto3" json:"weekly_paused,omitempty"`
+	MonthlyPaused bool `protobuf:"varint,14,opt,name=monthly_paused,json=monthlyPaused,proto3" json:"monthly_paused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -467,6 +468,13 @@ func (x *GetSchedulerStatusResponse) GetDailyPaused() bool {
 func (x *GetSchedulerStatusResponse) GetWeeklyPaused() bool {
 	if x != nil {
 		return x.WeeklyPaused
+	}
+	return false
+}
+
+func (x *GetSchedulerStatusResponse) GetMonthlyPaused() bool {
+	if x != nil {
+		return x.MonthlyPaused
 	}
 	return false
 }
@@ -1459,7 +1467,7 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\tscheduled\x18\x02 \x01(\x05R\tscheduled\x12\x16\n" +
 	"\x06active\x18\x03 \x01(\x05R\x06active\x12\x14\n" +
 	"\x05retry\x18\x04 \x01(\x05R\x05retry\x12\x1a\n" +
-	"\barchived\x18\x05 \x01(\x05R\barchived\"\x87\x05\n" +
+	"\barchived\x18\x05 \x01(\x05R\barchived\"\xae\x05\n" +
 	"\x1aGetSchedulerStatusResponse\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\tR\x06status\x128\n" +
 	"\theartbeat\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\theartbeat\x12D\n" +
@@ -1477,7 +1485,8 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	" \x01(\bR\vqueuePaused\x12#\n" +
 	"\rhourly_paused\x18\v \x01(\bR\fhourlyPaused\x12!\n" +
 	"\fdaily_paused\x18\f \x01(\bR\vdailyPaused\x12#\n" +
-	"\rweekly_paused\x18\r \x01(\bR\fweeklyPaused\":\n" +
+	"\rweekly_paused\x18\r \x01(\bR\fweeklyPaused\x12%\n" +
+	"\x0emonthly_paused\x18\x0e \x01(\bR\rmonthlyPaused\":\n" +
 	"\x1aGetExchangeScheduleRequest\x12\x1c\n" +
 	"\ttimeframe\x18\x01 \x01(\tR\ttimeframe\"\xcc\x04\n" +
 	"\x13ExchangeScheduleRow\x12\x1a\n" +

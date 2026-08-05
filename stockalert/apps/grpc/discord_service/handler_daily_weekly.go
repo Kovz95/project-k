@@ -30,6 +30,11 @@ func (s *Server) getMapping(cfg *DiscordChannelsConfig, timeframe string) map[st
 			return make(map[string]ChannelEntry)
 		}
 		return cfg.ChannelMappingsWeekly
+	case "monthly":
+		if cfg.ChannelMappingsMonthly == nil {
+			return make(map[string]ChannelEntry)
+		}
+		return cfg.ChannelMappingsMonthly
 	default:
 		return make(map[string]ChannelEntry)
 	}
@@ -41,6 +46,8 @@ func (s *Server) setMapping(cfg *DiscordChannelsConfig, timeframe string, m map[
 		cfg.ChannelMappingsDaily = m
 	case "weekly":
 		cfg.ChannelMappingsWeekly = m
+	case "monthly":
+		cfg.ChannelMappingsMonthly = m
 	}
 }
 
@@ -316,4 +323,81 @@ func (s *Server) SendWeeklyTestMessage(ctx context.Context, req *discordv1.SendW
 		return nil, err
 	}
 	return s.sendTestMessage(ctx, s.getMapping(cfg, "weekly"), req.GetChannelName(), "Weekly routing", "Weekly Alert Test")
+}
+
+// --- Monthly (same shape as weekly) ---
+
+func (s *Server) GetMonthlyDiscordConfig(ctx context.Context, req *discordv1.GetMonthlyDiscordConfigRequest) (*discordv1.GetHourlyDiscordConfigResponse, error) {
+	cfg, err := s.loadConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m := s.getMapping(cfg, "monthly")
+	return buildConfigResponse(cfg, m), nil
+}
+
+func (s *Server) CopyBaseToMonthly(ctx context.Context, req *discordv1.CopyBaseToMonthlyRequest) (*discordv1.CopyDailyToHourlyResponse, error) {
+	cfg, err := s.loadConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	base := cfg.ChannelMappings
+	monthly := s.getMapping(cfg, "monthly")
+	if base == nil {
+		base = make(map[string]ChannelEntry)
+	}
+	if monthly == nil {
+		monthly = make(map[string]ChannelEntry)
+	}
+	for name, baseEntry := range base {
+		if mo, ok := monthly[name]; ok && baseEntry.WebhookURL != "" {
+			mo.WebhookURL = baseEntry.WebhookURL
+			monthly[name] = mo
+		}
+	}
+	s.setMapping(cfg, "monthly", monthly)
+	if err := s.saveConfig(ctx, cfg); err != nil {
+		return &discordv1.CopyDailyToHourlyResponse{Success: false, ErrorMessage: err.Error()}, nil
+	}
+	return &discordv1.CopyDailyToHourlyResponse{Success: true}, nil
+}
+
+func (s *Server) UpdateMonthlyChannelWebhook(ctx context.Context, req *discordv1.UpdateMonthlyChannelWebhookRequest) (*discordv1.UpdateHourlyChannelWebhookResponse, error) {
+	if req.GetChannelName() == "" {
+		return nil, status.Error(codes.InvalidArgument, "channel_name is required")
+	}
+	cfg, err := s.loadConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m := s.getMapping(cfg, "monthly")
+	entry, ok := m[req.GetChannelName()]
+	if !ok {
+		return &discordv1.UpdateHourlyChannelWebhookResponse{
+			Success: false, ErrorMessage: "channel not found in monthly config",
+		}, nil
+	}
+	entry.WebhookURL = req.GetWebhookUrl()
+	m[req.GetChannelName()] = entry
+	s.setMapping(cfg, "monthly", m)
+	if err := s.saveConfig(ctx, cfg); err != nil {
+		return &discordv1.UpdateHourlyChannelWebhookResponse{Success: false, ErrorMessage: err.Error()}, nil
+	}
+	return &discordv1.UpdateHourlyChannelWebhookResponse{Success: true}, nil
+}
+
+func (s *Server) ResolveMonthlyChannelForTicker(ctx context.Context, req *discordv1.ResolveMonthlyChannelForTickerRequest) (*discordv1.ResolveHourlyChannelForTickerResponse, error) {
+	cfg, err := s.loadConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.resolveChannelForTicker(ctx, s.getMapping(cfg, "monthly"), req.GetTicker())
+}
+
+func (s *Server) SendMonthlyTestMessage(ctx context.Context, req *discordv1.SendMonthlyTestMessageRequest) (*discordv1.SendHourlyTestMessageResponse, error) {
+	cfg, err := s.loadConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.sendTestMessage(ctx, s.getMapping(cfg, "monthly"), req.GetChannelName(), "Monthly routing", "Monthly Alert Test")
 }

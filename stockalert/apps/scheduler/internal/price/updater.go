@@ -14,25 +14,27 @@ import (
 )
 
 const (
-	dailyLimit          = 750
-	hourlyUpsertChunk   = 10000 // rows per BulkUpsertHourlyPrices call
+	dailyLimit         = 750
+	hourlyUpsertChunk  = 10000 // rows per BulkUpsertHourlyPrices call
 	defaultDailyConc   = 25    // used when DailyConcurrency <= 0
 	defaultWeeklyConc  = 25    // used when WeeklyConcurrency <= 0
-	defaultHourlyConc   = 25    // used when HourlyConcurrency <= 0
+	defaultMonthlyConc = 25    // used when MonthlyConcurrency <= 0
+	defaultHourlyConc  = 25    // used when HourlyConcurrency <= 0
 )
 
 // Updater orchestrates FMP API calls and upserts prices via sqlc.
 type Updater struct {
-	queries             *db.Queries
-	fmp                 FMPFetcher
-	logger              *slog.Logger
-	dailyConcurrency    int
-	weeklyConcurrency   int
-	hourlyConcurrency   int
+	queries            *db.Queries
+	fmp                FMPFetcher
+	logger             *slog.Logger
+	dailyConcurrency   int
+	weeklyConcurrency  int
+	monthlyConcurrency int
+	hourlyConcurrency  int
 }
 
-// NewUpdater creates an Updater. dailyConc, weeklyConc, hourlyConc are max parallel FMP fetches per timeframe (0 = use defaults).
-func NewUpdater(queries *db.Queries, fmp FMPFetcher, logger *slog.Logger, dailyConc, weeklyConc, hourlyConc int) *Updater {
+// NewUpdater creates an Updater. dailyConc, weeklyConc, monthlyConc, hourlyConc are max parallel FMP fetches per timeframe (0 = use defaults).
+func NewUpdater(queries *db.Queries, fmp FMPFetcher, logger *slog.Logger, dailyConc, weeklyConc, monthlyConc, hourlyConc int) *Updater {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -44,17 +46,22 @@ func NewUpdater(queries *db.Queries, fmp FMPFetcher, logger *slog.Logger, dailyC
 	if w <= 0 {
 		w = defaultWeeklyConc
 	}
+	mo := monthlyConc
+	if mo <= 0 {
+		mo = defaultMonthlyConc
+	}
 	h := hourlyConc
 	if h <= 0 {
 		h = defaultHourlyConc
 	}
 	return &Updater{
-		queries:           queries,
-		fmp:               fmp,
+		queries:            queries,
+		fmp:                fmp,
 		logger:             logger.With("component", "price_updater"),
 		dailyConcurrency:   d,
-		weeklyConcurrency: w,
-		hourlyConcurrency: h,
+		weeklyConcurrency:  w,
+		monthlyConcurrency: mo,
+		hourlyConcurrency:  h,
 	}
 }
 
@@ -86,6 +93,10 @@ func (u *Updater) UpdateForExchange(ctx context.Context, exchange, timeframe str
 		stats.Failed = failed
 	case "weekly":
 		updated, failed := u.updateWeekly(ctx, tickers)
+		stats.Updated = updated
+		stats.Failed = failed
+	case "monthly":
+		updated, failed := u.updateMonthly(ctx, tickers)
 		stats.Updated = updated
 		stats.Failed = failed
 	case "hourly":
@@ -333,6 +344,143 @@ func resampleDailyToWeekly(rows []DailyRow) []weeklyBar {
 	}
 	var out []weeklyBar
 	for _, b := range byWeek {
+		out = append(out, *b)
+	}
+	return out
+}
+
+type monthlyFetchResult struct {
+	ticker string
+	rows   []DailyRow
+	err    error
+}
+
+func (u *Updater) updateMonthly(ctx context.Context, tickers []string) (updated, failed int) {
+	conc := u.monthlyConcurrency
+	if conc <= 0 {
+		conc = defaultMonthlyConc
+	}
+	results := make(chan monthlyFetchResult, len(tickers))
+	sem := make(chan struct{}, conc)
+	var wg sync.WaitGroup
+
+	for _, ticker := range tickers {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		t := ticker
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			rows, err := u.fmp.FetchDaily(t, dailyLimit)
+			if err != nil {
+				results <- monthlyFetchResult{ticker: t, err: err}
+				return
+			}
+			results <- monthlyFetchResult{ticker: t, rows: rows}
+		}()
+	}
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	for r := range results {
+		if r.err != nil {
+			u.logger.Warn("FMP daily (monthly) fetch error", "ticker", r.ticker, "error", r.err)
+			failed++
+			continue
+		}
+		monthly := resampleDailyToMonthly(r.rows)
+		ok := true
+		for _, mo := range monthly {
+			arg := db.UpsertMonthlyPriceParams{
+				Ticker:      r.ticker,
+				MonthEnding: pgtype.Date{Time: mo.MonthEnding, Valid: true},
+				Open:        pgtype.Float8{Float64: mo.Open, Valid: true},
+				High:        pgtype.Float8{Float64: mo.High, Valid: true},
+				Low:         pgtype.Float8{Float64: mo.Low, Valid: true},
+				Close:       mo.Close,
+				Volume:      pgtype.Int8{Int64: mo.Volume, Valid: true},
+			}
+			if err := u.queries.UpsertMonthlyPrice(ctx, arg); err != nil {
+				u.logger.Warn("UpsertMonthlyPrice failed", "ticker", r.ticker, "month_ending", mo.MonthEnding.Format("2006-01-02"), "error", err)
+				failed++
+				ok = false
+				break
+			}
+		}
+		if ok {
+			updated++
+		}
+	}
+	return updated, failed
+}
+
+type monthlyBar struct {
+	MonthEnding time.Time
+	Open        float64
+	High        float64
+	Low         float64
+	Close       float64
+	Volume      int64
+}
+
+// resampleDailyToMonthly groups daily rows by calendar month. month_ending is the
+// last daily bar's date in each month; Open=first, Close=last, High/Low=max/min,
+// Volume=sum. Mirrors resampleDailyToWeekly.
+func resampleDailyToMonthly(rows []DailyRow) []monthlyBar {
+	if len(rows) == 0 {
+		return nil
+	}
+	type dated struct {
+		date time.Time
+		r    DailyRow
+	}
+	var list []dated
+	for _, r := range rows {
+		date, err := time.Parse("2006-01-02", r.Date)
+		if err != nil {
+			continue
+		}
+		list = append(list, dated{date, r})
+	}
+	for i := 0; i < len(list); i++ {
+		for j := i + 1; j < len(list); j++ {
+			if list[j].date.Before(list[i].date) {
+				list[i], list[j] = list[j], list[i]
+			}
+		}
+	}
+	byMonth := make(map[string]*monthlyBar)
+	for _, d := range list {
+		date, r := d.date, d.r
+		key := date.Format("2006-01") // year-month
+		if b, ok := byMonth[key]; ok {
+			if r.High > b.High {
+				b.High = r.High
+			}
+			if r.Low < b.Low || b.Low == 0 {
+				b.Low = r.Low
+			}
+			b.Close = r.Close
+			b.Volume += r.Volume
+			b.MonthEnding = date // ascending order → last date in month
+		} else {
+			byMonth[key] = &monthlyBar{
+				MonthEnding: date,
+				Open:        r.Open,
+				High:        r.High,
+				Low:         r.Low,
+				Close:       r.Close,
+				Volume:      r.Volume,
+			}
+		}
+	}
+	var out []monthlyBar
+	for _, b := range byMonth {
 		out = append(out, *b)
 	}
 	return out

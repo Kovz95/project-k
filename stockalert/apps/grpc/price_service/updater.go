@@ -123,6 +123,9 @@ func (u *priceUpdater) updateForTickers(ctx context.Context, q *db.Queries, exch
 	case "weekly":
 		updated, failed = u.updateWeekly(ctx, q, tickers)
 		return updated, failed, nil
+	case "monthly":
+		updated, failed = u.updateMonthly(ctx, q, tickers)
+		return updated, failed, nil
 	case "hourly":
 		updated, failed = u.updateHourly(ctx, q, exchange, tickers)
 		return updated, failed, nil
@@ -242,6 +245,59 @@ func (u *priceUpdater) updateWeekly(ctx context.Context, q *db.Queries, tickers 
 	})
 }
 
+func (u *priceUpdater) updateMonthly(ctx context.Context, q *db.Queries, tickers []string) (updated, failed int) {
+	// Pre-fetch latest monthly dates for all tickers to compute smart limits.
+	lastDates := make(map[string]time.Time)
+	if rows, err := q.LastMonthlyPerTicker(ctx); err == nil {
+		for _, r := range rows {
+			if r.LastDate.Valid {
+				lastDates[r.Ticker] = r.LastDate.Time
+			}
+		}
+		u.logger.Info("monthly smart limits loaded", "tickers_with_data", len(lastDates))
+	} else {
+		u.logger.Warn("LastMonthlyPerTicker failed, falling back to full backfill", "error", err)
+	}
+
+	now := time.Now()
+	return u.runWorkers(ctx, tickers, func(ctx context.Context, wq *db.Queries, ticker string) bool {
+		limit := backfillLimit
+		if lastDate, ok := lastDates[ticker]; ok {
+			daysMissing := int(math.Ceil(now.Sub(lastDate).Hours() / 24))
+			limit = daysMissing + bufferDays
+			if limit < bufferDays {
+				limit = bufferDays
+			}
+			if limit > backfillLimit {
+				limit = backfillLimit
+			}
+		}
+
+		rows, err := u.fmp.FetchDaily(ticker, limit)
+		if err != nil {
+			u.logger.Warn("FMP daily (monthly) fetch error", "ticker", ticker, "error", err)
+			return false
+		}
+		monthly := resampleDailyToMonthly(rows)
+		for _, mo := range monthly {
+			arg := db.UpsertMonthlyPriceParams{
+				Ticker:      ticker,
+				MonthEnding: pgtype.Date{Time: mo.MonthEnding, Valid: true},
+				Open:        pgtype.Float8{Float64: mo.Open, Valid: true},
+				High:        pgtype.Float8{Float64: mo.High, Valid: true},
+				Low:         pgtype.Float8{Float64: mo.Low, Valid: true},
+				Close:       mo.Close,
+				Volume:      pgtype.Int8{Int64: mo.Volume, Valid: true},
+			}
+			if err := wq.UpsertMonthlyPrice(ctx, arg); err != nil {
+				u.logger.Error("UpsertMonthlyPrice failed", "ticker", ticker, "error", err)
+				return false
+			}
+		}
+		return true
+	})
+}
+
 type weeklyBar struct {
 	WeekEnding time.Time
 	Open       float64
@@ -308,6 +364,73 @@ func resampleDailyToWeekly(rows []dailyRow) []weeklyBar {
 	}
 	var out []weeklyBar
 	for _, b := range byWeek {
+		out = append(out, *b)
+	}
+	return out
+}
+
+type monthlyBar struct {
+	MonthEnding time.Time
+	Open        float64
+	High        float64
+	Low         float64
+	Close       float64
+	Volume      int64
+}
+
+// resampleDailyToMonthly groups daily rows by calendar month. month_ending is the
+// last daily bar's date in each month; Open=first, Close=last, High/Low=max/min,
+// Volume=sum. Mirrors resampleDailyToWeekly.
+func resampleDailyToMonthly(rows []dailyRow) []monthlyBar {
+	if len(rows) == 0 {
+		return nil
+	}
+	type dated struct {
+		date time.Time
+		r    dailyRow
+	}
+	var list []dated
+	for _, r := range rows {
+		date, err := time.Parse("2006-01-02", r.Date)
+		if err != nil {
+			continue
+		}
+		list = append(list, dated{date, r})
+	}
+	for i := 0; i < len(list); i++ {
+		for j := i + 1; j < len(list); j++ {
+			if list[j].date.Before(list[i].date) {
+				list[i], list[j] = list[j], list[i]
+			}
+		}
+	}
+	byMonth := make(map[string]*monthlyBar)
+	for _, d := range list {
+		date, r := d.date, d.r
+		key := date.Format("2006-01") // year-month
+		if b, ok := byMonth[key]; ok {
+			if r.High > b.High {
+				b.High = r.High
+			}
+			if r.Low < b.Low || b.Low == 0 {
+				b.Low = r.Low
+			}
+			b.Close = r.Close
+			b.Volume += r.Volume
+			b.MonthEnding = date // ascending order → last date in month
+		} else {
+			byMonth[key] = &monthlyBar{
+				MonthEnding: date,
+				Open:        r.Open,
+				High:        r.High,
+				Low:         r.Low,
+				Close:       r.Close,
+				Volume:      r.Volume,
+			}
+		}
+	}
+	var out []monthlyBar
+	for _, b := range byMonth {
 		out = append(out, *b)
 	}
 	return out

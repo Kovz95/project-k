@@ -34,6 +34,11 @@ const (
 	DiscordConfigService_UpdateWeeklyChannelWebhook_FullMethodName          = "/stockalert.discord.v1.DiscordConfigService/UpdateWeeklyChannelWebhook"
 	DiscordConfigService_ResolveWeeklyChannelForTicker_FullMethodName       = "/stockalert.discord.v1.DiscordConfigService/ResolveWeeklyChannelForTicker"
 	DiscordConfigService_SendWeeklyTestMessage_FullMethodName               = "/stockalert.discord.v1.DiscordConfigService/SendWeeklyTestMessage"
+	DiscordConfigService_GetMonthlyDiscordConfig_FullMethodName             = "/stockalert.discord.v1.DiscordConfigService/GetMonthlyDiscordConfig"
+	DiscordConfigService_CopyBaseToMonthly_FullMethodName                   = "/stockalert.discord.v1.DiscordConfigService/CopyBaseToMonthly"
+	DiscordConfigService_UpdateMonthlyChannelWebhook_FullMethodName         = "/stockalert.discord.v1.DiscordConfigService/UpdateMonthlyChannelWebhook"
+	DiscordConfigService_ResolveMonthlyChannelForTicker_FullMethodName      = "/stockalert.discord.v1.DiscordConfigService/ResolveMonthlyChannelForTicker"
+	DiscordConfigService_SendMonthlyTestMessage_FullMethodName              = "/stockalert.discord.v1.DiscordConfigService/SendMonthlyTestMessage"
 	DiscordConfigService_ListCustomDiscordChannels_FullMethodName           = "/stockalert.discord.v1.DiscordConfigService/ListCustomDiscordChannels"
 	DiscordConfigService_CreateCustomDiscordChannel_FullMethodName          = "/stockalert.discord.v1.DiscordConfigService/CreateCustomDiscordChannel"
 	DiscordConfigService_UpdateCustomDiscordChannel_FullMethodName          = "/stockalert.discord.v1.DiscordConfigService/UpdateCustomDiscordChannel"
@@ -63,6 +68,12 @@ type DiscordConfigServiceClient interface {
 	UpdateWeeklyChannelWebhook(ctx context.Context, in *UpdateWeeklyChannelWebhookRequest, opts ...grpc.CallOption) (*UpdateHourlyChannelWebhookResponse, error)
 	ResolveWeeklyChannelForTicker(ctx context.Context, in *ResolveWeeklyChannelForTickerRequest, opts ...grpc.CallOption) (*ResolveHourlyChannelForTickerResponse, error)
 	SendWeeklyTestMessage(ctx context.Context, in *SendWeeklyTestMessageRequest, opts ...grpc.CallOption) (*SendHourlyTestMessageResponse, error)
+	// Monthly
+	GetMonthlyDiscordConfig(ctx context.Context, in *GetMonthlyDiscordConfigRequest, opts ...grpc.CallOption) (*GetHourlyDiscordConfigResponse, error)
+	CopyBaseToMonthly(ctx context.Context, in *CopyBaseToMonthlyRequest, opts ...grpc.CallOption) (*CopyDailyToHourlyResponse, error)
+	UpdateMonthlyChannelWebhook(ctx context.Context, in *UpdateMonthlyChannelWebhookRequest, opts ...grpc.CallOption) (*UpdateHourlyChannelWebhookResponse, error)
+	ResolveMonthlyChannelForTicker(ctx context.Context, in *ResolveMonthlyChannelForTickerRequest, opts ...grpc.CallOption) (*ResolveHourlyChannelForTickerResponse, error)
+	SendMonthlyTestMessage(ctx context.Context, in *SendMonthlyTestMessageRequest, opts ...grpc.CallOption) (*SendHourlyTestMessageResponse, error)
 	// Custom condition channels
 	ListCustomDiscordChannels(ctx context.Context, in *ListCustomDiscordChannelsRequest, opts ...grpc.CallOption) (*ListCustomDiscordChannelsResponse, error)
 	CreateCustomDiscordChannel(ctx context.Context, in *CreateCustomDiscordChannelRequest, opts ...grpc.CallOption) (*CreateCustomDiscordChannelResponse, error)
@@ -229,6 +240,56 @@ func (c *discordConfigServiceClient) SendWeeklyTestMessage(ctx context.Context, 
 	return out, nil
 }
 
+func (c *discordConfigServiceClient) GetMonthlyDiscordConfig(ctx context.Context, in *GetMonthlyDiscordConfigRequest, opts ...grpc.CallOption) (*GetHourlyDiscordConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetHourlyDiscordConfigResponse)
+	err := c.cc.Invoke(ctx, DiscordConfigService_GetMonthlyDiscordConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *discordConfigServiceClient) CopyBaseToMonthly(ctx context.Context, in *CopyBaseToMonthlyRequest, opts ...grpc.CallOption) (*CopyDailyToHourlyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CopyDailyToHourlyResponse)
+	err := c.cc.Invoke(ctx, DiscordConfigService_CopyBaseToMonthly_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *discordConfigServiceClient) UpdateMonthlyChannelWebhook(ctx context.Context, in *UpdateMonthlyChannelWebhookRequest, opts ...grpc.CallOption) (*UpdateHourlyChannelWebhookResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateHourlyChannelWebhookResponse)
+	err := c.cc.Invoke(ctx, DiscordConfigService_UpdateMonthlyChannelWebhook_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *discordConfigServiceClient) ResolveMonthlyChannelForTicker(ctx context.Context, in *ResolveMonthlyChannelForTickerRequest, opts ...grpc.CallOption) (*ResolveHourlyChannelForTickerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveHourlyChannelForTickerResponse)
+	err := c.cc.Invoke(ctx, DiscordConfigService_ResolveMonthlyChannelForTicker_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *discordConfigServiceClient) SendMonthlyTestMessage(ctx context.Context, in *SendMonthlyTestMessageRequest, opts ...grpc.CallOption) (*SendHourlyTestMessageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SendHourlyTestMessageResponse)
+	err := c.cc.Invoke(ctx, DiscordConfigService_SendMonthlyTestMessage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *discordConfigServiceClient) ListCustomDiscordChannels(ctx context.Context, in *ListCustomDiscordChannelsRequest, opts ...grpc.CallOption) (*ListCustomDiscordChannelsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListCustomDiscordChannelsResponse)
@@ -301,6 +362,12 @@ type DiscordConfigServiceServer interface {
 	UpdateWeeklyChannelWebhook(context.Context, *UpdateWeeklyChannelWebhookRequest) (*UpdateHourlyChannelWebhookResponse, error)
 	ResolveWeeklyChannelForTicker(context.Context, *ResolveWeeklyChannelForTickerRequest) (*ResolveHourlyChannelForTickerResponse, error)
 	SendWeeklyTestMessage(context.Context, *SendWeeklyTestMessageRequest) (*SendHourlyTestMessageResponse, error)
+	// Monthly
+	GetMonthlyDiscordConfig(context.Context, *GetMonthlyDiscordConfigRequest) (*GetHourlyDiscordConfigResponse, error)
+	CopyBaseToMonthly(context.Context, *CopyBaseToMonthlyRequest) (*CopyDailyToHourlyResponse, error)
+	UpdateMonthlyChannelWebhook(context.Context, *UpdateMonthlyChannelWebhookRequest) (*UpdateHourlyChannelWebhookResponse, error)
+	ResolveMonthlyChannelForTicker(context.Context, *ResolveMonthlyChannelForTickerRequest) (*ResolveHourlyChannelForTickerResponse, error)
+	SendMonthlyTestMessage(context.Context, *SendMonthlyTestMessageRequest) (*SendHourlyTestMessageResponse, error)
 	// Custom condition channels
 	ListCustomDiscordChannels(context.Context, *ListCustomDiscordChannelsRequest) (*ListCustomDiscordChannelsResponse, error)
 	CreateCustomDiscordChannel(context.Context, *CreateCustomDiscordChannelRequest) (*CreateCustomDiscordChannelResponse, error)
@@ -361,6 +428,21 @@ func (UnimplementedDiscordConfigServiceServer) ResolveWeeklyChannelForTicker(con
 }
 func (UnimplementedDiscordConfigServiceServer) SendWeeklyTestMessage(context.Context, *SendWeeklyTestMessageRequest) (*SendHourlyTestMessageResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendWeeklyTestMessage not implemented")
+}
+func (UnimplementedDiscordConfigServiceServer) GetMonthlyDiscordConfig(context.Context, *GetMonthlyDiscordConfigRequest) (*GetHourlyDiscordConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMonthlyDiscordConfig not implemented")
+}
+func (UnimplementedDiscordConfigServiceServer) CopyBaseToMonthly(context.Context, *CopyBaseToMonthlyRequest) (*CopyDailyToHourlyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CopyBaseToMonthly not implemented")
+}
+func (UnimplementedDiscordConfigServiceServer) UpdateMonthlyChannelWebhook(context.Context, *UpdateMonthlyChannelWebhookRequest) (*UpdateHourlyChannelWebhookResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateMonthlyChannelWebhook not implemented")
+}
+func (UnimplementedDiscordConfigServiceServer) ResolveMonthlyChannelForTicker(context.Context, *ResolveMonthlyChannelForTickerRequest) (*ResolveHourlyChannelForTickerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolveMonthlyChannelForTicker not implemented")
+}
+func (UnimplementedDiscordConfigServiceServer) SendMonthlyTestMessage(context.Context, *SendMonthlyTestMessageRequest) (*SendHourlyTestMessageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SendMonthlyTestMessage not implemented")
 }
 func (UnimplementedDiscordConfigServiceServer) ListCustomDiscordChannels(context.Context, *ListCustomDiscordChannelsRequest) (*ListCustomDiscordChannelsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListCustomDiscordChannels not implemented")
@@ -668,6 +750,96 @@ func _DiscordConfigService_SendWeeklyTestMessage_Handler(srv interface{}, ctx co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DiscordConfigService_GetMonthlyDiscordConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMonthlyDiscordConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiscordConfigServiceServer).GetMonthlyDiscordConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiscordConfigService_GetMonthlyDiscordConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiscordConfigServiceServer).GetMonthlyDiscordConfig(ctx, req.(*GetMonthlyDiscordConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DiscordConfigService_CopyBaseToMonthly_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CopyBaseToMonthlyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiscordConfigServiceServer).CopyBaseToMonthly(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiscordConfigService_CopyBaseToMonthly_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiscordConfigServiceServer).CopyBaseToMonthly(ctx, req.(*CopyBaseToMonthlyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DiscordConfigService_UpdateMonthlyChannelWebhook_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateMonthlyChannelWebhookRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiscordConfigServiceServer).UpdateMonthlyChannelWebhook(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiscordConfigService_UpdateMonthlyChannelWebhook_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiscordConfigServiceServer).UpdateMonthlyChannelWebhook(ctx, req.(*UpdateMonthlyChannelWebhookRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DiscordConfigService_ResolveMonthlyChannelForTicker_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveMonthlyChannelForTickerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiscordConfigServiceServer).ResolveMonthlyChannelForTicker(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiscordConfigService_ResolveMonthlyChannelForTicker_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiscordConfigServiceServer).ResolveMonthlyChannelForTicker(ctx, req.(*ResolveMonthlyChannelForTickerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DiscordConfigService_SendMonthlyTestMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendMonthlyTestMessageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiscordConfigServiceServer).SendMonthlyTestMessage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiscordConfigService_SendMonthlyTestMessage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiscordConfigServiceServer).SendMonthlyTestMessage(ctx, req.(*SendMonthlyTestMessageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _DiscordConfigService_ListCustomDiscordChannels_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListCustomDiscordChannelsRequest)
 	if err := dec(in); err != nil {
@@ -824,6 +996,26 @@ var DiscordConfigService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SendWeeklyTestMessage",
 			Handler:    _DiscordConfigService_SendWeeklyTestMessage_Handler,
+		},
+		{
+			MethodName: "GetMonthlyDiscordConfig",
+			Handler:    _DiscordConfigService_GetMonthlyDiscordConfig_Handler,
+		},
+		{
+			MethodName: "CopyBaseToMonthly",
+			Handler:    _DiscordConfigService_CopyBaseToMonthly_Handler,
+		},
+		{
+			MethodName: "UpdateMonthlyChannelWebhook",
+			Handler:    _DiscordConfigService_UpdateMonthlyChannelWebhook_Handler,
+		},
+		{
+			MethodName: "ResolveMonthlyChannelForTicker",
+			Handler:    _DiscordConfigService_ResolveMonthlyChannelForTicker_Handler,
+		},
+		{
+			MethodName: "SendMonthlyTestMessage",
+			Handler:    _DiscordConfigService_SendMonthlyTestMessage_Handler,
 		},
 		{
 			MethodName: "ListCustomDiscordChannels",

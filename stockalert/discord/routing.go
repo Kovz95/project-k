@@ -44,12 +44,12 @@ type Router struct {
 }
 
 type stockMeta struct {
-	Name         string
-	Economy      string
-	AssetType    string
-	ISIN         string
-	Exchange     string
-	Country      string
+	Name      string
+	Economy   string
+	AssetType string
+	ISIN      string
+	Exchange  string
+	Country   string
 }
 
 // channelMapping holds the Discord webhook URL and display name for one channel.
@@ -60,13 +60,14 @@ type channelMapping struct {
 }
 
 type routerConfig struct {
-	EnableIndustryRouting bool                      `json:"enable_industry_routing"`
-	DefaultChannel        string                    `json:"default_channel"`
-	LogRoutingDecisions   bool                      `json:"log_routing_decisions"`
-	ChannelMappings       map[string]channelMapping `json:"channel_mappings"`
-	ChannelMappingsDaily  map[string]channelMapping `json:"channel_mappings_daily"`
-	ChannelMappingsWeekly map[string]channelMapping `json:"channel_mappings_weekly"`
-	ChannelMappingsHourly map[string]channelMapping `json:"channel_mappings_hourly"`
+	EnableIndustryRouting  bool                      `json:"enable_industry_routing"`
+	DefaultChannel         string                    `json:"default_channel"`
+	LogRoutingDecisions    bool                      `json:"log_routing_decisions"`
+	ChannelMappings        map[string]channelMapping `json:"channel_mappings"`
+	ChannelMappingsDaily   map[string]channelMapping `json:"channel_mappings_daily"`
+	ChannelMappingsWeekly  map[string]channelMapping `json:"channel_mappings_weekly"`
+	ChannelMappingsMonthly map[string]channelMapping `json:"channel_mappings_monthly"`
+	ChannelMappingsHourly  map[string]channelMapping `json:"channel_mappings_hourly"`
 }
 
 // NewRouter creates a Router, loading config from app_documents and stock
@@ -283,6 +284,9 @@ func (r *Router) fetchConfig(ctx context.Context) (routerConfig, error) {
 	if cfg.ChannelMappingsWeekly == nil {
 		cfg.ChannelMappingsWeekly = inheritMappings(cfg.ChannelMappings, "weekly")
 	}
+	if cfg.ChannelMappingsMonthly == nil {
+		cfg.ChannelMappingsMonthly = inheritMappings(cfg.ChannelMappings, "monthly")
+	}
 	if cfg.ChannelMappingsHourly == nil {
 		cfg.ChannelMappingsHourly = inheritMappings(cfg.ChannelMappings, "hourly")
 	}
@@ -327,6 +331,10 @@ func (r *Router) getMappingForTimeframe(normalizedTF string) map[string]channelM
 		if len(r.config.ChannelMappingsWeekly) > 0 {
 			return r.config.ChannelMappingsWeekly
 		}
+	case "monthly":
+		if len(r.config.ChannelMappingsMonthly) > 0 {
+			return r.config.ChannelMappingsMonthly
+		}
 	case "hourly":
 		if len(r.config.ChannelMappingsHourly) > 0 {
 			return r.config.ChannelMappingsHourly
@@ -361,7 +369,7 @@ func (r *Router) getChannelInfo(channelName, normalizedTF string) (string, strin
 
 func defaultConfig() routerConfig {
 	return routerConfig{
-		DefaultChannel:       "General",
+		DefaultChannel:        "General",
 		EnableIndustryRouting: false,
 		ChannelMappings: map[string]channelMapping{
 			"General": {
@@ -391,6 +399,8 @@ func normalizeTimeframe(tf string) string {
 	switch strings.ToLower(strings.TrimSpace(tf)) {
 	case "1wk", "1w", "weekly", "week":
 		return "weekly"
+	case "1mo", "1m", "monthly", "month":
+		return "monthly"
 	case "1h", "1hr", "hourly", "hour":
 		return "hourly"
 	default:

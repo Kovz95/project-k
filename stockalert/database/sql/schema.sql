@@ -53,6 +53,22 @@ CREATE INDEX IF NOT EXISTS idx_weekly_prices_ticker_week
     ON weekly_prices (ticker, week_ending DESC);
 
 
+CREATE TABLE IF NOT EXISTS monthly_prices (
+    ticker          TEXT        NOT NULL,
+    month_ending    DATE        NOT NULL,
+    open            DOUBLE PRECISION,
+    high            DOUBLE PRECISION,
+    low             DOUBLE PRECISION,
+    close           DOUBLE PRECISION NOT NULL,
+    volume          BIGINT,
+    updated_at      TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (ticker, month_ending)
+);
+
+CREATE INDEX IF NOT EXISTS idx_monthly_prices_ticker_month
+    ON monthly_prices (ticker, month_ending DESC);
+
+
 CREATE TABLE IF NOT EXISTS ticker_metadata (
     ticker          TEXT PRIMARY KEY,
     first_date      DATE,

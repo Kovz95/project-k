@@ -25,6 +25,7 @@ const (
 	PriceService_LoadPriceData_FullMethodName        = "/stockalert.price.v1.PriceService/LoadPriceData"
 	PriceService_ScanStaleDaily_FullMethodName       = "/stockalert.price.v1.PriceService/ScanStaleDaily"
 	PriceService_ScanStaleWeekly_FullMethodName      = "/stockalert.price.v1.PriceService/ScanStaleWeekly"
+	PriceService_ScanStaleMonthly_FullMethodName     = "/stockalert.price.v1.PriceService/ScanStaleMonthly"
 	PriceService_ScanStaleHourly_FullMethodName      = "/stockalert.price.v1.PriceService/ScanStaleHourly"
 	PriceService_GetHourlyDataQuality_FullMethodName = "/stockalert.price.v1.PriceService/GetHourlyDataQuality"
 	PriceService_RunScan_FullMethodName              = "/stockalert.price.v1.PriceService/RunScan"
@@ -46,6 +47,7 @@ type PriceServiceClient interface {
 	LoadPriceData(ctx context.Context, in *LoadPriceDataRequest, opts ...grpc.CallOption) (*LoadPriceDataResponse, error)
 	ScanStaleDaily(ctx context.Context, in *ScanStaleDailyRequest, opts ...grpc.CallOption) (*ScanStaleDailyResponse, error)
 	ScanStaleWeekly(ctx context.Context, in *ScanStaleWeeklyRequest, opts ...grpc.CallOption) (*ScanStaleWeeklyResponse, error)
+	ScanStaleMonthly(ctx context.Context, in *ScanStaleMonthlyRequest, opts ...grpc.CallOption) (*ScanStaleMonthlyResponse, error)
 	ScanStaleHourly(ctx context.Context, in *ScanStaleHourlyRequest, opts ...grpc.CallOption) (*ScanStaleHourlyResponse, error)
 	GetHourlyDataQuality(ctx context.Context, in *GetHourlyDataQualityRequest, opts ...grpc.CallOption) (*GetHourlyDataQualityResponse, error)
 	RunScan(ctx context.Context, in *RunScanRequest, opts ...grpc.CallOption) (*RunScanResponse, error)
@@ -117,6 +119,16 @@ func (c *priceServiceClient) ScanStaleWeekly(ctx context.Context, in *ScanStaleW
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ScanStaleWeeklyResponse)
 	err := c.cc.Invoke(ctx, PriceService_ScanStaleWeekly_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *priceServiceClient) ScanStaleMonthly(ctx context.Context, in *ScanStaleMonthlyRequest, opts ...grpc.CallOption) (*ScanStaleMonthlyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ScanStaleMonthlyResponse)
+	err := c.cc.Invoke(ctx, PriceService_ScanStaleMonthly_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -214,6 +226,7 @@ type PriceServiceServer interface {
 	LoadPriceData(context.Context, *LoadPriceDataRequest) (*LoadPriceDataResponse, error)
 	ScanStaleDaily(context.Context, *ScanStaleDailyRequest) (*ScanStaleDailyResponse, error)
 	ScanStaleWeekly(context.Context, *ScanStaleWeeklyRequest) (*ScanStaleWeeklyResponse, error)
+	ScanStaleMonthly(context.Context, *ScanStaleMonthlyRequest) (*ScanStaleMonthlyResponse, error)
 	ScanStaleHourly(context.Context, *ScanStaleHourlyRequest) (*ScanStaleHourlyResponse, error)
 	GetHourlyDataQuality(context.Context, *GetHourlyDataQualityRequest) (*GetHourlyDataQualityResponse, error)
 	RunScan(context.Context, *RunScanRequest) (*RunScanResponse, error)
@@ -248,6 +261,9 @@ func (UnimplementedPriceServiceServer) ScanStaleDaily(context.Context, *ScanStal
 }
 func (UnimplementedPriceServiceServer) ScanStaleWeekly(context.Context, *ScanStaleWeeklyRequest) (*ScanStaleWeeklyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ScanStaleWeekly not implemented")
+}
+func (UnimplementedPriceServiceServer) ScanStaleMonthly(context.Context, *ScanStaleMonthlyRequest) (*ScanStaleMonthlyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ScanStaleMonthly not implemented")
 }
 func (UnimplementedPriceServiceServer) ScanStaleHourly(context.Context, *ScanStaleHourlyRequest) (*ScanStaleHourlyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ScanStaleHourly not implemented")
@@ -395,6 +411,24 @@ func _PriceService_ScanStaleWeekly_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PriceServiceServer).ScanStaleWeekly(ctx, req.(*ScanStaleWeeklyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PriceService_ScanStaleMonthly_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ScanStaleMonthlyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PriceServiceServer).ScanStaleMonthly(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PriceService_ScanStaleMonthly_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PriceServiceServer).ScanStaleMonthly(ctx, req.(*ScanStaleMonthlyRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -548,6 +582,10 @@ var PriceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ScanStaleWeekly",
 			Handler:    _PriceService_ScanStaleWeekly_Handler,
+		},
+		{
+			MethodName: "ScanStaleMonthly",
+			Handler:    _PriceService_ScanStaleMonthly_Handler,
 		},
 		{
 			MethodName: "ScanStaleHourly",

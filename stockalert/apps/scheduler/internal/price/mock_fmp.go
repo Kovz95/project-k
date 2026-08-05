@@ -2,8 +2,8 @@ package price
 
 // MockFMP returns fixed data for integration tests.
 type MockFMP struct {
-	Daily  map[string][]DailyRow   // ticker -> rows
-	Hourly map[string][]HourlyRow  // ticker -> rows
+	Daily  map[string][]DailyRow  // ticker -> rows
+	Hourly map[string][]HourlyRow // ticker -> rows
 }
 
 // FetchDaily returns mock daily rows for the ticker, or nil if not set.

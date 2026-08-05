@@ -247,11 +247,13 @@ func (e *Evaluator) EvaluateAlertMixed(
 	return false, nil
 }
 
-// NormalizeTimeframe normalizes timeframe strings to one of: "daily", "weekly", "hourly".
+// NormalizeTimeframe normalizes timeframe strings to one of: "daily", "weekly", "monthly", "hourly".
 func NormalizeTimeframe(tf string) string {
 	switch strings.ToLower(strings.TrimSpace(tf)) {
 	case "1wk", "1w", "weekly", "week":
 		return "weekly"
+	case "1mo", "1m", "monthly", "month":
+		return "monthly"
 	case "1h", "1hr", "hourly", "hour":
 		return "hourly"
 	default:
@@ -265,6 +267,8 @@ func TimeframeQueryVariants(jobTimeframe string) []string {
 	switch strings.ToLower(strings.TrimSpace(jobTimeframe)) {
 	case "weekly", "1wk", "1w":
 		return []string{"weekly", "1wk", "1w"}
+	case "monthly", "1mo", "1m":
+		return []string{"monthly", "1mo", "1m"}
 	case "hourly", "1h", "1hr":
 		return []string{"hourly", "1h", "1hr"}
 	default:

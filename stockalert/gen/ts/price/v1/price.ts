@@ -17,6 +17,7 @@ export enum Timeframe {
   TIMEFRAME_HOURLY = 1,
   TIMEFRAME_DAILY = 2,
   TIMEFRAME_WEEKLY = 3,
+  TIMEFRAME_MONTHLY = 4,
   UNRECOGNIZED = -1,
 }
 
@@ -34,6 +35,9 @@ export function timeframeFromJSON(object: any): Timeframe {
     case 3:
     case "TIMEFRAME_WEEKLY":
       return Timeframe.TIMEFRAME_WEEKLY;
+    case 4:
+    case "TIMEFRAME_MONTHLY":
+      return Timeframe.TIMEFRAME_MONTHLY;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -51,6 +55,8 @@ export function timeframeToJSON(object: Timeframe): string {
       return "TIMEFRAME_DAILY";
     case Timeframe.TIMEFRAME_WEEKLY:
       return "TIMEFRAME_WEEKLY";
+    case Timeframe.TIMEFRAME_MONTHLY:
+      return "TIMEFRAME_MONTHLY";
     case Timeframe.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
@@ -171,6 +177,10 @@ export interface DatabaseStats {
   dailyMax?: Date | undefined;
   weeklyMin?: Date | undefined;
   weeklyMax?: Date | undefined;
+  monthlyRecords: number;
+  monthlyTickers: number;
+  monthlyMin?: Date | undefined;
+  monthlyMax?: Date | undefined;
 }
 
 export interface GetDatabaseStatsRequest {
@@ -235,6 +245,15 @@ export interface ScanStaleWeeklyRequest {
 }
 
 export interface ScanStaleWeeklyResponse {
+  rows: StaleTickerRow[];
+}
+
+/** ScanStaleMonthly: tickers where last month_ending < expected month-end. */
+export interface ScanStaleMonthlyRequest {
+  limit: number;
+}
+
+export interface ScanStaleMonthlyResponse {
   rows: StaleTickerRow[];
 }
 
@@ -424,6 +443,7 @@ export interface TickerDeletionCounts {
   alertsRatio: number;
   alertAudits: number;
   portfolioStocks: number;
+  monthlyPrices: number;
 }
 
 export interface PreviewDeleteTickerRequest {
@@ -1296,6 +1316,10 @@ function createBaseDatabaseStats(): DatabaseStats {
     dailyMax: undefined,
     weeklyMin: undefined,
     weeklyMax: undefined,
+    monthlyRecords: 0,
+    monthlyTickers: 0,
+    monthlyMin: undefined,
+    monthlyMax: undefined,
   };
 }
 
@@ -1336,6 +1360,18 @@ export const DatabaseStats: MessageFns<DatabaseStats> = {
     }
     if (message.weeklyMax !== undefined) {
       Timestamp.encode(toTimestamp(message.weeklyMax), writer.uint32(98).fork()).join();
+    }
+    if (message.monthlyRecords !== 0) {
+      writer.uint32(104).int64(message.monthlyRecords);
+    }
+    if (message.monthlyTickers !== 0) {
+      writer.uint32(112).int32(message.monthlyTickers);
+    }
+    if (message.monthlyMin !== undefined) {
+      Timestamp.encode(toTimestamp(message.monthlyMin), writer.uint32(122).fork()).join();
+    }
+    if (message.monthlyMax !== undefined) {
+      Timestamp.encode(toTimestamp(message.monthlyMax), writer.uint32(130).fork()).join();
     }
     return writer;
   },
@@ -1443,6 +1479,38 @@ export const DatabaseStats: MessageFns<DatabaseStats> = {
           message.weeklyMax = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
           continue;
         }
+        case 13: {
+          if (tag !== 104) {
+            break;
+          }
+
+          message.monthlyRecords = longToNumber(reader.int64());
+          continue;
+        }
+        case 14: {
+          if (tag !== 112) {
+            break;
+          }
+
+          message.monthlyTickers = reader.int32();
+          continue;
+        }
+        case 15: {
+          if (tag !== 122) {
+            break;
+          }
+
+          message.monthlyMin = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 16: {
+          if (tag !== 130) {
+            break;
+          }
+
+          message.monthlyMax = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1514,6 +1582,26 @@ export const DatabaseStats: MessageFns<DatabaseStats> = {
         : isSet(object.weekly_max)
         ? fromJsonTimestamp(object.weekly_max)
         : undefined,
+      monthlyRecords: isSet(object.monthlyRecords)
+        ? globalThis.Number(object.monthlyRecords)
+        : isSet(object.monthly_records)
+        ? globalThis.Number(object.monthly_records)
+        : 0,
+      monthlyTickers: isSet(object.monthlyTickers)
+        ? globalThis.Number(object.monthlyTickers)
+        : isSet(object.monthly_tickers)
+        ? globalThis.Number(object.monthly_tickers)
+        : 0,
+      monthlyMin: isSet(object.monthlyMin)
+        ? fromJsonTimestamp(object.monthlyMin)
+        : isSet(object.monthly_min)
+        ? fromJsonTimestamp(object.monthly_min)
+        : undefined,
+      monthlyMax: isSet(object.monthlyMax)
+        ? fromJsonTimestamp(object.monthlyMax)
+        : isSet(object.monthly_max)
+        ? fromJsonTimestamp(object.monthly_max)
+        : undefined,
     };
   },
 
@@ -1555,6 +1643,18 @@ export const DatabaseStats: MessageFns<DatabaseStats> = {
     if (message.weeklyMax !== undefined) {
       obj.weeklyMax = message.weeklyMax.toISOString();
     }
+    if (message.monthlyRecords !== 0) {
+      obj.monthlyRecords = Math.round(message.monthlyRecords);
+    }
+    if (message.monthlyTickers !== 0) {
+      obj.monthlyTickers = Math.round(message.monthlyTickers);
+    }
+    if (message.monthlyMin !== undefined) {
+      obj.monthlyMin = message.monthlyMin.toISOString();
+    }
+    if (message.monthlyMax !== undefined) {
+      obj.monthlyMax = message.monthlyMax.toISOString();
+    }
     return obj;
   },
 
@@ -1575,6 +1675,10 @@ export const DatabaseStats: MessageFns<DatabaseStats> = {
     message.dailyMax = object.dailyMax ?? undefined;
     message.weeklyMin = object.weeklyMin ?? undefined;
     message.weeklyMax = object.weeklyMax ?? undefined;
+    message.monthlyRecords = object.monthlyRecords ?? 0;
+    message.monthlyTickers = object.monthlyTickers ?? 0;
+    message.monthlyMin = object.monthlyMin ?? undefined;
+    message.monthlyMax = object.monthlyMax ?? undefined;
     return message;
   },
 };
@@ -2419,6 +2523,124 @@ export const ScanStaleWeeklyResponse: MessageFns<ScanStaleWeeklyResponse> = {
   },
   fromPartial<I extends Exact<DeepPartial<ScanStaleWeeklyResponse>, I>>(object: I): ScanStaleWeeklyResponse {
     const message = createBaseScanStaleWeeklyResponse();
+    message.rows = object.rows?.map((e) => StaleTickerRow.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseScanStaleMonthlyRequest(): ScanStaleMonthlyRequest {
+  return { limit: 0 };
+}
+
+export const ScanStaleMonthlyRequest: MessageFns<ScanStaleMonthlyRequest> = {
+  encode(message: ScanStaleMonthlyRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.limit !== 0) {
+      writer.uint32(8).int32(message.limit);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScanStaleMonthlyRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScanStaleMonthlyRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.limit = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScanStaleMonthlyRequest {
+    return { limit: isSet(object.limit) ? globalThis.Number(object.limit) : 0 };
+  },
+
+  toJSON(message: ScanStaleMonthlyRequest): unknown {
+    const obj: any = {};
+    if (message.limit !== 0) {
+      obj.limit = Math.round(message.limit);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScanStaleMonthlyRequest>, I>>(base?: I): ScanStaleMonthlyRequest {
+    return ScanStaleMonthlyRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScanStaleMonthlyRequest>, I>>(object: I): ScanStaleMonthlyRequest {
+    const message = createBaseScanStaleMonthlyRequest();
+    message.limit = object.limit ?? 0;
+    return message;
+  },
+};
+
+function createBaseScanStaleMonthlyResponse(): ScanStaleMonthlyResponse {
+  return { rows: [] };
+}
+
+export const ScanStaleMonthlyResponse: MessageFns<ScanStaleMonthlyResponse> = {
+  encode(message: ScanStaleMonthlyResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.rows) {
+      StaleTickerRow.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScanStaleMonthlyResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScanStaleMonthlyResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.rows.push(StaleTickerRow.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScanStaleMonthlyResponse {
+    return {
+      rows: globalThis.Array.isArray(object?.rows) ? object.rows.map((e: any) => StaleTickerRow.fromJSON(e)) : [],
+    };
+  },
+
+  toJSON(message: ScanStaleMonthlyResponse): unknown {
+    const obj: any = {};
+    if (message.rows?.length) {
+      obj.rows = message.rows.map((e) => StaleTickerRow.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScanStaleMonthlyResponse>, I>>(base?: I): ScanStaleMonthlyResponse {
+    return ScanStaleMonthlyResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScanStaleMonthlyResponse>, I>>(object: I): ScanStaleMonthlyResponse {
+    const message = createBaseScanStaleMonthlyResponse();
     message.rows = object.rows?.map((e) => StaleTickerRow.fromPartial(e)) || [];
     return message;
   },
@@ -4542,6 +4764,7 @@ function createBaseTickerDeletionCounts(): TickerDeletionCounts {
     alertsRatio: 0,
     alertAudits: 0,
     portfolioStocks: 0,
+    monthlyPrices: 0,
   };
 }
 
@@ -4582,6 +4805,9 @@ export const TickerDeletionCounts: MessageFns<TickerDeletionCounts> = {
     }
     if (message.portfolioStocks !== 0) {
       writer.uint32(96).int64(message.portfolioStocks);
+    }
+    if (message.monthlyPrices !== 0) {
+      writer.uint32(104).int64(message.monthlyPrices);
     }
     return writer;
   },
@@ -4689,6 +4915,14 @@ export const TickerDeletionCounts: MessageFns<TickerDeletionCounts> = {
           message.portfolioStocks = longToNumber(reader.int64());
           continue;
         }
+        case 13: {
+          if (tag !== 104) {
+            break;
+          }
+
+          message.monthlyPrices = longToNumber(reader.int64());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4760,6 +4994,11 @@ export const TickerDeletionCounts: MessageFns<TickerDeletionCounts> = {
         : isSet(object.portfolio_stocks)
         ? globalThis.Number(object.portfolio_stocks)
         : 0,
+      monthlyPrices: isSet(object.monthlyPrices)
+        ? globalThis.Number(object.monthlyPrices)
+        : isSet(object.monthly_prices)
+        ? globalThis.Number(object.monthly_prices)
+        : 0,
     };
   },
 
@@ -4801,6 +5040,9 @@ export const TickerDeletionCounts: MessageFns<TickerDeletionCounts> = {
     if (message.portfolioStocks !== 0) {
       obj.portfolioStocks = Math.round(message.portfolioStocks);
     }
+    if (message.monthlyPrices !== 0) {
+      obj.monthlyPrices = Math.round(message.monthlyPrices);
+    }
     return obj;
   },
 
@@ -4821,6 +5063,7 @@ export const TickerDeletionCounts: MessageFns<TickerDeletionCounts> = {
     message.alertsRatio = object.alertsRatio ?? 0;
     message.alertAudits = object.alertAudits ?? 0;
     message.portfolioStocks = object.portfolioStocks ?? 0;
+    message.monthlyPrices = object.monthlyPrices ?? 0;
     return message;
   },
 };
@@ -5203,6 +5446,14 @@ export const PriceServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    scanStaleMonthly: {
+      name: "ScanStaleMonthly",
+      requestType: ScanStaleMonthlyRequest,
+      requestStream: false,
+      responseType: ScanStaleMonthlyResponse,
+      responseStream: false,
+      options: {},
+    },
     scanStaleHourly: {
       name: "ScanStaleHourly",
       requestType: ScanStaleHourlyRequest,
@@ -5287,6 +5538,10 @@ export interface PriceServiceImplementation<CallContextExt = {}> {
     request: ScanStaleWeeklyRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<ScanStaleWeeklyResponse>>;
+  scanStaleMonthly(
+    request: ScanStaleMonthlyRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<ScanStaleMonthlyResponse>>;
   scanStaleHourly(
     request: ScanStaleHourlyRequest,
     context: CallContext & CallContextExt,
@@ -5339,6 +5594,10 @@ export interface PriceServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<ScanStaleWeeklyRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<ScanStaleWeeklyResponse>;
+  scanStaleMonthly(
+    request: DeepPartial<ScanStaleMonthlyRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<ScanStaleMonthlyResponse>;
   scanStaleHourly(
     request: DeepPartial<ScanStaleHourlyRequest>,
     options?: CallOptions & CallOptionsExt,

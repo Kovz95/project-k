@@ -208,3 +208,65 @@ export async function sendWeeklyTestMessage(channelName: string): Promise<{
     errorMessage: res.errorMessage || undefined,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Monthly Discord (same shape as hourly)
+// ---------------------------------------------------------------------------
+
+export async function getMonthlyDiscordConfig(): Promise<HourlyDiscordConfig> {
+  const res = await discordClient.getMonthlyDiscordConfig({});
+  return {
+    enableIndustryRouting: res.enableIndustryRouting,
+    logRoutingDecisions: res.logRoutingDecisions,
+    channels: res.channels ?? [],
+    configuredCount: res.configuredCount ?? 0,
+    totalCount: res.totalCount ?? 0,
+  };
+}
+
+export async function copyBaseToMonthly(): Promise<{
+  success: boolean;
+  errorMessage?: string;
+}> {
+  const res = await discordClient.copyBaseToMonthly({});
+  return {
+    success: res.success,
+    errorMessage: res.errorMessage || undefined,
+  };
+}
+
+export async function updateMonthlyChannelWebhook(
+  channelName: string,
+  webhookUrl: string
+): Promise<{ success: boolean; errorMessage?: string }> {
+  const res = await discordClient.updateMonthlyChannelWebhook({
+    channelName,
+    webhookUrl,
+  });
+  return {
+    success: res.success,
+    errorMessage: res.errorMessage || undefined,
+  };
+}
+
+export async function resolveMonthlyChannelForTicker(
+  ticker: string
+): Promise<ResolveHourlyResult> {
+  const res = await discordClient.resolveMonthlyChannelForTicker({ ticker });
+  return {
+    economy: res.economy ?? "",
+    hourlyChannelName: res.hourlyChannelName ?? "",
+    webhookConfigured: res.webhookConfigured ?? false,
+  };
+}
+
+export async function sendMonthlyTestMessage(channelName: string): Promise<{
+  success: boolean;
+  errorMessage?: string;
+}> {
+  const res = await discordClient.sendMonthlyTestMessage({ channelName });
+  return {
+    success: res.success,
+    errorMessage: res.errorMessage || undefined,
+  };
+}

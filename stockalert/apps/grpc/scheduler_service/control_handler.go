@@ -26,6 +26,8 @@ func taskName(timeframe string) string {
 	switch timeframe {
 	case "weekly":
 		return "task:weekly"
+	case "monthly":
+		return "task:monthly"
 	case "hourly":
 		return "task:hourly"
 	default:
@@ -37,9 +39,10 @@ func taskName(timeframe string) string {
 // (QueueHourly/QueueDaily/QueueWeekly) exactly — the worker only processes
 // these queues, so a mismatch means tasks silently never run.
 const (
-	queueHourly = "hourly"
-	queueDaily  = "daily"
-	queueWeekly = "weekly"
+	queueHourly  = "hourly"
+	queueDaily   = "daily"
+	queueWeekly  = "weekly"
+	queueMonthly = "monthly"
 )
 
 // queueName returns the Asynq queue for the given timeframe (mirrors taskName).
@@ -47,6 +50,8 @@ func queueName(timeframe string) string {
 	switch timeframe {
 	case "weekly":
 		return queueWeekly
+	case "monthly":
+		return queueMonthly
 	case "hourly":
 		return queueHourly
 	default:
@@ -60,11 +65,11 @@ func queueName(timeframe string) string {
 func cadenceQueues(cadence string) ([]string, error) {
 	switch cadence {
 	case "":
-		return []string{queueHourly, queueDaily, queueWeekly}, nil
-	case "hourly", "daily", "weekly":
+		return []string{queueHourly, queueDaily, queueWeekly, queueMonthly}, nil
+	case "hourly", "daily", "weekly", "monthly":
 		return []string{queueName(cadence)}, nil
 	default:
-		return nil, fmt.Errorf("invalid cadence %q (want hourly, daily, weekly, or empty)", cadence)
+		return nil, fmt.Errorf("invalid cadence %q (want hourly, daily, weekly, monthly, or empty)", cadence)
 	}
 }
 
@@ -231,6 +236,7 @@ func isUniqueConflict(err error) bool {
 func enqueueScheduleAll(ctx context.Context, client *asynq.Client, logger *slog.Logger, cadence string) int {
 	wantDaily := cadence == "" || cadence == "daily"
 	wantWeekly := cadence == "" || cadence == "weekly"
+	wantMonthly := cadence == "" || cadence == "monthly"
 	wantHourly := cadence == "" || cadence == "hourly"
 
 	now := time.Now().UTC()
@@ -251,6 +257,21 @@ func enqueueScheduleAll(ctx context.Context, client *asynq.Client, logger *slog.
 					logger.Debug("enqueueScheduleAll: daily skipped (already enqueued)", "exchange", exchange)
 				} else {
 					logger.Warn("enqueueScheduleAll: daily failed", "exchange", exchange, "error", err)
+				}
+			} else {
+				enqueued++
+			}
+		}
+
+		if wantMonthly && calendar.IsLastTradingDayOfMonth(exchange, nextDaily) {
+			payloadMonthly, _ := json.Marshal(taskPayload{Exchange: exchange, Timeframe: "monthly"})
+			taskMonthly := asynq.NewTask(taskName("monthly"), payloadMonthly)
+			_, err := client.EnqueueContext(ctx, taskMonthly, asynq.ProcessAt(nextDaily), asynq.Unique(enqueueDailyUnique), asynq.Queue(queueMonthly))
+			if err != nil {
+				if isUniqueConflict(err) {
+					logger.Debug("enqueueScheduleAll: monthly skipped (already enqueued)", "exchange", exchange)
+				} else {
+					logger.Warn("enqueueScheduleAll: monthly failed", "exchange", exchange, "error", err)
 				}
 			} else {
 				enqueued++

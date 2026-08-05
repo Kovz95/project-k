@@ -77,6 +77,7 @@ export interface GetSchedulerStatusResponse {
   hourlyPaused: boolean;
   dailyPaused: boolean;
   weeklyPaused: boolean;
+  monthlyPaused: boolean;
 }
 
 export interface GetExchangeScheduleRequest {
@@ -705,6 +706,7 @@ function createBaseGetSchedulerStatusResponse(): GetSchedulerStatusResponse {
     hourlyPaused: false,
     dailyPaused: false,
     weeklyPaused: false,
+    monthlyPaused: false,
   };
 }
 
@@ -748,6 +750,9 @@ export const GetSchedulerStatusResponse: MessageFns<GetSchedulerStatusResponse> 
     }
     if (message.weeklyPaused !== false) {
       writer.uint32(104).bool(message.weeklyPaused);
+    }
+    if (message.monthlyPaused !== false) {
+      writer.uint32(112).bool(message.monthlyPaused);
     }
     return writer;
   },
@@ -863,6 +868,14 @@ export const GetSchedulerStatusResponse: MessageFns<GetSchedulerStatusResponse> 
           message.weeklyPaused = reader.bool();
           continue;
         }
+        case 14: {
+          if (tag !== 112) {
+            break;
+          }
+
+          message.monthlyPaused = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -931,6 +944,11 @@ export const GetSchedulerStatusResponse: MessageFns<GetSchedulerStatusResponse> 
         : isSet(object.weekly_paused)
         ? globalThis.Boolean(object.weekly_paused)
         : false,
+      monthlyPaused: isSet(object.monthlyPaused)
+        ? globalThis.Boolean(object.monthlyPaused)
+        : isSet(object.monthly_paused)
+        ? globalThis.Boolean(object.monthly_paused)
+        : false,
     };
   },
 
@@ -975,6 +993,9 @@ export const GetSchedulerStatusResponse: MessageFns<GetSchedulerStatusResponse> 
     if (message.weeklyPaused !== false) {
       obj.weeklyPaused = message.weeklyPaused;
     }
+    if (message.monthlyPaused !== false) {
+      obj.monthlyPaused = message.monthlyPaused;
+    }
     return obj;
   },
 
@@ -1004,6 +1025,7 @@ export const GetSchedulerStatusResponse: MessageFns<GetSchedulerStatusResponse> 
     message.hourlyPaused = object.hourlyPaused ?? false;
     message.dailyPaused = object.dailyPaused ?? false;
     message.weeklyPaused = object.weeklyPaused ?? false;
+    message.monthlyPaused = object.monthlyPaused ?? false;
     return message;
   },
 };

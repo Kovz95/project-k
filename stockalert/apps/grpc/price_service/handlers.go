@@ -153,6 +153,17 @@ func (s *Server) GetDatabaseStats(ctx context.Context, req *pricev1.GetDatabaseS
 		}
 	}
 
+	if row, err := q.GetMonthlyStats(ctx); err == nil {
+		stats.MonthlyRecords = row.RecordCount
+		stats.MonthlyTickers = row.TickerCount
+		if row.MinDate.Valid {
+			stats.MonthlyMin = timestamppb.New(dateToTime(row.MinDate))
+		}
+		if row.MaxDate.Valid {
+			stats.MonthlyMax = timestamppb.New(dateToTime(row.MaxDate))
+		}
+	}
+
 	return &pricev1.GetDatabaseStatsResponse{Stats: stats}, nil
 }
 
@@ -216,6 +227,20 @@ func (s *Server) LoadPriceData(ctx context.Context, req *pricev1.LoadPriceDataRe
 			return nil, status.Errorf(codes.Internal, "failed to list weekly prices: %v", err)
 		}
 		return &pricev1.LoadPriceDataResponse{Rows: weeklyRowsToProto(rows)}, nil
+
+	case pricev1.Timeframe_TIMEFRAME_MONTHLY:
+		startDate, endDate := timestampsToDates(req.StartDate, req.EndDate)
+		rows, err := q.ListMonthlyPrices(ctx, db.ListMonthlyPricesParams{
+			Tickers:   req.Tickers,
+			StartDate: startDate,
+			EndDate:   endDate,
+			DayFilter: dayFilter,
+			LimitRows: req.MaxRows,
+		})
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "failed to list monthly prices: %v", err)
+		}
+		return &pricev1.LoadPriceDataResponse{Rows: monthlyRowsToProto(rows)}, nil
 
 	default:
 		return nil, status.Errorf(codes.InvalidArgument, "unsupported timeframe: %v", req.Timeframe)
@@ -331,6 +356,26 @@ func weeklyRowsToProto(rows []db.ListWeeklyPricesRow) []*pricev1.PriceRow {
 	return out
 }
 
+func monthlyRowsToProto(rows []db.ListMonthlyPricesRow) []*pricev1.PriceRow {
+	out := make([]*pricev1.PriceRow, 0, len(rows))
+	for _, r := range rows {
+		var t *timestamppb.Timestamp
+		if r.MonthEnding.Valid {
+			t = timestamppb.New(dateToTime(r.MonthEnding))
+		}
+		out = append(out, &pricev1.PriceRow{
+			Ticker: r.Ticker,
+			Time:   t,
+			Open:   pgFloat64(r.Open),
+			High:   pgFloat64(r.High),
+			Low:    pgFloat64(r.Low),
+			Close:  r.Close,
+			Volume: pgInt64(r.Volume),
+		})
+	}
+	return out
+}
+
 func pgFloat64(f pgtype.Float8) float64 {
 	if !f.Valid {
 		return 0
@@ -424,6 +469,43 @@ func (s *Server) ScanStaleWeekly(ctx context.Context, req *pricev1.ScanStaleWeek
 		})
 	}
 	return &pricev1.ScanStaleWeeklyResponse{Rows: out}, nil
+}
+
+func (s *Server) ScanStaleMonthly(ctx context.Context, req *pricev1.ScanStaleMonthlyRequest) (*pricev1.ScanStaleMonthlyResponse, error) {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to acquire connection: %v", err)
+	}
+	defer conn.Release()
+
+	expected := calendar.ExpectedLastMonthEnding(calendar.ExchangeNYSE, time.Now().UTC())
+	limit := req.Limit
+	if limit <= 0 {
+		limit = 10000
+	}
+	rows, err := db.New(conn).StaleMonthlyTickers(ctx, db.StaleMonthlyTickersParams{
+		ExpectedMonthEnding: pgtype.Date{Time: expected, Valid: true},
+		LimitRows:           limit,
+	})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to list stale monthly tickers: %v", err)
+	}
+
+	out := make([]*pricev1.StaleTickerRow, 0, len(rows))
+	for _, r := range rows {
+		var lastUpdate *timestamppb.Timestamp
+		if r.LastDate.Valid {
+			lastUpdate = timestamppb.New(dateToTime(r.LastDate))
+		}
+		out = append(out, &pricev1.StaleTickerRow{
+			Ticker:      r.Ticker,
+			LastUpdate:  lastUpdate,
+			DaysOld:     r.DaysOld,
+			CompanyName: pgTextString(r.Name),
+			Exchange:    pgTextString(r.Exchange),
+		})
+	}
+	return &pricev1.ScanStaleMonthlyResponse{Rows: out}, nil
 }
 
 func (s *Server) ScanStaleHourly(ctx context.Context, req *pricev1.ScanStaleHourlyRequest) (*pricev1.ScanStaleHourlyResponse, error) {
@@ -622,6 +704,8 @@ func timeframeToString(tf pricev1.Timeframe) string {
 		return "daily"
 	case pricev1.Timeframe_TIMEFRAME_WEEKLY:
 		return "weekly"
+	case pricev1.Timeframe_TIMEFRAME_MONTHLY:
+		return "monthly"
 	default:
 		return ""
 	}

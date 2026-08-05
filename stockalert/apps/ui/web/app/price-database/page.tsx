@@ -99,6 +99,8 @@ function timeframeToEnum(k: TimeframeKind): number {
       return Timeframe.DAILY;
     case "weekly":
       return Timeframe.WEEKLY;
+    case "monthly":
+      return Timeframe.MONTHLY;
   }
 }
 
@@ -141,6 +143,9 @@ function PriceDatabaseMain() {
       weekly:
         updateMutation.isPending &&
         updateMutation.variables?.timeframe === Timeframe.WEEKLY,
+      monthly:
+        updateMutation.isPending &&
+        updateMutation.variables?.timeframe === Timeframe.MONTHLY,
     }),
     [
       updateMutation.isPending,

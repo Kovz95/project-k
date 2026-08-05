@@ -62,6 +62,7 @@ message GetSchedulerStatusResponse {
   bool hourly_paused = 11;
   bool daily_paused = 12;
   bool weekly_paused = 13;
+  bool monthly_paused = 14;
 }
 
 // ---------------------------------------------------------------------------

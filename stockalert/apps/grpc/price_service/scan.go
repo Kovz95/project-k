@@ -20,14 +20,15 @@ import (
 )
 
 const (
-	scanLookbackDaysDaily  = 400  // ~280 trading days; supports SMA(200) + buffer
-	scanLookbackDaysWeekly = 2000 // ~285 weekly bars; supports SMA(200) weekly + buffer
-	scanLookbackDaysHourly = 90   // ~60 trading days x 6.5h ~= 390 hourly bars
-	scanMinBars            = 50
-	scanMaxConcurrency     = 20
-	scanMaxTickersCap      = 20000
-	scanMaxLookback        = 250
-	scanMaxTotalMatches    = 50000
+	scanLookbackDaysDaily   = 400   // ~280 trading days; supports SMA(200) + buffer
+	scanLookbackDaysWeekly  = 2000  // ~285 weekly bars; supports SMA(200) weekly + buffer
+	scanLookbackDaysMonthly = 11000 // ~30 years of months; whatever monthly history exists
+	scanLookbackDaysHourly  = 90    // ~60 trading days x 6.5h ~= 390 hourly bars
+	scanMinBars             = 50
+	scanMaxConcurrency      = 20
+	scanMaxTickersCap       = 20000
+	scanMaxLookback         = 250
+	scanMaxTotalMatches     = 50000
 	// defaultIndicatorBars is the trailing window returned by GetIndicatorSeries
 	// when the request leaves max_bars unset (~3 trading years of daily bars).
 	defaultIndicatorBars = 750
@@ -306,6 +307,8 @@ func timeframeEnumToKey(timeframe pricev1.Timeframe) string {
 		return "hourly"
 	case pricev1.Timeframe_TIMEFRAME_WEEKLY:
 		return "weekly"
+	case pricev1.Timeframe_TIMEFRAME_MONTHLY:
+		return "monthly"
 	default:
 		return "daily"
 	}
@@ -508,6 +511,8 @@ func (s *Server) loadOHLCVForKey(ctx context.Context, q *db.Queries, ticker, tim
 		return s.loadHourlyOHLCV(ctx, q, ticker)
 	case "weekly":
 		return s.loadWeeklyOHLCV(ctx, q, ticker)
+	case "monthly":
+		return s.loadMonthlyOHLCV(ctx, q, ticker)
 	default:
 		return s.loadDailyOHLCV(ctx, q, ticker)
 	}
@@ -599,6 +604,30 @@ func (s *Server) loadWeeklyOHLCV(ctx context.Context, q *db.Queries, ticker stri
 	return rowsToOHLCVWeekly(filtered)
 }
 
+func (s *Server) loadMonthlyOHLCV(ctx context.Context, q *db.Queries, ticker string) *indicator.OHLCV {
+	since := time.Now().AddDate(0, 0, -scanLookbackDaysMonthly)
+	rows, err := q.GetMonthlyPricesBatch(ctx, db.GetMonthlyPricesBatchParams{
+		Tickers:   []string{ticker},
+		SinceDate: pgtype.Date{Time: since, Valid: true},
+	})
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	filtered := rows[:0]
+	for _, row := range rows {
+		if row.MonthEnding.Valid && row.MonthEnding.Time.After(today) {
+			continue
+		}
+		filtered = append(filtered, row)
+	}
+	if len(filtered) == 0 {
+		return nil
+	}
+	return rowsToOHLCVMonthly(filtered)
+}
+
 func rowsToOHLCVDaily(rows []db.GetDailyPricesBatchRow) *indicator.OHLCV {
 	n := len(rows)
 	ohlcv := &indicator.OHLCV{
@@ -663,6 +692,29 @@ func rowsToOHLCVWeekly(rows []db.GetWeeklyPricesBatchRow) *indicator.OHLCV {
 		ohlcv.Volume[i] = float64(row.Volume.Int64)
 		if row.WeekEnding.Valid {
 			ohlcv.Dates[i] = row.WeekEnding.Time.Format("2006-01-02")
+		}
+	}
+	return ohlcv
+}
+
+func rowsToOHLCVMonthly(rows []db.GetMonthlyPricesBatchRow) *indicator.OHLCV {
+	n := len(rows)
+	ohlcv := &indicator.OHLCV{
+		Open:   make([]float64, n),
+		High:   make([]float64, n),
+		Low:    make([]float64, n),
+		Close:  make([]float64, n),
+		Volume: make([]float64, n),
+		Dates:  make([]string, n),
+	}
+	for i, row := range rows {
+		ohlcv.Open[i] = row.Open.Float64
+		ohlcv.High[i] = row.High.Float64
+		ohlcv.Low[i] = row.Low.Float64
+		ohlcv.Close[i] = row.Close
+		ohlcv.Volume[i] = float64(row.Volume.Int64)
+		if row.MonthEnding.Valid {
+			ohlcv.Dates[i] = row.MonthEnding.Time.Format("2006-01-02")
 		}
 	}
 	return ohlcv

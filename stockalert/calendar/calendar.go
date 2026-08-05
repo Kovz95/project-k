@@ -443,6 +443,31 @@ func GetNextWeeklyRunTime(exchange string, ref time.Time) time.Time {
 	return run
 }
 
+// GetNextMonthlyRunTime returns the next monthly run time for the exchange: the
+// REAL session close + 40 min on the month's last trading day, in the exchange's
+// timezone.
+func GetNextMonthlyRunTime(exchange string, ref time.Time) time.Time {
+	loc, h, m, ok := closeLocation(exchange)
+	if !ok {
+		if _, exists := ExchangeSchedules[exchange]; !exists {
+			return ref.AddDate(0, 1, 0)
+		}
+		loc = eastern
+		h, m = GetExchangeCloseTime(exchange, ref)
+	}
+	local := ref.In(loc)
+	lastDay := lastTradingDayOfMonthFor(exchange, local)
+	ch, cm := closeHMForDate(exchange, lastDay, h, m)
+	run := dailyRunForLocalDay(loc, lastDay, ch, cm)
+	if !ref.Before(run) {
+		firstNext := time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, loc).AddDate(0, 1, 0)
+		lastDay = lastTradingDayOfMonthFor(exchange, firstNext)
+		ch, cm = closeHMForDate(exchange, lastDay, h, m)
+		run = dailyRunForLocalDay(loc, lastDay, ch, cm)
+	}
+	return run
+}
+
 // GetNextOpen returns the next regular-session open instant (UTC) strictly after
 // ref for the exchange, computed in the exchange's own timezone (DST-correct) and
 // skipping weekends and holidays. The session open is constant per exchange
@@ -525,4 +550,23 @@ func ExpectedLastWeekEnding(exchange string, now time.Time) time.Time {
 		friday = friday.AddDate(0, 0, -7)
 	}
 	return time.Date(friday.Year(), friday.Month(), friday.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+// ExpectedLastMonthEnding returns the calendar date (UTC midnight) of the most
+// recent completed month-ending (the month's last trading day) for the exchange.
+// After that day's close+40min we consider the month complete.
+func ExpectedLastMonthEnding(exchange string, now time.Time) time.Time {
+	if _, ok := ExchangeSchedules[exchange]; !ok {
+		return now.UTC().Truncate(24 * time.Hour)
+	}
+	refET := now.In(eastern)
+	lastDay := lastTradingDayOfMonthFor(exchange, refET)
+	hour, minute := GetExchangeCloseTime(exchange, lastDay)
+	closeET := time.Date(lastDay.Year(), lastDay.Month(), lastDay.Day(), hour, minute, 0, 0, eastern)
+	runET := closeET.Add(40 * time.Minute)
+	if refET.Before(runET) {
+		firstThis := time.Date(refET.Year(), refET.Month(), 1, 0, 0, 0, 0, eastern)
+		lastDay = lastTradingDayOfMonthFor(exchange, firstThis.AddDate(0, 0, -1))
+	}
+	return time.Date(lastDay.Year(), lastDay.Month(), lastDay.Day(), 0, 0, 0, 0, time.UTC)
 }
