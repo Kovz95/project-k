@@ -350,6 +350,37 @@ export interface RunScanResponse {
   errorMessage: string;
 }
 
+/**
+ * GetIndicatorSeriesRequest asks for a single ticker's bars plus the computed
+ * time series of every indicator referenced by the given scan conditions.
+ */
+export interface GetIndicatorSeriesRequest {
+  ticker: string;
+  timeframe: Timeframe;
+  /** serialized expression strings from the scan */
+  conditions: string[];
+  /** trailing window to return; 0 = server default */
+  maxBars: number;
+}
+
+/** IndicatorSeries is one bar-aligned indicator line. */
+export interface IndicatorSeries {
+  /** e.g. "rsi(14)", "sma(50)" */
+  label: string;
+  /** aligned to bars; NaN where un-computable */
+  values: number[];
+  /** "price" = overlay on candles, else an oscillator pane id */
+  pane: string;
+}
+
+export interface GetIndicatorSeriesResponse {
+  /** OHLCV the series were computed from (trailing window) */
+  bars: PriceRow[];
+  series: IndicatorSeries[];
+  /** set if the request failed */
+  errorMessage: string;
+}
+
 /** UpdatePricesRequest requests a price update for the given exchanges and optional tickers. */
 export interface UpdatePricesRequest {
   /** at least one required */
@@ -3903,6 +3934,322 @@ export const RunScanResponse: MessageFns<RunScanResponse> = {
   },
 };
 
+function createBaseGetIndicatorSeriesRequest(): GetIndicatorSeriesRequest {
+  return { ticker: "", timeframe: 0, conditions: [], maxBars: 0 };
+}
+
+export const GetIndicatorSeriesRequest: MessageFns<GetIndicatorSeriesRequest> = {
+  encode(message: GetIndicatorSeriesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    if (message.timeframe !== 0) {
+      writer.uint32(16).int32(message.timeframe);
+    }
+    for (const v of message.conditions) {
+      writer.uint32(26).string(v!);
+    }
+    if (message.maxBars !== 0) {
+      writer.uint32(32).int32(message.maxBars);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetIndicatorSeriesRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetIndicatorSeriesRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.timeframe = reader.int32() as any;
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.conditions.push(reader.string());
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.maxBars = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetIndicatorSeriesRequest {
+    return {
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      timeframe: isSet(object.timeframe) ? timeframeFromJSON(object.timeframe) : 0,
+      conditions: globalThis.Array.isArray(object?.conditions)
+        ? object.conditions.map((e: any) => globalThis.String(e))
+        : [],
+      maxBars: isSet(object.maxBars)
+        ? globalThis.Number(object.maxBars)
+        : isSet(object.max_bars)
+        ? globalThis.Number(object.max_bars)
+        : 0,
+    };
+  },
+
+  toJSON(message: GetIndicatorSeriesRequest): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.timeframe !== 0) {
+      obj.timeframe = timeframeToJSON(message.timeframe);
+    }
+    if (message.conditions?.length) {
+      obj.conditions = message.conditions;
+    }
+    if (message.maxBars !== 0) {
+      obj.maxBars = Math.round(message.maxBars);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetIndicatorSeriesRequest>, I>>(base?: I): GetIndicatorSeriesRequest {
+    return GetIndicatorSeriesRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetIndicatorSeriesRequest>, I>>(object: I): GetIndicatorSeriesRequest {
+    const message = createBaseGetIndicatorSeriesRequest();
+    message.ticker = object.ticker ?? "";
+    message.timeframe = object.timeframe ?? 0;
+    message.conditions = object.conditions?.map((e) => e) || [];
+    message.maxBars = object.maxBars ?? 0;
+    return message;
+  },
+};
+
+function createBaseIndicatorSeries(): IndicatorSeries {
+  return { label: "", values: [], pane: "" };
+}
+
+export const IndicatorSeries: MessageFns<IndicatorSeries> = {
+  encode(message: IndicatorSeries, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.label !== "") {
+      writer.uint32(10).string(message.label);
+    }
+    writer.uint32(18).fork();
+    for (const v of message.values) {
+      writer.double(v);
+    }
+    writer.join();
+    if (message.pane !== "") {
+      writer.uint32(26).string(message.pane);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): IndicatorSeries {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseIndicatorSeries();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.label = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag === 17) {
+            message.values.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 18) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.values.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.pane = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): IndicatorSeries {
+    return {
+      label: isSet(object.label) ? globalThis.String(object.label) : "",
+      values: globalThis.Array.isArray(object?.values) ? object.values.map((e: any) => globalThis.Number(e)) : [],
+      pane: isSet(object.pane) ? globalThis.String(object.pane) : "",
+    };
+  },
+
+  toJSON(message: IndicatorSeries): unknown {
+    const obj: any = {};
+    if (message.label !== "") {
+      obj.label = message.label;
+    }
+    if (message.values?.length) {
+      obj.values = message.values;
+    }
+    if (message.pane !== "") {
+      obj.pane = message.pane;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<IndicatorSeries>, I>>(base?: I): IndicatorSeries {
+    return IndicatorSeries.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<IndicatorSeries>, I>>(object: I): IndicatorSeries {
+    const message = createBaseIndicatorSeries();
+    message.label = object.label ?? "";
+    message.values = object.values?.map((e) => e) || [];
+    message.pane = object.pane ?? "";
+    return message;
+  },
+};
+
+function createBaseGetIndicatorSeriesResponse(): GetIndicatorSeriesResponse {
+  return { bars: [], series: [], errorMessage: "" };
+}
+
+export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> = {
+  encode(message: GetIndicatorSeriesResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.bars) {
+      PriceRow.encode(v!, writer.uint32(10).fork()).join();
+    }
+    for (const v of message.series) {
+      IndicatorSeries.encode(v!, writer.uint32(18).fork()).join();
+    }
+    if (message.errorMessage !== "") {
+      writer.uint32(26).string(message.errorMessage);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetIndicatorSeriesResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetIndicatorSeriesResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.bars.push(PriceRow.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.series.push(IndicatorSeries.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.errorMessage = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetIndicatorSeriesResponse {
+    return {
+      bars: globalThis.Array.isArray(object?.bars) ? object.bars.map((e: any) => PriceRow.fromJSON(e)) : [],
+      series: globalThis.Array.isArray(object?.series)
+        ? object.series.map((e: any) => IndicatorSeries.fromJSON(e))
+        : [],
+      errorMessage: isSet(object.errorMessage)
+        ? globalThis.String(object.errorMessage)
+        : isSet(object.error_message)
+        ? globalThis.String(object.error_message)
+        : "",
+    };
+  },
+
+  toJSON(message: GetIndicatorSeriesResponse): unknown {
+    const obj: any = {};
+    if (message.bars?.length) {
+      obj.bars = message.bars.map((e) => PriceRow.toJSON(e));
+    }
+    if (message.series?.length) {
+      obj.series = message.series.map((e) => IndicatorSeries.toJSON(e));
+    }
+    if (message.errorMessage !== "") {
+      obj.errorMessage = message.errorMessage;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetIndicatorSeriesResponse>, I>>(base?: I): GetIndicatorSeriesResponse {
+    return GetIndicatorSeriesResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetIndicatorSeriesResponse>, I>>(object: I): GetIndicatorSeriesResponse {
+    const message = createBaseGetIndicatorSeriesResponse();
+    message.bars = object.bars?.map((e) => PriceRow.fromPartial(e)) || [];
+    message.series = object.series?.map((e) => IndicatorSeries.fromPartial(e)) || [];
+    message.errorMessage = object.errorMessage ?? "";
+    return message;
+  },
+};
+
 function createBaseUpdatePricesRequest(): UpdatePricesRequest {
   return { exchanges: [], tickers: [], timeframe: 0 };
 }
@@ -4880,6 +5227,14 @@ export const PriceServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    getIndicatorSeries: {
+      name: "GetIndicatorSeries",
+      requestType: GetIndicatorSeriesRequest,
+      requestStream: false,
+      responseType: GetIndicatorSeriesResponse,
+      responseStream: false,
+      options: {},
+    },
     updatePrices: {
       name: "UpdatePrices",
       requestType: UpdatePricesRequest,
@@ -4941,6 +5296,10 @@ export interface PriceServiceImplementation<CallContextExt = {}> {
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<GetHourlyDataQualityResponse>>;
   runScan(request: RunScanRequest, context: CallContext & CallContextExt): Promise<DeepPartial<RunScanResponse>>;
+  getIndicatorSeries(
+    request: GetIndicatorSeriesRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<GetIndicatorSeriesResponse>>;
   updatePrices(
     request: UpdatePricesRequest,
     context: CallContext & CallContextExt,
@@ -4989,6 +5348,10 @@ export interface PriceServiceClient<CallOptionsExt = {}> {
     options?: CallOptions & CallOptionsExt,
   ): Promise<GetHourlyDataQualityResponse>;
   runScan(request: DeepPartial<RunScanRequest>, options?: CallOptions & CallOptionsExt): Promise<RunScanResponse>;
+  getIndicatorSeries(
+    request: DeepPartial<GetIndicatorSeriesRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<GetIndicatorSeriesResponse>;
   updatePrices(
     request: DeepPartial<UpdatePricesRequest>,
     options?: CallOptions & CallOptionsExt,

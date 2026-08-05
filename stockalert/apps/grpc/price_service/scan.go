@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"math"
 	"sort"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const (
@@ -26,6 +28,10 @@ const (
 	scanMaxTickersCap      = 20000
 	scanMaxLookback        = 250
 	scanMaxTotalMatches    = 50000
+	// defaultIndicatorBars is the trailing window returned by GetIndicatorSeries
+	// when the request leaves max_bars unset (~3 trading years of daily bars).
+	defaultIndicatorBars = 750
+	maxIndicatorBars     = 5000
 )
 
 // metaRow is a convenience view of ListFullStockMetadataRow for filtering and building ScanMatch.
@@ -660,4 +666,96 @@ func rowsToOHLCVWeekly(rows []db.GetWeeklyPricesBatchRow) *indicator.OHLCV {
 		}
 	}
 	return ohlcv
+}
+
+// GetIndicatorSeries returns a single ticker's OHLCV bars plus the bar-aligned
+// time series of every indicator referenced by the given scan conditions, so a
+// scan result can be charted. It reuses the same OHLCV loader and evaluator the
+// scanner runs, guaranteeing the plotted series match what the scan evaluated.
+func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicatorSeriesRequest) (resp *pricev1.GetIndicatorSeriesResponse, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			resp = &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "internal error computing indicator series"}
+			err = nil
+		}
+	}()
+
+	ticker := req.GetTicker()
+	if ticker == "" {
+		return &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "ticker is required"}, nil
+	}
+	key := timeframeEnumToKey(req.GetTimeframe())
+
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to acquire connection: %v", err)
+	}
+	defer conn.Release()
+	q := db.New(conn)
+
+	// Load full history so indicators warm up correctly; we trim to the
+	// requested trailing window only at the end.
+	data := s.loadOHLCVForKey(ctx, q, ticker, key)
+	if data == nil || data.Len() == 0 {
+		return &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "no price data for " + ticker}, nil
+	}
+	times, ok := parseSeriesTimes(data.Dates, key)
+	if !ok || len(times) != data.Len() {
+		return &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "could not parse bar times for " + ticker}, nil
+	}
+
+	// Discover which indicator series the conditions reference and compute each.
+	ops, _ := expr.ExtractIndicatorOperands(req.GetConditions())
+	eval := expr.NewEvaluator(indicator.NewDefaultRegistry())
+	ctxMap := map[string]interface{}{"ticker": ticker}
+
+	series := make([]*pricev1.IndicatorSeries, 0, len(ops))
+	for _, op := range ops {
+		vals, cerr := eval.ComputeOperandSeries(data, op, ctxMap)
+		if cerr != nil || len(vals) != data.Len() {
+			continue // skip an indicator that fails rather than failing the whole chart
+		}
+		// go-talib fills the warm-up period with zeros; NaN them so a chart
+		// starts the line at the first real value instead of a flat line at 0.
+		for i := 0; i < len(vals) && vals[i] == 0; i++ {
+			vals[i] = math.NaN()
+		}
+		pane, _ := expr.PaneFor(op.Indicator)
+		series = append(series, &pricev1.IndicatorSeries{
+			Label:  expr.OperandLabel(op),
+			Values: vals,
+			Pane:   pane,
+		})
+	}
+
+	// Trailing window shared by bars and every series (aligned by construction).
+	maxBars := int(req.GetMaxBars())
+	if maxBars <= 0 {
+		maxBars = defaultIndicatorBars
+	}
+	if maxBars > maxIndicatorBars {
+		maxBars = maxIndicatorBars
+	}
+	start := 0
+	if n := data.Len(); n > maxBars {
+		start = n - maxBars
+	}
+
+	bars := make([]*pricev1.PriceRow, 0, data.Len()-start)
+	for i := start; i < data.Len(); i++ {
+		bars = append(bars, &pricev1.PriceRow{
+			Ticker: ticker,
+			Time:   timestamppb.New(times[i]),
+			Open:   data.Open[i],
+			High:   data.High[i],
+			Low:    data.Low[i],
+			Close:  data.Close[i],
+			Volume: int64(data.Volume[i]),
+		})
+	}
+	for _, ser := range series {
+		ser.Values = ser.Values[start:]
+	}
+
+	return &pricev1.GetIndicatorSeriesResponse{Bars: bars, Series: series}, nil
 }

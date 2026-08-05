@@ -11,6 +11,7 @@ import {
   ScannerFilters,
   ScannerConditionSection,
   ScannerResults,
+  ScannerResultChartDialog,
   scanMatchesToCsv,
   type PortfolioOption,
 } from "./_components";
@@ -47,6 +48,7 @@ import {
   scannerTimeframeGroupsAtom,
   scannerInterGroupLogicAtom,
   scannerTimeframeAtom,
+  scannerLastScanAtom,
   scannerLookbackDaysAtom,
   scannerLookbackInputAtom,
   scannerResultsAtom,
@@ -187,6 +189,7 @@ function RunScanSection({
   const setScanError = useSetAtom(scannerScanErrorAtom);
   const setResults = useSetAtom(scannerResultsAtom);
   const setScanProgress = useSetAtom(scannerScanProgressAtom);
+  const setLastScan = useSetAtom(scannerLastScanAtom);
 
   const cancelledRef = React.useRef(false);
 
@@ -243,6 +246,12 @@ function RunScanSection({
     setScanning(true);
     setScanError(null);
     setResults([]);
+    // Snapshot what this scan used, so a clicked result charts exactly these
+    // indicators/timeframe (mixed-timeframe scans chart candles only).
+    setLastScan({
+      conditions: enableMixedTimeframe ? [] : [...conditions],
+      timeframe,
+    });
     const batches = chunk(filteredSymbolsForScan, SCAN_BATCH_SIZE);
     setScanProgress({ batch: 0, totalBatches: batches.length });
     const allMatches: ScanMatch[] = [];
@@ -284,6 +293,7 @@ function RunScanSection({
     setScanError,
     setResults,
     setScanProgress,
+    setLastScan,
   ]);
 
   const mixedTimeframeInvalid =
@@ -336,6 +346,8 @@ function ScannerResultsSection() {
   const results = useAtomValue(scannerResultsAtom);
   const scanning = useAtomValue(scannerScanningAtom);
   const scanProgress = useAtomValue(scannerScanProgressAtom);
+  const lastScan = useAtomValue(scannerLastScanAtom);
+  const [selected, setSelected] = React.useState<ScanMatch | null>(null);
 
   const handleDownloadCsv = React.useCallback(() => {
     if (!results || results.length === 0) return;
@@ -352,12 +364,23 @@ function ScannerResultsSection() {
   if (results === null) return null;
 
   return (
-    <ScannerResults
-      matches={results}
-      onDownloadCsv={handleDownloadCsv}
-      scanning={scanning}
-      scanProgress={scanProgress}
-    />
+    <>
+      <ScannerResults
+        matches={results}
+        onDownloadCsv={handleDownloadCsv}
+        scanning={scanning}
+        scanProgress={scanProgress}
+        onRowClick={setSelected}
+      />
+      <ScannerResultChartDialog
+        match={selected}
+        conditions={lastScan?.conditions ?? []}
+        timeframe={timeframeToEnum(lastScan?.timeframe ?? "1d")}
+        onOpenChange={(open) => {
+          if (!open) setSelected(null);
+        }}
+      />
+    </>
   );
 }
 

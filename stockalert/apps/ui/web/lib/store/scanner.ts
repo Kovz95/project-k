@@ -123,6 +123,16 @@ export const scannerLookbackInputAtom = atom<string>("0");
 
 // ─── Scan results (ephemeral) ─────────────────────────────────────────────────
 export const scannerResultsAtom = atom<ScanMatch[] | null>(null);
+/**
+ * Snapshot of the conditions + timeframe that produced the current results,
+ * captured when a scan starts. Used to chart a clicked result against exactly
+ * the indicators that were scanned (not whatever the builder holds now).
+ * conditions is empty for mixed-timeframe scans (chart shows candles only).
+ */
+export const scannerLastScanAtom = atom<{
+  conditions: string[];
+  timeframe: ScannerTimeframe;
+} | null>(null);
 export const scannerScanningAtom = atom<boolean>(false);
 export const scannerScanErrorAtom = atom<string | null>(null);
 export const scannerScanProgressAtom = atom<{

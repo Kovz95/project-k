@@ -12,9 +12,10 @@ type ScannerResultsProps = {
   onDownloadCsv: () => void;
   scanning?: boolean;
   scanProgress?: { batch: number; totalBatches: number } | null;
+  onRowClick?: (match: ScanMatch) => void;
 };
 
-function ScannerResultsComponent({ matches, onDownloadCsv, scanning, scanProgress }: ScannerResultsProps) {
+function ScannerResultsComponent({ matches, onDownloadCsv, scanning, scanProgress, onRowClick }: ScannerResultsProps) {
   const hasMatchDates = React.useMemo(() => matches.some((m) => m.matchDate), [matches]);
 
   const sorted = React.useMemo(() => {
@@ -55,11 +56,15 @@ function ScannerResultsComponent({ matches, onDownloadCsv, scanning, scanProgres
           Download CSV
         </Button>
       </div>
+      {onRowClick && (
+        <p className="text-[11px] text-muted-foreground">Click a row to chart its price and indicators.</p>
+      )}
       <DataTable
         columns={columns}
         data={sorted}
         initialSorting={hasMatchDates ? [{ id: "matchDate", desc: true }] : []}
         toolbar={(table) => <ScannerResultsToolbar table={table} />}
+        onRowClick={onRowClick}
       />
     </div>
   );

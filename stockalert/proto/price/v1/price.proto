@@ -241,6 +241,30 @@ message RunScanResponse {
   string error_message = 2;        // set if scan failed
 }
 
+// --- Indicator series (for charting a scan result) ---
+
+// GetIndicatorSeriesRequest asks for a single ticker's bars plus the computed
+// time series of every indicator referenced by the given scan conditions.
+message GetIndicatorSeriesRequest {
+  string ticker = 1;
+  Timeframe timeframe = 2;
+  repeated string conditions = 3;  // serialized expression strings from the scan
+  int32 max_bars = 4;              // trailing window to return; 0 = server default
+}
+
+// IndicatorSeries is one bar-aligned indicator line.
+message IndicatorSeries {
+  string label = 1;                // e.g. "rsi(14)", "sma(50)"
+  repeated double values = 2;      // aligned to bars; NaN where un-computable
+  string pane = 3;                 // "price" = overlay on candles, else an oscillator pane id
+}
+
+message GetIndicatorSeriesResponse {
+  repeated PriceRow bars = 1;      // OHLCV the series were computed from (trailing window)
+  repeated IndicatorSeries series = 2;
+  string error_message = 3;        // set if the request failed
+}
+
 // --- On-demand price update (streaming progress) ---
 
 // UpdatePricesRequest requests a price update for the given exchanges and optional tickers.
@@ -307,6 +331,7 @@ service PriceService {
   rpc ScanStaleHourly(ScanStaleHourlyRequest) returns (ScanStaleHourlyResponse);
   rpc GetHourlyDataQuality(GetHourlyDataQualityRequest) returns (GetHourlyDataQualityResponse);
   rpc RunScan(RunScanRequest) returns (RunScanResponse);
+  rpc GetIndicatorSeries(GetIndicatorSeriesRequest) returns (GetIndicatorSeriesResponse);
   rpc UpdatePrices(UpdatePricesRequest) returns (stream UpdatePricesProgress);
   rpc PreviewDeleteTicker(PreviewDeleteTickerRequest) returns (PreviewDeleteTickerResponse);
   rpc DeleteTicker(DeleteTickerRequest) returns (DeleteTickerResponse);
