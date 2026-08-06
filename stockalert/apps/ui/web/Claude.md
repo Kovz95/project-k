@@ -513,7 +513,7 @@ Close[-1] > High[-2] and Volume[-1] > Volume[-2] * 1.5
 > (rendered at the **`/indicators`** page). It is generated from the same source
 > of truth as this section (`types.ts` serializer + `ConditionBuilder.tsx`
 > `ALL_CONDITIONS`) and lists every signal + example expression. The table below
-> is a summary — there are **48 categories**; keep both in sync when conditions
+> is a summary — there are **47 categories**; keep both in sync when conditions
 > change.
 
 | Category | Description | Key condition types |
@@ -560,8 +560,7 @@ Close[-1] > High[-2] and Volume[-1] > Volume[-2] * 1.5
 | `adx` | ADX + DI trend strength | `strong_trend`, `weak_trend`, `adx_level`, `di_bullish_cross`, `di_bearish_cross`, `plus_above_minus` |
 | `vortex` | Vortex Indicator | `bullish_cross`, `bearish_cross`, `plus_above_minus`, `minus_above_plus` |
 | `volume` | Volume spikes | `volume_above_average`, `volume_spike` |
-| `indicator` | Any backend-registered indicator by name | Free-form: `indicator_compare` → `indicatorName(params)[-1] > value` |
-| `custom` | Free-form Python expression | `custom_expr` → any valid expression string |
+| `zscore` | Standalone rolling z-score of a chosen source | `zscore_compare`, `zscore_cross_above`, `zscore_cross_below` |
 
 ### MA types supported
 
@@ -575,8 +574,49 @@ The `ma_slope_curve` indicator uses a smaller set: `SMA`, `EMA`, `WMA`, `HMA`,
 
 ### MA input sources (Task 7 feature)
 
-When `maInputSource` is set, the MA is computed over an indicator instead of price:
-`Close` (default), `Open`, `High`, `Low`, `EWO`, `RSI`, `MACD_Line`, `MACD_Signal`, `MACD_Histogram`
+When `maInputSource` is set to anything other than `Close`, the Moving Average
+condition becomes **"source vs its own MA"** rather than "price vs MA". For
+example, source `RSI` + `price_above_ma` serializes to
+`rsi(14)[-1] > sma(period=20, input=rsi(14))[-1]` ("RSI above its own moving
+average"). The plain-`Close` case is unchanged (uses the catalog preset +
+FRAMA/KAMA specials).
+
+The source catalog is the single source of truth in
+`lib/indicator-library.ts` → `MA_INPUT_SOURCES` (drives the dropdown in
+`ConditionBuilder.tsx`, the serializer `maSourceRef`/`buildMaInputExpr` in
+`types.ts`, and the `/indicators` doc). Current sources:
+`Close` (default), `Open`, `High`, `Low`, `Volume`, `RSI`, `EWO`, `CCI`,
+`Williams %R`, `ROC`, `ATR`, `Stochastic %K`, `MACD_Line`, `MACD_Signal`,
+`MACD_Histogram`. Add a source by adding one entry to `MA_INPUT_SOURCES` (its
+`ref(params)` builds the inner expression; `params[]` declares its sub-fields) —
+no other file changes, and no Go change if the inner indicator is registered.
+
+Only NaN-safe MA types can be computed over a non-price source
+(`MA_SOURCE_OVER_TYPES`: `SMA`, `EMA`, `DEMA`, `TEMA`, `RMA`, `VWMA`, `ALMA`) —
+the dropdown restricts to these when a non-`Close` source is selected, because
+recursive/running-sum MAs are poisoned by the indicator's leading-NaN warmup.
+The Go registry's `EMA`/`DEMA`/`TEMA`/`RMA` route through NaN-aware variants on
+the `_computed_input` path; verified in
+`expr/nested_indicator_test.go` (`TestSourceOverMAWorkingTypesFinite`).
+
+### Outer wrappers (indicator-over-source)
+
+Beyond the moving-average category, a few other categories can be computed over
+a source via the shared `SourceOverField` control (ConditionBuilder) + the
+`sourceInputArg`/`maSourceRef` serializers (types.ts):
+
+- **Bollinger** (`bollinger`) — any source; compares the source against its own
+  bands, e.g. `rsi(14)[-1] > bbands(20, 2.0, input=rsi(14), type='upper')[-1]`
+  ("Bollinger-on-RSI"). Bands are NaN-aware in Go (`indicator/bbands.go`).
+- **ROC** (`roc`) — any source (ROC is naturally NaN-tolerant), e.g.
+  `roc(10, input=rsi(14))[-1]` (RSI momentum).
+- **RSI** (`rsi`) — **warmup-free sources only** (`WARMUP_FREE_SOURCES`: price
+  columns, Volume, OBV), because `talib.Rsi` is poisoned by an indicator's
+  leading NaN. Covers e.g. `rsi(14, input=obv())[-1] < 30`.
+
+Not yet supported (leave for a follow-up): slope-over-source
+(`ma_slope_curve` returns NaN over a warmup indicator source) and a standalone
+StochRSI category (`stoch_rsi_k`/`stoch_rsi_d` are registered but not surfaced).
 
 ### Z-score wrapping
 

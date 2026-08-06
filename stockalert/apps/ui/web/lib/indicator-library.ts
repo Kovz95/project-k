@@ -624,22 +624,17 @@ export const INDICATOR_LIBRARY: IndicatorGroup[] = [
     ],
   },
   {
-    group: "Advanced & custom",
+    group: "Statistical",
     indicators: [
       {
-        key: "indicator",
-        name: "Any Indicator (free-form)",
-        description: "Escape hatch: reference any backend-registered indicator by name with an operator and value.",
+        key: "zscore",
+        name: "Z-Score",
+        description:
+          "Rolling z-score (standard deviations from the mean) of a chosen source — RSI by default, or any input source. Compare to a level in σ or detect crossings.",
         signals: [
-          { value: "indicator_compare", label: "Any Indicator (free-form)", example: "myind(params)[-1] > 0" },
-        ],
-      },
-      {
-        key: "custom",
-        name: "Custom Expression",
-        description: "Free-form Python-style expression, emitted verbatim to the evaluator.",
-        signals: [
-          { value: "custom_expr", label: "Custom Expression", example: "Close[-1] > High[-2] and Volume[-1] > Volume[-2] * 1.5" },
+          { value: "zscore_compare", label: "Z-Score vs Level", example: "zscore(rsi(14), lookback=20)[-1] > 2" },
+          { value: "zscore_cross_above", label: "Z-Score Cross Above", example: "(zscore(rsi(14), lookback=20)[-1] > 2) and (zscore(rsi(14), lookback=20)[-2] <= 2)" },
+          { value: "zscore_cross_below", label: "Z-Score Cross Below", example: "(zscore(rsi(14), lookback=20)[-1] < -2) and (zscore(rsi(14), lookback=20)[-2] >= -2)" },
         ],
       },
     ],
@@ -655,27 +650,160 @@ export const MA_TYPES = [
 /** MA types available to the MA Slope & Curvature indicator. */
 export const MA_SLOPE_MA_TYPES = ["SMA", "EMA", "WMA", "HMA", "DEMA", "TEMA", "RMA"] as const;
 
-/** Sources a Moving Average can be computed over instead of price. */
-export const MA_INPUT_SOURCES = [
-  { value: "Close", label: "Close" },
-  { value: "Open", label: "Open" },
-  { value: "High", label: "High" },
-  { value: "Low", label: "Low" },
-  { value: "RSI", label: "RSI" },
-  { value: "EWO", label: "EWO" },
-  { value: "MACD_Line", label: "MACD (Line)" },
-  { value: "MACD_Signal", label: "MACD (Signal)" },
-  { value: "MACD_Histogram", label: "MACD (Histogram)" },
+/**
+ * MA types that can be computed over a NON-price source (an indicator or a
+ * non-Close price column) and still produce a finite value. Recursive/running-
+ * sum MA types outside this set (WMA/HMA/TRIMA/ZLEMA/VIDYA/MCGINLEY/FRAMA/KAMA/
+ * LSMA/T3) are poisoned by the leading NaN of an indicator's warmup, so the
+ * "source vs its own MA" builder restricts the MA-type dropdown to this set and
+ * the serializer falls back to EMA for anything else. Verified in
+ * expr/nested_indicator_test.go (TestSourceOverMAWorkingTypesFinite).
+ */
+export const MA_SOURCE_OVER_TYPES = [
+  "SMA", "EMA", "DEMA", "TEMA", "RMA", "VWMA", "ALMA",
 ] as const;
 
+/** A parameter sub-field an input source exposes when it is selected. */
+export type MaInputSourceParam = {
+  key: string; // ConditionParams key, e.g. "maInputRsiPeriod"
+  label: string; // UI label, e.g. "RSI period"
+  default: number;
+  min?: number;
+  max?: number;
+};
+
 /**
- * Any single-value condition can be wrapped in a rolling z-score by enabling
- * "Use z-score" on the condition (default lookback 20). It rewrites e.g.
- * `rsi(14)[-1] < 30` into `zscore(rsi(14), lookback=20)[-1] < 30`. Boolean /
- * compound expressions (containing and/or or ==/!=) are left unchanged.
+ * An input source a moving average (or other resolveInput-aware outer wrapper)
+ * can be computed over instead of raw price. This is the single source of truth
+ * for the dropdown (ConditionBuilder), the inner-expression serializer
+ * (types.ts `buildMaInputExpr`), and the /indicators doc page.
+ *
+ * `build` returns the inner indicator expression given the current params.
+ * A source with no `build` (Close/Open/High/Low) is a plain price column,
+ * handled by the default `input=` path (empty inner expression).
+ */
+export type MaInputSource = {
+  value: string;
+  label: string;
+  /**
+   * The source series reference: a price/volume column name (e.g. "High",
+   * "Volume") or an indicator call (e.g. "rsi(14)"). Used BOTH as the moving
+   * average's `input=` argument AND as the left-hand operand of the comparison,
+   * so the signal reads "source vs its own MA" (e.g.
+   * `rsi(14)[-1] > sma(period=20, input=rsi(14))[-1]`).
+   */
+  ref: (p: Record<string, number | undefined>) => string;
+  params?: MaInputSourceParam[];
+  /**
+   * True when the source series has NO leading-NaN warmup (price/volume columns,
+   * OBV). Outer wrappers that are not NaN-hardened (e.g. RSI, which uses
+   * talib.Rsi) can only be computed over warmup-free sources; indicator sources
+   * with warmup would poison them.
+   */
+  warmupFree?: boolean;
+};
+
+const MACD_INPUT_PARAMS: MaInputSourceParam[] = [
+  { key: "maInputMacdFast", label: "MACD fast", default: 12, min: 1, max: 100 },
+  { key: "maInputMacdSlow", label: "MACD slow", default: 26, min: 1, max: 200 },
+  { key: "maInputMacdSignal", label: "MACD signal", default: 9, min: 1, max: 100 },
+];
+
+const macdArgs = (p: Record<string, number | undefined>) =>
+  `fast=${p.maInputMacdFast ?? 12}, slow=${p.maInputMacdSlow ?? 26}, signal=${p.maInputMacdSignal ?? 9}`;
+
+/** A plain price/volume column source (its own name is the reference). */
+const col = (name: string, label?: string): MaInputSource => ({
+  value: name,
+  label: label ?? name,
+  ref: () => name,
+  warmupFree: true,
+});
+
+/** Sources a Moving Average can be computed over instead of price. */
+export const MA_INPUT_SOURCES: MaInputSource[] = [
+  col("Close"),
+  col("Open"),
+  col("High"),
+  col("Low"),
+  col("Volume"),
+  // OBV is a cumulative series with no warmup NaN, so it is warmup-free and can
+  // be an inner source even for non-NaN-hardened outer wrappers (e.g. RSI-of-OBV).
+  { value: "OBV", label: "OBV", warmupFree: true, ref: () => "obv()" },
+  {
+    value: "RSI",
+    label: "RSI",
+    params: [{ key: "maInputRsiPeriod", label: "RSI period", default: 14, min: 2, max: 100 }],
+    ref: (p) => `rsi(${p.maInputRsiPeriod ?? 14})`,
+  },
+  {
+    value: "EWO",
+    label: "EWO",
+    params: [
+      { key: "maInputEwoSma1", label: "EWO fast SMA", default: 5, min: 1, max: 100 },
+      { key: "maInputEwoSma2", label: "EWO slow SMA", default: 35, min: 1, max: 200 },
+    ],
+    ref: (p) => `ewo(sma1_length=${p.maInputEwoSma1 ?? 5}, sma2_length=${p.maInputEwoSma2 ?? 35})`,
+  },
+  {
+    value: "CCI",
+    label: "CCI",
+    params: [{ key: "maInputCciPeriod", label: "CCI period", default: 20, min: 2, max: 100 }],
+    ref: (p) => `cci(${p.maInputCciPeriod ?? 20})`,
+  },
+  {
+    value: "WILLR",
+    label: "Williams %R",
+    params: [{ key: "maInputWillrPeriod", label: "Williams %R period", default: 14, min: 2, max: 100 }],
+    ref: (p) => `willr(${p.maInputWillrPeriod ?? 14})`,
+  },
+  {
+    value: "ROC",
+    label: "ROC",
+    params: [{ key: "maInputRocPeriod", label: "ROC period", default: 10, min: 1, max: 200 }],
+    ref: (p) => `roc(${p.maInputRocPeriod ?? 10})`,
+  },
+  {
+    value: "ATR",
+    label: "ATR",
+    params: [{ key: "maInputAtrPeriod", label: "ATR period", default: 14, min: 1, max: 100 }],
+    ref: (p) => `atr(${p.maInputAtrPeriod ?? 14})`,
+  },
+  {
+    value: "STOCH_K",
+    label: "Stochastic %K",
+    params: [{ key: "maInputStochK", label: "Stoch %K length", default: 14, min: 1, max: 100 }],
+    ref: (p) => `stoch_k(${p.maInputStochK ?? 14}, 3, 3)`,
+  },
+  {
+    value: "MACD_Line",
+    label: "MACD (Line)",
+    params: MACD_INPUT_PARAMS,
+    ref: (p) => `macd_line(${macdArgs(p)})`,
+  },
+  {
+    value: "MACD_Signal",
+    label: "MACD (Signal)",
+    params: MACD_INPUT_PARAMS,
+    ref: (p) => `macd_signal(${macdArgs(p)})`,
+  },
+  {
+    value: "MACD_Histogram",
+    label: "MACD (Histogram)",
+    params: MACD_INPUT_PARAMS,
+    ref: (p) => `macd_histogram(${macdArgs(p)})`,
+  },
+];
+
+/**
+ * Any condition can be wrapped in a rolling z-score by enabling "Use z-score"
+ * on the condition (default lookback 20). It rewrites e.g. `rsi(14)[-1] < 30`
+ * into `zscore(rsi(14), lookback=20)[-1] < 30`, standardizing each indicator /
+ * column operand while leaving numeric thresholds as z-scores. Compound and
+ * crossover expressions are transformed operand-by-operand.
  */
 export const ZSCORE_NOTE =
-  "Any single-value condition can be wrapped in a rolling z-score (default lookback 20), e.g. rsi(14)[-1] < 30 becomes zscore(rsi(14), lookback=20)[-1] < 30. Crossover and compound conditions are left unchanged.";
+  "Any condition can be wrapped in a rolling z-score (default lookback 20), e.g. rsi(14)[-1] < 30 becomes zscore(rsi(14), lookback=20)[-1] < 30. Each indicator/column operand is standardized; numeric thresholds are read as z-scores. Compound and crossover conditions are transformed operand-by-operand.";
 
 /** Total distinct indicators in the library (for the page header). */
 export const INDICATOR_COUNT = INDICATOR_LIBRARY.reduce(

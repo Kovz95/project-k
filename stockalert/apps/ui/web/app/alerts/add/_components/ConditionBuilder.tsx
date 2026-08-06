@@ -24,7 +24,11 @@ import {
   type ConditionCategory,
   type ConditionParams,
 } from "./types";
-import { INDICATOR_NAMES } from "./indicatorList";
+import {
+  MA_INPUT_SOURCES,
+  MA_SOURCE_OVER_TYPES,
+  type MaInputSource,
+} from "@/lib/indicator-library";
 
 // ─── Searchable condition list ────────────────────────────────────────────────
 
@@ -340,9 +344,10 @@ const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "aroon", type: "strong_up",        label: "Strong Up (> 50)",      categoryLabel: "Aroon" },
   { category: "aroon", type: "strong_down",      label: "Strong Down (< −50)",   categoryLabel: "Aroon" },
   { category: "aroon", type: "aroon_level",      label: "Oscillator vs Level",   categoryLabel: "Aroon" },
-  // Special / free-form
-  { category: "indicator", type: "indicator_compare", label: "Any Indicator (free-form)", categoryLabel: "Indicator" },
-  { category: "custom",    type: "custom_expr",        label: "Custom Expression",         categoryLabel: "Custom" },
+  // Z-Score (standalone: rolling z-score of a chosen source vs a level)
+  { category: "zscore", type: "zscore_compare",     label: "Z-Score vs Level",    categoryLabel: "Z-Score" },
+  { category: "zscore", type: "zscore_cross_above", label: "Z-Score Cross Above", categoryLabel: "Z-Score" },
+  { category: "zscore", type: "zscore_cross_below", label: "Z-Score Cross Below", categoryLabel: "Z-Score" },
 ];
 
 // Distinct indicator categories in first-seen order, for the type dropdown.
@@ -370,14 +375,6 @@ const INDICATOR_OPERATORS: { value: string; label: string }[] = [
   { value: "between", label: "between (range)" },
 ];
 
-// Operators offered by the generic "indicator" category. Extends the base set
-// with crossover-vs-value modes so every registered indicator gets a
-// "crosses above/below a threshold" signal (serialized in types.ts).
-const INDICATOR_CATEGORY_OPERATORS: { value: string; label: string }[] = [
-  ...INDICATOR_OPERATORS,
-  { value: "cross_above", label: "crosses above value" },
-  { value: "cross_below", label: "crosses below value" },
-];
 
 // Full set of moving-average types supported by the backend maIndicator /
 // fMa dispatchers (catalog + input= path). Used by every MA-type picker
@@ -393,6 +390,76 @@ const MA_TYPE_OPTIONS: string[] = [
 const MA_SLOPE_MA_TYPE_OPTIONS: string[] = [
   "SMA", "EMA", "WMA", "HMA", "DEMA", "TEMA", "RMA",
 ];
+
+// Warmup-free sources (price columns, Volume, OBV) — the only sources safe for
+// outer wrappers that aren't NaN-hardened (RSI). See lib/indicator-library.ts.
+const WARMUP_FREE_SOURCES = MA_INPUT_SOURCES.filter((s) => s.warmupFree);
+
+/**
+ * Reusable "compute this indicator over a source" control: a source dropdown
+ * plus the selected source's parameter sub-fields. Reads/writes
+ * `params.maInputSource` and the source's declared param keys. Used by the
+ * outer-wrapper categories (RSI / ROC / Bollinger). The moving_average category
+ * has its own inline variant (it also resets the MA type on source change).
+ */
+function SourceOverField({
+  sources,
+  params,
+  setParams,
+  label = "Compute over source",
+  defaultSource = "Close",
+}: {
+  sources: readonly MaInputSource[];
+  params: ConditionParams;
+  setParams: (p: ConditionParams) => void;
+  label?: string;
+  defaultSource?: string;
+}) {
+  const selected = sources.find((s) => s.value === (params.maInputSource ?? defaultSource));
+  return (
+    <>
+      <Field>
+        <FieldLabel>{label}</FieldLabel>
+        <FieldContent>
+          <Select
+            value={params.maInputSource ?? defaultSource}
+            onValueChange={(v) => setParams({ ...params, maInputSource: v })}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {sources.map((s) => (
+                <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </FieldContent>
+      </Field>
+      {selected?.params?.map((f) => (
+        <Field key={f.key}>
+          <FieldLabel>{f.label}</FieldLabel>
+          <FieldContent>
+            <Input
+              type="number"
+              min={f.min}
+              max={f.max}
+              value={
+                (params as unknown as Record<string, number | undefined>)[f.key] ?? f.default
+              }
+              onChange={(e) =>
+                setParams({
+                  ...params,
+                  [f.key]: e.target.value ? Number(e.target.value) : undefined,
+                } as ConditionParams)
+              }
+            />
+          </FieldContent>
+        </Field>
+      ))}
+    </>
+  );
+}
 
 function generateId(): string {
   return `cond_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
@@ -456,14 +523,16 @@ function resolveParamsForAdd(
       if (p.maSlopeOperator === "between") p.maSlopeLevel2 = p.maSlopeLevel2 ?? 0;
     }
   }
-  if (category === "indicator") {
-    p.indicatorOperator = p.indicatorOperator ?? ">";
-    p.indicatorValue = p.indicatorValue ?? 0;
-    if (p.indicatorOperator === "between") p.indicatorValue2 = p.indicatorValue2 ?? 0;
-  }
   if (category === "donchian") {
     p.donchianLength = p.donchianLength ?? 20;
     p.donchianOffset = p.donchianOffset ?? 0;
+  }
+  if (category === "zscore") {
+    p.maInputSource = p.maInputSource ?? "RSI";
+    p.zScoreLookback = p.zScoreLookback ?? 20;
+    p.zsOperator = p.zsOperator ?? ">";
+    p.zsLevel = p.zsLevel ?? 2;
+    if (p.zsOperator === "between") p.zsLevel2 = p.zsLevel2 ?? -2;
   }
   if (category === "ichimoku") {
     p.ichConversion = p.ichConversion ?? 9;
@@ -880,7 +949,11 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {MA_TYPE_OPTIONS.map((ma) => (
+                        {/* Over a non-Close source, only NaN-safe MA types work. */}
+                        {(params.maInputSource && params.maInputSource !== "Close"
+                          ? (MA_SOURCE_OVER_TYPES as readonly string[])
+                          : MA_TYPE_OPTIONS
+                        ).map((ma) => (
                           <SelectItem key={ma} value={ma}>{ma}</SelectItem>
                         ))}
                       </SelectContent>
@@ -986,139 +1059,58 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                   <FieldContent>
                     <Select
                       value={params.maInputSource ?? "Close"}
-                      onValueChange={(v) => setParams({ ...params, maInputSource: v })}
+                      onValueChange={(v) =>
+                        setParams({
+                          ...params,
+                          maInputSource: v,
+                          // Switching to a non-price source: if the current MA
+                          // type can't be computed over an indicator, reset it.
+                          ...(v !== "Close" &&
+                          params.maType &&
+                          !(MA_SOURCE_OVER_TYPES as readonly string[]).includes(params.maType)
+                            ? { maType: "EMA" }
+                            : {}),
+                        })
+                      }
                     >
                       <SelectTrigger className="w-full">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="Close">Close</SelectItem>
-                        <SelectItem value="Open">Open</SelectItem>
-                        <SelectItem value="High">High</SelectItem>
-                        <SelectItem value="Low">Low</SelectItem>
-                        <SelectItem value="RSI">RSI</SelectItem>
-                        <SelectItem value="EWO">EWO</SelectItem>
-                        <SelectItem value="MACD_Line">MACD (Line)</SelectItem>
-                        <SelectItem value="MACD_Signal">MACD (Signal)</SelectItem>
-                        <SelectItem value="MACD_Histogram">MACD (Histogram)</SelectItem>
+                        {MA_INPUT_SOURCES.map((s) => (
+                          <SelectItem key={s.value} value={s.value}>
+                            {s.label}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </FieldContent>
                 </Field>
-                {params.maInputSource === "RSI" && (
-                  <Field>
-                    <FieldLabel>RSI period</FieldLabel>
+                {MA_INPUT_SOURCES.find(
+                  (s) => s.value === (params.maInputSource ?? "Close"),
+                )?.params?.map((f) => (
+                  <Field key={f.key}>
+                    <FieldLabel>{f.label}</FieldLabel>
                     <FieldContent>
                       <Input
                         type="number"
-                        min={2}
-                        max={100}
-                        value={params.maInputRsiPeriod ?? 14}
+                        min={f.min}
+                        max={f.max}
+                        value={
+                          (params as unknown as Record<string, number | undefined>)[
+                            f.key
+                          ] ?? f.default
+                        }
                         onChange={(e) =>
                           setParams({
                             ...params,
-                            maInputRsiPeriod: e.target.value ? Number(e.target.value) : undefined,
-                          })
+                            [f.key]: e.target.value ? Number(e.target.value) : undefined,
+                          } as ConditionParams)
                         }
                       />
                     </FieldContent>
                   </Field>
-                )}
-                {params.maInputSource === "EWO" && (
-                  <>
-                    <Field>
-                      <FieldLabel>EWO fast SMA</FieldLabel>
-                      <FieldContent>
-                        <Input
-                          type="number"
-                          min={1}
-                          max={100}
-                          value={params.maInputEwoSma1 ?? 5}
-                          onChange={(e) =>
-                            setParams({
-                              ...params,
-                              maInputEwoSma1: e.target.value ? Number(e.target.value) : undefined,
-                            })
-                          }
-                        />
-                      </FieldContent>
-                    </Field>
-                    <Field>
-                      <FieldLabel>EWO slow SMA</FieldLabel>
-                      <FieldContent>
-                        <Input
-                          type="number"
-                          min={1}
-                          max={200}
-                          value={params.maInputEwoSma2 ?? 35}
-                          onChange={(e) =>
-                            setParams({
-                              ...params,
-                              maInputEwoSma2: e.target.value ? Number(e.target.value) : undefined,
-                            })
-                          }
-                        />
-                      </FieldContent>
-                    </Field>
-                  </>
-                )}
-                {(params.maInputSource === "MACD_Line" ||
-                  params.maInputSource === "MACD_Signal" ||
-                  params.maInputSource === "MACD_Histogram") && (
-                  <>
-                    <Field>
-                      <FieldLabel>MACD fast</FieldLabel>
-                      <FieldContent>
-                        <Input
-                          type="number"
-                          min={1}
-                          max={100}
-                          value={params.maInputMacdFast ?? 12}
-                          onChange={(e) =>
-                            setParams({
-                              ...params,
-                              maInputMacdFast: e.target.value ? Number(e.target.value) : undefined,
-                            })
-                          }
-                        />
-                      </FieldContent>
-                    </Field>
-                    <Field>
-                      <FieldLabel>MACD slow</FieldLabel>
-                      <FieldContent>
-                        <Input
-                          type="number"
-                          min={1}
-                          max={200}
-                          value={params.maInputMacdSlow ?? 26}
-                          onChange={(e) =>
-                            setParams({
-                              ...params,
-                              maInputMacdSlow: e.target.value ? Number(e.target.value) : undefined,
-                            })
-                          }
-                        />
-                      </FieldContent>
-                    </Field>
-                    <Field>
-                      <FieldLabel>MACD signal</FieldLabel>
-                      <FieldContent>
-                        <Input
-                          type="number"
-                          min={1}
-                          max={100}
-                          value={params.maInputMacdSignal ?? 9}
-                          onChange={(e) =>
-                            setParams({
-                              ...params,
-                              maInputMacdSignal: e.target.value ? Number(e.target.value) : undefined,
-                            })
-                          }
-                        />
-                      </FieldContent>
-                    </Field>
-                  </>
-                )}
+                ))}
               </>
             )}
 
@@ -1326,6 +1318,12 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                     )}
                   </>
                 )}
+                <SourceOverField
+                  sources={WARMUP_FREE_SOURCES}
+                  params={params}
+                  setParams={setParams}
+                  label="Compute RSI over source (optional)"
+                />
               </>
             )}
 
@@ -1347,6 +1345,93 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                   />
                 </FieldContent>
               </Field>
+            )}
+
+            {category === "zscore" && (
+              <>
+                <SourceOverField
+                  sources={MA_INPUT_SOURCES}
+                  params={params}
+                  setParams={setParams}
+                  label="Z-score of source"
+                  defaultSource="RSI"
+                />
+                <Field>
+                  <FieldLabel>Lookback period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={5}
+                      max={500}
+                      value={params.zScoreLookback ?? 20}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          zScoreLookback: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "zscore_compare" && (
+                  <Field>
+                    <FieldLabel>Compare</FieldLabel>
+                    <FieldContent>
+                      <Select
+                        value={params.zsOperator ?? ">"}
+                        onValueChange={(v) => setParams({ ...params, zsOperator: v })}
+                      >
+                        <SelectTrigger className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {INDICATOR_OPERATORS.map((o) => (
+                            <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </FieldContent>
+                  </Field>
+                )}
+                <Field>
+                  <FieldLabel>
+                    {type === "zscore_compare" && (params.zsOperator ?? ">") === "between"
+                      ? "Lower bound (σ)"
+                      : "Level (σ)"}
+                  </FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      step="0.1"
+                      value={params.zsLevel ?? 2}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          zsLevel: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "zscore_compare" && (params.zsOperator ?? ">") === "between" && (
+                  <Field>
+                    <FieldLabel>Upper bound (σ)</FieldLabel>
+                    <FieldContent>
+                      <Input
+                        type="number"
+                        step="0.1"
+                        value={params.zsLevel2 ?? -2}
+                        onChange={(e) =>
+                          setParams({
+                            ...params,
+                            zsLevel2: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                      />
+                    </FieldContent>
+                  </Field>
+                )}
+              </>
             )}
 
             {category === "bollinger" && (
@@ -1383,6 +1468,12 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                     />
                   </FieldContent>
                 </Field>
+                <SourceOverField
+                  sources={MA_INPUT_SOURCES}
+                  params={params}
+                  setParams={setParams}
+                  label="Compute over source (optional)"
+                />
               </>
             )}
 
@@ -2484,6 +2575,12 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                     )}
                   </>
                 )}
+                <SourceOverField
+                  sources={MA_INPUT_SOURCES}
+                  params={params}
+                  setParams={setParams}
+                  label="Compute ROC over source (optional)"
+                />
               </>
             )}
 
@@ -4602,136 +4699,8 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
               </>
             )}
 
-            {category === "indicator" && (
-              <>
-                <Field>
-                  <FieldLabel>Indicator</FieldLabel>
-                  <FieldContent>
-                    <Select
-                      value={params.indicatorName ?? ""}
-                      onValueChange={(v) =>
-                        setParams({ ...params, indicatorName: v })
-                      }
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder="Select indicator" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {INDICATOR_NAMES.map((name) => (
-                          <SelectItem key={name} value={name}>
-                            {name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </FieldContent>
-                </Field>
-                <Field>
-                  <FieldLabel>Parameters (optional)</FieldLabel>
-                  <FieldContent>
-                    <Input
-                      placeholder="e.g. 14 or 20, 2 or timeperiod=14"
-                      value={params.indicatorParams ?? ""}
-                      onChange={(e) =>
-                        setParams({ ...params, indicatorParams: e.target.value })
-                      }
-                    />
-                  </FieldContent>
-                </Field>
-                <Field>
-                  <FieldLabel>Compare</FieldLabel>
-                  <FieldContent>
-                    <Select
-                      value={params.indicatorOperator ?? ">"}
-                      onValueChange={(v) =>
-                        setParams({ ...params, indicatorOperator: v })
-                      }
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {INDICATOR_CATEGORY_OPERATORS.map((opt) => (
-                          <SelectItem key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </FieldContent>
-                </Field>
-                <Field>
-                  <FieldLabel>
-                    {(params.indicatorOperator ?? ">") === "between" ? "Lower bound" : "Value"}
-                  </FieldLabel>
-                  <FieldContent>
-                    <Input
-                      type="number"
-                      step="any"
-                      placeholder="e.g. 0 or 30"
-                      value={
-                        params.indicatorValue !== undefined &&
-                        params.indicatorValue !== null
-                          ? params.indicatorValue
-                          : ""
-                      }
-                      onChange={(e) =>
-                        setParams({
-                          ...params,
-                          indicatorValue: e.target.value
-                            ? Number(e.target.value)
-                            : undefined,
-                        })
-                      }
-                    />
-                  </FieldContent>
-                </Field>
-                {(params.indicatorOperator ?? ">") === "between" && (
-                  <Field>
-                    <FieldLabel>Upper bound</FieldLabel>
-                    <FieldContent>
-                      <Input
-                        type="number"
-                        step="any"
-                        placeholder="e.g. 70"
-                        value={
-                          params.indicatorValue2 !== undefined &&
-                          params.indicatorValue2 !== null
-                            ? params.indicatorValue2
-                            : ""
-                        }
-                        onChange={(e) =>
-                          setParams({
-                            ...params,
-                            indicatorValue2: e.target.value
-                              ? Number(e.target.value)
-                              : undefined,
-                          })
-                        }
-                      />
-                    </FieldContent>
-                  </Field>
-                )}
-              </>
-            )}
-
-            {category === "custom" && (
-              <Field>
-                <FieldLabel>Expression</FieldLabel>
-                <FieldContent>
-                  <Input
-                    placeholder="e.g. close[-1] > 100"
-                    value={params.customExpression ?? ""}
-                    onChange={(e) =>
-                      setParams({ ...params, customExpression: e.target.value })
-                    }
-                  />
-                </FieldContent>
-              </Field>
-            )}
-
             {/* Z-Score transformation toggle */}
-            {category !== "price" && category !== "custom" && (
+            {category !== "price" && category !== "zscore" && (
               <Field>
                 <FieldContent>
                   <div className="flex items-center gap-2">
@@ -4769,15 +4738,7 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
       </FieldGroup>
 
       {selectedEntry && (
-        <Button
-          type="button"
-          onClick={handleAdd}
-          size="sm"
-          disabled={
-            category === "indicator" &&
-            !params.indicatorName?.trim()
-          }
-        >
+        <Button type="button" onClick={handleAdd} size="sm">
           Add condition
         </Button>
       )}

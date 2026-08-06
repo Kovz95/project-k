@@ -26,6 +26,13 @@ func SMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 func EMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 20)
 	input := resolveInput(data, params)
+	// When input is a computed nested series (e.g. ema(input=rsi(14))), it may
+	// carry leading NaN from indicator warmup. talib.Ema seeds from the first
+	// `period` values and is permanently poisoned by that NaN, so fall back to
+	// the NaN-aware EWM which seeds from the first finite value.
+	if _, ok := params["_computed_input"]; ok {
+		return nanAwareEWM(input, period), nil
+	}
 	return nanFillLeadingWarmup(talib.Ema(input, period)), nil
 }
 

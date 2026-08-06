@@ -20,6 +20,41 @@ func TestZScoreLength(t *testing.T) {
 	}
 }
 
+// TestZScoreConventionIsPopulation locks the standard-deviation convention used
+// by BOTH z-score implementations to POPULATION std (ddof=0, divide by N):
+//   - ZScore (the rolling transform) divides variance by the valid count.
+//   - MASpreadZscore uses nanAwareRollingStdDev, which divides by the window.
+// They are consistent; this test guards against either drifting to sample std
+// (ddof=1, divide by N-1), which would silently shift every existing z-score
+// alert's value.
+func TestZScoreConventionIsPopulation(t *testing.T) {
+	// nanAwareRollingStdDev (used by MASpreadZscore) on [1,2,3,4,5], window 5:
+	// mean=3, variance=(4+1+0+1+4)/5=2, population std=sqrt(2)=1.4142...
+	// (sample std would be sqrt(10/4)=1.5811...).
+	x := []float64{1, 2, 3, 4, 5}
+	sd := nanAwareRollingStdDev(x, 5, 1.0)
+	wantPop := math.Sqrt(2.0)
+	if got := sd[len(sd)-1]; math.Abs(got-wantPop) > 1e-9 {
+		t.Errorf("nanAwareRollingStdDev = %v, want population std %v (not sample %v)",
+			got, wantPop, math.Sqrt(2.5))
+	}
+
+	// ZScore on the same series with lookback 5: z at last bar =
+	// (5-3)/sqrt(2)=1.41421356 (population). Sample would give 1.2649.
+	data := &OHLCV{Close: make([]float64, len(x))}
+	out, err := ZScore(data, map[string]interface{}{
+		"_computed_input": x,
+		"lookback":        5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantZ := (5.0 - 3.0) / math.Sqrt(2.0)
+	if got := out[len(out)-1]; math.Abs(got-wantZ) > 1e-9 {
+		t.Errorf("ZScore = %v, want population z %v (not sample 1.2649)", got, wantZ)
+	}
+}
+
 func TestZScoreLeadingNaN(t *testing.T) {
 	// First lookback-1 values must be NaN (window not yet full).
 	lookback := 15

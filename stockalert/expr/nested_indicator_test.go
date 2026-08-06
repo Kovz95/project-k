@@ -731,3 +731,194 @@ func TestEvalMAInputColumnNameString(t *testing.T) {
 		t.Errorf("sma(input=Close)[last]=%f differs from sma[last]=%f", s1[last], s2[last])
 	}
 }
+
+// =============================================================================
+// Source-over-MA (Task 7 / B2): the "source vs its own MA" expression strings
+// the frontend serializer (types.ts, moving_average case) emits for non-Close
+// input sources — price columns (Open/High/Low/Volume) and indicator sources
+// (RSI/EWO/MACD/CCI/Williams %R/ROC/ATR/Stoch %K). Each must parse & evaluate.
+// =============================================================================
+
+func TestEvalSourceOverMAExpressions(t *testing.T) {
+	data := testOHLCV(120)
+	reg := indicator.NewDefaultRegistry()
+	eval := NewEvaluator(reg)
+
+	conds := []string{
+		// price / volume columns
+		"High[-1] > sma(period=20, input=High)[-1]",
+		"Low[-1] < ema(period=20, input=Low)[-1]",
+		"Open[-1] > wma(period=20, input=Open)[-1]",
+		"Volume[-1] > sma(period=20, input=Volume)[-1]",
+		// indicator sources
+		"rsi(14)[-1] > sma(period=20, input=rsi(14))[-1]",
+		"cci(20)[-1] > ema(period=10, input=cci(20))[-1]",
+		"willr(14)[-1] < sma(period=20, input=willr(14))[-1]",
+		"roc(10)[-1] > wma(period=20, input=roc(10))[-1]",
+		"atr(14)[-1] > sma(period=20, input=atr(14))[-1]",
+		"stoch_k(14, 3, 3)[-1] > sma(period=20, input=stoch_k(14, 3, 3))[-1]",
+		"ewo(sma1_length=5, sma2_length=35)[-1] > sma(period=20, input=ewo(sma1_length=5, sma2_length=35))[-1]",
+		"macd_histogram(fast=12, slow=26, signal=9)[-1] > ema(period=20, input=macd_histogram(fast=12, slow=26, signal=9))[-1]",
+		// crossover form
+		"(rsi(14)[-1] > sma(period=20, input=rsi(14))[-1]) and (rsi(14)[-2] <= sma(period=20, input=rsi(14))[-2])",
+	}
+	for _, cond := range conds {
+		if _, err := eval.EvalCondition(data, cond, nil); err != nil {
+			t.Errorf("EvalCondition(%q): %v", cond, err)
+		}
+	}
+}
+
+// TestSourceOverMAWorkingTypesFinite pins the MA types the frontend offers for
+// a non-price source (lib/indicator-library.ts MA_SOURCE_OVER_TYPES). Each MUST
+// produce a finite value over an indicator source with leading NaN warmup —
+// recursive types are routed through NaN-aware variants (EMA/DEMA/TEMA/RMA) or
+// are inherently windowed (SMA/VWMA/ALMA). If this list changes, keep the
+// frontend MA_SOURCE_OVER_TYPES in sync.
+func TestSourceOverMAWorkingTypesFinite(t *testing.T) {
+	data := testOHLCV(200)
+	reg := indicator.NewDefaultRegistry()
+	eval := NewEvaluator(reg)
+
+	working := []string{"sma", "ema", "dema", "tema", "rma", "vwma", "alma"}
+	for _, ma := range working {
+		s := ma + "(period=20, input=willr(14))[-1]"
+		op, err := ParseOperand(s)
+		if err != nil {
+			t.Fatalf("ParseOperand(%q): %v", s, err)
+		}
+		series, err := eval.computeSeries(data, op, nil)
+		if err != nil {
+			t.Fatalf("computeSeries(%q): %v", s, err)
+		}
+		if math.IsNaN(series[len(series)-1]) {
+			t.Errorf("%s over an indicator source is NaN — must not be offered for non-price sources", s)
+		}
+	}
+}
+
+func TestEvalSourceOverMAFinite(t *testing.T) {
+	// The MA-of-source must resolve its nested input and produce a finite value
+	// with enough bars (proves input=<source> is wired, not silently NaN).
+	data := testOHLCV(120)
+	reg := indicator.NewDefaultRegistry()
+	eval := NewEvaluator(reg)
+
+	ops := []string{
+		"sma(period=20, input=Volume)[-1]",
+		"sma(period=20, input=cci(20))[-1]",
+		"ema(period=10, input=willr(14))[-1]",
+		"sma(period=20, input=atr(14))[-1]",
+		"sma(period=20, input=stoch_k(14, 3, 3))[-1]",
+	}
+	for _, s := range ops {
+		op, err := ParseOperand(s)
+		if err != nil {
+			t.Fatalf("ParseOperand(%q): %v", s, err)
+		}
+		series, err := eval.computeSeries(data, op, nil)
+		if err != nil {
+			t.Fatalf("computeSeries(%q): %v", s, err)
+		}
+		if math.IsNaN(series[len(series)-1]) {
+			t.Errorf("%s is NaN with 120 bars — input source may not have resolved", s)
+		}
+	}
+}
+
+// TestEvalOuterWrapperSources pins the outer-wrapper combos the frontend emits
+// (B3): ROC and Bollinger tolerate ANY source (ROC is windowed; Bollinger is
+// NaN-aware), while RSI is only offered over warmup-free sources (price columns,
+// Volume, OBV) because talib.Rsi is poisoned by an indicator's leading NaN.
+func TestEvalOuterWrapperSources(t *testing.T) {
+	data := testOHLCV(200)
+	reg := indicator.NewDefaultRegistry()
+	eval := NewEvaluator(reg)
+
+	mustFinite := []string{
+		// RSI over warmup-free sources only
+		"rsi(14, input=Volume)[-1]",
+		"rsi(14, input=obv())[-1]",
+		"rsi(14, input=High)[-1]",
+		// ROC over any source (naturally NaN-tolerant)
+		"roc(10, input=rsi(14))[-1]",
+		"roc(10, input=Volume)[-1]",
+		// Bollinger over any source (NaN-aware)
+		"bbands(20, 2.0, input=rsi(14), type='middle')[-1]",
+	}
+	for _, s := range mustFinite {
+		op, err := ParseOperand(s)
+		if err != nil {
+			t.Fatalf("ParseOperand(%q): %v", s, err)
+		}
+		series, err := eval.computeSeries(data, op, nil)
+		if err != nil {
+			t.Fatalf("computeSeries(%q): %v", s, err)
+		}
+		if math.IsNaN(series[len(series)-1]) {
+			t.Errorf("%s is NaN — should be a valid offered combo", s)
+		}
+	}
+}
+
+// TestEvalBollingerOverRSI covers the Bollinger-on-RSI outer wrapper (B3): the
+// bollinger category with an indicator source serializes to
+// rsi(14)[-1] > bbands(20, 2.0, input=rsi(14), type='upper')[-1]. The bands are
+// computed NaN-aware over the RSI source and must be finite (RSI-warmup NaN must
+// not poison them) and correctly ordered upper >= middle >= lower.
+func TestEvalBollingerOverRSI(t *testing.T) {
+	data := testOHLCV(120)
+	reg := indicator.NewDefaultRegistry()
+	eval := NewEvaluator(reg)
+
+	// Full condition evaluates without error.
+	cond := "rsi(14)[-1] > bbands(20, 2.0, input=rsi(14), type='upper')[-1]"
+	if _, err := eval.EvalCondition(data, cond, nil); err != nil {
+		t.Fatalf("EvalCondition(%q): %v", cond, err)
+	}
+
+	// Bands are finite and ordered upper >= middle >= lower at the last bar.
+	get := func(exprStr string) float64 {
+		op, err := ParseOperand(exprStr)
+		if err != nil {
+			t.Fatalf("ParseOperand(%q): %v", exprStr, err)
+		}
+		s, err := eval.computeSeries(data, op, nil)
+		if err != nil {
+			t.Fatalf("computeSeries(%q): %v", exprStr, err)
+		}
+		return s[len(s)-1]
+	}
+	upper := get("bbands(20, 2.0, input=rsi(14), type='upper')[-1]")
+	middle := get("bbands(20, 2.0, input=rsi(14), type='middle')[-1]")
+	lower := get("bbands(20, 2.0, input=rsi(14), type='lower')[-1]")
+	if math.IsNaN(upper) || math.IsNaN(middle) || math.IsNaN(lower) {
+		t.Fatalf("bollinger-over-rsi bands NaN: upper=%v middle=%v lower=%v", upper, middle, lower)
+	}
+	if !(upper >= middle && middle >= lower) {
+		t.Errorf("bands not ordered: upper=%v middle=%v lower=%v", upper, middle, lower)
+	}
+}
+
+// TestEvalZScoreCompoundWrapped verifies the expression strings the frontend
+// z-score transform (wrapOperandsWithZScore, types.ts) produces for compound,
+// crossover, and between conditions parse and evaluate in the Go engine.
+func TestEvalZScoreCompoundWrapped(t *testing.T) {
+	data := testOHLCV(120)
+	reg := indicator.NewDefaultRegistry()
+	eval := NewEvaluator(reg)
+
+	conds := []string{
+		// crossover of an RSI z-score vs a z-threshold
+		"(zscore(rsi(14), lookback=20)[-1] > 2) and (zscore(rsi(14), lookback=20)[-2] <= 2)",
+		// series-vs-series, both operands z-scored (incl. a nested source MA)
+		"zscore(rsi(14), lookback=20)[-1] > zscore(sma(period=20, input=rsi(14)), lookback=20)[-1]",
+		// between form, both bounds are z-thresholds
+		"(zscore(rsi(14), lookback=20)[-1] >= -2) and (zscore(rsi(14), lookback=20)[-1] <= 2)",
+	}
+	for _, c := range conds {
+		if _, err := eval.EvalCondition(data, c, nil); err != nil {
+			t.Errorf("EvalCondition(%q): %v", c, err)
+		}
+	}
+}

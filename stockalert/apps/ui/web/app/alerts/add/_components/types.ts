@@ -3,6 +3,8 @@
  * Maps to CreateAlertRequest and backend conditions format.
  */
 
+import { MA_INPUT_SOURCES, MA_SOURCE_OVER_TYPES } from "@/lib/indicator-library";
+
 export type ConditionCategory =
   | "price"
   | "moving_average"
@@ -46,8 +48,7 @@ export type ConditionCategory =
   | "cmo"
   | "momentum"
   | "aroon"
-  | "indicator"
-  | "custom";
+  | "zscore";
 
 export type PriceConditionType = "price_above" | "price_below" | "price_equals";
 export type MAConditionType =
@@ -449,14 +450,6 @@ export type ConditionParams = {
   maSlopeLevel?: number; // slope_level compare / lower bound
   maSlopeLevel2?: number; // slope_level upper bound (between)
   maSlopeOperator?: string; // ">", "<", ">=", "<=", "between" for slope_level
-  // Indicator (any registered indicator: name, optional params, operator, value)
-  indicatorName?: string;
-  indicatorParams?: string;
-  indicatorOperator?: string;
-  indicatorValue?: number;
-  indicatorValue2?: number; // upper bound when indicatorOperator is "between"
-  // Custom
-  customExpression?: string;
   // Trend Magic
   tmCciPeriod?: number;
   tmAtrMult?: number;
@@ -557,14 +550,25 @@ export type ConditionParams = {
   // Z-Score transformation (Task 5)
   useZScore?: boolean;
   zScoreLookback?: number;
-  // MA input source (Task 7)
-  maInputSource?: string; // "Close" | "Open" | "High" | "Low" | "EWO" | "RSI" | "MACD_Line" | "MACD_Signal" | "MACD_Histogram"
+  // Standalone Z-Score indicator category (picks an inner source via
+  // maInputSource + zScoreLookback, then compares the z-score to a level).
+  zsOperator?: string;
+  zsLevel?: number;
+  zsLevel2?: number; // upper bound when zsOperator is "between"
+  // MA input source (Task 7). See MA_INPUT_SOURCES in lib/indicator-library.ts
+  // for the full list of valid values and their parameter sub-fields.
+  maInputSource?: string;
   maInputRsiPeriod?: number;
   maInputEwoSma1?: number;
   maInputEwoSma2?: number;
   maInputMacdFast?: number;
   maInputMacdSlow?: number;
   maInputMacdSignal?: number;
+  maInputCciPeriod?: number;
+  maInputWillrPeriod?: number;
+  maInputRocPeriod?: number;
+  maInputAtrPeriod?: number;
+  maInputStochK?: number;
   // FRAMA params (Task 8)
   framaFc?: number;
   framaSc?: number;
@@ -676,44 +680,97 @@ export interface ConditionEntry {
  * Build the inner expression for MA input source (Task 7).
  * Returns empty string for standard price columns (Close, Open, etc.).
  */
-function buildMaInputExpr(source: string, params: ConditionParams): string {
-  switch (source) {
-    case "RSI":
-      return `rsi(${params.maInputRsiPeriod ?? 14})`;
-    case "EWO":
-      return `ewo(sma1_length=${params.maInputEwoSma1 ?? 5}, sma2_length=${params.maInputEwoSma2 ?? 35})`;
-    case "MACD_Line":
-      return `macd_line(fast=${params.maInputMacdFast ?? 12}, slow=${params.maInputMacdSlow ?? 26}, signal=${params.maInputMacdSignal ?? 9})`;
-    case "MACD_Signal":
-      return `macd_signal(fast=${params.maInputMacdFast ?? 12}, slow=${params.maInputMacdSlow ?? 26}, signal=${params.maInputMacdSignal ?? 9})`;
-    case "MACD_Histogram":
-      return `macd_histogram(fast=${params.maInputMacdFast ?? 12}, slow=${params.maInputMacdSlow ?? 26}, signal=${params.maInputMacdSignal ?? 9})`;
-    default:
-      // Close, Open, High, Low - handled by default input param
-      return "";
-  }
+/**
+ * The source reference expression (column name or indicator call) an MA is
+ * computed over, e.g. "High" or "rsi(14)". Used both as the MA's `input=`
+ * argument and as the comparison operand ("source vs its own MA").
+ */
+function maSourceRef(source: string, params: ConditionParams): string {
+  const src = MA_INPUT_SOURCES.find((s) => s.value === source);
+  return src ? src.ref(params as unknown as Record<string, number | undefined>) : source;
+}
+
+/** Set form of MA_SOURCE_OVER_TYPES for O(1) membership checks in the serializer. */
+const MA_SOURCE_OVER_TYPE_SET = new Set<string>(MA_SOURCE_OVER_TYPES);
+
+/**
+ * The `, input=<source>` argument fragment to append to an outer indicator's
+ * call when a non-Close source is selected (empty for Close). Used by the RSI /
+ * ROC "outer wrapper" categories, e.g. rsi(14) → rsi(14, input=obv()).
+ */
+function sourceInputArg(params: ConditionParams): string {
+  const src = params.maInputSource ?? "Close";
+  return src !== "Close" ? `, input=${maSourceRef(src, params)}` : "";
 }
 
 /**
- * Wrap a simple indicator expression with zscore() if the z-score flag is set.
- * Skips wrapping for boolean expressions (containing "and", "or", "==", "!=").
+ * Wrap every indicator/column operand in an expression with
+ * `zscore(operand, lookback=L)`, preserving its `[-k]` bar specifier. Numeric
+ * literals (thresholds) have no specifier and are left as-is — a comparison like
+ * `rsi(14)[-1] > 30` becomes `zscore(rsi(14), lookback=20)[-1] > 30` (30 read as
+ * a z-threshold). Operands already wrapped in `zscore(...)` are not re-wrapped.
+ *
+ * Because it operates per-operand with balanced-paren scanning, it handles
+ * compound and crossover expressions too — e.g.
+ * `(rsi(14)[-1] > 30) and (rsi(14)[-2] <= 30)` z-scores both `rsi(14)` operands.
+ * Catalog-shortcut strings without a `[-k]` specifier (e.g. `price_above_ma: 20
+ * (SMA)`, `macd_bullish_crossover`) contain no operands and pass through
+ * unchanged.
+ */
+function wrapOperandsWithZScore(expr: string, lookback: number): string {
+  const isIdentChar = (c: string) => /[A-Za-z0-9_]/.test(c);
+  const specifier = /\[-?\d+\]/g;
+  const spans: { start: number; end: number }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = specifier.exec(expr)) !== null) {
+    spans.push({ start: m.index, end: m.index + m[0].length });
+  }
+  // Right-to-left so earlier indices remain valid as we splice.
+  for (let k = spans.length - 1; k >= 0; k--) {
+    const specStart = spans[k].start;
+    let i = specStart - 1;
+    if (i < 0) continue;
+    let opStart: number;
+    if (expr[i] === ")") {
+      // Walk back to the matching "(" respecting nesting (handles input=rsi(14)).
+      let depth = 0;
+      for (; i >= 0; i--) {
+        if (expr[i] === ")") depth++;
+        else if (expr[i] === "(") {
+          depth--;
+          if (depth === 0) break;
+        }
+      }
+      if (i < 0) continue; // unbalanced — skip defensively
+      i--; // step before "(" onto the function name
+      while (i >= 0 && isIdentChar(expr[i])) i--;
+      opStart = i + 1;
+    } else if (isIdentChar(expr[i])) {
+      while (i >= 0 && isIdentChar(expr[i])) i--;
+      opStart = i + 1;
+    } else {
+      continue; // no wrappable operand precedes this specifier
+    }
+    const operand = expr.slice(opStart, specStart);
+    if (!operand || /^-?\d/.test(operand)) continue; // numeric literal
+    if (operand.startsWith("zscore(")) continue; // already wrapped
+    const spec = expr.slice(specStart, spans[k].end);
+    expr =
+      expr.slice(0, opStart) +
+      `zscore(${operand}, lookback=${lookback})${spec}` +
+      expr.slice(spans[k].end);
+  }
+  return expr;
+}
+
+/**
+ * Apply the rolling z-score transform to an expression if the z-score flag is
+ * set. Works on simple, compound, and crossover expressions alike.
  */
 function maybeWrapZScore(expr: string, params: ConditionParams): string {
   if (!params.useZScore || !expr) return expr;
   const lookback = params.zScoreLookback ?? 20;
-  // Don't wrap boolean / comparison / multi-part expressions
-  if (/\b(and|or)\b/i.test(expr) || /[!=]=/.test(expr)) return expr;
-  // Match pattern like `indicator(...)[-1] > value`
-  const m = expr.match(/^(.+?\))\[-1\]\s*([><=!]+)\s*(.+)$/);
-  if (m) {
-    return `zscore(${m[1]}, lookback=${lookback})[-1] ${m[2]} ${m[3]}`;
-  }
-  // Match pattern like `indicator(...)[-1]` (value only)
-  const m2 = expr.match(/^(.+?\))\[-1\]$/);
-  if (m2) {
-    return `zscore(${m2[1]}, lookback=${lookback})[-1]`;
-  }
-  return expr;
+  return wrapOperandsWithZScore(expr, lookback);
 }
 
 /**
@@ -760,13 +817,40 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
     case "moving_average": {
       const maType = params.maType ?? "SMA";
       const period = params.maPeriod ?? 20;
-      // Build input source string for MA (Task 7)
       const inputSrc = params.maInputSource ?? "Close";
-      const inputExpr = buildMaInputExpr(inputSrc, params);
-      if (type === "price_above_ma" && params.maPeriod != null) {
-        if (inputExpr) {
-          return `${maType.toLowerCase()}(period=${period}, input=${inputExpr})[-1] < Close[-1]`;
+
+      // Source-over-MA (Task 7): when the MA is computed over a source OTHER
+      // than plain Close — a price column (Open/High/Low/Volume) or an indicator
+      // (RSI/EWO/MACD/CCI/Williams %R/ROC/ATR/Stoch %K) — the signal is
+      // "source vs its OWN moving average", e.g.
+      // rsi(14)[-1] > sma(period=20, input=rsi(14))[-1]. The plain-Close case
+      // keeps the original catalog / FRAMA / KAMA behaviour further below.
+      if (
+        inputSrc !== "Close" &&
+        params.maPeriod != null &&
+        (type === "price_above_ma" ||
+          type === "price_below_ma" ||
+          type === "price_cross_above_ma" ||
+          type === "price_cross_below_ma")
+      ) {
+        const ref = maSourceRef(inputSrc, params);
+        // FRAMA/KAMA (and other non-resolveInput MA types) can't be computed
+        // over a custom source; fall back to EMA for those.
+        const maName = MA_SOURCE_OVER_TYPE_SET.has(maType) ? maType.toLowerCase() : "ema";
+        const maFn = `${maName}(period=${period}, input=${ref})`;
+        switch (type) {
+          case "price_above_ma":
+            return `${ref}[-1] > ${maFn}[-1]`;
+          case "price_below_ma":
+            return `${ref}[-1] < ${maFn}[-1]`;
+          case "price_cross_above_ma":
+            return `(${ref}[-1] > ${maFn}[-1]) and (${ref}[-2] <= ${maFn}[-2])`;
+          case "price_cross_below_ma":
+            return `(${ref}[-1] < ${maFn}[-1]) and (${ref}[-2] >= ${maFn}[-2])`;
         }
+      }
+
+      if (type === "price_above_ma" && params.maPeriod != null) {
         // FRAMA/KAMA special params (Task 8)
         if (maType === "FRAMA") {
           const fc = params.framaFc ?? 1;
@@ -781,9 +865,6 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
         return `price_above_ma: ${period} (${maType})`;
       }
       if (type === "price_below_ma" && params.maPeriod != null) {
-        if (inputExpr) {
-          return `${maType.toLowerCase()}(period=${period}, input=${inputExpr})[-1] > Close[-1]`;
-        }
         if (maType === "FRAMA") {
           const fc = params.framaFc ?? 1;
           const sc = params.framaSc ?? 198;
@@ -797,10 +878,6 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
         return `price_below_ma: ${period} (${maType})`;
       }
       if (type === "price_cross_above_ma" && params.maPeriod != null) {
-        if (inputExpr) {
-          const maFn = `${maType.toLowerCase()}(period=${period}, input=${inputExpr})`;
-          return `(${maFn}[-1] < Close[-1]) and (${maFn}[-2] >= Close[-2])`;
-        }
         if (maType === "FRAMA") {
           const fc = params.framaFc ?? 1;
           const sc = params.framaSc ?? 198;
@@ -816,10 +893,6 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
         return `price_cross_above_ma: ${period} (${maType})`;
       }
       if (type === "price_cross_below_ma" && params.maPeriod != null) {
-        if (inputExpr) {
-          const maFn = `${maType.toLowerCase()}(period=${period}, input=${inputExpr})`;
-          return `(${maFn}[-1] > Close[-1]) and (${maFn}[-2] <= Close[-2])`;
-        }
         if (maType === "FRAMA") {
           const fc = params.framaFc ?? 1;
           const sc = params.framaSc ?? 198;
@@ -848,19 +921,23 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
         return `ma_crossover: ${params.fastPeriod} > ${params.slowPeriod}`;
       break;
     }
-    case "rsi":
+    case "rsi": {
+      // RSI can be computed over a warmup-free source (Volume/OBV/price column):
+      // rsi(14, input=obv())[-1] < 30. Default (Close) is the plain rsi(period).
+      const inner = `rsi(${params.rsiPeriod ?? 14}${sourceInputArg(params)})`;
       if (type === "rsi_oversold" && params.rsiPeriod != null)
-        return `rsi(${params.rsiPeriod})[-1] < ${params.oversoldLevel ?? 30}`;
+        return `${inner}[-1] < ${params.oversoldLevel ?? 30}`;
       if (type === "rsi_overbought" && params.rsiPeriod != null)
-        return `rsi(${params.rsiPeriod})[-1] > ${params.overboughtLevel ?? 70}`;
+        return `${inner}[-1] > ${params.overboughtLevel ?? 70}`;
       if (type === "rsi_level" && params.rsiPeriod != null && params.rsiLevel != null) {
-        const left = `rsi(${params.rsiPeriod})[-1]`;
+        const left = `${inner}[-1]`;
         const op = params.rsiLevelOperator ?? ">";
         if (op === BETWEEN_OPERATOR)
           return buildBetweenExpr(left, params.rsiLevel, params.rsiLevel2 ?? params.rsiLevel);
         return `${left} ${op} ${params.rsiLevel}`;
       }
       break;
+    }
     case "macd":
       if (type === "macd_bullish_crossover")
         return "macd_bullish_crossover";
@@ -869,36 +946,55 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
       if (type === "macd_histogram_positive")
         return "macd_histogram_positive";
       break;
-    case "bollinger":
+    case "bollinger": {
+      const bbPeriod = params.bbPeriod ?? 20;
+      const bbStd = params.bbStd ?? 2.0;
+      const bbSrc = params.maInputSource ?? "Close";
+      // Bollinger over a non-price source (e.g. Bollinger-on-RSI): compare the
+      // source against its OWN bands — rsi(14)[-1] > bbands(20, 2.0,
+      // input=rsi(14), type='upper')[-1]. Bands are computed NaN-aware in Go.
+      if (bbSrc !== "Close") {
+        const ref = maSourceRef(bbSrc, params);
+        if (type === "price_above_upper_band")
+          return `${ref}[-1] > bbands(${bbPeriod}, ${bbStd}, input=${ref}, type='upper')[-1]`;
+        if (type === "price_below_lower_band")
+          return `${ref}[-1] < bbands(${bbPeriod}, ${bbStd}, input=${ref}, type='lower')[-1]`;
+        break;
+      }
       if (type === "price_above_upper_band" && params.bbPeriod != null && params.bbStd != null)
-        return `close[-1] > bbands(${params.bbPeriod}, ${params.bbStd}, type='upper')[-1]`;
+        return `close[-1] > bbands(${bbPeriod}, ${bbStd}, type='upper')[-1]`;
       if (type === "price_below_lower_band" && params.bbPeriod != null && params.bbStd != null)
-        return `close[-1] < bbands(${params.bbPeriod}, ${params.bbStd}, type='lower')[-1]`;
+        return `close[-1] < bbands(${bbPeriod}, ${bbStd}, type='lower')[-1]`;
       break;
+    }
     case "volume":
       if (type === "volume_above_average" && params.volumeMultiplier != null)
         return `volume_above_average: ${params.volumeMultiplier}x`;
       if (type === "volume_spike" && params.volumeMultiplier != null)
         return `volume_spike: ${params.volumeMultiplier}x`;
       break;
-    case "indicator": {
-      const name = params.indicatorName?.trim();
-      const op = params.indicatorOperator ?? ">";
-      const val = params.indicatorValue ?? 0;
-      if (!name) return "";
-      const paramStr = params.indicatorParams?.trim();
-      const args = paramStr ? paramStr : "";
-      const base = args ? `${name}(${args})` : `${name}()`;
-      const left = `${base}[-1]`;
-      // Crossover-vs-value modes: gives every registered indicator a
-      // "crosses above/below a threshold" signal without a bespoke category.
-      if (op === "cross_above")
-        return `(${base}[-1] > ${val}) and (${base}[-2] <= ${val})`;
-      if (op === "cross_below")
-        return `(${base}[-1] < ${val}) and (${base}[-2] >= ${val})`;
-      if (op === BETWEEN_OPERATOR)
-        return buildBetweenExpr(left, val, params.indicatorValue2 ?? val);
-      return `${left} ${op} ${val}`;
+    case "zscore": {
+      // Standalone rolling z-score of an inner source (RSI by default), compared
+      // to a level in standard-deviation units, e.g.
+      // zscore(rsi(14), lookback=20)[-1] > 2.
+      const inner = maSourceRef(params.maInputSource ?? "RSI", params);
+      const lookback = params.zScoreLookback ?? 20;
+      const z = `zscore(${inner}, lookback=${lookback})`;
+      const level = params.zsLevel ?? 2;
+      switch (type) {
+        case "zscore_cross_above":
+          return `(${z}[-1] > ${level}) and (${z}[-2] <= ${level})`;
+        case "zscore_cross_below":
+          return `(${z}[-1] < ${level}) and (${z}[-2] >= ${level})`;
+        case "zscore_compare": {
+          const op = params.zsOperator ?? ">";
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${z}[-1]`, level, params.zsLevel2 ?? level);
+          return `${z}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
     }
     case "ma_slope_curve": {
       const maType = params.maSlopeMaType ?? "EMA";
@@ -1342,7 +1438,8 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
     }
     case "roc": {
       const period = params.rocPeriod ?? 12;
-      const r = `roc(${period})`;
+      // ROC is naturally NaN-tolerant, so it can be computed over ANY source.
+      const r = `roc(${period}${sourceInputArg(params)})`;
       switch (type) {
         // Levels
         case "roc_above_zero":
@@ -1913,9 +2010,6 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
-    case "custom":
-      if (params.customExpression) return params.customExpression;
-      break;
   }
   return "";
 }
@@ -1951,17 +2045,13 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     return `Bollinger ${entry.type === "price_above_upper_band" ? "upper" : "lower"} band (incomplete)`;
   if (entry.category === "ma_slope_curve")
     return `MA Slope+Curvature: ${entry.type}`;
-  if (entry.category === "indicator") {
-    const expr = conditionEntryToExpression(entry);
-    return expr || "Indicator (incomplete)";
-  }
   const presetCategories: ConditionCategory[] = [
     "donchian", "pivot_sr", "ichimoku", "trend_magic", "supertrend", "sar",
     "obv_macd", "harsi", "ma_zscore", "ewo", "roc", "willr", "cci", "atr", "kalman_roc_stoch", "slow_stoch",
     "auto_trendline",
     "kalman", "vwap", "keltner", "trix", "ppo", "ult_osc", "cmf", "chaikin_osc",
     "vortex", "choppiness", "fisher", "connors_rsi",
-    "adx", "stochastic", "mfi", "cmo", "momentum", "aroon",
+    "adx", "stochastic", "mfi", "cmo", "momentum", "aroon", "zscore",
   ];
   if (presetCategories.includes(entry.category)) {
     const expr = conditionEntryToExpression(entry);
@@ -2087,10 +2177,6 @@ export function generateAlertNameFromConditions(
         return "BBands";
       case "volume":
         return "Volume";
-      case "indicator":
-        return params.indicatorName ?? "indicator";
-      case "custom":
-        return "Custom";
       default:
         return category.replace(/_/g, " ");
     }

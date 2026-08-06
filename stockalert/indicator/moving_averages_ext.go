@@ -261,6 +261,10 @@ func mcginleySeries(src []float64, period int) []float64 {
 func DEMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 20)
 	input := resolveInput(data, params)
+	// Computed nested input carries leading NaN; talib.Dema is poisoned by it.
+	if _, ok := params["_computed_input"]; ok {
+		return nanAwareDEMA(input, period), nil
+	}
 	return nanFillLeadingWarmup(talib.Dema(input, period)), nil
 }
 
@@ -271,6 +275,10 @@ func DEMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 func TEMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 20)
 	input := resolveInput(data, params)
+	// Computed nested input carries leading NaN; talib.Tema is poisoned by it.
+	if _, ok := params["_computed_input"]; ok {
+		return nanAwareTEMA(input, period), nil
+	}
 	return nanFillLeadingWarmup(talib.Tema(input, period)), nil
 }
 
