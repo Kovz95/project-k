@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -98,7 +98,7 @@ func (u *priceUpdater) updateDaily(ctx context.Context, tickers []string) (updat
 	for _, ticker := range tickers {
 		rows, err := u.fmp.FetchDaily(ctx, ticker, dailyFetchLimit)
 		if err != nil {
-			log.Printf("fmp daily %s: %v", ticker, err)
+			slog.Warn("fmp daily fetch failed", "ticker", ticker, "error", err)
 			failed++
 			continue
 		}
@@ -123,10 +123,10 @@ func (u *priceUpdater) updateDaily(ctx context.Context, tickers []string) (updat
 		return updated, failed
 	}
 	if err := u.bulkUpsertDaily(ctx, allRows); err != nil {
-		log.Printf("bulkUpsertDaily: %v", err)
+		slog.Error("bulkUpsertDaily failed", "error", err)
 		return 0, len(tickers)
 	}
-	log.Printf("price/daily: upserted %d rows for %d tickers", len(allRows), updated)
+	slog.Info("price daily upserted", "rows", len(allRows), "tickers", updated)
 	return updated, failed
 }
 
@@ -156,7 +156,7 @@ func (u *priceUpdater) updateWeekly(ctx context.Context, tickers []string) (upda
 	for _, ticker := range tickers {
 		rows, err := u.fmp.FetchDaily(ctx, ticker, dailyFetchLimit)
 		if err != nil {
-			log.Printf("fmp daily (weekly) %s: %v", ticker, err)
+			slog.Warn("fmp daily fetch failed (weekly)", "ticker", ticker, "error", err)
 			failed++
 			continue
 		}
@@ -177,10 +177,10 @@ func (u *priceUpdater) updateWeekly(ctx context.Context, tickers []string) (upda
 		return updated, failed
 	}
 	if err := u.bulkUpsertWeekly(ctx, allRows); err != nil {
-		log.Printf("bulkUpsertWeekly: %v", err)
+		slog.Error("bulkUpsertWeekly failed", "error", err)
 		return 0, len(tickers)
 	}
-	log.Printf("price/weekly: upserted %d rows for %d tickers", len(allRows), updated)
+	slog.Info("price weekly upserted", "rows", len(allRows), "tickers", updated)
 	return updated, failed
 }
 
@@ -210,7 +210,7 @@ func (u *priceUpdater) updateMonthly(ctx context.Context, tickers []string) (upd
 	for _, ticker := range tickers {
 		rows, err := u.fmp.FetchDaily(ctx, ticker, dailyFetchLimit)
 		if err != nil {
-			log.Printf("fmp daily (monthly) %s: %v", ticker, err)
+			slog.Warn("fmp daily fetch failed (monthly)", "ticker", ticker, "error", err)
 			failed++
 			continue
 		}
@@ -231,10 +231,10 @@ func (u *priceUpdater) updateMonthly(ctx context.Context, tickers []string) (upd
 		return updated, failed
 	}
 	if err := u.bulkUpsertMonthly(ctx, allRows); err != nil {
-		log.Printf("bulkUpsertMonthly: %v", err)
+		slog.Error("bulkUpsertMonthly failed", "error", err)
 		return 0, len(tickers)
 	}
-	log.Printf("price/monthly: upserted %d rows for %d tickers", len(allRows), updated)
+	slog.Info("price monthly upserted", "rows", len(allRows), "tickers", updated)
 	return updated, failed
 }
 
@@ -267,7 +267,7 @@ func (u *priceUpdater) updateHourly(ctx context.Context, exchange string, ticker
 	for _, ticker := range tickers {
 		rows, err := u.fmp.FetchHourly(ctx, ticker)
 		if err != nil {
-			log.Printf("fmp hourly %s: %v", ticker, err)
+			slog.Warn("fmp hourly fetch failed", "ticker", ticker, "error", err)
 			failed++
 			continue
 		}
@@ -292,10 +292,10 @@ func (u *priceUpdater) updateHourly(ctx context.Context, exchange string, ticker
 		return updated, failed
 	}
 	if err := u.bulkUpsertHourly(ctx, allRows); err != nil {
-		log.Printf("bulkUpsertHourly: %v", err)
+		slog.Error("bulkUpsertHourly failed", "error", err)
 		return 0, len(tickers)
 	}
-	log.Printf("price/hourly: upserted %d rows for %d tickers", len(allRows), updated)
+	slog.Info("price hourly upserted", "rows", len(allRows), "tickers", updated)
 	return updated, failed
 }
 

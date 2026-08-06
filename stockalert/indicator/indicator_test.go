@@ -37,6 +37,31 @@ func TestOHLCVValidate(t *testing.T) {
 	}
 }
 
+func TestSMAWarmupIsNaNNotZero(t *testing.T) {
+	// go-talib zero-fills warmup; the wrapper must NaN-fill it so a boundary
+	// lookup like sma(period)[-2] never compares against a spurious 0.
+	data := testOHLCV(30)
+	period := 20
+	out, err := SMA(data, map[string]interface{}{"timeperiod": period})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 30 {
+		t.Fatalf("expected 30 values, got %d", len(out))
+	}
+	for i := 0; i < period-1; i++ {
+		if !math.IsNaN(out[i]) {
+			t.Fatalf("SMA warmup index %d should be NaN, got %v", i, out[i])
+		}
+	}
+	if math.IsNaN(out[period-1]) || out[period-1] <= 0 {
+		t.Fatalf("SMA[%d] should be a real positive value, got %v", period-1, out[period-1])
+	}
+	if math.IsNaN(out[len(out)-1]) {
+		t.Fatal("SMA[-1] should be a real value")
+	}
+}
+
 func TestOHLCVColumn(t *testing.T) {
 	data := testOHLCV(10)
 	col, err := data.Column("Close")

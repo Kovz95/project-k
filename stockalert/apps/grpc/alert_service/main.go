@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/reflection"
 
 	"stockalert/alert"
+	"stockalert/calendar"
 	"stockalert/database"
 	db "stockalert/database/generated"
 	"stockalert/discord"
@@ -64,12 +65,12 @@ func connectPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 		pool, err = pgxpool.NewWithConfig(ctx, cfg)
 		if err == nil {
 			if err = pool.Ping(ctx); err == nil {
-				log.Printf("connected to database (max_conns=%d min_conns=%d)", cfg.MaxConns, cfg.MinConns)
+				slog.Info("database connected", "max_conns", cfg.MaxConns, "min_conns", cfg.MinConns)
 				return pool, nil
 			}
 			pool.Close()
 		}
-		log.Printf("database connect failed (attempt %d/%d): %v", attempt, dbConnectRetries, err)
+		slog.Warn("database connect failed", "attempt", attempt, "max_attempts", dbConnectRetries, "error", err)
 		if attempt == dbConnectRetries {
 			break
 		}
@@ -95,7 +96,7 @@ func monitorDBHealth(ctx context.Context, pool *pgxpool.Pool, hs *health.Server,
 			st := healthpb.HealthCheckResponse_SERVING
 			if err != nil {
 				st = healthpb.HealthCheckResponse_NOT_SERVING
-				log.Printf("health: database ping failed, marking NOT_SERVING: %v", err)
+				slog.Warn("health: database ping failed, marking NOT_SERVING", "error", err)
 			}
 			hs.SetServingStatus("", st)
 			hs.SetServingStatus(service, st)
@@ -104,9 +105,12 @@ func monitorDBHealth(ctx context.Context, pool *pgxpool.Pool, hs *health.Server,
 }
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
+
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
-		log.Fatal("DATABASE_URL is required")
+		slog.Error("DATABASE_URL is required")
+		os.Exit(1)
 	}
 
 	port := os.Getenv("PORT")
@@ -116,7 +120,7 @@ func main() {
 
 	fmpAPIKey := os.Getenv("FMP_API_KEY")
 	if fmpAPIKey == "" {
-		log.Println("warning: FMP_API_KEY not set — EvaluateExchange price updates will fail")
+		slog.Warn("FMP_API_KEY not set — EvaluateExchange price updates will fail")
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -124,7 +128,8 @@ func main() {
 
 	pool, err := connectPool(ctx, dbURL)
 	if err != nil {
-		log.Fatalf("failed to connect to database: %v", err)
+		slog.Error("failed to connect to database", "error", err)
+		os.Exit(1)
 	}
 	defer pool.Close()
 
@@ -133,10 +138,11 @@ func main() {
 	// lock, so whichever wins applies and the rest see the work already done.
 	migrated, err := database.RunMigrations(ctx, pool)
 	if err != nil {
-		log.Fatalf("failed to apply migrations: %v", err)
+		slog.Error("failed to apply migrations", "error", err)
+		os.Exit(1)
 	}
 	if len(migrated) > 0 {
-		log.Printf("applied migrations: %v", migrated)
+		slog.Info("applied migrations", "versions", migrated)
 	}
 
 	queries := db.New(pool)
@@ -144,10 +150,12 @@ func main() {
 	// Alert evaluation dependencies
 	registry := indicator.NewDefaultRegistry()
 	checker := alert.NewChecker(queries, registry)
+	// Decide "already triggered today" on the exchange's local calendar day.
+	checker.SetExchangeLocationFunc(calendar.LocationFor)
 
 	router, err := discord.NewRouter(ctx, queries)
 	if err != nil {
-		log.Printf("discord router (using defaults): %v", err)
+		slog.Warn("discord router init failed, using defaults", "error", err)
 	}
 	notifier := discord.NewNotifier()
 	accum := discord.NewAccumulator(notifier)
@@ -177,7 +185,8 @@ func main() {
 
 	lis, err := net.Listen("tcp", fmt.Sprintf(":%s", port))
 	if err != nil {
-		log.Fatalf("failed to listen: %v", err)
+		slog.Error("failed to listen", "error", err)
+		os.Exit(1)
 	}
 
 	sigCh := make(chan os.Signal, 1)
@@ -185,15 +194,16 @@ func main() {
 
 	go func() {
 		sig := <-sigCh
-		log.Printf("received signal %v, shutting down", sig)
+		slog.Info("received signal, shutting down", "signal", sig.String())
 		healthCancel()
 		healthServer.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
 		healthServer.SetServingStatus(serviceName, healthpb.HealthCheckResponse_NOT_SERVING)
 		grpcServer.GracefulStop()
 	}()
 
-	log.Printf("alert_service listening on :%s", port)
+	slog.Info("alert_service listening", "port", port)
 	if err := grpcServer.Serve(lis); err != nil {
-		log.Fatalf("failed to serve: %v", err)
+		slog.Error("failed to serve", "error", err)
+		os.Exit(1)
 	}
 }

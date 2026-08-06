@@ -18,7 +18,7 @@ func SMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	if _, ok := params["_computed_input"]; ok {
 		return nanAwareSMA(input, period), nil
 	}
-	return talib.Sma(input, period), nil
+	return nanFillLeadingWarmup(talib.Sma(input, period)), nil
 }
 
 // EMA computes Exponential Moving Average.
@@ -26,7 +26,7 @@ func SMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 func EMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 20)
 	input := resolveInput(data, params)
-	return talib.Ema(input, period), nil
+	return nanFillLeadingWarmup(talib.Ema(input, period)), nil
 }
 
 // RSI computes Relative Strength Index.
@@ -34,7 +34,7 @@ func EMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 func RSI(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 14)
 	input := resolveInput(data, params)
-	return talib.Rsi(input, period), nil
+	return nanFillLeadingWarmup(talib.Rsi(input, period)), nil
 }
 
 // ROC computes Rate of Change.
@@ -42,28 +42,28 @@ func RSI(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 func ROC(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 10)
 	input := resolveInput(data, params)
-	return talib.Roc(input, period), nil
+	return nanFillLeadingWarmup(talib.Roc(input, period)), nil
 }
 
 // ATR computes Average True Range.
 // Params: timeperiod (int, default 14).
 func ATR(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 14)
-	return talib.Atr(data.High, data.Low, data.Close, period), nil
+	return nanFillLeadingWarmup(talib.Atr(data.High, data.Low, data.Close, period)), nil
 }
 
 // CCI computes Commodity Channel Index using go-talib.
 // Params: timeperiod (int, default 20).
 func CCI(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 20)
-	return talib.Cci(data.High, data.Low, data.Close, period), nil
+	return nanFillLeadingWarmup(talib.Cci(data.High, data.Low, data.Close, period)), nil
 }
 
 // WILLR computes Williams %R.
 // Params: timeperiod (int, default 14).
 func WILLR(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 14)
-	return talib.WillR(data.High, data.Low, data.Close, period), nil
+	return nanFillLeadingWarmup(talib.WillR(data.High, data.Low, data.Close, period)), nil
 }
 
 // MADistancePct returns the absolute percent distance of the price from a
@@ -110,4 +110,25 @@ func VolumeRatio(data *OHLCV, params map[string]interface{}) ([]float64, error) 
 		out[i] = data.Volume[i] / volSma[i]
 	}
 	return out, nil
+}
+
+// nanFillLeadingWarmup replaces the leading contiguous run of exact-zero values
+// that go-talib writes for an indicator's warmup period with NaN, in place.
+//
+// go-talib zero-fills warmup positions rather than NaN-filling them. Left as 0,
+// a boundary lookup like sma(50)[-2] on a series only just long enough returns
+// 0 and is compared as if it were a real value — bypassing the evaluator's NaN
+// guard and mis-evaluating crossover conditions (e.g. close[-2] > sma[-2] reads
+// true against a 0 MA). Only the leading run is touched, so legitimate mid-series
+// zeros (ROC, oscillators) are preserved; the sole edge is a genuine leading 0.0
+// — essentially never for a moving average of positive prices — which is treated
+// as still-warming, which is the safe reading for the data-starved case this fixes.
+func nanFillLeadingWarmup(v []float64) []float64 {
+	for i := 0; i < len(v); i++ {
+		if v[i] != 0 {
+			break
+		}
+		v[i] = math.NaN()
+	}
+	return v
 }

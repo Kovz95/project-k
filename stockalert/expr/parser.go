@@ -462,10 +462,17 @@ func remapPositionalParams(op *Operand) {
 		delete(op.Params, "period")
 	case "zscore":
 		// First positional arg is the inner indicator (already parsed as *Operand);
-		// remap it to the "input" key so resolveInput can find it.
+		// remap it to the "input" key so resolveInput can find it. The second
+		// positional is the lookback window, e.g. zscore(rsi(14), 30); without
+		// this remap it fell through to the _pos_ cleanup below and was dropped,
+		// silently defaulting the lookback to 20.
 		if v, ok := op.Params["period"]; ok {
 			op.Params["input"] = v
 			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["lookback"] = v
+			delete(op.Params, "_pos_1")
 		}
 	}
 

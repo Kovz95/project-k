@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"stockalert/alert"
+	"stockalert/calendar"
 	"stockalert/database"
 	db "stockalert/database/generated"
 	"stockalert/discord"
@@ -157,6 +158,8 @@ func main() {
 
 	registry := indicator.NewDefaultRegistry()
 	checker := alert.NewChecker(queries, registry)
+	// Decide "already triggered today" on the exchange's local calendar day.
+	checker.SetExchangeLocationFunc(calendar.LocationFor)
 	notifier := discord.NewNotifier()
 	accum := discord.NewAccumulator(notifier)
 	fmpClient := price.NewFMPClient(cfg.FMPAPIKey)

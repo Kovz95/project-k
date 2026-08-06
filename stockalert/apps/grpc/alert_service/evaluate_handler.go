@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -28,11 +28,11 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 	}
 
 	start := time.Now()
-	log.Printf("[evaluate] %s/%s starting", exchange, timeframe)
+	slog.Info("evaluate starting", "exchange", exchange, "timeframe", timeframe)
 
 	// Hourly: skip if exchange is closed
 	if timeframe == "hourly" && !calendar.IsExchangeOpen(exchange, time.Now()) {
-		log.Printf("[evaluate] %s/%s skipped: exchange closed", exchange, timeframe)
+		slog.Info("evaluate skipped: exchange closed", "exchange", exchange, "timeframe", timeframe)
 		return &alertv1.EvaluateExchangeResponse{
 			Success: false,
 			Message: fmt.Sprintf("%s is currently closed", exchange),
@@ -62,7 +62,7 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list alerts: %v", err)
 	}
-	log.Printf("[evaluate] %s/%s evaluating %d alerts", exchange, timeframe, len(alerts))
+	slog.Info("evaluate loaded alerts", "exchange", exchange, "timeframe", timeframe, "count", len(alerts))
 
 	// Serialize the evaluation itself: the Checker's deferred audit/trigger
 	// buffers and the shared Accumulator are process-global, so overlapping
@@ -76,7 +76,7 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 	// 3. Pre-warm alert checker cache
 	since := sinceDate(timeframe)
 	if err := s.checker.PreWarmCache(ctx, alerts, timeframe, since); err != nil {
-		log.Printf("[evaluate] %s/%s prewarm cache: %v", exchange, timeframe, err)
+		slog.Warn("evaluate prewarm cache failed", "exchange", exchange, "timeframe", timeframe, "error", err)
 	}
 
 	// 4. Evaluate alerts; accumulate Discord embeds for triggered ones
@@ -107,7 +107,7 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 
 	stats, err := s.checker.CheckAlerts(ctx, alerts, timeframe, onTriggered)
 	if err != nil {
-		log.Printf("[evaluate] %s/%s check alerts error: %v", exchange, timeframe, err)
+		slog.Error("evaluate check alerts failed", "exchange", exchange, "timeframe", timeframe, "error", err)
 		return &alertv1.EvaluateExchangeResponse{
 			Success: false,
 			Message: fmt.Sprintf("alert evaluation failed: %v", err),
@@ -117,8 +117,9 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 	// Discord notifications are flushed by the deferred FlushAll above.
 
 	dur := time.Since(start).Seconds()
-	log.Printf("[evaluate] %s/%s complete in %.1fs: %d/%d triggered",
-		exchange, timeframe, dur, stats.Triggered, stats.Total)
+	slog.Info("evaluate complete",
+		"exchange", exchange, "timeframe", timeframe,
+		"duration_seconds", dur, "triggered", stats.Triggered, "total", stats.Total)
 
 	return &alertv1.EvaluateExchangeResponse{
 		Success:         true,

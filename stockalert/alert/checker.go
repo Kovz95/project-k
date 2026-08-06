@@ -121,6 +121,13 @@ type Checker struct {
 	evaluator *Evaluator
 	cache     *PriceCache
 
+	// locFor maps an exchange to its local timezone, used to decide "already
+	// triggered today" on the exchange's calendar day rather than the UTC day.
+	// Injected via SetExchangeLocationFunc; nil falls back to UTC. The alert
+	// package intentionally does not depend on calendar, so callers inject
+	// calendar.LocationFor.
+	locFor func(string) *time.Location
+
 	// runMu serializes whole CheckAlerts runs. The deferred collections below are
 	// per-run state stored on this shared Checker (one instance is reused across
 	// the worker's concurrent Asynq handlers), and CheckAlerts truncates them at
@@ -143,6 +150,16 @@ func NewChecker(queries *db.Queries, registry *indicator.Registry) *Checker {
 		evaluator: NewEvaluator(registry),
 		cache:     NewPriceCache(),
 	}
+}
+
+// SetExchangeLocationFunc injects a resolver mapping an exchange to its local
+// timezone. It makes the "already triggered today" guard use the exchange's
+// calendar day instead of the UTC day (which otherwise mis-skips or re-fires
+// alerts around UTC midnight for non-UTC exchanges, and caps hourly alerts to
+// one trigger per UTC day). If never set, the guard falls back to UTC. Callers
+// inject calendar.LocationFor.
+func (ch *Checker) SetExchangeLocationFunc(f func(string) *time.Location) {
+	ch.locFor = f
 }
 
 // CheckAlerts evaluates a slice of alerts and returns aggregate stats.
@@ -425,8 +442,8 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		return result
 	}
 
-	// Check if already triggered today
-	if shouldSkipAlreadyTriggered(alert.LastTriggered) {
+	// Check if already triggered today (on the exchange's local calendar day)
+	if ch.shouldSkipAlreadyTriggered(alert.LastTriggered, textStr(alert.Exchange)) {
 		result.Skipped = true
 		result.SkipReason = "already_triggered_today"
 		return result
@@ -743,14 +760,23 @@ func alertTickers(a db.Alert) []string {
 }
 
 // shouldSkipAlreadyTriggered returns true if the alert was already triggered
-// today (UTC date comparison).
-func shouldSkipAlreadyTriggered(lastTriggered pgtype.Timestamptz) bool {
+// today, comparing calendar days in the exchange's local timezone (falling back
+// to UTC when no location resolver is injected). Truncating to a 24h boundary in
+// UTC would compare absolute-time windows, not local calendar days, so this uses
+// year+year-day in the resolved location.
+func (ch *Checker) shouldSkipAlreadyTriggered(lastTriggered pgtype.Timestamptz, exchange string) bool {
 	if !lastTriggered.Valid {
 		return false
 	}
-	today := time.Now().UTC().Truncate(24 * time.Hour)
-	triggered := lastTriggered.Time.UTC().Truncate(24 * time.Hour)
-	return triggered.Equal(today)
+	loc := time.UTC
+	if ch.locFor != nil {
+		if l := ch.locFor(exchange); l != nil {
+			loc = l
+		}
+	}
+	now := time.Now().In(loc)
+	last := lastTriggered.Time.In(loc)
+	return now.Year() == last.Year() && now.YearDay() == last.YearDay()
 }
 
 // textStr extracts the string from a pgtype.Text, returning "" if not valid.

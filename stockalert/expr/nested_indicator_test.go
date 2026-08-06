@@ -53,6 +53,31 @@ func TestParseNestedZscoreStructure(t *testing.T) {
 	}
 }
 
+func TestParseNestedZscorePositionalLookback(t *testing.T) {
+	// zscore(rsi(14), 30): the SECOND positional is the lookback. It must be
+	// remapped to "lookback" rather than silently dropped as a stray _pos_ arg.
+	op, err := ParseOperand("zscore(rsi(14), 30)[-1]")
+	if err != nil {
+		t.Fatalf("ParseOperand: %v", err)
+	}
+	if op.Indicator != "zscore" {
+		t.Fatalf("indicator = %q, want zscore", op.Indicator)
+	}
+	if _, ok := op.Params["input"].(*Operand); !ok {
+		t.Fatalf("'input' should be the nested rsi operand, got %T", op.Params["input"])
+	}
+	lb := op.Params["lookback"]
+	if lb != 30 && lb != 30.0 {
+		t.Errorf("lookback = %v (%T), want 30", lb, lb)
+	}
+	// No leftover positional keys.
+	for k := range op.Params {
+		if len(k) >= 5 && k[:5] == "_pos_" {
+			t.Errorf("stray positional param %q survived remap", k)
+		}
+	}
+}
+
 func TestParseNestedMAInputRSI(t *testing.T) {
 	// sma(period=20, input=rsi(14))[-1]
 	// period -> timeperiod (remap for sma); input=rsi(14) -> nested *Operand.
