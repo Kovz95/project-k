@@ -28,6 +28,24 @@ export type ConditionCategory =
   | "kalman_roc_stoch"
   | "slow_stoch"
   | "auto_trendline"
+  | "kalman"
+  | "vwap"
+  | "keltner"
+  | "trix"
+  | "ppo"
+  | "ult_osc"
+  | "cmf"
+  | "chaikin_osc"
+  | "vortex"
+  | "choppiness"
+  | "fisher"
+  | "connors_rsi"
+  | "adx"
+  | "stochastic"
+  | "mfi"
+  | "cmo"
+  | "momentum"
+  | "aroon"
   | "indicator"
   | "custom";
 
@@ -266,6 +284,129 @@ export type AutoTrendlineConditionType =
   | "support_changed"
   | "new_trendline";
 
+export type KalmanConditionType =
+  | "price_above_kalman"
+  | "price_below_kalman"
+  | "price_cross_above_kalman"
+  | "price_cross_below_kalman";
+
+export type VwapConditionType =
+  | "price_above_vwap"
+  | "price_below_vwap"
+  | "price_cross_above_vwap"
+  | "price_cross_below_vwap";
+
+export type KeltnerConditionType =
+  | "price_above_upper"
+  | "price_below_lower"
+  | "breakout_upper"
+  | "breakout_lower"
+  | "inside_channel";
+
+export type TrixConditionType =
+  | "above_zero"
+  | "below_zero"
+  | "cross_above_zero"
+  | "cross_below_zero"
+  | "trix_level";
+
+export type PpoConditionType =
+  | "above_zero"
+  | "below_zero"
+  | "cross_above_zero"
+  | "cross_below_zero"
+  | "ppo_level";
+
+export type UltOscConditionType =
+  | "overbought"
+  | "oversold"
+  | "ult_level";
+
+export type CmfConditionType =
+  | "positive_flow"
+  | "negative_flow"
+  | "cross_above_zero"
+  | "cross_below_zero"
+  | "cmf_level";
+
+export type ChaikinOscConditionType =
+  | "above_zero"
+  | "below_zero"
+  | "cross_above_zero"
+  | "cross_below_zero";
+
+export type VortexConditionType =
+  | "bullish_cross"
+  | "bearish_cross"
+  | "plus_above_minus"
+  | "minus_above_plus";
+
+export type ChoppinessConditionType =
+  | "trending"
+  | "choppy"
+  | "chop_level";
+
+export type FisherConditionType =
+  | "above_zero"
+  | "below_zero"
+  | "cross_above_zero"
+  | "cross_below_zero"
+  | "cross_above_trigger"
+  | "cross_below_trigger"
+  | "fisher_level";
+
+export type ConnorsRsiConditionType =
+  | "overbought"
+  | "oversold"
+  | "connors_level";
+
+export type ADXConditionType =
+  | "strong_trend"
+  | "weak_trend"
+  | "adx_level"
+  | "di_bullish_cross"
+  | "di_bearish_cross"
+  | "plus_above_minus";
+
+export type StochasticConditionType =
+  | "overbought"
+  | "oversold"
+  | "k_cross_above_d"
+  | "k_cross_below_d"
+  | "k_level";
+
+export type MFIConditionType =
+  | "overbought"
+  | "oversold"
+  | "mfi_level"
+  | "cross_above_level"
+  | "cross_below_level";
+
+export type CMOConditionType =
+  | "overbought"
+  | "oversold"
+  | "above_zero"
+  | "below_zero"
+  | "cross_above_zero"
+  | "cross_below_zero"
+  | "cmo_level";
+
+export type MomentumConditionType =
+  | "above_zero"
+  | "below_zero"
+  | "cross_above_zero"
+  | "cross_below_zero"
+  | "mom_level";
+
+export type AroonConditionType =
+  | "above_zero"
+  | "below_zero"
+  | "cross_above_zero"
+  | "cross_below_zero"
+  | "strong_up"
+  | "strong_down"
+  | "aroon_level";
+
 export type ConditionParams = {
   // Price
   priceValue?: number;
@@ -426,6 +567,92 @@ export type ConditionParams = {
   kamaSlowEnd?: number;
   // Auto Trendline
   autoTrendlineLength?: number;
+  // Kalman MA
+  kalmanSharp?: number;
+  kalmanKPeriod?: number;
+  // VWAP
+  vwapPeriod?: number;
+  // Keltner Channel
+  keltnerPeriod?: number;
+  keltnerMult?: number;
+  keltnerAtrPeriod?: number;
+  // TRIX
+  trixPeriod?: number;
+  trixOperator?: string;
+  trixLevel?: number;
+  trixLevel2?: number; // upper bound when trixOperator is "between"
+  // PPO
+  ppoFast?: number;
+  ppoSlow?: number;
+  ppoOperator?: string;
+  ppoLevel?: number;
+  ppoLevel2?: number; // upper bound when ppoOperator is "between"
+  // Ultimate Oscillator
+  ultP1?: number;
+  ultP2?: number;
+  ultP3?: number;
+  ultOperator?: string;
+  ultLevel?: number;
+  ultLevel2?: number; // upper bound when ultOperator is "between"
+  // Chaikin Money Flow
+  cmfPeriod?: number;
+  cmfOperator?: string;
+  cmfLevel?: number;
+  cmfLevel2?: number; // upper bound when cmfOperator is "between"
+  // Chaikin Oscillator
+  chaikinFast?: number;
+  chaikinSlow?: number;
+  // Vortex
+  vortexPeriod?: number;
+  // Choppiness Index
+  choppinessPeriod?: number;
+  chopOperator?: string;
+  chopLevel?: number;
+  chopLevel2?: number; // upper bound when chopOperator is "between"
+  // Fisher Transform
+  fisherPeriod?: number;
+  fisherOperator?: string;
+  fisherLevel?: number;
+  fisherLevel2?: number; // upper bound when fisherOperator is "between"
+  // Connors RSI
+  connorsRsiP?: number;
+  connorsStreakP?: number;
+  connorsRankP?: number;
+  connorsOperator?: string;
+  connorsLevel?: number;
+  connorsLevel2?: number; // upper bound when connorsOperator is "between"
+  // ADX / Directional Movement
+  adxPeriod?: number;
+  adxLevel?: number;
+  adxLevel2?: number; // upper bound when adxOperator is "between"
+  adxOperator?: string;
+  // Stochastic (%K / %D)
+  stochFastK?: number;
+  stochSlowK?: number;
+  stochSlowD?: number;
+  stochLevel?: number;
+  stochLevel2?: number; // upper bound when stochOperator is "between"
+  stochOperator?: string;
+  // Money Flow Index
+  mfiPeriod?: number;
+  mfiLevel?: number;
+  mfiLevel2?: number; // upper bound when mfiOperator is "between"
+  mfiOperator?: string;
+  // Chande Momentum Oscillator
+  cmoPeriod?: number;
+  cmoLevel?: number;
+  cmoLevel2?: number; // upper bound when cmoOperator is "between"
+  cmoOperator?: string;
+  // Momentum
+  momPeriod?: number;
+  momLevel?: number;
+  momLevel2?: number; // upper bound when momOperator is "between"
+  momOperator?: string;
+  // Aroon Oscillator
+  aroonPeriod?: number;
+  aroonLevel?: number;
+  aroonLevel2?: number; // upper bound when aroonOperator is "between"
+  aroonOperator?: string;
 };
 
 export interface ConditionEntry {
@@ -655,7 +882,14 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
       if (!name) return "";
       const paramStr = params.indicatorParams?.trim();
       const args = paramStr ? paramStr : "";
-      const left = args ? `${name}(${args})[-1]` : `${name}()[-1]`;
+      const base = args ? `${name}(${args})` : `${name}()`;
+      const left = `${base}[-1]`;
+      // Crossover-vs-value modes: gives every registered indicator a
+      // "crosses above/below a threshold" signal without a bespoke category.
+      if (op === "cross_above")
+        return `(${base}[-1] > ${val}) and (${base}[-2] <= ${val})`;
+      if (op === "cross_below")
+        return `(${base}[-1] < ${val}) and (${base}[-2] >= ${val})`;
       if (op === BETWEEN_OPERATOR)
         return buildBetweenExpr(left, val, params.indicatorValue2 ?? val);
       return `${left} ${op} ${val}`;
@@ -1263,6 +1497,410 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "kalman": {
+      const sharp = params.kalmanSharp ?? 25;
+      const kp = params.kalmanKPeriod ?? 1;
+      const ind = `kalman(${sharp}, ${kp})`;
+      switch (type) {
+        case "price_above_kalman":
+          return `Close[-1] > ${ind}[-1]`;
+        case "price_below_kalman":
+          return `Close[-1] < ${ind}[-1]`;
+        case "price_cross_above_kalman":
+          return `(Close[-1] > ${ind}[-1]) and (Close[-2] <= ${ind}[-2])`;
+        case "price_cross_below_kalman":
+          return `(Close[-1] < ${ind}[-1]) and (Close[-2] >= ${ind}[-2])`;
+        default:
+          return "";
+      }
+    }
+    case "vwap": {
+      const period = params.vwapPeriod ?? 20;
+      const ind = `vwap(${period})`;
+      switch (type) {
+        case "price_above_vwap":
+          return `Close[-1] > ${ind}[-1]`;
+        case "price_below_vwap":
+          return `Close[-1] < ${ind}[-1]`;
+        case "price_cross_above_vwap":
+          return `(Close[-1] > ${ind}[-1]) and (Close[-2] <= ${ind}[-2])`;
+        case "price_cross_below_vwap":
+          return `(Close[-1] < ${ind}[-1]) and (Close[-2] >= ${ind}[-2])`;
+        default:
+          return "";
+      }
+    }
+    case "keltner": {
+      const p = params.keltnerPeriod ?? 20;
+      const mult = params.keltnerMult ?? 2;
+      const atr = params.keltnerAtrPeriod ?? 10;
+      const up = `keltner_upper(${p}, ${mult}, ${atr})`;
+      const lo = `keltner_lower(${p}, ${mult}, ${atr})`;
+      switch (type) {
+        case "price_above_upper":
+          return `Close[-1] > ${up}[-1]`;
+        case "price_below_lower":
+          return `Close[-1] < ${lo}[-1]`;
+        case "breakout_upper":
+          return `(Close[-1] > ${up}[-1]) and (Close[-2] <= ${up}[-2])`;
+        case "breakout_lower":
+          return `(Close[-1] < ${lo}[-1]) and (Close[-2] >= ${lo}[-2])`;
+        case "inside_channel":
+          return `(Close[-1] < ${up}[-1]) and (Close[-1] > ${lo}[-1])`;
+        default:
+          return "";
+      }
+    }
+    case "trix": {
+      const p = params.trixPeriod ?? 15;
+      const ind = `trix(${p})`;
+      switch (type) {
+        case "above_zero":
+          return `${ind}[-1] > 0`;
+        case "below_zero":
+          return `${ind}[-1] < 0`;
+        case "cross_above_zero":
+          return `(${ind}[-1] > 0) and (${ind}[-2] <= 0)`;
+        case "cross_below_zero":
+          return `(${ind}[-1] < 0) and (${ind}[-2] >= 0)`;
+        case "trix_level": {
+          const op = params.trixOperator ?? ">";
+          const level = params.trixLevel ?? 0;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${ind}[-1]`, level, params.trixLevel2 ?? level);
+          return `${ind}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "ppo": {
+      const fast = params.ppoFast ?? 12;
+      const slow = params.ppoSlow ?? 26;
+      const ind = `ppo(${fast}, ${slow})`;
+      switch (type) {
+        case "above_zero":
+          return `${ind}[-1] > 0`;
+        case "below_zero":
+          return `${ind}[-1] < 0`;
+        case "cross_above_zero":
+          return `(${ind}[-1] > 0) and (${ind}[-2] <= 0)`;
+        case "cross_below_zero":
+          return `(${ind}[-1] < 0) and (${ind}[-2] >= 0)`;
+        case "ppo_level": {
+          const op = params.ppoOperator ?? ">";
+          const level = params.ppoLevel ?? 0;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${ind}[-1]`, level, params.ppoLevel2 ?? level);
+          return `${ind}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "ult_osc": {
+      const p1 = params.ultP1 ?? 7;
+      const p2 = params.ultP2 ?? 14;
+      const p3 = params.ultP3 ?? 28;
+      const ind = `ult_osc(${p1}, ${p2}, ${p3})`;
+      switch (type) {
+        case "overbought":
+          return `${ind}[-1] > 70`;
+        case "oversold":
+          return `${ind}[-1] < 30`;
+        case "ult_level": {
+          const op = params.ultOperator ?? ">";
+          const level = params.ultLevel ?? 50;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${ind}[-1]`, level, params.ultLevel2 ?? level);
+          return `${ind}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "cmf": {
+      const p = params.cmfPeriod ?? 20;
+      const ind = `cmf(${p})`;
+      switch (type) {
+        case "positive_flow":
+          return `${ind}[-1] > 0`;
+        case "negative_flow":
+          return `${ind}[-1] < 0`;
+        case "cross_above_zero":
+          return `(${ind}[-1] > 0) and (${ind}[-2] <= 0)`;
+        case "cross_below_zero":
+          return `(${ind}[-1] < 0) and (${ind}[-2] >= 0)`;
+        case "cmf_level": {
+          const op = params.cmfOperator ?? ">";
+          const level = params.cmfLevel ?? 0.1;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${ind}[-1]`, level, params.cmfLevel2 ?? level);
+          return `${ind}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "chaikin_osc": {
+      const fast = params.chaikinFast ?? 3;
+      const slow = params.chaikinSlow ?? 10;
+      const ind = `chaikin_osc(${fast}, ${slow})`;
+      switch (type) {
+        case "above_zero":
+          return `${ind}[-1] > 0`;
+        case "below_zero":
+          return `${ind}[-1] < 0`;
+        case "cross_above_zero":
+          return `(${ind}[-1] > 0) and (${ind}[-2] <= 0)`;
+        case "cross_below_zero":
+          return `(${ind}[-1] < 0) and (${ind}[-2] >= 0)`;
+        default:
+          return "";
+      }
+    }
+    case "vortex": {
+      const p = params.vortexPeriod ?? 14;
+      const plus = `vortex_plus(${p})`;
+      const minus = `vortex_minus(${p})`;
+      switch (type) {
+        case "bullish_cross":
+          return `(${plus}[-1] > ${minus}[-1]) and (${plus}[-2] <= ${minus}[-2])`;
+        case "bearish_cross":
+          return `(${plus}[-1] < ${minus}[-1]) and (${plus}[-2] >= ${minus}[-2])`;
+        case "plus_above_minus":
+          return `${plus}[-1] > ${minus}[-1]`;
+        case "minus_above_plus":
+          return `${minus}[-1] > ${plus}[-1]`;
+        default:
+          return "";
+      }
+    }
+    case "choppiness": {
+      const p = params.choppinessPeriod ?? 14;
+      const ind = `choppiness(${p})`;
+      switch (type) {
+        case "trending":
+          return `${ind}[-1] < 38.2`;
+        case "choppy":
+          return `${ind}[-1] > 61.8`;
+        case "chop_level": {
+          const op = params.chopOperator ?? ">";
+          const level = params.chopLevel ?? 50;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${ind}[-1]`, level, params.chopLevel2 ?? level);
+          return `${ind}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "fisher": {
+      const p = params.fisherPeriod ?? 9;
+      const f = `fisher(${p})`;
+      const trig = `fisher(${p}, type='trigger')`;
+      switch (type) {
+        case "above_zero":
+          return `${f}[-1] > 0`;
+        case "below_zero":
+          return `${f}[-1] < 0`;
+        case "cross_above_zero":
+          return `(${f}[-1] > 0) and (${f}[-2] <= 0)`;
+        case "cross_below_zero":
+          return `(${f}[-1] < 0) and (${f}[-2] >= 0)`;
+        case "cross_above_trigger":
+          return `(${f}[-1] > ${trig}[-1]) and (${f}[-2] <= ${trig}[-2])`;
+        case "cross_below_trigger":
+          return `(${f}[-1] < ${trig}[-1]) and (${f}[-2] >= ${trig}[-2])`;
+        case "fisher_level": {
+          const op = params.fisherOperator ?? ">";
+          const level = params.fisherLevel ?? 0;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${f}[-1]`, level, params.fisherLevel2 ?? level);
+          return `${f}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "connors_rsi": {
+      const rp = params.connorsRsiP ?? 3;
+      const sp = params.connorsStreakP ?? 2;
+      const rankp = params.connorsRankP ?? 100;
+      const ind = `connors_rsi(${rp}, ${sp}, ${rankp})`;
+      switch (type) {
+        case "overbought":
+          return `${ind}[-1] > 90`;
+        case "oversold":
+          return `${ind}[-1] < 10`;
+        case "connors_level": {
+          const op = params.connorsOperator ?? ">";
+          const level = params.connorsLevel ?? 50;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${ind}[-1]`, level, params.connorsLevel2 ?? level);
+          return `${ind}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "adx": {
+      const p = params.adxPeriod ?? 14;
+      const ind = `adx(${p})`;
+      const plus = `plus_di(${p})`;
+      const minus = `minus_di(${p})`;
+      switch (type) {
+        case "strong_trend":
+          return `${ind}[-1] > 25`;
+        case "weak_trend":
+          return `${ind}[-1] < 20`;
+        case "adx_level": {
+          const op = params.adxOperator ?? ">";
+          const level = params.adxLevel ?? 25;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${ind}[-1]`, level, params.adxLevel2 ?? level);
+          return `${ind}[-1] ${op} ${level}`;
+        }
+        case "di_bullish_cross":
+          return `(${plus}[-1] > ${minus}[-1]) and (${plus}[-2] <= ${minus}[-2])`;
+        case "di_bearish_cross":
+          return `(${plus}[-1] < ${minus}[-1]) and (${plus}[-2] >= ${minus}[-2])`;
+        case "plus_above_minus":
+          return `${plus}[-1] > ${minus}[-1]`;
+        default:
+          return "";
+      }
+    }
+    case "stochastic": {
+      const fk = params.stochFastK ?? 5;
+      const sk = params.stochSlowK ?? 3;
+      const sd = params.stochSlowD ?? 3;
+      const k = `stoch_k(${fk}, ${sk}, ${sd})`;
+      const d = `stoch_d(${fk}, ${sk}, ${sd})`;
+      switch (type) {
+        case "overbought":
+          return `${k}[-1] > 80`;
+        case "oversold":
+          return `${k}[-1] < 20`;
+        case "k_cross_above_d":
+          return `(${k}[-1] > ${d}[-1]) and (${k}[-2] <= ${d}[-2])`;
+        case "k_cross_below_d":
+          return `(${k}[-1] < ${d}[-1]) and (${k}[-2] >= ${d}[-2])`;
+        case "k_level": {
+          const op = params.stochOperator ?? ">";
+          const level = params.stochLevel ?? 80;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${k}[-1]`, level, params.stochLevel2 ?? level);
+          return `${k}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "mfi": {
+      const p = params.mfiPeriod ?? 14;
+      const ind = `mfi(${p})`;
+      switch (type) {
+        case "overbought":
+          return `${ind}[-1] > 80`;
+        case "oversold":
+          return `${ind}[-1] < 20`;
+        case "mfi_level": {
+          const op = params.mfiOperator ?? ">";
+          const level = params.mfiLevel ?? 80;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${ind}[-1]`, level, params.mfiLevel2 ?? level);
+          return `${ind}[-1] ${op} ${level}`;
+        }
+        case "cross_above_level": {
+          const level = params.mfiLevel ?? 80;
+          return `(${ind}[-1] > ${level}) and (${ind}[-2] <= ${level})`;
+        }
+        case "cross_below_level": {
+          const level = params.mfiLevel ?? 80;
+          return `(${ind}[-1] < ${level}) and (${ind}[-2] >= ${level})`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "cmo": {
+      const p = params.cmoPeriod ?? 14;
+      const ind = `cmo(${p})`;
+      switch (type) {
+        case "overbought":
+          return `${ind}[-1] > 50`;
+        case "oversold":
+          return `${ind}[-1] < -50`;
+        case "above_zero":
+          return `${ind}[-1] > 0`;
+        case "below_zero":
+          return `${ind}[-1] < 0`;
+        case "cross_above_zero":
+          return `(${ind}[-1] > 0) and (${ind}[-2] <= 0)`;
+        case "cross_below_zero":
+          return `(${ind}[-1] < 0) and (${ind}[-2] >= 0)`;
+        case "cmo_level": {
+          const op = params.cmoOperator ?? ">";
+          const level = params.cmoLevel ?? 50;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${ind}[-1]`, level, params.cmoLevel2 ?? level);
+          return `${ind}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "momentum": {
+      const p = params.momPeriod ?? 10;
+      const ind = `mom(${p})`;
+      switch (type) {
+        case "above_zero":
+          return `${ind}[-1] > 0`;
+        case "below_zero":
+          return `${ind}[-1] < 0`;
+        case "cross_above_zero":
+          return `(${ind}[-1] > 0) and (${ind}[-2] <= 0)`;
+        case "cross_below_zero":
+          return `(${ind}[-1] < 0) and (${ind}[-2] >= 0)`;
+        case "mom_level": {
+          const op = params.momOperator ?? ">";
+          const level = params.momLevel ?? 0;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${ind}[-1]`, level, params.momLevel2 ?? level);
+          return `${ind}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "aroon": {
+      const p = params.aroonPeriod ?? 14;
+      const ind = `aroon_osc(${p})`;
+      switch (type) {
+        case "above_zero":
+          return `${ind}[-1] > 0`;
+        case "below_zero":
+          return `${ind}[-1] < 0`;
+        case "cross_above_zero":
+          return `(${ind}[-1] > 0) and (${ind}[-2] <= 0)`;
+        case "cross_below_zero":
+          return `(${ind}[-1] < 0) and (${ind}[-2] >= 0)`;
+        case "strong_up":
+          return `${ind}[-1] > 50`;
+        case "strong_down":
+          return `${ind}[-1] < -50`;
+        case "aroon_level": {
+          const op = params.aroonOperator ?? ">";
+          const level = params.aroonLevel ?? 0;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${ind}[-1]`, level, params.aroonLevel2 ?? level);
+          return `${ind}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
     case "custom":
       if (params.customExpression) return params.customExpression;
       break;
@@ -1309,6 +1947,9 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "donchian", "pivot_sr", "ichimoku", "trend_magic", "supertrend", "sar",
     "obv_macd", "harsi", "ma_zscore", "ewo", "roc", "willr", "cci", "atr", "kalman_roc_stoch", "slow_stoch",
     "auto_trendline",
+    "kalman", "vwap", "keltner", "trix", "ppo", "ult_osc", "cmf", "chaikin_osc",
+    "vortex", "choppiness", "fisher", "connors_rsi",
+    "adx", "stochastic", "mfi", "cmo", "momentum", "aroon",
   ];
   if (presetCategories.includes(entry.category)) {
     const expr = conditionEntryToExpression(entry);

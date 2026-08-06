@@ -236,6 +236,111 @@ const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "auto_trendline", type: "resistance_changed", label: "Resistance line changed",         categoryLabel: "Auto Trendline" },
   { category: "auto_trendline", type: "support_changed",    label: "Support line changed",            categoryLabel: "Auto Trendline" },
   { category: "auto_trendline", type: "new_trendline",      label: "Any trendline changed",           categoryLabel: "Auto Trendline" },
+  // Kalman MA
+  { category: "kalman", type: "price_above_kalman",       label: "Price Above Kalman",       categoryLabel: "Kalman MA" },
+  { category: "kalman", type: "price_below_kalman",       label: "Price Below Kalman",       categoryLabel: "Kalman MA" },
+  { category: "kalman", type: "price_cross_above_kalman", label: "Price Cross Above Kalman", categoryLabel: "Kalman MA" },
+  { category: "kalman", type: "price_cross_below_kalman", label: "Price Cross Below Kalman", categoryLabel: "Kalman MA" },
+  // VWAP
+  { category: "vwap", type: "price_above_vwap",       label: "Price Above VWAP",       categoryLabel: "VWAP" },
+  { category: "vwap", type: "price_below_vwap",       label: "Price Below VWAP",       categoryLabel: "VWAP" },
+  { category: "vwap", type: "price_cross_above_vwap", label: "Price Cross Above VWAP", categoryLabel: "VWAP" },
+  { category: "vwap", type: "price_cross_below_vwap", label: "Price Cross Below VWAP", categoryLabel: "VWAP" },
+  // Keltner Channel
+  { category: "keltner", type: "price_above_upper", label: "Price Above Upper Band", categoryLabel: "Keltner" },
+  { category: "keltner", type: "price_below_lower", label: "Price Below Lower Band", categoryLabel: "Keltner" },
+  { category: "keltner", type: "breakout_upper",    label: "Upper Band Breakout",    categoryLabel: "Keltner" },
+  { category: "keltner", type: "breakout_lower",    label: "Lower Band Breakout",    categoryLabel: "Keltner" },
+  { category: "keltner", type: "inside_channel",    label: "Inside Channel",         categoryLabel: "Keltner" },
+  // TRIX
+  { category: "trix", type: "above_zero",       label: "TRIX Above Zero",           categoryLabel: "TRIX" },
+  { category: "trix", type: "below_zero",       label: "TRIX Below Zero",           categoryLabel: "TRIX" },
+  { category: "trix", type: "cross_above_zero", label: "TRIX Cross Above Zero",     categoryLabel: "TRIX" },
+  { category: "trix", type: "cross_below_zero", label: "TRIX Cross Below Zero",     categoryLabel: "TRIX" },
+  { category: "trix", type: "trix_level",       label: "TRIX vs Level",             categoryLabel: "TRIX" },
+  // PPO
+  { category: "ppo", type: "above_zero",       label: "PPO Above Zero",       categoryLabel: "PPO" },
+  { category: "ppo", type: "below_zero",       label: "PPO Below Zero",       categoryLabel: "PPO" },
+  { category: "ppo", type: "cross_above_zero", label: "PPO Cross Above Zero", categoryLabel: "PPO" },
+  { category: "ppo", type: "cross_below_zero", label: "PPO Cross Below Zero", categoryLabel: "PPO" },
+  { category: "ppo", type: "ppo_level",        label: "PPO vs Level",         categoryLabel: "PPO" },
+  // Ultimate Oscillator
+  { category: "ult_osc", type: "overbought", label: "Overbought (> 70)", categoryLabel: "Ultimate Osc" },
+  { category: "ult_osc", type: "oversold",   label: "Oversold (< 30)",   categoryLabel: "Ultimate Osc" },
+  { category: "ult_osc", type: "ult_level",  label: "Ult Osc vs Level",  categoryLabel: "Ultimate Osc" },
+  // Chaikin Money Flow
+  { category: "cmf", type: "positive_flow",    label: "Positive Flow (> 0)", categoryLabel: "CMF" },
+  { category: "cmf", type: "negative_flow",    label: "Negative Flow (< 0)", categoryLabel: "CMF" },
+  { category: "cmf", type: "cross_above_zero", label: "Cross Above Zero",    categoryLabel: "CMF" },
+  { category: "cmf", type: "cross_below_zero", label: "Cross Below Zero",    categoryLabel: "CMF" },
+  { category: "cmf", type: "cmf_level",        label: "CMF vs Level",        categoryLabel: "CMF" },
+  // Chaikin Oscillator
+  { category: "chaikin_osc", type: "above_zero",       label: "Above Zero",       categoryLabel: "Chaikin Osc" },
+  { category: "chaikin_osc", type: "below_zero",       label: "Below Zero",       categoryLabel: "Chaikin Osc" },
+  { category: "chaikin_osc", type: "cross_above_zero", label: "Cross Above Zero", categoryLabel: "Chaikin Osc" },
+  { category: "chaikin_osc", type: "cross_below_zero", label: "Cross Below Zero", categoryLabel: "Chaikin Osc" },
+  // Vortex
+  { category: "vortex", type: "bullish_cross",    label: "Bullish Cross (VI+ over VI−)", categoryLabel: "Vortex" },
+  { category: "vortex", type: "bearish_cross",    label: "Bearish Cross (VI+ under VI−)",categoryLabel: "Vortex" },
+  { category: "vortex", type: "plus_above_minus", label: "VI+ Above VI−",                categoryLabel: "Vortex" },
+  { category: "vortex", type: "minus_above_plus", label: "VI− Above VI+",                categoryLabel: "Vortex" },
+  // Choppiness Index
+  { category: "choppiness", type: "trending",   label: "Trending (< 38.2)", categoryLabel: "Choppiness" },
+  { category: "choppiness", type: "choppy",     label: "Choppy (> 61.8)",   categoryLabel: "Choppiness" },
+  { category: "choppiness", type: "chop_level", label: "Choppiness vs Level", categoryLabel: "Choppiness" },
+  // Fisher Transform
+  { category: "fisher", type: "above_zero",          label: "Above Zero",           categoryLabel: "Fisher" },
+  { category: "fisher", type: "below_zero",          label: "Below Zero",           categoryLabel: "Fisher" },
+  { category: "fisher", type: "cross_above_zero",    label: "Cross Above Zero",     categoryLabel: "Fisher" },
+  { category: "fisher", type: "cross_below_zero",    label: "Cross Below Zero",     categoryLabel: "Fisher" },
+  { category: "fisher", type: "cross_above_trigger", label: "Cross Above Trigger",  categoryLabel: "Fisher" },
+  { category: "fisher", type: "cross_below_trigger", label: "Cross Below Trigger",  categoryLabel: "Fisher" },
+  { category: "fisher", type: "fisher_level",        label: "Fisher vs Level",      categoryLabel: "Fisher" },
+  // Connors RSI
+  { category: "connors_rsi", type: "overbought",    label: "Overbought (> 90)", categoryLabel: "Connors RSI" },
+  { category: "connors_rsi", type: "oversold",      label: "Oversold (< 10)",   categoryLabel: "Connors RSI" },
+  { category: "connors_rsi", type: "connors_level", label: "Connors RSI vs Level", categoryLabel: "Connors RSI" },
+  // ADX / Directional Movement
+  { category: "adx", type: "strong_trend",     label: "Strong Trend (ADX > 25)", categoryLabel: "ADX" },
+  { category: "adx", type: "weak_trend",       label: "Weak Trend (ADX < 20)",   categoryLabel: "ADX" },
+  { category: "adx", type: "adx_level",        label: "ADX vs Level",            categoryLabel: "ADX" },
+  { category: "adx", type: "di_bullish_cross", label: "+DI Crosses Above −DI",   categoryLabel: "ADX" },
+  { category: "adx", type: "di_bearish_cross", label: "+DI Crosses Below −DI",   categoryLabel: "ADX" },
+  { category: "adx", type: "plus_above_minus", label: "+DI Above −DI",           categoryLabel: "ADX" },
+  // Stochastic (%K / %D)
+  { category: "stochastic", type: "overbought",      label: "Overbought (%K > 80)", categoryLabel: "Stochastic" },
+  { category: "stochastic", type: "oversold",        label: "Oversold (%K < 20)",   categoryLabel: "Stochastic" },
+  { category: "stochastic", type: "k_cross_above_d", label: "%K Crosses Above %D",  categoryLabel: "Stochastic" },
+  { category: "stochastic", type: "k_cross_below_d", label: "%K Crosses Below %D",  categoryLabel: "Stochastic" },
+  { category: "stochastic", type: "k_level",         label: "%K vs Level",          categoryLabel: "Stochastic" },
+  // Money Flow Index
+  { category: "mfi", type: "overbought",        label: "Overbought (> 80)",   categoryLabel: "MFI" },
+  { category: "mfi", type: "oversold",          label: "Oversold (< 20)",     categoryLabel: "MFI" },
+  { category: "mfi", type: "mfi_level",         label: "MFI vs Level",        categoryLabel: "MFI" },
+  { category: "mfi", type: "cross_above_level", label: "Crosses Above Level", categoryLabel: "MFI" },
+  { category: "mfi", type: "cross_below_level", label: "Crosses Below Level", categoryLabel: "MFI" },
+  // Chande Momentum Oscillator
+  { category: "cmo", type: "overbought",       label: "Overbought (> 50)",  categoryLabel: "CMO" },
+  { category: "cmo", type: "oversold",         label: "Oversold (< −50)",   categoryLabel: "CMO" },
+  { category: "cmo", type: "above_zero",       label: "Above Zero",         categoryLabel: "CMO" },
+  { category: "cmo", type: "below_zero",       label: "Below Zero",         categoryLabel: "CMO" },
+  { category: "cmo", type: "cross_above_zero", label: "Cross Above Zero",   categoryLabel: "CMO" },
+  { category: "cmo", type: "cross_below_zero", label: "Cross Below Zero",   categoryLabel: "CMO" },
+  { category: "cmo", type: "cmo_level",        label: "CMO vs Level",       categoryLabel: "CMO" },
+  // Momentum
+  { category: "momentum", type: "above_zero",       label: "Above Zero",        categoryLabel: "Momentum" },
+  { category: "momentum", type: "below_zero",       label: "Below Zero",        categoryLabel: "Momentum" },
+  { category: "momentum", type: "cross_above_zero", label: "Cross Above Zero",  categoryLabel: "Momentum" },
+  { category: "momentum", type: "cross_below_zero", label: "Cross Below Zero",  categoryLabel: "Momentum" },
+  { category: "momentum", type: "mom_level",        label: "Momentum vs Level", categoryLabel: "Momentum" },
+  // Aroon Oscillator
+  { category: "aroon", type: "above_zero",       label: "Oscillator Above Zero", categoryLabel: "Aroon" },
+  { category: "aroon", type: "below_zero",       label: "Oscillator Below Zero", categoryLabel: "Aroon" },
+  { category: "aroon", type: "cross_above_zero", label: "Cross Above Zero",      categoryLabel: "Aroon" },
+  { category: "aroon", type: "cross_below_zero", label: "Cross Below Zero",      categoryLabel: "Aroon" },
+  { category: "aroon", type: "strong_up",        label: "Strong Up (> 50)",      categoryLabel: "Aroon" },
+  { category: "aroon", type: "strong_down",      label: "Strong Down (< −50)",   categoryLabel: "Aroon" },
+  { category: "aroon", type: "aroon_level",      label: "Oscillator vs Level",   categoryLabel: "Aroon" },
   // Special / free-form
   { category: "indicator", type: "indicator_compare", label: "Any Indicator (free-form)", categoryLabel: "Indicator" },
   { category: "custom",    type: "custom_expr",        label: "Custom Expression",         categoryLabel: "Custom" },
@@ -264,6 +369,24 @@ const INDICATOR_OPERATORS: { value: string; label: string }[] = [
   { value: "==", label: "= (equals)" },
   { value: "!=", label: "≠ (not equals)" },
   { value: "between", label: "between (range)" },
+];
+
+// Operators offered by the generic "indicator" category. Extends the base set
+// with crossover-vs-value modes so every registered indicator gets a
+// "crosses above/below a threshold" signal (serialized in types.ts).
+const INDICATOR_CATEGORY_OPERATORS: { value: string; label: string }[] = [
+  ...INDICATOR_OPERATORS,
+  { value: "cross_above", label: "crosses above value" },
+  { value: "cross_below", label: "crosses below value" },
+];
+
+// Full set of moving-average types supported by the backend maIndicator /
+// fMa dispatchers (catalog + input= path). Used by every MA-type picker
+// (moving_average price_above/below/cross/near, ma_slope_curve). KALMAN and
+// VWAP have their own dedicated categories and are intentionally excluded here.
+const MA_TYPE_OPTIONS: string[] = [
+  "SMA", "EMA", "WMA", "RMA", "HMA", "DEMA", "TEMA", "TRIMA", "KAMA", "FRAMA",
+  "LSMA", "T3", "VWMA", "ALMA", "ZLEMA", "VIDYA", "MCGINLEY",
 ];
 
 function generateId(): string {
@@ -457,6 +580,138 @@ function resolveParamsForAdd(
   if (category === "auto_trendline") {
     p.autoTrendlineLength = p.autoTrendlineLength ?? 8;
   }
+  if (category === "kalman") {
+    p.kalmanSharp = p.kalmanSharp ?? 25;
+    p.kalmanKPeriod = p.kalmanKPeriod ?? 1;
+  }
+  if (category === "vwap") {
+    p.vwapPeriod = p.vwapPeriod ?? 20;
+  }
+  if (category === "keltner") {
+    p.keltnerPeriod = p.keltnerPeriod ?? 20;
+    p.keltnerMult = p.keltnerMult ?? 2;
+    p.keltnerAtrPeriod = p.keltnerAtrPeriod ?? 10;
+  }
+  if (category === "trix") {
+    p.trixPeriod = p.trixPeriod ?? 15;
+    if (type === "trix_level") {
+      p.trixOperator = p.trixOperator ?? ">";
+      p.trixLevel = p.trixLevel ?? 0;
+      if (p.trixOperator === "between") p.trixLevel2 = p.trixLevel2 ?? 0;
+    }
+  }
+  if (category === "ppo") {
+    p.ppoFast = p.ppoFast ?? 12;
+    p.ppoSlow = p.ppoSlow ?? 26;
+    if (type === "ppo_level") {
+      p.ppoOperator = p.ppoOperator ?? ">";
+      p.ppoLevel = p.ppoLevel ?? 0;
+      if (p.ppoOperator === "between") p.ppoLevel2 = p.ppoLevel2 ?? 0;
+    }
+  }
+  if (category === "ult_osc") {
+    p.ultP1 = p.ultP1 ?? 7;
+    p.ultP2 = p.ultP2 ?? 14;
+    p.ultP3 = p.ultP3 ?? 28;
+    if (type === "ult_level") {
+      p.ultOperator = p.ultOperator ?? ">";
+      p.ultLevel = p.ultLevel ?? 50;
+      if (p.ultOperator === "between") p.ultLevel2 = p.ultLevel2 ?? 50;
+    }
+  }
+  if (category === "cmf") {
+    p.cmfPeriod = p.cmfPeriod ?? 20;
+    if (type === "cmf_level") {
+      p.cmfOperator = p.cmfOperator ?? ">";
+      p.cmfLevel = p.cmfLevel ?? 0.1;
+      if (p.cmfOperator === "between") p.cmfLevel2 = p.cmfLevel2 ?? 0.1;
+    }
+  }
+  if (category === "chaikin_osc") {
+    p.chaikinFast = p.chaikinFast ?? 3;
+    p.chaikinSlow = p.chaikinSlow ?? 10;
+  }
+  if (category === "vortex") {
+    p.vortexPeriod = p.vortexPeriod ?? 14;
+  }
+  if (category === "choppiness") {
+    p.choppinessPeriod = p.choppinessPeriod ?? 14;
+    if (type === "chop_level") {
+      p.chopOperator = p.chopOperator ?? ">";
+      p.chopLevel = p.chopLevel ?? 50;
+      if (p.chopOperator === "between") p.chopLevel2 = p.chopLevel2 ?? 50;
+    }
+  }
+  if (category === "fisher") {
+    p.fisherPeriod = p.fisherPeriod ?? 9;
+    if (type === "fisher_level") {
+      p.fisherOperator = p.fisherOperator ?? ">";
+      p.fisherLevel = p.fisherLevel ?? 0;
+      if (p.fisherOperator === "between") p.fisherLevel2 = p.fisherLevel2 ?? 0;
+    }
+  }
+  if (category === "connors_rsi") {
+    p.connorsRsiP = p.connorsRsiP ?? 3;
+    p.connorsStreakP = p.connorsStreakP ?? 2;
+    p.connorsRankP = p.connorsRankP ?? 100;
+    if (type === "connors_level") {
+      p.connorsOperator = p.connorsOperator ?? ">";
+      p.connorsLevel = p.connorsLevel ?? 50;
+      if (p.connorsOperator === "between") p.connorsLevel2 = p.connorsLevel2 ?? 50;
+    }
+  }
+  if (category === "adx") {
+    p.adxPeriod = p.adxPeriod ?? 14;
+    if (type === "adx_level") {
+      p.adxOperator = p.adxOperator ?? ">";
+      p.adxLevel = p.adxLevel ?? 25;
+      if (p.adxOperator === "between") p.adxLevel2 = p.adxLevel2 ?? 25;
+    }
+  }
+  if (category === "stochastic") {
+    p.stochFastK = p.stochFastK ?? 5;
+    p.stochSlowK = p.stochSlowK ?? 3;
+    p.stochSlowD = p.stochSlowD ?? 3;
+    if (type === "k_level") {
+      p.stochOperator = p.stochOperator ?? ">";
+      p.stochLevel = p.stochLevel ?? 80;
+      if (p.stochOperator === "between") p.stochLevel2 = p.stochLevel2 ?? 80;
+    }
+  }
+  if (category === "mfi") {
+    p.mfiPeriod = p.mfiPeriod ?? 14;
+    if (type === "mfi_level" || type === "cross_above_level" || type === "cross_below_level") {
+      p.mfiLevel = p.mfiLevel ?? 80;
+    }
+    if (type === "mfi_level") {
+      p.mfiOperator = p.mfiOperator ?? ">";
+      if (p.mfiOperator === "between") p.mfiLevel2 = p.mfiLevel2 ?? 80;
+    }
+  }
+  if (category === "cmo") {
+    p.cmoPeriod = p.cmoPeriod ?? 14;
+    if (type === "cmo_level") {
+      p.cmoOperator = p.cmoOperator ?? ">";
+      p.cmoLevel = p.cmoLevel ?? 50;
+      if (p.cmoOperator === "between") p.cmoLevel2 = p.cmoLevel2 ?? 50;
+    }
+  }
+  if (category === "momentum") {
+    p.momPeriod = p.momPeriod ?? 10;
+    if (type === "mom_level") {
+      p.momOperator = p.momOperator ?? ">";
+      p.momLevel = p.momLevel ?? 0;
+      if (p.momOperator === "between") p.momLevel2 = p.momLevel2 ?? 0;
+    }
+  }
+  if (category === "aroon") {
+    p.aroonPeriod = p.aroonPeriod ?? 14;
+    if (type === "aroon_level") {
+      p.aroonOperator = p.aroonOperator ?? ">";
+      p.aroonLevel = p.aroonLevel ?? 0;
+      if (p.aroonOperator === "between") p.aroonLevel2 = p.aroonLevel2 ?? 0;
+    }
+  }
   return p;
 }
 
@@ -612,11 +867,9 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="SMA">SMA</SelectItem>
-                        <SelectItem value="EMA">EMA</SelectItem>
-                        <SelectItem value="HMA">HMA</SelectItem>
-                        <SelectItem value="FRAMA">FRAMA</SelectItem>
-                        <SelectItem value="KAMA">KAMA</SelectItem>
+                        {MA_TYPE_OPTIONS.map((ma) => (
+                          <SelectItem key={ma} value={ma}>{ma}</SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </FieldContent>
@@ -869,11 +1122,9 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="SMA">SMA</SelectItem>
-                        <SelectItem value="EMA">EMA</SelectItem>
-                        <SelectItem value="HMA">HMA</SelectItem>
-                        <SelectItem value="WMA">WMA</SelectItem>
-                        <SelectItem value="RMA">RMA</SelectItem>
+                        {MA_TYPE_OPTIONS.map((ma) => (
+                          <SelectItem key={ma} value={ma}>{ma}</SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </FieldContent>
@@ -2724,11 +2975,9 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="HMA">HMA</SelectItem>
-                        <SelectItem value="EMA">EMA</SelectItem>
-                        <SelectItem value="SMA">SMA</SelectItem>
-                        <SelectItem value="WMA">WMA</SelectItem>
-                        <SelectItem value="RMA">RMA</SelectItem>
+                        {MA_TYPE_OPTIONS.map((ma) => (
+                          <SelectItem key={ma} value={ma}>{ma}</SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </FieldContent>
@@ -2871,6 +3120,1360 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
               </>
             )}
 
+            {category === "kalman" && (
+              <>
+                <Field>
+                  <FieldLabel>Sharpness</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      step="0.1"
+                      min={1}
+                      max={100}
+                      value={params.kalmanSharp ?? 25}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          kalmanSharp: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Filter period (K)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      step="0.1"
+                      min={0.1}
+                      max={10}
+                      value={params.kalmanKPeriod ?? 1}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          kalmanKPeriod: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+              </>
+            )}
+
+            {category === "vwap" && (
+              <Field>
+                <FieldLabel>Period</FieldLabel>
+                <FieldContent>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={params.vwapPeriod ?? 20}
+                    onChange={(e) =>
+                      setParams({
+                        ...params,
+                        vwapPeriod: e.target.value ? Number(e.target.value) : undefined,
+                      })
+                    }
+                  />
+                </FieldContent>
+              </Field>
+            )}
+
+            {category === "keltner" && (
+              <>
+                <Field>
+                  <FieldLabel>MA period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={params.keltnerPeriod ?? 20}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          keltnerPeriod: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>ATR multiplier</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      step="0.1"
+                      min={0.1}
+                      max={10}
+                      value={params.keltnerMult ?? 2}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          keltnerMult: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>ATR period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={params.keltnerAtrPeriod ?? 10}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          keltnerAtrPeriod: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+              </>
+            )}
+
+            {category === "trix" && (
+              <>
+                <Field>
+                  <FieldLabel>Period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={params.trixPeriod ?? 15}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          trixPeriod: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "trix_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Operator</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.trixOperator ?? ">"}
+                          onValueChange={(v) => setParams({ ...params, trixOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INDICATOR_OPERATORS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.trixOperator ?? ">") === "between" ? "Lower bound" : "Value"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          step="0.001"
+                          value={params.trixLevel ?? 0}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              trixLevel: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.trixOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            step="0.001"
+                            value={params.trixLevel2 ?? 0}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                trixLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {category === "ppo" && (
+              <>
+                <Field>
+                  <FieldLabel>Fast period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={params.ppoFast ?? 12}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          ppoFast: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Slow period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={params.ppoSlow ?? 26}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          ppoSlow: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "ppo_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Operator</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.ppoOperator ?? ">"}
+                          onValueChange={(v) => setParams({ ...params, ppoOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INDICATOR_OPERATORS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.ppoOperator ?? ">") === "between" ? "Lower bound" : "Value"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          step="0.1"
+                          value={params.ppoLevel ?? 0}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              ppoLevel: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.ppoOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            step="0.1"
+                            value={params.ppoLevel2 ?? 0}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                ppoLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {category === "ult_osc" && (
+              <>
+                <Field>
+                  <FieldLabel>Fast period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={params.ultP1 ?? 7}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          ultP1: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Medium period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={params.ultP2 ?? 14}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          ultP2: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Slow period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={params.ultP3 ?? 28}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          ultP3: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "ult_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Operator</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.ultOperator ?? ">"}
+                          onValueChange={(v) => setParams({ ...params, ultOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INDICATOR_OPERATORS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.ultOperator ?? ">") === "between" ? "Lower bound" : "Level (0–100)"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={params.ultLevel ?? 50}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              ultLevel: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.ultOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={params.ultLevel2 ?? 50}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                ultLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {category === "cmf" && (
+              <>
+                <Field>
+                  <FieldLabel>Period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={params.cmfPeriod ?? 20}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          cmfPeriod: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "cmf_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Operator</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.cmfOperator ?? ">"}
+                          onValueChange={(v) => setParams({ ...params, cmfOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INDICATOR_OPERATORS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.cmfOperator ?? ">") === "between" ? "Lower bound" : "Level"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          value={params.cmfLevel ?? 0.1}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              cmfLevel: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.cmfOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            step="0.01"
+                            value={params.cmfLevel2 ?? 0.1}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                cmfLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {category === "chaikin_osc" && (
+              <>
+                <Field>
+                  <FieldLabel>Fast period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={params.chaikinFast ?? 3}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          chaikinFast: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Slow period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={params.chaikinSlow ?? 10}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          chaikinSlow: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+              </>
+            )}
+
+            {category === "vortex" && (
+              <Field>
+                <FieldLabel>Period</FieldLabel>
+                <FieldContent>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={params.vortexPeriod ?? 14}
+                    onChange={(e) =>
+                      setParams({
+                        ...params,
+                        vortexPeriod: e.target.value ? Number(e.target.value) : undefined,
+                      })
+                    }
+                  />
+                </FieldContent>
+              </Field>
+            )}
+
+            {category === "choppiness" && (
+              <>
+                <Field>
+                  <FieldLabel>Period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={params.choppinessPeriod ?? 14}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          choppinessPeriod: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "chop_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Operator</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.chopOperator ?? ">"}
+                          onValueChange={(v) => setParams({ ...params, chopOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INDICATOR_OPERATORS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.chopOperator ?? ">") === "between" ? "Lower bound" : "Level (0–100)"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={params.chopLevel ?? 50}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              chopLevel: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.chopOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={params.chopLevel2 ?? 50}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                chopLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {category === "fisher" && (
+              <>
+                <Field>
+                  <FieldLabel>Period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={params.fisherPeriod ?? 9}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          fisherPeriod: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "fisher_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Operator</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.fisherOperator ?? ">"}
+                          onValueChange={(v) => setParams({ ...params, fisherOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INDICATOR_OPERATORS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.fisherOperator ?? ">") === "between" ? "Lower bound" : "Value"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          step="0.1"
+                          value={params.fisherLevel ?? 0}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              fisherLevel: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.fisherOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            step="0.1"
+                            value={params.fisherLevel2 ?? 0}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                fisherLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {category === "connors_rsi" && (
+              <>
+                <Field>
+                  <FieldLabel>RSI period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={params.connorsRsiP ?? 3}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          connorsRsiP: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Streak RSI period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={params.connorsStreakP ?? 2}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          connorsStreakP: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Rank period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={params.connorsRankP ?? 100}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          connorsRankP: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "connors_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Operator</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.connorsOperator ?? ">"}
+                          onValueChange={(v) => setParams({ ...params, connorsOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INDICATOR_OPERATORS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.connorsOperator ?? ">") === "between" ? "Lower bound" : "Level (0–100)"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={params.connorsLevel ?? 50}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              connorsLevel: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.connorsOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={params.connorsLevel2 ?? 50}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                connorsLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {category === "adx" && (
+              <>
+                <Field>
+                  <FieldLabel>Period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={2}
+                      max={100}
+                      value={params.adxPeriod ?? 14}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          adxPeriod: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "adx_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Operator</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.adxOperator ?? ">"}
+                          onValueChange={(v) => setParams({ ...params, adxOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INDICATOR_OPERATORS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.adxOperator ?? ">") === "between" ? "Lower bound (0–100)" : "Level (0–100)"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={params.adxLevel ?? 25}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              adxLevel: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.adxOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound (0–100)</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={params.adxLevel2 ?? 25}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                adxLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {category === "stochastic" && (
+              <>
+                <Field>
+                  <FieldLabel>%K period (fast K)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={params.stochFastK ?? 5}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          stochFastK: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>%K smoothing (slow K)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={params.stochSlowK ?? 3}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          stochSlowK: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>%D smoothing (slow D)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={params.stochSlowD ?? 3}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          stochSlowD: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "k_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Operator</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.stochOperator ?? ">"}
+                          onValueChange={(v) => setParams({ ...params, stochOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INDICATOR_OPERATORS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.stochOperator ?? ">") === "between" ? "Lower bound (0–100)" : "Level (0–100)"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={params.stochLevel ?? 80}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              stochLevel: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.stochOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound (0–100)</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={params.stochLevel2 ?? 80}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                stochLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {category === "mfi" && (
+              <>
+                <Field>
+                  <FieldLabel>Period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={2}
+                      max={100}
+                      value={params.mfiPeriod ?? 14}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          mfiPeriod: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "mfi_level" && (
+                  <Field>
+                    <FieldLabel>Operator</FieldLabel>
+                    <FieldContent>
+                      <Select
+                        value={params.mfiOperator ?? ">"}
+                        onValueChange={(v) => setParams({ ...params, mfiOperator: v })}
+                      >
+                        <SelectTrigger className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {INDICATOR_OPERATORS.map((o) => (
+                            <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </FieldContent>
+                  </Field>
+                )}
+                {(type === "mfi_level" || type === "cross_above_level" || type === "cross_below_level") && (
+                  <Field>
+                    <FieldLabel>
+                      {type === "mfi_level" && (params.mfiOperator ?? ">") === "between"
+                        ? "Lower bound (0–100)"
+                        : "Level (0–100)"}
+                    </FieldLabel>
+                    <FieldContent>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={params.mfiLevel ?? 80}
+                        onChange={(e) =>
+                          setParams({
+                            ...params,
+                            mfiLevel: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                      />
+                    </FieldContent>
+                  </Field>
+                )}
+                {type === "mfi_level" && (params.mfiOperator ?? ">") === "between" && (
+                  <Field>
+                    <FieldLabel>Upper bound (0–100)</FieldLabel>
+                    <FieldContent>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={params.mfiLevel2 ?? 80}
+                        onChange={(e) =>
+                          setParams({
+                            ...params,
+                            mfiLevel2: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                      />
+                    </FieldContent>
+                  </Field>
+                )}
+              </>
+            )}
+
+            {category === "cmo" && (
+              <>
+                <Field>
+                  <FieldLabel>Period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={2}
+                      max={100}
+                      value={params.cmoPeriod ?? 14}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          cmoPeriod: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "cmo_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Operator</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.cmoOperator ?? ">"}
+                          onValueChange={(v) => setParams({ ...params, cmoOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INDICATOR_OPERATORS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.cmoOperator ?? ">") === "between" ? "Lower bound (−100–100)" : "Level (−100–100)"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          min={-100}
+                          max={100}
+                          value={params.cmoLevel ?? 50}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              cmoLevel: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.cmoOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound (−100–100)</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            min={-100}
+                            max={100}
+                            value={params.cmoLevel2 ?? 50}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                cmoLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {category === "momentum" && (
+              <>
+                <Field>
+                  <FieldLabel>Period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={params.momPeriod ?? 10}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          momPeriod: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "mom_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Operator</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.momOperator ?? ">"}
+                          onValueChange={(v) => setParams({ ...params, momOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INDICATOR_OPERATORS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.momOperator ?? ">") === "between" ? "Lower bound" : "Value"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          value={params.momLevel ?? 0}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              momLevel: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.momOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            step="0.01"
+                            value={params.momLevel2 ?? 0}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                momLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {category === "aroon" && (
+              <>
+                <Field>
+                  <FieldLabel>Period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={2}
+                      max={100}
+                      value={params.aroonPeriod ?? 14}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          aroonPeriod: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "aroon_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Operator</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.aroonOperator ?? ">"}
+                          onValueChange={(v) => setParams({ ...params, aroonOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INDICATOR_OPERATORS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.aroonOperator ?? ">") === "between" ? "Lower bound (−100–100)" : "Level (−100–100)"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          min={-100}
+                          max={100}
+                          value={params.aroonLevel ?? 0}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              aroonLevel: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.aroonOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound (−100–100)</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            min={-100}
+                            max={100}
+                            value={params.aroonLevel2 ?? 0}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                aroonLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
             {category === "indicator" && (
               <>
                 <Field>
@@ -2920,7 +4523,7 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {INDICATOR_OPERATORS.map((opt) => (
+                        {INDICATOR_CATEGORY_OPERATORS.map((opt) => (
                           <SelectItem key={opt.value} value={opt.value}>
                             {opt.label}
                           </SelectItem>

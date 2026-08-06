@@ -342,7 +342,10 @@ func remapPositionalParams(op *Operand) {
 	// Map "period" to indicator-specific param names
 	if period, ok := op.Params["period"]; ok {
 		switch ind {
-		case "sma", "ema", "hma", "rsi", "roc", "atr", "cci", "willr", "volume_ratio", "ma_distance_pct", "harsi_close", "harsi_rsi", "my_smoothed_rsi", "adx", "mfi", "mom", "stoch_rsi_k", "stoch_rsi_d", "plus_di", "minus_di", "natr", "linear_reg_slope", "linear_reg", "aroon_osc", "cmo", "stddev":
+		case "sma", "ema", "hma", "rsi", "roc", "atr", "cci", "willr", "volume_ratio", "ma_distance_pct", "harsi_close", "harsi_rsi", "my_smoothed_rsi", "adx", "mfi", "mom", "stoch_rsi_k", "stoch_rsi_d", "plus_di", "minus_di", "natr", "linear_reg_slope", "linear_reg", "aroon_osc", "cmo", "stddev",
+			// New single-period indicators
+			"vwma", "zlema", "vidya", "mcginley", "dema", "tema", "wma", "trima", "rma",
+			"trix", "cmf", "vortex_plus", "vortex_minus", "choppiness", "fisher", "vwap":
 			op.Params["timeperiod"] = period
 			delete(op.Params, "period")
 		}
@@ -460,6 +463,99 @@ func remapPositionalParams(op *Operand) {
 	case "frama", "kama":
 		// Discard the Python 'df' dataframe positional arg that the frontend emits
 		delete(op.Params, "period")
+	case "alma":
+		// alma(period, offset, sigma)
+		if v, ok := op.Params["period"]; ok {
+			op.Params["timeperiod"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["offset"] = v
+			delete(op.Params, "_pos_1")
+		}
+		if v, ok := op.Params["_pos_2"]; ok {
+			op.Params["sigma"] = v
+			delete(op.Params, "_pos_2")
+		}
+	case "kalman":
+		// kalman(sharp, k_period)
+		if v, ok := op.Params["period"]; ok {
+			op.Params["sharp"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["k_period"] = v
+			delete(op.Params, "_pos_1")
+		}
+	case "ppo":
+		// ppo(fast_period, slow_period)
+		if v, ok := op.Params["period"]; ok {
+			op.Params["fast_period"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["slow_period"] = v
+			delete(op.Params, "_pos_1")
+		}
+	case "ult_osc":
+		// ult_osc(period1, period2, period3)
+		if v, ok := op.Params["period"]; ok {
+			op.Params["period1"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["period2"] = v
+			delete(op.Params, "_pos_1")
+		}
+		if v, ok := op.Params["_pos_2"]; ok {
+			op.Params["period3"] = v
+			delete(op.Params, "_pos_2")
+		}
+	case "chaikin_osc":
+		// chaikin_osc(fast, slow)
+		if v, ok := op.Params["period"]; ok {
+			op.Params["fast"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["slow"] = v
+			delete(op.Params, "_pos_1")
+		}
+	case "connors_rsi":
+		// connors_rsi(rsi_period, streak_period, rank_period)
+		if v, ok := op.Params["period"]; ok {
+			op.Params["rsi_period"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["streak_period"] = v
+			delete(op.Params, "_pos_1")
+		}
+		if v, ok := op.Params["_pos_2"]; ok {
+			op.Params["rank_period"] = v
+			delete(op.Params, "_pos_2")
+		}
+	case "keltner_upper", "keltner_middle", "keltner_lower":
+		// keltner_*(timeperiod, mult, atr_period)
+		if v, ok := op.Params["period"]; ok {
+			op.Params["timeperiod"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["mult"] = v
+			delete(op.Params, "_pos_1")
+		}
+		if v, ok := op.Params["_pos_2"]; ok {
+			op.Params["atr_period"] = v
+			delete(op.Params, "_pos_2")
+		}
+	case "fisher":
+		// fisher(timeperiod, type); timeperiod already handled by the single-period
+		// switch above, so only the second positional (the output type) remains.
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["type"] = v
+			delete(op.Params, "_pos_1")
+		}
 	case "zscore":
 		// First positional arg is the inner indicator (already parsed as *Operand);
 		// remap it to the "input" key so resolveInput can find it. The second

@@ -90,12 +90,38 @@ func maIndicator(maType string) string {
 		return "ema"
 	case "HMA":
 		return "hma"
+	case "WMA":
+		return "wma"
+	case "RMA", "SMMA":
+		return "rma"
 	case "LSMA":
 		return "lsma"
 	case "SLSMA":
 		return "slsma"
 	case "T3":
 		return "t3"
+	case "DEMA":
+		return "dema"
+	case "TEMA":
+		return "tema"
+	case "TRIMA":
+		return "trima"
+	case "VWMA":
+		return "vwma"
+	case "ALMA":
+		return "alma"
+	case "ZLEMA":
+		return "zlema"
+	case "VIDYA":
+		return "vidya"
+	case "MCGINLEY":
+		return "mcginley"
+	case "KALMAN":
+		return "kalman"
+	case "KAMA":
+		return "kama"
+	case "FRAMA":
+		return "frama"
 	default:
 		return "sma"
 	}

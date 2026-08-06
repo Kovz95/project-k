@@ -46,6 +46,24 @@ func fMa(src []float64, maType string, maLen int) []float64 {
 		return talib.Wma(src, maLen)
 	case "RMA":
 		return RMA(src, maLen)
+	case "DEMA":
+		return talib.Dema(src, maLen)
+	case "TEMA":
+		return talib.Tema(src, maLen)
+	case "TRIMA":
+		return talib.Trima(src, maLen)
+	case "ZLEMA":
+		return zlemaSeries(src, maLen)
+	case "ALMA":
+		return almaSeries(src, maLen, 0.85, 6.0)
+	case "VIDYA":
+		return vidyaSeries(src, maLen)
+	case "MCGINLEY":
+		return mcginleySeries(src, maLen)
+	case "KALMAN":
+		return kalmanSeries(src, 25.0, 1.0)
+	// Note: VWMA is intentionally omitted — fMa operates on a bare price slice
+	// and has no access to volume. Selecting VWMA here falls through to HMA.
 	default:
 		return computeHMA(src, maLen)
 	}

@@ -183,6 +183,37 @@ func NewDefaultRegistry() *Registry {
 	r.Register("ma_slope_curve_early_up", MaSlopeCurveEarlyUp)
 	r.Register("ma_slope_curve_early_dn", MaSlopeCurveEarlyDn)
 
+	// New moving averages (moving_averages_ext.go)
+	r.Register("kalman", Kalman)
+	r.Register("vwma", VWMA)
+	r.Register("alma", ALMA)
+	r.Register("zlema", ZLEMA)
+	r.Register("vidya", VIDYA)
+	r.Register("mcginley", McGinley)
+	r.Register("dema", DEMA)
+	r.Register("tema", TEMA)
+	r.Register("wma", WMAIndicator) // WMA (the *OHLCV indicator); WMA name is a slice helper in types.go
+	r.Register("trima", TRIMA)
+	r.Register("rma", RMAIndicator)
+
+	// New oscillators / volume-flow (oscillators_ext.go)
+	r.Register("trix", TRIX)
+	r.Register("ppo", PPO)
+	r.Register("ult_osc", UltOsc)
+	r.Register("cmf", CMF)
+	r.Register("chaikin_osc", ChaikinOsc)
+	r.Register("vortex_plus", VortexPlus)
+	r.Register("vortex_minus", VortexMinus)
+	r.Register("choppiness", Choppiness)
+	r.Register("fisher", Fisher)
+	r.Register("connors_rsi", ConnorsRSI)
+
+	// New channels / VWAP (channels_ext.go)
+	r.Register("vwap", VWAP)
+	r.Register("keltner_upper", KeltnerUpper)
+	r.Register("keltner_middle", KeltnerMiddle)
+	r.Register("keltner_lower", KeltnerLower)
+
 	return r
 }
 
