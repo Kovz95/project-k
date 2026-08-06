@@ -21,6 +21,8 @@ import {
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ChevronUp, ChevronDown, ChevronsUpDown } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { useExchangeHours, type ExchangeHoursData } from "@/lib/hooks/useScheduler";
 
 type Row = ExchangeHoursData["rows"][number];
@@ -126,10 +128,103 @@ function ColumnFilterInput({
   );
 }
 
+type SortKey =
+  | "status"
+  | "timeUntil"
+  | "exchange"
+  | "openEt"
+  | "closeEt"
+  | "openLocal"
+  | "closeLocal"
+  | "timezone"
+  | "stocks";
+
+type SortState = { key: SortKey | null; dir: "asc" | "desc" };
+
+// statusRank groups rows by status: Closed first, then Open, then No-schedule
+// (ascending). Toggling the sort direction flips the grouping.
+function statusRank(row: Row): number {
+  if (!row.supported) return 2;
+  return row.isOpen ? 1 : 0;
+}
+
+// sortValue returns a comparable (number or string) for a row + column. Times
+// are compared as zero-padded "HH:MM" (lexicographic == chronological), with
+// unsupported rows pushed to the end. "Opens in" sorts open markets first, then
+// by the actual next-open instant.
+function sortValue(row: Row, key: SortKey): number | string {
+  switch (key) {
+    case "status":
+      return statusRank(row);
+    case "timeUntil":
+      if (row.isOpen) return -1;
+      if (!row.supported || !row.nextOpenUnix) return Number.POSITIVE_INFINITY;
+      return row.nextOpenUnix;
+    case "exchange":
+      return row.exchange.toLowerCase();
+    case "openEt":
+      return row.supported ? row.openEt : "99:99";
+    case "closeEt":
+      return row.supported ? row.closeEt : "99:99";
+    case "openLocal":
+      return row.supported ? row.openLocal : "99:99";
+    case "closeLocal":
+      return row.supported ? row.closeLocal : "99:99";
+    case "timezone":
+      return (row.timezone || "~").toLowerCase();
+    case "stocks":
+      return row.stockCount;
+  }
+}
+
+/** A clickable column header that toggles sorting on its column. */
+function SortableHeader({
+  label,
+  sortKey,
+  sort,
+  onSort,
+  align = "left",
+}: {
+  label: string;
+  sortKey: SortKey;
+  sort: SortState;
+  onSort: (k: SortKey) => void;
+  align?: "left" | "right";
+}) {
+  const active = sort.key === sortKey;
+  const Icon = !active ? ChevronsUpDown : sort.dir === "asc" ? ChevronUp : ChevronDown;
+  return (
+    <TableHead className={align === "right" ? "text-right" : undefined}>
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        aria-label={`Sort by ${label}`}
+        className={cn(
+          "-mx-1 inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:text-foreground",
+          align === "right" && "flex-row-reverse",
+          active ? "text-foreground" : "text-muted-foreground"
+        )}
+      >
+        <span>{label}</span>
+        <Icon className={cn("size-3.5", active ? "opacity-100" : "opacity-40")} />
+      </button>
+    </TableHead>
+  );
+}
+
 export function ExchangeHoursTable() {
   const { data, isLoading, error } = useExchangeHours();
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  const [sort, setSort] = useState<SortState>({ key: null, dir: "asc" });
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Cycle each column: unsorted → ascending → descending → unsorted.
+  const handleSort = (key: SortKey) =>
+    setSort((s) => {
+      if (s.key !== key) return { key, dir: "asc" };
+      if (s.dir === "asc") return { key, dir: "desc" };
+      return { key: null, dir: "asc" };
+    });
 
   // Tick once a second so the countdown column stays live. The countdown cells only
   // render client-side (after the query resolves; SSR shows the skeleton), so the
@@ -176,6 +271,25 @@ export function ExchangeHoursTable() {
       return true;
     });
   }, [data, filters, nowMs]);
+
+  const sortedRows = useMemo(() => {
+    if (!sort.key) return rows;
+    const key = sort.key;
+    const factor = sort.dir === "asc" ? 1 : -1;
+    const copy = [...rows];
+    copy.sort((a, b) => {
+      const av = sortValue(a, key);
+      const bv = sortValue(b, key);
+      const cmp =
+        typeof av === "number" && typeof bv === "number"
+          ? av - bv
+          : String(av).localeCompare(String(bv));
+      if (cmp !== 0) return cmp * factor;
+      // Stable, readable tiebreak within a group: always A–Z by exchange code.
+      return a.exchange.localeCompare(b.exchange);
+    });
+    return copy;
+  }, [rows, sort]);
 
   const openCount = data?.rows.filter((r) => r.isOpen).length ?? 0;
   const supportedCount = data?.rows.filter((r) => r.supported).length ?? 0;
@@ -227,15 +341,15 @@ export function ExchangeHoursTable() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Opens in</TableHead>
-                  <TableHead>Exchange</TableHead>
-                  <TableHead className="text-right">Open (ET)</TableHead>
-                  <TableHead className="text-right">Close (ET)</TableHead>
-                  <TableHead className="text-right">Open (local)</TableHead>
-                  <TableHead className="text-right">Close (local)</TableHead>
-                  <TableHead>Timezone</TableHead>
-                  <TableHead className="text-right">Stocks</TableHead>
+                  <SortableHeader label="Status" sortKey="status" sort={sort} onSort={handleSort} />
+                  <SortableHeader label="Opens in" sortKey="timeUntil" sort={sort} onSort={handleSort} />
+                  <SortableHeader label="Exchange" sortKey="exchange" sort={sort} onSort={handleSort} />
+                  <SortableHeader label="Open (ET)" sortKey="openEt" sort={sort} onSort={handleSort} align="right" />
+                  <SortableHeader label="Close (ET)" sortKey="closeEt" sort={sort} onSort={handleSort} align="right" />
+                  <SortableHeader label="Open (local)" sortKey="openLocal" sort={sort} onSort={handleSort} align="right" />
+                  <SortableHeader label="Close (local)" sortKey="closeLocal" sort={sort} onSort={handleSort} align="right" />
+                  <SortableHeader label="Timezone" sortKey="timezone" sort={sort} onSort={handleSort} />
+                  <SortableHeader label="Stocks" sortKey="stocks" sort={sort} onSort={handleSort} align="right" />
                 </TableRow>
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="align-top">
@@ -321,7 +435,7 @@ export function ExchangeHoursTable() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((row) => (
+                {sortedRows.map((row) => (
                   <TableRow key={row.exchange}>
                     <TableCell>
                       <StatusBadge row={row} />
@@ -351,7 +465,7 @@ export function ExchangeHoursTable() {
                     <TableCell className="text-right tabular-nums">{row.stockCount}</TableCell>
                   </TableRow>
                 ))}
-                {rows.length === 0 ? (
+                {sortedRows.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={9} className="text-center text-muted-foreground">
                       No exchanges match the filter.
