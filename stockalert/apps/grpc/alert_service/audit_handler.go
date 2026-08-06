@@ -10,8 +10,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	alertv1 "stockalert/gen/go/alert/v1"
 	db "stockalert/database/generated"
+	alertv1 "stockalert/gen/go/alert/v1"
 )
 
 // itoa converts an int to a string (shorthand for strconv.Itoa).
@@ -49,42 +49,45 @@ func (s *Server) GetDashboardStats(ctx context.Context, _ *alertv1.GetDashboardS
 	}
 
 	// Active alerts by timeframe (alerts.timeframe may be '1d'/'daily', '1wk'/'weekly', '1h'/'hourly')
-	var activeHourly, activeDaily, activeWeekly int64
+	var activeHourly, activeDaily, activeWeekly, activeMonthly int64
 	err = conn.QueryRow(ctx, `
 		SELECT
 			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(timeframe, ''))) IN ('hourly', '1h', '1hr')) AS hourly,
 			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(timeframe, ''))) IN ('daily', '1d')) AS daily,
-			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(timeframe, ''))) IN ('weekly', '1wk', '1w')) AS weekly
+			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(timeframe, ''))) IN ('weekly', '1wk', '1w')) AS weekly,
+			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(timeframe, ''))) IN ('monthly', '1mo', '1m')) AS monthly
 		FROM alerts
-	`).Scan(&activeHourly, &activeDaily, &activeWeekly)
+	`).Scan(&activeHourly, &activeDaily, &activeWeekly, &activeMonthly)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "dashboard active by timeframe: %v", err)
 	}
 
 	// Triggered today by timeframe (alert_audits.evaluation_type is normalized: daily/weekly/hourly)
-	var todayHourly, todayDaily, todayWeekly int64
+	var todayHourly, todayDaily, todayWeekly, todayMonthly int64
 	err = conn.QueryRow(ctx, `
 		SELECT
 			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(evaluation_type, ''))) = 'hourly') AS hourly,
 			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(evaluation_type, ''))) = 'daily') AS daily,
-			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(evaluation_type, ''))) = 'weekly') AS weekly
+			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(evaluation_type, ''))) = 'weekly') AS weekly,
+			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(evaluation_type, ''))) = 'monthly') AS monthly
 		FROM alert_audits
 		WHERE alert_triggered = true AND timestamp >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-	`).Scan(&todayHourly, &todayDaily, &todayWeekly)
+	`).Scan(&todayHourly, &todayDaily, &todayWeekly, &todayMonthly)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "dashboard triggered today by timeframe: %v", err)
 	}
 
 	// Triggers last 7d by timeframe
-	var last7dHourly, last7dDaily, last7dWeekly int64
+	var last7dHourly, last7dDaily, last7dWeekly, last7dMonthly int64
 	err = conn.QueryRow(ctx, `
 		SELECT
 			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(evaluation_type, ''))) = 'hourly') AS hourly,
 			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(evaluation_type, ''))) = 'daily') AS daily,
-			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(evaluation_type, ''))) = 'weekly') AS weekly
+			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(evaluation_type, ''))) = 'weekly') AS weekly,
+			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(evaluation_type, ''))) = 'monthly') AS monthly
 		FROM alert_audits
 		WHERE alert_triggered = true AND timestamp >= (NOW() AT TIME ZONE 'UTC') - INTERVAL '7 days'
-	`).Scan(&last7dHourly, &last7dDaily, &last7dWeekly)
+	`).Scan(&last7dHourly, &last7dDaily, &last7dWeekly, &last7dMonthly)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "dashboard triggers 7d by timeframe: %v", err)
 	}
@@ -95,19 +98,22 @@ func (s *Server) GetDashboardStats(ctx context.Context, _ *alertv1.GetDashboardS
 		WatchedSymbols:  int32(watchedSymbols),
 		TriggersLast_7D: int32(triggersLast7d),
 		ActiveAlertsByTimeframe: &alertv1.DashboardTimeframeBreakdown{
-			Hourly: int32(activeHourly),
-			Daily:  int32(activeDaily),
-			Weekly: int32(activeWeekly),
+			Hourly:  int32(activeHourly),
+			Daily:   int32(activeDaily),
+			Weekly:  int32(activeWeekly),
+			Monthly: int32(activeMonthly),
 		},
 		TriggeredTodayByTimeframe: &alertv1.DashboardTimeframeBreakdown{
-			Hourly: int32(todayHourly),
-			Daily:  int32(todayDaily),
-			Weekly: int32(todayWeekly),
+			Hourly:  int32(todayHourly),
+			Daily:   int32(todayDaily),
+			Weekly:  int32(todayWeekly),
+			Monthly: int32(todayMonthly),
 		},
 		TriggersLast_7DByTimeframe: &alertv1.DashboardTimeframeBreakdown{
-			Hourly: int32(last7dHourly),
-			Daily:  int32(last7dDaily),
-			Weekly: int32(last7dWeekly),
+			Hourly:  int32(last7dHourly),
+			Daily:   int32(last7dDaily),
+			Weekly:  int32(last7dWeekly),
+			Monthly: int32(last7dMonthly),
 		},
 	}, nil
 }
@@ -245,20 +251,20 @@ func (s *Server) GetAuditSummary(ctx context.Context, req *alertv1.GetAuditSumma
 			avgVal = *avgMs
 		}
 		out = append(out, &alertv1.AuditSummaryRow{
-			AlertId:                 alertID,
-			Ticker:                  ticker,
-			StockName:               stockName,
-			Exchange:                exchange,
-			Timeframe:               timeframe,
-			Action:                  action,
-			EvaluationType:          evalType,
-			TotalChecks:             totalChecks,
-			SuccessfulPricePulls:    pricePulls,
-			SuccessfulEvaluations:   evaluations,
-			TotalTriggers:           triggers,
-			AvgExecutionTimeMs:     avgVal,
-			LastCheck:               timestamppb.New(lastCheck),
-			FirstCheck:              timestamppb.New(firstCheck),
+			AlertId:               alertID,
+			Ticker:                ticker,
+			StockName:             stockName,
+			Exchange:              exchange,
+			Timeframe:             timeframe,
+			Action:                action,
+			EvaluationType:        evalType,
+			TotalChecks:           totalChecks,
+			SuccessfulPricePulls:  pricePulls,
+			SuccessfulEvaluations: evaluations,
+			TotalTriggers:         triggers,
+			AvgExecutionTimeMs:    avgVal,
+			LastCheck:             timestamppb.New(lastCheck),
+			FirstCheck:            timestamppb.New(firstCheck),
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -453,14 +459,14 @@ func (s *Server) GetPerformanceMetrics(ctx context.Context, req *alertv1.GetPerf
 	}
 
 	return &alertv1.GetPerformanceMetricsResponse{
-		TotalChecks:             totalChecks,
-		SuccessfulPricePulls:    successfulPulls,
-		SuccessRate:             successRate,
-		CacheHitRate:            cacheHitRate,
-		AvgExecutionTimeMs:      avgMs,
-		TotalErrors:             totalErrors,
-		ErrorRate:               errorRate,
-		AnalysisPeriodDays:      days,
+		TotalChecks:          totalChecks,
+		SuccessfulPricePulls: successfulPulls,
+		SuccessRate:          successRate,
+		CacheHitRate:         cacheHitRate,
+		AvgExecutionTimeMs:   avgMs,
+		TotalErrors:          totalErrors,
+		ErrorRate:            errorRate,
+		AnalysisPeriodDays:   days,
 	}, nil
 }
 
@@ -502,14 +508,14 @@ func (s *Server) GetAlertHistory(ctx context.Context, req *alertv1.GetAlertHisto
 	var out []*alertv1.AuditHistoryRow
 	for rows.Next() {
 		var (
-			id                                                                  int64
-			ts                                                                  time.Time
-			aid, ticker, stockName, exchange, timeframe, action, evalType       string
-			pricePulled, conditionsEval, triggered                             bool
-			priceSource, triggerReason                                          string
-			execMs                                                               *int32
-			cacheHit                                                            bool
-			errorMsg                                                            string
+			id                                                            int64
+			ts                                                            time.Time
+			aid, ticker, stockName, exchange, timeframe, action, evalType string
+			pricePulled, conditionsEval, triggered                        bool
+			priceSource, triggerReason                                    string
+			execMs                                                        *int32
+			cacheHit                                                      bool
+			errorMsg                                                      string
 		)
 		err := rows.Scan(
 			&id, &ts, &aid, &ticker, &stockName, &exchange, &timeframe, &action, &evalType,
@@ -524,22 +530,22 @@ func (s *Server) GetAlertHistory(ctx context.Context, req *alertv1.GetAlertHisto
 			execVal = *execMs
 		}
 		out = append(out, &alertv1.AuditHistoryRow{
-			Id:                   id,
-			Timestamp:            timestamppb.New(ts),
-			AlertId:              aid,
-			Ticker:               ticker,
-			StockName:            stockName,
-			Exchange:             exchange,
-			Timeframe:            timeframe,
-			Action:               action,
+			Id:                  id,
+			Timestamp:           timestamppb.New(ts),
+			AlertId:             aid,
+			Ticker:              ticker,
+			StockName:           stockName,
+			Exchange:            exchange,
+			Timeframe:           timeframe,
+			Action:              action,
 			EvaluationType:      evalType,
-			PriceDataPulled:      pricePulled,
-			PriceDataSource:      priceSource,
-			ConditionsEvaluated:  conditionsEval,
-			AlertTriggered:       triggered,
-			TriggerReason:        triggerReason,
+			PriceDataPulled:     pricePulled,
+			PriceDataSource:     priceSource,
+			ConditionsEvaluated: conditionsEval,
+			AlertTriggered:      triggered,
+			TriggerReason:       triggerReason,
 			ExecutionTimeMs:     execVal,
-			CacheHit:             cacheHit,
+			CacheHit:            cacheHit,
 			ErrorMessage:        errorMsg,
 		})
 	}
@@ -644,15 +650,15 @@ func (s *Server) GetFailedPriceData(ctx context.Context, req *alertv1.GetFailedP
 			avgExec = *r.avgExec
 		}
 		outRows = append(outRows, &alertv1.FailedAlertRow{
-			AlertId:        r.alertID,
-			Ticker:         r.ticker,
-			StockName:      r.stockName,
-			Exchange:       r.exchange,
-			Timeframe:      r.timeframe,
-			AssetType:      assetType,
-			FailureCount:   r.failureCount,
-			LastFailure:    timestamppb.New(r.lastFail),
-			FirstFailure:   timestamppb.New(r.firstFail),
+			AlertId:          r.alertID,
+			Ticker:           r.ticker,
+			StockName:        r.stockName,
+			Exchange:         r.exchange,
+			Timeframe:        r.timeframe,
+			AssetType:        assetType,
+			FailureCount:     r.failureCount,
+			LastFailure:      timestamppb.New(r.lastFail),
+			FirstFailure:     timestamppb.New(r.firstFail),
 			AvgExecutionTime: avgExec,
 		})
 		a := assetCount[assetType]
@@ -703,12 +709,12 @@ func (s *Server) GetFailedPriceData(ctx context.Context, req *alertv1.GetFailedP
 	}
 
 	return &alertv1.GetFailedPriceDataResponse{
-		Rows:                outRows,
-		TotalFailedAlerts:   totalFailedAlerts,
-		TotalFailures:       totalFailures,
-		FailureRate:         failureRate,
-		AssetTypeBreakdown:  assetBreakdown,
-		ExchangeBreakdown:   exchangeBreakdown,
+		Rows:               outRows,
+		TotalFailedAlerts:  totalFailedAlerts,
+		TotalFailures:      totalFailures,
+		FailureRate:        failureRate,
+		AssetTypeBreakdown: assetBreakdown,
+		ExchangeBreakdown:  exchangeBreakdown,
 	}, nil
 }
 
@@ -828,14 +834,14 @@ func (s *Server) GetAuditLog(ctx context.Context, req *alertv1.GetAuditLogReques
 	var out []*alertv1.AuditHistoryRow
 	for rows.Next() {
 		var (
-			id                                                                  int64
-			ts                                                                  time.Time
-			aid, ticker, stockName, exchange, timeframe, action, evalType       string
-			pricePulled, conditionsEval, triggered                              bool
-			priceSource, triggerReason                                          string
-			execMs                                                              *int32
-			cacheHit                                                            bool
-			errorMsg                                                            string
+			id                                                            int64
+			ts                                                            time.Time
+			aid, ticker, stockName, exchange, timeframe, action, evalType string
+			pricePulled, conditionsEval, triggered                        bool
+			priceSource, triggerReason                                    string
+			execMs                                                        *int32
+			cacheHit                                                      bool
+			errorMsg                                                      string
 		)
 		err := rows.Scan(
 			&id, &ts, &aid, &ticker, &stockName, &exchange, &timeframe, &action, &evalType,

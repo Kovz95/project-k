@@ -263,6 +263,7 @@ export interface DashboardTimeframeBreakdown {
   hourly: number;
   daily: number;
   weekly: number;
+  monthly: number;
 }
 
 export interface GetDashboardStatsResponse {
@@ -3844,7 +3845,7 @@ export const GetDashboardStatsRequest: MessageFns<GetDashboardStatsRequest> = {
 };
 
 function createBaseDashboardTimeframeBreakdown(): DashboardTimeframeBreakdown {
-  return { hourly: 0, daily: 0, weekly: 0 };
+  return { hourly: 0, daily: 0, weekly: 0, monthly: 0 };
 }
 
 export const DashboardTimeframeBreakdown: MessageFns<DashboardTimeframeBreakdown> = {
@@ -3857,6 +3858,9 @@ export const DashboardTimeframeBreakdown: MessageFns<DashboardTimeframeBreakdown
     }
     if (message.weekly !== 0) {
       writer.uint32(24).int32(message.weekly);
+    }
+    if (message.monthly !== 0) {
+      writer.uint32(32).int32(message.monthly);
     }
     return writer;
   },
@@ -3892,6 +3896,14 @@ export const DashboardTimeframeBreakdown: MessageFns<DashboardTimeframeBreakdown
           message.weekly = reader.int32();
           continue;
         }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.monthly = reader.int32();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3906,6 +3918,7 @@ export const DashboardTimeframeBreakdown: MessageFns<DashboardTimeframeBreakdown
       hourly: isSet(object.hourly) ? globalThis.Number(object.hourly) : 0,
       daily: isSet(object.daily) ? globalThis.Number(object.daily) : 0,
       weekly: isSet(object.weekly) ? globalThis.Number(object.weekly) : 0,
+      monthly: isSet(object.monthly) ? globalThis.Number(object.monthly) : 0,
     };
   },
 
@@ -3920,6 +3933,9 @@ export const DashboardTimeframeBreakdown: MessageFns<DashboardTimeframeBreakdown
     if (message.weekly !== 0) {
       obj.weekly = Math.round(message.weekly);
     }
+    if (message.monthly !== 0) {
+      obj.monthly = Math.round(message.monthly);
+    }
     return obj;
   },
 
@@ -3931,6 +3947,7 @@ export const DashboardTimeframeBreakdown: MessageFns<DashboardTimeframeBreakdown
     message.hourly = object.hourly ?? 0;
     message.daily = object.daily ?? 0;
     message.weekly = object.weekly ?? 0;
+    message.monthly = object.monthly ?? 0;
     return message;
   },
 };

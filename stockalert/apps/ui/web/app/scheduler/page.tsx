@@ -29,6 +29,7 @@ export default function SchedulerPage() {
           <ToggleGroupItem value="hourly">Hourly</ToggleGroupItem>
           <ToggleGroupItem value="daily">Daily</ToggleGroupItem>
           <ToggleGroupItem value="weekly">Weekly</ToggleGroupItem>
+          <ToggleGroupItem value="monthly">Monthly</ToggleGroupItem>
         </ToggleGroup>
       </div>
 

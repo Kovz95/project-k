@@ -33,6 +33,12 @@ SELECT unnest($1::text[]), unnest($2::timestamptz[]), unnest($3::float8[]), unne
 ON CONFLICT (ticker, datetime) DO UPDATE SET
     open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
     close = EXCLUDED.close, volume = EXCLUDED.volume, updated_at = NOW()`
+	upsertMonthlySQL = `INSERT INTO monthly_prices (ticker, month_ending, open, high, low, close, volume)
+SELECT unnest($1::text[]), unnest($2::date[]), unnest($3::float8[]), unnest($4::float8[]),
+       unnest($5::float8[]), unnest($6::float8[]), unnest($7::bigint[])
+ON CONFLICT (ticker, month_ending) DO UPDATE SET
+    open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
+    close = EXCLUDED.close, volume = EXCLUDED.volume, updated_at = NOW()`
 )
 
 // priceUpdater orchestrates FMP API calls and upserts prices into the DB.
@@ -64,6 +70,8 @@ func (u *priceUpdater) UpdateForExchange(ctx context.Context, exchange, timefram
 		stats.Updated, stats.Failed = u.updateDaily(ctx, tickers)
 	case "weekly":
 		stats.Updated, stats.Failed = u.updateWeekly(ctx, tickers)
+	case "monthly":
+		stats.Updated, stats.Failed = u.updateMonthly(ctx, tickers)
 	case "hourly":
 		_ = calendar.GetHourlyAlignment(exchange)
 		stats.Updated, stats.Failed = u.updateHourly(ctx, exchange, tickers)
@@ -197,6 +205,60 @@ func (u *priceUpdater) bulkUpsertWeekly(ctx context.Context, rows []db.CopyWeekl
 	return err
 }
 
+func (u *priceUpdater) updateMonthly(ctx context.Context, tickers []string) (updated, failed int) {
+	var allRows []db.CopyMonthlyPricesParams
+	for _, ticker := range tickers {
+		rows, err := u.fmp.FetchDaily(ticker, dailyFetchLimit)
+		if err != nil {
+			log.Printf("fmp daily (monthly) %s: %v", ticker, err)
+			failed++
+			continue
+		}
+		for _, m := range resampleDailyToMonthly(rows) {
+			allRows = append(allRows, db.CopyMonthlyPricesParams{
+				Ticker:      ticker,
+				MonthEnding: pgtype.Date{Time: m.monthEnding, Valid: true},
+				Open:        pgtype.Float8{Float64: m.open, Valid: true},
+				High:        pgtype.Float8{Float64: m.high, Valid: true},
+				Low:         pgtype.Float8{Float64: m.low, Valid: true},
+				Close:       m.close,
+				Volume:      pgtype.Int8{Int64: m.volume, Valid: true},
+			})
+		}
+		updated++
+	}
+	if len(allRows) == 0 {
+		return updated, failed
+	}
+	if err := u.bulkUpsertMonthly(ctx, allRows); err != nil {
+		log.Printf("bulkUpsertMonthly: %v", err)
+		return 0, len(tickers)
+	}
+	log.Printf("price/monthly: upserted %d rows for %d tickers", len(allRows), updated)
+	return updated, failed
+}
+
+func (u *priceUpdater) bulkUpsertMonthly(ctx context.Context, rows []db.CopyMonthlyPricesParams) error {
+	tickers := make([]string, len(rows))
+	monthEndings := make([]pgtype.Date, len(rows))
+	opens := make([]pgtype.Float8, len(rows))
+	highs := make([]pgtype.Float8, len(rows))
+	lows := make([]pgtype.Float8, len(rows))
+	closes := make([]float64, len(rows))
+	volumes := make([]pgtype.Int8, len(rows))
+	for i, r := range rows {
+		tickers[i] = r.Ticker
+		monthEndings[i] = r.MonthEnding
+		opens[i] = r.Open
+		highs[i] = r.High
+		lows[i] = r.Low
+		closes[i] = r.Close
+		volumes[i] = r.Volume
+	}
+	_, err := u.pool.Exec(ctx, upsertMonthlySQL, tickers, monthEndings, opens, highs, lows, closes, volumes)
+	return err
+}
+
 func (u *priceUpdater) updateHourly(ctx context.Context, exchange string, tickers []string) (updated, failed int) {
 	// FMP returns intraday candle timestamps in the exchange's local time; load
 	// that zone so they convert to true UTC before storage.
@@ -321,6 +383,70 @@ func resampleDailyToWeekly(rows []dailyRow) []weeklyBar {
 	}
 	var out []weeklyBar
 	for _, b := range byWeek {
+		out = append(out, *b)
+	}
+	return out
+}
+
+type monthlyBar struct {
+	monthEnding time.Time
+	open        float64
+	high        float64
+	low         float64
+	close       float64
+	volume      int64
+}
+
+// resampleDailyToMonthly groups daily rows by calendar month. month_ending is the
+// last daily bar's date in each month; Open=first, Close=last, High/Low=max/min,
+// Volume=sum. Mirrors resampleDailyToWeekly.
+func resampleDailyToMonthly(rows []dailyRow) []monthlyBar {
+	type dated struct {
+		date time.Time
+		r    dailyRow
+	}
+	var list []dated
+	for _, r := range rows {
+		date, err := time.Parse("2006-01-02", r.Date)
+		if err != nil {
+			continue
+		}
+		list = append(list, dated{date, r})
+	}
+	for i := 0; i < len(list); i++ {
+		for j := i + 1; j < len(list); j++ {
+			if list[j].date.Before(list[i].date) {
+				list[i], list[j] = list[j], list[i]
+			}
+		}
+	}
+	byMonth := make(map[string]*monthlyBar)
+	for _, d := range list {
+		date, r := d.date, d.r
+		key := date.Format("2006-01")
+		if b, ok := byMonth[key]; ok {
+			if r.High > b.high {
+				b.high = r.High
+			}
+			if r.Low < b.low || b.low == 0 {
+				b.low = r.Low
+			}
+			b.close = r.Close
+			b.volume += r.Volume
+			b.monthEnding = date // ascending order → last date in month
+		} else {
+			byMonth[key] = &monthlyBar{
+				monthEnding: date,
+				open:        r.Open,
+				high:        r.High,
+				low:         r.Low,
+				close:       r.Close,
+				volume:      r.Volume,
+			}
+		}
+	}
+	var out []monthlyBar
+	for _, b := range byMonth {
 		out = append(out, *b)
 	}
 	return out

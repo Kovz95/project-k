@@ -58,6 +58,7 @@ export const TIMEFRAME_OPTIONS = [
   { value: "1h", label: "Hourly" },
   { value: "1d", label: "Daily" },
   { value: "1wk", label: "Weekly" },
+  { value: "1mo", label: "Monthly" },
 ] as const;
 
 export const TRIGGERED_FILTER_OPTIONS = [

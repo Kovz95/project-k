@@ -212,6 +212,7 @@ message DashboardTimeframeBreakdown {
   int32 hourly = 1;
   int32 daily = 2;
   int32 weekly = 3;
+  int32 monthly = 4;
 }
 
 message GetDashboardStatsResponse {

@@ -22,9 +22,10 @@ function TimeframeBreakdown({ by }: { by: DashboardTimeframeBreakdown }) {
   const parts = [
     by.daily > 0 ? `Daily ${by.daily}` : null,
     by.weekly > 0 ? `Weekly ${by.weekly}` : null,
+    by.monthly > 0 ? `Monthly ${by.monthly}` : null,
     by.hourly > 0 ? `Hourly ${by.hourly}` : null,
   ].filter(Boolean);
-  if (parts.length === 0) return <span className="text-muted-foreground">Daily 0 · Weekly 0 · Hourly 0</span>;
+  if (parts.length === 0) return <span className="text-muted-foreground">Daily 0 · Weekly 0 · Monthly 0 · Hourly 0</span>;
   return <span className="text-muted-foreground">{parts.join(" · ")}</span>;
 }
 

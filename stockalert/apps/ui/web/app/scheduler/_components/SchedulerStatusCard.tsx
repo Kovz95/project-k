@@ -106,7 +106,9 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
       ? status.hourlyPaused
       : timeframe === "weekly"
         ? status.weeklyPaused
-        : status.dailyPaused
+        : timeframe === "monthly"
+          ? status.monthlyPaused
+          : status.dailyPaused
     : false;
 
   if (isLoading) {

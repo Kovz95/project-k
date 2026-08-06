@@ -10,6 +10,7 @@ export type DashboardTimeframeBreakdown = {
   hourly: number;
   daily: number;
   weekly: number;
+  monthly: number;
 };
 
 export type DashboardStats = {

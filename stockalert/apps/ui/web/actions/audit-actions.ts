@@ -54,6 +54,7 @@ export type DashboardTimeframeBreakdown = {
   hourly: number;
   daily: number;
   weekly: number;
+  monthly: number;
 };
 
 export type DashboardStatsResponse = {
@@ -66,12 +67,13 @@ export type DashboardStatsResponse = {
   triggersLast7dByTimeframe?: DashboardTimeframeBreakdown;
 };
 
-function mapBreakdown(b: { hourly?: number; daily?: number; weekly?: number } | undefined): DashboardTimeframeBreakdown {
-  if (!b) return { hourly: 0, daily: 0, weekly: 0 };
+function mapBreakdown(b: { hourly?: number; daily?: number; weekly?: number; monthly?: number } | undefined): DashboardTimeframeBreakdown {
+  if (!b) return { hourly: 0, daily: 0, weekly: 0, monthly: 0 };
   return {
     hourly: b.hourly ?? 0,
     daily: b.daily ?? 0,
     weekly: b.weekly ?? 0,
+    monthly: b.monthly ?? 0,
   };
 }
 

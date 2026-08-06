@@ -1770,6 +1770,7 @@ type DashboardTimeframeBreakdown struct {
 	Hourly        int32                  `protobuf:"varint,1,opt,name=hourly,proto3" json:"hourly,omitempty"`
 	Daily         int32                  `protobuf:"varint,2,opt,name=daily,proto3" json:"daily,omitempty"`
 	Weekly        int32                  `protobuf:"varint,3,opt,name=weekly,proto3" json:"weekly,omitempty"`
+	Monthly       int32                  `protobuf:"varint,4,opt,name=monthly,proto3" json:"monthly,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1821,6 +1822,13 @@ func (x *DashboardTimeframeBreakdown) GetDaily() int32 {
 func (x *DashboardTimeframeBreakdown) GetWeekly() int32 {
 	if x != nil {
 		return x.Weekly
+	}
+	return 0
+}
+
+func (x *DashboardTimeframeBreakdown) GetMonthly() int32 {
+	if x != nil {
+		return x.Monthly
 	}
 	return 0
 }
@@ -5376,11 +5384,12 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\x0elast_triggered\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\rlastTriggered\"F\n" +
 	"\x1fBulkUpdateLastTriggeredResponse\x12#\n" +
 	"\rupdated_count\x18\x01 \x01(\x05R\fupdatedCount\"\x1a\n" +
-	"\x18GetDashboardStatsRequest\"c\n" +
+	"\x18GetDashboardStatsRequest\"}\n" +
 	"\x1bDashboardTimeframeBreakdown\x12\x16\n" +
 	"\x06hourly\x18\x01 \x01(\x05R\x06hourly\x12\x14\n" +
 	"\x05daily\x18\x02 \x01(\x05R\x05daily\x12\x16\n" +
-	"\x06weekly\x18\x03 \x01(\x05R\x06weekly\"\x92\x04\n" +
+	"\x06weekly\x18\x03 \x01(\x05R\x06weekly\x12\x18\n" +
+	"\amonthly\x18\x04 \x01(\x05R\amonthly\"\x92\x04\n" +
 	"\x19GetDashboardStatsResponse\x12#\n" +
 	"\ractive_alerts\x18\x01 \x01(\x05R\factiveAlerts\x12'\n" +
 	"\x0ftriggered_today\x18\x02 \x01(\x05R\x0etriggeredToday\x12'\n" +

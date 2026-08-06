@@ -21,7 +21,7 @@ export const SCHEDULER_SCHEDULE_KEY = ["scheduler", "schedule"] as const;
 export const SCHEDULER_QUEUE_TASKS_KEY = ["scheduler", "queue-tasks"] as const;
 export const SCHEDULER_EXCHANGE_HOURS_KEY = ["scheduler", "exchange-hours"] as const;
 
-export type Timeframe = "daily" | "weekly" | "hourly";
+export type Timeframe = "daily" | "weekly" | "monthly" | "hourly";
 
 export function useSchedulerStatus() {
   return useQuery<SchedulerStatusData>({

@@ -32,11 +32,12 @@ import { updatePrices } from "@/actions/price-database-actions";
 import { ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 
 // PriceService Timeframe enum values (gen/ts/price/v1/price.ts):
-// TIMEFRAME_HOURLY=1, TIMEFRAME_DAILY=2, TIMEFRAME_WEEKLY=3
+// TIMEFRAME_HOURLY=1, TIMEFRAME_DAILY=2, TIMEFRAME_WEEKLY=3, TIMEFRAME_MONTHLY=4
 const PRICE_TIMEFRAME: Record<Timeframe, number> = {
   hourly: 1,
   daily: 2,
   weekly: 3,
+  monthly: 4,
 };
 
 // Exchanges large enough that a synchronous price update would exceed the
