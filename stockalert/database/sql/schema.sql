@@ -120,6 +120,18 @@ CREATE TABLE IF NOT EXISTS alert_audits (
 CREATE INDEX IF NOT EXISTS idx_alert_audits_ticker_ts
     ON alert_audits (ticker, timestamp DESC);
 
+-- Dashboard/audit analytics filter alert_audits on timestamp (and often
+-- alert_triggered) WITHOUT a ticker prefix, which the ticker-leading index above
+-- cannot serve — so those queries seq-scan an ever-growing table. A plain
+-- timestamp index serves the time-window scans; a partial index accelerates the
+-- trigger-count-by-day path specifically.
+CREATE INDEX IF NOT EXISTS idx_alert_audits_ts
+    ON alert_audits (timestamp DESC);
+
+CREATE INDEX IF NOT EXISTS idx_alert_audits_triggered_ts
+    ON alert_audits (timestamp DESC)
+    WHERE alert_triggered;
+
 
 CREATE TABLE IF NOT EXISTS continuous_prices (
     symbol              TEXT        NOT NULL,

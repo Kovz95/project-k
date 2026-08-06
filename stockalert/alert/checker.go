@@ -111,6 +111,15 @@ type Checker struct {
 	evaluator *Evaluator
 	cache     *PriceCache
 
+	// runMu serializes whole CheckAlerts runs. The deferred collections below are
+	// per-run state stored on this shared Checker (one instance is reused across
+	// the worker's concurrent Asynq handlers), and CheckAlerts truncates them at
+	// the start of every run — so without this, two concurrent runs interleave
+	// and corrupt each other's audit rows and last_triggered updates (duplicate
+	// and missed alerts). Distinct from mu, which guards individual appends and
+	// must stay separate to avoid self-deadlock while runMu is held.
+	runMu sync.Mutex
+
 	// Deferred collections — flushed after all alerts complete.
 	mu              sync.Mutex
 	deferredAudits  []DeferredAudit
@@ -142,6 +151,11 @@ func (ch *Checker) CheckAlerts(
 	if len(alerts) == 0 {
 		return CheckStats{}, nil
 	}
+
+	// Serialize whole runs: the deferred collections are per-run state on a
+	// Checker shared across concurrent worker handlers (see runMu).
+	ch.runMu.Lock()
+	defer ch.runMu.Unlock()
 
 	// Reset deferred collections
 	ch.mu.Lock()
