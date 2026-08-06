@@ -1276,9 +1276,17 @@ type ExchangeHoursRow struct {
 	// next_open_unix: Unix seconds of the exchange's next regular-session open,
 	// skipping weekends/holidays (DST-correct). 0 when the market is open right now
 	// or the exchange is unsupported. The UI counts down to this instant.
-	NextOpenUnix  int64 `protobuf:"varint,11,opt,name=next_open_unix,json=nextOpenUnix,proto3" json:"next_open_unix,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	NextOpenUnix int64 `protobuf:"varint,11,opt,name=next_open_unix,json=nextOpenUnix,proto3" json:"next_open_unix,omitempty"`
+	// is_holiday: the exchange is fully closed today (its local date) for a holiday.
+	IsHoliday bool `protobuf:"varint,12,opt,name=is_holiday,json=isHoliday,proto3" json:"is_holiday,omitempty"`
+	// is_half_day: today is an early-close (half-day) session for this exchange.
+	IsHalfDay bool `protobuf:"varint,13,opt,name=is_half_day,json=isHalfDay,proto3" json:"is_half_day,omitempty"`
+	// early_close_local / early_close_et: "HH:MM" early close on a half-day, in the
+	// exchange's local time and US Eastern. Empty unless is_half_day.
+	EarlyCloseLocal string `protobuf:"bytes,14,opt,name=early_close_local,json=earlyCloseLocal,proto3" json:"early_close_local,omitempty"`
+	EarlyCloseEt    string `protobuf:"bytes,15,opt,name=early_close_et,json=earlyCloseEt,proto3" json:"early_close_et,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ExchangeHoursRow) Reset() {
@@ -1386,6 +1394,34 @@ func (x *ExchangeHoursRow) GetNextOpenUnix() int64 {
 		return x.NextOpenUnix
 	}
 	return 0
+}
+
+func (x *ExchangeHoursRow) GetIsHoliday() bool {
+	if x != nil {
+		return x.IsHoliday
+	}
+	return false
+}
+
+func (x *ExchangeHoursRow) GetIsHalfDay() bool {
+	if x != nil {
+		return x.IsHalfDay
+	}
+	return false
+}
+
+func (x *ExchangeHoursRow) GetEarlyCloseLocal() string {
+	if x != nil {
+		return x.EarlyCloseLocal
+	}
+	return ""
+}
+
+func (x *ExchangeHoursRow) GetEarlyCloseEt() string {
+	if x != nil {
+		return x.EarlyCloseEt
+	}
+	return ""
 }
 
 type ListExchangeHoursResponse struct {
@@ -1541,7 +1577,7 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\x02id\x18\x06 \x01(\tR\x02id\"R\n" +
 	"\x16ListQueueTasksResponse\x128\n" +
 	"\x05tasks\x18\x01 \x03(\v2\".stockalert.scheduler.v1.QueueTaskR\x05tasks\"\x1a\n" +
-	"\x18ListExchangeHoursRequest\"\xdf\x02\n" +
+	"\x18ListExchangeHoursRequest\"\xf0\x03\n" +
 	"\x10ExchangeHoursRow\x12\x1a\n" +
 	"\bexchange\x18\x01 \x01(\tR\bexchange\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x1a\n" +
@@ -1557,7 +1593,12 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\vstock_count\x18\n" +
 	" \x01(\x03R\n" +
 	"stockCount\x12$\n" +
-	"\x0enext_open_unix\x18\v \x01(\x03R\fnextOpenUnix\"}\n" +
+	"\x0enext_open_unix\x18\v \x01(\x03R\fnextOpenUnix\x12\x1d\n" +
+	"\n" +
+	"is_holiday\x18\f \x01(\bR\tisHoliday\x12\x1e\n" +
+	"\vis_half_day\x18\r \x01(\bR\tisHalfDay\x12*\n" +
+	"\x11early_close_local\x18\x0e \x01(\tR\x0fearlyCloseLocal\x12$\n" +
+	"\x0eearly_close_et\x18\x0f \x01(\tR\fearlyCloseEt\"}\n" +
 	"\x19ListExchangeHoursResponse\x12=\n" +
 	"\x04rows\x18\x01 \x03(\v2).stockalert.scheduler.v1.ExchangeHoursRowR\x04rows\x12!\n" +
 	"\freference_et\x18\x02 \x01(\tR\vreferenceEt2\xd9\x06\n" +

@@ -46,18 +46,28 @@ func (s *Server) ListExchangeHours(ctx context.Context, _ *schedulerv1.ListExcha
 				nextOpenUnix = nextOpen.Unix()
 			}
 		}
+		// Holiday / half-day status for today's local session (informational; is_open
+		// already accounts for holidays). Only meaningful for supported exchanges.
+		var day calendar.ExchangeDayInfo
+		if h.Supported {
+			day = calendar.ExchangeDayStatus(ex, now)
+		}
 		rows = append(rows, &schedulerv1.ExchangeHoursRow{
-			Exchange:     ex,
-			DisplayName:  name,
-			Timezone:     h.Timezone,
-			OpenLocal:    h.OpenLocal,
-			CloseLocal:   h.CloseLocal,
-			OpenEt:       h.OpenET,
-			CloseEt:      h.CloseET,
-			IsOpen:       h.IsOpen,
-			Supported:    h.Supported,
-			StockCount:   counts[ex],
-			NextOpenUnix: nextOpenUnix,
+			Exchange:        ex,
+			DisplayName:     name,
+			Timezone:        h.Timezone,
+			OpenLocal:       h.OpenLocal,
+			CloseLocal:      h.CloseLocal,
+			OpenEt:          h.OpenET,
+			CloseEt:         h.CloseET,
+			IsOpen:          h.IsOpen,
+			Supported:       h.Supported,
+			StockCount:      counts[ex],
+			NextOpenUnix:    nextOpenUnix,
+			IsHoliday:       day.IsHoliday,
+			IsHalfDay:       day.IsHalfDay,
+			EarlyCloseLocal: day.EarlyCloseLocal,
+			EarlyCloseEt:    day.EarlyCloseET,
 		})
 	}
 

@@ -1,6 +1,42 @@
 package calendar
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
+
+// ExchangeDayInfo describes holiday / half-day status for an exchange on a given
+// local trading day.
+type ExchangeDayInfo struct {
+	IsHoliday       bool   // fully closed today for a holiday
+	IsHalfDay       bool   // early-close (half-day) session today
+	EarlyCloseLocal string // "HH:MM" local early close; empty unless IsHalfDay
+	EarlyCloseET    string // "HH:MM" ET early close; empty unless IsHalfDay
+}
+
+// ExchangeDayStatus reports holiday / half-day status for the exchange on the
+// LOCAL date of instant t, using the same local-day determination (closeLocation)
+// as the rest of the trading-calendar logic. Returns a zero value (no holiday, no
+// half-day) for exchanges/dates without generated calendar data, so callers
+// gracefully fall back to plain open/closed.
+func ExchangeDayStatus(exchange string, t time.Time) ExchangeDayInfo {
+	loc, _, _, ok := closeLocation(exchange)
+	if !ok {
+		loc = eastern
+	}
+	local := t.In(loc)
+	dateStr := local.Format(dateLayout)
+
+	info := ExchangeDayInfo{IsHoliday: isHoliday(exchange, dateStr)}
+	if c, found := earlyCloseFor(exchange, dateStr); found {
+		info.IsHalfDay = true
+		info.EarlyCloseLocal = fmt.Sprintf("%02d:%02d", c.H, c.M)
+		// Build the early-close instant in local time, then convert to ET.
+		ec := time.Date(local.Year(), local.Month(), local.Day(), c.H, c.M, 0, 0, loc)
+		info.EarlyCloseET = ec.In(eastern).Format("15:04")
+	}
+	return info
+}
 
 // clockHM is a wall-clock hour:minute in an exchange's local timezone. It is the
 // value type of the generated ExchangeEarlyCloses map (holidays_generated.go).

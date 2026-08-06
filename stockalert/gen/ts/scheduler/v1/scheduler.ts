@@ -217,6 +217,16 @@ export interface ExchangeHoursRow {
    * or the exchange is unsupported. The UI counts down to this instant.
    */
   nextOpenUnix: number;
+  /** is_holiday: the exchange is fully closed today (its local date) for a holiday. */
+  isHoliday: boolean;
+  /** is_half_day: today is an early-close (half-day) session for this exchange. */
+  isHalfDay: boolean;
+  /**
+   * early_close_local / early_close_et: "HH:MM" early close on a half-day, in the
+   * exchange's local time and US Eastern. Empty unless is_half_day.
+   */
+  earlyCloseLocal: string;
+  earlyCloseEt: string;
 }
 
 export interface ListExchangeHoursResponse {
@@ -2276,6 +2286,10 @@ function createBaseExchangeHoursRow(): ExchangeHoursRow {
     supported: false,
     stockCount: 0,
     nextOpenUnix: 0,
+    isHoliday: false,
+    isHalfDay: false,
+    earlyCloseLocal: "",
+    earlyCloseEt: "",
   };
 }
 
@@ -2313,6 +2327,18 @@ export const ExchangeHoursRow: MessageFns<ExchangeHoursRow> = {
     }
     if (message.nextOpenUnix !== 0) {
       writer.uint32(88).int64(message.nextOpenUnix);
+    }
+    if (message.isHoliday !== false) {
+      writer.uint32(96).bool(message.isHoliday);
+    }
+    if (message.isHalfDay !== false) {
+      writer.uint32(104).bool(message.isHalfDay);
+    }
+    if (message.earlyCloseLocal !== "") {
+      writer.uint32(114).string(message.earlyCloseLocal);
+    }
+    if (message.earlyCloseEt !== "") {
+      writer.uint32(122).string(message.earlyCloseEt);
     }
     return writer;
   },
@@ -2412,6 +2438,38 @@ export const ExchangeHoursRow: MessageFns<ExchangeHoursRow> = {
           message.nextOpenUnix = longToNumber(reader.int64());
           continue;
         }
+        case 12: {
+          if (tag !== 96) {
+            break;
+          }
+
+          message.isHoliday = reader.bool();
+          continue;
+        }
+        case 13: {
+          if (tag !== 104) {
+            break;
+          }
+
+          message.isHalfDay = reader.bool();
+          continue;
+        }
+        case 14: {
+          if (tag !== 114) {
+            break;
+          }
+
+          message.earlyCloseLocal = reader.string();
+          continue;
+        }
+        case 15: {
+          if (tag !== 122) {
+            break;
+          }
+
+          message.earlyCloseEt = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2466,6 +2524,26 @@ export const ExchangeHoursRow: MessageFns<ExchangeHoursRow> = {
         : isSet(object.next_open_unix)
         ? globalThis.Number(object.next_open_unix)
         : 0,
+      isHoliday: isSet(object.isHoliday)
+        ? globalThis.Boolean(object.isHoliday)
+        : isSet(object.is_holiday)
+        ? globalThis.Boolean(object.is_holiday)
+        : false,
+      isHalfDay: isSet(object.isHalfDay)
+        ? globalThis.Boolean(object.isHalfDay)
+        : isSet(object.is_half_day)
+        ? globalThis.Boolean(object.is_half_day)
+        : false,
+      earlyCloseLocal: isSet(object.earlyCloseLocal)
+        ? globalThis.String(object.earlyCloseLocal)
+        : isSet(object.early_close_local)
+        ? globalThis.String(object.early_close_local)
+        : "",
+      earlyCloseEt: isSet(object.earlyCloseEt)
+        ? globalThis.String(object.earlyCloseEt)
+        : isSet(object.early_close_et)
+        ? globalThis.String(object.early_close_et)
+        : "",
     };
   },
 
@@ -2504,6 +2582,18 @@ export const ExchangeHoursRow: MessageFns<ExchangeHoursRow> = {
     if (message.nextOpenUnix !== 0) {
       obj.nextOpenUnix = Math.round(message.nextOpenUnix);
     }
+    if (message.isHoliday !== false) {
+      obj.isHoliday = message.isHoliday;
+    }
+    if (message.isHalfDay !== false) {
+      obj.isHalfDay = message.isHalfDay;
+    }
+    if (message.earlyCloseLocal !== "") {
+      obj.earlyCloseLocal = message.earlyCloseLocal;
+    }
+    if (message.earlyCloseEt !== "") {
+      obj.earlyCloseEt = message.earlyCloseEt;
+    }
     return obj;
   },
 
@@ -2523,6 +2613,10 @@ export const ExchangeHoursRow: MessageFns<ExchangeHoursRow> = {
     message.supported = object.supported ?? false;
     message.stockCount = object.stockCount ?? 0;
     message.nextOpenUnix = object.nextOpenUnix ?? 0;
+    message.isHoliday = object.isHoliday ?? false;
+    message.isHalfDay = object.isHalfDay ?? false;
+    message.earlyCloseLocal = object.earlyCloseLocal ?? "";
+    message.earlyCloseEt = object.earlyCloseEt ?? "";
     return message;
   },
 };

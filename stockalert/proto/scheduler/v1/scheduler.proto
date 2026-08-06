@@ -193,6 +193,14 @@ message ExchangeHoursRow {
   // skipping weekends/holidays (DST-correct). 0 when the market is open right now
   // or the exchange is unsupported. The UI counts down to this instant.
   int64 next_open_unix = 11;
+  // is_holiday: the exchange is fully closed today (its local date) for a holiday.
+  bool is_holiday = 12;
+  // is_half_day: today is an early-close (half-day) session for this exchange.
+  bool is_half_day = 13;
+  // early_close_local / early_close_et: "HH:MM" early close on a half-day, in the
+  // exchange's local time and US Eastern. Empty unless is_half_day.
+  string early_close_local = 14;
+  string early_close_et = 15;
 }
 
 message ListExchangeHoursResponse {

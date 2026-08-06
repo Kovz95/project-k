@@ -102,6 +102,13 @@ export type ExchangeHoursRow = {
   stockCount: number;
   /** Unix seconds of the next session open; 0 when open now or unsupported. */
   nextOpenUnix: number;
+  /** Today (local) is a full holiday close for this exchange. */
+  isHoliday: boolean;
+  /** Today is an early-close (half-day) session. */
+  isHalfDay: boolean;
+  /** "HH:MM" early close (local / ET); empty unless isHalfDay. */
+  earlyCloseLocal: string;
+  earlyCloseEt: string;
 };
 
 export type ExchangeHoursData = {
@@ -125,6 +132,10 @@ export async function listExchangeHours(): Promise<ExchangeHoursData> {
       supported: Boolean(row.supported),
       stockCount: Number(row.stockCount ?? 0),
       nextOpenUnix: Number(row.nextOpenUnix ?? 0),
+      isHoliday: Boolean(row.isHoliday),
+      isHalfDay: Boolean(row.isHalfDay),
+      earlyCloseLocal: row.earlyCloseLocal ?? "",
+      earlyCloseEt: row.earlyCloseEt ?? "",
     })),
   };
 }

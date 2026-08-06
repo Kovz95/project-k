@@ -127,11 +127,41 @@ function StatusBadge({ row }: { row: Row }) {
   if (!row.supported) {
     return <Badge variant="outline" className="text-muted-foreground">No schedule</Badge>;
   }
-  return row.isOpen ? (
-    <Badge className="bg-green-600 text-white hover:bg-green-600">Open</Badge>
-  ) : (
-    <Badge variant="secondary">Closed</Badge>
+  return (
+    <div className="flex items-center gap-1">
+      {row.isHoliday ? (
+        <Badge className="bg-amber-500 text-white hover:bg-amber-500">Holiday</Badge>
+      ) : row.isOpen ? (
+        <Badge className="bg-green-600 text-white hover:bg-green-600">Open</Badge>
+      ) : (
+        <Badge variant="secondary">Closed</Badge>
+      )}
+      {row.isHalfDay && !row.isHoliday ? (
+        <Badge
+          variant="outline"
+          className="border-amber-500/50 text-amber-600 dark:text-amber-400"
+        >
+          ½ day
+        </Badge>
+      ) : null}
+    </div>
   );
+}
+
+/** Close-time cell content: shows the early close (amber) on a half-day, else the regular close. */
+function closeDisplay(row: Row, regular: string, early: string) {
+  if (!row.supported) return "—";
+  if (row.isHalfDay && early) {
+    return (
+      <span
+        className="text-amber-600 dark:text-amber-400"
+        title={`Early close today · regular ${to12h(regular)}`}
+      >
+        {to12h(early)}
+      </span>
+    );
+  }
+  return to12h(regular);
 }
 
 /** A compact text filter input rendered under a column header. */
@@ -321,6 +351,7 @@ export function ExchangeHoursTable() {
 
   const openCount = data?.rows.filter((r) => r.isOpen).length ?? 0;
   const supportedCount = data?.rows.filter((r) => r.supported).length ?? 0;
+  const holidayCount = data?.rows.filter((r) => r.supported && r.isHoliday).length ?? 0;
 
   if (error) {
     return (
@@ -342,6 +373,7 @@ export function ExchangeHoursTable() {
               {" "}
               All times as of <span className="font-medium">{data.referenceEt}</span>.{" "}
               {data.rows.length} exchanges &middot; {openCount} open now &middot;{" "}
+              {holidayCount > 0 ? <>{holidayCount} on holiday &middot; </> : null}
               {data.rows.length - supportedCount} without a schedule.
             </>
           ) : null}
@@ -512,13 +544,13 @@ export function ExchangeHoursTable() {
                       {row.supported ? to12h(row.openEt) : "—"}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {row.supported ? to12h(row.closeEt) : "—"}
+                      {closeDisplay(row, row.closeEt, row.earlyCloseEt)}
                     </TableCell>
                     <TableCell className="text-right tabular-nums text-muted-foreground">
                       {row.supported ? to12h(row.openLocal) : "—"}
                     </TableCell>
                     <TableCell className="text-right tabular-nums text-muted-foreground">
-                      {row.supported ? to12h(row.closeLocal) : "—"}
+                      {closeDisplay(row, row.closeLocal, row.earlyCloseLocal)}
                     </TableCell>
                     <TableCell className="text-muted-foreground">{row.timezone || "—"}</TableCell>
                     <TableCell className="text-right tabular-nums">{row.stockCount}</TableCell>
