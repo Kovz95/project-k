@@ -152,6 +152,107 @@ export function conditionTypeLabel(token: string): string {
   return token;
 }
 
+// ─── Condition-expression extraction & indicator detection ─────────────────────
+
+/**
+ * Pull the individual condition-expression strings out of an alert's `conditions`
+ * value, which the backend has serialized in one of a few shapes:
+ *   - an array of `{ conditions: string | string[] }` blocks,
+ *   - an object with a top-level `conditions` array, or
+ *   - an object keyed `condition_1`, `condition_2`, … each with a `conditions`
+ *     string/array.
+ * Returns the flattened, trimmed, non-empty expression strings (not deduped).
+ */
+export function getConditionStrings(conditions: unknown): string[] {
+  if (conditions == null) return [];
+  const out: string[] = [];
+
+  const pushValue = (v: unknown) => {
+    if (Array.isArray(v)) {
+      for (const x of v) {
+        const s = String(x).trim();
+        if (s) out.push(s);
+      }
+    } else if (v != null) {
+      const s = String(v).trim();
+      if (s) out.push(s);
+    }
+  };
+
+  if (Array.isArray(conditions)) {
+    for (const c of conditions) {
+      if (c && typeof c === "object" && "conditions" in c) {
+        pushValue((c as { conditions: unknown }).conditions);
+      }
+    }
+    return out;
+  }
+
+  if (typeof conditions === "object") {
+    const obj = conditions as Record<string, unknown>;
+    if (Array.isArray(obj.conditions)) {
+      for (const x of obj.conditions as unknown[]) {
+        if (x && typeof x === "object" && "conditions" in x) {
+          pushValue((x as { conditions: unknown }).conditions);
+        } else {
+          pushValue(x);
+        }
+      }
+      return out;
+    }
+    for (const key of Object.keys(obj)) {
+      const block = obj[key];
+      if (block && typeof block === "object" && "conditions" in block) {
+        pushValue((block as { conditions: unknown }).conditions);
+      }
+    }
+  }
+
+  return out;
+}
+
+export type DetectedIndicator = { key: string; label: string };
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Classify a single condition expression under the indicator it references, so
+ * conditions can be grouped in the filter UI. Matches the curated
+ * CONDITION_TYPE_GROUPS tokens at a word boundary (so `dema(` isn't mistaken for
+ * `ema(`), and falls back to the leading function name when nothing matches.
+ */
+export function detectIndicator(expression: string): DetectedIndicator {
+  const expr = expression.toLowerCase();
+  for (const group of CONDITION_TYPE_GROUPS) {
+    for (const opt of group.options) {
+      const token = opt.token.toLowerCase();
+      const re = new RegExp(`(?:^|[^a-z0-9_])${escapeRegExp(token)}`);
+      if (re.test(expr)) {
+        return { key: opt.token, label: opt.label };
+      }
+    }
+  }
+  const fn = expression.match(/([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/);
+  if (fn) {
+    return { key: fn[1].toLowerCase(), label: fn[1].toUpperCase() };
+  }
+  return { key: "__other__", label: "Other" };
+}
+
+/** A distinct condition expression found across live alerts, for the filter dropdown. */
+export type ConditionOption = {
+  /** The exact condition expression string (used as the conditionSearch value). */
+  expression: string;
+  /** Indicator group key this expression classifies under. */
+  indicatorKey: string;
+  /** Human-readable indicator group label. */
+  indicatorLabel: string;
+  /** How many alerts contain this exact expression. */
+  count: number;
+};
+
 // ─── Server / client filter mapping ────────────────────────────────────────────
 
 const EMPTY_PORTFOLIO_SENTINEL = "__empty_portfolio__";

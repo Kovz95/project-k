@@ -10,11 +10,25 @@ import {
   bulkDeleteAlerts,
   searchAlerts,
   searchAlertsStream,
+  getDistinctAlertConditions,
 } from "@/actions/alert-actions";
 import type { SearchAlertsFilters } from "@/actions/alert-actions";
 import { ALERTS_KEY } from "@/lib/store/alerts";
 
 export { ALERTS_KEY };
+
+/**
+ * Distinct condition expressions across all alerts, grouped by indicator, for
+ * the condition-search dropdown. Keyed under ALERTS_KEY so it refreshes whenever
+ * alerts are created/deleted (those mutations already invalidate ALERTS_KEY).
+ */
+export function useAlertConditionOptions() {
+  return useQuery({
+    queryKey: [...ALERTS_KEY, "condition-options"],
+    queryFn: getDistinctAlertConditions,
+    staleTime: 60_000,
+  });
+}
 
 export function useAlert(alertId: string) {
   return useQuery({

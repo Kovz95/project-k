@@ -24,6 +24,7 @@ import {
 import { useFullStockMetadata } from "@/lib/hooks/useStockDatabase";
 import { usePortfoliosList } from "@/lib/hooks/usePortfolios";
 import { ConditionTypeSelect } from "./ConditionTypeSelect";
+import { ConditionSearchCombobox } from "./ConditionSearchCombobox";
 
 function uniqueSorted(arr: (string | undefined)[]): string[] {
   const set = new Set(arr.filter((x): x is string => !!x));
@@ -288,12 +289,11 @@ export function AlertFilterSidebar({
       </div>
 
       <div className="space-y-1">
-        <Label className="text-xs">Custom condition search</Label>
-        <Input
-          className="h-8 text-xs"
-          placeholder="e.g. HARSI, rsi(14)"
+        <Label className="text-xs">Condition search</Label>
+        <ConditionSearchCombobox
           value={filters.conditionSearch}
-          onChange={(e) => update({ conditionSearch: e.target.value })}
+          onChange={(v) => update({ conditionSearch: v })}
+          conditionType={filters.conditionType}
         />
       </div>
 

@@ -2,6 +2,11 @@
 
 import { ClientError, Status } from "nice-grpc-common";
 import { alertClient } from "@/lib/grpc/channel";
+import {
+  getConditionStrings,
+  detectIndicator,
+  type ConditionOption,
+} from "@/lib/alert-filters";
 import type {
   Alert as AlertProto,
   CreateAlertRequest,
@@ -224,6 +229,39 @@ export async function getAlert(alertId: string): Promise<AlertData | null> {
     }
     throw err;
   }
+}
+
+/**
+ * Distinct condition expressions across every alert, grouped by the indicator
+ * they reference. Powers the condition-search dropdown in the alert filters —
+ * users pick a real condition instead of guessing the expression syntax.
+ *
+ * Streams all alerts server-side and returns only the deduped option list, so
+ * the browser gets a small payload rather than every alert row. Sorted by
+ * frequency (most-used conditions first), then alphabetically.
+ */
+export async function getDistinctAlertConditions(): Promise<ConditionOption[]> {
+  const stream = alertClient.searchAlertsStream(toFilterRequest({}));
+
+  const counts = new Map<string, number>();
+  for await (const chunk of stream) {
+    for (const alert of chunk.alerts) {
+      for (const expr of getConditionStrings(alert.conditions)) {
+        counts.set(expr, (counts.get(expr) ?? 0) + 1);
+      }
+    }
+  }
+
+  const options: ConditionOption[] = [];
+  for (const [expression, count] of counts) {
+    const { key, label } = detectIndicator(expression);
+    options.push({ expression, indicatorKey: key, indicatorLabel: label, count });
+  }
+
+  options.sort(
+    (a, b) => b.count - a.count || a.expression.localeCompare(b.expression)
+  );
+  return options;
 }
 
 export type CreateAlertInput = Partial<CreateAlertRequest> & {

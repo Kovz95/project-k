@@ -1,0 +1,684 @@
+/**
+ * Indicator Library catalog — the read-only reference rendered at /indicators.
+ *
+ * This is a curated mirror of the alert-condition catalog that powers the
+ * Add-Alert builder. The authoritative source is
+ * `app/alerts/add/_components/types.ts` (the `conditionEntryToExpressionRaw`
+ * serializer) and `ConditionBuilder.tsx` (`ALL_CONDITIONS` → category + signal
+ * labels). When you add or rename a condition there, update this file too.
+ *
+ * `example` strings are representative expressions using each indicator's
+ * default parameters; `[-1]` = latest bar, `[-2]` = the previous bar.
+ */
+
+export type IndicatorSignal = {
+  /** Internal condition-type value, e.g. "rsi_oversold". */
+  value: string;
+  /** Human label as shown in the Add-Alert builder, e.g. "RSI Oversold". */
+  label: string;
+  /** Representative backend expression using default params. */
+  example: string;
+};
+
+export type IndicatorEntry = {
+  /** Category value, e.g. "rsi". */
+  key: string;
+  /** Display name, e.g. "RSI". */
+  name: string;
+  /** One-line description of the indicator. */
+  description: string;
+  signals: IndicatorSignal[];
+};
+
+export type IndicatorGroup = {
+  /** Group heading, e.g. "Momentum & oscillators". */
+  group: string;
+  indicators: IndicatorEntry[];
+};
+
+export const INDICATOR_LIBRARY: IndicatorGroup[] = [
+  {
+    group: "Price",
+    indicators: [
+      {
+        key: "price",
+        name: "Price",
+        description: "Raw last-close price compared against a fixed value.",
+        signals: [
+          { value: "price_above", label: "Price Above", example: "price_above: 150" },
+          { value: "price_below", label: "Price Below", example: "price_below: 150" },
+          { value: "price_equals", label: "Price Equals", example: "price_equals: 150" },
+          { value: "price_between", label: "Price Between", example: "(Close[-1] >= 150) and (Close[-1] <= 200)" },
+        ],
+      },
+    ],
+  },
+  {
+    group: "Moving averages",
+    indicators: [
+      {
+        key: "moving_average",
+        name: "Moving Average",
+        description: "Price vs a moving average (any MA type / input source), plus fast-vs-slow MA crossover.",
+        signals: [
+          { value: "price_above_ma", label: "Price Above MA", example: "price_above_ma: 20 (SMA)" },
+          { value: "price_below_ma", label: "Price Below MA", example: "price_below_ma: 20 (SMA)" },
+          { value: "price_cross_above_ma", label: "Price Cross Above MA", example: "price_cross_above_ma: 20 (SMA)" },
+          { value: "price_cross_below_ma", label: "Price Cross Below MA", example: "price_cross_below_ma: 20 (SMA)" },
+          { value: "price_near_ma", label: "Price Near MA (±%)", example: "price_near_ma: 20 within 2 (SMA)" },
+          { value: "ma_crossover", label: "MA Crossover", example: "ma_crossover: 10 > 20" },
+        ],
+      },
+      {
+        key: "ma_slope_curve",
+        name: "MA Slope & Curvature",
+        description: "Slope and curvature (bend) of a moving average, with configurable measure, normalization and thresholds.",
+        signals: [
+          { value: "slope_positive", label: "Slope Positive", example: "ma_slope_curve_slope(ma_type='EMA', period=50)[-1] > 0" },
+          { value: "slope_negative", label: "Slope Negative", example: "ma_slope_curve_slope(ma_type='EMA', period=50)[-1] < 0" },
+          { value: "slope_level", label: "Slope Level", example: "ma_slope_curve_slope(ma_type='EMA', period=50)[-1] > 0" },
+          { value: "slope_turn_up", label: "Slope Turn Up", example: "ma_slope_curve_turn_up(ma_type='EMA', period=50)[-1] == 1" },
+          { value: "slope_turn_down", label: "Slope Turn Down", example: "ma_slope_curve_turn_dn(ma_type='EMA', period=50)[-1] == 1" },
+          { value: "curve_positive", label: "Curvature Positive", example: "ma_slope_curve_curve(ma_type='EMA', period=50)[-1] > 0" },
+          { value: "curve_negative", label: "Curvature Negative", example: "ma_slope_curve_curve(ma_type='EMA', period=50)[-1] < 0" },
+          { value: "bend_up", label: "Curvature Bend Up", example: "ma_slope_curve_bend_up(ma_type='EMA', period=50)[-1] == 1" },
+          { value: "bend_down", label: "Curvature Bend Down", example: "ma_slope_curve_bend_dn(ma_type='EMA', period=50)[-1] == 1" },
+        ],
+      },
+      {
+        key: "ma_zscore",
+        name: "MA Z-Score",
+        description: "Z-score of the price-vs-moving-average spread — how stretched price is from its MA.",
+        signals: [
+          { value: "ma_zscore_compare", label: "Z-Score vs Threshold", example: "ma_spread_zscore(ma_length=20)[-1] > 2" },
+          { value: "ma_zscore_value", label: "Z-Score Raw Value", example: "ma_spread_zscore(ma_length=20)[-1]" },
+        ],
+      },
+      {
+        key: "kalman",
+        name: "Kalman MA",
+        description: "Kalman-filter moving average — an adaptive, low-lag trend line.",
+        signals: [
+          { value: "price_above_kalman", label: "Price Above Kalman", example: "Close[-1] > kalman(25, 1)[-1]" },
+          { value: "price_below_kalman", label: "Price Below Kalman", example: "Close[-1] < kalman(25, 1)[-1]" },
+          { value: "price_cross_above_kalman", label: "Price Cross Above Kalman", example: "(Close[-1] > kalman(25, 1)[-1]) and (Close[-2] <= kalman(25, 1)[-2])" },
+          { value: "price_cross_below_kalman", label: "Price Cross Below Kalman", example: "(Close[-1] < kalman(25, 1)[-1]) and (Close[-2] >= kalman(25, 1)[-2])" },
+        ],
+      },
+      {
+        key: "vwap",
+        name: "VWAP",
+        description: "Volume Weighted Average Price.",
+        signals: [
+          { value: "price_above_vwap", label: "Price Above VWAP", example: "Close[-1] > vwap(20)[-1]" },
+          { value: "price_below_vwap", label: "Price Below VWAP", example: "Close[-1] < vwap(20)[-1]" },
+          { value: "price_cross_above_vwap", label: "Price Cross Above VWAP", example: "(Close[-1] > vwap(20)[-1]) and (Close[-2] <= vwap(20)[-2])" },
+          { value: "price_cross_below_vwap", label: "Price Cross Below VWAP", example: "(Close[-1] < vwap(20)[-1]) and (Close[-2] >= vwap(20)[-2])" },
+        ],
+      },
+    ],
+  },
+  {
+    group: "Momentum & oscillators",
+    indicators: [
+      {
+        key: "rsi",
+        name: "RSI",
+        description: "Relative Strength Index oscillator levels.",
+        signals: [
+          { value: "rsi_oversold", label: "RSI Oversold", example: "rsi(14)[-1] < 30" },
+          { value: "rsi_overbought", label: "RSI Overbought", example: "rsi(14)[-1] > 70" },
+          { value: "rsi_level", label: "RSI Level", example: "rsi(14)[-1] > 50" },
+        ],
+      },
+      {
+        key: "macd",
+        name: "MACD",
+        description: "MACD line / signal / histogram crossover signals.",
+        signals: [
+          { value: "macd_bullish_crossover", label: "MACD Bullish Crossover", example: "macd_bullish_crossover" },
+          { value: "macd_bearish_crossover", label: "MACD Bearish Crossover", example: "macd_bearish_crossover" },
+          { value: "macd_histogram_positive", label: "MACD Histogram Positive", example: "macd_histogram_positive" },
+        ],
+      },
+      {
+        key: "willr",
+        name: "Williams %R",
+        description: "Williams %R momentum (fixed −80 / −20 bands).",
+        signals: [
+          { value: "willr_oversold", label: "Williams %R Oversold", example: "willr(14)[-1] < -80" },
+          { value: "willr_overbought", label: "Williams %R Overbought", example: "willr(14)[-1] > -20" },
+        ],
+      },
+      {
+        key: "cci",
+        name: "CCI",
+        description: "Commodity Channel Index.",
+        signals: [
+          { value: "cci_compare", label: "CCI vs Level", example: "cci(20)[-1] > 100" },
+          { value: "cci_value", label: "CCI Raw Value", example: "cci(20)[-1]" },
+        ],
+      },
+      {
+        key: "roc",
+        name: "ROC",
+        description: "Rate of Change momentum.",
+        signals: [
+          { value: "roc_above_zero", label: "ROC Above Zero", example: "roc(12)[-1] > 0" },
+          { value: "roc_below_zero", label: "ROC Below Zero", example: "roc(12)[-1] < 0" },
+          { value: "roc_cross_above_zero", label: "ROC Crossover Above Zero", example: "(roc(12)[-1] > 0) and (roc(12)[-2] <= 0)" },
+          { value: "roc_cross_below_zero", label: "ROC Crossover Below Zero", example: "(roc(12)[-1] < 0) and (roc(12)[-2] >= 0)" },
+          { value: "roc_compare", label: "ROC Custom Comparison", example: "roc(12)[-1] > 0" },
+          { value: "roc_value", label: "ROC Raw Value", example: "roc(12)[-1]" },
+        ],
+      },
+      {
+        key: "ewo",
+        name: "EWO",
+        description: "Elliott Wave Oscillator (difference of two SMAs).",
+        signals: [
+          { value: "ewo_above_zero", label: "EWO Above Zero", example: "ewo(sma1_length=5, sma2_length=35)[-1] > 0" },
+          { value: "ewo_below_zero", label: "EWO Below Zero", example: "ewo(sma1_length=5, sma2_length=35)[-1] < 0" },
+          { value: "ewo_cross_above_zero", label: "EWO Crossover Above Zero", example: "(ewo(...)[-1] > 0) and (ewo(...)[-2] <= 0)" },
+          { value: "ewo_cross_below_zero", label: "EWO Crossover Below Zero", example: "(ewo(...)[-1] < 0) and (ewo(...)[-2] >= 0)" },
+          { value: "ewo_compare", label: "EWO Custom Comparison", example: "ewo(...)[-1] > 0" },
+          { value: "ewo_value", label: "EWO Raw Value", example: "ewo(...)[-1]" },
+        ],
+      },
+      {
+        key: "harsi",
+        name: "HARSI",
+        description: "Heikin-Ashi RSI oscillator with flip and MA-cross signals.",
+        signals: [
+          { value: "harsi_value", label: "HARSI Raw Value", example: "harsi_close(14, 1)[-1]" },
+          { value: "harsi_bullish", label: "HARSI > 0 (Bullish)", example: "harsi_close(14, 1)[-1] > 0" },
+          { value: "harsi_bearish", label: "HARSI < 0 (Bearish)", example: "harsi_close(14, 1)[-1] < 0" },
+          { value: "harsi_flip_buy", label: "Red to Green (Buy flip)", example: "harsi_flip(14, 1)[-1] == 2" },
+          { value: "harsi_flip_sell", label: "Green to Red (Sell flip)", example: "harsi_flip(14, 1)[-1] == 1" },
+          { value: "harsi_flip_any", label: "Any Flip", example: "harsi_flip(14, 1)[-1] > 0" },
+          { value: "harsi_ma_compare", label: "MA of HARSI (level)", example: "harsi_ma(period=9)[-1] > 0" },
+          { value: "harsi_above_ma", label: "HARSI Above its MA", example: "harsi_close(14, 1)[-1] > harsi_ma(9)[-1]" },
+          { value: "harsi_below_ma", label: "HARSI Below its MA", example: "harsi_close(14, 1)[-1] < harsi_ma(9)[-1]" },
+          { value: "harsi_rsi_level", label: "HARSI RSI (level/band)", example: "(harsi_rsi(14, 1)[-1] >= -20) and (harsi_rsi(14, 1)[-1] <= 20)" },
+        ],
+      },
+      {
+        key: "obv_macd",
+        name: "OBV MACD",
+        description: "MACD computed on On-Balance Volume — volume-driven momentum.",
+        signals: [
+          { value: "obv_macd_value", label: "OBV MACD Raw Value", example: "obv_macd(28, 14)[-1]" },
+          { value: "obv_macd_positive", label: "OBV MACD > 0", example: "obv_macd(28, 14)[-1] > 0" },
+          { value: "obv_macd_negative", label: "OBV MACD < 0", example: "obv_macd(28, 14)[-1] < 0" },
+          { value: "obv_macd_signal_bullish", label: "Signal Bullish", example: "obv_macd_signal(28, 14, p=1)[-1] == 1" },
+          { value: "obv_macd_signal_bearish", label: "Signal Bearish", example: "obv_macd_signal(28, 14, p=1)[-1] == -1" },
+        ],
+      },
+      {
+        key: "kalman_roc_stoch",
+        name: "Kalman ROC Stochastic",
+        description: "Kalman-filtered ROC run through a stochastic — smoothed momentum with trend/cross signals.",
+        signals: [
+          { value: "krs_uptrend", label: "KRS Uptrend", example: "kalman_roc_stoch_signal(...)[-1] == 1" },
+          { value: "krs_downtrend", label: "KRS Downtrend", example: "kalman_roc_stoch_signal(...)[-1] == -1" },
+          { value: "krs_cross_bullish", label: "KRS Bullish Crossover", example: "kalman_roc_stoch_crossover(...)[-1] == 1" },
+          { value: "krs_cross_bearish", label: "KRS Bearish Crossunder", example: "kalman_roc_stoch_crossover(...)[-1] == -1" },
+          { value: "krs_cross_any", label: "KRS Any Cross", example: "kalman_roc_stoch_crossover(...)[-1] != 0" },
+          { value: "krs_above_60", label: "KRS Above 60 (Overbought)", example: "kalman_roc_stoch(...)[-1] > 60" },
+          { value: "krs_below_10", label: "KRS Below 10 (Oversold)", example: "kalman_roc_stoch(...)[-1] < 10" },
+          { value: "krs_above_50", label: "KRS Above 50", example: "kalman_roc_stoch(...)[-1] > 50" },
+          { value: "krs_below_50", label: "KRS Below 50", example: "kalman_roc_stoch(...)[-1] < 50" },
+          { value: "krs_between_10_60", label: "KRS Between 10 and 60", example: "(kalman_roc_stoch(...)[-1] > 10) and (kalman_roc_stoch(...)[-1] < 60)" },
+          { value: "krs_value", label: "KRS Raw Value", example: "kalman_roc_stoch(...)[-1]" },
+        ],
+      },
+      {
+        key: "slow_stoch",
+        name: "Slow Stochastic",
+        description: "Slow Stochastic %K / %D with band and crossover signals.",
+        signals: [
+          { value: "slow_stoch_k_oversold", label: "%K Oversold (< 20)", example: "slow_stoch_k(14, 3)[-1] < 20" },
+          { value: "slow_stoch_k_overbought", label: "%K Overbought (> 80)", example: "slow_stoch_k(14, 3)[-1] > 80" },
+          { value: "slow_stoch_k_compare", label: "%K Custom Comparison", example: "slow_stoch_k(14, 3)[-1] < 20" },
+          { value: "slow_stoch_d_oversold", label: "%D Oversold (< 20)", example: "slow_stoch_d(14, 3)[-1] < 20" },
+          { value: "slow_stoch_d_overbought", label: "%D Overbought (> 80)", example: "slow_stoch_d(14, 3)[-1] > 80" },
+          { value: "slow_stoch_d_compare", label: "%D Custom Comparison", example: "slow_stoch_d(14, 3)[-1] < 20" },
+          { value: "slow_stoch_k_cross_above_d", label: "%K Crosses Above %D (Bullish)", example: "(slow_stoch_k(...)[-1] > slow_stoch_d(...)[-1]) and (slow_stoch_k(...)[-2] <= slow_stoch_d(...)[-2])" },
+          { value: "slow_stoch_k_cross_below_d", label: "%K Crosses Below %D (Bearish)", example: "(slow_stoch_k(...)[-1] < slow_stoch_d(...)[-1]) and (slow_stoch_k(...)[-2] >= slow_stoch_d(...)[-2])" },
+          { value: "slow_stoch_k_cross_above_oversold", label: "%K Crosses Above Oversold", example: "(slow_stoch_k(...)[-1] > 20) and (slow_stoch_k(...)[-2] <= 20)" },
+          { value: "slow_stoch_k_cross_below_oversold", label: "%K Crosses Below Oversold", example: "(slow_stoch_k(...)[-1] < 20) and (slow_stoch_k(...)[-2] >= 20)" },
+          { value: "slow_stoch_k_cross_above_overbought", label: "%K Crosses Above Overbought", example: "(slow_stoch_k(...)[-1] > 80) and (slow_stoch_k(...)[-2] <= 80)" },
+          { value: "slow_stoch_k_cross_below_overbought", label: "%K Crosses Below Overbought", example: "(slow_stoch_k(...)[-1] < 80) and (slow_stoch_k(...)[-2] >= 80)" },
+          { value: "slow_stoch_d_cross_above_oversold", label: "%D Crosses Above Oversold", example: "(slow_stoch_d(...)[-1] > 20) and (slow_stoch_d(...)[-2] <= 20)" },
+          { value: "slow_stoch_d_cross_below_oversold", label: "%D Crosses Below Oversold", example: "(slow_stoch_d(...)[-1] < 20) and (slow_stoch_d(...)[-2] >= 20)" },
+          { value: "slow_stoch_d_cross_above_overbought", label: "%D Crosses Above Overbought", example: "(slow_stoch_d(...)[-1] > 80) and (slow_stoch_d(...)[-2] <= 80)" },
+          { value: "slow_stoch_d_cross_below_overbought", label: "%D Crosses Below Overbought", example: "(slow_stoch_d(...)[-1] < 80) and (slow_stoch_d(...)[-2] >= 80)" },
+        ],
+      },
+      {
+        key: "stochastic",
+        name: "Stochastic",
+        description: "Fast / full Stochastic %K / %D.",
+        signals: [
+          { value: "overbought", label: "Overbought (%K > 80)", example: "stoch_k(5, 3, 3)[-1] > 80" },
+          { value: "oversold", label: "Oversold (%K < 20)", example: "stoch_k(5, 3, 3)[-1] < 20" },
+          { value: "k_cross_above_d", label: "%K Crosses Above %D", example: "(stoch_k(...)[-1] > stoch_d(...)[-1]) and (stoch_k(...)[-2] <= stoch_d(...)[-2])" },
+          { value: "k_cross_below_d", label: "%K Crosses Below %D", example: "(stoch_k(...)[-1] < stoch_d(...)[-1]) and (stoch_k(...)[-2] >= stoch_d(...)[-2])" },
+          { value: "k_level", label: "%K vs Level", example: "stoch_k(5, 3, 3)[-1] > 80" },
+        ],
+      },
+      {
+        key: "mfi",
+        name: "MFI",
+        description: "Money Flow Index — volume-weighted RSI.",
+        signals: [
+          { value: "overbought", label: "Overbought (> 80)", example: "mfi(14)[-1] > 80" },
+          { value: "oversold", label: "Oversold (< 20)", example: "mfi(14)[-1] < 20" },
+          { value: "mfi_level", label: "MFI vs Level", example: "mfi(14)[-1] > 80" },
+          { value: "cross_above_level", label: "Crosses Above Level", example: "(mfi(14)[-1] > 80) and (mfi(14)[-2] <= 80)" },
+          { value: "cross_below_level", label: "Crosses Below Level", example: "(mfi(14)[-1] < 80) and (mfi(14)[-2] >= 80)" },
+        ],
+      },
+      {
+        key: "cmo",
+        name: "CMO",
+        description: "Chande Momentum Oscillator.",
+        signals: [
+          { value: "overbought", label: "Overbought (> 50)", example: "cmo(14)[-1] > 50" },
+          { value: "oversold", label: "Oversold (< −50)", example: "cmo(14)[-1] < -50" },
+          { value: "above_zero", label: "Above Zero", example: "cmo(14)[-1] > 0" },
+          { value: "below_zero", label: "Below Zero", example: "cmo(14)[-1] < 0" },
+          { value: "cross_above_zero", label: "Cross Above Zero", example: "(cmo(14)[-1] > 0) and (cmo(14)[-2] <= 0)" },
+          { value: "cross_below_zero", label: "Cross Below Zero", example: "(cmo(14)[-1] < 0) and (cmo(14)[-2] >= 0)" },
+          { value: "cmo_level", label: "CMO vs Level", example: "cmo(14)[-1] > 50" },
+        ],
+      },
+      {
+        key: "momentum",
+        name: "Momentum",
+        description: "Raw momentum (price difference over N bars).",
+        signals: [
+          { value: "above_zero", label: "Above Zero", example: "mom(10)[-1] > 0" },
+          { value: "below_zero", label: "Below Zero", example: "mom(10)[-1] < 0" },
+          { value: "cross_above_zero", label: "Cross Above Zero", example: "(mom(10)[-1] > 0) and (mom(10)[-2] <= 0)" },
+          { value: "cross_below_zero", label: "Cross Below Zero", example: "(mom(10)[-1] < 0) and (mom(10)[-2] >= 0)" },
+          { value: "mom_level", label: "Momentum vs Level", example: "mom(10)[-1] > 0" },
+        ],
+      },
+      {
+        key: "aroon",
+        name: "Aroon",
+        description: "Aroon Oscillator — trend strength and direction.",
+        signals: [
+          { value: "above_zero", label: "Oscillator Above Zero", example: "aroon_osc(14)[-1] > 0" },
+          { value: "below_zero", label: "Oscillator Below Zero", example: "aroon_osc(14)[-1] < 0" },
+          { value: "cross_above_zero", label: "Cross Above Zero", example: "(aroon_osc(14)[-1] > 0) and (aroon_osc(14)[-2] <= 0)" },
+          { value: "cross_below_zero", label: "Cross Below Zero", example: "(aroon_osc(14)[-1] < 0) and (aroon_osc(14)[-2] >= 0)" },
+          { value: "strong_up", label: "Strong Up (> 50)", example: "aroon_osc(14)[-1] > 50" },
+          { value: "strong_down", label: "Strong Down (< −50)", example: "aroon_osc(14)[-1] < -50" },
+          { value: "aroon_level", label: "Oscillator vs Level", example: "aroon_osc(14)[-1] > 0" },
+        ],
+      },
+      {
+        key: "connors_rsi",
+        name: "Connors RSI",
+        description: "Composite Connors RSI (RSI + streak + percent-rank).",
+        signals: [
+          { value: "overbought", label: "Overbought (> 90)", example: "connors_rsi(3, 2, 100)[-1] > 90" },
+          { value: "oversold", label: "Oversold (< 10)", example: "connors_rsi(3, 2, 100)[-1] < 10" },
+          { value: "connors_level", label: "Connors RSI vs Level", example: "connors_rsi(3, 2, 100)[-1] > 50" },
+        ],
+      },
+      {
+        key: "ult_osc",
+        name: "Ultimate Oscillator",
+        description: "Ultimate Oscillator across three timeframes.",
+        signals: [
+          { value: "overbought", label: "Overbought (> 70)", example: "ult_osc(7, 14, 28)[-1] > 70" },
+          { value: "oversold", label: "Oversold (< 30)", example: "ult_osc(7, 14, 28)[-1] < 30" },
+          { value: "ult_level", label: "Ult Osc vs Level", example: "ult_osc(7, 14, 28)[-1] > 50" },
+        ],
+      },
+      {
+        key: "ppo",
+        name: "PPO",
+        description: "Percentage Price Oscillator (MACD as a percentage).",
+        signals: [
+          { value: "above_zero", label: "PPO Above Zero", example: "ppo(12, 26)[-1] > 0" },
+          { value: "below_zero", label: "PPO Below Zero", example: "ppo(12, 26)[-1] < 0" },
+          { value: "cross_above_zero", label: "PPO Cross Above Zero", example: "(ppo(12, 26)[-1] > 0) and (ppo(12, 26)[-2] <= 0)" },
+          { value: "cross_below_zero", label: "PPO Cross Below Zero", example: "(ppo(12, 26)[-1] < 0) and (ppo(12, 26)[-2] >= 0)" },
+          { value: "ppo_level", label: "PPO vs Level", example: "ppo(12, 26)[-1] > 0" },
+        ],
+      },
+      {
+        key: "trix",
+        name: "TRIX",
+        description: "Triple-smoothed EMA rate of change.",
+        signals: [
+          { value: "above_zero", label: "TRIX Above Zero", example: "trix(15)[-1] > 0" },
+          { value: "below_zero", label: "TRIX Below Zero", example: "trix(15)[-1] < 0" },
+          { value: "cross_above_zero", label: "TRIX Cross Above Zero", example: "(trix(15)[-1] > 0) and (trix(15)[-2] <= 0)" },
+          { value: "cross_below_zero", label: "TRIX Cross Below Zero", example: "(trix(15)[-1] < 0) and (trix(15)[-2] >= 0)" },
+          { value: "trix_level", label: "TRIX vs Level", example: "trix(15)[-1] > 0" },
+        ],
+      },
+      {
+        key: "fisher",
+        name: "Fisher Transform",
+        description: "Fisher Transform with a trigger line.",
+        signals: [
+          { value: "above_zero", label: "Above Zero", example: "fisher(9)[-1] > 0" },
+          { value: "below_zero", label: "Below Zero", example: "fisher(9)[-1] < 0" },
+          { value: "cross_above_zero", label: "Cross Above Zero", example: "(fisher(9)[-1] > 0) and (fisher(9)[-2] <= 0)" },
+          { value: "cross_below_zero", label: "Cross Below Zero", example: "(fisher(9)[-1] < 0) and (fisher(9)[-2] >= 0)" },
+          { value: "cross_above_trigger", label: "Cross Above Trigger", example: "(fisher(9)[-1] > fisher(9, type='trigger')[-1]) and (fisher(9)[-2] <= fisher(9, type='trigger')[-2])" },
+          { value: "cross_below_trigger", label: "Cross Below Trigger", example: "(fisher(9)[-1] < fisher(9, type='trigger')[-1]) and (fisher(9)[-2] >= fisher(9, type='trigger')[-2])" },
+          { value: "fisher_level", label: "Fisher vs Level", example: "fisher(9)[-1] > 0" },
+        ],
+      },
+      {
+        key: "cmf",
+        name: "CMF",
+        description: "Chaikin Money Flow — accumulation / distribution pressure.",
+        signals: [
+          { value: "positive_flow", label: "Positive Flow (> 0)", example: "cmf(20)[-1] > 0" },
+          { value: "negative_flow", label: "Negative Flow (< 0)", example: "cmf(20)[-1] < 0" },
+          { value: "cross_above_zero", label: "Cross Above Zero", example: "(cmf(20)[-1] > 0) and (cmf(20)[-2] <= 0)" },
+          { value: "cross_below_zero", label: "Cross Below Zero", example: "(cmf(20)[-1] < 0) and (cmf(20)[-2] >= 0)" },
+          { value: "cmf_level", label: "CMF vs Level", example: "cmf(20)[-1] > 0.1" },
+        ],
+      },
+      {
+        key: "chaikin_osc",
+        name: "Chaikin Oscillator",
+        description: "MACD of the accumulation / distribution line.",
+        signals: [
+          { value: "above_zero", label: "Above Zero", example: "chaikin_osc(3, 10)[-1] > 0" },
+          { value: "below_zero", label: "Below Zero", example: "chaikin_osc(3, 10)[-1] < 0" },
+          { value: "cross_above_zero", label: "Cross Above Zero", example: "(chaikin_osc(3, 10)[-1] > 0) and (chaikin_osc(3, 10)[-2] <= 0)" },
+          { value: "cross_below_zero", label: "Cross Below Zero", example: "(chaikin_osc(3, 10)[-1] < 0) and (chaikin_osc(3, 10)[-2] >= 0)" },
+        ],
+      },
+    ],
+  },
+  {
+    group: "Volatility & bands",
+    indicators: [
+      {
+        key: "bollinger",
+        name: "Bollinger Bands",
+        description: "Price breaking the Bollinger upper / lower band.",
+        signals: [
+          { value: "price_above_upper_band", label: "Price Above Upper Band", example: "close[-1] > bbands(20, 2, type='upper')[-1]" },
+          { value: "price_below_lower_band", label: "Price Below Lower Band", example: "close[-1] < bbands(20, 2, type='lower')[-1]" },
+        ],
+      },
+      {
+        key: "keltner",
+        name: "Keltner Channel",
+        description: "ATR-based channel around an EMA.",
+        signals: [
+          { value: "price_above_upper", label: "Price Above Upper Band", example: "Close[-1] > keltner_upper(20, 2, 10)[-1]" },
+          { value: "price_below_lower", label: "Price Below Lower Band", example: "Close[-1] < keltner_lower(20, 2, 10)[-1]" },
+          { value: "breakout_upper", label: "Upper Band Breakout", example: "(Close[-1] > keltner_upper(20, 2, 10)[-1]) and (Close[-2] <= keltner_upper(20, 2, 10)[-2])" },
+          { value: "breakout_lower", label: "Lower Band Breakout", example: "(Close[-1] < keltner_lower(20, 2, 10)[-1]) and (Close[-2] >= keltner_lower(20, 2, 10)[-2])" },
+          { value: "inside_channel", label: "Inside Channel", example: "(Close[-1] < keltner_upper(...)[-1]) and (Close[-1] > keltner_lower(...)[-1])" },
+        ],
+      },
+      {
+        key: "donchian",
+        name: "Donchian Channel",
+        description: "Highest-high / lowest-low channel: bands, breakouts, position and width.",
+        signals: [
+          { value: "donchian_upper_value", label: "Donchian Upper Value", example: "donchian_upper(20)[-1]" },
+          { value: "donchian_lower_value", label: "Donchian Lower Value", example: "donchian_lower(20)[-1]" },
+          { value: "donchian_basis_value", label: "Donchian Basis Value", example: "donchian_basis(20)[-1]" },
+          { value: "donchian_price_vs_upper", label: "Price Above Upper Band", example: "Close[-1] > donchian_upper(20)[-1]" },
+          { value: "donchian_price_vs_lower", label: "Price Below Lower Band", example: "Close[-1] < donchian_lower(20)[-1]" },
+          { value: "donchian_price_vs_basis", label: "Price Above Basis", example: "Close[-1] > donchian_basis(20)[-1]" },
+          { value: "donchian_breakout_upper", label: "Upper Band Breakout", example: "(Close[-1] > donchian_upper(20)[-1]) and (Close[-2] <= donchian_upper(20)[-2])" },
+          { value: "donchian_breakout_lower", label: "Lower Band Breakout", example: "(Close[-1] < donchian_lower(20)[-1]) and (Close[-2] >= donchian_lower(20)[-2])" },
+          { value: "donchian_basis_cross_up", label: "Basis Cross Up", example: "(Close[-1] > donchian_basis(20)[-1]) and (Close[-2] <= donchian_basis(20)[-2])" },
+          { value: "donchian_basis_cross_down", label: "Basis Cross Down", example: "(Close[-1] < donchian_basis(20)[-1]) and (Close[-2] >= donchian_basis(20)[-2])" },
+          { value: "donchian_position_value", label: "Position Value (0–1)", example: "donchian_position(20)[-1]" },
+          { value: "donchian_position_above", label: "Near Upper Band (> 0.8)", example: "donchian_position(20)[-1] >= 0.8" },
+          { value: "donchian_position_below", label: "Near Lower Band (< 0.2)", example: "donchian_position(20)[-1] <= 0.2" },
+          { value: "donchian_position_near_middle", label: "Near Middle (0.4–0.6)", example: "(donchian_position(20)[-1] > 0.4) and (donchian_position(20)[-1] < 0.6)" },
+          { value: "donchian_width_value", label: "Width Value", example: "donchian_width(20)[-1]" },
+          { value: "donchian_width_expanding", label: "Width Expanding", example: "donchian_width(20)[-1] > donchian_width(20)[-2]" },
+          { value: "donchian_width_contracting", label: "Width Contracting", example: "donchian_width(20)[-1] < donchian_width(20)[-2]" },
+        ],
+      },
+      {
+        key: "atr",
+        name: "ATR",
+        description: "Average True Range volatility.",
+        signals: [
+          { value: "atr_compare", label: "ATR vs Value", example: "atr(14)[-1] > 2" },
+          { value: "atr_value", label: "ATR Raw Value", example: "atr(14)[-1]" },
+        ],
+      },
+      {
+        key: "choppiness",
+        name: "Choppiness Index",
+        description: "Whether the market is trending vs range-bound.",
+        signals: [
+          { value: "trending", label: "Trending (< 38.2)", example: "choppiness(14)[-1] < 38.2" },
+          { value: "choppy", label: "Choppy (> 61.8)", example: "choppiness(14)[-1] > 61.8" },
+          { value: "chop_level", label: "Choppiness vs Level", example: "choppiness(14)[-1] > 50" },
+        ],
+      },
+    ],
+  },
+  {
+    group: "Trend",
+    indicators: [
+      {
+        key: "supertrend",
+        name: "SuperTrend",
+        description: "ATR-band trend follower with flip signals.",
+        signals: [
+          { value: "st_uptrend", label: "Uptrend", example: "supertrend(10, 3)[-1] == 1" },
+          { value: "st_downtrend", label: "Downtrend", example: "supertrend(10, 3)[-1] == -1" },
+          { value: "st_price_above", label: "Price Above SuperTrend", example: "Close[-1] > supertrend_upper(10, 3)[-1]" },
+          { value: "st_price_below", label: "Price Below SuperTrend", example: "Close[-1] < supertrend_lower(10, 3)[-1]" },
+          { value: "st_changed_uptrend", label: "Changed to Uptrend", example: "supertrend(10, 3)[-1] == 1 and supertrend(10, 3)[-2] == -1" },
+          { value: "st_changed_downtrend", label: "Changed to Downtrend", example: "supertrend(10, 3)[-1] == -1 and supertrend(10, 3)[-2] == 1" },
+          { value: "st_any_change", label: "Any Trend Change", example: "supertrend(10, 3)[-1] != supertrend(10, 3)[-2]" },
+        ],
+      },
+      {
+        key: "trend_magic",
+        name: "Trend Magic",
+        description: "CCI + ATR trailing line with bull / bear and buy / sell signals.",
+        signals: [
+          { value: "tm_bullish", label: "Bullish (CCI ≥ 0)", example: "trend_magic_signal(20, 1, 5)[-1] == 1" },
+          { value: "tm_bearish", label: "Bearish (CCI < 0)", example: "trend_magic_signal(20, 1, 5)[-1] == -1" },
+          { value: "tm_price_above", label: "Price Above Trend Magic", example: "Close[-1] > trend_magic(20, 1, 5)[-1]" },
+          { value: "tm_price_below", label: "Price Below Trend Magic", example: "Close[-1] < trend_magic(20, 1, 5)[-1]" },
+          { value: "tm_price_crossed", label: "Price Crossed Trend Magic", example: "(Close[-1] > tm[-1] and Close[-2] <= tm[-2]) or (Close[-1] < tm[-1] and Close[-2] >= tm[-2])" },
+          { value: "tm_buy_signal", label: "Buy Signal (Low crosses above)", example: "Low[-1] > tm[-1] and Low[-2] <= tm[-2]" },
+          { value: "tm_sell_signal", label: "Sell Signal (High crosses below)", example: "High[-1] < tm[-1] and High[-2] >= tm[-2]" },
+          { value: "tm_any_cross", label: "Any Cross", example: "((Close[-1] > tm[-1]) != (Close[-2] > tm[-2]))" },
+        ],
+      },
+      {
+        key: "sar",
+        name: "Parabolic SAR",
+        description: "Parabolic Stop-and-Reverse dots.",
+        signals: [
+          { value: "sar_value", label: "SAR Value", example: "sar(0.02, 0.2)[-1]" },
+          { value: "sar_price_above", label: "Price Above SAR", example: "Close[-1] > sar(0.02, 0.2)[-1]" },
+          { value: "sar_price_below", label: "Price Below SAR", example: "Close[-1] < sar(0.02, 0.2)[-1]" },
+          { value: "sar_cross_above", label: "Price Crossed Above SAR", example: "(Close[-1] > sar(0.02, 0.2)[-1]) and (Close[-2] <= sar(0.02, 0.2)[-2])" },
+          { value: "sar_cross_below", label: "Price Crossed Below SAR", example: "(Close[-1] < sar(0.02, 0.2)[-1]) and (Close[-2] >= sar(0.02, 0.2)[-2])" },
+        ],
+      },
+      {
+        key: "ichimoku",
+        name: "Ichimoku Cloud",
+        description: "Full Ichimoku system: cloud, TK cross, conversion / base lines and lagging span.",
+        signals: [
+          { value: "ichimoku_price_above_cloud", label: "Price Above Cloud", example: "Close[-1] > ichimoku_cloud_top(9, 26, 52)[-1]" },
+          { value: "ichimoku_price_below_cloud", label: "Price Below Cloud", example: "Close[-1] < ichimoku_cloud_bottom(9, 26, 52)[-1]" },
+          { value: "ichimoku_price_in_cloud", label: "Price In Cloud", example: "(Close[-1] <= cloud_top[-1]) and (Close[-1] >= cloud_bottom[-1])" },
+          { value: "ichimoku_price_entered_cloud_above", label: "Entered Cloud (from Above)", example: "(Close[-2] > cloud_top[-2]) and (Close[-1] <= cloud_top[-1]) and (Close[-1] >= cloud_bottom[-1])" },
+          { value: "ichimoku_price_entered_cloud_below", label: "Entered Cloud (from Below)", example: "(Close[-2] < cloud_bottom[-2]) and (Close[-1] >= cloud_bottom[-1]) and (Close[-1] <= cloud_top[-1])" },
+          { value: "ichimoku_price_entered_cloud_any", label: "Entered Cloud (Any)", example: "((Close[-2] > cloud_top[-2]) or (Close[-2] < cloud_bottom[-2])) and (Close[-1] <= cloud_top[-1]) and (Close[-1] >= cloud_bottom[-1])" },
+          { value: "ichimoku_price_crossed_above_cloud", label: "Crossed Above Cloud", example: "(Close[-1] > cloud_top[-1]) and (Close[-2] <= cloud_top[-2])" },
+          { value: "ichimoku_price_crossed_below_cloud", label: "Crossed Below Cloud", example: "(Close[-1] < cloud_bottom[-1]) and (Close[-2] >= cloud_bottom[-2])" },
+          { value: "ichimoku_tk_cross_bull", label: "TK Cross Bullish", example: "(conversion[-1] > base[-1]) and (conversion[-2] <= base[-2])" },
+          { value: "ichimoku_tk_cross_bear", label: "TK Cross Bearish", example: "(conversion[-1] < base[-1]) and (conversion[-2] >= base[-2])" },
+          { value: "ichimoku_price_cross_above_conversion", label: "Price Crosses Above Conversion", example: "(Close[-1] > conversion[-1]) and (Close[-2] <= conversion[-2])" },
+          { value: "ichimoku_price_cross_below_conversion", label: "Price Crosses Below Conversion", example: "(Close[-1] < conversion[-1]) and (Close[-2] >= conversion[-2])" },
+          { value: "ichimoku_price_cross_above_base", label: "Price Crosses Above Base", example: "(Close[-1] > base[-1]) and (Close[-2] <= base[-2])" },
+          { value: "ichimoku_price_cross_below_base", label: "Price Crosses Below Base", example: "(Close[-1] < base[-1]) and (Close[-2] >= base[-2])" },
+          { value: "ichimoku_cloud_bullish", label: "Cloud Bullish (Green)", example: "ichimoku_cloud_signal(9, 26, 52)[-1] == 1" },
+          { value: "ichimoku_cloud_bearish", label: "Cloud Bearish (Red)", example: "ichimoku_cloud_signal(9, 26, 52)[-1] == -1" },
+          { value: "ichimoku_cloud_turned_bullish", label: "Cloud Turned Bullish", example: "(cloud_signal[-1] == 1) and (cloud_signal[-2] != 1)" },
+          { value: "ichimoku_cloud_turned_bearish", label: "Cloud Turned Bearish", example: "(cloud_signal[-1] == -1) and (cloud_signal[-2] != -1)" },
+          { value: "ichimoku_price_above_conversion", label: "Price Above Conversion Line", example: "Close[-1] > ichimoku_conversion(9)[-1]" },
+          { value: "ichimoku_price_below_conversion", label: "Price Below Conversion Line", example: "Close[-1] < ichimoku_conversion(9)[-1]" },
+          { value: "ichimoku_price_above_base", label: "Price Above Base Line", example: "Close[-1] > ichimoku_base(26)[-1]" },
+          { value: "ichimoku_price_below_base", label: "Price Below Base Line", example: "Close[-1] < ichimoku_base(26)[-1]" },
+          { value: "ichimoku_conversion_above_base", label: "Conversion Above Base", example: "conversion[-1] > base[-1]" },
+          { value: "ichimoku_conversion_below_base", label: "Conversion Below Base", example: "conversion[-1] < base[-1]" },
+          { value: "ichimoku_lagging_above_price", label: "Lagging Span Above Price", example: "lagging[-1] > Close[-27]" },
+          { value: "ichimoku_lagging_below_price", label: "Lagging Span Below Price", example: "lagging[-1] < Close[-27]" },
+          { value: "ichimoku_lagging_crossed_above", label: "Lagging Span Crossed Above", example: "(lagging[-1] > Close[-27]) and (lagging[-2] <= Close[-28])" },
+          { value: "ichimoku_lagging_crossed_below", label: "Lagging Span Crossed Below", example: "(lagging[-1] < Close[-27]) and (lagging[-2] >= Close[-28])" },
+        ],
+      },
+      {
+        key: "pivot_sr",
+        name: "Pivot Support / Resistance",
+        description: "Pivot-based support/resistance proximity, crossovers and strong-level breaks.",
+        signals: [
+          { value: "pivot_sr_any_signal", label: "Any Signal", example: "pivot_sr(5, 5)[-1] != 0" },
+          { value: "pivot_sr_near_support", label: "Near Support", example: "pivot_sr(5, 5)[-1] == 1" },
+          { value: "pivot_sr_near_resistance", label: "Near Resistance", example: "pivot_sr(5, 5)[-1] == -1" },
+          { value: "pivot_sr_near_any", label: "Near Any Level", example: "abs(pivot_sr(5, 5)[-1]) == 1" },
+          { value: "pivot_sr_crossover_bullish", label: "Bullish Crossover", example: "pivot_sr(5, 5)[-1] == 2" },
+          { value: "pivot_sr_crossover_bearish", label: "Bearish Crossover", example: "pivot_sr(5, 5)[-1] == -2" },
+          { value: "pivot_sr_any_crossover", label: "Any Crossover", example: "abs(pivot_sr(5, 5)[-1]) == 2" },
+          { value: "pivot_sr_broke_strong_support", label: "Broke Strong Support", example: "pivot_sr(5, 5)[-1] == -3" },
+          { value: "pivot_sr_broke_strong_resistance", label: "Broke Strong Resistance", example: "pivot_sr(5, 5)[-1] == 3" },
+        ],
+      },
+      {
+        key: "auto_trendline",
+        name: "Auto Trendline",
+        description: "Automatically-drawn pivot trendlines with break and cross signals.",
+        signals: [
+          { value: "break_resistance", label: "Close breaks above resistance", example: "auto_trendline_break_up(length=8)[-1] == 1" },
+          { value: "break_support", label: "Close breaks below support", example: "auto_trendline_break_down(length=8)[-1] == 1" },
+          { value: "cross_resistance", label: "Close crosses resistance (either way)", example: "auto_trendline_cross_upper(length=8)[-1] == 1" },
+          { value: "cross_support", label: "Close crosses support (either way)", example: "auto_trendline_cross_lower(length=8)[-1] == 1" },
+          { value: "cross_any", label: "Close crosses either trendline", example: "auto_trendline_cross_any(length=8)[-1] == 1" },
+          { value: "above_resistance", label: "Price above resistance line", example: "Close[-1] > auto_trendline_upper(length=8)[-1]" },
+          { value: "below_support", label: "Price below support line", example: "Close[-1] < auto_trendline_lower(length=8)[-1]" },
+          { value: "resistance_changed", label: "Resistance line changed", example: "auto_trendline_resistance_changed(length=8)[-1] == 1" },
+          { value: "support_changed", label: "Support line changed", example: "auto_trendline_support_changed(length=8)[-1] == 1" },
+          { value: "new_trendline", label: "Any trendline changed", example: "auto_trendline_new(length=8)[-1] == 1" },
+        ],
+      },
+      {
+        key: "adx",
+        name: "ADX",
+        description: "Average Directional Index trend strength with +DI / −DI crosses.",
+        signals: [
+          { value: "strong_trend", label: "Strong Trend (ADX > 25)", example: "adx(14)[-1] > 25" },
+          { value: "weak_trend", label: "Weak Trend (ADX < 20)", example: "adx(14)[-1] < 20" },
+          { value: "adx_level", label: "ADX vs Level", example: "adx(14)[-1] > 25" },
+          { value: "di_bullish_cross", label: "+DI Crosses Above −DI", example: "(plus_di(14)[-1] > minus_di(14)[-1]) and (plus_di(14)[-2] <= minus_di(14)[-2])" },
+          { value: "di_bearish_cross", label: "+DI Crosses Below −DI", example: "(plus_di(14)[-1] < minus_di(14)[-1]) and (plus_di(14)[-2] >= minus_di(14)[-2])" },
+          { value: "plus_above_minus", label: "+DI Above −DI", example: "plus_di(14)[-1] > minus_di(14)[-1]" },
+        ],
+      },
+      {
+        key: "vortex",
+        name: "Vortex",
+        description: "Vortex Indicator VI+ / VI− trend crosses.",
+        signals: [
+          { value: "bullish_cross", label: "Bullish Cross (VI+ over VI−)", example: "(vortex_plus(14)[-1] > vortex_minus(14)[-1]) and (vortex_plus(14)[-2] <= vortex_minus(14)[-2])" },
+          { value: "bearish_cross", label: "Bearish Cross (VI+ under VI−)", example: "(vortex_plus(14)[-1] < vortex_minus(14)[-1]) and (vortex_plus(14)[-2] >= vortex_minus(14)[-2])" },
+          { value: "plus_above_minus", label: "VI+ Above VI−", example: "vortex_plus(14)[-1] > vortex_minus(14)[-1]" },
+          { value: "minus_above_plus", label: "VI− Above VI+", example: "vortex_minus(14)[-1] > vortex_plus(14)[-1]" },
+        ],
+      },
+    ],
+  },
+  {
+    group: "Volume",
+    indicators: [
+      {
+        key: "volume",
+        name: "Volume",
+        description: "Volume relative to its recent average.",
+        signals: [
+          { value: "volume_above_average", label: "Volume Above Average", example: "volume_above_average: 1.5x" },
+          { value: "volume_spike", label: "Volume Spike", example: "volume_spike: 2x" },
+        ],
+      },
+    ],
+  },
+  {
+    group: "Advanced & custom",
+    indicators: [
+      {
+        key: "indicator",
+        name: "Any Indicator (free-form)",
+        description: "Escape hatch: reference any backend-registered indicator by name with an operator and value.",
+        signals: [
+          { value: "indicator_compare", label: "Any Indicator (free-form)", example: "myind(params)[-1] > 0" },
+        ],
+      },
+      {
+        key: "custom",
+        name: "Custom Expression",
+        description: "Free-form Python-style expression, emitted verbatim to the evaluator.",
+        signals: [
+          { value: "custom_expr", label: "Custom Expression", example: "Close[-1] > High[-2] and Volume[-1] > Volume[-2] * 1.5" },
+        ],
+      },
+    ],
+  },
+];
+
+/** MA types available to the Moving Average category (price vs MA / crossover). */
+export const MA_TYPES = [
+  "SMA", "EMA", "WMA", "RMA", "HMA", "DEMA", "TEMA", "TRIMA", "KAMA",
+  "FRAMA", "LSMA", "T3", "VWMA", "ALMA", "ZLEMA", "VIDYA", "MCGINLEY",
+] as const;
+
+/** MA types available to the MA Slope & Curvature indicator. */
+export const MA_SLOPE_MA_TYPES = ["SMA", "EMA", "WMA", "HMA", "DEMA", "TEMA", "RMA"] as const;
+
+/** Sources a Moving Average can be computed over instead of price. */
+export const MA_INPUT_SOURCES = [
+  { value: "Close", label: "Close" },
+  { value: "Open", label: "Open" },
+  { value: "High", label: "High" },
+  { value: "Low", label: "Low" },
+  { value: "RSI", label: "RSI" },
+  { value: "EWO", label: "EWO" },
+  { value: "MACD_Line", label: "MACD (Line)" },
+  { value: "MACD_Signal", label: "MACD (Signal)" },
+  { value: "MACD_Histogram", label: "MACD (Histogram)" },
+] as const;
+
+/**
+ * Any single-value condition can be wrapped in a rolling z-score by enabling
+ * "Use z-score" on the condition (default lookback 20). It rewrites e.g.
+ * `rsi(14)[-1] < 30` into `zscore(rsi(14), lookback=20)[-1] < 30`. Boolean /
+ * compound expressions (containing and/or or ==/!=) are left unchanged.
+ */
+export const ZSCORE_NOTE =
+  "Any single-value condition can be wrapped in a rolling z-score (default lookback 20), e.g. rsi(14)[-1] < 30 becomes zscore(rsi(14), lookback=20)[-1] < 30. Crossover and compound conditions are left unchanged.";
+
+/** Total distinct indicators in the library (for the page header). */
+export const INDICATOR_COUNT = INDICATOR_LIBRARY.reduce(
+  (n, g) => n + g.indicators.length,
+  0
+);

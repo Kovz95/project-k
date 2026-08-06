@@ -509,39 +509,69 @@ Close[-1] > High[-2] and Volume[-1] > Volume[-2] * 1.5
 
 ### All condition categories
 
+> **The complete, exact catalog lives in code:** `lib/indicator-library.ts`
+> (rendered at the **`/indicators`** page). It is generated from the same source
+> of truth as this section (`types.ts` serializer + `ConditionBuilder.tsx`
+> `ALL_CONDITIONS`) and lists every signal + example expression. The table below
+> is a summary — there are **48 categories**; keep both in sync when conditions
+> change.
+
 | Category | Description | Key condition types |
 |---|---|---|
-| `price` | Raw price comparisons | `price_above`, `price_below`, `price_equals` |
-| `moving_average` | MA comparisons & crossovers | `price_above_ma`, `price_below_ma`, `price_cross_above_ma`, `price_cross_below_ma`, `ma_crossover` |
+| `price` | Raw price comparisons | `price_above`, `price_below`, `price_equals`, `price_between` |
+| `moving_average` | MA comparisons & crossovers | `price_above_ma`, `price_below_ma`, `price_cross_above_ma`, `price_cross_below_ma`, `price_near_ma`, `ma_crossover` |
+| `ma_slope_curve` | MA slope & curvature signals | `slope_positive`, `slope_negative`, `slope_level`, `slope_turn_up`, `slope_turn_down`, `curve_positive`, `curve_negative`, `bend_up`, `bend_down` |
+| `ma_zscore` | Price-vs-MA spread z-score | `ma_zscore_compare`, `ma_zscore_value` |
+| `kalman` | Kalman-filter MA | `price_above_kalman`, `price_below_kalman`, `price_cross_above_kalman`, `price_cross_below_kalman` |
+| `vwap` | VWAP | `price_above_vwap`, `price_below_vwap`, `price_cross_above_vwap`, `price_cross_below_vwap` |
 | `rsi` | RSI levels | `rsi_oversold`, `rsi_overbought`, `rsi_level` |
 | `macd` | MACD signals | `macd_bullish_crossover`, `macd_bearish_crossover`, `macd_histogram_positive` |
-| `bollinger` | Bollinger band breaks | `price_above_upper_band`, `price_below_lower_band` |
-| `volume` | Volume spikes | `volume_above_average`, `volume_spike` |
-| `ma_slope_curve` | HMA/EMA slope & curvature signals | `slope_positive`, `slope_negative`, `slope_turn_up`, `slope_turn_dn`, `curve_positive`, `curve_negative`, `bend_up`, `bend_dn`, `early_bend_up`, `early_bend_dn` |
-| `donchian` | Donchian channel position/breakout | `donchian_price_vs_upper`, `donchian_breakout_upper`, `donchian_width_expanding`, etc. (17 types) |
-| `pivot_sr` | Pivot support/resistance | `pivot_sr_near_support`, `pivot_sr_crossover_bullish`, `pivot_sr_broke_strong_support`, etc. (9 types) |
-| `ichimoku` | Ichimoku Cloud signals | Price vs cloud, TK cross, cloud color, lagging span (27 types) |
-| `trend_magic` | Trend Magic indicator | `tm_bullish`, `tm_bearish`, `tm_buy_signal`, `tm_sell_signal`, `tm_any_cross` |
-| `supertrend` | SuperTrend indicator | `st_uptrend`, `st_downtrend`, `st_changed_uptrend`, `st_changed_downtrend` |
-| `sar` | Parabolic SAR | `sar_price_above`, `sar_cross_above`, `sar_cross_below` |
-| `obv_macd` | OBV MACD momentum | `obv_macd_positive`, `obv_macd_signal_bullish`, `obv_macd_signal_bearish` |
-| `harsi` | HARSI oscillator | `harsi_bullish`, `harsi_bearish`, `harsi_flip_buy`, `harsi_flip_sell` |
-| `ma_zscore` | MA Z-score spread | `ma_zscore_compare`, `ma_zscore_value` |
-| `ewo` | Elliott Wave Oscillator | `ewo_above_zero`, `ewo_below_zero`, `ewo_cross_above_zero`, `ewo_cross_below_zero`, `ewo_compare` |
-| `roc` | Rate of Change | `roc_above_zero`, `roc_below_zero`, `roc_cross_above_zero`, `roc_compare` |
 | `willr` | Williams %R | `willr_oversold`, `willr_overbought` |
 | `cci` | CCI | `cci_compare`, `cci_value` |
+| `roc` | Rate of Change | `roc_above_zero`, `roc_below_zero`, `roc_cross_above_zero`, `roc_cross_below_zero`, `roc_compare`, `roc_value` |
+| `ewo` | Elliott Wave Oscillator | `ewo_above_zero`, `ewo_below_zero`, `ewo_cross_above_zero`, `ewo_cross_below_zero`, `ewo_compare` |
+| `harsi` | HARSI oscillator | `harsi_bullish`, `harsi_bearish`, `harsi_flip_buy`, `harsi_flip_sell`, `harsi_above_ma`, `harsi_below_ma` (10 types) |
+| `obv_macd` | OBV MACD momentum | `obv_macd_positive`, `obv_macd_negative`, `obv_macd_signal_bullish`, `obv_macd_signal_bearish` |
+| `kalman_roc_stoch` | Kalman ROC Stochastic | `krs_uptrend`, `krs_downtrend`, `krs_cross_bullish`, `krs_above_60`, `krs_below_10` (11 types) |
+| `slow_stoch` | Slow Stochastic %K/%D | `slow_stoch_k_oversold`, `slow_stoch_k_overbought`, `slow_stoch_k_cross_above_d`, … (16 types) |
+| `stochastic` | Fast/full Stochastic | `overbought`, `oversold`, `k_cross_above_d`, `k_cross_below_d`, `k_level` |
+| `mfi` | Money Flow Index | `overbought`, `oversold`, `mfi_level`, `cross_above_level`, `cross_below_level` |
+| `cmo` | Chande Momentum Osc | `overbought`, `oversold`, `above_zero`, `below_zero`, `cross_above_zero`, `cross_below_zero`, `cmo_level` |
+| `momentum` | Momentum (price diff) | `above_zero`, `below_zero`, `cross_above_zero`, `cross_below_zero`, `mom_level` |
+| `aroon` | Aroon Oscillator | `above_zero`, `below_zero`, `cross_above_zero`, `cross_below_zero`, `strong_up`, `strong_down`, `aroon_level` |
+| `connors_rsi` | Connors RSI | `overbought`, `oversold`, `connors_level` |
+| `ult_osc` | Ultimate Oscillator | `overbought`, `oversold`, `ult_level` |
+| `ppo` | Percentage Price Osc | `above_zero`, `below_zero`, `cross_above_zero`, `cross_below_zero`, `ppo_level` |
+| `trix` | TRIX | `above_zero`, `below_zero`, `cross_above_zero`, `cross_below_zero`, `trix_level` |
+| `fisher` | Fisher Transform | `above_zero`, `below_zero`, `cross_above_zero`, `cross_below_zero`, `cross_above_trigger`, `cross_below_trigger`, `fisher_level` |
+| `cmf` | Chaikin Money Flow | `positive_flow`, `negative_flow`, `cross_above_zero`, `cross_below_zero`, `cmf_level` |
+| `chaikin_osc` | Chaikin Oscillator | `above_zero`, `below_zero`, `cross_above_zero`, `cross_below_zero` |
+| `bollinger` | Bollinger band breaks | `price_above_upper_band`, `price_below_lower_band` |
+| `keltner` | Keltner Channel | `price_above_upper`, `price_below_lower`, `breakout_upper`, `breakout_lower`, `inside_channel` |
+| `donchian` | Donchian channel position/breakout | `donchian_price_vs_upper`, `donchian_breakout_upper`, `donchian_width_expanding`, … (17 types) |
 | `atr` | ATR volatility | `atr_compare`, `atr_value` |
-| `kalman_roc_stoch` | Kalman ROC Stochastic | `krs_uptrend`, `krs_downtrend`, `krs_cross_bullish`, `krs_above_60`, `krs_below_10` |
-| `indicator` | Any backend-registered indicator by name | Free-form: `indicatorName(params)[-1] > value` |
-| `custom` | Free-form Python expression | Any valid expression string |
+| `choppiness` | Choppiness Index | `trending`, `choppy`, `chop_level` |
+| `supertrend` | SuperTrend indicator | `st_uptrend`, `st_downtrend`, `st_changed_uptrend`, `st_changed_downtrend`, `st_any_change` (7 types) |
+| `trend_magic` | Trend Magic indicator | `tm_bullish`, `tm_bearish`, `tm_buy_signal`, `tm_sell_signal`, `tm_any_cross` (8 types) |
+| `sar` | Parabolic SAR | `sar_price_above`, `sar_price_below`, `sar_cross_above`, `sar_cross_below`, `sar_value` |
+| `ichimoku` | Ichimoku Cloud signals | Price vs cloud, TK cross, cloud color, lagging span (28 types) |
+| `pivot_sr` | Pivot support/resistance | `pivot_sr_near_support`, `pivot_sr_crossover_bullish`, `pivot_sr_broke_strong_support`, … (9 types) |
+| `auto_trendline` | Auto pivot trendlines | `break_resistance`, `break_support`, `cross_any`, `above_resistance`, `new_trendline` (10 types) |
+| `adx` | ADX + DI trend strength | `strong_trend`, `weak_trend`, `adx_level`, `di_bullish_cross`, `di_bearish_cross`, `plus_above_minus` |
+| `vortex` | Vortex Indicator | `bullish_cross`, `bearish_cross`, `plus_above_minus`, `minus_above_plus` |
+| `volume` | Volume spikes | `volume_above_average`, `volume_spike` |
+| `indicator` | Any backend-registered indicator by name | Free-form: `indicator_compare` → `indicatorName(params)[-1] > value` |
+| `custom` | Free-form Python expression | `custom_expr` → any valid expression string |
 
 ### MA types supported
 
-`SMA`, `EMA`, `WMA`, `RMA`, `HMA`, `DEMA`, `TEMA`, `VWMA`, `LSMA`, `FRAMA`, `KAMA`
+`SMA`, `EMA`, `WMA`, `RMA`, `HMA`, `DEMA`, `TEMA`, `TRIMA`, `KAMA`, `FRAMA`, `LSMA`, `T3`, `VWMA`, `ALMA`, `ZLEMA`, `VIDYA`, `MCGINLEY`
 
 **FRAMA** requires `framaFc` and `framaSc` params.  
 **KAMA** requires `kamaFastEnd` and `kamaSlowEnd` params.
+
+The `ma_slope_curve` indicator uses a smaller set: `SMA`, `EMA`, `WMA`, `HMA`,
+`DEMA`, `TEMA`, `RMA`.
 
 ### MA input sources (Task 7 feature)
 
