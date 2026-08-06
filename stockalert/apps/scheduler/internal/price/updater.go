@@ -2,6 +2,7 @@ package price
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -100,9 +101,12 @@ func (u *Updater) UpdateForExchange(ctx context.Context, exchange, timeframe str
 		stats.Updated = updated
 		stats.Failed = failed
 	case "hourly":
-		updated, failed := u.updateHourly(ctx, exchange, tickers)
+		updated, failed, herr := u.updateHourly(ctx, exchange, tickers)
 		stats.Updated = updated
 		stats.Failed = failed
+		if herr != nil {
+			return stats, herr
+		}
 	}
 
 	u.logger.Info("price update complete",
@@ -492,7 +496,7 @@ type hourlyFetchResult struct {
 	err    error
 }
 
-func (u *Updater) updateHourly(ctx context.Context, exchange string, tickers []string) (updated, failed int) {
+func (u *Updater) updateHourly(ctx context.Context, exchange string, tickers []string) (updated, failed int, err error) {
 	_ = calendar.GetHourlyAlignment(exchange)
 
 	conc := u.hourlyConcurrency
@@ -536,15 +540,23 @@ func (u *Updater) updateHourly(ctx context.Context, exchange string, tickers []s
 	// that zone so they convert to true UTC before storage.
 	loc := fmpTimezoneFor(exchange)
 
+	// Count a ticker as "updated" only once its rows are actually persisted
+	// below — not merely fetched. A successful fetch that returns no new candles
+	// is a no-op, not an update, and must not inflate the count or mask a failed
+	// write as success.
+	tickersWithRows := make(map[string]struct{})
 	for r := range results {
 		if r.err != nil {
 			u.logger.Warn("FMP hourly fetch error", "ticker", r.ticker, "error", r.err)
 			failed++
 			continue
 		}
+		if len(r.rows) == 0 {
+			continue
+		}
 		for _, row := range r.rows {
-			t, err := time.ParseInLocation("2006-01-02 15:04:05", row.Date, loc)
-			if err != nil {
+			t, perr := time.ParseInLocation("2006-01-02 15:04:05", row.Date, loc)
+			if perr != nil {
 				t, _ = time.Parse(time.RFC3339, row.Date)
 			}
 			tickersCol = append(tickersCol, r.ticker)
@@ -555,14 +567,17 @@ func (u *Updater) updateHourly(ctx context.Context, exchange string, tickers []s
 			closesCol = append(closesCol, row.Close)
 			volumesCol = append(volumesCol, int64(row.Volume))
 		}
-		updated++
+		tickersWithRows[r.ticker] = struct{}{}
 	}
 
 	if len(tickersCol) == 0 {
-		return updated, failed
+		return 0, failed, nil
 	}
 
-	// Bulk upsert in chunks to avoid huge single query
+	// Bulk upsert in chunks to avoid huge single query. If any chunk fails, no
+	// hourly data can be reliably counted as written: report the tickers that
+	// had data as failed and surface the error so the job is recorded as failed
+	// (reportError), rather than a false "N updated, 0 failed" success.
 	for i := 0; i < len(tickersCol); i += hourlyUpsertChunk {
 		end := i + hourlyUpsertChunk
 		if end > len(tickersCol) {
@@ -577,10 +592,10 @@ func (u *Updater) updateHourly(ctx context.Context, exchange string, tickers []s
 			Column6: closesCol[i:end],
 			Column7: volumesCol[i:end],
 		}
-		if err := u.queries.BulkUpsertHourlyPrices(ctx, arg); err != nil {
-			u.logger.Warn("BulkUpsertHourlyPrices failed", "offset", i, "count", end-i, "error", err)
-			return updated, failed
+		if uerr := u.queries.BulkUpsertHourlyPrices(ctx, arg); uerr != nil {
+			u.logger.Error("BulkUpsertHourlyPrices failed", "offset", i, "count", end-i, "error", uerr)
+			return 0, failed + len(tickersWithRows), fmt.Errorf("bulk upsert hourly prices: %w", uerr)
 		}
 	}
-	return updated, failed
+	return len(tickersWithRows), failed, nil
 }

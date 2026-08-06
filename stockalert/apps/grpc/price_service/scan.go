@@ -136,6 +136,12 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 	var wg sync.WaitGroup
 
 	for _, ticker := range tickers {
+		// Stop scheduling more work once the client has gone away (this can be a
+		// scan of up to scanMaxTickersCap tickers; without this the loop keeps
+		// spawning workers long after the caller cancelled).
+		if ctx.Err() != nil {
+			break
+		}
 		ticker := ticker
 		wg.Add(1)
 		sem <- struct{}{}
@@ -144,6 +150,10 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 				<-sem
 				wg.Done()
 			}()
+
+			if ctx.Err() != nil {
+				return
+			}
 
 			mu.Lock()
 			if len(matches) >= scanMaxTotalMatches {

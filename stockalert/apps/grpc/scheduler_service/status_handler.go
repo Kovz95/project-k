@@ -192,6 +192,23 @@ func (s *Server) GetSchedulerStatus(ctx context.Context, _ *schedulerv1.GetSched
 		resp.ActiveWorkers = int32(active)
 		// queue_paused stays an aggregate: true only when ALL cadences are paused.
 		resp.QueuePaused = pausedCount == len(queues)
+
+		// Derive the top-level status from real-time asynq signals rather than the
+		// stored status string. That string is written per-job to a single shared
+		// app_document, so under worker concurrency it is clobbered and stale — it
+		// could otherwise read "running" forever (UpdateSuccess also wrote
+		// "running"), or stay "error" after one exchange failed until another job
+		// happened to overwrite it. The asynq active/paused counts reflect what is
+		// actually happening now. last_run / last_error below still carry the
+		// stored detail for context.
+		switch {
+		case active > 0:
+			resp.Status = "running"
+		case resp.QueuePaused:
+			resp.Status = "paused"
+		default:
+			resp.Status = "idle"
+		}
 		resp.QueueBreakdown = &schedulerv1.QueueBreakdown{
 			Pending:   int32(pending),
 			Scheduled: int32(scheduled),

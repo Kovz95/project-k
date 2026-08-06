@@ -11,6 +11,7 @@ import {
   clearAuditData,
 } from "@/actions/audit-actions";
 import type { AuditLogParams } from "@/actions/audit-actions";
+import { DASHBOARD_KEY } from "@/lib/hooks/useDashboard";
 
 export const AUDIT_KEY = ["audit"] as const;
 
@@ -63,6 +64,9 @@ export function useClearAuditData() {
     mutationFn: clearAuditData,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: AUDIT_KEY });
+      // Dashboard KPIs/activity chart derive from the same audit data, so
+      // refresh them too after a clear.
+      queryClient.invalidateQueries({ queryKey: DASHBOARD_KEY });
     },
   });
 }

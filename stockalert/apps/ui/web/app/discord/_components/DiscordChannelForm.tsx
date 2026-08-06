@@ -23,6 +23,15 @@ export function DiscordChannelForm({
 }) {
   // Pre-fill with the currently-configured webhook URL so it's visible/editable.
   const [webhookUrl, setWebhookUrl] = useState(channel.webhookUrl ?? "");
+  // Resync local state when the prop changes (e.g. after "Copy Base Webhooks"),
+  // without clobbering a value the user is actively editing. Uses React's
+  // "adjust state during render" pattern (tracking the last synced prop value)
+  // rather than an effect, so there's no cascading-render round-trip.
+  const [lastSynced, setLastSynced] = useState(channel.webhookUrl ?? "");
+  if (channel.webhookUrl !== lastSynced) {
+    setWebhookUrl(channel.webhookUrl ?? "");
+    setLastSynced(channel.webhookUrl ?? "");
+  }
 
   async function handleSave() {
     if (!webhookUrl.trim()) {

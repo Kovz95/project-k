@@ -64,6 +64,15 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 	}
 	log.Printf("[evaluate] %s/%s evaluating %d alerts", exchange, timeframe, len(alerts))
 
+	// Serialize the evaluation itself: the Checker's deferred audit/trigger
+	// buffers and the shared Accumulator are process-global, so overlapping
+	// evaluations would corrupt each other. The deferred FlushAll guarantees
+	// this eval's embeds are always sent (even on error) and never left in the
+	// accumulator to be flushed — misattributed — by a later evaluation.
+	s.evalMu.Lock()
+	defer s.evalMu.Unlock()
+	defer s.accum.FlushAll()
+
 	// 3. Pre-warm alert checker cache
 	since := sinceDate(timeframe)
 	if err := s.checker.PreWarmCache(ctx, alerts, timeframe, since); err != nil {
@@ -71,9 +80,7 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 	}
 
 	// 4. Evaluate alerts; accumulate Discord embeds for triggered ones
-	var triggered int32
 	onTriggered := func(a db.Alert, result alert.CheckResult) {
-		triggered++
 		ticker := primaryTicker(&a)
 		webhookURL := s.router.ResolveWebhookURL(
 			ticker,
@@ -107,8 +114,7 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 		}, nil
 	}
 
-	// 5. Flush Discord notifications
-	s.accum.FlushAll()
+	// Discord notifications are flushed by the deferred FlushAll above.
 
 	dur := time.Since(start).Seconds()
 	log.Printf("[evaluate] %s/%s complete in %.1fs: %d/%d triggered",

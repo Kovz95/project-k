@@ -568,6 +568,23 @@ export default function ScannerPage() {
     }));
   }, [portfolios]);
 
+  if (metaError) {
+    return (
+      <div className="p-6 space-y-6">
+        <div>
+          <h1 className="text-2xl font-bold">Market Scanner</h1>
+        </div>
+        <div className="rounded-lg border border-destructive/50 bg-destructive/10 px-4 py-3 text-destructive text-sm">
+          <p className="font-medium">Failed to load stock data.</p>
+          <p className="mt-1 opacity-90">{metaError.message}</p>
+          <p className="mt-2 text-xs opacity-75">
+            Ensure the price service is running (GRPC_ENDPOINT) and the stock_metadata table is populated.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   if (metaLoading || !metadata) {
     return (
       <div className="p-6 space-y-6">
@@ -585,13 +602,6 @@ export default function ScannerPage() {
           Scan symbols that meet your technical conditions. Use filters to narrow the universe, then run the scan.
         </p>
       </div>
-
-      {metaError && (
-        <div className="rounded-lg border border-destructive/50 bg-destructive/10 px-4 py-3 text-destructive text-sm">
-          <p className="font-medium">Failed to load stock data.</p>
-          <p className="mt-1 opacity-90">{metaError.message}</p>
-        </div>
-      )}
 
       <div className="grid gap-6 lg:grid-cols-[280px_1fr]">
         <aside className="space-y-4">

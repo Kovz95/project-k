@@ -127,7 +127,10 @@ func (s *Server) GetTriggerCountByDay(ctx context.Context, req *alertv1.GetTrigg
 	if days > 90 {
 		days = 90
 	}
-	cutoff := time.Now().UTC().AddDate(0, 0, -int(days))
+	// Window is the last `days` calendar days INCLUDING today, so cutoff is
+	// (days-1) days back at UTC midnight. The fill loop below emits exactly
+	// `days` points ending on today; a plain -days cutoff dropped today.
+	cutoff := time.Now().UTC().AddDate(0, 0, -(int(days) - 1))
 	cutoff = time.Date(cutoff.Year(), cutoff.Month(), cutoff.Day(), 0, 0, 0, 0, time.UTC)
 
 	conn, err := s.pool.Acquire(ctx)
@@ -620,23 +623,43 @@ func (s *Server) GetFailedPriceData(ctx context.Context, req *alertv1.GetFailedP
 		return nil, status.Errorf(codes.Internal, "failed rows: %v", err)
 	}
 
-	// Asset type from stock_metadata (symbol = ticker or symbol = ticker || '-US')
-	assetTypeQuery := `
-		SELECT COALESCE(sm.asset_type, 'Unknown')
-		FROM stock_metadata sm
-		WHERE sm.symbol = $1 OR sm.symbol = $2
-		LIMIT 1
-	`
+	// Asset type from stock_metadata (symbol = ticker or symbol = ticker || '-US').
+	// Prefetch every failed ticker's asset type in a single query to avoid an
+	// N+1 round trip per failed (alert,ticker) group over the reporting window.
+	tickerSet := make(map[string]struct{}, len(failedRows))
+	for _, r := range failedRows {
+		tickerSet[r.ticker] = struct{}{}
+	}
+	symbols := make([]string, 0, len(tickerSet)*2)
+	for t := range tickerSet {
+		symbols = append(symbols, t, t+"-US")
+	}
+	assetTypeBySymbol := make(map[string]string, len(symbols))
+	if len(symbols) > 0 {
+		atRows, err := conn.Query(ctx,
+			`SELECT symbol, COALESCE(asset_type, 'Unknown') FROM stock_metadata WHERE symbol = ANY($1)`,
+			symbols)
+		if err == nil {
+			for atRows.Next() {
+				var sym, at string
+				if scanErr := atRows.Scan(&sym, &at); scanErr == nil {
+					if at == "" {
+						at = "Unknown"
+					}
+					assetTypeBySymbol[sym] = at
+				}
+			}
+			atRows.Close()
+		}
+	}
 	getAssetType := func(ticker string) string {
-		var at string
-		err := conn.QueryRow(ctx, assetTypeQuery, ticker, ticker+"-US").Scan(&at)
-		if err == pgx.ErrNoRows || err != nil {
-			return "Unknown"
+		if at, ok := assetTypeBySymbol[ticker]; ok {
+			return at
 		}
-		if at == "" {
-			return "Unknown"
+		if at, ok := assetTypeBySymbol[ticker+"-US"]; ok {
+			return at
 		}
-		return at
+		return "Unknown"
 	}
 
 	var outRows []*alertv1.FailedAlertRow

@@ -178,17 +178,24 @@ func (n *Notifier) parseRetryAfter(resp *http.Response) time.Duration {
 	return 2 * time.Second
 }
 
-// rateLimit blocks until enough time has passed since the last send
-// to the given webhook URL.
+// rateLimit blocks until enough time has passed since the last send to the
+// given webhook URL. The MinInterval throttle is per-webhook: the lock is held
+// only to reserve this call's send slot (stored as the reserved send time), and
+// the actual Sleep happens after the lock is released — so a slow/queued send to
+// one webhook does not stall sends to every other webhook. Concurrent sends to
+// the SAME webhook still chain MinInterval apart via the reserved slot.
 func (n *Notifier) rateLimit(webhookURL string) {
 	n.mu.Lock()
-	defer n.mu.Unlock()
-
+	earliest := time.Now()
 	if last, ok := n.lastSend[webhookURL]; ok {
-		elapsed := time.Since(last)
-		if elapsed < n.MinInterval {
-			time.Sleep(n.MinInterval - elapsed)
+		if nextAllowed := last.Add(n.MinInterval); nextAllowed.After(earliest) {
+			earliest = nextAllowed
 		}
 	}
-	n.lastSend[webhookURL] = time.Now()
+	n.lastSend[webhookURL] = earliest
+	n.mu.Unlock()
+
+	if d := time.Until(earliest); d > 0 {
+		time.Sleep(d)
+	}
 }

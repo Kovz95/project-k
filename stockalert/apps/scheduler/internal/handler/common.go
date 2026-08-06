@@ -122,6 +122,19 @@ func (c *Common) Execute(ctx context.Context, exchange, timeframe string, status
 	start := runTime
 	logger := c.Logger.With("exchange", exchange, "timeframe", timeframe)
 
+	// Apply the configured per-job timeout (SCHEDULER_JOB_TIMEOUT) when the task
+	// carries no deadline of its own. Daily/weekly/monthly enqueues set
+	// asynq.Timeout, but hourly enqueues do not — so without this the config was
+	// dead for hourly. Only add a bound where none exists; never shorten an
+	// existing (asynq) deadline.
+	if c.JobTimeout > 0 {
+		if _, ok := ctx.Deadline(); !ok {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, c.JobTimeout)
+			defer cancel()
+		}
+	}
+
 	// Hourly: skip if exchange is closed.
 	// This is an expected, routine outcome — an hourly task is enqueued while the
 	// market is open but can run (candle close + offset) just after the session
@@ -239,6 +252,10 @@ func (c *Common) Execute(ctx context.Context, exchange, timeframe string, status
 	stats, err := c.Checker.CheckAlerts(ctx, alerts, timeframe, onTriggered)
 	if err != nil {
 		logger.Error("check alerts failed", "error", err)
+		// Flush any embeds already accumulated for alerts that triggered before
+		// the failure, so they are actually sent by THIS job rather than left in
+		// the shared accumulator to be flushed (misattributed) by a later job.
+		c.Accum.FlushAll()
 		c.reportError(ctx, runTime, exchange, timeframe, err, statusNotifier)
 		return nil, nil, err
 	}

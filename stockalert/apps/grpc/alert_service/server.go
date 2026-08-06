@@ -1,6 +1,8 @@
 package main
 
 import (
+	"sync"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"stockalert/alert"
@@ -16,6 +18,12 @@ type Server struct {
 	router  *discord.Router
 	accum   *discord.Accumulator
 	updater *priceUpdater
+	// evalMu serializes EvaluateExchange. The Checker's deferred audit/trigger
+	// buffers and the shared Discord Accumulator are process-global mutable
+	// state, so overlapping evaluations would corrupt each other's audits and
+	// cross-send embeds. Evaluations are manual and infrequent, so a mutex is
+	// the simplest correct guard.
+	evalMu sync.Mutex
 }
 
 // NewServer creates a new AlertService server.

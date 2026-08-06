@@ -177,7 +177,7 @@ function AlertHistoryContent() {
   const tickerToShow = selectedTicker || (searchResults?.length === 1 ? searchResults[0].ticker : null);
   const { data: historyRows, isLoading: historyLoading } = useTriggerHistoryByTicker(
     tickerToShow ?? "",
-    { includeAllEvaluations: showAllEvaluations, limit: 100, daysBack: 0 }
+    { includeAllEvaluations: showAllEvaluations, limit: 500, daysBack }
   );
   const { data: portfolios } = usePortfolios();
   const { data: allAlerts, isLoading: alertsLoading } = useAlertsForHistory();
@@ -322,7 +322,12 @@ function AlertHistoryContent() {
               <Input
                 placeholder="e.g. AAPL or Apple"
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  // Clear any previously-selected ticker so a stale card/history
+                  // doesn't linger while the user types a new search.
+                  setSelectedTicker(null);
+                }}
                 onKeyDown={(e) => e.key === "Enter" && handleSearch()}
               />
             </div>

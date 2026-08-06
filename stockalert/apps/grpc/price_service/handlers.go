@@ -15,6 +15,11 @@ import (
 	pricev1 "stockalert/gen/go/price/v1"
 )
 
+// updatePricesHeartbeat is how often UpdatePrices emits a keepalive progress
+// frame while a single exchange is still updating, to keep the gRPC-Web stream
+// under Envoy's 600s route timeout.
+const updatePricesHeartbeat = 20 * time.Second
+
 func (s *Server) GetStockMetadataMap(ctx context.Context, req *pricev1.GetStockMetadataMapRequest) (*pricev1.GetStockMetadataMapResponse, error) {
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
@@ -669,7 +674,44 @@ func (s *Server) UpdatePrices(req *pricev1.UpdatePricesRequest, stream grpc.Serv
 		tickers := exchangeToTickers[exchange]
 		excLog := log.With("exchange", exchange, "exchange_index", i+1, "exchange_total", total, "ticker_count", len(tickers))
 		excLog.Info("UpdatePrices processing exchange")
-		updated, failed, errUpdate := s.updater.updateForTickers(ctx, q, exchange, tf, tickers)
+
+		// Run the (potentially long) per-exchange update in a goroutine so the
+		// main goroutine can emit keepalive progress frames. A large exchange can
+		// otherwise produce no stream traffic for minutes and trip Envoy's 600s
+		// route timeout. Only this main goroutine ever calls stream.Send (gRPC
+		// streams are not safe for concurrent Send); the worker goroutine never
+		// touches the stream.
+		var updated, failed int
+		var errUpdate error
+		done := make(chan struct{})
+		go func() {
+			updated, failed, errUpdate = s.updater.updateForTickers(ctx, q, exchange, tf, tickers)
+			close(done)
+		}()
+		heartbeat := time.NewTicker(updatePricesHeartbeat)
+	waitExchange:
+		for {
+			select {
+			case <-done:
+				heartbeat.Stop()
+				break waitExchange
+			case <-ctx.Done():
+				heartbeat.Stop()
+				<-done // let the worker observe ctx cancellation and exit
+				return ctx.Err()
+			case <-heartbeat.C:
+				// Keepalive: carries exchange position but no completion counts.
+				if err := stream.Send(&pricev1.UpdatePricesProgress{
+					Exchange:      exchange,
+					ExchangeIndex: int32(i + 1),
+					ExchangeTotal: total,
+				}); err != nil {
+					heartbeat.Stop()
+					<-done
+					return err
+				}
+			}
+		}
 		if errUpdate != nil {
 			excLog.Error("UpdatePrices exchange failed", "error", errUpdate)
 			_ = stream.Send(&pricev1.UpdatePricesProgress{

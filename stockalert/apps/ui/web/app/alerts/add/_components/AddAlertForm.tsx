@@ -914,6 +914,17 @@ export function AddAlertForm() {
       }
     }
 
+    // Standard (non-mixed, non-ratio) alerts must have at least one condition.
+    if (!isRatio && !enableMixedTimeframe) {
+      const conditions = store.get(addAlertConditionsAtom);
+      const combinationLogic = store.get(addAlertCombinationLogicAtom);
+      const conditionsStruct = buildConditionsStruct(conditions, combinationLogic);
+      if (Object.keys(conditionsStruct).length === 0) {
+        toast.error("Add at least one condition before creating the alert.");
+        return;
+      }
+    }
+
     const shared = buildSharedPayload();
 
     if (applyToFiltered && !isRatio) {

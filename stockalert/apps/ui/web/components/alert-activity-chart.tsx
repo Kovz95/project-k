@@ -38,6 +38,12 @@ const chartConfig = {
   },
 } satisfies ChartConfig;
 
+/** Parse a date-only "YYYY-MM-DD" string as a LOCAL calendar day (not UTC midnight). */
+function parseLocalDay(s: string): Date {
+  const [y, m, d] = s.slice(0, 10).split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
 export function AlertActivityChart() {
   const isMobile = useIsMobile();
   const [timeRange, setTimeRange] = React.useState<"7d" | "30d" | "90d">("30d");
@@ -151,7 +157,7 @@ export function AlertActivityChart() {
                 tickMargin={8}
                 minTickGap={32}
                 tickFormatter={(value) => {
-                  const date = new Date(value);
+                  const date = parseLocalDay(String(value));
                   return date.toLocaleDateString("en-US", {
                     month: "short",
                     day: "numeric",
@@ -163,7 +169,7 @@ export function AlertActivityChart() {
                 content={
                   <ChartTooltipContent
                     labelFormatter={(value) =>
-                      new Date(value).toLocaleDateString("en-US", {
+                      parseLocalDay(String(value)).toLocaleDateString("en-US", {
                         month: "short",
                         day: "numeric",
                       })

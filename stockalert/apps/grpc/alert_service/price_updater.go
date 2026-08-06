@@ -365,7 +365,7 @@ func resampleDailyToWeekly(rows []dailyRow) []weeklyBar {
 			if r.High > b.high {
 				b.high = r.High
 			}
-			if r.Low < b.low || b.low == 0 {
+			if r.Low < b.low {
 				b.low = r.Low
 			}
 			b.close = r.Close
@@ -428,7 +428,7 @@ func resampleDailyToMonthly(rows []dailyRow) []monthlyBar {
 			if r.High > b.high {
 				b.high = r.High
 			}
-			if r.Low < b.low || b.low == 0 {
+			if r.Low < b.low {
 				b.low = r.Low
 			}
 			b.close = r.Close
