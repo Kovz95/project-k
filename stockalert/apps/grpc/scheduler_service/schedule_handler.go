@@ -90,20 +90,40 @@ func (s *Server) GetExchangeSchedule(ctx context.Context, req *schedulerv1.GetEx
 		} else {
 			row.StocksPriced = -1 // no run recorded yet → UI shows "—"
 		}
-		// Last-run fallback: alert_audits only records a row when alerts are
-		// actually evaluated, so timeframes with no configured alerts (commonly
-		// hourly) would show "Never run" even though the price job ran. The
-		// per-exchange price_run document carries a completed_at written on every
-		// successful run, so use it when there's no audit-based last run.
-		if row.LastRunStart == "" {
-			if t, ok := priceRunTimes[row.Symbol]; ok {
-				row.LastRunStart = t.UTC().Format(time.RFC3339)
-				row.LastRunDate = t.UTC().Format("2006-01-02")
-			}
+		// Last-run source: alert_audits only records a row when alerts are
+		// actually evaluated, and returns the latest day that exists however old,
+		// so a stale (or, for zero-alert timeframes, absent) audit row would
+		// freeze this column. The per-exchange price_run document carries a
+		// completed_at written on every successful run — prefer it whenever it's
+		// newer than, or fills in for, the audit-based value.
+		if t, ok := priceRunTimes[row.Symbol]; ok && lastRunFromPriceRun(row.LastRunStart, t) {
+			row.LastRunStart = t.UTC().Format(time.RFC3339)
+			row.LastRunDate = t.UTC().Format("2006-01-02")
 		}
 	}
 
 	return &schedulerv1.GetExchangeScheduleResponse{Rows: rows}, nil
+}
+
+// lastRunFromPriceRun reports whether the price_run completed_at time should
+// replace the alert_audits-derived last-run value on a schedule row. The
+// price_run document is written on every successful job; alert_audits only
+// records a row when alerts are evaluated and returns the latest existing day
+// however old — so a fresh price_run must win over (or fill in for) a
+// stale/absent/unparseable audit value. auditStart is the row's current
+// LastRunStart (RFC3339, possibly empty); priceRun is the price_run completed_at.
+func lastRunFromPriceRun(auditStart string, priceRun time.Time) bool {
+	if priceRun.IsZero() {
+		return false
+	}
+	if auditStart == "" {
+		return true
+	}
+	auditT, err := time.Parse(time.RFC3339, auditStart)
+	if err != nil {
+		return true
+	}
+	return priceRun.After(auditT)
 }
 
 // timeframeQueryVariants returns the alerts.timeframe string variants that map to
@@ -495,8 +515,25 @@ func fetchLastRuns(ctx context.Context, pool *pgxpool.Pool, exchanges []string, 
 	results := make(map[string]lastRunInfo)
 	logger := slog.Default()
 
+	// Alerts — and therefore the alert_audits.exchange values they write — may be
+	// stored under either the calendar symbol or the exchange display name (the
+	// worker loads alerts by both; see apps/scheduler/internal/handler/common.go).
+	// Query both spellings and fold each audit row back to its canonical calendar
+	// symbol so display-name audit rows are not silently dropped by a
+	// symbol-only filter.
+	queryExchanges := make([]string, 0, len(exchanges)*2)
+	canonical := make(map[string]string, len(exchanges)*2)
+	for _, sym := range exchanges {
+		queryExchanges = append(queryExchanges, sym)
+		canonical[sym] = sym
+		if sched, ok := calendar.ExchangeSchedules[sym]; ok && sched.Name != "" && sched.Name != sym {
+			queryExchanges = append(queryExchanges, sched.Name)
+			canonical[sched.Name] = sym
+		}
+	}
+
 	logger.Debug("fetchLastRuns: querying alert_audits",
-		"exchange_count", len(exchanges),
+		"exchange_count", len(queryExchanges),
 		"timeframe", timeframe,
 	)
 
@@ -521,7 +558,7 @@ func fetchLastRuns(ctx context.Context, pool *pgxpool.Pool, exchanges []string, 
 		SELECT exchange, day, start_ts, end_ts
 		FROM latest`
 
-	rows, err := pool.Query(ctx, query, exchanges, timeframe)
+	rows, err := pool.Query(ctx, query, queryExchanges, timeframe)
 	if err != nil {
 		logger.Error("fetchLastRuns: query failed",
 			"timeframe", timeframe,
@@ -541,16 +578,28 @@ func fetchLastRuns(ctx context.Context, pool *pgxpool.Pool, exchanges []string, 
 			scanErrors++
 			continue
 		}
-		results[exchange] = lastRunInfo{
+		sym := canonical[exchange]
+		if sym == "" {
+			sym = exchange
+		}
+		info := lastRunInfo{
 			day:   day.Format("2006-01-02"),
 			start: startTS.UTC().Format(time.RFC3339),
 			end:   endTS.UTC().Format(time.RFC3339),
 		}
+		// Both the symbol and the display name may have audit rows for the same
+		// exchange; keep the more recent one (start_ts is a fixed-width UTC
+		// RFC3339 string, so a lexicographic compare orders chronologically).
+		if existing, ok := results[sym]; ok && existing.start >= info.start {
+			continue
+		}
+		results[sym] = info
 		logger.Debug("fetchLastRuns: row scanned",
 			"exchange", exchange,
-			"day", day.Format("2006-01-02"),
-			"start", startTS.UTC().Format(time.RFC3339),
-			"end", endTS.UTC().Format(time.RFC3339),
+			"canonical", sym,
+			"day", info.day,
+			"start", info.start,
+			"end", info.end,
 		)
 	}
 
