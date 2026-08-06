@@ -43,15 +43,18 @@ function TriggerHistoryList({
   showAll: boolean;
   daysBack: number;
 }) {
+  // Capture "now" once at mount so render stays pure (no Date.now() in render);
+  // the relative day filters are computed against page-load time.
+  const [nowMs] = useState(() => Date.now());
   const displayRows = useMemo(() => {
     const filtered = rows.filter((r) => {
       if (daysBack <= 0) return true;
       const ts = r.timestamp ? new Date(r.timestamp).getTime() : 0;
-      const cutoff = Date.now() - daysBack * 24 * 60 * 60 * 1000;
+      const cutoff = nowMs - daysBack * 24 * 60 * 60 * 1000;
       return ts >= cutoff;
     });
     return showAll ? filtered.slice(0, 50) : filtered.filter((r) => r.alertTriggered).slice(0, 20);
-  }, [rows, showAll, daysBack]);
+  }, [rows, showAll, daysBack, nowMs]);
 
   const triggerCount = useMemo(
     () => rows.filter((r) => r.alertTriggered).length,
@@ -70,7 +73,7 @@ function TriggerHistoryList({
     return dates.length ? new Date(Math.max(...dates)) : null;
   }, [rows]);
   const daysSinceLastTrigger = lastTrigger
-    ? Math.floor((Date.now() - lastTrigger.getTime()) / (24 * 60 * 60 * 1000))
+    ? Math.floor((nowMs - lastTrigger.getTime()) / (24 * 60 * 60 * 1000))
     : null;
 
   return (
@@ -162,10 +165,16 @@ function AlertHistoryContent() {
 
   useEffect(() => {
     if (urlTab === "search" && urlTicker) {
+      // Intentional external-sync effect: mirror the URL params into editable
+      // local state on mount and whenever the URL changes (e.g. opening another
+      // ticker's history while already on this page). The cascading render this
+      // rule warns about is expected and harmless here.
+      /* eslint-disable react-hooks/set-state-in-effect */
       setActiveTab("search");
       setSearchTerm(urlTicker);
       setSelectedTicker(urlTicker);
       setHasSearched(true);
+      /* eslint-enable react-hooks/set-state-in-effect */
     }
   }, [urlTab, urlTicker]);
 

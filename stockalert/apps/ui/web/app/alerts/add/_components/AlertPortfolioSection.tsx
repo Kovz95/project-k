@@ -55,7 +55,7 @@ export function AlertPortfolioSection() {
               }
             />
           </ComboboxChips>
-          <ComboboxContent anchor={anchor.current}>
+          <ComboboxContent anchor={anchor}>
             <ComboboxList>
               {portfolioList.map((p) => (
                 <ComboboxItem key={p.portfolioId} value={p.portfolioId}>

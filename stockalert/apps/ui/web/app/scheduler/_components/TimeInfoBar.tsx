@@ -39,9 +39,14 @@ export function TimeInfoBar() {
   const [now, setNow] = useState<Date | null>(null);
 
   useEffect(() => {
-    setNow(getEasternTime());
+    // Populate immediately on the next frame (not synchronously in the effect
+    // body, which would trigger a cascading render), then tick every second.
+    const raf = requestAnimationFrame(() => setNow(getEasternTime()));
     const interval = setInterval(() => setNow(getEasternTime()), 1000);
-    return () => clearInterval(interval);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearInterval(interval);
+    };
   }, []);
 
   const dst = now ? isDST() : null;
