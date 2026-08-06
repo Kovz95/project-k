@@ -6,30 +6,24 @@ import (
 	"github.com/markcheno/go-talib"
 )
 
-// maSlopeCurveParams holds shared parameters for all ma_slope_curve_* indicators.
-type maSlopeCurveParams struct {
-	maLen        int
-	maType       string
-	slopeLB      int
-	smoothType   string
-	smoothLen    int
-	normMode     string
-	atrLen       int
-	slopeThr     float64
-	curveThr     float64
-}
-
-func parseMaSlopeCurveParams(params map[string]interface{}) maSlopeCurveParams {
-	return maSlopeCurveParams{
-		maLen:      paramInt(params, "ma_len", paramInt(params, "timeperiod", 200)),
-		maType:     paramString(params, "ma_type", "HMA"),
-		slopeLB:    paramInt(params, "slope_lookback", 3),
-		smoothType: paramString(params, "smooth_type", "EMA"),
-		smoothLen:  paramInt(params, "smooth_len", 2),
-		normMode:   paramString(params, "norm_mode", "ATR"),
-		atrLen:     paramInt(params, "atr_len", 14),
-		slopeThr:   math.Abs(paramFloat(params, "slope_thr", 0)),
-		curveThr:   math.Abs(paramFloat(params, "curve_thr", 0)),
+// parseMaSlopeConfig resolves the ma_slope_curve_* parameters into the engine
+// config. Keys are snake_case; defaults follow the spec (§2). `period` also
+// accepts the legacy `ma_len` key, and `normalization` accepts `norm_mode`.
+func parseMaSlopeConfig(params map[string]interface{}) maSlopeConfig {
+	return maSlopeConfig{
+		maType:          paramString(params, "ma_type", "EMA"),
+		period:          paramInt(params, "period", paramInt(params, "ma_len", 50)),
+		slopeLookback:   paramInt(params, "slope_lookback", 3),
+		measure:         paramString(params, "measure", "diff"),
+		normalization:   paramString(params, "normalization", paramString(params, "norm_mode", "ma")),
+		thresholdMode:   paramString(params, "threshold_mode", "mad"),
+		thresholdK:      paramFloat(params, "threshold_k", 0.3),
+		tCrit:           paramFloat(params, "t_crit", 2),
+		confirmBars:     paramInt(params, "confirm_bars", 1),
+		minBarsBetween:  paramInt(params, "min_bars_between", 5),
+		detectCurvature: paramBool(params, "detect_curvature", true),
+		trendFilter:     paramString(params, "trend_filter", "off"),
+		atrLen:          paramInt(params, "atr_len", 14),
 	}
 }
 
@@ -233,123 +227,70 @@ func nanAwareRMA(x []float64, length int) []float64 {
 	return out
 }
 
-// maSlopeCurveCalc computes MA, normalized slope, normalized curvature, and signal pulses.
-// All slices have length n = len(close). Leading NaNs where not enough data.
+// maSlopeCurveCalc runs the numerically-precise engine (ma_slope_engine.go) and
+// maps its output onto the nine ma_slope_curve_* series.
+//
+//   - ma / slope / curve  → the engine's ma, normalized slope, curvature.
+//   - turnUp / turnDn      → 1.0 at bars with a confirmed SLOPE up/down event.
+//   - bendUp / bendDn      → 1.0 at bars with a CURVATURE up/down event.
+//   - earlyUp / earlyDn    → alias of bendUp/bendDn (curvature flips ARE the
+//     early accel/decel warnings per the spec); kept so stored alerts referring
+//     to the early_* signals keep resolving.
+//
+// Pulse series are NaN through warmup (bars before warmupIdx) and 0.0 elsewhere,
+// with 1.0 stamped on event bars.
 func maSlopeCurveCalc(data *OHLCV, params map[string]interface{}) (
 	ma, slope, curve []float64,
 	turnUp, turnDn, bendUp, bendDn, earlyUp, earlyDn []float64,
 ) {
-	p := parseMaSlopeCurveParams(params)
+	cfg := parseMaSlopeConfig(params)
 	src := resolveInput(data, params)
+	res := computeMaSlopeSeries(src, data.High, data.Low, cfg)
 	n := len(src)
-	ma = make([]float64, n)
-	slope = make([]float64, n)
-	curve = make([]float64, n)
-	turnUp = make([]float64, n)
-	turnDn = make([]float64, n)
-	bendUp = make([]float64, n)
-	bendDn = make([]float64, n)
-	earlyUp = make([]float64, n)
-	earlyDn = make([]float64, n)
 
-	for i := 0; i < n; i++ {
-		ma[i] = math.NaN()
-		slope[i] = math.NaN()
-		curve[i] = math.NaN()
-	}
+	ma = res.ma
+	slope = res.slope
+	curve = res.curvature
 
-	m := fMa(src, p.maType, p.maLen)
-	slopeRaw := make([]float64, n)
-	for i := range slopeRaw {
-		slopeRaw[i] = math.NaN()
-	}
-	for i := p.slopeLB; i < n; i++ {
-		diff := m[i] - m[i-p.slopeLB]
-		if math.IsNaN(diff) {
+	turnUp = pulseBase(n, res.warmupIdx)
+	turnDn = pulseBase(n, res.warmupIdx)
+	bendUp = pulseBase(n, res.warmupIdx)
+	bendDn = pulseBase(n, res.warmupIdx)
+	earlyUp = pulseBase(n, res.warmupIdx)
+	earlyDn = pulseBase(n, res.warmupIdx)
+
+	for _, e := range res.events {
+		if e.Idx < 0 || e.Idx >= n {
 			continue
 		}
-		slopeRaw[i] = diff / float64(p.slopeLB)
-	}
-	slopeSm := fSmooth(slopeRaw, p.smoothType, p.smoothLen)
-
-	curveRaw := make([]float64, n)
-	for i := range curveRaw {
-		curveRaw[i] = math.NaN()
-	}
-	for i := 1; i < n; i++ {
-		if math.IsNaN(slopeSm[i]) || math.IsNaN(slopeSm[i-1]) {
-			continue
-		}
-		curveRaw[i] = slopeSm[i] - slopeSm[i-1]
-	}
-	curveSm := fSmooth(curveRaw, p.smoothType, p.smoothLen)
-
-	var atr []float64
-	if p.normMode == "ATR" {
-		atr = talib.Atr(data.High, data.Low, data.Close, p.atrLen)
-	}
-
-	for i := 0; i < n; i++ {
-		ma[i] = m[i]
-		sN := slopeSm[i]
-		cN := curveSm[i]
-		if p.normMode == "ATR" && i < len(atr) && atr[i] > 0 && !math.IsNaN(atr[i]) {
-			sN = slopeSm[i] / atr[i]
-			cN = curveSm[i] / atr[i]
-		} else if p.normMode == "Percent" && i < len(m) && m[i] != 0 && !math.IsNaN(m[i]) {
-			sN = (slopeSm[i] / m[i]) * 100
-			cN = (curveSm[i] / m[i]) * 100
-		}
-		slope[i] = sN
-		curve[i] = cN
-
-		sThr := p.slopeThr
-		cThr := p.curveThr
-		if cThr == 0 {
-			cThr = 1e-10
-		}
-		if sThr == 0 {
-			sThr = 1e-10
-		}
-
-		// One-bar pulses
-		turnUp[i] = 0
-		turnDn[i] = 0
-		bendUp[i] = 0
-		bendDn[i] = 0
-		earlyUp[i] = 0
-		earlyDn[i] = 0
-		if i == 0 {
-			continue
-		}
-		prevS := slope[i-1]
-		prevC := curve[i-1]
-		if math.IsNaN(prevS) {
-			prevS = sN
-		}
-		if math.IsNaN(prevC) {
-			prevC = cN
-		}
-		if !math.IsNaN(sN) && sN > sThr && prevS <= sThr {
-			turnUp[i] = 1
-		}
-		if !math.IsNaN(sN) && sN < -sThr && prevS >= -sThr {
-			turnDn[i] = 1
-		}
-		if !math.IsNaN(cN) && cN > cThr && prevC <= cThr {
-			bendUp[i] = 1
-			if !math.IsNaN(sN) && sN <= sThr {
-				earlyUp[i] = 1
-			}
-		}
-		if !math.IsNaN(cN) && cN < -cThr && prevC >= -cThr {
-			bendDn[i] = 1
-			if !math.IsNaN(sN) && sN >= -sThr {
-				earlyDn[i] = 1
-			}
+		switch {
+		case e.Kind == "slope" && e.Dir == "up":
+			turnUp[e.Idx] = 1
+		case e.Kind == "slope" && e.Dir == "down":
+			turnDn[e.Idx] = 1
+		case e.Kind == "curvature" && e.Dir == "up":
+			bendUp[e.Idx] = 1
+			earlyUp[e.Idx] = 1
+		case e.Kind == "curvature" && e.Dir == "down":
+			bendDn[e.Idx] = 1
+			earlyDn[e.Idx] = 1
 		}
 	}
 	return ma, slope, curve, turnUp, turnDn, bendUp, bendDn, earlyUp, earlyDn
+}
+
+// pulseBase returns a length-n series that is NaN for bars before warmupIdx
+// (or everywhere when warmupIdx < 0, i.e. no valid slope) and 0.0 otherwise.
+func pulseBase(n, warmupIdx int) []float64 {
+	out := make([]float64, n)
+	for i := 0; i < n; i++ {
+		if warmupIdx < 0 || i < warmupIdx {
+			out[i] = math.NaN()
+		} else {
+			out[i] = 0
+		}
+	}
+	return out
 }
 
 // MaSlopeCurveMA returns the MA line. Params: ma_len/timeperiod, ma_type, input, slope_lookback, smooth_type, smooth_len, norm_mode, atr_len, slope_thr, curve_thr.

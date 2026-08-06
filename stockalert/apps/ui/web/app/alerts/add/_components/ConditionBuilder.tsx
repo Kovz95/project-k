@@ -63,16 +63,15 @@ const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "volume", type: "volume_above_average", label: "Volume Above Average", categoryLabel: "Volume" },
   { category: "volume", type: "volume_spike",         label: "Volume Spike",         categoryLabel: "Volume" },
   // MA Slope + Curvature
-  { category: "ma_slope_curve", type: "slope_positive",  label: "Slope Positive",           categoryLabel: "MA Slope" },
-  { category: "ma_slope_curve", type: "slope_negative",  label: "Slope Negative",           categoryLabel: "MA Slope" },
-  { category: "ma_slope_curve", type: "slope_turn_up",   label: "Slope Turn Up",            categoryLabel: "MA Slope" },
-  { category: "ma_slope_curve", type: "slope_turn_dn",   label: "Slope Turn Down",          categoryLabel: "MA Slope" },
-  { category: "ma_slope_curve", type: "curve_positive",  label: "Curvature Positive",       categoryLabel: "MA Slope" },
-  { category: "ma_slope_curve", type: "curve_negative",  label: "Curvature Negative",       categoryLabel: "MA Slope" },
-  { category: "ma_slope_curve", type: "bend_up",         label: "Curvature Bend Up",        categoryLabel: "MA Slope" },
-  { category: "ma_slope_curve", type: "bend_dn",         label: "Curvature Bend Down",      categoryLabel: "MA Slope" },
-  { category: "ma_slope_curve", type: "early_bend_up",   label: "Early Bend Up",            categoryLabel: "MA Slope" },
-  { category: "ma_slope_curve", type: "early_bend_dn",   label: "Early Bend Down",          categoryLabel: "MA Slope" },
+  { category: "ma_slope_curve", type: "slope_positive",  label: "Slope Positive",           categoryLabel: "MA Slope + Curvature" },
+  { category: "ma_slope_curve", type: "slope_negative",  label: "Slope Negative",           categoryLabel: "MA Slope + Curvature" },
+  { category: "ma_slope_curve", type: "slope_level",     label: "Slope Level",              categoryLabel: "MA Slope + Curvature" },
+  { category: "ma_slope_curve", type: "slope_turn_up",   label: "Slope Turn Up",            categoryLabel: "MA Slope + Curvature" },
+  { category: "ma_slope_curve", type: "slope_turn_down", label: "Slope Turn Down",          categoryLabel: "MA Slope + Curvature" },
+  { category: "ma_slope_curve", type: "curve_positive",  label: "Curvature Positive",       categoryLabel: "MA Slope + Curvature" },
+  { category: "ma_slope_curve", type: "curve_negative",  label: "Curvature Negative",       categoryLabel: "MA Slope + Curvature" },
+  { category: "ma_slope_curve", type: "bend_up",         label: "Curvature Bend Up",        categoryLabel: "MA Slope + Curvature" },
+  { category: "ma_slope_curve", type: "bend_down",       label: "Curvature Bend Down",      categoryLabel: "MA Slope + Curvature" },
   // Donchian
   { category: "donchian", type: "donchian_upper_value",          label: "Donchian Upper Value",         categoryLabel: "Donchian" },
   { category: "donchian", type: "donchian_lower_value",          label: "Donchian Lower Value",         categoryLabel: "Donchian" },
@@ -389,6 +388,12 @@ const MA_TYPE_OPTIONS: string[] = [
   "LSMA", "T3", "VWMA", "ALMA", "ZLEMA", "VIDYA", "MCGINLEY",
 ];
 
+// MA types offered by the ma_slope_curve category (matches the backend engine's
+// supported set).
+const MA_SLOPE_MA_TYPE_OPTIONS: string[] = [
+  "SMA", "EMA", "WMA", "HMA", "DEMA", "TEMA", "RMA",
+];
+
 function generateId(): string {
   return `cond_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -433,15 +438,23 @@ function resolveParamsForAdd(
     p.bbStd = p.bbStd ?? 2;
   }
   if (category === "ma_slope_curve") {
-    p.maLen = p.maLen ?? 200;
-    p.maType = p.maType ?? "HMA";
-    p.slopeLookback = p.slopeLookback ?? 3;
-    p.smoothType = p.smoothType ?? "EMA";
-    p.smoothLen = p.smoothLen ?? 2;
-    p.normMode = p.normMode ?? "ATR";
-    p.atrLen = p.atrLen ?? 14;
-    p.slopeThr = p.slopeThr ?? 0;
-    p.curveThr = p.curveThr ?? 0;
+    p.maSlopeMaType = p.maSlopeMaType ?? "EMA";
+    p.maSlopePeriod = p.maSlopePeriod ?? 50;
+    p.maSlopeLookback = p.maSlopeLookback ?? 3;
+    p.maSlopeMeasure = p.maSlopeMeasure ?? "diff";
+    p.maSlopeNormalization = p.maSlopeNormalization ?? "ma";
+    p.maSlopeThresholdMode = p.maSlopeThresholdMode ?? "mad";
+    p.maSlopeThresholdK = p.maSlopeThresholdK ?? 0.3;
+    p.maSlopeTCrit = p.maSlopeTCrit ?? 2;
+    p.maSlopeConfirmBars = p.maSlopeConfirmBars ?? 1;
+    p.maSlopeMinBarsBetween = p.maSlopeMinBarsBetween ?? 5;
+    p.maSlopeDetectCurvature = p.maSlopeDetectCurvature ?? true;
+    p.maSlopeTrendFilter = p.maSlopeTrendFilter ?? "off";
+    if (type === "slope_level") {
+      p.maSlopeOperator = p.maSlopeOperator ?? ">";
+      p.maSlopeLevel = p.maSlopeLevel ?? 0;
+      if (p.maSlopeOperator === "between") p.maSlopeLevel2 = p.maSlopeLevel2 ?? 0;
+    }
   }
   if (category === "indicator") {
     p.indicatorOperator = p.indicatorOperator ?? ">";
@@ -2968,14 +2981,14 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                   <FieldLabel>MA type</FieldLabel>
                   <FieldContent>
                     <Select
-                      value={params.maType ?? "HMA"}
-                      onValueChange={(v) => setParams({ ...params, maType: v })}
+                      value={params.maSlopeMaType ?? "EMA"}
+                      onValueChange={(v) => setParams({ ...params, maSlopeMaType: v })}
                     >
                       <SelectTrigger className="w-full">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {MA_TYPE_OPTIONS.map((ma) => (
+                        {MA_SLOPE_MA_TYPE_OPTIONS.map((ma) => (
                           <SelectItem key={ma} value={ma}>{ma}</SelectItem>
                         ))}
                       </SelectContent>
@@ -2983,16 +2996,16 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                   </FieldContent>
                 </Field>
                 <Field>
-                  <FieldLabel>MA length</FieldLabel>
+                  <FieldLabel>Period</FieldLabel>
                   <FieldContent>
                     <Input
                       type="number"
                       min={1}
-                      value={params.maLen ?? 200}
+                      value={params.maSlopePeriod ?? 50}
                       onChange={(e) =>
                         setParams({
                           ...params,
-                          maLen: e.target.value ? Number(e.target.value) : undefined,
+                          maSlopePeriod: e.target.value ? Number(e.target.value) : undefined,
                         })
                       }
                     />
@@ -3004,81 +3017,96 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                     <Input
                       type="number"
                       min={1}
-                      value={params.slopeLookback ?? 3}
+                      value={params.maSlopeLookback ?? 3}
                       onChange={(e) =>
                         setParams({
                           ...params,
-                          slopeLookback: e.target.value ? Number(e.target.value) : undefined,
+                          maSlopeLookback: e.target.value ? Number(e.target.value) : undefined,
                         })
                       }
                     />
                   </FieldContent>
                 </Field>
                 <Field>
-                  <FieldLabel>Smoothing</FieldLabel>
+                  <FieldLabel>Measure</FieldLabel>
                   <FieldContent>
                     <Select
-                      value={params.smoothType ?? "EMA"}
-                      onValueChange={(v) => setParams({ ...params, smoothType: v })}
+                      value={params.maSlopeMeasure ?? "diff"}
+                      onValueChange={(v) => setParams({ ...params, maSlopeMeasure: v })}
                     >
                       <SelectTrigger className="w-full">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="None">None</SelectItem>
-                        <SelectItem value="EMA">EMA</SelectItem>
-                        <SelectItem value="SMA">SMA</SelectItem>
-                        <SelectItem value="RMA">RMA</SelectItem>
+                        <SelectItem value="diff">diff</SelectItem>
+                        <SelectItem value="regress">regress</SelectItem>
+                        <SelectItem value="kalman">kalman</SelectItem>
                       </SelectContent>
                     </Select>
                   </FieldContent>
                 </Field>
                 <Field>
-                  <FieldLabel>Smooth length</FieldLabel>
+                  <FieldLabel>Normalization</FieldLabel>
+                  <FieldContent>
+                    <Select
+                      value={params.maSlopeNormalization ?? "ma"}
+                      onValueChange={(v) => setParams({ ...params, maSlopeNormalization: v })}
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="ma">ma</SelectItem>
+                        <SelectItem value="atr">atr</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Threshold mode</FieldLabel>
+                  <FieldContent>
+                    <Select
+                      value={params.maSlopeThresholdMode ?? "mad"}
+                      onValueChange={(v) => setParams({ ...params, maSlopeThresholdMode: v })}
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="mad">mad</SelectItem>
+                        <SelectItem value="tstat">tstat</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Threshold K</FieldLabel>
                   <FieldContent>
                     <Input
                       type="number"
-                      min={1}
-                      value={params.smoothLen ?? 2}
+                      step="0.1"
+                      value={params.maSlopeThresholdK ?? 0.3}
                       onChange={(e) =>
                         setParams({
                           ...params,
-                          smoothLen: e.target.value ? Number(e.target.value) : undefined,
+                          maSlopeThresholdK: e.target.value ? Number(e.target.value) : undefined,
                         })
                       }
                     />
                   </FieldContent>
                 </Field>
-                <Field>
-                  <FieldLabel>Normalize by</FieldLabel>
-                  <FieldContent>
-                    <Select
-                      value={params.normMode ?? "ATR"}
-                      onValueChange={(v) => setParams({ ...params, normMode: v })}
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="None">None</SelectItem>
-                        <SelectItem value="ATR">ATR</SelectItem>
-                        <SelectItem value="Percent">Percent</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </FieldContent>
-                </Field>
-                {(params.normMode ?? "ATR") === "ATR" && (
+                {(params.maSlopeThresholdMode ?? "mad") === "tstat" && (
                   <Field>
-                    <FieldLabel>ATR length</FieldLabel>
+                    <FieldLabel>t-crit</FieldLabel>
                     <FieldContent>
                       <Input
                         type="number"
-                        min={1}
-                        value={params.atrLen ?? 14}
+                        step="0.1"
+                        value={params.maSlopeTCrit ?? 2}
                         onChange={(e) =>
                           setParams({
                             ...params,
-                            atrLen: e.target.value ? Number(e.target.value) : undefined,
+                            maSlopeTCrit: e.target.value ? Number(e.target.value) : undefined,
                           })
                         }
                       />
@@ -3086,37 +3114,137 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                   </Field>
                 )}
                 <Field>
-                  <FieldLabel>Slope threshold (optional)</FieldLabel>
+                  <FieldLabel>Confirm bars</FieldLabel>
                   <FieldContent>
                     <Input
                       type="number"
-                      step="0.0001"
-                      value={params.slopeThr ?? 0}
+                      min={0}
+                      value={params.maSlopeConfirmBars ?? 1}
                       onChange={(e) =>
                         setParams({
                           ...params,
-                          slopeThr: e.target.value ? Number(e.target.value) : undefined,
+                          maSlopeConfirmBars: e.target.value ? Number(e.target.value) : undefined,
                         })
                       }
                     />
                   </FieldContent>
                 </Field>
                 <Field>
-                  <FieldLabel>Curvature threshold (optional)</FieldLabel>
+                  <FieldLabel>Min bars between</FieldLabel>
                   <FieldContent>
                     <Input
                       type="number"
-                      step="0.0001"
-                      value={params.curveThr ?? 0}
+                      min={0}
+                      value={params.maSlopeMinBarsBetween ?? 5}
                       onChange={(e) =>
                         setParams({
                           ...params,
-                          curveThr: e.target.value ? Number(e.target.value) : undefined,
+                          maSlopeMinBarsBetween: e.target.value ? Number(e.target.value) : undefined,
                         })
                       }
                     />
                   </FieldContent>
                 </Field>
+                <Field>
+                  <FieldLabel>Trend filter</FieldLabel>
+                  <FieldContent>
+                    <Select
+                      value={params.maSlopeTrendFilter ?? "off"}
+                      onValueChange={(v) => setParams({ ...params, maSlopeTrendFilter: v })}
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="off">off</SelectItem>
+                        <SelectItem value="counter">counter</SelectItem>
+                        <SelectItem value="with">with</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldContent>
+                    <div className="flex items-center gap-2">
+                      <Checkbox
+                        id="ma-slope-detect-curvature"
+                        checked={params.maSlopeDetectCurvature ?? true}
+                        onCheckedChange={(checked) =>
+                          setParams({ ...params, maSlopeDetectCurvature: !!checked })
+                        }
+                      />
+                      <Label htmlFor="ma-slope-detect-curvature">Detect curvature</Label>
+                    </div>
+                  </FieldContent>
+                </Field>
+                {type === "slope_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Comparison</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.maSlopeOperator ?? ">"}
+                          onValueChange={(v) =>
+                            setParams({ ...params, maSlopeOperator: v })
+                          }
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INDICATOR_OPERATORS.map((op) => (
+                              <SelectItem key={op.value} value={op.value}>
+                                {op.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.maSlopeOperator ?? ">") === "between"
+                          ? "Lower bound (bps)"
+                          : "Slope level (bps)"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          step="0.1"
+                          value={params.maSlopeLevel ?? 0}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              maSlopeLevel: e.target.value
+                                ? Number(e.target.value)
+                                : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.maSlopeOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound (bps)</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            step="0.1"
+                            value={params.maSlopeLevel2 ?? 0}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                maSlopeLevel2: e.target.value
+                                  ? Number(e.target.value)
+                                  : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
               </>
             )}
 

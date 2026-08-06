@@ -58,6 +58,31 @@ func TestNewIndicatorsResolveAndEval(t *testing.T) {
 	}
 }
 
+// TestMaSlopeCurveEmittedExpressions evaluates the full-parameter expressions the
+// rewritten "MA Slope + Curvature" category emits, across measures/normalizations/
+// threshold modes, proving the frontend serializer → parser → replaced engine path
+// (keyword params, Python-style booleans, quoted enums) round-trips without error.
+func TestMaSlopeCurveEmittedExpressions(t *testing.T) {
+	data := testOHLCV(250)
+	reg := indicator.NewDefaultRegistry()
+	eval := NewEvaluator(reg)
+
+	exprs := []string{
+		"ma_slope_curve_slope(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+		"ma_slope_curve_turn_up(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+		"ma_slope_curve_turn_dn(ma_type='SMA', period=20, slope_lookback=3, measure='regress', normalization='atr', threshold_mode='tstat', t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=False, trend_filter='counter')[-1] == 1",
+		"ma_slope_curve_curve(ma_type='HMA', period=50, slope_lookback=3, measure='kalman', normalization='ma', threshold_mode='mad', threshold_k=0.5, confirm_bars=2, min_bars_between=5, detect_curvature=True, trend_filter='with')[-1] > 0",
+		"ma_slope_curve_bend_up(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+		"(ma_slope_curve_slope(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] >= -5) and (ma_slope_curve_slope(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] <= 5)",
+	}
+
+	for _, e := range exprs {
+		if _, err := eval.EvalCondition(data, e, nil); err != nil {
+			t.Errorf("EvalCondition(%q) errored: %v", e, err)
+		}
+	}
+}
+
 // TestNewCategoryEmittedExpressions evaluates the exact expression shapes the new
 // UI condition categories emit (price-vs-indicator crosses, band-inside checks,
 // zero/level crosses, signal-line crosses, between ranges), proving the

@@ -72,14 +72,13 @@ export type VolumeConditionType =
 export type MASlopeCurveConditionType =
   | "slope_positive"
   | "slope_negative"
+  | "slope_level"
   | "slope_turn_up"
-  | "slope_turn_dn"
+  | "slope_turn_down"
   | "curve_positive"
   | "curve_negative"
   | "bend_up"
-  | "bend_dn"
-  | "early_bend_up"
-  | "early_bend_dn";
+  | "bend_down";
 
 export type DonchianConditionType =
   // Channel Lines
@@ -435,14 +434,21 @@ export type ConditionParams = {
   volumeMultiplier?: number;
   volumeFraction?: number;
   // MA Slope + Curvature
-  maLen?: number;
-  slopeLookback?: number;
-  smoothType?: string; // None, EMA, SMA, RMA
-  smoothLen?: number;
-  normMode?: string; // None, ATR, Percent
-  atrLen?: number;
-  slopeThr?: number;
-  curveThr?: number;
+  maSlopeMaType?: string; // SMA, EMA, WMA, HMA, DEMA, TEMA, RMA
+  maSlopePeriod?: number;
+  maSlopeLookback?: number;
+  maSlopeMeasure?: string; // diff, regress, kalman
+  maSlopeNormalization?: string; // ma, atr
+  maSlopeThresholdMode?: string; // mad, tstat
+  maSlopeThresholdK?: number;
+  maSlopeTCrit?: number; // shown only when thresholdMode === 'tstat'
+  maSlopeConfirmBars?: number;
+  maSlopeMinBarsBetween?: number;
+  maSlopeDetectCurvature?: boolean;
+  maSlopeTrendFilter?: string; // off, counter, with
+  maSlopeLevel?: number; // slope_level compare / lower bound
+  maSlopeLevel2?: number; // slope_level upper bound (between)
+  maSlopeOperator?: string; // ">", "<", ">=", "<=", "between" for slope_level
   // Indicator (any registered indicator: name, optional params, operator, value)
   indicatorName?: string;
   indicatorParams?: string;
@@ -895,38 +901,44 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
       return `${left} ${op} ${val}`;
     }
     case "ma_slope_curve": {
-      const maLen = params.maLen ?? 200;
-      const slopeLookback = params.slopeLookback ?? 3;
-      const maType = params.maType ?? "HMA";
-      const smoothType = params.smoothType ?? "EMA";
-      const smoothLen = params.smoothLen ?? 2;
-      const normMode = params.normMode ?? "ATR";
-      const atrLen = params.atrLen ?? 14;
-      const slopeThr = params.slopeThr ?? 0;
-      const curveThr = params.curveThr ?? 0;
-      const baseParams = `ma_len=${maLen}, slope_lookback=${slopeLookback}, ma_type='${maType}', smooth_type='${smoothType}', smooth_len=${smoothLen}, norm_mode='${normMode}', atr_len=${atrLen}, slope_thr=${slopeThr}, curve_thr=${curveThr}`;
-      const shortParams = `ma_len=${maLen}, slope_lookback=${slopeLookback}, ma_type='${maType}'`;
+      const maType = params.maSlopeMaType ?? "EMA";
+      const period = params.maSlopePeriod ?? 50;
+      const slopeLookback = params.maSlopeLookback ?? 3;
+      const measure = params.maSlopeMeasure ?? "diff";
+      const normalization = params.maSlopeNormalization ?? "ma";
+      const thresholdMode = params.maSlopeThresholdMode ?? "mad";
+      const thresholdK = params.maSlopeThresholdK ?? 0.3;
+      const tCrit = params.maSlopeTCrit ?? 2;
+      const confirmBars = params.maSlopeConfirmBars ?? 1;
+      const minBarsBetween = params.maSlopeMinBarsBetween ?? 5;
+      const detectCurvature = params.maSlopeDetectCurvature ?? true;
+      const trendFilter = params.maSlopeTrendFilter ?? "off";
+      const p = `ma_type='${maType}', period=${period}, slope_lookback=${slopeLookback}, measure='${measure}', normalization='${normalization}', threshold_mode='${thresholdMode}', threshold_k=${thresholdK}, t_crit=${tCrit}, confirm_bars=${confirmBars}, min_bars_between=${minBarsBetween}, detect_curvature=${detectCurvature ? "True" : "False"}, trend_filter='${trendFilter}'`;
       switch (type) {
         case "slope_positive":
-          return `ma_slope_curve_slope(${baseParams})[-1] > 0`;
+          return `ma_slope_curve_slope(${p})[-1] > 0`;
         case "slope_negative":
-          return `ma_slope_curve_slope(${baseParams})[-1] < 0`;
+          return `ma_slope_curve_slope(${p})[-1] < 0`;
+        case "slope_level": {
+          const left = `ma_slope_curve_slope(${p})[-1]`;
+          const op = params.maSlopeOperator ?? ">";
+          const level = params.maSlopeLevel ?? 0;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(left, level, params.maSlopeLevel2 ?? level);
+          return `${left} ${op} ${level}`;
+        }
         case "slope_turn_up":
-          return `ma_slope_curve_turn_up(${shortParams})[-1] == 1`;
-        case "slope_turn_dn":
-          return `ma_slope_curve_turn_dn(${shortParams})[-1] == 1`;
+          return `ma_slope_curve_turn_up(${p})[-1] == 1`;
+        case "slope_turn_down":
+          return `ma_slope_curve_turn_dn(${p})[-1] == 1`;
         case "curve_positive":
-          return `ma_slope_curve_curve(${baseParams})[-1] > 0`;
+          return `ma_slope_curve_curve(${p})[-1] > 0`;
         case "curve_negative":
-          return `ma_slope_curve_curve(${baseParams})[-1] < 0`;
+          return `ma_slope_curve_curve(${p})[-1] < 0`;
         case "bend_up":
-          return `ma_slope_curve_bend_up(${shortParams})[-1] == 1`;
-        case "bend_dn":
-          return `ma_slope_curve_bend_dn(${shortParams})[-1] == 1`;
-        case "early_bend_up":
-          return `ma_slope_curve_early_up(${shortParams})[-1] == 1`;
-        case "early_bend_dn":
-          return `ma_slope_curve_early_dn(${shortParams})[-1] == 1`;
+          return `ma_slope_curve_bend_up(${p})[-1] == 1`;
+        case "bend_down":
+          return `ma_slope_curve_bend_dn(${p})[-1] == 1`;
         default:
           return "";
       }
