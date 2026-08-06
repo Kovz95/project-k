@@ -21,6 +21,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ChevronUp, ChevronDown, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useExchangeHours, type ExchangeHoursData } from "@/lib/hooks/useScheduler";
@@ -96,6 +97,31 @@ function formatTimeUntilOpen(row: Row, nowMs: number): string {
   if (hours > 0) return `${hours}h ${minutes}m`;
   return `${minutes}m ${seconds}s`;
 }
+
+/** Absolute next-open time (exchange-local + ET) for the countdown tooltip, or null. */
+function formatNextOpen(row: Row): string | null {
+  if (!row.supported || row.isOpen || !row.nextOpenUnix) return null;
+  const d = new Date(row.nextOpenUnix * 1000);
+  const opts: Intl.DateTimeFormatOptions = {
+    weekday: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  };
+  try {
+    const local = d.toLocaleString("en-US", { ...opts, timeZone: row.timezone || "UTC" });
+    const et = d.toLocaleString("en-US", { ...opts, timeZone: "America/New_York" });
+    return `Opens ${local} local · ${et} ET`;
+  } catch {
+    return null;
+  }
+}
+
+const STATUS_CHIPS: { value: StatusFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "open", label: "Open" },
+  { value: "closed", label: "Closed" },
+  { value: "noschedule", label: "No schedule" },
+];
 
 function StatusBadge({ row }: { row: Row }) {
   if (!row.supported) {
@@ -215,7 +241,9 @@ function SortableHeader({
 export function ExchangeHoursTable() {
   const { data, isLoading, error } = useExchangeHours();
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
-  const [sort, setSort] = useState<SortState>({ key: null, dir: "asc" });
+  // Default sort surfaces the useful rows first: open markets, then the ones
+  // opening soonest.
+  const [sort, setSort] = useState<SortState>({ key: "timeUntil", dir: "asc" });
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Cycle each column: unsorted → ascending → descending → unsorted.
@@ -320,18 +348,33 @@ export function ExchangeHoursTable() {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="mb-4 flex items-center justify-between gap-4">
-          <p className="text-xs text-muted-foreground">
-            {rows.length} of {data?.rows.length ?? 0} exchanges shown
-          </p>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setFilters(EMPTY_FILTERS)}
-            disabled={!hasActiveFilters}
-          >
-            Clear filters
-          </Button>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1">
+            {STATUS_CHIPS.map((c) => (
+              <Button
+                key={c.value}
+                variant={filters.status === c.value ? "default" : "outline"}
+                size="sm"
+                className="h-7 px-2.5 text-xs"
+                onClick={() => setFilter("status", c.value)}
+              >
+                {c.label}
+              </Button>
+            ))}
+          </div>
+          <div className="flex items-center gap-3">
+            <p className="text-xs text-muted-foreground">
+              {rows.length} of {data?.rows.length ?? 0} shown
+            </p>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setFilters(EMPTY_FILTERS)}
+              disabled={!hasActiveFilters}
+            >
+              Clear filters
+            </Button>
+          </div>
         </div>
 
         {isLoading ? (
@@ -435,13 +478,29 @@ export function ExchangeHoursTable() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {sortedRows.map((row) => (
-                  <TableRow key={row.exchange}>
+                {sortedRows.map((row) => {
+                  const nextOpenTip = formatNextOpen(row);
+                  return (
+                  <TableRow
+                    key={row.exchange}
+                    className={cn(row.isOpen && "bg-green-500/5 hover:bg-green-500/10")}
+                  >
                     <TableCell>
                       <StatusBadge row={row} />
                     </TableCell>
                     <TableCell className="tabular-nums">
-                      {formatTimeUntilOpen(row, nowMs)}
+                      {nextOpenTip ? (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className="cursor-default underline decoration-dotted underline-offset-2">
+                              {formatTimeUntilOpen(row, nowMs)}
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent>{nextOpenTip}</TooltipContent>
+                        </Tooltip>
+                      ) : (
+                        formatTimeUntilOpen(row, nowMs)
+                      )}
                     </TableCell>
                     <TableCell>
                       <div className="font-medium">{row.exchange}</div>
@@ -464,7 +523,8 @@ export function ExchangeHoursTable() {
                     <TableCell className="text-muted-foreground">{row.timezone || "—"}</TableCell>
                     <TableCell className="text-right tabular-nums">{row.stockCount}</TableCell>
                   </TableRow>
-                ))}
+                  );
+                })}
                 {sortedRows.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={9} className="text-center text-muted-foreground">
