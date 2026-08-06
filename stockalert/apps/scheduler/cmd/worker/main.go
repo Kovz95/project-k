@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata" // embed IANA timezone database for distroless/scratch containers
@@ -41,6 +43,16 @@ func maskSecret(s string) string {
 	return s[:4] + "****"
 }
 
+// envInt32 reads an int32 from env, returning def on empty/invalid input.
+func envInt32(key string, def int32) int32 {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return int32(n)
+		}
+	}
+	return def
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	slog.SetDefault(logger)
@@ -68,10 +80,27 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// Size the pool from env (POSTGRES_POOL_MAX/MIN) with modest defaults so the
+	// combined connection count across all binaries stays under Postgres's
+	// default max_connections (100).
+	poolCfg, err := pgxpool.ParseConfig(cfg.DatabaseURL)
+	if err != nil {
+		logger.Error("failed to parse database URL", "error", err)
+		os.Exit(1)
+	}
+	maxConns := envInt32("POSTGRES_POOL_MAX", 10)
+	minConns := envInt32("POSTGRES_POOL_MIN", 2)
+	if minConns > maxConns {
+		minConns = maxConns
+	}
+	poolCfg.MaxConns = maxConns
+	poolCfg.MinConns = minConns
+	logger.Info("database pool configured", "max_conns", poolCfg.MaxConns, "min_conns", poolCfg.MinConns)
+
 	var pool *pgxpool.Pool
 	for attempt := 1; attempt <= dbConnectRetries; attempt++ {
 		var err error
-		pool, err = pgxpool.New(ctx, cfg.DatabaseURL)
+		pool, err = pgxpool.NewWithConfig(ctx, poolCfg)
 		if err != nil {
 			logger.Warn("database connect failed",
 				"attempt", attempt,

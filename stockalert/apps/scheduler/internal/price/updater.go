@@ -162,7 +162,7 @@ func (u *Updater) updateDaily(ctx context.Context, tickers []string) (updated, f
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			rows, err := u.fmp.FetchDaily(t, dailyLimit)
+			rows, err := u.fmp.FetchDaily(ctx, t, dailyLimit)
 			if err != nil {
 				results <- dailyFetchResult{ticker: t, err: err}
 				return
@@ -235,7 +235,7 @@ func (u *Updater) updateWeekly(ctx context.Context, tickers []string) (updated, 
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			rows, err := u.fmp.FetchDaily(t, dailyLimit)
+			rows, err := u.fmp.FetchDaily(ctx, t, dailyLimit)
 			if err != nil {
 				results <- weeklyFetchResult{ticker: t, err: err}
 				return
@@ -378,7 +378,7 @@ func (u *Updater) updateMonthly(ctx context.Context, tickers []string) (updated,
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			rows, err := u.fmp.FetchDaily(t, dailyLimit)
+			rows, err := u.fmp.FetchDaily(ctx, t, dailyLimit)
 			if err != nil {
 				results <- monthlyFetchResult{ticker: t, err: err}
 				return
@@ -517,7 +517,7 @@ func (u *Updater) updateHourly(ctx context.Context, exchange string, tickers []s
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			rows, err := u.fmp.FetchHourly(t)
+			rows, err := u.fmp.FetchHourly(ctx, t)
 			if err != nil {
 				results <- hourlyFetchResult{ticker: t, err: err}
 				return

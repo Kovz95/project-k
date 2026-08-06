@@ -218,7 +218,7 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 			openExchangeCount++
 			payloadHourly, _ := json.Marshal(tasks.Payload{Exchange: exchange, Timeframe: "hourly"})
 			taskHourly := asynq.NewTask(tasks.TypeHourly, payloadHourly)
-			nextHourly := s.nextHourlyRunTime(now, exchange)
+			nextHourly := s.nextHourlyRunTime(ctx, now, exchange)
 			_, err = s.client.EnqueueContext(ctx, taskHourly, asynq.ProcessAt(nextHourly), asynq.Unique(hourlyUnique), asynq.Queue(tasks.QueueHourly))
 			if err != nil {
 				if isUniqueConflict(err) {
@@ -265,9 +265,9 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 // duration ("half"=30m, "quarter"=15m, default=60m) then truncates now to
 // that duration and adds hourlyOffset, advancing by one candle if the window
 // has already passed.
-func (s *Scheduler) nextHourlyRunTime(now time.Time, exchange string) time.Time {
+func (s *Scheduler) nextHourlyRunTime(ctx context.Context, now time.Time, exchange string) time.Time {
 	if s.fmp != nil {
-		candleEnd, err := price.NextHourlyCandleEnd(exchange, now, s.fmp)
+		candleEnd, err := price.NextHourlyCandleEnd(ctx, exchange, now, s.fmp)
 		if err != nil {
 			s.logger.Warn("FMP candle timing failed, using arithmetic fallback",
 				"exchange", exchange,

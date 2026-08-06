@@ -96,7 +96,7 @@ func (u *priceUpdater) tickersForExchange(ctx context.Context, exchange string) 
 func (u *priceUpdater) updateDaily(ctx context.Context, tickers []string) (updated, failed int) {
 	var allRows []db.CopyDailyPricesParams
 	for _, ticker := range tickers {
-		rows, err := u.fmp.FetchDaily(ticker, dailyFetchLimit)
+		rows, err := u.fmp.FetchDaily(ctx, ticker, dailyFetchLimit)
 		if err != nil {
 			log.Printf("fmp daily %s: %v", ticker, err)
 			failed++
@@ -154,7 +154,7 @@ func (u *priceUpdater) bulkUpsertDaily(ctx context.Context, rows []db.CopyDailyP
 func (u *priceUpdater) updateWeekly(ctx context.Context, tickers []string) (updated, failed int) {
 	var allRows []db.CopyWeeklyPricesParams
 	for _, ticker := range tickers {
-		rows, err := u.fmp.FetchDaily(ticker, dailyFetchLimit)
+		rows, err := u.fmp.FetchDaily(ctx, ticker, dailyFetchLimit)
 		if err != nil {
 			log.Printf("fmp daily (weekly) %s: %v", ticker, err)
 			failed++
@@ -208,7 +208,7 @@ func (u *priceUpdater) bulkUpsertWeekly(ctx context.Context, rows []db.CopyWeekl
 func (u *priceUpdater) updateMonthly(ctx context.Context, tickers []string) (updated, failed int) {
 	var allRows []db.CopyMonthlyPricesParams
 	for _, ticker := range tickers {
-		rows, err := u.fmp.FetchDaily(ticker, dailyFetchLimit)
+		rows, err := u.fmp.FetchDaily(ctx, ticker, dailyFetchLimit)
 		if err != nil {
 			log.Printf("fmp daily (monthly) %s: %v", ticker, err)
 			failed++
@@ -265,7 +265,7 @@ func (u *priceUpdater) updateHourly(ctx context.Context, exchange string, ticker
 	loc := calendar.LocationFor(exchange)
 	var allRows []db.CopyHourlyPricesParams
 	for _, ticker := range tickers {
-		rows, err := u.fmp.FetchHourly(ticker)
+		rows, err := u.fmp.FetchHourly(ctx, ticker)
 		if err != nil {
 			log.Printf("fmp hourly %s: %v", ticker, err)
 			failed++

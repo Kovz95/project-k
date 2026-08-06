@@ -658,6 +658,49 @@ func TestEvalConditionListOR(t *testing.T) {
 	}
 }
 
+func TestEvalConditionListDiag(t *testing.T) {
+	data := testOHLCV(50)
+	reg := indicator.NewDefaultRegistry()
+	eval := NewEvaluator(reg)
+
+	// One valid (true) condition plus one that errors (unknown indicator). The
+	// broken condition must not change firing behavior — it evaluates to false
+	// and combines normally — but must surface a diagnostic.
+	conditions := []string{
+		"Close[-1] < 200",             // true
+		"totallybogusind(14)[-1] > 0", // errors -> false + diagnostic
+	}
+
+	// OR still fires on the valid condition despite the broken one.
+	result, diags, err := eval.EvalConditionListDiag(data, conditions, "OR", nil)
+	if err != nil {
+		t.Fatalf("unexpected hard error: %v", err)
+	}
+	if !result {
+		t.Fatal("expected OR to be true (valid condition true) despite a broken condition")
+	}
+	if len(diags) != 1 {
+		t.Fatalf("expected exactly 1 diagnostic, got %d: %v", len(diags), diags)
+	}
+
+	// AND is false (broken condition is false), same as before — and still reports the diagnostic.
+	result, diags, err = eval.EvalConditionListDiag(data, conditions, "AND", nil)
+	if err != nil {
+		t.Fatalf("unexpected hard error: %v", err)
+	}
+	if result {
+		t.Fatal("expected AND to be false when one condition is broken/false")
+	}
+	if len(diags) != 1 {
+		t.Fatalf("expected 1 diagnostic for AND, got %d: %v", len(diags), diags)
+	}
+
+	// The EvalConditionList wrapper preserves firing behavior and hides diagnostics.
+	if r, err := eval.EvalConditionList(data, conditions, "OR", nil); err != nil || !r {
+		t.Fatalf("wrapper mismatch: r=%v err=%v", r, err)
+	}
+}
+
 func TestEvalConditionListComplex(t *testing.T) {
 	data := testOHLCV(50)
 	reg := indicator.NewDefaultRegistry()

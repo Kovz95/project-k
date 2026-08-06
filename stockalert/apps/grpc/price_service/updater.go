@@ -164,7 +164,7 @@ func (u *priceUpdater) updateDaily(ctx context.Context, q *db.Queries, tickers [
 			}
 		}
 
-		rows, err := u.fmp.FetchDaily(ticker, limit)
+		rows, err := u.fmp.FetchDaily(ctx, ticker, limit)
 		if err != nil {
 			u.logger.Warn("FMP daily fetch error", "ticker", ticker, "error", err)
 			return false
@@ -220,7 +220,7 @@ func (u *priceUpdater) updateWeekly(ctx context.Context, q *db.Queries, tickers 
 			}
 		}
 
-		rows, err := u.fmp.FetchDaily(ticker, limit)
+		rows, err := u.fmp.FetchDaily(ctx, ticker, limit)
 		if err != nil {
 			u.logger.Warn("FMP daily (weekly) fetch error", "ticker", ticker, "error", err)
 			return false
@@ -273,7 +273,7 @@ func (u *priceUpdater) updateMonthly(ctx context.Context, q *db.Queries, tickers
 			}
 		}
 
-		rows, err := u.fmp.FetchDaily(ticker, limit)
+		rows, err := u.fmp.FetchDaily(ctx, ticker, limit)
 		if err != nil {
 			u.logger.Warn("FMP daily (monthly) fetch error", "ticker", ticker, "error", err)
 			return false
@@ -455,7 +455,7 @@ func (u *priceUpdater) updateHourly(ctx context.Context, q *db.Queries, exchange
 	}
 
 	return u.runWorkers(ctx, tickers, func(ctx context.Context, wq *db.Queries, ticker string) bool {
-		rows, err := u.fmp.FetchHourly(ticker)
+		rows, err := u.fmp.FetchHourly(ctx, ticker)
 		if err != nil {
 			u.logger.Warn("FMP hourly fetch error", "ticker", ticker, "error", err)
 			return false

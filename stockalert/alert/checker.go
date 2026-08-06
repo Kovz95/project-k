@@ -92,6 +92,16 @@ func (c *PriceCache) Set(ticker, timeframe string, data *indicator.OHLCV) {
 	c.data[cacheKey(ticker, timeframe)] = data
 }
 
+// Delete removes a cache entry. Used to evict stale data before a run re-warms:
+// the cache is process-lived, so without eviction a ticker that stops returning
+// rows (halted/delisted/late data) would keep a prior run's OHLCV and be
+// evaluated against stale prices instead of reported as "no price data".
+func (c *PriceCache) Delete(ticker, timeframe string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.data, cacheKey(ticker, timeframe))
+}
+
 // Len returns the number of entries in the cache.
 func (c *PriceCache) Len() int {
 	c.mu.RLock()
@@ -209,6 +219,15 @@ func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timefram
 		return nil
 	}
 
+	// Evict any prior-run entries for these tickers at this timeframe before
+	// reloading. A ticker that returns no rows this run must fall through to
+	// "no price data" rather than evaluate against a stale cached bar. Keyed by
+	// (ticker, timeframe), so this is disjoint across the worker's concurrent
+	// runs (each handles a distinct exchange+timeframe → distinct keys).
+	for _, t := range tickers {
+		ch.cache.Delete(t, normalizedTF)
+	}
+
 	switch normalizedTF {
 	case "daily":
 		rows, err := ch.queries.GetDailyPricesBatch(ctx, db.GetDailyPricesBatchParams{
@@ -290,6 +309,9 @@ func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timefram
 		sort.Strings(secTickers)
 		if len(secTickers) == 0 {
 			continue
+		}
+		for _, t := range secTickers {
+			ch.cache.Delete(t, tf)
 		}
 		sinceDate := secondaryLookback(tf)
 		var queryErr error
@@ -412,6 +434,7 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 
 	var (
 		triggered bool
+		diags     []string
 		err       error
 	)
 
@@ -454,7 +477,7 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		audit.PriceDataSource = "cache"
 		audit.CacheHit = true
 
-		triggered, err = ch.evaluator.EvaluateAlertMixed(dataMap, params, ticker)
+		triggered, diags, err = ch.evaluator.EvaluateAlertMixedDiag(dataMap, params, ticker)
 	} else {
 		data, ok := ch.cache.Get(ticker, normalizedTF)
 		if !ok || data == nil || data.Len() == 0 {
@@ -468,7 +491,7 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		audit.CacheHit = true
 
 		combinationLogic := textStr(alert.CombinationLogic)
-		triggered, err = ch.evaluator.EvaluateAlert(data, alert.Conditions, combinationLogic, ticker)
+		triggered, diags, err = ch.evaluator.EvaluateAlertDiag(data, alert.Conditions, combinationLogic, ticker)
 	}
 
 	audit.ConditionsEvaluated = true
@@ -477,6 +500,15 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		audit.ErrorMessage = err.Error()
 		result.Error = err
 		return result
+	}
+
+	// Record any per-condition evaluation problems (typo'd indicator, parse
+	// error, recovered panic) for diagnostics. These do NOT change whether the
+	// alert fired (a failed condition already evaluated to false and combined
+	// normally) or count as a hard error — they just make otherwise-silent
+	// broken conditions visible in the audit trail.
+	if len(diags) > 0 {
+		audit.ErrorMessage = strings.Join(diags, "; ")
 	}
 
 	audit.AlertTriggered = triggered

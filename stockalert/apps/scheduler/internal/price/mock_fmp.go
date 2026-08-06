@@ -1,5 +1,7 @@
 package price
 
+import "context"
+
 // MockFMP returns fixed data for integration tests.
 type MockFMP struct {
 	Daily  map[string][]DailyRow  // ticker -> rows
@@ -7,7 +9,7 @@ type MockFMP struct {
 }
 
 // FetchDaily returns mock daily rows for the ticker, or nil if not set.
-func (m *MockFMP) FetchDaily(ticker string, limit int) ([]DailyRow, error) {
+func (m *MockFMP) FetchDaily(_ context.Context, ticker string, limit int) ([]DailyRow, error) {
 	if m.Daily == nil {
 		return nil, nil
 	}
@@ -22,7 +24,7 @@ func (m *MockFMP) FetchDaily(ticker string, limit int) ([]DailyRow, error) {
 }
 
 // FetchHourly returns mock hourly rows for the ticker, or nil if not set.
-func (m *MockFMP) FetchHourly(ticker string) ([]HourlyRow, error) {
+func (m *MockFMP) FetchHourly(_ context.Context, ticker string) ([]HourlyRow, error) {
 	if m.Hourly == nil {
 		return nil, nil
 	}

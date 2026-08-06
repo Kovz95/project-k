@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,8 +13,8 @@ const fmpBaseURL = "https://financialmodelingprep.com/api/v3"
 
 // fmpFetcher is the interface for fetching price data.
 type fmpFetcher interface {
-	FetchDaily(ticker string, limit int) ([]dailyRow, error)
-	FetchHourly(ticker string) ([]hourlyRow, error)
+	FetchDaily(ctx context.Context, ticker string, limit int) ([]dailyRow, error)
+	FetchHourly(ctx context.Context, ticker string) ([]hourlyRow, error)
 }
 
 // fmpClient calls the Financial Modeling Prep API for historical prices.
@@ -52,7 +53,7 @@ type hourlyRow struct {
 }
 
 // FetchDaily fetches daily historical prices for a ticker (up to limit days).
-func (c *fmpClient) FetchDaily(ticker string, limit int) ([]dailyRow, error) {
+func (c *fmpClient) FetchDaily(ctx context.Context, ticker string, limit int) ([]dailyRow, error) {
 	if c.apiKey == "" {
 		return nil, fmt.Errorf("FMP_API_KEY not set")
 	}
@@ -64,7 +65,11 @@ func (c *fmpClient) FetchDaily(ticker string, limit int) ([]dailyRow, error) {
 	}
 	u.RawQuery = q.Encode()
 
-	resp, err := c.client.Get(u.String())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -84,14 +89,18 @@ func (c *fmpClient) FetchDaily(ticker string, limit int) ([]dailyRow, error) {
 }
 
 // FetchHourly fetches hourly (1h) historical chart for a ticker.
-func (c *fmpClient) FetchHourly(ticker string) ([]hourlyRow, error) {
+func (c *fmpClient) FetchHourly(ctx context.Context, ticker string) ([]hourlyRow, error) {
 	if c.apiKey == "" {
 		return nil, fmt.Errorf("FMP_API_KEY not set")
 	}
 	u, _ := url.Parse(fmpBaseURL + "/historical-chart/1hour/" + url.PathEscape(ticker))
 	u.RawQuery = url.Values{"apikey": {c.apiKey}}.Encode()
 
-	resp, err := c.client.Get(u.String())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.client.Do(req)
 	if err != nil {
 		return nil, err
 	}

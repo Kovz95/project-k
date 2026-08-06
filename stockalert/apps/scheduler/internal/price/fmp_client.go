@@ -1,6 +1,7 @@
 package price
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,8 +18,8 @@ const fmpBaseURL = "https://financialmodelingprep.com/api/v3"
 
 // FMPFetcher is the interface for fetching price data (real API or mock for tests).
 type FMPFetcher interface {
-	FetchDaily(ticker string, limit int) ([]DailyRow, error)
-	FetchHourly(ticker string) ([]HourlyRow, error)
+	FetchDaily(ctx context.Context, ticker string, limit int) ([]DailyRow, error)
+	FetchHourly(ctx context.Context, ticker string) ([]HourlyRow, error)
 }
 
 // FMPClient calls the Financial Modeling Prep API for historical prices.
@@ -78,7 +79,7 @@ type HourlyRow struct {
 }
 
 // FetchDaily fetches daily historical prices for a ticker (up to limit days).
-func (c *FMPClient) FetchDaily(ticker string, limit int) ([]DailyRow, error) {
+func (c *FMPClient) FetchDaily(ctx context.Context, ticker string, limit int) ([]DailyRow, error) {
 	if c.apiKey == "" {
 		return nil, fmt.Errorf("FMP_API_KEY not set")
 	}
@@ -94,7 +95,11 @@ func (c *FMPClient) FetchDaily(ticker string, limit int) ([]DailyRow, error) {
 	var lastErr error
 	for attempt := 0; attempt < maxRetries; attempt++ {
 		c.rateLimit()
-		resp, err := c.client.Get(u.String())
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.client.Do(req)
 		if err != nil {
 			lastErr = err
 			continue
@@ -135,7 +140,7 @@ func (c *FMPClient) FetchDaily(ticker string, limit int) ([]DailyRow, error) {
 }
 
 // FetchHourly fetches hourly (1h) historical chart for a ticker.
-func (c *FMPClient) FetchHourly(ticker string) ([]HourlyRow, error) {
+func (c *FMPClient) FetchHourly(ctx context.Context, ticker string) ([]HourlyRow, error) {
 	if c.apiKey == "" {
 		return nil, fmt.Errorf("FMP_API_KEY not set")
 	}
@@ -146,7 +151,11 @@ func (c *FMPClient) FetchHourly(ticker string) ([]HourlyRow, error) {
 	var lastErr error
 	for attempt := 0; attempt < maxRetries; attempt++ {
 		c.rateLimit()
-		resp, err := c.client.Get(u.String())
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.client.Do(req)
 		if err != nil {
 			lastErr = err
 			continue

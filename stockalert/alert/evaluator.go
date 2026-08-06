@@ -35,19 +35,32 @@ func (e *Evaluator) EvaluateAlert(
 	combinationLogic string,
 	ticker string,
 ) (bool, error) {
+	triggered, _, err := e.EvaluateAlertDiag(data, conditions, combinationLogic, ticker)
+	return triggered, err
+}
+
+// EvaluateAlertDiag is EvaluateAlert that also returns per-condition diagnostics
+// (see expr.Evaluator.EvalConditionListDiag). Firing behavior is identical; the
+// diagnostics let the caller record silently-broken conditions in the audit.
+func (e *Evaluator) EvaluateAlertDiag(
+	data *indicator.OHLCV,
+	conditions []byte,
+	combinationLogic string,
+	ticker string,
+) (bool, []string, error) {
 	condStrs, err := ExtractConditions(conditions)
 	if err != nil {
-		return false, fmt.Errorf("extract conditions: %w", err)
+		return false, nil, fmt.Errorf("extract conditions: %w", err)
 	}
 	if len(condStrs) == 0 {
-		return false, nil
+		return false, nil, nil
 	}
 
 	ctx := map[string]interface{}{
 		"ticker": ticker,
 	}
 
-	return e.exprEval.EvalConditionList(data, condStrs, combinationLogic, ctx)
+	return e.exprEval.EvalConditionListDiag(data, condStrs, combinationLogic, ctx)
 }
 
 // ExtractConditions parses the conditions JSON column into a flat list of
@@ -203,8 +216,19 @@ func (e *Evaluator) EvaluateAlertMixed(
 	params *MixedTimeframeParams,
 	ticker string,
 ) (bool, error) {
+	triggered, _, err := e.EvaluateAlertMixedDiag(dataMap, params, ticker)
+	return triggered, err
+}
+
+// EvaluateAlertMixedDiag is EvaluateAlertMixed that also returns per-condition
+// diagnostics across all groups. Firing behavior is identical.
+func (e *Evaluator) EvaluateAlertMixedDiag(
+	dataMap map[string]*indicator.OHLCV,
+	params *MixedTimeframeParams,
+	ticker string,
+) (bool, []string, error) {
 	if params == nil || len(params.TimeframeGroups) == 0 {
-		return false, nil
+		return false, nil, nil
 	}
 
 	interLogic := strings.ToUpper(strings.TrimSpace(params.InterGroupLogic))
@@ -214,11 +238,12 @@ func (e *Evaluator) EvaluateAlertMixed(
 
 	ctx := map[string]interface{}{"ticker": ticker}
 
+	var diagnostics []string
 	for _, group := range params.TimeframeGroups {
 		tfKey := NormalizeTimeframe(group.Timeframe)
 		data, ok := dataMap[tfKey]
 		if !ok || data == nil || data.Len() == 0 {
-			return false, fmt.Errorf("no price data for timeframe %q", group.Timeframe)
+			return false, diagnostics, fmt.Errorf("no price data for timeframe %q", group.Timeframe)
 		}
 
 		cl := group.CombinationLogic
@@ -226,25 +251,26 @@ func (e *Evaluator) EvaluateAlertMixed(
 			cl = "AND"
 		}
 
-		groupResult, gerr := e.exprEval.EvalConditionList(data, group.Conditions, cl, ctx)
+		groupResult, groupDiags, gerr := e.exprEval.EvalConditionListDiag(data, group.Conditions, cl, ctx)
+		diagnostics = append(diagnostics, groupDiags...)
 		if gerr != nil {
-			return false, gerr
+			return false, diagnostics, gerr
 		}
 
 		// Inter-group short-circuit
 		if interLogic == "AND" && !groupResult {
-			return false, nil
+			return false, diagnostics, nil
 		}
 		if interLogic == "OR" && groupResult {
-			return true, nil
+			return true, diagnostics, nil
 		}
 	}
 
 	// After loop: AND means all passed, OR means none passed
 	if interLogic == "AND" {
-		return true, nil
+		return true, diagnostics, nil
 	}
-	return false, nil
+	return false, diagnostics, nil
 }
 
 // NormalizeTimeframe normalizes timeframe strings to one of: "daily", "weekly", "monthly", "hourly".

@@ -7,7 +7,10 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
@@ -22,6 +25,83 @@ import (
 	alertv1 "stockalert/gen/go/alert/v1"
 	"stockalert/indicator"
 )
+
+const (
+	dbConnectRetries  = 30
+	dbConnectBackoff  = 2 * time.Second
+	healthCheckEvery  = 10 * time.Second
+	healthPingTimeout = 5 * time.Second
+)
+
+// envInt32 reads an int32 from env, returning def on empty/invalid input.
+func envInt32(key string, def int32) int32 {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return int32(n)
+		}
+	}
+	return def
+}
+
+// connectPool builds a sized pgxpool config (POSTGRES_POOL_MAX/MIN) and connects
+// with retry + initial Ping, mirroring the worker's startup resilience so a
+// transient Postgres blip at boot doesn't crash the service.
+func connectPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	maxConns := envInt32("POSTGRES_POOL_MAX", 10)
+	minConns := envInt32("POSTGRES_POOL_MIN", 2)
+	if minConns > maxConns {
+		minConns = maxConns
+	}
+	cfg.MaxConns = maxConns
+	cfg.MinConns = minConns
+
+	var pool *pgxpool.Pool
+	for attempt := 1; attempt <= dbConnectRetries; attempt++ {
+		pool, err = pgxpool.NewWithConfig(ctx, cfg)
+		if err == nil {
+			if err = pool.Ping(ctx); err == nil {
+				log.Printf("connected to database (max_conns=%d min_conns=%d)", cfg.MaxConns, cfg.MinConns)
+				return pool, nil
+			}
+			pool.Close()
+		}
+		log.Printf("database connect failed (attempt %d/%d): %v", attempt, dbConnectRetries, err)
+		if attempt == dbConnectRetries {
+			break
+		}
+		time.Sleep(dbConnectBackoff)
+	}
+	return nil, err
+}
+
+// monitorDBHealth flips the gRPC health status to SERVING/NOT_SERVING based on a
+// periodic pool.Ping so readiness reflects real DB reachability. Stops when ctx
+// is cancelled (shutdown).
+func monitorDBHealth(ctx context.Context, pool *pgxpool.Pool, hs *health.Server, service string) {
+	ticker := time.NewTicker(healthCheckEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			pingCtx, cancel := context.WithTimeout(ctx, healthPingTimeout)
+			err := pool.Ping(pingCtx)
+			cancel()
+			st := healthpb.HealthCheckResponse_SERVING
+			if err != nil {
+				st = healthpb.HealthCheckResponse_NOT_SERVING
+				log.Printf("health: database ping failed, marking NOT_SERVING: %v", err)
+			}
+			hs.SetServingStatus("", st)
+			hs.SetServingStatus(service, st)
+		}
+	}
+}
 
 func main() {
 	dbURL := os.Getenv("DATABASE_URL")
@@ -42,16 +122,11 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	pool, err := pgxpool.New(ctx, dbURL)
+	pool, err := connectPool(ctx, dbURL)
 	if err != nil {
-		log.Fatalf("failed to create connection pool: %v", err)
+		log.Fatalf("failed to connect to database: %v", err)
 	}
 	defer pool.Close()
-
-	if err := pool.Ping(ctx); err != nil {
-		log.Fatalf("failed to ping database: %v", err)
-	}
-	log.Println("connected to database")
 
 	// Fatal on failure: serving against a schema the code doesn't expect is
 	// worse than not starting. Concurrent services serialise on an advisory
@@ -87,9 +162,16 @@ func main() {
 	grpcServer := grpc.NewServer()
 	alertv1.RegisterAlertServiceServer(grpcServer, NewServer(pool, checker, router, accum, updater))
 
+	serviceName := alertv1.AlertService_ServiceDesc.ServiceName
 	healthServer := health.NewServer()
 	healthpb.RegisterHealthServer(grpcServer, healthServer)
 	healthServer.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
+	healthServer.SetServingStatus(serviceName, healthpb.HealthCheckResponse_SERVING)
+
+	// Readiness: reflect real DB reachability in the health status.
+	healthCtx, healthCancel := context.WithCancel(ctx)
+	defer healthCancel()
+	go monitorDBHealth(healthCtx, pool, healthServer, serviceName)
 
 	reflection.Register(grpcServer)
 
@@ -104,7 +186,9 @@ func main() {
 	go func() {
 		sig := <-sigCh
 		log.Printf("received signal %v, shutting down", sig)
+		healthCancel()
 		healthServer.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
+		healthServer.SetServingStatus(serviceName, healthpb.HealthCheckResponse_NOT_SERVING)
 		grpcServer.GracefulStop()
 	}()
 

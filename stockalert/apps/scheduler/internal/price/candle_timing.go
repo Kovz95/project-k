@@ -1,6 +1,7 @@
 package price
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -154,13 +155,13 @@ var fmpCandleTimezone = map[string]string{
 // gap is found.
 const candleLookback = 5 // number of recent candles inspected to find the duration
 
-func NextHourlyCandleEnd(exchange string, now time.Time, fetcher FMPFetcher) (time.Time, error) {
+func NextHourlyCandleEnd(ctx context.Context, exchange string, now time.Time, fetcher FMPFetcher) (time.Time, error) {
 	ticker, ok := ExchangeRepresentativeTicker[exchange]
 	if !ok {
 		return time.Time{}, fmt.Errorf("no representative ticker configured for exchange %q", exchange)
 	}
 
-	rows, err := fetcher.FetchHourly(ticker)
+	rows, err := fetcher.FetchHourly(ctx, ticker)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("FMP fetch %s (%s): %w", exchange, ticker, err)
 	}

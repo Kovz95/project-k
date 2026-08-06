@@ -173,17 +173,39 @@ func (e *Evaluator) EvalConditionList(
 	combination string,
 	ctx map[string]interface{},
 ) (bool, error) {
+	result, _, err := e.EvalConditionListDiag(data, conditions, combination, ctx)
+	return result, err
+}
+
+// EvalConditionListDiag is EvalConditionList that also returns, for diagnostics,
+// the error string of each condition that failed to evaluate (parse error,
+// unknown indicator, recovered go-talib panic, operand resolution failure).
+//
+// Firing behavior is IDENTICAL to EvalConditionList: a failed condition still
+// evaluates to false, is still combined normally (so an OR group can still fire
+// on another condition), and the returned error is still nil. The diagnostics
+// are a separate channel so callers can record silently-broken conditions (e.g.
+// into an audit row) instead of them looking like a legitimate non-trigger.
+// NaN results (insufficient data) are NOT errors and produce no diagnostic.
+func (e *Evaluator) EvalConditionListDiag(
+	data *indicator.OHLCV,
+	conditions []string,
+	combination string,
+	ctx map[string]interface{},
+) (bool, []string, error) {
 	if len(conditions) == 0 {
-		return false, nil
+		return false, nil, nil
 	}
 
 	// Evaluate each condition
 	results := make([]bool, len(conditions))
+	var diagnostics []string
 	for i, cond := range conditions {
 		result, err := e.EvalCondition(data, cond, ctx)
 		if err != nil {
-			// Failed conditions evaluate to false (matching Python behavior)
+			// Failed conditions evaluate to false (matching Python behavior).
 			results[i] = false
+			diagnostics = append(diagnostics, fmt.Sprintf("condition %d (%q): %v", i+1, cond, err))
 		} else {
 			results[i] = result
 		}
@@ -191,10 +213,10 @@ func (e *Evaluator) EvalConditionList(
 
 	// Single condition
 	if len(results) == 1 {
-		return results[0], nil
+		return results[0], diagnostics, nil
 	}
 
-	return combineBoolResults(results, combination), nil
+	return combineBoolResults(results, combination), diagnostics, nil
 }
 
 // evalComparison evaluates a single comparison against OHLCV data.
