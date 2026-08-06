@@ -80,7 +80,7 @@ export function AuditContainer() {
     if (!rows?.length) return;
     const headers = [
       "Alert ID", "Ticker", "Stock Name", "Exchange", "Timeframe",
-      "Action", "Type", "Checks", "Price Pulls", "Evaluations",
+      "Type", "Checks", "Price Pulls", "Evaluations",
       "Triggers", "Avg Time (ms)", "Last Check", "First Check",
     ];
     const toStr = (d: Date | undefined) => (d ? formatAuditDateShort(d) : "");
@@ -93,7 +93,6 @@ export function AuditContainer() {
           (r.stockName ?? "").replace(/"/g, '""'),
           r.exchange,
           r.timeframe,
-          r.action,
           r.evaluationType,
           r.totalChecks,
           r.successfulPricePulls,

@@ -93,7 +93,6 @@ export function AlertsTableRow({
         </td>
         <td className="p-3">{alert.timeframe || "—"}</td>
         <td className="p-3">{alert.exchange || "—"}</td>
-        <td className="p-3">{alert.action || "—"}</td>
         {triggerCount !== undefined && (
           <td className="p-3 text-right tabular-nums">
             {(triggerCount ?? 0).toLocaleString()}

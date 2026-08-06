@@ -50,6 +50,7 @@ type alertSearchFilters struct {
 	assetClasses    []string
 	etfFocuses      []string
 	etfNiches       []string
+	tickers         []string
 }
 
 func (f alertSearchFilters) any() bool {
@@ -61,6 +62,7 @@ func (f alertSearchFilters) any() bool {
 		f.assetTypes, f.economies, f.sectors, f.subsectors,
 		f.industryGroups, f.industries, f.subindustries,
 		f.etfIssuers, f.assetClasses, f.etfFocuses, f.etfNiches,
+		f.tickers,
 	} {
 		if len(s) > 0 {
 			return true
@@ -88,6 +90,7 @@ func (f alertSearchFilters) searchParams(lim, off int32) db.SearchAlertsPaginate
 		FilterAssetClasses:   f.assetClasses,
 		FilterEtfFocuses:     f.etfFocuses,
 		FilterEtfNiches:      f.etfNiches,
+		FilterTickers:        f.tickers,
 		Lim:                  lim,
 		Off:                  off,
 	}
@@ -112,6 +115,7 @@ func (f alertSearchFilters) countParams() db.CountSearchAlertsParams {
 		FilterAssetClasses:   f.assetClasses,
 		FilterEtfFocuses:     f.etfFocuses,
 		FilterEtfNiches:      f.etfNiches,
+		FilterTickers:        f.tickers,
 	}
 }
 
@@ -134,6 +138,7 @@ func filtersFromListRequest(req *alertv1.ListAlertsRequest) alertSearchFilters {
 		assetClasses:    nonNilStrings(req.GetAssetClasses()),
 		etfFocuses:      nonNilStrings(req.GetEtfFocuses()),
 		etfNiches:       nonNilStrings(req.GetEtfNiches()),
+		tickers:         nonNilStrings(req.GetTickers()),
 	}
 }
 
@@ -156,6 +161,7 @@ func filtersFromStreamRequest(req *alertv1.SearchAlertsStreamRequest) alertSearc
 		assetClasses:    nonNilStrings(req.GetAssetClasses()),
 		etfFocuses:      nonNilStrings(req.GetEtfFocuses()),
 		etfNiches:       nonNilStrings(req.GetEtfNiches()),
+		tickers:         nonNilStrings(req.GetTickers()),
 	}
 }
 
@@ -314,7 +320,9 @@ func (s *Server) CreateAlert(ctx context.Context, req *alertv1.CreateAlertReques
 		Conditions:           structToJSON(req.GetConditions()),
 		CombinationLogic:     textFromString(req.GetCombinationLogic()),
 		LastTriggered:        pgtype.Timestamptz{},
-		Action:               textFromString(req.GetAction()),
+		// Buy/Sell labels are intentionally never persisted: alerts are signals,
+		// not trade directions. Any client-supplied action is dropped here.
+		Action:               textFromString(""),
 		Timeframe:            textFromString(req.GetTimeframe()),
 		Exchange:             textFromString(req.GetExchange()),
 		Country:              textFromString(req.GetCountry()),
@@ -360,7 +368,8 @@ func (s *Server) UpdateAlert(ctx context.Context, req *alertv1.UpdateAlertReques
 		Ticker2:              textFromString(req.GetTicker2()),
 		Conditions:           structToJSON(req.GetConditions()),
 		CombinationLogic:     textFromString(req.GetCombinationLogic()),
-		Action:               textFromString(req.GetAction()),
+		// Buy/Sell labels are intentionally never persisted — see CreateAlert.
+		Action:               textFromString(""),
 		Timeframe:            textFromString(req.GetTimeframe()),
 		Exchange:             textFromString(req.GetExchange()),
 		Country:              textFromString(req.GetCountry()),

@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { useAtomValue, useSetAtom } from "jotai";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,30 +11,43 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import { XIcon } from "lucide-react";
 import type { AssetTypeFilter } from "@/app/database/stock/_components/types";
-import type { DeleteAlertsFiltersState } from "./types";
 import {
-  CONDITION_TYPE_OPTIONS,
+  type AlertFiltersState,
+  defaultAlertFilters,
+  countActiveFilters,
   TIMEFRAME_OPTIONS,
   TRIGGERED_FILTER_OPTIONS,
-  defaultDeleteAlertsFilters,
-} from "./types";
-import { Trash2Icon } from "lucide-react";
+} from "@/lib/alert-filters";
 import { useFullStockMetadata } from "@/lib/hooks/useStockDatabase";
-import { deleteAlertsFiltersAtom } from "@/lib/store/delete-alerts";
+import { usePortfoliosList } from "@/lib/hooks/usePortfolios";
+import { ConditionTypeSelect } from "./ConditionTypeSelect";
 
 function uniqueSorted(arr: (string | undefined)[]): string[] {
   const set = new Set(arr.filter((x): x is string => !!x));
   return Array.from(set).sort();
 }
 
-export function DeleteAlertsFilters() {
+const PORTFOLIO_ALL = "__all__";
+
+export function AlertFilterSidebar({
+  filters,
+  onChange,
+}: {
+  filters: AlertFiltersState;
+  onChange: (next: AlertFiltersState) => void;
+}) {
   const { data: stockData = [] } = useFullStockMetadata();
-  const filters = useAtomValue(deleteAlertsFiltersAtom);
-  const setFilters = useSetAtom(deleteAlertsFiltersAtom);
+  const { data: portfolios = [], isLoading: portfoliosLoading } =
+    usePortfoliosList();
 
   const stocksOnly = React.useMemo(
-    () => stockData.filter((r) => r.assetType === "Stock" || (r.rbicsEconomy && !r.etfIssuer)),
+    () =>
+      stockData.filter(
+        (r) => r.assetType === "Stock" || (r.rbicsEconomy && !r.etfIssuer)
+      ),
     [stockData]
   );
   const etfsOnly = React.useMemo(
@@ -43,103 +55,138 @@ export function DeleteAlertsFilters() {
     [stockData]
   );
 
-  const countries = React.useMemo(() => uniqueSorted(stockData.map((r) => r.country)), [stockData]);
+  const countries = React.useMemo(
+    () => uniqueSorted(stockData.map((r) => r.country)),
+    [stockData]
+  );
   const exchanges = React.useMemo(() => {
     let list = stockData.map((r) => r.exchange);
     if (filters.countries.length > 0) {
-      list = stockData.filter((r) => r.country && filters.countries.includes(r.country)).map((r) => r.exchange);
+      list = stockData
+        .filter((r) => r.country && filters.countries.includes(r.country))
+        .map((r) => r.exchange);
     }
     return uniqueSorted(list);
   }, [stockData, filters.countries]);
 
-  const economies = React.useMemo(() => uniqueSorted(stocksOnly.map((r) => r.rbicsEconomy)), [stocksOnly]);
+  const economies = React.useMemo(
+    () => uniqueSorted(stocksOnly.map((r) => r.rbicsEconomy)),
+    [stocksOnly]
+  );
   const sectors = React.useMemo(() => {
     let list = stocksOnly.map((r) => r.rbicsSector);
     if (filters.economies.length > 0) {
-      list = stocksOnly.filter((r) => r.rbicsEconomy && filters.economies.includes(r.rbicsEconomy)).map((r) => r.rbicsSector);
+      list = stocksOnly
+        .filter((r) => r.rbicsEconomy && filters.economies.includes(r.rbicsEconomy))
+        .map((r) => r.rbicsSector);
     }
     return uniqueSorted(list);
   }, [stocksOnly, filters.economies]);
   const subsectors = React.useMemo(() => {
     let list = stocksOnly.map((r) => r.rbicsSubsector);
     if (filters.sectors.length > 0) {
-      list = stocksOnly.filter((r) => r.rbicsSector && filters.sectors.includes(r.rbicsSector)).map((r) => r.rbicsSubsector);
+      list = stocksOnly
+        .filter((r) => r.rbicsSector && filters.sectors.includes(r.rbicsSector))
+        .map((r) => r.rbicsSubsector);
     }
     return uniqueSorted(list);
   }, [stocksOnly, filters.sectors]);
   const industryGroups = React.useMemo(() => {
     let list = stocksOnly.map((r) => r.rbicsIndustryGroup);
     if (filters.subsectors.length > 0) {
-      list = stocksOnly.filter((r) => r.rbicsSubsector && filters.subsectors.includes(r.rbicsSubsector)).map((r) => r.rbicsIndustryGroup);
+      list = stocksOnly
+        .filter((r) => r.rbicsSubsector && filters.subsectors.includes(r.rbicsSubsector))
+        .map((r) => r.rbicsIndustryGroup);
     }
     return uniqueSorted(list);
   }, [stocksOnly, filters.subsectors]);
   const industries = React.useMemo(() => {
     let list = stocksOnly.map((r) => r.rbicsIndustry);
     if (filters.industryGroups.length > 0) {
-      list = stocksOnly.filter((r) => r.rbicsIndustryGroup && filters.industryGroups.includes(r.rbicsIndustryGroup)).map((r) => r.rbicsIndustry);
+      list = stocksOnly
+        .filter(
+          (r) =>
+            r.rbicsIndustryGroup &&
+            filters.industryGroups.includes(r.rbicsIndustryGroup)
+        )
+        .map((r) => r.rbicsIndustry);
     }
     return uniqueSorted(list);
   }, [stocksOnly, filters.industryGroups]);
   const subindustries = React.useMemo(() => {
     let list = stocksOnly.map((r) => r.rbicsSubindustry);
     if (filters.industries.length > 0) {
-      list = stocksOnly.filter((r) => r.rbicsIndustry && filters.industries.includes(r.rbicsIndustry)).map((r) => r.rbicsSubindustry);
+      list = stocksOnly
+        .filter((r) => r.rbicsIndustry && filters.industries.includes(r.rbicsIndustry))
+        .map((r) => r.rbicsSubindustry);
     }
     return uniqueSorted(list);
   }, [stocksOnly, filters.industries]);
 
-  const issuers = React.useMemo(() => uniqueSorted(etfsOnly.map((r) => r.etfIssuer)), [etfsOnly]);
+  const issuers = React.useMemo(
+    () => uniqueSorted(etfsOnly.map((r) => r.etfIssuer)),
+    [etfsOnly]
+  );
   const assetClasses = React.useMemo(() => {
     let list = etfsOnly.map((r) => r.etfAssetClass);
     if (filters.issuers.length > 0) {
-      list = etfsOnly.filter((r) => r.etfIssuer && filters.issuers.includes(r.etfIssuer)).map((r) => r.etfAssetClass);
+      list = etfsOnly
+        .filter((r) => r.etfIssuer && filters.issuers.includes(r.etfIssuer))
+        .map((r) => r.etfAssetClass);
     }
     return uniqueSorted(list);
   }, [etfsOnly, filters.issuers]);
   const focuses = React.useMemo(() => {
     let list = etfsOnly.map((r) => r.etfFocus);
     if (filters.assetClasses.length > 0) {
-      list = etfsOnly.filter((r) => r.etfAssetClass && filters.assetClasses.includes(r.etfAssetClass)).map((r) => r.etfFocus);
+      list = etfsOnly
+        .filter((r) => r.etfAssetClass && filters.assetClasses.includes(r.etfAssetClass))
+        .map((r) => r.etfFocus);
     } else if (filters.issuers.length > 0) {
-      list = etfsOnly.filter((r) => r.etfIssuer && filters.issuers.includes(r.etfIssuer)).map((r) => r.etfFocus);
+      list = etfsOnly
+        .filter((r) => r.etfIssuer && filters.issuers.includes(r.etfIssuer))
+        .map((r) => r.etfFocus);
     }
     return uniqueSorted(list);
   }, [etfsOnly, filters.assetClasses, filters.issuers]);
   const niches = React.useMemo(() => {
     let list = etfsOnly.map((r) => r.etfNiche);
     if (filters.focuses.length > 0) {
-      list = etfsOnly.filter((r) => r.etfFocus && filters.focuses.includes(r.etfFocus)).map((r) => r.etfNiche);
+      list = etfsOnly
+        .filter((r) => r.etfFocus && filters.focuses.includes(r.etfFocus))
+        .map((r) => r.etfNiche);
     } else if (filters.assetClasses.length > 0) {
-      list = etfsOnly.filter((r) => r.etfAssetClass && filters.assetClasses.includes(r.etfAssetClass)).map((r) => r.etfNiche);
+      list = etfsOnly
+        .filter((r) => r.etfAssetClass && filters.assetClasses.includes(r.etfAssetClass))
+        .map((r) => r.etfNiche);
     } else if (filters.issuers.length > 0) {
-      list = etfsOnly.filter((r) => r.etfIssuer && filters.issuers.includes(r.etfIssuer)).map((r) => r.etfNiche);
+      list = etfsOnly
+        .filter((r) => r.etfIssuer && filters.issuers.includes(r.etfIssuer))
+        .map((r) => r.etfNiche);
     }
     return uniqueSorted(list);
   }, [etfsOnly, filters.focuses, filters.assetClasses, filters.issuers]);
 
-  const update = (patch: Partial<DeleteAlertsFiltersState>) => {
-    setFilters({ ...filters, ...patch });
-  };
+  const update = (patch: Partial<AlertFiltersState>) =>
+    onChange({ ...filters, ...patch });
+  const clearAll = () => onChange({ ...defaultAlertFilters });
 
-  const clearAll = () => {
-    setFilters({ ...defaultDeleteAlertsFilters });
-  };
+  const activeCount = countActiveFilters(filters);
+  const selectedPortfolio = portfolios.find(
+    (p) => p.portfolioId === filters.portfolioId
+  );
 
   const multi = (
     label: string,
     options: string[],
     selected: string[],
-    onChange: (v: string[]) => void
+    onSelect: (v: string[]) => void
   ) => (
     <div className="space-y-1">
       <Label className="text-xs">{label}</Label>
       <Select
         value={selected.length ? selected[0] : "__all__"}
-        onValueChange={(v) => {
-          if (v === "__all__") onChange([]);
-          else onChange([v]);
-        }}
+        onValueChange={(v) => onSelect(v === "__all__" ? [] : [v])}
       >
         <SelectTrigger className="h-8 w-full text-xs">
           <SelectValue placeholder={`All ${label}`} />
@@ -159,13 +206,58 @@ export function DeleteAlertsFilters() {
   return (
     <div className="space-y-4 rounded-lg border bg-card p-4 text-sm">
       <div className="flex items-center justify-between">
-        <h3 className="font-semibold">Filters</h3>
-        <Button variant="ghost" size="sm" onClick={clearAll}>
-          <Trash2Icon className="size-4" /> Clear
+        <h3 className="font-semibold">
+          Filters
+          {activeCount > 0 && (
+            <Badge variant="secondary" className="ml-2 text-xs">
+              {activeCount}
+            </Badge>
+          )}
+        </h3>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={clearAll}
+          disabled={activeCount === 0}
+        >
+          <XIcon className="size-4" /> Clear
         </Button>
       </div>
 
-      {/* Alert-specific filters */}
+      {/* Portfolio */}
+      <div className="space-y-1">
+        <Label className="text-xs">Portfolio</Label>
+        <Select
+          value={filters.portfolioId || PORTFOLIO_ALL}
+          onValueChange={(v) =>
+            update({ portfolioId: v === PORTFOLIO_ALL ? "" : v })
+          }
+        >
+          <SelectTrigger className="h-8 w-full text-xs">
+            <SelectValue
+              placeholder={
+                portfoliosLoading ? "Loading..." : "All portfolios"
+              }
+            />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={PORTFOLIO_ALL}>All portfolios</SelectItem>
+            {portfolios.map((p) => (
+              <SelectItem key={p.portfolioId} value={p.portfolioId}>
+                {p.name} ({p.tickers.length})
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {selectedPortfolio && (
+          <p className="text-xs text-muted-foreground">
+            Limiting to {selectedPortfolio.tickers.length} holding(s) in{" "}
+            {selectedPortfolio.name}.
+          </p>
+        )}
+      </div>
+
+      {/* Text search */}
       <div className="space-y-1">
         <Label className="text-xs">Search ticker / company</Label>
         <Input
@@ -186,30 +278,20 @@ export function DeleteAlertsFilters() {
         />
       </div>
 
+      {/* Condition type (curated, searchable) */}
       <div className="space-y-1">
         <Label className="text-xs">Condition type</Label>
-        <Select
+        <ConditionTypeSelect
           value={filters.conditionType}
-          onValueChange={(v) => update({ conditionType: v })}
-        >
-          <SelectTrigger className="h-8 w-full text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {CONDITION_TYPE_OPTIONS.map((o) => (
-              <SelectItem key={o} value={o}>
-                {o === "All" ? "All conditions" : o}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          onChange={(token) => update({ conditionType: token })}
+        />
       </div>
 
       <div className="space-y-1">
         <Label className="text-xs">Custom condition search</Label>
         <Input
           className="h-8 text-xs"
-          placeholder="e.g. HARSI, RSI"
+          placeholder="e.g. HARSI, rsi(14)"
           value={filters.conditionSearch}
           onChange={(e) => update({ conditionSearch: e.target.value })}
         />
@@ -249,7 +331,11 @@ export function DeleteAlertsFilters() {
           <SelectContent>
             {TRIGGERED_FILTER_OPTIONS.map((o) => (
               <SelectItem key={o} value={o}>
-                {o === "All" ? "All" : o === "Never" ? "Never triggered" : `Triggered ${o.toLowerCase()}`}
+                {o === "All"
+                  ? "All"
+                  : o === "Never"
+                    ? "Never triggered"
+                    : `Triggered ${o.toLowerCase()}`}
               </SelectItem>
             ))}
           </SelectContent>
@@ -258,16 +344,16 @@ export function DeleteAlertsFilters() {
 
       {/* Market data filters */}
       <div className="border-t pt-3 mt-3">
-        <Label className="text-xs font-medium text-muted-foreground">Market data filters</Label>
+        <Label className="text-xs font-medium text-muted-foreground">
+          Market data filters
+        </Label>
       </div>
 
       <div className="space-y-2">
         <Label className="text-xs">Country</Label>
         <Select
           value={filters.countries.length ? filters.countries[0] : "__all__"}
-          onValueChange={(v) =>
-            update({ countries: v === "__all__" ? [] : [v] })
-          }
+          onValueChange={(v) => update({ countries: v === "__all__" ? [] : [v] })}
         >
           <SelectTrigger className="h-8 w-full text-xs">
             <SelectValue />
@@ -275,7 +361,9 @@ export function DeleteAlertsFilters() {
           <SelectContent>
             <SelectItem value="__all__">All countries</SelectItem>
             {countries.slice(0, 150).map((c) => (
-              <SelectItem key={c} value={c}>{c}</SelectItem>
+              <SelectItem key={c} value={c}>
+                {c}
+              </SelectItem>
             ))}
           </SelectContent>
         </Select>
@@ -285,9 +373,7 @@ export function DeleteAlertsFilters() {
         <Label className="text-xs">Exchange</Label>
         <Select
           value={filters.exchanges.length ? filters.exchanges[0] : "__all__"}
-          onValueChange={(v) =>
-            update({ exchanges: v === "__all__" ? [] : [v] })
-          }
+          onValueChange={(v) => update({ exchanges: v === "__all__" ? [] : [v] })}
         >
           <SelectTrigger className="h-8 w-full text-xs">
             <SelectValue />
@@ -295,7 +381,9 @@ export function DeleteAlertsFilters() {
           <SelectContent>
             <SelectItem value="__all__">All exchanges</SelectItem>
             {exchanges.slice(0, 150).map((e) => (
-              <SelectItem key={e} value={e}>{e}</SelectItem>
+              <SelectItem key={e} value={e}>
+                {e}
+              </SelectItem>
             ))}
           </SelectContent>
         </Select>
@@ -321,7 +409,9 @@ export function DeleteAlertsFilters() {
       {(filters.assetType === "All" || filters.assetType === "Stocks") && (
         <>
           <div className="border-t pt-2 mt-2">
-            <Label className="text-xs font-medium text-muted-foreground">Stock (RBICS)</Label>
+            <Label className="text-xs font-medium text-muted-foreground">
+              Stock (RBICS)
+            </Label>
           </div>
           {multi("Economy", economies, filters.economies, (v) => update({ economies: v }))}
           {multi("Sector", sectors, filters.sectors, (v) => update({ sectors: v }))}

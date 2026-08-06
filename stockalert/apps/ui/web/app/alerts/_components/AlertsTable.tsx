@@ -21,7 +21,6 @@ export function AlertsTable({
             <th className="text-left p-3 font-medium">Ticker</th>
             <th className="text-left p-3 font-medium">Timeframe</th>
             <th className="text-left p-3 font-medium">Exchange</th>
-            <th className="text-left p-3 font-medium">Action</th>
             {showTriggerCount && (
               <th className="text-left p-3 font-medium">Triggered</th>
             )}
@@ -39,7 +38,7 @@ export function AlertsTable({
                   ? triggerCountByAlertId[alert.alertId]
                   : undefined
               }
-              columnCount={showTriggerCount ? 9 : 8}
+              columnCount={showTriggerCount ? 8 : 7}
             />
           ))}
         </tbody>

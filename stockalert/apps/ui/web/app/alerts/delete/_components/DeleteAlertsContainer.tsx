@@ -1,20 +1,25 @@
 "use client";
 
 import * as React from "react";
-import { useAtomValue, useSetAtom, useStore } from "jotai";
+import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { toast } from "sonner";
 import {
   useSearchAlerts,
   useSearchAlertsStream,
   useBulkDeleteAlerts,
 } from "@/lib/hooks/useAlerts";
+import { usePortfoliosList } from "@/lib/hooks/usePortfolios";
 import { searchAlertsStream } from "@/actions/alert-actions";
-import type { AlertData, SearchAlertsFilters } from "@/actions/alert-actions";
-import { DeleteAlertsFilters } from "./DeleteAlertsFilters";
+import { AlertFilterSidebar } from "@/components/alert-filters/AlertFilterSidebar";
+import {
+  type AlertFiltersState,
+  applyClientFilters,
+  needsClientFiltering,
+  toServerFilters,
+} from "@/lib/alert-filters";
 import { DeleteAlertsTable } from "./DeleteAlertsTable";
 import { DeleteAlertsActionBar } from "./DeleteAlertsActionBar";
 import { DeleteConfirmDialog } from "./DeleteConfirmDialog";
-import type { DeleteAlertsFiltersState } from "./types";
 import { Button } from "@/components/ui/button";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import {
@@ -29,100 +34,11 @@ import {
 
 const PAGE_SIZE = 100;
 
-/**
- * True when the visible result set can't be produced by the server alone, so
- * every match has to be fetched and filtered in the browser.
- *
- * Market-data (RBICS / asset type / ETF) filters used to land here, which meant
- * pulling every alert into the browser to join against stock_metadata. They are
- * now resolved in SQL, leaving only the two residual text cases the request
- * shape can't express: `nameSearch` alongside `searchText` (only one becomes
- * the server `search` term) and `conditionSearch` alongside a `conditionType`
- * (only one becomes the server `conditionSearch`).
- */
-function needsClientFiltering(filters: DeleteAlertsFiltersState): boolean {
-  if (filters.nameSearch.trim() && filters.searchText.trim()) return true;
-  if (filters.conditionType !== "All" && filters.conditionSearch.trim()) return true;
-  return false;
-}
-
-/** Build the server-side filter object from the full filter state. */
-function toServerFilters(filters: DeleteAlertsFiltersState): SearchAlertsFilters {
-  const conditionSearch =
-    filters.conditionType !== "All"
-      ? filters.conditionType
-      : filters.conditionSearch.trim() || undefined;
-
-  const search = filters.searchText.trim() || filters.nameSearch.trim() || undefined;
-
-  const list = (values: string[]) => (values.length > 0 ? values : undefined);
-
-  return {
-    search,
-    exchanges: list(filters.exchanges),
-    timeframes: list(filters.timeframes),
-    countries: list(filters.countries),
-    triggeredFilter:
-      filters.triggeredFilter !== "All" ? filters.triggeredFilter : undefined,
-    conditionSearch,
-    // Market-data filters — joined to stock_metadata by the alert service.
-    assetTypes: filters.assetType !== "All" ? [filters.assetType] : undefined,
-    economies: list(filters.economies),
-    sectors: list(filters.sectors),
-    subsectors: list(filters.subsectors),
-    industryGroups: list(filters.industryGroups),
-    industries: list(filters.industries),
-    subindustries: list(filters.subindustries),
-    etfIssuers: list(filters.issuers),
-    assetClasses: list(filters.assetClasses),
-    etfFocuses: list(filters.focuses),
-    etfNiches: list(filters.niches),
-  };
-}
-
-function extractConditionText(conditions: unknown): string {
-  if (!Array.isArray(conditions)) return "";
-  const parts: string[] = [];
-  for (const c of conditions) {
-    if (c && typeof c === "object" && "conditions" in c) {
-      parts.push(String((c as { conditions: string }).conditions));
-    }
-  }
-  return parts.join(" | ");
-}
-
-/**
- * Residual text filters the request shape can't express server-side. Market-data
- * filtering is done in SQL — see needsClientFiltering.
- */
-function applyClientFilters(
-  alerts: AlertData[],
-  filters: DeleteAlertsFiltersState
-): AlertData[] {
-  let result = alerts;
-
-  const nameQ = filters.nameSearch.trim().toLowerCase();
-  const searchQ = filters.searchText.trim();
-  if (nameQ && searchQ) {
-    result = result.filter((a) => a.name.toLowerCase().includes(nameQ));
-  }
-
-  const condQ = filters.conditionSearch.trim().toLowerCase();
-  if (filters.conditionType !== "All" && condQ) {
-    result = result.filter((a) => {
-      const text = extractConditionText(a.conditions).toLowerCase();
-      return text.includes(condQ);
-    });
-  }
-
-  return result;
-}
-
 export function DeleteAlertsContainer() {
   const store = useStore();
   const bulkDelete = useBulkDeleteAlerts();
 
-  const filters = useAtomValue(deleteAlertsFiltersAtom);
+  const [filters, setFilters] = useAtom(deleteAlertsFiltersAtom);
   const page = useAtomValue(deleteAlertsPageAtom);
   const setPage = useSetAtom(deleteAlertsPageAtom);
   const setSelected = useSetAtom(deleteAlertsSelectedAtom);
@@ -130,10 +46,11 @@ export function DeleteAlertsContainer() {
   const setIsDeleting = useSetAtom(deleteAlertsIsDeletingAtom);
   const setIsSelectingAll = useSetAtom(deleteAlertsIsSelectingAllAtom);
   const setProgress = useSetAtom(deleteAlertsProgressAtom);
+  const { data: portfolios = [] } = usePortfoliosList();
 
   // Debounce server filters to avoid spamming on every keystroke
   const [debouncedFilters, setDebouncedFilters] =
-    React.useState<DeleteAlertsFiltersState>(filters);
+    React.useState<AlertFiltersState>(filters);
 
   React.useEffect(() => {
     const timer = setTimeout(() => {
@@ -143,9 +60,18 @@ export function DeleteAlertsContainer() {
     return () => clearTimeout(timer);
   }, [filters, setPage]);
 
+  const portfolioTickers = React.useMemo(
+    () =>
+      debouncedFilters.portfolioId
+        ? portfolios.find((p) => p.portfolioId === debouncedFilters.portfolioId)
+            ?.tickers
+        : undefined,
+    [debouncedFilters.portfolioId, portfolios]
+  );
+
   const serverFilters = React.useMemo(
-    () => toServerFilters(debouncedFilters),
-    [debouncedFilters]
+    () => toServerFilters(debouncedFilters, portfolioTickers),
+    [debouncedFilters, portfolioTickers]
   );
 
   // When a filter can only be evaluated in the browser we must pull every
@@ -212,23 +138,30 @@ export function DeleteAlertsContainer() {
     const ids = Array.from(store.get(deleteAlertsSelectedAtom));
     setIsDeleting(true);
     setProgress({ completed: 0, total: ids.length });
-    bulkDelete.mutate({
-      alertIds: ids,
-      onProgress: (completed, total) => setProgress({ completed, total }),
-    }, {
-      onSuccess: (deletedCount) => {
-        setIsDeleting(false);
-        setProgress(null);
-        setConfirmOpen(false);
-        setSelected(new Set());
-        toast.success(`Deleted ${deletedCount} alert${deletedCount !== 1 ? "s" : ""}`);
+    bulkDelete.mutate(
+      {
+        alertIds: ids,
+        onProgress: (completed, total) => setProgress({ completed, total }),
       },
-      onError: (err) => {
-        setIsDeleting(false);
-        setProgress(null);
-        toast.error(err instanceof Error ? err.message : "Failed to delete alerts.");
-      },
-    });
+      {
+        onSuccess: (deletedCount) => {
+          setIsDeleting(false);
+          setProgress(null);
+          setConfirmOpen(false);
+          setSelected(new Set());
+          toast.success(
+            `Deleted ${deletedCount} alert${deletedCount !== 1 ? "s" : ""}`
+          );
+        },
+        onError: (err) => {
+          setIsDeleting(false);
+          setProgress(null);
+          toast.error(
+            err instanceof Error ? err.message : "Failed to delete alerts."
+          );
+        },
+      }
+    );
   };
 
   if (alertsLoading) {
@@ -253,7 +186,7 @@ export function DeleteAlertsContainer() {
     <div className="flex gap-6">
       {/* Sidebar filters */}
       <div className="w-64 shrink-0">
-        <DeleteAlertsFilters />
+        <AlertFilterSidebar filters={filters} onChange={setFilters} />
       </div>
 
       {/* Main content */}

@@ -1,0 +1,289 @@
+/**
+ * Shared alert-filter model used by both /alerts and /alerts/delete.
+ *
+ * The two pages render the same filter sidebar (components/alert-filters) and
+ * map their filter state to the server the same way. Keeping the type, the
+ * defaults, the option lists and the server/client mappers here means a filter
+ * added for one page is automatically available (and consistently applied) on
+ * the other.
+ */
+import type { SearchAlertsFilters } from "@/actions/alert-actions";
+import type {
+  StockDatabaseFiltersState,
+} from "@/app/database/stock/_components/types";
+
+export type AlertFiltersState = StockDatabaseFiltersState & {
+  /** Ticker / company text search (server `search`). */
+  searchText: string;
+  /** Alert-name text search. */
+  nameSearch: string;
+  /** Condition-type token, e.g. "rsi(". "" = all condition types. */
+  conditionType: string;
+  /** Free-form condition search over the conditions JSON. */
+  conditionSearch: string;
+  timeframes: string[];
+  /** "All" | "Never" | "Today" | "This Week" | "This Month" | "This Year". */
+  triggeredFilter: string;
+  /** Portfolio id whose holdings the results are limited to. "" = all. */
+  portfolioId: string;
+};
+
+export const defaultAlertFilters: AlertFiltersState = {
+  countries: [],
+  exchanges: [],
+  assetType: "All",
+  economies: [],
+  sectors: [],
+  subsectors: [],
+  industryGroups: [],
+  industries: [],
+  subindustries: [],
+  issuers: [],
+  assetClasses: [],
+  focuses: [],
+  niches: [],
+  searchText: "",
+  nameSearch: "",
+  conditionType: "",
+  conditionSearch: "",
+  timeframes: [],
+  triggeredFilter: "All",
+  portfolioId: "",
+};
+
+export const TIMEFRAME_OPTIONS = [
+  { value: "1h", label: "Hourly" },
+  { value: "1d", label: "Daily" },
+  { value: "1wk", label: "Weekly" },
+  { value: "1mo", label: "Monthly" },
+] as const;
+
+export const TRIGGERED_FILTER_OPTIONS = [
+  "All",
+  "Never",
+  "Today",
+  "This Week",
+  "This Month",
+  "This Year",
+] as const;
+
+// ─── Condition-type catalog ────────────────────────────────────────────────────
+//
+// Each option's `token` is a substring that reliably appears in the serialized
+// condition expressions for that indicator (matched case-insensitively against
+// the conditions JSON by the server's `condition_search`). Tokens are taken from
+// the expression serializer in app/alerts/add/_components/types.ts, so picking
+// "Bollinger Bands" actually matches `bbands(...)` — unlike the old hardcoded
+// "BB" label, which matched nothing.
+
+export type ConditionTypeOption = { label: string; token: string };
+export type ConditionTypeGroup = { label: string; options: ConditionTypeOption[] };
+
+export const CONDITION_TYPE_GROUPS: ConditionTypeGroup[] = [
+  {
+    label: "Price",
+    options: [
+      { label: "Price above", token: "price_above" },
+      { label: "Price below", token: "price_below" },
+      { label: "Close", token: "close[" },
+      { label: "Open", token: "open[" },
+      { label: "High", token: "high[" },
+      { label: "Low", token: "low[" },
+    ],
+  },
+  {
+    label: "Moving averages",
+    options: [
+      { label: "SMA", token: "sma(" },
+      { label: "EMA", token: "ema(" },
+      { label: "WMA", token: "wma(" },
+      { label: "HMA", token: "hma(" },
+      { label: "DEMA", token: "dema(" },
+      { label: "TEMA", token: "tema(" },
+      { label: "KAMA", token: "kama(" },
+      { label: "FRAMA", token: "frama(" },
+      { label: "VWMA", token: "vwma(" },
+      { label: "MA slope & curvature", token: "ma_slope_curve" },
+    ],
+  },
+  {
+    label: "Momentum / oscillators",
+    options: [
+      { label: "RSI", token: "rsi(" },
+      { label: "MACD", token: "macd" },
+      { label: "Williams %R", token: "willr(" },
+      { label: "CCI", token: "cci(" },
+      { label: "ROC", token: "roc(" },
+      { label: "EWO", token: "ewo(" },
+      { label: "HARSI", token: "harsi" },
+      { label: "OBV-MACD", token: "obv_macd" },
+      { label: "Kalman ROC Stochastic (SROCST)", token: "kalman_roc_stoch" },
+    ],
+  },
+  {
+    label: "Volatility / bands",
+    options: [
+      { label: "Bollinger Bands", token: "bbands(" },
+      { label: "ATR", token: "atr(" },
+      { label: "Donchian", token: "donchian_" },
+    ],
+  },
+  {
+    label: "Trend",
+    options: [
+      { label: "SuperTrend", token: "supertrend" },
+      { label: "Trend Magic", token: "trend_magic" },
+      { label: "Parabolic SAR", token: "sar(" },
+      { label: "Ichimoku", token: "ichimoku" },
+      { label: "Pivot support/resistance", token: "pivot_sr" },
+      { label: "Kalman filter", token: "kalman(" },
+    ],
+  },
+];
+
+/** Human-readable label for a stored condition-type token ("" = all). */
+export function conditionTypeLabel(token: string): string {
+  if (!token) return "All conditions";
+  for (const group of CONDITION_TYPE_GROUPS) {
+    for (const opt of group.options) {
+      if (opt.token === token) return opt.label;
+    }
+  }
+  return token;
+}
+
+// ─── Server / client filter mapping ────────────────────────────────────────────
+
+const EMPTY_PORTFOLIO_SENTINEL = "__empty_portfolio__";
+
+/**
+ * Build the server-side filter object from the full filter state.
+ *
+ * `portfolioTickers` is the resolved holdings list for `filters.portfolioId`
+ * (the caller resolves it against the portfolios query). When a portfolio is
+ * selected but has no holdings we send a sentinel ticker so the result set is
+ * empty rather than silently unfiltered.
+ */
+export function toServerFilters(
+  filters: AlertFiltersState,
+  portfolioTickers?: string[]
+): SearchAlertsFilters {
+  const conditionSearch = filters.conditionType
+    ? filters.conditionType
+    : filters.conditionSearch.trim() || undefined;
+
+  const search = filters.searchText.trim() || filters.nameSearch.trim() || undefined;
+
+  const list = (values: string[]) => (values.length > 0 ? values : undefined);
+
+  let tickers: string[] | undefined;
+  if (filters.portfolioId) {
+    tickers =
+      portfolioTickers && portfolioTickers.length > 0
+        ? portfolioTickers
+        : [EMPTY_PORTFOLIO_SENTINEL];
+  }
+
+  return {
+    search,
+    exchanges: list(filters.exchanges),
+    timeframes: list(filters.timeframes),
+    countries: list(filters.countries),
+    triggeredFilter:
+      filters.triggeredFilter !== "All" ? filters.triggeredFilter : undefined,
+    conditionSearch,
+    tickers,
+    assetTypes: filters.assetType !== "All" ? [filters.assetType] : undefined,
+    economies: list(filters.economies),
+    sectors: list(filters.sectors),
+    subsectors: list(filters.subsectors),
+    industryGroups: list(filters.industryGroups),
+    industries: list(filters.industries),
+    subindustries: list(filters.subindustries),
+    etfIssuers: list(filters.issuers),
+    assetClasses: list(filters.assetClasses),
+    etfFocuses: list(filters.focuses),
+    etfNiches: list(filters.niches),
+  };
+}
+
+/**
+ * True when the visible result set can't be produced by the server request
+ * shape alone, so every match has to be fetched (streamed) and filtered in the
+ * browser. Only the two residual text cases the request shape can't express:
+ * `nameSearch` alongside `searchText` (only one becomes the server `search`
+ * term) and `conditionSearch` alongside a `conditionType` (only one becomes the
+ * server `conditionSearch`).
+ */
+export function needsClientFiltering(filters: AlertFiltersState): boolean {
+  if (filters.nameSearch.trim() && filters.searchText.trim()) return true;
+  if (filters.conditionType && filters.conditionSearch.trim()) return true;
+  return false;
+}
+
+function extractConditionText(conditions: unknown): string {
+  if (!Array.isArray(conditions)) return "";
+  const parts: string[] = [];
+  for (const c of conditions) {
+    if (c && typeof c === "object" && "conditions" in c) {
+      parts.push(String((c as { conditions: string }).conditions));
+    }
+  }
+  return parts.join(" | ");
+}
+
+/**
+ * Residual text filters the request shape can't express server-side. Applied to
+ * the streamed set when needsClientFiltering() is true.
+ */
+export function applyClientFilters<T extends { name: string; conditions?: unknown }>(
+  alerts: T[],
+  filters: AlertFiltersState
+): T[] {
+  let result = alerts;
+
+  const nameQ = filters.nameSearch.trim().toLowerCase();
+  const searchQ = filters.searchText.trim();
+  if (nameQ && searchQ) {
+    result = result.filter((a) => a.name.toLowerCase().includes(nameQ));
+  }
+
+  const condQ = filters.conditionSearch.trim().toLowerCase();
+  if (filters.conditionType && condQ) {
+    result = result.filter((a) =>
+      extractConditionText(a.conditions).toLowerCase().includes(condQ)
+    );
+  }
+
+  return result;
+}
+
+/** Count of active (non-default) filters, for a summary chip / badge. */
+export function countActiveFilters(filters: AlertFiltersState): number {
+  let n = 0;
+  if (filters.searchText.trim()) n++;
+  if (filters.nameSearch.trim()) n++;
+  if (filters.conditionType) n++;
+  if (filters.conditionSearch.trim()) n++;
+  if (filters.timeframes.length) n++;
+  if (filters.triggeredFilter !== "All") n++;
+  if (filters.portfolioId) n++;
+  if (filters.countries.length) n++;
+  if (filters.exchanges.length) n++;
+  if (filters.assetType !== "All") n++;
+  for (const arr of [
+    filters.economies,
+    filters.sectors,
+    filters.subsectors,
+    filters.industryGroups,
+    filters.industries,
+    filters.subindustries,
+    filters.issuers,
+    filters.assetClasses,
+    filters.focuses,
+    filters.niches,
+  ]) {
+    if (arr.length) n++;
+  }
+  return n;
+}

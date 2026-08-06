@@ -155,7 +155,6 @@ function AlertHistoryContent() {
   const [browseDays, setBrowseDays] = useState(30);
   const [triggerStatus, setTriggerStatus] = useState<"all" | "triggered" | "not_triggered">("all");
   const [selectedExchanges, setSelectedExchanges] = useState<string[]>([]);
-  const [selectedActions, setSelectedActions] = useState<string[]>([]);
   const [inAnyPortfolio, setInAnyPortfolio] = useState(false);
   const [selectedPortfolioIds, setSelectedPortfolioIds] = useState<string[]>([]);
   const [selectedConditions, setSelectedConditions] = useState<string[]>([]);
@@ -209,12 +208,6 @@ function AlertHistoryContent() {
     allAlerts.forEach((a) => a.exchange && s.add(a.exchange));
     return Array.from(s).sort();
   }, [allAlerts]);
-  const allActions = useMemo(() => {
-    if (!allAlerts) return [];
-    const s = new Set<string>();
-    allAlerts.forEach((a) => a.action && s.add(a.action));
-    return Array.from(s).sort();
-  }, [allAlerts]);
   const allConditionStrings = useMemo(() => {
     if (!allAlerts) return [];
     const s = new Set<string>();
@@ -242,9 +235,6 @@ function AlertHistoryContent() {
     if (selectedExchanges.length) {
       list = list.filter((a) => a.exchange && selectedExchanges.includes(a.exchange));
     }
-    if (selectedActions.length) {
-      list = list.filter((a) => a.action && selectedActions.includes(a.action));
-    }
     if (inAnyPortfolio) {
       list = list.filter((a) => a.ticker && portfolioTickers.set.has(a.ticker));
     }
@@ -269,7 +259,6 @@ function AlertHistoryContent() {
     triggerStatus,
     triggeredAlertIdsInPeriod,
     selectedExchanges,
-    selectedActions,
     inAnyPortfolio,
     selectedPortfolioIds,
     selectedConditions,
@@ -430,10 +419,10 @@ function AlertHistoryContent() {
                           {alertsForTicker.map((alert) => (
                             <details key={alert.alertId} className="border rounded-md">
                               <summary className="px-3 py-2 cursor-pointer list-none font-medium">
-                                {alert.name} — {alert.timeframe} | {alert.action}
+                                {alert.name} — {alert.timeframe}
                               </summary>
                               <div className="px-3 pb-3 text-sm border-t space-y-1">
-                                <p>Timeframe: {alert.timeframe} · Action: {alert.action}</p>
+                                <p>Timeframe: {alert.timeframe}</p>
                                 <p>Exchange: {alert.exchange ?? "—"}</p>
                                 {getAlertConditionStrings(alert).length > 0 && (
                                   <div>
@@ -611,7 +600,7 @@ function AlertHistoryContent() {
                               <p>Exchange: {alert.exchange ?? "—"}</p>
                               <p>Portfolio: {portfolioNames.length ? portfolioNames.join(", ") : "None"}</p>
                             </div>
-                            <p>Action: {alert.action ?? "—"} · Timeframe: {alert.timeframe ?? "—"}</p>
+                            <p>Timeframe: {alert.timeframe ?? "—"}</p>
                             {lastTriggered && (
                               <p>Last triggered: {formatAuditDateTime(lastTriggered)}</p>
                             )}

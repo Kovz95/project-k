@@ -1,7 +1,6 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useAtom } from "jotai";
 import {
   getAlert,
   createAlert,
@@ -13,25 +12,9 @@ import {
   searchAlertsStream,
 } from "@/actions/alert-actions";
 import type { SearchAlertsFilters } from "@/actions/alert-actions";
-import {
-  ALERTS_KEY,
-  alertsPaginatedQueryAtom,
-} from "@/lib/store/alerts";
+import { ALERTS_KEY } from "@/lib/store/alerts";
 
 export { ALERTS_KEY };
-
-/** Thin wrapper around alertsPaginatedQueryAtom; returns same shape as useQuery for drop-in use in the alerts page. */
-export function useAlertsPaginated() {
-  const [result] = useAtom(alertsPaginatedQueryAtom);
-  return {
-    data: result.data,
-    isLoading: result.isPending,
-    error: result.error,
-    isError: result.isError,
-    isFetching: result.isFetching,
-    refetch: result.refetch,
-  };
-}
 
 export function useAlert(alertId: string) {
   return useQuery({

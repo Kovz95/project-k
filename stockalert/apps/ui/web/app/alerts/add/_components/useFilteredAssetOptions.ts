@@ -39,6 +39,31 @@ function isStock(item: FullStockMetadataRow) {
   return !isEtf(item);
 }
 
+/** Base ticker with any exchange suffix (after the first "-") stripped. */
+function baseTicker(ticker: string): string {
+  const t = ticker.toUpperCase();
+  const dash = t.indexOf("-");
+  return dash === -1 ? t : t.slice(0, dash);
+}
+
+/**
+ * Build a lookup that matches a metadata symbol against portfolio tickers
+ * tolerant of exchange suffixes (exact, base, or base + "-US") — the same
+ * matching the alert service uses. An exact-only Set dropped holdings whose
+ * stored form differed only by suffix.
+ */
+function makePortfolioMatcher(tickers: string[]): (symbol: string) => boolean {
+  const allowed = new Set<string>();
+  for (const ticker of tickers) {
+    const base = baseTicker(ticker);
+    allowed.add(ticker.toUpperCase());
+    allowed.add(base);
+    allowed.add(`${base}-US`);
+  }
+  return (symbol: string) =>
+    allowed.has(symbol.toUpperCase()) || allowed.has(baseTicker(symbol));
+}
+
 function applyAssetUniverseFilters(
   items: FullStockMetadataRow[],
   filters: {
@@ -130,8 +155,8 @@ export function useFilteredAssetOptions(searchTerm: string) {
     const selectedPortfolio = (portfoliosQuery.data ?? []).find(
       (portfolio) => portfolio.portfolioId === portfolioFilterId
     );
-    const allowedSymbols = selectedPortfolio
-      ? new Set(selectedPortfolio.tickers.map((ticker) => ticker.toUpperCase()))
+    const portfolioMatches = selectedPortfolio
+      ? makePortfolioMatcher(selectedPortfolio.tickers)
       : null;
     const filteredUniverse = applyAssetUniverseFilters(allItems, {
       exchanges,
@@ -139,9 +164,7 @@ export function useFilteredAssetOptions(searchTerm: string) {
       assetType,
       industry: industryFilters,
       etf: etfFilters,
-    }).filter((item) =>
-      allowedSymbols ? allowedSymbols.has(item.symbol.toUpperCase()) : true
-    );
+    }).filter((item) => (portfolioMatches ? portfolioMatches(item.symbol) : true));
     const normalizedSearch = searchTerm.trim().toLowerCase();
     const searchedItems =
       normalizedSearch.length === 0

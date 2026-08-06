@@ -29,6 +29,12 @@ export function AlertPortfolioSection() {
   return (
     <Field>
       <FieldContent>
+        <p className="mb-2 text-xs text-muted-foreground">
+          Add the created alert&apos;s ticker(s) to these portfolios. This does
+          not limit which symbols the alert is created for — use{" "}
+          <span className="font-medium">Ticker Selection → Filter tickers by portfolio</span>{" "}
+          for that.
+        </p>
         <Combobox
           value={selectedIds}
           onValueChange={(v) => setSelectedIds(Array.isArray(v) ? v : v ? [v] : [])}

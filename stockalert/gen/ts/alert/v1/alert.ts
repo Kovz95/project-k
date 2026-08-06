@@ -108,6 +108,11 @@ export interface ListAlertsRequest {
   assetClasses: string[];
   etfFocuses: string[];
   etfNiches: string[];
+  /**
+   * Restrict to alerts whose ticker is in this set (case-insensitive). Used to
+   * filter by portfolio membership. Empty = no filter.
+   */
+  tickers: string[];
 }
 
 export interface ListAlertsResponse {
@@ -136,6 +141,11 @@ export interface SearchAlertsStreamRequest {
   assetClasses: string[];
   etfFocuses: string[];
   etfNiches: string[];
+  /**
+   * Restrict to alerts whose ticker is in this set (case-insensitive). Used to
+   * filter by portfolio membership. Empty = no filter.
+   */
+  tickers: string[];
 }
 
 export interface SearchAlertsStreamChunk {
@@ -1125,6 +1135,7 @@ function createBaseListAlertsRequest(): ListAlertsRequest {
     assetClasses: [],
     etfFocuses: [],
     etfNiches: [],
+    tickers: [],
   };
 }
 
@@ -1186,6 +1197,9 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     }
     for (const v of message.etfNiches) {
       writer.uint32(154).string(v!);
+    }
+    for (const v of message.tickers) {
+      writer.uint32(162).string(v!);
     }
     return writer;
   },
@@ -1349,6 +1363,14 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
           message.etfNiches.push(reader.string());
           continue;
         }
+        case 20: {
+          if (tag !== 162) {
+            break;
+          }
+
+          message.tickers.push(reader.string());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1431,6 +1453,7 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
         : globalThis.Array.isArray(object?.etf_niches)
         ? object.etf_niches.map((e: any) => globalThis.String(e))
         : [],
+      tickers: globalThis.Array.isArray(object?.tickers) ? object.tickers.map((e: any) => globalThis.String(e)) : [],
     };
   },
 
@@ -1493,6 +1516,9 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     if (message.etfNiches?.length) {
       obj.etfNiches = message.etfNiches;
     }
+    if (message.tickers?.length) {
+      obj.tickers = message.tickers;
+    }
     return obj;
   },
 
@@ -1520,6 +1546,7 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     message.assetClasses = object.assetClasses?.map((e) => e) || [];
     message.etfFocuses = object.etfFocuses?.map((e) => e) || [];
     message.etfNiches = object.etfNiches?.map((e) => e) || [];
+    message.tickers = object.tickers?.map((e) => e) || [];
     return message;
   },
 };
@@ -1643,6 +1670,7 @@ function createBaseSearchAlertsStreamRequest(): SearchAlertsStreamRequest {
     assetClasses: [],
     etfFocuses: [],
     etfNiches: [],
+    tickers: [],
   };
 }
 
@@ -1698,6 +1726,9 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
     }
     for (const v of message.etfNiches) {
       writer.uint32(138).string(v!);
+    }
+    for (const v of message.tickers) {
+      writer.uint32(146).string(v!);
     }
     return writer;
   },
@@ -1845,6 +1876,14 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
           message.etfNiches.push(reader.string());
           continue;
         }
+        case 18: {
+          if (tag !== 146) {
+            break;
+          }
+
+          message.tickers.push(reader.string());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1919,6 +1958,9 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
         : globalThis.Array.isArray(object?.etf_niches)
         ? object.etf_niches.map((e: any) => globalThis.String(e))
         : [],
+      tickers: globalThis.Array.isArray(object?.tickers)
+        ? object.tickers.map((e: any) => globalThis.String(e))
+        : [],
     };
   },
 
@@ -1975,6 +2017,9 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
     if (message.etfNiches?.length) {
       obj.etfNiches = message.etfNiches;
     }
+    if (message.tickers?.length) {
+      obj.tickers = message.tickers;
+    }
     return obj;
   },
 
@@ -2000,6 +2045,7 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
     message.assetClasses = object.assetClasses?.map((e) => e) || [];
     message.etfFocuses = object.etfFocuses?.map((e) => e) || [];
     message.etfNiches = object.etfNiches?.map((e) => e) || [];
+    message.tickers = object.tickers?.map((e) => e) || [];
     return message;
   },
 };

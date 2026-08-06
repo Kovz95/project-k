@@ -64,7 +64,6 @@ export function DeleteAlertsTable({ alerts }: DeleteAlertsTableProps) {
             <th className="text-left p-3 font-medium">Ticker</th>
             <th className="text-left p-3 font-medium">Timeframe</th>
             <th className="text-left p-3 font-medium">Exchange</th>
-            <th className="text-left p-3 font-medium">Action</th>
             <th className="text-left p-3 font-medium">Conditions</th>
             <th className="text-left p-3 font-medium">Last Triggered</th>
           </tr>
@@ -72,7 +71,7 @@ export function DeleteAlertsTable({ alerts }: DeleteAlertsTableProps) {
         <tbody>
           {alerts.length === 0 ? (
             <tr>
-              <td colSpan={8} className="p-6 text-center text-muted-foreground">
+              <td colSpan={7} className="p-6 text-center text-muted-foreground">
                 No alerts match the current filters.
               </td>
             </tr>
@@ -97,7 +96,6 @@ export function DeleteAlertsTable({ alerts }: DeleteAlertsTableProps) {
                 </td>
                 <td className="p-3">{alert.timeframe || "\u2014"}</td>
                 <td className="p-3">{alert.exchange || "\u2014"}</td>
-                <td className="p-3">{alert.action || "\u2014"}</td>
                 <td className="p-3 text-xs max-w-xs truncate">
                   {extractConditionText(alert.conditions) || "\u2014"}
                 </td>

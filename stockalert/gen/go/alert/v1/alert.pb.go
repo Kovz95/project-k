@@ -311,8 +311,11 @@ type ListAlertsRequest struct {
 	AssetClasses   []string `protobuf:"bytes,17,rep,name=asset_classes,json=assetClasses,proto3" json:"asset_classes,omitempty"`
 	EtfFocuses     []string `protobuf:"bytes,18,rep,name=etf_focuses,json=etfFocuses,proto3" json:"etf_focuses,omitempty"`
 	EtfNiches      []string `protobuf:"bytes,19,rep,name=etf_niches,json=etfNiches,proto3" json:"etf_niches,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Restrict to alerts whose ticker is in this set (case-insensitive). Used to
+	// filter by portfolio membership. Empty = no filter.
+	Tickers       []string `protobuf:"bytes,20,rep,name=tickers,proto3" json:"tickers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListAlertsRequest) Reset() {
@@ -478,6 +481,13 @@ func (x *ListAlertsRequest) GetEtfNiches() []string {
 	return nil
 }
 
+func (x *ListAlertsRequest) GetTickers() []string {
+	if x != nil {
+		return x.Tickers
+	}
+	return nil
+}
+
 type ListAlertsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Alerts        []*Alert               `protobuf:"bytes,1,rep,name=alerts,proto3" json:"alerts,omitempty"`
@@ -559,8 +569,11 @@ type SearchAlertsStreamRequest struct {
 	AssetClasses   []string `protobuf:"bytes,15,rep,name=asset_classes,json=assetClasses,proto3" json:"asset_classes,omitempty"`
 	EtfFocuses     []string `protobuf:"bytes,16,rep,name=etf_focuses,json=etfFocuses,proto3" json:"etf_focuses,omitempty"`
 	EtfNiches      []string `protobuf:"bytes,17,rep,name=etf_niches,json=etfNiches,proto3" json:"etf_niches,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Restrict to alerts whose ticker is in this set (case-insensitive). Used to
+	// filter by portfolio membership. Empty = no filter.
+	Tickers       []string `protobuf:"bytes,18,rep,name=tickers,proto3" json:"tickers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SearchAlertsStreamRequest) Reset() {
@@ -708,6 +721,13 @@ func (x *SearchAlertsStreamRequest) GetEtfFocuses() []string {
 func (x *SearchAlertsStreamRequest) GetEtfNiches() []string {
 	if x != nil {
 		return x.EtfNiches
+	}
+	return nil
+}
+
+func (x *SearchAlertsStreamRequest) GetTickers() []string {
+	if x != nil {
+		return x.Tickers
 	}
 	return nil
 }
@@ -5232,7 +5252,7 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xfc\x04\n" +
+	"updated_at\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\x96\x05\n" +
 	"\x11ListAlertsRequest\x12\x1b\n" +
 	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x12\n" +
 	"\x04page\x18\x02 \x01(\x05R\x04page\x12\x16\n" +
@@ -5263,12 +5283,13 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\vetf_focuses\x18\x12 \x03(\tR\n" +
 	"etfFocuses\x12\x1d\n" +
 	"\n" +
-	"etf_niches\x18\x13 \x03(\tR\tetfNiches\"\x8d\x01\n" +
+	"etf_niches\x18\x13 \x03(\tR\tetfNiches\x12\x18\n" +
+	"\atickers\x18\x14 \x03(\tR\atickers\"\x8d\x01\n" +
 	"\x12ListAlertsResponse\x122\n" +
 	"\x06alerts\x18\x01 \x03(\v2\x1a.stockalert.alert.v1.AlertR\x06alerts\x12\"\n" +
 	"\rhas_next_page\x18\x02 \x01(\bR\vhasNextPage\x12\x1f\n" +
 	"\vtotal_count\x18\x03 \x01(\x05R\n" +
-	"totalCount\"\xd3\x04\n" +
+	"totalCount\"\xed\x04\n" +
 	"\x19SearchAlertsStreamRequest\x12\x16\n" +
 	"\x06search\x18\x01 \x01(\tR\x06search\x12\x1c\n" +
 	"\texchanges\x18\x02 \x03(\tR\texchanges\x12\x1e\n" +
@@ -5297,7 +5318,8 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\vetf_focuses\x18\x10 \x03(\tR\n" +
 	"etfFocuses\x12\x1d\n" +
 	"\n" +
-	"etf_niches\x18\x11 \x03(\tR\tetfNiches\"a\n" +
+	"etf_niches\x18\x11 \x03(\tR\tetfNiches\x12\x18\n" +
+	"\atickers\x18\x12 \x03(\tR\atickers\"a\n" +
 	"\x17SearchAlertsStreamChunk\x122\n" +
 	"\x06alerts\x18\x01 \x03(\v2\x1a.stockalert.alert.v1.AlertR\x06alerts\x12\x12\n" +
 	"\x04done\x18\x02 \x01(\bR\x04done\",\n" +

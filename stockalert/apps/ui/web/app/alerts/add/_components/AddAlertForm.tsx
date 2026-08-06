@@ -62,7 +62,6 @@ import { TIMEFRAMES, EXCHANGES, COUNTRIES, COUNTRY_CODE_TO_NAME } from "./consta
 import { cn } from "@/lib/utils";
 import {
   addAlertNameAtom,
-  addAlertActionAtom,
   addAlertIsRatioAtom,
   addAlertTickerAtom,
   addAlertStockNameAtom,
@@ -110,6 +109,19 @@ function parseBulkTickers(text: string): { ticker: string; stockName: string }[]
     .map((ticker) => ({ ticker, stockName: ticker }));
 }
 
+/** Base ticker with any exchange suffix (after the first "-") stripped. */
+function baseTicker(ticker: string): string {
+  const t = ticker.toUpperCase();
+  const dash = t.indexOf("-");
+  return dash === -1 ? t : t.slice(0, dash);
+}
+
+/**
+ * Keep only symbols that belong to the selected portfolio. Matching is tolerant
+ * of exchange suffixes (exact, base, or base + "-US"), mirroring the alert
+ * service's ticker↔stock_metadata join — an exact-only match silently dropped
+ * holdings like "CBRE" when metadata stored "CBRE-US" (or vice versa).
+ */
 function filterSymbolsByPortfolio(
   symbols: SymbolInfo[],
   portfolioTickers: string[] | undefined
@@ -118,8 +130,19 @@ function filterSymbolsByPortfolio(
     return portfolioTickers ? [] : symbols;
   }
 
-  const allowedSymbols = new Set(portfolioTickers.map((ticker) => ticker.toUpperCase()));
-  return symbols.filter((symbol) => allowedSymbols.has(symbol.symbol.toUpperCase()));
+  const allowed = new Set<string>();
+  for (const ticker of portfolioTickers) {
+    const upper = ticker.toUpperCase();
+    const base = baseTicker(ticker);
+    allowed.add(upper);
+    allowed.add(base);
+    allowed.add(`${base}-US`);
+  }
+
+  return symbols.filter((symbol) => {
+    const upper = symbol.symbol.toUpperCase();
+    return allowed.has(upper) || allowed.has(baseTicker(symbol.symbol));
+  });
 }
 
 // ─── CollapsibleSection ───────────────────────────────────────────────────────
@@ -211,8 +234,6 @@ function BulkProgressDisplay() {
 function CompactSettings() {
   const name = useAtomValue(addAlertNameAtom);
   const setName = useSetAtom(addAlertNameAtom);
-  const action = useAtomValue(addAlertActionAtom);
-  const setAction = useSetAtom(addAlertActionAtom);
   const timeframe = useAtomValue(addAlertTimeframeAtom);
   const setTimeframe = useSetAtom(addAlertTimeframeAtom);
   const exchanges = useAtomValue(addAlertExchangesAtom);
@@ -319,39 +340,6 @@ function CompactSettings() {
             Auto: {namePreview}
           </p>
         )}
-      </div>
-
-      {/* Buy/Sell toggle */}
-      <div className="space-y-1">
-        <label className="text-xs font-medium text-muted-foreground">
-          Action
-        </label>
-        <div className="flex rounded-md border overflow-hidden text-sm">
-          <button
-            type="button"
-            onClick={() => setAction("Buy")}
-            className={cn(
-              "flex-1 px-3 py-1.5 transition-colors",
-              action === "Buy"
-                ? "bg-primary text-primary-foreground"
-                : "hover:bg-muted/50"
-            )}
-          >
-            Buy
-          </button>
-          <button
-            type="button"
-            onClick={() => setAction("Sell")}
-            className={cn(
-              "flex-1 px-3 py-1.5 transition-colors",
-              action === "Sell"
-                ? "bg-primary text-primary-foreground"
-                : "hover:bg-muted/50"
-            )}
-          >
-            Sell
-          </button>
-        </div>
       </div>
 
       {/* Timeframe */}
@@ -493,7 +481,7 @@ function TickerControls() {
       {!isRatio && (
         <div className="space-y-3">
           <Field>
-            <FieldLegend>Portfolio ticker filter</FieldLegend>
+            <FieldLegend>Filter tickers by portfolio</FieldLegend>
             <FieldContent>
               <Select
                 value={portfolioFilterId || PORTFOLIO_FILTER_ALL}
@@ -825,7 +813,6 @@ export function AddAlertForm() {
   > => {
     const conditions = store.get(addAlertConditionsAtom);
     const combinationLogic = store.get(addAlertCombinationLogicAtom);
-    const action = store.get(addAlertActionAtom);
     const timeframe = store.get(addAlertTimeframeAtom);
     const exchanges = store.get(addAlertExchangesAtom);
     const country = store.get(addAlertCountryAtom);
@@ -844,7 +831,7 @@ export function AddAlertForm() {
       ticker1: isRatio ? ticker1 : "",
       ticker2: isRatio ? ticker2 : "",
       combinationLogic,
-      action,
+      action: "",
       timeframe,
       exchange,
       country: country === "All" ? "" : country,

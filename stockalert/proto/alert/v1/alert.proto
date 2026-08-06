@@ -58,6 +58,9 @@ message ListAlertsRequest {
   repeated string asset_classes = 17;
   repeated string etf_focuses = 18;
   repeated string etf_niches = 19;
+  // Restrict to alerts whose ticker is in this set (case-insensitive). Used to
+  // filter by portfolio membership. Empty = no filter.
+  repeated string tickers = 20;
 }
 
 message ListAlertsResponse {
@@ -86,6 +89,9 @@ message SearchAlertsStreamRequest {
   repeated string asset_classes = 15;
   repeated string etf_focuses = 16;
   repeated string etf_niches = 17;
+  // Restrict to alerts whose ticker is in this set (case-insensitive). Used to
+  // filter by portfolio membership. Empty = no filter.
+  repeated string tickers = 18;
 }
 
 message SearchAlertsStreamChunk {

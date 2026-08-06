@@ -5,12 +5,11 @@ type AlertsEmptyProps = {
 
 export function AlertsEmpty({ searchQuery }: AlertsEmptyProps) {
   return (
-    <div className="p-8">
-      <h1 className="text-2xl font-bold mb-4">Alerts</h1>
+    <div className="rounded-lg border border-dashed p-8 text-center">
       <p className="text-muted-foreground">
         {searchQuery
-          ? "No alerts match your search. Try a different term or clear the search."
-          : "No alerts configured yet."}
+          ? "No alerts match your filters. Try different terms or clear the filters."
+          : "No alerts match your filters."}
       </p>
     </div>
   );

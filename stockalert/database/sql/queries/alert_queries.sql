@@ -112,6 +112,10 @@ WHERE
     ELSE TRUE END)
   AND (sqlc.arg(condition_search)::text = '' OR
     conditions::text ILIKE '%' || sqlc.arg(condition_search)::text || '%')
+  -- Ticker-set filter (portfolio membership). Case-insensitive exact match on
+  -- the primary ticker. Empty array = no filter.
+  AND (cardinality(COALESCE(sqlc.arg(filter_tickers)::text[], '{}'::text[])) = 0
+    OR upper(ticker) = ANY(SELECT upper(t) FROM unnest(COALESCE(sqlc.arg(filter_tickers)::text[], '{}'::text[])) AS t))
   -- Market-data filters (RBICS / asset type / ETF) live on stock_metadata, so
   -- they are applied as a semi-join. When no market-data filter is set the
   -- guard short-circuits, keeping alerts whose ticker has no metadata row.
@@ -170,6 +174,10 @@ WHERE
     ELSE TRUE END)
   AND (sqlc.arg(condition_search)::text = '' OR
     conditions::text ILIKE '%' || sqlc.arg(condition_search)::text || '%')
+  -- Ticker-set filter (portfolio membership). Must stay identical to
+  -- SearchAlertsPaginated's clause or the count will disagree with the rows.
+  AND (cardinality(COALESCE(sqlc.arg(filter_tickers)::text[], '{}'::text[])) = 0
+    OR upper(ticker) = ANY(SELECT upper(t) FROM unnest(COALESCE(sqlc.arg(filter_tickers)::text[], '{}'::text[])) AS t))
   -- Must stay identical to SearchAlertsPaginated's market-data clause, or the
   -- reported total will disagree with the rows actually returned.
   AND (cardinality(

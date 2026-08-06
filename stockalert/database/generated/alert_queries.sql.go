@@ -92,10 +92,13 @@ WHERE
     ELSE TRUE END)
   AND ($6::text = '' OR
     conditions::text ILIKE '%' || $6::text || '%')
+  -- Ticker-set filter (portfolio membership). Must stay identical to
+  -- SearchAlertsPaginated's clause or the count will disagree with the rows.
+  AND (cardinality(COALESCE($7::text[], '{}'::text[])) = 0
+    OR upper(ticker) = ANY(SELECT upper(t) FROM unnest(COALESCE($7::text[], '{}'::text[])) AS t))
   -- Must stay identical to SearchAlertsPaginated's market-data clause, or the
   -- reported total will disagree with the rows actually returned.
   AND (cardinality(
-        COALESCE($7::text[], '{}'::text[]) ||
         COALESCE($8::text[], '{}'::text[]) ||
         COALESCE($9::text[], '{}'::text[]) ||
         COALESCE($10::text[], '{}'::text[]) ||
@@ -105,24 +108,25 @@ WHERE
         COALESCE($14::text[], '{}'::text[]) ||
         COALESCE($15::text[], '{}'::text[]) ||
         COALESCE($16::text[], '{}'::text[]) ||
-        COALESCE($17::text[], '{}'::text[])) = 0
+        COALESCE($17::text[], '{}'::text[]) ||
+        COALESCE($18::text[], '{}'::text[])) = 0
     OR EXISTS (
       SELECT 1 FROM stock_metadata m
       WHERE upper(m.symbol) IN (
               upper(alerts.ticker),
               upper(split_part(alerts.ticker, '-', 1)),
               upper(split_part(alerts.ticker, '-', 1)) || '-US')
-        AND (cardinality(COALESCE($7::text[], '{}'::text[])) = 0 OR m.asset_type = ANY(COALESCE($7::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($8::text[], '{}'::text[])) = 0 OR m.rbics_economy = ANY(COALESCE($8::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($9::text[], '{}'::text[])) = 0 OR m.rbics_sector = ANY(COALESCE($9::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($10::text[], '{}'::text[])) = 0 OR m.rbics_subsector = ANY(COALESCE($10::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($11::text[], '{}'::text[])) = 0 OR m.rbics_industry_group = ANY(COALESCE($11::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($12::text[], '{}'::text[])) = 0 OR m.rbics_industry = ANY(COALESCE($12::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($13::text[], '{}'::text[])) = 0 OR m.rbics_subindustry = ANY(COALESCE($13::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($14::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_issuer' = ANY(COALESCE($14::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($15::text[], '{}'::text[])) = 0 OR m.raw_payload->>'asset_class' = ANY(COALESCE($15::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($16::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_focus' = ANY(COALESCE($16::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($17::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_niche' = ANY(COALESCE($17::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($8::text[], '{}'::text[])) = 0 OR m.asset_type = ANY(COALESCE($8::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($9::text[], '{}'::text[])) = 0 OR m.rbics_economy = ANY(COALESCE($9::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($10::text[], '{}'::text[])) = 0 OR m.rbics_sector = ANY(COALESCE($10::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($11::text[], '{}'::text[])) = 0 OR m.rbics_subsector = ANY(COALESCE($11::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($12::text[], '{}'::text[])) = 0 OR m.rbics_industry_group = ANY(COALESCE($12::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($13::text[], '{}'::text[])) = 0 OR m.rbics_industry = ANY(COALESCE($13::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($14::text[], '{}'::text[])) = 0 OR m.rbics_subindustry = ANY(COALESCE($14::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($15::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_issuer' = ANY(COALESCE($15::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($16::text[], '{}'::text[])) = 0 OR m.raw_payload->>'asset_class' = ANY(COALESCE($16::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($17::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_focus' = ANY(COALESCE($17::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($18::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_niche' = ANY(COALESCE($18::text[], '{}'::text[])))
     ))
 `
 
@@ -133,6 +137,7 @@ type CountSearchAlertsParams struct {
 	FilterCountries      []string
 	TriggeredFilter      string
 	ConditionSearch      string
+	FilterTickers        []string
 	FilterAssetTypes     []string
 	FilterEconomies      []string
 	FilterSectors        []string
@@ -154,6 +159,7 @@ func (q *Queries) CountSearchAlerts(ctx context.Context, arg CountSearchAlertsPa
 		arg.FilterCountries,
 		arg.TriggeredFilter,
 		arg.ConditionSearch,
+		arg.FilterTickers,
 		arg.FilterAssetTypes,
 		arg.FilterEconomies,
 		arg.FilterSectors,
@@ -693,13 +699,16 @@ WHERE
     ELSE TRUE END)
   AND ($6::text = '' OR
     conditions::text ILIKE '%' || $6::text || '%')
+  -- Ticker-set filter (portfolio membership). Case-insensitive exact match on
+  -- the primary ticker. Empty array = no filter.
+  AND (cardinality(COALESCE($7::text[], '{}'::text[])) = 0
+    OR upper(ticker) = ANY(SELECT upper(t) FROM unnest(COALESCE($7::text[], '{}'::text[])) AS t))
   -- Market-data filters (RBICS / asset type / ETF) live on stock_metadata, so
   -- they are applied as a semi-join. When no market-data filter is set the
   -- guard short-circuits, keeping alerts whose ticker has no metadata row.
   -- The symbol predicate mirrors the UI's matching: exact, base (suffix
   -- stripped), or base + '-US'. Served by idx_stock_metadata_symbol_upper.
   AND (cardinality(
-        COALESCE($7::text[], '{}'::text[]) ||
         COALESCE($8::text[], '{}'::text[]) ||
         COALESCE($9::text[], '{}'::text[]) ||
         COALESCE($10::text[], '{}'::text[]) ||
@@ -709,27 +718,28 @@ WHERE
         COALESCE($14::text[], '{}'::text[]) ||
         COALESCE($15::text[], '{}'::text[]) ||
         COALESCE($16::text[], '{}'::text[]) ||
-        COALESCE($17::text[], '{}'::text[])) = 0
+        COALESCE($17::text[], '{}'::text[]) ||
+        COALESCE($18::text[], '{}'::text[])) = 0
     OR EXISTS (
       SELECT 1 FROM stock_metadata m
       WHERE upper(m.symbol) IN (
               upper(alerts.ticker),
               upper(split_part(alerts.ticker, '-', 1)),
               upper(split_part(alerts.ticker, '-', 1)) || '-US')
-        AND (cardinality(COALESCE($7::text[], '{}'::text[])) = 0 OR m.asset_type = ANY(COALESCE($7::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($8::text[], '{}'::text[])) = 0 OR m.rbics_economy = ANY(COALESCE($8::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($9::text[], '{}'::text[])) = 0 OR m.rbics_sector = ANY(COALESCE($9::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($10::text[], '{}'::text[])) = 0 OR m.rbics_subsector = ANY(COALESCE($10::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($11::text[], '{}'::text[])) = 0 OR m.rbics_industry_group = ANY(COALESCE($11::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($12::text[], '{}'::text[])) = 0 OR m.rbics_industry = ANY(COALESCE($12::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($13::text[], '{}'::text[])) = 0 OR m.rbics_subindustry = ANY(COALESCE($13::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($14::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_issuer' = ANY(COALESCE($14::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($15::text[], '{}'::text[])) = 0 OR m.raw_payload->>'asset_class' = ANY(COALESCE($15::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($16::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_focus' = ANY(COALESCE($16::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($17::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_niche' = ANY(COALESCE($17::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($8::text[], '{}'::text[])) = 0 OR m.asset_type = ANY(COALESCE($8::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($9::text[], '{}'::text[])) = 0 OR m.rbics_economy = ANY(COALESCE($9::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($10::text[], '{}'::text[])) = 0 OR m.rbics_sector = ANY(COALESCE($10::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($11::text[], '{}'::text[])) = 0 OR m.rbics_subsector = ANY(COALESCE($11::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($12::text[], '{}'::text[])) = 0 OR m.rbics_industry_group = ANY(COALESCE($12::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($13::text[], '{}'::text[])) = 0 OR m.rbics_industry = ANY(COALESCE($13::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($14::text[], '{}'::text[])) = 0 OR m.rbics_subindustry = ANY(COALESCE($14::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($15::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_issuer' = ANY(COALESCE($15::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($16::text[], '{}'::text[])) = 0 OR m.raw_payload->>'asset_class' = ANY(COALESCE($16::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($17::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_focus' = ANY(COALESCE($17::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($18::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_niche' = ANY(COALESCE($18::text[], '{}'::text[])))
     ))
 ORDER BY updated_at DESC, name ASC
-LIMIT $19 OFFSET $18
+LIMIT $20 OFFSET $19
 `
 
 type SearchAlertsPaginatedParams struct {
@@ -739,6 +749,7 @@ type SearchAlertsPaginatedParams struct {
 	FilterCountries      []string
 	TriggeredFilter      string
 	ConditionSearch      string
+	FilterTickers        []string
 	FilterAssetTypes     []string
 	FilterEconomies      []string
 	FilterSectors        []string
@@ -763,6 +774,7 @@ func (q *Queries) SearchAlertsPaginated(ctx context.Context, arg SearchAlertsPag
 		arg.FilterCountries,
 		arg.TriggeredFilter,
 		arg.ConditionSearch,
+		arg.FilterTickers,
 		arg.FilterAssetTypes,
 		arg.FilterEconomies,
 		arg.FilterSectors,

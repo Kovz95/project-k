@@ -141,6 +141,8 @@ export type SearchAlertsFilters = {
   assetClasses?: string[];
   etfFocuses?: string[];
   etfNiches?: string[];
+  /** Restrict to alerts whose ticker is in this set (portfolio membership). */
+  tickers?: string[];
 };
 
 const TRIGGERED_FILTER_MAP: Record<string, string> = {
@@ -172,6 +174,7 @@ function toFilterRequest(filters: SearchAlertsFilters) {
     assetClasses: filters.assetClasses || [],
     etfFocuses: filters.etfFocuses || [],
     etfNiches: filters.etfNiches || [],
+    tickers: filters.tickers || [],
   };
 }
 
