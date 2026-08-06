@@ -228,11 +228,12 @@ func (s *Server) loadConfig(ctx context.Context) (*DiscordChannelsConfig, error)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return &DiscordChannelsConfig{
-				ChannelMappings:       make(map[string]ChannelEntry),
-				ChannelMappingsDaily:  make(map[string]ChannelEntry),
-				ChannelMappingsHourly: make(map[string]ChannelEntry),
-				ChannelMappingsWeekly: make(map[string]ChannelEntry),
-				DefaultChannel:        "General",
+				ChannelMappings:        make(map[string]ChannelEntry),
+				ChannelMappingsDaily:   make(map[string]ChannelEntry),
+				ChannelMappingsHourly:  make(map[string]ChannelEntry),
+				ChannelMappingsWeekly:  make(map[string]ChannelEntry),
+				ChannelMappingsMonthly: make(map[string]ChannelEntry),
+				DefaultChannel:         "General",
 			}, nil
 		}
 		return nil, status.Errorf(codes.Internal, "load config: %v", err)
@@ -253,7 +254,38 @@ func (s *Server) loadConfig(ctx context.Context) (*DiscordChannelsConfig, error)
 	if cfg.ChannelMappingsWeekly == nil {
 		cfg.ChannelMappingsWeekly = make(map[string]ChannelEntry)
 	}
+	if cfg.ChannelMappingsMonthly == nil {
+		cfg.ChannelMappingsMonthly = make(map[string]ChannelEntry)
+	}
+	// Monthly was added after daily/weekly and its channel map was never seeded,
+	// so the Monthly Discord page showed "no channels configured". When it's
+	// empty, seed it from an existing timeframe's channel structure (name +
+	// description) so it lists the same channels as daily/weekly. Webhook URLs
+	// start empty on purpose — monthly routing must not silently inherit another
+	// timeframe's destinations; the user sets them (or uses Copy Base → Monthly),
+	// at which point the full map is persisted by Update/Copy.
+	if len(cfg.ChannelMappingsMonthly) == 0 {
+		if tmpl := firstNonEmptyMapping(cfg.ChannelMappingsDaily, cfg.ChannelMappingsWeekly, cfg.ChannelMappings); tmpl != nil {
+			for name, entry := range tmpl {
+				cfg.ChannelMappingsMonthly[name] = ChannelEntry{
+					ChannelName: entry.ChannelName,
+					Description: entry.Description,
+				}
+			}
+		}
+	}
 	return &cfg, nil
+}
+
+// firstNonEmptyMapping returns the first argument that has at least one entry,
+// or nil if all are empty. Used to pick a template timeframe to seed monthly.
+func firstNonEmptyMapping(maps ...map[string]ChannelEntry) map[string]ChannelEntry {
+	for _, m := range maps {
+		if len(m) > 0 {
+			return m
+		}
+	}
+	return nil
 }
 
 func (s *Server) saveConfig(ctx context.Context, cfg *DiscordChannelsConfig) error {
