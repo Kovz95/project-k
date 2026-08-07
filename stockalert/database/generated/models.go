@@ -24,8 +24,6 @@ type Alert struct {
 	Country              pgtype.Text
 	Ratio                pgtype.Text
 	IsRatio              pgtype.Bool
-	AdjustmentMethod     pgtype.Text
-	DtpParams            []byte
 	MultiTimeframeParams []byte
 	MixedTimeframeParams []byte
 	RawPayload           []byte

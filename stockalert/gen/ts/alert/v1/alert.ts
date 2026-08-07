@@ -68,8 +68,6 @@ export interface Alert {
   country: string;
   ratio: string;
   isRatio: boolean;
-  adjustmentMethod: string;
-  dtpParams?: { [key: string]: any } | undefined;
   multiTimeframeParams?: { [key: string]: any } | undefined;
   mixedTimeframeParams?: { [key: string]: any } | undefined;
   rawPayload?: { [key: string]: any } | undefined;
@@ -195,8 +193,6 @@ export interface CreateAlertRequest {
   country: string;
   ratio: string;
   isRatio: boolean;
-  adjustmentMethod: string;
-  dtpParams?: { [key: string]: any } | undefined;
   multiTimeframeParams?: { [key: string]: any } | undefined;
   mixedTimeframeParams?: { [key: string]: any } | undefined;
   rawPayload?: { [key: string]: any } | undefined;
@@ -222,8 +218,6 @@ export interface UpdateAlertRequest {
   country: string;
   ratio: string;
   isRatio: boolean;
-  adjustmentMethod: string;
-  dtpParams?: { [key: string]: any } | undefined;
   multiTimeframeParams?: { [key: string]: any } | undefined;
   mixedTimeframeParams?: { [key: string]: any } | undefined;
   rawPayload?: { [key: string]: any } | undefined;
@@ -664,8 +658,6 @@ function createBaseAlert(): Alert {
     country: "",
     ratio: "",
     isRatio: false,
-    adjustmentMethod: "",
-    dtpParams: undefined,
     multiTimeframeParams: undefined,
     mixedTimeframeParams: undefined,
     rawPayload: undefined,
@@ -720,12 +712,6 @@ export const Alert: MessageFns<Alert> = {
     }
     if (message.isRatio !== false) {
       writer.uint32(120).bool(message.isRatio);
-    }
-    if (message.adjustmentMethod !== "") {
-      writer.uint32(130).string(message.adjustmentMethod);
-    }
-    if (message.dtpParams !== undefined) {
-      Struct.encode(Struct.wrap(message.dtpParams), writer.uint32(138).fork()).join();
     }
     if (message.multiTimeframeParams !== undefined) {
       Struct.encode(Struct.wrap(message.multiTimeframeParams), writer.uint32(146).fork()).join();
@@ -872,22 +858,6 @@ export const Alert: MessageFns<Alert> = {
           message.isRatio = reader.bool();
           continue;
         }
-        case 16: {
-          if (tag !== 130) {
-            break;
-          }
-
-          message.adjustmentMethod = reader.string();
-          continue;
-        }
-        case 17: {
-          if (tag !== 138) {
-            break;
-          }
-
-          message.dtpParams = Struct.unwrap(Struct.decode(reader, reader.uint32()));
-          continue;
-        }
         case 18: {
           if (tag !== 146) {
             break;
@@ -974,16 +944,6 @@ export const Alert: MessageFns<Alert> = {
         : isSet(object.is_ratio)
         ? globalThis.Boolean(object.is_ratio)
         : false,
-      adjustmentMethod: isSet(object.adjustmentMethod)
-        ? globalThis.String(object.adjustmentMethod)
-        : isSet(object.adjustment_method)
-        ? globalThis.String(object.adjustment_method)
-        : "",
-      dtpParams: isObject(object.dtpParams)
-        ? object.dtpParams
-        : isObject(object.dtp_params)
-        ? object.dtp_params
-        : undefined,
       multiTimeframeParams: isObject(object.multiTimeframeParams)
         ? object.multiTimeframeParams
         : isObject(object.multi_timeframe_params)
@@ -1059,12 +1019,6 @@ export const Alert: MessageFns<Alert> = {
     if (message.isRatio !== false) {
       obj.isRatio = message.isRatio;
     }
-    if (message.adjustmentMethod !== "") {
-      obj.adjustmentMethod = message.adjustmentMethod;
-    }
-    if (message.dtpParams !== undefined) {
-      obj.dtpParams = message.dtpParams;
-    }
     if (message.multiTimeframeParams !== undefined) {
       obj.multiTimeframeParams = message.multiTimeframeParams;
     }
@@ -1103,8 +1057,6 @@ export const Alert: MessageFns<Alert> = {
     message.country = object.country ?? "";
     message.ratio = object.ratio ?? "";
     message.isRatio = object.isRatio ?? false;
-    message.adjustmentMethod = object.adjustmentMethod ?? "";
-    message.dtpParams = object.dtpParams ?? undefined;
     message.multiTimeframeParams = object.multiTimeframeParams ?? undefined;
     message.mixedTimeframeParams = object.mixedTimeframeParams ?? undefined;
     message.rawPayload = object.rawPayload ?? undefined;
@@ -2503,8 +2455,6 @@ function createBaseCreateAlertRequest(): CreateAlertRequest {
     country: "",
     ratio: "",
     isRatio: false,
-    adjustmentMethod: "",
-    dtpParams: undefined,
     multiTimeframeParams: undefined,
     mixedTimeframeParams: undefined,
     rawPayload: undefined,
@@ -2551,12 +2501,6 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
     }
     if (message.isRatio !== false) {
       writer.uint32(104).bool(message.isRatio);
-    }
-    if (message.adjustmentMethod !== "") {
-      writer.uint32(114).string(message.adjustmentMethod);
-    }
-    if (message.dtpParams !== undefined) {
-      Struct.encode(Struct.wrap(message.dtpParams), writer.uint32(122).fork()).join();
     }
     if (message.multiTimeframeParams !== undefined) {
       Struct.encode(Struct.wrap(message.multiTimeframeParams), writer.uint32(130).fork()).join();
@@ -2681,22 +2625,6 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
           message.isRatio = reader.bool();
           continue;
         }
-        case 14: {
-          if (tag !== 114) {
-            break;
-          }
-
-          message.adjustmentMethod = reader.string();
-          continue;
-        }
-        case 15: {
-          if (tag !== 122) {
-            break;
-          }
-
-          message.dtpParams = Struct.unwrap(Struct.decode(reader, reader.uint32()));
-          continue;
-        }
         case 16: {
           if (tag !== 130) {
             break;
@@ -2757,16 +2685,6 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
         : isSet(object.is_ratio)
         ? globalThis.Boolean(object.is_ratio)
         : false,
-      adjustmentMethod: isSet(object.adjustmentMethod)
-        ? globalThis.String(object.adjustmentMethod)
-        : isSet(object.adjustment_method)
-        ? globalThis.String(object.adjustment_method)
-        : "",
-      dtpParams: isObject(object.dtpParams)
-        ? object.dtpParams
-        : isObject(object.dtp_params)
-        ? object.dtp_params
-        : undefined,
       multiTimeframeParams: isObject(object.multiTimeframeParams)
         ? object.multiTimeframeParams
         : isObject(object.multi_timeframe_params)
@@ -2826,12 +2744,6 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
     if (message.isRatio !== false) {
       obj.isRatio = message.isRatio;
     }
-    if (message.adjustmentMethod !== "") {
-      obj.adjustmentMethod = message.adjustmentMethod;
-    }
-    if (message.dtpParams !== undefined) {
-      obj.dtpParams = message.dtpParams;
-    }
     if (message.multiTimeframeParams !== undefined) {
       obj.multiTimeframeParams = message.multiTimeframeParams;
     }
@@ -2862,8 +2774,6 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
     message.country = object.country ?? "";
     message.ratio = object.ratio ?? "";
     message.isRatio = object.isRatio ?? false;
-    message.adjustmentMethod = object.adjustmentMethod ?? "";
-    message.dtpParams = object.dtpParams ?? undefined;
     message.multiTimeframeParams = object.multiTimeframeParams ?? undefined;
     message.mixedTimeframeParams = object.mixedTimeframeParams ?? undefined;
     message.rawPayload = object.rawPayload ?? undefined;
@@ -2945,8 +2855,6 @@ function createBaseUpdateAlertRequest(): UpdateAlertRequest {
     country: "",
     ratio: "",
     isRatio: false,
-    adjustmentMethod: "",
-    dtpParams: undefined,
     multiTimeframeParams: undefined,
     mixedTimeframeParams: undefined,
     rawPayload: undefined,
@@ -2996,12 +2904,6 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
     }
     if (message.isRatio !== false) {
       writer.uint32(112).bool(message.isRatio);
-    }
-    if (message.adjustmentMethod !== "") {
-      writer.uint32(122).string(message.adjustmentMethod);
-    }
-    if (message.dtpParams !== undefined) {
-      Struct.encode(Struct.wrap(message.dtpParams), writer.uint32(130).fork()).join();
     }
     if (message.multiTimeframeParams !== undefined) {
       Struct.encode(Struct.wrap(message.multiTimeframeParams), writer.uint32(138).fork()).join();
@@ -3134,22 +3036,6 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
           message.isRatio = reader.bool();
           continue;
         }
-        case 15: {
-          if (tag !== 122) {
-            break;
-          }
-
-          message.adjustmentMethod = reader.string();
-          continue;
-        }
-        case 16: {
-          if (tag !== 130) {
-            break;
-          }
-
-          message.dtpParams = Struct.unwrap(Struct.decode(reader, reader.uint32()));
-          continue;
-        }
         case 17: {
           if (tag !== 138) {
             break;
@@ -3215,16 +3101,6 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
         : isSet(object.is_ratio)
         ? globalThis.Boolean(object.is_ratio)
         : false,
-      adjustmentMethod: isSet(object.adjustmentMethod)
-        ? globalThis.String(object.adjustmentMethod)
-        : isSet(object.adjustment_method)
-        ? globalThis.String(object.adjustment_method)
-        : "",
-      dtpParams: isObject(object.dtpParams)
-        ? object.dtpParams
-        : isObject(object.dtp_params)
-        ? object.dtp_params
-        : undefined,
       multiTimeframeParams: isObject(object.multiTimeframeParams)
         ? object.multiTimeframeParams
         : isObject(object.multi_timeframe_params)
@@ -3287,12 +3163,6 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
     if (message.isRatio !== false) {
       obj.isRatio = message.isRatio;
     }
-    if (message.adjustmentMethod !== "") {
-      obj.adjustmentMethod = message.adjustmentMethod;
-    }
-    if (message.dtpParams !== undefined) {
-      obj.dtpParams = message.dtpParams;
-    }
     if (message.multiTimeframeParams !== undefined) {
       obj.multiTimeframeParams = message.multiTimeframeParams;
     }
@@ -3324,8 +3194,6 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
     message.country = object.country ?? "";
     message.ratio = object.ratio ?? "";
     message.isRatio = object.isRatio ?? false;
-    message.adjustmentMethod = object.adjustmentMethod ?? "";
-    message.dtpParams = object.dtpParams ?? undefined;
     message.multiTimeframeParams = object.multiTimeframeParams ?? undefined;
     message.mixedTimeframeParams = object.mixedTimeframeParams ?? undefined;
     message.rawPayload = object.rawPayload ?? undefined;

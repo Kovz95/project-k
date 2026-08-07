@@ -26,7 +26,6 @@ export type AlertData = {
   country: string;
   ratio: string;
   isRatio: boolean;
-  adjustmentMethod: string;
   lastTriggered: string | null;
   createdAt: string | null;
   updatedAt: string | null;
@@ -49,7 +48,6 @@ function toAlertData(alert: AlertProto): AlertData {
     country: alert.country,
     ratio: alert.ratio,
     isRatio: alert.isRatio,
-    adjustmentMethod: alert.adjustmentMethod,
     lastTriggered: alert.lastTriggered?.toISOString() ?? null,
     createdAt: alert.createdAt?.toISOString() ?? null,
     updatedAt: alert.updatedAt?.toISOString() ?? null,
@@ -277,7 +275,6 @@ export type CreateAlertInput = Partial<CreateAlertRequest> & {
   country: string;
   ratio: string;
   isRatio: boolean;
-  adjustmentMethod?: string;
   /** Mixed-timeframe params (Spec 08). Forwarded directly to gRPC CreateAlert. */
   mixedTimeframeParams?: unknown;
 };
@@ -335,7 +332,7 @@ export async function createAlertsBulk(
 }
 
 export async function updateAlert(
-  data: Omit<UpdateAlertRequest, "conditions" | "dtpParams" | "multiTimeframeParams" | "mixedTimeframeParams" | "rawPayload">
+  data: Omit<UpdateAlertRequest, "conditions" | "multiTimeframeParams" | "mixedTimeframeParams" | "rawPayload">
 ): Promise<AlertData | null> {
   const response = await alertClient.updateAlert(data);
   return response.alert ? toAlertData(response.alert) : null;

@@ -24,8 +24,7 @@ message Alert {
   string country = 13;
   string ratio = 14;
   bool is_ratio = 15;
-  string adjustment_method = 16;
-  google.protobuf.Struct dtp_params = 17;
+  reserved 16, 17; // was adjustment_method, dtp_params (removed — unused/dead)
   google.protobuf.Struct multi_timeframe_params = 18;
   google.protobuf.Struct mixed_timeframe_params = 19;
   google.protobuf.Struct raw_payload = 20;
@@ -139,8 +138,7 @@ message CreateAlertRequest {
   string country = 11;
   string ratio = 12;
   bool is_ratio = 13;
-  string adjustment_method = 14;
-  google.protobuf.Struct dtp_params = 15;
+  reserved 14, 15; // was adjustment_method, dtp_params (removed — unused/dead)
   google.protobuf.Struct multi_timeframe_params = 16;
   google.protobuf.Struct mixed_timeframe_params = 17;
   google.protobuf.Struct raw_payload = 18;
@@ -166,8 +164,7 @@ message UpdateAlertRequest {
   string country = 12;
   string ratio = 13;
   bool is_ratio = 14;
-  string adjustment_method = 15;
-  google.protobuf.Struct dtp_params = 16;
+  reserved 15, 16; // was adjustment_method, dtp_params (removed — unused/dead)
   google.protobuf.Struct multi_timeframe_params = 17;
   google.protobuf.Struct mixed_timeframe_params = 18;
   google.protobuf.Struct raw_payload = 19;

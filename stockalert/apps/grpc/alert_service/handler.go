@@ -328,8 +328,6 @@ func (s *Server) CreateAlert(ctx context.Context, req *alertv1.CreateAlertReques
 		Country:              textFromString(req.GetCountry()),
 		Ratio:                textFromString(req.GetRatio()),
 		IsRatio:              pgtype.Bool{Bool: req.GetIsRatio(), Valid: true},
-		AdjustmentMethod:     textFromString(req.GetAdjustmentMethod()),
-		DtpParams:            structToJSON(req.GetDtpParams()),
 		MultiTimeframeParams: structToJSON(req.GetMultiTimeframeParams()),
 		MixedTimeframeParams: structToJSON(req.GetMixedTimeframeParams()),
 		RawPayload:           structToJSON(req.GetRawPayload()),
@@ -375,8 +373,6 @@ func (s *Server) UpdateAlert(ctx context.Context, req *alertv1.UpdateAlertReques
 		Country:              textFromString(req.GetCountry()),
 		Ratio:                textFromString(req.GetRatio()),
 		IsRatio:              pgtype.Bool{Bool: req.GetIsRatio(), Valid: true},
-		AdjustmentMethod:     textFromString(req.GetAdjustmentMethod()),
-		DtpParams:            structToJSON(req.GetDtpParams()),
 		MultiTimeframeParams: structToJSON(req.GetMultiTimeframeParams()),
 		MixedTimeframeParams: structToJSON(req.GetMixedTimeframeParams()),
 		RawPayload:           structToJSON(req.GetRawPayload()),
@@ -508,7 +504,6 @@ func dbAlertToProto(a db.Alert) *alertv1.Alert {
 		Country:          a.Country.String,
 		Ratio:            a.Ratio.String,
 		IsRatio:          a.IsRatio.Bool,
-		AdjustmentMethod: a.AdjustmentMethod.String,
 	}
 
 	if a.LastTriggered.Valid {
@@ -522,7 +517,6 @@ func dbAlertToProto(a db.Alert) *alertv1.Alert {
 	}
 
 	alert.Conditions = jsonToStruct(a.Conditions)
-	alert.DtpParams = jsonToStruct(a.DtpParams)
 	alert.MultiTimeframeParams = jsonToStruct(a.MultiTimeframeParams)
 	alert.MixedTimeframeParams = jsonToStruct(a.MixedTimeframeParams)
 	alert.RawPayload = jsonToStruct(a.RawPayload)

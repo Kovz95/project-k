@@ -206,8 +206,6 @@ CREATE TABLE IF NOT EXISTS alerts (
     country            TEXT,
     ratio              TEXT,
     is_ratio           BOOLEAN DEFAULT FALSE,
-    adjustment_method  TEXT,
-    dtp_params         JSONB,
     multi_timeframe_params JSONB,
     mixed_timeframe_params JSONB,
     raw_payload        JSONB,

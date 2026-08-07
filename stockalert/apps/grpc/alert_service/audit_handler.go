@@ -316,7 +316,7 @@ func (s *Server) GetTopTriggeredAlerts(ctx context.Context, req *alertv1.GetTopT
 			a.alert_id, a.name, a.stock_name, a.ticker, a.ticker1, a.ticker2,
 			a.conditions, a.combination_logic, a.last_triggered, a.action,
 			a.timeframe, a.exchange, a.country, a.ratio, a.is_ratio,
-			a.adjustment_method, a.dtp_params, a.multi_timeframe_params,
+			a.multi_timeframe_params,
 			a.mixed_timeframe_params, a.raw_payload, a.created_at, a.updated_at
 		FROM alerts a
 		INNER JOIN top ON top.alert_id::uuid = a.alert_id
@@ -349,8 +349,6 @@ func (s *Server) GetTopTriggeredAlerts(ctx context.Context, req *alertv1.GetTopT
 			&a.Country,
 			&a.Ratio,
 			&a.IsRatio,
-			&a.AdjustmentMethod,
-			&a.DtpParams,
 			&a.MultiTimeframeParams,
 			&a.MixedTimeframeParams,
 			&a.RawPayload,

@@ -3,7 +3,7 @@ SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 FROM alerts
 ORDER BY updated_at DESC, name ASC;
@@ -13,7 +13,7 @@ SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 FROM alerts
 ORDER BY updated_at DESC, name ASC
@@ -27,7 +27,7 @@ SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 FROM alerts
 WHERE alert_id = $1;
@@ -37,14 +37,13 @@ INSERT INTO alerts (
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10,
     $11, $12, $13, $14, $15,
-    $16, $17, $18,
-    $19, $20, NOW(), NOW()
+    $16, $17, $18, NOW(), NOW()
 )
 RETURNING *;
 
@@ -63,11 +62,9 @@ UPDATE alerts SET
     country = $12,
     ratio = $13,
     is_ratio = $14,
-    adjustment_method = $15,
-    dtp_params = $16,
-    multi_timeframe_params = $17,
-    mixed_timeframe_params = $18,
-    raw_payload = $19,
+    multi_timeframe_params = $15,
+    mixed_timeframe_params = $16,
+    raw_payload = $17,
     updated_at = NOW()
 WHERE alert_id = $1
 RETURNING *;
@@ -91,7 +88,7 @@ SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 FROM alerts
 WHERE
@@ -218,7 +215,7 @@ SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 FROM alerts
 WHERE exchange = ANY(sqlc.arg(exchanges)::text[])
@@ -229,7 +226,7 @@ SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 FROM alerts
 WHERE exchange = ANY(sqlc.arg(exchanges)::text[])
@@ -241,7 +238,7 @@ SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 FROM alerts
 WHERE exchange = ANY(sqlc.arg(exchanges)::text[])

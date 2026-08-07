@@ -182,16 +182,15 @@ INSERT INTO alerts (
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10,
     $11, $12, $13, $14, $15,
-    $16, $17, $18,
-    $19, $20, NOW(), NOW()
+    $16, $17, $18, NOW(), NOW()
 )
-RETURNING alert_id, name, stock_name, ticker, ticker1, ticker2, conditions, combination_logic, last_triggered, action, timeframe, exchange, country, ratio, is_ratio, adjustment_method, dtp_params, multi_timeframe_params, mixed_timeframe_params, raw_payload, created_at, updated_at
+RETURNING alert_id, name, stock_name, ticker, ticker1, ticker2, conditions, combination_logic, last_triggered, action, timeframe, exchange, country, ratio, is_ratio, multi_timeframe_params, mixed_timeframe_params, raw_payload, created_at, updated_at
 `
 
 type CreateAlertParams struct {
@@ -210,8 +209,6 @@ type CreateAlertParams struct {
 	Country              pgtype.Text
 	Ratio                pgtype.Text
 	IsRatio              pgtype.Bool
-	AdjustmentMethod     pgtype.Text
-	DtpParams            []byte
 	MultiTimeframeParams []byte
 	MixedTimeframeParams []byte
 	RawPayload           []byte
@@ -234,8 +231,6 @@ func (q *Queries) CreateAlert(ctx context.Context, arg CreateAlertParams) (Alert
 		arg.Country,
 		arg.Ratio,
 		arg.IsRatio,
-		arg.AdjustmentMethod,
-		arg.DtpParams,
 		arg.MultiTimeframeParams,
 		arg.MixedTimeframeParams,
 		arg.RawPayload,
@@ -257,8 +252,6 @@ func (q *Queries) CreateAlert(ctx context.Context, arg CreateAlertParams) (Alert
 		&i.Country,
 		&i.Ratio,
 		&i.IsRatio,
-		&i.AdjustmentMethod,
-		&i.DtpParams,
 		&i.MultiTimeframeParams,
 		&i.MixedTimeframeParams,
 		&i.RawPayload,
@@ -282,7 +275,7 @@ SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 FROM alerts
 WHERE alert_id = $1
@@ -307,8 +300,6 @@ func (q *Queries) GetAlert(ctx context.Context, alertID pgtype.UUID) (Alert, err
 		&i.Country,
 		&i.Ratio,
 		&i.IsRatio,
-		&i.AdjustmentMethod,
-		&i.DtpParams,
 		&i.MultiTimeframeParams,
 		&i.MixedTimeframeParams,
 		&i.RawPayload,
@@ -384,7 +375,7 @@ SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 FROM alerts
 ORDER BY updated_at DESC, name ASC
@@ -415,8 +406,6 @@ func (q *Queries) ListAlerts(ctx context.Context) ([]Alert, error) {
 			&i.Country,
 			&i.Ratio,
 			&i.IsRatio,
-			&i.AdjustmentMethod,
-			&i.DtpParams,
 			&i.MultiTimeframeParams,
 			&i.MixedTimeframeParams,
 			&i.RawPayload,
@@ -439,7 +428,7 @@ SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 FROM alerts
 WHERE exchange = ANY($1::text[])
@@ -472,8 +461,6 @@ func (q *Queries) ListAlertsByExchange(ctx context.Context, exchanges []string) 
 			&i.Country,
 			&i.Ratio,
 			&i.IsRatio,
-			&i.AdjustmentMethod,
-			&i.DtpParams,
 			&i.MultiTimeframeParams,
 			&i.MixedTimeframeParams,
 			&i.RawPayload,
@@ -495,7 +482,7 @@ SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 FROM alerts
 WHERE exchange = ANY($1::text[])
@@ -533,8 +520,6 @@ func (q *Queries) ListAlertsByExchangeAndTimeframe(ctx context.Context, arg List
 			&i.Country,
 			&i.Ratio,
 			&i.IsRatio,
-			&i.AdjustmentMethod,
-			&i.DtpParams,
 			&i.MultiTimeframeParams,
 			&i.MixedTimeframeParams,
 			&i.RawPayload,
@@ -556,7 +541,7 @@ SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 FROM alerts
 WHERE exchange = ANY($1::text[])
@@ -594,8 +579,6 @@ func (q *Queries) ListAlertsByExchangeAndTimeframes(ctx context.Context, arg Lis
 			&i.Country,
 			&i.Ratio,
 			&i.IsRatio,
-			&i.AdjustmentMethod,
-			&i.DtpParams,
 			&i.MultiTimeframeParams,
 			&i.MixedTimeframeParams,
 			&i.RawPayload,
@@ -617,7 +600,7 @@ SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 FROM alerts
 ORDER BY updated_at DESC, name ASC
@@ -654,8 +637,6 @@ func (q *Queries) ListAlertsPaginated(ctx context.Context, arg ListAlertsPaginat
 			&i.Country,
 			&i.Ratio,
 			&i.IsRatio,
-			&i.AdjustmentMethod,
-			&i.DtpParams,
 			&i.MultiTimeframeParams,
 			&i.MixedTimeframeParams,
 			&i.RawPayload,
@@ -678,7 +659,7 @@ SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
-    adjustment_method, dtp_params, multi_timeframe_params,
+    multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at
 FROM alerts
 WHERE
@@ -812,8 +793,6 @@ func (q *Queries) SearchAlertsPaginated(ctx context.Context, arg SearchAlertsPag
 			&i.Country,
 			&i.Ratio,
 			&i.IsRatio,
-			&i.AdjustmentMethod,
-			&i.DtpParams,
 			&i.MultiTimeframeParams,
 			&i.MixedTimeframeParams,
 			&i.RawPayload,
@@ -845,14 +824,12 @@ UPDATE alerts SET
     country = $12,
     ratio = $13,
     is_ratio = $14,
-    adjustment_method = $15,
-    dtp_params = $16,
-    multi_timeframe_params = $17,
-    mixed_timeframe_params = $18,
-    raw_payload = $19,
+    multi_timeframe_params = $15,
+    mixed_timeframe_params = $16,
+    raw_payload = $17,
     updated_at = NOW()
 WHERE alert_id = $1
-RETURNING alert_id, name, stock_name, ticker, ticker1, ticker2, conditions, combination_logic, last_triggered, action, timeframe, exchange, country, ratio, is_ratio, adjustment_method, dtp_params, multi_timeframe_params, mixed_timeframe_params, raw_payload, created_at, updated_at
+RETURNING alert_id, name, stock_name, ticker, ticker1, ticker2, conditions, combination_logic, last_triggered, action, timeframe, exchange, country, ratio, is_ratio, multi_timeframe_params, mixed_timeframe_params, raw_payload, created_at, updated_at
 `
 
 type UpdateAlertParams struct {
@@ -870,8 +847,6 @@ type UpdateAlertParams struct {
 	Country              pgtype.Text
 	Ratio                pgtype.Text
 	IsRatio              pgtype.Bool
-	AdjustmentMethod     pgtype.Text
-	DtpParams            []byte
 	MultiTimeframeParams []byte
 	MixedTimeframeParams []byte
 	RawPayload           []byte
@@ -893,8 +868,6 @@ func (q *Queries) UpdateAlert(ctx context.Context, arg UpdateAlertParams) (Alert
 		arg.Country,
 		arg.Ratio,
 		arg.IsRatio,
-		arg.AdjustmentMethod,
-		arg.DtpParams,
 		arg.MultiTimeframeParams,
 		arg.MixedTimeframeParams,
 		arg.RawPayload,
@@ -916,8 +889,6 @@ func (q *Queries) UpdateAlert(ctx context.Context, arg UpdateAlertParams) (Alert
 		&i.Country,
 		&i.Ratio,
 		&i.IsRatio,
-		&i.AdjustmentMethod,
-		&i.DtpParams,
 		&i.MultiTimeframeParams,
 		&i.MixedTimeframeParams,
 		&i.RawPayload,

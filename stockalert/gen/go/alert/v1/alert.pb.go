@@ -90,8 +90,6 @@ type Alert struct {
 	Country              string                 `protobuf:"bytes,13,opt,name=country,proto3" json:"country,omitempty"`
 	Ratio                string                 `protobuf:"bytes,14,opt,name=ratio,proto3" json:"ratio,omitempty"`
 	IsRatio              bool                   `protobuf:"varint,15,opt,name=is_ratio,json=isRatio,proto3" json:"is_ratio,omitempty"`
-	AdjustmentMethod     string                 `protobuf:"bytes,16,opt,name=adjustment_method,json=adjustmentMethod,proto3" json:"adjustment_method,omitempty"`
-	DtpParams            *structpb.Struct       `protobuf:"bytes,17,opt,name=dtp_params,json=dtpParams,proto3" json:"dtp_params,omitempty"`
 	MultiTimeframeParams *structpb.Struct       `protobuf:"bytes,18,opt,name=multi_timeframe_params,json=multiTimeframeParams,proto3" json:"multi_timeframe_params,omitempty"`
 	MixedTimeframeParams *structpb.Struct       `protobuf:"bytes,19,opt,name=mixed_timeframe_params,json=mixedTimeframeParams,proto3" json:"mixed_timeframe_params,omitempty"`
 	RawPayload           *structpb.Struct       `protobuf:"bytes,20,opt,name=raw_payload,json=rawPayload,proto3" json:"raw_payload,omitempty"`
@@ -234,20 +232,6 @@ func (x *Alert) GetIsRatio() bool {
 		return x.IsRatio
 	}
 	return false
-}
-
-func (x *Alert) GetAdjustmentMethod() string {
-	if x != nil {
-		return x.AdjustmentMethod
-	}
-	return ""
-}
-
-func (x *Alert) GetDtpParams() *structpb.Struct {
-	if x != nil {
-		return x.DtpParams
-	}
-	return nil
 }
 
 func (x *Alert) GetMultiTimeframeParams() *structpb.Struct {
@@ -1046,8 +1030,6 @@ type CreateAlertRequest struct {
 	Country              string                 `protobuf:"bytes,11,opt,name=country,proto3" json:"country,omitempty"`
 	Ratio                string                 `protobuf:"bytes,12,opt,name=ratio,proto3" json:"ratio,omitempty"`
 	IsRatio              bool                   `protobuf:"varint,13,opt,name=is_ratio,json=isRatio,proto3" json:"is_ratio,omitempty"`
-	AdjustmentMethod     string                 `protobuf:"bytes,14,opt,name=adjustment_method,json=adjustmentMethod,proto3" json:"adjustment_method,omitempty"`
-	DtpParams            *structpb.Struct       `protobuf:"bytes,15,opt,name=dtp_params,json=dtpParams,proto3" json:"dtp_params,omitempty"`
 	MultiTimeframeParams *structpb.Struct       `protobuf:"bytes,16,opt,name=multi_timeframe_params,json=multiTimeframeParams,proto3" json:"multi_timeframe_params,omitempty"`
 	MixedTimeframeParams *structpb.Struct       `protobuf:"bytes,17,opt,name=mixed_timeframe_params,json=mixedTimeframeParams,proto3" json:"mixed_timeframe_params,omitempty"`
 	RawPayload           *structpb.Struct       `protobuf:"bytes,18,opt,name=raw_payload,json=rawPayload,proto3" json:"raw_payload,omitempty"`
@@ -1176,20 +1158,6 @@ func (x *CreateAlertRequest) GetIsRatio() bool {
 	return false
 }
 
-func (x *CreateAlertRequest) GetAdjustmentMethod() string {
-	if x != nil {
-		return x.AdjustmentMethod
-	}
-	return ""
-}
-
-func (x *CreateAlertRequest) GetDtpParams() *structpb.Struct {
-	if x != nil {
-		return x.DtpParams
-	}
-	return nil
-}
-
 func (x *CreateAlertRequest) GetMultiTimeframeParams() *structpb.Struct {
 	if x != nil {
 		return x.MultiTimeframeParams
@@ -1272,8 +1240,6 @@ type UpdateAlertRequest struct {
 	Country              string                 `protobuf:"bytes,12,opt,name=country,proto3" json:"country,omitempty"`
 	Ratio                string                 `protobuf:"bytes,13,opt,name=ratio,proto3" json:"ratio,omitempty"`
 	IsRatio              bool                   `protobuf:"varint,14,opt,name=is_ratio,json=isRatio,proto3" json:"is_ratio,omitempty"`
-	AdjustmentMethod     string                 `protobuf:"bytes,15,opt,name=adjustment_method,json=adjustmentMethod,proto3" json:"adjustment_method,omitempty"`
-	DtpParams            *structpb.Struct       `protobuf:"bytes,16,opt,name=dtp_params,json=dtpParams,proto3" json:"dtp_params,omitempty"`
 	MultiTimeframeParams *structpb.Struct       `protobuf:"bytes,17,opt,name=multi_timeframe_params,json=multiTimeframeParams,proto3" json:"multi_timeframe_params,omitempty"`
 	MixedTimeframeParams *structpb.Struct       `protobuf:"bytes,18,opt,name=mixed_timeframe_params,json=mixedTimeframeParams,proto3" json:"mixed_timeframe_params,omitempty"`
 	RawPayload           *structpb.Struct       `protobuf:"bytes,19,opt,name=raw_payload,json=rawPayload,proto3" json:"raw_payload,omitempty"`
@@ -1407,20 +1373,6 @@ func (x *UpdateAlertRequest) GetIsRatio() bool {
 		return x.IsRatio
 	}
 	return false
-}
-
-func (x *UpdateAlertRequest) GetAdjustmentMethod() string {
-	if x != nil {
-		return x.AdjustmentMethod
-	}
-	return ""
-}
-
-func (x *UpdateAlertRequest) GetDtpParams() *structpb.Struct {
-	if x != nil {
-		return x.DtpParams
-	}
-	return nil
 }
 
 func (x *UpdateAlertRequest) GetMultiTimeframeParams() *structpb.Struct {
@@ -5221,7 +5173,7 @@ var File_alert_v1_alert_proto protoreflect.FileDescriptor
 
 const file_alert_v1_alert_proto_rawDesc = "" +
 	"\n" +
-	"\x14alert/v1/alert.proto\x12\x13stockalert.alert.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9a\a\n" +
+	"\x14alert/v1/alert.proto\x12\x13stockalert.alert.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc1\x06\n" +
 	"\x05Alert\x12\x19\n" +
 	"\balert_id\x18\x01 \x01(\tR\aalertId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
@@ -5241,10 +5193,7 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\bexchange\x18\f \x01(\tR\bexchange\x12\x18\n" +
 	"\acountry\x18\r \x01(\tR\acountry\x12\x14\n" +
 	"\x05ratio\x18\x0e \x01(\tR\x05ratio\x12\x19\n" +
-	"\bis_ratio\x18\x0f \x01(\bR\aisRatio\x12+\n" +
-	"\x11adjustment_method\x18\x10 \x01(\tR\x10adjustmentMethod\x126\n" +
-	"\n" +
-	"dtp_params\x18\x11 \x01(\v2\x17.google.protobuf.StructR\tdtpParams\x12M\n" +
+	"\bis_ratio\x18\x0f \x01(\bR\aisRatio\x12M\n" +
 	"\x16multi_timeframe_params\x18\x12 \x01(\v2\x17.google.protobuf.StructR\x14multiTimeframeParams\x12M\n" +
 	"\x16mixed_timeframe_params\x18\x13 \x01(\v2\x17.google.protobuf.StructR\x14mixedTimeframeParams\x128\n" +
 	"\vraw_payload\x18\x14 \x01(\v2\x17.google.protobuf.StructR\n" +
@@ -5252,7 +5201,7 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\x96\x05\n" +
+	"updated_at\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAtJ\x04\b\x10\x10\x11J\x04\b\x11\x10\x12\"\x96\x05\n" +
 	"\x11ListAlertsRequest\x12\x1b\n" +
 	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x12\n" +
 	"\x04page\x18\x02 \x01(\x05R\x04page\x12\x16\n" +
@@ -5336,7 +5285,7 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\x1dGetTopTriggeredAlertsResponse\x12>\n" +
 	"\x06alerts\x18\x01 \x03(\v2&.stockalert.alert.v1.TopTriggeredAlertR\x06alerts\x12\x1f\n" +
 	"\vtotal_count\x18\x02 \x01(\x05R\n" +
-	"totalCount\"\xd3\x05\n" +
+	"totalCount\"\xfa\x04\n" +
 	"\x12CreateAlertRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
@@ -5354,16 +5303,13 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	" \x01(\tR\bexchange\x12\x18\n" +
 	"\acountry\x18\v \x01(\tR\acountry\x12\x14\n" +
 	"\x05ratio\x18\f \x01(\tR\x05ratio\x12\x19\n" +
-	"\bis_ratio\x18\r \x01(\bR\aisRatio\x12+\n" +
-	"\x11adjustment_method\x18\x0e \x01(\tR\x10adjustmentMethod\x126\n" +
-	"\n" +
-	"dtp_params\x18\x0f \x01(\v2\x17.google.protobuf.StructR\tdtpParams\x12M\n" +
+	"\bis_ratio\x18\r \x01(\bR\aisRatio\x12M\n" +
 	"\x16multi_timeframe_params\x18\x10 \x01(\v2\x17.google.protobuf.StructR\x14multiTimeframeParams\x12M\n" +
 	"\x16mixed_timeframe_params\x18\x11 \x01(\v2\x17.google.protobuf.StructR\x14mixedTimeframeParams\x128\n" +
 	"\vraw_payload\x18\x12 \x01(\v2\x17.google.protobuf.StructR\n" +
-	"rawPayload\"G\n" +
+	"rawPayloadJ\x04\b\x0e\x10\x0fJ\x04\b\x0f\x10\x10\"G\n" +
 	"\x13CreateAlertResponse\x120\n" +
-	"\x05alert\x18\x01 \x01(\v2\x1a.stockalert.alert.v1.AlertR\x05alert\"\xee\x05\n" +
+	"\x05alert\x18\x01 \x01(\v2\x1a.stockalert.alert.v1.AlertR\x05alert\"\x95\x05\n" +
 	"\x12UpdateAlertRequest\x12\x19\n" +
 	"\balert_id\x18\x01 \x01(\tR\aalertId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
@@ -5382,14 +5328,11 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\bexchange\x18\v \x01(\tR\bexchange\x12\x18\n" +
 	"\acountry\x18\f \x01(\tR\acountry\x12\x14\n" +
 	"\x05ratio\x18\r \x01(\tR\x05ratio\x12\x19\n" +
-	"\bis_ratio\x18\x0e \x01(\bR\aisRatio\x12+\n" +
-	"\x11adjustment_method\x18\x0f \x01(\tR\x10adjustmentMethod\x126\n" +
-	"\n" +
-	"dtp_params\x18\x10 \x01(\v2\x17.google.protobuf.StructR\tdtpParams\x12M\n" +
+	"\bis_ratio\x18\x0e \x01(\bR\aisRatio\x12M\n" +
 	"\x16multi_timeframe_params\x18\x11 \x01(\v2\x17.google.protobuf.StructR\x14multiTimeframeParams\x12M\n" +
 	"\x16mixed_timeframe_params\x18\x12 \x01(\v2\x17.google.protobuf.StructR\x14mixedTimeframeParams\x128\n" +
 	"\vraw_payload\x18\x13 \x01(\v2\x17.google.protobuf.StructR\n" +
-	"rawPayload\"G\n" +
+	"rawPayloadJ\x04\b\x0f\x10\x10J\x04\b\x10\x10\x11\"G\n" +
 	"\x13UpdateAlertResponse\x120\n" +
 	"\x05alert\x18\x01 \x01(\v2\x1a.stockalert.alert.v1.AlertR\x05alert\"/\n" +
 	"\x12DeleteAlertRequest\x12\x19\n" +
@@ -5795,127 +5738,124 @@ var file_alert_v1_alert_proto_goTypes = []any{
 var file_alert_v1_alert_proto_depIdxs = []int32{
 	77, // 0: stockalert.alert.v1.Alert.conditions:type_name -> google.protobuf.Struct
 	78, // 1: stockalert.alert.v1.Alert.last_triggered:type_name -> google.protobuf.Timestamp
-	77, // 2: stockalert.alert.v1.Alert.dtp_params:type_name -> google.protobuf.Struct
-	77, // 3: stockalert.alert.v1.Alert.multi_timeframe_params:type_name -> google.protobuf.Struct
-	77, // 4: stockalert.alert.v1.Alert.mixed_timeframe_params:type_name -> google.protobuf.Struct
-	77, // 5: stockalert.alert.v1.Alert.raw_payload:type_name -> google.protobuf.Struct
-	78, // 6: stockalert.alert.v1.Alert.created_at:type_name -> google.protobuf.Timestamp
-	78, // 7: stockalert.alert.v1.Alert.updated_at:type_name -> google.protobuf.Timestamp
-	1,  // 8: stockalert.alert.v1.ListAlertsResponse.alerts:type_name -> stockalert.alert.v1.Alert
-	1,  // 9: stockalert.alert.v1.SearchAlertsStreamChunk.alerts:type_name -> stockalert.alert.v1.Alert
-	1,  // 10: stockalert.alert.v1.GetAlertResponse.alert:type_name -> stockalert.alert.v1.Alert
-	1,  // 11: stockalert.alert.v1.TopTriggeredAlert.alert:type_name -> stockalert.alert.v1.Alert
-	9,  // 12: stockalert.alert.v1.GetTopTriggeredAlertsResponse.alerts:type_name -> stockalert.alert.v1.TopTriggeredAlert
-	77, // 13: stockalert.alert.v1.CreateAlertRequest.conditions:type_name -> google.protobuf.Struct
-	77, // 14: stockalert.alert.v1.CreateAlertRequest.dtp_params:type_name -> google.protobuf.Struct
-	77, // 15: stockalert.alert.v1.CreateAlertRequest.multi_timeframe_params:type_name -> google.protobuf.Struct
-	77, // 16: stockalert.alert.v1.CreateAlertRequest.mixed_timeframe_params:type_name -> google.protobuf.Struct
-	77, // 17: stockalert.alert.v1.CreateAlertRequest.raw_payload:type_name -> google.protobuf.Struct
-	1,  // 18: stockalert.alert.v1.CreateAlertResponse.alert:type_name -> stockalert.alert.v1.Alert
-	77, // 19: stockalert.alert.v1.UpdateAlertRequest.conditions:type_name -> google.protobuf.Struct
-	77, // 20: stockalert.alert.v1.UpdateAlertRequest.dtp_params:type_name -> google.protobuf.Struct
-	77, // 21: stockalert.alert.v1.UpdateAlertRequest.multi_timeframe_params:type_name -> google.protobuf.Struct
-	77, // 22: stockalert.alert.v1.UpdateAlertRequest.mixed_timeframe_params:type_name -> google.protobuf.Struct
-	77, // 23: stockalert.alert.v1.UpdateAlertRequest.raw_payload:type_name -> google.protobuf.Struct
-	1,  // 24: stockalert.alert.v1.UpdateAlertResponse.alert:type_name -> stockalert.alert.v1.Alert
-	76, // 25: stockalert.alert.v1.BulkUpdateLastTriggeredRequest.triggers:type_name -> stockalert.alert.v1.BulkUpdateLastTriggeredRequest.AlertTrigger
-	22, // 26: stockalert.alert.v1.GetDashboardStatsResponse.active_alerts_by_timeframe:type_name -> stockalert.alert.v1.DashboardTimeframeBreakdown
-	22, // 27: stockalert.alert.v1.GetDashboardStatsResponse.triggered_today_by_timeframe:type_name -> stockalert.alert.v1.DashboardTimeframeBreakdown
-	22, // 28: stockalert.alert.v1.GetDashboardStatsResponse.triggers_last_7d_by_timeframe:type_name -> stockalert.alert.v1.DashboardTimeframeBreakdown
-	25, // 29: stockalert.alert.v1.GetTriggerCountByDayResponse.rows:type_name -> stockalert.alert.v1.TriggerCountRow
-	78, // 30: stockalert.alert.v1.AuditSummaryRow.last_check:type_name -> google.protobuf.Timestamp
-	78, // 31: stockalert.alert.v1.AuditSummaryRow.first_check:type_name -> google.protobuf.Timestamp
-	28, // 32: stockalert.alert.v1.GetAuditSummaryResponse.rows:type_name -> stockalert.alert.v1.AuditSummaryRow
-	78, // 33: stockalert.alert.v1.AuditHistoryRow.timestamp:type_name -> google.protobuf.Timestamp
-	33, // 34: stockalert.alert.v1.GetAlertHistoryResponse.rows:type_name -> stockalert.alert.v1.AuditHistoryRow
-	78, // 35: stockalert.alert.v1.FailedAlertRow.last_failure:type_name -> google.protobuf.Timestamp
-	78, // 36: stockalert.alert.v1.FailedAlertRow.first_failure:type_name -> google.protobuf.Timestamp
-	36, // 37: stockalert.alert.v1.GetFailedPriceDataResponse.rows:type_name -> stockalert.alert.v1.FailedAlertRow
-	37, // 38: stockalert.alert.v1.GetFailedPriceDataResponse.asset_type_breakdown:type_name -> stockalert.alert.v1.AssetTypeBreakdownRow
-	38, // 39: stockalert.alert.v1.GetFailedPriceDataResponse.exchange_breakdown:type_name -> stockalert.alert.v1.ExchangeBreakdownRow
-	33, // 40: stockalert.alert.v1.GetAuditLogResponse.rows:type_name -> stockalert.alert.v1.AuditHistoryRow
-	33, // 41: stockalert.alert.v1.GetTriggerHistoryByTickerResponse.rows:type_name -> stockalert.alert.v1.AuditHistoryRow
-	47, // 42: stockalert.alert.v1.SearchStocksResponse.results:type_name -> stockalert.alert.v1.StockSearchResult
-	50, // 43: stockalert.alert.v1.Portfolio.pairs:type_name -> stockalert.alert.v1.PortfolioPair
-	51, // 44: stockalert.alert.v1.ListPortfoliosResponse.portfolios:type_name -> stockalert.alert.v1.Portfolio
-	51, // 45: stockalert.alert.v1.GetPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	51, // 46: stockalert.alert.v1.CreatePortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	51, // 47: stockalert.alert.v1.UpdatePortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	51, // 48: stockalert.alert.v1.AddStocksToPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	51, // 49: stockalert.alert.v1.RemoveStocksFromPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	51, // 50: stockalert.alert.v1.AddPairToPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	0,  // 51: stockalert.alert.v1.ImportPortfolioCsvRequest.mode:type_name -> stockalert.alert.v1.PortfolioImportMode
-	67, // 52: stockalert.alert.v1.ImportPortfolioCsvRequest.rows:type_name -> stockalert.alert.v1.PortfolioImportRow
-	51, // 53: stockalert.alert.v1.ImportPortfolioCsvResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	70, // 54: stockalert.alert.v1.ImportPortfolioCsvResponse.summary:type_name -> stockalert.alert.v1.ImportPortfolioCsvSummary
-	68, // 55: stockalert.alert.v1.ImportPortfolioCsvResponse.errors:type_name -> stockalert.alert.v1.PortfolioImportRowError
-	51, // 56: stockalert.alert.v1.RemovePairFromPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	78, // 57: stockalert.alert.v1.BulkUpdateLastTriggeredRequest.AlertTrigger.last_triggered:type_name -> google.protobuf.Timestamp
-	2,  // 58: stockalert.alert.v1.AlertService.ListAlerts:input_type -> stockalert.alert.v1.ListAlertsRequest
-	4,  // 59: stockalert.alert.v1.AlertService.SearchAlertsStream:input_type -> stockalert.alert.v1.SearchAlertsStreamRequest
-	6,  // 60: stockalert.alert.v1.AlertService.GetAlert:input_type -> stockalert.alert.v1.GetAlertRequest
-	8,  // 61: stockalert.alert.v1.AlertService.GetTopTriggeredAlerts:input_type -> stockalert.alert.v1.GetTopTriggeredAlertsRequest
-	11, // 62: stockalert.alert.v1.AlertService.CreateAlert:input_type -> stockalert.alert.v1.CreateAlertRequest
-	13, // 63: stockalert.alert.v1.AlertService.UpdateAlert:input_type -> stockalert.alert.v1.UpdateAlertRequest
-	15, // 64: stockalert.alert.v1.AlertService.DeleteAlert:input_type -> stockalert.alert.v1.DeleteAlertRequest
-	17, // 65: stockalert.alert.v1.AlertService.BulkDeleteAlerts:input_type -> stockalert.alert.v1.BulkDeleteAlertsRequest
-	19, // 66: stockalert.alert.v1.AlertService.BulkUpdateLastTriggered:input_type -> stockalert.alert.v1.BulkUpdateLastTriggeredRequest
-	21, // 67: stockalert.alert.v1.AlertService.GetDashboardStats:input_type -> stockalert.alert.v1.GetDashboardStatsRequest
-	24, // 68: stockalert.alert.v1.AlertService.GetTriggerCountByDay:input_type -> stockalert.alert.v1.GetTriggerCountByDayRequest
-	27, // 69: stockalert.alert.v1.AlertService.GetAuditSummary:input_type -> stockalert.alert.v1.GetAuditSummaryRequest
-	30, // 70: stockalert.alert.v1.AlertService.GetPerformanceMetrics:input_type -> stockalert.alert.v1.GetPerformanceMetricsRequest
-	32, // 71: stockalert.alert.v1.AlertService.GetAlertHistory:input_type -> stockalert.alert.v1.GetAlertHistoryRequest
-	35, // 72: stockalert.alert.v1.AlertService.GetFailedPriceData:input_type -> stockalert.alert.v1.GetFailedPriceDataRequest
-	40, // 73: stockalert.alert.v1.AlertService.GetAuditLog:input_type -> stockalert.alert.v1.GetAuditLogRequest
-	42, // 74: stockalert.alert.v1.AlertService.ClearAuditData:input_type -> stockalert.alert.v1.ClearAuditDataRequest
-	44, // 75: stockalert.alert.v1.AlertService.GetTriggerHistoryByTicker:input_type -> stockalert.alert.v1.GetTriggerHistoryByTickerRequest
-	46, // 76: stockalert.alert.v1.AlertService.SearchStocks:input_type -> stockalert.alert.v1.SearchStocksRequest
-	49, // 77: stockalert.alert.v1.AlertService.ListPortfolios:input_type -> stockalert.alert.v1.ListPortfoliosRequest
-	53, // 78: stockalert.alert.v1.AlertService.GetPortfolio:input_type -> stockalert.alert.v1.GetPortfolioRequest
-	55, // 79: stockalert.alert.v1.AlertService.CreatePortfolio:input_type -> stockalert.alert.v1.CreatePortfolioRequest
-	57, // 80: stockalert.alert.v1.AlertService.UpdatePortfolio:input_type -> stockalert.alert.v1.UpdatePortfolioRequest
-	59, // 81: stockalert.alert.v1.AlertService.DeletePortfolio:input_type -> stockalert.alert.v1.DeletePortfolioRequest
-	61, // 82: stockalert.alert.v1.AlertService.AddStocksToPortfolio:input_type -> stockalert.alert.v1.AddStocksToPortfolioRequest
-	63, // 83: stockalert.alert.v1.AlertService.RemoveStocksFromPortfolio:input_type -> stockalert.alert.v1.RemoveStocksFromPortfolioRequest
-	65, // 84: stockalert.alert.v1.AlertService.AddPairToPortfolio:input_type -> stockalert.alert.v1.AddPairToPortfolioRequest
-	69, // 85: stockalert.alert.v1.AlertService.ImportPortfolioCsv:input_type -> stockalert.alert.v1.ImportPortfolioCsvRequest
-	72, // 86: stockalert.alert.v1.AlertService.RemovePairFromPortfolio:input_type -> stockalert.alert.v1.RemovePairFromPortfolioRequest
-	74, // 87: stockalert.alert.v1.AlertService.EvaluateExchange:input_type -> stockalert.alert.v1.EvaluateExchangeRequest
-	3,  // 88: stockalert.alert.v1.AlertService.ListAlerts:output_type -> stockalert.alert.v1.ListAlertsResponse
-	5,  // 89: stockalert.alert.v1.AlertService.SearchAlertsStream:output_type -> stockalert.alert.v1.SearchAlertsStreamChunk
-	7,  // 90: stockalert.alert.v1.AlertService.GetAlert:output_type -> stockalert.alert.v1.GetAlertResponse
-	10, // 91: stockalert.alert.v1.AlertService.GetTopTriggeredAlerts:output_type -> stockalert.alert.v1.GetTopTriggeredAlertsResponse
-	12, // 92: stockalert.alert.v1.AlertService.CreateAlert:output_type -> stockalert.alert.v1.CreateAlertResponse
-	14, // 93: stockalert.alert.v1.AlertService.UpdateAlert:output_type -> stockalert.alert.v1.UpdateAlertResponse
-	16, // 94: stockalert.alert.v1.AlertService.DeleteAlert:output_type -> stockalert.alert.v1.DeleteAlertResponse
-	18, // 95: stockalert.alert.v1.AlertService.BulkDeleteAlerts:output_type -> stockalert.alert.v1.BulkDeleteAlertsResponse
-	20, // 96: stockalert.alert.v1.AlertService.BulkUpdateLastTriggered:output_type -> stockalert.alert.v1.BulkUpdateLastTriggeredResponse
-	23, // 97: stockalert.alert.v1.AlertService.GetDashboardStats:output_type -> stockalert.alert.v1.GetDashboardStatsResponse
-	26, // 98: stockalert.alert.v1.AlertService.GetTriggerCountByDay:output_type -> stockalert.alert.v1.GetTriggerCountByDayResponse
-	29, // 99: stockalert.alert.v1.AlertService.GetAuditSummary:output_type -> stockalert.alert.v1.GetAuditSummaryResponse
-	31, // 100: stockalert.alert.v1.AlertService.GetPerformanceMetrics:output_type -> stockalert.alert.v1.GetPerformanceMetricsResponse
-	34, // 101: stockalert.alert.v1.AlertService.GetAlertHistory:output_type -> stockalert.alert.v1.GetAlertHistoryResponse
-	39, // 102: stockalert.alert.v1.AlertService.GetFailedPriceData:output_type -> stockalert.alert.v1.GetFailedPriceDataResponse
-	41, // 103: stockalert.alert.v1.AlertService.GetAuditLog:output_type -> stockalert.alert.v1.GetAuditLogResponse
-	43, // 104: stockalert.alert.v1.AlertService.ClearAuditData:output_type -> stockalert.alert.v1.ClearAuditDataResponse
-	45, // 105: stockalert.alert.v1.AlertService.GetTriggerHistoryByTicker:output_type -> stockalert.alert.v1.GetTriggerHistoryByTickerResponse
-	48, // 106: stockalert.alert.v1.AlertService.SearchStocks:output_type -> stockalert.alert.v1.SearchStocksResponse
-	52, // 107: stockalert.alert.v1.AlertService.ListPortfolios:output_type -> stockalert.alert.v1.ListPortfoliosResponse
-	54, // 108: stockalert.alert.v1.AlertService.GetPortfolio:output_type -> stockalert.alert.v1.GetPortfolioResponse
-	56, // 109: stockalert.alert.v1.AlertService.CreatePortfolio:output_type -> stockalert.alert.v1.CreatePortfolioResponse
-	58, // 110: stockalert.alert.v1.AlertService.UpdatePortfolio:output_type -> stockalert.alert.v1.UpdatePortfolioResponse
-	60, // 111: stockalert.alert.v1.AlertService.DeletePortfolio:output_type -> stockalert.alert.v1.DeletePortfolioResponse
-	62, // 112: stockalert.alert.v1.AlertService.AddStocksToPortfolio:output_type -> stockalert.alert.v1.AddStocksToPortfolioResponse
-	64, // 113: stockalert.alert.v1.AlertService.RemoveStocksFromPortfolio:output_type -> stockalert.alert.v1.RemoveStocksFromPortfolioResponse
-	66, // 114: stockalert.alert.v1.AlertService.AddPairToPortfolio:output_type -> stockalert.alert.v1.AddPairToPortfolioResponse
-	71, // 115: stockalert.alert.v1.AlertService.ImportPortfolioCsv:output_type -> stockalert.alert.v1.ImportPortfolioCsvResponse
-	73, // 116: stockalert.alert.v1.AlertService.RemovePairFromPortfolio:output_type -> stockalert.alert.v1.RemovePairFromPortfolioResponse
-	75, // 117: stockalert.alert.v1.AlertService.EvaluateExchange:output_type -> stockalert.alert.v1.EvaluateExchangeResponse
-	88, // [88:118] is the sub-list for method output_type
-	58, // [58:88] is the sub-list for method input_type
-	58, // [58:58] is the sub-list for extension type_name
-	58, // [58:58] is the sub-list for extension extendee
-	0,  // [0:58] is the sub-list for field type_name
+	77, // 2: stockalert.alert.v1.Alert.multi_timeframe_params:type_name -> google.protobuf.Struct
+	77, // 3: stockalert.alert.v1.Alert.mixed_timeframe_params:type_name -> google.protobuf.Struct
+	77, // 4: stockalert.alert.v1.Alert.raw_payload:type_name -> google.protobuf.Struct
+	78, // 5: stockalert.alert.v1.Alert.created_at:type_name -> google.protobuf.Timestamp
+	78, // 6: stockalert.alert.v1.Alert.updated_at:type_name -> google.protobuf.Timestamp
+	1,  // 7: stockalert.alert.v1.ListAlertsResponse.alerts:type_name -> stockalert.alert.v1.Alert
+	1,  // 8: stockalert.alert.v1.SearchAlertsStreamChunk.alerts:type_name -> stockalert.alert.v1.Alert
+	1,  // 9: stockalert.alert.v1.GetAlertResponse.alert:type_name -> stockalert.alert.v1.Alert
+	1,  // 10: stockalert.alert.v1.TopTriggeredAlert.alert:type_name -> stockalert.alert.v1.Alert
+	9,  // 11: stockalert.alert.v1.GetTopTriggeredAlertsResponse.alerts:type_name -> stockalert.alert.v1.TopTriggeredAlert
+	77, // 12: stockalert.alert.v1.CreateAlertRequest.conditions:type_name -> google.protobuf.Struct
+	77, // 13: stockalert.alert.v1.CreateAlertRequest.multi_timeframe_params:type_name -> google.protobuf.Struct
+	77, // 14: stockalert.alert.v1.CreateAlertRequest.mixed_timeframe_params:type_name -> google.protobuf.Struct
+	77, // 15: stockalert.alert.v1.CreateAlertRequest.raw_payload:type_name -> google.protobuf.Struct
+	1,  // 16: stockalert.alert.v1.CreateAlertResponse.alert:type_name -> stockalert.alert.v1.Alert
+	77, // 17: stockalert.alert.v1.UpdateAlertRequest.conditions:type_name -> google.protobuf.Struct
+	77, // 18: stockalert.alert.v1.UpdateAlertRequest.multi_timeframe_params:type_name -> google.protobuf.Struct
+	77, // 19: stockalert.alert.v1.UpdateAlertRequest.mixed_timeframe_params:type_name -> google.protobuf.Struct
+	77, // 20: stockalert.alert.v1.UpdateAlertRequest.raw_payload:type_name -> google.protobuf.Struct
+	1,  // 21: stockalert.alert.v1.UpdateAlertResponse.alert:type_name -> stockalert.alert.v1.Alert
+	76, // 22: stockalert.alert.v1.BulkUpdateLastTriggeredRequest.triggers:type_name -> stockalert.alert.v1.BulkUpdateLastTriggeredRequest.AlertTrigger
+	22, // 23: stockalert.alert.v1.GetDashboardStatsResponse.active_alerts_by_timeframe:type_name -> stockalert.alert.v1.DashboardTimeframeBreakdown
+	22, // 24: stockalert.alert.v1.GetDashboardStatsResponse.triggered_today_by_timeframe:type_name -> stockalert.alert.v1.DashboardTimeframeBreakdown
+	22, // 25: stockalert.alert.v1.GetDashboardStatsResponse.triggers_last_7d_by_timeframe:type_name -> stockalert.alert.v1.DashboardTimeframeBreakdown
+	25, // 26: stockalert.alert.v1.GetTriggerCountByDayResponse.rows:type_name -> stockalert.alert.v1.TriggerCountRow
+	78, // 27: stockalert.alert.v1.AuditSummaryRow.last_check:type_name -> google.protobuf.Timestamp
+	78, // 28: stockalert.alert.v1.AuditSummaryRow.first_check:type_name -> google.protobuf.Timestamp
+	28, // 29: stockalert.alert.v1.GetAuditSummaryResponse.rows:type_name -> stockalert.alert.v1.AuditSummaryRow
+	78, // 30: stockalert.alert.v1.AuditHistoryRow.timestamp:type_name -> google.protobuf.Timestamp
+	33, // 31: stockalert.alert.v1.GetAlertHistoryResponse.rows:type_name -> stockalert.alert.v1.AuditHistoryRow
+	78, // 32: stockalert.alert.v1.FailedAlertRow.last_failure:type_name -> google.protobuf.Timestamp
+	78, // 33: stockalert.alert.v1.FailedAlertRow.first_failure:type_name -> google.protobuf.Timestamp
+	36, // 34: stockalert.alert.v1.GetFailedPriceDataResponse.rows:type_name -> stockalert.alert.v1.FailedAlertRow
+	37, // 35: stockalert.alert.v1.GetFailedPriceDataResponse.asset_type_breakdown:type_name -> stockalert.alert.v1.AssetTypeBreakdownRow
+	38, // 36: stockalert.alert.v1.GetFailedPriceDataResponse.exchange_breakdown:type_name -> stockalert.alert.v1.ExchangeBreakdownRow
+	33, // 37: stockalert.alert.v1.GetAuditLogResponse.rows:type_name -> stockalert.alert.v1.AuditHistoryRow
+	33, // 38: stockalert.alert.v1.GetTriggerHistoryByTickerResponse.rows:type_name -> stockalert.alert.v1.AuditHistoryRow
+	47, // 39: stockalert.alert.v1.SearchStocksResponse.results:type_name -> stockalert.alert.v1.StockSearchResult
+	50, // 40: stockalert.alert.v1.Portfolio.pairs:type_name -> stockalert.alert.v1.PortfolioPair
+	51, // 41: stockalert.alert.v1.ListPortfoliosResponse.portfolios:type_name -> stockalert.alert.v1.Portfolio
+	51, // 42: stockalert.alert.v1.GetPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	51, // 43: stockalert.alert.v1.CreatePortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	51, // 44: stockalert.alert.v1.UpdatePortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	51, // 45: stockalert.alert.v1.AddStocksToPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	51, // 46: stockalert.alert.v1.RemoveStocksFromPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	51, // 47: stockalert.alert.v1.AddPairToPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	0,  // 48: stockalert.alert.v1.ImportPortfolioCsvRequest.mode:type_name -> stockalert.alert.v1.PortfolioImportMode
+	67, // 49: stockalert.alert.v1.ImportPortfolioCsvRequest.rows:type_name -> stockalert.alert.v1.PortfolioImportRow
+	51, // 50: stockalert.alert.v1.ImportPortfolioCsvResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	70, // 51: stockalert.alert.v1.ImportPortfolioCsvResponse.summary:type_name -> stockalert.alert.v1.ImportPortfolioCsvSummary
+	68, // 52: stockalert.alert.v1.ImportPortfolioCsvResponse.errors:type_name -> stockalert.alert.v1.PortfolioImportRowError
+	51, // 53: stockalert.alert.v1.RemovePairFromPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	78, // 54: stockalert.alert.v1.BulkUpdateLastTriggeredRequest.AlertTrigger.last_triggered:type_name -> google.protobuf.Timestamp
+	2,  // 55: stockalert.alert.v1.AlertService.ListAlerts:input_type -> stockalert.alert.v1.ListAlertsRequest
+	4,  // 56: stockalert.alert.v1.AlertService.SearchAlertsStream:input_type -> stockalert.alert.v1.SearchAlertsStreamRequest
+	6,  // 57: stockalert.alert.v1.AlertService.GetAlert:input_type -> stockalert.alert.v1.GetAlertRequest
+	8,  // 58: stockalert.alert.v1.AlertService.GetTopTriggeredAlerts:input_type -> stockalert.alert.v1.GetTopTriggeredAlertsRequest
+	11, // 59: stockalert.alert.v1.AlertService.CreateAlert:input_type -> stockalert.alert.v1.CreateAlertRequest
+	13, // 60: stockalert.alert.v1.AlertService.UpdateAlert:input_type -> stockalert.alert.v1.UpdateAlertRequest
+	15, // 61: stockalert.alert.v1.AlertService.DeleteAlert:input_type -> stockalert.alert.v1.DeleteAlertRequest
+	17, // 62: stockalert.alert.v1.AlertService.BulkDeleteAlerts:input_type -> stockalert.alert.v1.BulkDeleteAlertsRequest
+	19, // 63: stockalert.alert.v1.AlertService.BulkUpdateLastTriggered:input_type -> stockalert.alert.v1.BulkUpdateLastTriggeredRequest
+	21, // 64: stockalert.alert.v1.AlertService.GetDashboardStats:input_type -> stockalert.alert.v1.GetDashboardStatsRequest
+	24, // 65: stockalert.alert.v1.AlertService.GetTriggerCountByDay:input_type -> stockalert.alert.v1.GetTriggerCountByDayRequest
+	27, // 66: stockalert.alert.v1.AlertService.GetAuditSummary:input_type -> stockalert.alert.v1.GetAuditSummaryRequest
+	30, // 67: stockalert.alert.v1.AlertService.GetPerformanceMetrics:input_type -> stockalert.alert.v1.GetPerformanceMetricsRequest
+	32, // 68: stockalert.alert.v1.AlertService.GetAlertHistory:input_type -> stockalert.alert.v1.GetAlertHistoryRequest
+	35, // 69: stockalert.alert.v1.AlertService.GetFailedPriceData:input_type -> stockalert.alert.v1.GetFailedPriceDataRequest
+	40, // 70: stockalert.alert.v1.AlertService.GetAuditLog:input_type -> stockalert.alert.v1.GetAuditLogRequest
+	42, // 71: stockalert.alert.v1.AlertService.ClearAuditData:input_type -> stockalert.alert.v1.ClearAuditDataRequest
+	44, // 72: stockalert.alert.v1.AlertService.GetTriggerHistoryByTicker:input_type -> stockalert.alert.v1.GetTriggerHistoryByTickerRequest
+	46, // 73: stockalert.alert.v1.AlertService.SearchStocks:input_type -> stockalert.alert.v1.SearchStocksRequest
+	49, // 74: stockalert.alert.v1.AlertService.ListPortfolios:input_type -> stockalert.alert.v1.ListPortfoliosRequest
+	53, // 75: stockalert.alert.v1.AlertService.GetPortfolio:input_type -> stockalert.alert.v1.GetPortfolioRequest
+	55, // 76: stockalert.alert.v1.AlertService.CreatePortfolio:input_type -> stockalert.alert.v1.CreatePortfolioRequest
+	57, // 77: stockalert.alert.v1.AlertService.UpdatePortfolio:input_type -> stockalert.alert.v1.UpdatePortfolioRequest
+	59, // 78: stockalert.alert.v1.AlertService.DeletePortfolio:input_type -> stockalert.alert.v1.DeletePortfolioRequest
+	61, // 79: stockalert.alert.v1.AlertService.AddStocksToPortfolio:input_type -> stockalert.alert.v1.AddStocksToPortfolioRequest
+	63, // 80: stockalert.alert.v1.AlertService.RemoveStocksFromPortfolio:input_type -> stockalert.alert.v1.RemoveStocksFromPortfolioRequest
+	65, // 81: stockalert.alert.v1.AlertService.AddPairToPortfolio:input_type -> stockalert.alert.v1.AddPairToPortfolioRequest
+	69, // 82: stockalert.alert.v1.AlertService.ImportPortfolioCsv:input_type -> stockalert.alert.v1.ImportPortfolioCsvRequest
+	72, // 83: stockalert.alert.v1.AlertService.RemovePairFromPortfolio:input_type -> stockalert.alert.v1.RemovePairFromPortfolioRequest
+	74, // 84: stockalert.alert.v1.AlertService.EvaluateExchange:input_type -> stockalert.alert.v1.EvaluateExchangeRequest
+	3,  // 85: stockalert.alert.v1.AlertService.ListAlerts:output_type -> stockalert.alert.v1.ListAlertsResponse
+	5,  // 86: stockalert.alert.v1.AlertService.SearchAlertsStream:output_type -> stockalert.alert.v1.SearchAlertsStreamChunk
+	7,  // 87: stockalert.alert.v1.AlertService.GetAlert:output_type -> stockalert.alert.v1.GetAlertResponse
+	10, // 88: stockalert.alert.v1.AlertService.GetTopTriggeredAlerts:output_type -> stockalert.alert.v1.GetTopTriggeredAlertsResponse
+	12, // 89: stockalert.alert.v1.AlertService.CreateAlert:output_type -> stockalert.alert.v1.CreateAlertResponse
+	14, // 90: stockalert.alert.v1.AlertService.UpdateAlert:output_type -> stockalert.alert.v1.UpdateAlertResponse
+	16, // 91: stockalert.alert.v1.AlertService.DeleteAlert:output_type -> stockalert.alert.v1.DeleteAlertResponse
+	18, // 92: stockalert.alert.v1.AlertService.BulkDeleteAlerts:output_type -> stockalert.alert.v1.BulkDeleteAlertsResponse
+	20, // 93: stockalert.alert.v1.AlertService.BulkUpdateLastTriggered:output_type -> stockalert.alert.v1.BulkUpdateLastTriggeredResponse
+	23, // 94: stockalert.alert.v1.AlertService.GetDashboardStats:output_type -> stockalert.alert.v1.GetDashboardStatsResponse
+	26, // 95: stockalert.alert.v1.AlertService.GetTriggerCountByDay:output_type -> stockalert.alert.v1.GetTriggerCountByDayResponse
+	29, // 96: stockalert.alert.v1.AlertService.GetAuditSummary:output_type -> stockalert.alert.v1.GetAuditSummaryResponse
+	31, // 97: stockalert.alert.v1.AlertService.GetPerformanceMetrics:output_type -> stockalert.alert.v1.GetPerformanceMetricsResponse
+	34, // 98: stockalert.alert.v1.AlertService.GetAlertHistory:output_type -> stockalert.alert.v1.GetAlertHistoryResponse
+	39, // 99: stockalert.alert.v1.AlertService.GetFailedPriceData:output_type -> stockalert.alert.v1.GetFailedPriceDataResponse
+	41, // 100: stockalert.alert.v1.AlertService.GetAuditLog:output_type -> stockalert.alert.v1.GetAuditLogResponse
+	43, // 101: stockalert.alert.v1.AlertService.ClearAuditData:output_type -> stockalert.alert.v1.ClearAuditDataResponse
+	45, // 102: stockalert.alert.v1.AlertService.GetTriggerHistoryByTicker:output_type -> stockalert.alert.v1.GetTriggerHistoryByTickerResponse
+	48, // 103: stockalert.alert.v1.AlertService.SearchStocks:output_type -> stockalert.alert.v1.SearchStocksResponse
+	52, // 104: stockalert.alert.v1.AlertService.ListPortfolios:output_type -> stockalert.alert.v1.ListPortfoliosResponse
+	54, // 105: stockalert.alert.v1.AlertService.GetPortfolio:output_type -> stockalert.alert.v1.GetPortfolioResponse
+	56, // 106: stockalert.alert.v1.AlertService.CreatePortfolio:output_type -> stockalert.alert.v1.CreatePortfolioResponse
+	58, // 107: stockalert.alert.v1.AlertService.UpdatePortfolio:output_type -> stockalert.alert.v1.UpdatePortfolioResponse
+	60, // 108: stockalert.alert.v1.AlertService.DeletePortfolio:output_type -> stockalert.alert.v1.DeletePortfolioResponse
+	62, // 109: stockalert.alert.v1.AlertService.AddStocksToPortfolio:output_type -> stockalert.alert.v1.AddStocksToPortfolioResponse
+	64, // 110: stockalert.alert.v1.AlertService.RemoveStocksFromPortfolio:output_type -> stockalert.alert.v1.RemoveStocksFromPortfolioResponse
+	66, // 111: stockalert.alert.v1.AlertService.AddPairToPortfolio:output_type -> stockalert.alert.v1.AddPairToPortfolioResponse
+	71, // 112: stockalert.alert.v1.AlertService.ImportPortfolioCsv:output_type -> stockalert.alert.v1.ImportPortfolioCsvResponse
+	73, // 113: stockalert.alert.v1.AlertService.RemovePairFromPortfolio:output_type -> stockalert.alert.v1.RemovePairFromPortfolioResponse
+	75, // 114: stockalert.alert.v1.AlertService.EvaluateExchange:output_type -> stockalert.alert.v1.EvaluateExchangeResponse
+	85, // [85:115] is the sub-list for method output_type
+	55, // [55:85] is the sub-list for method input_type
+	55, // [55:55] is the sub-list for extension type_name
+	55, // [55:55] is the sub-list for extension extendee
+	0,  // [0:55] is the sub-list for field type_name
 }
 
 func init() { file_alert_v1_alert_proto_init() }
