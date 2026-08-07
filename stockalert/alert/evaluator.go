@@ -77,6 +77,12 @@ func ReferencedTimeframes(conditions []byte, primaryTF string) []string {
 	if err != nil || len(condStrs) == 0 {
 		return nil
 	}
+	return ReferencedTimeframesFromStrings(condStrs, primaryTF)
+}
+
+// ReferencedTimeframesFromStrings is ReferencedTimeframes for already-extracted
+// condition strings (e.g. the scanner, which passes conditions as []string).
+func ReferencedTimeframesFromStrings(condStrs []string, primaryTF string) []string {
 	primary := NormalizeTimeframe(primaryTF)
 	seen := map[string]bool{}
 	var out []string

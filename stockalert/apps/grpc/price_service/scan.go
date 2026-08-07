@@ -335,7 +335,8 @@ func (s *Server) scanOneTicker(
 	combinationLogic string,
 	lookbackDays int,
 ) []*pricev1.ScanMatch {
-	ohlcv := s.loadOHLCVForKey(ctx, q, ticker, timeframeEnumToKey(timeframe))
+	primaryKey := timeframeEnumToKey(timeframe)
+	ohlcv := s.loadOHLCVForKey(ctx, q, ticker, primaryKey)
 	if ohlcv == nil || ohlcv.Len() < scanMinBars {
 		return nil
 	}
@@ -351,6 +352,20 @@ func (s *Server) scanOneTicker(
 
 	var matches []*pricev1.ScanMatch
 	ctxMap := map[string]interface{}{"ticker": ticker}
+
+	// Cross-timeframe conditions (e.g. `Close[-1] > sma(50)_weekly[-1]`): load the
+	// referenced timeframes so `_<tf>` operands resolve. Per-bar slicing of the
+	// primary keeps alignment as-of (a historical scan bar never sees a future
+	// higher-timeframe bar), so the full referenced series can be shared.
+	if refTFs := alertpkg.ReferencedTimeframesFromStrings(conditions, primaryKey); len(refTFs) > 0 {
+		tfData := map[string]*indicator.OHLCV{primaryKey: ohlcv}
+		for _, tf := range refTFs {
+			if d := s.loadOHLCVForKey(ctx, q, ticker, tf); d != nil && d.Len() > 0 {
+				tfData[tf] = d
+			}
+		}
+		ctxMap[expr.CrossTimeframeDataKey] = tfData
+	}
 
 	for barIdx := startBar; barIdx < totalBars; barIdx++ {
 		evalOHLCV := ohlcv
