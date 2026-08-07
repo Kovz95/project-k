@@ -260,6 +260,73 @@ func (e *Evaluator) resolveOperand(data *indicator.OHLCV, op *Operand, ctx map[s
 	return val, nil
 }
 
+// computeCrossTimeframe computes a `_<tf>`-qualified operand on the referenced
+// timeframe's data and date-aligns the result onto the primary series. If no
+// data is available for that timeframe it fails safe with an all-NaN series
+// (which never fires) rather than silently comparing the wrong timeframe.
+func (e *Evaluator) computeCrossTimeframe(data *indicator.OHLCV, op *Operand, ctx map[string]interface{}) ([]float64, error) {
+	tfData := timeframeData(ctx, op.Timeframe)
+	if tfData == nil || tfData.Len() == 0 {
+		return nanSeries(data.Len()), nil
+	}
+	base := *op // compute without the suffix to avoid infinite recursion
+	base.Timeframe = ""
+	otherSeries, err := e.computeSeries(tfData, &base, ctx)
+	if err != nil {
+		return nil, err
+	}
+	return alignSeries(tfData.Dates, otherSeries, data.Dates), nil
+}
+
+// timeframeData looks up the OHLCV for a normalized timeframe in the eval ctx.
+func timeframeData(ctx map[string]interface{}, tf string) *indicator.OHLCV {
+	if ctx == nil {
+		return nil
+	}
+	m, ok := ctx[crossTimeframeDataKey].(map[string]*indicator.OHLCV)
+	if !ok {
+		return nil
+	}
+	return m[tf]
+}
+
+// nanSeries returns a length-n series of NaN.
+func nanSeries(n int) []float64 {
+	s := make([]float64, n)
+	for i := range s {
+		s[i] = math.NaN()
+	}
+	return s
+}
+
+// alignSeries carries each other-timeframe value forward onto the primary bars:
+// aligned[i] is the latest other-timeframe value whose bar date is <= the
+// primary bar's date. Both date slices must be ascending; "YYYY-MM-DD" strings
+// compare lexicographically the same as chronologically. Primary bars before
+// the first other-bar (or when either date slice is empty) are NaN. The result
+// length matches primaryDates so the bracket specifier indexes primary bars.
+func alignSeries(otherDates []string, otherSeries []float64, primaryDates []string) []float64 {
+	out := make([]float64, len(primaryDates))
+	if len(otherDates) == 0 || len(primaryDates) == 0 {
+		for i := range out {
+			out[i] = math.NaN()
+		}
+		return out
+	}
+	j := -1
+	for i, pd := range primaryDates {
+		for j+1 < len(otherDates) && otherDates[j+1] <= pd {
+			j++
+		}
+		if j >= 0 && j < len(otherSeries) {
+			out[i] = otherSeries[j]
+		} else {
+			out[i] = math.NaN()
+		}
+	}
+	return out
+}
+
 // indicatorAliases maps alternative names to the canonical registry name.
 var indicatorAliases = map[string]string{
 	"bb":    "bbands",
@@ -275,8 +342,21 @@ func resolveIndicatorName(name string) string {
 	return name
 }
 
+// crossTimeframeDataKey is the ctx key holding a map[normalizedTimeframe]*OHLCV
+// used to resolve cross-timeframe operands (e.g. `sma(50)_weekly`). The alert
+// checker populates it — with Dates — for alerts whose conditions reference a
+// `_<tf>` suffix, and should include the primary timeframe too so a suffix that
+// matches the primary resolves to an identity alignment.
+const crossTimeframeDataKey = "_timeframe_data"
+
 // computeSeries computes the indicator or column series for an operand.
 func (e *Evaluator) computeSeries(data *indicator.OHLCV, op *Operand, ctx map[string]interface{}) ([]float64, error) {
+	// Cross-timeframe operand: compute it on the referenced timeframe's data,
+	// then date-align the result back onto the primary series' bars.
+	if op.Timeframe != "" {
+		return e.computeCrossTimeframe(data, op, ctx)
+	}
+
 	name := resolveIndicatorName(op.Indicator)
 
 	// Check if it's a price column

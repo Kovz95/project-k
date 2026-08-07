@@ -28,6 +28,13 @@ type Operand struct {
 	// Specifier is the bracket index (e.g., -1 from "[-1]").
 	// Default is -1 (last bar). Set explicitly from the expression.
 	Specifier int
+
+	// Timeframe is the cross-timeframe qualifier parsed from a `_<tf>` suffix
+	// (one of "daily"/"weekly"/"monthly"/"hourly"), e.g. `sma(50)_weekly[-1]`.
+	// Empty means the operand is evaluated on the alert's primary timeframe.
+	// When set, the evaluator computes the operand on that timeframe's data and
+	// date-aligns the result onto the primary series' bars.
+	Timeframe string
 }
 
 // String returns a human-readable representation of the operand.
@@ -38,6 +45,9 @@ func (o *Operand) String() string {
 	s := o.Indicator
 	if len(o.Params) > 0 {
 		s += fmt.Sprintf("(%v)", o.Params)
+	}
+	if o.Timeframe != "" {
+		s += "_" + o.Timeframe
 	}
 	s += fmt.Sprintf("[%d]", o.Specifier)
 	return s

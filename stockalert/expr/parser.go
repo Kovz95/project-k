@@ -209,6 +209,22 @@ func (p *parser) parseIndicator() (*Operand, error) {
 		}
 	}
 
+	// Cross-timeframe suffix as a separate token after params: sma(50)_weekly[-1]
+	if p.peek().Type == TokenIdent {
+		if tf, ok := timeframeSuffix(p.peek().Value); ok {
+			p.advance()
+			op.Timeframe = tf
+		}
+	}
+	// Cross-timeframe suffix embedded in a bare column ident: Close_weekly[-1].
+	// (Only when no params were parsed — indicators split their suffix above.)
+	if op.Timeframe == "" {
+		if base, tf, ok := splitTimeframeSuffix(op.Indicator); ok {
+			op.Indicator = base
+			op.Timeframe = tf
+		}
+	}
+
 	// Check for bracket specifier: [n]
 	if p.peek().Type == TokenLBracket {
 		p.advance() // consume '['
@@ -227,6 +243,34 @@ func (p *parser) parseIndicator() (*Operand, error) {
 	}
 
 	return op, nil
+}
+
+// timeframeTokens maps a `_<tf>` operand suffix to its normalized timeframe.
+var timeframeTokens = map[string]string{
+	"_daily":   "daily",
+	"_weekly":  "weekly",
+	"_monthly": "monthly",
+	"_hourly":  "hourly",
+}
+
+// timeframeSuffix reports whether a standalone token (e.g. "_weekly") is a
+// cross-timeframe qualifier and returns its normalized timeframe.
+func timeframeSuffix(token string) (string, bool) {
+	tf, ok := timeframeTokens[strings.ToLower(token)]
+	return tf, ok
+}
+
+// splitTimeframeSuffix strips a trailing `_<tf>` from a bare column/indicator
+// name (e.g. "close_weekly" → "close", "weekly"). Returns ok=false unchanged
+// when the name carries no known timeframe suffix.
+func splitTimeframeSuffix(name string) (string, string, bool) {
+	lower := strings.ToLower(name)
+	for suffix, tf := range timeframeTokens {
+		if len(lower) > len(suffix) && strings.HasSuffix(lower, suffix) {
+			return lower[:len(lower)-len(suffix)], tf, true
+		}
+	}
+	return name, "", false
 }
 
 // parseParams parses the parameter list inside parentheses.
