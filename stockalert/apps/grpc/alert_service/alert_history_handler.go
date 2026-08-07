@@ -55,7 +55,9 @@ func (s *Server) GetTriggerHistoryByTicker(ctx context.Context, req *alertv1.Get
 			COALESCE(aa.error_message,''),
 			COALESCE(a.name, '')
 		FROM alert_audits aa
-		LEFT JOIN alerts a ON a.alert_id = aa.alert_id
+		-- alerts.alert_id is UUID, alert_audits.alert_id is TEXT; cast so Postgres
+		-- doesn't reject the join with "operator does not exist: uuid = text".
+		LEFT JOIN alerts a ON a.alert_id::text = aa.alert_id
 		WHERE aa.ticker = $1
 	`
 	args := []interface{}{ticker}
