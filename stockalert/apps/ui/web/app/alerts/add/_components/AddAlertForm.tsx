@@ -48,7 +48,6 @@ import {
 } from "./AlertTickerSection";
 import { AlertIndustryFilters } from "./AlertIndustryFilters";
 import { AlertEtfFilters } from "./AlertEtfFilters";
-import { AlertPortfolioSection } from "./AlertPortfolioSection";
 import { ConditionBuilder } from "./ConditionBuilder";
 import { ConditionRow } from "./ConditionRow";
 import {
@@ -61,10 +60,6 @@ import {
   crossTfNeedsPeriod,
 } from "./types";
 import type { ConditionEntry, AssetType } from "./types";
-import {
-  addPairToPortfolio,
-  addStocksToPortfolio,
-} from "@/actions/portfolio-actions";
 import { AlertTimeframeGroupsSection } from "./AlertTimeframeGroupsSection";
 import { TIMEFRAMES, EXCHANGES, COUNTRIES, COUNTRY_CODE_TO_NAME } from "./constants";
 import { cn } from "@/lib/utils";
@@ -94,7 +89,6 @@ import {
   addAlertApplyToFilteredAtom,
   addAlertFilteredSymbolCountAtom,
   addAlertBulkProgressAtom,
-  addAlertPortfolioIdsAtom,
   addAlertPortfolioFilterIdAtom,
   addAlertRatioGroupModeAtom,
   addAlertRatioGroupTickersAtom,
@@ -139,19 +133,33 @@ function filterSymbolsByPortfolio(
     return portfolioTickers ? [] : symbols;
   }
 
-  const allowed = new Set<string>();
-  for (const ticker of portfolioTickers) {
-    const upper = ticker.toUpperCase();
-    const base = baseTicker(ticker);
-    allowed.add(upper);
-    allowed.add(base);
-    allowed.add(`${base}-US`);
+  // Resolve each holding to AT MOST ONE metadata symbol. A holding whose base
+  // ticker has several exchange variants in metadata (e.g. both "CBRE" and
+  // "CBRE-US") must still count as one stock / one alert — otherwise 69 holdings
+  // inflate to 71 matches and create duplicate alerts.
+  const byUpper = new Map<string, SymbolInfo>();
+  const byBase = new Map<string, SymbolInfo>();
+  for (const symbol of symbols) {
+    const upper = symbol.symbol.toUpperCase();
+    if (!byUpper.has(upper)) byUpper.set(upper, symbol);
+    const base = baseTicker(symbol.symbol);
+    if (!byBase.has(base)) byBase.set(base, symbol);
   }
 
-  return symbols.filter((symbol) => {
-    const upper = symbol.symbol.toUpperCase();
-    return allowed.has(upper) || allowed.has(baseTicker(symbol.symbol));
-  });
+  const seen = new Set<string>();
+  const out: SymbolInfo[] = [];
+  for (const ticker of portfolioTickers) {
+    const base = baseTicker(ticker);
+    const match =
+      byUpper.get(ticker.toUpperCase()) ??
+      byUpper.get(`${base}-US`) ??
+      byBase.get(base);
+    if (match && !seen.has(match.symbol)) {
+      seen.add(match.symbol);
+      out.push(match);
+    }
+  }
+  return out;
 }
 
 // ─── CollapsibleSection ───────────────────────────────────────────────────────
@@ -890,49 +898,6 @@ export function AddAlertForm() {
   // Keep each Server Action request comfortably under Next's default 1MB body limit.
   const BULK_CREATE_BATCH_SIZE = 300;
 
-  const addTickersToPortfolios = async (
-    portfolioIds: string[],
-    tickers: string[]
-  ) => {
-    if (portfolioIds.length === 0 || tickers.length === 0) return;
-    try {
-      await Promise.all(
-        portfolioIds.map((id) => addStocksToPortfolio(id, tickers))
-      );
-      toast.success(`Ticker(s) added to ${portfolioIds.length} portfolio(s).`);
-    } catch {
-      toast.warning("Alert created but failed to add to portfolio(s).");
-    }
-  };
-
-  const addRatioPairToPortfolios = async (
-    portfolioIds: string[],
-    ticker1: string,
-    ticker2: string
-  ) => {
-    if (portfolioIds.length === 0 || !ticker1.trim() || !ticker2.trim()) return;
-
-    const results = await Promise.allSettled(
-      portfolioIds.map((id) => addPairToPortfolio({ portfolioId: id, ticker1, ticker2 }))
-    );
-
-    const failed = results.filter((result) => {
-      if (result.status === "fulfilled") return false;
-      const message =
-        result.reason instanceof Error
-          ? result.reason.message
-          : String(result.reason ?? "");
-      return !message.toLowerCase().includes("pair already exists");
-    });
-
-    if (failed.length > 0) {
-      toast.warning("Ratio alert created but failed to save pair(s) to portfolio(s).");
-      return;
-    }
-
-    toast.success(`Pair saved to ${portfolioIds.length} portfolio(s).`);
-  };
-
   const buildSharedPayload = (): Omit<
     CreateAlertInput,
     "name" | "stockName" | "ticker"
@@ -994,7 +959,6 @@ export function AddAlertForm() {
     const assetType = store.get(addAlertAssetTypeAtom);
     const industryFilters = store.get(addAlertIndustryFiltersAtom);
     const etfFilters = store.get(addAlertEtfFiltersAtom);
-    const selectedPortfolioIds = store.get(addAlertPortfolioIdsAtom);
     const portfolioFilterId = store.get(addAlertPortfolioFilterIdAtom);
     const selectedPortfolio = (portfolios ?? []).find(
       (portfolio) => portfolio.portfolioId === portfolioFilterId
@@ -1129,10 +1093,6 @@ export function AddAlertForm() {
         if (allErrors.length > 0)
           allErrors.slice(0, 3).forEach((err) => toast.error(err));
         if (createdTotal > 0) {
-          await addTickersToPortfolios(
-            selectedPortfolioIds,
-            items.map((item) => item.ticker)
-          );
           router.push("/alerts");
         }
       } catch (err) {
@@ -1208,10 +1168,6 @@ export function AddAlertForm() {
         if (allErrors.length > 0)
           allErrors.slice(0, 3).forEach((err) => toast.error(err));
         if (createdTotal > 0) {
-          await addTickersToPortfolios(
-            selectedPortfolioIds,
-            bulkItems.map((item) => item.ticker)
-          );
           router.push("/alerts");
         }
       } catch (err) {
@@ -1271,12 +1227,6 @@ export function AddAlertForm() {
           failed,
           total: pairs.length,
         });
-        if (selectedPortfolioIds.length) {
-          await addTickersToPortfolios(selectedPortfolioIds, ratioGroupList);
-          for (const [a, b] of pairs) {
-            await addRatioPairToPortfolios(selectedPortfolioIds, a, b);
-          }
-        }
         if (created > 0) {
           toast.success(
             `Created ${created} ratio alert(s)${failed ? `, ${failed} failed` : ""}.`
@@ -1312,8 +1262,6 @@ export function AddAlertForm() {
         } as CreateAlertInput);
         if (data) {
           toast.success("Ratio alert created successfully.");
-          await addTickersToPortfolios(selectedPortfolioIds, [ticker1, ticker2]);
-          await addRatioPairToPortfolios(selectedPortfolioIds, ticker1, ticker2);
           router.push("/alerts");
         } else {
           toast.error("Failed to create alert.");
@@ -1337,7 +1285,6 @@ export function AddAlertForm() {
         } as CreateAlertInput);
         if (data) {
           toast.success("Alert created successfully.");
-          await addTickersToPortfolios(selectedPortfolioIds, [ticker.trim()]);
           router.push("/alerts");
         } else {
           toast.error("Failed to create alert.");
@@ -1361,9 +1308,6 @@ export function AddAlertForm() {
             <TickerControls />
             <FiltersSection />
             <AdvancedTimeframeSection />
-            <CollapsibleSection title="Tag into portfolios">
-              <AlertPortfolioSection />
-            </CollapsibleSection>
           </div>
 
           {/* Always-visible submit area */}
