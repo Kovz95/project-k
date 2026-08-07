@@ -10,14 +10,7 @@ function getEasternTime(): Date {
 }
 
 function isDST(): boolean {
-  const jan = new Date(new Date().getFullYear(), 0, 1).getTimezoneOffset();
-  const jul = new Date(new Date().getFullYear(), 6, 1).getTimezoneOffset();
-  const et = new Date(
-    new Date().toLocaleString("en-US", { timeZone: "America/New_York" })
-  );
-  // If current offset matches the smaller offset (summer), it's DST
-  const etOffset = new Date().getTimezoneOffset();
-  // Simpler: check timezone abbreviation
+  // Eastern is on daylight time when its short tz abbreviation is EDT (vs EST).
   const tzStr = new Date().toLocaleString("en-US", {
     timeZone: "America/New_York",
     timeZoneName: "short",

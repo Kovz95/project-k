@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Table,
   TableBody,
@@ -80,12 +80,12 @@ type LastRunDisplay = { relative: string; time: string | null; full: string | nu
 // label and the local clock time inline on one line; `full` is the complete local
 // date+time (with seconds) kept as a title for extra context. When there is no run
 // on record, returns a "Never run" placeholder.
-function formatLastRun(row: ExchangeScheduleRow): LastRunDisplay {
+function formatLastRun(row: ExchangeScheduleRow, nowMs: number): LastRunDisplay {
   if (!row.lastRunStart) return { relative: "Never run", time: null, full: null };
   const d = new Date(row.lastRunStart);
   if (Number.isNaN(d.getTime())) return { relative: "Never run", time: null, full: null };
   return {
-    relative: formatRelativeTime(d, Date.now()),
+    relative: formatRelativeTime(d, nowMs),
     time: d.toLocaleTimeString(),
     full: d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" }),
   };
@@ -178,6 +178,30 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>("asc");
 
+  // Live 1s tick so "Time Remaining" and "Last Run" stay fresh between the
+  // 30–60s polls (the server sends a snapshot). anchorRef = when the current
+  // data arrived; displayed remaining = snapshot − elapsed-since-anchor.
+  const [nowMs, setNowMs] = useState<number | null>(null);
+  const anchorRef = useRef<number | null>(null);
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setNowMs(Date.now()));
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearInterval(id);
+    };
+  }, []);
+  useEffect(() => {
+    if (schedule) anchorRef.current = Date.now();
+  }, [schedule]);
+
+  const effectiveNow = nowMs ?? anchorRef.current ?? 0;
+  const displayedRemaining = (snapshotSeconds: number): number => {
+    if (nowMs === null || anchorRef.current === null) return snapshotSeconds;
+    const elapsed = Math.floor((nowMs - anchorRef.current) / 1000);
+    return Math.max(0, snapshotSeconds - elapsed);
+  };
+
   function toggleSort(key: string) {
     if (sortKey === key) {
       setSortDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -233,12 +257,17 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
     return rows;
   }, [schedule, regionFilter, search, sortKey, sortDir, timeframe]);
 
-  async function handleRunNow(exchange: string) {
+  async function handleRunNow(row: ExchangeScheduleRow) {
+    const exchange = row.symbol; // identifier passed to the backend (unchanged)
     // Large exchanges: a synchronous price update would exceed the gateway
     // timeout, so queue a background worker job (price update + evaluate +
     // Discord) instead. Returns immediately; results post to Discord and the
     // row's Last Run updates when the worker finishes.
-    if (ASYNC_RUN_EXCHANGES.has(exchange)) {
+    //
+    // Decide on BOTH the display name and the symbol — the ASYNC set uses
+    // display names, so a symbol≠name mismatch would otherwise send a big
+    // exchange down the synchronous path into a gateway timeout.
+    if (ASYNC_RUN_EXCHANGES.has(row.exchange) || ASYNC_RUN_EXCHANGES.has(row.symbol)) {
       setRunningExchange(exchange);
       const toastId = toast.loading(`Queuing ${exchange} (${timeframe})…`);
       try {
@@ -374,7 +403,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                         <>
                           <SortableHead label="Run (ET)" sortId="runTimeEt" {...sp} />
                           <SortableHead label="Run (UTC)" sortId="runTimeUtc" {...sp} />
-                          <SortableHead label="Close (ET)" sortId="localClose" {...sp} />
+                          <SortableHead label="Close (local)" sortId="localClose" {...sp} />
                         </>
                       )}
                       <SortableHead label="Local TZ" sortId="localTz" {...sp} />
@@ -427,11 +456,11 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                     <TableCell className="tabular-nums">
                       {timeframe === "hourly" && row.timeRemainingSeconds === 0
                         ? "—"
-                        : formatCountdown(row.timeRemainingSeconds)}
+                        : formatCountdown(displayedRemaining(row.timeRemainingSeconds))}
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
                       {(() => {
-                        const lr = formatLastRun(row);
+                        const lr = formatLastRun(row, effectiveNow);
                         return lr.time ? (
                           <span title={lr.full ?? undefined} className="tabular-nums">
                             {lr.relative}
@@ -452,7 +481,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                         size="sm"
                         variant="secondary"
                         disabled={runningExchange !== null}
-                        onClick={() => handleRunNow(row.symbol)}
+                        onClick={() => handleRunNow(row)}
                       >
                         {runningExchange === row.symbol ? "Running…" : "Run now"}
                       </Button>

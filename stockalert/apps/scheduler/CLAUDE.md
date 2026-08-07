@@ -2,7 +2,7 @@
 
 ## What This Service Is
 
-The scheduler is an **Asynq-based Go worker** that processes stock market price updates and alert evaluations across 50 global exchanges. It runs three task types (`task:daily`, `task:weekly`, `task:hourly`) and a **schedule loop** that enqueues those tasks every 15 minutes with DST-correct timing.
+The scheduler is an **Asynq-based Go worker** that processes stock market price updates and alert evaluations across 50 global exchanges. It runs four task types (`task:daily`, `task:weekly`, `task:monthly`, `task:hourly`) and a **schedule loop** that enqueues those tasks every 15 minutes with DST-correct timing. (Monthly only enqueues on the last trading day of the month, so its queue is legitimately empty most of the month.)
 
 This is the Go port of the original Python scheduler, using Asynq for task queuing and go-talib for indicator computation.
 

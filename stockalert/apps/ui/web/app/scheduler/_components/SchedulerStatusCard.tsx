@@ -53,7 +53,7 @@ function formatQueueSize(
 }
 
 export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
-  const { data: status, isLoading: statusLoading } = useSchedulerStatus();
+  const { data: status, isLoading: statusLoading, error: statusError } = useSchedulerStatus();
   const { data: queueTasks, isLoading: queueLoading } = useQueueTasks();
   const startMutation = useStartScheduler();
   const stopMutation = useStopScheduler();
@@ -111,6 +111,24 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
           : status.dailyPaused
     : false;
 
+  if (statusError) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Scheduler Status</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-4">
+            <p className="text-sm text-destructive">
+              Failed to load scheduler status:{" "}
+              {statusError instanceof Error ? statusError.message : String(statusError)}
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
   if (isLoading) {
     return (
       <Card>
@@ -144,6 +162,18 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
         </Badge>
       </CardHeader>
       <CardContent className="space-y-4">
+        {status.lastError && status.lastError.message && (
+          <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
+            <p className="font-medium text-destructive">
+              Last scheduler error (most recent, any cadence)
+            </p>
+            <p className="text-muted-foreground mt-1">
+              {status.lastError.exchange || "—"} · {status.lastError.timeframe || "—"}
+              {status.lastError.time ? ` · ${formatTimeAgo(status.lastError.time)}` : ""}
+            </p>
+            <p className="mt-1 font-mono break-words">{status.lastError.message}</p>
+          </div>
+        )}
         <div className="grid gap-3 text-sm">
           <div className="flex justify-between items-center">
             <span className="text-muted-foreground">Queue ({timeframeLabel})</span>

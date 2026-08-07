@@ -62,3 +62,43 @@ func TestLastRunFromPriceRun(t *testing.T) {
 		})
 	}
 }
+
+func TestLookupCountDualSpelling(t *testing.T) {
+	m := map[string]int64{"XNYS": 100, "TOKYO": 50}
+	// hit by calendar symbol
+	if got := lookupCount(m, "XNYS", "New York Stock Exchange"); got != 100 {
+		t.Errorf("symbol lookup = %d, want 100", got)
+	}
+	// hit by display name when the symbol key is absent
+	if got := lookupCount(m, "XTKS", "TOKYO"); got != 50 {
+		t.Errorf("name fallback lookup = %d, want 50", got)
+	}
+	// neither present → 0
+	if got := lookupCount(m, "XLON", "London"); got != 0 {
+		t.Errorf("miss lookup = %d, want 0", got)
+	}
+	// symbol wins when both keys exist
+	m2 := map[string]int64{"A": 1, "B": 2}
+	if got := lookupCount(m2, "A", "B"); got != 1 {
+		t.Errorf("symbol-precedence lookup = %d, want 1", got)
+	}
+}
+
+func TestCloseLocalUsesExchangeTz(t *testing.T) {
+	// A run instant is close + 40 min. closeLocal must render (run − 40m) in the
+	// exchange's own tz, not Eastern.
+	// NYSE: 4:00 PM EDT close → run 4:40 PM EDT = 20:40 UTC on 2026-08-05.
+	nyseRun := time.Date(2026, 8, 5, 20, 40, 0, 0, time.UTC)
+	if got := closeLocal(nyseRun, "America/New_York"); got != "4:00 PM" {
+		t.Errorf("NYSE closeLocal = %q, want 4:00 PM", got)
+	}
+	// Tokyo: 3:00 PM JST close → run 3:40 PM JST = 06:40 UTC (JST = UTC+9).
+	tokyoRun := time.Date(2026, 8, 5, 6, 40, 0, 0, time.UTC)
+	if got := closeLocal(tokyoRun, "Asia/Tokyo"); got != "3:00 PM" {
+		t.Errorf("Tokyo closeLocal = %q, want 3:00 PM (local, not ET)", got)
+	}
+	// Unknown tz falls back to UTC (no panic): run − 40m of 06:40 UTC = 06:00.
+	if got := closeLocal(tokyoRun, "Not/AZone"); got != "6:00 AM" {
+		t.Errorf("fallback closeLocal = %q, want 6:00 AM", got)
+	}
+}

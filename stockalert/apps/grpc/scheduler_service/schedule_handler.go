@@ -83,9 +83,9 @@ func (s *Server) GetExchangeSchedule(ctx context.Context, req *schedulerv1.GetEx
 	priceRuns := fetchPriceRuns(ctx, s.pool, timeframe)
 	priceRunTimes := fetchPriceRunTimes(ctx, s.pool, timeframe)
 	for _, row := range rows {
-		row.StocksExpected = stockCounts[row.Symbol]
-		row.AlertsTied = alertCounts[row.Symbol]
-		if v, ok := priceRuns[row.Symbol]; ok {
+		row.StocksExpected = lookupCount(stockCounts, row.Symbol, row.Exchange)
+		row.AlertsTied = lookupCount(alertCounts, row.Symbol, row.Exchange)
+		if v, ok := lookupCountOK(priceRuns, row.Symbol, row.Exchange); ok {
 			row.StocksPriced = v
 		} else {
 			row.StocksPriced = -1 // no run recorded yet → UI shows "—"
@@ -96,7 +96,7 @@ func (s *Server) GetExchangeSchedule(ctx context.Context, req *schedulerv1.GetEx
 		// freeze this column. The per-exchange price_run document carries a
 		// completed_at written on every successful run — prefer it whenever it's
 		// newer than, or fills in for, the audit-based value.
-		if t, ok := priceRunTimes[row.Symbol]; ok && lastRunFromPriceRun(row.LastRunStart, t) {
+		if t, ok := lookupTime(priceRunTimes, row.Symbol, row.Exchange); ok && lastRunFromPriceRun(row.LastRunStart, t) {
 			row.LastRunStart = t.UTC().Format(time.RFC3339)
 			row.LastRunDate = t.UTC().Format("2006-01-02")
 		}
@@ -187,6 +187,43 @@ func fetchAlertCounts(ctx context.Context, pool *pgxpool.Pool, timeframe string)
 	return res
 }
 
+// The per-exchange count/time maps below are keyed by whatever spelling of the
+// exchange lives in the DB (stock_metadata.exchange / alerts.exchange /
+// price_run:<exchange>:… document keys) — which may be the calendar symbol OR
+// the display name. Schedule rows carry both (row.Symbol = calendar key,
+// row.Exchange = display name), so resolve by trying both, mirroring how
+// fetchLastRuns queries both spellings. Without this, any exchange whose rows
+// use the display name shows 0 stocks / 0 alerts.
+func lookupCount(m map[string]int64, symbol, name string) int64 {
+	if v, ok := m[symbol]; ok {
+		return v
+	}
+	if v, ok := m[name]; ok {
+		return v
+	}
+	return 0
+}
+
+func lookupCountOK(m map[string]int64, symbol, name string) (int64, bool) {
+	if v, ok := m[symbol]; ok {
+		return v, true
+	}
+	if v, ok := m[name]; ok {
+		return v, true
+	}
+	return 0, false
+}
+
+func lookupTime(m map[string]time.Time, symbol, name string) (time.Time, bool) {
+	if v, ok := m[symbol]; ok {
+		return v, true
+	}
+	if v, ok := m[name]; ok {
+		return v, true
+	}
+	return time.Time{}, false
+}
+
 // fetchPriceRuns returns, per exchange, how many stocks got price updates in the
 // last run for this timeframe. Reads the per-exchange "price_run:<exchange>:<timeframe>"
 // documents the worker writes to app_documents after each successful job.
@@ -261,10 +298,6 @@ func buildDailyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[s
 		}
 
 		nextRunET := nextRun.In(eastern)
-		nextCloseET := nextRunET.Add(-40 * time.Minute)
-
-		// Close (ET): exchange close time in Eastern
-		closeEt := nextCloseET.Format("3:04 PM")
 
 		row := &schedulerv1.ExchangeScheduleRow{
 			Exchange:             sched.Name,
@@ -272,7 +305,7 @@ func buildDailyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[s
 			Region:               region,
 			RunTimeEt:            nextRunET.Format("3:04 PM"),
 			RunTimeUtc:           nextRun.UTC().Format("3:04 PM"),
-			LocalClose:           closeEt,
+			LocalClose:           closeLocal(nextRun, tz),
 			LocalTz:              tz,
 			TimeRemainingSeconds: remaining,
 			IsOpen:               calendar.IsExchangeOpen(sym, now),
@@ -285,6 +318,18 @@ func buildDailyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[s
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// closeLocal renders an exchange's session close (the run instant − 40 min) in
+// the exchange's OWN timezone, so the value matches the LocalTz column. It was
+// previously formatted in Eastern, which showed an ET wall-clock time under a
+// foreign-tz label for non-US exchanges.
+func closeLocal(run time.Time, tz string) string {
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		loc = time.UTC
+	}
+	return run.Add(-40 * time.Minute).In(loc).Format("3:04 PM")
 }
 
 // buildWeeklyRows: same close times as daily but time-remaining is to next Friday's run.
@@ -300,9 +345,6 @@ func buildWeeklyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 		runET := nextFriday.In(eastern)
 		runUTC := nextFriday.UTC()
 
-		// Close (ET): exchange close = run - 40 min, shown in Eastern.
-		closeEt := runET.Add(-40 * time.Minute).Format("3:04 PM")
-
 		remaining := int64(nextFriday.Sub(now).Seconds())
 		if remaining < 0 {
 			remaining = 0
@@ -314,7 +356,7 @@ func buildWeeklyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 			Region:               region,
 			RunTimeEt:            runET.Format("3:04 PM"),
 			RunTimeUtc:           runUTC.Format("3:04 PM"),
-			LocalClose:           closeEt,
+			LocalClose:           closeLocal(nextFriday, tz),
 			LocalTz:              tz,
 			TimeRemainingSeconds: remaining,
 			IsOpen:               calendar.IsExchangeOpen(sym, now),
@@ -342,8 +384,6 @@ func buildMonthlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map
 		runET := nextRun.In(eastern)
 		runUTC := nextRun.UTC()
 
-		closeEt := runET.Add(-40 * time.Minute).Format("3:04 PM")
-
 		remaining := int64(nextRun.Sub(now).Seconds())
 		if remaining < 0 {
 			remaining = 0
@@ -355,7 +395,7 @@ func buildMonthlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map
 			Region:               region,
 			RunTimeEt:            runET.Format("3:04 PM"),
 			RunTimeUtc:           runUTC.Format("3:04 PM"),
-			LocalClose:           closeEt,
+			LocalClose:           closeLocal(nextRun, tz),
 			LocalTz:              tz,
 			TimeRemainingSeconds: remaining,
 			IsOpen:               calendar.IsExchangeOpen(sym, now),
@@ -371,9 +411,10 @@ func buildMonthlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map
 }
 
 // buildHourlyRows computes the hourly schedule: next aligned candle close time
-// while the exchange is open. LocalClose shows the session close in Eastern.
-// RunTimeEt/RunTimeUtc show the next candle close; TimeRemaining counts to it.
-// Exchanges that are currently closed show TimeRemaining = 0.
+// while the exchange is open. LocalClose shows the session close in the
+// exchange's own timezone (honoring half-days). RunTimeEt/RunTimeUtc show the
+// next candle close; TimeRemaining counts to it. Exchanges that are currently
+// closed show TimeRemaining = 0.
 func buildHourlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[string]lastRunInfo) []*schedulerv1.ExchangeScheduleRow {
 	rows := make([]*schedulerv1.ExchangeScheduleRow, 0, len(calendar.ExchangeSchedules))
 	for sym, sched := range calendar.ExchangeSchedules {
@@ -413,10 +454,12 @@ func buildHourlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 			nextRunEt = nextCandleClose.Add(hourlyRunOffset).In(eastern).Format("3:04 PM")
 		}
 
-		// Close (ET): exchange session close time in Eastern
-		closeHour, closeMin := calendar.GetExchangeCloseTime(sym, nowET)
-		closeET := time.Date(nowET.Year(), nowET.Month(), nowET.Day(), closeHour, closeMin, 0, 0, eastern)
-		closeEt := closeET.Format("3:04 PM")
+		// Close (local): the exchange's session close for the next daily run day,
+		// in the exchange's own tz. Derived from GetNextDailyRunTime (close + 40m)
+		// so it honors half-day early closes and DST and matches the daily/weekly/
+		// monthly views. (Was GetExchangeCloseTime formatted in Eastern, which
+		// ignored half-days and showed an ET time under a foreign-tz label.)
+		closeEt := closeLocal(calendar.GetNextDailyRunTime(sym, now), tz)
 
 		row := &schedulerv1.ExchangeScheduleRow{
 			Exchange:             sched.Name,
