@@ -1,7 +1,7 @@
 "use client";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { HourlyDiscordConfig } from "@/lib/hooks/useHourlyDiscord";
+import type { HourlyDiscordConfig } from "@/lib/hooks/useDiscord";
 
 export function DiscordMetrics({
   config,

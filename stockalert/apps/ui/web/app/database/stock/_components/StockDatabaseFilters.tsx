@@ -10,6 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { MultiSelectCombobox } from "@/components/ui/multi-select-combobox";
 import type { FullStockMetadataRow } from "@/actions/stock-database-actions";
 import type {
   StockDatabaseFiltersState,
@@ -147,30 +148,12 @@ export function StockDatabaseFilters({
   ) => (
     <div className="space-y-1">
       <Label className="text-xs">{label}</Label>
-      <Select
-        value={selected.length ? selected[0] : "__all__"}
-        onValueChange={(v) => {
-          if (v === "__all__") onChange([]);
-          else onChange([v]);
-        }}
-      >
-        <SelectTrigger className="h-8 w-full text-xs">
-          <SelectValue placeholder={`All ${label}`} />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="__all__">All</SelectItem>
-          {options.slice(0, 200).map((o) => (
-            <SelectItem key={o} value={o}>
-              {o}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {selected.length > 0 && (
-        <p className="text-muted-foreground text-xs">
-          {selected.length} selected
-        </p>
-      )}
+      <MultiSelectCombobox
+        options={options}
+        selected={selected}
+        onChange={onChange}
+        placeholder={`All ${label.toLowerCase()}`}
+      />
     </div>
   );
 
@@ -185,42 +168,22 @@ export function StockDatabaseFilters({
 
       <div className="space-y-2">
         <Label className="text-xs">Country</Label>
-        <Select
-          value={filters.countries.length ? filters.countries[0] : "__all__"}
-          onValueChange={(v) =>
-            update({ countries: v === "__all__" ? [] : [v] })
-          }
-        >
-          <SelectTrigger className="h-8 w-full text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="__all__">All countries</SelectItem>
-            {countries.slice(0, 150).map((c) => (
-              <SelectItem key={c} value={c}>{c}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <MultiSelectCombobox
+          options={countries}
+          selected={filters.countries}
+          onChange={(v) => update({ countries: v })}
+          placeholder="All countries"
+        />
       </div>
 
       <div className="space-y-2">
         <Label className="text-xs">Exchange</Label>
-        <Select
-          value={filters.exchanges.length ? filters.exchanges[0] : "__all__"}
-          onValueChange={(v) =>
-            update({ exchanges: v === "__all__" ? [] : [v] })
-          }
-        >
-          <SelectTrigger className="h-8 w-full text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="__all__">All exchanges</SelectItem>
-            {exchanges.slice(0, 150).map((e) => (
-              <SelectItem key={e} value={e}>{e}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <MultiSelectCombobox
+          options={exchanges}
+          selected={filters.exchanges}
+          onChange={(v) => update({ exchanges: v })}
+          placeholder="All exchanges"
+        />
       </div>
 
       <div className="space-y-2">

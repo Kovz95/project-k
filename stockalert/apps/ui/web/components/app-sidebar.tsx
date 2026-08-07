@@ -2,10 +2,7 @@
 
 import * as React from "react"
 
-import { NavDocuments } from "@/components/nav-documents"
 import { NavMain } from "@/components/nav-main"
-import { NavSecondary } from "@/components/nav-secondary"
-import { NavUser } from "@/components/nav-user"
 import {
   Sidebar,
   SidebarContent,
@@ -15,8 +12,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
-import { LayoutDashboardIcon, ListIcon, ChartBarIcon, FolderIcon, UsersIcon, CameraIcon, FileTextIcon, Settings2Icon, CircleHelpIcon, SearchIcon, DatabaseIcon, FileChartColumnIcon, FileIcon, CommandIcon, BellIcon, CurrencyIcon, StarIcon, ScanSearch, ClockIcon, BriefcaseIcon, Trash2Icon, FilterIcon, GlobeIcon, BookOpenIcon } from "lucide-react"
-import { NavAlerts } from "./nav-alerts"
+import { ListIcon, ChartBarIcon, UsersIcon, Settings2Icon, CircleHelpIcon, SearchIcon, DatabaseIcon, FileChartColumnIcon, FileIcon, CommandIcon, BellIcon, CurrencyIcon, StarIcon, ScanSearch, ClockIcon, BriefcaseIcon, Trash2Icon, FilterIcon, GlobeIcon, BookOpenIcon } from "lucide-react"
 import Link from "next/link"
 
 const data = {
@@ -121,34 +117,10 @@ const data = {
   ],
   discord: [
     {
-      title: "Hourly Discord Management",
-      url: "/discord/hourly",
+      title: "Discord Channels",
+      url: "/discord",
       icon: (
         <UsersIcon
-        />
-      ),
-    },
-    {
-      title: "Daily Discord Management",
-      url: "/discord/daily",
-      icon: (
-        <ChartBarIcon
-        />
-      ),
-    },
-    {
-      title: "Weekly Discord Management",
-      url: "/discord/weekly",
-      icon: (
-        <FolderIcon
-        />
-      ),
-    },
-    {
-      title: "Monthly Discord Management",
-      url: "/discord/monthly",
-      icon: (
-        <FolderIcon
         />
       ),
     },
