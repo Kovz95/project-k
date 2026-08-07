@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useAtomValue, useSetAtom } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
   useDatabaseStats,
   useLoadPriceData,
@@ -18,12 +18,14 @@ import {
   PriceChartsSection,
   AnalysisSection,
   getLoadParams,
+  rangeForTimeframe,
 } from "./_components";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import {
   priceDatabaseFiltersAtom,
   priceDatabaseLoadedDataAtom,
+  priceDatabaseLoadMetaAtom,
 } from "@/lib/store/price-database";
 
 /** When stats load, sync default start/end dates into the filters atom. */
@@ -50,44 +52,63 @@ const PriceDatabaseSidebar = React.memo(function PriceDatabaseSidebar() {
   const filters = useAtomValue(priceDatabaseFiltersAtom);
   const setFilters = useSetAtom(priceDatabaseFiltersAtom);
   const setLoadedData = useSetAtom(priceDatabaseLoadedDataAtom);
+  const [loadMeta, setLoadMeta] = useAtom(priceDatabaseLoadMetaAtom);
   const loadMutation = useLoadPriceData();
 
   const onLoad = React.useCallback(() => {
-    const params = getLoadParams(
-      filters,
-      stats?.dailyMin ?? null,
-      stats?.dailyMax ?? null,
-      metadata ?? undefined
-    );
+    const range = rangeForTimeframe(stats, filters.timeframe);
+    const params = getLoadParams(filters, range.min, range.max, metadata ?? undefined);
+    const cap = params.maxRows ?? 5000;
     loadMutation.mutate(params, {
       onSuccess: (rows) => {
         setLoadedData(rows);
+        setLoadMeta({
+          rowCount: rows.length,
+          cap,
+          truncated: rows.length >= cap,
+          loadedFilters: filters,
+        });
         toast.success(`Loaded ${rows.length.toLocaleString()} rows`);
       },
       onError: (err) => {
         toast.error(err.message ?? "Failed to load price data");
       },
     });
-  }, [
-    filters,
-    stats?.dailyMin,
-    stats?.dailyMax,
-    metadata,
-    loadMutation,
-    setLoadedData,
-  ]);
+  }, [filters, stats, metadata, loadMutation, setLoadedData, setLoadMeta]);
+
+  const stale =
+    loadMeta != null &&
+    JSON.stringify(loadMeta.loadedFilters) !== JSON.stringify(filters);
 
   return (
-    <PriceDatabaseFilters
-      filters={filters}
-      onFiltersChange={setFilters}
-      metadata={metadata}
-      metadataLoading={metadataLoading}
-      statsDailyMin={stats?.dailyMin ?? null}
-      statsDailyMax={stats?.dailyMax ?? null}
-      onLoad={onLoad}
-      loadPending={loadMutation.isPending}
-    />
+    <div className="space-y-2">
+      {loadMutation.isError && (
+        <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-2 text-xs">
+          <p className="font-medium text-destructive">Failed to load price data</p>
+          <p className="text-muted-foreground mt-1">
+            {loadMutation.error instanceof Error
+              ? loadMutation.error.message
+              : "Unknown error. Check the filters and try again."}
+          </p>
+        </div>
+      )}
+      {stale && (
+        <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-2 text-xs">
+          Filters changed since the last load. Click{" "}
+          <span className="font-medium">Load Data</span> to refresh the table,
+          charts, and analysis.
+        </div>
+      )}
+      <PriceDatabaseFilters
+        filters={filters}
+        onFiltersChange={setFilters}
+        metadata={metadata}
+        metadataLoading={metadataLoading}
+        stats={stats}
+        onLoad={onLoad}
+        loadPending={loadMutation.isPending}
+      />
+    </div>
   );
 });
 
@@ -110,6 +131,7 @@ function PriceDatabaseMain() {
   const updateMutation = useUpdatePrices();
   const filters = useAtomValue(priceDatabaseFiltersAtom);
   const loadedData = useAtomValue(priceDatabaseLoadedDataAtom);
+  const loadMeta = useAtomValue(priceDatabaseLoadMetaAtom);
 
   const handleUpdate = React.useCallback(
     (timeframe: TimeframeKind) => {
@@ -189,6 +211,20 @@ function PriceDatabaseMain() {
           </p>
         )}
       </section>
+
+      {loadMeta?.truncated && (
+        <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3">
+          <p className="text-sm font-medium">
+            Results truncated at the {loadMeta.cap.toLocaleString()}-row limit.
+          </p>
+          <p className="text-muted-foreground mt-1 text-xs">
+            More rows likely exist than were loaded. Because results are ordered
+            by ticker, later tickers may be missing entirely. Narrow the tickers
+            or date range, or raise the row limit, then reload. (The table,
+            charts, analysis, and export all use this truncated set.)
+          </p>
+        </div>
+      )}
 
       {loadedData.length > 0 && (
         <Tabs defaultValue="table" className="w-full">

@@ -293,10 +293,16 @@ func timestampsToDates(start, end *timestamppb.Timestamp) (pgtype.Date, pgtype.D
 func timestampsToTimestamptz(start, end *timestamppb.Timestamp) (pgtype.Timestamptz, pgtype.Timestamptz) {
 	var s, e pgtype.Timestamptz
 	if start != nil {
-		s = pgtype.Timestamptz{Time: start.AsTime(), Valid: true}
+		t := start.AsTime()
+		// Snap to the start of the UTC day.
+		s = pgtype.Timestamptz{Time: time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC), Valid: true}
 	}
 	if end != nil {
-		e = pgtype.Timestamptz{Time: end.AsTime(), Valid: true}
+		t := end.AsTime()
+		// Snap to the END of the UTC day so all intraday (hourly) bars on the end
+		// date are included. The query filters `datetime <= end`; a bare UTC
+		// midnight end previously excluded every intraday bar on the end date.
+		e = pgtype.Timestamptz{Time: time.Date(t.Year(), t.Month(), t.Day(), 23, 59, 59, 999999999, time.UTC), Valid: true}
 	}
 	return s, e
 }

@@ -75,7 +75,7 @@ apps/ui/web/
 │   │   └── _components/            # StockDatabaseTable, StockDatabaseFilters, etc.
 │   └── scheduler/
 │       ├── page.tsx                # /scheduler → scheduler status & control
-│       └── _components/            # SchedulerStatusCard, ExchangeScheduleTable, UpcomingChecks
+│       └── _components/            # SchedulerStatusCard, ExchangeScheduleTable, TimeInfoBar
 │
 ├── actions/                        # Next.js Server Actions ("use server") — THE ONLY place gRPC is called
 │   ├── alert-actions.ts            # AlertService: CRUD, search, bulk ops
@@ -239,6 +239,14 @@ Used in: `alert-actions.ts`, `audit-actions.ts`, `dashboard-actions.ts`, `portfo
 | `DeletePortfolio` | `{ portfolioId }` |
 | `AddStocksToPortfolio` | `{ portfolioId, tickers[] }` |
 | `RemoveStocksFromPortfolio` | `{ portfolioId, tickers[] }` |
+| `AddPairToPortfolio` | `{ portfolioId, ticker1, ticker2 }` — ratio pairs |
+| `RemovePairFromPortfolio` | `{ portfolioId, pairId }` |
+| `ImportPortfolioCsv` | bulk import holdings/pairs from CSV |
+
+> Note: `GetPortfolio` exists but the UI reads single portfolios out of the
+> already-loaded `ListPortfolios` result instead. The portfolios page manages
+> holdings **and** pairs (Pairs tab) + CSV import; webhook edits offer a
+> client-side "Send test message" (a server action POSTs to the webhook).
 
 ### 5.2 PriceService (`priceClient`)
 
@@ -257,7 +265,7 @@ Used in: `price-database-actions.ts`, `scanner-actions.ts`, `stock-database-acti
 | `RunScan` | `{ timeframe, conditions[], combinationLogic, tickers[], symbolFilter, maxTickers, lookbackDays }` → `{ matches[] }` |
 | `UpdatePrices` | **server-streaming** progress events; `{ exchanges[], tickers[], timeframe }` |
 
-**Timeframe enum values**: `TIMEFRAME_UNSPECIFIED=0`, `TIMEFRAME_HOURLY=1`, `TIMEFRAME_DAILY=2`, `TIMEFRAME_WEEKLY=3`
+**Timeframe enum values**: `TIMEFRAME_UNSPECIFIED=0`, `TIMEFRAME_HOURLY=1`, `TIMEFRAME_DAILY=2`, `TIMEFRAME_WEEKLY=3`, `TIMEFRAME_MONTHLY=4`
 
 **SymbolFilter** (for `RunScan`):
 ```typescript
@@ -445,7 +453,6 @@ type AlertData = {
   country: string;              // "US" | "GB" | "" etc.
   ratio: string;                // "Yes" | "No"
   isRatio: boolean;
-  adjustmentMethod: string;
   lastTriggered: string | null; // ISO timestamp
   createdAt: string | null;
   updatedAt: string | null;
@@ -466,10 +473,15 @@ type AlertData = {
 Built by `buildConditionsStruct(entries, combinationLogic)` from `app/alerts/add/_components/types.ts`.
 
 **Advanced alert params** (passed as `google.protobuf.Struct`):
-- `dtpParams` — DTP (Dynamic Threshold Percentage) parameters
 - `multiTimeframeParams` — multi-timeframe comparison settings
 - `mixedTimeframeParams` — mixed timeframe condition settings
 - `rawPayload` — arbitrary extra data
+
+> Removed 2026-08: `adjustmentMethod` + `dtpParams` were dead fields (stored,
+> read for audit, never evaluated) and were dropped from the proto, the alerts
+> table, and the generated code (migration `007_drop_alert_dtp_adjustment.sql`).
+> The identically-named `adjustment_method` on the futures/continuous-prices
+> table is unrelated and still in use.
 
 ---
 

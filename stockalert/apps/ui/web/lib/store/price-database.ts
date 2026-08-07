@@ -14,3 +14,16 @@ export const priceDatabaseFiltersAtom = atom<PriceFiltersState>(
 
 /** Loaded price data (result of Load Data). */
 export const priceDatabaseLoadedDataAtom = atom<PriceRowData[]>([]);
+
+/**
+ * Metadata about the last successful load: how many rows came back, the row cap
+ * used (to detect silent truncation), and the exact filters that produced it (to
+ * detect "filters changed since last load"). Null until the first load.
+ */
+export type PriceLoadMeta = {
+  rowCount: number;
+  cap: number;
+  truncated: boolean;
+  loadedFilters: PriceFiltersState;
+};
+export const priceDatabaseLoadMetaAtom = atom<PriceLoadMeta | null>(null);

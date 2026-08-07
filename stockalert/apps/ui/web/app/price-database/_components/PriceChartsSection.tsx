@@ -126,8 +126,11 @@ export function PriceChartsSection({ data }: PriceChartsSectionProps) {
     };
   }, [selectedTicker, seriesByTicker]);
 
+  // Default to the first ticker, and re-default if the current selection is no
+  // longer present after a reload with a different ticker set (avoids a stale,
+  // blank chart pointing at a ticker that isn't in the new data).
   React.useEffect(() => {
-    if (!selectedTicker && tickers.length > 0) {
+    if (tickers.length > 0 && !tickers.includes(selectedTicker)) {
       setSelectedTicker(tickers[0]);
     }
   }, [selectedTicker, tickers]);

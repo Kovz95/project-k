@@ -13,8 +13,21 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { DayFilter, Timeframe } from "@/lib/price-database-enums";
-import type { LoadPriceDataParams, StockMetadataItem } from "@/actions/price-database-actions";
-import { Loader2Icon } from "lucide-react";
+import type {
+  DatabaseStatsData,
+  LoadPriceDataParams,
+  StockMetadataItem,
+} from "@/actions/price-database-actions";
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from "@/components/ui/combobox";
+import { Badge } from "@/components/ui/badge";
+import { Loader2Icon, XIcon } from "lucide-react";
 
 const TIMEFRAME_OPTIONS: { value: number; label: string }[] = [
   { value: Timeframe.HOURLY, label: "Hourly" },
@@ -34,8 +47,6 @@ const MAX_ROWS_OPTIONS = [100, 500, 1000, 5000, 10000, 50000];
 export type PriceFiltersState = {
   timeframe: number;
   exchanges: string[];
-  searchType: "ticker" | "name";
-  searchInput: string;
   selectedTickers: string[];
   maxRows: number;
   dayFilter: number;
@@ -49,8 +60,6 @@ const defaultFilters = (
 ): PriceFiltersState => ({
   timeframe: Timeframe.DAILY,
   exchanges: [],
-  searchType: "ticker",
-  searchInput: "",
   selectedTickers: [],
   maxRows: 5000,
   dayFilter: DayFilter.ALL,
@@ -58,18 +67,37 @@ const defaultFilters = (
   endDate: statsMax ? statsMax.slice(0, 10) : "",
 });
 
+/** The DB date coverage (ISO strings) for the selected timeframe — each
+ *  timeframe's table has its own min/max, so defaults shouldn't always use daily. */
+export function rangeForTimeframe(
+  stats: DatabaseStatsData | undefined,
+  timeframe: number
+): { min: string | null; max: string | null } {
+  if (!stats) return { min: null, max: null };
+  switch (timeframe) {
+    case Timeframe.HOURLY:
+      return { min: stats.hourlyMin, max: stats.hourlyMax };
+    case Timeframe.WEEKLY:
+      return { min: stats.weeklyMin, max: stats.weeklyMax };
+    case Timeframe.MONTHLY:
+      return { min: stats.monthlyMin, max: stats.monthlyMax };
+    default:
+      return { min: stats.dailyMin, max: stats.dailyMax };
+  }
+}
+
 export function getLoadParams(
   filters: PriceFiltersState,
-  statsDailyMin?: string | null,
-  statsDailyMax?: string | null,
+  statsFallbackMin?: string | null,
+  statsFallbackMax?: string | null,
   metadata?: StockMetadataItem[]
 ): LoadPriceDataParams {
   const startDate = filters.startDate
     ? new Date(filters.startDate)
-    : (statsDailyMin ? new Date(statsDailyMin) : undefined);
+    : (statsFallbackMin ? new Date(statsFallbackMin) : undefined);
   const endDate = filters.endDate
     ? new Date(filters.endDate)
-    : (statsDailyMax ? new Date(statsDailyMax) : undefined);
+    : (statsFallbackMax ? new Date(statsFallbackMax) : undefined);
 
   let tickers: string[];
   if (filters.selectedTickers.length > 0) {
@@ -99,44 +127,110 @@ type PriceDatabaseFiltersProps = {
   onFiltersChange: (f: PriceFiltersState) => void;
   metadata: StockMetadataItem[] | undefined;
   metadataLoading: boolean;
-  statsDailyMin: string | null;
-  statsDailyMax: string | null;
+  stats: DatabaseStatsData | undefined;
   onLoad: () => void;
   loadPending: boolean;
 };
+
+/**
+ * Single-box ticker/company-name autocomplete (multi-select). Matches BOTH the
+ * symbol and the name as you type, over the already-loaded metadata (no server
+ * call). Picking an item calls onAdd and clears the input so you can add more;
+ * chosen tickers render as removable chips in the parent.
+ */
+function TickerAutocomplete({
+  metadata,
+  exchanges,
+  selected,
+  onAdd,
+  disabled,
+}: {
+  metadata: StockMetadataItem[] | undefined;
+  exchanges: string[];
+  selected: string[];
+  onAdd: (symbol: string) => void;
+  disabled?: boolean;
+}) {
+  const [term, setTerm] = React.useState("");
+
+  const options = React.useMemo(() => {
+    if (!metadata) return [];
+    const selectedSet = new Set(selected);
+    let list = metadata.filter((m) => !selectedSet.has(m.symbol));
+    if (exchanges.length > 0) {
+      list = list.filter((m) => exchanges.includes(m.exchange));
+    }
+    const q = term.trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        (m) => m.symbol.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)
+      );
+    }
+    return list.slice(0, 50);
+  }, [metadata, exchanges, selected, term]);
+
+  return (
+    <Combobox
+      items={options.map((o) => ({ value: o.symbol, label: `${o.symbol} - ${o.name}` }))}
+      value=""
+      inputValue={term}
+      onInputValueChange={setTerm}
+      onValueChange={(v) => {
+        const symbol = Array.isArray(v) ? v[0] : v;
+        if (symbol) {
+          onAdd(symbol);
+          setTerm("");
+        }
+      }}
+    >
+      <ComboboxInput
+        className="w-full"
+        disabled={disabled}
+        placeholder={disabled ? "Loading tickers…" : "Type a ticker or company name"}
+        showClear={Boolean(term)}
+      />
+      <ComboboxContent>
+        <ComboboxEmpty>
+          {term.trim()
+            ? "No matching tickers."
+            : "Type to search by ticker or company name."}
+        </ComboboxEmpty>
+        <ComboboxList>
+          {options.map((o) => (
+            <ComboboxItem key={o.symbol} value={o.symbol}>
+              <div className="flex min-w-0 flex-col">
+                <span className="truncate font-medium">
+                  {o.symbol} - {o.name}
+                </span>
+                {o.exchange && (
+                  <span className="text-muted-foreground truncate text-[11px]">
+                    {o.exchange}
+                  </span>
+                )}
+              </div>
+            </ComboboxItem>
+          ))}
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
+  );
+}
 
 export function PriceDatabaseFilters({
   filters,
   onFiltersChange,
   metadata,
   metadataLoading,
-  statsDailyMin,
-  statsDailyMax,
+  stats,
   onLoad,
   loadPending,
 }: PriceDatabaseFiltersProps) {
+  const currentRange = rangeForTimeframe(stats, filters.timeframe);
   const uniqueExchanges = React.useMemo(() => {
     if (!metadata) return [];
     const set = new Set(metadata.map((m) => m.exchange).filter(Boolean));
     return Array.from(set).sort();
   }, [metadata]);
-
-  const filteredTickerOptions = React.useMemo(() => {
-    if (!metadata) return [];
-    let list = metadata;
-    if (filters.exchanges.length > 0) {
-      list = list.filter((m) => filters.exchanges.includes(m.exchange));
-    }
-    const q = filters.searchInput.trim().toLowerCase();
-    if (q) {
-      if (filters.searchType === "ticker") {
-        list = list.filter((m) => m.symbol.toLowerCase().includes(q));
-      } else {
-        list = list.filter((m) => m.name.toLowerCase().includes(q));
-      }
-    }
-    return list.slice(0, 200).map((m) => ({ symbol: m.symbol, name: m.name }));
-  }, [metadata, filters.exchanges, filters.searchInput, filters.searchType]);
 
   const toggleExchange = (ex: string) => {
     const next = filters.exchanges.includes(ex)
@@ -163,8 +257,8 @@ export function PriceDatabaseFilters({
   const syncDatesFromStats = () => {
     onFiltersChange({
       ...filters,
-      startDate: statsDailyMin ? statsDailyMin.slice(0, 10) : "",
-      endDate: statsDailyMax ? statsDailyMax.slice(0, 10) : "",
+      startDate: currentRange.min ? currentRange.min.slice(0, 10) : "",
+      endDate: currentRange.max ? currentRange.max.slice(0, 10) : "",
     });
   };
 
@@ -176,12 +270,18 @@ export function PriceDatabaseFilters({
         <Label>Timeframe</Label>
         <Select
           value={String(filters.timeframe)}
-          onValueChange={(v) =>
+          onValueChange={(v) => {
+            // Switching timeframe snaps the date range to that timeframe's own
+            // DB coverage (each table has different min/max).
+            const nextTf = Number(v);
+            const r = rangeForTimeframe(stats, nextTf);
             onFiltersChange({
               ...filters,
-              timeframe: Number(v),
-            })
-          }
+              timeframe: nextTf,
+              startDate: r.min ? r.min.slice(0, 10) : "",
+              endDate: r.max ? r.max.slice(0, 10) : "",
+            });
+          }}
         >
           <SelectTrigger className="w-full">
             <SelectValue placeholder="Timeframe" />
@@ -253,62 +353,49 @@ export function PriceDatabaseFilters({
       </div>
 
       <div className="space-y-2">
-        <Label>Search by</Label>
-        <div className="flex gap-2">
-          <Select
-            value={filters.searchType}
-            onValueChange={(v: "ticker" | "name") =>
-              onFiltersChange({ ...filters, searchType: v })
-            }
-          >
-            <SelectTrigger className="w-28">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ticker">Ticker</SelectItem>
-              <SelectItem value="name">Name</SelectItem>
-            </SelectContent>
-          </Select>
-          <Input
-            placeholder={filters.searchType === "ticker" ? "e.g. AAPL" : "Company name"}
-            value={filters.searchInput}
-            onChange={(e) =>
-              onFiltersChange({ ...filters, searchInput: e.target.value })
-            }
-            className="flex-1"
-          />
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        <Label>Tickers (optional, leave empty for all)</Label>
-        <div className="max-h-40 overflow-y-auto rounded border bg-muted/30 p-2 space-y-1">
-          {filteredTickerOptions.length === 0 ? (
-            <p className="text-muted-foreground text-xs">
-              {filters.searchInput.trim() ? "No matches" : "Search or filter by exchange"}
-            </p>
-          ) : (
-            filteredTickerOptions.map(({ symbol, name }) => (
-              <label
-                key={symbol}
-                className="flex items-center gap-2 cursor-pointer hover:bg-muted/50 rounded px-1 py-0.5"
-              >
-                <input
-                  type="checkbox"
-                  checked={filters.selectedTickers.includes(symbol)}
-                  onChange={() => toggleTicker(symbol)}
-                  className="rounded border-input"
-                />
-                <span className="text-xs font-medium">{symbol}</span>
-                {name && (
-                  <span className="text-muted-foreground text-xs truncate max-w-[120px]" title={name}>
-                    {name}
-                  </span>
-                )}
-              </label>
-            ))
-          )}
-        </div>
+        <Label>Tickers (optional — leave empty for all)</Label>
+        <TickerAutocomplete
+          metadata={metadata}
+          exchanges={filters.exchanges}
+          selected={filters.selectedTickers}
+          disabled={metadataLoading}
+          onAdd={(symbol) =>
+            onFiltersChange({
+              ...filters,
+              selectedTickers: filters.selectedTickers.includes(symbol)
+                ? filters.selectedTickers
+                : [...filters.selectedTickers, symbol],
+            })
+          }
+        />
+        {filters.selectedTickers.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1">
+            {filters.selectedTickers.map((sym) => (
+              <Badge key={sym} variant="secondary" className="gap-1 pr-1">
+                {sym}
+                <button
+                  type="button"
+                  aria-label={`Remove ${sym}`}
+                  onClick={() => toggleTicker(sym)}
+                  className="hover:bg-muted rounded-sm"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </Badge>
+            ))}
+            <button
+              type="button"
+              onClick={() => onFiltersChange({ ...filters, selectedTickers: [] })}
+              className="text-muted-foreground hover:text-foreground ml-1 text-xs"
+            >
+              Clear all
+            </button>
+          </div>
+        )}
+        <p className="text-muted-foreground text-xs">
+          Type a ticker or company name to add. Leave empty to load all tickers
+          (subject to the row limit below).
+        </p>
       </div>
 
       <div className="space-y-2">
