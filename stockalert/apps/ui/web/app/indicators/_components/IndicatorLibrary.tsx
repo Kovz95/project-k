@@ -52,10 +52,18 @@ function SignalRow({ signal }: { signal: IndicatorSignal }) {
         {signal.label}
       </div>
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <code className="bg-muted text-foreground min-w-0 flex-1 overflow-x-auto rounded px-2 py-1 font-mono text-xs whitespace-pre">
-          {signal.example}
-        </code>
-        <CopyButton text={signal.example} />
+        {signal.example ? (
+          <>
+            <code className="bg-muted text-foreground min-w-0 flex-1 overflow-x-auto rounded px-2 py-1 font-mono text-xs whitespace-pre">
+              {signal.example}
+            </code>
+            <CopyButton text={signal.example} />
+          </>
+        ) : (
+          <span className="text-muted-foreground text-xs italic">
+            Configure in the alert builder
+          </span>
+        )}
       </div>
     </div>
   );

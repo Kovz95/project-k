@@ -11,6 +11,11 @@
  * default parameters; `[-1]` = latest bar, `[-2]` = the previous bar.
  */
 
+import {
+  ALL_CONDITIONS,
+  type SearchableEntry,
+} from "@/app/alerts/add/_components/conditionCatalog";
+
 export type IndicatorSignal = {
   /** Internal condition-type value, e.g. "rsi_oversold". */
   value: string;
@@ -36,7 +41,10 @@ export type IndicatorGroup = {
   indicators: IndicatorEntry[];
 };
 
-export const INDICATOR_LIBRARY: IndicatorGroup[] = [
+// Curated group / description / example metadata. The displayed library is
+// generated from this MERGED with ALL_CONDITIONS below, so the builder's signal
+// set is authoritative and the catalog can never silently omit a condition.
+const CURATED_LIBRARY: IndicatorGroup[] = [
   {
     group: "Price",
     indicators: [
@@ -804,6 +812,80 @@ export const MA_INPUT_SOURCES: MaInputSource[] = [
  */
 export const ZSCORE_NOTE =
   "Any condition can be wrapped in a rolling z-score (default lookback 20), e.g. rsi(14)[-1] < 30 becomes zscore(rsi(14), lookback=20)[-1] < 30. Each indicator/column operand is standardized; numeric thresholds are read as z-scores. Compound and crossover conditions are transformed operand-by-operand.";
+
+// ─── Derived catalog ─────────────────────────────────────────────────────────
+//
+// Generate the displayed library from ALL_CONDITIONS (the builder's single
+// source of truth) merged with the curated metadata above. Every signal the
+// builder offers appears here — the catalog can no longer drift or silently omit
+// a condition. Signals with no curated example render without one.
+
+function buildDerivedLibrary(): IndicatorGroup[] {
+  const OTHER_GROUP = "Other";
+
+  const curatedEntry = new Map<string, IndicatorEntry>();
+  const curatedGroup = new Map<string, string>();
+  const groupOrder: string[] = [];
+  for (const g of CURATED_LIBRARY) {
+    if (!groupOrder.includes(g.group)) groupOrder.push(g.group);
+    for (const e of g.indicators) {
+      curatedEntry.set(e.key, e);
+      curatedGroup.set(e.key, g.group);
+    }
+  }
+  const curatedExample = new Map<string, string>(); // `${key}::${value}` -> example
+  for (const e of curatedEntry.values()) {
+    for (const s of e.signals) curatedExample.set(`${e.key}::${s.value}`, s.example);
+  }
+
+  // Group the authoritative signal list by category, in first-seen order.
+  const catOrder: string[] = [];
+  const byCat = new Map<string, SearchableEntry[]>();
+  for (const c of ALL_CONDITIONS) {
+    if (!byCat.has(c.category)) {
+      byCat.set(c.category, []);
+      catOrder.push(c.category);
+    }
+    byCat.get(c.category)!.push(c);
+  }
+
+  const entriesByGroup = new Map<string, IndicatorEntry[]>();
+  const pushEntry = (group: string, entry: IndicatorEntry) => {
+    if (!entriesByGroup.has(group)) entriesByGroup.set(group, []);
+    entriesByGroup.get(group)!.push(entry);
+  };
+
+  for (const cat of catOrder) {
+    const conds = byCat.get(cat)!;
+    const curated = curatedEntry.get(cat);
+    pushEntry(curatedGroup.get(cat) ?? OTHER_GROUP, {
+      key: cat,
+      name: curated?.name ?? conds[0].categoryLabel,
+      description: curated?.description ?? "",
+      signals: conds.map((c) => ({
+        value: c.type,
+        label: c.label,
+        example: curatedExample.get(`${cat}::${c.type}`) ?? "",
+      })),
+    });
+  }
+
+  // Defensive: never drop a curated entry whose key isn't a builder category.
+  for (const [key, e] of curatedEntry) {
+    if (!byCat.has(key)) pushEntry(curatedGroup.get(key) ?? OTHER_GROUP, e);
+  }
+
+  const order = [...groupOrder];
+  if (!order.includes(OTHER_GROUP)) order.push(OTHER_GROUP);
+  const out: IndicatorGroup[] = [];
+  for (const g of order) {
+    const inds = entriesByGroup.get(g);
+    if (inds && inds.length) out.push({ group: g, indicators: inds });
+  }
+  return out;
+}
+
+export const INDICATOR_LIBRARY: IndicatorGroup[] = buildDerivedLibrary();
 
 /** Total distinct indicators in the library (for the page header). */
 export const INDICATOR_COUNT = INDICATOR_LIBRARY.reduce(
