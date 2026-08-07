@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { ChevronDownIcon } from "lucide-react";
 import type { AlertData } from "@/actions/alert-actions";
 import { getConditionStrings } from "@/lib/alert-filters";
@@ -87,6 +88,14 @@ export function AlertsTableRow({
                 ) : (
                   <p className="text-muted-foreground text-xs">No conditions</p>
                 )}
+              </div>
+              <div className="mt-2 flex justify-end">
+                <Link
+                  href={`/alerts/${alert.alertId}/edit`}
+                  className="text-primary text-xs font-medium hover:underline"
+                >
+                  Edit alert →
+                </Link>
               </div>
             </div>
           </td>

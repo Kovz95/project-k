@@ -31,6 +31,10 @@ export type AlertData = {
   updatedAt: string | null;
   /** Optional; used by Alert History for condition filter/display */
   conditions?: unknown;
+  /** Advanced params, surfaced so an edit can pass them back unchanged. */
+  multiTimeframeParams?: unknown;
+  mixedTimeframeParams?: unknown;
+  rawPayload?: unknown;
 };
 
 function toAlertData(alert: AlertProto): AlertData {
@@ -52,6 +56,9 @@ function toAlertData(alert: AlertProto): AlertData {
     createdAt: alert.createdAt?.toISOString() ?? null,
     updatedAt: alert.updatedAt?.toISOString() ?? null,
     conditions: alert.conditions,
+    multiTimeframeParams: alert.multiTimeframeParams,
+    mixedTimeframeParams: alert.mixedTimeframeParams,
+    rawPayload: alert.rawPayload,
   };
 }
 
@@ -331,10 +338,52 @@ export async function createAlertsBulk(
   return result;
 }
 
-export async function updateAlert(
-  data: Omit<UpdateAlertRequest, "conditions" | "multiTimeframeParams" | "mixedTimeframeParams" | "rawPayload">
-): Promise<AlertData | null> {
-  const response = await alertClient.updateAlert(data);
+export type UpdateAlertInput = {
+  alertId: string;
+  name: string;
+  stockName: string;
+  ticker: string;
+  ticker1: string;
+  ticker2: string;
+  combinationLogic: string;
+  timeframe: string;
+  exchange: string;
+  country: string;
+  ratio: string;
+  isRatio: boolean;
+  /**
+   * Pass-through fields. UpdateAlert is a full replace on the backend, so these
+   * MUST be sent back (unchanged, from the loaded alert) or they'd be wiped. The
+   * edit UI only changes metadata — conditions can't be reconstructed into the
+   * rich builder, so they round-trip untouched.
+   */
+  conditions?: unknown;
+  multiTimeframeParams?: unknown;
+  mixedTimeframeParams?: unknown;
+  rawPayload?: unknown;
+};
+
+export async function updateAlert(input: UpdateAlertInput): Promise<AlertData | null> {
+  const response = await alertClient.updateAlert({
+    alertId: input.alertId,
+    name: input.name,
+    stockName: input.stockName,
+    ticker: input.ticker,
+    ticker1: input.ticker1,
+    ticker2: input.ticker2,
+    combinationLogic: input.combinationLogic,
+    // Buy/Sell labels are intentionally never persisted (see CreateAlert).
+    action: "",
+    timeframe: input.timeframe,
+    exchange: input.exchange,
+    country: input.country,
+    ratio: input.ratio,
+    isRatio: input.isRatio,
+    conditions: input.conditions as UpdateAlertRequest["conditions"],
+    multiTimeframeParams: input.multiTimeframeParams as UpdateAlertRequest["multiTimeframeParams"],
+    mixedTimeframeParams: input.mixedTimeframeParams as UpdateAlertRequest["mixedTimeframeParams"],
+    rawPayload: input.rawPayload as UpdateAlertRequest["rawPayload"],
+  } as UpdateAlertRequest);
   return response.alert ? toAlertData(response.alert) : null;
 }
 
