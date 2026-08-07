@@ -17,7 +17,12 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { useUpdatePortfolio, useDeletePortfolio } from "@/lib/hooks/usePortfolios";
+import {
+  useUpdatePortfolio,
+  useDeletePortfolio,
+  useSendPortfolioWebhookTest,
+} from "@/lib/hooks/usePortfolios";
+import { isLikelyDiscordWebhook } from "@/lib/discord-webhook";
 import { toast } from "sonner";
 import {
   Card,
@@ -39,6 +44,15 @@ export function PortfolioSettings({ portfolio, onDeleted }: PortfolioSettingsPro
 
   const updateMutation = useUpdatePortfolio();
   const deleteMutation = useDeletePortfolio();
+  const testMutation = useSendPortfolioWebhookTest();
+
+  const webhookValid = isLikelyDiscordWebhook(webhook);
+
+  const handleTestWebhook = async () => {
+    const res = await testMutation.mutateAsync(webhook.trim());
+    if (res.ok) toast.success("Test message sent — check the Discord channel.");
+    else toast.error(res.error ?? "Failed to send test message.");
+  };
 
   // Sync local state when portfolio prop changes
   React.useEffect(() => {
@@ -128,11 +142,32 @@ export function PortfolioSettings({ portfolio, onDeleted }: PortfolioSettingsPro
               value={webhook}
               onChange={(e) => setWebhook(e.target.value)}
               placeholder="https://discord.com/api/webhooks/..."
+              aria-invalid={!webhookValid}
             />
-            <p className="text-muted-foreground">
-              Portfolio alerts route here. Leave blank only if this workspace
-              should stay unassigned for now.
-            </p>
+            {webhookValid ? (
+              <p className="text-muted-foreground">
+                Portfolio alerts route here. Leave blank only if this workspace
+                should stay unassigned for now.
+              </p>
+            ) : (
+              <p className="text-destructive text-xs">
+                That doesn&apos;t look like a Discord webhook URL (expected
+                https://discord.com/api/webhooks/…).
+              </p>
+            )}
+            <div className="pt-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleTestWebhook}
+                disabled={
+                  !webhook.trim() || !webhookValid || testMutation.isPending
+                }
+              >
+                {testMutation.isPending ? "Sending…" : "Send test message"}
+              </Button>
+            </div>
           </div>
           <div className="flex items-center gap-2 rounded-lg border bg-muted/20 p-3">
             <Checkbox
@@ -150,7 +185,9 @@ export function PortfolioSettings({ portfolio, onDeleted }: PortfolioSettingsPro
           <Button
             size="sm"
             onClick={handleSave}
-            disabled={!isDirty || !name.trim() || updateMutation.isPending}
+            disabled={
+              !isDirty || !name.trim() || !webhookValid || updateMutation.isPending
+            }
           >
             {updateMutation.isPending ? "Saving..." : "Save changes"}
           </Button>

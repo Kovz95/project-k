@@ -32,7 +32,7 @@ export function AddStocksSection({ portfolio }: AddStocksSectionProps) {
   const [selectedTickers, setSelectedTickers] = React.useState<string[]>([]);
   const [quickAdd, setQuickAdd] = React.useState("");
 
-  const { data: searchResults } = useStockSearch(searchQuery);
+  const { data: searchResults, isFetching: isSearching } = useStockSearch(searchQuery);
   const addMutation = useAddStocks();
 
   const existingSet = React.useMemo(
@@ -120,6 +120,12 @@ export function AddStocksSection({ portfolio }: AddStocksSectionProps) {
               className="pl-9"
             />
           </div>
+          {searchQuery.length >= 2 && isSearching && filteredResults.length === 0 && (
+            <p className="text-muted-foreground px-1 text-xs">Searching…</p>
+          )}
+          {searchQuery.length >= 2 && !isSearching && filteredResults.length === 0 && (
+            <p className="text-muted-foreground px-1 text-xs">No matching stocks.</p>
+          )}
           {filteredResults.length > 0 && searchQuery.length >= 2 && (
             <div className="max-h-56 overflow-auto rounded-xl border bg-background/80">
               {filteredResults.slice(0, 20).map((result) => (

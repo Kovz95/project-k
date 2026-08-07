@@ -227,11 +227,34 @@ export async function listPortfolios(): Promise<Portfolio[]> {
   return response.portfolios ?? [];
 }
 
-export async function getPortfolio(
-  portfolioId: string
-): Promise<Portfolio | undefined> {
-  const response = await alertClient.getPortfolio({ portfolioId });
-  return response.portfolio ?? undefined;
+/**
+ * POST a test message to a portfolio's Discord webhook so the user can confirm
+ * it's valid before relying on it. Runs server-side (the webhook URL never
+ * touches the browser network tab). Discord returns 204 on success.
+ */
+export async function sendPortfolioWebhookTest(
+  webhookUrl: string
+): Promise<{ ok: boolean; error?: string }> {
+  const url = webhookUrl.trim();
+  if (!url) return { ok: false, error: "No webhook URL set." };
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content:
+          "✅ Test message from Kovich Stock Alerts — this portfolio webhook is working.",
+      }),
+    });
+    if (res.ok || res.status === 204) return { ok: true };
+    const text = await res.text().catch(() => "");
+    return {
+      ok: false,
+      error: `Discord returned ${res.status}${text ? `: ${text.slice(0, 200)}` : ""}`,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Request failed." };
+  }
 }
 
 export async function createPortfolio(

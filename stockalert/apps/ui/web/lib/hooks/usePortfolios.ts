@@ -3,7 +3,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   listPortfolios,
-  getPortfolio,
   createPortfolio,
   updatePortfolio,
   deletePortfolio,
@@ -13,6 +12,7 @@ import {
   removePairFromPortfolio,
   type ImportPortfolioCsvActionInput,
   importPortfolioCsv,
+  sendPortfolioWebhookTest,
 } from "@/actions/portfolio-actions";
 
 export const PORTFOLIOS_KEY = ["portfolios"] as const;
@@ -24,12 +24,8 @@ export function usePortfoliosList() {
   });
 }
 
-export function usePortfolio(portfolioId: string) {
-  return useQuery({
-    queryKey: [...PORTFOLIOS_KEY, portfolioId],
-    queryFn: () => getPortfolio(portfolioId),
-    enabled: !!portfolioId,
-  });
+export function useSendPortfolioWebhookTest() {
+  return useMutation({ mutationFn: sendPortfolioWebhookTest });
 }
 
 export function useCreatePortfolio() {

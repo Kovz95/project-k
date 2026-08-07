@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useCreatePortfolio } from "@/lib/hooks/usePortfolios";
+import { isLikelyDiscordWebhook } from "@/lib/discord-webhook";
 import { toast } from "sonner";
 
 type CreatePortfolioDialogProps = {
@@ -29,10 +30,11 @@ export function CreatePortfolioDialog({
   const [name, setName] = React.useState("");
   const [webhook, setWebhook] = React.useState("");
   const createMutation = useCreatePortfolio();
+  const webhookValid = isLikelyDiscordWebhook(webhook);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || !webhookValid) return;
 
     try {
       const portfolio = await createMutation.mutateAsync({
@@ -75,14 +77,21 @@ export function CreatePortfolioDialog({
             <Label htmlFor="portfolio-webhook">Discord Webhook URL</Label>
             <Input
               id="portfolio-webhook"
-              type="password"
+              type="url"
               placeholder="https://discord.com/api/webhooks/..."
               value={webhook}
               onChange={(e) => setWebhook(e.target.value)}
+              aria-invalid={!webhookValid}
             />
-            <p className="text-xs text-muted-foreground">
-              Each portfolio can send alerts to its own Discord channel.
-            </p>
+            {webhookValid ? (
+              <p className="text-xs text-muted-foreground">
+                Each portfolio can send alerts to its own Discord channel.
+              </p>
+            ) : (
+              <p className="text-xs text-destructive">
+                That doesn&apos;t look like a Discord webhook URL.
+              </p>
+            )}
           </div>
           <DialogFooter>
             <Button
@@ -94,7 +103,7 @@ export function CreatePortfolioDialog({
             </Button>
             <Button
               type="submit"
-              disabled={!name.trim() || createMutation.isPending}
+              disabled={!name.trim() || !webhookValid || createMutation.isPending}
             >
               {createMutation.isPending ? "Creating..." : "Create"}
             </Button>
