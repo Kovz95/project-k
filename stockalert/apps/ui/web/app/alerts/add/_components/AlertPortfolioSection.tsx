@@ -28,12 +28,14 @@ export function AlertPortfolioSection() {
 
   return (
     <Field>
+      <FieldLegend>Tag created alerts into portfolios (optional)</FieldLegend>
       <FieldContent>
         <p className="mb-2 text-xs text-muted-foreground">
-          Add the created alert&apos;s ticker(s) to these portfolios. This does
-          not limit which symbols the alert is created for — use{" "}
-          <span className="font-medium">Ticker Selection → Filter tickers by portfolio</span>{" "}
-          for that.
+          After the alert is created, also add its ticker(s) as holdings in these
+          portfolios. This does <span className="font-medium">not</span> choose which
+          stocks the alert runs on — to create alerts <em>for</em> a portfolio&apos;s
+          stocks, use{" "}
+          <span className="font-medium">Ticker Selection → Filter tickers by portfolio</span>.
         </p>
         <Combobox
           value={selectedIds}

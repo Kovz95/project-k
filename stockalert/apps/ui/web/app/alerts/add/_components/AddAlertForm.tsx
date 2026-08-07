@@ -41,7 +41,11 @@ import {
   ComboboxEmpty,
   useComboboxAnchor,
 } from "@/components/ui/combobox";
-import { AlertTickerSection } from "./AlertTickerSection";
+import {
+  AlertTickerSection,
+  parseGroupTickers,
+  unorderedPairs,
+} from "./AlertTickerSection";
 import { AlertIndustryFilters } from "./AlertIndustryFilters";
 import { AlertEtfFilters } from "./AlertEtfFilters";
 import { AlertPortfolioSection } from "./AlertPortfolioSection";
@@ -89,6 +93,8 @@ import {
   addAlertBulkProgressAtom,
   addAlertPortfolioIdsAtom,
   addAlertPortfolioFilterIdAtom,
+  addAlertRatioGroupModeAtom,
+  addAlertRatioGroupTickersAtom,
 } from "@/lib/store/add-alert";
 import { usePortfoliosList } from "@/lib/hooks/usePortfolios";
 
@@ -507,10 +513,16 @@ function TickerControls() {
               </Select>
               {selectedPortfolio ? (
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Limiting ticker suggestions to {selectedPortfolio.tickers.length} holding(s)
-                  in {selectedPortfolio.name}.
+                  Ticker suggestions are limited to the {selectedPortfolio.tickers.length} holding(s)
+                  in {selectedPortfolio.name}. To create an alert for <strong>every</strong> stock in
+                  this portfolio, tick the box below.
                 </p>
-              ) : null}
+              ) : (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Optional. Pick a portfolio to narrow ticker suggestions — and to create alerts
+                  for all of its stocks at once via the box below.
+                </p>
+              )}
             </FieldContent>
           </Field>
 
@@ -529,8 +541,11 @@ function TickerControls() {
                 htmlFor="apply-to-filtered"
                 className="text-sm leading-tight"
               >
-                Apply to ALL {filteredSymbolCount.toLocaleString()} filtered
-                symbols
+                Create one alert for each of the{" "}
+                {filteredSymbolCount.toLocaleString()}{" "}
+                {selectedPortfolio
+                  ? `stock(s) in ${selectedPortfolio.name}`
+                  : "filtered symbol(s)"}
               </Label>
             </div>
             {applyToFiltered && filteredSymbolCount > 100 && (
@@ -874,8 +889,16 @@ export function AddAlertForm() {
       (portfolio) => portfolio.portfolioId === portfolioFilterId
     );
 
+    const ratioGroupMode = store.get(addAlertRatioGroupModeAtom);
+    const ratioGroupList = parseGroupTickers(store.get(addAlertRatioGroupTickersAtom));
+
     if (isRatio) {
-      if (!ticker1.trim() || !ticker2.trim()) {
+      if (ratioGroupMode) {
+        if (ratioGroupList.length < 2) {
+          toast.error("Enter at least 2 tickers for a ratio group.");
+          return;
+        }
+      } else if (!ticker1.trim() || !ticker2.trim()) {
         toast.error("Please enter both tickers for the ratio alert.");
         return;
       }
@@ -1089,6 +1112,77 @@ export function AddAlertForm() {
       return;
     }
 
+    if (isRatio && ratioGroupMode) {
+      // Create a ratio alert for every unordered pair (a/b, never both a/b and
+      // b/a) in the group, batched with progress.
+      const pairs = unorderedPairs(ratioGroupList);
+      setBulkProgress({
+        creating: true,
+        created: 0,
+        skipped: 0,
+        failed: 0,
+        total: pairs.length,
+      });
+      let created = 0;
+      let failed = 0;
+      const CHUNK = 20;
+      try {
+        for (let i = 0; i < pairs.length; i += CHUNK) {
+          const chunk = pairs.slice(i, i + CHUNK);
+          const results = await Promise.allSettled(
+            chunk.map(([a, b]) =>
+              createAlert.mutateAsync({
+                ...shared,
+                name: name.trim() ? `${name.trim()} — ${a}/${b}` : `${a}/${b} Ratio Alert`,
+                stockName: `${a}/${b}`,
+                ticker: a,
+                ticker1: a,
+                ticker2: b,
+              } as CreateAlertInput)
+            )
+          );
+          for (const r of results) {
+            if (r.status === "fulfilled" && r.value) created++;
+            else failed++;
+          }
+          setBulkProgress({
+            creating: true,
+            created,
+            skipped: 0,
+            failed,
+            total: pairs.length,
+          });
+        }
+        setBulkProgress({
+          creating: false,
+          created,
+          skipped: 0,
+          failed,
+          total: pairs.length,
+        });
+        if (selectedPortfolioIds.length) {
+          await addTickersToPortfolios(selectedPortfolioIds, ratioGroupList);
+          for (const [a, b] of pairs) {
+            await addRatioPairToPortfolios(selectedPortfolioIds, a, b);
+          }
+        }
+        if (created > 0) {
+          toast.success(
+            `Created ${created} ratio alert(s)${failed ? `, ${failed} failed` : ""}.`
+          );
+          router.push("/alerts");
+        } else {
+          toast.error("No ratio alerts were created.");
+        }
+      } catch (err) {
+        setBulkProgress(null);
+        toast.error(
+          err instanceof Error ? err.message : "Ratio group create failed."
+        );
+      }
+      return;
+    }
+
     if (isRatio) {
       const alertName =
         name.trim() ||
@@ -1156,7 +1250,7 @@ export function AddAlertForm() {
             <TickerControls />
             <FiltersSection />
             <AdvancedTimeframeSection />
-            <CollapsibleSection title="Portfolios">
+            <CollapsibleSection title="Tag into portfolios">
               <AlertPortfolioSection />
             </CollapsibleSection>
           </div>

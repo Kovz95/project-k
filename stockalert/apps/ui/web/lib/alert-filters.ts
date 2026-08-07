@@ -269,9 +269,13 @@ export function toServerFilters(
   filters: AlertFiltersState,
   portfolioTickers?: string[]
 ): SearchAlertsFilters {
-  const conditionSearch = filters.conditionType
-    ? filters.conditionType
-    : filters.conditionSearch.trim() || undefined;
+  // Prefer the more specific value: a picked/typed condition (`conditionSearch`,
+  // an exact expression or free text — which already contains the indicator)
+  // over the broader indicator token (`conditionType`). When both are set the
+  // server gets the specific one and the indicator is re-checked client-side
+  // (see needsClientFiltering / applyClientFilters).
+  const conditionSearch =
+    filters.conditionSearch.trim() || filters.conditionType || undefined;
 
   const search = filters.searchText.trim() || filters.nameSearch.trim() || undefined;
 
@@ -323,14 +327,12 @@ export function needsClientFiltering(filters: AlertFiltersState): boolean {
 }
 
 function extractConditionText(conditions: unknown): string {
-  if (!Array.isArray(conditions)) return "";
-  const parts: string[] = [];
-  for (const c of conditions) {
-    if (c && typeof c === "object" && "conditions" in c) {
-      parts.push(String((c as { conditions: string }).conditions));
-    }
-  }
-  return parts.join(" | ");
+  // Use the shared extractor, which handles ALL three serialized shapes
+  // (array-of-blocks, top-level `conditions` array, and the `condition_1`-keyed
+  // object that buildConditionsStruct actually produces). The previous
+  // array-only version silently returned "" for real alerts, so combined
+  // condition filtering matched nothing.
+  return getConditionStrings(conditions).join(" | ");
 }
 
 /**
@@ -351,9 +353,13 @@ export function applyClientFilters<T extends { name: string; conditions?: unknow
 
   const condQ = filters.conditionSearch.trim().toLowerCase();
   if (filters.conditionType && condQ) {
-    result = result.filter((a) =>
-      extractConditionText(a.conditions).toLowerCase().includes(condQ)
-    );
+    // Server matched the specific condition text; re-require the chosen
+    // indicator token too, so "indicator = RSI AND text contains 30" holds.
+    const token = filters.conditionType.toLowerCase();
+    result = result.filter((a) => {
+      const text = extractConditionText(a.conditions).toLowerCase();
+      return text.includes(token) && text.includes(condQ);
+    });
   }
 
   return result;

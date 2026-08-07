@@ -23,8 +23,7 @@ import {
 } from "@/lib/alert-filters";
 import { useFullStockMetadata } from "@/lib/hooks/useStockDatabase";
 import { usePortfoliosList } from "@/lib/hooks/usePortfolios";
-import { ConditionTypeSelect } from "./ConditionTypeSelect";
-import { ConditionSearchCombobox } from "./ConditionSearchCombobox";
+import { ConditionFilter } from "./ConditionFilter";
 
 function uniqueSorted(arr: (string | undefined)[]): string[] {
   const set = new Set(arr.filter((x): x is string => !!x));
@@ -279,23 +278,12 @@ export function AlertFilterSidebar({
         />
       </div>
 
-      {/* Condition type (curated, searchable) */}
-      <div className="space-y-1">
-        <Label className="text-xs">Condition type</Label>
-        <ConditionTypeSelect
-          value={filters.conditionType}
-          onChange={(token) => update({ conditionType: token })}
-        />
-      </div>
-
-      <div className="space-y-1">
-        <Label className="text-xs">Condition search</Label>
-        <ConditionSearchCombobox
-          value={filters.conditionSearch}
-          onChange={(v) => update({ conditionSearch: v })}
-          conditionType={filters.conditionType}
-        />
-      </div>
+      {/* Condition: pick an indicator, then a condition within it (or search) */}
+      <ConditionFilter
+        conditionType={filters.conditionType}
+        conditionSearch={filters.conditionSearch}
+        onChange={(patch) => update(patch)}
+      />
 
       <div className="space-y-1">
         <Label className="text-xs">Timeframe</Label>
