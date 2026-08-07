@@ -12,7 +12,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
-import { ListIcon, ChartBarIcon, UsersIcon, Settings2Icon, CircleHelpIcon, SearchIcon, DatabaseIcon, FileChartColumnIcon, FileIcon, CommandIcon, BellIcon, CurrencyIcon, StarIcon, ScanSearch, ClockIcon, BriefcaseIcon, Trash2Icon, FilterIcon, GlobeIcon, BookOpenIcon } from "lucide-react"
+import { ListIcon, ChartBarIcon, UsersIcon, Settings2Icon, CircleHelpIcon, SearchIcon, DatabaseIcon, FileChartColumnIcon, FileIcon, CommandIcon, BellIcon, CurrencyIcon, StarIcon, ScanSearch, ClockIcon, BriefcaseIcon, Trash2Icon, FilterIcon, GlobeIcon, BookOpenIcon, TrendingUpIcon } from "lucide-react"
 import Link from "next/link"
 
 const data = {
@@ -95,6 +95,14 @@ const data = {
       url: "/alerts/audit",
       icon: (
         <ChartBarIcon
+        />
+      ),
+    },
+    {
+      title: "Signal Performance",
+      url: "/alerts/performance",
+      icon: (
+        <TrendingUpIcon
         />
       ),
     },

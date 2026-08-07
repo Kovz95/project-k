@@ -3,10 +3,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { getSignalPerformance } from "@/actions/signal-performance-actions";
 
-export function useSignalPerformance(horizonDays: number) {
+export function useSignalPerformance(
+  horizonDays: number,
+  lookbackDays = 90,
+  topAlerts = 5
+) {
   return useQuery({
-    queryKey: ["signal-performance", horizonDays],
-    queryFn: () => getSignalPerformance({ horizonDays }),
+    queryKey: ["signal-performance", horizonDays, lookbackDays, topAlerts],
+    queryFn: () => getSignalPerformance({ horizonDays, lookbackDays, topAlerts }),
     staleTime: 5 * 60_000,
   });
 }

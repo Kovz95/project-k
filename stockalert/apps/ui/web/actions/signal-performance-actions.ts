@@ -26,6 +26,8 @@ export type SignalPerformance = {
   medianReturnPct: number | null;
   winRatePct: number | null;
   perAlert: SignalPerformanceAlertData[];
+  /** Outcomes computed/backfilled during this call. */
+  computedNow: number;
 };
 
 export async function getSignalPerformance(opts?: {
@@ -59,5 +61,6 @@ export async function getSignalPerformance(opts?: {
       avgReturnPct: Number(a.avgReturnPct ?? 0),
       winRatePct: Number(a.winRatePct ?? 0),
     })),
+    computedNow: Number(res.computedNow ?? 0),
   };
 }
