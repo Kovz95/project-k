@@ -2,10 +2,33 @@
 
 import { atom } from "jotai";
 
-export type AuditTab = "overview" | "evaluation-log" | "failed-data";
+export type AuditTab =
+  | "overview"
+  | "by-ticker"
+  | "browse"
+  | "evaluation-log"
+  | "errors"
+  | "failed-data";
 export type SortDirection = "asc" | "desc";
 
+/** Valid tab ids, for validating a `?tab=` URL param. */
+export const AUDIT_TABS: readonly AuditTab[] = [
+  "overview",
+  "by-ticker",
+  "browse",
+  "evaluation-log",
+  "errors",
+  "failed-data",
+] as const;
+
 export const auditActiveTabAtom = atom<AuditTab>("overview");
+
+/**
+ * Ticker to seed the "By Ticker" tab with — set from a `?ticker=` URL param
+ * (redirects from the old /alerts/history) or when drilling in from the Errors /
+ * Browse tabs. Empty = no seed.
+ */
+export const auditByTickerSeedAtom = atom<string>("");
 export const auditDaysAtom = atom<number>(7);
 export const auditAlertIdFilterAtom = atom<string>("");
 export const auditTickerFilterAtom = atom<string>("");

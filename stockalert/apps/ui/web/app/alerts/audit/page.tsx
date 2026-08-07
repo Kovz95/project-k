@@ -1,21 +1,25 @@
 "use client";
 
-import { BarChart3Icon } from "lucide-react";
+import { Suspense } from "react";
+import { ActivityIcon } from "lucide-react";
 import { AuditContainer } from "./_components/AuditContainer";
 
-export default function AlertAuditPage() {
+export default function AlertMonitoringPage() {
   return (
     <div className="p-6 space-y-6">
       <div className="flex flex-col gap-2">
         <h1 className="text-2xl font-bold flex items-center gap-2">
-          <BarChart3Icon className="size-6" />
-          Alert Audit Logs & Analytics
+          <ActivityIcon className="size-6" />
+          Alert Monitoring
         </h1>
         <p className="text-muted-foreground text-sm">
-          Tracking of alert evaluations, performance metrics, and system health.
+          Evaluation activity, per-ticker history, alert errors, performance
+          metrics, and failed price data — all in one place.
         </p>
       </div>
-      <AuditContainer />
+      <Suspense fallback={<div className="text-muted-foreground text-sm">Loading…</div>}>
+        <AuditContainer />
+      </Suspense>
     </div>
   );
 }

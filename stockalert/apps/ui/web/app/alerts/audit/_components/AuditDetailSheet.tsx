@@ -29,6 +29,7 @@ import {
   auditSelectedAlertIdAtom,
 } from "@/lib/store/audit";
 import { formatAuditDateTime } from "./formatAuditDate";
+import { formatCondition } from "./formatCondition";
 import { useMemo } from "react";
 
 const executionChartConfig = {
@@ -103,6 +104,7 @@ export function AuditDetailSheet() {
                       <TableHead>Cache</TableHead>
                       <TableHead>Triggered</TableHead>
                       <TableHead className="text-right">Time (ms)</TableHead>
+                      <TableHead>Reason</TableHead>
                       <TableHead>Error</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -118,6 +120,18 @@ export function AuditDetailSheet() {
                         <TableCell>{r.alertTriggered ? "Yes" : "No"}</TableCell>
                         <TableCell className="text-right">
                           {r.executionTimeMs != null ? r.executionTimeMs : "—"}
+                        </TableCell>
+                        <TableCell className="max-w-[14rem]">
+                          {r.alertTriggered && r.triggerReason ? (
+                            <span
+                              className="block truncate text-xs text-muted-foreground"
+                              title={formatCondition(r.triggerReason)}
+                            >
+                              {formatCondition(r.triggerReason)}
+                            </span>
+                          ) : (
+                            "—"
+                          )}
                         </TableCell>
                         <TableCell className="text-destructive text-xs break-all">
                           {r.errorMessage || "—"}

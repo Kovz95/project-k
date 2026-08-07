@@ -2,12 +2,14 @@
 
 import * as React from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AUDIT_KEY, useClearAuditData, useAuditSummary } from "@/lib/hooks/useAudit";
 import {
   auditActiveTabAtom,
+  auditByTickerSeedAtom,
   auditDaysAtom,
   auditAlertIdFilterAtom,
   auditTickerFilterAtom,
@@ -16,22 +18,37 @@ import {
   auditLogPageAtom,
   auditAutoRefreshAtom,
   auditClearDialogOpenAtom,
+  AUDIT_TABS,
   type AuditTab,
 } from "@/lib/store/audit";
 import { AuditFilters } from "./AuditFilters";
 import { AuditQuickActions } from "./AuditQuickActions";
 import { ClearAuditDialog } from "./ClearAuditDialog";
 import { OverviewTab } from "./OverviewTab";
+import { ByTickerTab } from "./ByTickerTab";
+import { BrowseTab } from "./BrowseTab";
 import { EvaluationLogTab } from "./EvaluationLogTab";
+import { ErrorsTab } from "./ErrorsTab";
 import { FailedDataTab } from "./FailedDataTab";
 import { formatAuditDateShort } from "./formatAuditDate";
 import type { AuditSummaryRow } from "@/actions/audit-actions";
+
+// The shared days/alertId/ticker/status filter bar only drives these tabs; the
+// By-Ticker / Browse / Errors tabs carry their own inline controls, so showing
+// the global bar there would just be confusing dead UI.
+const FILTER_BAR_TABS: ReadonlySet<AuditTab> = new Set<AuditTab>([
+  "overview",
+  "evaluation-log",
+  "failed-data",
+]);
 
 export function AuditContainer() {
   const queryClient = useQueryClient();
   const clearMutation = useClearAuditData();
 
   const [activeTab, setActiveTab] = useAtom(auditActiveTabAtom);
+  const [byTickerSeed, setByTickerSeed] = useAtom(auditByTickerSeedAtom);
+  const searchParams = useSearchParams();
   const days = useAtomValue(auditDaysAtom);
   const alertId = useAtomValue(auditAlertIdFilterAtom);
   const ticker = useAtomValue(auditTickerFilterAtom);
@@ -60,6 +77,30 @@ export function AuditContainer() {
     }, 30_000);
     return () => clearInterval(interval);
   }, [autoRefresh, queryClient]);
+
+  // Deep-link support: /alerts/audit?tab=<tab>&ticker=<T>. Redirects from the
+  // former /alerts/history and /alerts/health land here. Runs on mount and when
+  // the query string changes.
+  React.useEffect(() => {
+    const tabParam = searchParams.get("tab");
+    const tickerParam = searchParams.get("ticker");
+    if (tickerParam) setByTickerSeed(tickerParam);
+    if (tabParam && (AUDIT_TABS as readonly string[]).includes(tabParam)) {
+      setActiveTab(tabParam as AuditTab);
+    } else if (tickerParam) {
+      setActiveTab("by-ticker");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
+  // Drill into a ticker's history from the Errors / Browse tabs.
+  const openTicker = React.useCallback(
+    (ticker: string) => {
+      setByTickerSeed(ticker);
+      setActiveTab("by-ticker");
+    },
+    [setByTickerSeed, setActiveTab]
+  );
 
   const handleRefresh = () => {
     queryClient.invalidateQueries({ queryKey: [...AUDIT_KEY] });
@@ -114,14 +155,16 @@ export function AuditContainer() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <AuditFilters />
-        <AuditQuickActions
-          onRefresh={handleRefresh}
-          onExportCsv={handleExportCsv}
-          hasData={(summaryRows?.length ?? 0) > 0}
-        />
-      </div>
+      {FILTER_BAR_TABS.has(activeTab) && (
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <AuditFilters />
+          <AuditQuickActions
+            onRefresh={handleRefresh}
+            onExportCsv={handleExportCsv}
+            hasData={(summaryRows?.length ?? 0) > 0}
+          />
+        </div>
+      )}
 
       <Tabs
         value={activeTab}
@@ -129,7 +172,10 @@ export function AuditContainer() {
       >
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="by-ticker">By Ticker</TabsTrigger>
+          <TabsTrigger value="browse">Browse</TabsTrigger>
           <TabsTrigger value="evaluation-log">Evaluation Log</TabsTrigger>
+          <TabsTrigger value="errors">Errors</TabsTrigger>
           <TabsTrigger value="failed-data">Failed Data</TabsTrigger>
         </TabsList>
 
@@ -137,8 +183,20 @@ export function AuditContainer() {
           <OverviewTab />
         </TabsContent>
 
+        <TabsContent value="by-ticker" className="mt-4">
+          <ByTickerTab seedTicker={byTickerSeed} />
+        </TabsContent>
+
+        <TabsContent value="browse" className="mt-4">
+          <BrowseTab onOpenTicker={openTicker} />
+        </TabsContent>
+
         <TabsContent value="evaluation-log" className="mt-4">
           <EvaluationLogTab />
+        </TabsContent>
+
+        <TabsContent value="errors" className="mt-4">
+          <ErrorsTab onOpenTicker={openTicker} />
         </TabsContent>
 
         <TabsContent value="failed-data" className="mt-4">

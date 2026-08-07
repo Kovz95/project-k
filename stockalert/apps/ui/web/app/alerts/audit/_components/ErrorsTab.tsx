@@ -1,8 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
-import { AlertTriangleIcon, CheckCircle2Icon, HeartPulseIcon } from "lucide-react";
+import { AlertTriangleIcon, CheckCircle2Icon } from "lucide-react";
 
 import { useAuditLog } from "@/lib/hooks/useAudit";
 import type { AuditHistoryRow } from "@/actions/audit-actions";
@@ -31,7 +30,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 
-// The audit log caps a single page at 200 rows; the health view fetches the most
+// The audit log caps a single page at 200 rows; the errors view fetches the most
 // recent errored evaluations within the window and groups them by alert.
 const PAGE_SIZE = 200;
 
@@ -69,7 +68,7 @@ function displayMessage(row: AuditHistoryRow, category: HealthCategory): string 
   return category === "No price data" ? "No price data available" : "Evaluation error";
 }
 
-export function AlertHealthContainer() {
+export function ErrorsTab({ onOpenTicker }: { onOpenTicker: (ticker: string) => void }) {
   const [days, setDays] = useState(7);
 
   const { data, isLoading, error } = useAuditLog({
@@ -114,19 +113,13 @@ export function AlertHealthContainer() {
   const truncated = totalErrored > PAGE_SIZE;
 
   return (
-    <div className="flex flex-col gap-6 px-4 py-6 lg:px-6">
+    <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold">
-            <HeartPulseIcon className="size-6" />
-            Alert Health
-          </h1>
-          <p className="text-muted-foreground">
-            Alerts whose evaluations errored — a broken condition (typo&apos;d indicator,
-            parse error) or missing price data. A broken condition silently never
-            fires, so it won&apos;t show up as a trigger anywhere else.
-          </p>
-        </div>
+        <p className="max-w-2xl text-sm text-muted-foreground">
+          Alerts whose evaluations errored — a broken condition (typo&apos;d indicator,
+          parse error) or missing price data. A broken condition silently never
+          fires, so it won&apos;t show up as a trigger anywhere else.
+        </p>
         <Select value={String(days)} onValueChange={(v) => setDays(Number(v))}>
           <SelectTrigger className="w-40">
             <SelectValue />
@@ -141,7 +134,7 @@ export function AlertHealthContainer() {
 
       {error && (
         <div className="rounded-lg border border-destructive/50 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-          <p className="font-medium">Failed to load alert health.</p>
+          <p className="font-medium">Failed to load alert errors.</p>
           <p className="mt-1 opacity-90">{error.message}</p>
         </div>
       )}
@@ -220,12 +213,13 @@ export function AlertHealthContainer() {
                   {groups.map((g) => (
                     <TableRow key={g.alertId}>
                       <TableCell className="font-medium">
-                        <Link
-                          href={`/alerts/history?ticker=${encodeURIComponent(g.ticker)}`}
-                          className="hover:underline"
+                        <button
+                          type="button"
+                          onClick={() => onOpenTicker(g.ticker)}
+                          className="text-left hover:underline"
                         >
                           {g.ticker}
-                        </Link>
+                        </button>
                         {g.alertName && g.alertName !== g.ticker && (
                           <span className="block text-xs text-muted-foreground">{g.alertName}</span>
                         )}

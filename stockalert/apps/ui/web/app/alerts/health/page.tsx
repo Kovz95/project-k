@@ -1,5 +1,8 @@
-import { AlertHealthContainer } from "./_components/AlertHealthContainer";
+import { redirect } from "next/navigation";
 
-export default function AlertHealthPage() {
-  return <AlertHealthContainer />;
+/**
+ * /alerts/health was merged into the Alert Monitoring hub as the "Errors" tab.
+ */
+export default function AlertHealthRedirect() {
+  redirect("/alerts/audit?tab=errors");
 }

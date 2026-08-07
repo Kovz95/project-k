@@ -298,7 +298,15 @@ export function toServerFilters(
       filters.triggeredFilter !== "All" ? filters.triggeredFilter : undefined,
     conditionSearch,
     tickers,
-    assetTypes: filters.assetType !== "All" ? [filters.assetType] : undefined,
+    // The sidebar labels are plural ("Stocks"/"ETFs") but stock_metadata.asset_type
+    // stores the singular form ("Stock"/"ETF") and the server matches it literally
+    // (m.asset_type = ANY(...)), so map to singular or the filter matches nothing.
+    assetTypes:
+      filters.assetType === "Stocks"
+        ? ["Stock"]
+        : filters.assetType === "ETFs"
+          ? ["ETF"]
+          : undefined,
     economies: list(filters.economies),
     sectors: list(filters.sectors),
     subsectors: list(filters.subsectors),

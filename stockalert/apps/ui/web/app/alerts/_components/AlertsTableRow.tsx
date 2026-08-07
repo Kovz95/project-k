@@ -3,46 +3,8 @@
 import { useState } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import type { AlertData } from "@/actions/alert-actions";
+import { getConditionStrings } from "@/lib/alert-filters";
 import { formatAlertDate } from "./formatDate";
-
-/** Extract condition expression strings from backend shapes: condition_1.conditions, or { conditions: [...] }, or array of { conditions: string }. */
-function getConditionStrings(conditions: unknown): string[] {
-  if (conditions == null) return [];
-  if (Array.isArray(conditions)) {
-    const parts: string[] = [];
-    for (const c of conditions) {
-      if (c && typeof c === "object" && "conditions" in c) {
-        const v = (c as { conditions: unknown }).conditions;
-        if (Array.isArray(v)) parts.push(...v.map(String));
-        else parts.push(String(v));
-      }
-    }
-    return parts;
-  }
-  if (typeof conditions === "object") {
-    const obj = conditions as Record<string, unknown>;
-    // Top-level "conditions" key (array of strings or array of items)
-    if (Array.isArray(obj.conditions)) {
-      return (obj.conditions as unknown[]).map((x) =>
-        typeof x === "object" && x != null && "conditions" in x
-          ? String((x as { conditions: string }).conditions)
-          : String(x)
-      );
-    }
-    // condition_1, condition_2, ... with .conditions array
-    const out: string[] = [];
-    for (const key of Object.keys(obj)) {
-      const block = obj[key];
-      if (block && typeof block === "object" && "conditions" in block) {
-        const cond = (block as { conditions: unknown }).conditions;
-        if (Array.isArray(cond)) out.push(...cond.map(String));
-        else out.push(String(cond));
-      }
-    }
-    return out;
-  }
-  return [];
-}
 
 function formatConditions(conditions: unknown): string {
   const parts = getConditionStrings(conditions);
