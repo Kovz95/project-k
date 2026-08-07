@@ -1,7 +1,7 @@
 import { DashboardSectionCards } from "@/components/dashboard-section-cards";
 import { AlertActivityChart } from "@/components/alert-activity-chart";
 import { DashboardRecentTriggers } from "@/components/dashboard-recent-triggers";
-import { DashboardActiveAlerts } from "@/components/dashboard-active-alerts";
+import { DashboardTopTriggered } from "@/components/dashboard-top-triggered";
 
 export default function Page() {
   return (
@@ -12,7 +12,7 @@ export default function Page() {
           <AlertActivityChart />
         </div>
         <DashboardRecentTriggers />
-        <DashboardActiveAlerts />
+        <DashboardTopTriggered />
       </div>
     </div>
   );
