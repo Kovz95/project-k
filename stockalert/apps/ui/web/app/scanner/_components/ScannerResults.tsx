@@ -10,12 +10,13 @@ import { ScannerResultsToolbar } from "./ScannerResultsToolbar";
 type ScannerResultsProps = {
   matches: ScanMatch[];
   onDownloadCsv: () => void;
+  onCreateAlerts?: () => void;
   scanning?: boolean;
   scanProgress?: { batch: number; totalBatches: number } | null;
   onRowClick?: (match: ScanMatch) => void;
 };
 
-function ScannerResultsComponent({ matches, onDownloadCsv, scanning, scanProgress, onRowClick }: ScannerResultsProps) {
+function ScannerResultsComponent({ matches, onDownloadCsv, onCreateAlerts, scanning, scanProgress, onRowClick }: ScannerResultsProps) {
   const hasMatchDates = React.useMemo(() => matches.some((m) => m.matchDate), [matches]);
 
   const sorted = React.useMemo(() => {
@@ -52,9 +53,16 @@ function ScannerResultsComponent({ matches, onDownloadCsv, scanning, scanProgres
           Scan results ({matches.length} matches){" "}
           {scanning && scanProgress && `— batch ${scanProgress.batch}/${scanProgress.totalBatches}`}
         </h3>
-        <Button size="sm" variant="outline" onClick={onDownloadCsv}>
-          Download CSV
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {onCreateAlerts && !scanning && (
+            <Button size="sm" onClick={onCreateAlerts}>
+              Create alerts…
+            </Button>
+          )}
+          <Button size="sm" variant="outline" onClick={onDownloadCsv}>
+            Download CSV
+          </Button>
+        </div>
       </div>
       {onRowClick && (
         <p className="text-[11px] text-muted-foreground">Click a row to chart its price and indicators.</p>

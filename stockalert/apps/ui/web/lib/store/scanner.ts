@@ -125,13 +125,17 @@ export const scannerLookbackInputAtom = atom<string>("0");
 export const scannerResultsAtom = atom<ScanMatch[] | null>(null);
 /**
  * Snapshot of the conditions + timeframe that produced the current results,
- * captured when a scan starts. Used to chart a clicked result against exactly
- * the indicators that were scanned (not whatever the builder holds now).
- * conditions is empty for mixed-timeframe scans (chart shows candles only).
+ * captured when a scan starts. Used to (a) chart a clicked result against exactly
+ * the indicators that were scanned and (b) create alerts from the matches with
+ * the exact conditions that ran — not whatever the builder holds now.
+ * conditions is empty for mixed-timeframe scans (chart shows candles only; the
+ * scan→alert bridge gates mixed scans off `mixed`).
  */
 export const scannerLastScanAtom = atom<{
   conditions: string[];
+  combinationLogic: string;
   timeframe: ScannerTimeframe;
+  mixed: boolean;
 } | null>(null);
 export const scannerScanningAtom = atom<boolean>(false);
 export const scannerScanErrorAtom = atom<string | null>(null);

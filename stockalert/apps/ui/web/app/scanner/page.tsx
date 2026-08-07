@@ -12,6 +12,7 @@ import {
   ScannerConditionSection,
   ScannerResults,
   ScannerResultChartDialog,
+  ScanToAlertDialog,
   scanMatchesToCsv,
   type PortfolioOption,
 } from "./_components";
@@ -253,7 +254,9 @@ function RunScanSection({
     // indicators/timeframe (mixed-timeframe scans chart candles only).
     setLastScan({
       conditions: enableMixedTimeframe ? [] : [...conditions],
+      combinationLogic: combinationLogic || "AND",
       timeframe,
+      mixed: enableMixedTimeframe,
     });
     const batches = chunk(filteredSymbolsForScan, SCAN_BATCH_SIZE);
     setScanProgress({ batch: 0, totalBatches: batches.length });
@@ -351,6 +354,7 @@ function ScannerResultsSection() {
   const scanProgress = useAtomValue(scannerScanProgressAtom);
   const lastScan = useAtomValue(scannerLastScanAtom);
   const [selected, setSelected] = React.useState<ScanMatch | null>(null);
+  const [createOpen, setCreateOpen] = React.useState(false);
 
   const handleDownloadCsv = React.useCallback(() => {
     if (!results || results.length === 0) return;
@@ -371,9 +375,16 @@ function ScannerResultsSection() {
       <ScannerResults
         matches={results}
         onDownloadCsv={handleDownloadCsv}
+        onCreateAlerts={results.length > 0 ? () => setCreateOpen(true) : undefined}
         scanning={scanning}
         scanProgress={scanProgress}
         onRowClick={setSelected}
+      />
+      <ScanToAlertDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        matches={results}
+        spec={lastScan}
       />
       <ScannerResultChartDialog
         match={selected}
