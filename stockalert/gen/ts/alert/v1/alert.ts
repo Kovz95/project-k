@@ -641,6 +641,38 @@ export interface EvaluateExchangeResponse {
   durationSeconds: number;
 }
 
+/** ─── Signal performance (forward-return outcomes) ─────────────────────────── */
+export interface GetSignalPerformanceRequest {
+  /** trading days after the trigger (e.g. 5) */
+  horizonDays: number;
+  /** window of triggers to aggregate (e.g. 90) */
+  lookbackDays: number;
+  /** number of per-alert rows to return */
+  topAlerts: number;
+}
+
+export interface SignalPerformanceAlert {
+  alertId: string;
+  alertName: string;
+  ticker: string;
+  count: number;
+  avgReturnPct: number;
+  winRatePct: number;
+}
+
+export interface GetSignalPerformanceResponse {
+  horizonDays: number;
+  lookbackDays: number;
+  /** triggers with a realized return in the window */
+  maturedCount: number;
+  avgReturnPct: number;
+  medianReturnPct: number;
+  winRatePct: number;
+  perAlert: SignalPerformanceAlert[];
+  /** outcomes computed/backfilled during this call */
+  computedNow: number;
+}
+
 function createBaseAlert(): Alert {
   return {
     alertId: "",
@@ -9496,6 +9528,479 @@ export const EvaluateExchangeResponse: MessageFns<EvaluateExchangeResponse> = {
   },
 };
 
+function createBaseGetSignalPerformanceRequest(): GetSignalPerformanceRequest {
+  return { horizonDays: 0, lookbackDays: 0, topAlerts: 0 };
+}
+
+export const GetSignalPerformanceRequest: MessageFns<GetSignalPerformanceRequest> = {
+  encode(message: GetSignalPerformanceRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.horizonDays !== 0) {
+      writer.uint32(8).int32(message.horizonDays);
+    }
+    if (message.lookbackDays !== 0) {
+      writer.uint32(16).int32(message.lookbackDays);
+    }
+    if (message.topAlerts !== 0) {
+      writer.uint32(24).int32(message.topAlerts);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetSignalPerformanceRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetSignalPerformanceRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.horizonDays = reader.int32();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.lookbackDays = reader.int32();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.topAlerts = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetSignalPerformanceRequest {
+    return {
+      horizonDays: isSet(object.horizonDays)
+        ? globalThis.Number(object.horizonDays)
+        : isSet(object.horizon_days)
+        ? globalThis.Number(object.horizon_days)
+        : 0,
+      lookbackDays: isSet(object.lookbackDays)
+        ? globalThis.Number(object.lookbackDays)
+        : isSet(object.lookback_days)
+        ? globalThis.Number(object.lookback_days)
+        : 0,
+      topAlerts: isSet(object.topAlerts)
+        ? globalThis.Number(object.topAlerts)
+        : isSet(object.top_alerts)
+        ? globalThis.Number(object.top_alerts)
+        : 0,
+    };
+  },
+
+  toJSON(message: GetSignalPerformanceRequest): unknown {
+    const obj: any = {};
+    if (message.horizonDays !== 0) {
+      obj.horizonDays = Math.round(message.horizonDays);
+    }
+    if (message.lookbackDays !== 0) {
+      obj.lookbackDays = Math.round(message.lookbackDays);
+    }
+    if (message.topAlerts !== 0) {
+      obj.topAlerts = Math.round(message.topAlerts);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetSignalPerformanceRequest>, I>>(base?: I): GetSignalPerformanceRequest {
+    return GetSignalPerformanceRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetSignalPerformanceRequest>, I>>(object: I): GetSignalPerformanceRequest {
+    const message = createBaseGetSignalPerformanceRequest();
+    message.horizonDays = object.horizonDays ?? 0;
+    message.lookbackDays = object.lookbackDays ?? 0;
+    message.topAlerts = object.topAlerts ?? 0;
+    return message;
+  },
+};
+
+function createBaseSignalPerformanceAlert(): SignalPerformanceAlert {
+  return { alertId: "", alertName: "", ticker: "", count: 0, avgReturnPct: 0, winRatePct: 0 };
+}
+
+export const SignalPerformanceAlert: MessageFns<SignalPerformanceAlert> = {
+  encode(message: SignalPerformanceAlert, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.alertId !== "") {
+      writer.uint32(10).string(message.alertId);
+    }
+    if (message.alertName !== "") {
+      writer.uint32(18).string(message.alertName);
+    }
+    if (message.ticker !== "") {
+      writer.uint32(26).string(message.ticker);
+    }
+    if (message.count !== 0) {
+      writer.uint32(32).int32(message.count);
+    }
+    if (message.avgReturnPct !== 0) {
+      writer.uint32(41).double(message.avgReturnPct);
+    }
+    if (message.winRatePct !== 0) {
+      writer.uint32(49).double(message.winRatePct);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SignalPerformanceAlert {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSignalPerformanceAlert();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.alertId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.alertName = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.count = reader.int32();
+          continue;
+        }
+        case 5: {
+          if (tag !== 41) {
+            break;
+          }
+
+          message.avgReturnPct = reader.double();
+          continue;
+        }
+        case 6: {
+          if (tag !== 49) {
+            break;
+          }
+
+          message.winRatePct = reader.double();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SignalPerformanceAlert {
+    return {
+      alertId: isSet(object.alertId)
+        ? globalThis.String(object.alertId)
+        : isSet(object.alert_id)
+        ? globalThis.String(object.alert_id)
+        : "",
+      alertName: isSet(object.alertName)
+        ? globalThis.String(object.alertName)
+        : isSet(object.alert_name)
+        ? globalThis.String(object.alert_name)
+        : "",
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      count: isSet(object.count) ? globalThis.Number(object.count) : 0,
+      avgReturnPct: isSet(object.avgReturnPct)
+        ? globalThis.Number(object.avgReturnPct)
+        : isSet(object.avg_return_pct)
+        ? globalThis.Number(object.avg_return_pct)
+        : 0,
+      winRatePct: isSet(object.winRatePct)
+        ? globalThis.Number(object.winRatePct)
+        : isSet(object.win_rate_pct)
+        ? globalThis.Number(object.win_rate_pct)
+        : 0,
+    };
+  },
+
+  toJSON(message: SignalPerformanceAlert): unknown {
+    const obj: any = {};
+    if (message.alertId !== "") {
+      obj.alertId = message.alertId;
+    }
+    if (message.alertName !== "") {
+      obj.alertName = message.alertName;
+    }
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.count !== 0) {
+      obj.count = Math.round(message.count);
+    }
+    if (message.avgReturnPct !== 0) {
+      obj.avgReturnPct = message.avgReturnPct;
+    }
+    if (message.winRatePct !== 0) {
+      obj.winRatePct = message.winRatePct;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SignalPerformanceAlert>, I>>(base?: I): SignalPerformanceAlert {
+    return SignalPerformanceAlert.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SignalPerformanceAlert>, I>>(object: I): SignalPerformanceAlert {
+    const message = createBaseSignalPerformanceAlert();
+    message.alertId = object.alertId ?? "";
+    message.alertName = object.alertName ?? "";
+    message.ticker = object.ticker ?? "";
+    message.count = object.count ?? 0;
+    message.avgReturnPct = object.avgReturnPct ?? 0;
+    message.winRatePct = object.winRatePct ?? 0;
+    return message;
+  },
+};
+
+function createBaseGetSignalPerformanceResponse(): GetSignalPerformanceResponse {
+  return {
+    horizonDays: 0,
+    lookbackDays: 0,
+    maturedCount: 0,
+    avgReturnPct: 0,
+    medianReturnPct: 0,
+    winRatePct: 0,
+    perAlert: [],
+    computedNow: 0,
+  };
+}
+
+export const GetSignalPerformanceResponse: MessageFns<GetSignalPerformanceResponse> = {
+  encode(message: GetSignalPerformanceResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.horizonDays !== 0) {
+      writer.uint32(8).int32(message.horizonDays);
+    }
+    if (message.lookbackDays !== 0) {
+      writer.uint32(16).int32(message.lookbackDays);
+    }
+    if (message.maturedCount !== 0) {
+      writer.uint32(24).int32(message.maturedCount);
+    }
+    if (message.avgReturnPct !== 0) {
+      writer.uint32(33).double(message.avgReturnPct);
+    }
+    if (message.medianReturnPct !== 0) {
+      writer.uint32(41).double(message.medianReturnPct);
+    }
+    if (message.winRatePct !== 0) {
+      writer.uint32(49).double(message.winRatePct);
+    }
+    for (const v of message.perAlert) {
+      SignalPerformanceAlert.encode(v!, writer.uint32(58).fork()).join();
+    }
+    if (message.computedNow !== 0) {
+      writer.uint32(64).int32(message.computedNow);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetSignalPerformanceResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetSignalPerformanceResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.horizonDays = reader.int32();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.lookbackDays = reader.int32();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.maturedCount = reader.int32();
+          continue;
+        }
+        case 4: {
+          if (tag !== 33) {
+            break;
+          }
+
+          message.avgReturnPct = reader.double();
+          continue;
+        }
+        case 5: {
+          if (tag !== 41) {
+            break;
+          }
+
+          message.medianReturnPct = reader.double();
+          continue;
+        }
+        case 6: {
+          if (tag !== 49) {
+            break;
+          }
+
+          message.winRatePct = reader.double();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.perAlert.push(SignalPerformanceAlert.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 8: {
+          if (tag !== 64) {
+            break;
+          }
+
+          message.computedNow = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetSignalPerformanceResponse {
+    return {
+      horizonDays: isSet(object.horizonDays)
+        ? globalThis.Number(object.horizonDays)
+        : isSet(object.horizon_days)
+        ? globalThis.Number(object.horizon_days)
+        : 0,
+      lookbackDays: isSet(object.lookbackDays)
+        ? globalThis.Number(object.lookbackDays)
+        : isSet(object.lookback_days)
+        ? globalThis.Number(object.lookback_days)
+        : 0,
+      maturedCount: isSet(object.maturedCount)
+        ? globalThis.Number(object.maturedCount)
+        : isSet(object.matured_count)
+        ? globalThis.Number(object.matured_count)
+        : 0,
+      avgReturnPct: isSet(object.avgReturnPct)
+        ? globalThis.Number(object.avgReturnPct)
+        : isSet(object.avg_return_pct)
+        ? globalThis.Number(object.avg_return_pct)
+        : 0,
+      medianReturnPct: isSet(object.medianReturnPct)
+        ? globalThis.Number(object.medianReturnPct)
+        : isSet(object.median_return_pct)
+        ? globalThis.Number(object.median_return_pct)
+        : 0,
+      winRatePct: isSet(object.winRatePct)
+        ? globalThis.Number(object.winRatePct)
+        : isSet(object.win_rate_pct)
+        ? globalThis.Number(object.win_rate_pct)
+        : 0,
+      perAlert: globalThis.Array.isArray(object?.perAlert)
+        ? object.perAlert.map((e: any) => SignalPerformanceAlert.fromJSON(e))
+        : globalThis.Array.isArray(object?.per_alert)
+        ? object.per_alert.map((e: any) => SignalPerformanceAlert.fromJSON(e))
+        : [],
+      computedNow: isSet(object.computedNow)
+        ? globalThis.Number(object.computedNow)
+        : isSet(object.computed_now)
+        ? globalThis.Number(object.computed_now)
+        : 0,
+    };
+  },
+
+  toJSON(message: GetSignalPerformanceResponse): unknown {
+    const obj: any = {};
+    if (message.horizonDays !== 0) {
+      obj.horizonDays = Math.round(message.horizonDays);
+    }
+    if (message.lookbackDays !== 0) {
+      obj.lookbackDays = Math.round(message.lookbackDays);
+    }
+    if (message.maturedCount !== 0) {
+      obj.maturedCount = Math.round(message.maturedCount);
+    }
+    if (message.avgReturnPct !== 0) {
+      obj.avgReturnPct = message.avgReturnPct;
+    }
+    if (message.medianReturnPct !== 0) {
+      obj.medianReturnPct = message.medianReturnPct;
+    }
+    if (message.winRatePct !== 0) {
+      obj.winRatePct = message.winRatePct;
+    }
+    if (message.perAlert?.length) {
+      obj.perAlert = message.perAlert.map((e) => SignalPerformanceAlert.toJSON(e));
+    }
+    if (message.computedNow !== 0) {
+      obj.computedNow = Math.round(message.computedNow);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetSignalPerformanceResponse>, I>>(base?: I): GetSignalPerformanceResponse {
+    return GetSignalPerformanceResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetSignalPerformanceResponse>, I>>(object: I): GetSignalPerformanceResponse {
+    const message = createBaseGetSignalPerformanceResponse();
+    message.horizonDays = object.horizonDays ?? 0;
+    message.lookbackDays = object.lookbackDays ?? 0;
+    message.maturedCount = object.maturedCount ?? 0;
+    message.avgReturnPct = object.avgReturnPct ?? 0;
+    message.medianReturnPct = object.medianReturnPct ?? 0;
+    message.winRatePct = object.winRatePct ?? 0;
+    message.perAlert = object.perAlert?.map((e) => SignalPerformanceAlert.fromPartial(e)) || [];
+    message.computedNow = object.computedNow ?? 0;
+    return message;
+  },
+};
+
 /** AlertService provides CRUD operations for stock alerts and audit logs. */
 export type AlertServiceDefinition = typeof AlertServiceDefinition;
 export const AlertServiceDefinition = {
@@ -9746,6 +10251,15 @@ export const AlertServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    /** Signal performance: realized forward-return outcomes for triggered alerts. */
+    getSignalPerformance: {
+      name: "GetSignalPerformance",
+      requestType: GetSignalPerformanceRequest,
+      requestStream: false,
+      responseType: GetSignalPerformanceResponse,
+      responseStream: false,
+      options: {},
+    },
   },
 } as const;
 
@@ -9871,6 +10385,11 @@ export interface AlertServiceImplementation<CallContextExt = {}> {
     request: EvaluateExchangeRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<EvaluateExchangeResponse>>;
+  /** Signal performance: realized forward-return outcomes for triggered alerts. */
+  getSignalPerformance(
+    request: GetSignalPerformanceRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<GetSignalPerformanceResponse>>;
 }
 
 export interface AlertServiceClient<CallOptionsExt = {}> {
@@ -9995,6 +10514,11 @@ export interface AlertServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<EvaluateExchangeRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<EvaluateExchangeResponse>;
+  /** Signal performance: realized forward-return outcomes for triggered alerts. */
+  getSignalPerformance(
+    request: DeepPartial<GetSignalPerformanceRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<GetSignalPerformanceResponse>;
 }
 
 type Builtin = Date | Function | Uint8Array | string | number | boolean | undefined;

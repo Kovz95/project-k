@@ -58,9 +58,8 @@ export function DashboardSignalPerformance() {
         </p>
       ) : !data || data.maturedCount === 0 ? (
         <div className="text-muted-foreground rounded-lg border py-8 text-center text-sm">
-          {data && data.triggersSampled > 0
-            ? `No triggers old enough to realize a ${horizon}-day return yet (or no price data for them).`
-            : "No triggers to evaluate."}
+          No triggers with a realized {horizon}-day return in the last{" "}
+          {data?.lookbackDays ?? 90} days yet.
         </div>
       ) : (
         <div className="rounded-lg border">
@@ -76,7 +75,7 @@ export function DashboardSignalPerformance() {
                   : "text-foreground"
               }
             />
-            <Stat label="Triggers scored" value={`${data.maturedCount}`} sub={`of ${data.triggersSampled} sampled`} />
+            <Stat label="Triggers scored" value={data.maturedCount.toLocaleString()} sub={`last ${data.lookbackDays}d`} />
           </div>
 
           {data.perAlert.length > 0 && (
@@ -100,9 +99,9 @@ export function DashboardSignalPerformance() {
           )}
 
           <p className="text-muted-foreground border-t px-4 py-2 text-[11px]">
-            Close on the trigger day vs {horizon} trading days later, from daily prices. Sample of the
-            most recent {data.triggersSampled} daily-scored triggers (last {data.lookbackDays} days). Not
-            trading advice — no costs, slippage, or position sizing.
+            Close on the trigger day vs {horizon} trading days later, from daily prices — every trigger
+            with price data in the last {data.lookbackDays} days. Not trading advice — no costs,
+            slippage, or position sizing.
           </p>
         </div>
       )}

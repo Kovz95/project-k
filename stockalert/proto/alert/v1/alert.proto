@@ -574,6 +574,33 @@ message EvaluateExchangeResponse {
   double duration_seconds = 6;
 }
 
+// ─── Signal performance (forward-return outcomes) ───────────────────────────
+message GetSignalPerformanceRequest {
+  int32 horizon_days = 1;   // trading days after the trigger (e.g. 5)
+  int32 lookback_days = 2;  // window of triggers to aggregate (e.g. 90)
+  int32 top_alerts = 3;     // number of per-alert rows to return
+}
+
+message SignalPerformanceAlert {
+  string alert_id = 1;
+  string alert_name = 2;
+  string ticker = 3;
+  int32 count = 4;
+  double avg_return_pct = 5;
+  double win_rate_pct = 6;
+}
+
+message GetSignalPerformanceResponse {
+  int32 horizon_days = 1;
+  int32 lookback_days = 2;
+  int32 matured_count = 3;     // triggers with a realized return in the window
+  double avg_return_pct = 4;
+  double median_return_pct = 5;
+  double win_rate_pct = 6;
+  repeated SignalPerformanceAlert per_alert = 7;
+  int32 computed_now = 8;      // outcomes computed/backfilled during this call
+}
+
 // AlertService provides CRUD operations for stock alerts and audit logs.
 service AlertService {
   rpc ListAlerts(ListAlertsRequest) returns (ListAlertsResponse);
@@ -614,4 +641,7 @@ service AlertService {
 
   // Synchronous evaluation: update prices, evaluate alerts, send Discord notifications
   rpc EvaluateExchange(EvaluateExchangeRequest) returns (EvaluateExchangeResponse);
+
+  // Signal performance: realized forward-return outcomes for triggered alerts.
+  rpc GetSignalPerformance(GetSignalPerformanceRequest) returns (GetSignalPerformanceResponse);
 }

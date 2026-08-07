@@ -49,6 +49,7 @@ const (
 	AlertService_ImportPortfolioCsv_FullMethodName        = "/stockalert.alert.v1.AlertService/ImportPortfolioCsv"
 	AlertService_RemovePairFromPortfolio_FullMethodName   = "/stockalert.alert.v1.AlertService/RemovePairFromPortfolio"
 	AlertService_EvaluateExchange_FullMethodName          = "/stockalert.alert.v1.AlertService/EvaluateExchange"
+	AlertService_GetSignalPerformance_FullMethodName      = "/stockalert.alert.v1.AlertService/GetSignalPerformance"
 )
 
 // AlertServiceClient is the client API for AlertService service.
@@ -91,6 +92,8 @@ type AlertServiceClient interface {
 	RemovePairFromPortfolio(ctx context.Context, in *RemovePairFromPortfolioRequest, opts ...grpc.CallOption) (*RemovePairFromPortfolioResponse, error)
 	// Synchronous evaluation: update prices, evaluate alerts, send Discord notifications
 	EvaluateExchange(ctx context.Context, in *EvaluateExchangeRequest, opts ...grpc.CallOption) (*EvaluateExchangeResponse, error)
+	// Signal performance: realized forward-return outcomes for triggered alerts.
+	GetSignalPerformance(ctx context.Context, in *GetSignalPerformanceRequest, opts ...grpc.CallOption) (*GetSignalPerformanceResponse, error)
 }
 
 type alertServiceClient struct {
@@ -410,6 +413,16 @@ func (c *alertServiceClient) EvaluateExchange(ctx context.Context, in *EvaluateE
 	return out, nil
 }
 
+func (c *alertServiceClient) GetSignalPerformance(ctx context.Context, in *GetSignalPerformanceRequest, opts ...grpc.CallOption) (*GetSignalPerformanceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSignalPerformanceResponse)
+	err := c.cc.Invoke(ctx, AlertService_GetSignalPerformance_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AlertServiceServer is the server API for AlertService service.
 // All implementations must embed UnimplementedAlertServiceServer
 // for forward compatibility.
@@ -450,6 +463,8 @@ type AlertServiceServer interface {
 	RemovePairFromPortfolio(context.Context, *RemovePairFromPortfolioRequest) (*RemovePairFromPortfolioResponse, error)
 	// Synchronous evaluation: update prices, evaluate alerts, send Discord notifications
 	EvaluateExchange(context.Context, *EvaluateExchangeRequest) (*EvaluateExchangeResponse, error)
+	// Signal performance: realized forward-return outcomes for triggered alerts.
+	GetSignalPerformance(context.Context, *GetSignalPerformanceRequest) (*GetSignalPerformanceResponse, error)
 	mustEmbedUnimplementedAlertServiceServer()
 }
 
@@ -549,6 +564,9 @@ func (UnimplementedAlertServiceServer) RemovePairFromPortfolio(context.Context, 
 }
 func (UnimplementedAlertServiceServer) EvaluateExchange(context.Context, *EvaluateExchangeRequest) (*EvaluateExchangeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method EvaluateExchange not implemented")
+}
+func (UnimplementedAlertServiceServer) GetSignalPerformance(context.Context, *GetSignalPerformanceRequest) (*GetSignalPerformanceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSignalPerformance not implemented")
 }
 func (UnimplementedAlertServiceServer) mustEmbedUnimplementedAlertServiceServer() {}
 func (UnimplementedAlertServiceServer) testEmbeddedByValue()                      {}
@@ -1104,6 +1122,24 @@ func _AlertService_EvaluateExchange_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AlertService_GetSignalPerformance_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSignalPerformanceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AlertServiceServer).GetSignalPerformance(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AlertService_GetSignalPerformance_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AlertServiceServer).GetSignalPerformance(ctx, req.(*GetSignalPerformanceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AlertService_ServiceDesc is the grpc.ServiceDesc for AlertService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1226,6 +1262,10 @@ var AlertService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "EvaluateExchange",
 			Handler:    _AlertService_EvaluateExchange_Handler,
+		},
+		{
+			MethodName: "GetSignalPerformance",
+			Handler:    _AlertService_GetSignalPerformance_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
