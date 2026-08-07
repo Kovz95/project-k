@@ -3,6 +3,7 @@ package alert
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"stockalert/expr"
@@ -60,6 +61,58 @@ func (e *Evaluator) EvaluateAlertDiag(
 		"ticker": ticker,
 	}
 
+	return e.exprEval.EvalConditionListDiag(data, condStrs, combinationLogic, ctx)
+}
+
+// timeframeSuffixRe matches a `_<tf>` cross-timeframe operand suffix.
+var timeframeSuffixRe = regexp.MustCompile(`(?i)_(daily|weekly|monthly|hourly)\b`)
+
+// ReferencedTimeframes returns the normalized timeframes (other than primaryTF)
+// that an alert's conditions reference via a `_<tf>` operand suffix, so the
+// checker can pre-warm and supply that data for cross-timeframe evaluation.
+// Over-detection is harmless (an unused timeframe is just loaded); a missed one
+// fails safe to NaN in the evaluator.
+func ReferencedTimeframes(conditions []byte, primaryTF string) []string {
+	condStrs, err := ExtractConditions(conditions)
+	if err != nil || len(condStrs) == 0 {
+		return nil
+	}
+	primary := NormalizeTimeframe(primaryTF)
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range condStrs {
+		for _, m := range timeframeSuffixRe.FindAllStringSubmatch(s, -1) {
+			tf := NormalizeTimeframe(m[1])
+			if tf != primary && !seen[tf] {
+				seen[tf] = true
+				out = append(out, tf)
+			}
+		}
+	}
+	return out
+}
+
+// EvaluateAlertDiagCrossTF is EvaluateAlertDiag with cross-timeframe data. The
+// tfData map (normalized timeframe → OHLCV with Dates, including the primary)
+// lets `_<tf>`-suffixed operands resolve against other timeframes.
+func (e *Evaluator) EvaluateAlertDiagCrossTF(
+	data *indicator.OHLCV,
+	conditions []byte,
+	combinationLogic string,
+	ticker string,
+	tfData map[string]*indicator.OHLCV,
+) (bool, []string, error) {
+	condStrs, err := ExtractConditions(conditions)
+	if err != nil {
+		return false, nil, fmt.Errorf("extract conditions: %w", err)
+	}
+	if len(condStrs) == 0 {
+		return false, nil, nil
+	}
+	ctx := map[string]interface{}{"ticker": ticker}
+	if len(tfData) > 0 {
+		ctx[expr.CrossTimeframeDataKey] = tfData
+	}
 	return e.exprEval.EvalConditionListDiag(data, condStrs, combinationLogic, ctx)
 }
 

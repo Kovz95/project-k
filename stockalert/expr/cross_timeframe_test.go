@@ -117,7 +117,7 @@ func TestAlignSeriesEmpty(t *testing.T) {
 // ─── End-to-end evaluation ──────────────────────────────────────────────────
 
 func crossTFCtx(m map[string]*indicator.OHLCV) map[string]interface{} {
-	return map[string]interface{}{crossTimeframeDataKey: m}
+	return map[string]interface{}{CrossTimeframeDataKey: m}
 }
 
 func TestEvalCrossTimeframeColumn(t *testing.T) {

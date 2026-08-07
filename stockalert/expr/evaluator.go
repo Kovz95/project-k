@@ -283,7 +283,7 @@ func timeframeData(ctx map[string]interface{}, tf string) *indicator.OHLCV {
 	if ctx == nil {
 		return nil
 	}
-	m, ok := ctx[crossTimeframeDataKey].(map[string]*indicator.OHLCV)
+	m, ok := ctx[CrossTimeframeDataKey].(map[string]*indicator.OHLCV)
 	if !ok {
 		return nil
 	}
@@ -342,12 +342,12 @@ func resolveIndicatorName(name string) string {
 	return name
 }
 
-// crossTimeframeDataKey is the ctx key holding a map[normalizedTimeframe]*OHLCV
+// CrossTimeframeDataKey is the ctx key holding a map[normalizedTimeframe]*OHLCV
 // used to resolve cross-timeframe operands (e.g. `sma(50)_weekly`). The alert
 // checker populates it — with Dates — for alerts whose conditions reference a
 // `_<tf>` suffix, and should include the primary timeframe too so a suffix that
 // matches the primary resolves to an identity alignment.
-const crossTimeframeDataKey = "_timeframe_data"
+const CrossTimeframeDataKey = "_timeframe_data"
 
 // computeSeries computes the indicator or column series for an operand.
 func (e *Evaluator) computeSeries(data *indicator.OHLCV, op *Operand, ctx map[string]interface{}) ([]float64, error) {

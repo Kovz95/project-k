@@ -293,6 +293,18 @@ func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timefram
 	// Build a map of secondary-TF → set of tickers that need it.
 	secondaryByTF := make(map[string]map[string]bool)
 	for _, a := range alerts {
+		// Cross-timeframe (Feature A): pre-warm timeframes referenced via a
+		// `_<tf>` operand suffix in the conditions.
+		for _, tf := range ReferencedTimeframes(a.Conditions, normalizedTF) {
+			if secondaryByTF[tf] == nil {
+				secondaryByTF[tf] = make(map[string]bool)
+			}
+			for _, t := range alertTickers(a) {
+				if t != "" {
+					secondaryByTF[tf][t] = true
+				}
+			}
+		}
 		if !HasMixedTimeframeGroups(a.MixedTimeframeParams) {
 			continue
 		}
@@ -508,7 +520,23 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		audit.CacheHit = true
 
 		combinationLogic := textStr(alert.CombinationLogic)
-		triggered, diags, err = ch.evaluator.EvaluateAlertDiag(data, alert.Conditions, combinationLogic, ticker)
+		// Cross-timeframe conditions (e.g. `Close[-1] > sma(50)_weekly[-1]`) need
+		// the referenced timeframes' data too. Only alerts that use a `_<tf>`
+		// suffix take this path; everything else evaluates exactly as before.
+		refTFs := ReferencedTimeframes(alert.Conditions, normalizedTF)
+		if len(refTFs) > 0 {
+			tfData := map[string]*indicator.OHLCV{normalizedTF: data}
+			for _, tf := range refTFs {
+				if d, ok := ch.cache.Get(ticker, tf); ok && d != nil && d.Len() > 0 {
+					tfData[tf] = d
+				}
+			}
+			triggered, diags, err = ch.evaluator.EvaluateAlertDiagCrossTF(
+				data, alert.Conditions, combinationLogic, ticker, tfData)
+		} else {
+			triggered, diags, err = ch.evaluator.EvaluateAlertDiag(
+				data, alert.Conditions, combinationLogic, ticker)
+		}
 	}
 
 	audit.ConditionsEvaluated = true
@@ -634,6 +662,16 @@ func (ch *Checker) flushTriggers(ctx context.Context) error {
 
 // --- Cache population helpers ---
 
+// formatBarDate renders a bar's timestamp in a uniform, lexicographically
+// chronological form so cross-timeframe alignment can compare dates across
+// timeframes (see expr.alignSeries).
+func formatBarDate(t time.Time, valid bool) string {
+	if !valid {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02 15:04:05")
+}
+
 func (ch *Checker) cacheDailyRows(rows []db.GetDailyPricesBatchRow, tf string) {
 	grouped := make(map[string][]db.GetDailyPricesBatchRow)
 	for _, r := range rows {
@@ -646,6 +684,7 @@ func (ch *Checker) cacheDailyRows(rows []db.GetDailyPricesBatchRow, tf string) {
 			Low:    make([]float64, len(rowGroup)),
 			Close:  make([]float64, len(rowGroup)),
 			Volume: make([]float64, len(rowGroup)),
+			Dates:  make([]string, len(rowGroup)),
 		}
 		for i, r := range rowGroup {
 			ohlcv.Open[i] = r.Open.Float64
@@ -653,6 +692,7 @@ func (ch *Checker) cacheDailyRows(rows []db.GetDailyPricesBatchRow, tf string) {
 			ohlcv.Low[i] = r.Low.Float64
 			ohlcv.Close[i] = r.Close
 			ohlcv.Volume[i] = float64(r.Volume.Int64)
+			ohlcv.Dates[i] = formatBarDate(r.Date.Time, r.Date.Valid)
 		}
 		ch.cache.Set(ticker, tf, ohlcv)
 	}
@@ -670,6 +710,7 @@ func (ch *Checker) cacheHourlyRows(rows []db.GetHourlyPricesBatchRow, tf string)
 			Low:    make([]float64, len(rowGroup)),
 			Close:  make([]float64, len(rowGroup)),
 			Volume: make([]float64, len(rowGroup)),
+			Dates:  make([]string, len(rowGroup)),
 		}
 		for i, r := range rowGroup {
 			ohlcv.Open[i] = r.Open.Float64
@@ -677,6 +718,7 @@ func (ch *Checker) cacheHourlyRows(rows []db.GetHourlyPricesBatchRow, tf string)
 			ohlcv.Low[i] = r.Low.Float64
 			ohlcv.Close[i] = r.Close
 			ohlcv.Volume[i] = float64(r.Volume.Int64)
+			ohlcv.Dates[i] = formatBarDate(r.Datetime.Time, r.Datetime.Valid)
 		}
 		ch.cache.Set(ticker, tf, ohlcv)
 	}
@@ -694,6 +736,7 @@ func (ch *Checker) cacheWeeklyRows(rows []db.GetWeeklyPricesBatchRow, tf string)
 			Low:    make([]float64, len(rowGroup)),
 			Close:  make([]float64, len(rowGroup)),
 			Volume: make([]float64, len(rowGroup)),
+			Dates:  make([]string, len(rowGroup)),
 		}
 		for i, r := range rowGroup {
 			ohlcv.Open[i] = r.Open.Float64
@@ -701,6 +744,7 @@ func (ch *Checker) cacheWeeklyRows(rows []db.GetWeeklyPricesBatchRow, tf string)
 			ohlcv.Low[i] = r.Low.Float64
 			ohlcv.Close[i] = r.Close
 			ohlcv.Volume[i] = float64(r.Volume.Int64)
+			ohlcv.Dates[i] = formatBarDate(r.WeekEnding.Time, r.WeekEnding.Valid)
 		}
 		ch.cache.Set(ticker, tf, ohlcv)
 	}
@@ -718,6 +762,7 @@ func (ch *Checker) cacheMonthlyRows(rows []db.GetMonthlyPricesBatchRow, tf strin
 			Low:    make([]float64, len(rowGroup)),
 			Close:  make([]float64, len(rowGroup)),
 			Volume: make([]float64, len(rowGroup)),
+			Dates:  make([]string, len(rowGroup)),
 		}
 		for i, r := range rowGroup {
 			ohlcv.Open[i] = r.Open.Float64
@@ -725,6 +770,7 @@ func (ch *Checker) cacheMonthlyRows(rows []db.GetMonthlyPricesBatchRow, tf strin
 			ohlcv.Low[i] = r.Low.Float64
 			ohlcv.Close[i] = r.Close
 			ohlcv.Volume[i] = float64(r.Volume.Int64)
+			ohlcv.Dates[i] = formatBarDate(r.MonthEnding.Time, r.MonthEnding.Valid)
 		}
 		ch.cache.Set(ticker, tf, ohlcv)
 	}

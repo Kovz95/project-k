@@ -48,7 +48,8 @@ export type ConditionCategory =
   | "cmo"
   | "momentum"
   | "aroon"
-  | "zscore";
+  | "zscore"
+  | "cross_timeframe";
 
 export type PriceConditionType = "price_above" | "price_below" | "price_equals";
 export type MAConditionType =
@@ -408,6 +409,15 @@ export type AroonConditionType =
   | "aroon_level";
 
 export type ConditionParams = {
+  // Cross-timeframe comparison (Feature A): left/right operands each on their
+  // own timeframe, e.g. Close[-1] > sma(50)_weekly[-1].
+  ctfLeftIndicator?: string; // "Close" | "RSI" | "SMA" | ...
+  ctfLeftPeriod?: number;
+  ctfLeftTimeframe?: string; // "primary" | "daily" | "weekly" | "monthly" | "hourly"
+  ctfRightIndicator?: string;
+  ctfRightPeriod?: number;
+  ctfRightTimeframe?: string;
+  ctfOperator?: string;
   // Price
   priceValue?: number;
   priceValue2?: number; // upper bound for price_between
@@ -703,6 +713,49 @@ function sourceInputArg(params: ConditionParams): string {
   return src !== "Close" ? `, input=${maSourceRef(src, params)}` : "";
 }
 
+/** Indicators selectable per side of a cross-timeframe comparison. */
+export const CROSS_TF_INDICATORS = [
+  "Close", "Open", "High", "Low", "Volume", "RSI", "SMA", "EMA", "WMA", "HMA", "ROC", "ATR",
+] as const;
+
+/** Timeframe choices for a cross-timeframe operand ("primary" = no suffix). */
+export const CROSS_TF_TIMEFRAMES = [
+  { value: "primary", label: "Primary (alert timeframe)" },
+  { value: "daily", label: "Daily" },
+  { value: "weekly", label: "Weekly" },
+  { value: "monthly", label: "Monthly" },
+  { value: "hourly", label: "Hourly" },
+] as const;
+
+/** Which cross-timeframe indicators take a period parameter. */
+export function crossTfNeedsPeriod(indicator: string): boolean {
+  return ["RSI", "SMA", "EMA", "WMA", "HMA", "ROC", "ATR"].includes(indicator);
+}
+
+/**
+ * A cross-timeframe operand: an indicator/column call with an optional `_<tf>`
+ * suffix ("primary" adds no suffix). e.g. ("SMA", 50, "weekly") → sma(50)_weekly.
+ */
+function buildTfOperand(
+  indicator: string,
+  period: number | undefined,
+  timeframe?: string
+): string {
+  let base: string;
+  switch (indicator) {
+    case "RSI": base = `rsi(${period ?? 14})`; break;
+    case "SMA": base = `sma(${period ?? 50})`; break;
+    case "EMA": base = `ema(${period ?? 50})`; break;
+    case "WMA": base = `wma(${period ?? 50})`; break;
+    case "HMA": base = `hma(${period ?? 50})`; break;
+    case "ROC": base = `roc(${period ?? 10})`; break;
+    case "ATR": base = `atr(${period ?? 14})`; break;
+    default: base = indicator; // Close / Open / High / Low / Volume
+  }
+  const suffix = timeframe && timeframe !== "primary" ? `_${timeframe}` : "";
+  return base + suffix;
+}
+
 /**
  * Wrap every indicator/column operand in an expression with
  * `zscore(operand, lookback=L)`, preserving its `[-k]` bar specifier. Numeric
@@ -973,6 +1026,22 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
       if (type === "volume_spike" && params.volumeMultiplier != null)
         return `volume_spike: ${params.volumeMultiplier}x`;
       break;
+    case "cross_timeframe": {
+      // Compare two operands, each on its own timeframe, e.g.
+      // Close[-1] > sma(50)_weekly[-1]. A "primary" timeframe adds no suffix.
+      const left = buildTfOperand(
+        params.ctfLeftIndicator ?? "Close",
+        params.ctfLeftPeriod,
+        params.ctfLeftTimeframe
+      );
+      const right = buildTfOperand(
+        params.ctfRightIndicator ?? "SMA",
+        params.ctfRightPeriod,
+        params.ctfRightTimeframe
+      );
+      const op = params.ctfOperator ?? ">";
+      return `${left}[-1] ${op} ${right}[-1]`;
+    }
     case "zscore": {
       // Standalone rolling z-score of an inner source (RSI by default), compared
       // to a level in standard-deviation units, e.g.
@@ -2051,7 +2120,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "auto_trendline",
     "kalman", "vwap", "keltner", "trix", "ppo", "ult_osc", "cmf", "chaikin_osc",
     "vortex", "choppiness", "fisher", "connors_rsi",
-    "adx", "stochastic", "mfi", "cmo", "momentum", "aroon", "zscore",
+    "adx", "stochastic", "mfi", "cmo", "momentum", "aroon", "zscore", "cross_timeframe",
   ];
   if (presetCategories.includes(entry.category)) {
     const expr = conditionEntryToExpression(entry);
