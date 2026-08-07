@@ -1,5 +1,6 @@
 import { DashboardSectionCards } from "@/components/dashboard-section-cards";
 import { AlertActivityChart } from "@/components/alert-activity-chart";
+import { DashboardRecentTriggers } from "@/components/dashboard-recent-triggers";
 import { DashboardActiveAlerts } from "@/components/dashboard-active-alerts";
 
 export default function Page() {
@@ -10,6 +11,7 @@ export default function Page() {
         <div className="px-4 lg:px-6">
           <AlertActivityChart />
         </div>
+        <DashboardRecentTriggers />
         <DashboardActiveAlerts />
       </div>
     </div>
