@@ -28,7 +28,6 @@ import {
 } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import {
   Combobox,
@@ -51,6 +50,7 @@ import { AlertEtfFilters } from "./AlertEtfFilters";
 import { ConditionBuilder } from "./ConditionBuilder";
 import { ConditionRow } from "./ConditionRow";
 import { GroupedConditionsBuilder } from "./GroupedConditionsBuilder";
+import { SymbolListPicker } from "@/components/symbol-list-picker";
 import {
   buildConditionsStruct,
   buildMixedTimeframeParams,
@@ -582,12 +582,10 @@ function TickerControls() {
               </div>
               {bulkMode && (
                 <FieldContent className="mt-2">
-                  <Textarea
-                    placeholder="AAPL, MSFT, GOOGL"
+                  <SymbolListPicker
                     value={bulkTickersText}
-                    onChange={(e) => setBulkTickersText(e.target.value)}
-                    rows={3}
-                    className="font-mono text-sm"
+                    onChange={setBulkTickersText}
+                    countLabel="→ one alert each"
                   />
                 </FieldContent>
               )}

@@ -141,10 +141,9 @@ const ScannerSidebar = React.memo(function ScannerSidebar({
   );
 });
 
-/** Scan mode: single symbols vs ratio pairs. Pairs come from a ticker group
- * (every unordered pairwise ratio, mirroring Add Alerts) or a portfolio's saved
- * pairs. The ticker group can be filled from the current filtered universe. */
-function ScannerModeSection({
+/** Scan setup: the primary knobs (scan mode, universe/pairs source, timeframe,
+ * lookback) in one row, then the source-specific symbol/pair input below. */
+function ScannerScanSetup({
   metadata,
   portfolioOptions,
 }: {
@@ -155,10 +154,16 @@ function ScannerModeSection({
   const setPairMode = useSetAtom(scannerPairModeAtom);
   const pairSource = useAtomValue(scannerPairSourceAtom);
   const setPairSource = useSetAtom(scannerPairSourceAtom);
-  const groupText = useAtomValue(scannerRatioGroupTickersAtom);
-  const setGroupText = useSetAtom(scannerRatioGroupTickersAtom);
   const universeSource = useAtomValue(scannerUniverseSourceAtom);
   const setUniverseSource = useSetAtom(scannerUniverseSourceAtom);
+  const groupText = useAtomValue(scannerRatioGroupTickersAtom);
+  const setGroupText = useSetAtom(scannerRatioGroupTickersAtom);
+  const timeframe = useAtomValue(scannerTimeframeAtom);
+  const setTimeframe = useSetAtom(scannerTimeframeAtom);
+  const lookbackInput = useAtomValue(scannerLookbackInputAtom);
+  const setLookbackInput = useSetAtom(scannerLookbackInputAtom);
+  const lookbackDays = useAtomValue(scannerLookbackDaysAtom);
+  const setLookbackDays = useSetAtom(scannerLookbackDaysAtom);
   const filters = useAtomValue(scannerFiltersAtom);
   const portfolioId = useAtomValue(scannerPortfolioIdAtom);
 
@@ -181,15 +186,16 @@ function ScannerModeSection({
     return rows.map((r) => r.symbol);
   }, [metadata, filters, portfolioId, selectedPortfolio]);
 
+  const field = "flex flex-col gap-1.5";
+
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-4">
-        <div className="space-y-2">
+    <div className="space-y-4 rounded-lg border bg-card p-4">
+      <h3 className="font-semibold">Scan setup</h3>
+
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+        <div className={field}>
           <Label className="text-xs">Scan mode</Label>
-          <Select
-            value={pairMode ? "pairs" : "symbols"}
-            onValueChange={(v) => setPairMode(v === "pairs")}
-          >
+          <Select value={pairMode ? "pairs" : "symbols"} onValueChange={(v) => setPairMode(v === "pairs")}>
             <SelectTrigger className="h-8 w-40">
               <SelectValue />
             </SelectTrigger>
@@ -199,26 +205,10 @@ function ScannerModeSection({
             </SelectContent>
           </Select>
         </div>
-        {!pairMode && (
-          <div className="space-y-2">
-            <Label className="text-xs">Universe</Label>
-            <Select
-              value={universeSource}
-              onValueChange={(v) => setUniverseSource(v as ScannerUniverseSource)}
-            >
-              <SelectTrigger className="h-8 w-48">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="filters">Filters &amp; portfolio</SelectItem>
-                <SelectItem value="symbols">Specific symbols</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-        {pairMode && (
-          <div className="space-y-2">
-            <Label className="text-xs">Pairs from</Label>
+
+        <div className={field}>
+          <Label className="text-xs">{pairMode ? "Pairs from" : "Universe"}</Label>
+          {pairMode ? (
             <Select value={pairSource} onValueChange={(v) => setPairSource(v as ScannerPairSource)}>
               <SelectTrigger className="h-8 w-48">
                 <SelectValue />
@@ -228,9 +218,59 @@ function ScannerModeSection({
                 <SelectItem value="portfolio">Portfolio pairs</SelectItem>
               </SelectContent>
             </Select>
-          </div>
-        )}
+          ) : (
+            <Select value={universeSource} onValueChange={(v) => setUniverseSource(v as ScannerUniverseSource)}>
+              <SelectTrigger className="h-8 w-48">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="filters">Filters &amp; portfolio</SelectItem>
+                <SelectItem value="symbols">Specific symbols</SelectItem>
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+
+        <div className={field}>
+          <Label className="text-xs">Timeframe</Label>
+          <Select value={timeframe} onValueChange={(v) => setTimeframe(v as ScannerTimeframe)}>
+            <SelectTrigger className="h-8 w-32">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="1h">Hourly</SelectItem>
+              <SelectItem value="1d">Daily</SelectItem>
+              <SelectItem value="1wk">Weekly</SelectItem>
+              <SelectItem value="1mo">Monthly</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className={field}>
+          <Label className="text-xs">Lookback bars</Label>
+          <Input
+            type="number"
+            min={0}
+            max={250}
+            className="h-8 w-24"
+            value={lookbackInput}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setLookbackInput(raw);
+              const num = raw === "" ? 0 : Number(raw);
+              if (!Number.isNaN(num)) {
+                setLookbackDays(Math.max(0, Math.min(250, num)));
+              }
+            }}
+            onBlur={() => setLookbackInput(String(lookbackDays))}
+          />
+        </div>
       </div>
+
+      <p className="text-xs text-muted-foreground">
+        Lookback = number of bars of the selected timeframe to scan (0 = latest bar only; e.g. 10
+        weekly bars = the last 10 weeks).
+      </p>
 
       {!pairMode && universeSource === "symbols" && <ScannerSymbolPicker />}
 
@@ -277,55 +317,6 @@ function ScannerModeSection({
             : "Select a portfolio (in the sidebar) that has saved pairs, or switch the source to Ticker group."}
         </p>
       )}
-    </div>
-  );
-}
-
-/** Timeframe and lookback: subscribe to atoms only. */
-function ScannerTimeframeAndLookback() {
-  const timeframe = useAtomValue(scannerTimeframeAtom);
-  const setTimeframe = useSetAtom(scannerTimeframeAtom);
-  const lookbackInput = useAtomValue(scannerLookbackInputAtom);
-  const setLookbackInput = useSetAtom(scannerLookbackInputAtom);
-  const lookbackDays = useAtomValue(scannerLookbackDaysAtom);
-  const setLookbackDays = useSetAtom(scannerLookbackDaysAtom);
-
-  return (
-    <div className="flex flex-wrap items-end gap-4">
-      <div className="space-y-2">
-        <Label className="text-xs">Timeframe</Label>
-        <Select value={timeframe} onValueChange={(v) => setTimeframe(v as ScannerTimeframe)}>
-          <SelectTrigger className="h-8 w-32">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="1h">Hourly</SelectItem>
-            <SelectItem value="1d">Daily</SelectItem>
-            <SelectItem value="1wk">Weekly</SelectItem>
-            <SelectItem value="1mo">Monthly</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-      <div className="space-y-2">
-        <Label className="text-xs">Lookback bars</Label>
-        <Input
-          type="number"
-          min={0}
-          max={250}
-          className="h-7 w-24"
-          value={lookbackInput}
-          onChange={(e) => {
-            const raw = e.target.value;
-            setLookbackInput(raw);
-            const num = raw === "" ? 0 : Number(raw);
-            if (!Number.isNaN(num)) {
-              setLookbackDays(Math.max(0, Math.min(250, num)));
-            }
-          }}
-          onBlur={() => setLookbackInput(String(lookbackDays))}
-        />
-        <p className="text-xs text-muted-foreground">Number of bars of the selected timeframe (e.g. 10 weekly bars = 10 weeks).</p>
-      </div>
     </div>
   );
 }
@@ -841,8 +832,7 @@ function ScannerMain({
 }) {
   return (
     <main className="space-y-6">
-      <ScannerModeSection metadata={metadata} portfolioOptions={portfolioOptions} />
-      <ScannerTimeframeAndLookback />
+      <ScannerScanSetup metadata={metadata} portfolioOptions={portfolioOptions} />
       <ScannerConditionSection />
       <RunScanSection metadata={metadata} portfolioOptions={portfolioOptions} />
       <ScannerResultsSection />
