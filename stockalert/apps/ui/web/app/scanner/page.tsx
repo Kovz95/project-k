@@ -6,6 +6,7 @@ import { useFullStockMetadata } from "@/lib/hooks/useStockDatabase";
 import { usePortfolios } from "@/lib/hooks/useAlertHistory";
 import { runScan } from "@/actions/scanner-actions";
 import { conditionEntryToExpression } from "@/app/alerts/add/_components/types";
+import { parseGroupTickers, unorderedPairs } from "@/app/alerts/add/_components/AlertTickerSection";
 import type { ScanMatch } from "../../../../../gen/ts/price/v1/price";
 import {
   ScannerFilters,
@@ -19,6 +20,7 @@ import {
 import { applyStockDatabaseFilters } from "@/app/database/stock/_components";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
   AlertDialog,
@@ -49,6 +51,8 @@ import {
   scannerTimeframeGroupsAtom,
   scannerInterGroupLogicAtom,
   scannerPairModeAtom,
+  scannerPairSourceAtom,
+  scannerRatioGroupTickersAtom,
   scannerTimeframeAtom,
   scannerLastScanAtom,
   scannerLookbackDaysAtom,
@@ -63,6 +67,7 @@ import {
   LEGACY_SCANNER_PRESETS_KEY,
   type SavedPreset,
   type ScannerTimeframe,
+  type ScannerPairSource,
 } from "@/lib/store/scanner";
 import {
   useScannerPresets,
@@ -132,20 +137,46 @@ const ScannerSidebar = React.memo(function ScannerSidebar({
   );
 });
 
-/** Scan mode: single symbols vs ratio pairs (sourced from the selected portfolio). */
-function ScannerModeSection({ portfolioOptions }: { portfolioOptions: PortfolioOption[] }) {
+/** Scan mode: single symbols vs ratio pairs. Pairs come from a ticker group
+ * (every unordered pairwise ratio, mirroring Add Alerts) or a portfolio's saved
+ * pairs. The ticker group can be filled from the current filtered universe. */
+function ScannerModeSection({
+  metadata,
+  portfolioOptions,
+}: {
+  metadata: import("@/actions/stock-database-actions").FullStockMetadataRow[];
+  portfolioOptions: PortfolioOption[];
+}) {
   const pairMode = useAtomValue(scannerPairModeAtom);
   const setPairMode = useSetAtom(scannerPairModeAtom);
+  const pairSource = useAtomValue(scannerPairSourceAtom);
+  const setPairSource = useSetAtom(scannerPairSourceAtom);
+  const groupText = useAtomValue(scannerRatioGroupTickersAtom);
+  const setGroupText = useSetAtom(scannerRatioGroupTickersAtom);
+  const filters = useAtomValue(scannerFiltersAtom);
   const portfolioId = useAtomValue(scannerPortfolioIdAtom);
 
   const selectedPortfolio =
     portfolioId === "All"
       ? undefined
       : portfolioOptions.find((p) => p.portfolioId === portfolioId);
-  const pairCount = selectedPortfolio?.pairs.length ?? 0;
+  const portfolioPairCount = selectedPortfolio?.pairs.length ?? 0;
+
+  const groupTickers = React.useMemo(() => parseGroupTickers(groupText), [groupText]);
+  const groupPairCount = (groupTickers.length * (groupTickers.length - 1)) / 2;
+  const overCap = groupPairCount > MAX_TICKERS;
+
+  const filteredSymbols = React.useMemo(() => {
+    let rows = applyStockDatabaseFilters(metadata, filters);
+    if (portfolioId !== "All" && selectedPortfolio) {
+      const set = new Set(selectedPortfolio.tickers);
+      rows = rows.filter((r) => set.has(r.symbol));
+    }
+    return rows.map((r) => r.symbol);
+  }, [metadata, filters, portfolioId, selectedPortfolio]);
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-4">
         <div className="space-y-2">
           <Label className="text-xs">Scan mode</Label>
@@ -162,14 +193,63 @@ function ScannerModeSection({ portfolioOptions }: { portfolioOptions: PortfolioO
             </SelectContent>
           </Select>
         </div>
+        {pairMode && (
+          <div className="space-y-2">
+            <Label className="text-xs">Pairs from</Label>
+            <Select value={pairSource} onValueChange={(v) => setPairSource(v as ScannerPairSource)}>
+              <SelectTrigger className="h-8 w-48">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="group">Ticker group</SelectItem>
+                <SelectItem value="portfolio">Portfolio pairs</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        )}
       </div>
-      {pairMode && (
+
+      {pairMode && pairSource === "group" && (
+        <div className="space-y-2 rounded-md border bg-muted/20 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Label className="text-xs">Tickers (scans every pairwise ratio)</Label>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setGroupText(filteredSymbols.join(", "))}
+              disabled={filteredSymbols.length === 0}
+            >
+              Fill from filtered symbols ({filteredSymbols.length.toLocaleString()})
+            </Button>
+          </div>
+          <Textarea
+            className="h-24 font-mono text-xs"
+            placeholder="AAPL, MSFT, GOOGL — comma, space, or newline separated"
+            value={groupText}
+            onChange={(e) => setGroupText(e.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">
+            {groupTickers.length} ticker{groupTickers.length === 1 ? "" : "s"} →{" "}
+            {groupPairCount.toLocaleString()} ratio pair{groupPairCount === 1 ? "" : "s"} (every
+            unordered combination). Conditions evaluate against each ticker1 ÷ ticker2 series.
+          </p>
+          {overCap && (
+            <p className="text-xs text-amber-600 dark:text-amber-400">
+              That&apos;s more than the {MAX_TICKERS.toLocaleString()}-pair scan cap — only the
+              first {MAX_TICKERS.toLocaleString()} pairs will be scanned. Narrow the list.
+            </p>
+          )}
+        </div>
+      )}
+
+      {pairMode && pairSource === "portfolio" && (
         <p className="text-xs text-muted-foreground">
           {selectedPortfolio
-            ? pairCount > 0
-              ? `Scanning ${pairCount} ratio pair${pairCount === 1 ? "" : "s"} (ticker1 ÷ ticker2) from "${selectedPortfolio.name}". Conditions evaluate against each ratio series; universe filters are ignored.`
-              : `"${selectedPortfolio.name}" has no saved pairs. Add pairs on the Portfolios page, or pick a portfolio that has some.`
-            : "Select a portfolio (in the sidebar) that has saved pairs — pair scanning runs over that portfolio's pairs."}
+            ? portfolioPairCount > 0
+              ? `Scanning ${portfolioPairCount} ratio pair${portfolioPairCount === 1 ? "" : "s"} (ticker1 ÷ ticker2) from "${selectedPortfolio.name}".`
+              : `"${selectedPortfolio.name}" has no saved pairs. Add pairs on the Portfolios page, or switch the source to Ticker group.`
+            : "Select a portfolio (in the sidebar) that has saved pairs, or switch the source to Ticker group."}
         </p>
       )}
     </div>
@@ -236,6 +316,8 @@ function RunScanSection({
   const filters = useAtomValue(scannerFiltersAtom);
   const portfolioId = useAtomValue(scannerPortfolioIdAtom);
   const pairMode = useAtomValue(scannerPairModeAtom);
+  const pairSource = useAtomValue(scannerPairSourceAtom);
+  const groupText = useAtomValue(scannerRatioGroupTickersAtom);
   const conditions = useAtomValue(scannerConditionsAtom);
   const combinationLogic = useAtomValue(scannerCombinationLogicAtom);
   const enableMixedTimeframe = useAtomValue(scannerEnableMixedTimeframeAtom);
@@ -270,10 +352,16 @@ function RunScanSection({
   }, [metadata, filters, portfolioId, portfolioOptions]);
 
   const pairsForScan = React.useMemo(() => {
-    if (!pairMode || portfolioId === "All") return [];
+    if (!pairMode) return [];
+    if (pairSource === "group") {
+      return unorderedPairs(parseGroupTickers(groupText))
+        .map(([ticker1, ticker2]) => ({ ticker1, ticker2 }))
+        .slice(0, MAX_TICKERS);
+    }
+    if (portfolioId === "All") return [];
     const p = portfolioOptions.find((o) => o.portfolioId === portfolioId);
     return (p?.pairs ?? []).slice(0, MAX_TICKERS);
-  }, [pairMode, portfolioId, portfolioOptions]);
+  }, [pairMode, pairSource, groupText, portfolioId, portfolioOptions]);
 
   const workCount = pairMode ? pairsForScan.length : filteredSymbolsForScan.length;
 
@@ -298,7 +386,9 @@ function RunScanSection({
     }
 
     if (pairMode && pairsForScan.length === 0) {
-      setScanError("Select a portfolio that has saved pairs to run a pair scan.");
+      setScanError(
+        "Add tickers for a ratio group (2+), or select a portfolio with saved pairs, to run a pair scan."
+      );
       return;
     }
 
@@ -508,6 +598,12 @@ function ScannerPresetSection() {
   const setPortfolioId = useSetAtom(scannerPortfolioIdAtom);
   const setLookbackDays = useSetAtom(scannerLookbackDaysAtom);
   const setLookbackInput = useSetAtom(scannerLookbackInputAtom);
+  const pairMode = useAtomValue(scannerPairModeAtom);
+  const pairSource = useAtomValue(scannerPairSourceAtom);
+  const ratioGroupTickers = useAtomValue(scannerRatioGroupTickersAtom);
+  const setPairMode = useSetAtom(scannerPairModeAtom);
+  const setPairSource = useSetAtom(scannerPairSourceAtom);
+  const setRatioGroupTickers = useSetAtom(scannerRatioGroupTickersAtom);
 
   const handleSavePreset = () => {
     if (!presetName.trim()) return;
@@ -522,6 +618,9 @@ function ScannerPresetSection() {
       filters: { ...filters },
       portfolioId,
       lookbackDays,
+      pairMode,
+      pairSource,
+      ratioGroupTickers,
       savedAt: new Date().toISOString(),
     };
     savePreset.mutate(preset, {
@@ -548,6 +647,9 @@ function ScannerPresetSection() {
     const days = p.lookbackDays ?? 0;
     setLookbackDays(days);
     setLookbackInput(String(days));
+    setPairMode(p.pairMode ?? false);
+    setPairSource(p.pairSource ?? "group");
+    setRatioGroupTickers(p.ratioGroupTickers ?? "");
     setSelectedPreset("");
   };
 
@@ -700,7 +802,7 @@ function ScannerMain({
 }) {
   return (
     <main className="space-y-6">
-      <ScannerModeSection portfolioOptions={portfolioOptions} />
+      <ScannerModeSection metadata={metadata} portfolioOptions={portfolioOptions} />
       <ScannerTimeframeAndLookback />
       <ScannerConditionSection />
       <RunScanSection metadata={metadata} portfolioOptions={portfolioOptions} />

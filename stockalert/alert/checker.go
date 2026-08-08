@@ -315,15 +315,20 @@ func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timefram
 		}
 		for _, g := range params.TimeframeGroups {
 			tfKey := NormalizeTimeframe(g.Timeframe)
-			if tfKey == normalizedTF {
-				continue // already loaded by primary pass
-			}
-			if secondaryByTF[tfKey] == nil {
-				secondaryByTF[tfKey] = make(map[string]bool)
-			}
-			for _, t := range alertTickers(a) {
-				if t != "" {
-					secondaryByTF[tfKey][t] = true
+			// The group's own timeframe, plus any timeframe referenced by a
+			// cross-timeframe operand inside the group's conditions, must be warm.
+			groupTFs := append([]string{tfKey}, ReferencedTimeframesFromStrings(g.Conditions, tfKey)...)
+			for _, gtf := range groupTFs {
+				if gtf == normalizedTF {
+					continue // already loaded by primary pass
+				}
+				if secondaryByTF[gtf] == nil {
+					secondaryByTF[gtf] = make(map[string]bool)
+				}
+				for _, t := range alertTickers(a) {
+					if t != "" {
+						secondaryByTF[gtf][t] = true
+					}
 				}
 			}
 		}
@@ -484,16 +489,26 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		dataMap := make(map[string]*indicator.OHLCV, len(params.TimeframeGroups))
 		for _, g := range params.TimeframeGroups {
 			tfKey := NormalizeTimeframe(g.Timeframe)
-			if _, already := dataMap[tfKey]; already {
-				continue
+			if _, already := dataMap[tfKey]; !already {
+				d, ok := ch.seriesForAlert(alert, tfKey)
+				if !ok {
+					audit.ErrorMessage = fmt.Sprintf("no price data for %s (%s)", ticker, tfKey)
+					result.Error = fmt.Errorf("no price data for %s (%s)", ticker, tfKey)
+					return result
+				}
+				dataMap[tfKey] = d
 			}
-			d, ok := ch.seriesForAlert(alert, tfKey)
-			if !ok {
-				audit.ErrorMessage = fmt.Sprintf("no price data for %s (%s)", ticker, tfKey)
-				result.Error = fmt.Errorf("no price data for %s (%s)", ticker, tfKey)
-				return result
+			// Include timeframes referenced by cross-timeframe operands inside this
+			// group so they resolve during mixed evaluation. Missing referenced data
+			// is non-fatal (the operand evaluates to NaN → false).
+			for _, rtf := range ReferencedTimeframesFromStrings(g.Conditions, tfKey) {
+				if _, already := dataMap[rtf]; already {
+					continue
+				}
+				if d, ok := ch.seriesForAlert(alert, rtf); ok {
+					dataMap[rtf] = d
+				}
 			}
-			dataMap[tfKey] = d
 		}
 
 		audit.PriceDataPulled = true

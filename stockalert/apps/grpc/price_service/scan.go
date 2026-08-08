@@ -426,14 +426,23 @@ func (s *Server) scanOnePairMixed(
 	seriesByTF := map[string]*scanSeries{anchorKey: anchorSeries}
 	for _, group := range params.TimeframeGroups {
 		tfKey := alertpkg.NormalizeTimeframe(group.Timeframe)
-		if _, exists := seriesByTF[tfKey]; exists {
-			continue
+		if _, exists := seriesByTF[tfKey]; !exists {
+			series := s.loadRatioSeriesForKey(ctx, q, t1, t2, tfKey)
+			if series == nil || series.data == nil || series.data.Len() == 0 {
+				return nil
+			}
+			seriesByTF[tfKey] = series
 		}
-		series := s.loadRatioSeriesForKey(ctx, q, t1, t2, tfKey)
-		if series == nil || series.data == nil || series.data.Len() == 0 {
-			return nil
+		// Load referenced timeframes for cross-timeframe operands inside this
+		// group (synthesized as ratio series). Missing data is non-fatal.
+		for _, rtf := range alertpkg.ReferencedTimeframesFromStrings(group.Conditions, tfKey) {
+			if _, exists := seriesByTF[rtf]; exists {
+				continue
+			}
+			if series := s.loadRatioSeriesForKey(ctx, q, t1, t2, rtf); series != nil && series.data != nil && series.data.Len() > 0 {
+				seriesByTF[rtf] = series
+			}
 		}
-		seriesByTF[tfKey] = series
 	}
 
 	totalBars := anchorSeries.data.Len()
@@ -736,14 +745,24 @@ func (s *Server) scanOneTickerMixed(
 
 	for _, group := range params.TimeframeGroups {
 		tfKey := alertpkg.NormalizeTimeframe(group.Timeframe)
-		if _, exists := seriesByTF[tfKey]; exists {
-			continue
+		if _, exists := seriesByTF[tfKey]; !exists {
+			series := s.loadSeriesForKey(ctx, q, ticker, tfKey)
+			if series == nil || series.data == nil || series.data.Len() == 0 {
+				return nil
+			}
+			seriesByTF[tfKey] = series
 		}
-		series := s.loadSeriesForKey(ctx, q, ticker, tfKey)
-		if series == nil || series.data == nil || series.data.Len() == 0 {
-			return nil
+		// Also load any timeframe a cross-timeframe operand inside this group
+		// references (e.g. a daily group with a `_weekly` operand). Missing
+		// referenced data is non-fatal — the operand resolves to NaN.
+		for _, rtf := range alertpkg.ReferencedTimeframesFromStrings(group.Conditions, tfKey) {
+			if _, exists := seriesByTF[rtf]; exists {
+				continue
+			}
+			if series := s.loadSeriesForKey(ctx, q, ticker, rtf); series != nil && series.data != nil && series.data.Len() > 0 {
+				seriesByTF[rtf] = series
+			}
 		}
-		seriesByTF[tfKey] = series
 	}
 
 	return scanOneTickerMixedSeries(eval, ticker, meta, anchorKey, anchorSeries, seriesByTF, params, lookbackDays)

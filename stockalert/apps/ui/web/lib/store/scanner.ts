@@ -28,6 +28,10 @@ export type SavedPreset = {
   filters: StockDatabaseFiltersState;
   portfolioId: string;
   lookbackDays: number;
+  // Pair-mode state (optional — presets saved before pair mode existed omit these).
+  pairMode?: boolean;
+  pairSource?: ScannerPairSource;
+  ratioGroupTickers?: string;
   savedAt: string;
 };
 
@@ -64,6 +68,9 @@ export function normalizeSavedPreset(value: unknown): SavedPreset | null {
     filters: item.filters as StockDatabaseFiltersState,
     portfolioId: item.portfolioId,
     lookbackDays: item.lookbackDays,
+    pairMode: item.pairMode ?? false,
+    pairSource: item.pairSource === "portfolio" ? "portfolio" : "group",
+    ratioGroupTickers: typeof item.ratioGroupTickers === "string" ? item.ratioGroupTickers : "",
     savedAt: item.savedAt,
   };
 }
@@ -80,9 +87,16 @@ export const scannerTimeframeGroupsAtom = atom<TimeframeGroup[]>([]);
 export const scannerInterGroupLogicAtom = atom<"AND" | "OR">("AND");
 
 // ─── Scan mode ───────────────────────────────────────────────────────────────
-// false = scan single symbols (the filtered universe); true = scan ratio pairs
-// sourced from the selected portfolio's saved pairs.
+// false = scan single symbols (the filtered universe); true = scan ratio pairs.
 export const scannerPairModeAtom = atom<boolean>(false);
+
+// Where the pairs come from in pair mode: "group" = a ticker list expanded into
+// all unordered pairs (mirrors the Add Alerts ratio-group); "portfolio" = the
+// selected portfolio's saved pairs.
+export type ScannerPairSource = "group" | "portfolio";
+export const scannerPairSourceAtom = atom<ScannerPairSource>("group");
+// Free-text ticker list for the ratio-group source (comma/space/newline).
+export const scannerRatioGroupTickersAtom = atom<string>("");
 
 // ─── Scan params ─────────────────────────────────────────────────────────────
 export const scannerTimeframeAtom = atom<ScannerTimeframe>("1d");

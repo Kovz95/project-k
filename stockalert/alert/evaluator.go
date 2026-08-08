@@ -295,7 +295,16 @@ func (e *Evaluator) EvaluateAlertMixedDiag(
 		interLogic = "AND"
 	}
 
-	ctx := map[string]interface{}{"ticker": ticker}
+	// Expose every loaded timeframe to each group's evaluation so a condition
+	// inside a group may use a cross-timeframe (`_<tf>`) operand (e.g. a daily
+	// group comparing against a weekly MA). dataMap includes the group timeframes
+	// plus any timeframe referenced by a group's cross-timeframe operands (the
+	// scanner/alert callers load those). Un-suffixed operands still resolve on the
+	// group's own timeframe (`data`), so groups without cross-tf are unaffected.
+	ctx := map[string]interface{}{
+		"ticker":                 ticker,
+		expr.CrossTimeframeDataKey: dataMap,
+	}
 
 	var diagnostics []string
 	for _, group := range params.TimeframeGroups {

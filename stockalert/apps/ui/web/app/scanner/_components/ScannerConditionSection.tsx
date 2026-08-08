@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { PlusIcon, Trash2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -14,13 +13,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
 import { ConditionBuilder } from "@/app/alerts/add/_components/ConditionBuilder";
-import { ConditionRow } from "@/app/alerts/add/_components/ConditionRow";
-import { TIMEFRAMES } from "@/app/alerts/add/_components/constants";
+import { GroupedConditionsBuilder } from "@/app/alerts/add/_components/GroupedConditionsBuilder";
 import { conditionEntryToExpression } from "@/app/alerts/add/_components/types";
-import type { ConditionEntry, TimeframeGroup } from "@/app/alerts/add/_components/types";
+import type { ConditionEntry } from "@/app/alerts/add/_components/types";
 import {
   scannerCombinationLogicAtom,
   scannerConditionsAtom,
@@ -33,175 +29,13 @@ function ScannerMixedTimeframeSection() {
   const [groups, setGroups] = useAtom(scannerTimeframeGroupsAtom);
   const [interGroupLogic, setInterGroupLogic] = useAtom(scannerInterGroupLogicAtom);
 
-  function addGroup() {
-    setGroups((prev) => [
-      ...prev,
-      {
-        id: crypto.randomUUID(),
-        timeframe: "1d",
-        combinationLogic: "AND",
-        conditions: [],
-      },
-    ]);
-  }
-
-  function removeGroup(id: string) {
-    setGroups((prev) => prev.filter((group) => group.id !== id));
-  }
-
-  function updateGroupTimeframe(id: string, timeframe: string) {
-    setGroups((prev) =>
-      prev.map((group) => (group.id === id ? { ...group, timeframe } : group))
-    );
-  }
-
-  function updateGroupLogic(id: string, combinationLogic: "AND" | "OR") {
-    setGroups((prev) =>
-      prev.map((group) => (group.id === id ? { ...group, combinationLogic } : group))
-    );
-  }
-
-  function addCondition(groupId: string, entry: ConditionEntry) {
-    setGroups((prev) =>
-      prev.map((group) =>
-        group.id === groupId
-          ? { ...group, conditions: [...group.conditions, entry] }
-          : group
-      )
-    );
-  }
-
-  function removeCondition(groupId: string, conditionId: string) {
-    setGroups((prev) =>
-      prev.map((group) =>
-        group.id === groupId
-          ? {
-              ...group,
-              conditions: group.conditions.filter((condition) => condition.id !== conditionId),
-            }
-          : group
-      )
-    );
-  }
-
   return (
-    <div className="space-y-4">
-      {groups.length >= 2 && (
-        <div className="flex items-center gap-3">
-          <Label className="text-sm font-medium">Inter-group logic</Label>
-          <Select
-            value={interGroupLogic}
-            onValueChange={(value) => setInterGroupLogic(value as "AND" | "OR")}
-          >
-            <SelectTrigger className="w-24">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="AND">AND</SelectItem>
-              <SelectItem value="OR">OR</SelectItem>
-            </SelectContent>
-          </Select>
-          <span className="text-xs text-muted-foreground">
-            Controls how timeframe groups are combined.
-          </span>
-        </div>
-      )}
-
-      {groups.map((group: TimeframeGroup, index: number) => (
-        <Card key={group.id} className="border-dashed">
-          <CardHeader className="pb-2">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-sm font-medium">Group {index + 1}</CardTitle>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
-                onClick={() => removeGroup(group.id)}
-              >
-                <Trash2Icon className="size-4" />
-                <span className="sr-only">Remove group</span>
-              </Button>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <Label className="text-sm">Timeframe</Label>
-              <Select
-                value={group.timeframe}
-                onValueChange={(value) => updateGroupTimeframe(group.id, value)}
-              >
-                <SelectTrigger className="w-40">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {TIMEFRAMES.map((timeframe) => (
-                    <SelectItem key={timeframe.value} value={timeframe.value}>
-                      {timeframe.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              <Label className="text-sm">Within group</Label>
-              <Select
-                value={group.combinationLogic}
-                onValueChange={(value) =>
-                  updateGroupLogic(group.id, value as "AND" | "OR")
-                }
-              >
-                <SelectTrigger className="w-24">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="AND">AND</SelectItem>
-                  <SelectItem value="OR">OR</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <Separator />
-
-            {group.conditions.length > 0 && (
-              <div className="space-y-2">
-                {group.conditions.map((entry) => (
-                  <ConditionRow
-                    key={entry.id}
-                    entry={entry}
-                    onRemove={() => removeCondition(group.id, entry.id)}
-                  />
-                ))}
-              </div>
-            )}
-
-            <ConditionBuilder onAdd={(entry) => addCondition(group.id, entry)} />
-
-            {group.conditions.length === 0 && (
-              <p className="text-xs text-destructive">
-                Add at least one condition to this group.
-              </p>
-            )}
-          </CardContent>
-        </Card>
-      ))}
-
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="flex items-center gap-2"
-        onClick={addGroup}
-      >
-        <PlusIcon className="size-4" />
-        Add Timeframe Group
-      </Button>
-
-      {groups.length === 0 && (
-        <p className="text-xs text-muted-foreground">
-          Add at least one timeframe group to scan across multiple timeframes.
-        </p>
-      )}
-    </div>
+    <GroupedConditionsBuilder
+      groups={groups}
+      setGroups={setGroups}
+      interGroupLogic={interGroupLogic}
+      setInterGroupLogic={setInterGroupLogic}
+    />
   );
 }
 
@@ -318,12 +152,13 @@ export function ScannerConditionSection() {
             onCheckedChange={(checked) => setEnableMixedTimeframe(!!checked)}
           />
           <Label htmlFor="scanner-mixed-timeframe" className="text-sm">
-            Mixed Timeframe Conditions
+            Grouped / Multi-Timeframe Conditions
           </Label>
         </div>
         <p className="text-xs text-muted-foreground">
-          Keep the page timeframe as the primary anchor, then add grouped conditions for
-          other timeframes when needed.
+          Off: a flat list of conditions on the page timeframe. On: build timeframe
+          groups (each with its own timeframe and AND/OR), combined across groups —
+          and add cross-timeframe comparisons within any group.
         </p>
       </div>
 
