@@ -31,21 +31,35 @@ function formatMatchDate(value: unknown): string {
   return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")} ${get("dayPeriod")} ET`;
 }
 
-export function getScannerColumns(hasMatchDates: boolean): ColumnDef<ScanMatch>[] {
+export function getScannerColumns(
+  hasMatchDates: boolean,
+  hasConditionValues: boolean,
+  hasTicker2: boolean
+): ColumnDef<ScanMatch>[] {
   const columns: ColumnDef<ScanMatch>[] = [
     {
       accessorKey: "ticker",
-      header: "Ticker",
-      enableSorting: true,
-      enableColumnFilter: true,
-    },
-    {
-      accessorKey: "name",
-      header: "Name",
+      header: hasTicker2 ? "Ticker 1" : "Ticker",
       enableSorting: true,
       enableColumnFilter: true,
     },
   ];
+
+  if (hasTicker2) {
+    columns.push({
+      accessorKey: "ticker2",
+      header: "Ticker 2",
+      enableSorting: true,
+      enableColumnFilter: true,
+    });
+  }
+
+  columns.push({
+    accessorKey: "name",
+    header: hasTicker2 ? "Ratio" : "Name",
+    enableSorting: true,
+    enableColumnFilter: true,
+  });
 
   if (hasMatchDates) {
     columns.push({
@@ -104,6 +118,19 @@ export function getScannerColumns(hasMatchDates: boolean): ColumnDef<ScanMatch>[
       filterFn: facetedFilterFn,
     },
   );
+
+  if (hasConditionValues) {
+    columns.push({
+      accessorKey: "conditionValues",
+      header: "Values",
+      enableSorting: false,
+      enableColumnFilter: false,
+      cell: ({ getValue }) => {
+        const v = getValue();
+        return typeof v === "string" && v !== "" ? v : "—";
+      },
+    });
+  }
 
   return columns;
 }

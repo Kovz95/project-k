@@ -48,6 +48,7 @@ import {
   scannerEnableMixedTimeframeAtom,
   scannerTimeframeGroupsAtom,
   scannerInterGroupLogicAtom,
+  scannerPairModeAtom,
   scannerTimeframeAtom,
   scannerLastScanAtom,
   scannerLookbackDaysAtom,
@@ -58,10 +59,20 @@ import {
   scannerScanProgressAtom,
   scannerPresetNameAtom,
   scannerSelectedPresetAtom,
-  scannerPresetsAtom,
+  normalizeSavedPreset,
+  LEGACY_SCANNER_PRESETS_KEY,
   type SavedPreset,
   type ScannerTimeframe,
 } from "@/lib/store/scanner";
+import {
+  useScannerPresets,
+  useSaveScannerPreset,
+  useDeleteScannerPreset,
+  SCANNER_PRESETS_KEY,
+} from "@/lib/hooks/useScannerPresets";
+import { saveScannerPreset } from "@/actions/scanner-preset-actions";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
 const MAX_TICKERS = 20000;
 const SCAN_BATCH_SIZE = 200;
@@ -120,6 +131,50 @@ const ScannerSidebar = React.memo(function ScannerSidebar({
     />
   );
 });
+
+/** Scan mode: single symbols vs ratio pairs (sourced from the selected portfolio). */
+function ScannerModeSection({ portfolioOptions }: { portfolioOptions: PortfolioOption[] }) {
+  const pairMode = useAtomValue(scannerPairModeAtom);
+  const setPairMode = useSetAtom(scannerPairModeAtom);
+  const portfolioId = useAtomValue(scannerPortfolioIdAtom);
+
+  const selectedPortfolio =
+    portfolioId === "All"
+      ? undefined
+      : portfolioOptions.find((p) => p.portfolioId === portfolioId);
+  const pairCount = selectedPortfolio?.pairs.length ?? 0;
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-end gap-4">
+        <div className="space-y-2">
+          <Label className="text-xs">Scan mode</Label>
+          <Select
+            value={pairMode ? "pairs" : "symbols"}
+            onValueChange={(v) => setPairMode(v === "pairs")}
+          >
+            <SelectTrigger className="h-8 w-40">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="symbols">Single symbols</SelectItem>
+              <SelectItem value="pairs">Ratio pairs</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      {pairMode && (
+        <p className="text-xs text-muted-foreground">
+          {selectedPortfolio
+            ? pairCount > 0
+              ? `Scanning ${pairCount} ratio pair${pairCount === 1 ? "" : "s"} (ticker1 ÷ ticker2) from "${selectedPortfolio.name}". Conditions evaluate against each ratio series; universe filters are ignored.`
+              : `"${selectedPortfolio.name}" has no saved pairs. Add pairs on the Portfolios page, or pick a portfolio that has some.`
+            : "Select a portfolio (in the sidebar) that has saved pairs — pair scanning runs over that portfolio's pairs."}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /** Timeframe and lookback: subscribe to atoms only. */
 function ScannerTimeframeAndLookback() {
@@ -180,6 +235,7 @@ function RunScanSection({
 }) {
   const filters = useAtomValue(scannerFiltersAtom);
   const portfolioId = useAtomValue(scannerPortfolioIdAtom);
+  const pairMode = useAtomValue(scannerPairModeAtom);
   const conditions = useAtomValue(scannerConditionsAtom);
   const combinationLogic = useAtomValue(scannerCombinationLogicAtom);
   const enableMixedTimeframe = useAtomValue(scannerEnableMixedTimeframeAtom);
@@ -213,6 +269,14 @@ function RunScanSection({
     return rows.map((r) => r.symbol).slice(0, MAX_TICKERS);
   }, [metadata, filters, portfolioId, portfolioOptions]);
 
+  const pairsForScan = React.useMemo(() => {
+    if (!pairMode || portfolioId === "All") return [];
+    const p = portfolioOptions.find((o) => o.portfolioId === portfolioId);
+    return (p?.pairs ?? []).slice(0, MAX_TICKERS);
+  }, [pairMode, portfolioId, portfolioOptions]);
+
+  const workCount = pairMode ? pairsForScan.length : filteredSymbolsForScan.length;
+
   const handleRunScan = React.useCallback(async () => {
     const mixedTimeframeInvalid =
       enableMixedTimeframe &&
@@ -230,6 +294,11 @@ function RunScanSection({
 
     if (!enableMixedTimeframe && conditions.length === 0) {
       setScanError("Add at least one condition.");
+      return;
+    }
+
+    if (pairMode && pairsForScan.length === 0) {
+      setScanError("Select a portfolio that has saved pairs to run a pair scan.");
       return;
     }
 
@@ -258,17 +327,20 @@ function RunScanSection({
       timeframe,
       mixed: enableMixedTimeframe,
     });
-    const batches = chunk(filteredSymbolsForScan, SCAN_BATCH_SIZE);
-    setScanProgress({ batch: 0, totalBatches: batches.length });
+    const symbolBatches = pairMode ? [] : chunk(filteredSymbolsForScan, SCAN_BATCH_SIZE);
+    const pairBatches = pairMode ? chunk(pairsForScan, SCAN_BATCH_SIZE) : [];
+    const batchCount = pairMode ? pairBatches.length : symbolBatches.length;
+    setScanProgress({ batch: 0, totalBatches: batchCount });
     const allMatches: ScanMatch[] = [];
-    for (let i = 0; i < batches.length; i++) {
+    for (let i = 0; i < batchCount; i++) {
       if (cancelledRef.current) break;
-      setScanProgress({ batch: i + 1, totalBatches: batches.length });
+      setScanProgress({ batch: i + 1, totalBatches: batchCount });
       const res = await runScan({
         timeframe: timeframeToEnum(timeframe),
         conditions: enableMixedTimeframe ? [] : conditions,
         combinationLogic: combinationLogic || "AND",
-        tickers: batches[i],
+        tickers: pairMode ? [] : symbolBatches[i],
+        pairs: pairMode ? pairBatches[i] : undefined,
         maxTickers: SCAN_BATCH_SIZE,
         lookbackDays,
         mixedTimeframeParams,
@@ -294,6 +366,8 @@ function RunScanSection({
     interGroupLogic,
     timeframe,
     lookbackDays,
+    pairMode,
+    pairsForScan,
     filteredSymbolsForScan,
     setScanning,
     setScanError,
@@ -307,7 +381,7 @@ function RunScanSection({
     (timeframeGroups.length === 0 ||
       timeframeGroups.some((group) => group.conditions.length === 0));
   const hasScanCriteria = enableMixedTimeframe ? !mixedTimeframeInvalid : conditions.length > 0;
-  const canRun = scanning === false && hasScanCriteria && filteredSymbolsForScan.length > 0;
+  const canRun = scanning === false && hasScanCriteria && workCount > 0;
 
   return (
     <>
@@ -325,7 +399,7 @@ function RunScanSection({
         )}
         {scanning && scanProgress && (
           <span className="text-sm text-muted-foreground">
-            Scanning batch {scanProgress.batch}/{scanProgress.totalBatches} ({filteredSymbolsForScan.length.toLocaleString()} symbols)…
+            Scanning batch {scanProgress.batch}/{scanProgress.totalBatches} ({workCount.toLocaleString()} {pairMode ? "pairs" : "symbols"})…
           </span>
         )}
         {scanning && !scanProgress && (
@@ -368,6 +442,11 @@ function ScannerResultsSection() {
     URL.revokeObjectURL(url);
   }, [results]);
 
+  // Ratio/pair results can't be charted (the chart fetches a single ticker's
+  // series) or turned into single-ticker alerts, so those actions are disabled
+  // for a pair scan.
+  const isRatioResults = results !== null && results.some((m) => m.isRatio);
+
   if (results === null) return null;
 
   return (
@@ -375,10 +454,12 @@ function ScannerResultsSection() {
       <ScannerResults
         matches={results}
         onDownloadCsv={handleDownloadCsv}
-        onCreateAlerts={results.length > 0 ? () => setCreateOpen(true) : undefined}
+        onCreateAlerts={
+          results.length > 0 && !isRatioResults ? () => setCreateOpen(true) : undefined
+        }
         scanning={scanning}
         scanProgress={scanProgress}
-        onRowClick={setSelected}
+        onRowClick={isRatioResults ? undefined : setSelected}
       />
       <ScanToAlertDialog
         open={createOpen}
@@ -402,8 +483,10 @@ function ScannerPresetSection() {
   const [presetToDelete, setPresetToDelete] = React.useState<string | null>(null);
   const presetName = useAtomValue(scannerPresetNameAtom);
   const setPresetName = useSetAtom(scannerPresetNameAtom);
-  const presets = useAtomValue(scannerPresetsAtom);
-  const setPresets = useSetAtom(scannerPresetsAtom);
+  const { data: presets = [] } = useScannerPresets();
+  const savePreset = useSaveScannerPreset();
+  const deletePreset = useDeleteScannerPreset();
+  const queryClient = useQueryClient();
   const selectedPreset = useAtomValue(scannerSelectedPresetAtom);
   const setSelectedPreset = useSetAtom(scannerSelectedPresetAtom);
   const conditions = useAtomValue(scannerConditionsAtom);
@@ -441,12 +524,14 @@ function ScannerPresetSection() {
       lookbackDays,
       savedAt: new Date().toISOString(),
     };
-    setPresets((prev) => {
-      const next = prev.filter((p) => p.name !== preset.name);
-      next.push(preset);
-      return next;
+    savePreset.mutate(preset, {
+      onSuccess: () => {
+        toast.success(`Preset "${preset.name}" saved.`);
+        setPresetName("");
+      },
+      onError: (err) =>
+        toast.error(err instanceof Error ? err.message : "Failed to save preset."),
     });
-    setPresetName("");
   };
 
   const handleLoadPreset = () => {
@@ -468,15 +553,68 @@ function ScannerPresetSection() {
 
   const handleDeletePreset = () => {
     if (!presetToDelete) return;
-    setPresets((prev) => prev.filter((preset) => preset.name !== presetToDelete));
-    if (selectedPreset === presetToDelete) {
+    const name = presetToDelete;
+    deletePreset.mutate(name, {
+      onSuccess: () => toast.success(`Preset "${name}" deleted.`),
+      onError: (err) =>
+        toast.error(err instanceof Error ? err.message : "Failed to delete preset."),
+    });
+    if (selectedPreset === name) {
       setSelectedPreset("");
     }
-    if (presetName === presetToDelete) {
+    if (presetName === name) {
       setPresetName("");
     }
     setPresetToDelete(null);
   };
+
+  // One-time migration: import any presets still sitting in this browser's
+  // localStorage (the old storage) into the server, then clear the local copy so
+  // it doesn't re-import. Local presets win on name conflicts.
+  const migratedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (migratedRef.current) return;
+    migratedRef.current = true;
+    if (typeof window === "undefined") return;
+    let raw: string | null = null;
+    try {
+      raw = window.localStorage.getItem(LEGACY_SCANNER_PRESETS_KEY);
+    } catch {
+      return;
+    }
+    if (!raw) return;
+    let legacy: SavedPreset[] = [];
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        legacy = parsed
+          .map(normalizeSavedPreset)
+          .filter((p): p is SavedPreset => p !== null);
+      }
+    } catch {
+      return;
+    }
+    if (legacy.length === 0) {
+      try {
+        window.localStorage.removeItem(LEGACY_SCANNER_PRESETS_KEY);
+      } catch {}
+      return;
+    }
+    void Promise.all(legacy.map((preset) => saveScannerPreset(preset)))
+      .then(() => {
+        try {
+          window.localStorage.removeItem(LEGACY_SCANNER_PRESETS_KEY);
+        } catch {}
+        queryClient.invalidateQueries({ queryKey: SCANNER_PRESETS_KEY });
+        toast.success(
+          `Imported ${legacy.length} scanner preset${legacy.length === 1 ? "" : "s"} from this browser.`
+        );
+      })
+      .catch(() => {
+        // leave localStorage intact so the import can be retried on next load
+        migratedRef.current = false;
+      });
+  }, [queryClient]);
 
   return (
     <>
@@ -492,8 +630,13 @@ function ScannerPresetSection() {
             onChange={(e) => setPresetName(e.target.value)}
           />
         </div>
-        <Button size="sm" variant="secondary" onClick={handleSavePreset} disabled={!presetName.trim()}>
-          Save
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={handleSavePreset}
+          disabled={!presetName.trim() || savePreset.isPending}
+        >
+          {savePreset.isPending ? "Saving…" : "Save"}
         </Button>
       </div>
       {presets.length > 0 && (
@@ -557,6 +700,7 @@ function ScannerMain({
 }) {
   return (
     <main className="space-y-6">
+      <ScannerModeSection portfolioOptions={portfolioOptions} />
       <ScannerTimeframeAndLookback />
       <ScannerConditionSection />
       <RunScanSection metadata={metadata} portfolioOptions={portfolioOptions} />
@@ -572,11 +716,19 @@ export default function ScannerPage() {
 
   const portfolioOptions = React.useMemo(() => {
     if (!portfolios) return [];
-    return portfolios.map((p) => ({
-      portfolioId: p.portfolioId,
-      name: p.name ?? p.portfolioId,
-      tickers: p.tickers ?? [],
-    }));
+    return portfolios.map((p) => {
+      const pairs = (p.pairs ?? []).map((pair) => ({
+        ticker1: pair.ticker1,
+        ticker2: pair.ticker2,
+      }));
+      return {
+        portfolioId: p.portfolioId,
+        name: p.name ?? p.portfolioId,
+        tickers: p.tickers ?? [],
+        pairs,
+        pairCount: pairs.length,
+      };
+    });
   }, [portfolios]);
 
   if (metaError) {

@@ -1,7 +1,6 @@
 "use client";
 
 import { atom } from "jotai";
-import { atomWithStorage } from "jotai/utils";
 import type { ScanMatch } from "../../../../../gen/ts/price/v1/price";
 import {
   defaultStockDatabaseFilters,
@@ -9,7 +8,12 @@ import {
 } from "@/app/database/stock/_components";
 import type { TimeframeGroup } from "@/app/alerts/add/_components/types";
 
-const SCANNER_PRESETS_KEY = "scanner_presets";
+/**
+ * localStorage key the scanner used to persist presets in before they moved to
+ * server-side storage (PriceService). Kept only so the one-time migration in the
+ * preset UI can read and clear any presets left in a user's browser.
+ */
+export const LEGACY_SCANNER_PRESETS_KEY = "scanner_presets";
 
 export type ScannerTimeframe = "1h" | "1d" | "1wk" | "1mo";
 
@@ -27,26 +31,12 @@ export type SavedPreset = {
   savedAt: string;
 };
 
-function isSavedPresetArray(value: unknown): value is SavedPreset[] {
-  return Array.isArray(value) && value.every(
-    (item) =>
-      item &&
-      typeof item === "object" &&
-      typeof item.name === "string" &&
-      Array.isArray(item.conditions) &&
-      typeof item.combinationLogic === "string" &&
-      typeof item.timeframe === "string" &&
-      typeof item.enableMixedTimeframe === "boolean" &&
-      Array.isArray(item.timeframeGroups) &&
-      (item.interGroupLogic === "AND" || item.interGroupLogic === "OR") &&
-      typeof item.filters === "object" &&
-      typeof item.portfolioId === "string" &&
-      typeof item.lookbackDays === "number" &&
-      typeof item.savedAt === "string"
-  );
-}
-
-function normalizeSavedPreset(value: unknown): SavedPreset | null {
+/**
+ * Best-effort parse of a legacy localStorage preset value into a SavedPreset,
+ * used only by the one-time migration to server-side storage. Fills fields that
+ * older presets may not have carried.
+ */
+export function normalizeSavedPreset(value: unknown): SavedPreset | null {
   if (!value || typeof value !== "object") return null;
   const item = value as Partial<SavedPreset>;
   if (
@@ -78,33 +68,6 @@ function normalizeSavedPreset(value: unknown): SavedPreset | null {
   };
 }
 
-const validatedPresetsStorage = {
-  getItem: (key: string, initialValue: SavedPreset[]): SavedPreset[] => {
-    if (typeof window === "undefined") return initialValue;
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw == null) return initialValue;
-      const value = JSON.parse(raw) as unknown;
-      if (isSavedPresetArray(value)) return value;
-      if (!Array.isArray(value)) return initialValue;
-      const normalized = value
-        .map(normalizeSavedPreset)
-        .filter((preset): preset is SavedPreset => preset !== null);
-      return normalized.length > 0 ? normalized : initialValue;
-    } catch {
-      return initialValue;
-    }
-  },
-  setItem: (key: string, value: SavedPreset[]) => {
-    if (typeof window === "undefined") return;
-    localStorage.setItem(key, JSON.stringify(value));
-  },
-  removeItem: (key: string) => {
-    if (typeof window === "undefined") return;
-    localStorage.removeItem(key);
-  },
-};
-
 // ─── Filter & portfolio ─────────────────────────────────────────────────────
 export const scannerFiltersAtom = atom<StockDatabaseFiltersState>(defaultStockDatabaseFilters);
 export const scannerPortfolioIdAtom = atom<string>("All");
@@ -115,6 +78,11 @@ export const scannerCombinationLogicAtom = atom<string>("AND");
 export const scannerEnableMixedTimeframeAtom = atom<boolean>(false);
 export const scannerTimeframeGroupsAtom = atom<TimeframeGroup[]>([]);
 export const scannerInterGroupLogicAtom = atom<"AND" | "OR">("AND");
+
+// ─── Scan mode ───────────────────────────────────────────────────────────────
+// false = scan single symbols (the filtered universe); true = scan ratio pairs
+// sourced from the selected portfolio's saved pairs.
+export const scannerPairModeAtom = atom<boolean>(false);
 
 // ─── Scan params ─────────────────────────────────────────────────────────────
 export const scannerTimeframeAtom = atom<ScannerTimeframe>("1d");
@@ -145,11 +113,7 @@ export const scannerScanProgressAtom = atom<{
 } | null>(null);
 
 // ─── Presets ─────────────────────────────────────────────────────────────────
+// The preset collection itself now lives server-side (see useScannerPresets);
+// these atoms hold only the transient UI state for the save/load controls.
 export const scannerPresetNameAtom = atom<string>("");
 export const scannerSelectedPresetAtom = atom<string>("");
-export const scannerPresetsAtom = atomWithStorage<SavedPreset[]>(
-  SCANNER_PRESETS_KEY,
-  [],
-  validatedPresetsStorage,
-  { getOnInit: true }
-);

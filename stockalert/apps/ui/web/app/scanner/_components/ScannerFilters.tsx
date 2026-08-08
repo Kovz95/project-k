@@ -12,12 +12,20 @@ import {
 } from "@/components/ui/select";
 import { StockDatabaseFilters } from "@/app/database/stock/_components";
 import type { FullStockMetadataRow } from "@/actions/stock-database-actions";
-import { scannerFiltersAtom, scannerPortfolioIdAtom } from "@/lib/store/scanner";
+import {
+  scannerFiltersAtom,
+  scannerPortfolioIdAtom,
+  scannerPairModeAtom,
+} from "@/lib/store/scanner";
+
+export type PortfolioPairOption = { ticker1: string; ticker2: string };
 
 export type PortfolioOption = {
   portfolioId: string;
   name: string;
   tickers: string[];
+  pairs: PortfolioPairOption[];
+  pairCount: number;
 };
 
 type ScannerFiltersProps = {
@@ -35,6 +43,15 @@ function ScannerFiltersComponent({
   const setFilters = useSetAtom(scannerFiltersAtom);
   const portfolioId = useAtomValue(scannerPortfolioIdAtom);
   const setPortfolioId = useSetAtom(scannerPortfolioIdAtom);
+  const pairMode = useAtomValue(scannerPairModeAtom);
+
+  const selectedPortfolio =
+    portfolioId === "All"
+      ? undefined
+      : portfolioOptions.find((p) => p.portfolioId === portfolioId);
+  // Only warn about ignored pairs in single-symbol mode; in pair mode the pairs
+  // are exactly what's scanned.
+  const ignoredPairCount = pairMode ? 0 : selectedPortfolio?.pairCount ?? 0;
 
   return (
     <div className="space-y-4">
@@ -57,6 +74,14 @@ function ScannerFiltersComponent({
       <p className="text-xs text-muted-foreground">
         Symbols matching filters: {filteredCount.toLocaleString()}
       </p>
+      {ignoredPairCount > 0 && (
+        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-600 dark:text-amber-400">
+          This portfolio has {ignoredPairCount} ratio{" "}
+          {ignoredPairCount === 1 ? "pair" : "pairs"} that the scanner does not
+          evaluate — it scans single symbols only, so only the portfolio&apos;s
+          individual holdings are included.
+        </p>
+      )}
       <StockDatabaseFilters
         data={metadata}
         filters={filters}

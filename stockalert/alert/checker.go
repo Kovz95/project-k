@@ -468,16 +468,6 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 	)
 
 	if HasMixedTimeframeGroups(alert.MixedTimeframeParams) {
-		// Defensive guard: ratio alerts are unsupported on the mixed-timeframe path.
-		// The migration excludes them, but a UI regression or direct DB insert could
-		// still land us here. Reject loudly rather than silently evaluating only ticker1.
-		if alert.IsRatio.Bool && alert.IsRatio.Valid {
-			rerr := fmt.Errorf("mixed-timeframe evaluation does not support ratio alerts")
-			audit.ErrorMessage = rerr.Error()
-			result.Error = rerr
-			return result
-		}
-
 		audit.IsMixedTimeframe = true
 
 		params, perr := ParseMixedTimeframeParams(alert.MixedTimeframeParams)
@@ -487,14 +477,18 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 			return result
 		}
 
+		// seriesForAlert synthesizes the ratio series per timeframe for ratio
+		// alerts (both legs' timeframes are pre-warmed via alertTickers), or the
+		// primary ticker's bars otherwise. Ratio alerts used to be rejected here;
+		// they now evaluate the actual ratio like the single-timeframe path.
 		dataMap := make(map[string]*indicator.OHLCV, len(params.TimeframeGroups))
 		for _, g := range params.TimeframeGroups {
 			tfKey := NormalizeTimeframe(g.Timeframe)
 			if _, already := dataMap[tfKey]; already {
 				continue
 			}
-			d, ok := ch.cache.Get(ticker, tfKey)
-			if !ok || d == nil || d.Len() == 0 {
+			d, ok := ch.seriesForAlert(alert, tfKey)
+			if !ok {
 				audit.ErrorMessage = fmt.Sprintf("no price data for %s (%s)", ticker, tfKey)
 				result.Error = fmt.Errorf("no price data for %s (%s)", ticker, tfKey)
 				return result
@@ -508,8 +502,10 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 
 		triggered, diags, err = ch.evaluator.EvaluateAlertMixedDiag(dataMap, params, ticker)
 	} else {
-		data, ok := ch.cache.Get(ticker, normalizedTF)
-		if !ok || data == nil || data.Len() == 0 {
+		// For a ratio alert this synthesizes the ticker1/ticker2 ratio series;
+		// otherwise it's the primary ticker's cached bars.
+		data, ok := ch.seriesForAlert(alert, normalizedTF)
+		if !ok {
 			audit.ErrorMessage = "no price data available"
 			result.Error = fmt.Errorf("no price data for %s (%s)", ticker, normalizedTF)
 			return result
@@ -527,7 +523,7 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		if len(refTFs) > 0 {
 			tfData := map[string]*indicator.OHLCV{normalizedTF: data}
 			for _, tf := range refTFs {
-				if d, ok := ch.cache.Get(ticker, tf); ok && d != nil && d.Len() > 0 {
+				if d, ok := ch.seriesForAlert(alert, tf); ok {
 					tfData[tf] = d
 				}
 			}
@@ -803,6 +799,34 @@ func alertTickers(a db.Alert) []string {
 		return []string{t}
 	}
 	return nil
+}
+
+// seriesForAlert returns the OHLCV series to evaluate an alert against at the
+// given timeframe. For a plain alert that is the primary ticker's cached bars.
+// For a ratio alert it synthesizes ticker1/ticker2 into a ratio series via
+// indicator.RatioOHLCV (both legs are pre-warmed into the cache by alertTickers),
+// so ratio alerts evaluate against the actual ratio rather than ticker1 alone.
+// Returns false when the needed data is missing (or, for ratios, the two legs
+// share no common dates).
+func (ch *Checker) seriesForAlert(a *db.Alert, tf string) (*indicator.OHLCV, bool) {
+	if a.IsRatio.Bool && a.IsRatio.Valid {
+		t1, t2 := textStr(a.Ticker1), textStr(a.Ticker2)
+		d1, ok1 := ch.cache.Get(t1, tf)
+		d2, ok2 := ch.cache.Get(t2, tf)
+		if !ok1 || !ok2 || d1 == nil || d2 == nil || d1.Len() == 0 || d2.Len() == 0 {
+			return nil, false
+		}
+		ratio := indicator.RatioOHLCV(d1, d2)
+		if ratio.Len() == 0 {
+			return nil, false
+		}
+		return ratio, true
+	}
+	d, ok := ch.cache.Get(alertPrimaryTicker(a), tf)
+	if !ok || d == nil || d.Len() == 0 {
+		return nil, false
+	}
+	return d, true
 }
 
 // shouldSkipAlreadyTriggered returns true if the alert was already triggered

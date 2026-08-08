@@ -262,7 +262,20 @@ function ScannerSingleTimeframeSection() {
                 onValueChange={(value) => {
                   if (value === "AND") setCombinationLogic("AND");
                   else if (value === "OR") setCombinationLogic("OR");
-                  else setCombinationLogic(combinationLogic || "1 AND 2");
+                  else {
+                    // Switching to "custom": if the current value is a preset
+                    // (AND/OR) or empty, seed an editable starter expression that
+                    // references every condition by index (e.g. "1 AND 2"). Without
+                    // this seed the value would stay "AND"/"OR", the select would
+                    // snap back to the preset, and the custom input never appeared.
+                    const isPreset =
+                      combinationLogic === "AND" || combinationLogic === "OR";
+                    setCombinationLogic(
+                      isPreset || !combinationLogic
+                        ? conditions.map((_, index) => index + 1).join(" AND ")
+                        : combinationLogic
+                    );
+                  }
                 }}
               >
                 <SelectTrigger className="h-8 w-48">

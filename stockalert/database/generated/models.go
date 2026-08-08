@@ -157,6 +157,28 @@ type PortfolioStock struct {
 	Ticker      string
 }
 
+type ScannerPreset struct {
+	Name      string
+	Payload   []byte
+	UpdatedAt pgtype.Timestamptz
+}
+
+type SignalOutcome struct {
+	ID           int64
+	AlertAuditID int64
+	AlertID      pgtype.Text
+	Ticker       string
+	StockName    pgtype.Text
+	TriggerTime  pgtype.Timestamptz
+	HorizonDays  int32
+	EntryDate    pgtype.Date
+	EntryClose   pgtype.Float8
+	ExitDate     pgtype.Date
+	ExitClose    pgtype.Float8
+	ReturnPct    pgtype.Float8
+	ComputedAt   pgtype.Timestamptz
+}
+
 type StockMetadatum struct {
 	Symbol             string
 	Isin               pgtype.Text

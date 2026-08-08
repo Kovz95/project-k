@@ -312,3 +312,11 @@ CREATE TABLE IF NOT EXISTS app_documents (
 
 CREATE INDEX IF NOT EXISTS idx_app_documents_updated_at
     ON app_documents (updated_at DESC);
+
+-- Saved scanner configurations (name is the natural key; payload is the UI's
+-- opaque SavedPreset JSON). Previously stored only in browser localStorage.
+CREATE TABLE IF NOT EXISTS scanner_presets (
+    name        TEXT PRIMARY KEY,
+    payload     JSONB NOT NULL,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

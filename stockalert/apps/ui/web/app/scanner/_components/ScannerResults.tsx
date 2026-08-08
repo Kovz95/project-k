@@ -18,6 +18,14 @@ type ScannerResultsProps = {
 
 function ScannerResultsComponent({ matches, onDownloadCsv, onCreateAlerts, scanning, scanProgress, onRowClick }: ScannerResultsProps) {
   const hasMatchDates = React.useMemo(() => matches.some((m) => m.matchDate), [matches]);
+  const hasConditionValues = React.useMemo(
+    () => matches.some((m) => m.conditionValues),
+    [matches]
+  );
+  const hasTicker2 = React.useMemo(
+    () => matches.some((m) => m.isRatio || m.ticker2),
+    [matches]
+  );
 
   const sorted = React.useMemo(() => {
     if (!hasMatchDates) return matches;
@@ -30,7 +38,10 @@ function ScannerResultsComponent({ matches, onDownloadCsv, onCreateAlerts, scann
     });
   }, [matches, hasMatchDates]);
 
-  const columns = React.useMemo(() => getScannerColumns(hasMatchDates), [hasMatchDates]);
+  const columns = React.useMemo(
+    () => getScannerColumns(hasMatchDates, hasConditionValues, hasTicker2),
+    [hasMatchDates, hasConditionValues, hasTicker2]
+  );
 
   const statusLine =
     scanning && scanProgress
@@ -82,8 +93,11 @@ export const ScannerResults = React.memo(ScannerResultsComponent);
 
 export function scanMatchesToCsv(matches: ScanMatch[]): string {
   const hasMatchDates = matches.some((m) => m.matchDate);
+  const hasConditionValues = matches.some((m) => m.conditionValues);
+  const hasTicker2 = matches.some((m) => m.isRatio || m.ticker2);
   const headers = [
     "ticker",
+    ...(hasTicker2 ? ["ticker2"] : []),
     "name",
     ...(hasMatchDates ? ["matchDate"] : []),
     "exchange",
@@ -96,6 +110,7 @@ export function scanMatchesToCsv(matches: ScanMatch[]): string {
     "rbicsIndustryGroup",
     "rbicsIndustry",
     "rbicsSubindustry",
+    ...(hasConditionValues ? ["conditionValues"] : []),
   ];
   const rows = matches.map((m) =>
     headers

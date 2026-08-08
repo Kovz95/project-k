@@ -33,6 +33,9 @@ const (
 	PriceService_UpdatePrices_FullMethodName         = "/stockalert.price.v1.PriceService/UpdatePrices"
 	PriceService_PreviewDeleteTicker_FullMethodName  = "/stockalert.price.v1.PriceService/PreviewDeleteTicker"
 	PriceService_DeleteTicker_FullMethodName         = "/stockalert.price.v1.PriceService/DeleteTicker"
+	PriceService_ListScannerPresets_FullMethodName   = "/stockalert.price.v1.PriceService/ListScannerPresets"
+	PriceService_SaveScannerPreset_FullMethodName    = "/stockalert.price.v1.PriceService/SaveScannerPreset"
+	PriceService_DeleteScannerPreset_FullMethodName  = "/stockalert.price.v1.PriceService/DeleteScannerPreset"
 )
 
 // PriceServiceClient is the client API for PriceService service.
@@ -55,6 +58,9 @@ type PriceServiceClient interface {
 	UpdatePrices(ctx context.Context, in *UpdatePricesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[UpdatePricesProgress], error)
 	PreviewDeleteTicker(ctx context.Context, in *PreviewDeleteTickerRequest, opts ...grpc.CallOption) (*PreviewDeleteTickerResponse, error)
 	DeleteTicker(ctx context.Context, in *DeleteTickerRequest, opts ...grpc.CallOption) (*DeleteTickerResponse, error)
+	ListScannerPresets(ctx context.Context, in *ListScannerPresetsRequest, opts ...grpc.CallOption) (*ListScannerPresetsResponse, error)
+	SaveScannerPreset(ctx context.Context, in *SaveScannerPresetRequest, opts ...grpc.CallOption) (*SaveScannerPresetResponse, error)
+	DeleteScannerPreset(ctx context.Context, in *DeleteScannerPresetRequest, opts ...grpc.CallOption) (*DeleteScannerPresetResponse, error)
 }
 
 type priceServiceClient struct {
@@ -214,6 +220,36 @@ func (c *priceServiceClient) DeleteTicker(ctx context.Context, in *DeleteTickerR
 	return out, nil
 }
 
+func (c *priceServiceClient) ListScannerPresets(ctx context.Context, in *ListScannerPresetsRequest, opts ...grpc.CallOption) (*ListScannerPresetsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListScannerPresetsResponse)
+	err := c.cc.Invoke(ctx, PriceService_ListScannerPresets_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *priceServiceClient) SaveScannerPreset(ctx context.Context, in *SaveScannerPresetRequest, opts ...grpc.CallOption) (*SaveScannerPresetResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SaveScannerPresetResponse)
+	err := c.cc.Invoke(ctx, PriceService_SaveScannerPreset_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *priceServiceClient) DeleteScannerPreset(ctx context.Context, in *DeleteScannerPresetRequest, opts ...grpc.CallOption) (*DeleteScannerPresetResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteScannerPresetResponse)
+	err := c.cc.Invoke(ctx, PriceService_DeleteScannerPreset_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PriceServiceServer is the server API for PriceService service.
 // All implementations must embed UnimplementedPriceServiceServer
 // for forward compatibility.
@@ -234,6 +270,9 @@ type PriceServiceServer interface {
 	UpdatePrices(*UpdatePricesRequest, grpc.ServerStreamingServer[UpdatePricesProgress]) error
 	PreviewDeleteTicker(context.Context, *PreviewDeleteTickerRequest) (*PreviewDeleteTickerResponse, error)
 	DeleteTicker(context.Context, *DeleteTickerRequest) (*DeleteTickerResponse, error)
+	ListScannerPresets(context.Context, *ListScannerPresetsRequest) (*ListScannerPresetsResponse, error)
+	SaveScannerPreset(context.Context, *SaveScannerPresetRequest) (*SaveScannerPresetResponse, error)
+	DeleteScannerPreset(context.Context, *DeleteScannerPresetRequest) (*DeleteScannerPresetResponse, error)
 	mustEmbedUnimplementedPriceServiceServer()
 }
 
@@ -285,6 +324,15 @@ func (UnimplementedPriceServiceServer) PreviewDeleteTicker(context.Context, *Pre
 }
 func (UnimplementedPriceServiceServer) DeleteTicker(context.Context, *DeleteTickerRequest) (*DeleteTickerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteTicker not implemented")
+}
+func (UnimplementedPriceServiceServer) ListScannerPresets(context.Context, *ListScannerPresetsRequest) (*ListScannerPresetsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListScannerPresets not implemented")
+}
+func (UnimplementedPriceServiceServer) SaveScannerPreset(context.Context, *SaveScannerPresetRequest) (*SaveScannerPresetResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SaveScannerPreset not implemented")
+}
+func (UnimplementedPriceServiceServer) DeleteScannerPreset(context.Context, *DeleteScannerPresetRequest) (*DeleteScannerPresetResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteScannerPreset not implemented")
 }
 func (UnimplementedPriceServiceServer) mustEmbedUnimplementedPriceServiceServer() {}
 func (UnimplementedPriceServiceServer) testEmbeddedByValue()                      {}
@@ -552,6 +600,60 @@ func _PriceService_DeleteTicker_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PriceService_ListScannerPresets_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListScannerPresetsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PriceServiceServer).ListScannerPresets(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PriceService_ListScannerPresets_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PriceServiceServer).ListScannerPresets(ctx, req.(*ListScannerPresetsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PriceService_SaveScannerPreset_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SaveScannerPresetRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PriceServiceServer).SaveScannerPreset(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PriceService_SaveScannerPreset_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PriceServiceServer).SaveScannerPreset(ctx, req.(*SaveScannerPresetRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PriceService_DeleteScannerPreset_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteScannerPresetRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PriceServiceServer).DeleteScannerPreset(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PriceService_DeleteScannerPreset_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PriceServiceServer).DeleteScannerPreset(ctx, req.(*DeleteScannerPresetRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PriceService_ServiceDesc is the grpc.ServiceDesc for PriceService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -610,6 +712,18 @@ var PriceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteTicker",
 			Handler:    _PriceService_DeleteTicker_Handler,
+		},
+		{
+			MethodName: "ListScannerPresets",
+			Handler:    _PriceService_ListScannerPresets_Handler,
+		},
+		{
+			MethodName: "SaveScannerPreset",
+			Handler:    _PriceService_SaveScannerPreset_Handler,
+		},
+		{
+			MethodName: "DeleteScannerPreset",
+			Handler:    _PriceService_DeleteScannerPreset_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

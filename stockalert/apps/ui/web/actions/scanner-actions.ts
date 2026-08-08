@@ -87,6 +87,7 @@ export async function runScan(request: {
   maxTickers?: number;
   lookbackDays?: number;
   mixedTimeframeParams?: MixedTimeframeScanParams;
+  pairs?: { ticker1: string; ticker2: string }[];
 }): Promise<RunScanResult> {
   try {
     const req: RunScanRequest = {
@@ -98,6 +99,7 @@ export async function runScan(request: {
       maxTickers: request.maxTickers ?? 20000,
       lookbackDays: request.lookbackDays ?? 0,
       mixedTimeframeParams: request.mixedTimeframeParams,
+      pairs: request.pairs ?? [],
     };
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), RUN_SCAN_TIMEOUT_MS);

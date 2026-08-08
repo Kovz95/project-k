@@ -325,7 +325,19 @@ export interface MixedTimeframeScanParams {
   interGroupLogic: string;
 }
 
-/** RunScanRequest runs a single-symbol scan. Either tickers or symbol_filter is used. */
+/** TickerPair is one ratio pair (numerator / denominator) for pair scanning. */
+export interface TickerPair {
+  /** numerator */
+  ticker1: string;
+  /** denominator */
+  ticker2: string;
+}
+
+/**
+ * RunScanRequest runs a scan. Single-symbol mode uses tickers or symbol_filter.
+ * If pairs is non-empty the scan runs in ratio mode over ticker1/ticker2 series
+ * and tickers/symbol_filter are ignored.
+ */
 export interface RunScanRequest {
   timeframe: Timeframe;
   conditions: string[];
@@ -340,7 +352,11 @@ export interface RunScanRequest {
   maxTickers: number;
   /** 0 = today only, 1–100 = scan last X trading days */
   lookbackDays: number;
-  mixedTimeframeParams?: MixedTimeframeScanParams | undefined;
+  mixedTimeframeParams?:
+    | MixedTimeframeScanParams
+    | undefined;
+  /** if non-empty, scan these ratio pairs instead of single symbols */
+  pairs: TickerPair[];
 }
 
 /** ScanMatch is one symbol that matched the scan conditions. */
@@ -361,6 +377,10 @@ export interface ScanMatch {
   conditionValues: string;
   /** YYYY-MM-DD (or RFC3339 for hourly): date of the latest bar used in the calc */
   matchDate: string;
+  /** ratio denominator (pair mode only); ticker holds ticker1 */
+  ticker2: string;
+  /** true when this match is a ratio/pair result */
+  isRatio: boolean;
 }
 
 export interface RunScanResponse {
@@ -465,6 +485,43 @@ export interface DeleteTickerResponse {
   errorMessage: string;
   ticker: string;
   counts?: TickerDeletionCounts | undefined;
+}
+
+/**
+ * ScannerPreset is one saved scanner configuration. payload_json is the opaque
+ * JSON the UI stores (its SavedPreset shape); the server treats it as a blob and
+ * only owns the name (natural key) and updated_at timestamp.
+ */
+export interface ScannerPreset {
+  name: string;
+  payloadJson: string;
+  /** RFC3339 */
+  updatedAt: string;
+}
+
+export interface ListScannerPresetsRequest {
+}
+
+export interface ListScannerPresetsResponse {
+  presets: ScannerPreset[];
+}
+
+/** SaveScannerPreset upserts by name. */
+export interface SaveScannerPresetRequest {
+  name: string;
+  payloadJson: string;
+}
+
+export interface SaveScannerPresetResponse {
+  preset?: ScannerPreset | undefined;
+}
+
+export interface DeleteScannerPresetRequest {
+  name: string;
+}
+
+export interface DeleteScannerPresetResponse {
+  deleted: boolean;
 }
 
 function createBaseStockMetadata(): StockMetadata {
@@ -3550,6 +3607,82 @@ export const MixedTimeframeScanParams: MessageFns<MixedTimeframeScanParams> = {
   },
 };
 
+function createBaseTickerPair(): TickerPair {
+  return { ticker1: "", ticker2: "" };
+}
+
+export const TickerPair: MessageFns<TickerPair> = {
+  encode(message: TickerPair, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker1 !== "") {
+      writer.uint32(10).string(message.ticker1);
+    }
+    if (message.ticker2 !== "") {
+      writer.uint32(18).string(message.ticker2);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TickerPair {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseTickerPair();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker1 = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.ticker2 = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): TickerPair {
+    return {
+      ticker1: isSet(object.ticker1) ? globalThis.String(object.ticker1) : "",
+      ticker2: isSet(object.ticker2) ? globalThis.String(object.ticker2) : "",
+    };
+  },
+
+  toJSON(message: TickerPair): unknown {
+    const obj: any = {};
+    if (message.ticker1 !== "") {
+      obj.ticker1 = message.ticker1;
+    }
+    if (message.ticker2 !== "") {
+      obj.ticker2 = message.ticker2;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<TickerPair>, I>>(base?: I): TickerPair {
+    return TickerPair.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TickerPair>, I>>(object: I): TickerPair {
+    const message = createBaseTickerPair();
+    message.ticker1 = object.ticker1 ?? "";
+    message.ticker2 = object.ticker2 ?? "";
+    return message;
+  },
+};
+
 function createBaseRunScanRequest(): RunScanRequest {
   return {
     timeframe: 0,
@@ -3560,6 +3693,7 @@ function createBaseRunScanRequest(): RunScanRequest {
     maxTickers: 0,
     lookbackDays: 0,
     mixedTimeframeParams: undefined,
+    pairs: [],
   };
 }
 
@@ -3588,6 +3722,9 @@ export const RunScanRequest: MessageFns<RunScanRequest> = {
     }
     if (message.mixedTimeframeParams !== undefined) {
       MixedTimeframeScanParams.encode(message.mixedTimeframeParams, writer.uint32(66).fork()).join();
+    }
+    for (const v of message.pairs) {
+      TickerPair.encode(v!, writer.uint32(74).fork()).join();
     }
     return writer;
   },
@@ -3663,6 +3800,14 @@ export const RunScanRequest: MessageFns<RunScanRequest> = {
           message.mixedTimeframeParams = MixedTimeframeScanParams.decode(reader, reader.uint32());
           continue;
         }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.pairs.push(TickerPair.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3704,6 +3849,9 @@ export const RunScanRequest: MessageFns<RunScanRequest> = {
         : isSet(object.mixed_timeframe_params)
         ? MixedTimeframeScanParams.fromJSON(object.mixed_timeframe_params)
         : undefined,
+      pairs: globalThis.Array.isArray(object?.pairs)
+        ? object.pairs.map((e: any) => TickerPair.fromJSON(e))
+        : [],
     };
   },
 
@@ -3733,6 +3881,9 @@ export const RunScanRequest: MessageFns<RunScanRequest> = {
     if (message.mixedTimeframeParams !== undefined) {
       obj.mixedTimeframeParams = MixedTimeframeScanParams.toJSON(message.mixedTimeframeParams);
     }
+    if (message.pairs?.length) {
+      obj.pairs = message.pairs.map((e) => TickerPair.toJSON(e));
+    }
     return obj;
   },
 
@@ -3753,6 +3904,7 @@ export const RunScanRequest: MessageFns<RunScanRequest> = {
     message.mixedTimeframeParams = (object.mixedTimeframeParams !== undefined && object.mixedTimeframeParams !== null)
       ? MixedTimeframeScanParams.fromPartial(object.mixedTimeframeParams)
       : undefined;
+    message.pairs = object.pairs?.map((e) => TickerPair.fromPartial(e)) || [];
     return message;
   },
 };
@@ -3773,6 +3925,8 @@ function createBaseScanMatch(): ScanMatch {
     rbicsSubindustry: "",
     conditionValues: "",
     matchDate: "",
+    ticker2: "",
+    isRatio: false,
   };
 }
 
@@ -3819,6 +3973,12 @@ export const ScanMatch: MessageFns<ScanMatch> = {
     }
     if (message.matchDate !== "") {
       writer.uint32(114).string(message.matchDate);
+    }
+    if (message.ticker2 !== "") {
+      writer.uint32(122).string(message.ticker2);
+    }
+    if (message.isRatio !== false) {
+      writer.uint32(128).bool(message.isRatio);
     }
     return writer;
   },
@@ -3942,6 +4102,22 @@ export const ScanMatch: MessageFns<ScanMatch> = {
           message.matchDate = reader.string();
           continue;
         }
+        case 15: {
+          if (tag !== 122) {
+            break;
+          }
+
+          message.ticker2 = reader.string();
+          continue;
+        }
+        case 16: {
+          if (tag !== 128) {
+            break;
+          }
+
+          message.isRatio = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4003,6 +4179,12 @@ export const ScanMatch: MessageFns<ScanMatch> = {
         : isSet(object.match_date)
         ? globalThis.String(object.match_date)
         : "",
+      ticker2: isSet(object.ticker2) ? globalThis.String(object.ticker2) : "",
+      isRatio: isSet(object.isRatio)
+        ? globalThis.Boolean(object.isRatio)
+        : isSet(object.is_ratio)
+        ? globalThis.Boolean(object.is_ratio)
+        : false,
     };
   },
 
@@ -4050,6 +4232,12 @@ export const ScanMatch: MessageFns<ScanMatch> = {
     if (message.matchDate !== "") {
       obj.matchDate = message.matchDate;
     }
+    if (message.ticker2 !== "") {
+      obj.ticker2 = message.ticker2;
+    }
+    if (message.isRatio !== false) {
+      obj.isRatio = message.isRatio;
+    }
     return obj;
   },
 
@@ -4072,6 +4260,8 @@ export const ScanMatch: MessageFns<ScanMatch> = {
     message.rbicsSubindustry = object.rbicsSubindustry ?? "";
     message.conditionValues = object.conditionValues ?? "";
     message.matchDate = object.matchDate ?? "";
+    message.ticker2 = object.ticker2 ?? "";
+    message.isRatio = object.isRatio ?? false;
     return message;
   },
 };
@@ -5392,6 +5582,467 @@ export const DeleteTickerResponse: MessageFns<DeleteTickerResponse> = {
   },
 };
 
+function createBaseScannerPreset(): ScannerPreset {
+  return { name: "", payloadJson: "", updatedAt: "" };
+}
+
+export const ScannerPreset: MessageFns<ScannerPreset> = {
+  encode(message: ScannerPreset, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.payloadJson !== "") {
+      writer.uint32(18).string(message.payloadJson);
+    }
+    if (message.updatedAt !== "") {
+      writer.uint32(26).string(message.updatedAt);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScannerPreset {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScannerPreset();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.payloadJson = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.updatedAt = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScannerPreset {
+    return {
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      payloadJson: isSet(object.payloadJson)
+        ? globalThis.String(object.payloadJson)
+        : isSet(object.payload_json)
+        ? globalThis.String(object.payload_json)
+        : "",
+      updatedAt: isSet(object.updatedAt)
+        ? globalThis.String(object.updatedAt)
+        : isSet(object.updated_at)
+        ? globalThis.String(object.updated_at)
+        : "",
+    };
+  },
+
+  toJSON(message: ScannerPreset): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.payloadJson !== "") {
+      obj.payloadJson = message.payloadJson;
+    }
+    if (message.updatedAt !== "") {
+      obj.updatedAt = message.updatedAt;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScannerPreset>, I>>(base?: I): ScannerPreset {
+    return ScannerPreset.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScannerPreset>, I>>(object: I): ScannerPreset {
+    const message = createBaseScannerPreset();
+    message.name = object.name ?? "";
+    message.payloadJson = object.payloadJson ?? "";
+    message.updatedAt = object.updatedAt ?? "";
+    return message;
+  },
+};
+
+function createBaseListScannerPresetsRequest(): ListScannerPresetsRequest {
+  return {};
+}
+
+export const ListScannerPresetsRequest: MessageFns<ListScannerPresetsRequest> = {
+  encode(_: ListScannerPresetsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListScannerPresetsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseListScannerPresetsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): ListScannerPresetsRequest {
+    return {};
+  },
+
+  toJSON(_: ListScannerPresetsRequest): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ListScannerPresetsRequest>, I>>(base?: I): ListScannerPresetsRequest {
+    return ListScannerPresetsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListScannerPresetsRequest>, I>>(_: I): ListScannerPresetsRequest {
+    const message = createBaseListScannerPresetsRequest();
+    return message;
+  },
+};
+
+function createBaseListScannerPresetsResponse(): ListScannerPresetsResponse {
+  return { presets: [] };
+}
+
+export const ListScannerPresetsResponse: MessageFns<ListScannerPresetsResponse> = {
+  encode(message: ListScannerPresetsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.presets) {
+      ScannerPreset.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListScannerPresetsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseListScannerPresetsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.presets.push(ScannerPreset.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ListScannerPresetsResponse {
+    return {
+      presets: globalThis.Array.isArray(object?.presets)
+        ? object.presets.map((e: any) => ScannerPreset.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: ListScannerPresetsResponse): unknown {
+    const obj: any = {};
+    if (message.presets?.length) {
+      obj.presets = message.presets.map((e) => ScannerPreset.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ListScannerPresetsResponse>, I>>(base?: I): ListScannerPresetsResponse {
+    return ListScannerPresetsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListScannerPresetsResponse>, I>>(object: I): ListScannerPresetsResponse {
+    const message = createBaseListScannerPresetsResponse();
+    message.presets = object.presets?.map((e) => ScannerPreset.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseSaveScannerPresetRequest(): SaveScannerPresetRequest {
+  return { name: "", payloadJson: "" };
+}
+
+export const SaveScannerPresetRequest: MessageFns<SaveScannerPresetRequest> = {
+  encode(message: SaveScannerPresetRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.payloadJson !== "") {
+      writer.uint32(18).string(message.payloadJson);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SaveScannerPresetRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSaveScannerPresetRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.payloadJson = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SaveScannerPresetRequest {
+    return {
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      payloadJson: isSet(object.payloadJson)
+        ? globalThis.String(object.payloadJson)
+        : isSet(object.payload_json)
+        ? globalThis.String(object.payload_json)
+        : "",
+    };
+  },
+
+  toJSON(message: SaveScannerPresetRequest): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.payloadJson !== "") {
+      obj.payloadJson = message.payloadJson;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SaveScannerPresetRequest>, I>>(base?: I): SaveScannerPresetRequest {
+    return SaveScannerPresetRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SaveScannerPresetRequest>, I>>(object: I): SaveScannerPresetRequest {
+    const message = createBaseSaveScannerPresetRequest();
+    message.name = object.name ?? "";
+    message.payloadJson = object.payloadJson ?? "";
+    return message;
+  },
+};
+
+function createBaseSaveScannerPresetResponse(): SaveScannerPresetResponse {
+  return { preset: undefined };
+}
+
+export const SaveScannerPresetResponse: MessageFns<SaveScannerPresetResponse> = {
+  encode(message: SaveScannerPresetResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.preset !== undefined) {
+      ScannerPreset.encode(message.preset, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SaveScannerPresetResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSaveScannerPresetResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.preset = ScannerPreset.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SaveScannerPresetResponse {
+    return { preset: isSet(object.preset) ? ScannerPreset.fromJSON(object.preset) : undefined };
+  },
+
+  toJSON(message: SaveScannerPresetResponse): unknown {
+    const obj: any = {};
+    if (message.preset !== undefined) {
+      obj.preset = ScannerPreset.toJSON(message.preset);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SaveScannerPresetResponse>, I>>(base?: I): SaveScannerPresetResponse {
+    return SaveScannerPresetResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SaveScannerPresetResponse>, I>>(object: I): SaveScannerPresetResponse {
+    const message = createBaseSaveScannerPresetResponse();
+    message.preset = (object.preset !== undefined && object.preset !== null)
+      ? ScannerPreset.fromPartial(object.preset)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseDeleteScannerPresetRequest(): DeleteScannerPresetRequest {
+  return { name: "" };
+}
+
+export const DeleteScannerPresetRequest: MessageFns<DeleteScannerPresetRequest> = {
+  encode(message: DeleteScannerPresetRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DeleteScannerPresetRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseDeleteScannerPresetRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): DeleteScannerPresetRequest {
+    return { name: isSet(object.name) ? globalThis.String(object.name) : "" };
+  },
+
+  toJSON(message: DeleteScannerPresetRequest): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<DeleteScannerPresetRequest>, I>>(base?: I): DeleteScannerPresetRequest {
+    return DeleteScannerPresetRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DeleteScannerPresetRequest>, I>>(object: I): DeleteScannerPresetRequest {
+    const message = createBaseDeleteScannerPresetRequest();
+    message.name = object.name ?? "";
+    return message;
+  },
+};
+
+function createBaseDeleteScannerPresetResponse(): DeleteScannerPresetResponse {
+  return { deleted: false };
+}
+
+export const DeleteScannerPresetResponse: MessageFns<DeleteScannerPresetResponse> = {
+  encode(message: DeleteScannerPresetResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.deleted !== false) {
+      writer.uint32(8).bool(message.deleted);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DeleteScannerPresetResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseDeleteScannerPresetResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.deleted = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): DeleteScannerPresetResponse {
+    return { deleted: isSet(object.deleted) ? globalThis.Boolean(object.deleted) : false };
+  },
+
+  toJSON(message: DeleteScannerPresetResponse): unknown {
+    const obj: any = {};
+    if (message.deleted !== false) {
+      obj.deleted = message.deleted;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<DeleteScannerPresetResponse>, I>>(base?: I): DeleteScannerPresetResponse {
+    return DeleteScannerPresetResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DeleteScannerPresetResponse>, I>>(object: I): DeleteScannerPresetResponse {
+    const message = createBaseDeleteScannerPresetResponse();
+    message.deleted = object.deleted ?? false;
+    return message;
+  },
+};
+
 /** PriceService provides read-only access to the price database and on-demand updates. */
 export type PriceServiceDefinition = typeof PriceServiceDefinition;
 export const PriceServiceDefinition = {
@@ -5510,6 +6161,30 @@ export const PriceServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    listScannerPresets: {
+      name: "ListScannerPresets",
+      requestType: ListScannerPresetsRequest,
+      requestStream: false,
+      responseType: ListScannerPresetsResponse,
+      responseStream: false,
+      options: {},
+    },
+    saveScannerPreset: {
+      name: "SaveScannerPreset",
+      requestType: SaveScannerPresetRequest,
+      requestStream: false,
+      responseType: SaveScannerPresetResponse,
+      responseStream: false,
+      options: {},
+    },
+    deleteScannerPreset: {
+      name: "DeleteScannerPreset",
+      requestType: DeleteScannerPresetRequest,
+      requestStream: false,
+      responseType: DeleteScannerPresetResponse,
+      responseStream: false,
+      options: {},
+    },
   },
 } as const;
 
@@ -5567,6 +6242,18 @@ export interface PriceServiceImplementation<CallContextExt = {}> {
     request: DeleteTickerRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<DeleteTickerResponse>>;
+  listScannerPresets(
+    request: ListScannerPresetsRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<ListScannerPresetsResponse>>;
+  saveScannerPreset(
+    request: SaveScannerPresetRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<SaveScannerPresetResponse>>;
+  deleteScannerPreset(
+    request: DeleteScannerPresetRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<DeleteScannerPresetResponse>>;
 }
 
 export interface PriceServiceClient<CallOptionsExt = {}> {
@@ -5623,6 +6310,18 @@ export interface PriceServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<DeleteTickerRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<DeleteTickerResponse>;
+  listScannerPresets(
+    request: DeepPartial<ListScannerPresetsRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<ListScannerPresetsResponse>;
+  saveScannerPreset(
+    request: DeepPartial<SaveScannerPresetRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<SaveScannerPresetResponse>;
+  deleteScannerPreset(
+    request: DeepPartial<DeleteScannerPresetRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<DeleteScannerPresetResponse>;
 }
 
 type Builtin = Date | Function | Uint8Array | string | number | boolean | undefined;
