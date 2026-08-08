@@ -466,6 +466,27 @@ function resolveParamsForAdd(
       if (p.aroonOperator === "between") p.aroonLevel2 = p.aroonLevel2 ?? 0;
     }
   }
+  if (category === "percent_rank") {
+    p.prLookback = p.prLookback ?? 252;
+    if (type === "pr_level") {
+      p.prOperator = p.prOperator ?? ">";
+      p.prLevel = p.prLevel ?? 80;
+      if (p.prOperator === "between") p.prLevel2 = p.prLevel2 ?? 80;
+    }
+    if (type === "pr_cross_above_level") p.prLevel = p.prLevel ?? 80;
+    if (type === "pr_cross_below_level") p.prLevel = p.prLevel ?? 20;
+  }
+  if (category === "percentile") {
+    p.pctlLookback = p.pctlLookback ?? 252;
+    p.pctlMethod = p.pctlMethod ?? "linear";
+    const dflt =
+      type === "pctl_value"
+        ? 50
+        : type === "pctl_price_below_lower" || type === "pctl_price_cross_below_lower"
+          ? 20
+          : 80;
+    p.pctlPercentile = p.pctlPercentile ?? dflt;
+  }
   return p;
 }
 
@@ -4368,6 +4389,175 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                     )}
                   </>
                 )}
+              </>
+            )}
+
+            {category === "percent_rank" && (
+              <>
+                <Field>
+                  <FieldLabel>Lookback (bars)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={2}
+                      max={5000}
+                      value={params.prLookback ?? 252}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          prLookback: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "pr_level" && (
+                  <>
+                    <Field>
+                      <FieldLabel>Operator</FieldLabel>
+                      <FieldContent>
+                        <Select
+                          value={params.prOperator ?? ">"}
+                          onValueChange={(v) => setParams({ ...params, prOperator: v })}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INDICATOR_OPERATORS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </FieldContent>
+                    </Field>
+                    <Field>
+                      <FieldLabel>
+                        {(params.prOperator ?? ">") === "between" ? "Lower bound (0–100)" : "Level (0–100)"}
+                      </FieldLabel>
+                      <FieldContent>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={params.prLevel ?? 80}
+                          onChange={(e) =>
+                            setParams({
+                              ...params,
+                              prLevel: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </FieldContent>
+                    </Field>
+                    {(params.prOperator ?? ">") === "between" && (
+                      <Field>
+                        <FieldLabel>Upper bound (0–100)</FieldLabel>
+                        <FieldContent>
+                          <Input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={params.prLevel2 ?? 80}
+                            onChange={(e) =>
+                              setParams({
+                                ...params,
+                                prLevel2: e.target.value ? Number(e.target.value) : undefined,
+                              })
+                            }
+                          />
+                        </FieldContent>
+                      </Field>
+                    )}
+                  </>
+                )}
+                {(type === "pr_cross_above_level" || type === "pr_cross_below_level") && (
+                  <Field>
+                    <FieldLabel>Level (0–100)</FieldLabel>
+                    <FieldContent>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={params.prLevel ?? (type === "pr_cross_below_level" ? 20 : 80)}
+                        onChange={(e) =>
+                          setParams({
+                            ...params,
+                            prLevel: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                      />
+                    </FieldContent>
+                  </Field>
+                )}
+                <SourceOverField
+                  sources={MA_INPUT_SOURCES}
+                  params={params}
+                  setParams={setParams}
+                  label="Rank source (optional)"
+                />
+              </>
+            )}
+
+            {category === "percentile" && (
+              <>
+                <Field>
+                  <FieldLabel>Lookback (bars)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={2}
+                      max={5000}
+                      value={params.pctlLookback ?? 252}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          pctlLookback: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Percentile (0–100)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={params.pctlPercentile ?? 80}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          pctlPercentile: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Method</FieldLabel>
+                  <FieldContent>
+                    <Select
+                      value={params.pctlMethod ?? "linear"}
+                      onValueChange={(v) => setParams({ ...params, pctlMethod: v })}
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="linear">Linear interpolation</SelectItem>
+                        <SelectItem value="nearest">Nearest rank</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </FieldContent>
+                </Field>
+                <SourceOverField
+                  sources={MA_INPUT_SOURCES}
+                  params={params}
+                  setParams={setParams}
+                  label="Compare source vs its band (optional)"
+                />
               </>
             )}
 

@@ -324,6 +324,19 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "zscore", type: "zscore_compare",     label: "Z-Score vs Level",    categoryLabel: "Z-Score" },
   { category: "zscore", type: "zscore_cross_above", label: "Z-Score Cross Above", categoryLabel: "Z-Score" },
   { category: "zscore", type: "zscore_cross_below", label: "Z-Score Cross Below", categoryLabel: "Z-Score" },
+  // Percent Rank (where the current value sits vs its own history, 0–100)
+  { category: "percent_rank", type: "pr_overbought",        label: "Overbought (> 80)",       categoryLabel: "Percent Rank" },
+  { category: "percent_rank", type: "pr_oversold",          label: "Oversold (< 20)",         categoryLabel: "Percent Rank" },
+  { category: "percent_rank", type: "pr_level",             label: "Percent Rank vs Level",   categoryLabel: "Percent Rank" },
+  { category: "percent_rank", type: "pr_cross_above_level", label: "Crosses Above Level",     categoryLabel: "Percent Rank" },
+  { category: "percent_rank", type: "pr_cross_below_level", label: "Crosses Below Level",     categoryLabel: "Percent Rank" },
+  { category: "percent_rank", type: "pr_value",             label: "Percent Rank Raw Value",  categoryLabel: "Percent Rank" },
+  // Percentile Bands (value marking the Nth percentile of the window, source units)
+  { category: "percentile", type: "pctl_price_above_upper",       label: "Source Above Upper Band",         categoryLabel: "Percentile Bands" },
+  { category: "percentile", type: "pctl_price_below_lower",       label: "Source Below Lower Band",         categoryLabel: "Percentile Bands" },
+  { category: "percentile", type: "pctl_price_cross_above_upper", label: "Source Crosses Above Upper Band", categoryLabel: "Percentile Bands" },
+  { category: "percentile", type: "pctl_price_cross_below_lower", label: "Source Crosses Below Lower Band", categoryLabel: "Percentile Bands" },
+  { category: "percentile", type: "pctl_value",                   label: "Percentile Raw Value",            categoryLabel: "Percentile Bands" },
 ];
 
 // Distinct indicator categories in first-seen order, for the type dropdown.

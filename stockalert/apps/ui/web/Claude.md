@@ -525,7 +525,7 @@ Close[-1] > High[-2] and Volume[-1] > Volume[-2] * 1.5
 > (rendered at the **`/indicators`** page). It is generated from the same source
 > of truth as this section (`types.ts` serializer + `ConditionBuilder.tsx`
 > `ALL_CONDITIONS`) and lists every signal + example expression. The table below
-> is a summary — there are **47 categories**; keep both in sync when conditions
+> is a summary — there are **49 categories**; keep both in sync when conditions
 > change.
 
 | Category | Description | Key condition types |
@@ -573,6 +573,8 @@ Close[-1] > High[-2] and Volume[-1] > Volume[-2] * 1.5
 | `vortex` | Vortex Indicator | `bullish_cross`, `bearish_cross`, `plus_above_minus`, `minus_above_plus` |
 | `volume` | Volume spikes | `volume_above_average`, `volume_spike` |
 | `zscore` | Standalone rolling z-score of a chosen source | `zscore_compare`, `zscore_cross_above`, `zscore_cross_below` |
+| `percent_rank` | Where the current value sits vs its own history (0–100, Pine `ta.percentrank`) | `pr_overbought`, `pr_oversold`, `pr_level`, `pr_cross_above_level`, `pr_cross_below_level`, `pr_value` |
+| `percentile` | Value marking the Nth percentile of the lookback window (source units, Pine `ta.percentile_*`) | `pctl_price_above_upper`, `pctl_price_below_lower`, `pctl_price_cross_above_upper`, `pctl_price_cross_below_lower`, `pctl_value` |
 
 ### MA types supported
 

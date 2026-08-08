@@ -389,7 +389,8 @@ func remapPositionalParams(op *Operand) {
 		case "sma", "ema", "hma", "rsi", "roc", "atr", "cci", "willr", "volume_ratio", "ma_distance_pct", "harsi_close", "harsi_rsi", "my_smoothed_rsi", "adx", "mfi", "mom", "stoch_rsi_k", "stoch_rsi_d", "plus_di", "minus_di", "natr", "linear_reg_slope", "linear_reg", "aroon_osc", "cmo", "stddev",
 			// New single-period indicators
 			"vwma", "zlema", "vidya", "mcginley", "dema", "tema", "wma", "trima", "rma",
-			"trix", "cmf", "vortex_plus", "vortex_minus", "choppiness", "fisher", "vwap":
+			"trix", "cmf", "vortex_plus", "vortex_minus", "choppiness", "fisher", "vwap",
+			"percent_rank":
 			op.Params["timeperiod"] = period
 			delete(op.Params, "period")
 		}
@@ -598,6 +599,17 @@ func remapPositionalParams(op *Operand) {
 		// switch above, so only the second positional (the output type) remains.
 		if v, ok := op.Params["_pos_1"]; ok {
 			op.Params["type"] = v
+			delete(op.Params, "_pos_1")
+		}
+	case "percentile":
+		// percentile(timeperiod, percentile) — the value marking the Nth
+		// percentile of the lookback window (see indicator/percentile_rank.go).
+		if v, ok := op.Params["period"]; ok {
+			op.Params["timeperiod"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["percentile"] = v
 			delete(op.Params, "_pos_1")
 		}
 	case "zscore":

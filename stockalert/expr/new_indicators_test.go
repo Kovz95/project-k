@@ -58,6 +58,58 @@ func TestNewIndicatorsResolveAndEval(t *testing.T) {
 	}
 }
 
+// TestPercentRankAndPercentileEval exercises the parse → positional/named remap →
+// registry → eval path for the Percent Rank + Percentile Bands indicators, in the
+// positional form a user types free-hand and the named form the builder emits
+// (including a nested `input=` source that must resolve to _computed_input).
+func TestPercentRankAndPercentileEval(t *testing.T) {
+	data := testOHLCV(250)
+	reg := indicator.NewDefaultRegistry()
+	eval := NewEvaluator(reg)
+
+	exprs := []string{
+		// Percent rank — positional and named forms
+		"percent_rank(252)[-1] > 80",
+		"percent_rank(timeperiod=252)[-1] < 20",
+		"(percent_rank(252)[-1] > 80) and (percent_rank(252)[-2] <= 80)",
+		"percent_rank(timeperiod=100, input=rsi(14))[-1] > 50",
+		// Percentile bands — positional and named forms
+		"Close[-1] > percentile(252, 80)[-1]",
+		"Close[-1] < percentile(timeperiod=252, percentile=20)[-1]",
+		"Close[-1] > percentile(timeperiod=252, percentile=80, method='nearest')[-1]",
+		"(Close[-1] > percentile(252, 80)[-1]) and (Close[-2] <= percentile(252, 80)[-2])",
+		"rsi(14)[-1] > percentile(timeperiod=252, percentile=80, input=rsi(14))[-1]",
+	}
+
+	for _, e := range exprs {
+		if _, err := eval.EvalCondition(data, e, nil); err != nil {
+			t.Errorf("EvalCondition(%q) errored: %v", e, err)
+		}
+	}
+}
+
+// TestPercentRankPositionalMapsToTimeperiod guards the parser remap: a bare
+// percentile threshold must land in the window value, not be dropped. With a
+// strictly-increasing close, the last bar is the max of its window, so its
+// percent rank is 100 — which only holds if timeperiod was applied.
+func TestPercentRankPositionalMapsToTimeperiod(t *testing.T) {
+	n := 60
+	closes := make([]float64, n)
+	for i := range closes {
+		closes[i] = float64(i)
+	}
+	data := &indicator.OHLCV{Open: closes, High: closes, Low: closes, Close: closes, Volume: make([]float64, n)}
+	eval := NewEvaluator(indicator.NewDefaultRegistry())
+
+	ok, err := eval.EvalCondition(data, "percent_rank(20)[-1] >= 99", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Fatal("increasing series should have percent rank 100 at the last bar")
+	}
+}
+
 // TestMaSlopeCurveEmittedExpressions evaluates the full-parameter expressions the
 // rewritten "MA Slope + Curvature" category emits, across measures/normalizations/
 // threshold modes, proving the frontend serializer → parser → replaced engine path

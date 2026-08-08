@@ -208,6 +208,10 @@ func NewDefaultRegistry() *Registry {
 	r.Register("fisher", Fisher)
 	r.Register("connors_rsi", ConnorsRSI)
 
+	// Percent Rank + Percentile Bands (percentile_rank.go)
+	r.Register("percent_rank", PercentRank)
+	r.Register("percentile", Percentile)
+
 	// New channels / VWAP (channels_ext.go)
 	r.Register("vwap", VWAP)
 	r.Register("keltner_upper", KeltnerUpper)

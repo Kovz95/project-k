@@ -645,6 +645,33 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "zscore_cross_below", label: "Z-Score Cross Below", example: "(zscore(rsi(14), lookback=20)[-1] < -2) and (zscore(rsi(14), lookback=20)[-2] >= -2)" },
         ],
       },
+      {
+        key: "percent_rank",
+        name: "Percent Rank",
+        description:
+          "Where the current value sits vs its own history over the lookback window, 0–100 (Pine ta.percentrank). Best pointed at a mean-reverting source (ATR%, Volume, distance-from-MA) via the rank source.",
+        signals: [
+          { value: "pr_overbought", label: "Overbought (> 80)", example: "percent_rank(timeperiod=252)[-1] > 80" },
+          { value: "pr_oversold", label: "Oversold (< 20)", example: "percent_rank(timeperiod=252)[-1] < 20" },
+          { value: "pr_level", label: "Percent Rank vs Level", example: "percent_rank(timeperiod=252)[-1] > 80" },
+          { value: "pr_cross_above_level", label: "Crosses Above Level", example: "(percent_rank(timeperiod=252)[-1] > 80) and (percent_rank(timeperiod=252)[-2] <= 80)" },
+          { value: "pr_cross_below_level", label: "Crosses Below Level", example: "(percent_rank(timeperiod=252)[-1] < 20) and (percent_rank(timeperiod=252)[-2] >= 20)" },
+          { value: "pr_value", label: "Percent Rank Raw Value", example: "percent_rank(timeperiod=252, input=atr(14))[-1]" },
+        ],
+      },
+      {
+        key: "percentile",
+        name: "Percentile Bands",
+        description:
+          "The value marking the Nth percentile of the lookback window, in source units (Pine ta.percentile_*). Linear-interpolation or nearest-rank method; the source is both the band input and the comparison operand.",
+        signals: [
+          { value: "pctl_price_above_upper", label: "Source Above Upper Band", example: "Close[-1] > percentile(timeperiod=252, percentile=80)[-1]" },
+          { value: "pctl_price_below_lower", label: "Source Below Lower Band", example: "Close[-1] < percentile(timeperiod=252, percentile=20)[-1]" },
+          { value: "pctl_price_cross_above_upper", label: "Source Crosses Above Upper Band", example: "(Close[-1] > percentile(timeperiod=252, percentile=80)[-1]) and (Close[-2] <= percentile(timeperiod=252, percentile=80)[-2])" },
+          { value: "pctl_price_cross_below_lower", label: "Source Crosses Below Lower Band", example: "(Close[-1] < percentile(timeperiod=252, percentile=20)[-1]) and (Close[-2] >= percentile(timeperiod=252, percentile=20)[-2])" },
+          { value: "pctl_value", label: "Percentile Raw Value", example: "percentile(timeperiod=252, percentile=50)[-1]" },
+        ],
+      },
     ],
   },
 ];

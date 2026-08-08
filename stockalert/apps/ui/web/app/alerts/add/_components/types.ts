@@ -49,6 +49,8 @@ export type ConditionCategory =
   | "momentum"
   | "aroon"
   | "zscore"
+  | "percent_rank"
+  | "percentile"
   | "cross_timeframe";
 
 export type PriceConditionType = "price_above" | "price_below" | "price_equals";
@@ -408,6 +410,21 @@ export type AroonConditionType =
   | "strong_down"
   | "aroon_level";
 
+export type PercentRankConditionType =
+  | "pr_overbought"
+  | "pr_oversold"
+  | "pr_level"
+  | "pr_cross_above_level"
+  | "pr_cross_below_level"
+  | "pr_value";
+
+export type PercentileConditionType =
+  | "pctl_price_above_upper"
+  | "pctl_price_below_lower"
+  | "pctl_price_cross_above_upper"
+  | "pctl_price_cross_below_lower"
+  | "pctl_value";
+
 export type ConditionParams = {
   // Cross-timeframe comparison (Feature A): left/right operands each on their
   // own timeframe, e.g. Close[-1] > sma(50)_weekly[-1].
@@ -673,6 +690,15 @@ export type ConditionParams = {
   aroonLevel?: number;
   aroonLevel2?: number; // upper bound when aroonOperator is "between"
   aroonOperator?: string;
+  // Percent Rank (percent_rank). Rank source is chosen via maInputSource.
+  prLookback?: number;
+  prLevel?: number;
+  prLevel2?: number; // upper bound when prOperator is "between"
+  prOperator?: string;
+  // Percentile Bands (percentile). Compare source is chosen via maInputSource.
+  pctlLookback?: number;
+  pctlPercentile?: number; // target percentile 0..100
+  pctlMethod?: string; // "linear" | "nearest"
 };
 
 export interface ConditionEntry {
@@ -2079,6 +2105,66 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "percent_rank": {
+      // percent_rank(timeperiod)[-1] is 0–100: the % of the previous N bars
+      // whose value was <= the current value. Rank a non-price source (ATR%,
+      // Volume, distance-from-MA) via maInputSource — the recommended use.
+      const lookback = params.prLookback ?? 252;
+      const pr = `percent_rank(timeperiod=${lookback}${sourceInputArg(params)})`;
+      switch (type) {
+        case "pr_overbought":
+          return `${pr}[-1] > 80`;
+        case "pr_oversold":
+          return `${pr}[-1] < 20`;
+        case "pr_level": {
+          const op = params.prOperator ?? ">";
+          const level = params.prLevel ?? 80;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${pr}[-1]`, level, params.prLevel2 ?? level);
+          return `${pr}[-1] ${op} ${level}`;
+        }
+        case "pr_cross_above_level": {
+          const level = params.prLevel ?? 80;
+          return `(${pr}[-1] > ${level}) and (${pr}[-2] <= ${level})`;
+        }
+        case "pr_cross_below_level": {
+          const level = params.prLevel ?? 20;
+          return `(${pr}[-1] < ${level}) and (${pr}[-2] >= ${level})`;
+        }
+        case "pr_value":
+          return `${pr}[-1]`;
+        default:
+          return "";
+      }
+    }
+    case "percentile": {
+      // percentile(timeperiod, percentile)[-1] is the value (in source units)
+      // marking the Nth percentile of the lookback window. The source is BOTH
+      // the band input and the comparison operand, so with a non-Close source
+      // the signal reads "source vs its own percentile band".
+      const lookback = params.pctlLookback ?? 252;
+      const src = params.maInputSource ?? "Close";
+      const ref = maSourceRef(src, params);
+      const inputArg = src !== "Close" ? `, input=${ref}` : "";
+      const method = params.pctlMethod ?? "linear";
+      const methodArg = method === "nearest" ? `, method='nearest'` : "";
+      const pctile = params.pctlPercentile ?? 80;
+      const band = `percentile(timeperiod=${lookback}, percentile=${pctile}${inputArg}${methodArg})`;
+      switch (type) {
+        case "pctl_price_above_upper":
+          return `${ref}[-1] > ${band}[-1]`;
+        case "pctl_price_below_lower":
+          return `${ref}[-1] < ${band}[-1]`;
+        case "pctl_price_cross_above_upper":
+          return `(${ref}[-1] > ${band}[-1]) and (${ref}[-2] <= ${band}[-2])`;
+        case "pctl_price_cross_below_lower":
+          return `(${ref}[-1] < ${band}[-1]) and (${ref}[-2] >= ${band}[-2])`;
+        case "pctl_value":
+          return `${band}[-1]`;
+        default:
+          return "";
+      }
+    }
   }
   return "";
 }
@@ -2120,7 +2206,8 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "auto_trendline",
     "kalman", "vwap", "keltner", "trix", "ppo", "ult_osc", "cmf", "chaikin_osc",
     "vortex", "choppiness", "fisher", "connors_rsi",
-    "adx", "stochastic", "mfi", "cmo", "momentum", "aroon", "zscore", "cross_timeframe",
+    "adx", "stochastic", "mfi", "cmo", "momentum", "aroon", "zscore",
+    "percent_rank", "percentile", "cross_timeframe",
   ];
   if (presetCategories.includes(entry.category)) {
     const expr = conditionEntryToExpression(entry);
