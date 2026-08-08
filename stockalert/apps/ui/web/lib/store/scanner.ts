@@ -32,6 +32,9 @@ export type SavedPreset = {
   pairMode?: boolean;
   pairSource?: ScannerPairSource;
   ratioGroupTickers?: string;
+  // Single-symbol universe state (optional).
+  universeSource?: ScannerUniverseSource;
+  symbolList?: string;
   savedAt: string;
 };
 
@@ -71,6 +74,8 @@ export function normalizeSavedPreset(value: unknown): SavedPreset | null {
     pairMode: item.pairMode ?? false,
     pairSource: item.pairSource === "portfolio" ? "portfolio" : "group",
     ratioGroupTickers: typeof item.ratioGroupTickers === "string" ? item.ratioGroupTickers : "",
+    universeSource: item.universeSource === "symbols" ? "symbols" : "filters",
+    symbolList: typeof item.symbolList === "string" ? item.symbolList : "",
     savedAt: item.savedAt,
   };
 }
@@ -89,6 +94,13 @@ export const scannerInterGroupLogicAtom = atom<"AND" | "OR">("AND");
 // ─── Scan mode ───────────────────────────────────────────────────────────────
 // false = scan single symbols (the filtered universe); true = scan ratio pairs.
 export const scannerPairModeAtom = atom<boolean>(false);
+
+// Single-symbol universe source: "filters" = the sidebar filters + portfolio;
+// "symbols" = an explicit ticker list (search-and-add or bulk paste).
+export type ScannerUniverseSource = "filters" | "symbols";
+export const scannerUniverseSourceAtom = atom<ScannerUniverseSource>("filters");
+// Free-text symbol list for the "symbols" universe source (comma/space/newline).
+export const scannerSymbolListAtom = atom<string>("");
 
 // Where the pairs come from in pair mode: "group" = a ticker list expanded into
 // all unordered pairs (mirrors the Add Alerts ratio-group); "portfolio" = the

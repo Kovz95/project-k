@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import {
   Field,
@@ -8,6 +9,9 @@ import {
   FieldContent,
   FieldLegend,
 } from "@/components/ui/field";
+import { Button } from "@/components/ui/button";
+import { getSymbolsByFilters } from "@/actions/stock-database-actions";
+import { toast } from "sonner";
 import {
   Select,
   SelectContent,
@@ -28,6 +32,11 @@ import {
   addAlertStockName2Atom,
   addAlertRatioGroupModeAtom,
   addAlertRatioGroupTickersAtom,
+  addAlertExchangesAtom,
+  addAlertCountryAtom,
+  addAlertAssetTypeAtom,
+  addAlertIndustryFiltersAtom,
+  addAlertEtfFiltersAtom,
 } from "@/lib/store/add-alert";
 import { AssetAutocomplete } from "./AssetAutocomplete";
 
@@ -75,9 +84,54 @@ export function AlertTickerSection() {
   const setGroupMode = useSetAtom(addAlertRatioGroupModeAtom);
   const groupTickers = useAtomValue(addAlertRatioGroupTickersAtom);
   const setGroupTickers = useSetAtom(addAlertRatioGroupTickersAtom);
+  const exchanges = useAtomValue(addAlertExchangesAtom);
+  const country = useAtomValue(addAlertCountryAtom);
+  const assetType = useAtomValue(addAlertAssetTypeAtom);
+  const industryFilters = useAtomValue(addAlertIndustryFiltersAtom);
+  const etfFilters = useAtomValue(addAlertEtfFiltersAtom);
+  const [fillingGroup, setFillingGroup] = useState(false);
 
   const groupList = parseGroupTickers(groupTickers);
   const pairCount = (groupList.length * (groupList.length - 1)) / 2;
+
+  // Populate the ratio group from the symbols matching the page's current
+  // universe filters (exchange/country/asset-type/industry/ETF) — the same
+  // filters the "apply to filtered" bulk mode uses. Portfolio isn't applied here
+  // (its control is hidden in ratio mode).
+  const fillGroupFromFilters = async () => {
+    setFillingGroup(true);
+    try {
+      const result = await getSymbolsByFilters({
+        exchanges,
+        country,
+        assetType,
+        industry: industryFilters,
+        etf:
+          assetType !== "Stocks"
+            ? {
+                etfIssuers: etfFilters.etfIssuers,
+                assetClasses: etfFilters.assetClasses,
+                etfFocuses: etfFilters.etfFocuses,
+                etfNiches: etfFilters.etfNiches,
+              }
+            : undefined,
+      });
+      if (result.error) {
+        toast.error(result.error);
+        return;
+      }
+      if (result.symbols.length === 0) {
+        toast.error("No symbols match the current filters.");
+        return;
+      }
+      setGroupTickers(result.symbols.map((s) => s.symbol).join(", "));
+      toast.success(`Filled ${result.symbols.length} symbols from filters.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to load filtered symbols.");
+    } finally {
+      setFillingGroup(false);
+    }
+  };
 
   return (
     <FieldGroup>
@@ -133,7 +187,18 @@ export function AlertTickerSection() {
 
           {groupMode ? (
             <Field>
-              <FieldLabel>Assets in the group *</FieldLabel>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <FieldLabel>Assets in the group *</FieldLabel>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={fillGroupFromFilters}
+                  disabled={fillingGroup}
+                >
+                  {fillingGroup ? "Loading…" : "Fill from filtered symbols"}
+                </Button>
+              </div>
               <FieldContent>
                 <Textarea
                   placeholder="AAPL, MSFT, GOOGL, AMZN"
