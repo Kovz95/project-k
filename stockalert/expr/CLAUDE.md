@@ -225,6 +225,38 @@ zscore(rsi(14), lookback=20)[-1]          z-score of RSI
 sma(period=20, input=rsi(14))[-1]         SMA applied to RSI values
 ```
 
+### Arithmetic between operands
+
+Either side of a comparison may be an infix arithmetic expression over operands
+(`+`, `-`, `*`, `/`, with `*`/`/` binding tighter and `(...)` grouping). Each
+operand carries its own `[-k]` specifier; arithmetic is evaluated at the scalar
+level after both sides resolve. Division by zero and NaN operands yield NaN (the
+comparison then fails safe to false).
+
+```
+close[-1] - sma(20)[-1] > 0               price above its MA (spread)
+(close[-1] - vwap(20)[-1]) / atr(14)[-1] > 2   distance from VWAP in ATRs
+high[-1] - low[-1] > 3                     bar range
+```
+
+Arithmetic is only valid at the top level of a comparison operand — not inside a
+function's parentheses (use nested indicators there instead).
+
+### Transforms (operate on any indicator/column)
+
+`crossover`/`crossunder`/`cross` (true cross detection, 1.0 on the crossing bar),
+`rising`/`falling` (strictly monotonic over N bars), `change` (diff over N),
+`highest`/`lowest` (rolling extreme), `slope` (regression slope), `bars_since`
+(bars since input was last > 0), `streak` (consecutive bars input > 0). They take
+a nested indicator, a column, or a constant:
+
+```
+crossover(rsi(14), 30)[-1] == 1           RSI just crossed above 30
+highest(rsi(14), 50)[-1]                  50-bar high of RSI
+bars_since(crossover(ema(10), ema(50)))[-1] < 5
+streak(rising(Close, 1))[-1] >= 10
+```
+
 ### Comparison operators
 
 ```
@@ -323,6 +355,14 @@ These are registered in `indicator/registry.go`. Use any of these names in an ex
 
 **Custom:**
 `my_smoothed_rsi`
+
+**Transforms (compose over any operand):**
+`crossover`, `crossunder`, `cross`, `rising`, `falling`, `change`, `highest`,
+`lowest`, `slope`, `bars_since`, `streak`
+
+**Tier-3 base indicators:**
+`coppock`, `elder_bull`, `elder_bear`, `klinger`, `klinger_signal`, `hist_vol`,
+`squeeze_on`, `squeeze_off`, `squeeze_momentum`
 
 ---
 

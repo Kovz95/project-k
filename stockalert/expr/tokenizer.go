@@ -22,6 +22,7 @@ const (
 	TokenOp                         // Comparison operator: >, <, >=, <=, ==, !=
 	TokenString                     // Quoted string: 'Close', "HL2"
 	TokenDot                        // . (for method-style access, if any)
+	TokenArith                      // Arithmetic operator: +, -, *, /
 	TokenEOF                        // End of input
 )
 
@@ -129,15 +130,13 @@ func Tokenize(input string) ([]Token, error) {
 			continue
 		}
 
-		// Negative sign before number
-		if ch == '-' {
-			// Check if next char is a digit (negative number)
-			if i+1 < n && (input[i+1] >= '0' && input[i+1] <= '9') {
-				num, length := scanNumber(input, i)
-				tokens = append(tokens, Token{Type: TokenNumber, Value: num, Pos: i})
-				i += length
-				continue
-			}
+		// Arithmetic operators. A '-' that begins a numeric literal is consumed by
+		// the number branch above (isDigitStart); reaching here, '-' is a binary
+		// subtraction. '+', '*', '/' are never part of a literal.
+		if ch == '+' || ch == '-' || ch == '*' || ch == '/' {
+			tokens = append(tokens, Token{Type: TokenArith, Value: string(ch), Pos: i})
+			i++
+			continue
 		}
 
 		return nil, fmt.Errorf("unexpected character %q at position %d", ch, i)
@@ -220,10 +219,12 @@ func isDigitStart(input string, pos int, prevTokens []Token) bool {
 			return true
 		}
 		last := prevTokens[len(prevTokens)-1]
-		// Negative number after operator, open bracket, comma, or equals
+		// Negative number after a comparison/arithmetic operator, open bracket,
+		// comma, equals, or open paren (never after an operand token, where '-'
+		// is a binary subtraction).
 		return last.Type == TokenOp || last.Type == TokenLBracket ||
 			last.Type == TokenComma || last.Type == TokenEquals ||
-			last.Type == TokenLParen
+			last.Type == TokenLParen || last.Type == TokenArith
 	}
 	return false
 }

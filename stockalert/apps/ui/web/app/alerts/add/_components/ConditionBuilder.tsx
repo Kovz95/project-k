@@ -23,6 +23,8 @@ import {
   type ConditionEntry,
   type ConditionCategory,
   type ConditionParams,
+  TRANSFORM_INDICATORS,
+  transformNeedsPeriod,
 } from "./types";
 import {
   MA_INPUT_SOURCES,
@@ -46,6 +48,86 @@ const INDICATOR_OPERATORS: { value: string; label: string }[] = [
   { value: "!=", label: "≠ (not equals)" },
   { value: "between", label: "between (range)" },
 ];
+
+// Arithmetic operators for the "arithmetic" (spread/ratio) category.
+const ARITH_OPS: { value: string; label: string }[] = [
+  { value: "-", label: "− (difference)" },
+  { value: "+", label: "+ (sum)" },
+  { value: "*", label: "× (product)" },
+  { value: "/", label: "÷ (ratio)" },
+];
+
+// Right-hand-side mode for generic operand comparisons.
+const OPERAND_RIGHT_MODES: { value: string; label: string }[] = [
+  { value: "indicator", label: "Another indicator" },
+  { value: "value", label: "A fixed value" },
+];
+
+/**
+ * Reusable operand picker for the generic transform categories: an
+ * indicator/column dropdown plus a period input (shown only when the chosen
+ * operand takes a period). Reads/writes two ConditionParams keys.
+ */
+function OperandPicker({
+  indKey,
+  periodKey,
+  params,
+  setParams,
+  label,
+  defaultInd = "Close",
+  defaultPeriod = 14,
+}: {
+  indKey: keyof ConditionParams;
+  periodKey: keyof ConditionParams;
+  params: ConditionParams;
+  setParams: (p: ConditionParams) => void;
+  label: string;
+  defaultInd?: string;
+  defaultPeriod?: number;
+}) {
+  const ind = (params[indKey] as string | undefined) ?? defaultInd;
+  return (
+    <>
+      <Field>
+        <FieldLabel>{label}</FieldLabel>
+        <FieldContent>
+          <Select
+            value={ind}
+            onValueChange={(v) => setParams({ ...params, [indKey]: v })}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {TRANSFORM_INDICATORS.map((s) => (
+                <SelectItem key={s} value={s}>{s}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </FieldContent>
+      </Field>
+      {transformNeedsPeriod(ind) && (
+        <Field>
+          <FieldLabel>{label} period</FieldLabel>
+          <FieldContent>
+            <Input
+              type="number"
+              min={1}
+              max={500}
+              value={(params[periodKey] as number | undefined) ?? defaultPeriod}
+              onChange={(e) =>
+                setParams({
+                  ...params,
+                  [periodKey]: e.target.value ? Number(e.target.value) : undefined,
+                } as ConditionParams)
+              }
+            />
+          </FieldContent>
+        </Field>
+      )}
+    </>
+  );
+}
 
 
 // Full set of moving-average types supported by the backend maIndicator /
@@ -130,6 +212,166 @@ function SourceOverField({
         </Field>
       ))}
     </>
+  );
+}
+
+/**
+ * Reusable operator + level (+ optional between upper-bound) control. Reads and
+ * writes three ConditionParams keys. Mirrors the inline pattern used by the
+ * per-indicator "*_level" conditions.
+ */
+function LevelCompareField({
+  operatorKey,
+  levelKey,
+  level2Key,
+  params,
+  setParams,
+  step = "0.01",
+  lowerLabel = "Value",
+  defaultLevel = 0,
+}: {
+  operatorKey: keyof ConditionParams;
+  levelKey: keyof ConditionParams;
+  level2Key: keyof ConditionParams;
+  params: ConditionParams;
+  setParams: (p: ConditionParams) => void;
+  step?: string;
+  lowerLabel?: string;
+  defaultLevel?: number;
+}) {
+  const op = (params[operatorKey] as string | undefined) ?? ">";
+  return (
+    <>
+      <Field>
+        <FieldLabel>Operator</FieldLabel>
+        <FieldContent>
+          <Select value={op} onValueChange={(v) => setParams({ ...params, [operatorKey]: v })}>
+            <SelectTrigger className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {INDICATOR_OPERATORS.map((o) => (
+                <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </FieldContent>
+      </Field>
+      <Field>
+        <FieldLabel>{op === "between" ? "Lower bound" : lowerLabel}</FieldLabel>
+        <FieldContent>
+          <Input
+            type="number"
+            step={step}
+            value={(params[levelKey] as number | undefined) ?? defaultLevel}
+            onChange={(e) =>
+              setParams({
+                ...params,
+                [levelKey]: e.target.value ? Number(e.target.value) : undefined,
+              } as ConditionParams)
+            }
+          />
+        </FieldContent>
+      </Field>
+      {op === "between" && (
+        <Field>
+          <FieldLabel>Upper bound</FieldLabel>
+          <FieldContent>
+            <Input
+              type="number"
+              step={step}
+              value={(params[level2Key] as number | undefined) ?? defaultLevel}
+              onChange={(e) =>
+                setParams({
+                  ...params,
+                  [level2Key]: e.target.value ? Number(e.target.value) : undefined,
+                } as ConditionParams)
+              }
+            />
+          </FieldContent>
+        </Field>
+      )}
+    </>
+  );
+}
+
+/** A single number field bound to one ConditionParams key. */
+function NumberField({
+  paramKey,
+  label,
+  params,
+  setParams,
+  min = 1,
+  max = 500,
+  step,
+  defaultValue = 0,
+}: {
+  paramKey: keyof ConditionParams;
+  label: string;
+  params: ConditionParams;
+  setParams: (p: ConditionParams) => void;
+  min?: number;
+  max?: number;
+  step?: string;
+  defaultValue?: number;
+}) {
+  return (
+    <Field>
+      <FieldLabel>{label}</FieldLabel>
+      <FieldContent>
+        <Input
+          type="number"
+          min={min}
+          max={max}
+          step={step}
+          value={(params[paramKey] as number | undefined) ?? defaultValue}
+          onChange={(e) =>
+            setParams({
+              ...params,
+              [paramKey]: e.target.value ? Number(e.target.value) : undefined,
+            } as ConditionParams)
+          }
+        />
+      </FieldContent>
+    </Field>
+  );
+}
+
+/** A dropdown bound to one ConditionParams key. */
+function SelectField({
+  paramKey,
+  label,
+  options,
+  params,
+  setParams,
+  defaultValue,
+}: {
+  paramKey: keyof ConditionParams;
+  label: string;
+  options: { value: string; label: string }[];
+  params: ConditionParams;
+  setParams: (p: ConditionParams) => void;
+  defaultValue: string;
+}) {
+  return (
+    <Field>
+      <FieldLabel>{label}</FieldLabel>
+      <FieldContent>
+        <Select
+          value={(params[paramKey] as string | undefined) ?? defaultValue}
+          onValueChange={(v) => setParams({ ...params, [paramKey]: v })}
+        >
+          <SelectTrigger className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {options.map((o) => (
+              <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </FieldContent>
+    </Field>
   );
 }
 
@@ -486,6 +728,81 @@ function resolveParamsForAdd(
           ? 20
           : 80;
     p.pctlPercentile = p.pctlPercentile ?? dflt;
+  }
+  if (category === "coppock") {
+    p.coppockWma = p.coppockWma ?? 10;
+    p.coppockRoc1 = p.coppockRoc1 ?? 14;
+    p.coppockRoc2 = p.coppockRoc2 ?? 11;
+  }
+  if (category === "elder_ray") {
+    p.elderPeriod = p.elderPeriod ?? 13;
+  }
+  if (category === "klinger") {
+    p.klingerFast = p.klingerFast ?? 34;
+    p.klingerSlow = p.klingerSlow ?? 55;
+    p.klingerSignal = p.klingerSignal ?? 13;
+  }
+  if (category === "hist_vol") {
+    p.hvPeriod = p.hvPeriod ?? 20;
+    p.hvAnnual = p.hvAnnual ?? 252;
+    if (type === "hv_level") {
+      p.hvOperator = p.hvOperator ?? ">";
+      p.hvLevel = p.hvLevel ?? 30;
+      if (p.hvOperator === "between") p.hvLevel2 = p.hvLevel2 ?? 60;
+    }
+  }
+  if (category === "squeeze") {
+    p.sqBbLength = p.sqBbLength ?? 20;
+    p.sqBbMult = p.sqBbMult ?? 2;
+    p.sqKcLength = p.sqKcLength ?? 20;
+    p.sqKcMult = p.sqKcMult ?? 1.5;
+  }
+  if (category === "indicator_cross") {
+    p.crossLeftInd = p.crossLeftInd ?? "RSI";
+    p.crossLeftPeriod = p.crossLeftPeriod ?? 14;
+    p.crossRightMode = p.crossRightMode ?? "value";
+    p.crossRightValue = p.crossRightValue ?? 30;
+    p.crossRightInd = p.crossRightInd ?? "SMA";
+    p.crossRightPeriod = p.crossRightPeriod ?? 50;
+  }
+  if (category === "rolling_extreme") {
+    p.reInd = p.reInd ?? "Close";
+    p.rePeriod = p.rePeriod ?? 14;
+    p.reLookback = p.reLookback ?? 20;
+  }
+  if (category === "indicator_trend") {
+    p.itInd = p.itInd ?? "RSI";
+    p.itPeriod = p.itPeriod ?? 14;
+    p.itLength = p.itLength ?? 3;
+    if (type === "change_level") {
+      p.itOperator = p.itOperator ?? ">";
+      p.itLevel = p.itLevel ?? 0;
+      if (p.itOperator === "between") p.itLevel2 = p.itLevel2 ?? 0;
+    }
+  }
+  if (category === "arithmetic") {
+    p.arithLeftInd = p.arithLeftInd ?? "Close";
+    p.arithLeftPeriod = p.arithLeftPeriod ?? 20;
+    p.arithOp = p.arithOp ?? "-";
+    p.arithRightMode = p.arithRightMode ?? "indicator";
+    p.arithRightInd = p.arithRightInd ?? "SMA";
+    p.arithRightPeriod = p.arithRightPeriod ?? 20;
+    p.arithRightValue = p.arithRightValue ?? 0;
+    p.arithCmpOperator = p.arithCmpOperator ?? ">";
+    p.arithLevel = p.arithLevel ?? 0;
+    if (p.arithCmpOperator === "between") p.arithLevel2 = p.arithLevel2 ?? 0;
+  }
+  if (category === "event_timing") {
+    p.etLeftInd = p.etLeftInd ?? "RSI";
+    p.etLeftPeriod = p.etLeftPeriod ?? 14;
+    p.etRightMode = p.etRightMode ?? "value";
+    p.etRightValue = p.etRightValue ?? (type === "bars_since_cross_below" ? 70 : 30);
+    p.etRightInd = p.etRightInd ?? "SMA";
+    p.etRightPeriod = p.etRightPeriod ?? 50;
+    p.etTrendLength = p.etTrendLength ?? 1;
+    p.etOperator = p.etOperator ?? "<";
+    p.etCount = p.etCount ?? 5;
+    if (p.etOperator === "between") p.etCount2 = p.etCount2 ?? 10;
   }
   return p;
 }
@@ -4558,6 +4875,118 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                   setParams={setParams}
                   label="Compare source vs its band (optional)"
                 />
+              </>
+            )}
+
+            {category === "coppock" && (
+              <>
+                <NumberField paramKey="coppockWma" label="WMA period" params={params} setParams={setParams} max={100} defaultValue={10} />
+                <NumberField paramKey="coppockRoc1" label="ROC 1 period" params={params} setParams={setParams} max={100} defaultValue={14} />
+                <NumberField paramKey="coppockRoc2" label="ROC 2 period" params={params} setParams={setParams} max={100} defaultValue={11} />
+              </>
+            )}
+
+            {category === "elder_ray" && (
+              <NumberField paramKey="elderPeriod" label="EMA period" params={params} setParams={setParams} max={200} defaultValue={13} />
+            )}
+
+            {category === "klinger" && (
+              <>
+                <NumberField paramKey="klingerFast" label="Fast EMA" params={params} setParams={setParams} max={200} defaultValue={34} />
+                <NumberField paramKey="klingerSlow" label="Slow EMA" params={params} setParams={setParams} max={300} defaultValue={55} />
+                {(type === "signal_bullish" || type === "signal_bearish") && (
+                  <NumberField paramKey="klingerSignal" label="Signal EMA" params={params} setParams={setParams} max={100} defaultValue={13} />
+                )}
+              </>
+            )}
+
+            {category === "hist_vol" && (
+              <>
+                <NumberField paramKey="hvPeriod" label="Lookback period" params={params} setParams={setParams} max={500} defaultValue={20} />
+                <NumberField paramKey="hvAnnual" label="Annualization (bars/yr)" params={params} setParams={setParams} max={366} defaultValue={252} />
+                {type === "hv_level" && (
+                  <LevelCompareField operatorKey="hvOperator" levelKey="hvLevel" level2Key="hvLevel2" params={params} setParams={setParams} step="0.1" lowerLabel="HV %" defaultLevel={30} />
+                )}
+              </>
+            )}
+
+            {category === "squeeze" && (
+              <>
+                <NumberField paramKey="sqBbLength" label="BB length" params={params} setParams={setParams} max={200} defaultValue={20} />
+                <NumberField paramKey="sqBbMult" label="BB mult" params={params} setParams={setParams} min={0} max={10} step="0.1" defaultValue={2} />
+                <NumberField paramKey="sqKcLength" label="KC length" params={params} setParams={setParams} max={200} defaultValue={20} />
+                <NumberField paramKey="sqKcMult" label="KC mult" params={params} setParams={setParams} min={0} max={10} step="0.1" defaultValue={1.5} />
+              </>
+            )}
+
+            {category === "indicator_cross" && (
+              <>
+                <OperandPicker indKey="crossLeftInd" periodKey="crossLeftPeriod" params={params} setParams={setParams} label="Left indicator" defaultInd="RSI" defaultPeriod={14} />
+                <SelectField paramKey="crossRightMode" label="Crosses" options={OPERAND_RIGHT_MODES} params={params} setParams={setParams} defaultValue="value" />
+                {(params.crossRightMode ?? "value") === "value" ? (
+                  <NumberField paramKey="crossRightValue" label="Value" params={params} setParams={setParams} min={-100000} max={100000} step="0.01" defaultValue={30} />
+                ) : (
+                  <OperandPicker indKey="crossRightInd" periodKey="crossRightPeriod" params={params} setParams={setParams} label="Right indicator" defaultInd="SMA" defaultPeriod={50} />
+                )}
+              </>
+            )}
+
+            {category === "rolling_extreme" && (
+              <>
+                <OperandPicker indKey="reInd" periodKey="rePeriod" params={params} setParams={setParams} label="Indicator" defaultInd="Close" defaultPeriod={14} />
+                <NumberField paramKey="reLookback" label="Lookback bars" params={params} setParams={setParams} min={2} max={500} defaultValue={20} />
+              </>
+            )}
+
+            {category === "indicator_trend" && (
+              <>
+                <OperandPicker indKey="itInd" periodKey="itPeriod" params={params} setParams={setParams} label="Indicator" defaultInd="RSI" defaultPeriod={14} />
+                <NumberField
+                  paramKey="itLength"
+                  label={type === "rising" || type === "falling" ? "Consecutive bars" : "Window (bars)"}
+                  params={params}
+                  setParams={setParams}
+                  min={1}
+                  max={200}
+                  defaultValue={3}
+                />
+                {type === "change_level" && (
+                  <LevelCompareField operatorKey="itOperator" levelKey="itLevel" level2Key="itLevel2" params={params} setParams={setParams} step="0.01" lowerLabel="Change" defaultLevel={0} />
+                )}
+              </>
+            )}
+
+            {category === "arithmetic" && (
+              <>
+                <OperandPicker indKey="arithLeftInd" periodKey="arithLeftPeriod" params={params} setParams={setParams} label="Left indicator" defaultInd="Close" defaultPeriod={20} />
+                <SelectField paramKey="arithOp" label="Operation" options={ARITH_OPS} params={params} setParams={setParams} defaultValue="-" />
+                <SelectField paramKey="arithRightMode" label="Right side" options={OPERAND_RIGHT_MODES} params={params} setParams={setParams} defaultValue="indicator" />
+                {(params.arithRightMode ?? "indicator") === "value" ? (
+                  <NumberField paramKey="arithRightValue" label="Right value" params={params} setParams={setParams} min={-100000} max={100000} step="0.01" defaultValue={0} />
+                ) : (
+                  <OperandPicker indKey="arithRightInd" periodKey="arithRightPeriod" params={params} setParams={setParams} label="Right indicator" defaultInd="SMA" defaultPeriod={20} />
+                )}
+                <LevelCompareField operatorKey="arithCmpOperator" levelKey="arithLevel" level2Key="arithLevel2" params={params} setParams={setParams} step="0.01" lowerLabel="Compare to" defaultLevel={0} />
+              </>
+            )}
+
+            {category === "event_timing" && (
+              <>
+                <OperandPicker indKey="etLeftInd" periodKey="etLeftPeriod" params={params} setParams={setParams} label="Indicator" defaultInd="RSI" defaultPeriod={14} />
+                {(type === "bars_since_cross_above" || type === "bars_since_cross_below") && (
+                  <>
+                    <SelectField paramKey="etRightMode" label="Cross target" options={OPERAND_RIGHT_MODES} params={params} setParams={setParams} defaultValue="value" />
+                    {(params.etRightMode ?? "value") === "value" ? (
+                      <NumberField paramKey="etRightValue" label="Target value" params={params} setParams={setParams} min={-100000} max={100000} step="0.01" defaultValue={30} />
+                    ) : (
+                      <OperandPicker indKey="etRightInd" periodKey="etRightPeriod" params={params} setParams={setParams} label="Target indicator" defaultInd="SMA" defaultPeriod={50} />
+                    )}
+                  </>
+                )}
+                {(type === "streak_rising" || type === "streak_falling") && (
+                  <NumberField paramKey="etTrendLength" label="Step length (bars)" params={params} setParams={setParams} min={1} max={20} defaultValue={1} />
+                )}
+                <LevelCompareField operatorKey="etOperator" levelKey="etCount" level2Key="etCount2" params={params} setParams={setParams} step="1" lowerLabel="Bars" defaultLevel={5} />
               </>
             )}
 

@@ -156,8 +156,52 @@ func (p *parser) expect(tt TokenType) (Token, error) {
 	return t, nil
 }
 
-// parseOperand parses an operand from the current position.
+// parseOperand parses a full operand expression, which may be a binary
+// arithmetic tree over primary operands (numbers / indicators / groups).
+// Precedence: '*' and '/' bind tighter than '+' and '-'. Each primary operand
+// carries its own bracket specifier, so "close[-1] - sma(20)[-1]" combines two
+// already-indexed scalars.
 func (p *parser) parseOperand() (*Operand, error) {
+	return p.parseAddSub()
+}
+
+// parseAddSub handles the lowest-precedence arithmetic (+, -).
+func (p *parser) parseAddSub() (*Operand, error) {
+	left, err := p.parseMulDiv()
+	if err != nil {
+		return nil, err
+	}
+	for p.peek().Type == TokenArith && (p.peek().Value == "+" || p.peek().Value == "-") {
+		op := p.advance().Value
+		right, err := p.parseMulDiv()
+		if err != nil {
+			return nil, err
+		}
+		left = &Operand{ArithOp: op, ArithLeft: left, ArithRight: right, Specifier: -1}
+	}
+	return left, nil
+}
+
+// parseMulDiv handles the higher-precedence arithmetic (*, /).
+func (p *parser) parseMulDiv() (*Operand, error) {
+	left, err := p.parsePrimaryOperand()
+	if err != nil {
+		return nil, err
+	}
+	for p.peek().Type == TokenArith && (p.peek().Value == "*" || p.peek().Value == "/") {
+		op := p.advance().Value
+		right, err := p.parsePrimaryOperand()
+		if err != nil {
+			return nil, err
+		}
+		left = &Operand{ArithOp: op, ArithLeft: left, ArithRight: right, Specifier: -1}
+	}
+	return left, nil
+}
+
+// parsePrimaryOperand parses a single number, indicator, or parenthesized
+// arithmetic sub-expression.
+func (p *parser) parsePrimaryOperand() (*Operand, error) {
 	t := p.peek()
 
 	switch t.Type {
@@ -165,6 +209,18 @@ func (p *parser) parseOperand() (*Operand, error) {
 		return p.parseNumber()
 	case TokenIdent:
 		return p.parseIndicator()
+	case TokenLParen:
+		// Grouping parentheses: (expr). Distinct from indicator params, which are
+		// consumed inside parseIndicator after a name.
+		p.advance() // consume '('
+		inner, err := p.parseAddSub()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(TokenRParen); err != nil {
+			return nil, fmt.Errorf("expected ')' closing group: %w", err)
+		}
+		return inner, nil
 	case TokenEOF:
 		return nil, fmt.Errorf("unexpected end of input")
 	default:
@@ -390,7 +446,10 @@ func remapPositionalParams(op *Operand) {
 			// New single-period indicators
 			"vwma", "zlema", "vidya", "mcginley", "dema", "tema", "wma", "trima", "rma",
 			"trix", "cmf", "vortex_plus", "vortex_minus", "choppiness", "fisher", "vwap",
-			"percent_rank":
+			// Percent Rank (percentile_rank.go)
+			"percent_rank",
+			// Tier-3 single-period indicators
+			"hist_vol":
 			op.Params["timeperiod"] = period
 			delete(op.Params, "period")
 		}
@@ -625,6 +684,85 @@ func remapPositionalParams(op *Operand) {
 		if v, ok := op.Params["_pos_1"]; ok {
 			op.Params["lookback"] = v
 			delete(op.Params, "_pos_1")
+		}
+	case "crossover", "crossunder", "cross":
+		// cross*(a, b): first operand → "a", second → "b" (each a nested
+		// indicator, column, or constant threshold).
+		if v, ok := op.Params["period"]; ok {
+			op.Params["a"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["b"] = v
+			delete(op.Params, "_pos_1")
+		}
+	case "rising", "falling", "change", "highest", "lowest", "slope":
+		// transform(input, length): first operand → "input" (nested/column),
+		// second → "length".
+		if v, ok := op.Params["period"]; ok {
+			op.Params["input"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["length"] = v
+			delete(op.Params, "_pos_1")
+		}
+	case "bars_since", "streak":
+		// single operand → "input".
+		if v, ok := op.Params["period"]; ok {
+			op.Params["input"] = v
+			delete(op.Params, "period")
+		}
+	case "coppock":
+		// coppock(wma_period, roc1, roc2)
+		if v, ok := op.Params["period"]; ok {
+			op.Params["wma_period"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["roc1"] = v
+			delete(op.Params, "_pos_1")
+		}
+		if v, ok := op.Params["_pos_2"]; ok {
+			op.Params["roc2"] = v
+			delete(op.Params, "_pos_2")
+		}
+	case "klinger", "klinger_signal":
+		// klinger(fast, slow, signal)
+		if v, ok := op.Params["period"]; ok {
+			op.Params["fast"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["slow"] = v
+			delete(op.Params, "_pos_1")
+		}
+		if v, ok := op.Params["_pos_2"]; ok {
+			op.Params["signal"] = v
+			delete(op.Params, "_pos_2")
+		}
+	case "hist_vol":
+		// hist_vol(timeperiod, annual); timeperiod handled by the single-period
+		// switch above, so only the second positional remains.
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["annual"] = v
+			delete(op.Params, "_pos_1")
+		}
+	case "squeeze_on", "squeeze_off":
+		// squeeze_*(bb_length, kc_length)
+		if v, ok := op.Params["period"]; ok {
+			op.Params["bb_length"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["kc_length"] = v
+			delete(op.Params, "_pos_1")
+		}
+	case "squeeze_momentum":
+		// squeeze_momentum(kc_length)
+		if v, ok := op.Params["period"]; ok {
+			op.Params["kc_length"] = v
+			delete(op.Params, "period")
 		}
 	}
 

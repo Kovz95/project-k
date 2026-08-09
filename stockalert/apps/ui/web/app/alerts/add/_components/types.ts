@@ -51,6 +51,16 @@ export type ConditionCategory =
   | "zscore"
   | "percent_rank"
   | "percentile"
+  | "coppock"
+  | "elder_ray"
+  | "klinger"
+  | "hist_vol"
+  | "squeeze"
+  | "indicator_cross"
+  | "rolling_extreme"
+  | "indicator_trend"
+  | "arithmetic"
+  | "event_timing"
   | "cross_timeframe";
 
 export type PriceConditionType = "price_above" | "price_below" | "price_equals";
@@ -699,6 +709,67 @@ export type ConditionParams = {
   pctlLookback?: number;
   pctlPercentile?: number; // target percentile 0..100
   pctlMethod?: string; // "linear" | "nearest"
+  // Coppock Curve
+  coppockWma?: number;
+  coppockRoc1?: number;
+  coppockRoc2?: number;
+  // Elder Ray
+  elderPeriod?: number;
+  // Klinger Volume Oscillator
+  klingerFast?: number;
+  klingerSlow?: number;
+  klingerSignal?: number;
+  // Historical Volatility
+  hvPeriod?: number;
+  hvAnnual?: number;
+  hvOperator?: string;
+  hvLevel?: number;
+  hvLevel2?: number; // upper bound when hvOperator is "between"
+  // TTM Squeeze
+  sqBbLength?: number;
+  sqBbMult?: number;
+  sqKcLength?: number;
+  sqKcMult?: number;
+  // Indicator Crossover (generic)
+  crossLeftInd?: string;
+  crossLeftPeriod?: number;
+  crossRightMode?: string; // "indicator" | "value"
+  crossRightInd?: string;
+  crossRightPeriod?: number;
+  crossRightValue?: number;
+  // Rolling High / Low
+  reInd?: string;
+  rePeriod?: number;
+  reLookback?: number;
+  // Indicator Trend (rising/falling/slope/change)
+  itInd?: string;
+  itPeriod?: number;
+  itLength?: number;
+  itOperator?: string;
+  itLevel?: number;
+  itLevel2?: number; // upper bound when itOperator is "between"
+  // Indicator Arithmetic (spread / ratio)
+  arithLeftInd?: string;
+  arithLeftPeriod?: number;
+  arithOp?: string; // "+" | "-" | "*" | "/"
+  arithRightMode?: string; // "indicator" | "value"
+  arithRightInd?: string;
+  arithRightPeriod?: number;
+  arithRightValue?: number;
+  arithCmpOperator?: string;
+  arithLevel?: number;
+  arithLevel2?: number; // upper bound when arithCmpOperator is "between"
+  // Event Timing (bars since / streak)
+  etLeftInd?: string;
+  etLeftPeriod?: number;
+  etRightMode?: string; // "indicator" | "value"
+  etRightInd?: string;
+  etRightPeriod?: number;
+  etRightValue?: number;
+  etTrendLength?: number; // consecutive-bar length for streak_*
+  etOperator?: string;
+  etCount?: number;
+  etCount2?: number; // upper bound when etOperator is "between"
 };
 
 export interface ConditionEntry {
@@ -780,6 +851,47 @@ function buildTfOperand(
   }
   const suffix = timeframe && timeframe !== "primary" ? `_${timeframe}` : "";
   return base + suffix;
+}
+
+/**
+ * Indicators/columns selectable as an operand in the generic transform
+ * categories (crossover, rolling high/low, indicator trend, arithmetic, event
+ * timing). Kept to single-period indicators + price columns + OBV/VWAP so the
+ * operand builder never needs multi-arg params.
+ */
+export const TRANSFORM_INDICATORS = [
+  "Close", "Open", "High", "Low", "Volume",
+  "RSI", "SMA", "EMA", "WMA", "HMA", "ROC", "ATR", "OBV", "CCI", "VWAP", "MFI", "ADX",
+] as const;
+
+/** Whether a transform operand takes a period parameter (columns / OBV do not). */
+export function transformNeedsPeriod(indicator: string): boolean {
+  return !["Close", "Open", "High", "Low", "Volume", "OBV"].includes(indicator);
+}
+
+/**
+ * Build a bare operand expression (no `[-k]` specifier) for a transform operand,
+ * e.g. ("RSI", 14) → "rsi(14)", ("Close") → "Close", ("OBV") → "obv()". The
+ * transforms (crossover/highest/…) take these as nested indicator arguments.
+ */
+export function buildTransformOperand(indicator: string, period?: number): string {
+  switch (indicator) {
+    case "Close": case "Open": case "High": case "Low": case "Volume":
+      return indicator;
+    case "OBV": return "obv()";
+    case "RSI": return `rsi(${period ?? 14})`;
+    case "SMA": return `sma(${period ?? 20})`;
+    case "EMA": return `ema(${period ?? 20})`;
+    case "WMA": return `wma(${period ?? 20})`;
+    case "HMA": return `hma(${period ?? 20})`;
+    case "ROC": return `roc(${period ?? 10})`;
+    case "ATR": return `atr(${period ?? 14})`;
+    case "CCI": return `cci(${period ?? 20})`;
+    case "VWAP": return `vwap(${period ?? 20})`;
+    case "MFI": return `mfi(${period ?? 14})`;
+    case "ADX": return `adx(${period ?? 14})`;
+    default: return indicator;
+  }
 }
 
 /**
@@ -2165,6 +2277,221 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "coppock": {
+      const wma = params.coppockWma ?? 10;
+      const roc1 = params.coppockRoc1 ?? 14;
+      const roc2 = params.coppockRoc2 ?? 11;
+      const c = `coppock(${wma}, ${roc1}, ${roc2})`;
+      switch (type) {
+        case "above_zero":
+          return `${c}[-1] > 0`;
+        case "below_zero":
+          return `${c}[-1] < 0`;
+        case "cross_above_zero":
+          return `(${c}[-1] > 0) and (${c}[-2] <= 0)`;
+        case "cross_below_zero":
+          return `(${c}[-1] < 0) and (${c}[-2] >= 0)`;
+        case "rising":
+          return `${c}[-1] > ${c}[-2]`;
+        case "falling":
+          return `${c}[-1] < ${c}[-2]`;
+        default:
+          return "";
+      }
+    }
+    case "elder_ray": {
+      const p = params.elderPeriod ?? 13;
+      const bull = `elder_bull(${p})`;
+      const bear = `elder_bear(${p})`;
+      switch (type) {
+        case "bull_positive":
+          return `${bull}[-1] > 0`;
+        case "bull_negative":
+          return `${bull}[-1] < 0`;
+        case "bear_positive":
+          return `${bear}[-1] > 0`;
+        case "bear_negative":
+          return `${bear}[-1] < 0`;
+        case "bull_rising":
+          return `${bull}[-1] > ${bull}[-2]`;
+        case "bear_rising":
+          return `${bear}[-1] > ${bear}[-2]`;
+        case "buy_setup":
+          return `(${bear}[-1] < 0) and (${bear}[-1] > ${bear}[-2])`;
+        case "sell_setup":
+          return `(${bull}[-1] > 0) and (${bull}[-1] < ${bull}[-2])`;
+        default:
+          return "";
+      }
+    }
+    case "klinger": {
+      const f = params.klingerFast ?? 34;
+      const s = params.klingerSlow ?? 55;
+      const sg = params.klingerSignal ?? 13;
+      const kvo = `klinger(${f}, ${s})`;
+      const sig = `klinger_signal(${f}, ${s}, ${sg})`;
+      switch (type) {
+        case "above_zero":
+          return `${kvo}[-1] > 0`;
+        case "below_zero":
+          return `${kvo}[-1] < 0`;
+        case "cross_above_zero":
+          return `(${kvo}[-1] > 0) and (${kvo}[-2] <= 0)`;
+        case "cross_below_zero":
+          return `(${kvo}[-1] < 0) and (${kvo}[-2] >= 0)`;
+        case "signal_bullish":
+          return `(${kvo}[-1] > ${sig}[-1]) and (${kvo}[-2] <= ${sig}[-2])`;
+        case "signal_bearish":
+          return `(${kvo}[-1] < ${sig}[-1]) and (${kvo}[-2] >= ${sig}[-2])`;
+        default:
+          return "";
+      }
+    }
+    case "hist_vol": {
+      const period = params.hvPeriod ?? 20;
+      const annual = params.hvAnnual ?? 252;
+      const hv = `hist_vol(${period}, ${annual})`;
+      switch (type) {
+        case "hv_rising":
+          return `${hv}[-1] > ${hv}[-2]`;
+        case "hv_falling":
+          return `${hv}[-1] < ${hv}[-2]`;
+        case "hv_level": {
+          const op = params.hvOperator ?? ">";
+          const level = params.hvLevel ?? 30;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${hv}[-1]`, level, params.hvLevel2 ?? level);
+          return `${hv}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "squeeze": {
+      const bb = params.sqBbLength ?? 20;
+      const bbm = params.sqBbMult ?? 2;
+      const kc = params.sqKcLength ?? 20;
+      const kcm = params.sqKcMult ?? 1.5;
+      const args = `bb_length=${bb}, bb_mult=${bbm}, kc_length=${kc}, kc_mult=${kcm}`;
+      const on = `squeeze_on(${args})`;
+      const off = `squeeze_off(${args})`;
+      const mom = `squeeze_momentum(kc_length=${kc})`;
+      switch (type) {
+        case "squeeze_on":
+          return `${on}[-1] == 1`;
+        case "squeeze_off":
+          return `${off}[-1] == 1`;
+        case "squeeze_fired":
+          return `(${on}[-2] == 1) and (${on}[-1] == 0)`;
+        case "momentum_positive":
+          return `${mom}[-1] > 0`;
+        case "momentum_negative":
+          return `${mom}[-1] < 0`;
+        case "momentum_rising":
+          return `${mom}[-1] > ${mom}[-2]`;
+        case "momentum_falling":
+          return `${mom}[-1] < ${mom}[-2]`;
+        default:
+          return "";
+      }
+    }
+    case "indicator_cross": {
+      const left = buildTransformOperand(params.crossLeftInd ?? "RSI", params.crossLeftPeriod);
+      const right =
+        (params.crossRightMode ?? "value") === "value"
+          ? `${params.crossRightValue ?? 0}`
+          : buildTransformOperand(params.crossRightInd ?? "SMA", params.crossRightPeriod);
+      const fn =
+        type === "cross_above" ? "crossover" : type === "cross_below" ? "crossunder" : "cross";
+      return `${fn}(${left}, ${right})[-1] == 1`;
+    }
+    case "rolling_extreme": {
+      const src = buildTransformOperand(params.reInd ?? "Close", params.rePeriod);
+      const look = params.reLookback ?? 20;
+      const hi = `highest(${src}, ${look})`;
+      const lo = `lowest(${src}, ${look})`;
+      switch (type) {
+        case "at_high":
+          return `${src}[-1] >= ${hi}[-1]`;
+        case "at_low":
+          return `${src}[-1] <= ${lo}[-1]`;
+        case "breakout_high":
+          return `${src}[-1] > ${hi}[-2]`;
+        case "breakdown_low":
+          return `${src}[-1] < ${lo}[-2]`;
+        default:
+          return "";
+      }
+    }
+    case "indicator_trend": {
+      const src = buildTransformOperand(params.itInd ?? "RSI", params.itPeriod);
+      const len = params.itLength ?? 3;
+      switch (type) {
+        case "rising":
+          return `rising(${src}, ${len})[-1] == 1`;
+        case "falling":
+          return `falling(${src}, ${len})[-1] == 1`;
+        case "slope_up":
+          return `slope(${src}, ${len})[-1] > 0`;
+        case "slope_down":
+          return `slope(${src}, ${len})[-1] < 0`;
+        case "change_level": {
+          const chg = `change(${src}, ${len})`;
+          const op = params.itOperator ?? ">";
+          const level = params.itLevel ?? 0;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${chg}[-1]`, level, params.itLevel2 ?? level);
+          return `${chg}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "arithmetic": {
+      const left = buildTransformOperand(params.arithLeftInd ?? "Close", params.arithLeftPeriod);
+      const op = params.arithOp ?? "-";
+      const rightExpr =
+        (params.arithRightMode ?? "indicator") === "value"
+          ? `${params.arithRightValue ?? 0}`
+          : `${buildTransformOperand(params.arithRightInd ?? "SMA", params.arithRightPeriod)}[-1]`;
+      const spread = `${left}[-1] ${op} ${rightExpr}`;
+      const cmp = params.arithCmpOperator ?? ">";
+      const level = params.arithLevel ?? 0;
+      if (cmp === BETWEEN_OPERATOR)
+        return buildBetweenExpr(spread, level, params.arithLevel2 ?? level);
+      return `${spread} ${cmp} ${level}`;
+    }
+    case "event_timing": {
+      const left = buildTransformOperand(params.etLeftInd ?? "RSI", params.etLeftPeriod);
+      const op = params.etOperator ?? "<";
+      const count = params.etCount ?? 5;
+      const cmp = (expr: string) =>
+        op === BETWEEN_OPERATOR
+          ? buildBetweenExpr(expr, count, params.etCount2 ?? count)
+          : `${expr} ${op} ${count}`;
+      switch (type) {
+        case "bars_since_cross_above": {
+          const right =
+            (params.etRightMode ?? "value") === "value"
+              ? `${params.etRightValue ?? 30}`
+              : buildTransformOperand(params.etRightInd ?? "SMA", params.etRightPeriod);
+          return cmp(`bars_since(crossover(${left}, ${right}))[-1]`);
+        }
+        case "bars_since_cross_below": {
+          const right =
+            (params.etRightMode ?? "value") === "value"
+              ? `${params.etRightValue ?? 70}`
+              : buildTransformOperand(params.etRightInd ?? "SMA", params.etRightPeriod);
+          return cmp(`bars_since(crossunder(${left}, ${right}))[-1]`);
+        }
+        case "streak_rising":
+          return cmp(`streak(rising(${left}, ${params.etTrendLength ?? 1}))[-1]`);
+        case "streak_falling":
+          return cmp(`streak(falling(${left}, ${params.etTrendLength ?? 1}))[-1]`);
+        default:
+          return "";
+      }
+    }
   }
   return "";
 }
@@ -2206,8 +2533,10 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "auto_trendline",
     "kalman", "vwap", "keltner", "trix", "ppo", "ult_osc", "cmf", "chaikin_osc",
     "vortex", "choppiness", "fisher", "connors_rsi",
-    "adx", "stochastic", "mfi", "cmo", "momentum", "aroon", "zscore",
-    "percent_rank", "percentile", "cross_timeframe",
+    "adx", "stochastic", "mfi", "cmo", "momentum", "aroon", "zscore", "cross_timeframe",
+    "percent_rank", "percentile",
+    "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
+    "indicator_cross", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
   ];
   if (presetCategories.includes(entry.category)) {
     const expr = conditionEntryToExpression(entry);

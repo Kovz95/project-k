@@ -337,6 +337,63 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "percentile", type: "pctl_price_cross_above_upper", label: "Source Crosses Above Upper Band", categoryLabel: "Percentile Bands" },
   { category: "percentile", type: "pctl_price_cross_below_lower", label: "Source Crosses Below Lower Band", categoryLabel: "Percentile Bands" },
   { category: "percentile", type: "pctl_value",                   label: "Percentile Raw Value",            categoryLabel: "Percentile Bands" },
+  // Coppock Curve
+  { category: "coppock", type: "above_zero",       label: "Above Zero",        categoryLabel: "Coppock" },
+  { category: "coppock", type: "below_zero",       label: "Below Zero",        categoryLabel: "Coppock" },
+  { category: "coppock", type: "cross_above_zero", label: "Cross Above Zero",  categoryLabel: "Coppock" },
+  { category: "coppock", type: "cross_below_zero", label: "Cross Below Zero",  categoryLabel: "Coppock" },
+  { category: "coppock", type: "rising",           label: "Turning Up",        categoryLabel: "Coppock" },
+  { category: "coppock", type: "falling",          label: "Turning Down",      categoryLabel: "Coppock" },
+  // Elder Ray (Bull / Bear Power)
+  { category: "elder_ray", type: "bull_positive", label: "Bull Power > 0",           categoryLabel: "Elder Ray" },
+  { category: "elder_ray", type: "bull_negative", label: "Bull Power < 0",           categoryLabel: "Elder Ray" },
+  { category: "elder_ray", type: "bear_positive", label: "Bear Power > 0",           categoryLabel: "Elder Ray" },
+  { category: "elder_ray", type: "bear_negative", label: "Bear Power < 0",           categoryLabel: "Elder Ray" },
+  { category: "elder_ray", type: "bull_rising",   label: "Bull Power Rising",        categoryLabel: "Elder Ray" },
+  { category: "elder_ray", type: "bear_rising",   label: "Bear Power Rising",        categoryLabel: "Elder Ray" },
+  { category: "elder_ray", type: "buy_setup",     label: "Buy Setup (Bear<0 rising)",categoryLabel: "Elder Ray" },
+  { category: "elder_ray", type: "sell_setup",    label: "Sell Setup (Bull>0 falling)",categoryLabel: "Elder Ray" },
+  // Klinger Volume Oscillator
+  { category: "klinger", type: "above_zero",       label: "Above Zero",         categoryLabel: "Klinger" },
+  { category: "klinger", type: "below_zero",       label: "Below Zero",         categoryLabel: "Klinger" },
+  { category: "klinger", type: "cross_above_zero", label: "Cross Above Zero",   categoryLabel: "Klinger" },
+  { category: "klinger", type: "cross_below_zero", label: "Cross Below Zero",   categoryLabel: "Klinger" },
+  { category: "klinger", type: "signal_bullish",   label: "Cross Above Signal", categoryLabel: "Klinger" },
+  { category: "klinger", type: "signal_bearish",   label: "Cross Below Signal", categoryLabel: "Klinger" },
+  // Historical Volatility
+  { category: "hist_vol", type: "hv_level",   label: "HV vs Level", categoryLabel: "Hist Volatility" },
+  { category: "hist_vol", type: "hv_rising",  label: "HV Rising",   categoryLabel: "Hist Volatility" },
+  { category: "hist_vol", type: "hv_falling", label: "HV Falling",  categoryLabel: "Hist Volatility" },
+  // TTM Squeeze
+  { category: "squeeze", type: "squeeze_on",         label: "Squeeze On (compressed)",  categoryLabel: "TTM Squeeze" },
+  { category: "squeeze", type: "squeeze_off",        label: "Squeeze Off (expanded)",   categoryLabel: "TTM Squeeze" },
+  { category: "squeeze", type: "squeeze_fired",      label: "Squeeze Fired (on→off)",   categoryLabel: "TTM Squeeze" },
+  { category: "squeeze", type: "momentum_positive",  label: "Momentum Positive",        categoryLabel: "TTM Squeeze" },
+  { category: "squeeze", type: "momentum_negative",  label: "Momentum Negative",        categoryLabel: "TTM Squeeze" },
+  { category: "squeeze", type: "momentum_rising",    label: "Momentum Rising",          categoryLabel: "TTM Squeeze" },
+  { category: "squeeze", type: "momentum_falling",   label: "Momentum Falling",         categoryLabel: "TTM Squeeze" },
+  // Indicator Crossover (generic: any indicator vs another / a level)
+  { category: "indicator_cross", type: "cross_above", label: "Crosses Above",         categoryLabel: "Crossover" },
+  { category: "indicator_cross", type: "cross_below", label: "Crosses Below",         categoryLabel: "Crossover" },
+  { category: "indicator_cross", type: "cross_any",   label: "Crosses (Either Way)",  categoryLabel: "Crossover" },
+  // Rolling High / Low (generic rolling extreme of any indicator)
+  { category: "rolling_extreme", type: "at_high",       label: "At N-bar High",        categoryLabel: "Rolling High/Low" },
+  { category: "rolling_extreme", type: "at_low",        label: "At N-bar Low",         categoryLabel: "Rolling High/Low" },
+  { category: "rolling_extreme", type: "breakout_high", label: "Breaks Prior N-bar High", categoryLabel: "Rolling High/Low" },
+  { category: "rolling_extreme", type: "breakdown_low", label: "Breaks Prior N-bar Low",  categoryLabel: "Rolling High/Low" },
+  // Indicator Trend (rising / falling / slope / change of any indicator)
+  { category: "indicator_trend", type: "rising",       label: "Rising N bars",   categoryLabel: "Indicator Trend" },
+  { category: "indicator_trend", type: "falling",      label: "Falling N bars",  categoryLabel: "Indicator Trend" },
+  { category: "indicator_trend", type: "slope_up",     label: "Slope Up",        categoryLabel: "Indicator Trend" },
+  { category: "indicator_trend", type: "slope_down",   label: "Slope Down",      categoryLabel: "Indicator Trend" },
+  { category: "indicator_trend", type: "change_level", label: "Change vs Level", categoryLabel: "Indicator Trend" },
+  // Indicator Arithmetic (spread / ratio of two operands vs a level)
+  { category: "arithmetic", type: "spread_compare", label: "A ∘ B vs Level", categoryLabel: "Arithmetic" },
+  // Event Timing (bars since a cross / consecutive-bar streak)
+  { category: "event_timing", type: "bars_since_cross_above", label: "Bars Since Cross Above", categoryLabel: "Event Timing" },
+  { category: "event_timing", type: "bars_since_cross_below", label: "Bars Since Cross Below", categoryLabel: "Event Timing" },
+  { category: "event_timing", type: "streak_rising",          label: "Consecutive Up Bars",    categoryLabel: "Event Timing" },
+  { category: "event_timing", type: "streak_falling",         label: "Consecutive Down Bars",  categoryLabel: "Event Timing" },
 ];
 
 // Distinct indicator categories in first-seen order, for the type dropdown.

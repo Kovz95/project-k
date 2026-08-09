@@ -35,10 +35,23 @@ type Operand struct {
 	// When set, the evaluator computes the operand on that timeframe's data and
 	// date-aligns the result onto the primary series' bars.
 	Timeframe string
+
+	// ArithOp, when non-empty ("+", "-", "*", "/"), marks this operand as a
+	// binary arithmetic node combining the scalar values of ArithLeft and
+	// ArithRight (each resolved with its own bracket specifier). e.g.
+	// "close[-1] - sma(20)[-1]" parses to {ArithOp: "-", ArithLeft: close[-1],
+	// ArithRight: sma(20)[-1]}. All other Operand fields are unused on an
+	// arithmetic node.
+	ArithOp    string
+	ArithLeft  *Operand
+	ArithRight *Operand
 }
 
 // String returns a human-readable representation of the operand.
 func (o *Operand) String() string {
+	if o.ArithOp != "" {
+		return fmt.Sprintf("(%s %s %s)", o.ArithLeft, o.ArithOp, o.ArithRight)
+	}
 	if o.IsNum {
 		return fmt.Sprintf("%.4f", o.Number)
 	}

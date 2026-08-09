@@ -245,6 +245,21 @@ func (e *Evaluator) resolveOperand(data *indicator.OHLCV, op *Operand, ctx map[s
 		return op.Number, nil
 	}
 
+	// Arithmetic node: resolve both sides to scalars (each with its own bracket
+	// specifier already applied) and combine. NaN propagates, so a comparison
+	// against an incomputable side fails safe to false in evalComparison.
+	if op.ArithOp != "" {
+		l, err := e.resolveOperand(data, op.ArithLeft, ctx)
+		if err != nil {
+			return math.NaN(), fmt.Errorf("arithmetic left: %w", err)
+		}
+		r, err := e.resolveOperand(data, op.ArithRight, ctx)
+		if err != nil {
+			return math.NaN(), fmt.Errorf("arithmetic right: %w", err)
+		}
+		return applyArith(l, op.ArithOp, r), nil
+	}
+
 	// Check if it's a price column
 	series, err := e.computeSeries(data, op, ctx)
 	if err != nil {
@@ -418,6 +433,27 @@ func (e *Evaluator) computeSeries(data *indicator.OHLCV, op *Operand, ctx map[st
 		return nil, callErr
 	}
 	return series, nil
+}
+
+// applyArith combines two scalars with a binary arithmetic operator. NaN inputs
+// propagate to NaN; division by zero yields NaN (rather than ±Inf) so downstream
+// comparisons fail safe to false.
+func applyArith(a float64, op string, b float64) float64 {
+	switch op {
+	case "+":
+		return a + b
+	case "-":
+		return a - b
+	case "*":
+		return a * b
+	case "/":
+		if b == 0 {
+			return math.NaN()
+		}
+		return a / b
+	default:
+		return math.NaN()
+	}
 }
 
 // compareValues performs the comparison operation.

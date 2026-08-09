@@ -208,15 +208,39 @@ func NewDefaultRegistry() *Registry {
 	r.Register("fisher", Fisher)
 	r.Register("connors_rsi", ConnorsRSI)
 
-	// Percent Rank + Percentile Bands (percentile_rank.go)
-	r.Register("percent_rank", PercentRank)
-	r.Register("percentile", Percentile)
-
 	// New channels / VWAP (channels_ext.go)
 	r.Register("vwap", VWAP)
 	r.Register("keltner_upper", KeltnerUpper)
 	r.Register("keltner_middle", KeltnerMiddle)
 	r.Register("keltner_lower", KeltnerLower)
+
+	// Percent Rank + Percentile Bands (percentile_rank.go)
+	r.Register("percent_rank", PercentRank)
+	r.Register("percentile", Percentile)
+
+	// Generic transforms (transforms.go) — operate on any nested indicator/column
+	r.Register("crossover", Crossover)
+	r.Register("crossunder", Crossunder)
+	r.Register("cross", Cross)
+	r.Register("rising", Rising)
+	r.Register("falling", Falling)
+	r.Register("change", Change)
+	r.Register("highest", Highest)
+	r.Register("lowest", Lowest)
+	r.Register("slope", Slope)
+	r.Register("bars_since", BarsSince)
+	r.Register("streak", Streak)
+
+	// Tier-3 base indicators (tier3_indicators.go)
+	r.Register("coppock", Coppock)
+	r.Register("elder_bull", ElderBull)
+	r.Register("elder_bear", ElderBear)
+	r.Register("klinger", Klinger)
+	r.Register("klinger_signal", KlingerSignal)
+	r.Register("hist_vol", HistVol)
+	r.Register("squeeze_on", SqueezeOn)
+	r.Register("squeeze_off", SqueezeOff)
+	r.Register("squeeze_momentum", SqueezeMomentum)
 
 	return r
 }

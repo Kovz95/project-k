@@ -674,6 +674,133 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
     ],
   },
+  {
+    group: "More Indicators",
+    indicators: [
+      {
+        key: "coppock",
+        name: "Coppock Curve",
+        description: "Long-horizon momentum: a weighted MA of two rates of change. Zero-line crosses and turns are classic long signals.",
+        signals: [
+          { value: "above_zero", label: "Above Zero", example: "coppock(10, 14, 11)[-1] > 0" },
+          { value: "below_zero", label: "Below Zero", example: "coppock(10, 14, 11)[-1] < 0" },
+          { value: "cross_above_zero", label: "Cross Above Zero", example: "(coppock(10, 14, 11)[-1] > 0) and (coppock(10, 14, 11)[-2] <= 0)" },
+          { value: "cross_below_zero", label: "Cross Below Zero", example: "(coppock(10, 14, 11)[-1] < 0) and (coppock(10, 14, 11)[-2] >= 0)" },
+          { value: "rising", label: "Turning Up", example: "coppock(10, 14, 11)[-1] > coppock(10, 14, 11)[-2]" },
+          { value: "falling", label: "Turning Down", example: "coppock(10, 14, 11)[-1] < coppock(10, 14, 11)[-2]" },
+        ],
+      },
+      {
+        key: "elder_ray",
+        name: "Elder Ray (Bull/Bear Power)",
+        description: "High/Low distance from an EMA — buying (Bull) and selling (Bear) pressure. Classic setups combine trend with a fading opposite power.",
+        signals: [
+          { value: "bull_positive", label: "Bull Power > 0", example: "elder_bull(13)[-1] > 0" },
+          { value: "bull_negative", label: "Bull Power < 0", example: "elder_bull(13)[-1] < 0" },
+          { value: "bear_positive", label: "Bear Power > 0", example: "elder_bear(13)[-1] > 0" },
+          { value: "bear_negative", label: "Bear Power < 0", example: "elder_bear(13)[-1] < 0" },
+          { value: "bull_rising", label: "Bull Power Rising", example: "elder_bull(13)[-1] > elder_bull(13)[-2]" },
+          { value: "bear_rising", label: "Bear Power Rising", example: "elder_bear(13)[-1] > elder_bear(13)[-2]" },
+          { value: "buy_setup", label: "Buy Setup (Bear<0 rising)", example: "(elder_bear(13)[-1] < 0) and (elder_bear(13)[-1] > elder_bear(13)[-2])" },
+          { value: "sell_setup", label: "Sell Setup (Bull>0 falling)", example: "(elder_bull(13)[-1] > 0) and (elder_bull(13)[-1] < elder_bull(13)[-2])" },
+        ],
+      },
+      {
+        key: "klinger",
+        name: "Klinger Volume Oscillator",
+        description: "Volume-force oscillator (fast/slow EMA of volume force) with an EMA signal line. Zero-line and signal-line crosses flag volume-led turns.",
+        signals: [
+          { value: "above_zero", label: "Above Zero", example: "klinger(34, 55)[-1] > 0" },
+          { value: "below_zero", label: "Below Zero", example: "klinger(34, 55)[-1] < 0" },
+          { value: "cross_above_zero", label: "Cross Above Zero", example: "(klinger(34, 55)[-1] > 0) and (klinger(34, 55)[-2] <= 0)" },
+          { value: "cross_below_zero", label: "Cross Below Zero", example: "(klinger(34, 55)[-1] < 0) and (klinger(34, 55)[-2] >= 0)" },
+          { value: "signal_bullish", label: "Cross Above Signal", example: "(klinger(34, 55)[-1] > klinger_signal(34, 55, 13)[-1]) and (klinger(34, 55)[-2] <= klinger_signal(34, 55, 13)[-2])" },
+          { value: "signal_bearish", label: "Cross Below Signal", example: "(klinger(34, 55)[-1] < klinger_signal(34, 55, 13)[-1]) and (klinger(34, 55)[-2] >= klinger_signal(34, 55, 13)[-2])" },
+        ],
+      },
+      {
+        key: "hist_vol",
+        name: "Historical Volatility",
+        description: "Annualized standard deviation of log returns (percent). Compare to a level, or detect rising/falling volatility regimes.",
+        signals: [
+          { value: "hv_level", label: "HV vs Level", example: "hist_vol(20, 252)[-1] > 30" },
+          { value: "hv_rising", label: "HV Rising", example: "hist_vol(20, 252)[-1] > hist_vol(20, 252)[-2]" },
+          { value: "hv_falling", label: "HV Falling", example: "hist_vol(20, 252)[-1] < hist_vol(20, 252)[-2]" },
+        ],
+      },
+      {
+        key: "squeeze",
+        name: "TTM Squeeze",
+        description: "Bollinger-inside-Keltner volatility compression with a momentum histogram. Fire = squeeze releases; ride the momentum sign.",
+        signals: [
+          { value: "squeeze_on", label: "Squeeze On (compressed)", example: "squeeze_on(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-1] == 1" },
+          { value: "squeeze_off", label: "Squeeze Off (expanded)", example: "squeeze_off(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-1] == 1" },
+          { value: "squeeze_fired", label: "Squeeze Fired (on→off)", example: "(squeeze_on(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-2] == 1) and (squeeze_on(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-1] == 0)" },
+          { value: "momentum_positive", label: "Momentum Positive", example: "squeeze_momentum(kc_length=20)[-1] > 0" },
+          { value: "momentum_negative", label: "Momentum Negative", example: "squeeze_momentum(kc_length=20)[-1] < 0" },
+          { value: "momentum_rising", label: "Momentum Rising", example: "squeeze_momentum(kc_length=20)[-1] > squeeze_momentum(kc_length=20)[-2]" },
+          { value: "momentum_falling", label: "Momentum Falling", example: "squeeze_momentum(kc_length=20)[-1] < squeeze_momentum(kc_length=20)[-2]" },
+        ],
+      },
+    ],
+  },
+  {
+    group: "Transforms",
+    indicators: [
+      {
+        key: "indicator_cross",
+        name: "Indicator Crossover",
+        description: "True cross detection between any indicator and another indicator or a fixed level — fires only on the crossing bar, not while the level holds.",
+        signals: [
+          { value: "cross_above", label: "Crosses Above", example: "crossover(rsi(14), 30)[-1] == 1" },
+          { value: "cross_below", label: "Crosses Below", example: "crossunder(rsi(14), 70)[-1] == 1" },
+          { value: "cross_any", label: "Crosses (Either Way)", example: "cross(ema(10), sma(50))[-1] == 1" },
+        ],
+      },
+      {
+        key: "rolling_extreme",
+        name: "Rolling High / Low",
+        description: "Rolling max/min of any indicator — 'at an N-bar high/low' or breaks of the prior N-bar extreme.",
+        signals: [
+          { value: "at_high", label: "At N-bar High", example: "Close[-1] >= highest(Close, 20)[-1]" },
+          { value: "at_low", label: "At N-bar Low", example: "Close[-1] <= lowest(Close, 20)[-1]" },
+          { value: "breakout_high", label: "Breaks Prior N-bar High", example: "Close[-1] > highest(Close, 20)[-2]" },
+          { value: "breakdown_low", label: "Breaks Prior N-bar Low", example: "Close[-1] < lowest(Close, 20)[-2]" },
+        ],
+      },
+      {
+        key: "indicator_trend",
+        name: "Indicator Trend",
+        description: "Direction and slope of any indicator: consecutive-bar rising/falling, regression slope sign, or change over N bars vs a level.",
+        signals: [
+          { value: "rising", label: "Rising N bars", example: "rising(rsi(14), 3)[-1] == 1" },
+          { value: "falling", label: "Falling N bars", example: "falling(rsi(14), 3)[-1] == 1" },
+          { value: "slope_up", label: "Slope Up", example: "slope(rsi(14), 3)[-1] > 0" },
+          { value: "slope_down", label: "Slope Down", example: "slope(rsi(14), 3)[-1] < 0" },
+          { value: "change_level", label: "Change vs Level", example: "change(rsi(14), 3)[-1] > 10" },
+        ],
+      },
+      {
+        key: "arithmetic",
+        name: "Indicator Arithmetic",
+        description: "Spread, sum, product, or ratio of two operands compared to a level — e.g. price minus its MA, or a fast/slow MA spread.",
+        signals: [
+          { value: "spread_compare", label: "A ∘ B vs Level", example: "Close[-1] - sma(20)[-1] > 0" },
+        ],
+      },
+      {
+        key: "event_timing",
+        name: "Event Timing",
+        description: "How recently an event fired (bars since a cross) or how persistent a trend is (consecutive up/down bars).",
+        signals: [
+          { value: "bars_since_cross_above", label: "Bars Since Cross Above", example: "bars_since(crossover(rsi(14), 30))[-1] < 5" },
+          { value: "bars_since_cross_below", label: "Bars Since Cross Below", example: "bars_since(crossunder(rsi(14), 70))[-1] < 5" },
+          { value: "streak_rising", label: "Consecutive Up Bars", example: "streak(rising(Close, 1))[-1] > 5" },
+          { value: "streak_falling", label: "Consecutive Down Bars", example: "streak(falling(Close, 1))[-1] > 5" },
+        ],
+      },
+    ],
+  },
 ];
 
 /** MA types available to the Moving Average category (price vs MA / crossover). */
