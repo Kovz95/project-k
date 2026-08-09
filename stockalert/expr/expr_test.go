@@ -149,6 +149,24 @@ func TestParseOperandNumeric(t *testing.T) {
 	}
 }
 
+// TestParseRollingStatPositional locks the positional-arg remap for the rolling
+// stats and, crucially, the `median` alias — aliases resolve at eval time not
+// parse time, so median(50) must be remapped here or the 50 is silently dropped.
+func TestParseRollingStatPositional(t *testing.T) {
+	for _, name := range []string{"rolling_median", "median", "skew", "kurtosis", "mad", "entropy"} {
+		op, err := ParseOperand(name + "(50)")
+		if err != nil {
+			t.Fatalf("ParseOperand(%q): %v", name, err)
+		}
+		if _, ok := op.Params["timeperiod"]; !ok {
+			t.Errorf("%s(50): positional 50 not remapped to timeperiod (params=%v)", name, op.Params)
+		}
+		if _, stale := op.Params["period"]; stale {
+			t.Errorf("%s(50): stale 'period' key left in params", name)
+		}
+	}
+}
+
 func TestParseOperandColumn(t *testing.T) {
 	tests := []struct {
 		input     string

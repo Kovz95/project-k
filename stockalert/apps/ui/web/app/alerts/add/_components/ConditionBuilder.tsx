@@ -469,7 +469,8 @@ function resolveParamsForAdd(
       p.rzLevel = p.rzLevel ?? 2;
       if (p.rzOperator === "between") p.rzLevel2 = p.rzLevel2 ?? -2;
     } else {
-      p.rzLevel = p.rzLevel ?? 2;
+      // Cross-below defaults to the downside band (−2σ); cross-above to +2σ.
+      p.rzLevel = p.rzLevel ?? (type === "rz_cross_below" ? -2 : 2);
     }
   }
   if (category === "skew") {
@@ -500,7 +501,8 @@ function resolveParamsForAdd(
       p.wzLevel = p.wzLevel ?? 2;
       if (p.wzOperator === "between") p.wzLevel2 = p.wzLevel2 ?? -2;
     } else {
-      p.wzLevel = p.wzLevel ?? 2;
+      // Cross-below defaults to the downside band (−2σ); cross-above to +2σ.
+      p.wzLevel = p.wzLevel ?? (type === "wz_cross_below" ? -2 : 2);
     }
   }
   if (category === "entropy") {

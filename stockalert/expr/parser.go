@@ -686,9 +686,12 @@ func remapPositionalParams(op *Operand) {
 			op.Params["lookback"] = v
 			delete(op.Params, "_pos_1")
 		}
-	case "rolling_median", "mad", "skew", "kurtosis", "entropy":
+	case "rolling_median", "median", "mad", "skew", "kurtosis", "entropy":
 		// Single-positional rolling stats: first positional is the window length,
 		// e.g. skew(20) -> timeperiod=20 (mirrors the percentile case above).
+		// "median" is the alias for rolling_median; aliases resolve at eval time,
+		// not parse time, so the alias must be listed here or median(50) silently
+		// drops the 50 and defaults to timeperiod=20.
 		if v, ok := op.Params["period"]; ok {
 			op.Params["timeperiod"] = v
 			delete(op.Params, "period")
