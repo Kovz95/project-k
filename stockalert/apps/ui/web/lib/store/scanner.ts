@@ -143,3 +143,10 @@ export const scannerScanProgressAtom = atom<{
 // these atoms hold only the transient UI state for the save/load controls.
 export const scannerPresetNameAtom = atom<string>("");
 export const scannerSelectedPresetAtom = atom<string>("");
+
+// ─── Templates ─────────────────────────────────────────────────────────────
+// Templates save only the scan conditions (+ timeframe + lookback), not filters
+// / symbols / scan mode (see lib/scanner-template-types.ts). Collection lives
+// server-side alongside presets; these atoms hold the transient save/load UI.
+export const scannerTemplateNameAtom = atom<string>("");
+export const scannerSelectedTemplateAtom = atom<string>("");

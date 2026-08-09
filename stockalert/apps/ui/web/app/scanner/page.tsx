@@ -65,6 +65,8 @@ import {
   scannerScanProgressAtom,
   scannerPresetNameAtom,
   scannerSelectedPresetAtom,
+  scannerTemplateNameAtom,
+  scannerSelectedTemplateAtom,
   normalizeSavedPreset,
   LEGACY_SCANNER_PRESETS_KEY,
   type SavedPreset,
@@ -80,6 +82,12 @@ import {
   SCANNER_PRESETS_KEY,
 } from "@/lib/hooks/useScannerPresets";
 import { saveScannerPreset } from "@/actions/scanner-preset-actions";
+import {
+  useScannerTemplates,
+  useSaveScannerTemplate,
+  useDeleteScannerTemplate,
+} from "@/lib/hooks/useScannerTemplates";
+import type { SavedTemplate } from "@/lib/scanner-template-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -822,6 +830,183 @@ function ScannerPresetSection() {
   );
 }
 
+/**
+ * Save / Load template — a lighter cousin of ScannerPresetSection. A template
+ * captures only the scan conditions (+ timeframe + lookback); loading one leaves
+ * the filters, portfolio, symbol/pair universe, and single-vs-pairs scan mode
+ * untouched so the user re-picks those fresh each time.
+ */
+function ScannerTemplateSection() {
+  const [templateToDelete, setTemplateToDelete] = React.useState<string | null>(null);
+  const templateName = useAtomValue(scannerTemplateNameAtom);
+  const setTemplateName = useSetAtom(scannerTemplateNameAtom);
+  const { data: templates = [] } = useScannerTemplates();
+  const saveTemplate = useSaveScannerTemplate();
+  const deleteTemplate = useDeleteScannerTemplate();
+  const selectedTemplate = useAtomValue(scannerSelectedTemplateAtom);
+  const setSelectedTemplate = useSetAtom(scannerSelectedTemplateAtom);
+  const conditions = useAtomValue(scannerConditionsAtom);
+  const combinationLogic = useAtomValue(scannerCombinationLogicAtom);
+  const enableMixedTimeframe = useAtomValue(scannerEnableMixedTimeframeAtom);
+  const timeframeGroups = useAtomValue(scannerTimeframeGroupsAtom);
+  const interGroupLogic = useAtomValue(scannerInterGroupLogicAtom);
+  const timeframe = useAtomValue(scannerTimeframeAtom);
+  const lookbackDays = useAtomValue(scannerLookbackDaysAtom);
+  const setConditions = useSetAtom(scannerConditionsAtom);
+  const setCombinationLogic = useSetAtom(scannerCombinationLogicAtom);
+  const setEnableMixedTimeframe = useSetAtom(scannerEnableMixedTimeframeAtom);
+  const setTimeframeGroups = useSetAtom(scannerTimeframeGroupsAtom);
+  const setInterGroupLogic = useSetAtom(scannerInterGroupLogicAtom);
+  const setTimeframe = useSetAtom(scannerTimeframeAtom);
+  const setLookbackDays = useSetAtom(scannerLookbackDaysAtom);
+  const setLookbackInput = useSetAtom(scannerLookbackInputAtom);
+
+  const handleSaveTemplate = () => {
+    if (!templateName.trim()) return;
+    const template: SavedTemplate = {
+      kind: "template",
+      name: templateName.trim(),
+      conditions: [...conditions],
+      combinationLogic,
+      enableMixedTimeframe,
+      timeframeGroups: [...timeframeGroups],
+      interGroupLogic,
+      timeframe,
+      lookbackDays,
+      savedAt: new Date().toISOString(),
+    };
+    saveTemplate.mutate(template, {
+      onSuccess: () => {
+        toast.success(`Template "${template.name}" saved.`);
+        setTemplateName("");
+      },
+      onError: (err) =>
+        toast.error(err instanceof Error ? err.message : "Failed to save template."),
+    });
+  };
+
+  // Load only the condition-related state; deliberately does NOT touch filters,
+  // portfolio, symbols, or scan mode — that omission is the whole point.
+  const handleLoadTemplate = () => {
+    const t = templates.find((x) => x.name === selectedTemplate);
+    if (!t) return;
+    setConditions(t.conditions);
+    setCombinationLogic(t.combinationLogic);
+    setEnableMixedTimeframe(t.enableMixedTimeframe ?? false);
+    setTimeframeGroups(t.timeframeGroups ?? []);
+    setInterGroupLogic(t.interGroupLogic ?? "AND");
+    setTimeframe(t.timeframe as ScannerTimeframe);
+    const days = t.lookbackDays ?? 0;
+    setLookbackDays(days);
+    setLookbackInput(String(days));
+    setSelectedTemplate("");
+  };
+
+  const handleDeleteTemplate = () => {
+    if (!templateToDelete) return;
+    const name = templateToDelete;
+    deleteTemplate.mutate(name, {
+      onSuccess: () => toast.success(`Template "${name}" deleted.`),
+      onError: (err) =>
+        toast.error(err instanceof Error ? err.message : "Failed to delete template."),
+    });
+    if (selectedTemplate === name) {
+      setSelectedTemplate("");
+    }
+    if (templateName === name) {
+      setTemplateName("");
+    }
+    setTemplateToDelete(null);
+  };
+
+  return (
+    <>
+      <div className="rounded-lg border bg-muted/20 p-4 space-y-4">
+        <div className="space-y-1">
+          <h3 className="font-semibold">Save / Load template</h3>
+          <p className="text-xs text-muted-foreground">
+            Templates save only the scan conditions (with timeframe &amp; lookback).
+            Loading one leaves your filters, symbols, and scan mode untouched.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2 items-end">
+          <div className="space-y-1">
+            <Label className="text-xs">Template name</Label>
+            <Input
+              className="h-8 w-48 text-sm"
+              placeholder="Name"
+              value={templateName}
+              onChange={(e) => setTemplateName(e.target.value)}
+            />
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={handleSaveTemplate}
+            disabled={!templateName.trim() || saveTemplate.isPending}
+          >
+            {saveTemplate.isPending ? "Saving…" : "Save"}
+          </Button>
+        </div>
+        {templates.length > 0 && (
+          <div className="flex flex-wrap gap-2 items-end">
+            <Select value={selectedTemplate} onValueChange={setSelectedTemplate}>
+              <SelectTrigger className="h-8 w-56">
+                <SelectValue placeholder="Load template…" />
+              </SelectTrigger>
+              <SelectContent>
+                {templates.map((t) => (
+                  <SelectItem key={t.name} value={t.name}>
+                    {t.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleLoadTemplate}
+              disabled={!selectedTemplate}
+            >
+              Load
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => setTemplateToDelete(selectedTemplate)}
+              disabled={!selectedTemplate}
+            >
+              <Trash2Icon className="mr-1 size-4" />
+              Delete
+            </Button>
+          </div>
+        )}
+      </div>
+      <AlertDialog
+        open={templateToDelete !== null}
+        onOpenChange={(open) => !open && setTemplateToDelete(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete template?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {templateToDelete
+                ? `This will permanently remove "${templateToDelete}" from your saved scanner templates.`
+                : "This will permanently remove the selected scanner template."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={handleDeleteTemplate}>
+              Delete template
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
+
 /** Main column: only needs metadata and portfolioOptions for RunScanSection. */
 function ScannerMain({
   metadata,
@@ -836,6 +1021,7 @@ function ScannerMain({
       <ScannerConditionSection />
       <RunScanSection metadata={metadata} portfolioOptions={portfolioOptions} />
       <ScannerResultsSection />
+      <ScannerTemplateSection />
       <ScannerPresetSection />
     </main>
   );
