@@ -133,6 +133,8 @@ var overlayIndicators = map[string]bool{
 	// Moving averages
 	"sma": true, "ema": true, "hma": true, "wma": true, "rma": true,
 	"frama": true, "kama": true, "lsma": true, "slsma": true, "t3": true,
+	// Robust location (price-scale, like a moving average)
+	"rolling_median": true,
 	// Bands / stops / channels (price-scale lines)
 	"bbands":           true,
 	"sar":              true,

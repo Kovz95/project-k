@@ -52,6 +52,14 @@ func TestPaneFor(t *testing.T) {
 		{"harsi", "harsi", false}, // alias -> harsi_flip -> "harsi"
 		{"cci", "cci", false},
 		{"ma_distance_pct", "ma_distance_pct", false},
+		{"rolling_median", "price", true},   // price-scale, overlays like an MA
+		{"median", "price", true},           // alias -> rolling_median
+		{"mad", "mad", false},               // dispersion, own pane
+		{"robust_zscore", "robust_zscore", false},
+		{"skew", "skew", false},
+		{"kurtosis", "kurtosis", false},
+		{"winsor_zscore", "winsor_zscore", false},
+		{"entropy", "entropy", false},
 	}
 	for _, c := range cases {
 		pane, overlay := PaneFor(c.name)
