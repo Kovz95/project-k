@@ -448,6 +448,73 @@ function resolveParamsForAdd(
     p.zsLevel = p.zsLevel ?? 2;
     if (p.zsOperator === "between") p.zsLevel2 = p.zsLevel2 ?? -2;
   }
+  if (category === "rolling_median") {
+    p.maInputSource = p.maInputSource ?? "Close";
+    p.rmedLookback = p.rmedLookback ?? 20;
+  }
+  if (category === "mad") {
+    p.maInputSource = p.maInputSource ?? "Close";
+    p.madLookback = p.madLookback ?? 20;
+    if (type === "mad_compare") {
+      p.madOperator = p.madOperator ?? ">";
+      p.madLevel = p.madLevel ?? 0;
+      if (p.madOperator === "between") p.madLevel2 = p.madLevel2 ?? 0;
+    }
+  }
+  if (category === "robust_zscore") {
+    p.maInputSource = p.maInputSource ?? "Close";
+    p.rzLookback = p.rzLookback ?? 20;
+    if (type === "rz_compare") {
+      p.rzOperator = p.rzOperator ?? ">";
+      p.rzLevel = p.rzLevel ?? 2;
+      if (p.rzOperator === "between") p.rzLevel2 = p.rzLevel2 ?? -2;
+    } else {
+      p.rzLevel = p.rzLevel ?? 2;
+    }
+  }
+  if (category === "skew") {
+    p.maInputSource = p.maInputSource ?? "Close";
+    p.skewLookback = p.skewLookback ?? 20;
+    if (type === "skew_level") {
+      p.skewOperator = p.skewOperator ?? ">";
+      p.skewLevel = p.skewLevel ?? 0;
+      if (p.skewOperator === "between") p.skewLevel2 = p.skewLevel2 ?? 0;
+    }
+  }
+  if (category === "kurtosis") {
+    p.maInputSource = p.maInputSource ?? "Close";
+    p.kurtLookback = p.kurtLookback ?? 20;
+    if (type === "kurt_high") p.kurtLevel = p.kurtLevel ?? 1;
+    if (type === "kurt_level") {
+      p.kurtOperator = p.kurtOperator ?? ">";
+      p.kurtLevel = p.kurtLevel ?? 1;
+      if (p.kurtOperator === "between") p.kurtLevel2 = p.kurtLevel2 ?? 1;
+    }
+  }
+  if (category === "winsor_zscore") {
+    p.maInputSource = p.maInputSource ?? "Close";
+    p.wzLookback = p.wzLookback ?? 20;
+    p.wzLimit = p.wzLimit ?? 0.05;
+    if (type === "wz_compare") {
+      p.wzOperator = p.wzOperator ?? ">";
+      p.wzLevel = p.wzLevel ?? 2;
+      if (p.wzOperator === "between") p.wzLevel2 = p.wzLevel2 ?? -2;
+    } else {
+      p.wzLevel = p.wzLevel ?? 2;
+    }
+  }
+  if (category === "entropy") {
+    p.maInputSource = p.maInputSource ?? "Close";
+    p.entLookback = p.entLookback ?? 20;
+    p.entBins = p.entBins ?? 8;
+    if (type === "ent_high") p.entLevel = p.entLevel ?? 0.8;
+    if (type === "ent_low") p.entLevel = p.entLevel ?? 0.2;
+    if (type === "ent_level") {
+      p.entOperator = p.entOperator ?? ">";
+      p.entLevel = p.entLevel ?? 0.8;
+      if (p.entOperator === "between") p.entLevel2 = p.entLevel2 ?? 0.8;
+    }
+  }
   if (category === "ichimoku") {
     p.ichConversion = p.ichConversion ?? 9;
     p.ichBase = p.ichBase ?? 26;
@@ -4878,6 +4945,446 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
               </>
             )}
 
+            {category === "rolling_median" && (
+              <>
+                <SourceOverField
+                  sources={MA_INPUT_SOURCES}
+                  params={params}
+                  setParams={setParams}
+                  label="Median of source"
+                  defaultSource="Close"
+                />
+                <Field>
+                  <FieldLabel>Lookback (bars)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={2}
+                      max={5000}
+                      value={params.rmedLookback ?? 20}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          rmedLookback: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+              </>
+            )}
+
+            {category === "mad" && (
+              <>
+                <SourceOverField
+                  sources={MA_INPUT_SOURCES}
+                  params={params}
+                  setParams={setParams}
+                  label="MAD of source"
+                  defaultSource="Close"
+                />
+                <Field>
+                  <FieldLabel>Lookback (bars)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={2}
+                      max={5000}
+                      value={params.madLookback ?? 20}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          madLookback: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "mad_compare" && (
+                  <LevelCompareField
+                    operatorKey="madOperator"
+                    levelKey="madLevel"
+                    level2Key="madLevel2"
+                    params={params}
+                    setParams={setParams}
+                    step="0.01"
+                    lowerLabel="Level"
+                    defaultLevel={0}
+                  />
+                )}
+              </>
+            )}
+
+            {category === "robust_zscore" && (
+              <>
+                <SourceOverField
+                  sources={MA_INPUT_SOURCES}
+                  params={params}
+                  setParams={setParams}
+                  label="Robust z-score of source"
+                  defaultSource="Close"
+                />
+                <Field>
+                  <FieldLabel>Lookback period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={5}
+                      max={500}
+                      value={params.rzLookback ?? 20}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          rzLookback: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "rz_compare" && (
+                  <Field>
+                    <FieldLabel>Compare</FieldLabel>
+                    <FieldContent>
+                      <Select
+                        value={params.rzOperator ?? ">"}
+                        onValueChange={(v) => setParams({ ...params, rzOperator: v })}
+                      >
+                        <SelectTrigger className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {INDICATOR_OPERATORS.map((o) => (
+                            <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </FieldContent>
+                  </Field>
+                )}
+                <Field>
+                  <FieldLabel>
+                    {type === "rz_compare" && (params.rzOperator ?? ">") === "between"
+                      ? "Lower bound (σ)"
+                      : "Level (σ)"}
+                  </FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      step="0.1"
+                      value={params.rzLevel ?? 2}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          rzLevel: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "rz_compare" && (params.rzOperator ?? ">") === "between" && (
+                  <Field>
+                    <FieldLabel>Upper bound (σ)</FieldLabel>
+                    <FieldContent>
+                      <Input
+                        type="number"
+                        step="0.1"
+                        value={params.rzLevel2 ?? -2}
+                        onChange={(e) =>
+                          setParams({
+                            ...params,
+                            rzLevel2: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                      />
+                    </FieldContent>
+                  </Field>
+                )}
+              </>
+            )}
+
+            {category === "skew" && (
+              <>
+                <SourceOverField
+                  sources={MA_INPUT_SOURCES}
+                  params={params}
+                  setParams={setParams}
+                  label="Skew of source"
+                  defaultSource="Close"
+                />
+                <Field>
+                  <FieldLabel>Lookback (bars)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={3}
+                      max={5000}
+                      value={params.skewLookback ?? 20}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          skewLookback: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "skew_level" && (
+                  <LevelCompareField
+                    operatorKey="skewOperator"
+                    levelKey="skewLevel"
+                    level2Key="skewLevel2"
+                    params={params}
+                    setParams={setParams}
+                    step="0.1"
+                    lowerLabel="Level"
+                    defaultLevel={0}
+                  />
+                )}
+              </>
+            )}
+
+            {category === "kurtosis" && (
+              <>
+                <SourceOverField
+                  sources={MA_INPUT_SOURCES}
+                  params={params}
+                  setParams={setParams}
+                  label="Kurtosis of source"
+                  defaultSource="Close"
+                />
+                <Field>
+                  <FieldLabel>Lookback (bars)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={4}
+                      max={5000}
+                      value={params.kurtLookback ?? 20}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          kurtLookback: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "kurt_high" && (
+                  <Field>
+                    <FieldLabel>Threshold (excess)</FieldLabel>
+                    <FieldContent>
+                      <Input
+                        type="number"
+                        step="0.1"
+                        value={params.kurtLevel ?? 1}
+                        onChange={(e) =>
+                          setParams({
+                            ...params,
+                            kurtLevel: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                      />
+                    </FieldContent>
+                  </Field>
+                )}
+                {type === "kurt_level" && (
+                  <LevelCompareField
+                    operatorKey="kurtOperator"
+                    levelKey="kurtLevel"
+                    level2Key="kurtLevel2"
+                    params={params}
+                    setParams={setParams}
+                    step="0.1"
+                    lowerLabel="Level (excess)"
+                    defaultLevel={1}
+                  />
+                )}
+              </>
+            )}
+
+            {category === "winsor_zscore" && (
+              <>
+                <SourceOverField
+                  sources={MA_INPUT_SOURCES}
+                  params={params}
+                  setParams={setParams}
+                  label="Winsorized z-score of source"
+                  defaultSource="Close"
+                />
+                <Field>
+                  <FieldLabel>Lookback period</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={5}
+                      max={500}
+                      value={params.wzLookback ?? 20}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          wzLookback: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Clip each tail (fraction)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={0.49}
+                      value={params.wzLimit ?? 0.05}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          wzLimit: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "wz_compare" && (
+                  <Field>
+                    <FieldLabel>Compare</FieldLabel>
+                    <FieldContent>
+                      <Select
+                        value={params.wzOperator ?? ">"}
+                        onValueChange={(v) => setParams({ ...params, wzOperator: v })}
+                      >
+                        <SelectTrigger className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {INDICATOR_OPERATORS.map((o) => (
+                            <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </FieldContent>
+                  </Field>
+                )}
+                <Field>
+                  <FieldLabel>
+                    {type === "wz_compare" && (params.wzOperator ?? ">") === "between"
+                      ? "Lower bound (σ)"
+                      : "Level (σ)"}
+                  </FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      step="0.1"
+                      value={params.wzLevel ?? 2}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          wzLevel: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "wz_compare" && (params.wzOperator ?? ">") === "between" && (
+                  <Field>
+                    <FieldLabel>Upper bound (σ)</FieldLabel>
+                    <FieldContent>
+                      <Input
+                        type="number"
+                        step="0.1"
+                        value={params.wzLevel2 ?? -2}
+                        onChange={(e) =>
+                          setParams({
+                            ...params,
+                            wzLevel2: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                      />
+                    </FieldContent>
+                  </Field>
+                )}
+              </>
+            )}
+
+            {category === "entropy" && (
+              <>
+                <SourceOverField
+                  sources={MA_INPUT_SOURCES}
+                  params={params}
+                  setParams={setParams}
+                  label="Entropy of source"
+                  defaultSource="Close"
+                />
+                <Field>
+                  <FieldLabel>Lookback (bars)</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={4}
+                      max={5000}
+                      value={params.entLookback ?? 20}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          entLookback: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Bins</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={2}
+                      max={64}
+                      value={params.entBins ?? 8}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          entBins: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {(type === "ent_high" || type === "ent_low") && (
+                  <Field>
+                    <FieldLabel>Threshold (0–1)</FieldLabel>
+                    <FieldContent>
+                      <Input
+                        type="number"
+                        step="0.05"
+                        min={0}
+                        max={1}
+                        value={params.entLevel ?? (type === "ent_low" ? 0.2 : 0.8)}
+                        onChange={(e) =>
+                          setParams({
+                            ...params,
+                            entLevel: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                      />
+                    </FieldContent>
+                  </Field>
+                )}
+                {type === "ent_level" && (
+                  <LevelCompareField
+                    operatorKey="entOperator"
+                    levelKey="entLevel"
+                    level2Key="entLevel2"
+                    params={params}
+                    setParams={setParams}
+                    step="0.05"
+                    lowerLabel="Level (0–1)"
+                    defaultLevel={0.8}
+                  />
+                )}
+              </>
+            )}
+
             {category === "coppock" && (
               <>
                 <NumberField paramKey="coppockWma" label="WMA period" params={params} setParams={setParams} max={100} defaultValue={10} />
@@ -4991,7 +5498,10 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
             )}
 
             {/* Z-Score transformation toggle */}
-            {category !== "price" && category !== "zscore" && (
+            {category !== "price" &&
+              category !== "zscore" &&
+              category !== "robust_zscore" &&
+              category !== "winsor_zscore" && (
               <Field>
                 <FieldContent>
                   <div className="flex items-center gap-2">
@@ -5006,21 +5516,40 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                   </div>
                 </FieldContent>
                 {params.useZScore && (
-                  <FieldContent className="mt-2">
-                    <FieldLabel>Lookback period</FieldLabel>
-                    <Input
-                      type="number"
-                      min={5}
-                      max={500}
-                      value={params.zScoreLookback ?? 20}
-                      onChange={(e) =>
-                        setParams({
-                          ...params,
-                          zScoreLookback: e.target.value ? Number(e.target.value) : undefined,
-                        })
-                      }
-                    />
-                  </FieldContent>
+                  <>
+                    <FieldContent className="mt-2">
+                      <FieldLabel>Method</FieldLabel>
+                      <Select
+                        value={params.zScoreMode ?? "standard"}
+                        onValueChange={(v) =>
+                          setParams({ ...params, zScoreMode: v as "standard" | "robust" })
+                        }
+                      >
+                        <SelectTrigger className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="standard">Standard (mean / σ)</SelectItem>
+                          <SelectItem value="robust">Robust (median / MAD)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </FieldContent>
+                    <FieldContent className="mt-2">
+                      <FieldLabel>Lookback period</FieldLabel>
+                      <Input
+                        type="number"
+                        min={5}
+                        max={500}
+                        value={params.zScoreLookback ?? 20}
+                        onChange={(e) =>
+                          setParams({
+                            ...params,
+                            zScoreLookback: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                      />
+                    </FieldContent>
+                  </>
                 )}
               </Field>
             )}

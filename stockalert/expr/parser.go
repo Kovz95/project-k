@@ -671,12 +671,13 @@ func remapPositionalParams(op *Operand) {
 			op.Params["percentile"] = v
 			delete(op.Params, "_pos_1")
 		}
-	case "zscore":
+	case "zscore", "robust_zscore", "winsor_zscore":
 		// First positional arg is the inner indicator (already parsed as *Operand);
 		// remap it to the "input" key so resolveInput can find it. The second
 		// positional is the lookback window, e.g. zscore(rsi(14), 30); without
 		// this remap it fell through to the _pos_ cleanup below and was dropped,
-		// silently defaulting the lookback to 20.
+		// silently defaulting the lookback to 20. robust_zscore/winsor_zscore share
+		// this convention so they drop in for zscore (incl. the z-score wrap).
 		if v, ok := op.Params["period"]; ok {
 			op.Params["input"] = v
 			delete(op.Params, "period")
@@ -684,6 +685,13 @@ func remapPositionalParams(op *Operand) {
 		if v, ok := op.Params["_pos_1"]; ok {
 			op.Params["lookback"] = v
 			delete(op.Params, "_pos_1")
+		}
+	case "rolling_median", "mad", "skew", "kurtosis", "entropy":
+		// Single-positional rolling stats: first positional is the window length,
+		// e.g. skew(20) -> timeperiod=20 (mirrors the percentile case above).
+		if v, ok := op.Params["period"]; ok {
+			op.Params["timeperiod"] = v
+			delete(op.Params, "period")
 		}
 	case "crossover", "crossunder", "cross":
 		// cross*(a, b): first operand → "a", second → "b" (each a nested

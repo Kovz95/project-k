@@ -327,7 +327,9 @@ These are registered in `indicator/registry.go`. Use any of these names in an ex
 `macd`, `macd_line`, `macd_signal`, `macd_histogram`
 
 **Statistical:**
-`stddev`, `linear_reg`, `linear_reg_slope`, `aroon_osc`, `zscore`, `ma_spread_zscore`
+`stddev`, `linear_reg`, `linear_reg_slope`, `aroon_osc`, `zscore`, `ma_spread_zscore`,
+`percent_rank`, `percentile`, `rolling_median` (alias `median`), `mad`, `robust_zscore`,
+`skew`, `kurtosis`, `winsor_zscore`, `entropy`
 
 **Volume:**
 `volume_ratio`, `obv`, `obv_macd`, `obv_macd_signal`

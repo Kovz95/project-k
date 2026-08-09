@@ -344,9 +344,10 @@ func alignSeries(otherDates []string, otherSeries []float64, primaryDates []stri
 
 // indicatorAliases maps alternative names to the canonical registry name.
 var indicatorAliases = map[string]string{
-	"bb":    "bbands",
-	"psar":  "sar",
-	"harsi": "harsi_flip",
+	"bb":     "bbands",
+	"psar":   "sar",
+	"harsi":  "harsi_flip",
+	"median": "rolling_median",
 }
 
 // resolveIndicatorName returns the canonical indicator name for registry lookup.

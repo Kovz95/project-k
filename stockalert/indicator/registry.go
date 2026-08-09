@@ -218,6 +218,15 @@ func NewDefaultRegistry() *Registry {
 	r.Register("percent_rank", PercentRank)
 	r.Register("percentile", Percentile)
 
+	// Robust location/dispersion + distribution shape (rolling_stats.go)
+	r.Register("rolling_median", RollingMedian)
+	r.Register("mad", MAD)
+	r.Register("robust_zscore", RobustZScore)
+	r.Register("skew", Skewness)
+	r.Register("kurtosis", Kurtosis)
+	r.Register("winsor_zscore", WinsorZScore)
+	r.Register("entropy", Entropy)
+
 	// Generic transforms (transforms.go) — operate on any nested indicator/column
 	r.Register("crossover", Crossover)
 	r.Register("crossunder", Crossunder)

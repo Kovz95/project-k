@@ -672,6 +672,87 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "pctl_value", label: "Percentile Raw Value", example: "percentile(timeperiod=252, percentile=50)[-1]" },
         ],
       },
+      {
+        key: "rolling_median",
+        name: "Rolling Median",
+        description:
+          "Robust location — the rolling median of a chosen source (Close by default). Unlike an SMA, a single spike can't drag it, so 'source vs its own median' stays meaningful on noisy series.",
+        signals: [
+          { value: "rmed_above", label: "Source Above Median", example: "Close[-1] > rolling_median(timeperiod=20)[-1]" },
+          { value: "rmed_below", label: "Source Below Median", example: "Close[-1] < rolling_median(timeperiod=20)[-1]" },
+          { value: "rmed_cross_above", label: "Source Crosses Above Median", example: "(Close[-1] > rolling_median(timeperiod=20)[-1]) and (Close[-2] <= rolling_median(timeperiod=20)[-2])" },
+          { value: "rmed_cross_below", label: "Source Crosses Below Median", example: "(Close[-1] < rolling_median(timeperiod=20)[-1]) and (Close[-2] >= rolling_median(timeperiod=20)[-2])" },
+          { value: "rmed_value", label: "Median Raw Value", example: "rolling_median(timeperiod=20)[-1]" },
+        ],
+      },
+      {
+        key: "mad",
+        name: "MAD (Median Absolute Deviation)",
+        description:
+          "Robust dispersion — median(|x − median|) over the window, in source units. Ignores outliers the way stddev can't, so it stays tight when a spike would blow out σ.",
+        signals: [
+          { value: "mad_compare", label: "MAD vs Level", example: "mad(timeperiod=20)[-1] > 1.5" },
+          { value: "mad_value", label: "MAD Raw Value", example: "mad(timeperiod=20, input=rsi(14))[-1]" },
+        ],
+      },
+      {
+        key: "robust_zscore",
+        name: "Robust Z-Score",
+        description:
+          "(x − median) / (1.4826·MAD): an outlier-resistant drop-in for the z-score. One spike drags the mean and inflates σ (widening normal-z bands); median/MAD ignore it, so bands stay tight. Also selectable as the 'Robust' mode on the z-score wrap.",
+        signals: [
+          { value: "rz_compare", label: "Robust Z vs Level", example: "robust_zscore(Close, lookback=20)[-1] > 2" },
+          { value: "rz_cross_above", label: "Robust Z Cross Above", example: "(robust_zscore(Close, lookback=20)[-1] > 2) and (robust_zscore(Close, lookback=20)[-2] <= 2)" },
+          { value: "rz_cross_below", label: "Robust Z Cross Below", example: "(robust_zscore(Close, lookback=20)[-1] < -2) and (robust_zscore(Close, lookback=20)[-2] >= -2)" },
+        ],
+      },
+      {
+        key: "skew",
+        name: "Skewness",
+        description:
+          "Rolling distribution asymmetry (population g1). Positive skew = the upside percentiles stretch further than the downside; negative = the reverse. Explains why percentile bands lean one way vs symmetric σ-bands.",
+        signals: [
+          { value: "skew_positive", label: "Positive Skew (> 0)", example: "skew(timeperiod=20)[-1] > 0" },
+          { value: "skew_negative", label: "Negative Skew (< 0)", example: "skew(timeperiod=20)[-1] < 0" },
+          { value: "skew_level", label: "Skew vs Level", example: "skew(timeperiod=20)[-1] > 0.5" },
+          { value: "skew_value", label: "Skew Raw Value", example: "skew(timeperiod=20, input=roc(1))[-1]" },
+        ],
+      },
+      {
+        key: "kurtosis",
+        name: "Kurtosis (excess)",
+        description:
+          "Rolling excess kurtosis (0 = normal, > 0 = fatter tails than normal). High kurtosis means σ-bands understate the extremes — a direct read on when to trust percentile bands over stdev bands.",
+        signals: [
+          { value: "kurt_high", label: "Fat Tails (> 1)", example: "kurtosis(timeperiod=20)[-1] > 1" },
+          { value: "kurt_low", label: "Thin Tails (< 0)", example: "kurtosis(timeperiod=20)[-1] < 0" },
+          { value: "kurt_level", label: "Kurtosis vs Level", example: "kurtosis(timeperiod=20)[-1] > 3" },
+          { value: "kurt_value", label: "Kurtosis Raw Value", example: "kurtosis(timeperiod=20, input=roc(1))[-1]" },
+        ],
+      },
+      {
+        key: "winsor_zscore",
+        name: "Winsorized Z-Score",
+        description:
+          "Z-score after clipping the window's top and bottom few percent (default 5%) — a middle ground between raw stdev and full percentile ranking. The tails still count but can't blow out the mean and σ.",
+        signals: [
+          { value: "wz_compare", label: "Winsor Z vs Level", example: "winsor_zscore(Close, lookback=20, limit=0.05)[-1] > 2" },
+          { value: "wz_cross_above", label: "Winsor Z Cross Above", example: "(winsor_zscore(Close, lookback=20, limit=0.05)[-1] > 2) and (winsor_zscore(Close, lookback=20, limit=0.05)[-2] <= 2)" },
+          { value: "wz_cross_below", label: "Winsor Z Cross Below", example: "(winsor_zscore(Close, lookback=20, limit=0.05)[-1] < -2) and (winsor_zscore(Close, lookback=20, limit=0.05)[-2] >= -2)" },
+        ],
+      },
+      {
+        key: "entropy",
+        name: "Entropy",
+        description:
+          "Normalized rolling Shannon entropy (0 = ordered/trending, 1 = maximally disordered) over a histogram of the source. A distribution-free read on how choppy the series is, independent of level.",
+        signals: [
+          { value: "ent_high", label: "High Disorder (> 0.8)", example: "entropy(timeperiod=20, bins=8)[-1] > 0.8" },
+          { value: "ent_low", label: "Low Disorder (< 0.2)", example: "entropy(timeperiod=20, bins=8)[-1] < 0.2" },
+          { value: "ent_level", label: "Entropy vs Level", example: "entropy(timeperiod=20, bins=8)[-1] > 0.9" },
+          { value: "ent_value", label: "Entropy Raw Value", example: "entropy(timeperiod=20, bins=8)[-1]" },
+        ],
+      },
     ],
   },
   {

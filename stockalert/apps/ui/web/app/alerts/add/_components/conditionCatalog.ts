@@ -337,6 +337,38 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "percentile", type: "pctl_price_cross_above_upper", label: "Source Crosses Above Upper Band", categoryLabel: "Percentile Bands" },
   { category: "percentile", type: "pctl_price_cross_below_lower", label: "Source Crosses Below Lower Band", categoryLabel: "Percentile Bands" },
   { category: "percentile", type: "pctl_value",                   label: "Percentile Raw Value",            categoryLabel: "Percentile Bands" },
+  // Rolling Median (robust location: source vs its own median)
+  { category: "rolling_median", type: "rmed_above",       label: "Source Above Median",         categoryLabel: "Rolling Median" },
+  { category: "rolling_median", type: "rmed_below",       label: "Source Below Median",         categoryLabel: "Rolling Median" },
+  { category: "rolling_median", type: "rmed_cross_above", label: "Source Crosses Above Median", categoryLabel: "Rolling Median" },
+  { category: "rolling_median", type: "rmed_cross_below", label: "Source Crosses Below Median", categoryLabel: "Rolling Median" },
+  { category: "rolling_median", type: "rmed_value",       label: "Median Raw Value",            categoryLabel: "Rolling Median" },
+  // MAD (median absolute deviation — robust dispersion)
+  { category: "mad", type: "mad_compare", label: "MAD vs Level",   categoryLabel: "MAD" },
+  { category: "mad", type: "mad_value",   label: "MAD Raw Value",  categoryLabel: "MAD" },
+  // Robust Z-Score ((x − median) / 1.4826·MAD)
+  { category: "robust_zscore", type: "rz_compare",     label: "Robust Z vs Level",    categoryLabel: "Robust Z-Score" },
+  { category: "robust_zscore", type: "rz_cross_above", label: "Robust Z Cross Above", categoryLabel: "Robust Z-Score" },
+  { category: "robust_zscore", type: "rz_cross_below", label: "Robust Z Cross Below", categoryLabel: "Robust Z-Score" },
+  // Skewness (distribution asymmetry)
+  { category: "skew", type: "skew_positive", label: "Positive Skew (> 0)", categoryLabel: "Skewness" },
+  { category: "skew", type: "skew_negative", label: "Negative Skew (< 0)", categoryLabel: "Skewness" },
+  { category: "skew", type: "skew_level",    label: "Skew vs Level",       categoryLabel: "Skewness" },
+  { category: "skew", type: "skew_value",    label: "Skew Raw Value",      categoryLabel: "Skewness" },
+  // Kurtosis (excess: 0 = normal, > 0 = fat tails)
+  { category: "kurtosis", type: "kurt_high",  label: "Fat Tails (> 1)",    categoryLabel: "Kurtosis" },
+  { category: "kurtosis", type: "kurt_low",   label: "Thin Tails (< 0)",   categoryLabel: "Kurtosis" },
+  { category: "kurtosis", type: "kurt_level", label: "Kurtosis vs Level",  categoryLabel: "Kurtosis" },
+  { category: "kurtosis", type: "kurt_value", label: "Kurtosis Raw Value", categoryLabel: "Kurtosis" },
+  // Winsorized Z-Score (z after clipping the window's tails)
+  { category: "winsor_zscore", type: "wz_compare",     label: "Winsor Z vs Level",    categoryLabel: "Winsorized Z-Score" },
+  { category: "winsor_zscore", type: "wz_cross_above", label: "Winsor Z Cross Above", categoryLabel: "Winsorized Z-Score" },
+  { category: "winsor_zscore", type: "wz_cross_below", label: "Winsor Z Cross Below", categoryLabel: "Winsorized Z-Score" },
+  // Entropy (normalized disorder, 0..1)
+  { category: "entropy", type: "ent_high",  label: "High Disorder (> 0.8)",  categoryLabel: "Entropy" },
+  { category: "entropy", type: "ent_low",   label: "Low Disorder (< 0.2)",   categoryLabel: "Entropy" },
+  { category: "entropy", type: "ent_level", label: "Entropy vs Level",       categoryLabel: "Entropy" },
+  { category: "entropy", type: "ent_value", label: "Entropy Raw Value",      categoryLabel: "Entropy" },
   // Coppock Curve
   { category: "coppock", type: "above_zero",       label: "Above Zero",        categoryLabel: "Coppock" },
   { category: "coppock", type: "below_zero",       label: "Below Zero",        categoryLabel: "Coppock" },

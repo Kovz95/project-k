@@ -51,6 +51,13 @@ export type ConditionCategory =
   | "zscore"
   | "percent_rank"
   | "percentile"
+  | "rolling_median"
+  | "mad"
+  | "robust_zscore"
+  | "skew"
+  | "kurtosis"
+  | "winsor_zscore"
+  | "entropy"
   | "coppock"
   | "elder_ray"
   | "klinger"
@@ -587,6 +594,8 @@ export type ConditionParams = {
   // Z-Score transformation (Task 5)
   useZScore?: boolean;
   zScoreLookback?: number;
+  // Wrap mode: "standard" = zscore (mean/σ), "robust" = robust_zscore (median/MAD).
+  zScoreMode?: "standard" | "robust";
   // Standalone Z-Score indicator category (picks an inner source via
   // maInputSource + zScoreLookback, then compares the z-score to a level).
   zsOperator?: string;
@@ -709,6 +718,35 @@ export type ConditionParams = {
   pctlLookback?: number;
   pctlPercentile?: number; // target percentile 0..100
   pctlMethod?: string; // "linear" | "nearest"
+  // Robust location/dispersion + distribution shape (rolling_stats.go).
+  // Source is chosen via maInputSource for all of these.
+  rmedLookback?: number; // rolling_median window
+  madLookback?: number; // MAD window
+  madOperator?: string;
+  madLevel?: number;
+  madLevel2?: number; // upper bound when madOperator is "between"
+  rzLookback?: number; // robust_zscore lookback
+  rzOperator?: string;
+  rzLevel?: number;
+  rzLevel2?: number; // upper bound when rzOperator is "between"
+  skewLookback?: number;
+  skewOperator?: string;
+  skewLevel?: number;
+  skewLevel2?: number; // upper bound when skewOperator is "between"
+  kurtLookback?: number;
+  kurtOperator?: string;
+  kurtLevel?: number; // excess kurtosis threshold (0 = normal)
+  kurtLevel2?: number; // upper bound when kurtOperator is "between"
+  wzLookback?: number; // winsor_zscore lookback
+  wzLimit?: number; // winsor clip fraction per tail, default 0.05
+  wzOperator?: string;
+  wzLevel?: number;
+  wzLevel2?: number; // upper bound when wzOperator is "between"
+  entLookback?: number; // entropy window
+  entBins?: number; // entropy histogram bins, default 8
+  entOperator?: string;
+  entLevel?: number; // normalized entropy 0..1
+  entLevel2?: number; // upper bound when entOperator is "between"
   // Coppock Curve
   coppockWma?: number;
   coppockRoc1?: number;
@@ -908,7 +946,12 @@ export function buildTransformOperand(indicator: string, period?: number): strin
  * (SMA)`, `macd_bullish_crossover`) contain no operands and pass through
  * unchanged.
  */
-function wrapOperandsWithZScore(expr: string, lookback: number): string {
+function wrapOperandsWithZScore(
+  expr: string,
+  lookback: number,
+  mode: "standard" | "robust" = "standard",
+): string {
+  const fnName = mode === "robust" ? "robust_zscore" : "zscore";
   const isIdentChar = (c: string) => /[A-Za-z0-9_]/.test(c);
   const specifier = /\[-?\d+\]/g;
   const spans: { start: number; end: number }[] = [];
@@ -944,11 +987,11 @@ function wrapOperandsWithZScore(expr: string, lookback: number): string {
     }
     const operand = expr.slice(opStart, specStart);
     if (!operand || /^-?\d/.test(operand)) continue; // numeric literal
-    if (operand.startsWith("zscore(")) continue; // already wrapped
+    if (operand.startsWith("zscore(") || operand.startsWith("robust_zscore(")) continue; // already wrapped
     const spec = expr.slice(specStart, spans[k].end);
     expr =
       expr.slice(0, opStart) +
-      `zscore(${operand}, lookback=${lookback})${spec}` +
+      `${fnName}(${operand}, lookback=${lookback})${spec}` +
       expr.slice(spans[k].end);
   }
   return expr;
@@ -961,7 +1004,7 @@ function wrapOperandsWithZScore(expr: string, lookback: number): string {
 function maybeWrapZScore(expr: string, params: ConditionParams): string {
   if (!params.useZScore || !expr) return expr;
   const lookback = params.zScoreLookback ?? 20;
-  return wrapOperandsWithZScore(expr, lookback);
+  return wrapOperandsWithZScore(expr, lookback, params.zScoreMode ?? "standard");
 }
 
 /**
@@ -2277,6 +2320,157 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "rolling_median": {
+      // Robust location: source vs its own rolling median (a single spike can't
+      // drag the median the way it drags an SMA). Source is both operand + input.
+      const lookback = params.rmedLookback ?? 20;
+      const src = params.maInputSource ?? "Close";
+      const ref = maSourceRef(src, params);
+      const inputArg = src !== "Close" ? `, input=${ref}` : "";
+      const band = `rolling_median(timeperiod=${lookback}${inputArg})`;
+      switch (type) {
+        case "rmed_above":
+          return `${ref}[-1] > ${band}[-1]`;
+        case "rmed_below":
+          return `${ref}[-1] < ${band}[-1]`;
+        case "rmed_cross_above":
+          return `(${ref}[-1] > ${band}[-1]) and (${ref}[-2] <= ${band}[-2])`;
+        case "rmed_cross_below":
+          return `(${ref}[-1] < ${band}[-1]) and (${ref}[-2] >= ${band}[-2])`;
+        case "rmed_value":
+          return `${band}[-1]`;
+        default:
+          return "";
+      }
+    }
+    case "mad": {
+      // Median absolute deviation — robust dispersion, in source units.
+      const lookback = params.madLookback ?? 20;
+      const m = `mad(timeperiod=${lookback}${sourceInputArg(params)})`;
+      switch (type) {
+        case "mad_compare": {
+          const op = params.madOperator ?? ">";
+          const level = params.madLevel ?? 0;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${m}[-1]`, level, params.madLevel2 ?? level);
+          return `${m}[-1] ${op} ${level}`;
+        }
+        case "mad_value":
+          return `${m}[-1]`;
+        default:
+          return "";
+      }
+    }
+    case "robust_zscore": {
+      // (x − median) / (1.4826·MAD) — outlier-resistant drop-in for zscore.
+      const inner = maSourceRef(params.maInputSource ?? "Close", params);
+      const lookback = params.rzLookback ?? 20;
+      const z = `robust_zscore(${inner}, lookback=${lookback})`;
+      const level = params.rzLevel ?? 2;
+      switch (type) {
+        case "rz_cross_above":
+          return `(${z}[-1] > ${level}) and (${z}[-2] <= ${level})`;
+        case "rz_cross_below":
+          return `(${z}[-1] < ${level}) and (${z}[-2] >= ${level})`;
+        case "rz_compare": {
+          const op = params.rzOperator ?? ">";
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${z}[-1]`, level, params.rzLevel2 ?? -level);
+          return `${z}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "skew": {
+      // Rolling population skewness: >0 upside tail longer, <0 downside.
+      const lookback = params.skewLookback ?? 20;
+      const s = `skew(timeperiod=${lookback}${sourceInputArg(params)})`;
+      switch (type) {
+        case "skew_positive":
+          return `${s}[-1] > 0`;
+        case "skew_negative":
+          return `${s}[-1] < 0`;
+        case "skew_level": {
+          const op = params.skewOperator ?? ">";
+          const level = params.skewLevel ?? 0;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${s}[-1]`, level, params.skewLevel2 ?? level);
+          return `${s}[-1] ${op} ${level}`;
+        }
+        case "skew_value":
+          return `${s}[-1]`;
+        default:
+          return "";
+      }
+    }
+    case "kurtosis": {
+      // Rolling EXCESS kurtosis (0 = normal, >0 = fat tails → σ-bands understate).
+      const lookback = params.kurtLookback ?? 20;
+      const k = `kurtosis(timeperiod=${lookback}${sourceInputArg(params)})`;
+      switch (type) {
+        case "kurt_high":
+          return `${k}[-1] > ${params.kurtLevel ?? 1}`;
+        case "kurt_low":
+          return `${k}[-1] < 0`;
+        case "kurt_level": {
+          const op = params.kurtOperator ?? ">";
+          const level = params.kurtLevel ?? 1;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${k}[-1]`, level, params.kurtLevel2 ?? level);
+          return `${k}[-1] ${op} ${level}`;
+        }
+        case "kurt_value":
+          return `${k}[-1]`;
+        default:
+          return "";
+      }
+    }
+    case "winsor_zscore": {
+      // Z-score after clipping the window's tails to [limit, 1−limit] quantiles.
+      const inner = maSourceRef(params.maInputSource ?? "Close", params);
+      const lookback = params.wzLookback ?? 20;
+      const limit = params.wzLimit ?? 0.05;
+      const z = `winsor_zscore(${inner}, lookback=${lookback}, limit=${limit})`;
+      const level = params.wzLevel ?? 2;
+      switch (type) {
+        case "wz_cross_above":
+          return `(${z}[-1] > ${level}) and (${z}[-2] <= ${level})`;
+        case "wz_cross_below":
+          return `(${z}[-1] < ${level}) and (${z}[-2] >= ${level})`;
+        case "wz_compare": {
+          const op = params.wzOperator ?? ">";
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${z}[-1]`, level, params.wzLevel2 ?? -level);
+          return `${z}[-1] ${op} ${level}`;
+        }
+        default:
+          return "";
+      }
+    }
+    case "entropy": {
+      // Normalized rolling Shannon entropy (0 = ordered, 1 = disordered).
+      const lookback = params.entLookback ?? 20;
+      const bins = params.entBins ?? 8;
+      const e = `entropy(timeperiod=${lookback}, bins=${bins}${sourceInputArg(params)})`;
+      switch (type) {
+        case "ent_high":
+          return `${e}[-1] > ${params.entLevel ?? 0.8}`;
+        case "ent_low":
+          return `${e}[-1] < ${params.entLevel ?? 0.2}`;
+        case "ent_level": {
+          const op = params.entOperator ?? ">";
+          const level = params.entLevel ?? 0.8;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${e}[-1]`, level, params.entLevel2 ?? level);
+          return `${e}[-1] ${op} ${level}`;
+        }
+        case "ent_value":
+          return `${e}[-1]`;
+        default:
+          return "";
+      }
+    }
     case "coppock": {
       const wma = params.coppockWma ?? 10;
       const roc1 = params.coppockRoc1 ?? 14;
@@ -2535,6 +2729,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "vortex", "choppiness", "fisher", "connors_rsi",
     "adx", "stochastic", "mfi", "cmo", "momentum", "aroon", "zscore", "cross_timeframe",
     "percent_rank", "percentile",
+    "rolling_median", "mad", "robust_zscore", "skew", "kurtosis", "winsor_zscore", "entropy",
     "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
     "indicator_cross", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
   ];
