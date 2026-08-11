@@ -197,6 +197,99 @@ export interface SendCustomDiscordChannelTestMessageResponse {
   errorMessage: string;
 }
 
+export interface TickerDiscordChannel {
+  name: string;
+  channelName: string;
+  description: string;
+  webhookUrl: string;
+  /** uppercase ticker symbols routed to this channel */
+  tickers: string[];
+  enabled: boolean;
+  createdAt?:
+    | Date
+    | undefined;
+  /**
+   * Timeframes (hourly/daily/weekly/monthly) whose alerts route to this channel.
+   * Empty means all timeframes (legacy channels created before this field).
+   */
+  timeframes: string[];
+  /**
+   * Ratio pairs routed to this channel, each formatted "TICKER1/TICKER2".
+   * A ratio alert matches order-insensitively (AAPL/MSFT == MSFT/AAPL).
+   */
+  pairs: string[];
+}
+
+export interface ListTickerDiscordChannelsRequest {
+}
+
+export interface ListTickerDiscordChannelsResponse {
+  channels: TickerDiscordChannel[];
+}
+
+export interface CreateTickerDiscordChannelRequest {
+  name: string;
+  webhookUrl: string;
+  description: string;
+  tickers: string[];
+  enabled: boolean;
+  /** empty defaults to all timeframes */
+  timeframes: string[];
+  /** "TICKER1/TICKER2" ratio pairs */
+  pairs: string[];
+}
+
+export interface CreateTickerDiscordChannelResponse {
+  success: boolean;
+  errorMessage: string;
+  channel?: TickerDiscordChannel | undefined;
+}
+
+export interface UpdateTickerDiscordChannelRequest {
+  name: string;
+  webhookUrl?: string | undefined;
+  description?:
+    | string
+    | undefined;
+  /** When present, replaces the channel's ticker list wholesale. */
+  tickers: string[];
+  /** true if the tickers field should be applied (distinguishes "clear" from "unchanged") */
+  tickersSet: boolean;
+  enabled?:
+    | boolean
+    | undefined;
+  /** When timeframes_set is true, replaces the channel's timeframe list wholesale. */
+  timeframes: string[];
+  timeframesSet: boolean;
+  /** When pairs_set is true, replaces the channel's pair list wholesale. */
+  pairs: string[];
+  pairsSet: boolean;
+}
+
+export interface UpdateTickerDiscordChannelResponse {
+  success: boolean;
+  errorMessage: string;
+  channel?: TickerDiscordChannel | undefined;
+}
+
+export interface DeleteTickerDiscordChannelRequest {
+  name: string;
+}
+
+export interface DeleteTickerDiscordChannelResponse {
+  success: boolean;
+  errorMessage: string;
+}
+
+export interface SendTickerDiscordChannelTestMessageRequest {
+  name: string;
+}
+
+export interface SendTickerDiscordChannelTestMessageResponse {
+  success: boolean;
+  errorMessage: string;
+}
+
 function createBaseGetHourlyDiscordConfigRequest(): GetHourlyDiscordConfigRequest {
   return {};
 }
@@ -3077,6 +3170,1235 @@ export const SendCustomDiscordChannelTestMessageResponse: MessageFns<SendCustomD
   },
 };
 
+function createBaseTickerDiscordChannel(): TickerDiscordChannel {
+  return {
+    name: "",
+    channelName: "",
+    description: "",
+    webhookUrl: "",
+    tickers: [],
+    enabled: false,
+    createdAt: undefined,
+    timeframes: [],
+    pairs: [],
+  };
+}
+
+export const TickerDiscordChannel: MessageFns<TickerDiscordChannel> = {
+  encode(message: TickerDiscordChannel, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.channelName !== "") {
+      writer.uint32(18).string(message.channelName);
+    }
+    if (message.description !== "") {
+      writer.uint32(26).string(message.description);
+    }
+    if (message.webhookUrl !== "") {
+      writer.uint32(34).string(message.webhookUrl);
+    }
+    for (const v of message.tickers) {
+      writer.uint32(42).string(v!);
+    }
+    if (message.enabled !== false) {
+      writer.uint32(48).bool(message.enabled);
+    }
+    if (message.createdAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.createdAt), writer.uint32(58).fork()).join();
+    }
+    for (const v of message.timeframes) {
+      writer.uint32(66).string(v!);
+    }
+    for (const v of message.pairs) {
+      writer.uint32(74).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TickerDiscordChannel {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseTickerDiscordChannel();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.channelName = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.description = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.webhookUrl = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.tickers.push(reader.string());
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.enabled = reader.bool();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.createdAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.timeframes.push(reader.string());
+          continue;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.pairs.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): TickerDiscordChannel {
+    return {
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      channelName: isSet(object.channelName)
+        ? globalThis.String(object.channelName)
+        : isSet(object.channel_name)
+        ? globalThis.String(object.channel_name)
+        : "",
+      description: isSet(object.description) ? globalThis.String(object.description) : "",
+      webhookUrl: isSet(object.webhookUrl)
+        ? globalThis.String(object.webhookUrl)
+        : isSet(object.webhook_url)
+        ? globalThis.String(object.webhook_url)
+        : "",
+      tickers: globalThis.Array.isArray(object?.tickers) ? object.tickers.map((e: any) => globalThis.String(e)) : [],
+      enabled: isSet(object.enabled) ? globalThis.Boolean(object.enabled) : false,
+      createdAt: isSet(object.createdAt)
+        ? fromJsonTimestamp(object.createdAt)
+        : isSet(object.created_at)
+        ? fromJsonTimestamp(object.created_at)
+        : undefined,
+      timeframes: globalThis.Array.isArray(object?.timeframes)
+        ? object.timeframes.map((e: any) => globalThis.String(e))
+        : [],
+      pairs: globalThis.Array.isArray(object?.pairs) ? object.pairs.map((e: any) => globalThis.String(e)) : [],
+    };
+  },
+
+  toJSON(message: TickerDiscordChannel): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.channelName !== "") {
+      obj.channelName = message.channelName;
+    }
+    if (message.description !== "") {
+      obj.description = message.description;
+    }
+    if (message.webhookUrl !== "") {
+      obj.webhookUrl = message.webhookUrl;
+    }
+    if (message.tickers?.length) {
+      obj.tickers = message.tickers;
+    }
+    if (message.enabled !== false) {
+      obj.enabled = message.enabled;
+    }
+    if (message.createdAt !== undefined) {
+      obj.createdAt = message.createdAt.toISOString();
+    }
+    if (message.timeframes?.length) {
+      obj.timeframes = message.timeframes;
+    }
+    if (message.pairs?.length) {
+      obj.pairs = message.pairs;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<TickerDiscordChannel>, I>>(base?: I): TickerDiscordChannel {
+    return TickerDiscordChannel.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TickerDiscordChannel>, I>>(object: I): TickerDiscordChannel {
+    const message = createBaseTickerDiscordChannel();
+    message.name = object.name ?? "";
+    message.channelName = object.channelName ?? "";
+    message.description = object.description ?? "";
+    message.webhookUrl = object.webhookUrl ?? "";
+    message.tickers = object.tickers?.map((e) => e) || [];
+    message.enabled = object.enabled ?? false;
+    message.createdAt = object.createdAt ?? undefined;
+    message.timeframes = object.timeframes?.map((e) => e) || [];
+    message.pairs = object.pairs?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseListTickerDiscordChannelsRequest(): ListTickerDiscordChannelsRequest {
+  return {};
+}
+
+export const ListTickerDiscordChannelsRequest: MessageFns<ListTickerDiscordChannelsRequest> = {
+  encode(_: ListTickerDiscordChannelsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListTickerDiscordChannelsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseListTickerDiscordChannelsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): ListTickerDiscordChannelsRequest {
+    return {};
+  },
+
+  toJSON(_: ListTickerDiscordChannelsRequest): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ListTickerDiscordChannelsRequest>, I>>(
+    base?: I,
+  ): ListTickerDiscordChannelsRequest {
+    return ListTickerDiscordChannelsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListTickerDiscordChannelsRequest>, I>>(
+    _: I,
+  ): ListTickerDiscordChannelsRequest {
+    const message = createBaseListTickerDiscordChannelsRequest();
+    return message;
+  },
+};
+
+function createBaseListTickerDiscordChannelsResponse(): ListTickerDiscordChannelsResponse {
+  return { channels: [] };
+}
+
+export const ListTickerDiscordChannelsResponse: MessageFns<ListTickerDiscordChannelsResponse> = {
+  encode(message: ListTickerDiscordChannelsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.channels) {
+      TickerDiscordChannel.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListTickerDiscordChannelsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseListTickerDiscordChannelsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.channels.push(TickerDiscordChannel.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ListTickerDiscordChannelsResponse {
+    return {
+      channels: globalThis.Array.isArray(object?.channels)
+        ? object.channels.map((e: any) => TickerDiscordChannel.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: ListTickerDiscordChannelsResponse): unknown {
+    const obj: any = {};
+    if (message.channels?.length) {
+      obj.channels = message.channels.map((e) => TickerDiscordChannel.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ListTickerDiscordChannelsResponse>, I>>(
+    base?: I,
+  ): ListTickerDiscordChannelsResponse {
+    return ListTickerDiscordChannelsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListTickerDiscordChannelsResponse>, I>>(
+    object: I,
+  ): ListTickerDiscordChannelsResponse {
+    const message = createBaseListTickerDiscordChannelsResponse();
+    message.channels = object.channels?.map((e) => TickerDiscordChannel.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseCreateTickerDiscordChannelRequest(): CreateTickerDiscordChannelRequest {
+  return { name: "", webhookUrl: "", description: "", tickers: [], enabled: false, timeframes: [], pairs: [] };
+}
+
+export const CreateTickerDiscordChannelRequest: MessageFns<CreateTickerDiscordChannelRequest> = {
+  encode(message: CreateTickerDiscordChannelRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.webhookUrl !== "") {
+      writer.uint32(18).string(message.webhookUrl);
+    }
+    if (message.description !== "") {
+      writer.uint32(26).string(message.description);
+    }
+    for (const v of message.tickers) {
+      writer.uint32(34).string(v!);
+    }
+    if (message.enabled !== false) {
+      writer.uint32(40).bool(message.enabled);
+    }
+    for (const v of message.timeframes) {
+      writer.uint32(50).string(v!);
+    }
+    for (const v of message.pairs) {
+      writer.uint32(58).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CreateTickerDiscordChannelRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCreateTickerDiscordChannelRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.webhookUrl = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.description = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.tickers.push(reader.string());
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.enabled = reader.bool();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.timeframes.push(reader.string());
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.pairs.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): CreateTickerDiscordChannelRequest {
+    return {
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      webhookUrl: isSet(object.webhookUrl)
+        ? globalThis.String(object.webhookUrl)
+        : isSet(object.webhook_url)
+        ? globalThis.String(object.webhook_url)
+        : "",
+      description: isSet(object.description) ? globalThis.String(object.description) : "",
+      tickers: globalThis.Array.isArray(object?.tickers) ? object.tickers.map((e: any) => globalThis.String(e)) : [],
+      enabled: isSet(object.enabled) ? globalThis.Boolean(object.enabled) : false,
+      timeframes: globalThis.Array.isArray(object?.timeframes)
+        ? object.timeframes.map((e: any) => globalThis.String(e))
+        : [],
+      pairs: globalThis.Array.isArray(object?.pairs) ? object.pairs.map((e: any) => globalThis.String(e)) : [],
+    };
+  },
+
+  toJSON(message: CreateTickerDiscordChannelRequest): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.webhookUrl !== "") {
+      obj.webhookUrl = message.webhookUrl;
+    }
+    if (message.description !== "") {
+      obj.description = message.description;
+    }
+    if (message.tickers?.length) {
+      obj.tickers = message.tickers;
+    }
+    if (message.enabled !== false) {
+      obj.enabled = message.enabled;
+    }
+    if (message.timeframes?.length) {
+      obj.timeframes = message.timeframes;
+    }
+    if (message.pairs?.length) {
+      obj.pairs = message.pairs;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CreateTickerDiscordChannelRequest>, I>>(
+    base?: I,
+  ): CreateTickerDiscordChannelRequest {
+    return CreateTickerDiscordChannelRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CreateTickerDiscordChannelRequest>, I>>(
+    object: I,
+  ): CreateTickerDiscordChannelRequest {
+    const message = createBaseCreateTickerDiscordChannelRequest();
+    message.name = object.name ?? "";
+    message.webhookUrl = object.webhookUrl ?? "";
+    message.description = object.description ?? "";
+    message.tickers = object.tickers?.map((e) => e) || [];
+    message.enabled = object.enabled ?? false;
+    message.timeframes = object.timeframes?.map((e) => e) || [];
+    message.pairs = object.pairs?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseCreateTickerDiscordChannelResponse(): CreateTickerDiscordChannelResponse {
+  return { success: false, errorMessage: "", channel: undefined };
+}
+
+export const CreateTickerDiscordChannelResponse: MessageFns<CreateTickerDiscordChannelResponse> = {
+  encode(message: CreateTickerDiscordChannelResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.success !== false) {
+      writer.uint32(8).bool(message.success);
+    }
+    if (message.errorMessage !== "") {
+      writer.uint32(18).string(message.errorMessage);
+    }
+    if (message.channel !== undefined) {
+      TickerDiscordChannel.encode(message.channel, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CreateTickerDiscordChannelResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCreateTickerDiscordChannelResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.success = reader.bool();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.errorMessage = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.channel = TickerDiscordChannel.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): CreateTickerDiscordChannelResponse {
+    return {
+      success: isSet(object.success) ? globalThis.Boolean(object.success) : false,
+      errorMessage: isSet(object.errorMessage)
+        ? globalThis.String(object.errorMessage)
+        : isSet(object.error_message)
+        ? globalThis.String(object.error_message)
+        : "",
+      channel: isSet(object.channel) ? TickerDiscordChannel.fromJSON(object.channel) : undefined,
+    };
+  },
+
+  toJSON(message: CreateTickerDiscordChannelResponse): unknown {
+    const obj: any = {};
+    if (message.success !== false) {
+      obj.success = message.success;
+    }
+    if (message.errorMessage !== "") {
+      obj.errorMessage = message.errorMessage;
+    }
+    if (message.channel !== undefined) {
+      obj.channel = TickerDiscordChannel.toJSON(message.channel);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CreateTickerDiscordChannelResponse>, I>>(
+    base?: I,
+  ): CreateTickerDiscordChannelResponse {
+    return CreateTickerDiscordChannelResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CreateTickerDiscordChannelResponse>, I>>(
+    object: I,
+  ): CreateTickerDiscordChannelResponse {
+    const message = createBaseCreateTickerDiscordChannelResponse();
+    message.success = object.success ?? false;
+    message.errorMessage = object.errorMessage ?? "";
+    message.channel = (object.channel !== undefined && object.channel !== null)
+      ? TickerDiscordChannel.fromPartial(object.channel)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseUpdateTickerDiscordChannelRequest(): UpdateTickerDiscordChannelRequest {
+  return {
+    name: "",
+    webhookUrl: undefined,
+    description: undefined,
+    tickers: [],
+    tickersSet: false,
+    enabled: undefined,
+    timeframes: [],
+    timeframesSet: false,
+    pairs: [],
+    pairsSet: false,
+  };
+}
+
+export const UpdateTickerDiscordChannelRequest: MessageFns<UpdateTickerDiscordChannelRequest> = {
+  encode(message: UpdateTickerDiscordChannelRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.webhookUrl !== undefined) {
+      writer.uint32(18).string(message.webhookUrl);
+    }
+    if (message.description !== undefined) {
+      writer.uint32(26).string(message.description);
+    }
+    for (const v of message.tickers) {
+      writer.uint32(34).string(v!);
+    }
+    if (message.tickersSet !== false) {
+      writer.uint32(40).bool(message.tickersSet);
+    }
+    if (message.enabled !== undefined) {
+      writer.uint32(48).bool(message.enabled);
+    }
+    for (const v of message.timeframes) {
+      writer.uint32(58).string(v!);
+    }
+    if (message.timeframesSet !== false) {
+      writer.uint32(64).bool(message.timeframesSet);
+    }
+    for (const v of message.pairs) {
+      writer.uint32(74).string(v!);
+    }
+    if (message.pairsSet !== false) {
+      writer.uint32(80).bool(message.pairsSet);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): UpdateTickerDiscordChannelRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseUpdateTickerDiscordChannelRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.webhookUrl = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.description = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.tickers.push(reader.string());
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.tickersSet = reader.bool();
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.enabled = reader.bool();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.timeframes.push(reader.string());
+          continue;
+        }
+        case 8: {
+          if (tag !== 64) {
+            break;
+          }
+
+          message.timeframesSet = reader.bool();
+          continue;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.pairs.push(reader.string());
+          continue;
+        }
+        case 10: {
+          if (tag !== 80) {
+            break;
+          }
+
+          message.pairsSet = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): UpdateTickerDiscordChannelRequest {
+    return {
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      webhookUrl: isSet(object.webhookUrl)
+        ? globalThis.String(object.webhookUrl)
+        : isSet(object.webhook_url)
+        ? globalThis.String(object.webhook_url)
+        : undefined,
+      description: isSet(object.description) ? globalThis.String(object.description) : undefined,
+      tickers: globalThis.Array.isArray(object?.tickers) ? object.tickers.map((e: any) => globalThis.String(e)) : [],
+      tickersSet: isSet(object.tickersSet)
+        ? globalThis.Boolean(object.tickersSet)
+        : isSet(object.tickers_set)
+        ? globalThis.Boolean(object.tickers_set)
+        : false,
+      enabled: isSet(object.enabled) ? globalThis.Boolean(object.enabled) : undefined,
+      timeframes: globalThis.Array.isArray(object?.timeframes)
+        ? object.timeframes.map((e: any) => globalThis.String(e))
+        : [],
+      timeframesSet: isSet(object.timeframesSet)
+        ? globalThis.Boolean(object.timeframesSet)
+        : isSet(object.timeframes_set)
+        ? globalThis.Boolean(object.timeframes_set)
+        : false,
+      pairs: globalThis.Array.isArray(object?.pairs)
+        ? object.pairs.map((e: any) => globalThis.String(e))
+        : [],
+      pairsSet: isSet(object.pairsSet)
+        ? globalThis.Boolean(object.pairsSet)
+        : isSet(object.pairs_set)
+        ? globalThis.Boolean(object.pairs_set)
+        : false,
+    };
+  },
+
+  toJSON(message: UpdateTickerDiscordChannelRequest): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.webhookUrl !== undefined) {
+      obj.webhookUrl = message.webhookUrl;
+    }
+    if (message.description !== undefined) {
+      obj.description = message.description;
+    }
+    if (message.tickers?.length) {
+      obj.tickers = message.tickers;
+    }
+    if (message.tickersSet !== false) {
+      obj.tickersSet = message.tickersSet;
+    }
+    if (message.enabled !== undefined) {
+      obj.enabled = message.enabled;
+    }
+    if (message.timeframes?.length) {
+      obj.timeframes = message.timeframes;
+    }
+    if (message.timeframesSet !== false) {
+      obj.timeframesSet = message.timeframesSet;
+    }
+    if (message.pairs?.length) {
+      obj.pairs = message.pairs;
+    }
+    if (message.pairsSet !== false) {
+      obj.pairsSet = message.pairsSet;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<UpdateTickerDiscordChannelRequest>, I>>(
+    base?: I,
+  ): UpdateTickerDiscordChannelRequest {
+    return UpdateTickerDiscordChannelRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<UpdateTickerDiscordChannelRequest>, I>>(
+    object: I,
+  ): UpdateTickerDiscordChannelRequest {
+    const message = createBaseUpdateTickerDiscordChannelRequest();
+    message.name = object.name ?? "";
+    message.webhookUrl = object.webhookUrl ?? undefined;
+    message.description = object.description ?? undefined;
+    message.tickers = object.tickers?.map((e) => e) || [];
+    message.tickersSet = object.tickersSet ?? false;
+    message.enabled = object.enabled ?? undefined;
+    message.timeframes = object.timeframes?.map((e) => e) || [];
+    message.timeframesSet = object.timeframesSet ?? false;
+    message.pairs = object.pairs?.map((e) => e) || [];
+    message.pairsSet = object.pairsSet ?? false;
+    return message;
+  },
+};
+
+function createBaseUpdateTickerDiscordChannelResponse(): UpdateTickerDiscordChannelResponse {
+  return { success: false, errorMessage: "", channel: undefined };
+}
+
+export const UpdateTickerDiscordChannelResponse: MessageFns<UpdateTickerDiscordChannelResponse> = {
+  encode(message: UpdateTickerDiscordChannelResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.success !== false) {
+      writer.uint32(8).bool(message.success);
+    }
+    if (message.errorMessage !== "") {
+      writer.uint32(18).string(message.errorMessage);
+    }
+    if (message.channel !== undefined) {
+      TickerDiscordChannel.encode(message.channel, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): UpdateTickerDiscordChannelResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseUpdateTickerDiscordChannelResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.success = reader.bool();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.errorMessage = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.channel = TickerDiscordChannel.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): UpdateTickerDiscordChannelResponse {
+    return {
+      success: isSet(object.success) ? globalThis.Boolean(object.success) : false,
+      errorMessage: isSet(object.errorMessage)
+        ? globalThis.String(object.errorMessage)
+        : isSet(object.error_message)
+        ? globalThis.String(object.error_message)
+        : "",
+      channel: isSet(object.channel) ? TickerDiscordChannel.fromJSON(object.channel) : undefined,
+    };
+  },
+
+  toJSON(message: UpdateTickerDiscordChannelResponse): unknown {
+    const obj: any = {};
+    if (message.success !== false) {
+      obj.success = message.success;
+    }
+    if (message.errorMessage !== "") {
+      obj.errorMessage = message.errorMessage;
+    }
+    if (message.channel !== undefined) {
+      obj.channel = TickerDiscordChannel.toJSON(message.channel);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<UpdateTickerDiscordChannelResponse>, I>>(
+    base?: I,
+  ): UpdateTickerDiscordChannelResponse {
+    return UpdateTickerDiscordChannelResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<UpdateTickerDiscordChannelResponse>, I>>(
+    object: I,
+  ): UpdateTickerDiscordChannelResponse {
+    const message = createBaseUpdateTickerDiscordChannelResponse();
+    message.success = object.success ?? false;
+    message.errorMessage = object.errorMessage ?? "";
+    message.channel = (object.channel !== undefined && object.channel !== null)
+      ? TickerDiscordChannel.fromPartial(object.channel)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseDeleteTickerDiscordChannelRequest(): DeleteTickerDiscordChannelRequest {
+  return { name: "" };
+}
+
+export const DeleteTickerDiscordChannelRequest: MessageFns<DeleteTickerDiscordChannelRequest> = {
+  encode(message: DeleteTickerDiscordChannelRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DeleteTickerDiscordChannelRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseDeleteTickerDiscordChannelRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): DeleteTickerDiscordChannelRequest {
+    return { name: isSet(object.name) ? globalThis.String(object.name) : "" };
+  },
+
+  toJSON(message: DeleteTickerDiscordChannelRequest): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<DeleteTickerDiscordChannelRequest>, I>>(
+    base?: I,
+  ): DeleteTickerDiscordChannelRequest {
+    return DeleteTickerDiscordChannelRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DeleteTickerDiscordChannelRequest>, I>>(
+    object: I,
+  ): DeleteTickerDiscordChannelRequest {
+    const message = createBaseDeleteTickerDiscordChannelRequest();
+    message.name = object.name ?? "";
+    return message;
+  },
+};
+
+function createBaseDeleteTickerDiscordChannelResponse(): DeleteTickerDiscordChannelResponse {
+  return { success: false, errorMessage: "" };
+}
+
+export const DeleteTickerDiscordChannelResponse: MessageFns<DeleteTickerDiscordChannelResponse> = {
+  encode(message: DeleteTickerDiscordChannelResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.success !== false) {
+      writer.uint32(8).bool(message.success);
+    }
+    if (message.errorMessage !== "") {
+      writer.uint32(18).string(message.errorMessage);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DeleteTickerDiscordChannelResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseDeleteTickerDiscordChannelResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.success = reader.bool();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.errorMessage = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): DeleteTickerDiscordChannelResponse {
+    return {
+      success: isSet(object.success) ? globalThis.Boolean(object.success) : false,
+      errorMessage: isSet(object.errorMessage)
+        ? globalThis.String(object.errorMessage)
+        : isSet(object.error_message)
+        ? globalThis.String(object.error_message)
+        : "",
+    };
+  },
+
+  toJSON(message: DeleteTickerDiscordChannelResponse): unknown {
+    const obj: any = {};
+    if (message.success !== false) {
+      obj.success = message.success;
+    }
+    if (message.errorMessage !== "") {
+      obj.errorMessage = message.errorMessage;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<DeleteTickerDiscordChannelResponse>, I>>(
+    base?: I,
+  ): DeleteTickerDiscordChannelResponse {
+    return DeleteTickerDiscordChannelResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DeleteTickerDiscordChannelResponse>, I>>(
+    object: I,
+  ): DeleteTickerDiscordChannelResponse {
+    const message = createBaseDeleteTickerDiscordChannelResponse();
+    message.success = object.success ?? false;
+    message.errorMessage = object.errorMessage ?? "";
+    return message;
+  },
+};
+
+function createBaseSendTickerDiscordChannelTestMessageRequest(): SendTickerDiscordChannelTestMessageRequest {
+  return { name: "" };
+}
+
+export const SendTickerDiscordChannelTestMessageRequest: MessageFns<SendTickerDiscordChannelTestMessageRequest> = {
+  encode(message: SendTickerDiscordChannelTestMessageRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SendTickerDiscordChannelTestMessageRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSendTickerDiscordChannelTestMessageRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SendTickerDiscordChannelTestMessageRequest {
+    return { name: isSet(object.name) ? globalThis.String(object.name) : "" };
+  },
+
+  toJSON(message: SendTickerDiscordChannelTestMessageRequest): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SendTickerDiscordChannelTestMessageRequest>, I>>(
+    base?: I,
+  ): SendTickerDiscordChannelTestMessageRequest {
+    return SendTickerDiscordChannelTestMessageRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SendTickerDiscordChannelTestMessageRequest>, I>>(
+    object: I,
+  ): SendTickerDiscordChannelTestMessageRequest {
+    const message = createBaseSendTickerDiscordChannelTestMessageRequest();
+    message.name = object.name ?? "";
+    return message;
+  },
+};
+
+function createBaseSendTickerDiscordChannelTestMessageResponse(): SendTickerDiscordChannelTestMessageResponse {
+  return { success: false, errorMessage: "" };
+}
+
+export const SendTickerDiscordChannelTestMessageResponse: MessageFns<SendTickerDiscordChannelTestMessageResponse> = {
+  encode(
+    message: SendTickerDiscordChannelTestMessageResponse,
+    writer: BinaryWriter = new BinaryWriter(),
+  ): BinaryWriter {
+    if (message.success !== false) {
+      writer.uint32(8).bool(message.success);
+    }
+    if (message.errorMessage !== "") {
+      writer.uint32(18).string(message.errorMessage);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SendTickerDiscordChannelTestMessageResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSendTickerDiscordChannelTestMessageResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.success = reader.bool();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.errorMessage = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SendTickerDiscordChannelTestMessageResponse {
+    return {
+      success: isSet(object.success) ? globalThis.Boolean(object.success) : false,
+      errorMessage: isSet(object.errorMessage)
+        ? globalThis.String(object.errorMessage)
+        : isSet(object.error_message)
+        ? globalThis.String(object.error_message)
+        : "",
+    };
+  },
+
+  toJSON(message: SendTickerDiscordChannelTestMessageResponse): unknown {
+    const obj: any = {};
+    if (message.success !== false) {
+      obj.success = message.success;
+    }
+    if (message.errorMessage !== "") {
+      obj.errorMessage = message.errorMessage;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SendTickerDiscordChannelTestMessageResponse>, I>>(
+    base?: I,
+  ): SendTickerDiscordChannelTestMessageResponse {
+    return SendTickerDiscordChannelTestMessageResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SendTickerDiscordChannelTestMessageResponse>, I>>(
+    object: I,
+  ): SendTickerDiscordChannelTestMessageResponse {
+    const message = createBaseSendTickerDiscordChannelTestMessageResponse();
+    message.success = object.success ?? false;
+    message.errorMessage = object.errorMessage ?? "";
+    return message;
+  },
+};
+
 export type DiscordConfigServiceDefinition = typeof DiscordConfigServiceDefinition;
 export const DiscordConfigServiceDefinition = {
   name: "DiscordConfigService",
@@ -3287,6 +4609,47 @@ export const DiscordConfigServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    /** Ticker channels */
+    listTickerDiscordChannels: {
+      name: "ListTickerDiscordChannels",
+      requestType: ListTickerDiscordChannelsRequest,
+      requestStream: false,
+      responseType: ListTickerDiscordChannelsResponse,
+      responseStream: false,
+      options: {},
+    },
+    createTickerDiscordChannel: {
+      name: "CreateTickerDiscordChannel",
+      requestType: CreateTickerDiscordChannelRequest,
+      requestStream: false,
+      responseType: CreateTickerDiscordChannelResponse,
+      responseStream: false,
+      options: {},
+    },
+    updateTickerDiscordChannel: {
+      name: "UpdateTickerDiscordChannel",
+      requestType: UpdateTickerDiscordChannelRequest,
+      requestStream: false,
+      responseType: UpdateTickerDiscordChannelResponse,
+      responseStream: false,
+      options: {},
+    },
+    deleteTickerDiscordChannel: {
+      name: "DeleteTickerDiscordChannel",
+      requestType: DeleteTickerDiscordChannelRequest,
+      requestStream: false,
+      responseType: DeleteTickerDiscordChannelResponse,
+      responseStream: false,
+      options: {},
+    },
+    sendTickerDiscordChannelTestMessage: {
+      name: "SendTickerDiscordChannelTestMessage",
+      requestType: SendTickerDiscordChannelTestMessageRequest,
+      requestStream: false,
+      responseType: SendTickerDiscordChannelTestMessageResponse,
+      responseStream: false,
+      options: {},
+    },
   },
 } as const;
 
@@ -3396,6 +4759,27 @@ export interface DiscordConfigServiceImplementation<CallContextExt = {}> {
     request: SendCustomDiscordChannelTestMessageRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<SendCustomDiscordChannelTestMessageResponse>>;
+  /** Ticker channels */
+  listTickerDiscordChannels(
+    request: ListTickerDiscordChannelsRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<ListTickerDiscordChannelsResponse>>;
+  createTickerDiscordChannel(
+    request: CreateTickerDiscordChannelRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<CreateTickerDiscordChannelResponse>>;
+  updateTickerDiscordChannel(
+    request: UpdateTickerDiscordChannelRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<UpdateTickerDiscordChannelResponse>>;
+  deleteTickerDiscordChannel(
+    request: DeleteTickerDiscordChannelRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<DeleteTickerDiscordChannelResponse>>;
+  sendTickerDiscordChannelTestMessage(
+    request: SendTickerDiscordChannelTestMessageRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<SendTickerDiscordChannelTestMessageResponse>>;
 }
 
 export interface DiscordConfigServiceClient<CallOptionsExt = {}> {
@@ -3504,6 +4888,27 @@ export interface DiscordConfigServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<SendCustomDiscordChannelTestMessageRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<SendCustomDiscordChannelTestMessageResponse>;
+  /** Ticker channels */
+  listTickerDiscordChannels(
+    request: DeepPartial<ListTickerDiscordChannelsRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<ListTickerDiscordChannelsResponse>;
+  createTickerDiscordChannel(
+    request: DeepPartial<CreateTickerDiscordChannelRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<CreateTickerDiscordChannelResponse>;
+  updateTickerDiscordChannel(
+    request: DeepPartial<UpdateTickerDiscordChannelRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<UpdateTickerDiscordChannelResponse>;
+  deleteTickerDiscordChannel(
+    request: DeepPartial<DeleteTickerDiscordChannelRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<DeleteTickerDiscordChannelResponse>;
+  sendTickerDiscordChannelTestMessage(
+    request: DeepPartial<SendTickerDiscordChannelTestMessageRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<SendTickerDiscordChannelTestMessageResponse>;
 }
 
 type Builtin = Date | Function | Uint8Array | string | number | boolean | undefined;

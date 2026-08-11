@@ -158,6 +158,83 @@ message SendCustomDiscordChannelTestMessageResponse {
   string error_message = 2;
 }
 
+// ---------------------------------------------------------------------------
+// Ticker Discord Channels (ticker-keyed)
+//
+// A channel holds a list of tickers; any alert whose ticker is in the list is
+// additionally routed to the channel's webhook (on top of industry/portfolio/
+// condition routing). One channel may hold one ticker or many.
+// ---------------------------------------------------------------------------
+
+message TickerDiscordChannel {
+  string name = 1;
+  string channel_name = 2;
+  string description = 3;
+  string webhook_url = 4;
+  repeated string tickers = 5;   // uppercase ticker symbols routed to this channel
+  bool enabled = 6;
+  google.protobuf.Timestamp created_at = 7;
+  // Timeframes (hourly/daily/weekly/monthly) whose alerts route to this channel.
+  // Empty means all timeframes (legacy channels created before this field).
+  repeated string timeframes = 8;
+  // Ratio pairs routed to this channel, each formatted "TICKER1/TICKER2".
+  // A ratio alert matches order-insensitively (AAPL/MSFT == MSFT/AAPL).
+  repeated string pairs = 9;
+}
+
+message ListTickerDiscordChannelsRequest {}
+message ListTickerDiscordChannelsResponse {
+  repeated TickerDiscordChannel channels = 1;
+}
+
+message CreateTickerDiscordChannelRequest {
+  string name = 1;
+  string webhook_url = 2;
+  string description = 3;
+  repeated string tickers = 4;
+  bool enabled = 5;
+  repeated string timeframes = 6;   // empty defaults to all timeframes
+  repeated string pairs = 7;        // "TICKER1/TICKER2" ratio pairs
+}
+message CreateTickerDiscordChannelResponse {
+  bool success = 1;
+  string error_message = 2;
+  TickerDiscordChannel channel = 3;
+}
+
+message UpdateTickerDiscordChannelRequest {
+  string name = 1;
+  optional string webhook_url = 2;
+  optional string description = 3;
+  // When present, replaces the channel's ticker list wholesale.
+  repeated string tickers = 4;
+  bool tickers_set = 5;   // true if the tickers field should be applied (distinguishes "clear" from "unchanged")
+  optional bool enabled = 6;
+  // When timeframes_set is true, replaces the channel's timeframe list wholesale.
+  repeated string timeframes = 7;
+  bool timeframes_set = 8;
+  // When pairs_set is true, replaces the channel's pair list wholesale.
+  repeated string pairs = 9;
+  bool pairs_set = 10;
+}
+message UpdateTickerDiscordChannelResponse {
+  bool success = 1;
+  string error_message = 2;
+  TickerDiscordChannel channel = 3;
+}
+
+message DeleteTickerDiscordChannelRequest { string name = 1; }
+message DeleteTickerDiscordChannelResponse {
+  bool success = 1;
+  string error_message = 2;
+}
+
+message SendTickerDiscordChannelTestMessageRequest { string name = 1; }
+message SendTickerDiscordChannelTestMessageResponse {
+  bool success = 1;
+  string error_message = 2;
+}
+
 service DiscordConfigService {
   // Hourly
   rpc GetHourlyDiscordConfig(GetHourlyDiscordConfigRequest) returns (GetHourlyDiscordConfigResponse);
@@ -192,4 +269,11 @@ service DiscordConfigService {
   rpc UpdateCustomDiscordChannel(UpdateCustomDiscordChannelRequest) returns (UpdateCustomDiscordChannelResponse);
   rpc DeleteCustomDiscordChannel(DeleteCustomDiscordChannelRequest) returns (DeleteCustomDiscordChannelResponse);
   rpc SendCustomDiscordChannelTestMessage(SendCustomDiscordChannelTestMessageRequest) returns (SendCustomDiscordChannelTestMessageResponse);
+
+  // Ticker channels
+  rpc ListTickerDiscordChannels(ListTickerDiscordChannelsRequest) returns (ListTickerDiscordChannelsResponse);
+  rpc CreateTickerDiscordChannel(CreateTickerDiscordChannelRequest) returns (CreateTickerDiscordChannelResponse);
+  rpc UpdateTickerDiscordChannel(UpdateTickerDiscordChannelRequest) returns (UpdateTickerDiscordChannelResponse);
+  rpc DeleteTickerDiscordChannel(DeleteTickerDiscordChannelRequest) returns (DeleteTickerDiscordChannelResponse);
+  rpc SendTickerDiscordChannelTestMessage(SendTickerDiscordChannelTestMessageRequest) returns (SendTickerDiscordChannelTestMessageResponse);
 }

@@ -106,6 +106,7 @@ func buildFanoutCommon(
 	economyURL string,
 	pq discord.PortfolioQueriesDB,
 	cq discord.CustomChannelQueriesDB,
+	tq discord.TickerChannelQueriesDB,
 	accum discord.AccumFlusher,
 ) *Common {
 	registry := indicator.NewDefaultRegistry()
@@ -120,10 +121,15 @@ func buildFanoutCommon(
 		Notifier:       discord.NewNotifier(),
 		Portfolios:     discord.NewPortfolioResolverFromQueries(pq, time.Hour, slog.Default()),
 		CustomChannels: discord.NewCustomChannelResolverFromQueries(cq, time.Hour, slog.Default()),
+		TickerChannels: discord.NewTickerChannelResolverFromQueries(tq, time.Hour, slog.Default()),
 		Logger:         slog.Default(),
 		JobTimeout:     30 * time.Second,
 	}
 }
+
+// emptyDoc returns a fake app-document query whose doc does not exist, so the
+// backing resolver resolves to zero webhooks.
+func emptyDoc() *fakeCustomQueriesFanout { return &fakeCustomQueriesFanout{} }
 
 func countURL(urls []string, target string) int {
 	n := 0
@@ -165,7 +171,7 @@ func TestFanout_ThreeDestinations(t *testing.T) {
 		},
 	}
 
-	c := buildFanoutCommon(economyURL, pq, cq, accum)
+	c := buildFanoutCommon(economyURL, pq, cq, emptyDoc(), accum)
 
 	a := makeAlert(testTicker, testCond)
 	result := alert.CheckResult{AlertID: "test-id", Triggered: true}
@@ -223,7 +229,7 @@ func TestFanout_Dedup(t *testing.T) {
 		},
 	}
 
-	c := buildFanoutCommon(sharedURL, pq, cq, accum)
+	c := buildFanoutCommon(sharedURL, pq, cq, emptyDoc(), accum)
 
 	a := makeAlert(testTicker, testCond)
 	result := alert.CheckResult{AlertID: "test-id", Triggered: true}
@@ -238,6 +244,204 @@ func TestFanout_Dedup(t *testing.T) {
 	}
 	if countURL(urls, portfolioURL) != 1 {
 		t.Errorf("W2 should appear exactly once, got %d in %v", countURL(urls, portfolioURL), urls)
+	}
+}
+
+// tickerDoc builds a ticker_discord_channels fake with one enabled channel
+// routing the given tickers to webhookURL.
+func tickerDoc(webhookURL string, tickers ...string) *fakeCustomQueriesFanout {
+	return &fakeCustomQueriesFanout{
+		payload: map[string]interface{}{
+			"ch": map[string]interface{}{
+				"webhook_url": webhookURL,
+				"tickers":     tickers,
+				"enabled":     true,
+			},
+		},
+	}
+}
+
+// tickerDocTF builds a ticker_discord_channels fake with one enabled channel
+// restricted to the given timeframes.
+func tickerDocTF(webhookURL string, tickers []string, timeframes []string) *fakeCustomQueriesFanout {
+	return &fakeCustomQueriesFanout{
+		payload: map[string]interface{}{
+			"ch": map[string]interface{}{
+				"webhook_url": webhookURL,
+				"tickers":     tickers,
+				"timeframes":  timeframes,
+				"enabled":     true,
+			},
+		},
+	}
+}
+
+// TestFanout_TickerChannel: economy W1 + ticker channel W4 for AAPL — both unique.
+// Expects exactly 2 Add calls (no portfolio / custom channels configured).
+func TestFanout_TickerChannel(t *testing.T) {
+	const (
+		economyURL = "https://discord.com/webhooks/W1"
+		tickerURL  = "https://discord.com/webhooks/W4"
+		testTicker = "AAPL"
+		testCond   = "close > 100"
+	)
+
+	accum := &recordingAccum{}
+	pq := &fakePortfolioQueriesFanout{} // no portfolios
+	cq := emptyDoc()                     // no custom channels
+	tq := tickerDoc(tickerURL, testTicker)
+
+	c := buildFanoutCommon(economyURL, pq, cq, tq, accum)
+
+	a := makeAlert(testTicker, testCond)
+	result := alert.CheckResult{AlertID: "test-id", Triggered: true}
+	c.dispatchTriggered(context.Background(), a, result, "NYSE", "daily")
+
+	urls := accum.URLs()
+	if len(urls) != 2 {
+		t.Fatalf("expected 2 Add calls, got %d: %v", len(urls), urls)
+	}
+	for _, want := range []string{economyURL, tickerURL} {
+		if countURL(urls, want) != 1 {
+			t.Errorf("expected %s exactly once, got %d in %v", want, countURL(urls, want), urls)
+		}
+	}
+}
+
+// TestFanout_TickerChannel_NoMatch: the ticker channel targets a different ticker,
+// so only the economy webhook fires.
+func TestFanout_TickerChannel_NoMatch(t *testing.T) {
+	const (
+		economyURL = "https://discord.com/webhooks/W1"
+		tickerURL  = "https://discord.com/webhooks/W4"
+	)
+
+	accum := &recordingAccum{}
+	tq := tickerDoc(tickerURL, "TSLA") // channel is for TSLA, alert is AAPL
+
+	c := buildFanoutCommon(economyURL, &fakePortfolioQueriesFanout{}, emptyDoc(), tq, accum)
+
+	a := makeAlert("AAPL", "close > 100")
+	result := alert.CheckResult{AlertID: "test-id", Triggered: true}
+	c.dispatchTriggered(context.Background(), a, result, "NYSE", "daily")
+
+	urls := accum.URLs()
+	if len(urls) != 1 || countURL(urls, economyURL) != 1 {
+		t.Fatalf("expected only economy webhook, got %v", urls)
+	}
+}
+
+// TestFanout_TickerChannel_TimeframeFilter: the ticker channel is restricted to
+// weekly, but the job is daily — so only the economy webhook fires.
+func TestFanout_TickerChannel_TimeframeFilter(t *testing.T) {
+	const (
+		economyURL = "https://discord.com/webhooks/W1"
+		tickerURL  = "https://discord.com/webhooks/W4"
+	)
+
+	accum := &recordingAccum{}
+	tq := tickerDocTF(tickerURL, []string{"AAPL"}, []string{"weekly"})
+
+	c := buildFanoutCommon(economyURL, &fakePortfolioQueriesFanout{}, emptyDoc(), tq, accum)
+
+	a := makeAlert("AAPL", "close > 100")
+	result := alert.CheckResult{AlertID: "test-id", Triggered: true}
+	c.dispatchTriggered(context.Background(), a, result, "NYSE", "daily")
+
+	urls := accum.URLs()
+	if len(urls) != 1 || countURL(urls, economyURL) != 1 {
+		t.Fatalf("weekly-only ticker channel must not fire on a daily job; got %v", urls)
+	}
+}
+
+// TestFanout_TickerChannel_TimeframeMatch: ticker channel includes daily, job is
+// daily — the ticker webhook fires alongside economy.
+func TestFanout_TickerChannel_TimeframeMatch(t *testing.T) {
+	const (
+		economyURL = "https://discord.com/webhooks/W1"
+		tickerURL  = "https://discord.com/webhooks/W4"
+	)
+
+	accum := &recordingAccum{}
+	tq := tickerDocTF(tickerURL, []string{"AAPL"}, []string{"daily", "weekly"})
+
+	c := buildFanoutCommon(economyURL, &fakePortfolioQueriesFanout{}, emptyDoc(), tq, accum)
+
+	a := makeAlert("AAPL", "close > 100")
+	result := alert.CheckResult{AlertID: "test-id", Triggered: true}
+	c.dispatchTriggered(context.Background(), a, result, "NYSE", "daily")
+
+	urls := accum.URLs()
+	if len(urls) != 2 {
+		t.Fatalf("expected economy + ticker webhook, got %v", urls)
+	}
+	if countURL(urls, tickerURL) != 1 {
+		t.Errorf("expected ticker webhook to fire on daily, got %v", urls)
+	}
+}
+
+// makeRatioAlert builds a ratio (pair) alert on ticker1/ticker2.
+func makeRatioAlert(ticker1, ticker2 string) db.Alert {
+	conds, _ := json.Marshal([]string{"ratio > 1"})
+	return db.Alert{
+		Ticker1:    pgtype.Text{String: ticker1, Valid: true},
+		Ticker2:    pgtype.Text{String: ticker2, Valid: true},
+		IsRatio:    pgtype.Bool{Bool: true, Valid: true},
+		StockName:  pgtype.Text{String: ticker1 + "/" + ticker2, Valid: true},
+		Timeframe:  pgtype.Text{String: "daily", Valid: true},
+		Exchange:   pgtype.Text{String: "NYSE", Valid: true},
+		Conditions: conds,
+	}
+}
+
+// TestFanout_TickerChannel_PairMatch: a ratio alert AAPL/MSFT hits a channel whose
+// pair list contains MSFT/AAPL (order-insensitive), alongside the economy webhook.
+func TestFanout_TickerChannel_PairMatch(t *testing.T) {
+	const (
+		economyURL = "https://discord.com/webhooks/W1"
+		pairURL    = "https://discord.com/webhooks/W5"
+	)
+
+	accum := &recordingAccum{}
+	tq := &fakeCustomQueriesFanout{
+		payload: map[string]interface{}{
+			"pairs": map[string]interface{}{
+				"webhook_url": pairURL,
+				"pairs":       []string{"MSFT/AAPL"}, // reversed vs the alert
+				"enabled":     true,
+			},
+		},
+	}
+
+	c := buildFanoutCommon(economyURL, &fakePortfolioQueriesFanout{}, emptyDoc(), tq, accum)
+
+	a := makeRatioAlert("AAPL", "MSFT")
+	result := alert.CheckResult{AlertID: "test-id", Triggered: true}
+	c.dispatchTriggered(context.Background(), a, result, "NYSE", "daily")
+
+	urls := accum.URLs()
+	if countURL(urls, pairURL) != 1 {
+		t.Fatalf("expected pair channel to fire for AAPL/MSFT ratio alert, got %v", urls)
+	}
+}
+
+// TestFanout_TickerChannel_Dedup: ticker channel shares the economy webhook URL,
+// so it must be deduped to a single Add call.
+func TestFanout_TickerChannel_Dedup(t *testing.T) {
+	const sharedURL = "https://discord.com/webhooks/W1"
+
+	accum := &recordingAccum{}
+	tq := tickerDoc(sharedURL, "AAPL") // same URL as economy
+
+	c := buildFanoutCommon(sharedURL, &fakePortfolioQueriesFanout{}, emptyDoc(), tq, accum)
+
+	a := makeAlert("AAPL", "close > 100")
+	result := alert.CheckResult{AlertID: "test-id", Triggered: true}
+	c.dispatchTriggered(context.Background(), a, result, "NYSE", "daily")
+
+	urls := accum.URLs()
+	if len(urls) != 1 || countURL(urls, sharedURL) != 1 {
+		t.Fatalf("expected deduped single webhook, got %v", urls)
 	}
 }
 

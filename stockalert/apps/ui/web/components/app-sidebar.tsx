@@ -12,7 +12,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
-import { ListIcon, ChartBarIcon, UsersIcon, Settings2Icon, CircleHelpIcon, SearchIcon, DatabaseIcon, FileChartColumnIcon, FileIcon, CommandIcon, BellIcon, CurrencyIcon, StarIcon, ScanSearch, ClockIcon, BriefcaseIcon, Trash2Icon, FilterIcon, GlobeIcon, BookOpenIcon, TrendingUpIcon } from "lucide-react"
+import { ListIcon, ChartBarIcon, UsersIcon, Settings2Icon, CircleHelpIcon, SearchIcon, DatabaseIcon, FileChartColumnIcon, FileIcon, CommandIcon, BellIcon, CurrencyIcon, StarIcon, ScanSearch, ClockIcon, BriefcaseIcon, Trash2Icon, FilterIcon, GlobeIcon, BookOpenIcon, TrendingUpIcon, TagIcon } from "lucide-react"
 import Link from "next/link"
 
 const data = {
@@ -137,6 +137,14 @@ const data = {
       url: "/discord/custom",
       icon: (
         <FilterIcon
+        />
+      ),
+    },
+    {
+      title: "Ticker Channels",
+      url: "/discord/tickers",
+      icon: (
+        <TagIcon
         />
       ),
     },

@@ -54,6 +54,7 @@ type Common struct {
 	JobTimeout     time.Duration
 	Portfolios     *discord.PortfolioResolver
 	CustomChannels *discord.CustomChannelResolver
+	TickerChannels *discord.TickerChannelResolver
 
 	// Discord webhooks for status (start/complete/error). Empty = no status notifications.
 	WebhookDaily   string
@@ -368,6 +369,22 @@ func (c *Common) dispatchTriggered(ctx context.Context, a db.Alert, result alert
 			logger.Warn("custom channel resolver error", "error", err)
 		}
 		for _, u := range customURLs {
+			addURL(u)
+		}
+	}
+
+	// 4. Ticker channel webhooks (filtered by the alert's timeframe). For a ratio
+	// alert, also pass the pair so pair-keyed channels can match.
+	if c.TickerChannels != nil {
+		pair := ""
+		if a.IsRatio.Bool && a.IsRatio.Valid && a.Ticker1.Valid && a.Ticker2.Valid {
+			pair = a.Ticker1.String + "/" + a.Ticker2.String
+		}
+		tickerURLs, err := c.TickerChannels.ResolveWebhooks(ctx, ticker, pair, timeframe)
+		if err != nil {
+			logger.Warn("ticker channel resolver error", "error", err, "ticker", ticker)
+		}
+		for _, u := range tickerURLs {
 			addURL(u)
 		}
 	}

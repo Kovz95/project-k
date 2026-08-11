@@ -168,6 +168,7 @@ func main() {
 
 	portfolioResolver := discord.NewPortfolioResolver(pool, discord.DefaultResolverTTL, logger)
 	customChannelResolver := discord.NewCustomChannelResolver(pool, discord.DefaultResolverTTL, logger)
+	tickerChannelResolver := discord.NewTickerChannelResolver(pool, discord.DefaultResolverTTL, logger)
 
 	common := &handler.Common{
 		Queries:        queries,
@@ -181,6 +182,7 @@ func main() {
 		JobTimeout:     cfg.JobTimeout(),
 		Portfolios:     portfolioResolver,
 		CustomChannels: customChannelResolver,
+		TickerChannels: tickerChannelResolver,
 		WebhookDaily:   cfg.DiscordWebhookDaily,
 		WebhookWeekly:  cfg.DiscordWebhookWeekly,
 		WebhookMonthly: cfg.DiscordWebhookMonthly,

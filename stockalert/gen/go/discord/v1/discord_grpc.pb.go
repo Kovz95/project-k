@@ -44,6 +44,11 @@ const (
 	DiscordConfigService_UpdateCustomDiscordChannel_FullMethodName          = "/stockalert.discord.v1.DiscordConfigService/UpdateCustomDiscordChannel"
 	DiscordConfigService_DeleteCustomDiscordChannel_FullMethodName          = "/stockalert.discord.v1.DiscordConfigService/DeleteCustomDiscordChannel"
 	DiscordConfigService_SendCustomDiscordChannelTestMessage_FullMethodName = "/stockalert.discord.v1.DiscordConfigService/SendCustomDiscordChannelTestMessage"
+	DiscordConfigService_ListTickerDiscordChannels_FullMethodName           = "/stockalert.discord.v1.DiscordConfigService/ListTickerDiscordChannels"
+	DiscordConfigService_CreateTickerDiscordChannel_FullMethodName          = "/stockalert.discord.v1.DiscordConfigService/CreateTickerDiscordChannel"
+	DiscordConfigService_UpdateTickerDiscordChannel_FullMethodName          = "/stockalert.discord.v1.DiscordConfigService/UpdateTickerDiscordChannel"
+	DiscordConfigService_DeleteTickerDiscordChannel_FullMethodName          = "/stockalert.discord.v1.DiscordConfigService/DeleteTickerDiscordChannel"
+	DiscordConfigService_SendTickerDiscordChannelTestMessage_FullMethodName = "/stockalert.discord.v1.DiscordConfigService/SendTickerDiscordChannelTestMessage"
 )
 
 // DiscordConfigServiceClient is the client API for DiscordConfigService service.
@@ -80,6 +85,12 @@ type DiscordConfigServiceClient interface {
 	UpdateCustomDiscordChannel(ctx context.Context, in *UpdateCustomDiscordChannelRequest, opts ...grpc.CallOption) (*UpdateCustomDiscordChannelResponse, error)
 	DeleteCustomDiscordChannel(ctx context.Context, in *DeleteCustomDiscordChannelRequest, opts ...grpc.CallOption) (*DeleteCustomDiscordChannelResponse, error)
 	SendCustomDiscordChannelTestMessage(ctx context.Context, in *SendCustomDiscordChannelTestMessageRequest, opts ...grpc.CallOption) (*SendCustomDiscordChannelTestMessageResponse, error)
+	// Ticker channels
+	ListTickerDiscordChannels(ctx context.Context, in *ListTickerDiscordChannelsRequest, opts ...grpc.CallOption) (*ListTickerDiscordChannelsResponse, error)
+	CreateTickerDiscordChannel(ctx context.Context, in *CreateTickerDiscordChannelRequest, opts ...grpc.CallOption) (*CreateTickerDiscordChannelResponse, error)
+	UpdateTickerDiscordChannel(ctx context.Context, in *UpdateTickerDiscordChannelRequest, opts ...grpc.CallOption) (*UpdateTickerDiscordChannelResponse, error)
+	DeleteTickerDiscordChannel(ctx context.Context, in *DeleteTickerDiscordChannelRequest, opts ...grpc.CallOption) (*DeleteTickerDiscordChannelResponse, error)
+	SendTickerDiscordChannelTestMessage(ctx context.Context, in *SendTickerDiscordChannelTestMessageRequest, opts ...grpc.CallOption) (*SendTickerDiscordChannelTestMessageResponse, error)
 }
 
 type discordConfigServiceClient struct {
@@ -340,6 +351,56 @@ func (c *discordConfigServiceClient) SendCustomDiscordChannelTestMessage(ctx con
 	return out, nil
 }
 
+func (c *discordConfigServiceClient) ListTickerDiscordChannels(ctx context.Context, in *ListTickerDiscordChannelsRequest, opts ...grpc.CallOption) (*ListTickerDiscordChannelsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListTickerDiscordChannelsResponse)
+	err := c.cc.Invoke(ctx, DiscordConfigService_ListTickerDiscordChannels_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *discordConfigServiceClient) CreateTickerDiscordChannel(ctx context.Context, in *CreateTickerDiscordChannelRequest, opts ...grpc.CallOption) (*CreateTickerDiscordChannelResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateTickerDiscordChannelResponse)
+	err := c.cc.Invoke(ctx, DiscordConfigService_CreateTickerDiscordChannel_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *discordConfigServiceClient) UpdateTickerDiscordChannel(ctx context.Context, in *UpdateTickerDiscordChannelRequest, opts ...grpc.CallOption) (*UpdateTickerDiscordChannelResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateTickerDiscordChannelResponse)
+	err := c.cc.Invoke(ctx, DiscordConfigService_UpdateTickerDiscordChannel_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *discordConfigServiceClient) DeleteTickerDiscordChannel(ctx context.Context, in *DeleteTickerDiscordChannelRequest, opts ...grpc.CallOption) (*DeleteTickerDiscordChannelResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteTickerDiscordChannelResponse)
+	err := c.cc.Invoke(ctx, DiscordConfigService_DeleteTickerDiscordChannel_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *discordConfigServiceClient) SendTickerDiscordChannelTestMessage(ctx context.Context, in *SendTickerDiscordChannelTestMessageRequest, opts ...grpc.CallOption) (*SendTickerDiscordChannelTestMessageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SendTickerDiscordChannelTestMessageResponse)
+	err := c.cc.Invoke(ctx, DiscordConfigService_SendTickerDiscordChannelTestMessage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DiscordConfigServiceServer is the server API for DiscordConfigService service.
 // All implementations must embed UnimplementedDiscordConfigServiceServer
 // for forward compatibility.
@@ -374,6 +435,12 @@ type DiscordConfigServiceServer interface {
 	UpdateCustomDiscordChannel(context.Context, *UpdateCustomDiscordChannelRequest) (*UpdateCustomDiscordChannelResponse, error)
 	DeleteCustomDiscordChannel(context.Context, *DeleteCustomDiscordChannelRequest) (*DeleteCustomDiscordChannelResponse, error)
 	SendCustomDiscordChannelTestMessage(context.Context, *SendCustomDiscordChannelTestMessageRequest) (*SendCustomDiscordChannelTestMessageResponse, error)
+	// Ticker channels
+	ListTickerDiscordChannels(context.Context, *ListTickerDiscordChannelsRequest) (*ListTickerDiscordChannelsResponse, error)
+	CreateTickerDiscordChannel(context.Context, *CreateTickerDiscordChannelRequest) (*CreateTickerDiscordChannelResponse, error)
+	UpdateTickerDiscordChannel(context.Context, *UpdateTickerDiscordChannelRequest) (*UpdateTickerDiscordChannelResponse, error)
+	DeleteTickerDiscordChannel(context.Context, *DeleteTickerDiscordChannelRequest) (*DeleteTickerDiscordChannelResponse, error)
+	SendTickerDiscordChannelTestMessage(context.Context, *SendTickerDiscordChannelTestMessageRequest) (*SendTickerDiscordChannelTestMessageResponse, error)
 	mustEmbedUnimplementedDiscordConfigServiceServer()
 }
 
@@ -458,6 +525,21 @@ func (UnimplementedDiscordConfigServiceServer) DeleteCustomDiscordChannel(contex
 }
 func (UnimplementedDiscordConfigServiceServer) SendCustomDiscordChannelTestMessage(context.Context, *SendCustomDiscordChannelTestMessageRequest) (*SendCustomDiscordChannelTestMessageResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendCustomDiscordChannelTestMessage not implemented")
+}
+func (UnimplementedDiscordConfigServiceServer) ListTickerDiscordChannels(context.Context, *ListTickerDiscordChannelsRequest) (*ListTickerDiscordChannelsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListTickerDiscordChannels not implemented")
+}
+func (UnimplementedDiscordConfigServiceServer) CreateTickerDiscordChannel(context.Context, *CreateTickerDiscordChannelRequest) (*CreateTickerDiscordChannelResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateTickerDiscordChannel not implemented")
+}
+func (UnimplementedDiscordConfigServiceServer) UpdateTickerDiscordChannel(context.Context, *UpdateTickerDiscordChannelRequest) (*UpdateTickerDiscordChannelResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateTickerDiscordChannel not implemented")
+}
+func (UnimplementedDiscordConfigServiceServer) DeleteTickerDiscordChannel(context.Context, *DeleteTickerDiscordChannelRequest) (*DeleteTickerDiscordChannelResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteTickerDiscordChannel not implemented")
+}
+func (UnimplementedDiscordConfigServiceServer) SendTickerDiscordChannelTestMessage(context.Context, *SendTickerDiscordChannelTestMessageRequest) (*SendTickerDiscordChannelTestMessageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SendTickerDiscordChannelTestMessage not implemented")
 }
 func (UnimplementedDiscordConfigServiceServer) mustEmbedUnimplementedDiscordConfigServiceServer() {}
 func (UnimplementedDiscordConfigServiceServer) testEmbeddedByValue()                              {}
@@ -930,6 +1012,96 @@ func _DiscordConfigService_SendCustomDiscordChannelTestMessage_Handler(srv inter
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DiscordConfigService_ListTickerDiscordChannels_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListTickerDiscordChannelsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiscordConfigServiceServer).ListTickerDiscordChannels(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiscordConfigService_ListTickerDiscordChannels_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiscordConfigServiceServer).ListTickerDiscordChannels(ctx, req.(*ListTickerDiscordChannelsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DiscordConfigService_CreateTickerDiscordChannel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateTickerDiscordChannelRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiscordConfigServiceServer).CreateTickerDiscordChannel(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiscordConfigService_CreateTickerDiscordChannel_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiscordConfigServiceServer).CreateTickerDiscordChannel(ctx, req.(*CreateTickerDiscordChannelRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DiscordConfigService_UpdateTickerDiscordChannel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateTickerDiscordChannelRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiscordConfigServiceServer).UpdateTickerDiscordChannel(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiscordConfigService_UpdateTickerDiscordChannel_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiscordConfigServiceServer).UpdateTickerDiscordChannel(ctx, req.(*UpdateTickerDiscordChannelRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DiscordConfigService_DeleteTickerDiscordChannel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteTickerDiscordChannelRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiscordConfigServiceServer).DeleteTickerDiscordChannel(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiscordConfigService_DeleteTickerDiscordChannel_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiscordConfigServiceServer).DeleteTickerDiscordChannel(ctx, req.(*DeleteTickerDiscordChannelRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DiscordConfigService_SendTickerDiscordChannelTestMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendTickerDiscordChannelTestMessageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiscordConfigServiceServer).SendTickerDiscordChannelTestMessage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiscordConfigService_SendTickerDiscordChannelTestMessage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiscordConfigServiceServer).SendTickerDiscordChannelTestMessage(ctx, req.(*SendTickerDiscordChannelTestMessageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DiscordConfigService_ServiceDesc is the grpc.ServiceDesc for DiscordConfigService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1036,6 +1208,26 @@ var DiscordConfigService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SendCustomDiscordChannelTestMessage",
 			Handler:    _DiscordConfigService_SendCustomDiscordChannelTestMessage_Handler,
+		},
+		{
+			MethodName: "ListTickerDiscordChannels",
+			Handler:    _DiscordConfigService_ListTickerDiscordChannels_Handler,
+		},
+		{
+			MethodName: "CreateTickerDiscordChannel",
+			Handler:    _DiscordConfigService_CreateTickerDiscordChannel_Handler,
+		},
+		{
+			MethodName: "UpdateTickerDiscordChannel",
+			Handler:    _DiscordConfigService_UpdateTickerDiscordChannel_Handler,
+		},
+		{
+			MethodName: "DeleteTickerDiscordChannel",
+			Handler:    _DiscordConfigService_DeleteTickerDiscordChannel_Handler,
+		},
+		{
+			MethodName: "SendTickerDiscordChannelTestMessage",
+			Handler:    _DiscordConfigService_SendTickerDiscordChannelTestMessage_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
