@@ -15,9 +15,15 @@ import (
 	db "stockalert/database/generated"
 )
 
-// priceLevelRE matches price-level conditions: (close|open|high|low)[-N]? <op> $?<number>.
-// This is a line-for-line port of is_price_level_condition from discord_routing.py.
-var priceLevelRE = regexp.MustCompile(`(?i)(close|open|high|low)(\[-?\d+\])?\s*([<>=!]+)\s*\$?\d+\.?\d*`)
+// priceLevelRE matches price-level conditions in either of the forms the Add-Alert
+// builder can emit:
+//   - the expression form: (close|open|high|low)[-N]? <op> $?<number>
+//     (e.g. "Close[-1] > 150", and the two-sided "price_between" expansion)
+//   - the keyword form the Price category emits: price_(above|below|equals|between): <n>
+// The keyword alternative was added so a "price_level" custom channel also catches
+// alerts built via the Price category (which serialize to "price_above: 150" etc.),
+// not only free-form Close/Open/High/Low comparisons.
+var priceLevelRE = regexp.MustCompile(`(?i)(close|open|high|low)(\[-?\d+\])?\s*([<>=!]+)\s*\$?\d+\.?\d*|\bprice_(above|below|equals|between)\s*:`)
 
 // These regexes compile once for normalizeConditionString.
 var (

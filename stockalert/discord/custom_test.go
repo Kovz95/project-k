@@ -219,6 +219,33 @@ func TestCustomChannelResolver_PriceLevelMatch(t *testing.T) {
 	}
 }
 
+func TestCustomChannelResolver_PriceLevelKeywordForm(t *testing.T) {
+	// A "price_level" channel must also catch the keyword form the Price category
+	// emits (price_above/below/equals: N), not only free-form Close comparisons.
+	fake := &fakeCustomChannelQueries{
+		payload: map[string]interface{}{
+			"ch1": channelEntry("W1", "price_level", true),
+		},
+	}
+	r := newTestCustomResolver(fake, time.Hour)
+
+	for _, cond := range []string{"price_above: 150", "price_below: 100", "price_equals: 50", "PRICE_ABOVE: 150"} {
+		urls, _ := r.ResolveWebhooks(context.Background(), []string{cond})
+		if len(urls) != 1 || urls[0] != "W1" {
+			t.Errorf("price_level keyword: %q should match, got %v", cond, urls)
+		}
+	}
+
+	// Non-static-price conditions must NOT match: a price-vs-MA comparison (no
+	// literal number after the operator) and an indicator keyword.
+	for _, cond := range []string{"close[-1] > sma(20)[-1]", "rsi(14)[-1] < 30", "volume_above_average: 1.5x"} {
+		urls, _ := r.ResolveWebhooks(context.Background(), []string{cond})
+		if len(urls) != 0 {
+			t.Errorf("price_level keyword: %q should NOT match, got %v", cond, urls)
+		}
+	}
+}
+
 func TestCustomChannelResolver_PriceLevelCaseInsensitive(t *testing.T) {
 	// Channel condition stored as uppercase "PRICE_LEVEL" — after normalization it
 	// becomes "price_level" and the special keyword still triggers.
