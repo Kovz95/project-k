@@ -811,6 +811,23 @@ function resolveParamsForAdd(
     p.klingerSlow = p.klingerSlow ?? 55;
     p.klingerSignal = p.klingerSignal ?? 13;
   }
+  if (category === "td_demarker") {
+    p.demarkerPeriod = p.demarkerPeriod ?? 13;
+    p.demarkerOverbought = p.demarkerOverbought ?? 0.7;
+    p.demarkerOversold = p.demarkerOversold ?? 0.3;
+  }
+  if (category === "td_rei") {
+    p.reiPeriod = p.reiPeriod ?? 5;
+    p.reiOverbought = p.reiOverbought ?? 40;
+    p.reiOversold = p.reiOversold ?? -40;
+  }
+  if (category === "td_sequential") {
+    p.seqSetupCount = p.seqSetupCount ?? 8;
+    p.seqCountdownCount = p.seqCountdownCount ?? 12;
+  }
+  if (category === "td_combo") {
+    p.comboCount = p.comboCount ?? 12;
+  }
   if (category === "hist_vol") {
     p.hvPeriod = p.hvPeriod ?? 20;
     p.hvAnnual = p.hvAnnual ?? 252;
@@ -5407,6 +5424,45 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                   <NumberField paramKey="klingerSignal" label="Signal EMA" params={params} setParams={setParams} max={100} defaultValue={13} />
                 )}
               </>
+            )}
+
+            {category === "td_demarker" && (
+              <>
+                <NumberField paramKey="demarkerPeriod" label="Period" params={params} setParams={setParams} max={200} defaultValue={13} />
+                {(type === "overbought" || type === "cross_down") && (
+                  <NumberField paramKey="demarkerOverbought" label="Overbought level" params={params} setParams={setParams} min={0} max={1} step="0.05" defaultValue={0.7} />
+                )}
+                {(type === "oversold" || type === "cross_up") && (
+                  <NumberField paramKey="demarkerOversold" label="Oversold level" params={params} setParams={setParams} min={0} max={1} step="0.05" defaultValue={0.3} />
+                )}
+              </>
+            )}
+
+            {category === "td_rei" && (
+              <>
+                <NumberField paramKey="reiPeriod" label="Period" params={params} setParams={setParams} max={100} defaultValue={5} />
+                {type === "overbought" && (
+                  <NumberField paramKey="reiOverbought" label="Overbought level" params={params} setParams={setParams} min={0} max={100} step="1" defaultValue={40} />
+                )}
+                {type === "oversold" && (
+                  <NumberField paramKey="reiOversold" label="Oversold level" params={params} setParams={setParams} min={-100} max={0} step="1" defaultValue={-40} />
+                )}
+              </>
+            )}
+
+            {category === "td_sequential" && (
+              <>
+                {(type === "buy_setup_reaches" || type === "sell_setup_reaches") && (
+                  <NumberField paramKey="seqSetupCount" label="Setup count (1–9)" params={params} setParams={setParams} min={1} max={9} defaultValue={8} />
+                )}
+                {(type === "buy_countdown_reaches" || type === "sell_countdown_reaches") && (
+                  <NumberField paramKey="seqCountdownCount" label="Countdown count (1–13)" params={params} setParams={setParams} min={1} max={13} defaultValue={12} />
+                )}
+              </>
+            )}
+
+            {category === "td_combo" && (type === "buy_combo_reaches" || type === "sell_combo_reaches") && (
+              <NumberField paramKey="comboCount" label="Combo count (1–13)" params={params} setParams={setParams} min={1} max={13} defaultValue={12} />
             )}
 
             {category === "hist_vol" && (

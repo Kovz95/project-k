@@ -251,6 +251,20 @@ func NewDefaultRegistry() *Registry {
 	r.Register("squeeze_off", SqueezeOff)
 	r.Register("squeeze_momentum", SqueezeMomentum)
 
+	// Tom DeMark oscillators (tom_demark.go)
+	r.Register("td_demarker", TDDeMarker)
+	r.Register("td_rei", TDREI)
+
+	// Tom DeMark Sequential + TDST (tom_demark_sequential.go)
+	r.Register("td_setup", TDSetup)
+	r.Register("td_countdown", TDCountdown)
+	r.Register("td_perfection", TDPerfection)
+	r.Register("tdst_resistance", TDSTResistance)
+	r.Register("tdst_support", TDSTSupport)
+
+	// Tom DeMark Combo (tom_demark_combo.go)
+	r.Register("td_combo", TDCombo)
+
 	return r
 }
 

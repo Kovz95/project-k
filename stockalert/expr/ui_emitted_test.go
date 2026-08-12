@@ -56,6 +56,37 @@ func TestUIEmittedExpressions(t *testing.T) {
 		"bars_since(crossunder(rsi(14), 70))[-1] < 5",
 		"streak(rising(rsi(14), 1))[-1] > 5",
 		"streak(falling(Close, 1))[-1] > 5",
+		// TD DeMarker
+		"td_demarker(13)[-1] > 0.7",
+		"td_demarker(13)[-1] < 0.3",
+		"(td_demarker(13)[-1] > 0.3) and (td_demarker(13)[-2] <= 0.3)",
+		"(td_demarker(13)[-1] < 0.7) and (td_demarker(13)[-2] >= 0.7)",
+		// TD REI
+		"td_rei(5)[-1] > 40",
+		"td_rei(5)[-1] < -40",
+		"(td_rei(5)[-1] > 0) and (td_rei(5)[-2] <= 0)",
+		"(td_rei(5)[-1] < 0) and (td_rei(5)[-2] >= 0)",
+		// TD Sequential (bare names + keyword flavor)
+		"(td_setup[-1] == 9) and (td_setup[-2] != 9)",
+		"(td_setup[-1] == -9) and (td_setup[-2] != -9)",
+		"td_perfection[-1] == 1",
+		"td_perfection[-1] == -1",
+		"td_setup[-1] == 1",
+		"td_setup[-1] == -1",
+		"(td_countdown(flavor='standard')[-1] == 13) and (td_countdown(flavor='standard')[-2] != 13)",
+		"(td_countdown(flavor='aggressive')[-1] == -13) and (td_countdown(flavor='aggressive')[-2] != -13)",
+		"td_setup[-1] == 8",
+		"(td_countdown(flavor='standard')[-1] == 12) and (td_countdown(flavor='standard')[-2] != 12)",
+		// TDST
+		"(Close[-1] > tdst_resistance[-1]) and (Close[-2] <= tdst_resistance[-2])",
+		"(Close[-1] < tdst_support[-1]) and (Close[-2] >= tdst_support[-2])",
+		"Close[-1] > tdst_resistance[-1]",
+		"Close[-1] < tdst_support[-1]",
+		// TD Combo
+		"(td_combo[-1] == 13) and (td_combo[-2] != 13)",
+		"(td_combo[-1] == -13) and (td_combo[-2] != -13)",
+		"(td_combo[-1] == 12) and (td_combo[-2] != 12)",
+		"(td_combo[-1] == -12) and (td_combo[-2] != -12)",
 	}
 
 	for _, e := range exprs {

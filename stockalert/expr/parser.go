@@ -449,7 +449,9 @@ func remapPositionalParams(op *Operand) {
 			// Percent Rank (percentile_rank.go)
 			"percent_rank",
 			// Tier-3 single-period indicators
-			"hist_vol":
+			"hist_vol",
+			// Tom DeMark oscillators (single period)
+			"td_demarker", "td_rei":
 			op.Params["timeperiod"] = period
 			delete(op.Params, "period")
 		}

@@ -882,6 +882,76 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
     ],
   },
+  {
+    group: "Tom DeMark",
+    indicators: [
+      {
+        key: "td_demarker",
+        name: "TD DeMarker",
+        description: "DeMark's bounded (0–1) momentum oscillator comparing recent up-moves to down-moves. Above 0.7 is overbought, below 0.3 oversold; exits from those zones flag exhaustion turns.",
+        signals: [
+          { value: "overbought", label: "Overbought", example: "td_demarker(13)[-1] > 0.7" },
+          { value: "oversold", label: "Oversold", example: "td_demarker(13)[-1] < 0.3" },
+          { value: "cross_up", label: "Crosses Up out of Oversold", example: "(td_demarker(13)[-1] > 0.3) and (td_demarker(13)[-2] <= 0.3)" },
+          { value: "cross_down", label: "Crosses Down out of Overbought", example: "(td_demarker(13)[-1] < 0.7) and (td_demarker(13)[-2] >= 0.7)" },
+        ],
+      },
+      {
+        key: "td_rei",
+        name: "TD REI (Range Expansion Index)",
+        description: "DeMark's bounded (−100…+100) momentum oscillator that weights price change by genuine range expansion. ±40 marks over-extension; zero-line crosses flag momentum shifts.",
+        signals: [
+          { value: "overbought", label: "Overbought", example: "td_rei(5)[-1] > 40" },
+          { value: "oversold", label: "Oversold", example: "td_rei(5)[-1] < -40" },
+          { value: "cross_above_zero", label: "Cross Above Zero", example: "(td_rei(5)[-1] > 0) and (td_rei(5)[-2] <= 0)" },
+          { value: "cross_below_zero", label: "Cross Below Zero", example: "(td_rei(5)[-1] < 0) and (td_rei(5)[-2] >= 0)" },
+        ],
+      },
+      {
+        key: "td_sequential",
+        name: "TD Sequential",
+        description: "DeMark's exhaustion model. A 9-bar Setup (after a price flip) anticipates a turn; the 13-bar Countdown that follows confirms it. Signed internally: positive = buy side, negative = sell side. Perfection and the aggressive countdown variant are exposed as distinct signals.",
+        signals: [
+          { value: "buy_setup", label: "Buy Setup Completed (9)", example: "(td_setup[-1] == 9) and (td_setup[-2] != 9)" },
+          { value: "sell_setup", label: "Sell Setup Completed (9)", example: "(td_setup[-1] == -9) and (td_setup[-2] != -9)" },
+          { value: "buy_setup_perfected", label: "Buy Setup Perfected", example: "td_perfection[-1] == 1" },
+          { value: "sell_setup_perfected", label: "Sell Setup Perfected", example: "td_perfection[-1] == -1" },
+          { value: "bearish_flip", label: "Bearish Price Flip (buy setup begins)", example: "td_setup[-1] == 1" },
+          { value: "bullish_flip", label: "Bullish Price Flip (sell setup begins)", example: "td_setup[-1] == -1" },
+          { value: "buy_countdown", label: "Buy Countdown Completed (13)", example: "(td_countdown(flavor='standard')[-1] == 13) and (td_countdown(flavor='standard')[-2] != 13)" },
+          { value: "sell_countdown", label: "Sell Countdown Completed (13)", example: "(td_countdown(flavor='standard')[-1] == -13) and (td_countdown(flavor='standard')[-2] != -13)" },
+          { value: "buy_countdown_aggressive", label: "Buy Countdown Completed (13, Aggressive)", example: "(td_countdown(flavor='aggressive')[-1] == 13) and (td_countdown(flavor='aggressive')[-2] != 13)" },
+          { value: "sell_countdown_aggressive", label: "Sell Countdown Completed (13, Aggressive)", example: "(td_countdown(flavor='aggressive')[-1] == -13) and (td_countdown(flavor='aggressive')[-2] != -13)" },
+          { value: "buy_setup_reaches", label: "Buy Setup Reaches N", example: "td_setup[-1] == 8" },
+          { value: "sell_setup_reaches", label: "Sell Setup Reaches N", example: "td_setup[-1] == -8" },
+          { value: "buy_countdown_reaches", label: "Buy Countdown Reaches N", example: "(td_countdown(flavor='standard')[-1] == 12) and (td_countdown(flavor='standard')[-2] != 12)" },
+          { value: "sell_countdown_reaches", label: "Sell Countdown Reaches N", example: "(td_countdown(flavor='standard')[-1] == -12) and (td_countdown(flavor='standard')[-2] != -12)" },
+        ],
+      },
+      {
+        key: "td_tdst",
+        name: "TDST (Setup Trend)",
+        description: "Support/resistance derived from the most recent completed TD Setup: resistance = highest high of a buy setup, support = lowest low of a sell setup. A close breaking through implies the trend continues rather than reverses.",
+        signals: [
+          { value: "break_resistance", label: "Close Breaks Above Resistance", example: "(Close[-1] > tdst_resistance[-1]) and (Close[-2] <= tdst_resistance[-2])" },
+          { value: "break_support", label: "Close Breaks Below Support", example: "(Close[-1] < tdst_support[-1]) and (Close[-2] >= tdst_support[-2])" },
+          { value: "above_resistance", label: "Close Above Resistance", example: "Close[-1] > tdst_resistance[-1]" },
+          { value: "below_support", label: "Close Below Support", example: "Close[-1] < tdst_support[-1]" },
+        ],
+      },
+      {
+        key: "td_combo",
+        name: "TD Combo",
+        description: "A stricter DeMark countdown: each of the 13 bars must show close ≤ low[2], a lower low, and a lower close (mirror for sell), so it advances only on clean momentum bars and confirms exhaustion later than the standard countdown.",
+        signals: [
+          { value: "buy_combo", label: "Buy Combo Completed (13)", example: "(td_combo[-1] == 13) and (td_combo[-2] != 13)" },
+          { value: "sell_combo", label: "Sell Combo Completed (13)", example: "(td_combo[-1] == -13) and (td_combo[-2] != -13)" },
+          { value: "buy_combo_reaches", label: "Buy Combo Reaches N", example: "(td_combo[-1] == 12) and (td_combo[-2] != 12)" },
+          { value: "sell_combo_reaches", label: "Sell Combo Reaches N", example: "(td_combo[-1] == -12) and (td_combo[-2] != -12)" },
+        ],
+      },
+    ],
+  },
 ];
 
 /** MA types available to the Moving Average category (price vs MA / crossover). */

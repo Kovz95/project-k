@@ -68,6 +68,11 @@ export type ConditionCategory =
   | "indicator_trend"
   | "arithmetic"
   | "event_timing"
+  | "td_demarker"
+  | "td_rei"
+  | "td_sequential"
+  | "td_tdst"
+  | "td_combo"
   | "cross_timeframe";
 
 export type PriceConditionType = "price_above" | "price_below" | "price_equals";
@@ -757,6 +762,19 @@ export type ConditionParams = {
   klingerFast?: number;
   klingerSlow?: number;
   klingerSignal?: number;
+  // Tom DeMark — DeMarker
+  demarkerPeriod?: number;
+  demarkerOverbought?: number;
+  demarkerOversold?: number;
+  // Tom DeMark — REI
+  reiPeriod?: number;
+  reiOverbought?: number;
+  reiOversold?: number;
+  // Tom DeMark — Sequential
+  seqSetupCount?: number;
+  seqCountdownCount?: number;
+  // Tom DeMark — Combo
+  comboCount?: number;
   // Historical Volatility
   hvPeriod?: number;
   hvAnnual?: number;
@@ -2541,6 +2559,114 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "td_demarker": {
+      const p = params.demarkerPeriod ?? 13;
+      const ob = params.demarkerOverbought ?? 0.7;
+      const os = params.demarkerOversold ?? 0.3;
+      const d = `td_demarker(${p})`;
+      switch (type) {
+        case "overbought":
+          return `${d}[-1] > ${ob}`;
+        case "oversold":
+          return `${d}[-1] < ${os}`;
+        case "cross_up":
+          return `(${d}[-1] > ${os}) and (${d}[-2] <= ${os})`;
+        case "cross_down":
+          return `(${d}[-1] < ${ob}) and (${d}[-2] >= ${ob})`;
+        default:
+          return "";
+      }
+    }
+    case "td_rei": {
+      const p = params.reiPeriod ?? 5;
+      const ob = params.reiOverbought ?? 40;
+      const os = params.reiOversold ?? -40;
+      const r = `td_rei(${p})`;
+      switch (type) {
+        case "overbought":
+          return `${r}[-1] > ${ob}`;
+        case "oversold":
+          return `${r}[-1] < ${os}`;
+        case "cross_above_zero":
+          return `(${r}[-1] > 0) and (${r}[-2] <= 0)`;
+        case "cross_below_zero":
+          return `(${r}[-1] < 0) and (${r}[-2] >= 0)`;
+        default:
+          return "";
+      }
+    }
+    case "td_sequential": {
+      const setup = `td_setup`;
+      const perf = `td_perfection`;
+      const cdStd = `td_countdown(flavor='standard')`;
+      const cdAgg = `td_countdown(flavor='aggressive')`;
+      const nSetup = params.seqSetupCount ?? 8;
+      const nCd = params.seqCountdownCount ?? 12;
+      switch (type) {
+        case "buy_setup":
+          return `(${setup}[-1] == 9) and (${setup}[-2] != 9)`;
+        case "sell_setup":
+          return `(${setup}[-1] == -9) and (${setup}[-2] != -9)`;
+        case "buy_setup_perfected":
+          return `${perf}[-1] == 1`;
+        case "sell_setup_perfected":
+          return `${perf}[-1] == -1`;
+        case "bearish_flip":
+          return `${setup}[-1] == 1`;
+        case "bullish_flip":
+          return `${setup}[-1] == -1`;
+        case "buy_countdown":
+          return `(${cdStd}[-1] == 13) and (${cdStd}[-2] != 13)`;
+        case "sell_countdown":
+          return `(${cdStd}[-1] == -13) and (${cdStd}[-2] != -13)`;
+        case "buy_countdown_aggressive":
+          return `(${cdAgg}[-1] == 13) and (${cdAgg}[-2] != 13)`;
+        case "sell_countdown_aggressive":
+          return `(${cdAgg}[-1] == -13) and (${cdAgg}[-2] != -13)`;
+        case "buy_setup_reaches":
+          return `${setup}[-1] == ${nSetup}`;
+        case "sell_setup_reaches":
+          return `${setup}[-1] == -${nSetup}`;
+        case "buy_countdown_reaches":
+          return `(${cdStd}[-1] == ${nCd}) and (${cdStd}[-2] != ${nCd})`;
+        case "sell_countdown_reaches":
+          return `(${cdStd}[-1] == -${nCd}) and (${cdStd}[-2] != -${nCd})`;
+        default:
+          return "";
+      }
+    }
+    case "td_tdst": {
+      const res = `tdst_resistance`;
+      const sup = `tdst_support`;
+      switch (type) {
+        case "break_resistance":
+          return `(Close[-1] > ${res}[-1]) and (Close[-2] <= ${res}[-2])`;
+        case "break_support":
+          return `(Close[-1] < ${sup}[-1]) and (Close[-2] >= ${sup}[-2])`;
+        case "above_resistance":
+          return `Close[-1] > ${res}[-1]`;
+        case "below_support":
+          return `Close[-1] < ${sup}[-1]`;
+        default:
+          return "";
+      }
+    }
+    case "td_combo": {
+      const combo = `td_combo`;
+      const n = params.comboCount ?? 12;
+      switch (type) {
+        case "buy_combo":
+          return `(${combo}[-1] == 13) and (${combo}[-2] != 13)`;
+        case "sell_combo":
+          return `(${combo}[-1] == -13) and (${combo}[-2] != -13)`;
+        case "buy_combo_reaches":
+          return `(${combo}[-1] == ${n}) and (${combo}[-2] != ${n})`;
+        case "sell_combo_reaches":
+          return `(${combo}[-1] == -${n}) and (${combo}[-2] != -${n})`;
+        default:
+          return "";
+      }
+    }
     case "hist_vol": {
       const period = params.hvPeriod ?? 20;
       const annual = params.hvAnnual ?? 252;
@@ -2732,6 +2858,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "rolling_median", "mad", "robust_zscore", "skew", "kurtosis", "winsor_zscore", "entropy",
     "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
     "indicator_cross", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
+    "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo",
   ];
   if (presetCategories.includes(entry.category)) {
     const expr = conditionEntryToExpression(entry);

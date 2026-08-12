@@ -426,6 +426,41 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "event_timing", type: "bars_since_cross_below", label: "Bars Since Cross Below", categoryLabel: "Event Timing" },
   { category: "event_timing", type: "streak_rising",          label: "Consecutive Up Bars",    categoryLabel: "Event Timing" },
   { category: "event_timing", type: "streak_falling",         label: "Consecutive Down Bars",  categoryLabel: "Event Timing" },
+  // Tom DeMark — DeMarker oscillator (0..1)
+  { category: "td_demarker", type: "overbought", label: "Overbought",                  categoryLabel: "TD DeMarker" },
+  { category: "td_demarker", type: "oversold",   label: "Oversold",                    categoryLabel: "TD DeMarker" },
+  { category: "td_demarker", type: "cross_up",   label: "Crosses Up out of Oversold",  categoryLabel: "TD DeMarker" },
+  { category: "td_demarker", type: "cross_down", label: "Crosses Down out of Overbought", categoryLabel: "TD DeMarker" },
+  // Tom DeMark — Range Expansion Index (-100..100)
+  { category: "td_rei", type: "overbought",       label: "Overbought",       categoryLabel: "TD REI" },
+  { category: "td_rei", type: "oversold",         label: "Oversold",         categoryLabel: "TD REI" },
+  { category: "td_rei", type: "cross_above_zero", label: "Cross Above Zero", categoryLabel: "TD REI" },
+  { category: "td_rei", type: "cross_below_zero", label: "Cross Below Zero", categoryLabel: "TD REI" },
+  // Tom DeMark — TD Sequential (setup + countdown state machine)
+  { category: "td_sequential", type: "buy_setup",                 label: "Buy Setup Completed (9)",                categoryLabel: "TD Sequential" },
+  { category: "td_sequential", type: "sell_setup",                label: "Sell Setup Completed (9)",               categoryLabel: "TD Sequential" },
+  { category: "td_sequential", type: "buy_setup_perfected",       label: "Buy Setup Perfected",                    categoryLabel: "TD Sequential" },
+  { category: "td_sequential", type: "sell_setup_perfected",      label: "Sell Setup Perfected",                   categoryLabel: "TD Sequential" },
+  { category: "td_sequential", type: "bearish_flip",              label: "Bearish Price Flip (buy setup begins)",  categoryLabel: "TD Sequential" },
+  { category: "td_sequential", type: "bullish_flip",              label: "Bullish Price Flip (sell setup begins)", categoryLabel: "TD Sequential" },
+  { category: "td_sequential", type: "buy_countdown",             label: "Buy Countdown Completed (13)",           categoryLabel: "TD Sequential" },
+  { category: "td_sequential", type: "sell_countdown",            label: "Sell Countdown Completed (13)",          categoryLabel: "TD Sequential" },
+  { category: "td_sequential", type: "buy_countdown_aggressive",  label: "Buy Countdown Completed (13, Aggressive)",  categoryLabel: "TD Sequential" },
+  { category: "td_sequential", type: "sell_countdown_aggressive", label: "Sell Countdown Completed (13, Aggressive)", categoryLabel: "TD Sequential" },
+  { category: "td_sequential", type: "buy_setup_reaches",         label: "Buy Setup Reaches N",                    categoryLabel: "TD Sequential" },
+  { category: "td_sequential", type: "sell_setup_reaches",        label: "Sell Setup Reaches N",                   categoryLabel: "TD Sequential" },
+  { category: "td_sequential", type: "buy_countdown_reaches",     label: "Buy Countdown Reaches N",                categoryLabel: "TD Sequential" },
+  { category: "td_sequential", type: "sell_countdown_reaches",    label: "Sell Countdown Reaches N",               categoryLabel: "TD Sequential" },
+  // Tom DeMark — TDST (setup-derived support / resistance)
+  { category: "td_tdst", type: "break_resistance", label: "Close Breaks Above Resistance", categoryLabel: "TDST" },
+  { category: "td_tdst", type: "break_support",    label: "Close Breaks Below Support",    categoryLabel: "TDST" },
+  { category: "td_tdst", type: "above_resistance", label: "Close Above Resistance",        categoryLabel: "TDST" },
+  { category: "td_tdst", type: "below_support",    label: "Close Below Support",           categoryLabel: "TDST" },
+  // Tom DeMark — TD Combo (stricter countdown variant)
+  { category: "td_combo", type: "buy_combo",          label: "Buy Combo Completed (13)",  categoryLabel: "TD Combo" },
+  { category: "td_combo", type: "sell_combo",         label: "Sell Combo Completed (13)", categoryLabel: "TD Combo" },
+  { category: "td_combo", type: "buy_combo_reaches",  label: "Buy Combo Reaches N",       categoryLabel: "TD Combo" },
+  { category: "td_combo", type: "sell_combo_reaches", label: "Sell Combo Reaches N",      categoryLabel: "TD Combo" },
 ];
 
 // Distinct indicator categories in first-seen order, for the type dropdown.
