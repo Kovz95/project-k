@@ -7,8 +7,8 @@ into a 1..N ranking, and surface exactly where the pair logic is *not*
 transitive (A▸B, B▸C, but C▸A) so the analyst can pull up the three charts and
 resolve it. Daily cadence.
 
-Status: BUILT 2026-09-27 (Phases 0–3 except the walk-forward validation
-panel and the `hedged` basis; see §13). Route `/pair-rank`, files
+Status: DEPLOYED 2026-09-27 (Phases 0–3 incl. the walk-forward Validate tab,
+fc0b842; only the `hedged` basis is left out; see §13). Route `/pair-rank`, files
 `lib/pairRank.ts` (kernel), `lib/pairRankCatalog.ts`, `lib/pairRankHandoff.ts`,
 `workers/pairRank.worker.ts`, `pages/PairRank.tsx`,
 `components/pairRank/{PairRankTriangle,PairRankMatrix}.tsx`; golden tests in
@@ -320,8 +320,13 @@ Files: new `lib/pairRank.ts`, `workers/pairRank.worker.ts`,
   greedy pin import) + compare, catalog-signal judges (lazy-loaded in the
   worker because that import chain reaches `dataService` → `window`),
   `multiple` basis via the computed FY1 ratios, D/W frequency, PagePresets, CSV.
-- **Left out:** Phase 3 walk-forward IC / quintile-spread validation panel;
-  the `hedged` (OLS-β) basis — it is not antisymmetric (β differs regressing
+- **Validate tab (fc0b842):** month-end walk-forward over N years; worker
+  `validate` message scores all pairs as-of each date (round-robin dates over
+  the pool, one panel copy per worker); IC / t / hit / Q1−Q5 per 1M & 3M,
+  cumulative-spread sparkline, per-date table, compare-all-presets ranked by
+  IC t-stat. On the 75-name workbook over 3y none of the presets showed a
+  significant IC (|t| < 1.3) — the panel exists precisely to say that.
+- **Left out:** the `hedged` (OLS-β) basis — it is not antisymmetric (β differs regressing
   A on B vs B on A), so it would break the "order does not matter" invariant
   unless symmetrised (e.g. total-least-squares); IDB result cache (results
   restore from localStorage via `useRunResultsState` instead, closes refetch
