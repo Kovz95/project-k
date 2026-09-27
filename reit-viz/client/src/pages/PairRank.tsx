@@ -31,7 +31,9 @@ import { catalogJudges, catalogJudgeCandidates, CATALOG_JUDGE_PREFIX } from "@/l
 import {
   JUDGES, JUDGE_PRESETS, getPreset, getJudge, buildPanel, pairCount, scorePairChunk, assembleMatrix, applyOverrides,
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
+  monthEndIndices, scorePairsAtDates, walkForwardEval,
   type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
+  type ValidatePayload, type ValidateResult, type WalkForwardResult,
 } from "@/lib/pairRank";
 import { PairRankTriangle, type TrianglePair } from "@/components/pairRank/PairRankTriangle";
 import { PairRankMatrix } from "@/components/pairRank/PairRankMatrix";
@@ -103,7 +105,11 @@ interface RunResult {
 
 interface Snapshot { id: string; date: string; key: string; presetLabel: string; order: string[]; scores: number[]; }
 
-type Tab = "rank" | "matrix" | "logic" | "calls";
+type Tab = "rank" | "matrix" | "logic" | "calls" | "validate";
+const VAL_HORIZONS = [21, 63];
+interface ValidationEntry { label: string; presetId: string; basis: string; aggregation: Aggregation; tau: number; confMin: number; wf: WalkForwardResult; n: number; ms: number; }
+const pct1 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
+const num2 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : v.toFixed(2));
 
 const pairIndex = (n: number, i: number, j: number) => (i < j ? i * n - (i * (i + 1)) / 2 + (j - i - 1) : j * n - (j * (j + 1)) / 2 + (i - j - 1));
 const fmtS = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
@@ -319,6 +325,75 @@ export default function PairRank() {
   }, [legs, cfg, activeSpecs, presetLabel, loadCloses, setResults, persistResults]);
 
   const cancel = () => { cancelRef.current = true; };
+
+  // ── Walk-forward validation ──────────────────────────────────────────────
+  const [valBusy, setValBusy] = useState(false);
+  const [valProgress, setValProgress] = useState<{ label: string; done: number; total: number } | null>(null);
+  const [valNote, setValNote] = useState<string | null>(null);
+  const [valYears, setValYears] = usePersistedState<number>("reit-viz:pair-rank:val-years", 5);
+  const [valAll, setValAll] = usePersistedState<boolean>("reit-viz:pair-rank:val-all", false);
+  const [valEntries, setValEntries] = useState<ValidationEntry[]>([]);
+  const [valOpen, setValOpen] = useState<number>(0);
+  const valCancelRef = useRef(false);
+
+  const runValidation = useCallback(async () => {
+    const useLegs = result?.legs ?? legs;
+    if (useLegs.length < 5) { setValNote("Need at least 5 legs to validate."); return; }
+    setValBusy(true); valCancelRef.current = false; setValNote(null);
+    try {
+      setValProgress({ label: "loading legs", done: 0, total: useLegs.length });
+      const closes = await loadCloses(useLegs, cfg.basis, (done) => setValProgress({ label: "loading legs", done, total: useLegs.length }));
+      closesRef.current = closes; setClosesVersion((v) => v + 1);
+      const usable = useLegs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
+      if (usable.length < 5) throw new Error(`Only ${usable.length} leg(s) have ≥${cfg.minBars} bars of "${cfg.basis}".`);
+      const panel = buildPanel(usable, closes);
+      const T = panel.dates.length;
+      const warm = cfg.minBars + 60;
+      const all = monthEndIndices(panel.dates).filter((i) => i + 1 >= warm && i + VAL_HORIZONS[0] < T).map((i) => i + 1);
+      const endIdxs = all.slice(-Math.max(6, Math.round(valYears * 12)));
+      if (endIdxs.length < 6) throw new Error(`Only ${endIdxs.length} usable month-ends — not enough history for "${cfg.basis}" (need ≥${warm} bars before the first rebalance).`);
+      const wantBasis = cfg.basis === "close" ? "close" : "multiple";
+      const sets = valAll
+        ? JUDGE_PRESETS.filter((p) => p.basis === wantBasis).map((p) => ({ label: p.label, presetId: p.id, specs: p.specs, tau: p.tau, confMin: p.confMin }))
+        : [{ label: presetLabel, presetId: cfg.presetId, specs: activeSpecs, tau: cfg.tau, confMin: cfg.confMin }];
+      const pool = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
+      const entries: ValidationEntry[] = [];
+      try {
+        for (const set of sets) {
+          if (valCancelRef.current) break;
+          const t0 = performance.now();
+          const extra = set.specs.some((sp) => sp.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
+          // Round-robin the rebalance dates over the pool so each worker gets the panel once.
+          const groups: number[][] = Array.from({ length: Math.min(pool.size, endIdxs.length) }, () => []);
+          endIdxs.forEach((e, k) => groups[k % groups.length].push(e));
+          const doneBy = new Array<number>(groups.length).fill(0);
+          const report = () => setValProgress({ label: set.label, done: doneBy.reduce((a, b) => a + b, 0), total: endIdxs.length });
+          report();
+          const parts = await Promise.all(groups.map(async (g, gi) => {
+            const payload: ValidatePayload = { dates: panel.dates, series: panel.series, specs: set.specs, n: usable.length, minBars: cfg.minBars, freq: cfg.freq, endIdxs: g };
+            const r = await pool.run<ValidateResult>({ type: "validate", payload }, async () => scorePairsAtDates(payload, extra, (d) => { doneBy[gi] = d; report(); }), (msg) => { if (typeof msg?.done === "number") { doneBy[gi] = msg.done; report(); } });
+            return r;
+          }));
+          if (valCancelRef.current) break;
+          const merged: ValidateResult = { endIdxs: [], s: [], conf: [] };
+          const flat: Array<{ e: number; s: Float32Array; c: Float32Array }> = [];
+          parts.forEach((r) => { if (r) r.endIdxs.forEach((e, k) => flat.push({ e, s: r.s[k], c: r.conf[k] })); });
+          flat.sort((a, b) => a.e - b.e);
+          for (const f of flat) { merged.endIdxs.push(f.e); merged.s.push(f.s); merged.conf.push(f.c); }
+          const wf = walkForwardEval(panel, merged, VAL_HORIZONS, cfg.aggregation, set.tau, set.confMin);
+          entries.push({ label: set.label, presetId: set.presetId, basis: cfg.basis, aggregation: cfg.aggregation, tau: set.tau, confMin: set.confMin, wf, n: usable.length, ms: Math.round(performance.now() - t0) });
+          setValEntries(entries.slice());
+        }
+      } finally { pool.terminate(); }
+      if (valCancelRef.current) setValNote("Validation cancelled.");
+      // Open the judge with the strongest 1M IC t-stat first.
+      let best = 0;
+      entries.forEach((en, i) => { if ((en.wf.summaries[0].icT ?? -99) > (entries[best].wf.summaries[0].icT ?? -99)) best = i; });
+      setValOpen(best);
+    } catch (e: any) {
+      setValNote(e?.message ?? String(e));
+    } finally { setValBusy(false); setValProgress(null); }
+  }, [result?.legs, legs, cfg, valYears, valAll, presetLabel, activeSpecs, loadCloses]);
 
   // ── Pair detail overlay ──────────────────────────────────────────────────
   const [detail, setDetail] = useState<{ a: string; b: string } | null>(null);
@@ -588,7 +663,7 @@ export default function PairRank() {
 
       {/* Tabs */}
       <div className="flex items-center gap-1 px-3 py-1 border-b border-border flex-shrink-0">
-        {([["rank", "Ranking"], ["matrix", "Pair Matrix"], ["logic", "Logic Check"], ["calls", "Calls"]] as [Tab, string][]).map(([t, label]) => (
+        {([["rank", "Ranking"], ["matrix", "Pair Matrix"], ["logic", "Logic Check"], ["calls", "Calls"], ["validate", "Validate"]] as [Tab, string][]).map(([t, label]) => (
           <button key={t} onClick={() => setTab(t)} data-testid={`prk-tab-${t}`}
             className={`px-2.5 h-6 rounded text-xs ${tab === t ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}>
             {label}{t === "logic" && derived && derived.census.cyclic > 0 ? ` (${derived.census.cyclic})` : ""}
@@ -619,7 +694,7 @@ export default function PairRank() {
 
       {/* Body */}
       <div className="flex-1 min-h-0 overflow-y-auto" data-testid="prk-body">
-        {!result && !busy && (
+        {!result && !busy && tab !== "validate" && (
           <div className="p-6 max-w-4xl mx-auto space-y-4" data-testid="prk-empty">
             <div className="text-base font-semibold">What makes a pair “good” for you?</div>
             <div className="text-xs text-muted-foreground">Pair Rank scores every A/B chart in scope with the judge you pick, then folds {P.toLocaleString()} pair verdicts into one 1..{legs.length} ranking — and shows you where the pair logic doesn't add up.</div>
@@ -806,6 +881,123 @@ export default function PairRank() {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {tab === "validate" && (
+          <div className="p-3 space-y-3" data-testid="prk-validate">
+            <div className="flex items-center gap-3 flex-wrap text-[11px]">
+              <span className="text-muted-foreground max-w-[720px]">
+                Walk-forward: at each month-end over the trailing window, every pair is re-scored using only bars before that date, aggregated to a ranking, and that ranking is checked against the next 1M / 3M realised returns. IC = Spearman(score, forward return). Q1−Q5 = mean forward log return of the top fifth minus the bottom fifth. Nothing here peeks.
+              </span>
+              <label className="flex items-center gap-1 text-muted-foreground">years
+                <Input type="number" step="1" min={1} max={15} value={valYears} onChange={(e) => setValYears(Math.max(1, Math.min(15, +e.target.value || 5)))} className="h-7 w-14 text-xs" data-testid="prk-val-years" />
+              </label>
+              <label className="flex items-center gap-1 text-muted-foreground cursor-pointer">
+                <input type="checkbox" checked={valAll} onChange={(e) => setValAll(e.target.checked)} data-testid="prk-val-all" /> compare all presets ({cfg.basis === "close" ? "price" : "multiple"} basis)
+              </label>
+              {valBusy ? (
+                <Button size="sm" variant="destructive" className="h-7 px-2 text-xs gap-1" onClick={() => { valCancelRef.current = true; }} data-testid="prk-val-cancel"><Square className="w-3 h-3" /> Cancel {valProgress ? `(${valProgress.label} ${valProgress.done}/${valProgress.total})` : ""}</Button>
+              ) : (
+                <Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void runValidation()} disabled={(result?.legs ?? legs).length < 5} data-testid="prk-val-run"><Play className="w-3 h-3" /> Run validation</Button>
+              )}
+              <span className="text-muted-foreground">judge: <b className="text-foreground">{valAll ? "all presets" : presetLabel}</b> · {cfg.freq === "daily" ? "D" : "W"} · {cfg.basis === "close" ? "price" : cfg.basis} · {cfg.aggregation === "mean" ? "mean margin" : cfg.aggregation === "copeland" ? "Copeland" : "Bradley–Terry"} · {(result?.legs ?? legs).length} legs</span>
+              {valNote && <span className="text-amber-300" data-testid="prk-val-note">{valNote}</span>}
+            </div>
+            {valEntries.length > 1 && (
+              <table className="text-[11px] border border-border rounded" data-testid="prk-val-compare">
+                <thead className="text-[10px] text-muted-foreground bg-card/60"><tr>
+                  <th className="text-left px-2 py-1">Judge</th>
+                  <th className="text-right px-2">Periods</th>
+                  <th className="text-right px-2">IC 1M</th><th className="text-right px-2">t</th><th className="text-right px-2">Hit</th><th className="text-right px-2">Q1−Q5 1M ann.</th>
+                  <th className="text-right px-2">IC 3M</th><th className="text-right px-2">t</th><th className="text-right px-2">Q1−Q5 3M ann.</th>
+                </tr></thead>
+                <tbody>
+                  {valEntries.slice().sort((a, b) => (b.wf.summaries[0].icT ?? -99) - (a.wf.summaries[0].icT ?? -99)).map((en) => {
+                    const [s1, s3] = en.wf.summaries; const idx = valEntries.indexOf(en);
+                    return (
+                      <tr key={en.label} className={`border-t border-border/40 cursor-pointer hover:bg-card ${valOpen === idx ? "bg-card" : ""}`} onClick={() => setValOpen(idx)}>
+                        <td className="px-2 py-1 font-medium">{en.label}</td>
+                        <td className="text-right px-2 font-mono">{s1.periods}</td>
+                        <td className={`text-right px-2 font-mono ${(s1.meanIc ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{num2(s1.meanIc)}</td>
+                        <td className="text-right px-2 font-mono">{num2(s1.icT)}</td>
+                        <td className="text-right px-2 font-mono">{pct1(s1.hitRate)}</td>
+                        <td className={`text-right px-2 font-mono ${(s1.annSpread ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{pct1(s1.annSpread)}</td>
+                        <td className={`text-right px-2 font-mono ${(s3.meanIc ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{num2(s3.meanIc)}</td>
+                        <td className="text-right px-2 font-mono">{num2(s3.icT)}</td>
+                        <td className={`text-right px-2 font-mono ${(s3.annSpread ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{pct1(s3.annSpread)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+            {valEntries[valOpen] && (() => {
+              const en = valEntries[valOpen]; const wf = en.wf;
+              const cum = wf.summaries[0].cumSpread;
+              const W = 520, H = 90;
+              const lo = Math.min(0, ...cum), hi = Math.max(0, ...cum);
+              const sx = (i: number) => (cum.length > 1 ? (i / (cum.length - 1)) * (W - 8) + 4 : W / 2);
+              const sy = (v: number) => (hi > lo ? H - 6 - ((v - lo) / (hi - lo)) * (H - 12) : H / 2);
+              const path = cum.map((v, i) => `${i ? "L" : "M"}${sx(i).toFixed(1)},${sy(v).toFixed(1)}`).join(" ");
+              return (
+                <div className="border border-border rounded" data-testid="prk-val-result">
+                  <div className="px-2 py-1.5 border-b border-border text-[11px] flex items-center gap-3 flex-wrap">
+                    <b>{en.label}</b>
+                    <span className="text-muted-foreground">{en.n} legs · {wf.rows.length} month-ends ({wf.rows[0]?.date} → {wf.rows[wf.rows.length - 1]?.date}) · {en.basis === "close" ? "price" : en.basis} · τ {en.tau} · conf≥{en.confMin} · {(en.ms / 1000).toFixed(1)}s</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 p-3">
+                    {wf.summaries.map((sm) => (
+                      <div key={sm.horizon} className="border border-border/60 rounded p-2 text-[11px]" data-testid={`prk-val-summary-${sm.horizon}`}>
+                        <div className="font-semibold mb-1">{sm.horizon === 21 ? "1 month" : sm.horizon === 63 ? "3 months" : `${sm.horizon} bars`} forward · {sm.periods} periods</div>
+                        <div className="grid grid-cols-3 gap-x-3 gap-y-1">
+                          <div><div className="text-muted-foreground">mean IC</div><div className={`font-mono text-sm ${(sm.meanIc ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{num2(sm.meanIc)}</div></div>
+                          <div><div className="text-muted-foreground">IC t-stat</div><div className={`font-mono text-sm ${Math.abs(sm.icT ?? 0) >= 2 ? "text-foreground" : "text-muted-foreground"}`}>{num2(sm.icT)}</div></div>
+                          <div><div className="text-muted-foreground">IC &gt; 0</div><div className="font-mono text-sm">{pct1(sm.hitRate)}</div></div>
+                          <div><div className="text-muted-foreground">Q1−Q5 / period</div><div className={`font-mono text-sm ${(sm.meanSpread ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{pct1(sm.meanSpread)}</div></div>
+                          <div><div className="text-muted-foreground">Q1−Q5 annualised</div><div className={`font-mono text-sm ${(sm.annSpread ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{pct1(sm.annSpread)}</div></div>
+                          <div><div className="text-muted-foreground">spread &gt; 0</div><div className="font-mono text-sm">{pct1(sm.spreadHit)}</div></div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="px-3 pb-2 text-[10px] text-muted-foreground">Cumulative top-minus-bottom quintile spread, 1M horizon, each month-end (log return, not compounded)</div>
+                  <div className="px-3 pb-3"><svg width={W} height={H} className="block" data-testid="prk-val-spark">
+                    <line x1={0} x2={W} y1={sy(0)} y2={sy(0)} stroke="rgba(148,163,184,0.35)" strokeDasharray="3 3" />
+                    <path d={path} fill="none" stroke={cum[cum.length - 1] >= 0 ? "#10b981" : "#f43f5e"} strokeWidth={1.5} />
+                  </svg></div>
+                  <div className="max-h-[360px] overflow-auto border-t border-border">
+                    <table className="w-full text-[11px]">
+                      <thead className="sticky top-0 bg-card text-[10px] text-muted-foreground"><tr>
+                        <th className="text-left px-2 py-1">Rebalance</th><th className="text-right px-2">n</th>
+                        <th className="text-right px-2">IC 1M</th><th className="text-right px-2">Q1 1M</th><th className="text-right px-2">Q5 1M</th><th className="text-right px-2">Q1−Q5 1M</th>
+                        <th className="text-right px-2">IC 3M</th><th className="text-right px-2">Q1−Q5 3M</th>
+                      </tr></thead>
+                      <tbody>
+                        {wf.rows.slice().reverse().map((row) => (
+                          <tr key={row.date} className="border-t border-border/40 font-mono" data-testid={`prk-val-row-${row.date}`}>
+                            <td className="px-2 py-0.5">{row.date}</td>
+                            <td className="text-right px-2">{row.n[0]}</td>
+                            <td className={`text-right px-2 ${(row.ic[0] ?? 0) > 0 ? "text-emerald-400" : (row.ic[0] ?? 0) < 0 ? "text-rose-400" : "text-muted-foreground"}`}>{num2(row.ic[0])}</td>
+                            <td className="text-right px-2">{pct1(row.top[0])}</td>
+                            <td className="text-right px-2">{pct1(row.bottom[0])}</td>
+                            <td className={`text-right px-2 ${(row.spread[0] ?? 0) > 0 ? "text-emerald-400" : (row.spread[0] ?? 0) < 0 ? "text-rose-400" : "text-muted-foreground"}`}>{pct1(row.spread[0])}</td>
+                            <td className={`text-right px-2 ${(row.ic[1] ?? 0) > 0 ? "text-emerald-400" : (row.ic[1] ?? 0) < 0 ? "text-rose-400" : "text-muted-foreground"}`}>{num2(row.ic[1])}</td>
+                            <td className={`text-right px-2 ${(row.spread[1] ?? 0) > 0 ? "text-emerald-400" : (row.spread[1] ?? 0) < 0 ? "text-rose-400" : "text-muted-foreground"}`}>{pct1(row.spread[1])}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
+            {!valEntries.length && !valBusy && (
+              <div className="text-[11px] text-muted-foreground" data-testid="prk-val-empty">No validation yet. Run it for the current judge, or tick “compare all presets” to see which question has historically ranked this universe.</div>
+            )}
+            {valBusy && !valEntries.length && (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground h-24 justify-center"><Loader2 className="w-4 h-4 animate-spin" /> {valProgress ? `${valProgress.label} ${valProgress.done}/${valProgress.total}` : "Starting…"}</div>
+            )}
           </div>
         )}
 

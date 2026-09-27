@@ -3,6 +3,7 @@ import {
   JUDGES, JUDGE_PRESETS, scoreSeries, buildPanel, scorePairChunk, assembleMatrix, aggregate, orderByScore,
   triangleCensus, orderConflicts, pairAt, pairCount, alignedLogRatio, weekKey, applyOverrides, nameStats,
   type VerdictMatrix, type ChunkResult,
+  monthEndIndices, scorePairsAtDates, walkForwardEval, spearman, quantileSpread,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -171,6 +172,37 @@ console.log("6. neutral band and confidence floor");
   const st = nameStats(m, [0, 1, 2], 0.1, 0.5, aggregate(m, "copeland", 0.1, 0.5));
   check(st[0].neutral === 1 && st[0].wins === 1, `|s|<tau is neutral (A: W${st[0].wins} L${st[0].losses} N${st[0].neutral})`);
   check(st[1].neutral === 2, `conf<confMin is neutral (B: N${st[1].neutral})`);
+}
+
+console.log("7. walk-forward: momentum judge has positive IC on persistently drifting walks");
+{
+  const n = 16; const T = 1300; const r = rng(7);
+  const legs = Array.from({ length: n }, (_, i) => `W${String(i).padStart(2, "0")}`);
+  const strength = legs.map(() => gauss(r) * 0.0015);
+  const dates: string[] = []; { const d = new Date(Date.UTC(2021, 0, 4)); while (dates.length < T) { if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) dates.push(d.toISOString().slice(0, 10)); d.setUTCDate(d.getUTCDate() + 1); } }
+  const closes = new Map<string, { time: string; value: number }[]>();
+  legs.forEach((leg, i) => { const w = randomWalk(T, 900 + i, strength[i], 0.012); closes.set(leg, dates.map((d, t) => ({ time: d, value: 100 * Math.exp(w[t]) }))); });
+  const panel = buildPanel(legs, closes);
+  const me = monthEndIndices(panel.dates);
+  check(me.length >= 60 && me.every((i, k) => k === 0 || panel.dates[i].slice(0, 7) !== panel.dates[me[k - 1]].slice(0, 7)), `month-ends found: ${me.length}`);
+  const endIdxs = me.filter((i) => i + 1 >= 300 && i + 63 < T).map((i) => i + 1);
+  const specs = JUDGE_PRESETS.find((p) => p.id === "trend")!.specs;
+  const val = scorePairsAtDates({ dates: panel.dates, series: panel.series, specs, n, minBars: 126, freq: "daily", endIdxs });
+  check(val.s.length === endIdxs.length, `as-of matrices computed for ${val.s.length} dates`);
+  // As-of scoring must not peek: scoring at endIdx equals scoring the truncated panel directly.
+  const k = Math.floor(endIdxs.length / 2);
+  const trunc = scorePairChunk({ dates: panel.dates.slice(0, endIdxs[k]), series: panel.series.map((a) => a.slice(0, endIdxs[k])), specs, start: 0, end: pairCount(n), n, minBars: 126, freq: "daily" });
+  let same = true; for (let q = 0; q < trunc.s.length; q++) if (Math.abs(trunc.s[q] - val.s[k][q]) > 1e-6) same = false;
+  check(same, "as-of verdicts equal verdicts on the physically truncated panel (no look-ahead)");
+  const wf = walkForwardEval(panel, val, [21, 63], "mean", 0.1, 0.5);
+  const s1 = wf.summaries[0], s3 = wf.summaries[1];
+  check(s1.periods >= 30 && s1.meanIc !== null && s1.meanIc > 0.1 && (s1.hitRate ?? 0) > 0.6, `1M: mean IC ${s1.meanIc?.toFixed(3)} · t ${s1.icT?.toFixed(2)} · hit ${((s1.hitRate ?? 0) * 100).toFixed(0)}% over ${s1.periods} periods`);
+  check(s3.meanIc !== null && s3.meanIc > 0.1 && (s3.annSpread ?? 0) > 0, `3M: mean IC ${s3.meanIc?.toFixed(3)} · ann. Q1−Q5 spread ${((s3.annSpread ?? 0) * 100).toFixed(1)}%`);
+  check(s1.cumSpread.length === wf.rows.length && wf.rows.every((row) => row.ic.length === 2), "rows carry both horizons and the cumulative path");
+  // Sanity of the stats helpers.
+  check(Math.abs((spearman([1, 2, 3, 4], [10, 20, 30, 40]) ?? 0) - 1) < 1e-12 && Math.abs((spearman([1, 2, 3, 4], [4, 3, 2, 1]) ?? 0) + 1) < 1e-12, "spearman ±1 on monotone inputs");
+  const qs = quantileSpread([5, 4, 3, 2, 1, 0, -1, -2, -3, -4], [5, 4, 3, 2, 1, 0, -1, -2, -3, -4]);
+  check(qs !== null && qs.top === 4.5 && qs.bottom === -3.5 && qs.spread === 8, "quantile spread = top-20% mean − bottom-20% mean");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

@@ -68,6 +68,10 @@ export interface ChunkPayload {
   n: number;
   minBars: number;
   freq: Frequency;
+  /** Score using only bars [0, endIdx) — walk-forward "as of" a past date. */
+  endIdx?: number;
+  /** Skip the per-judge parts / explanation strings (validation runs). */
+  lite?: boolean;
 }
 
 export interface ChunkResult {
@@ -478,21 +482,23 @@ export function pairAt(n: number, p: number): [number, number] {
 
 /** Score pairs [start, end) — the worker body and the inline fallback. */
 export function scorePairChunk(payload: ChunkPayload, extra?: Record<string, JudgeDef>): ChunkResult {
-  const { dates, series, specs, start, end, n, minBars, freq } = payload;
+  const { dates, specs, start, end, n, minBars, freq, lite } = payload;
+  const endIdx = payload.endIdx !== undefined ? Math.max(0, Math.min(payload.endIdx, dates.length)) : dates.length;
+  const series = endIdx === dates.length ? payload.series : payload.series.map((a) => a.subarray(0, endIdx));
   const cnt = Math.max(0, end - start);
   const s = new Float32Array(cnt), conf = new Float32Array(cnt), bars = new Int32Array(cnt);
-  const parts = new Float32Array(cnt * specs.length);
-  const whys: string[] = new Array(cnt).fill("");
-  const wk = freq === "weekly" ? Int32Array.from(dates, weekKey) : null;
+  const parts = new Float32Array(lite ? 0 : cnt * specs.length);
+  const whys: string[] = lite ? [] : new Array(cnt).fill("");
+  const wk = freq === "weekly" ? Int32Array.from(dates.slice(0, endIdx), weekKey) : null;
   let [i, j] = pairAt(n, start);
   for (let p = 0; p < cnt; p++) {
     const x = alignedLogRatio(series[i], series[j], wk);
     bars[p] = x.length;
     if (x.length >= minBars) {
       const r = scoreSeries(x, specs, extra);
-      s[p] = r.s; conf[p] = r.conf; whys[p] = r.why;
-      for (let k = 0; k < specs.length; k++) parts[p * specs.length + k] = r.parts[k];
-    } else {
+      s[p] = r.s; conf[p] = r.conf;
+      if (!lite) { whys[p] = r.why; for (let k = 0; k < specs.length; k++) parts[p * specs.length + k] = r.parts[k]; }
+    } else if (!lite) {
       whys[p] = `only ${x.length} aligned bars (min ${minBars})`;
     }
     j++;
@@ -742,4 +748,180 @@ export function scopeHash(legs: string[]): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+// ─── Walk-forward validation ────────────────────────────────────────────────
+//
+// Re-score every pair "as of" each rebalance date using only bars before it,
+// aggregate to a ranking, and measure that ranking against realised forward
+// returns. Answers "does this judge rank anything, or is it noise?".
+
+export interface ValidatePayload {
+  dates: string[];
+  series: Float64Array[];
+  specs: JudgeSpec[];
+  n: number;
+  minBars: number;
+  freq: Frequency;
+  /** Exclusive end indices (one per rebalance date). */
+  endIdxs: number[];
+}
+
+export interface ValidateResult {
+  endIdxs: number[];
+  s: Float32Array[];
+  conf: Float32Array[];
+}
+
+/** Worker body for validation: all pairs, one matrix (upper triangle) per date. */
+export function scorePairsAtDates(
+  payload: ValidatePayload,
+  extra?: Record<string, JudgeDef>,
+  onProgress?: (done: number) => void,
+): ValidateResult {
+  const P = pairCount(payload.n);
+  const s: Float32Array[] = [], conf: Float32Array[] = [];
+  payload.endIdxs.forEach((endIdx, k) => {
+    const r = scorePairChunk({ dates: payload.dates, series: payload.series, specs: payload.specs, start: 0, end: P, n: payload.n, minBars: payload.minBars, freq: payload.freq, endIdx, lite: true }, extra);
+    s.push(r.s); conf.push(r.conf);
+    onProgress?.(k + 1);
+  });
+  return { endIdxs: payload.endIdxs, s, conf };
+}
+
+/** Month-end bar indices of a date axis (last bar of each YYYY-MM). */
+export function monthEndIndices(dates: string[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < dates.length; i++) if (i === dates.length - 1 || dates[i].slice(0, 7) !== dates[i + 1].slice(0, 7)) out.push(i);
+  return out;
+}
+
+function rankArray(v: number[]): number[] {
+  const idx = v.map((_, i) => i).sort((a, b) => v[a] - v[b]);
+  const r = new Array<number>(v.length);
+  let i = 0;
+  while (i < idx.length) {
+    let j = i;
+    while (j + 1 < idx.length && v[idx[j + 1]] === v[idx[i]]) j++;
+    const avg = (i + j) / 2 + 1;
+    for (let k = i; k <= j; k++) r[idx[k]] = avg;
+    i = j + 1;
+  }
+  return r;
+}
+
+/** Spearman rank correlation; null with < 3 points or zero variance. */
+export function spearman(a: number[], b: number[]): number | null {
+  const n = a.length;
+  if (n < 3 || b.length !== n) return null;
+  const ra = rankArray(a), rb = rankArray(b);
+  const ma = mean(ra), mb = mean(rb);
+  let num = 0, da = 0, db = 0;
+  for (let i = 0; i < n; i++) { const x = ra[i] - ma, y = rb[i] - mb; num += x * y; da += x * x; db += y * y; }
+  return da > 0 && db > 0 ? num / Math.sqrt(da * db) : null;
+}
+
+/** Mean forward return of the top q-share minus the bottom q-share by score. */
+export function quantileSpread(score: number[], fwd: number[], q = 0.2): { spread: number; top: number; bottom: number } | null {
+  const n = score.length;
+  const k = Math.max(1, Math.floor(n * q));
+  if (n < 2 * k) return null;
+  const idx = score.map((_, i) => i).sort((a, b) => score[b] - score[a]);
+  let top = 0, bottom = 0;
+  for (let i = 0; i < k; i++) { top += fwd[idx[i]]; bottom += fwd[idx[n - 1 - i]]; }
+  top /= k; bottom /= k;
+  return { spread: top - bottom, top, bottom };
+}
+
+export interface WalkForwardRow {
+  date: string;
+  endIdx: number;
+  /** Names with a verdict-backed score and a full forward window, per horizon. */
+  n: number[];
+  ic: (number | null)[];
+  /** Top-quintile minus bottom-quintile forward log return (fraction), per horizon. */
+  spread: (number | null)[];
+  top: (number | null)[];
+  bottom: (number | null)[];
+}
+
+export interface WalkForwardSummary {
+  horizon: number;
+  periods: number;
+  meanIc: number | null;
+  icT: number | null;
+  hitRate: number | null;
+  /** Mean per-period spread, and annualised (× periods per year for that horizon). */
+  meanSpread: number | null;
+  annSpread: number | null;
+  spreadHit: number | null;
+  /** Cumulative spread path (each row's h-bar spread scaled to one month) for the sparkline. */
+  cumSpread: number[];
+}
+
+export interface WalkForwardResult {
+  rows: WalkForwardRow[];
+  summaries: WalkForwardSummary[];
+  horizons: number[];
+}
+
+/**
+ * Evaluate one judge's as-of matrices against forward returns from the full
+ * panel. `horizons` are daily bars (21 ≈ 1M, 63 ≈ 3M). Names with no decided
+ * pair at a date are dropped for that date.
+ */
+export function walkForwardEval(
+  panel: Panel,
+  val: ValidateResult,
+  horizons: number[],
+  aggregation: Aggregation,
+  tau: number,
+  confMin: number,
+): WalkForwardResult {
+  const n = panel.legs.length;
+  const T = panel.dates.length;
+  const rows: WalkForwardRow[] = [];
+  val.endIdxs.forEach((endIdx, k) => {
+    const t = endIdx - 1;
+    const m = assembleMatrix(n, [{ start: 0, s: val.s[k], conf: val.conf[k], parts: new Float32Array(0), whys: [], bars: new Int32Array(0) }]);
+    const scores = aggregate(m, aggregation, tau, confMin);
+    const active = new Array<boolean>(n).fill(false);
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (i !== j && isDecided(m, i, j, tau, confMin)) { active[i] = true; break; }
+    const row: WalkForwardRow = { date: panel.dates[t], endIdx, n: [], ic: [], spread: [], top: [], bottom: [] };
+    for (const h of horizons) {
+      const sc: number[] = [], fw: number[] = [];
+      if (t + h < T) {
+        for (let i = 0; i < n; i++) {
+          if (!active[i]) continue;
+          const a = panel.series[i][t], b = panel.series[i][t + h];
+          if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+          sc.push(scores[i]); fw.push(b - a);
+        }
+      }
+      row.n.push(sc.length);
+      row.ic.push(spearman(sc, fw));
+      const q = quantileSpread(sc, fw);
+      row.spread.push(q ? q.spread : null); row.top.push(q ? q.top : null); row.bottom.push(q ? q.bottom : null);
+    }
+    rows.push(row);
+  });
+  const summaries: WalkForwardSummary[] = horizons.map((h, hi) => {
+    const ics = rows.map((r) => r.ic[hi]).filter((v): v is number => v !== null);
+    const sps = rows.map((r) => r.spread[hi]).filter((v): v is number => v !== null);
+    const mIc = ics.length ? mean(ics) : null;
+    const sdIc = ics.length > 2 ? std(ics) : NaN;
+    const perYear = 252 / h;
+    const cum: number[] = []; let acc = 0;
+    for (const r of rows) { const v = r.spread[hi]; if (v !== null) acc += v * (21 / h); cum.push(acc); }
+    return {
+      horizon: h, periods: ics.length, meanIc: mIc,
+      icT: mIc !== null && sdIc > 0 ? mIc / (sdIc / Math.sqrt(ics.length)) : null,
+      hitRate: ics.length ? ics.filter((v) => v > 0).length / ics.length : null,
+      meanSpread: sps.length ? mean(sps) : null,
+      annSpread: sps.length ? mean(sps) * perYear : null,
+      spreadHit: sps.length ? sps.filter((v) => v > 0).length / sps.length : null,
+      cumSpread: cum,
+    };
+  });
+  return { rows, summaries, horizons };
 }
