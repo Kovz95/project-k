@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { analyzeConviction, compareRankings, pairKey, type ConvictionState } from "@/lib/convictionGraph";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
+import { takeWeeklyRanksImport, WEEKLY_RANKS_IMPORT_EVENT, type WeeklyRanksImport } from "@/lib/pairRankHandoff";
 
 interface Snapshot { id: string; name: string; date: string; order: string[]; pins: Array<[string, string]>; ties?: Array<[string, string]>; }
 const SNAP_KEY = "reit-viz:weekly-ranks:snapshots"; // legacy single-list snapshots (migrated into a default list)
@@ -135,6 +136,28 @@ export default function WeeklyRanks() {
     if (!hydratedRef.current) return;
     saveServerPref(LISTS_KEY, { activeId, lists });
   }, [lists, activeId]);
+
+  // ── Pair Rank hand-off: a scanned order + calls arrives as a NEW list (never
+  //    overwrites an existing book). Consumed once after hydration; the event
+  //    covers the already-mounted case, the pending check the remount case.
+  const importList = useCallback((imp: WeeklyRanksImport) => {
+    const nl: RankList = {
+      id: newListId(), name: imp.name, order: imp.order.slice(), pins: imp.pins.map(([a, b]) => [a, b] as [string, string]),
+      ties: [], extras: imp.legs.slice(), removed: [], basketId: "", compareId: "", snapshots: [],
+    };
+    setLists((prev) => [...prev, nl]);
+    setActiveId(nl.id);
+    loadListIntoWorking(nl);
+    setView("rank");
+  }, [loadListIntoWorking]);
+  useEffect(() => {
+    const tryTake = () => { if (!hydratedRef.current) return; const imp = takeWeeklyRanksImport(); if (imp) importList(imp); };
+    const onEvt = () => tryTake();
+    window.addEventListener(WEEKLY_RANKS_IMPORT_EVENT, onEvt);
+    // Poll briefly until hydration lands (server pref load is async).
+    const iv = window.setInterval(() => { if (hydratedRef.current) { tryTake(); window.clearInterval(iv); } }, 150);
+    return () => { window.removeEventListener(WEEKLY_RANKS_IMPORT_EVENT, onEvt); window.clearInterval(iv); };
+  }, [importList]);
 
   const switchList = (id: string) => {
     if (id === activeId) return;

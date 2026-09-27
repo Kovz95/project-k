@@ -56,6 +56,7 @@ const GlobalUniverseExplorer = lazy(() => import("@/pages/GlobalUniverseExplorer
 const Baskets = lazy(() => import("@/pages/Baskets"));
 const Ranking = lazy(() => import("@/pages/Ranking"));
 const WeeklyRanks = lazy(() => import("@/pages/WeeklyRanks"));
+const PairRank = lazy(() => import("@/pages/PairRank"));
 const Scatter = lazy(() => import("@/pages/Scatter"));
 const FactorBacktest = lazy(() => import("@/pages/FactorBacktest"));
 const RelativeStrength = lazy(() => import("@/pages/RelativeStrength"));
@@ -262,6 +263,7 @@ function NavBar() {
       group: [
         { path: "/ranking", label: "Ranking", icon: ListOrdered },
         { path: "/weekly-ranks", label: "Weekly Ranks", icon: Trophy },
+        { path: "/pair-rank", label: "Pair Rank", icon: GitCompareArrows },
         { path: "/scatter", label: "XY Scatter", icon: ScatterChart },
         { path: "/factor-backtest", label: "Factor Backtest", icon: TrendingUp },
         { path: "/relative-strength", label: "Relative Strength", icon: TrendingUp },
@@ -586,6 +588,7 @@ const PAGES = [
   { path: "/universe", label: "Universe" },
   { path: "/ranking", label: "Ranking" },
   { path: "/weekly-ranks", label: "Weekly Ranks" },
+  { path: "/pair-rank", label: "Pair Rank" },
   { path: "/scatter", label: "XY Scatter" },
   { path: "/factor-backtest", label: "Factor Backtest" },
   { path: "/relative-strength", label: "Relative Strength Engine" },
@@ -713,6 +716,7 @@ function AppShell() {
               <Route path="/baskets" component={Baskets} />
               <Route path="/ranking" component={Ranking} />
               <Route path="/weekly-ranks" component={WeeklyRanks} />
+              <Route path="/pair-rank" component={PairRank} />
               <Route path="/scatter" component={Scatter} />
               <Route path="/factor-backtest" component={FactorBacktest} />
               <Route path="/relative-strength" component={RelativeStrength} />

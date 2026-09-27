@@ -1,0 +1,924 @@
+// Pair Rank — force-rank the universe from the pair charts alone.
+//
+// Every unordered pair in scope (60 names → 1,770 pairs) is scored by a judge
+// ("what are you actually looking for?" — ride relative strength / fade the
+// extreme / catch the break / relative value / custom composite) into a signed
+// verdict s(A,B); the antisymmetric matrix is aggregated to a 1..N order; and
+// the non-transitive residual (cyclic triangles, pairs the order overrules) is
+// shown and clickable instead of hidden. Compute runs in Web Workers
+// (workers/pairRank.worker.ts, kernel lib/pairRank.ts); aggregation and the
+// triangle census run on the main thread (µs at N=60).
+// See docs/pair-rank-plan.md.
+import { useState, useMemo, useEffect, useRef, useCallback, Fragment } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { getTickers, getMetricSeries, type TickerMeta, type TimeValue } from "@/lib/dataService";
+import { useUniverse } from "@/lib/universeContext";
+import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
+import { usePersistedState } from "@/lib/persistedState";
+import { useRunResultsState } from "@/lib/runResultsState";
+import { createSweepPool } from "@/lib/sweepPool";
+import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
+import { PagePresets } from "@/components/PagePresets";
+import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
+import { navigateToPairs } from "@/lib/navigateToPairs";
+import { PairDetailCharts } from "@/pages/PairRatios";
+import type { ActiveIndicators } from "@/components/ChartPane";
+import { analyzeConviction, compareRankings } from "@/lib/convictionGraph";
+import { stashWeeklyRanksImport } from "@/lib/pairRankHandoff";
+import { catalogJudges, catalogJudgeCandidates, CATALOG_JUDGE_PREFIX } from "@/lib/pairRankCatalog";
+import {
+  JUDGES, JUDGE_PRESETS, getPreset, getJudge, buildPanel, pairCount, scorePairChunk, assembleMatrix, applyOverrides,
+  aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
+  type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
+} from "@/lib/pairRank";
+import { PairRankTriangle, type TrianglePair } from "@/components/pairRank/PairRankTriangle";
+import { PairRankMatrix } from "@/components/pairRank/PairRankMatrix";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Swords, Play, Square, Download, ExternalLink, X, AlertTriangle, Check, ChevronDown, ChevronRight, Trophy, Repeat, Trash2, Plus, Loader2, GitCompareArrows } from "lucide-react";
+
+// ─── Constants / types ──────────────────────────────────────────────────────
+
+const LEG_CAP = 120;
+const CFG_KEY = "reit-viz:pair-rank:config-v1";
+const LEGS_KEY = "reit-viz:pair-rank:legs-v1";
+const RESULTS_KEY = "reit-viz:pair-rank:results-v1";
+const OVERRIDES_KEY = "reit-viz:pair-rank:overrides";
+const SNAPSHOTS_KEY = "reit-viz:pair-rank:snapshots";
+const WR_LISTS_KEY = "reit-viz:weekly-ranks:lists";
+
+const BASIS_OPTIONS: { value: string; label: string }[] = [
+  { value: "close", label: "Price" },
+  { value: "P/FFO FY1", label: "P/FFO FY1" },
+  { value: "P/AFFO FY1", label: "P/AFFO FY1" },
+  { value: "P/E FY1", label: "P/E FY1" },
+  { value: "EV/EBITDA FY1", label: "EV/EBITDA FY1" },
+];
+
+type GroupLevel = "none" | "economy" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
+const GROUP_LEVELS: Array<{ value: GroupLevel; label: string }> = [
+  { value: "none", label: "No grouping" }, { value: "economy", label: "Economy" }, { value: "sector", label: "Sector" },
+  { value: "subsector", label: "Subsector" }, { value: "industryGroup", label: "Industry Group" }, { value: "industry", label: "Industry" }, { value: "subindustry", label: "Subindustry" },
+];
+
+interface PairRankConfig {
+  presetId: string;
+  customSpecs: JudgeSpec[];
+  aggregation: Aggregation;
+  tau: number;
+  confMin: number;
+  freq: Frequency;
+  basis: string;
+  minBars: number;
+  groupBy: GroupLevel;
+}
+const DEFAULT_CFG: PairRankConfig = {
+  presetId: "trend", customSpecs: JUDGE_PRESETS[0].specs, aggregation: "mean", tau: 0.1, confMin: 0.5, freq: "daily", basis: "close", minBars: 126, groupBy: "none",
+};
+
+interface RunResult {
+  legs: string[];
+  n: number;
+  s: number[];
+  conf: number[];
+  parts?: number[];
+  whys?: string[];
+  bars: number[];
+  specs: JudgeSpec[];
+  presetId: string;
+  presetLabel: string;
+  freq: Frequency;
+  basis: string;
+  minBars: number;
+  judgeHash: string;
+  scopeHash: string;
+  ranAt: string;
+  lastDate: string;
+  dateCount: number;
+  ms: number;
+  dropped: string[];
+}
+
+interface Snapshot { id: string; date: string; key: string; presetLabel: string; order: string[]; scores: number[]; }
+
+type Tab = "rank" | "matrix" | "logic" | "calls";
+
+const pairIndex = (n: number, i: number, j: number) => (i < j ? i * n - (i * (i + 1)) / 2 + (j - i - 1) : j * n - (j * (j + 1)) / 2 + (i - j - 1));
+const fmtS = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
+const todayStr = () => new Date().toISOString().slice(0, 10);
+const uniq = <T,>(a: T[]) => [...new Set(a)];
+
+// ─── Page ───────────────────────────────────────────────────────────────────
+
+export default function PairRank() {
+  // ── Scope ────────────────────────────────────────────────────────────────
+  const { universeTickers } = useUniverse();
+  const basketScope = useBasketScope("reit-viz:basket-scope:pair-rank");
+  const { data: tickersMetaAll } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers });
+  const metaMap = useMemo(() => new Map((tickersMetaAll ?? []).map((m) => [m.ticker, m])), [tickersMetaAll]);
+  const scopedMeta = useMemo(
+    () => (tickersMetaAll ?? []).filter((m) => (!universeTickers || universeTickers.has(m.ticker)) && basketScope.inScope(m.ticker)),
+    [tickersMetaAll, universeTickers, basketScope.members],
+  );
+  const { classFilters, setClassFilters, classOptions, filtered } = useTickerClassFilter(scopedMeta);
+  const [legEdits, setLegEdits] = usePersistedState<{ extras: string[]; removed: string[] }>(LEGS_KEY, { extras: [], removed: [] });
+  const [addText, setAddText] = useState("");
+  const legsAll = useMemo(() => {
+    const removed = new Set(legEdits.removed);
+    return uniq([...filtered.map((t) => t.ticker), ...legEdits.extras]).filter((t) => !removed.has(t)).sort();
+  }, [filtered, legEdits]);
+  const legs = useMemo(() => legsAll.slice(0, LEG_CAP), [legsAll]);
+  const truncated = legsAll.length - legs.length;
+
+  // ── Config ───────────────────────────────────────────────────────────────
+  const [cfg, setCfg] = usePersistedState<PairRankConfig>(CFG_KEY, DEFAULT_CFG);
+  const patch = (p: Partial<PairRankConfig>) => setCfg((prev) => ({ ...DEFAULT_CFG, ...prev, ...p }));
+  const preset = getPreset(cfg.presetId);
+  const activeSpecs: JudgeSpec[] = cfg.presetId === "custom" ? cfg.customSpecs : (preset?.specs ?? JUDGE_PRESETS[0].specs);
+  const presetLabel = cfg.presetId === "custom" ? "Custom composite" : (preset?.label ?? "");
+  const [showJudgeEditor, setShowJudgeEditor] = useState(false);
+  const choosePreset = (id: string) => {
+    const p = getPreset(id);
+    if (!p) { patch({ presetId: "custom", customSpecs: activeSpecs.map((s) => ({ ...s, params: { ...(s.params ?? {}) } })) }); setShowJudgeEditor(true); return; }
+    patch({ presetId: id, tau: p.tau, confMin: p.confMin, basis: p.basis === "multiple" ? (cfg.basis === "close" ? "P/FFO FY1" : cfg.basis) : "close" });
+  };
+  const currentJudgeHash = judgeHash(activeSpecs, cfg.freq, cfg.basis, cfg.minBars);
+  const currentScopeHash = scopeHash(legs);
+
+  // ── Results (never through usePersistedState — see lib/runResultsState) ──
+  const { results, setResults, persistResults } = useRunResultsState<RunResult>(RESULTS_KEY, (rows) =>
+    rows.map((r) => (r.n > 90 ? { ...r, parts: undefined, whys: undefined } : r)),
+  );
+  const result: RunResult | null = results[0] ?? null;
+  const closesRef = useRef<Map<string, TimeValue[]>>(new Map());
+  const [closesVersion, setClosesVersion] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<{ phase: "load" | "score"; done: number; total: number } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const cancelRef = useRef(false);
+
+  const stale = !!result && (result.judgeHash !== currentJudgeHash || result.scopeHash !== currentScopeHash);
+
+  // ── Overrides (server-synced, keyed by scope+judge) ──────────────────────
+  const [overridesAll, setOverridesAll] = useState<Record<string, Override[]>>({});
+  const ovHydrated = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    void loadServerPref<Record<string, Override[]>>(OVERRIDES_KEY).then((v) => { if (!cancelled) { if (v && typeof v === "object") setOverridesAll(v); ovHydrated.current = true; } });
+    return () => { cancelled = true; };
+  }, []);
+  useEffect(() => { if (ovHydrated.current) saveServerPref(OVERRIDES_KEY, overridesAll); }, [overridesAll]);
+  const resultKey = result ? `${result.scopeHash}:${result.judgeHash}` : "";
+  const overrides = useMemo(() => (result ? overridesAll[resultKey] ?? [] : []), [overridesAll, resultKey, result]);
+  const setOverride = (a: string, b: string, dir: 1 | -1) =>
+    setOverridesAll((prev) => ({ ...prev, [resultKey]: [...(prev[resultKey] ?? []).filter((o) => !((o.a === a && o.b === b) || (o.a === b && o.b === a))), { a, b, dir }] }));
+  const removeOverride = (a: string, b: string) =>
+    setOverridesAll((prev) => ({ ...prev, [resultKey]: (prev[resultKey] ?? []).filter((o) => !((o.a === a && o.b === b) || (o.a === b && o.b === a))) }));
+
+  // ── Snapshots (server-synced; one per day per scope+judge) ───────────────
+  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
+  const snapHydrated = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    void loadServerPref<Snapshot[]>(SNAPSHOTS_KEY).then((v) => { if (!cancelled) { if (Array.isArray(v)) setSnapshots(v); snapHydrated.current = true; } });
+    return () => { cancelled = true; };
+  }, []);
+  useEffect(() => { if (snapHydrated.current) saveServerPref(SNAPSHOTS_KEY, snapshots); }, [snapshots]);
+  const [compareId, setCompareId] = useState("");
+  const [compareWr, setCompareWr] = useState("");
+
+  // ── Derived: matrix → order → stats → residual ───────────────────────────
+  const matrix: VerdictMatrix | null = useMemo(() => {
+    if (!result) return null;
+    const raw: VerdictMatrix = { n: result.n, s: Float32Array.from(result.s), conf: Float32Array.from(result.conf) };
+    return applyOverrides(raw, result.legs, overrides);
+  }, [result, overrides]);
+  const derived = useMemo(() => {
+    if (!result || !matrix) return null;
+    const scores = aggregate(matrix, cfg.aggregation, cfg.tau, cfg.confMin);
+    const order = orderByScore(scores, result.legs);
+    const stats = nameStats(matrix, order, cfg.tau, cfg.confMin, scores);
+    const census = triangleCensus(matrix, cfg.tau, cfg.confMin, 300);
+    const conflicts = orderConflicts(matrix, order, cfg.tau, cfg.confMin, 500);
+    const calls = strongestCalls(matrix, cfg.tau, cfg.confMin, 400);
+    const rank = new Array<number>(result.n); order.forEach((idx, r) => { rank[idx] = r + 1; });
+    let neutralPairs = 0, decidedPairs = 0;
+    for (let i = 0; i < result.n; i++) for (let j = i + 1; j < result.n; j++) { if (matrix.conf[i * result.n + j] >= cfg.confMin && Math.abs(matrix.s[i * result.n + j]) >= cfg.tau) decidedPairs++; else neutralPairs++; }
+    return { scores, order, stats, census, conflicts, calls, rank, neutralPairs, decidedPairs };
+  }, [result, matrix, cfg.aggregation, cfg.tau, cfg.confMin]);
+
+  // Snapshot comparison: prior snapshot with the same key (or a chosen one).
+  const mySnaps = useMemo(() => (result ? snapshots.filter((s) => s.key === resultKey).sort((a, b) => a.date.localeCompare(b.date)) : []), [snapshots, resultKey, result]);
+  const compareSnap = useMemo(() => {
+    if (!result) return null;
+    if (compareId) return mySnaps.find((s) => s.id === compareId) ?? null;
+    const prior = mySnaps.filter((s) => s.date < result.ranAt.slice(0, 10));
+    return prior.length ? prior[prior.length - 1] : null;
+  }, [mySnaps, compareId, result]);
+  const priorRank = useMemo(() => { const m = new Map<string, number>(); compareSnap?.order.forEach((t, i) => m.set(t, i + 1)); return m; }, [compareSnap]);
+
+  // Weekly Ranks lists (read-only, for the compare panel).
+  const [wrLists, setWrLists] = useState<Array<{ id: string; name: string; order: string[] }>>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void loadServerPref<{ activeId: string; lists: Array<{ id: string; name: string; order: string[] }> }>(WR_LISTS_KEY).then((v) => {
+      if (!cancelled && v && Array.isArray(v.lists)) setWrLists(v.lists.map((l) => ({ id: l.id, name: l.name, order: l.order ?? [] })));
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  // ── Run ──────────────────────────────────────────────────────────────────
+  const loadCloses = useCallback(async (syms: string[], basis: string, onProgress: (done: number) => void) => {
+    const map = new Map<string, TimeValue[]>();
+    let idx = 0, done = 0;
+    const worker = async () => {
+      for (;;) {
+        const i = idx++;
+        if (i >= syms.length) return;
+        const leg = syms[i];
+        const cached = closesRef.current.get(leg);
+        if (cached && basis === (closesRef.current as any).__basis) { map.set(leg, cached); }
+        else {
+          try { map.set(leg, (await getMetricSeries(leg, basis)).filter((p) => Number.isFinite(p.value) && p.value > 0)); } catch { /* skip leg */ }
+        }
+        done++; onProgress(done);
+      }
+    };
+    await Promise.all(Array.from({ length: 8 }, worker));
+    (map as any).__basis = basis;
+    return map;
+  }, []);
+
+  const run = useCallback(async () => {
+    if (legs.length < 3) { setNote("Need at least 3 legs in scope."); return; }
+    setBusy(true); cancelRef.current = false; setNote(null);
+    const t0 = performance.now();
+    try {
+      setProgress({ phase: "load", done: 0, total: legs.length });
+      const closes = await loadCloses(legs, cfg.basis, (done) => setProgress({ phase: "load", done, total: legs.length }));
+      if (cancelRef.current) { setNote("Cancelled."); return; }
+      const usable = legs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
+      const dropped = legs.filter((l) => !usable.includes(l));
+      if (usable.length < 3) throw new Error(`Only ${usable.length} leg(s) have ≥${cfg.minBars} bars of "${cfg.basis}". Pick another basis or lower Min bars.`);
+      const panel = buildPanel(usable, closes);
+      const n = usable.length; const P = pairCount(n);
+      const specs = activeSpecs;
+      const extra = specs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
+      const pool = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
+      const chunkCount = Math.max(1, Math.min(P, pool.size * 3));
+      const per = Math.ceil(P / chunkCount);
+      const chunks: ChunkResult[] = [];
+      let next = 0, done = 0;
+      setProgress({ phase: "score", done: 0, total: P });
+      const lane = async () => {
+        while (!cancelRef.current) {
+          const start = next; next += per;
+          if (start >= P) return;
+          const end = Math.min(P, start + per);
+          const payload: ChunkPayload = { dates: panel.dates, series: panel.series, specs, start, end, n, minBars: cfg.minBars, freq: cfg.freq };
+          const r = await pool.run<ChunkResult>({ type: "run", payload }, async () => scorePairChunk(payload, extra));
+          if (r) chunks.push(r);
+          done += end - start;
+          setProgress({ phase: "score", done, total: P });
+        }
+      };
+      await Promise.all(Array.from({ length: pool.size }, lane));
+      pool.terminate();
+      if (cancelRef.current) { setNote("Cancelled."); return; }
+      const m = assembleMatrix(n, chunks);
+      const parts = new Float32Array(P * specs.length), whys: string[] = new Array(P).fill(""), bars = new Int32Array(P);
+      for (const ch of chunks) { parts.set(ch.parts, ch.start * specs.length); bars.set(ch.bars, ch.start); ch.whys.forEach((w, k) => { whys[ch.start + k] = w; }); }
+      const res: RunResult = {
+        legs: usable, n, s: Array.from(m.s), conf: Array.from(m.conf), parts: Array.from(parts), whys, bars: Array.from(bars),
+        specs, presetId: cfg.presetId, presetLabel, freq: cfg.freq, basis: cfg.basis, minBars: cfg.minBars,
+        judgeHash: judgeHash(specs, cfg.freq, cfg.basis, cfg.minBars), scopeHash: scopeHash(legs),
+        ranAt: new Date().toISOString(), lastDate: panel.dates[panel.dates.length - 1] ?? "", dateCount: panel.dates.length,
+        ms: Math.round(performance.now() - t0), dropped,
+      };
+      closesRef.current = closes; setClosesVersion((v) => v + 1);
+      setResults([res]); persistResults([res]);
+      // Daily snapshot (replace same-day entry for this scope+judge).
+      const key = `${res.scopeHash}:${res.judgeHash}`;
+      const scores0 = aggregate(m, cfg.aggregation, cfg.tau, cfg.confMin);
+      const order0 = orderByScore(scores0, usable).map((i) => usable[i]);
+      const snap: Snapshot = { id: `ps-${Date.now().toString(36)}`, date: todayStr(), key, presetLabel, order: order0, scores: order0.map((t) => scores0[usable.indexOf(t)]) };
+      setSnapshots((prev) => {
+        const others = prev.filter((s) => !(s.key === key && s.date === snap.date));
+        const mine = [...others.filter((s) => s.key === key), snap].sort((a, b) => a.date.localeCompare(b.date)).slice(-90);
+        return [...others.filter((s) => s.key !== key), ...mine];
+      });
+      setCompareId("");
+      if (dropped.length) setNote(`${dropped.length} leg(s) dropped for insufficient "${cfg.basis}" history: ${dropped.slice(0, 8).join(", ")}${dropped.length > 8 ? "…" : ""}`);
+    } catch (e: any) {
+      setNote(e?.message ?? String(e));
+    } finally {
+      setBusy(false); setProgress(null);
+    }
+  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, setResults, persistResults]);
+
+  const cancel = () => { cancelRef.current = true; };
+
+  // ── Pair detail overlay ──────────────────────────────────────────────────
+  const [detail, setDetail] = useState<{ a: string; b: string } | null>(null);
+  const [detailIndicators, setDetailIndicators] = usePersistedState<Record<string, ActiveIndicators>>("reit-viz:pair-rank:detail-indicators", {});
+  const ensureCloses = useCallback(async (syms: string[]) => {
+    const missing = syms.filter((s) => !closesRef.current.has(s));
+    if (!missing.length) return;
+    const basis = result?.basis ?? cfg.basis;
+    await Promise.all(missing.map(async (s) => { try { closesRef.current.set(s, (await getMetricSeries(s, basis)).filter((p) => Number.isFinite(p.value) && p.value > 0)); } catch { /* skip */ } }));
+    setClosesVersion((v) => v + 1);
+  }, [result?.basis, cfg.basis]);
+  useEffect(() => { if (detail) void ensureCloses([detail.a, detail.b]); }, [detail, ensureCloses]);
+  const detailData = useMemo(() => {
+    if (!detail) return null;
+    const ca = closesRef.current.get(detail.a), cb = closesRef.current.get(detail.b);
+    if (!ca || !cb) return null;
+    const bmap = new Map(cb.map((p) => [p.time, p.value]));
+    const ratio: TimeValue[] = [];
+    for (const p of ca) { const bv = bmap.get(p.time); if (bv && bv > 0) ratio.push({ time: p.time, value: p.value / bv }); }
+    const n = ratio.length; const pre = new Float64Array(n + 1), pre2 = new Float64Array(n + 1);
+    for (let i = 0; i < n; i++) { pre[i + 1] = pre[i] + ratio[i].value; pre2[i + 1] = pre2[i] + ratio[i].value ** 2; }
+    const z = ratio.map((pt, i) => {
+      const cnt = i + 1; if (cnt < 60) return { time: pt.time, value: null as number | null };
+      const mean = pre[i + 1] / cnt; const v = Math.max(0, (pre2[i + 1] - cnt * mean * mean) / (cnt - 1)); const sd = Math.sqrt(v);
+      return { time: pt.time, value: sd > 0 ? (pt.value - mean) / sd : null };
+    });
+    return { ratio, z };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail, closesVersion]);
+  const detailVerdict = useMemo(() => {
+    if (!detail || !result || !matrix) return null;
+    const i = result.legs.indexOf(detail.a), j = result.legs.indexOf(detail.b);
+    if (i < 0 || j < 0) return null;
+    const p = pairIndex(result.n, i, j);
+    const why = result.whys?.[p] ?? "(re-run to see the judge breakdown)";
+    const parts = result.parts ? result.specs.map((sp, k) => ({ spec: sp, v: (i < j ? 1 : -1) * result.parts![p * result.specs.length + k] })) : [];
+    return { s: matrix.s[i * result.n + j], conf: matrix.conf[i * result.n + j], rawS: result.s[i * result.n + j], why, parts, bars: result.bars[p], i, j };
+  }, [detail, result, matrix]);
+
+  // ── Triangle inspector selection ─────────────────────────────────────────
+  const [triSel, setTriSel] = useState<number | null>(null);
+  const triPairs: TrianglePair[] | null = useMemo(() => {
+    if (!result || !matrix || !derived || triSel === null) return null;
+    const t = derived.census.top[triSel]; if (!t) return null;
+    const mk = (top: number, bottom: number): TrianglePair => {
+      const p = pairIndex(result.n, top, bottom);
+      return { top: result.legs[top], bottom: result.legs[bottom], s: matrix.s[top * result.n + bottom], conf: matrix.conf[top * result.n + bottom], why: result.whys?.[p] ?? "" };
+    };
+    return [mk(t.a, t.b), mk(t.b, t.c), mk(t.c, t.a)];
+  }, [result, matrix, derived, triSel]);
+  useEffect(() => { if (triPairs) void ensureCloses(triPairs.flatMap((p) => [p.top, p.bottom])); }, [triPairs, ensureCloses]);
+  useEffect(() => { setTriSel(null); }, [result?.ranAt]);
+
+  // ── Ranking table ────────────────────────────────────────────────────────
+  const [tab, setTab] = useState<Tab>("rank");
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const sort = useTableSort<any>("", "asc", "desc", "pair-rank");
+  const grpCollapse = useCollapsedGroups("reit-viz:pair-rank:collapsed-v1");
+  const rows = useMemo(() => {
+    if (!result || !derived) return [];
+    return derived.order.map((idx, r) => {
+      const st = derived.stats[idx]; const t = result.legs[idx]; const meta = metaMap.get(t);
+      const prior = priorRank.get(t) ?? null;
+      return {
+        idx, ticker: t, rank: r + 1, name: meta?.name ?? "", group: cfg.groupBy === "none" ? "" : ((meta as any)?.[cfg.groupBy] || "— unclassified —"),
+        score: st.score, wins: st.wins, losses: st.losses, neutral: st.neutral, margin: st.avgMargin, agree: st.agreement,
+        best: st.bestPair, worst: st.worstPair, prior, delta: prior === null ? null : prior - (r + 1),
+      };
+    });
+  }, [result, derived, metaMap, priorRank, cfg.groupBy]);
+  const sortedRows = useMemo(() => sort.sortKey ? sort.apply(rows, (row, key) => {
+    switch (key) {
+      case "ticker": case "name": case "group": return row[key];
+      case "best": return row.best === null ? null : result!.legs[row.best];
+      case "worst": return row.worst === null ? null : result!.legs[row.worst];
+      default: return row[key] as number | null;
+    }
+  }) : rows, [rows, sort, result]);
+  const groups = useMemo(() => {
+    if (cfg.groupBy === "none") return null;
+    const m = new Map<string, typeof sortedRows>();
+    for (const r of sortedRows) { const arr = m.get(r.group) ?? []; arr.push(r); m.set(r.group, arr); }
+    return [...m.entries()].map(([label, members]) => ({ label, members, best: Math.min(...members.map((x) => x.rank)), avg: members.reduce((s, x) => s + x.rank, 0) / members.length }))
+      .sort((a, b) => a.avg - b.avg);
+  }, [sortedRows, cfg.groupBy]);
+
+  // ── Calls / hand-off ─────────────────────────────────────────────────────
+  const [callMin, setCallMin] = useState(0.3);
+  const [callMax, setCallMax] = useState(60);
+  const callRows = useMemo(() => (derived ? derived.calls.filter((c) => c.s >= callMin).slice(0, callMax) : []), [derived, callMin, callMax]);
+  const sendToWeeklyRanks = () => {
+    if (!result || !derived) return;
+    const order = derived.order.map((i) => result.legs[i]);
+    const pins: Array<[string, string]> = []; let skipped = 0;
+    for (const c of callRows) {
+      const cand: Array<[string, string]> = [...pins, [result.legs[c.i], result.legs[c.j]]];
+      if (analyzeConviction({ order, pins: cand }).hasContradiction) { skipped++; continue; }
+      pins.push([result.legs[c.i], result.legs[c.j]]);
+    }
+    stashWeeklyRanksImport({ name: `Pair Rank · ${result.presetLabel} · ${todayStr()}`, legs: result.legs, order, pins });
+    if (skipped) setNote(`${skipped} call(s) skipped because they would contradict earlier ones.`);
+  };
+  const wrCompare = useMemo(() => {
+    if (!result || !derived || !compareWr) return null;
+    const l = wrLists.find((x) => x.id === compareWr); if (!l) return null;
+    return compareRankings(derived.order.map((i) => result.legs[i]), l.order);
+  }, [result, derived, compareWr, wrLists]);
+
+  const exportCsv = () => {
+    if (!result) return;
+    const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta"];
+    const lines = rows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree.toFixed(3), r.prior ?? "", r.delta ?? ""].join(","));
+    const blob = new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `pair_rank_${todayStr()}.csv`; a.click();
+  };
+
+  // ── Judge editor helpers ─────────────────────────────────────────────────
+  const allJudgeDefs = useMemo(() => [...JUDGES, ...Object.values(catalogJudges())], []);
+  const updateSpec = (k: number, p: Partial<JudgeSpec>) => patch({ presetId: "custom", customSpecs: activeSpecs.map((s, i) => (i === k ? { ...s, ...p } : s)) });
+  const removeSpec = (k: number) => patch({ presetId: "custom", customSpecs: activeSpecs.filter((_, i) => i !== k) });
+  const addSpec = (id: string) => patch({ presetId: "custom", customSpecs: [...activeSpecs, { id, weight: 1, sign: 1 }] });
+
+  const addTicker = () => {
+    const t = addText.trim().toUpperCase(); if (!t) return;
+    setLegEdits((prev) => ({ extras: uniq([...prev.extras, t]), removed: prev.removed.filter((x) => x !== t) }));
+    setAddText("");
+  };
+  const removeLeg = (t: string) => setLegEdits((prev) => ({ extras: prev.extras.filter((x) => x !== t), removed: uniq([...prev.removed, t]) }));
+
+  const P = pairCount(legs.length);
+
+  // ─── Render ──────────────────────────────────────────────────────────────
+  return (
+    <div className="flex flex-col h-full bg-background overflow-hidden" data-testid="prk-root">
+      {/* Toolbar */}
+      <div className="flex items-center gap-2 px-3 py-2 border-b border-border bg-card/50 flex-wrap flex-shrink-0">
+        <span className="text-sm font-bold flex items-center gap-1.5"><Swords className="w-4 h-4 text-primary" /> Pair Rank</span>
+        <BasketScopeSelect scope={basketScope} />
+        <div className="flex items-center gap-1">
+          <Input value={addText} onChange={(e) => setAddText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addTicker(); }}
+            placeholder="Add leg…" className="h-7 w-24 text-xs" data-testid="prk-add-input" />
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={addTicker} data-testid="prk-add-btn">Add</Button>
+        </div>
+        <span className="text-[11px] text-muted-foreground" data-testid="prk-scope-count">
+          <b className="text-foreground">{legs.length}</b> legs → <b className="text-foreground">{P.toLocaleString()}</b> pairs
+          {truncated > 0 && <span className="text-amber-400"> · {truncated} over the {LEG_CAP}-leg cap dropped</span>}
+        </span>
+        <div className="h-5 w-px bg-border mx-0.5" />
+        <div className="inline-flex rounded border border-border overflow-hidden h-7" title="Compute frequency">
+          {(["daily", "weekly"] as Frequency[]).map((f) => (
+            <button key={f} onClick={() => patch({ freq: f })} data-testid={`prk-freq-${f}`}
+              className={`px-2 text-xs ${f === "weekly" ? "border-l border-border" : ""} ${cfg.freq === f ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{f === "daily" ? "D" : "W"}</button>
+          ))}
+        </div>
+        <label className="text-[11px] text-muted-foreground flex items-center gap-1">basis
+          <select value={cfg.basis} onChange={(e) => patch({ basis: e.target.value })} className="h-7 bg-background border border-border rounded px-1 text-xs" data-testid="prk-basis">
+            {BASIS_OPTIONS.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
+          </select>
+        </label>
+        <label className="text-[11px] text-muted-foreground flex items-center gap-1">looking for
+          <select value={cfg.presetId} onChange={(e) => choosePreset(e.target.value)} className="h-7 bg-background border border-border rounded px-1 text-xs max-w-[190px]" data-testid="prk-preset">
+            {JUDGE_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            <option value="custom">Custom composite…</option>
+          </select>
+        </label>
+        <Button size="sm" variant={showJudgeEditor ? "default" : "outline"} className="h-7 px-2 text-xs" onClick={() => setShowJudgeEditor((v) => !v)} data-testid="prk-judge-editor-toggle">Judges ({activeSpecs.length})</Button>
+        <label className="text-[11px] text-muted-foreground flex items-center gap-1">aggregate
+          <select value={cfg.aggregation} onChange={(e) => patch({ aggregation: e.target.value as Aggregation })} className="h-7 bg-background border border-border rounded px-1 text-xs" data-testid="prk-aggregation">
+            <option value="mean">Mean margin</option>
+            <option value="copeland">Copeland (W−L)</option>
+            <option value="bt">Bradley–Terry</option>
+          </select>
+        </label>
+        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="Neutral band: |s| below this is no opinion">τ
+          <Input type="number" step="0.05" min={0} max={1} value={cfg.tau} onChange={(e) => patch({ tau: Math.max(0, Math.min(1, +e.target.value || 0)) })} className="h-7 w-16 text-xs" data-testid="prk-tau" />
+        </label>
+        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="Confidence floor: pairs below are neutral">conf≥
+          <Input type="number" step="0.05" min={0} max={1} value={cfg.confMin} onChange={(e) => patch({ confMin: Math.max(0, Math.min(1, +e.target.value || 0)) })} className="h-7 w-16 text-xs" data-testid="prk-confmin" />
+        </label>
+        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="Minimum aligned bars per pair">min bars
+          <Input type="number" step="21" min={30} value={cfg.minBars} onChange={(e) => patch({ minBars: Math.max(30, +e.target.value || 126) })} className="h-7 w-16 text-xs" data-testid="prk-minbars" />
+        </label>
+        {busy ? (
+          <Button size="sm" variant="destructive" className="h-7 px-2 text-xs gap-1" onClick={cancel} data-testid="prk-cancel"><Square className="w-3 h-3" /> Cancel {progress ? `(${progress.phase === "load" ? "loading" : "scoring"} ${progress.done}/${progress.total})` : ""}</Button>
+        ) : (
+          <Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void run()} disabled={legs.length < 3} data-testid="prk-run"><Play className="w-3 h-3" /> Run</Button>
+        )}
+        <div className="ml-auto flex items-center gap-1">
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={exportCsv} disabled={!result} data-testid="prk-export"><Download className="w-3 h-3" />CSV</Button>
+          <PagePresets
+            storageKey="reit-viz:pair-rank:presets"
+            label="Presets"
+            testIdPrefix="prk-presets"
+            capture={() => ({ cfg, legEdits })}
+            apply={(c: any) => { if (c?.cfg) setCfg({ ...DEFAULT_CFG, ...c.cfg }); if (c?.legEdits) setLegEdits({ extras: c.legEdits.extras ?? [], removed: c.legEdits.removed ?? [] }); }}
+          />
+        </div>
+      </div>
+
+      {/* Class filter chips */}
+      <ClassFilterRow filters={classFilters} onChange={setClassFilters} options={classOptions} testIdPrefix="prk" />
+
+      {/* Judge editor */}
+      {showJudgeEditor && (
+        <div className="px-3 py-2 border-b border-border bg-card/40 text-xs space-y-1.5 flex-shrink-0" data-testid="prk-judge-editor">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="font-semibold">{presetLabel}</span>
+            {preset && <span className="text-muted-foreground">{preset.question}</span>}
+            {cfg.presetId !== "custom" && <span className="text-[10px] text-muted-foreground">(editing any row makes this a Custom composite)</span>}
+            <select value="" onChange={(e) => { if (e.target.value) addSpec(e.target.value); }} className="h-6 bg-background border border-border rounded px-1 text-[11px] ml-auto" data-testid="prk-judge-add">
+              <option value="">+ add judge…</option>
+              <optgroup label="Built-in">{JUDGES.map((j) => <option key={j.id} value={j.id}>{j.label}</option>)}</optgroup>
+              <optgroup label="Screener catalog (on the ratio)">{catalogJudgeCandidates().map((s) => <option key={s.id} value={CATALOG_JUDGE_PREFIX + s.id}>{s.label}</option>)}</optgroup>
+            </select>
+          </div>
+          <table className="text-[11px]">
+            <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Judge</th><th className="text-left pr-3">Reads</th><th className="pr-3">Weight</th><th className="pr-3">Sign</th><th className="text-left pr-3">Params</th><th /></tr></thead>
+            <tbody>
+              {activeSpecs.map((sp, k) => {
+                const def = getJudge(sp.id, allJudgeDefs.reduce((acc, d) => { acc[d.id] = d; return acc; }, {} as Record<string, any>));
+                const params = { ...(def?.defaults ?? {}), ...(sp.params ?? {}) };
+                return (
+                  <tr key={k} className="border-t border-border/40" data-testid={`prk-judge-row-${k}`}>
+                    <td className="pr-3 py-0.5 font-medium">{def?.label ?? sp.id}</td>
+                    <td className="pr-3 text-muted-foreground max-w-[380px]">{def?.describe ?? ""}</td>
+                    <td className="pr-3"><Input type="number" step="0.25" min={0} value={sp.weight} onChange={(e) => updateSpec(k, { weight: Math.max(0, +e.target.value || 0) })} className="h-6 w-16 text-[11px]" /></td>
+                    <td className="pr-3">
+                      <button onClick={() => updateSpec(k, { sign: sp.sign === 1 ? -1 : 1 })} className={`h-6 px-2 rounded border border-border ${sp.sign === 1 ? "text-emerald-400" : "text-rose-400"}`} title="Flip: − fades the judge's natural reading" data-testid={`prk-judge-sign-${k}`}>{sp.sign === 1 ? "+ ride" : "− fade"}</button>
+                    </td>
+                    <td className="pr-3">
+                      <div className="flex gap-1 flex-wrap">
+                        {Object.keys(def?.defaults ?? {}).map((pk) => (
+                          <label key={pk} className="flex items-center gap-0.5 text-muted-foreground">{pk}
+                            <Input type="number" step="any" value={params[pk]} onChange={(e) => updateSpec(k, { params: { ...(sp.params ?? {}), [pk]: +e.target.value } })} className="h-6 w-16 text-[11px]" />
+                          </label>
+                        ))}
+                      </div>
+                    </td>
+                    <td><button onClick={() => removeSpec(k)} className="text-muted-foreground hover:text-destructive" title="Remove"><Trash2 className="w-3 h-3" /></button></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Status line */}
+      {(note || stale || result) && (
+        <div className="flex items-center gap-3 px-3 py-1 border-b border-border text-[11px] flex-wrap flex-shrink-0">
+          {result && derived && (
+            <>
+              <span className="text-muted-foreground" data-testid="prk-run-meta">
+                <b className="text-foreground">{result.presetLabel}</b> · {result.freq === "daily" ? "D" : "W"} · {result.basis === "close" ? "price" : result.basis} · {result.n} names / {pairCount(result.n).toLocaleString()} pairs · data to {result.lastDate} · ran {new Date(result.ranAt).toLocaleString()} in {(result.ms / 1000).toFixed(1)}s
+              </span>
+              <span className={derived.census.consistency >= 0.9 ? "text-emerald-400" : derived.census.consistency >= 0.75 ? "text-amber-400" : "text-rose-400"} data-testid="prk-consistency" title="1 − cyclic/decided triangles (Kendall's coefficient of consistency)">
+                consistency <b>{(derived.census.consistency * 100).toFixed(1)}%</b> ({derived.census.cyclic.toLocaleString()} cyclic / {derived.census.decided.toLocaleString()} decided triangles)
+              </span>
+              <span className="text-muted-foreground">{derived.decidedPairs.toLocaleString()} decided · {derived.neutralPairs.toLocaleString()} neutral pairs · {derived.conflicts.length} overruled · {overrides.length} override{overrides.length === 1 ? "" : "s"}</span>
+              {compareSnap && <span className="text-muted-foreground">Δ vs {compareSnap.date}</span>}
+            </>
+          )}
+          {stale && <span className="text-amber-400 flex items-center gap-1" data-testid="prk-stale"><AlertTriangle className="w-3 h-3" /> scope or judge changed since this run — Run again to refresh</span>}
+          {note && <span className="text-amber-300" data-testid="prk-note">{note}</span>}
+        </div>
+      )}
+
+      {/* Tabs */}
+      <div className="flex items-center gap-1 px-3 py-1 border-b border-border flex-shrink-0">
+        {([["rank", "Ranking"], ["matrix", "Pair Matrix"], ["logic", "Logic Check"], ["calls", "Calls"]] as [Tab, string][]).map(([t, label]) => (
+          <button key={t} onClick={() => setTab(t)} data-testid={`prk-tab-${t}`}
+            className={`px-2.5 h-6 rounded text-xs ${tab === t ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}>
+            {label}{t === "logic" && derived && derived.census.cyclic > 0 ? ` (${derived.census.cyclic})` : ""}
+          </button>
+        ))}
+        {tab === "rank" && (
+          <div className="ml-auto flex items-center gap-2 text-[11px] text-muted-foreground">
+            group by
+            <select value={cfg.groupBy} onChange={(e) => patch({ groupBy: e.target.value as GroupLevel })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-groupby">
+              {GROUP_LEVELS.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
+            </select>
+            {groups && groups.length > 0 && (
+              <button onClick={() => grpCollapse.toggleAll(groups.map((g) => g.label))} className="h-6 px-2 rounded border border-border hover:text-foreground" data-testid="prk-collapse-all">
+                {grpCollapse.allCollapsed(groups.map((g) => g.label)) ? "Expand all" : "Collapse all"}
+              </button>
+            )}
+            {mySnaps.length > 1 && (
+              <label className="flex items-center gap-1">Δ vs
+                <select value={compareId} onChange={(e) => setCompareId(e.target.value)} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-compare-snap">
+                  <option value="">previous day</option>
+                  {mySnaps.slice().reverse().map((s) => <option key={s.id} value={s.id}>{s.date}</option>)}
+                </select>
+              </label>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto" data-testid="prk-body">
+        {!result && !busy && (
+          <div className="p-6 max-w-4xl mx-auto space-y-4" data-testid="prk-empty">
+            <div className="text-base font-semibold">What makes a pair “good” for you?</div>
+            <div className="text-xs text-muted-foreground">Pair Rank scores every A/B chart in scope with the judge you pick, then folds {P.toLocaleString()} pair verdicts into one 1..{legs.length} ranking — and shows you where the pair logic doesn't add up.</div>
+            <div className="grid grid-cols-2 gap-3">
+              {JUDGE_PRESETS.map((p) => (
+                <button key={p.id} onClick={() => choosePreset(p.id)} data-testid={`prk-card-${p.id}`}
+                  className={`text-left border rounded p-3 hover:bg-card ${cfg.presetId === p.id ? "border-primary bg-card" : "border-border"}`}>
+                  <div className="text-sm font-semibold">{p.label}</div>
+                  <div className="text-[11px] text-muted-foreground mt-1">{p.question}</div>
+                  <div className="text-[10px] text-muted-foreground mt-1">{p.specs.map((s) => getJudge(s.id)?.label).filter(Boolean).join(" · ")}</div>
+                </button>
+              ))}
+              <button onClick={() => choosePreset("custom")} className={`text-left border rounded p-3 hover:bg-card ${cfg.presetId === "custom" ? "border-primary bg-card" : "border-border"}`} data-testid="prk-card-custom">
+                <div className="text-sm font-semibold">Custom composite</div>
+                <div className="text-[11px] text-muted-foreground mt-1">Pick any judges, set weight and sign — like Ranking → Weights. Includes the Screener catalog signals run on the ratio.</div>
+              </button>
+            </div>
+            <Button onClick={() => void run()} disabled={legs.length < 3} className="gap-1" data-testid="prk-run-empty"><Play className="w-3.5 h-3.5" /> Run on {legs.length} legs ({P.toLocaleString()} pairs)</Button>
+            {legs.length < 3 && <div className="text-xs text-amber-400">Pick a basket or widen the universe — need at least 3 legs.</div>}
+          </div>
+        )}
+        {busy && !result && (
+          <div className="flex items-center justify-center h-40 text-sm text-muted-foreground gap-2"><Loader2 className="w-4 h-4 animate-spin" /> {progress ? `${progress.phase === "load" ? "Loading legs" : "Scoring pairs"} ${progress.done}/${progress.total}` : "Starting…"}</div>
+        )}
+
+        {result && derived && matrix && tab === "rank" && (
+          <table className="w-full text-xs border-collapse" data-testid="prk-rank-table">
+            <thead className="sticky top-0 bg-card z-10 text-[10px] text-muted-foreground">
+              <tr className="border-b border-border">
+                <th className="w-8 py-1 pr-1"><SortHeader label="#" columnKey="rank" sort={sort} align="right" /></th>
+                <th className="w-10 py-1 pr-1"><SortHeader label="Δ" columnKey="delta" sort={sort} align="right" title="Rank change vs the comparison snapshot (+ = moved up)" /></th>
+                <th className="w-6" />
+                <th className="text-left py-1"><SortHeader label="Ticker" columnKey="ticker" sort={sort} /></th>
+                <th className="text-left py-1"><SortHeader label="Name" columnKey="name" sort={sort} /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="Score" columnKey="score" sort={sort} align="right" title={cfg.aggregation === "mean" ? "Confidence-weighted mean margin over decided pairs" : cfg.aggregation === "copeland" ? "(wins − losses) / (n − 1)" : "Bradley–Terry log-strength"} /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="W" columnKey="wins" sort={sort} align="right" /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="L" columnKey="losses" sort={sort} align="right" /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="N" columnKey="neutral" sort={sort} align="right" title="Neutral pairs (|s| < τ or conf below floor)" /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="Avg margin" columnKey="margin" sort={sort} align="right" /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="Agree%" columnKey="agree" sort={sort} align="right" title="Share of this name's decided pairs whose chart agrees with the final order" /></th>
+                <th className="text-left py-1 pl-2"><SortHeader label="Best pair" columnKey="best" sort={sort} /></th>
+                <th className="text-left py-1 pl-2"><SortHeader label="Worst pair" columnKey="worst" sort={sort} /></th>
+                <th className="w-6" />
+              </tr>
+            </thead>
+            <tbody>
+              {(groups ?? [{ label: "", members: sortedRows, best: 0, avg: 0 }]).map((grp) => (
+                <Fragment key={grp.label}>
+                  {groups && (
+                    <tr className="bg-card/70 border-y border-border cursor-pointer select-none hover:bg-card" onClick={() => grpCollapse.toggle(grp.label)} data-testid="prk-group-header">
+                      <td colSpan={14} className="px-2 py-1 text-[10px]">
+                        <span className="inline-block w-3">{grpCollapse.isCollapsed(grp.label) ? "▸" : "▾"}</span>
+                        <span className="font-semibold text-foreground uppercase tracking-wide">{grp.label}</span>
+                        <span className="ml-2 text-muted-foreground">{grp.members.length} name{grp.members.length > 1 ? "s" : ""} · best #{grp.best} · avg #{grp.avg.toFixed(1)}</span>
+                      </td>
+                    </tr>
+                  )}
+                  {(!groups || !grpCollapse.isCollapsed(grp.label)) && grp.members.map((r) => {
+                    const isOpen = expanded === r.ticker;
+                    const st = derived.stats[r.idx];
+                    return (
+                      <Fragment key={r.ticker}>
+                        <tr className="border-b border-border/40 hover:bg-card/60 cursor-pointer" onClick={() => setExpanded(isOpen ? null : r.ticker)} data-testid={`prk-row-${r.ticker}`}>
+                          <td className="text-right pr-1 py-1 font-mono text-muted-foreground">{r.rank}</td>
+                          <td className={`text-right pr-1 font-mono ${r.delta === null ? "text-muted-foreground" : r.delta > 0 ? "text-emerald-400" : r.delta < 0 ? "text-rose-400" : "text-muted-foreground"}`} data-testid={`prk-delta-${r.ticker}`}>{r.delta === null ? (compareSnap ? "new" : "") : r.delta === 0 ? "=" : r.delta > 0 ? `▲${r.delta}` : `▼${-r.delta}`}</td>
+                          <td className="text-muted-foreground">{isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}</td>
+                          <td className="font-mono font-semibold">{r.ticker}</td>
+                          <td className="text-muted-foreground truncate max-w-[220px]">{r.name}</td>
+                          <td className={`text-right pr-2 font-mono ${r.score >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtS(r.score)}</td>
+                          <td className="text-right pr-2 font-mono text-emerald-400/90">{r.wins}</td>
+                          <td className="text-right pr-2 font-mono text-rose-400/90">{r.losses}</td>
+                          <td className="text-right pr-2 font-mono text-muted-foreground">{r.neutral}</td>
+                          <td className="text-right pr-2 font-mono">{fmtS(r.margin)}</td>
+                          <td className={`text-right pr-2 font-mono ${r.agree >= 0.9 ? "text-emerald-400" : r.agree >= 0.75 ? "text-amber-400" : "text-rose-400"}`}>{Math.round(r.agree * 100)}%</td>
+                          <td className="pl-2 font-mono">{r.best !== null && <button className="hover:underline text-emerald-300" onClick={(e) => { e.stopPropagation(); setDetail({ a: r.ticker, b: result.legs[r.best!] }); }}>{r.ticker}/{result.legs[r.best]} <span className="text-muted-foreground">{fmtS(matrix.s[r.idx * result.n + r.best])}</span></button>}</td>
+                          <td className="pl-2 font-mono">{r.worst !== null && <button className="hover:underline text-rose-300" onClick={(e) => { e.stopPropagation(); setDetail({ a: r.ticker, b: result.legs[r.worst!] }); }}>{r.ticker}/{result.legs[r.worst]} <span className="text-muted-foreground">{fmtS(matrix.s[r.idx * result.n + r.worst])}</span></button>}</td>
+                          <td><button className="text-muted-foreground hover:text-destructive" title="Remove this leg from scope" onClick={(e) => { e.stopPropagation(); removeLeg(r.ticker); }}><X className="w-3 h-3" /></button></td>
+                        </tr>
+                        {isOpen && (
+                          <tr className="bg-card/30" data-testid={`prk-row-detail-${r.ticker}`}>
+                            <td colSpan={14} className="px-4 py-2">
+                              <div className="text-[10px] text-muted-foreground mb-1">{r.ticker}'s {result.n - 1} pairs, strongest opinion first · W {st.wins} · L {st.losses} · N {st.neutral} · click a pair for its chart</div>
+                              <div className="flex flex-wrap gap-1">
+                                {Array.from({ length: result.n }, (_, j) => j).filter((j) => j !== r.idx)
+                                  .map((j) => ({ j, s: matrix.s[r.idx * result.n + j], conf: matrix.conf[r.idx * result.n + j] }))
+                                  .sort((a, b) => Math.abs(b.s) - Math.abs(a.s))
+                                  .map(({ j, s, conf }) => {
+                                    const decided = conf >= cfg.confMin && Math.abs(s) >= cfg.tau;
+                                    const agrees = !decided || (s > 0) === (derived.rank[r.idx] < derived.rank[j]);
+                                    return (
+                                      <button key={j} onClick={() => setDetail({ a: r.ticker, b: result.legs[j] })}
+                                        className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${!decided ? "border-border/40 text-muted-foreground" : s > 0 ? "border-emerald-500/40 text-emerald-300" : "border-rose-500/40 text-rose-300"} ${!agrees ? "ring-1 ring-amber-400/70" : ""}`}
+                                        title={`${r.ticker} ▸ ${result.legs[j]}: s ${fmtS(s)} · conf ${Math.round(conf * 100)}%${!agrees ? " · overruled by the order" : ""}`}>
+                                        {result.legs[j]} {fmtS(s)}
+                                      </button>
+                                    );
+                                  })}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        )}
+
+        {result && derived && matrix && tab === "matrix" && (
+          <div className="p-3 space-y-2">
+            <div className="text-[11px] text-muted-foreground">Rows and columns in rank order. Green = row beats column, red = column beats row, grey = neutral, amber outline = override. A perfectly transitive judge is a clean green upper triangle; every red cell above the diagonal is a pair the order overrules. Click a cell for the pair chart.</div>
+            <PairRankMatrix m={matrix} order={derived.order} legs={result.legs} tau={cfg.tau} confMin={cfg.confMin}
+              overrideKeys={new Set(overrides.flatMap((o) => { const i = result.legs.indexOf(o.a), j = result.legs.indexOf(o.b); return [`${i}:${j}`, `${j}:${i}`]; }))}
+              onCell={(i, j) => setDetail({ a: result.legs[i], b: result.legs[j] })} />
+          </div>
+        )}
+
+        {result && derived && matrix && tab === "logic" && (
+          <div className="flex flex-col min-h-full">
+            <div className="grid grid-cols-2 gap-3 p-3">
+              {/* Cyclic triangles */}
+              <div className="border border-border rounded flex flex-col min-h-0" data-testid="prk-cycles">
+                <div className="px-2 py-1.5 border-b border-border text-[11px] flex items-center gap-2">
+                  <b>Cyclic triangles</b>
+                  <span className="text-muted-foreground">{derived.census.cyclic.toLocaleString()} of {derived.census.decided.toLocaleString()} decided · showing the {Math.min(derived.census.top.length, 300)} most confident</span>
+                  {derived.census.cyclic === 0 && <span className="ml-auto text-emerald-400 flex items-center gap-1"><Check className="w-3 h-3" /> transitive</span>}
+                </div>
+                <div className="max-h-[320px] overflow-auto">
+                  {derived.census.top.map((t: Triangle, k) => (
+                    <button key={k} onClick={() => setTriSel(k)} data-testid={`prk-cycle-${k}`}
+                      className={`w-full text-left px-2 py-1 text-[11px] font-mono border-b border-border/40 hover:bg-card ${triSel === k ? "bg-card" : ""}`}>
+                      <span className="text-muted-foreground mr-2">{k + 1}.</span>
+                      {result.legs[t.a]} ▸ {result.legs[t.b]} <span className="text-emerald-400">{fmtS(t.sab)}</span>
+                      <span className="text-muted-foreground"> · </span>{result.legs[t.b]} ▸ {result.legs[t.c]} <span className="text-emerald-400">{fmtS(t.sbc)}</span>
+                      <span className="text-muted-foreground"> · </span>{result.legs[t.c]} ▸ {result.legs[t.a]} <span className="text-emerald-400">{fmtS(t.sca)}</span>
+                      <span className="text-muted-foreground ml-2">min |s| {t.strength.toFixed(2)}</span>
+                    </button>
+                  ))}
+                  {derived.census.top.length === 0 && <div className="p-3 text-[11px] text-muted-foreground">No cyclic triangles at τ={cfg.tau}, conf≥{cfg.confMin}. The pair verdicts form a consistent ordering.</div>}
+                </div>
+              </div>
+              {/* Order-vs-verdict conflicts + overrides */}
+              <div className="border border-border rounded flex flex-col min-h-0" data-testid="prk-conflicts">
+                <div className="px-2 py-1.5 border-b border-border text-[11px] flex items-center gap-2">
+                  <b>Pairs the order overrules</b>
+                  <span className="text-muted-foreground">{derived.conflicts.length} — chart says X ▸ Y but Y ranks above X</span>
+                </div>
+                <div className="max-h-[200px] overflow-auto">
+                  {derived.conflicts.slice(0, 200).map((c, k) => (
+                    <div key={k} className="flex items-center gap-2 px-2 py-0.5 text-[11px] font-mono border-b border-border/40">
+                      <button className="hover:underline" onClick={() => setDetail({ a: result.legs[c.i], b: result.legs[c.j] })}>{result.legs[c.i]} ▸ {result.legs[c.j]}</button>
+                      <span className="text-emerald-400">{fmtS(c.s)}</span>
+                      <span className="text-muted-foreground">#{derived.rank[c.i]} vs #{derived.rank[c.j]}</span>
+                      <button className="ml-auto text-[10px] text-muted-foreground hover:text-foreground flex items-center gap-1" title={`Override to ${result.legs[c.j]} ▸ ${result.legs[c.i]} (agree with the order)`} onClick={() => setOverride(result.legs[c.j], result.legs[c.i], 1)}><Repeat className="w-3 h-3" /> flip</button>
+                    </div>
+                  ))}
+                  {derived.conflicts.length === 0 && <div className="p-3 text-[11px] text-muted-foreground">The order honours every decided pair.</div>}
+                </div>
+                <div className="px-2 py-1.5 border-t border-border text-[11px] flex items-center gap-2">
+                  <b>Your overrides</b><span className="text-muted-foreground">{overrides.length} (scoped to this judge + universe)</span>
+                  {overrides.length > 0 && <button className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => setOverridesAll((prev) => ({ ...prev, [resultKey]: [] }))} data-testid="prk-overrides-clear">clear all</button>}
+                </div>
+                <div className="max-h-[100px] overflow-auto">
+                  {overrides.map((o, k) => (
+                    <div key={k} className="flex items-center gap-2 px-2 py-0.5 text-[11px] font-mono border-b border-border/40" data-testid={`prk-override-${k}`}>
+                      <span className="text-amber-400">✎</span> {o.dir === 1 ? `${o.a} ▸ ${o.b}` : `${o.b} ▸ ${o.a}`}
+                      <button className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => removeOverride(o.a, o.b)}><X className="w-3 h-3" /></button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+            {/* Triangle inspector */}
+            <div className="flex-1 min-h-[420px] flex flex-col border-t border-border">
+              {triPairs ? (
+                <PairRankTriangle pairs={triPairs} closes={closesRef.current} key={`${triSel}-${closesVersion}`}
+                  onFlip={(top, bottom) => setOverride(bottom, top, 1)}
+                  onOpenPair={(a, b) => setDetail({ a, b })} />
+              ) : (
+                <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground p-6 text-center">
+                  {derived.census.cyclic > 0 ? "Select a cyclic triangle above to pull up its three pair charts side by side." : "Nothing to inspect — the judge's verdicts are transitive on this universe."}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {result && derived && matrix && tab === "calls" && (
+          <div className="grid grid-cols-2 gap-3 p-3">
+            <div className="border border-border rounded flex flex-col min-h-0" data-testid="prk-calls">
+              <div className="px-2 py-1.5 border-b border-border text-[11px] flex items-center gap-2 flex-wrap">
+                <b>Strongest calls</b>
+                <label className="flex items-center gap-1 text-muted-foreground">min |s| <Input type="number" step="0.05" min={0} max={1} value={callMin} onChange={(e) => setCallMin(+e.target.value || 0)} className="h-6 w-16 text-[11px]" data-testid="prk-call-min" /></label>
+                <label className="flex items-center gap-1 text-muted-foreground">top <Input type="number" step="10" min={1} value={callMax} onChange={(e) => setCallMax(Math.max(1, +e.target.value || 1))} className="h-6 w-16 text-[11px]" data-testid="prk-call-max" /></label>
+                <span className="text-muted-foreground">{callRows.length} calls</span>
+                <Button size="sm" className="h-6 px-2 text-[11px] gap-1 ml-auto" onClick={sendToWeeklyRanks} disabled={!callRows.length} data-testid="prk-send-wr" title="Create a new Weekly Ranks list seeded with this order and these calls as pins">
+                  <Trophy className="w-3 h-3" /> Send to Weekly Ranks
+                </Button>
+              </div>
+              <div className="max-h-[560px] overflow-auto">
+                {callRows.map((c, k) => (
+                  <div key={k} className="flex items-center gap-2 px-2 py-0.5 text-[11px] font-mono border-b border-border/40" data-testid={`prk-call-${k}`}>
+                    <span className="text-muted-foreground w-6 text-right">{k + 1}.</span>
+                    <button className="hover:underline" onClick={() => setDetail({ a: result.legs[c.i], b: result.legs[c.j] })}>{result.legs[c.i]} ▸ {result.legs[c.j]}</button>
+                    <span className="text-emerald-400">{fmtS(c.s)}</span>
+                    <span className="text-muted-foreground">conf {Math.round(matrix.conf[c.i * result.n + c.j] * 100)}%</span>
+                    <span className="text-muted-foreground ml-auto">#{derived.rank[c.i]} / #{derived.rank[c.j]}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="border border-border rounded flex flex-col min-h-0" data-testid="prk-wr-compare">
+              <div className="px-2 py-1.5 border-b border-border text-[11px] flex items-center gap-2">
+                <GitCompareArrows className="w-3 h-3" /><b>Compare with a Weekly Ranks list</b>
+                <select value={compareWr} onChange={(e) => setCompareWr(e.target.value)} className="h-6 bg-background border border-border rounded px-1 text-[11px] ml-auto max-w-[200px]" data-testid="prk-wr-select">
+                  <option value="">— pick a list —</option>
+                  {wrLists.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.order.length})</option>)}
+                </select>
+              </div>
+              {wrCompare ? (
+                <div className="text-[11px]">
+                  <div className="px-2 py-1 text-muted-foreground border-b border-border/40">
+                    {wrCompare.commonCount} names in common · Spearman {wrCompare.spearman === null ? "—" : wrCompare.spearman.toFixed(2)} · churn {wrCompare.churn} · {wrCompare.entered.length} only here · {wrCompare.dropped.length} only in your list
+                  </div>
+                  <div className="max-h-[520px] overflow-auto">
+                    <table className="w-full">
+                      <thead className="text-[10px] text-muted-foreground"><tr><th className="text-left px-2">Ticker</th><th className="text-right px-2">Pair Rank</th><th className="text-right px-2">Your rank</th><th className="text-right px-2">Δ</th></tr></thead>
+                      <tbody>
+                        {wrCompare.movers.filter((m) => m.from !== null).map((m) => (
+                          <tr key={m.ticker} className="border-t border-border/40 font-mono">
+                            <td className="px-2">{m.ticker}</td><td className="text-right px-2">{m.to}</td><td className="text-right px-2">{m.from}</td>
+                            <td className={`text-right px-2 ${(m.delta ?? 0) > 0 ? "text-emerald-400" : (m.delta ?? 0) < 0 ? "text-rose-400" : "text-muted-foreground"}`}>{m.delta === null ? "" : m.delta > 0 ? `▲${m.delta}` : m.delta < 0 ? `▼${-m.delta}` : "="}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="px-2 py-1 text-[10px] text-muted-foreground">Δ = your rank − Pair Rank: ▲ means the charts like it more than you do.</div>
+                </div>
+              ) : (
+                <div className="p-3 text-[11px] text-muted-foreground">Pick one of your Weekly Ranks lists to see where your book disagrees with the charts. “Send to Weekly Ranks” creates a new list there (never overwrites yours) seeded with this order and the calls on the left as pins; its engine then flags whatever the charts left unresolved.</div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Pair detail overlay */}
+      {detail && (
+        <div className="fixed inset-0 z-40 bg-background/95 flex flex-col" data-testid="prk-detail">
+          <div className="flex items-center gap-3 px-3 py-2 border-b border-border flex-wrap">
+            <span className="font-mono font-semibold text-sm">{detail.a} / {detail.b}</span>
+            {detailVerdict && (
+              <>
+                <span className={`text-xs font-mono ${detailVerdict.s >= 0 ? "text-emerald-400" : "text-rose-400"}`} data-testid="prk-detail-s">
+                  {detailVerdict.s >= 0 ? `${detail.a} ▸ ${detail.b}` : `${detail.b} ▸ ${detail.a}`} · s {fmtS(detailVerdict.s)} · conf {Math.round(detailVerdict.conf * 100)}% · {detailVerdict.bars} bars
+                  {Math.abs(detailVerdict.s - detailVerdict.rawS) > 1e-6 && <span className="text-amber-400"> · override (judge said {fmtS(detailVerdict.rawS)})</span>}
+                </span>
+                {derived && <span className="text-xs text-muted-foreground">rank #{derived.rank[detailVerdict.i]} vs #{derived.rank[detailVerdict.j]}</span>}
+              </>
+            )}
+            <div className="ml-auto flex items-center gap-1">
+              <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setDetail({ a: detail.b, b: detail.a })} title="Flip numerator/denominator" data-testid="prk-detail-swap"><Repeat className="w-3 h-3" /></Button>
+              <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setOverride(detail.a, detail.b, 1)} title={`Override verdict: ${detail.a} over ${detail.b}`} data-testid="prk-detail-trust-a">Trust {detail.a} ▸ {detail.b}</Button>
+              <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setOverride(detail.b, detail.a, 1)} title={`Override verdict: ${detail.b} over ${detail.a}`} data-testid="prk-detail-trust-b">Trust {detail.b} ▸ {detail.a}</Button>
+              {overrides.some((o) => (o.a === detail.a && o.b === detail.b) || (o.a === detail.b && o.b === detail.a)) && (
+                <Button size="sm" variant="outline" className="h-7 px-2 text-xs text-amber-400" onClick={() => removeOverride(detail.a, detail.b)} data-testid="prk-detail-unoverride">Remove override</Button>
+              )}
+              <Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={() => navigateToPairs(detail.a, detail.b)} data-testid="prk-detail-open-pairs"><ExternalLink className="w-3 h-3" /> Open in Pairs</Button>
+              <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => setDetail(null)} data-testid="prk-detail-close"><X className="w-4 h-4" /></Button>
+            </div>
+          </div>
+          {detailVerdict && (
+            <div className="px-3 py-1.5 border-b border-border text-[11px] flex flex-wrap gap-x-4 gap-y-0.5" data-testid="prk-detail-why">
+              {detailVerdict.parts.map(({ spec, v }, k) => {
+                const def = getJudge(spec.id, catalogJudges());
+                return <span key={k} className="font-mono"><span className="text-muted-foreground">{def?.label ?? spec.id}{spec.sign < 0 ? " (fade)" : ""} ×{spec.weight}</span> <span className={v >= 0 ? "text-emerald-400" : "text-rose-400"}>{fmtS(v)}</span></span>;
+              })}
+              <span className="w-full text-muted-foreground whitespace-pre-wrap">{detailVerdict.why}</span>
+            </div>
+          )}
+          <div className="flex-1 min-h-0 flex flex-col">
+            {detailData && detailData.ratio.length > 5 ? (
+              <PairDetailCharts
+                ratioSeries={detailData.ratio}
+                zScoreSeries={detailData.z}
+                ratioTitle={`Ratio: ${detail.a} / ${detail.b} — ${result?.basis === "close" || !result ? "Price" : result.basis} (${detailData.ratio.length} pts)`}
+                zScoreTitle="Ratio Z (expanding, sample σ)"
+                indicatorsMap={detailIndicators}
+                onChangeIndicatorsMap={setDetailIndicators}
+              />
+            ) : (
+              <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground gap-2"><Loader2 className="w-4 h-4 animate-spin" /> {detailData ? "Insufficient overlapping history." : "Loading…"}</div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
