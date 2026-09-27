@@ -1,0 +1,298 @@
+// One page of a Chart Wall: N tickers × one tile template as ChartPane tiles
+// in a fixed cols×rows grid (docs/chart-wall-plan.md §4). Every browser
+// window — tab or pop-out — is exactly this route: `#/wall/<wallId>/<page>`
+// (page is 1-based in the URL). Add `?kiosk=1` to the REAL query string for
+// chrome-less rendering (lib/kiosk.ts).
+//
+// Hosting pattern = Correlation's CorrLwcPane: ChartPane with a static
+// chartConfig, no OHLC, no drawings. Data via lib/wallData (slim route).
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useParams } from "wouter";
+import type { IChartApi } from "lightweight-charts";
+import { ChevronLeft, ChevronRight, Maximize2, LayoutGrid } from "lucide-react";
+import ChartPane from "@/components/ChartPane";
+import type { ActiveIndicators } from "@/components/ChartPane";
+import type { PlottedSeries } from "@/pages/Dashboard";
+import { parseGrid } from "@/components/GridLayoutPicker";
+import { getTickers, getDates, getMetricSeries, type TickerMeta, type TimeValue } from "@/lib/dataService";
+import { useGridProminence, useChartChrome } from "@/lib/gridPref";
+import { useBaskets } from "@/lib/useBaskets";
+import { loadWallSeries } from "@/lib/wallData";
+import { isKiosk } from "@/lib/kiosk";
+import {
+  useWalls, resolveWallTickers, wallPageCount, wallPageTickers, wallPageSize,
+  type Wall,
+} from "@/lib/walls";
+
+const EMPTY_INDICATORS: ActiveIndicators = {};
+const TILE_COLORS = ["#60a5fa", "#f59e0b", "#34d399", "#f472b6", "#a78bfa", "#fb7185", "#22d3ee", "#facc15",
+  "#93c5fd", "#fdba74", "#6ee7b7", "#f9a8d4", "#c4b5fd", "#fda4af", "#67e8f9", "#fde047"];
+const CLOSE_COLOR = "rgba(200,205,215,0.55)";
+
+/** Open (or reuse) the app's Charts tab on a ticker without leaving this window. */
+function openCharts(ticker: string) {
+  const url = `${window.location.origin}${window.location.pathname}?ticker=${encodeURIComponent(ticker)}#/`;
+  window.open(url, "reit-viz-charts");
+}
+
+function fmt(v: number | undefined): string {
+  if (v == null || !Number.isFinite(v)) return "";
+  const a = Math.abs(v);
+  return a >= 1000 ? v.toFixed(0) : a >= 100 ? v.toFixed(1) : v.toFixed(2);
+}
+
+interface TileData { series: PlottedSeries[]; last?: number; error?: string }
+
+export default function WallPage() {
+  const params = useParams<{ wallId: string; page: string }>();
+  const [, setLocation] = useLocation();
+  const wallId = decodeURIComponent(params.wallId ?? "");
+  const page = Math.max(0, (parseInt(params.page ?? "1", 10) || 1) - 1);
+
+  const { walls, ready } = useWalls();
+  const { baskets } = useBaskets();
+  const wall: Wall | undefined = walls.find((w) => w.id === wallId);
+
+  const [metas, setMetas] = useState<TickerMeta[]>([]);
+  useEffect(() => { getTickers().then(setMetas).catch(() => setMetas([])); }, []);
+  const nameOf = useMemo(() => new Map(metas.map((m) => [m.ticker.toUpperCase(), m.name])), [metas]);
+
+  const allTickers = useMemo(() => (wall ? resolveWallTickers(wall, baskets, metas) : []), [wall, baskets, metas]);
+  const pageCount = wall ? wallPageCount(wall, allTickers) : 1;
+  const pageTickers = useMemo(() => (wall ? wallPageTickers(wall, allTickers, page) : []), [wall, allTickers, page]);
+  const { cols, rows } = wall ? parseGrid(wall.layout) : { cols: 4, rows: 2 };
+  const size = wall ? wallPageSize(wall) : cols * rows;
+  const gridRows = Math.max(rows, Math.ceil(size / cols));
+
+  // ── data: one PlottedSeries per template metric per tile ──
+  const metrics = wall?.template.metrics?.length ? wall.template.metrics : ["P/FFO FY2"];
+  const overlayClose = !!wall?.template.overlayClose;
+  const metricsKey = metrics.join("|") + (overlayClose ? "|close" : "");
+  const [tiles, setTiles] = useState<Record<string, TileData>>({});
+  useEffect(() => {
+    let alive = true;
+    setTiles({});
+    const list = pageTickers.filter((t): t is string => !!t);
+    // Warm the global date axis BEFORE any tile mounts. ChartPane builds its
+    // invisible spacer series from getDates(); the slim route answers faster
+    // than that fetch, and a pane that fits its data before the spacer exists
+    // broadcasts a range on the wrong axis through the sync (range ended up
+    // 130 bars past the last date). The full loader never hit this because
+    // getMetricSeries awaits getDates() itself.
+    list.forEach(async (tk, i) => {
+      await getDates();
+      const out: PlottedSeries[] = [];
+      let last: number | undefined;
+      let error: string | undefined;
+      const wanted = overlayClose ? [...metrics, "close"] : metrics;
+      await Promise.all(wanted.map(async (metric, mi) => {
+        try {
+          const pts: TimeValue[] = dbg.get("full") ? await getMetricSeries(tk, metric) : await loadWallSeries(tk, metric);
+          const isClose = metric === "close" && overlayClose;
+          if (mi === 0 && pts.length) last = pts[pts.length - 1].value;
+          out.push({
+            id: `wall:${tk}:${metric}`,
+            ticker: tk,
+            metric,
+            color: isClose ? CLOSE_COLOR : TILE_COLORS[(i + mi * 3) % TILE_COLORS.length],
+            lineWidth: isClose ? 1 : undefined,
+            paneIndex: i + 1,
+            data: pts as any,
+            visible: true,
+            label: `${tk} ${metric}`,
+          });
+        } catch (e: any) {
+          error = e?.message ?? String(e);
+        }
+      }));
+      if (!alive) return;
+      setTiles((prev) => ({ ...prev, [tk]: { series: out, last, error } }));
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageTickers.join(","), metricsKey]);
+
+  // ── staggered mount: reveal one grid row per frame (§6.5) ──
+  const [visibleRows, setVisibleRows] = useState(0);
+  useEffect(() => {
+    setVisibleRows(0);
+    let k = 0;
+    let raf = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const step = () => {
+      k += 1;
+      setVisibleRows(k);
+      if (k < gridRows) raf = requestAnimationFrame(() => { timer = setTimeout(step, 0); });
+    };
+    step();
+    return () => { cancelAnimationFrame(raf); if (timer) clearTimeout(timer); };
+  }, [pageTickers.join(","), gridRows]);
+
+  // ── chart config + intra-window axis sync ──
+  const [gridProminence] = useGridProminence();
+  const [chrome] = useChartChrome();
+  const chartConfig = useMemo(() => ({
+    chartType: "line" as const,
+    showVolume: false,
+    gridProminence,
+    axisLabels: chrome.axisLabels,
+    priceLines: chrome.priceLines,
+    frequency: "daily" as const,
+  }), [gridProminence, chrome]);
+
+  // Debug overrides in the REAL query string: ?nosync=1 (no axis sync),
+  // ?full=1 (full ticker-record loader instead of the slim route).
+  const dbg = useMemo(() => new URLSearchParams(window.location.search), []);
+  const sync = !dbg.get("nosync") && wall?.template.sync !== false;
+  const chartsRef = useRef<Map<number, IChartApi>>(new Map());
+  const syncingRef = useRef(false);
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Mirrors ChartArea.scheduleCoordinatedSync: after tiles mount/load, align
+  // every chart to pane 1's range (all panes share the global spacer axis, so
+  // logical indices map to the same dates).
+  const scheduleCoordinatedSync = useCallback(() => {
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = setTimeout(() => {
+      if (syncingRef.current) return;
+      const entries = [...chartsRef.current.entries()].sort((a, b) => a[0] - b[0]);
+      if (entries.length < 2) return;
+      try {
+        const range = entries[0][1].timeScale().getVisibleLogicalRange();
+        if (!range) return;
+        syncingRef.current = true;
+        for (let i = 1; i < entries.length; i++) { try { entries[i][1].timeScale().setVisibleLogicalRange(range); } catch {} }
+      } catch {} finally {
+        syncingRef.current = false;
+      }
+    }, 100);
+  }, []);
+  const onChartReady = useCallback((paneId: number, chart: IChartApi) => {
+    chartsRef.current.set(paneId, chart);
+    (window as any).__wallCharts = chartsRef.current; // probe hook
+    if (!sync) return;
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (!range || syncingRef.current) return;
+      syncingRef.current = true;
+      try {
+        chartsRef.current.forEach((c, id) => { if (id !== paneId) { try { c.timeScale().setVisibleLogicalRange(range); } catch {} } });
+      } finally {
+        syncingRef.current = false;
+      }
+    });
+    scheduleCoordinatedSync();
+  }, [sync, scheduleCoordinatedSync]);
+  const onChartDestroyed = useCallback((paneId: number) => { chartsRef.current.delete(paneId); }, []);
+  const onSeriesMapUpdate = useCallback(() => { if (sync) scheduleCoordinatedSync(); }, [sync, scheduleCoordinatedSync]);
+
+  // ── paging + keyboard ──
+  const goto = useCallback((p: number) => {
+    const clamped = Math.min(Math.max(0, p), pageCount - 1);
+    setLocation(`/wall/${encodeURIComponent(wallId)}/${clamped + 1}`);
+  }, [pageCount, wallId, setLocation]);
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); goto(page + 1); }
+      else if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); goto(page - 1); }
+      else if (e.key === "f" || e.key === "F") { e.preventDefault(); toggleFullscreen(); }
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [goto, page]);
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void document.documentElement.requestFullscreen?.();
+  };
+
+  useEffect(() => {
+    if (wall) document.title = `${wall.name} · ${page + 1}/${pageCount}`;
+  }, [wall, page, pageCount]);
+
+  if (!ready) return <div className="h-full flex items-center justify-center text-xs text-muted-foreground">Loading wall…</div>;
+  if (!wall) {
+    return (
+      <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+        <div>No wall named <span className="font-mono text-foreground">{wallId}</span>.</div>
+        <a className="underline" href="#/walls">Walls index</a>
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-full w-full overflow-hidden flex flex-col bg-background" data-testid="wall-root">
+      <div className="h-6 shrink-0 flex items-center gap-2 px-2 text-[11px] border-b border-border/40 select-none">
+        <a href="#/walls" className="flex items-center gap-1 text-muted-foreground hover:text-foreground" title="Walls index">
+          <LayoutGrid className="w-3 h-3" />
+        </a>
+        <span className="font-medium" data-testid="wall-name">{wall.name}</span>
+        <span className="text-muted-foreground">{metrics.join(" + ")}{overlayClose ? " + close" : ""}</span>
+        <span className="text-muted-foreground">·</span>
+        <button className="px-1 text-muted-foreground hover:text-foreground disabled:opacity-30" disabled={page <= 0} onClick={() => goto(page - 1)} data-testid="wall-prev" title="Previous page (←)">
+          <ChevronLeft className="w-3 h-3" />
+        </button>
+        <span className="font-mono" data-testid="wall-page">{page + 1}/{pageCount}</span>
+        <button className="px-1 text-muted-foreground hover:text-foreground disabled:opacity-30" disabled={page >= pageCount - 1} onClick={() => goto(page + 1)} data-testid="wall-next" title="Next page (→)">
+          <ChevronRight className="w-3 h-3" />
+        </button>
+        <span className="text-muted-foreground">{cols}×{rows} · {allTickers.length} names</span>
+        <span className="flex-1" />
+        {isKiosk && <span className="text-[10px] text-muted-foreground/70">kiosk</span>}
+        <button className="px-1 text-muted-foreground hover:text-foreground" onClick={toggleFullscreen} title="Fullscreen (F)" data-testid="wall-fullscreen">
+          <Maximize2 className="w-3 h-3" />
+        </button>
+      </div>
+      <div
+        className="flex-1 min-h-0"
+        style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, 1fr)`, gridTemplateRows: `repeat(${gridRows}, 1fr)` }}
+        data-testid="wall-grid"
+      >
+        {pageTickers.map((tk, i) => {
+          const paneId = i + 1;
+          const row = Math.floor(i / cols);
+          if (row >= visibleRows) return <div key={`slot:${i}`} className="border border-border/20" />;
+          if (!tk) return <div key={`slot:${i}`} className="border border-border/20 bg-muted/5" data-testid={`wall-tile-empty-${paneId}`} />;
+          const t = tiles[tk];
+          return (
+            <div key={`${i}:${tk}`} className="relative flex flex-col min-w-0 min-h-0 overflow-hidden border border-border/30" data-testid={`wall-tile-${paneId}`}>
+              {/* Own header strip ABOVE the pane — ChartPane paints its own
+                  label/toolbar row at its top-left, so an overlay there would
+                  cover (and steal clicks from) that toolbar. */}
+              <button
+                className="h-[18px] shrink-0 flex items-baseline gap-1.5 px-2 text-[11px] leading-none text-left hover:bg-accent/40"
+                onClick={() => openCharts(tk)}
+                title={`${nameOf.get(tk) ?? ""} — open in Charts`}
+                data-testid={`wall-tile-label-${paneId}`}
+              >
+                <span className="font-semibold">{tk}</span>
+                {nameOf.get(tk) && <span className="text-muted-foreground max-w-[11rem] truncate">{nameOf.get(tk)}</span>}
+                {t?.last != null && <span className="font-mono text-foreground/80 ml-auto">{fmt(t.last)}</span>}
+              </button>
+              {t?.error && <div className="flex-1 flex items-center justify-center text-[11px] text-destructive">{t.error}</div>}
+              {t && !t.error && (
+                <div className="relative flex-1 min-h-0">
+                <ChartPane
+                  paneId={paneId}
+                  paneLabel={tk}
+                  patternsScope="wall"
+                  series={t.series}
+                  ohlcData={null}
+                  activeTicker={null}
+                  chartConfig={chartConfig}
+                  activeIndicators={EMPTY_INDICATORS}
+                  timeRange="all"
+                  activeTool="none"
+                  drawColor="#f59e0b"
+                  onChartReady={onChartReady}
+                  onChartDestroyed={onChartDestroyed}
+                  onSeriesMapUpdate={onSeriesMapUpdate}
+                />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,51 @@
+// Slim series loader for wall tiles (docs/chart-wall-plan.md §3, §10.2).
+//
+// `getMetricSeries` → `getTickerRaw` parses the FULL ~3.7 MB ticker record
+// (≈18 MB heap per tile). The server's per-metric route returns just the one
+// series (~150 KB) and makes a ChartPane tile ~2.5 MB. Metrics the server does
+// not know — client-side computed FY1 ratios and "(Default)" pseudo-metrics —
+// fall back to the full path for that tile only.
+import { API_BASE } from "@/lib/queryClient";
+import { getMetricSeries, isComputedRatioMetric, type TimeValue } from "@/lib/dataService";
+import { isDefaultMetricName } from "@/lib/defaultEarningsMetric";
+import { boundedSet } from "@/lib/boundedCache";
+
+const cache = new Map<string, Promise<TimeValue[]>>();
+const CACHE_CAP = 400; // 8 windows × 8 tiles × a few metrics, per realm
+
+export function needsFullLoader(metric: string): boolean {
+  return isDefaultMetricName(metric) || isComputedRatioMetric(metric);
+}
+
+async function fetchSlim(ticker: string, metric: string): Promise<TimeValue[] | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/ticker/${encodeURIComponent(ticker)}/metric/${encodeURIComponent(metric)}`);
+    if (!res.ok) return null;
+    if (!(res.headers.get("content-type") || "").includes("application/json")) return null;
+    const body = await res.json();
+    return Array.isArray(body) ? (body as TimeValue[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One (ticker, metric) series, slim first, full loader as fallback. Sorted,
+ *  finite values only. */
+export function loadWallSeries(ticker: string, metric: string): Promise<TimeValue[]> {
+  const key = `${ticker.toUpperCase()}|${metric}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const p = (async () => {
+    let pts: TimeValue[] | null = null;
+    if (!needsFullLoader(metric)) pts = await fetchSlim(ticker, metric);
+    if (!pts) pts = await getMetricSeries(ticker, metric);
+    return pts.filter((x) => x && x.value != null && Number.isFinite(x.value));
+  })();
+  boundedSet(cache, key, p, CACHE_CAP);
+  p.catch(() => cache.delete(key));
+  return p;
+}
+
+export function clearWallSeriesCache(): void {
+  cache.clear();
+}

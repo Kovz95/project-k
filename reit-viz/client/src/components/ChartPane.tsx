@@ -2180,7 +2180,15 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       setChartReady(false);
     }
 
+    // Owned by this effect so the cleanup can release them: the size observer
+    // used to leak one per mount (never disconnected), and the zero-size rAF
+    // retry loop could outlive an unmounted pane (chart walls mount/unmount
+    // tiles by the dozen).
+    let ro: ResizeObserver | null = null;
+    let disposed = false;
+
     const tryInit = () => {
+      if (disposed) return;
       const rect = container.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) {
         requestAnimationFrame(tryInit);
@@ -2265,7 +2273,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         applyLocalReadout(String(param.time), values);
       });
 
-      const ro = new ResizeObserver((entries) => {
+      ro = new ResizeObserver((entries) => {
         if (!chartRef.current) return;
         const { width, height } = entries[0].contentRect;
         if (width > 0 && height > 0) {
@@ -2278,6 +2286,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     tryInit();
 
     return () => {
+      disposed = true;
+      ro?.disconnect();
+      ro = null;
       if (chartRef.current) {
         onChartDestroyed?.(paneId);
         detachMeasurePrim();

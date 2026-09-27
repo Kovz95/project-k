@@ -7,7 +7,7 @@ import {
 } from "@/components/ui/popover";
 import { LayoutGrid } from "lucide-react";
 
-export type GridLayout = "1x1" | "2x1" | "1x2" | "2x2" | "3x2" | "2x3" | "3x3" | "4x4";
+export type GridLayout = "1x1" | "2x1" | "1x2" | "2x2" | "3x2" | "2x3" | "3x3" | "4x2" | "2x4" | "4x4";
 
 interface GridLayoutPickerProps {
   value: GridLayout;
@@ -23,6 +23,9 @@ const GRID_OPTIONS: { layout: GridLayout; cols: number; rows: number; label: str
   { layout: "3x2", cols: 3, rows: 2, label: "3×2" },
   { layout: "2x3", cols: 2, rows: 3, label: "2×3" },
   { layout: "3x3", cols: 3, rows: 3, label: "3×3" },
+  // 8-tile layouts for landscape / portrait monitors (chart walls).
+  { layout: "4x2", cols: 4, rows: 2, label: "4×2" },
+  { layout: "2x4", cols: 2, rows: 4, label: "2×4" },
   { layout: "4x4", cols: 4, rows: 4, label: "4×4" },
 ];
 

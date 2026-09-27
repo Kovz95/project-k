@@ -41,6 +41,7 @@ import {
 } from "lucide-react";
 import DataManager from "@/components/DataManager";
 import AutoSaveManager from "@/components/AutoSaveManager";
+import { isKiosk } from "@/lib/kiosk";
 import CommandPalette from "@/components/CommandPalette";
 import ShortcutsHelp from "@/components/ShortcutsHelp";
 import { useUpload } from "@/lib/uploadContext";
@@ -108,6 +109,8 @@ const UniversalScreener = lazy(() => import("@/pages/UniversalScreener"));
 const MaSlope = lazy(() => import("@/pages/MaSlope"));
 const DataExplorer = lazy(() => import("@/pages/DataExplorer"));
 const PCA = lazy(() => import("@/pages/PCA"));
+const Walls = lazy(() => import("@/pages/Walls"));
+const WallPage = lazy(() => import("@/pages/WallPage"));
 const NotFound = lazy(() => import("@/pages/not-found"));
 
 // ─── Upload status banner ─────────────────────────────────────────────────────
@@ -251,6 +254,7 @@ function NavBar() {
 
   const links: NavLink[] = [
     { path: "/", label: "Charts", icon: BarChart3 },
+    { path: "/walls", label: "Walls", icon: Grid3X3 },
     { path: "/universe", label: "Universe", icon: Globe },
     { path: "/global-universe", label: "Global Universe", icon: Globe },
     { path: "/earnings-calendar", label: "Earnings Cal", icon: Globe },
@@ -585,6 +589,7 @@ const NUM_NAV = [
 // Command-palette page list (bundle ZYe).
 const PAGES = [
   { path: "/", label: "Charts" },
+  { path: "/walls", label: "Walls" },
   { path: "/universe", label: "Universe" },
   { path: "/ranking", label: "Ranking" },
   { path: "/weekly-ranks", label: "Weekly Ranks" },
@@ -688,7 +693,7 @@ function AppShell() {
           setHelpOpen((o) => !o);
           return;
         }
-        if (/^[1-9]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (/^[1-9]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey && !isKiosk) {
           const idx = parseInt(event.key, 10) - 1;
           const path = NUM_NAV[idx];
           if (path) {
@@ -705,7 +710,7 @@ function AppShell() {
   return (
     <>
       <div className="flex flex-col h-screen">
-        <NavBar />
+        {!isKiosk && <NavBar />}
         <div className="flex-1 overflow-hidden">
           <ErrorBoundary>
           <Suspense fallback={<div className="flex items-center justify-center h-full gap-2 text-xs text-muted-foreground"><Loader2 className="w-3.5 h-3.5 animate-spin" />Loading page…</div>}>
@@ -717,6 +722,8 @@ function AppShell() {
               <Route path="/ranking" component={Ranking} />
               <Route path="/weekly-ranks" component={WeeklyRanks} />
               <Route path="/pair-rank" component={PairRank} />
+              <Route path="/walls" component={Walls} />
+              <Route path="/wall/:wallId/:page" component={WallPage} />
               <Route path="/scatter" component={Scatter} />
               <Route path="/factor-backtest" component={FactorBacktest} />
               <Route path="/relative-strength" component={RelativeStrength} />
@@ -787,7 +794,7 @@ function AppShell() {
             </Suspense>
             </ErrorBoundary>
           </div>
-          <StatusBar onOpenPalette={() => setPaletteOpen(true)} />
+          {!isKiosk && <StatusBar onOpenPalette={() => setPaletteOpen(true)} />}
         </div>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} pages={PAGES} />
       <ShortcutsHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
@@ -805,7 +812,7 @@ function App() {
       <WorkspaceTabProvider>
       <OptimizerPresetsProvider>
       <IndicatorColorsProvider>
-      <AutoSaveManager />
+      {!isKiosk && <AutoSaveManager />}
       <Router hook={useHashLocation}>
         <AppShell />
       </Router>
