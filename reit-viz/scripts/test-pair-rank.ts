@@ -3,7 +3,7 @@ import {
   JUDGES, JUDGE_PRESETS, scoreSeries, buildPanel, scorePairChunk, assembleMatrix, aggregate, orderByScore,
   triangleCensus, orderConflicts, pairAt, pairCount, alignedLogRatio, weekKey, applyOverrides, nameStats,
   type VerdictMatrix, type ChunkResult,
-  monthEndIndices, scorePairsAtDates, walkForwardEval, spearman, quantileSpread,
+  monthEndIndices, scorePairsAtDates, walkForwardEval, spearman, quantileSpread, alignPanelTo,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -199,6 +199,11 @@ console.log("7. walk-forward: momentum judge has positive IC on persistently dri
   check(s1.periods >= 30 && s1.meanIc !== null && s1.meanIc > 0.1 && (s1.hitRate ?? 0) > 0.6, `1M: mean IC ${s1.meanIc?.toFixed(3)} · t ${s1.icT?.toFixed(2)} · hit ${((s1.hitRate ?? 0) * 100).toFixed(0)}% over ${s1.periods} periods`);
   check(s3.meanIc !== null && s3.meanIc > 0.1 && (s3.annSpread ?? 0) > 0, `3M: mean IC ${s3.meanIc?.toFixed(3)} · ann. Q1−Q5 spread ${((s3.annSpread ?? 0) * 100).toFixed(1)}%`);
   check(s1.cumSpread.length === wf.rows.length && wf.rows.every((row) => row.ic.length === 2), "rows carry both horizons and the cumulative path");
+  // Return series override: evaluating against NEGATED prices flips every IC sign.
+  const neg = walkForwardEval(panel, val, [21], "mean", 0.1, 0.5, panel.series.map((a) => a.map((v) => -v)));
+  check(neg.summaries[0].meanIc !== null && Math.abs(neg.summaries[0].meanIc + (s1.meanIc ?? 0)) < 1e-9, "returnSeries override drives the forward returns");
+  const re = alignPanelTo(panel.dates.slice(5, 50), panel);
+  check(re[0].length === 45 && re[0][0] === panel.series[0][5], "alignPanelTo re-indexes onto another date axis");
   // Sanity of the stats helpers.
   check(Math.abs((spearman([1, 2, 3, 4], [10, 20, 30, 40]) ?? 0) - 1) < 1e-12 && Math.abs((spearman([1, 2, 3, 4], [4, 3, 2, 1]) ?? 0) + 1) < 1e-12, "spearman ±1 on monotone inputs");
   const qs = quantileSpread([5, 4, 3, 2, 1, 0, -1, -2, -3, -4], [5, 4, 3, 2, 1, 0, -1, -2, -3, -4]);

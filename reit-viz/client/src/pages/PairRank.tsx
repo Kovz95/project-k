@@ -31,7 +31,7 @@ import { catalogJudges, catalogJudgeCandidates, CATALOG_JUDGE_PREFIX } from "@/l
 import {
   JUDGES, JUDGE_PRESETS, getPreset, getJudge, buildPanel, pairCount, scorePairChunk, assembleMatrix, applyOverrides,
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
-  monthEndIndices, scorePairsAtDates, walkForwardEval,
+  monthEndIndices, scorePairsAtDates, walkForwardEval, alignPanelTo,
   type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
   type ValidatePayload, type ValidateResult, type WalkForwardResult,
 } from "@/lib/pairRank";
@@ -347,6 +347,16 @@ export default function PairRank() {
       const usable = useLegs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
       if (usable.length < 5) throw new Error(`Only ${usable.length} leg(s) have ≥${cfg.minBars} bars of "${cfg.basis}".`);
       const panel = buildPanel(usable, closes);
+      // Forward returns are always PRICE returns: on a multiple basis load the
+      // price series too and re-index them onto the multiple's date axis.
+      let returnSeries = panel.series;
+      if (cfg.basis !== "close") {
+        setValProgress({ label: "loading prices", done: 0, total: usable.length });
+        const priceMap = new Map<string, TimeValue[]>();
+        let pi = 0;
+        await Promise.all(Array.from({ length: 8 }, async () => { for (;;) { const k = pi++; if (k >= usable.length) return; try { priceMap.set(usable[k], (await getMetricSeries(usable[k], "close")).filter((x) => Number.isFinite(x.value) && x.value > 0)); } catch { /* skip */ } setValProgress({ label: "loading prices", done: k + 1, total: usable.length }); } }));
+        returnSeries = alignPanelTo(panel.dates, buildPanel(usable, priceMap));
+      }
       const T = panel.dates.length;
       const warm = cfg.minBars + 60;
       const all = monthEndIndices(panel.dates).filter((i) => i + 1 >= warm && i + VAL_HORIZONS[0] < T).map((i) => i + 1);
@@ -380,7 +390,7 @@ export default function PairRank() {
           parts.forEach((r) => { if (r) r.endIdxs.forEach((e, k) => flat.push({ e, s: r.s[k], c: r.conf[k] })); });
           flat.sort((a, b) => a.e - b.e);
           for (const f of flat) { merged.endIdxs.push(f.e); merged.s.push(f.s); merged.conf.push(f.c); }
-          const wf = walkForwardEval(panel, merged, VAL_HORIZONS, cfg.aggregation, set.tau, set.confMin);
+          const wf = walkForwardEval(panel, merged, VAL_HORIZONS, cfg.aggregation, set.tau, set.confMin, returnSeries);
           entries.push({ label: set.label, presetId: set.presetId, basis: cfg.basis, aggregation: cfg.aggregation, tau: set.tau, confMin: set.confMin, wf, n: usable.length, ms: Math.round(performance.now() - t0) });
           setValEntries(entries.slice());
         }

@@ -877,6 +877,10 @@ export function walkForwardEval(
   aggregation: Aggregation,
   tau: number,
   confMin: number,
+  /** Log-PRICE series aligned to panel.dates; defaults to the panel itself
+   *  (correct for the price basis — on a multiple basis pass the price panel
+   *  so forward returns are returns, not changes in the multiple). */
+  returnSeries: Float64Array[] = panel.series,
 ): WalkForwardResult {
   const n = panel.legs.length;
   const T = panel.dates.length;
@@ -893,7 +897,7 @@ export function walkForwardEval(
       if (t + h < T) {
         for (let i = 0; i < n; i++) {
           if (!active[i]) continue;
-          const a = panel.series[i][t], b = panel.series[i][t + h];
+          const a = returnSeries[i][t], b = returnSeries[i][t + h];
           if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
           sc.push(scores[i]); fw.push(b - a);
         }
@@ -924,4 +928,14 @@ export function walkForwardEval(
     };
   });
   return { rows, summaries, horizons };
+}
+
+/** Re-index a panel's series onto another date axis (NaN where missing). */
+export function alignPanelTo(dates: string[], src: Panel): Float64Array[] {
+  const idx = new Map(src.dates.map((d, i) => [d, i]));
+  return src.series.map((arr) => {
+    const out = new Float64Array(dates.length).fill(NaN);
+    dates.forEach((d, t) => { const i = idx.get(d); if (i !== undefined) out[t] = arr[i]; });
+    return out;
+  });
 }
