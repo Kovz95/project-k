@@ -17,6 +17,11 @@ export default defineConfig({
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
   },
+  // All app workers are spawned with { type: "module" }; ES output lets a
+  // worker code-split (workers/pairRank.worker.ts lazy-imports the catalog
+  // judges). The default "iife" format rejects any dynamic import() in a
+  // worker at build time.
+  worker: { format: "es" },
   server: {
     fs: {
       strict: true,
