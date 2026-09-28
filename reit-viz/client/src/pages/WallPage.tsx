@@ -9,18 +9,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import type { IChartApi } from "lightweight-charts";
-import { ChevronLeft, ChevronRight, Maximize2, LayoutGrid } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser } from "lucide-react";
 import ChartPane from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import type { PlottedSeries } from "@/pages/Dashboard";
 import { parseGrid } from "@/components/GridLayoutPicker";
-import { getTickers, getDates, getMetricSeries, type TickerMeta, type TimeValue } from "@/lib/dataService";
+import { getDates, getMetricSeries, type TimeValue } from "@/lib/dataService";
 import { useGridProminence, useChartChrome } from "@/lib/gridPref";
 import { useBaskets } from "@/lib/useBaskets";
 import { loadWallSeries } from "@/lib/wallData";
 import { isKiosk } from "@/lib/kiosk";
 import {
-  useWalls, resolveWallTickers, wallPageCount, wallPageTickers, wallPageSize,
+  useWalls, useWallTickers, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots,
   type Wall,
 } from "@/lib/walls";
 
@@ -50,16 +50,48 @@ export default function WallPage() {
   const page = Math.max(0, (parseInt(params.page ?? "1", 10) || 1) - 1);
 
   const { walls, ready } = useWalls();
-  const { baskets } = useBaskets();
+  const { baskets, updateBasket } = useBaskets();
   const wall: Wall | undefined = walls.find((w) => w.id === wallId);
 
-  const [metas, setMetas] = useState<TickerMeta[]>([]);
-  useEffect(() => { getTickers().then(setMetas).catch(() => setMetas([])); }, []);
+  // Source → sort (latest values when sorting by metric) → ordered tickers.
+  const { tickers: allTickers, pages: pageCount, metas } = useWallTickers(wall);
   const nameOf = useMemo(() => new Map(metas.map((m) => [m.ticker.toUpperCase(), m.name])), [metas]);
-
-  const allTickers = useMemo(() => (wall ? resolveWallTickers(wall, baskets, metas) : []), [wall, baskets, metas]);
-  const pageCount = wall ? wallPageCount(wall, allTickers) : 1;
   const pageTickers = useMemo(() => (wall ? wallPageTickers(wall, allTickers, page) : []), [wall, allTickers, page]);
+
+  // ── per-tile menu (⋯): open in Charts / remove from wall / clear slot ──
+  const [tileMenu, setTileMenu] = useState<{ paneId: number; ticker: string; x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (!tileMenu) return;
+    const close = () => setTileMenu(null);
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", close);
+    return () => { window.removeEventListener("mousedown", close); window.removeEventListener("keydown", close); };
+  }, [tileMenu]);
+  const removeFromWall = (tk: string) => {
+    if (!wall) return;
+    if (wall.source.kind === "basket") {
+      const bId = wall.source.id;
+      const b = baskets.find((x) => x.id === bId);
+      if (!b || !window.confirm(`Remove ${tk} from basket "${b.name}"? (the wall follows the basket)`)) return;
+      updateBasket(b.id, { tickers: b.tickers.filter((t) => t.toUpperCase() !== tk) });
+      return;
+    }
+    const note = wall.source.kind === "universe" ? " (the wall becomes a frozen list)" : "";
+    if (!window.confirm(`Remove ${tk} from "${wall.name}"?${note}`)) return;
+    upsertWall(removeTickerFromWall(wall, tk, allTickers));
+  };
+  const clearSlot = (paneId: number) => {
+    if (!wall) return;
+    const slots = materializeSlots(wall, allTickers);
+    const row = slots[String(page)];
+    if (!row) return;
+    row[paneId - 1] = null;
+    upsertWall({ ...wall, slots });
+  };
+  const openWallsIndex = () => {
+    // The index/editor lives in a normal (non-kiosk) window; reuse one by name.
+    window.open(`${window.location.origin}${window.location.pathname}#/walls`, "reit-viz-walls");
+  };
   const { cols, rows } = wall ? parseGrid(wall.layout) : { cols: 4, rows: 2 };
   const size = wall ? wallPageSize(wall) : cols * rows;
   const gridRows = Math.max(rows, Math.ceil(size / cols));
@@ -238,6 +270,9 @@ export default function WallPage() {
         <span className="text-muted-foreground">{cols}×{rows} · {allTickers.length} names</span>
         <span className="flex-1" />
         {isKiosk && <span className="text-[10px] text-muted-foreground/70">kiosk</span>}
+        <button className="px-1 text-muted-foreground hover:text-foreground" onClick={openWallsIndex} title="Edit this wall (opens the Walls page)" data-testid="wall-settings">
+          <Settings2 className="w-3 h-3" />
+        </button>
         <button className="px-1 text-muted-foreground hover:text-foreground" onClick={toggleFullscreen} title="Fullscreen (F)" data-testid="wall-fullscreen">
           <Maximize2 className="w-3 h-3" />
         </button>
@@ -258,16 +293,28 @@ export default function WallPage() {
               {/* Own header strip ABOVE the pane — ChartPane paints its own
                   label/toolbar row at its top-left, so an overlay there would
                   cover (and steal clicks from) that toolbar. */}
-              <button
-                className="h-[18px] shrink-0 flex items-baseline gap-1.5 px-2 text-[11px] leading-none text-left hover:bg-accent/40"
-                onClick={() => openCharts(tk)}
-                title={`${nameOf.get(tk) ?? ""} — open in Charts`}
-                data-testid={`wall-tile-label-${paneId}`}
-              >
-                <span className="font-semibold">{tk}</span>
-                {nameOf.get(tk) && <span className="text-muted-foreground max-w-[11rem] truncate">{nameOf.get(tk)}</span>}
-                {t?.last != null && <span className="font-mono text-foreground/80 ml-auto">{fmt(t.last)}</span>}
-              </button>
+              <div className="h-[18px] shrink-0 flex items-stretch">
+                <button
+                  className="flex-1 min-w-0 flex items-baseline gap-1.5 px-2 text-[11px] leading-none text-left hover:bg-accent/40"
+                  onClick={() => openCharts(tk)}
+                  onContextMenu={(e) => { e.preventDefault(); setTileMenu({ paneId, ticker: tk, x: e.clientX, y: e.clientY }); }}
+                  title={`${nameOf.get(tk) ?? ""} — open in Charts (right-click: menu)`}
+                  data-testid={`wall-tile-label-${paneId}`}
+                >
+                  <span className="font-semibold">{tk}</span>
+                  {nameOf.get(tk) && <span className="text-muted-foreground max-w-[11rem] truncate">{nameOf.get(tk)}</span>}
+                  {t?.last != null && <span className="font-mono text-foreground/80 ml-auto">{fmt(t.last)}</span>}
+                </button>
+                <button
+                  className="px-1 text-muted-foreground/60 hover:text-foreground"
+                  onClick={(e) => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setTileMenu({ paneId, ticker: tk, x: r.left, y: r.bottom }); }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  title="Tile menu"
+                  data-testid={`wall-tile-menu-${paneId}`}
+                >
+                  <MoreHorizontal className="w-3 h-3" />
+                </button>
+              </div>
               {t?.error && <div className="flex-1 flex items-center justify-center text-[11px] text-destructive">{t.error}</div>}
               {t && !t.error && (
                 <div className="relative flex-1 min-h-0">
@@ -293,6 +340,27 @@ export default function WallPage() {
           );
         })}
       </div>
+      {tileMenu && (
+        <div
+          className="rounded border border-border bg-popover shadow-lg text-xs overflow-hidden"
+          style={{ position: "fixed", left: Math.min(tileMenu.x, window.innerWidth - 200), top: tileMenu.y, zIndex: 70 }}
+          onMouseDown={(e) => e.stopPropagation()}
+          data-testid={`wall-tile-menu-panel-${tileMenu.paneId}`}
+        >
+          <div className="px-3 py-1.5 text-[10px] text-muted-foreground border-b border-border/60 font-mono">{tileMenu.ticker}</div>
+          <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left" onClick={() => { openCharts(tileMenu.ticker); setTileMenu(null); }} data-testid="wall-tile-menu-charts">
+            <ExternalLink className="w-3 h-3" /> Open in Charts
+          </button>
+          {wall.slots && (
+            <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left" onClick={() => { clearSlot(tileMenu.paneId); setTileMenu(null); }} data-testid="wall-tile-menu-clear">
+              <Eraser className="w-3 h-3" /> Clear this slot
+            </button>
+          )}
+          <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 text-destructive hover:bg-destructive/10 w-full text-left border-t border-border/60" onClick={() => { const tk = tileMenu.ticker; setTileMenu(null); removeFromWall(tk); }} data-testid="wall-tile-menu-remove">
+            <Trash2 className="w-3 h-3" /> Remove from wall
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,16 +1,17 @@
 // Chart Wall definitions (docs/chart-wall-plan.md §2–§4).
 //
 // A wall is a DEFINITION, not a page: a ticker source × a tile template × a
-// grid layout. Pages are derived arithmetic (page k = tickers[k·size, (k+1)·size))
-// and every browser window — tab or pop-out — is just `#/wall/<id>/<page>`.
-// Definitions live server-side in the prefs KV (`walls:v1`) like every other
-// named-template store; nothing a wall window renders is persisted by the
-// window itself.
-import { useEffect, useState } from "react";
+// grid layout (+ optional sort and manual slot overrides). Pages are derived
+// arithmetic (page k = ordered[k·size, (k+1)·size)) and every browser window —
+// tab or pop-out — is just `#/wall/<id>/<page>`. Definitions live server-side
+// in the prefs KV (`walls:v1`) like every other named-template store; nothing
+// a wall window renders is persisted by the window itself.
+import { useEffect, useMemo, useState } from "react";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import { parseGrid, type GridLayout } from "@/components/GridLayoutPicker";
-import type { Basket } from "@/lib/useBaskets";
-import type { TickerMeta } from "@/lib/dataService";
+import { useBaskets, type Basket } from "@/lib/useBaskets";
+import { getTickers, type TickerMeta } from "@/lib/dataService";
+import { fetchLatestValues } from "@/lib/wallData";
 
 export type WallSource =
   | { kind: "universe" }                 // every workbook ticker that carries the tile metric
@@ -26,6 +27,14 @@ export interface WallTileTemplate {
   sync?: boolean;
 }
 
+export interface WallSort {
+  /** source = keep the source's order; ticker = A→Z; metric = by that
+   *  metric's latest value (defaults to the tile metric). */
+  by: "source" | "ticker" | "metric";
+  metric?: string;
+  dir: "asc" | "desc";
+}
+
 export interface Wall {
   id: string;
   name: string;
@@ -34,7 +43,10 @@ export interface Wall {
   /** Tiles per page; defaults to the layout's slot count. */
   pageSize?: number;
   template: WallTileTemplate;
-  /** Manual per-page slot overrides (page index → tickers, null = empty slot). */
+  sort?: WallSort;
+  /** Manual per-page slot overrides (page index → tickers, null = empty
+   *  slot). When present for a page it wins over the arithmetic. Any drag in
+   *  the arranger materializes ALL pages so moves stay consistent. */
   slots?: Record<string, (string | null)[]>;
   createdAt: number;
   updatedAt: number;
@@ -67,7 +79,7 @@ export function wallPageSize(wall: Wall): number {
   return cols * rows;
 }
 
-/** Resolve the wall's ticker list from its source. `metas` = getTickers(). */
+/** Resolve the wall's ticker list from its source (unsorted). `metas` = getTickers(). */
 export function resolveWallTickers(wall: Wall, baskets: Basket[], metas: TickerMeta[]): string[] {
   const src = wall.source;
   let out: string[];
@@ -81,8 +93,31 @@ export function resolveWallTickers(wall: Wall, baskets: Basket[], metas: TickerM
   return out.map((t) => t.toUpperCase()).filter((t) => t && !seen.has(t) && seen.add(t));
 }
 
+/** Apply the wall's sort. `latest` = ticker → latest value of the sort metric. */
+export function orderWallTickers(wall: Wall, tickers: string[], latest?: Map<string, number | null>): string[] {
+  const s = wall.sort;
+  if (!s || s.by === "source") return tickers;
+  const dir = s.dir === "desc" ? -1 : 1;
+  const arr = tickers.map((t, i) => ({ t, i }));
+  if (s.by === "ticker") {
+    arr.sort((a, b) => dir * a.t.localeCompare(b.t) || a.i - b.i);
+  } else {
+    if (!latest) return tickers;
+    arr.sort((a, b) => {
+      const va = latest.get(a.t), vb = latest.get(b.t);
+      const na = va == null || !Number.isFinite(va), nb = vb == null || !Number.isFinite(vb);
+      if (na && nb) return a.i - b.i;
+      if (na) return 1;
+      if (nb) return -1;
+      return dir * ((va as number) - (vb as number)) || a.i - b.i;
+    });
+  }
+  return arr.map((x) => x.t);
+}
+
 export function wallPageCount(wall: Wall, tickers: string[]): number {
-  return Math.max(1, Math.ceil(tickers.length / wallPageSize(wall)));
+  const fromSlots = wall.slots ? Object.keys(wall.slots).length : 0;
+  return Math.max(1, Math.ceil(tickers.length / wallPageSize(wall)), fromSlots);
 }
 
 /** Tickers for page `page` (0-based). Manual slot overrides win when present. */
@@ -91,6 +126,46 @@ export function wallPageTickers(wall: Wall, tickers: string[], page: number): (s
   const override = wall.slots?.[String(page)];
   if (override) return override.slice(0, size);
   return tickers.slice(page * size, (page + 1) * size);
+}
+
+/** Every page as an explicit, size-padded slot array (what the arranger edits). */
+export function materializeSlots(wall: Wall, ordered: string[]): Record<string, (string | null)[]> {
+  const size = wallPageSize(wall);
+  const pages = wallPageCount(wall, ordered);
+  const out: Record<string, (string | null)[]> = {};
+  for (let p = 0; p < pages; p++) {
+    const row = wallPageTickers(wall, ordered, p).slice();
+    while (row.length < size) row.push(null);
+    out[String(p)] = row;
+  }
+  return out;
+}
+
+/** Swap two slots (possibly across pages); returns a wall with explicit slots. */
+export function swapSlots(wall: Wall, ordered: string[], from: { page: number; idx: number }, to: { page: number; idx: number }): Wall {
+  const slots = materializeSlots(wall, ordered);
+  const a = slots[String(from.page)], b = slots[String(to.page)];
+  if (!a || !b) return wall;
+  const tmp = a[from.idx] ?? null;
+  a[from.idx] = b[to.idx] ?? null;
+  b[to.idx] = tmp;
+  return { ...wall, slots };
+}
+
+/** Remove a ticker from a list/universe wall (universe becomes a frozen list). */
+export function removeTickerFromWall(wall: Wall, ticker: string, currentTickers: string[]): Wall {
+  const tk = ticker.toUpperCase();
+  const rest = currentTickers.filter((t) => t !== tk);
+  if (wall.source.kind === "basket") return wall; // basket membership is edited on the basket
+  return { ...wall, source: { kind: "list", tickers: rest }, slots: undefined };
+}
+
+/** Append a ticker to a list/universe wall (universe becomes a frozen list). */
+export function addTickerToWall(wall: Wall, ticker: string, currentTickers: string[]): Wall {
+  const tk = ticker.toUpperCase();
+  if (wall.source.kind === "basket") return wall;
+  if (currentTickers.includes(tk)) return wall;
+  return { ...wall, source: { kind: "list", tickers: [...currentTickers, tk] }, slots: undefined };
 }
 
 /** URL for one page of a wall. Kiosk lives in the REAL query string (the app
@@ -119,23 +194,54 @@ export async function loadWalls(): Promise<Wall[]> {
   return loading;
 }
 
+export function getWallsSync(): Wall[] {
+  return cache ?? [];
+}
+
 export function saveWalls(walls: Wall[]): void {
   cache = walls;
   saveServerPref(WALLS_PREF_KEY, { walls });
   window.dispatchEvent(new CustomEvent(CHANGE_EVENT));
 }
 
-export function upsertWall(wall: Wall): void {
+export function upsertWall(wall: Wall): Wall {
   const cur = cache ?? [];
   const idx = cur.findIndex((w) => w.id === wall.id);
   const next = [...cur];
   const stamped = { ...wall, updatedAt: Date.now() };
   if (idx >= 0) next[idx] = stamped; else next.push(stamped);
   saveWalls(next);
+  return stamped;
 }
 
 export function deleteWall(id: string): void {
   saveWalls((cache ?? []).filter((w) => w.id !== id));
+}
+
+export function duplicateWall(id: string): Wall | undefined {
+  const src = (cache ?? []).find((w) => w.id === id);
+  if (!src) return undefined;
+  const now = Date.now();
+  return upsertWall({ ...src, id: newWallId(), name: `${src.name} (copy)`, createdAt: now, updatedAt: now });
+}
+
+/** Hand-off from other pages (Weekly Ranks order, a basket, a selection):
+ *  create a wall and return it. `source` defaults to a frozen list of `tickers`. */
+export function createWallFromTickers(
+  name: string,
+  tickers: string[],
+  opts: { metric?: string; source?: WallSource; layout?: GridLayout } = {},
+): Wall {
+  const now = Date.now();
+  return upsertWall({
+    id: newWallId(),
+    name,
+    source: opts.source ?? { kind: "list", tickers: tickers.map((t) => t.toUpperCase()) },
+    layout: opts.layout ?? "4x2",
+    template: { metrics: [opts.metric ?? DEFAULT_WALL_METRIC], sync: true },
+    createdAt: now,
+    updatedAt: now,
+  });
 }
 
 export function useWalls(): { walls: Wall[]; ready: boolean } {
@@ -149,4 +255,33 @@ export function useWalls(): { walls: Wall[]; ready: boolean } {
     return () => { alive = false; window.removeEventListener(CHANGE_EVENT, onChange); };
   }, []);
   return { walls, ready };
+}
+
+let metasCache: TickerMeta[] | null = null;
+
+/** Ordered ticker list for a wall: source → sort (with latest values when
+ *  sorting by metric). Shared by the index/arranger and the wall page. */
+export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pages: number; metas: TickerMeta[] } {
+  const { baskets } = useBaskets();
+  const [metas, setMetas] = useState<TickerMeta[]>(metasCache ?? []);
+  useEffect(() => {
+    if (metasCache) return;
+    getTickers().then((m) => { metasCache = m; setMetas(m); }).catch(() => {});
+  }, []);
+  const sortMetric = wall?.sort?.by === "metric" ? (wall.sort.metric || wall.template.metrics[0] || DEFAULT_WALL_METRIC) : null;
+  const [latest, setLatest] = useState<{ metric: string; map: Map<string, number | null> } | null>(null);
+  useEffect(() => {
+    if (!sortMetric) return;
+    let alive = true;
+    fetchLatestValues(sortMetric).then((map) => { if (alive) setLatest({ metric: sortMetric, map }); }).catch(() => {});
+    return () => { alive = false; };
+  }, [sortMetric]);
+  const tickers = useMemo(() => {
+    if (!wall) return [];
+    const raw = resolveWallTickers(wall, baskets, metas);
+    const map = sortMetric && latest?.metric === sortMetric ? latest.map : undefined;
+    return orderWallTickers(wall, raw, map);
+  }, [wall, baskets, metas, sortMetric, latest]);
+  const pages = wall ? wallPageCount(wall, tickers) : 1;
+  return { tickers, pages, metas };
 }

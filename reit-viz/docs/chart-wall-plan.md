@@ -5,7 +5,8 @@ across a bank of monitors, Bloomberg-Launchpad style: 8 charts per window,
 ~8 windows, every window either a browser tab or a chrome-less pop-out placed
 on a specific monitor, all driven from one definition that can be edited live.
 
-Status: PHASE 1 BUILT + headless-verified 2026-09-28 (uncommitted; see §11).
+Status: PHASE 2 BUILT + headless-verified 2026-09-28 (see §12; Phase 1
+deployed as 49abf1d, prod-verified 16/16, §11).
 Routes `/walls` (index/mini-builder) and `/wall/:wallId/:page` (+ `?kiosk=1`
 in the real query string). Files: `lib/walls.ts`, `lib/wallData.ts`,
 `lib/kiosk.ts`, `pages/WallPage.tsx`, `pages/Walls.tsx`; edits in `App.tsx`,
@@ -438,6 +439,40 @@ page, unknown-id message, tile label → Charts in a separate named window.
   which includes the `-GB` names. The user's 60 should be a basket.
 - "Open all" on the index opens plain tabs; browsers may allow only one per
   click — the positioned pop-out launcher is Phase 3.
+
+## 12 · Phase 2 build notes (2026-09-28)
+
+Builder + hand-offs (§8 Phase 2, plus the Baskets / Weekly Ranks hand-offs
+that §8 had in Phase 4 because they were cheap). Verified headless
+(`scratchpad/wall-spike/verify-wall2.mjs`, 18 checks) with the Phase 1 suite
+still 16/16.
+
+- `lib/walls.ts`: `sort` (`source` | `ticker` | `metric` ↑/↓, metric defaults
+  to the tile metric; latest values via the existing
+  `GET /api/metric/:metric/latest`, cached 5 min in `lib/wallData.ts`),
+  explicit `slots` via `materializeSlots` / `swapSlots` (any drag makes ALL
+  pages explicit so cross-page moves stay consistent; any source / sort /
+  layout / page-size change asks before clearing them), `pageSize`,
+  `duplicateWall`, `createWallFromTickers` (hand-offs), `add/removeTickerFromWall`
+  (a `universe` wall becomes a frozen `list` on first edit; basket walls edit
+  the basket instead), and the shared `useWallTickers` hook (source → sort).
+- `pages/Walls.tsx`: grouped metric `<select>` (`groupMetricsByCategory`,
+  unknown metric kept + amber border), sort + sort-metric, `/page`, Arrange
+  toggle → every page as a cols×rows grid of draggable chips (HTML5 DnD;
+  drag source in a ref — state alone misses a drop that lands before the
+  dragstart re-render commits), Reset to automatic, Duplicate.
+- `pages/WallPage.tsx`: uses `useWallTickers`; tile ⋯ / right-click menu
+  (Open in Charts, Clear this slot when manual, Remove from wall with
+  confirm); header ⚙ opens `#/walls` in a named non-kiosk window.
+- "Add to wall…": Charts pane right-click menu item (`ChartPane`) dispatches
+  `reit-viz:add-to-wall {ticker}`; `components/AddToWallDialog.tsx` (mounted
+  in App, never in kiosk) lists walls (already-on-wall disabled) + "New".
+  No ChartArea/Dashboard threading needed.
+- Hand-offs: Weekly Ranks toolbar `Wall` (frozen list in the current order,
+  `wr-open-wall`); Baskets row `Wall` icon (live basket source,
+  `basket-wall-<id>`). Both land on `#/walls`.
+- Local 5001 has zero baskets, so the Baskets hand-off is only exercisable
+  on prod (verify marks it skipped locally).
 
 ### 10.5 Carry into Phase 1
 1. `WallPage` = `WallSpike` + wall definition + kiosk; slim loader with

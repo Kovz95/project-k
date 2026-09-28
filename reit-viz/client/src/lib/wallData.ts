@@ -49,3 +49,25 @@ export function loadWallSeries(ticker: string, metric: string): Promise<TimeValu
 export function clearWallSeriesCache(): void {
   cache.clear();
 }
+
+// ── latest value of one metric for every workbook ticker (wall sort) ──
+const latestCache = new Map<string, { at: number; p: Promise<Map<string, number | null>> }>();
+const LATEST_TTL_MS = 5 * 60 * 1000;
+
+export function fetchLatestValues(metric: string): Promise<Map<string, number | null>> {
+  const hit = latestCache.get(metric);
+  if (hit && Date.now() - hit.at < LATEST_TTL_MS) return hit.p;
+  const p = (async () => {
+    const out = new Map<string, number | null>();
+    try {
+      const res = await fetch(`${API_BASE}/api/metric/${encodeURIComponent(metric)}/latest`);
+      if (res.ok && (res.headers.get("content-type") || "").includes("application/json")) {
+        const rows = (await res.json()) as { ticker: string; value: number | null }[];
+        if (Array.isArray(rows)) rows.forEach((r) => out.set(String(r.ticker).toUpperCase(), r.value));
+      }
+    } catch { /* leave empty → sort falls back to source order */ }
+    return out;
+  })();
+  latestCache.set(metric, { at: Date.now(), p });
+  return p;
+}

@@ -42,6 +42,7 @@ import {
 import DataManager from "@/components/DataManager";
 import AutoSaveManager from "@/components/AutoSaveManager";
 import { isKiosk } from "@/lib/kiosk";
+import AddToWallDialog from "@/components/AddToWallDialog";
 import CommandPalette from "@/components/CommandPalette";
 import ShortcutsHelp from "@/components/ShortcutsHelp";
 import { useUpload } from "@/lib/uploadContext";
@@ -813,6 +814,7 @@ function App() {
       <OptimizerPresetsProvider>
       <IndicatorColorsProvider>
       {!isKiosk && <AutoSaveManager />}
+      {!isKiosk && <AddToWallDialog />}
       <Router hook={useHashLocation}>
         <AppShell />
       </Router>

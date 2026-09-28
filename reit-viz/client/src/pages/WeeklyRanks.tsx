@@ -4,6 +4,8 @@
 //
 // The ranking is YOUR judgment; the app keeps it internally consistent. See
 // docs/conviction-ranking-plan.md and lib/convictionGraph.ts (the pure engine).
+import { createWallFromTickers } from "@/lib/walls";
+import { LayoutGrid as WallIcon } from "lucide-react";
 import { useState, useMemo, useEffect, useCallback, useRef, Fragment } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { GripVertical, ChevronUp, ChevronDown, X, Flag, AlertTriangle, Check, Trophy, Download, Save, Swords, ListOrdered, TrendingUp, SkipForward, Undo2, Plus, Pencil, Trash2 } from "lucide-react";
@@ -595,6 +597,7 @@ export default function WeeklyRanks() {
           title="Reorder to the arrangement closest to yours that honors every pin"
           data-testid="wr-snap-btn">Snap to my calls</Button>
         <Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={exportCsv} data-testid="wr-export"><Download className="w-3 h-3" />CSV</Button>
+        <Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" disabled={order.length === 0} title="Create a Chart Wall from this order" onClick={() => { createWallFromTickers(`Weekly Ranks · ${activeList?.name ?? "list"}`, order); window.location.hash = "#/walls"; }} data-testid="wr-open-wall"><WallIcon className="w-3 h-3" />Wall</Button>
         <PagePresets
           storageKey="reit-viz:weekly-ranks:presets"
           label="Presets"

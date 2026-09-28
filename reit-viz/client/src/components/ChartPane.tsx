@@ -68,7 +68,7 @@ import { GradientLinePrimitive } from "@/lib/gradientLinePrimitive";
 import { attachQuarterShading } from "@/lib/quarterShading";
 import { applyTransform } from "@/lib/transforms";
 import type { DataTransform } from "@/lib/transforms";
-import { Info, Maximize2, Minimize2, Trash2, Rows3, X, EyeOff, Copy, ArrowUp, ArrowDown } from "lucide-react";
+import { Info, Maximize2, Minimize2, Trash2, Rows3, X, EyeOff, Copy, ArrowUp, ArrowDown, LayoutGrid } from "lucide-react";
 import { VerticalLinePrimitive } from "@/lib/verticalLinePrimitive";
 import { MeasurePrimitive } from "@/lib/measurePrimitive";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
@@ -5258,6 +5258,20 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
                   Duplicate{paneSeries.length > 1 ? ` "${s.label}"` : ""} to new pane
                 </button>
               ))}
+              <button
+                type="button"
+                className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left disabled:opacity-30 border-t border-border/60"
+                disabled={!(paneSeries[0]?.ticker || activeTicker)}
+                onClick={() => {
+                  // Decoupled hand-off: AddToWallDialog (mounted in App) listens.
+                  const tk = paneSeries[0]?.ticker || activeTicker;
+                  if (tk) window.dispatchEvent(new CustomEvent("reit-viz:add-to-wall", { detail: { ticker: tk } }));
+                  setDrawingMenu(null);
+                }}
+                data-testid={`pane-menu-add-to-wall-${paneId}`}
+              >
+                <LayoutGrid className="w-3 h-3" /> Add to wall…
+              </button>
               <button
                 type="button"
                 className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left disabled:opacity-30 border-t border-border/60"

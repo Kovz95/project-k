@@ -6,6 +6,8 @@
 // the actual per-metric aggregation math is visible on this page too.
 
 import { useState, useMemo, useCallback, useEffect } from "react";
+import { createWallFromTickers } from "@/lib/walls";
+import { LayoutGrid as WallIcon } from "lucide-react";
 import {
   Search,
   X,
@@ -285,6 +287,15 @@ function BasketCard({
         >
           <Sigma className="w-3 h-3" />
           Inspect
+        </button>
+        <button
+          type="button"
+          onClick={() => { createWallFromTickers(`${basket.name} · P/FFO FY2`, basket.tickers, { source: { kind: "basket", id: basket.id } }); window.location.hash = "#/walls"; }}
+          className="text-muted-foreground hover:text-sky-300 flex-shrink-0"
+          title={`Open ${basket.name} as a Chart Wall`}
+          data-testid={`basket-wall-${basket.id}`}
+        >
+          <WallIcon className="w-3.5 h-3.5" />
         </button>
         <button
           type="button"
