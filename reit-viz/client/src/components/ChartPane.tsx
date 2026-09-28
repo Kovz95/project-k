@@ -2341,6 +2341,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !chartReady) return;
+    // D12: drop any saved crosshair position before batch-updating series. LWC re-runs a
+    // crosshair hit-test inside every setData; with a position saved that hit-test styles
+    // sibling pane views whose rows were already re-indexed by the data layer but not yet
+    // re-set, throwing "Value is null" and aborting the fan-out (every later draw throws).
+    // No position → no hit-test; the next mouse move restores the crosshair.
+    try { chart.clearCrosshairPosition(); } catch {}
     // Non-daily frequencies swap in their own axis (weekly/monthly period-end
     // dates or hourly epoch seconds) so logical indexes still match the data.
     const axisTimes: (string | number)[] = spacerTimes?.length ? spacerTimes : fullDates;
@@ -3277,6 +3283,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !chartReady) return;
+    // D12: drop any saved crosshair position before batch-updating series. LWC re-runs a
+    // crosshair hit-test inside every setData; with a position saved that hit-test styles
+    // sibling pane views whose rows were already re-indexed by the data layer but not yet
+    // re-set, throwing "Value is null" and aborting the fan-out (every later draw throws).
+    // No position → no hit-test; the next mouse move restores the crosshair.
+    try { chart.clearCrosshairPosition(); } catch {}
 
     // Apply data transform to all series (freqPaneSeries = per-pane display
     // frequency already applied; identical to paneSeries when paneFreq="chart").
@@ -4378,6 +4390,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !chartReady) return;
+    // D12: drop any saved crosshair position before batch-updating series. LWC re-runs a
+    // crosshair hit-test inside every setData; with a position saved that hit-test styles
+    // sibling pane views whose rows were already re-indexed by the data layer but not yet
+    // re-set, throwing "Value is null" and aborting the fan-out (every later draw throws).
+    // No position → no hit-test; the next mouse move restores the crosshair.
+    try { chart.clearCrosshairPosition(); } catch {}
     try {
       chart.applyOptions({
         timeScale: { timeVisible: intraday, secondsVisible: false, minBarSpacing: intraday ? 0.05 : 1 },
@@ -4389,6 +4407,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !chartReady || !activeTicker || intraday) return;
+    // D12: drop any saved crosshair position before batch-updating series. LWC re-runs a
+    // crosshair hit-test inside every setData; with a position saved that hit-test styles
+    // sibling pane views whose rows were already re-indexed by the data layer but not yet
+    // re-set, throwing "Value is null" and aborting the fan-out (every later draw throws).
+    // No position → no hit-test; the next mouse move restores the crosshair.
+    try { chart.clearCrosshairPosition(); } catch {}
     // Collect the metrics rendered in this pane so each seed lands on a matching pane.
     const paneMetrics = new Set<string>();
     for (const s of paneSeries) {
@@ -4585,6 +4609,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !chartReady || !activeTicker || intraday) return;
+    // D12: drop any saved crosshair position before batch-updating series. LWC re-runs a
+    // crosshair hit-test inside every setData; with a position saved that hit-test styles
+    // sibling pane views whose rows were already re-indexed by the data layer but not yet
+    // re-set, throwing "Value is null" and aborting the fan-out (every later draw throws).
+    // No position → no hit-test; the next mouse move restores the crosshair.
+    try { chart.clearCrosshairPosition(); } catch {}
     // S/R levels only apply to close/ratio panes.
     if (!paneSeries.some((s) => s?.metric === "close" || s?.metric === "ratio")) return;
 

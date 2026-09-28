@@ -22,6 +22,19 @@ page.on('console', (m) => { if (/\[ChartPane\]|\[SeededOverlays/.test(m.text()))
 page.on('console', (m) => { if (m.type() === 'error' && !/ERR_BLOCKED_BY_CLIENT|ERR_FAILED|net::/.test(m.text())) { const st = (m.stackTrace() || []).slice(0, 40).filter((f) => /\/src\//.test(f.url || '')).map((f) => `${(f.url || '').replace(/^.*\/src\//, 'src/').split('?')[0]}:${f.lineNumber}`).join(' < '); errs.push(`[${phase}] CONSOLE: ` + m.text().slice(0, 220) + ' @ ' + st); } });
 const cdp = await page.target().createCDPSession();
 await cdp.send('Network.enable');
+// DIAG: raw CDP exceptions carry the LWC call frames even when the page-side error object has no stack.
+const cdpExceptions = [];
+if (process.env.DIAG) {
+  await cdp.send('Runtime.enable');
+  cdp.on('Runtime.exceptionThrown', (ev) => {
+    const d = ev.exceptionDetails || {}; const text = String((d.exception && d.exception.description) || d.text || '');
+    if (!/Value is null/.test(text) || cdpExceptions.length >= 3) return;
+    const frames = ((d.stackTrace && d.stackTrace.callFrames) || []).map((f) => `${f.functionName || '?'}@${(f.url || '').split('/').pop().split('?')[0]}:${f.lineNumber + 1}`);
+    let parent = d.stackTrace && d.stackTrace.parent; const asyncFrames = [];
+    while (parent && asyncFrames.length < 12) { for (const f of parent.callFrames || []) asyncFrames.push(`${f.functionName || '?'}@${(f.url || '').split('/').pop().split('?')[0]}:${f.lineNumber + 1}`); parent = parent.parent; }
+    cdpExceptions.push({ phase, text: text.split(String.fromCharCode(10))[0], frames, asyncFrames });
+  });
+}
 await cdp.send('Network.setBlockedURLs', { urls: ['*api/prefs*', '*api/kv*', '*api/workspaces*', '*api/custom-charts*', '*api/classification-overrides*'] });
 
 const sel = (t) => `[data-testid="${t}"]`;
@@ -29,7 +42,24 @@ const log = (...a) => console.log('[detect-charts]', ...a);
 const settle = (ms = 1300) => new Promise((r) => setTimeout(r, ms));
 let PASS = true, nPass = 0, nFail = 0;
 let errMark = 0;
-const errStep = (label) => { if (errs.length > errMark) { log(`  ! ${errs.length - errMark} new error(s) after "${label}": ${errs.slice(errMark).map((e) => e.split(' at ')[0]).join(' | ').slice(0, 300)}`); errMark = errs.length; } };
+let inventoryDumped = false;
+const errStep = async (label) => {
+  if (errs.length > errMark) {
+    log(`  ! ${errs.length - errMark} new error(s) after "${label}": ${errs.slice(errMark).map((e) => e.split(' at ')[0]).join(' | ').slice(0, 300)}`);
+    errMark = errs.length;
+    if (process.env.DIAG && !inventoryDumped) {
+      inventoryDumped = true;
+      const inv = await page.evaluate(() => {
+        const out = []; const tkey = (t) => (typeof t === 'string' ? t : typeof t === 'number' ? String(t) : t && typeof t === 'object' ? `${t.year}-${t.month}-${t.day}` : String(t));
+        out.push(`diagInstalled=${!!window.__diagInstalled} navEntries=${performance.getEntriesByType('navigation').length} ring=${(window.__ring || []).length}`);
+        for (const [id, c] of window.__chartsPanes) { try { for (const pane of c.panes()) for (const s of pane.getSeries()) { let d = []; try { d = s.data(); } catch {} const times = d.map((x) => tkey(x.time)); let unsorted = 0, dup = 0; for (let i = 1; i < times.length; i++) { if (times[i] < times[i - 1]) unsorted++; else if (times[i] === times[i - 1]) dup++; } const o = s.options(); out.push(`${id}:${s.seriesType()}:"${o.title || ''}":n=${d.length}:unsorted=${unsorted}:dup=${dup}:visible=${o.visible !== false}:first=${times[0]}:last=${times[times.length - 1]}`); } } catch (e) { out.push(`${id}: ERR ${e}`); } }
+        if (window.__ring) out.push('ring: ' + window.__ring.slice(-25).join(' || '));
+        return out;
+      }).catch((e) => ['inventory failed: ' + e]);
+      log('DIAG inventory at first error:' + String.fromCharCode(10) + '  ' + inv.join(String.fromCharCode(10) + '  '));
+    }
+  }
+};
 const check = (cond, msg, extra = '') => { if (cond) nPass++; else { nFail++; PASS = false; } log((cond ? 'PASS' : 'FAIL') + ': ' + msg + (extra ? '  — ' + extra : '')); };
 async function waitUntil(fn, ms = 60000, label = 'condition') {
   const start = Date.now();
@@ -111,6 +141,38 @@ await page.goto(`${BASE}/?ticker=${TICKER}#/`, { waitUntil: 'networkidle2', time
 await page.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} });
 await page.goto(`${BASE}/?ticker=${TICKER}#/`, { waitUntil: 'networkidle2', timeout: 90000 });
 await waitUntil(chartReady, 90000, 'charts data');
+// DIAG=1: hook every series' setData/applyOptions (prototype patch, survives remounts), validate
+// time ordering, and dump the full series inventory + call ring when LWC throws "Value is null" (D12).
+if (process.env.DIAG) {
+  await page.evaluate(() => {
+    if (window.__diagInstalled) return; window.__diagInstalled = true;
+    window.__ring = []; window.__diagDump = null;
+    const m = window.__chartsPanes; const chart = m.values().next().value;
+    const s0 = chart.panes()[0].getSeries()[0]; const SP = Object.getPrototypeOf(s0); const CP = Object.getPrototypeOf(chart);
+    const tkey = (t) => (typeof t === 'string' ? t : typeof t === 'number' ? String(t) : t && typeof t === 'object' ? `${t.year}-${t.month}-${t.day}` : String(t));
+    const push = (kind, self, extra) => { let t = ''; try { t = self.options().title || ''; } catch {} window.__ring.push(`${performance.now().toFixed(0)} ${kind} "${t}" ${extra}`); if (window.__ring.length > 80) window.__ring.shift(); };
+    const oSet = SP.setData; SP.setData = function (d) {
+      let unsorted = 0, dup = 0, types = new Set(); let prev = null;
+      for (const x of d) { const k = tkey(x && x.time); types.add(typeof (x && x.time)); if (prev !== null) { if (k < prev) unsorted++; else if (k === prev) dup++; } prev = k; }
+      push('setData', this, `n=${d.length} unsorted=${unsorted} dup=${dup} types=${[...types].join('/')} first=${tkey(d[0] && d[0].time)} last=${tkey(d[d.length - 1] && d[d.length - 1].time)}`);
+      return oSet.call(this, d);
+    };
+    const oApply = SP.applyOptions; SP.applyOptions = function (o) { push('applyOptions', this, Object.keys(o).join(',')); return oApply.call(this, o); };
+    const oRem = CP.removeSeries; CP.removeSeries = function (s) { push('removeSeries', s, ''); return oRem.call(this, s); };
+    const oAdd = CP.addSeries; CP.addSeries = function (...a) { const s = oAdd.apply(this, a); push('addSeries', s, (a[1] && a[1].title) || ''); return s; };
+    const onErr = (e) => {
+      const err = e.reason || e.error; const msg = String((err && err.message) || e.message || e.reason || '');
+      if (!/Value is null/.test(msg)) return;
+      if (window.__diagDump && window.__diagDump.length >= 3) return;
+      const inv = [];
+      for (const [id, c] of window.__chartsPanes) { try { for (const pane of c.panes()) for (const s of pane.getSeries()) { let d = []; try { d = s.data(); } catch {} const times = d.map((x) => tkey(x.time)); let unsorted = 0; for (let i = 1; i < times.length; i++) if (times[i] < times[i - 1]) unsorted++; inv.push(`${id}:${s.seriesType()}:"${(s.options().title || '')}":n=${d.length}:unsorted=${unsorted}:first=${times[0]}:last=${times[times.length - 1]}`); } } catch {} }
+      window.__diagDump = (window.__diagDump || []).concat([{ kind: e.type, stack: String(err && err.stack || '').slice(0, 900), ring: window.__ring.slice(-40), inventory: inv }]);
+    };
+    window.addEventListener('error', onErr);
+    window.addEventListener('unhandledrejection', onErr);
+    const oCE = console.error; console.error = function (...a) { try { const m = a.map(String).join(' '); if (/Value is null/.test(m)) onErr({ type: 'console', message: m, error: a.find((x) => x instanceof Error) }); } catch {} return oCE.apply(this, a); };
+  });
+}
 const cur = await page.$eval(sel('current-ticker'), (el) => el.innerText.trim()).catch(() => '?');
 log('charts ready, ticker', cur, 'panes', await paneCount());
 await click('toggle-indicators');
@@ -329,11 +391,11 @@ await settle(800);
 
 phase = 'C-12';
 // ── C-12 per-line frequency ──
-errStep('before C-12');
-await setControl('ma-period-sma-0', 200); await settle(600); errStep('sma-0 period 200');
-await click('ma-add-sma'); await page.waitForSelector(sel('ma-period-sma-1'), { timeout: 8000 }); errStep('ma-add-sma');
-await setControl('ma-period-sma-1', 200); await settle(600); errStep('sma-1 period 200');
-await setControl('ma-freq-sma-1', 'weekly'); await settle(1800); errStep('sma-1 weekly');
+await errStep('before C-12');
+await setControl('ma-period-sma-0', 200); await settle(600); await errStep('sma-0 period 200');
+await click('ma-add-sma'); await page.waitForSelector(sel('ma-period-sma-1'), { timeout: 8000 }); await errStep('ma-add-sma');
+await setControl('ma-period-sma-1', 200); await settle(600); await errStep('sma-1 period 200');
+await setControl('ma-freq-sma-1', 'weekly'); await settle(1800); await errStep('sma-1 weekly');
 fs = await firstSeries();
 const d200 = titled(fs, /^SMA 200(?!W|M)/)[0], w200 = titled(fs, /^SMA 200W/)[0];
 check(!!d200 && !!w200, 'C-12 SMA 200 and SMA 200W coexist', titled(fs, /^SMA/).map((s) => s.title).join(' | '));
@@ -345,12 +407,12 @@ if (d200 && w200) {
 // switch chart frequency to weekly → W suffix disappears (no-op at/below bar freq)
 if (!(await has('btn-freq-weekly'))) { await click('section-charttype').catch(() => {}); await settle(500); }
 if (await has('btn-freq-weekly')) {
-  await click('btn-freq-weekly'); await settle(2500); errStep('chart weekly');
+  await click('btn-freq-weekly'); await settle(2500); await errStep('chart weekly');
   fs = await firstSeries();
   check(titled(fs, /^SMA 200W/).length === 0 && titled(fs, /^SMA 200/).length >= 1, 'C-12 on a weekly chart the W suffix is a no-op', titled(fs, /^SMA/).map((s) => s.title).join(' | '));
-  await click('btn-freq-daily'); await settle(2500); errStep('chart daily');
+  await click('btn-freq-daily'); await settle(2500); await errStep('chart daily');
 } else check(false, 'C-12 btn-freq-weekly present');
-if (await has('ma-remove-sma-1')) { await click('ma-remove-sma-1'); await settle(600); errStep('remove sma-1'); }
+if (await has('ma-remove-sma-1')) { await click('ma-remove-sma-1'); await settle(600); await errStep('remove sma-1'); }
 
 phase = 'C-14';
 // ── C-14 Find Best MA ──
@@ -428,7 +490,7 @@ fs = await firstSeries();
 const srAfter = lines(fs).filter((s) => s.color === '#60a5fa' && s.n === 2).map((s) => s.first.value);
 check(t2 !== cur && srAfter.length >= 1 && JSON.stringify(srAfter) !== JSON.stringify(srBefore), 'C-16 overlays recompute for the next ticker', `${cur}→${t2}: ${srBefore.length}→${srAfter.length} levels`);
 if (await has('btn-freq-weekly')) {
-  await click('btn-freq-weekly'); await settle(3000); errStep('C-16 chart weekly');
+  await click('btn-freq-weekly'); await settle(3000); await errStep('C-16 chart weekly');
   fs = await firstSeries();
   const srW = lines(fs).filter((s) => s.color === '#60a5fa' && s.n === 2);
   check(srW.length >= 0 && !errs.some((e) => /PAGEERROR/.test(e)), 'C-16 weekly frequency recompute without page errors', `${srW.length} levels`);
@@ -499,6 +561,12 @@ if (await has('seeded-overlays-manager')) {
 } else check(false, 'C-18 seeded-overlays-manager present');
 
 await shot('detect-charts-final');
+if (process.env.DIAG) {
+  for (const x of cdpExceptions) log(`CDP exception [${x.phase}] ${x.text}` + String.fromCharCode(10) + '  frames: ' + x.frames.join(' < ') + String.fromCharCode(10) + '  async: ' + x.asyncFrames.join(' < '));
+  const dump = await page.evaluate(() => window.__diagDump).catch(() => null);
+  if (dump) { log('DIAG DUMP (first occurrence):'); log(dump[0].stack); log('ring:' + '\n  ' + dump[0].ring.join('\n  ')); log('inventory:' + '\n  ' + dump[0].inventory.join('\n  ')); }
+  else log('DIAG: no Value-is-null error this run');
+}
 check(errs.length === 0, 'no page/console errors', errs.slice(0, 4).join(' ## '));
 if (notes.length) log('notes:', notes.slice(0, 8).join(' ## '));
 log(`${nPass} passed, ${nFail} failed — ${PASS ? 'PASS' : 'FAIL'}`);

@@ -484,23 +484,23 @@ export default function ChartArea({
   // Prefer prop from parent (persisted in workspace state), fall back to local.
   const [localIndicatorsMap, setLocalIndicatorsMap] = useState<Record<number, ActiveIndicators>>({});
   const indicatorsMap = indicatorsMapProp ?? localIndicatorsMap;
+  // Latest map for functional updates. Calling the parent's setter from inside
+  // a React updater function (the previous approach) runs it during render →
+  // "Cannot update a component (Dashboard) while rendering ChartArea" (D10).
+  // Resolve `next` synchronously against a ref instead, so several functional
+  // updates in one tick still chain, and notify the parent outside any updater.
+  const indicatorsMapRef = useRef<Record<number, ActiveIndicators>>(indicatorsMap);
+  indicatorsMapRef.current = indicatorsMap;
   const setIndicatorsMap = useCallback((valOrFn: Record<number, ActiveIndicators> | ((prev: Record<number, ActiveIndicators>) => Record<number, ActiveIndicators>)) => {
     if (onIndicatorsMapChange) {
-      if (typeof valOrFn === "function") {
-        // Need the latest value — use a ref-based approach
-        setLocalIndicatorsMap(prev => {
-          const next = valOrFn(indicatorsMapProp ?? prev);
-          onIndicatorsMapChange(next);
-          return next;
-        });
-      } else {
-        onIndicatorsMapChange(valOrFn);
-        setLocalIndicatorsMap(valOrFn);
-      }
+      const next = typeof valOrFn === "function" ? valOrFn(indicatorsMapRef.current) : valOrFn;
+      indicatorsMapRef.current = next;
+      onIndicatorsMapChange(next);
+      setLocalIndicatorsMap(next);
     } else {
       setLocalIndicatorsMap(valOrFn as any);
     }
-  }, [onIndicatorsMapChange, indicatorsMapProp]);
+  }, [onIndicatorsMapChange]);
   const [indicatorPaneId, setIndicatorPaneId] = useState<number | null>(null);
   // Layout mode: prefer prop from parent (persisted in workspace state),
   // fall back to local state if parent doesn't provide it.
