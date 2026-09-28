@@ -175,7 +175,10 @@ await section('H-1b', async () => {
   const pa = await pickerInput('mtf-pair-a'), pb = await pickerInput('mtf-pair-b');
   if (!pa || !pb) { check(false, 'H-1b mtf pair pickers present'); return; }
   await pickTicker(pa, A); await pickTicker(pb, B);
+  // prod keeps Run disabled while the legs' hourly data loads — clicking early starts nothing
+  await tryWait(() => page.$eval(sel('mtf-run'), (el) => !el.disabled), 120000, 'mtf-run enabled');
   await click('mtf-run');
+  await tryWait(() => page.$eval(sel('mtf-run'), (el) => /cancel/i.test(el.innerText) || el.disabled), 15000, 'mtf scan started');
   const got = await tryWait(async () => (await page.$$('[data-testid^="mtf-row-"]')).length > 0, 240000, 'mtf pair rows');
   check(got, 'H-1b MTF pair scan produced rows');
   if (!got) return;
