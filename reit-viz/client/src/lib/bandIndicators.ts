@@ -17,6 +17,10 @@ import { getInstances, effGroup, subChartKeyFor, type IndicatorInstance } from "
 import { INDICATOR_COLORS } from "@/lib/chartColors";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import type { OhlcBar } from "@/lib/indicators";
+import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
+import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/components/Trendlines";
+import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
+import { FIB_RETRACEMENTS, FIB_EXTENSIONS, computeFibSwing } from "@/lib/fibAnalysis";
 import {
   computeSMA,
   computeEMA,
@@ -709,6 +713,104 @@ export function renderBandIndicators(
             }
           } catch { /* one bad overlay must not kill the pane */ }
         });
+      }
+
+      // ── Trend-section auto-detection overlays (Charts/ChartPane + Pairs MiniChart
+      // parity): Fractal Lines, Auto Trendlines, S/R Levels, Fibonacci Levels.
+      // Value series only, so the detectors get highs = lows = closes. Before
+      // this block the panel's Trend switches were inert on every band host.
+      if (
+        activeIndicators.fractalLines ||
+        activeIndicators.autoTrendlines ||
+        activeIndicators.srLevels ||
+        activeIndicators.fibLevels
+      ) {
+        try {
+          const finite = primaryData.filter((d) => typeof d.value === "number" && Number.isFinite(d.value));
+          const dates = finite.map((d) => String(d.time));
+          const closes = finite.map((d) => d.value as number);
+          const detOhlc = { dates, closes, highs: closes, lows: closes };
+          const firstDate = dates[0];
+          const lastDate = dates[dates.length - 1];
+          const detLineOpts = {
+            title: "",
+            crosshairMarkerVisible: false,
+            priceLineVisible: false,
+            autoscaleInfoProvider: () => null,
+          } as const;
+          const addDet = (opts: Record<string, unknown>, pts: { time: string; value: number }[]) => {
+            const s = chart.addSeries(LineSeries, { ...detLineOpts, ...opts } as any);
+            s.setData(pts.map((p) => ({ time: p.time as Time, value: p.value })));
+            register(s);
+          };
+
+          if (activeIndicators.fractalLines && finite.length > 0) {
+            const { n, anchorDate, timeframe } = activeIndicators.fractalLines;
+            const daily = finite.map((d) => ({ time: String(d.time), high: d.value as number, low: d.value as number }));
+            const bars =
+              timeframe === "weekly" ? resampleWeekly(daily)
+              : timeframe === "monthly" ? resampleMonthly(daily)
+              : daily;
+            const fr = computeFractalTrendlines(bars, n, anchorDate);
+            const tfLabel = timeframe === "weekly" ? ", W" : timeframe === "monthly" ? ", M" : "";
+            const anchorLabel = anchorDate ? ` @ ${anchorDate}` : "";
+            const drawLine = (line: typeof fr.resistance, color: string, label: string) => {
+              if (!line || line.points.length < 2) return;
+              addDet(
+                { color, lineWidth: 4 as LineWidth, lineStyle: LineStyle.Solid, title: label, lastValueVisible: false, pointMarkersVisible: true, pointMarkersRadius: 4 },
+                line.points.map((p) => ({ time: String(p.time), value: p.value })),
+              );
+            };
+            drawLine(fr.resistance, INDICATOR_COLORS.fractal_resistance, `Fractal R (n${fr.n}${tfLabel})${anchorLabel}`);
+            drawLine(fr.support, INDICATOR_COLORS.fractal_support, `Fractal S (n${fr.n}${tfLabel})${anchorLabel}`);
+          }
+
+          if (activeIndicators.autoTrendlines && closes.length >= 40) {
+            let tls: ReturnType<typeof detectTrendlines> = [];
+            try { tls = detectTrendlines(detOhlc, TRENDLINE_CFG).slice(0, 6); } catch {}
+            for (const tl of tls) {
+              if (!(tl.date1 <= lastDate)) continue;
+              addDet(
+                { color: tl.kind === "resistance" ? "#ef5350" : "#26a69a", lineWidth: 2 as LineWidth, lineStyle: tl.broken ? LineStyle.Dashed : LineStyle.Solid, lastValueVisible: false },
+                [{ time: tl.date1, value: tl.price1 }, { time: lastDate, value: tl.currentProjection }],
+              );
+            }
+          }
+
+          if (activeIndicators.srLevels && closes.length > 0) {
+            let lvls: ReturnType<typeof detectSRLevels> = [];
+            try { lvls = detectSRLevels(detOhlc, { ...DEFAULT_SR_CONFIG, enableHorizontal: true, enableMA: false, enableFib: false }).slice(0, 6); } catch {}
+            for (const lv of lvls) {
+              addDet(
+                { color: "#60a5fa", lineWidth: 1 as LineWidth, lineStyle: LineStyle.Dashed, lastValueVisible: true },
+                [{ time: firstDate, value: lv.price }, { time: lastDate, value: lv.price }],
+              );
+            }
+          }
+
+          if (activeIndicators.fibLevels && closes.length > 0) {
+            const swing = computeFibSwing(detOhlc.highs, detOhlc.lows, detOhlc.dates, 252);
+            if (swing) {
+              const range = swing.swingHigh - swing.swingLow;
+              const up = swing.direction === "up";
+              const fibs = [
+                ...FIB_RETRACEMENTS.map((r) => ({ ratio: r, price: up ? swing.swingHigh - range * r : swing.swingLow + range * r })),
+                ...FIB_EXTENSIONS.map((r) => ({ ratio: r, price: up ? swing.swingLow + range * r : swing.swingHigh - range * r })),
+              ].filter((l) => Number.isFinite(l.price));
+              const FIB_COLORS: Record<string, string> = {
+                "0": "#94a3b8", "0.236": "#22c55e", "0.382": "#84cc16",
+                "0.5": "#eab308", "0.618": "#f59e0b", "0.786": "#f97316", "1": "#94a3b8",
+                "1.272": "#c084fc", "1.618": "#a855f7", "2.618": "#7c3aed",
+              };
+              for (const f of fibs) {
+                addDet(
+                  { color: FIB_COLORS[String(f.ratio)] || "#eab308", lineWidth: 1 as LineWidth, lineStyle: LineStyle.Dotted, lastValueVisible: true },
+                  [{ time: firstDate, value: f.price }, { time: lastDate, value: f.price }],
+                );
+              }
+            }
+          }
+        } catch { /* detection overlays must not kill the host chart */ }
       }
   }
 }

@@ -7,7 +7,8 @@ import { useState, useMemo, useCallback, useEffect } from "react";
 import { Sparkles, ChevronUp, ChevronDown, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getTickers } from "@/lib/dataService";
-import type { ActiveIndicators } from "@/components/ChartPane";
+import { getMaLines, setMaLines } from "@/components/ChartPane";
+import type { ActiveIndicators, MaKey } from "@/components/ChartPane";
 import {
   loadMaInput,
   scoreMovingAverages,
@@ -21,11 +22,15 @@ import {
   type FindBestMaInput,
 } from "@/lib/findBestMA";
 
-const TYPE_TO_FIELD: Record<string, keyof ActiveIndicators> = {
+// Every maEngine MA_TYPES entry must map to a ChartPane MaKey — findBestMA
+// scores all 12 types, so a missing entry makes that winner's "Add" a no-op.
+const TYPE_TO_FIELD: Record<string, MaKey> = {
   SMA: "sma",
   EMA: "ema",
   WMA: "wma",
   HMA: "hma",
+  DEMA: "dema",
+  TEMA: "tema",
   KAMA: "kama",
   FRAMA: "frama",
   T3: "t3",
@@ -114,7 +119,12 @@ export function FindBestMAPanel({
     (c: MaCandidate) => {
       if (!isMaType(c.type)) return;
       const field = TYPE_TO_FIELD[c.type];
-      onChangeIndicators({ ...activeIndicators, [field]: c.period });
+      if (!field) return;
+      // Append as a new per-instance line (keeps existing lines of that type,
+      // their frequency and chrome) instead of overwriting the legacy scalar.
+      const lines = getMaLines(activeIndicators, field);
+      if (lines.some((l) => l.p === c.period && l.f === "chart")) return;
+      onChangeIndicators(setMaLines(activeIndicators, field, [...lines, { p: c.period, f: "chart" }]));
     },
     [activeIndicators, onChangeIndicators]
   );

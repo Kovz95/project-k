@@ -19,6 +19,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Layers, Eye, EyeOff, Trash2, X, Anchor } from "lucide-react";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { peekAutoTrendlinePayload, consumeAutoTrendlinePayload } from "@/lib/sendAutoTrendlineToCharts";
 
 // localStorage keys (bundle: n1 / i1 / AT / TT)
 const SR_PERSISTENT_KEY = "reit-viz-srlevel-persistent-v1";
@@ -593,6 +594,39 @@ export function SeededOverlaysManager({
       setTimeout(() => setStatus(""), 4000);
     }
   }, [ticker, atlN, timeframe, multi, maxDiag, maxHorz, running, forceRefresh]);
+
+  // Auto Trendline Backtest hand-off: a row's "overlay on Charts" writes a
+  // pending payload (lib/sendAutoTrendlineToCharts) and navigates here. Once
+  // the active ticker matches, consume it and seed that row's fractal lines
+  // (single mode, the backtest's n + timeframe). Peek first: Charts can mount
+  // with the previous ticker before `?ticker=` is applied.
+  useEffect(() => {
+    if (!ticker || running) return;
+    const p = peekAutoTrendlinePayload();
+    if (!p || String(p.ticker || "").toUpperCase() !== ticker) return;
+    consumeAutoTrendlinePayload();
+    const n = typeof p.n === "number" && Number.isFinite(p.n) && p.n >= 2 && p.n <= 50 ? Math.round(p.n) : atlN;
+    const tf = p.timeframe === "weekly" || p.timeframe === "monthly" ? p.timeframe : "daily";
+    const futureBars = typeof p.futureBars === "number" && p.futureBars > 0 ? p.futureBars : 60;
+    setAtlN(n);
+    setTimeframe(tf);
+    setRunning(true);
+    setStatus("Drawing backtest trendlines…");
+    (async () => {
+      try {
+        clearAutoTrendlines(ticker);
+        const r = await computeSingle({ ticker, n, timeframe: tf, futureBars });
+        setStatus(r.message);
+        notifySeedsRestored();
+        forceRefresh();
+      } catch (err: any) {
+        setStatus(`Error: ${err?.message ?? err}`);
+      } finally {
+        setRunning(false);
+        setTimeout(() => setStatus(""), 4000);
+      }
+    })();
+  }, [ticker, running, atlN, forceRefresh]);
 
   const handleClearAtl = useCallback(() => {
     if (!ticker) return;

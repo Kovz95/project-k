@@ -257,11 +257,24 @@ function detectConsolidations(bars: PatternBar[], pivots: Pivot[], startBound: n
     const L = pivots.filter((p) => p.kind === "L" && p.idx >= lo && p.idx <= hi);
     if (H.length < 3 || L.length < 3) continue;
 
-    const resFit = linReg(H.map((p) => ({ x: p.idx, y: p.price })));
-    const supFit = linReg(L.map((p) => ({ x: p.idx, y: p.price })));
-    if (resFit.r2 < t.minR2 || supFit.r2 < t.minR2) continue;
-
+    const Hp = H.map((p) => ({ x: p.idx, y: p.price }));
+    const Lp = L.map((p) => ({ x: p.idx, y: p.price }));
+    const resFit = linReg(Hp);
+    const supFit = linReg(Lp);
     const avgPrice = bars.slice(lo, hi + 1).reduce((s, b) => s + b.close, 0) / (hi - lo + 1);
+    // Fit gate: r² is meaningless for a FLAT side (a flat top with 0.05% noise
+    // has r² ≈ 0 although the pivots sit on a line), which made ascending /
+    // descending triangles and rectangles undetectable on real prices. Accept a
+    // side when its r² clears the bar OR its pivots lie within half the
+    // "equal price" tolerance of the fitted line.
+    const rmsPct = (fit: { slope: number; intercept: number }, pts: { x: number; y: number }[]) => {
+      let ss = 0;
+      for (const p of pts) { const e = p.y - (fit.slope * p.x + fit.intercept); ss += e * e; }
+      return Math.sqrt(ss / pts.length) / avgPrice;
+    };
+    const fitOk = (fit: { slope: number; intercept: number; r2: number }, pts: { x: number; y: number }[]) =>
+      fit.r2 >= t.minR2 || rmsPct(fit, pts) <= t.priceTol * 0.5;
+    if (!fitOk(resFit, Hp) || !fitOk(supFit, Lp)) continue;
     const span = hi - lo;
     // slope as fractional price change across the window
     const resPct = (resFit.slope * span) / avgPrice;
@@ -279,7 +292,11 @@ function detectConsolidations(bars: PatternBar[], pivots: Pivot[], startBound: n
       { points: [{ idx: lo, price: resAt(lo) }, { idx: hi, price: resAt(hi) }] },
       { points: [{ idx: lo, price: supAt(lo) }, { idx: hi, price: supAt(hi) }] },
     ];
-    const fitConf = Math.max(0, Math.min(1, (resFit.r2 + supFit.r2) / 2));
+    // Confidence per side: r² when it is informative, else how tightly the
+    // pivots hug the line relative to the tolerance (1 = on the line).
+    const sideConf = (fit: { slope: number; intercept: number; r2: number }, pts: { x: number; y: number }[]) =>
+      Math.max(fit.r2, 1 - rmsPct(fit, pts) / (t.priceTol * 0.5));
+    const fitConf = Math.max(0, Math.min(1, (sideConf(resFit, Hp) + sideConf(supFit, Lp)) / 2));
     let key = "", direction = 0;
 
     if (Math.abs(resPct) < flat && supPct > flat && converging) { key = "asc_triangle"; direction = 1; }

@@ -115,8 +115,6 @@ const PATTERN_DEFS: PatternDef[] = [
   { id: "sym_triangle", label: "Sym Triangle", dir: 0 },
   { id: "rising_wedge", label: "Rising Wedge", dir: -1 },
   { id: "falling_wedge", label: "Falling Wedge", dir: 1 },
-  { id: "bull_flag", label: "Bull Flag", dir: 1 },
-  { id: "bear_flag", label: "Bear Flag", dir: -1 },
   { id: "rectangle", label: "Rectangle", dir: 0 },
   { id: "head_shoulders", label: "H&S", dir: -1 },
   { id: "inv_head_shoulders", label: "Inverse H&S", dir: 1 },
@@ -124,10 +122,8 @@ const PATTERN_DEFS: PatternDef[] = [
   { id: "double_bottom", label: "Double Bottom", dir: 1 },
   { id: "triple_top", label: "Triple Top", dir: -1 },
   { id: "triple_bottom", label: "Triple Bottom", dir: 1 },
-  { id: "cup_handle", label: "Cup & Handle", dir: 1 },
-  { id: "inv_cup_handle", label: "Inv Cup & Handle", dir: -1 },
-  { id: "rounding_top", label: "Rounding Top", dir: -1 },
-  { id: "rounding_bottom", label: "Rounding Bottom", dir: 1 },
+  // Only keys emitted by lib/detectChartPatterns (via detectPatterns) belong
+  // here; flags, cup & handle and rounding tops/bottoms are not implemented.
 ];
 
 const CHANNEL_TYPES: ChannelTypeDef[] = [

@@ -28,8 +28,6 @@ const PATTERN_LIST: { key: string; label: string }[] = [
   { key: "sym_triangle", label: "Symmetrical Triangle" },
   { key: "rising_wedge", label: "Rising Wedge" },
   { key: "falling_wedge", label: "Falling Wedge" },
-  { key: "bull_flag", label: "Bull Flag" },
-  { key: "bear_flag", label: "Bear Flag" },
   { key: "rectangle", label: "Rectangle / Channel" },
   { key: "head_shoulders", label: "Head & Shoulders" },
   { key: "inv_head_shoulders", label: "Inverse Head & Shoulders" },
@@ -37,10 +35,8 @@ const PATTERN_LIST: { key: string; label: string }[] = [
   { key: "double_bottom", label: "Double Bottom" },
   { key: "triple_top", label: "Triple Top" },
   { key: "triple_bottom", label: "Triple Bottom" },
-  { key: "cup_handle", label: "Cup & Handle" },
-  { key: "inv_cup_handle", label: "Inverse Cup & Handle" },
-  { key: "rounding_top", label: "Rounding Top" },
-  { key: "rounding_bottom", label: "Rounding Bottom" },
+  // Only keys emitted by lib/detectChartPatterns belong here; flags, cup &
+  // handle and rounding tops/bottoms are not implemented by the engine.
 ];
 
 const TIMEFRAMES: {

@@ -37,6 +37,19 @@ export async function sendAutoTrendlineToCharts(
   }
 }
 
+/** Reads the pending payload WITHOUT clearing it (Charts may mount with the
+ *  previous ticker before `?ticker=` is applied; only the matching ticker
+ *  should consume). */
+export function peekAutoTrendlinePayload(): AutoTrendlinePayload | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_KEY);
+    return raw ? (JSON.parse(raw) as AutoTrendlinePayload) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Reads and clears the pending auto-trendline payload (used by Charts page). */
 export function consumeAutoTrendlinePayload(): AutoTrendlinePayload | null {
   if (typeof window === "undefined") return null;

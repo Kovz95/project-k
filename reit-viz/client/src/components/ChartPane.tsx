@@ -4451,16 +4451,25 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         const fb = Math.max(0, Math.min(500, parseInt(seed.futureBars) || 60));
         const startDate = seed.date1;
         const startPrice = Number(seed.price1);
-        const slope = Number(seed.slope);
-        if (!startDate || !Number.isFinite(startPrice) || !Number.isFinite(slope)) continue;
+        if (!startDate || !Number.isFinite(startPrice)) continue;
 
-        let startIdx = allTimes.indexOf(startDate);
-        if (startIdx < 0) {
-          for (let i = 0; i < allTimes.length; i++) {
-            if (allTimes[i] >= startDate) { startIdx = i; break; }
-          }
-        }
+        const idxOf = (date: string): number => {
+          let idx = allTimes.indexOf(date);
+          if (idx < 0) for (let i = 0; i < allTimes.length; i++) { if (allTimes[i] >= date) { idx = i; break; } }
+          return idx;
+        };
+        let startIdx = idxOf(startDate);
         if (startIdx < 0) startIdx = 0;
+
+        // Per-bar slope: /levels sends it; the in-Charts seeder (SeededOverlaysManager)
+        // and the backtest hand-off only carry the two anchor points, so derive it.
+        let slope = Number(seed.slope);
+        if (!Number.isFinite(slope)) {
+          const endPrice = Number(seed.price2);
+          const endIdx = seed.date2 ? idxOf(String(seed.date2)) : -1;
+          if (Number.isFinite(endPrice) && endIdx > startIdx) slope = (endPrice - startPrice) / (endIdx - startIdx);
+        }
+        if (!Number.isFinite(slope)) continue;
 
         const linePts: { time: string; value: number }[] = [];
         for (let i = startIdx; i < allTimes.length; i++) {

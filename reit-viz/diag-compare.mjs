@@ -20,7 +20,6 @@ const ROUTES = [
   '/range-optimizer', '/harsi-optimizer', '/slow-stoch-optimizer', '/dual-ma-optimizer',
   '/tva-optimizer', '/levels', '/trendlines', '/auto-trendline-backtest', '/price-action',
   '/roc-analysis', '/sigma-move', '/attribution', '/similar-setups', '/alerts', '/data',
-  '/support-resistance',
 ];
 
 const PORTS = { editable: 5001, bundle: 5000 };

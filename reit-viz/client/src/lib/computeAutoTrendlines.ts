@@ -149,10 +149,19 @@ export function detectPatterns(
     return { time: b.time, open: close, close, high: b.high ?? close, low: b.low ?? close };
   });
 
+  // Accept both key spellings: the option defaults use dash names
+  // ("ascending-triangle"); PatternScreener's checkboxes use the engine's
+  // underscore ids ("asc_triangle"). Looking up only the dash key made every
+  // underscore-keyed map read as "enabled" (checkboxes were inert).
   const perPattern: Record<string, boolean> = {};
   if (o.enabled) {
     for (const [dashKey, key] of Object.entries(PATTERN_KEY_MAP)) {
-      perPattern[key] = o.enabled[dashKey] !== false;
+      const v = o.enabled[dashKey] ?? o.enabled[key];
+      perPattern[key] = v !== false;
+    }
+    // Triple top/bottom have no dash alias; honor their underscore keys too.
+    for (const key of ["triple_top", "triple_bottom"]) {
+      if (key in o.enabled) perPattern[key] = o.enabled[key] !== false;
     }
   }
   // Stricter minR2 → lower sensitivity for the geometric detector.
