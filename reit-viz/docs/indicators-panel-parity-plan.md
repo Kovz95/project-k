@@ -2,7 +2,11 @@
 
 **Goal:** every side pop-out indicators panel in the app is the *same component* as the Charts-tab panel (`components/IndicatorsPanel.tsx`) — same pieces, same layout, same behavior — and everything the panel can configure actually renders on that page's charts.
 
-**Date:** 2026-08-21 · **Status:** Phases 1–2 DONE (uncommitted); Phases 3–5 pending
+**Date:** 2026-08-21 · **Status:** ✅ COMPLETE — all 5 phases done. Commits `5353608` (phases 1–2), `1076df0` (phases 3–4); pushed to main, auto-deployed to Vultr, and **prod verified 2026-08-21**: all four headless drives pass against https://45.63.20.126 (Charts 18/18, Pairs + PairRatios detail, Pairs renderer pixel-probes, Macro/Correlation 18/18 — including the Macro overlays/ATR/OBV and `corr:` pattern scoping that only exist in the new bundle).
+
+> **Phases 3–4 done 2026-08-21:** Macro mounts the panel with real string pane ids (numeric shim deleted; visible panes only), copy-indicator wired, **Indicator Overlays implemented on the band renderer** (in-band + own-band via a sub-chart-key value registry), **ATR + OBV bands added**, mean `bandOpacity`/`shade` honored, Pattern Recognition hidden via new `supportsPatterns` prop. Pattern-settings collision fixed via `patternsScope` on ChartPane + IndicatorsPanel (Correlation → `corr:1` keys; Charts keys untouched). Bonus bug fix: `fetchMacroCatalog` content-type guard + `/api/macro/catalog` fallback — a missing `catalog.json` static (200 HTML) was killing the whole Macro page (0 panes; this is why `verify-macro-qol.mjs` had been timing out). Verified: phase drive 18/18, `verify-macro-qol.mjs` PASS, `verify-corr-qol.mjs` PASS, Charts regression 18/18.
+>
+> **Loose end closed (744b712):** the `verify-charts-qol.mjs` weekly-RSI failure was a TEST bug, not an app bug — the chart frequency restores from the server workspace (hourly), where weekly resample is a defined no-op so "RSI 14W" never exists. The script now forces daily bars first; full 20-check PASS.
 
 > **Phase 1 done 2026-08-21:** panel is generic over pane-id type (`PanelPane<Id>`, string or number), `cloneIndicators` exported and used per-pane in ChartArea/Correlation/Macro apply-to-all + the panel's To…/copy-to-all paths, `chipsOpts` + `extraSections` props added. Verified via headless drive on 5210 (18/18 checks).
 >
@@ -110,6 +114,9 @@ The clone reuses `SectionHeader/IndicatorSetsSection/MaRow/BuiltinInstanceSectio
 4. Phase 3 (Macro) + Phase 4 (pattern namespacing).
 5. Verify + deploy + prod verify.
 
-## Explicitly out of scope (noted for later)
+## Coverage extensions (all DONE)
 
-Chart surfaces with **no** indicator popout at all — separate initiative if wanted: LevelsAndTrendlines `CombinedChart` (strongest candidate), MacroRegime, RatesForward, Attribution/AttributionCompare, `ChartsPdSubplots` (sits beside the canonical panel but unwired), PCA/Scatter/RatingsChart/LeadLagChart/optimizer result charts (recharts/canvas — would need an adapter). `RangeOptimizer`'s "IndicatorPanel" is an optimizer feature editor, not a chart panel — leave alone. `FindBestMAPanel` is a child block of the canonical panel — leave alone.
+- ~~LevelsAndTrendlines `CombinedChart`~~ — **`e671d46`**: canonical panel on /levels; Macro's renderer extracted into shared `lib/bandIndicators.ts`.
+- ~~MacroRegime, RatesForward, Attribution (Single), PremiumDiscount inline grid, ChartsPdSubplots~~ — **`46a0b96`**: canonical panel on all five (18/18 headless checks). PremiumDiscount keeps the PairDetailCharts overlay as a complementary lens; the PD subplots own a separate 2-pane panel since they live outside the Charts pane model.
+
+**Permanently out of scope:** AttributionCompare overlay/minis (N-symbol lines, no single primary series; GridMini is 130px), rvVerdictTs (discrete score histogram), recharts/canvas surfaces (PCA/Scatter/RatingsChart/LeadLagChart/optimizer result charts — different rendering model), ~~`TrendlinesSubPanel`/`TrendlineChart` in components/Trendlines.tsx~~ (dead code — **deleted `a744f79`**, file is now detection-logic only). `RangeOptimizer`'s "IndicatorPanel" is an optimizer feature editor, not a chart panel. `FindBestMAPanel` is a child block of the canonical panel.
