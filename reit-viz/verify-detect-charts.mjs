@@ -328,8 +328,9 @@ if (await has('patterns-master-switch')) {
   // C-8 per-key toggles + phantom keys gone (D3)
   await click('patterns-advanced-toggle').catch(() => {}); await settle(500);
   const keys = await page.$$eval('[data-testid^="patterns-toggle-"]', (els) => els.map((e) => e.getAttribute('data-testid').replace('patterns-toggle-', '')));
-  const phantom = keys.filter((k) => /flag|cup|rounding/.test(k));
-  check(keys.length === 12 && phantom.length === 0, 'C-8/D3 exactly the 12 engine pattern toggles, no phantom keys', keys.join(','));
+  const phantom = keys.filter((k) => /rounding/.test(k));
+  const flagCup = keys.filter((k) => /flag|pennant|cup/.test(k));
+  check(keys.length === 18 && phantom.length === 0 && flagCup.length === 6, 'C-8/D3 exactly the 18 engine pattern toggles (incl. cup/flag/pennant), no phantom keys', keys.join(','));
   if (await has('patterns-toggle-double_top')) {
     await ensureOff('patterns-toggle-double_top'); await click('patterns-rescan-btn'); await settle(2500);
     const items = await page.$$eval('[data-testid^="patterns-mostrelevant-item-"]', (els) => els.map((e) => e.innerText));

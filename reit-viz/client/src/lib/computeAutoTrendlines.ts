@@ -102,6 +102,12 @@ export function getDefaultPatternOptions(): PatternOptions {
       "rising-wedge": true,
       "falling-wedge": true,
       "rectangle": true,
+      "cup-and-handle": true,
+      "inverse-cup-and-handle": true,
+      "bull-flag": true,
+      "bear-flag": true,
+      "bull-pennant": true,
+      "bear-pennant": true,
     },
   };
 }
@@ -130,6 +136,12 @@ const PATTERN_KEY_MAP: Record<string, string> = {
   "rising-wedge": "rising_wedge",
   "falling-wedge": "falling_wedge",
   "rectangle": "rectangle",
+  "cup-and-handle": "cup_handle",
+  "inverse-cup-and-handle": "inv_cup_handle",
+  "bull-flag": "bull_flag",
+  "bear-flag": "bear_flag",
+  "bull-pennant": "bull_pennant",
+  "bear-pennant": "bear_pennant",
 };
 
 /**

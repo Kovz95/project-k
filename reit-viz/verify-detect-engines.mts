@@ -104,6 +104,71 @@ const keysOf = (ps: { key: string }[]) => Array.from(new Set(ps.map((p) => p.key
   check(viaAdapterOn.some((p) => p.type === "double_top"), "P0-1/D8 detectPatterns default finds double_top on the same bars");
 }
 
+// ── P0-1b cup & handle + flag family ─────────────────────────────────────
+{
+  const pre = randomWalk(150, 0.002, 11, 100);
+  // Parabolic bowl 80 bars deep 20%, then a 12-bar handle pulling back 5%,
+  // then a breakout close above the rim (pattern completes).
+  const bowl = (rim: number, depth: number, len: number, sign: 1 | -1) =>
+    Array.from({ length: len + 1 }, (_, i) => { const u = (i / len) * 2 - 1; return rim - sign * depth * rim * (1 - u * u); });
+  const cup = [...pre, ...bowl(100, 0.2, 80, 1), ...path([100, 95, 100, 103], 6)];
+  const invCup = [...pre, ...bowl(100, 0.2, 80, -1), ...path([100, 105, 100, 97], 6)];
+  // Pole +15% in 8 bars, then a 16-bar down-drifting parallel channel; the
+  // zigzag keeps highs/lows on two parallel lines.
+  const zig = (start: number, drift: number, amp: number, len: number, sign: 1 | -1) =>
+    Array.from({ length: len }, (_, i) => start + drift * i + sign * (i % 2 ? amp : -amp));
+  const bullFlag = [...pre, ...path([100, 115], 8), ...zig(114, -0.15, 0.8, 16, 1)];
+  const bearFlag = [...pre.map((v) => 200 - v), ...path([100, 85], 8), ...zig(86, 0.15, 0.8, 16, 1)];
+  // Pennant: same pole, then amplitude shrinking from 2 to 0.3 over 16 bars.
+  const pen = (start: number, len: number, sign: 1 | -1) =>
+    Array.from({ length: len }, (_, i) => start + sign * (i % 2 ? 1 : -1) * (2 - 1.7 * i / (len - 1)));
+  const bullPen = [...pre, ...path([100, 115], 8), ...pen(113, 16, 1)];
+  const bearPen = [...pre.map((v) => 200 - v), ...path([100, 85], 8), ...pen(87, 16, 1)];
+  const shapes: Record<string, { closes: number[]; dir: number }> = {
+    cup_handle: { closes: cup, dir: 1 },
+    inv_cup_handle: { closes: invCup, dir: -1 },
+    bull_flag: { closes: bullFlag, dir: 1 },
+    bear_flag: { closes: bearFlag, dir: -1 },
+    bull_pennant: { closes: bullPen, dir: 1 },
+    bear_pennant: { closes: bearPen, dir: -1 },
+  };
+  for (const [want, { closes, dir }] of Object.entries(shapes)) {
+    const bars = toBars(closes, 0.002);
+    const found = detectChartPatterns(bars, { sensitivity: 60 });
+    const hit = found.filter((p) => p.key === want);
+    check(hit.length > 0, `P0-1b ${want} detected at sensitivity 60`, `found=${keysOf(found).join(",") || "none"}`);
+    if (hit[0]) {
+      const p = hit[0];
+      const lo = Math.min(...closes) * 0.95, hi = Math.max(...closes) * 1.05;
+      const geoOk = p.lines.length >= 2 && p.lines.every((l) => l.points.length >= 2 && l.points.every((pt) => pt.price > lo && pt.price < hi && pt.idx >= 0 && pt.idx < bars.length));
+      const monoOk = p.lines.every((l) => l.points.every((pt, i) => i === 0 || pt.idx > l.points[i - 1].idx));
+      check(geoOk && monoOk, `P0-1b ${want} geometry inside range, points strictly increasing per line`);
+      check(p.direction === dir && p.confidence >= 0.3 && p.confidence <= 1, `P0-1b ${want} direction ${dir}, confidence ${p.confidence.toFixed(2)}`);
+      check(Number.isFinite(p.neckline) && Number.isFinite(p.target) && (dir > 0 ? (p.target as number) > (p.neckline as number) : (p.target as number) < (p.neckline as number)), `P0-1b ${want} neckline/target on the ${dir > 0 ? "up" : "down"} side`);
+    }
+    const off = detectChartPatterns(bars, { sensitivity: 60, perPattern: { [want]: false } });
+    check(!off.some((p) => p.key === want), `P0-1b perPattern ${want}:false suppresses it`);
+    const adapterOff = detectPatterns(bars.map((b) => ({ ...b, value: b.close })), { minR2: 0.6, enabled: { [want]: false }, minBars: 5, maxBars: 1000 });
+    check(!adapterOff.some((p) => p.type === want), `P0-1b detectPatterns honors ${want}:false`);
+  }
+  // A flag must not be reported without a pole: the same channel on a flat prelude.
+  const noPole = toBars([...Array.from({ length: 150 }, (_, i) => 100 + Math.sin(i / 9) * 0.4), ...zig(100, -0.15, 0.8, 16, 1)], 0.002);
+  const np = detectChartPatterns(noPole, { sensitivity: 60 });
+  check(!np.some((p) => /flag|pennant/.test(p.key)), "P0-1b no flag/pennant without a pole", `found=${keysOf(np).join(",") || "none"}`);
+  // A V-bottom (linear legs) must not read as a cup.
+  const vee = toBars([...pre, ...path([100, 80, 100], 40), ...path([100, 95, 100, 103], 6)], 0.002);
+  const vp = detectChartPatterns(vee, { sensitivity: 60 });
+  check(!vp.some((p) => p.key === "cup_handle"), "P0-1b V-bottom is not a cup & handle", `found=${keysOf(vp).join(",") || "none"}`);
+  // Noise budget: the new families must not flood a random walk at strict sensitivity.
+  let noisy = 0; const noisyKeys: string[] = [];
+  for (const seed of [3, 17, 42, 99, 123]) {
+    const rw = toBars(randomWalk(400, 0.012, seed));
+    const hits = detectChartPatterns(rw, { sensitivity: 20 }).filter((p) => /cup|flag|pennant/.test(p.key));
+    noisy += hits.length; noisyKeys.push(...hits.map((p) => `${p.key}@${p.confidence.toFixed(2)}`));
+  }
+  check(noisy <= 2, "P0-1b ≤2 cup/flag/pennant hits across 5 random walks at sensitivity 20", `got ${noisy} ${noisyKeys.join(",")}`);
+}
+
 // ── P0-2 horizontal S/R ──────────────────────────────────────────────────
 {
   // bounce off 100 four times, 115 twice; other peaks >2.5% apart so the 1%

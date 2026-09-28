@@ -335,13 +335,13 @@ if (ONLY.includes('P')) {
   await waitUntil(async () => !(await has('btn-stop')), 180000, 'pattern screener run');
   await settle(800);
   let rows = await psRows();
-  const ENGINE_LABELS = /Asc(ending)? Triangle|Desc(ending)? Triangle|Sym(metrical)? Triangle|Rising Wedge|Falling Wedge|Rectangle|H&S|Head & Shoulders|Inverse H&S|Inverse Head & Shoulders|Double Top|Double Bottom|Triple Top|Triple Bottom/;
+  const ENGINE_LABELS = /Asc(ending)? Triangle|Desc(ending)? Triangle|Sym(metrical)? Triangle|Rising Wedge|Falling Wedge|Rectangle|H&S|Head & Shoulders|Inverse H&S|Inverse Head & Shoulders|Double Top|Double Bottom|Triple Top|Triple Bottom|Cup & Handle|Inv(erse)? Cup & Handle|Bull Flag|Bear Flag|Bull Pennant|Bear Pennant/;
   check(rows.length > 0, 'P-1 pattern rows produced for the 4-ticker basket', `${rows.length} rows`);
-  check(rows.every((r) => r[1] === 'pattern' ? ENGINE_LABELS.test(r[2]) : true), 'P-1 pattern labels ∈ the 12 engine patterns', [...new Set(rows.map((r) => r[2]))].join(','));
+  check(rows.every((r) => r[1] === 'pattern' ? ENGINE_LABELS.test(r[2]) : true), 'P-1 pattern labels ∈ the 18 engine patterns', [...new Set(rows.map((r) => r[2]))].join(','));
   check(rows.filter((r) => r[1] === 'pattern').every((r) => parseFloat(r[4]) >= 50 && parseInt(r[7], 10) <= 20), 'P-1 confidence ≥ 50% and age ≤ 20 bars (defaults)', rows.slice(0, 3).map((r) => `${r[2]}:${r[4]}:${r[7]}`).join(' '));
   await shot('P-1-patterns');
   const phantom = await page.$$eval('[data-testid^="cb-pat-"]', (els) => els.map((e) => e.getAttribute('data-testid').replace('cb-pat-', '')));
-  check(phantom.length === 12 && !phantom.some((k) => /flag|cup|rounding/.test(k)), 'P-1/D3 screener exposes exactly the 12 engine pattern checkboxes', phantom.join(','));
+  check(phantom.length === 18 && !phantom.some((k) => /rounding/.test(k)) && phantom.filter((k) => /flag|pennant|cup/.test(k)).length === 6, 'P-1/D3 screener exposes exactly the 18 engine pattern checkboxes (incl. cup/flag/pennant)', phantom.join(','));
   if (rows.some((r) => /Double Top/.test(r[2]))) {
     await setCheckbox('cb-pat-double_top', false);
     await click('btn-run'); await tryWait(async () => (await has('btn-stop')), 4000, 'run'); await waitUntil(async () => !(await has('btn-stop')), 180000, 'rerun'); await settle(800);

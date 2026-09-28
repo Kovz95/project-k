@@ -136,8 +136,14 @@ const PATTERN_DEFS: PatternDef[] = [
   { id: "double_bottom", label: "Double Bottom", dir: 1 },
   { id: "triple_top", label: "Triple Top", dir: -1 },
   { id: "triple_bottom", label: "Triple Bottom", dir: 1 },
+  { id: "cup_handle", label: "Cup & Handle", dir: 1 },
+  { id: "inv_cup_handle", label: "Inv Cup & Handle", dir: -1 },
+  { id: "bull_flag", label: "Bull Flag", dir: 1 },
+  { id: "bear_flag", label: "Bear Flag", dir: -1 },
+  { id: "bull_pennant", label: "Bull Pennant", dir: 1 },
+  { id: "bear_pennant", label: "Bear Pennant", dir: -1 },
   // Only keys emitted by lib/detectChartPatterns (via detectPatterns) belong
-  // here; flags, cup & handle and rounding tops/bottoms are not implemented.
+  // here; rounding tops/bottoms are not implemented.
 ];
 
 const CHANNEL_TYPES: ChannelTypeDef[] = [
@@ -490,12 +496,20 @@ export default function PatternScreener() {
                 const geom: HitLine[] = [];
                 const cand: { mid: number; line: HitLine }[] = [];
                 for (const ln of (p.lines ?? []) as { points: { idx: number; price: number }[]; dashed?: boolean }[]) {
-                  const pts = ln?.points ?? [];
-                  if (pts.length !== 2) continue;
-                  const t1 = series[pts[0].idx]?.time, t2 = series[pts[1].idx]?.time;
-                  if (!t1 || !t2 || String(t1) >= String(t2)) continue;
-                  const mid = (pts[0].price + pts[1].price) / 2;
-                  cand.push({ mid, line: { kind: Number.isFinite(lastClose) && mid < lastClose ? "support" : "resistance", date1: String(t1), price1: pts[0].price, date2: String(t2), price2: pts[1].price, dashed: !!ln.dashed } });
+                  let pts = ln?.points ?? [];
+                  if (pts.length < 2) continue;
+                  // Polylines (H&S shoulders, cup arc, flag handle) travel as
+                  // consecutive 2-point segments; long arcs are thinned to ≤8.
+                  if (pts.length > 9) {
+                    const step = (pts.length - 1) / 8;
+                    pts = Array.from({ length: 9 }, (_, k) => pts[Math.round(k * step)]);
+                  }
+                  for (let k = 0; k + 1 < pts.length; k++) {
+                    const t1 = series[pts[k].idx]?.time, t2 = series[pts[k + 1].idx]?.time;
+                    if (!t1 || !t2 || String(t1) >= String(t2)) continue;
+                    const mid = (pts[k].price + pts[k + 1].price) / 2;
+                    cand.push({ mid, line: { kind: Number.isFinite(lastClose) && mid < lastClose ? "support" : "resistance", date1: String(t1), price1: pts[k].price, date2: String(t2), price2: pts[k + 1].price, dashed: !!ln.dashed } });
+                  }
                 }
                 // Two solid boundary lines (triangle/wedge/rectangle sides): the
                 // upper one is resistance, the lower one support, whatever the

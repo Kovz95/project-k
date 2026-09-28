@@ -35,8 +35,14 @@ const PATTERN_LIST: { key: string; label: string }[] = [
   { key: "double_bottom", label: "Double Bottom" },
   { key: "triple_top", label: "Triple Top" },
   { key: "triple_bottom", label: "Triple Bottom" },
-  // Only keys emitted by lib/detectChartPatterns belong here; flags, cup &
-  // handle and rounding tops/bottoms are not implemented by the engine.
+  { key: "cup_handle", label: "Cup & Handle" },
+  { key: "inv_cup_handle", label: "Inverse Cup & Handle" },
+  { key: "bull_flag", label: "Bull Flag" },
+  { key: "bear_flag", label: "Bear Flag" },
+  { key: "bull_pennant", label: "Bull Pennant" },
+  { key: "bear_pennant", label: "Bear Pennant" },
+  // Only keys emitted by lib/detectChartPatterns belong here; rounding
+  // tops/bottoms are not implemented by the engine.
 ];
 
 const TIMEFRAMES: {
