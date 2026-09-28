@@ -38,6 +38,7 @@ import { fetchWorkbookSeriesForTicker } from "@/lib/fetchWorkbookSeriesForTicker
 import { detectPatterns, getDefaultPatternOptions } from "@/lib/computeAutoTrendlines";
 import { detectChannels, getDefaultChannelOptions } from "@/lib/computeAutoTrendlines";
 import { PagePresets } from "@/components/PagePresets";
+import { useRunResultsState } from "@/lib/runResultsState";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -322,7 +323,10 @@ export default function PatternScreener() {
     [allTickers, clfFilters, clfSearch, clfManualTickers, geo.filterByGeo, basketScope.members, basketScope.inScope]
   );
 
-  const [rows, setRows] = useState<ScreenerRow[]>([]);
+  // Restored from localStorage on mount; persisted whole (every ScreenerHit
+  // field, geom included — the Charts hand-off seeds from it) once per run.
+  const { results: rows, setResults: setRows, persistResults } =
+    useRunResultsState<ScreenerRow>("pattern-screener:rows", (r) => r);
   const [isRunning, setIsRunning] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -603,6 +607,18 @@ export default function PatternScreener() {
   const handleStop = useCallback(() => {
     cancelRef.current = true;
   }, []);
+
+  // Persist once per run, on the render that turns isRunning off: the loop
+  // builds rows through functional updates, so the final array is only known
+  // once those have flushed — and setIsRunning(false) is queued after the
+  // last of them. Stop ends the run the same way, so it lands here too.
+  const runWasActiveRef = useRef(false);
+  useEffect(() => {
+    if (isRunning) { runWasActiveRef.current = true; return; }
+    if (!runWasActiveRef.current) return;
+    runWasActiveRef.current = false;
+    persistResults(rows);
+  }, [isRunning, rows, persistResults]);
 
   const filteredHits = useMemo(() => {
     const hits: ScreenerHit[] = [];

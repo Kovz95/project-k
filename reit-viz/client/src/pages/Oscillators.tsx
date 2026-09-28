@@ -2,6 +2,7 @@
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { usePersistedState } from "@/lib/persistedState";
+import { useRunResultsState, slimOptimizerRows } from "@/lib/runResultsState";
 import {
   computeForwardProfile,
   summarizeSignals,
@@ -192,7 +193,11 @@ export default function Oscillators() {
   const { baskets: basketsDef } = (useBaskets as any)();
   const [isRunning, setIsRunning] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
-  const [results, setResults] = useState<any[]>([]);
+  // Restored from localStorage on mount; written once per completed sweep
+  // (persistResults) — the stored copy drops priceContext/profiles and caps
+  // configs like every sibling optimizer.
+  const { results, setResults, persistResults, persistedSnapshot } =
+    useRunResultsState<any>("osc:results", (rows) => slimOptimizerRows(rows, { maxConfigs: 24 }));
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
   const toggleExpandedKey = useCallback((key: string) => {
@@ -488,6 +493,7 @@ export default function Oscillators() {
 
         await Promise.all(tasks);
         setResults([...accumulated]);
+        persistResults(accumulated);
         pool.terminate();
         workerPoolRef.current = null;
         setIsRunning(false);
@@ -601,6 +607,7 @@ export default function Oscillators() {
 
         await Promise.all(tasks);
         setResults([...accumulated]);
+        persistResults(accumulated);
         pool.terminate();
         workerPoolRef.current = null;
         setIsRunning(false);
@@ -805,6 +812,7 @@ export default function Oscillators() {
       }
     }
     setResults(accumulated);
+    persistResults(accumulated);
     setIsRunning(false);
   }, [
     filteredAllTickers, selectedTicker, pairTickerA, pairTickerB, mode, subMode, stochSignalMode,
@@ -950,7 +958,9 @@ export default function Oscillators() {
       stochSignalMode,
       targetReturn,
       mode,
-      results,
+      // Slimmed persisted copy, not the live array — a mid-run workspace
+      // autosave must never serialize priceContext for every ticker.
+      results: persistedSnapshot(),
       expandedTicker,
       sortBy,
       returnMode,
@@ -965,7 +975,7 @@ export default function Oscillators() {
       evalResult,
       evalSide,
     }),
-    [selectedTicker, subMode, stochSignalMode, targetReturn, mode, results, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, evalResult, evalSide]
+    [selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, evalResult, evalSide]
   );
 
   const applyInputs = useCallback((saved: any) => {

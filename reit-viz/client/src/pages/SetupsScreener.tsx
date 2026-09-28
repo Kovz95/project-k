@@ -1,6 +1,7 @@
 // Reconstructed from recovered-bundle/SetupsScreener-BjAZdHTT.js on 2026-06-11
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useLocation } from "wouter";
+import { useWorkspaceState } from "@/lib/workspaceState";
 import { useBaskets } from "@/lib/baskets";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import ClassificationFilters, {
@@ -382,6 +383,26 @@ function compositeScore(row: TickerResult, horizon: Horizon, consensus: boolean)
   return (h.med ?? 0) * Math.sqrt(row.matchN) * (edge / 50);
 }
 
+// Result rows hold NaN in their stat slots when a horizon had no data; JSON
+// round-trips NaN as null. Put NaN back on restore so compositeScore / the
+// `?? NaN` guards see the same shape a live run produces (a null baseLong
+// would otherwise fall into the `?? 50` default and change the composite).
+const SETUPS_NON_NUMERIC_KEYS = new Set([
+  "ticker", "status", "errorMsg", "consensus_direction", "consensus_verdict", "consensus_perPreset",
+]);
+const SETUPS_STATUSES = new Set(["pending", "running", "ok", "skipped", "error"]);
+function reviveSetupsRow(r: any): TickerResult {
+  const out: any = { ...r };
+  for (const k of Object.keys(out)) if (out[k] === null && !SETUPS_NON_NUMERIC_KEYS.has(k)) out[k] = NaN;
+  if (Array.isArray(out.consensus_perPreset)) {
+    out.consensus_perPreset = out.consensus_perPreset.map((p: any) => ({
+      ...p,
+      med1M: p?.med1M ?? NaN, med3M: p?.med3M ?? NaN, med6M: p?.med6M ?? NaN, med1Y: p?.med1Y ?? NaN,
+    }));
+  }
+  return out as TickerResult;
+}
+
 // ─── TopSetupsList mini-component ─────────────────────────────────────────────
 
 function TopSetupsList({ title, tone, rows, horizon, onOpen }: { title: string; tone: "long" | "short"; rows: TickerResult[]; horizon: Horizon; onOpen: (ticker: string) => void }) {
@@ -469,6 +490,36 @@ export default function SetupsScreener() {
   const [results, setResults] = useState<TickerResult[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const cancelRef = useRef(false);
+
+  // ── Persistence: screen results survive unmount / refresh / navigation.
+  // A run in flight at save time is not persisted (its batches land on the
+  // unmounted component), so the restore reads as "not run yet". A cancelled
+  // run persists as-is (its pending rows are what the table showed). Horizon
+  // + consensus mode ride along: both gate which columns the table renders
+  // for the restored rows.
+  const serializeState = useCallback(
+    () => ({
+      results: isRunning ? [] : results,
+      selectedHorizon,
+      consensusMode,
+    }),
+    [results, isRunning, selectedHorizon, consensusMode],
+  );
+  const hydrateState = useCallback((state: any) => {
+    if (!state || typeof state !== "object") return;
+    if (state.selectedHorizon === "1M" || state.selectedHorizon === "3M" || state.selectedHorizon === "6M" || state.selectedHorizon === "1Y") {
+      setSelectedHorizon(state.selectedHorizon);
+    }
+    if (typeof state.consensusMode === "boolean") setConsensusMode(state.consensusMode);
+    if (Array.isArray(state.results)) {
+      setResults(
+        state.results
+          .filter((r: any) => r && typeof r.ticker === "string" && SETUPS_STATUSES.has(r.status))
+          .map(reviveSetupsRow),
+      );
+    }
+  }, []);
+  useWorkspaceState("setups-screener", serializeState, hydrateState, { resultFields: ["results"] });
 
   // Classify dimension values
   const classifyValues = useMemo(() => {

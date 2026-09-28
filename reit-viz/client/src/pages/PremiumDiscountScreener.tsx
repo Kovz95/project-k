@@ -1,6 +1,7 @@
 // Reconstructed from recovered-bundle/PremiumDiscountScreener-D60ZbT1-.js on 2026-06-11
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useBaskets } from "@/lib/useBaskets";
+import { useWorkspaceState } from "@/lib/workspaceState";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { availableDefaultPseudoMetrics } from "@/lib/defaultEarningsMetric";
 import { useUniverseDefaults } from "@/lib/universeDefaults";
@@ -60,6 +61,17 @@ const CLASSIFICATION_LABELS: Record<string, string> = {
   subindustry: "Subindustry",
 };
 
+// Result rows carry NaN in these slots when a ticker had no peer class or the
+// computation failed; JSON round-trips NaN as null, so put NaN back on restore
+// (the table's Number.isFinite checks and the "n/a" sort ordering both key
+// off the original NaN shape).
+const PD_NAN_FIELDS = ["lastP", "lastG", "premGap", "growthGap"] as const;
+function revivePdRow(r: any): any {
+  const out = { ...r };
+  for (const k of PD_NAN_FIELDS) if (out[k] === null) out[k] = NaN;
+  return out;
+}
+
 function verdictScore(verdict: string): number {
   if (verdict === "Attractive") return 2;
   if (verdict === "Neutral") return 1;
@@ -105,6 +117,21 @@ export default function PremiumDiscountScreener() {
   const [progress, setProgress] = useState({ done: 0, total: 0, currentTask: "" });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const cancelRef = useRef(false);
+
+  // ── Persistence: screen results survive unmount / refresh / navigation.
+  // A screen still running at save time is not persisted (its remaining rows
+  // land on the unmounted component), so the restore reads as "not run yet".
+  const serializeState = useCallback(
+    () => ({ results: running ? [] : results }),
+    [results, running],
+  );
+  const hydrateState = useCallback((state: any) => {
+    if (!state || typeof state !== "object") return;
+    if (Array.isArray(state.results)) {
+      setResults(state.results.filter((r: any) => r && typeof r.ticker === "string").map(revivePdRow));
+    }
+  }, []);
+  useWorkspaceState("pd-screener", serializeState, hydrateState, { resultFields: ["results"] });
 
   // ── 6-level classification + Country/Exchange filters (narrow the pool before
   // the screen runs, same pattern as Ranking). classFilters persist to

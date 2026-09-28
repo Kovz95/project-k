@@ -24,6 +24,8 @@ import {
   serializeClassFilters, deserializeClassFilters, type ClassFilters,
 } from "@/components/ClassificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
+import { useRunResultsState } from "@/lib/runResultsState";
+import { usePersistedState } from "@/lib/persistedState";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { splitPairSymbol } from "@/lib/pairSymbol";
 import { emitChartSignals } from "@/lib/chartBridge";
@@ -151,6 +153,77 @@ function loadSettings(): PageSettings {
   } catch {
     return def;
   }
+}
+
+// ── Persisted run results (survive unmount / reload) ─────────────────────────
+// A ConfigEval carries up to four event studies (per-event forward returns,
+// per-horizon distributions, the average path) — ~100KB each on a 10y daily
+// series — and a deep dive ranks ~200 of them, a shootout 7× that. localStorage
+// can't hold that, so the stored copy keeps the ranked-table fields for EVERY
+// config and the full study payload only for the leading (best-ranked) configs
+// up to a byte budget; the detail panel hides itself for a restored config
+// whose studies were dropped. Results are ranked before they reach the page,
+// so "leading" = "top-scored" and the default selection (row 0) always keeps
+// its detail.
+const DEEP_DETAIL_BUDGET = 1_200_000;
+/** Per-combo budget — the shootout stores seven full grids. */
+const SHOOTOUT_DETAIL_BUDGET = 120_000;
+
+/** Ranked-table fields only: studies and event lists dropped. */
+function slimConfigRow(c: ConfigEval): unknown {
+  const { upStudy: _u, downStudy: _d, curvUpStudy: _cu, curvDownStudy: _cd, ...rest } = c;
+  return { ...rest, events: [], eventDates: [], curvUpStudy: null, curvDownStudy: null };
+}
+
+/** Leading configs keep their full payload until `budget` JSON chars are
+ *  spent (the first one always does); the rest keep ranked-table fields. */
+function slimConfigs(cfgs: ConfigEval[], budget: number): unknown[] {
+  let used = 0;
+  return cfgs.map((c, i) => {
+    if (i === 0 || used < budget) {
+      const size = JSON.stringify(c).length;
+      if (i === 0 || used + size <= budget) { used += size; return c; }
+      used = budget;
+    }
+    return slimConfigRow(c);
+  });
+}
+
+/** Per-horizon tables only (what the expanded scan row renders). */
+function slimStudyStats(s: StudyResult): StudyResult {
+  return { events: [], stats: s.stats, distribution: {}, avgPath: [], baseline: s.baseline };
+}
+
+/** Scan rows keep what the table, the expanded horizon tables and the
+ *  "Chart" hand-off read (slope events + dates); curvature studies and the
+ *  per-event payload are dropped. */
+function slimScanRows(rows: ScanRow[]): unknown[] {
+  return rows.map((r) => {
+    const b = r.best;
+    if (!b) return r;
+    const events: ConfigEval["events"] = [];
+    const eventDates: string[] = [];
+    b.events.forEach((e, i) => {
+      if (e.kind === "slope") { events.push(e); eventDates.push(b.eventDates[i]); }
+    });
+    return {
+      ...r,
+      best: {
+        ...b, events, eventDates,
+        upStudy: slimStudyStats(b.upStudy), downStudy: slimStudyStats(b.downStudy),
+        curvUpStudy: null, curvDownStudy: null,
+      },
+    };
+  });
+}
+
+/** The shootout box holds at most one result set (null ↔ empty box). */
+function slimShootout(box: ShootoutResult[][]): unknown[] {
+  return box.map((combos) => combos.map((c) => ({
+    ...c,
+    results: slimConfigs(c.results, SHOOTOUT_DETAIL_BUDGET),
+    summary: { ...c.summary, best: c.summary.best ? slimConfigRow(c.summary.best) : null },
+  })));
 }
 
 const fmtT = (t: number) => (Number.isFinite(t) ? t.toFixed(2) : "—");
@@ -377,7 +450,8 @@ export default function MaSlope() {
   const targets = useMemo(() => allTargets.slice(0, MAX_TARGETS), [allTargets]);
 
   // ── Universe scan state ────────────────────────────────────────────────────
-  const [scanRows, setScanRows] = useState<ScanRow[]>([]);
+  const { results: scanRows, setResults: setScanRows, persistResults: persistScanRows } =
+    useRunResultsState<ScanRow>("maslope:scanRows", slimScanRows);
   const [scanning, setScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState<[number, number] | null>(null);
   const [freshOnly, setFreshOnly] = useState(false);
@@ -396,6 +470,9 @@ export default function MaSlope() {
     const mode: ScanMode = settings.scanKind === "fixed"
       ? { kind: "fixed", params: { ...det, maType: settings.fixedType, period: settings.fixedPeriod } }
       : { kind: "auto", types: settings.autoTypes, periods: settings.autoPeriods, baseParams: det };
+    // Mirror of the rows appended to state — persisted once, when the scan
+    // ends (complete or cancelled), without waiting for state to flush.
+    const collected: ScanRow[] = [];
     try {
       await runUniverseScan({
         tickers: targets,
@@ -405,11 +482,12 @@ export default function MaSlope() {
         primaryHorizonBars: primaryH,
         minEvents: settings.minEvents,
         holdoutFrac: settings.holdoutPct / 100,
-        onRow: (row) => setScanRows((rs) => [...rs, row]),
+        onRow: (row) => { collected.push(row); setScanRows((rs) => [...rs, row]); },
         onProgress: (d, t) => setScanProgress([d, t]),
         cancelRef: scanCancel.current,
       });
     } finally {
+      persistScanRows(collected);
       setScanning(false);
     }
   };
@@ -472,10 +550,13 @@ export default function MaSlope() {
   };
 
   // ── Deep dive state ────────────────────────────────────────────────────────
-  const [ddTicker, setDdTicker] = useState("");
+  // The ticker lives next to its persisted results: a restored sweep is
+  // labelled with it and "Send to Charts" anchors on it.
+  const [ddTicker, setDdTicker] = usePersistedState<string>("maslope:ddTicker", "");
   const [ddRunning, setDdRunning] = useState(false);
   const [ddProgress, setDdProgress] = useState<[number, number] | null>(null);
-  const [ddResults, setDdResults] = useState<ConfigEval[]>([]);
+  const { results: ddResults, setResults: setDdResults, persistResults: persistDdResults } =
+    useRunResultsState<ConfigEval>("maslope:deepResult", (rows) => slimConfigs(rows, DEEP_DETAIL_BUDGET));
   const [ddError, setDdError] = useState<string | null>(null);
   const [ddSelectedKey, setDdSelectedKey] = useState<string | null>(null);
   const [ddSide, setDdSide] = useState<"up" | "down" | "curvUp" | "curvDown">("up");
@@ -489,7 +570,12 @@ export default function MaSlope() {
   const [autoRunScan, setAutoRunScan] = useState(false);
 
   // ── Methodology shootout state ──
-  const [shootout, setShootout] = useState<ShootoutResult[] | null>(null);
+  // Boxed in a 1-element array so the persisted store stays array-shaped:
+  // null (never run) ↔ empty box, [] (cancelled before the first combo) ↔ [[]].
+  const { results: shootoutBox, setResults: setShootoutBox, persistResults: persistShootoutBox } =
+    useRunResultsState<ShootoutResult[]>("maslope:shootout", slimShootout);
+  const shootout: ShootoutResult[] | null = shootoutBox[0] ?? null;
+  const setShootout = (v: ShootoutResult[] | null) => setShootoutBox(v ? [v] : []);
   const [shootoutRunning, setShootoutRunning] = useState(false);
   const [shootoutProgress, setShootoutProgress] = useState<[number, number, number, number] | null>(null);
   const [shootoutActive, setShootoutActive] = useState<string | null>(null);
@@ -534,6 +620,7 @@ export default function MaSlope() {
         cancelRef: ddCancel.current,
       });
       setDdResults(results);
+      persistDdResults(results);
       if (prefill) {
         const match = results.find((r) => r.maType === prefill.maType && r.period === prefill.period);
         if (match) setDdSelectedKey(match.key);
@@ -593,6 +680,7 @@ export default function MaSlope() {
         cancelRef: ddCancel.current,
       });
       setShootout(results);
+      persistShootoutBox([results]);
     } catch (e: any) {
       setDdError(String(e?.message ?? e));
     } finally {

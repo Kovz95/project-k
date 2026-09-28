@@ -31,6 +31,7 @@ import {
   Table2,
   Star,
   Crosshair,
+  FlaskConical,
   Shuffle,
   Layers,
   Zap,
@@ -82,8 +83,9 @@ const RidgeRanker = lazy(() => import("@/pages/RidgeRanker"));
 const Sentiment = lazy(() => import("@/pages/Sentiment"));
 const PairRatios = lazy(() => import("@/pages/PairRatios"));
 const Screener = lazy(() => import("@/pages/Screener"));
-const AllOptimizers = lazy(() => import("@/pages/AllOptimizers"));
-const AllScreeners = lazy(() => import("@/pages/AllScreeners"));
+// /research hosts every screener + optimizer; /screeners, /optimizers and
+// /pd-screener are alias entrances (docs/screeners-optimizers-merge-plan.md).
+const Research = lazy(() => import("@/pages/Research"));
 const GapFillScreener = lazy(() => import("@/pages/GapFillScreener"));
 const FibScreener = lazy(() => import("@/pages/FibScreener"));
 const LiquidityCapacity = lazy(() => import("@/pages/LiquidityCapacity"));
@@ -316,8 +318,8 @@ function NavBar() {
     },
     { path: "/event-lab", label: "Event Lab", icon: Activity, universeControlled: true },
     { path: "/sentiment", label: "Sentiment", icon: Target, universeControlled: true },
-    { path: "/screeners", label: "Screeners", icon: Filter, universeControlled: true },
-    { path: "/optimizers", label: "Optimizers", icon: Crosshair, universeControlled: true },
+    // Screeners + Optimizers merged into one hub (aliases /screeners, /optimizers, /pd-screener stay routable).
+    { path: "/research", label: "Research", icon: FlaskConical, universeControlled: true },
     { path: "/setups", label: "Setups", icon: Layers },
     { path: "/data", label: "Data", icon: Table2 },
   ];
@@ -743,7 +745,7 @@ function AppShell() {
               <Route path="/premium-discount" component={PremiumDiscount} />
               {/* P/D Screener lives inside the Screeners hub (same component);
                   the old standalone route aliases there. */}
-              <Route path="/pd-screener">{() => <AllScreeners initialKeys={["pd"]} />}</Route>
+              <Route path="/pd-screener">{() => <Research initialKeys={["pd"]} pageTestId="all-screeners-page" />}</Route>
               <Route path="/distributions" component={Distributions} />
               <Route path="/val-rerate" component={ValuationRerateResidence} />
               {/* Old Residence bookmarks land on the merged page */}
@@ -758,7 +760,8 @@ function AppShell() {
               <Route path="/ranker" component={RidgeRanker} />
               <Route path="/sentiment">{() => <Sentiment />}</Route>
               <Route path="/short-interest">{() => <Sentiment initialFamily="si" />}</Route>
-              <Route path="/screeners" component={AllScreeners} />
+              <Route path="/research">{() => <Research />}</Route>
+              <Route path="/screeners">{() => <Research initialVerb="screen" pageTestId="all-screeners-page" />}</Route>
               <Route path="/universal-screener" component={UniversalScreener} />
               <Route path="/ma-slope" component={MaSlope} />
               <Route path="/gap-fill" component={GapFillScreener} />
@@ -768,7 +771,7 @@ function AppShell() {
               <Route path="/ratings">{() => <Sentiment initialFamily="ratings" />}</Route>
               <Route path="/setups-screener" component={SetupsScreener} />
               <Route path="/pattern-screener" component={PatternScreener} />
-              <Route path="/optimizers" component={AllOptimizers} />
+              <Route path="/optimizers">{() => <Research initialVerb="optimize" pageTestId="all-optimizers-page" />}</Route>
               <Route path="/z-optimizer" component={ZScoreOptimizer} />
               <Route path="/pair-optimizer" component={PairOptimizer} />
               <Route path="/momentum" component={MomentumOptimizer} />

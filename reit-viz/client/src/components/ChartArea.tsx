@@ -82,6 +82,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { consumeResearchOrigin, goBackToResearch } from "@/lib/researchReturn";
 import { Input } from "@/components/ui/input";
 import DateInput from "@/components/DateInput";
 import {
@@ -1386,6 +1387,20 @@ export default function ChartArea({
 
   // Track drawing count across all panes so we can show "Clear All"
   const [drawingCount, setDrawingCount] = useState(0);
+  // Arrived from the Research hub (screener/optimizer hand-off)? Offer the way back.
+  // Read in an effect, not the state initializer: on a hash navigation this
+  // component renders BEFORE the hub's unmount cleanup writes the marker.
+  const [fromResearch, setFromResearch] = useState<boolean>(false);
+  useEffect(() => {
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const probe = () => {
+      if (consumeResearchOrigin()) { setFromResearch(true); return; }
+      if (++tries < 4) timer = setTimeout(probe, 300);
+    };
+    probe();
+    return () => { if (timer) clearTimeout(timer); };
+  }, []);
   const bumpDrawingCount = useCallback(() => setDrawingCount(c => c + 1), []);
   const decrementDrawingCount = useCallback(() => setDrawingCount(c => Math.max(0, c - 1)), []);
 
@@ -2701,6 +2716,20 @@ export default function ChartArea({
 
         {/* Seeded overlays manager (S/R levels & auto-trendlines) */}
         <SeededOverlaysManager activeTicker={activeTicker ?? ""} />
+
+        {/* Round trip back to the Research hub after a screener/optimizer hand-off */}
+        {fromResearch && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 px-2 text-[11px] border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+            onClick={() => { setFromResearch(false); goBackToResearch(); }}
+            title="Return to the Research hub (your screener/optimizer results are kept)"
+            data-testid="back-to-research"
+          >
+            ← Back to Research
+          </Button>
+        )}
 
         {/* Predictive-signal analyzer toggle */}
         <Button

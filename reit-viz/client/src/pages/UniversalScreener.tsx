@@ -48,6 +48,7 @@ import {
   computeScopeHash,
   saveLibrary,
   loadLatest,
+  loadLibrary,
   type SweepLibrary,
 } from "@/lib/universalScreenerCache";
 import { emitChartSignals } from "@/lib/chartBridge";
@@ -458,6 +459,10 @@ export default function UniversalScreener() {
   // actually produced its rows (not whatever the controls show right now).
   const loadedLibRef = useRef<{ settings: SweepSettings; universeCount: number; pairCount: number } | null>(null);
   const hasRunRef = useRef(false);
+  // Scope hash of the library the current-scope restore below swapped in
+  // (null until it has). Also fences the latest-library mount restore so a
+  // slower loadLatest() can't stamp another library's metadata over it.
+  const restoredScopeRef = useRef<string | null>(null);
 
   // Restore the most recent cached library on mount (staleness surfaced in
   // the header; a differing current scope shows a "Run to rebuild" note).
@@ -466,7 +471,7 @@ export default function UniversalScreener() {
     loadLatest().then((lib) => {
       // A run that started before this async load resolved wins outright —
       // stamping the old library's metadata over it would mislabel the rows.
-      if (!active || !lib || hasRunRef.current) return;
+      if (!active || !lib || hasRunRef.current || restoredScopeRef.current) return;
       setRows((prev) => (prev.length === 0 ? lib.rows : prev));
       setLastRunAt(lib.builtAt);
       setRefreshedAt(lib.refreshedAt ?? null);
@@ -480,6 +485,34 @@ export default function UniversalScreener() {
     });
     return () => { active = false; };
   }, []);
+
+  // Prefer the cached library for the CURRENT scope. The mount restore above
+  // grabs the most recent build regardless of scope (the universe hasn't
+  // resolved yet at mount, so the current hash is unknowable then); once the
+  // controls resolve to a scope that has its own cached library, swap it in
+  // so the table shows that scope's rows — firing status as last stored;
+  // "Refresh firing status" updates it — without pressing Run. Only while
+  // nothing has run this mount and nothing is in flight: a run's rows win.
+  useEffect(() => {
+    if (hasRunRef.current || isRunning || isRefreshing || universeTickers.length === 0) return;
+    if (restoredScopeRef.current === scopeHash) return;
+    let active = true;
+    loadLibrary(scopeHash).then((lib) => {
+      if (!active || !lib || hasRunRef.current) return;
+      restoredScopeRef.current = lib.scopeHash;
+      setRows(lib.rows);
+      setLastRunAt(lib.builtAt);
+      setRefreshedAt(lib.refreshedAt ?? null);
+      setLoadedScopeHash(lib.scopeHash);
+      setLoadedScopeDesc(lib.scopeDescription);
+      loadedLibRef.current = {
+        settings: lib.settings,
+        universeCount: lib.universeCount,
+        pairCount: lib.pairCount,
+      };
+    });
+    return () => { active = false; };
+  }, [scopeHash, universeTickers.length, isRunning, isRefreshing]);
 
   const persistLibrary = useCallback(
     (

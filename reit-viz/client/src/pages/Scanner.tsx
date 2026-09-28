@@ -1,6 +1,7 @@
 // Reconstructed from recovered-bundle/Scanner-d2v1M_Z9.js on 2026-06-11
-import { useState, useRef, useMemo, useEffect } from "react";
+import { useState, useRef, useMemo, useEffect, useCallback } from "react";
 import { useBaskets } from "@/lib/basketsContext";
+import { useWorkspaceState } from "@/lib/workspaceState";
 import { useQuery } from "@tanstack/react-query";
 import { fetchWorkbookTickers } from "@/lib/queryClient";
 import { fetchOhlcSeries } from "@/lib/queryClient";
@@ -756,6 +757,42 @@ export default function Scanner() {
   const [minN, setMinN] = useState(20);
   const [filterQuery, setFilterQuery] = useState("");
   const [hideSmall, setHideSmall] = useState(false);
+
+  // ── Persistence: scan results survive unmount / refresh / navigation.
+  // A scan in flight at save time is NOT persisted (its results land on the
+  // unmounted component and are lost anyway) — the restore then reads as
+  // "no scan run yet", exactly like a fresh mount. scanMode rides along so a
+  // restored pairs scan re-opens on the Pairs table it was produced for.
+  const serializeState = useCallback(
+    () => ({
+      scanMode,
+      progress: scanning ? { done: 0, total: 0, currentTask: "" } : progress,
+      singleResults: scanning ? [] : singleResults,
+      pairResults: scanning ? [] : pairResults,
+    }),
+    [scanMode, scanning, progress, singleResults, pairResults],
+  );
+  const hydrateState = useCallback((state: any) => {
+    if (!state || typeof state !== "object") return;
+    if (state.scanMode === "singles" || state.scanMode === "pairs") setScanMode(state.scanMode);
+    const p = state.progress;
+    if (p && typeof p === "object" && Number.isFinite(p.done) && Number.isFinite(p.total)) {
+      setProgress({ done: p.done, total: p.total, currentTask: typeof p.currentTask === "string" ? p.currentTask : "" });
+    }
+    if (Array.isArray(state.singleResults)) {
+      setSingleResults(state.singleResults.filter((r: any) => r && typeof r.ticker === "string"));
+    }
+    if (Array.isArray(state.pairResults)) {
+      // `ratio` is NaN for insufficient-overlap rows; JSON turns NaN into null
+      // and the table's global isFinite(null) is true → restore it as NaN.
+      setPairResults(
+        state.pairResults
+          .filter((r: any) => r && typeof r.tickerA === "string" && typeof r.tickerB === "string")
+          .map((r: any) => ({ ...r, ratio: typeof r.ratio === "number" ? r.ratio : NaN })),
+      );
+    }
+  }, []);
+  useWorkspaceState("scanner", serializeState, hydrateState, { resultFields: ["singleResults", "pairResults"] });
 
   // Classification options
   const classOptions = useMemo(() => {
