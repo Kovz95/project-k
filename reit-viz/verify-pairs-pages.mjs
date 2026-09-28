@@ -351,7 +351,9 @@ if (ONLY.includes('SENT')) {
   await fresh('sentiment');
   await tryWait(() => has('sentiment-family-pairs'), 30000, 'sentiment families');
   if (await has('sentiment-family-pairs')) {
-    await click('sentiment-family-pairs'); await settle(1500);
+    await click('sentiment-family-pairs');
+    // SentimentPairs is a lazy chunk — prod can take several seconds to fetch it.
+    await tryWait(() => has('sentpair-input'), 30000, 'sentpair-input');
     check(await has('sentpair-input'), 'R-13 Pair Gaps family mounts (sentpair-input)');
     if (await has('sentpair-input')) {
       await setControl('sentpair-input', `${LEG_A}/${LEG_B}`); await settle(300);

@@ -12,6 +12,7 @@ const require = createRequire('C:/Users/NickK/AppData/Roaming/npm/node_modules/'
 const puppeteer = require('puppeteer-core');
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const BASE = process.env.QOL_BASE || 'http://localhost:5199';
+const IS_DEV = /localhost|127\.0\.0\.1/.test(BASE); // source-level proofs (dynamic /src imports) only exist on the Vite dev server
 const API = process.env.QOL_API || BASE;
 const A = process.env.QOL_TICKER || 'UDR';
 const B = process.env.QOL_PAIR_B || 'AVB';
@@ -28,6 +29,7 @@ page.on('console', (m) => {
   const t = m.text();
   if (/\[ChartPane\]|\[Dashboard\]|\[Pairs\]/.test(t)) notes.push(`[${phase}] ` + t.slice(0, 220));
   // 502s are the proxied /api/basket/ohlc upstream timing out for a throwaway basket — logged as a note, not an app error
+  if (!IS_DEV && /module script|dynamically imported module/.test(t)) return; // dev-only /src imports attempted on a bundled build
   if (m.type() === 'error' && !/ERR_BLOCKED_BY_CLIENT|ERR_FAILED|net::|404|502/.test(t)) errs.push(`[${phase}] CONSOLE: ` + t.slice(0, 300));
   else if (/502/.test(t)) notes.push(`[${phase}] ` + t.slice(0, 160));
 });
@@ -341,9 +343,11 @@ await section('H-4', async () => {
       return { plain: mod.splitPairSymbol('UDR/AVB'), basket: mod.splitPairSymbol(`UDR/BASKET:${id}`), auto: mod.splitPairSymbol('WELL/BASKET:auto:subindustry:Health Care REITs'), bad: mod.splitPairSymbol('UDR'), anchor: mod.pairAnchor(`UDR/BASKET:${id}`) };
     } catch (e) { return { error: String(e) }; }
   }, BASKET_ID);
+  if (!IS_DEV) log('SKIP: H-4/P5 splitPairSymbol keeps basket legs (colons + spaces) intact — source-level proof, dev server only'); else
   check(!r.error && r.plain?.[1] === 'AVB' && r.basket?.[1] === `BASKET:${BASKET_ID}` && r.auto?.[1] === 'BASKET:auto:subindustry:Health Care REITs' && r.bad === null && r.anchor === 'UDR', 'H-4/P5 splitPairSymbol keeps basket legs (colons + spaces) intact', JSON.stringify(r).slice(0, 200));
   // the two writers import it (source-level proof through the dev server)
   const uses = await page.evaluate(async () => { const out = {}; for (const f of ['/src/pages/MTFSetups.tsx', '/src/pages/MaSlope.tsx', '/src/pages/eventlab/StudyFamily.tsx', '/src/components/ChartArea.tsx']) { try { const t = await (await fetch(f)).text(); out[f] = /splitPairSymbol|pairAnchor/.test(t); } catch { out[f] = 'fetch-failed'; } } return out; });
+  if (!IS_DEV) log('SKIP: H-4/P5 MTF + MaSlope writers and ChartArea use the shared pair-symbol helper — source-level proof, dev server only'); else
   check(uses['/src/pages/MTFSetups.tsx'] === true && uses['/src/pages/MaSlope.tsx'] === true && uses['/src/components/ChartArea.tsx'] === true, 'H-4/P5 MTF + MaSlope writers and ChartArea use the shared pair-symbol helper', JSON.stringify(uses));
   // end-to-end: hand Dashboard a basket-leg payload and confirm it builds the RELVAL pane (Charts accepts BASKET legs)
   await page.evaluate(([a, id]) => sessionStorage.setItem('reit-viz:pair-to-charts', JSON.stringify({ tickerA: a, tickerB: `BASKET:${id}`, metric: 'close' })), [A, BASKET_ID]);
@@ -432,6 +436,7 @@ await section('H-7', async () => {
   if (spreadS && added[0]) check(spreadS.n >= added[0].n, 'H-7/P12 spread keeps at least as many points as the ratio (close legs are positive → equal expected)', `spread ${spreadS.n} vs ratio ${added[0].n}`);
   // engine-level: alignSeries keeps non-positive points only with keepNonPositive
   const u = await page.evaluate(async () => { try { const m = await import('/src/lib/pairMath.ts'); const a = [{ time: '2024-01-01', value: -3 }, { time: '2024-01-02', value: 2 }]; const b = [{ time: '2024-01-01', value: 1 }, { time: '2024-01-02', value: 1 }]; return { def: m.alignSeries(a, b).length, keep: m.alignSeries(a, b, { keepNonPositive: true }).length, spread: m.computeSpread(m.alignSeries(a, b, { keepNonPositive: true })).map((p) => p.value) }; } catch (e) { return { error: String(e) }; } });
+  if (!IS_DEV) log('SKIP: H-7/P12 alignSeries default drops the negative point; keepNonPositive keeps it and the spread is signed — source-level proof, dev server only'); else
   check(u.def === 1 && u.keep === 2 && JSON.stringify(u.spread) === '[-4,1]', 'H-7/P12 alignSeries default drops the negative point; keepNonPositive keeps it and the spread is signed', JSON.stringify(u));
 });
 
