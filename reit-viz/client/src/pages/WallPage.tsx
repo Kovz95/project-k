@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import type { IChartApi } from "lightweight-charts";
-import { ChevronLeft, ChevronRight, Maximize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X } from "lucide-react";
 import ChartPane from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import type { PlottedSeries } from "@/pages/Dashboard";
@@ -17,8 +17,9 @@ import { parseGrid } from "@/components/GridLayoutPicker";
 import { getDates, getMetricSeries, type TimeValue } from "@/lib/dataService";
 import { useGridProminence, useChartChrome } from "@/lib/gridPref";
 import { useBaskets } from "@/lib/useBaskets";
-import { loadWallSeries } from "@/lib/wallData";
+import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
 import { isKiosk } from "@/lib/kiosk";
+import { onWall, postWall, currentGeom, WIN_ID } from "@/lib/wallChannel";
 import {
   useWalls, useWallTickers, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots,
   type Wall,
@@ -92,6 +93,30 @@ export default function WallPage() {
     // The index/editor lives in a normal (non-kiosk) window; reuse one by name.
     window.open(`${window.location.origin}${window.location.pathname}#/walls`, "reit-viz-walls");
   };
+
+  // ── cross-window bus (docs/chart-wall-plan.md §5) ──
+  // Presence heartbeat (with geometry, so the launcher can remember where
+  // this window lives), answer pings, and obey closeAll / refresh / goto /
+  // focusTicker. Definition changes arrive through useWalls (type "walls").
+  const [hlTicker, setHlTicker] = useState<string | null>(null);
+  const [dataKey, setDataKey] = useState(0);
+  useEffect(() => {
+    if (!wallId) return;
+    const hello = () => postWall({ type: "hello", wallId, page, win: WIN_ID, geom: currentGeom(), t: Date.now() });
+    hello();
+    const beat = setInterval(hello, 1000);
+    window.addEventListener("resize", hello);
+    const bye = () => postWall({ type: "bye", wallId, page, win: WIN_ID });
+    window.addEventListener("pagehide", bye);
+    const off = onWall((m) => {
+      if (m.type === "ping" && (!m.wallId || m.wallId === wallId)) hello();
+      else if (m.type === "closeAll" && (!m.wallId || m.wallId === wallId)) { bye(); window.close(); }
+      else if (m.type === "refresh" && (!m.wallId || m.wallId === wallId)) { clearWallSeriesCache(); setDataKey((k) => k + 1); }
+      else if (m.type === "goto" && m.wallId === wallId && m.page === page) { try { window.focus(); } catch {} }
+      else if (m.type === "focusTicker") setHlTicker(m.ticker ? m.ticker.toUpperCase() : null);
+    });
+    return () => { clearInterval(beat); window.removeEventListener("resize", hello); window.removeEventListener("pagehide", bye); off(); bye(); };
+  }, [wallId, page]);
   const { cols, rows } = wall ? parseGrid(wall.layout) : { cols: 4, rows: 2 };
   const size = wall ? wallPageSize(wall) : cols * rows;
   const gridRows = Math.max(rows, Math.ceil(size / cols));
@@ -142,7 +167,7 @@ export default function WallPage() {
     });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageTickers.join(","), metricsKey]);
+  }, [pageTickers.join(","), metricsKey, dataKey]);
 
   // ── staggered mount: reveal one grid row per frame (§6.5) ──
   const [visibleRows, setVisibleRows] = useState(0);
@@ -276,6 +301,11 @@ export default function WallPage() {
         <button className="px-1 text-muted-foreground hover:text-foreground" onClick={toggleFullscreen} title="Fullscreen (F)" data-testid="wall-fullscreen">
           <Maximize2 className="w-3 h-3" />
         </button>
+        {isKiosk && (
+          <button className="px-1 text-muted-foreground hover:text-destructive" onClick={() => { postWall({ type: "bye", wallId, page, win: WIN_ID }); window.close(); }} title="Close this window" data-testid="wall-close">
+            <X className="w-3 h-3" />
+          </button>
+        )}
       </div>
       <div
         className="flex-1 min-h-0"
@@ -289,7 +319,7 @@ export default function WallPage() {
           if (!tk) return <div key={`slot:${i}`} className="border border-border/20 bg-muted/5" data-testid={`wall-tile-empty-${paneId}`} />;
           const t = tiles[tk];
           return (
-            <div key={`${i}:${tk}`} className="relative flex flex-col min-w-0 min-h-0 overflow-hidden border border-border/30" data-testid={`wall-tile-${paneId}`}>
+            <div key={`${i}:${tk}`} className={`relative flex flex-col min-w-0 min-h-0 overflow-hidden border ${hlTicker === tk ? "border-amber-400 ring-1 ring-amber-400/60" : "border-border/30"}`} data-testid={`wall-tile-${paneId}`} data-highlight={hlTicker === tk ? "1" : "0"}>
               {/* Own header strip ABOVE the pane — ChartPane paints its own
                   label/toolbar row at its top-left, so an overlay there would
                   cover (and steal clicks from) that toolbar. */}

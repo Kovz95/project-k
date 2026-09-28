@@ -12,6 +12,7 @@ import { parseGrid, type GridLayout } from "@/components/GridLayoutPicker";
 import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
 import { fetchLatestValues } from "@/lib/wallData";
+import { postWall, onWall } from "@/lib/wallChannel";
 
 export type WallSource =
   | { kind: "universe" }                 // every workbook ticker that carries the tile metric
@@ -202,6 +203,17 @@ export function saveWalls(walls: Wall[]): void {
   cache = walls;
   saveServerPref(WALLS_PREF_KEY, { walls });
   window.dispatchEvent(new CustomEvent(CHANGE_EVENT));
+  // Live edit → every open wall window re-flows without a reload. The payload
+  // rides along because the server POST is debounced (a peer re-fetching
+  // immediately would read the stale value).
+  postWall({ type: "walls", walls });
+}
+
+/** A peer window sent fresh definitions: adopt them without re-persisting. */
+export function applyWallsFromPeer(walls: Wall[]): void {
+  if (!Array.isArray(walls)) return;
+  cache = walls;
+  window.dispatchEvent(new CustomEvent(CHANGE_EVENT));
 }
 
 export function upsertWall(wall: Wall): Wall {
@@ -252,7 +264,8 @@ export function useWalls(): { walls: Wall[]; ready: boolean } {
     loadWalls().then((w) => { if (alive) { setWalls(w); setReady(true); } });
     const onChange = () => setWalls(cache ?? []);
     window.addEventListener(CHANGE_EVENT, onChange);
-    return () => { alive = false; window.removeEventListener(CHANGE_EVENT, onChange); };
+    const offPeer = onWall((m) => { if (m.type === "walls") applyWallsFromPeer(m.walls); });
+    return () => { alive = false; window.removeEventListener(CHANGE_EVENT, onChange); offPeer(); };
   }, []);
   return { walls, ready };
 }

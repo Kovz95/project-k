@@ -5,7 +5,8 @@
 // (drag between slots or pages → explicit `slots` override; reset → arithmetic).
 // Phase 3 adds the positioned pop-out launcher.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Trash2, Copy, ExternalLink, CopyPlus, Grid3X3, RotateCcw } from "lucide-react";
+import { Plus, Trash2, CopyPlus, Grid3X3, RotateCcw } from "lucide-react";
+import WallLauncher from "@/components/wall/WallLauncher";
 import { Button } from "@/components/ui/button";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
 import { groupMetricsByCategory } from "@/lib/metricCategories";
@@ -13,7 +14,7 @@ import { useBaskets } from "@/lib/useBaskets";
 import { isAutoBasketId } from "@/lib/autoBaskets";
 import { parseGrid, type GridLayout } from "@/components/GridLayoutPicker";
 import {
-  useWalls, useWallTickers, upsertWall, deleteWall, duplicateWall, newWallId, wallPageUrl, wallPageSize,
+  useWalls, useWallTickers, upsertWall, deleteWall, duplicateWall, newWallId, wallPageSize,
   wallPageTickers, swapSlots, DEFAULT_WALL_METRIC, type Wall, type WallSource, type WallSort,
 } from "@/lib/walls";
 
@@ -117,16 +118,6 @@ function WallCard({ wall, metas, baskets, metricGroups }: {
     patch({ sort, slots: undefined });
   };
 
-  const [copied, setCopied] = useState(false);
-  const urls = Array.from({ length: pages }, (_, k) => wallPageUrl(wall.id, k, true));
-  const copyUrls = async () => {
-    try { await navigator.clipboard.writeText(urls.join("\n")); setCopied(true); setTimeout(() => setCopied(false), 1200); } catch {}
-  };
-  const openAllTabs = () => {
-    // Plain tabs. Browsers may allow only one per click unless pop-ups are
-    // allowed for this site — the positioned launcher is Phase 3.
-    urls.forEach((u, k) => window.open(u, `reit-viz-wall-${wall.id}-${k}`));
-  };
   const metric = wall.template.metrics[0] ?? DEFAULT_WALL_METRIC;
   const { cols, rows } = parseGrid(wall.layout);
   const size = wallPageSize(wall);
@@ -211,12 +202,6 @@ function WallCard({ wall, metas, baskets, metricGroups }: {
         <Button size="sm" variant={arrange ? "secondary" : "ghost"} className="h-7 text-xs gap-1" onClick={() => setArrange((a) => !a)} title="Arrange tickers on pages by dragging" data-testid={`wall-arrange-${wall.id}`}>
           <Grid3X3 className="w-3 h-3" /> Arrange
         </Button>
-        <Button size="sm" variant="ghost" className="h-7 text-xs gap-1" onClick={copyUrls} title="Copy every page URL (kiosk) to the clipboard">
-          <Copy className="w-3 h-3" /> {copied ? "Copied" : "Copy URLs"}
-        </Button>
-        <Button size="sm" variant="ghost" className="h-7 text-xs gap-1" onClick={openAllTabs} title="Open every page as a tab (browser may limit to one per click)">
-          <ExternalLink className="w-3 h-3" /> Open all
-        </Button>
         <Button size="sm" variant="ghost" className="h-7 text-xs gap-1" onClick={() => duplicateWall(wall.id)} title="Duplicate this wall" data-testid={`wall-duplicate-${wall.id}`}>
           <CopyPlus className="w-3 h-3" />
         </Button>
@@ -233,23 +218,7 @@ function WallCard({ wall, metas, baskets, metricGroups }: {
           data-testid={`wall-list-${wall.id}`}
         />
       )}
-      <div className="flex flex-wrap items-center gap-1">
-        {urls.map((u, k) => (
-          <a
-            key={k}
-            href={u}
-            target={`reit-viz-wall-${wall.id}-${k}`}
-            className="px-2 h-6 inline-flex items-center rounded border border-border text-[11px] font-mono hover:bg-accent"
-            title={u}
-            data-testid={`wall-page-link-${wall.id}-${k + 1}`}
-          >
-            {k + 1}
-          </a>
-        ))}
-        <a href={`#/wall/${encodeURIComponent(wall.id)}/1`} className="px-2 h-6 inline-flex items-center text-[11px] text-muted-foreground hover:text-foreground" data-testid={`wall-open-here-${wall.id}`}>
-          open here →
-        </a>
-      </div>
+      <WallLauncher wall={wall} pages={pages} />
       {arrange && (
         <div className="space-y-2 pt-1 border-t border-border/40" data-testid={`wall-arranger-${wall.id}`}>
           <div className="flex items-center gap-2 text-[11px] text-muted-foreground">

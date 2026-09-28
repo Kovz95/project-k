@@ -5,8 +5,8 @@ across a bank of monitors, Bloomberg-Launchpad style: 8 charts per window,
 ~8 windows, every window either a browser tab or a chrome-less pop-out placed
 on a specific monitor, all driven from one definition that can be edited live.
 
-Status: PHASE 2 BUILT + headless-verified 2026-09-28 (see §12; Phase 1
-deployed as 49abf1d, prod-verified 16/16, §11).
+Status: PHASE 3 BUILT + headless-verified 2026-09-28 (see §13; Phase 2 deployed
+as c428bd1 prod-verified 19/19 §12; Phase 1 as 49abf1d prod-verified 16/16 §11).
 Routes `/walls` (index/mini-builder) and `/wall/:wallId/:page` (+ `?kiosk=1`
 in the real query string). Files: `lib/walls.ts`, `lib/wallData.ts`,
 `lib/kiosk.ts`, `pages/WallPage.tsx`, `pages/Walls.tsx`; edits in `App.tsx`,
@@ -473,6 +473,43 @@ still 16/16.
   `basket-wall-<id>`). Both land on `#/walls`.
 - Local 5001 has zero baskets, so the Baskets hand-off is only exercisable
   on prod (verify marks it skipped locally).
+
+## 13 · Phase 3 build notes (2026-09-28)
+
+Launcher + live cross-window sync (§5, §8 Phase 3) plus the cheap Phase 4
+items (focus-ticker highlight, kiosk ✕). Verified headless
+(`scratchpad/wall-spike/verify-wall3.mjs`, 14 checks; Phase 1/2 suites still
+16/16 and 18/18). Headless Chrome has no Window Management, so placement
+across monitors is exercised only through `computePlacement` and the
+user's real Chrome (§10.1 spike still pending).
+
+- `lib/wallChannel.ts`: `BroadcastChannel("reit-viz:wall")`, `WIN_ID`,
+  typed messages: `ping`, `hello{wallId,page,win,geom,t}` (1 s heartbeat +
+  on resize), `bye`, `walls{walls}`, `closeAll`, `refresh`, `focusTicker`,
+  `goto`. No window handles anywhere (`noopener`).
+- `lib/wallWindows.ts`: `getScreens()` (Window Management API, prompts from
+  a click), `screensFingerprint`, `computePlacement` (assignment or
+  round-robin over screens, tiled within a screen), `openWallPage`
+  (`popup=1,noopener,left,top,width,height`), `openWall` (skips pages that
+  are live; remembered geometry for the same monitor fingerprint beats
+  computed placement), `closeWall`, per-machine memory in localStorage
+  (`reit-viz:wall-windows:<id>`, `reit-viz:wall-screens:<id>`), and
+  `useWallWindows` (presence map from hellos, 4 s staleness, saves geometry).
+- `lib/walls.ts`: `saveWalls` also broadcasts the new definitions (payload
+  rides along because the server POST is debounced); `useWalls` adopts peer
+  definitions via `applyWallsFromPeer` — so an edit in the index re-flows
+  every open window without a reload (verified: `window.__marker` survived).
+- `components/wall/WallLauncher.tsx`: Open all / Close all / Refresh / Copy
+  URLs, `n/m open`, per-page chip with live dot (click focuses a live window
+  via `goto`, otherwise opens a tab), per-page pop-up button, per-page screen
+  select when > 1 screen, "N positions remembered" (click forgets). Because
+  `noopener` makes `window.open` return null, pop-up blocking is detected by
+  absence of `hello` after 2.5 s and reported with the fix (allow pop-ups).
+- `pages/WallPage.tsx`: heartbeat + ping reply, obeys `closeAll` /
+  `refresh` (clears the series cache, re-fetches) / `goto` / `focusTicker`
+  (amber ring on the tile), `bye` on pagehide; kiosk ✕ button.
+- Dedupe is by presence, not window name: a second "Open all" opens only
+  pages that are not live.
 
 ### 10.5 Carry into Phase 1
 1. `WallPage` = `WallSpike` + wall definition + kiosk; slim loader with
