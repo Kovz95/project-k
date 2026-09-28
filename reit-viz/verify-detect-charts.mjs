@@ -222,13 +222,21 @@ phase = 'C-6..C-9';
 // ── C-6..C-9 Pattern Recognition ──
 await openSection('Pattern Recognition', 'patterns-master-switch');
 if (await has('patterns-master-switch')) {
+  // prod data load is intermittent — never scan a blank chart
+  await waitUntil(chartReady, 60000, 'chart data before pattern scan');
+  await waitUntil(async () => (await totalInk()) > 5000, 30000, 'candle ink before pattern scan');
   const inkBefore = await totalInk();
   await ensureOn('patterns-master-switch'); await settle(600);
   const sensThumb = await page.$(sel('patterns-sensitivity-slider') + ' [role="slider"]');
   if (sensThumb) { await sensThumb.focus(); for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowRight'); await settle(300); }
-  await click('patterns-rescan-btn'); await settle(2500);
-  const countTxt = await page.$eval(sel('patterns-detected-count'), (el) => el.innerText).catch(() => '');
-  const count = parseInt((countTxt.match(/\d+/) || ['0'])[0], 10);
+  const readCount = async () => { const t = await page.$eval(sel('patterns-detected-count'), (el) => el.innerText).catch(() => ''); return { t, n: parseInt((t.match(/\d+/) || ['0'])[0], 10) }; };
+  let countTxt = '', count = 0;
+  for (let attempt = 0; attempt < 3 && count === 0; attempt++) {
+    await click('patterns-rescan-btn');
+    const t0 = Date.now();
+    while (Date.now() - t0 < 8000) { ({ t: countTxt, n: count } = await readCount()); if (count > 0) break; await settle(500); }
+    if (count === 0) await waitUntil(chartReady, 30000, 'chart data (rescan retry)');
+  }
   fs = await firstSeries();
   const polys = lines(fs).filter((s) => s.pointMarkersVisible && /^#(26a69a|ef5350|3b82f6)$/i.test(s.color));
   check(count > 0, 'C-6 patterns detected count > 0 after rescan', `"${countTxt}"`);

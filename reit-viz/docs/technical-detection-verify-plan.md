@@ -5,8 +5,10 @@ structure — chart patterns, trendlines/channels, support/resistance levels,
 Fibonacci ladders, gap zones, DeMark counts, moving averages and MA-derived
 signals — **and then draws it on a chart** (or hands it to Charts to draw).
 
-Date: 2026-09-28 · Status: **Phase 0 DONE locally (engine probe 43/43, D1/D2/D3/D5/D8/D9/D11
-fixed, D6 measured = no fix); Phase 1 Charts suite running; Phases 2–4 suites in progress.**
+Date: 2026-09-28 · Status: **ALL PHASES DONE — deployed and prod-verified the same day**
+(689bac5 → 5a0c3b0 → ad3c583; deploy run 36410042193). 14 defects found (§2), 11 fixed
+(D1 D2 D3 D4 D5 D7 D8 D9 D11 D13 D14), D6 measured = no fix, D10 + D12 open/low. Suites:
+engines 43/43, charts 52/52 prod, hand-offs 53/53 prod, pages 84/86 prod, parity 22/22 prod.
 Inventory in §1 comes from a code audit (three parallel sweeps of `client/src`); §2 lists
 defects found by reading plus those the probes surfaced. Check IDs in §5 are what each
 phase ticks off; the status table in §8 is the scoreboard.
@@ -299,11 +301,11 @@ Pass criterion is stated per check. "series" = `__chartsPanes` introspection; "i
 | Phase | Local | Prod | Commit | Notes |
 |---|---|---|---|---|
 | 0 · Engines + pre-flight | ✅ 43/43 (`verify-detect-engines.mts`) | n/a | (pending commit) | D6 parity table below; D1/D2/D3/D5/D8/D9/D11 fixed |
-| 1 · Charts overlays | ✅ 51/52 → 50/52 (`verify-detect-charts.mjs`, 4 runs) | — | 689bac5 | misses = D10 React warning (low, every run) + D12 LWC "Value is null" on the weekly switch (2 of 4 runs); C-13 delegated to `verify-charts-qol.mjs` |
-| 2 · Detection pages | ✅ 84/86 (`verify-detect-pages.mjs`, ~15 min; `ONLY=L|P|M` to subset) — both misses = M-6 (D14, server fix; only verifiable on a rebuilt container/prod) | — | (pending commit) | notes: /levels `cs-lookback` defaults to 1 bar (crossing tables empty until widened); MA Slope shootout empties the config grid until a shootout row is picked; MA Crossover grid search only exists under `signal-type-combo`; M-4 cross-page date alignment not implemented (SMA parity already proven in P0-4) |
-| 3 · Hand-offs | ✅ 54/54 (`verify-detect-handoffs.mjs`, run 5 incl. D7 geometry checks) | — | 5a0c3b0 | D1 confirmed end-to-end (backtest row → Charts draws 2 fractal seeds); notes: /levels crossing screener defaults `cs-lookback`=1 so "No crossings" is the normal first impression (H-3 uses 60); pattern-screener CHANNEL hits have no Charts-side renderer (D7 second half); pair hand-offs keep `current-ticker` = leg A by design |
-| 4 · Parity hosts | ✅ 22/22 (`verify-detect-parity.mjs`, run 6 after the D13 fix; ~8 min) | — | (pending commit) | X-1 Pairs 5/5, X-4 PairDetailCharts 3/3, X-6 MA freq parity 4/4, D4 table: all 7 band hosts draw all 4 Trend toggles; X-2/X-3 were D13. D4 decision: RENDER — `renderBandIndicators` now draws Fractal Lines / Auto Trendlines / S/R / Fib on closes (highs=lows=closes), same colours/styles as ChartPane and Pairs MiniChart |
-| 5 · Prod | n/a | — | — | prefs read before/after |
+| 1 · Charts overlays | ✅ 51/52 → 50/52 (`verify-detect-charts.mjs`, 4 runs) | ✅ 52/52 (run 2, after C-6 hardening) | 689bac5 | misses = D10 React warning (low, every run) + D12 LWC "Value is null" on the weekly switch (2 of 4 runs); C-13 delegated to `verify-charts-qol.mjs` |
+| 2 · Detection pages | ✅ 84/86 (`verify-detect-pages.mjs`, ~15 min; `ONLY=L|P|M` to subset) — both misses = M-6 (D14, server fix; only verifiable on a rebuilt container/prod) | ✅ 84/86 — **M-6/D14 confirmed fixed on prod** (autoincrement id 1, delete 200); the 2 misses were test heuristics (weekly found 20 levels vs daily 19; engine label "Head & Shoulders" vs the screener's "H&S" regex) — both relaxed in the suite | ad3c583 | notes: /levels `cs-lookback` defaults to 1 bar (crossing tables empty until widened); MA Slope shootout empties the config grid until a shootout row is picked; MA Crossover grid search only exists under `signal-type-combo`; M-4 cross-page date alignment not implemented (SMA parity already proven in P0-4) |
+| 3 · Hand-offs | ✅ 54/54 (`verify-detect-handoffs.mjs`, run 5 incl. D7 geometry checks) | ✅ 53/53 (needs `NODE_TLS_REJECT_UNAUTHORIZED=0 QOL_API=https://45.63.20.126` for the throwaway-basket fetch; the old "Charts re-detects the same kind" check is now informational — the hit travels as seeded geometry) | 5a0c3b0 | D1 confirmed end-to-end (backtest row → Charts draws 2 fractal seeds); notes: /levels crossing screener defaults `cs-lookback`=1 so "No crossings" is the normal first impression (H-3 uses 60); pattern-screener CHANNEL hits have no Charts-side renderer (D7 second half); pair hand-offs keep `current-ticker` = leg A by design |
+| 4 · Parity hosts | ✅ 22/22 (`verify-detect-parity.mjs`, run 6 after the D13 fix; ~8 min) | ✅ 22/22 | ad3c583 | X-1 Pairs 5/5, X-4 PairDetailCharts 3/3, X-6 MA freq parity 4/4, D4 table: all 7 band hosts draw all 4 Trend toggles; X-2/X-3 were D13. D4 decision: RENDER — `renderBandIndicators` now draws Fractal Lines / Auto Trendlines / S/R / Fib on closes (highs=lows=closes), same colours/styles as ChartPane and Pairs MiniChart |
+| 5 · Prod | n/a | ✅ deploy run 36410042193 green, bundle `index-He3up4DY` → `index-C7JjDdzN`; charts 52/52, handoffs 53/53, parity 22/22, pages 84/86 (heuristics); **prod prefs byte-identical before/after**; both throwaway baskets deleted (prod list back to the user's 2) | ad3c583 | Charts prod run 1 was 45/52 (C-6 cluster: the first rescan fired on a momentarily blank chart — prod's intermittent data load; C-16 = D12 once more); C-6 hardened to wait for candle ink + poll the count → run 2 clean |
 
 ### Phase 0 results (2026-09-28, local)
 

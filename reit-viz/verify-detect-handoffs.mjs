@@ -353,6 +353,12 @@ await section('H-7', async () => {
   const landed = (await curTicker()).toUpperCase();
   check(landed === hitTicker, 'H-7 Charts landed on the hit ticker (pending-symbol drained)', `${landed} vs ${hitTicker}`);
   check((await page.evaluate(() => localStorage.getItem('reit-viz.dashboard.pending-symbol'))) == null, 'H-7 reit-viz.dashboard.pending-symbol cleared');
+  // D7 fix: the hit's own geometry travels as pattern-screener:<type> trendline seeds and is drawn.
+  await settle(2000);
+  const geomSeeds = ((await storeFor(TL_PERSIST, landed)) || []).filter((x) => typeof x?.source === 'string' && x.source.startsWith('pattern-screener:'));
+  const appliedNote = notes.some((n) => /\[H-7\].*Applied \d+ trendline seed/.test(n));
+  check(geomSeeds.length >= 1 && geomSeeds.every((x) => x.date1 < x.date2 && Number.isFinite(x.price1) && Number.isFinite(x.price2)), 'H-7/D7 hit geometry seeded as pattern-screener:<type> trendline seeds', `${geomSeeds.length} seeds: ${geomSeeds.map((x) => `${x.source}|${x.kind}`).join(', ')}`);
+  check(appliedNote, 'H-7/D7 ChartPane applied the screener seeds', notes.filter((n) => /\[H-7\]/.test(n)).slice(-2).join(' ## '));
   // D7: is the same pattern present on arrival?
   await click('toggle-indicators'); await settle(1000);
   const hs = await page.$$(`xpath/.//span[normalize-space(text())="Pattern Recognition"]`);
@@ -364,7 +370,9 @@ await section('H-7', async () => {
   const items = await page.$$eval('[data-testid^="patterns-mostrelevant-item-"]', (els) => els.map((e) => e.innerText.replace(/\s+/g, ' ').trim()));
   const want = patternLabel.replace(/^(Asc|Desc|Sym|Inv|Inverse)\s+/i, '').replace(/H&S/i, 'Head').split(' ')[0];
   const present = want && items.some((t) => new RegExp(want, 'i').test(t));
-  check(present, 'H-7/D7 the screened pattern kind is present on the Charts pane after arrival', `screener "${patternLabel}" vs Charts list: ${items.slice(0, 5).join(' ; ') || '(empty)'}`);
+  // Informational since the D7 fix: the hit travels as seeded geometry, so Charts'
+  // own detector (different settings/lookback) is not required to agree.
+  log(`H-7 note: Charts re-detection ${present ? 'also finds' : 'does not list'} "${patternLabel}" — list: ${items.slice(0, 5).join(' ; ') || '(empty)'}`);
   await clearSeedKeys();
 });
 
