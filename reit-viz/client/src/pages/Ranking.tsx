@@ -57,6 +57,8 @@ import {
   ChevronRight,
   ChevronLeft,
 } from "lucide-react";
+import { LayoutGrid as WallIcon } from "lucide-react";
+import { createWallFromTickers } from "@/lib/walls";
 import { PairDetailCharts } from "@/pages/PairRatios";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import {
@@ -1905,6 +1907,18 @@ export default function Ranking() {
             <Download className="w-3 h-3" />
             CSV
           </Button>
+          {rankMode !== "pairs" && (
+            <Button
+              variant="outline" size="sm" className="h-6 gap-1 text-[11px]"
+              disabled={!sorted.length}
+              title="Create a Chart Wall in this ranked order"
+              onClick={() => { createWallFromTickers(`Ranking · ${activeMetrics.join(" + ")}`, sorted.map((r: any) => String(r.ticker))); window.location.hash = "#/walls"; }}
+              data-testid="ranking-open-wall"
+            >
+              <WallIcon className="w-3 h-3" />
+              Wall
+            </Button>
+          )}
           {/* Cohort backtest takes real tickers; "A/B" pair ids are rejected by the endpoint. */}
           {!isDeployed && rankMode !== "pairs" && (
             <div className="flex items-center gap-1">

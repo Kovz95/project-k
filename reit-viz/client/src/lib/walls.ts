@@ -26,6 +26,9 @@ export interface WallTileTemplate {
   overlayClose?: boolean;
   /** Sync the time axis across the tiles of one window (default true). */
   sync?: boolean;
+  /** Crosshair date sync: within the window (default), across every open
+   *  window of this wall, or off. */
+  crosshair?: "off" | "window" | "all";
 }
 
 export interface WallSort {

@@ -163,6 +163,14 @@ function WallCard({ wall, metas, baskets, metricGroups }: {
         <label className="flex items-center gap-1 text-muted-foreground">
           <input type="checkbox" checked={wall.template.sync !== false} onChange={(e) => patchTemplate({ sync: e.target.checked })} /> sync axis
         </label>
+        <label className="flex items-center gap-1 text-muted-foreground" title="Crosshair date follows the hovered tile: within this window, across every open window of the wall, or off">
+          crosshair
+          <select className="h-7 px-1 bg-background border border-border rounded text-xs" value={wall.template.crosshair ?? "window"} onChange={(e) => patchTemplate({ crosshair: e.target.value as "off" | "window" | "all" })} data-testid={`wall-crosshair-${wall.id}`}>
+            <option value="window">window</option>
+            <option value="all">all windows</option>
+            <option value="off">off</option>
+          </select>
+        </label>
         <label className="flex items-center gap-1 text-muted-foreground">
           layout
           <select className="h-7 px-1 bg-background border border-border rounded text-xs" value={wall.layout} onChange={(e) => { if (confirmReflow("Changing the layout")) patch({ layout: e.target.value as GridLayout, pageSize: undefined, slots: undefined }); }} data-testid={`wall-layout-${wall.id}`}>

@@ -8,7 +8,7 @@
 // chartConfig, no OHLC, no drawings. Data via lib/wallData (slim route).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
-import type { IChartApi } from "lightweight-charts";
+import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { ChevronLeft, ChevronRight, Maximize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X } from "lucide-react";
 import ChartPane from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
@@ -114,6 +114,7 @@ export default function WallPage() {
       else if (m.type === "refresh" && (!m.wallId || m.wallId === wallId)) { clearWallSeriesCache(); setDataKey((k) => k + 1); }
       else if (m.type === "goto" && m.wallId === wallId && m.page === page) { try { window.focus(); } catch {} }
       else if (m.type === "focusTicker") setHlTicker(m.ticker ? m.ticker.toUpperCase() : null);
+      else if (m.type === "crosshair" && m.wallId === wallId && m.win !== WIN_ID && crosshairModeRef.current === "all" && hoveredPaneRef.current === null) applyCrosshair(m.time, null);
     });
     return () => { clearInterval(beat); window.removeEventListener("resize", hello); window.removeEventListener("pagehide", bye); off(); bye(); };
   }, [wallId, page]);
@@ -223,9 +224,13 @@ export default function WallPage() {
       }
     }, 100);
   }, []);
+  // Crosshair subscription is defined below (it needs the series map); reach
+  // it through a ref so this callback can stay stable.
+  const subscribeCrosshairRef = useRef<((paneId: number, chart: IChartApi) => void) | null>(null);
   const onChartReady = useCallback((paneId: number, chart: IChartApi) => {
     chartsRef.current.set(paneId, chart);
     (window as any).__wallCharts = chartsRef.current; // probe hook
+    subscribeCrosshairRef.current?.(paneId, chart);
     if (!sync) return;
     chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
       if (!range || syncingRef.current) return;
@@ -238,8 +243,51 @@ export default function WallPage() {
     });
     scheduleCoordinatedSync();
   }, [sync, scheduleCoordinatedSync]);
-  const onChartDestroyed = useCallback((paneId: number) => { chartsRef.current.delete(paneId); }, []);
-  const onSeriesMapUpdate = useCallback(() => { if (sync) scheduleCoordinatedSync(); }, [sync, scheduleCoordinatedSync]);
+  // ── crosshair sync (ChartArea pattern): only the hovered pane propagates,
+  // and only from a real pointer event — programmatic crosshairs echo their
+  // own move asynchronously and would otherwise wipe the master's line. ──
+  const crosshairMode = wall?.template.crosshair ?? "window";
+  const crosshairModeRef = useRef(crosshairMode);
+  crosshairModeRef.current = crosshairMode;
+  const hoveredPaneRef = useRef<number | null>(null);
+  const paneSeriesRef = useRef<Map<number, Map<string, ISeriesApi<any>>>>(new Map());
+  const applyCrosshair = useCallback((time: string | number | null, exceptPane: number | null) => {
+    chartsRef.current.forEach((c, id) => {
+      if (id === exceptPane) return;
+      try {
+        if (time == null) { c.clearCrosshairPosition(); return; }
+        const first = paneSeriesRef.current.get(id)?.values().next().value;
+        if (first) c.setCrosshairPosition(NaN, time as any, first);
+      } catch {}
+    });
+  }, []);
+  const crossRaf = useRef(0);
+  const crossPending = useRef<{ time: string | number | null; pane: number } | null>(null);
+  const subscribeCrosshair = useCallback((paneId: number, chart: IChartApi) => {
+    chart.subscribeCrosshairMove((param: any) => {
+      const mode = crosshairModeRef.current;
+      if (mode === "off") return;
+      if (hoveredPaneRef.current !== paneId) return;
+      if (!param?.sourceEvent) return;
+      crossPending.current = { time: param.time ?? null, pane: paneId };
+      if (crossRaf.current) return;
+      // One update per frame no matter how fast the pointer moves.
+      crossRaf.current = requestAnimationFrame(() => {
+        crossRaf.current = 0;
+        const p = crossPending.current;
+        if (!p) return;
+        applyCrosshair(p.time, p.pane);
+        if (crosshairModeRef.current === "all") postWall({ type: "crosshair", wallId, win: WIN_ID, time: p.time });
+      });
+    });
+  }, [applyCrosshair, wallId]);
+  subscribeCrosshairRef.current = subscribeCrosshair;
+  const onChartDestroyed = useCallback((paneId: number) => { chartsRef.current.delete(paneId); paneSeriesRef.current.delete(paneId); }, []);
+  const onSeriesMapUpdate = useCallback((paneId: number, map: Map<string, ISeriesApi<any>>) => {
+    paneSeriesRef.current.set(paneId, new Map(map));
+    (window as any).__wallSeries = paneSeriesRef.current; // probe hook
+    if (sync) scheduleCoordinatedSync();
+  }, [sync, scheduleCoordinatedSync]);
 
   // ── paging + keyboard ──
   const goto = useCallback((p: number) => {
@@ -319,7 +367,17 @@ export default function WallPage() {
           if (!tk) return <div key={`slot:${i}`} className="border border-border/20 bg-muted/5" data-testid={`wall-tile-empty-${paneId}`} />;
           const t = tiles[tk];
           return (
-            <div key={`${i}:${tk}`} className={`relative flex flex-col min-w-0 min-h-0 overflow-hidden border ${hlTicker === tk ? "border-amber-400 ring-1 ring-amber-400/60" : "border-border/30"}`} data-testid={`wall-tile-${paneId}`} data-highlight={hlTicker === tk ? "1" : "0"}>
+            <div
+              key={`${i}:${tk}`}
+              className={`relative flex flex-col min-w-0 min-h-0 overflow-hidden border ${hlTicker === tk ? "border-amber-400 ring-1 ring-amber-400/60" : "border-border/30"}`}
+              data-testid={`wall-tile-${paneId}`}
+              data-highlight={hlTicker === tk ? "1" : "0"}
+              onMouseEnter={() => { hoveredPaneRef.current = paneId; }}
+              onMouseLeave={() => {
+                if (hoveredPaneRef.current === paneId) hoveredPaneRef.current = null;
+                if (crosshairModeRef.current !== "off") { applyCrosshair(null, paneId); if (crosshairModeRef.current === "all") postWall({ type: "crosshair", wallId, win: WIN_ID, time: null }); }
+              }}
+            >
               {/* Own header strip ABOVE the pane — ChartPane paints its own
                   label/toolbar row at its top-left, so an overlay there would
                   cover (and steal clicks from) that toolbar. */}

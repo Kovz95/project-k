@@ -20,7 +20,8 @@ export type WallMsg =
   | { type: "closeAll"; wallId?: string }
   | { type: "refresh"; wallId?: string }                                     // re-fetch tile data
   | { type: "focusTicker"; ticker: string | null }                           // highlight a tile everywhere
-  | { type: "goto"; wallId: string; page: number };                          // ask the window showing this page to focus itself
+  | { type: "goto"; wallId: string; page: number }                           // ask the window showing this page to focus itself
+  | { type: "crosshair"; wallId: string; win: string; time: string | number | null }; // hovered date → every tile in every window (opt-in)
 
 let chan: BroadcastChannel | null = null;
 function channel(): BroadcastChannel | null {

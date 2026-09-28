@@ -5,8 +5,9 @@ across a bank of monitors, Bloomberg-Launchpad style: 8 charts per window,
 ~8 windows, every window either a browser tab or a chrome-less pop-out placed
 on a specific monitor, all driven from one definition that can be edited live.
 
-Status: PHASE 3 BUILT + headless-verified 2026-09-28 (see §13; Phase 2 deployed
-as c428bd1 prod-verified 19/19 §12; Phase 1 as 49abf1d prod-verified 16/16 §11).
+Status: PHASE 4 BUILT + headless-verified 2026-09-28 (§14 — the plan is fully
+built; Phase 3 deployed as e4d59e7 prod-verified 14/14 §13; Phase 2 as
+c428bd1 19/19 §12; Phase 1 as 49abf1d 16/16 §11).
 Routes `/walls` (index/mini-builder) and `/wall/:wallId/:page` (+ `?kiosk=1`
 in the real query string). Files: `lib/walls.ts`, `lib/wallData.ts`,
 `lib/kiosk.ts`, `pages/WallPage.tsx`, `pages/Walls.tsx`; edits in `App.tsx`,
@@ -510,6 +511,31 @@ user's real Chrome (§10.1 spike still pending).
   (amber ring on the tile), `bye` on pagehide; kiosk ✕ button.
 - Dedupe is by presence, not window name: a second "Open all" opens only
   pages that are not live.
+
+## 14 · Phase 4 build notes (2026-09-28) — plan complete
+
+Crosshair sync + the last hand-offs (§8 Phase 4). Verified headless
+(`scratchpad/wall-spike/verify-wall4.mjs`, 11 checks; suites 1–3 still
+16/16, 18/18, 14/14).
+
+- **Crosshair** (`template.crosshair`: `window` default | `all` | `off`,
+  select on the wall card): `WallPage` mirrors ChartArea's rules — only the
+  hovered tile propagates (`hoveredPaneRef` via tile mouseenter/leave), only
+  from a real pointer event (`param.sourceEvent`), one `setCrosshairPosition`
+  fan-out per animation frame (rAF-coalesced). `all` additionally posts
+  `{type:"crosshair", time}` on the channel; receivers apply it only while
+  nothing is hovered locally. Leaving a tile clears everywhere.
+- **Hand-offs**: Ranking toolbar `Wall` (ranked order, hidden in pairs mode,
+  `ranking-open-wall`); Pair Rank results panel `Wall` next to "Send to
+  Weekly Ranks" (`prk-open-wall`).
+- Verification gotchas learned (kept in the suite): LWC 5.1
+  `setCrosshairPosition` draws WITHOUT firing `subscribeCrosshairMove`, so
+  event spies see nothing — probe the top (crosshair) canvas pixels as a
+  before/after delta per tile; puppeteer mouse events only reach the
+  frontmost page (`bringToFront` before hovering); a background tab has no
+  rAF so LWC never repaints there (bring it forward before reading);
+  ChartPane's own programmatic echoes produce ~270 crosshair events per
+  300 ms on the hovered pane — the rAF coalescing absorbs them.
 
 ### 10.5 Carry into Phase 1
 1. `WallPage` = `WallSpike` + wall definition + kiosk; slim loader with

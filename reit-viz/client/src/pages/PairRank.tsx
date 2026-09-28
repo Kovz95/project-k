@@ -27,6 +27,8 @@ import { PairDetailCharts } from "@/pages/PairRatios";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { analyzeConviction, compareRankings } from "@/lib/convictionGraph";
 import { stashWeeklyRanksImport } from "@/lib/pairRankHandoff";
+import { createWallFromTickers } from "@/lib/walls";
+import { LayoutGrid as WallIcon } from "lucide-react";
 import { catalogJudges, catalogJudgeCandidates, CATALOG_JUDGE_PREFIX } from "@/lib/pairRankCatalog";
 import {
   JUDGES, JUDGE_PRESETS, getPreset, getJudge, buildPanel, pairCount, scorePairChunk, assembleMatrix, applyOverrides,
@@ -1021,6 +1023,15 @@ export default function PairRank() {
                 <span className="text-muted-foreground">{callRows.length} calls</span>
                 <Button size="sm" className="h-6 px-2 text-[11px] gap-1 ml-auto" onClick={sendToWeeklyRanks} disabled={!callRows.length} data-testid="prk-send-wr" title="Create a new Weekly Ranks list seeded with this order and these calls as pins">
                   <Trophy className="w-3 h-3" /> Send to Weekly Ranks
+                </Button>
+                <Button
+                  size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1"
+                  disabled={!result || !derived}
+                  title="Create a Chart Wall in this ranked order"
+                  onClick={() => { if (!result || !derived) return; createWallFromTickers(`Pair Rank · ${result.presetLabel}`, derived.order.map((i) => result.legs[i])); window.location.hash = "#/walls"; }}
+                  data-testid="prk-open-wall"
+                >
+                  <WallIcon className="w-3 h-3" /> Wall
                 </Button>
               </div>
               <div className="max-h-[560px] overflow-auto">
