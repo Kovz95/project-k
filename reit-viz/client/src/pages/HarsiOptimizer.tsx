@@ -1172,7 +1172,8 @@ export default function HarsiOptimizer() {
 
       // Compute HARSI indicators via the harsi module
       const harsiModule = await import("@/lib/harsi" as any);
-      const computeHarsi = harsiModule.c ?? harsiModule.default;
+      // The reconstruction expected a minified `c`/default export; lib/harsi exports `harsiCompute`.
+      const computeHarsi = harsiModule.harsiCompute ?? harsiModule.c ?? harsiModule.default;
       const indicators = computeHarsi(data.closes, data.highs, data.lows, {
         candleLength: evalCandleLen,
         candleSmoothing,

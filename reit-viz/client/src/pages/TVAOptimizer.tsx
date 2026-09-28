@@ -139,6 +139,8 @@ export default function TVAOptimizer() {
   const [evalResult, setEvalResult] = usePersistedState<any>("tva:evalResult", null);
   const [evalPriceCtx, setEvalPriceCtx] = useState<TvaPriceContext | null>(null);
   const [evaluating, setEvaluating] = useState(false);
+  // Why an Evaluate produced nothing (silent early-returns looked like a dead button).
+  const [evalNote, setEvalNote] = useState("");
   const [signalType, setSignalType] = useState("regime");
   const [length, setLength] = useState(20);
   const [smo, setSmo] = useState(5);
@@ -246,7 +248,7 @@ export default function TVAOptimizer() {
 
   const handleEvaluate = useCallback(async () => {
     if (evaluating) return;
-    setEvaluating(true);
+    setEvalNote(""); setEvaluating(true);
     setEvalResult(null);
     setEvalPriceCtx(null);
     try {
@@ -306,13 +308,22 @@ export default function TVAOptimizer() {
         }
       } else {
         const ticker = runMode === "single" ? selectedTicker : (filteredAllTickers[0]?.ticker ?? "");
-        if (!ticker) { setEvaluating(false); return; }
+        if (!ticker) { setEvalNote("Pick a ticker first."); setEvaluating(false); return; }
         const raw = await (fetchTickerOHLCV as any)(ticker);
-        if (!raw) { setEvaluating(false); return; }
+        if (!raw) { setEvalNote(`No price history for ${ticker}.`); setEvaluating(false); return; }
         const filtered = (filterByDateRange as any)(raw, dateRange);
-        if (filtered.adjCloses.length < MIN_HISTORY_DAILY) { setEvaluating(false); return; }
-        if (filtered.volumes.reduce((a: number, v: number) => a + (Number.isFinite(v) ? v : 0), 0) <= 0) { setEvaluating(false); return; }
-        prices = filtered.adjCloses; volumes = filtered.volumes; rawVolumes = filtered.volumes;
+        if (filtered.adjCloses.length < MIN_HISTORY_DAILY) { setEvalNote(`${ticker}: fewer than ${MIN_HISTORY_DAILY} daily bars in the selected range.`); setEvaluating(false); return; }
+        // The workbook OHLCV carries no daily Volume series — fall back to Yahoo
+        // volumes by date (the scan path already does), and say so instead of
+        // returning silently when neither source has any.
+        const sumVol = (arr: number[]) => arr.reduce((a: number, v: number) => a + (Number.isFinite(v) ? v : 0), 0);
+        let vols: number[] = filtered.volumes;
+        if (sumVol(vols) <= 0) {
+          const ym = await fetchYahooVolumesByDate(ticker);
+          vols = (filtered.dates as string[]).map((d) => ym.get(String(d).slice(0, 10)) ?? 0);
+        }
+        if (sumVol(vols) <= 0) { setEvalNote(`No daily volume for ${ticker} — TVA needs volume (workbook has none and Yahoo returned none).`); setEvaluating(false); return; }
+        prices = filtered.adjCloses; volumes = vols; rawVolumes = vols;
         highs = filtered.highs.map((h: number, i: number) => {
           const c = filtered.closes[i], adj = filtered.adjCloses[i];
           return c && c > 0 && Number.isFinite(c) && Number.isFinite(adj) ? h * (adj / c) : h;
@@ -828,6 +839,7 @@ export default function TVAOptimizer() {
                   onClick={handleEvaluate} disabled={evaluating}>
                   {evaluating ? "Evaluating…" : "Evaluate"}
                 </button>
+                {evalNote && <div data-testid="tva-eval-note" className="text-[10px] text-amber-400 mt-1 max-w-[18rem]">{evalNote}</div>}
               </div>
             </div>
           </div>
