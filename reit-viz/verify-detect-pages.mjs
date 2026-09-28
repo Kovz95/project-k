@@ -634,7 +634,10 @@ if (ONLY.includes('M')) {
   phase = 'M-7';
   await fresh('val-rerate');
   await page.waitForSelector(sel('vrr-anchor-critical'), { timeout: 60000 });
-  await click('vrr-anchor-critical'); await settle(2500);
+  await click('vrr-anchor-critical'); await settle(1000);
+  // prod loads the workbook/fundamentals lazily — poll for rows instead of a fixed settle
+  await tryWait(async () => (await page.$$eval('tr', (els) => els.filter((e) => e.querySelectorAll('td').length > 6).length)) > 0, 90000, 'val-rerate rows');
+  await settle(800);
   const ths = await page.$$eval('th', (els) => els.map((e) => e.innerText.trim()));
   check(ths.some((t) => /S↔R|Support|Resistance/.test(t)), 'M-7 critical-anchor columns present (S↔R)', ths.filter((t) => /S↔R|Support|Resist|R:R/.test(t)).join(','));
   const critCells = await page.$$eval('td[title]', (els) => els.map((e) => e.getAttribute('title')).filter((t) => /Support|Resistance/.test(t)));
