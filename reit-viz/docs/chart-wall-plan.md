@@ -619,6 +619,16 @@ overrides, crosshair and wall-page suites still green).
   tile's series), so edits re-render without refetching.
 - Verify gotcha: panel sections start EXPANDED — clicking a header
   collapses it; only click when the switch is missing (`toggle-<id>`).
+- **Probe-safety incident (2026-09-28):** despite the suites aborting
+  non-GET prefs requests via request interception, ONE write (the editor
+  suite's duplicated wall + `sort: ticker`) landed in prod's `walls:v1` —
+  attributed by matching the suite's screenshot mtime to the row's
+  `updatedAt` to the second, reverted by POSTing the corrected value. The
+  "paused POST released at page close" theory did not reproduce in an
+  isolated test. All suites now block `*api/prefs*` and `*api/kv*` at the
+  network level (`Network.setBlockedURLs`, GETs included — stores degrade
+  to the in-page seed, which isolates better) and settle 1.5 s before
+  closing; all seven pass on prod that way with the prod row unchanged.
 
 ### 10.5 Carry into Phase 1
 1. `WallPage` = `WallSpike` + wall definition + kiosk; slim loader with
