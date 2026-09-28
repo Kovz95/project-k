@@ -9,9 +9,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
-import { ChevronLeft, ChevronRight, Maximize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Sigma } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Sigma, TrendingUp } from "lucide-react";
 import ChartPane from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
+import IndicatorsPanel, { cloneIndicators, type PanelPane } from "@/components/IndicatorsPanel";
+import { deleteIndicatorBadge, getInstances, setInstances } from "@/lib/indicatorInstances";
 import type { PlottedSeries } from "@/pages/Dashboard";
 import { parseGrid } from "@/components/GridLayoutPicker";
 import { getDates, getMetricSeries, type TimeValue } from "@/lib/dataService";
@@ -24,7 +26,7 @@ import { onWall, postWall, currentGeom, WIN_ID } from "@/lib/wallChannel";
 import {
   useWalls, useWallTickers, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots, wallOverviewUrl,
   effectiveTileTemplate, setTileOverride,
-  type Wall,
+  type Wall, type TileOverride as TileOverrideT,
 } from "@/lib/walls";
 
 const EMPTY_INDICATORS: ActiveIndicators = {};
@@ -178,6 +180,53 @@ export default function WallPage() {
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageTickers.join(","), metricsKey, dataKey]);
+
+  // ── indicators: the canonical IndicatorsPanel, scoped to this page's tiles ──
+  // Single-pane edits become that ticker's override; "apply to all" becomes
+  // the wall's template.indicators (and clears per-tile indicator overrides).
+  const [showIndicators, setShowIndicators] = useState(false);
+  const [indicatorPaneId, setIndicatorPaneId] = useState<number | null>(null);
+  const panelPanes: PanelPane<number>[] = useMemo(
+    () => pageTickers.map((tk, i) => ({ id: i + 1, label: tk ?? `slot ${i + 1}`, ticker: tk ?? undefined })).filter((p) => !!p.ticker),
+    [pageTickers],
+  );
+  const indicatorsMap: Record<number, ActiveIndicators> = useMemo(() => {
+    const m: Record<number, ActiveIndicators> = {};
+    if (!wall) return m;
+    pageTickers.forEach((tk, i) => { if (tk) m[i + 1] = effectiveTileTemplate(wall, tk).indicators; });
+    return m;
+  }, [wall, pageTickers]);
+  const tickerOfPane = (paneId: number) => pageTickers[paneId - 1] ?? null;
+  const setTileIndicators = useCallback((paneId: number, ind: ActiveIndicators) => {
+    const tk = pageTickers[paneId - 1];
+    if (!wall || !tk) return;
+    const cur = wall.tileOverrides?.[tk] ?? {};
+    upsertWall(setTileOverride(wall, tk, { ...cur, indicators: ind }));
+  }, [wall, pageTickers]);
+  const applyIndicatorsToAll = useCallback((ind: ActiveIndicators) => {
+    if (!wall) return;
+    const overrides: Record<string, TileOverrideT> = {};
+    for (const [tk, o] of Object.entries(wall.tileOverrides ?? {})) {
+      const { indicators: _drop, ...rest } = o;
+      if (rest.metrics?.length || rest.overlayClose != null) overrides[tk] = rest;
+    }
+    upsertWall({ ...wall, template: { ...wall.template, indicators: cloneIndicators(ind) }, tileOverrides: Object.keys(overrides).length ? overrides : undefined });
+  }, [wall]);
+  const copyIndicatorToPane = useCallback((defId: string, srcPaneId: number, target: number | "all") => {
+    if (!wall) return;
+    const src = getInstances(indicatorsMap[srcPaneId] || {}, defId);
+    if (!src.length) return;
+    const ids = target === "all" ? panelPanes.filter((p) => p.id !== srcPaneId).map((p) => p.id) : [target];
+    let next = wall;
+    for (const id of ids) {
+      const tk = pageTickers[id - 1];
+      if (!tk) continue;
+      const cur = next.tileOverrides?.[tk] ?? {};
+      const base = effectiveTileTemplate(next, tk).indicators;
+      next = setTileOverride(next, tk, { ...cur, indicators: setInstances(base, defId, JSON.parse(JSON.stringify(src))) });
+    }
+    upsertWall(next);
+  }, [wall, indicatorsMap, panelPanes, pageTickers]);
 
   // ── per-tile metric picker (from the tile menu) ──
   const [metricPicker, setMetricPicker] = useState<{ ticker: string; x: number; y: number } | null>(null);
@@ -372,6 +421,9 @@ export default function WallPage() {
         <span className="text-muted-foreground">{cols}×{rows} · {allTickers.length} names</span>
         <span className="flex-1" />
         {isKiosk && <span className="text-[10px] text-muted-foreground/70">kiosk</span>}
+        <button className={`px-1 hover:text-foreground ${showIndicators ? "text-primary" : "text-muted-foreground"}`} onClick={() => setShowIndicators((s) => !s)} title="Indicators (wall default or per tile)" data-testid="wall-indicators-btn">
+          <TrendingUp className="w-3 h-3" />
+        </button>
         <a href={wallOverviewUrl(wallId, isKiosk)} target={`reit-viz-wall-${wallId}-overview`} className="px-1 text-muted-foreground hover:text-foreground" title="Overview: every name of this wall as thumbnails" data-testid="wall-overview-link">
           <Grid2x2 className="w-3 h-3" />
         </a>
@@ -387,8 +439,9 @@ export default function WallPage() {
           </button>
         )}
       </div>
+      <div className="flex-1 min-h-0 flex">
       <div
-        className="flex-1 min-h-0"
+        className="flex-1 min-w-0 min-h-0"
         style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, 1fr)`, gridTemplateRows: `repeat(${gridRows}, 1fr)` }}
         data-testid="wall-grid"
       >
@@ -426,6 +479,9 @@ export default function WallPage() {
                   {t?.overridden && (
                     <span className="px-1 rounded bg-amber-500/15 text-amber-300 text-[10px] leading-[14px]" title="This tile overrides the wall's metric" data-testid={`wall-tile-metric-${paneId}`}>{t.metric}</span>
                   )}
+                  {wall.tileOverrides?.[tk]?.indicators && (
+                    <span className="px-1 rounded bg-sky-500/15 text-sky-300 text-[10px] leading-[14px] inline-flex items-center gap-0.5" title="This tile has its own indicators" data-testid={`wall-tile-ind-${paneId}`}><TrendingUp className="w-2.5 h-2.5" />own</span>
+                  )}
                   {t?.last != null && <span className="font-mono text-foreground/80 ml-auto">{fmt(t.last)}</span>}
                 </button>
                 <button
@@ -449,7 +505,15 @@ export default function WallPage() {
                   ohlcData={null}
                   activeTicker={null}
                   chartConfig={chartConfig}
-                  activeIndicators={EMPTY_INDICATORS}
+                  activeIndicators={indicatorsMap[paneId] ?? EMPTY_INDICATORS}
+                  onCloseSubIndicator={(type) => setTileIndicators(paneId, deleteIndicatorBadge(indicatorsMap[paneId] ?? {}, { kind: "sub", key: type }))}
+                  onToggleHideSubIndicator={(type) => {
+                    const ind = indicatorsMap[paneId] ?? {};
+                    const hidden = ind.hiddenSubCharts ?? [];
+                    const nextHidden = hidden.includes(type) ? hidden.filter((t) => t !== type) : [...hidden, type];
+                    setTileIndicators(paneId, { ...ind, hiddenSubCharts: nextHidden.length ? nextHidden : undefined });
+                  }}
+                  onReorderSubChart={(order) => setTileIndicators(paneId, { ...(indicatorsMap[paneId] ?? {}), subPaneOrder: order })}
                   timeRange="all"
                   activeTool="none"
                   drawColor="#f59e0b"
@@ -462,6 +526,21 @@ export default function WallPage() {
             </div>
           );
         })}
+      </div>
+      {showIndicators && panelPanes.length > 0 && (
+        <IndicatorsPanel<number>
+          panes={panelPanes}
+          indicatorsMap={indicatorsMap}
+          activePaneId={indicatorPaneId != null && indicatorsMap[indicatorPaneId] ? indicatorPaneId : panelPanes[0].id}
+          onSelectPane={(id) => setIndicatorPaneId(id)}
+          onChangeIndicators={(paneId, ind) => setTileIndicators(paneId, ind)}
+          onApplyToAllPanes={applyIndicatorsToAll}
+          onCopyIndicatorToPane={copyIndicatorToPane}
+          onClose={() => setShowIndicators(false)}
+          frequency="daily"
+          patternsScope="wall"
+        />
+      )}
       </div>
       {tileMenu && (
         <div
@@ -476,6 +555,9 @@ export default function WallPage() {
           </button>
           <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left" onClick={() => { setMetricPicker({ ticker: tileMenu.ticker, x: tileMenu.x, y: tileMenu.y }); setTileMenu(null); }} data-testid="wall-tile-menu-metric">
             <Sigma className="w-3 h-3" /> Metric for this tile…
+          </button>
+          <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left" onClick={() => { setIndicatorPaneId(tileMenu.paneId); setShowIndicators(true); setTileMenu(null); }} data-testid="wall-tile-menu-indicators">
+            <TrendingUp className="w-3 h-3" /> Indicators for this tile…
           </button>
           {wall.slots && (
             <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left" onClick={() => { clearSlot(tileMenu.paneId); setTileMenu(null); }} data-testid="wall-tile-menu-clear">

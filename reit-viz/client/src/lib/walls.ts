@@ -13,6 +13,7 @@ import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
 import { fetchLatestValues } from "@/lib/wallData";
 import { postWall, onWall } from "@/lib/wallChannel";
+import type { ActiveIndicators } from "@/components/ChartPane";
 
 export type WallSource =
   | { kind: "universe" }                 // every workbook ticker that carries the tile metric
@@ -29,6 +30,10 @@ export interface WallTileTemplate {
   /** Crosshair date sync: within the window (default), across every open
    *  window of this wall, or off. */
   crosshair?: "off" | "window" | "all";
+  /** Indicators every tile renders (the same object Charts' panes use —
+   *  MAs, Bollinger, RSI sub-panes, …). Set from the wall page's Indicators
+   *  panel ("apply to all") or a saved Indicator Set on the wall card. */
+  indicators?: ActiveIndicators;
 }
 
 export interface WallSort {
@@ -63,25 +68,61 @@ export interface Wall {
 export interface TileOverride {
   metrics?: string[];
   overlayClose?: boolean;
+  /** This tile's own indicators (replaces the wall's, not merged). */
+  indicators?: ActiveIndicators;
 }
 
+const EMPTY_IND: ActiveIndicators = {};
+
 /** The template a given ticker's tile actually renders with. */
-export function effectiveTileTemplate(wall: Wall, ticker: string): { metrics: string[]; overlayClose: boolean; overridden: boolean } {
+export function effectiveTileTemplate(wall: Wall, ticker: string): {
+  metrics: string[]; overlayClose: boolean; indicators: ActiveIndicators; overridden: boolean; indicatorsOverridden: boolean;
+} {
   const o = wall.tileOverrides?.[ticker.toUpperCase()];
   const metrics = o?.metrics?.length ? o.metrics : (wall.template.metrics?.length ? wall.template.metrics : [DEFAULT_WALL_METRIC]);
   const overlayClose = o?.overlayClose ?? !!wall.template.overlayClose;
-  return { metrics, overlayClose, overridden: !!o && ((o.metrics?.length ?? 0) > 0 || o.overlayClose != null) };
+  const indicators = o?.indicators ?? wall.template.indicators ?? EMPTY_IND;
+  return {
+    metrics, overlayClose, indicators,
+    overridden: !!o && ((o.metrics?.length ?? 0) > 0 || o.overlayClose != null),
+    indicatorsOverridden: !!o?.indicators,
+  };
 }
 
-/** Set (or clear with null) a ticker's override; returns the new wall. */
+/** Set (or clear with null) a ticker's override; returns the new wall.
+ *  Fields left undefined in `override` are removed; an override with
+ *  nothing left is dropped. */
 export function setTileOverride(wall: Wall, ticker: string, override: TileOverride | null): Wall {
   const tk = ticker.toUpperCase();
   const next: Record<string, TileOverride> = { ...(wall.tileOverrides ?? {}) };
   const clean = override ? { ...override } : null;
   if (clean && clean.metrics && clean.metrics.length === 0) delete clean.metrics;
   if (clean && clean.overlayClose == null) delete clean.overlayClose;
-  if (!clean || (!clean.metrics && clean.overlayClose == null)) delete next[tk]; else next[tk] = clean;
+  if (clean && !clean.indicators) delete clean.indicators;
+  if (!clean || (!clean.metrics && clean.overlayClose == null && !clean.indicators)) delete next[tk]; else next[tk] = clean;
   return { ...wall, tileOverrides: Object.keys(next).length ? next : undefined };
+}
+
+/** Human list of what an indicator config contains ("SMA×2, RSI, BOLLINGER"). */
+const IND_BOOKKEEPING = new Set(["hiddenSubCharts", "subPaneOrder", "showLookbackWindow", "rsiFreq", "maFreq"]);
+export function summarizeIndicators(ind?: ActiveIndicators | null): string[] {
+  if (!ind) return [];
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(ind as Record<string, unknown>)) {
+    if (IND_BOOKKEEPING.has(k) || v == null || v === false) continue;
+    if (Array.isArray(v)) { if (v.length) out.push(k.toUpperCase()); continue; }
+    if (typeof v === "object") {
+      const entries = Object.entries(v as Record<string, unknown>);
+      if (k === "maLines" || k === "instances") {
+        for (const [t, list] of entries) if (Array.isArray(list) && list.length) out.push(list.length > 1 ? `${t.toUpperCase()}×${list.length}` : t.toUpperCase());
+        continue;
+      }
+      if (k === "indicatorOverlays" || k === "registry") { for (const [t] of entries) out.push(t.toUpperCase()); continue; }
+      if (!entries.length) continue;
+    }
+    out.push(k.toUpperCase());
+  }
+  return [...new Set(out)];
 }
 
 export const WALLS_PREF_KEY = "walls:v1";

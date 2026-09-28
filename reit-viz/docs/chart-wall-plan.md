@@ -592,6 +592,34 @@ checks; editor + overview suites still 18/18, 14/14).
 - Note: the wall-level `universe` source still selects names by the
   TEMPLATE metric; an override does not change membership.
 
+## 17 · Indicator presets on tiles (2026-09-28, post-plan enhancement)
+
+Tiles render the same `ActiveIndicators` object Charts' panes do, edited
+with the ONE canonical `IndicatorsPanel` hosted on the wall page. Verified
+headless (`scratchpad/wall-spike/verify-wall7.mjs`, 12 checks; editor,
+overrides, crosshair and wall-page suites still green).
+
+- Model: `template.indicators?` (wall default) and
+  `TileOverride.indicators?` (per ticker, replaces — not merges);
+  `effectiveTileTemplate` returns `indicators` + `indicatorsOverridden`;
+  `summarizeIndicators()` renders "BOLLINGER, RSI, SMA×2" for chips.
+- Wall page: header ⌇ button (and tile menu "Indicators for this tile…")
+  opens `IndicatorsPanel` beside the grid with the page's tiles as panes.
+  `onChangeIndicators` → that ticker's override (sky "own" badge on the
+  tile); `onApplyToAllPanes` → `template.indicators` and clears every
+  per-tile indicator override; `onCopyIndicatorToPane` mirrors ChartArea's
+  atomic instance merge. ChartPane's sub-pane ✕ / eye / reorder write back
+  through the same path. The panel's built-in Indicator Sets section works
+  as-is (save/apply named sets, server-synced like everywhere else).
+- Wall card: "indicators" row — summary, ×, "apply saved set…" select
+  (reads the same `reit-viz:indicator-sets` pref; `loadIndicatorSets` and
+  the key are now exported from IndicatorsPanel), count of tiles with own
+  indicators, link to edit on the wall. Override chips show "· BOLLINGER".
+- Indicators do not touch data loading (ChartPane derives them from the
+  tile's series), so edits re-render without refetching.
+- Verify gotcha: panel sections start EXPANDED — clicking a header
+  collapses it; only click when the switch is missing (`toggle-<id>`).
+
 ### 10.5 Carry into Phase 1
 1. `WallPage` = `WallSpike` + wall definition + kiosk; slim loader with
    full-loader fallback for computed/default metrics.

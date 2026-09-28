@@ -35,6 +35,12 @@ export function loadWallSeries(ticker: string, metric: string): Promise<TimeValu
   const key = `${ticker.toUpperCase()}|${metric}`;
   const hit = cache.get(key);
   if (hit) return hit;
+  // probe hook: who misses the cache, and when (last 200)
+  try {
+    const log: any[] = ((window as any).__wallSeriesMisses ??= []);
+    log.push({ key, at: Math.round(performance.now()), size: cache.size });
+    if (log.length > 200) log.splice(0, log.length - 200);
+  } catch {}
   const p = (async () => {
     let pts: TimeValue[] | null = null;
     if (!needsFullLoader(metric)) pts = await fetchSlim(ticker, metric);

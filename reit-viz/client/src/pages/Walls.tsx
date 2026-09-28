@@ -7,6 +7,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Trash2, CopyPlus, Grid3X3, RotateCcw } from "lucide-react";
 import WallLauncher from "@/components/wall/WallLauncher";
+import { cloneIndicators, loadIndicatorSets, INDICATOR_SETS_KEY, type IndicatorSet } from "@/components/IndicatorsPanel";
+import { loadServerPref } from "@/lib/serverPrefs";
 import { Button } from "@/components/ui/button";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
 import { groupMetricsByCategory } from "@/lib/metricCategories";
@@ -15,7 +17,7 @@ import { isAutoBasketId } from "@/lib/autoBaskets";
 import { parseGrid, type GridLayout } from "@/components/GridLayoutPicker";
 import {
   useWalls, useWallTickers, upsertWall, deleteWall, duplicateWall, newWallId, wallPageSize,
-  wallPageTickers, swapSlots, setTileOverride, DEFAULT_WALL_METRIC, type Wall, type WallSource, type WallSort,
+  wallPageTickers, swapSlots, setTileOverride, summarizeIndicators, DEFAULT_WALL_METRIC, type Wall, type WallSource, type WallSort,
 } from "@/lib/walls";
 
 const LAYOUTS: GridLayout[] = ["4x2", "2x4", "2x2", "3x2", "2x3", "3x3", "4x4", "2x1", "1x2", "1x1"];
@@ -89,6 +91,40 @@ function MetricSelect({ value, onChange, groups, testId, allowEmpty }: {
   );
 }
 
+// Wall-default indicators: summary + apply a saved Indicator Set (the same
+// sets every Indicators panel in the app saves) + clear. Per-tile edits live on
+// the wall page (Indicators panel / tile menu) where you can see the result.
+function IndicatorsRow({ wall }: { wall: Wall }) {
+  const [sets, setSets] = useState<IndicatorSet[]>(() => loadIndicatorSets());
+  useEffect(() => {
+    let alive = true;
+    void loadServerPref<IndicatorSet[]>(INDICATOR_SETS_KEY).then((srv) => { if (alive && Array.isArray(srv)) setSets(srv); });
+    return () => { alive = false; };
+  }, []);
+  const summary = summarizeIndicators(wall.template.indicators);
+  const tileCount = Object.values(wall.tileOverrides ?? {}).filter((o) => o.indicators).length;
+  const apply = (id: string) => {
+    const s = sets.find((x) => x.id === id);
+    if (!s) return;
+    upsertWall({ ...wall, template: { ...wall.template, indicators: cloneIndicators(s.indicators) } });
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-[11px]" data-testid={`wall-indicators-${wall.id}`}>
+      <span className="text-muted-foreground">indicators</span>
+      <span className="font-mono" data-testid={`wall-indicators-summary-${wall.id}`}>{summary.length ? summary.join(", ") : "none"}</span>
+      {summary.length > 0 && (
+        <button className="text-muted-foreground hover:text-foreground" onClick={() => upsertWall({ ...wall, template: { ...wall.template, indicators: undefined } })} title="Clear the wall's indicators" data-testid={`wall-indicators-clear-${wall.id}`}>×</button>
+      )}
+      <select className="h-6 px-1 bg-background border border-border rounded text-[11px]" value="" onChange={(e) => { if (e.target.value) apply(e.target.value); }} title="Apply a saved Indicator Set to every tile" data-testid={`wall-indicators-set-${wall.id}`}>
+        <option value="">{sets.length ? "apply saved set…" : "no saved sets (save one from any Indicators panel)"}</option>
+        {sets.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+      </select>
+      {tileCount > 0 && <span className="text-sky-300">{tileCount} tile{tileCount === 1 ? "" : "s"} with own indicators</span>}
+      <a href={`#/wall/${encodeURIComponent(wall.id)}/1`} className="text-muted-foreground hover:text-foreground underline" title="Edit indicators on the wall page (Indicators panel)">edit on wall →</a>
+    </div>
+  );
+}
+
 // Per-ticker metric overrides (a name without FFO shows P/AFFO, …): list the
 // current ones with a clear button, and add one from a ticker + metric pick.
 function TileOverridesRow({ wall, tickers, metricGroups }: { wall: Wall; tickers: string[]; metricGroups: { category: string; metrics: string[] }[] }) {
@@ -106,7 +142,7 @@ function TileOverridesRow({ wall, tickers, metricGroups }: { wall: Wall; tickers
       {entries.map(([tk, o]) => (
         <span key={tk} className="inline-flex items-center gap-1 px-1.5 h-6 rounded border border-amber-500/40 bg-amber-500/10 font-mono" data-testid={`wall-override-${wall.id}-${tk}`}>
           <span className="font-semibold">{tk}</span>
-          <span className="text-amber-200">{o.metrics?.join(" + ") ?? "(wall metric)"}{o.overlayClose == null ? "" : o.overlayClose ? " + close" : " − close"}</span>
+          <span className="text-amber-200">{o.metrics?.join(" + ") ?? "(wall metric)"}{o.overlayClose == null ? "" : o.overlayClose ? " + close" : " − close"}{o.indicators ? ` · ${summarizeIndicators(o.indicators).join(", ") || "own indicators"}` : ""}</span>
           <button className="text-muted-foreground hover:text-foreground" onClick={() => upsertWall(setTileOverride(wall, tk, null))} title={`Use the wall's metric for ${tk}`} data-testid={`wall-override-clear-${wall.id}-${tk}`}>×</button>
         </span>
       ))}
@@ -258,6 +294,7 @@ function WallCard({ wall, metas, baskets, metricGroups }: {
         />
       )}
       <WallLauncher wall={wall} pages={pages} />
+      <IndicatorsRow wall={wall} />
       <TileOverridesRow wall={wall} tickers={tickers} metricGroups={metricGroups} />
       {arrange && (
         <div className="space-y-2 pt-1 border-t border-border/40" data-testid={`wall-arranger-${wall.id}`}>

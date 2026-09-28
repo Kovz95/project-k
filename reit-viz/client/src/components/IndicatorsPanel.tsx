@@ -63,8 +63,8 @@ export interface IndicatorSet {
   name: string;
   indicators: ActiveIndicators;
 }
-const INDICATOR_SETS_KEY = "reit-viz:indicator-sets";
-function loadIndicatorSets(): IndicatorSet[] {
+export const INDICATOR_SETS_KEY = "reit-viz:indicator-sets";
+export function loadIndicatorSets(): IndicatorSet[] {
   try {
     const raw = JSON.parse(localStorage.getItem(INDICATOR_SETS_KEY) || "[]");
     return Array.isArray(raw) ? raw : [];
