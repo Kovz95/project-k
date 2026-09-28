@@ -179,6 +179,12 @@ export function wallPageUrl(wallId: string, page: number, kiosk = true): string 
   return `${base}${kiosk ? "?kiosk=1" : ""}#/wall/${encodeURIComponent(wallId)}/${page + 1}`;
 }
 
+/** The whole wall as sparkline thumbnails on one screen. */
+export function wallOverviewUrl(wallId: string, kiosk = true): string {
+  const base = `${window.location.origin}${window.location.pathname}`;
+  return `${base}${kiosk ? "?kiosk=1" : ""}#/wall/${encodeURIComponent(wallId)}/overview`;
+}
+
 // ── store: module cache + server prefs, shared by /walls and /wall/:id/:page ──
 const CHANGE_EVENT = "reit-viz:walls:changed";
 let cache: Wall[] | null = null;

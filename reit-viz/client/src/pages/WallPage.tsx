@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
-import { ChevronLeft, ChevronRight, Maximize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2 } from "lucide-react";
 import ChartPane from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import type { PlottedSeries } from "@/pages/Dashboard";
@@ -21,7 +21,7 @@ import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
 import { isKiosk } from "@/lib/kiosk";
 import { onWall, postWall, currentGeom, WIN_ID } from "@/lib/wallChannel";
 import {
-  useWalls, useWallTickers, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots,
+  useWalls, useWallTickers, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots, wallOverviewUrl,
   type Wall,
 } from "@/lib/walls";
 
@@ -343,6 +343,9 @@ export default function WallPage() {
         <span className="text-muted-foreground">{cols}×{rows} · {allTickers.length} names</span>
         <span className="flex-1" />
         {isKiosk && <span className="text-[10px] text-muted-foreground/70">kiosk</span>}
+        <a href={wallOverviewUrl(wallId, isKiosk)} target={`reit-viz-wall-${wallId}-overview`} className="px-1 text-muted-foreground hover:text-foreground" title="Overview: every name of this wall as thumbnails" data-testid="wall-overview-link">
+          <Grid2x2 className="w-3 h-3" />
+        </a>
         <button className="px-1 text-muted-foreground hover:text-foreground" onClick={openWallsIndex} title="Edit this wall (opens the Walls page)" data-testid="wall-settings">
           <Settings2 className="w-3 h-3" />
         </button>

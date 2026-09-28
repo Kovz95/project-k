@@ -543,6 +543,31 @@ Crosshair sync + the last hand-offs (§8 Phase 4). Verified headless
   ChartPane's own programmatic echoes produce ~270 crosshair events per
   300 ms on the hovered pane — the rAF coalescing absorbs them.
 
+## 15 · Thumbnail overview (2026-09-28, post-plan enhancement)
+
+The "60 on one screen" surface §6.7 set aside: `pages/WallOverview.tsx` at
+`#/wall/<id>/overview` (registered BEFORE the numeric page route; `?kiosk=1`
+works the same way). Every name of the wall as an inline-SVG sparkline of
+the tile metric — no lightweight-charts — so 98 names render in ~2.5 s at
+45 MB heap. Verified headless (`scratchpad/wall-spike/verify-wall5.mjs`, 14
+checks).
+
+- Thumb = ticker · name · last value · % change over the lookback (green /
+  rose) · page badge `pN` (honors manual slots; click → `goto` focuses that
+  window) · sparkline (≤300 sampled points, `preserveAspectRatio="none"`,
+  `vector-effect: non-scaling-stroke`) with min/max labels.
+- Header: lookback (3M/6M/1Y/2Y/All) and columns (auto = fit N to the
+  window at ~1.6 thumb aspect, or 4–15), both remembered in localStorage;
+  link to page 1; ⚙; fullscreen (F); kiosk ✕.
+- Cross-window: hovering a thumb posts `focusTicker` (amber ring on that
+  tile in every open wall window); obeys `closeAll` / `refresh` /
+  `focusTicker`; definitions arrive via `useWalls`. Click → Charts in the
+  named window. Does NOT heartbeat (it is not a page, so the launcher's
+  n/m count stays honest).
+- Entry points: launcher "Overview" button (noopener pop-up, 1600×900),
+  wall page header grid icon, `wallOverviewUrl()`.
+- Data loads 6 tickers at a time through the slim route cache.
+
 ### 10.5 Carry into Phase 1
 1. `WallPage` = `WallSpike` + wall definition + kiosk; slim loader with
    full-loader fallback for computed/default metrics.

@@ -112,6 +112,7 @@ const DataExplorer = lazy(() => import("@/pages/DataExplorer"));
 const PCA = lazy(() => import("@/pages/PCA"));
 const Walls = lazy(() => import("@/pages/Walls"));
 const WallPage = lazy(() => import("@/pages/WallPage"));
+const WallOverview = lazy(() => import("@/pages/WallOverview"));
 const NotFound = lazy(() => import("@/pages/not-found"));
 
 // ─── Upload status banner ─────────────────────────────────────────────────────
@@ -724,6 +725,7 @@ function AppShell() {
               <Route path="/weekly-ranks" component={WeeklyRanks} />
               <Route path="/pair-rank" component={PairRank} />
               <Route path="/walls" component={Walls} />
+              <Route path="/wall/:wallId/overview" component={WallOverview} />
               <Route path="/wall/:wallId/:page" component={WallPage} />
               <Route path="/scatter" component={Scatter} />
               <Route path="/factor-backtest" component={FactorBacktest} />

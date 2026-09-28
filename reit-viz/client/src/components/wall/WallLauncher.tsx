@@ -3,9 +3,9 @@
 // browser has it), live status per page over the BroadcastChannel, close all,
 // per-page screen assignment, remembered positions.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ExternalLink, XSquare, Monitor, RotateCcw, Copy } from "lucide-react";
+import { ExternalLink, XSquare, Monitor, RotateCcw, Copy, Grid2x2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { wallPageUrl, type Wall } from "@/lib/walls";
+import { wallPageUrl, wallOverviewUrl, type Wall } from "@/lib/walls";
 import { postWall } from "@/lib/wallChannel";
 import {
   useWallWindows, openWall, openWallPage, closeWall, getScreens, hasWindowManagement, screensFingerprint, currentScreen,
@@ -73,6 +73,9 @@ export default function WallLauncher({ wall, pages }: { wall: Wall; pages: numbe
         </Button>
         <Button size="sm" variant="ghost" className="h-7 text-xs gap-1" onClick={copyUrls} title="Copy every page URL (kiosk) to the clipboard">
           <Copy className="w-3 h-3" /> {copied ? "Copied" : "Copy URLs"}
+        </Button>
+        <Button size="sm" variant="ghost" className="h-7 text-xs gap-1" onClick={() => window.open(wallOverviewUrl(wall.id, true), `reit-viz-wall-${wall.id}-overview`, "popup=1,noopener,width=1600,height=900")} title="Every name of this wall as sparkline thumbnails on one screen" data-testid={`wall-overview-${wall.id}`}>
+          <Grid2x2 className="w-3 h-3" /> Overview
         </Button>
         <span className="text-muted-foreground" data-testid={`wall-live-count-${wall.id}`}>{live.size}/{pages} open</span>
         {screens && screens.length > 1 && <span className="text-muted-foreground flex items-center gap-1"><Monitor className="w-3 h-3" /> {screens.length} screens</span>}
