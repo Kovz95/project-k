@@ -1584,14 +1584,26 @@ export default function Dashboard() {
       setActiveTicker(tickerA);
       setActiveView("");
       try {
-        let [a, b] = await Promise.all([
-          getMetricSeries(tickerA, metric).catch(() => [] as { time: string; value: number }[]),
-          getMetricSeries(tickerB, metric).catch(() => [] as { time: string; value: number }[]),
-        ]);
-        if (metric === "close") {
-          if (!a.length) a = await yahooCloseSeries(tickerA);
-          if (!b.length) b = await yahooCloseSeries(tickerB);
-        }
+        // BASKET:<id> legs (from MTF Setups / MA Slope / Event Lab pair scopes) are
+        // close-only aggregates: resolve them through the same basket-OHLC path the
+        // Pairs page and the remap path use instead of asking the workbook for a
+        // ticker literally named "BASKET:…" (which returned nothing → empty pane).
+        const legSeries = async (tk: string): Promise<{ time: string; value: number }[]> => {
+          if (isBasketTicker(tk)) {
+            try {
+              const ohlc = await fetchBasketOhlc(tk, (id) => getBasket(id) ?? baskets.find((x) => x.id === id) ?? baskets.find((x) => x.id.toLowerCase() === id.toLowerCase()));
+              if (!ohlc?.dates?.length) return [];
+              const closes = Array.isArray(ohlc.adjCloses) && ohlc.adjCloses.length === ohlc.dates.length ? ohlc.adjCloses : ohlc.closes;
+              const out: { time: string; value: number }[] = [];
+              for (let i = 0; i < ohlc.dates.length; i++) if (Number.isFinite(closes[i])) out.push({ time: ohlc.dates[i], value: closes[i] });
+              return out;
+            } catch { return []; }
+          }
+          let s = await getMetricSeries(tk, metric).catch(() => [] as { time: string; value: number }[]);
+          if (metric === "close" && !s.length) s = await yahooCloseSeries(tk);
+          return s;
+        };
+        const [a, b] = await Promise.all([legSeries(tickerA), legSeries(tickerB)]);
         const bMap = new Map<string, number>();
         for (const d of b) bMap.set(d.time, d.value);
         const data: { time: string; value: number }[] = [];
@@ -1625,7 +1637,7 @@ export default function Dashboard() {
       }
       setIsLoadingView(false);
     },
-    [yahooCloseSeries]
+    [yahooCloseSeries, baskets, getBasket]
   );
 
   // ── Server-backed Custom Charts (persistent blank canvases) ──
@@ -1903,9 +1915,12 @@ export default function Dashboard() {
         sessionStorage.removeItem("reit-viz:pair-to-charts");
         const p = JSON.parse(raw);
         if (p && p.tickerA && p.tickerB) {
+          // Basket tokens keep their case — basket ids are case-sensitive
+          // ("BASKET:auto:subindustry:Health Care REITs"); plain tickers upper-case.
+          const normLeg = (x: unknown) => { const t = String(x); return isBasketTicker(t) ? t : t.toUpperCase(); };
           pendingPairRef.current = {
-            tickerA: String(p.tickerA).toUpperCase(),
-            tickerB: String(p.tickerB).toUpperCase(),
+            tickerA: normLeg(p.tickerA),
+            tickerB: normLeg(p.tickerB),
             metric: String(p.metric || "close"),
           };
         }

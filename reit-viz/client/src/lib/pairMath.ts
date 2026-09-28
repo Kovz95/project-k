@@ -55,6 +55,27 @@ export function computeLogRatioZScore(al: Aligned[], win: number): TV[] {
   return result;
 }
 
+/** Beta-adjusted spread with a ROLLING OLS (intercept + slope on log prices over
+ *  `betaLookback` bars, past data only) — the OOS-clean twin of computeBetaAdjSpread,
+ *  whose single full-sample β uses future data at every bar. */
+export function computeRollingBetaAdjSpread(al: Aligned[], betaLookback: number): TV[] {
+  const w = Math.max(10, Math.round(betaLookback));
+  if (al.length < w) return [];
+  const logA = al.map(d => Math.log(d.a));
+  const logB = al.map(d => Math.log(d.b));
+  const out: TV[] = [];
+  for (let i = w - 1; i < al.length; i++) {
+    let sX = 0, sY = 0, sXY = 0, sXX = 0;
+    for (let j = i - w + 1; j <= i; j++) { sX += logB[j]; sY += logA[j]; sXY += logB[j] * logA[j]; sXX += logB[j] * logB[j]; }
+    const mX = sX / w, mY = sY / w;
+    const dXX = sXX - w * mX * mX, dXY = sXY - w * mX * mY;
+    const b = dXX === 0 ? 1 : dXY / dXX;
+    const a = mY - b * mX;
+    out.push({ time: al[i].time, value: r4(logA[i] - b * logB[i] - a) });
+  }
+  return out;
+}
+
 /** Spread Z: rolling beta on log prices → spread → z-score */
 export function computeSpreadZ(al: Aligned[], betaLookback: number, spreadZWindow: number): TV[] {
   if (al.length < betaLookback) return [];

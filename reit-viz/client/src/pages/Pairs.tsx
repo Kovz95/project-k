@@ -112,6 +112,7 @@ import { useBaskets } from "@/lib/useBaskets";
 import type { Basket } from "@/lib/useBaskets";
 import { isBasketTicker, extractBasketId, basketDisplayName } from "@/lib/basketUtils";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
+import { alignSeries, computeRollingBetaAdjSpread } from "@/lib/pairMath";
 
 const LOOKBACK_OPTIONS = [
   { label: "20d", value: 20 },
@@ -3726,6 +3727,12 @@ export default function Pairs() {
   const corrH = 120;
 
   // Chart configs
+  // Rolling-β (OOS-clean) beta-adjusted spread for the EG-Spread β toggle.
+  const rollingBetaAdjSpread = useMemo(() => {
+    if (!pairsData?.priceA?.length || !pairsData?.priceB?.length) return [] as DataPoint[];
+    try { return computeRollingBetaAdjSpread(alignSeries(pairsData.priceA as any, pairsData.priceB as any), betaLookback) as DataPoint[]; } catch { return [] as DataPoint[]; }
+  }, [pairsData, betaLookback]);
+
   const chartConfigs = useMemo(() => {
     if (!pairsData || pairsData.ratio.length === 0) return [];
     return [
@@ -3832,8 +3839,11 @@ export default function Pairs() {
       },
       {
         id: "betaAdjSpread",
-        data: pairsData.betaAdjSpread,
-        title: `Beta-Adjusted Spread (EG Residual)`,
+        // EG-Spread β toggle (was inert — nothing consumed egBetaMode): rolling
+        // = OOS-clean β re-estimated each bar over betaLookback; insample = the
+        // single full-sample β that matches the ADF test.
+        data: egBetaMode === "rolling" ? rollingBetaAdjSpread : pairsData.betaAdjSpread,
+        title: `Beta-Adjusted Spread (EG Residual, ${egBetaMode === "rolling" ? `rolling β ${betaLookback}` : "in-sample β"})`,
         color: "#06b6d4",
         height: ratioH,
         refLines: [{ value: 0, color: "rgba(255,255,255,0.15)", style: LineStyle.Dashed }],
@@ -3851,7 +3861,7 @@ export default function Pairs() {
         ],
       },
     ];
-  }, [pairsData, dispA, dispB, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow]);
+  }, [pairsData, dispA, dispB, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, egBetaMode, rollingBetaAdjSpread]);
 
   return (
     <div className="flex flex-col h-full bg-background" data-testid="pairs-page">

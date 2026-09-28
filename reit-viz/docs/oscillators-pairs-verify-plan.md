@@ -74,6 +74,8 @@ baskets only via `/api/baskets` and deleted afterwards, prod prefs snapshot befo
 | **P9** | `lib/pairSignalAnalyzer.ts:886/:924` | async `analyzePairSignals`/`analyzeSingleTicker` overloads are stubs returning null; only the sync overload is used. | document |
 | **P10** | `pages/PairsScreener.tsx:379` | `BATCH_SIZE` (8) passed as the `spreadZWindow` argument (accidental coupling). | FIXED (`SPREAD_Z_WINDOW`) |
 | **P11** | cross-page | z-score σ conventions differ (PairRatios population σ on log ratio; Ranking sample σ; overlays population σ); half-life `−ln2/λ` vs `−ln2/ln(1+β)`; four ADF variants; two Hurst estimators. | measure + document (not "fix" — each page's z is internally consistent with its detail overlay, verified 2026-08 sweep) |
+| **P13** (probe-found H-4, FIXED) | `pages/Dashboard.tsx loadPairRatio` | The `pair-to-charts` loader asked the workbook (then Yahoo) for a leg literally named `BASKET:<id>` → empty ratio pane for any basket-leg pair sent from MTF Setups / MA Slope / Event Lab. Now resolves basket legs through the Dashboard's `fetchBasketOhlc` (same path as the Pairs page and the remap route); the drain also stops upper-casing basket tokens (ids are case-sensitive) and the lookup falls back to a case-insensitive id match. | FIXED (4165-pt ratio pane in the trace) |
+| **P14** (probe-found R-4, FIXED) | `pages/Pairs.tsx:3477` `egBetaMode` | The EG-Spread β toggle (Rolling / In-sample) was read only by its two buttons; the Beta-Adjusted Spread chart always showed the full-sample β residual (so the default "Rolling" label was wrong). Fix: `pairMath.computeRollingBetaAdjSpread` (rolling OLS with intercept over `betaLookback`, past data only) feeds the chart in rolling mode; title carries the mode. | FIXED |
 | **P12** | `lib/pairMath.ts:17` | `alignSeries` drops any point where a leg ≤ 0 → Sidebar Pair-Math silently truncates negative metrics (growth, spreads) while Ranking/ReRate keep them. | FIXED (`alignSeries(a,b,{keepNonPositive})`, Sidebar passes it for spread) |
 
 ---
@@ -110,8 +112,8 @@ baskets only via `/api/baskets` and deleted afterwards, prod prefs snapshot befo
 | Phase | Local | Prod | Commit | Notes |
 |---|---|---|---|---|
 | 0 · Engines + pre-flight | ✅ 19/19 (`verify-op-engines.mts`) + Pair Rank golden tests all pass | n/a | (pending commit) | fixed: O1 O2 O3 O4 O5 O6 P1 P3 P4 P5 P6 P7 P10 P12; E-2: RSI(14) bit-identical across indicators.ts/rsiRegimeSweep/comboSweep after warm-up; E-6: both ROC implementations return PERCENT (RangeOptimizer's inline one returns a fraction — thresholds there are fractions by design); E-8: server OU half-life 6.41 vs true 6.58 on an AR(1) φ=0.9 |
-| 1 · Charts oscillator panes | — | — | — | |
+| 1 · Charts oscillator panes | ✅ 52/52 (`verify-op-charts.mjs`, ~6 min) | — | (pending commit) | no app defects; sub-pane ids carry `#i1`; `window.__subCharts` (Set of chart APIs) is the sub-pane hook — match by inventory diff; presets ADD an instance |
 | 2 · Oscillator pages | — | — | — | |
-| 3 · Pairs pages | — | — | — | |
-| 4 · Pair modes + hand-offs | — | — | — | |
+| 3 · Pairs pages | ✅ 41/42 (`verify-pairs-pages.mjs`, ~18 min; `ONLY=PAIRS,RATIOS,SCREENER,OPT,RANK,SENT`) — the miss was P14, fixed after the run | — | (pending commit) | R-9 golden: table z −5.04 == detail rolling z −5.043; R-10 View (P1) lands on the clicked pair |
+| 4 · Pair modes + hand-offs | ✅ 45/46 (`verify-pairs-handoffs.mjs`, ~9 min; `ONLY=H-3a,H-6d` subsets) — the miss was P13 (receiver side), fixed after the run; H-4 re-run pending | — | (pending commit) | P4 confirmed: markers draw on a remapped "ESS/MAA" layout (green 17379 / red 3503 px); P3 confirmed end to end; P12 confirmed (spread keeps the negative point); H-8: signal slots persist across reloads with no dismiss path (P2 stays documented) |
 | 5 · Prod | n/a | — | — | |
