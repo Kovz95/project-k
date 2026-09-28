@@ -517,7 +517,11 @@ export default function LevelsAndTrendlines() {
   const toggleDonchianN = (n: number) => setDonchianNs((prev) => (prev.includes(n) ? prev.filter((x) => x !== n) : [...prev, n].sort((a, b) => a - b)));
 
   // ── Shared params ──
-  const [lookback, setLookback] = useState(1);
+  // Crossing-screener window in bars. Defaulted to 1 for a long time, which made
+  // "No crossings" the normal first impression on every ticker (verified twice
+  // in the detection audit); ~a month of bars is a useful first view. Saved
+  // workspaces keep whatever value they persisted (see hydrateState).
+  const [lookback, setLookback] = useState(20);
   const [minScore, setMinScore] = useState(0);
   const [minVolX, setMinVolX] = useState(0);
   const [topN, setTopN] = useState(10);
