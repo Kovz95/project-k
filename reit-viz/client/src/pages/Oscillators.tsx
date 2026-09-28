@@ -1,6 +1,7 @@
 // Reconstructed from recovered-bundle/Oscillators-BTlPqSR6.js on 2026-06-12
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
+import { usePersistedState } from "@/lib/persistedState";
 import {
   computeForwardProfile,
   summarizeSignals,
@@ -205,7 +206,8 @@ export default function Oscillators() {
   const [dateRange, setDateRange] = useState(() => rr());
   const [viewMode, setViewMode] = useState("optimize");
   const [evalSide, setEvalSide] = useState("long");
-  const [evalResult, setEvalResult] = useState<any>(null);
+  // Persisted like every sibling optimizer (`<page>:evalResult`) so the result survives navigation.
+  const [evalResult, setEvalResult] = usePersistedState<any>("osc:evalResult", null);
   /** Why the last Evaluate produced nothing (bad ticker / no data) — was a silent no-op. */
   const [evalNote, setEvalNote] = useState<string | null>(null);
   const [evalPriceContext, setEvalPriceContext] = useState<any>(null);

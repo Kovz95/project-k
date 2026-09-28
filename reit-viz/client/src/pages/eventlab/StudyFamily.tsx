@@ -501,8 +501,19 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
                     direction: ev.triggerValue >= 0 ? "up" : "down",
                     label: triggerSummary,
                   }));
+                  if (isPairs) {
+                    // Pair: build the A/B RELVAL pane on Charts (same dual write as MTF Setups /
+                    // MA Slope) instead of opening leg A alone with a "Pair A/B" label (P3).
+                    const payload = { ticker: pairsTickerA.toUpperCase(), label: `Pair ${pairsTickerA}/${pairsTickerB} · ${result.events.length} signals · ${triggerSummary}`, signals };
+                    try {
+                      sessionStorage.setItem("reit-viz:pair-to-charts", JSON.stringify({ tickerA: pairsTickerA, tickerB: pairsTickerB, metric: "close" }));
+                      sessionStorage.setItem(`reit-viz:chart-signals:${pairsTickerA.toUpperCase()}`, JSON.stringify(payload));
+                    } catch {}
+                    window.location.hash = "#/";
+                    return;
+                  }
                   (emitChartSignals as any)?.({
-                    ticker: isPairs ? pairsTickerA : run.symbol,
+                    ticker: run.symbol,
                     label: isPairs ? `Pair ${pairsTickerA}/${pairsTickerB} · ${result.events.length} signals · ${triggerSummary}` : `Price Action · ${result.events.length} signals · ${triggerSummary}`,
                     signals,
                   });

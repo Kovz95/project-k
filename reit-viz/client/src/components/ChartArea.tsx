@@ -1,4 +1,5 @@
 import { useRef, useEffect, useState, useMemo, useCallback } from "react";
+import { pairAnchor } from "@/lib/pairSymbol";
 import { getTickerEvents, getMacroEventDates, MACRO_EVENT_TYPES, getMetricSeries } from "@/lib/dataService";
 import { getChartSignals, onChartSignals } from "@/lib/chartBridge";
 import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
@@ -571,13 +572,16 @@ export default function ChartArea({
   // Signals handed off via chartBridge (PriceAction "Show on chart")
   const [bridgeSignals, setBridgeSignals] = useState<{ date: string; direction?: string; label?: string }[]>([]);
   useEffect(() => {
+    // Pair layouts (remap path) carry activeTicker "A/B"; signal writers key the
+    // slot by leg A (the pane anchor), so look the anchor up too (P4).
+    const anchor = activeTicker ? pairAnchor(activeTicker) : "";
     const load = () => {
-      const payload = activeTicker ? getChartSignals(activeTicker) : null;
+      const payload = activeTicker ? (getChartSignals(activeTicker) ?? (anchor !== activeTicker ? getChartSignals(anchor) : null)) : null;
       setBridgeSignals(payload?.signals ?? []);
     };
     load();
     return onChartSignals((payload) => {
-      if (activeTicker && payload.ticker === activeTicker.toUpperCase()) {
+      if (activeTicker && (payload.ticker === activeTicker.toUpperCase() || payload.ticker === anchor.toUpperCase())) {
         setBridgeSignals(payload.signals ?? []);
       }
     });

@@ -3,6 +3,7 @@ import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import * as React from "react";
 import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
+import { navigateToPairs } from "@/lib/navigateToPairs";
 import { useLocation } from "wouter";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
@@ -62,6 +63,8 @@ function emptyClassFiltersLocal(): ClassFilters {
 const MIN_HISTORY = 60;
 const MIN_WEEKLY = 52;
 const BATCH_SIZE = 8;
+// Rolling window for getPairsData's spread-z (was accidentally passed BATCH_SIZE).
+const SPREAD_Z_WINDOW = 8;
 const MAX_PAIR_COMBO = 2000;
 
 // ── Math helpers ──────────────────────────────────────────────────────────────
@@ -376,7 +379,7 @@ export default function PairsScreener() {
       const batch = pairs.slice(i, i + BATCH_SIZE);
       const batchResults = await Promise.all(batch.map(async ([A, B]) => {
         try {
-          const data = await (getPairsData as any)(A, B, "close", "close", MIN_HISTORY, betaLookback, BATCH_SIZE, olsResidWindow);
+          const data = await (getPairsData as any)(A, B, "close", "close", MIN_HISTORY, betaLookback, SPREAD_Z_WINDOW, olsResidWindow);
           const entryZ = absZMin > 0 ? absZMin : 1.5;
           const stopZ = 3, exitZ = 0;
 
@@ -490,10 +493,11 @@ export default function PairsScreener() {
   };
 
   const handleViewPair = useCallback((tickerA: string, tickerB: string) => {
-    const cached = (useWorkspaceTab as any).getCachedState?.("pairs") || {};
-    (useWorkspaceTab as any).pushState?.("pairs", { ...cached, tickerA, tickerB, metricA: "close", metricB: "close", olsResidWindow, betaLookback });
-    navigateTo("/pairs");
-  }, [navigateTo, olsResidWindow, betaLookback]);
+    // `useWorkspaceTab` is a hook, not a store — the old `(useWorkspaceTab as any)
+    // .getCachedState?.()/pushState?.()` calls were undefined no-ops, so "View"
+    // landed on /pairs showing the previous pair. Use the shared hand-off.
+    navigateToPairs(tickerA, tickerB, "close");
+  }, []);
 
   const handleExportCsv = useCallback(() => {
     const header = `Ticker A,Ticker B,Model,Coint p (full),ADF (full),Coint p (recent),ADF (recent),Half-Life (d),Half-Life Recent (d),Hedge Ratio,${model === "ols" ? "Current OLS Z" : "Current Ratio Z"},Stable,BT Trades,BT Win%,BT Avg P&L (bps)`;

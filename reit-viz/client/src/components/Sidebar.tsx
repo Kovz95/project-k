@@ -2571,7 +2571,7 @@ function PairsFormulaSection({
           setLoading(false);
           return;
         }
-        const aligned = alignSeries(a as any, b as any);
+        const aligned = alignSeries(a as any, b as any, { keepNonPositive: output === "spread" });
         const win =
           output === "spreadZ" ? betaLookback :
           output === "olsResidZ" ? olsResidWin :

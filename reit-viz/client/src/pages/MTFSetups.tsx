@@ -15,6 +15,7 @@ import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { formatHitRate, hitRateColorClass } from "@/lib/signalUtils";
+import { splitPairSymbol } from "@/lib/pairSymbol";
 import { emitChartSignals } from "@/lib/chartBridge";
 import {
   FilterDropdown,
@@ -487,7 +488,8 @@ export default function MTFSetups() {
       // pane). Entry markers piggyback on the chartBridge sessionStorage
       // slot keyed by leg A — the RELVAL pane's anchor ticker — so ChartArea
       // draws them as the usual vertical signal lines.
-      const [a, b] = r.symbol.split("/");
+      // basket legs can contain "/"-free colons and spaces; never naive-split (P5)
+      const [a, b] = splitPairSymbol(r.symbol) ?? (r.symbol.split("/") as [string, string]);
       try {
         sessionStorage.setItem("reit-viz:pair-to-charts", JSON.stringify({ tickerA: a, tickerB: b, metric: "close" }));
         sessionStorage.setItem(`reit-viz:chart-signals:${a.toUpperCase()}`, JSON.stringify(signalsFor(a.toUpperCase())));

@@ -33,13 +33,19 @@ import {
   Download,
   Play,
 } from "lucide-react";
-import "@/lib/harsi";
+import { harsiCompute } from "@/lib/harsi";
 
-// ─── cast harsi functions as any (lib may not export named functions) ──────────
-const computeHarsi = (closes: number[], highs: number[], lows: number[], opts: any): any =>
-  (window as any).__harsiCompute?.(closes, highs, lows, opts) ?? {};
-const harsiIndicatorLabel = (field: string, opts: any): string =>
-  (window as any).__harsiLabel?.(field, opts) ?? `HARSI(${field})`;
+// HARSI feature series. The reconstructed page used to call window.__harsiCompute /
+// __harsiLabel, which nothing ever assigned — every harsi_* indicator kind silently
+// produced an empty series. Call the library directly.
+const computeHarsi = (closes: number[], highs: number[], lows: number[], opts: any): any => {
+  try { return harsiCompute(closes, highs, lows, opts ?? {}); } catch { return {}; }
+};
+const harsiIndicatorLabel = (field: string, opts: any): string => {
+  const o = opts ?? {};
+  const bits = [o.rsiLength != null ? `rsi ${o.rsiLength}` : null, o.stochLength != null ? `stoch ${o.stochLength}` : null].filter(Boolean);
+  return `HARSI ${field}${bits.length ? ` (${bits.join(", ")})` : ""}`;
+};
 
 // ─── cast computeAllMAs as any (from maUtils, path best-guess) ────────────────
 const computeAllMAs = (closes: number[], period: number, maType: string, opts: any): (number | null)[] => {

@@ -1698,7 +1698,7 @@ const TDST: IndicatorDef = {
 const DEMARKER: IndicatorDef = {
   id: "demarker",
   label: "TD DeMarker (DeM)",
-  category: "Trend",
+  category: "Oscillators",
   renderTarget: "pane",
   worksOnCloseOnly: true,
   multiInstanceParam: "period",
@@ -1715,7 +1715,7 @@ const DEMARKER: IndicatorDef = {
 const TD_REI: IndicatorDef = {
   id: "tdrei",
   label: "TD REI (Range Expansion)",
-  category: "Trend",
+  category: "Oscillators",
   renderTarget: "pane",
   worksOnCloseOnly: true,
   multiInstanceParam: "period",

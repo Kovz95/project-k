@@ -169,9 +169,9 @@ function _stoch(
  *     buy  = %K crosses UP through osThreshold (exits oversold)
  *     sell = %K crosses DOWN through obThreshold (exits overbought)
  *
- *   "kd_cross_in_zone":
- *     buy  = K crosses above D while both are below obThreshold
- *     sell = K crosses below D while both are above osThreshold
+ *   "kd_cross_in_zone" / "k_crosses_d_in_zone":
+ *     buy  = K crosses above D while both are below osThreshold (oversold band)
+ *     sell = K crosses below D while both are above obThreshold (overbought band)
  *
  *   default "kd_cross":
  *     buy  = K crosses above D
@@ -199,15 +199,22 @@ function _detectStochSignals(
       else if (kp >= obThreshold && kc < obThreshold)
         out.push({ index: i, direction: "sell", type: "stoch_exit_ob", value: kc });
     }
-  } else if (signalMode === "kd_cross_in_zone") {
+  } else if (signalMode === "kd_cross_in_zone" || signalMode === "k_crosses_d_in_zone") {
+    // The Oscillators page emits "k_crosses_d_in_zone"; slowStochSweep uses
+    // "kd_cross_in_zone". Before this alias the page's value fell through to
+    // the unfiltered K/D cross below while its live readout applied the zone.
     for (let i = Math.max(1, startIdx); i < n; i++) {
       const kc = k[i], kp = k[i - 1], dc = d[i], dp = d[i - 1];
       if (kc === null || kp === null || dc === null || dp === null) continue;
       const bullCross = kp <= dp && kc > dc;
       const bearCross = kp >= dp && kc < dc;
-      if (bullCross && kc < obThreshold && dc < obThreshold)
+      // Zone = the EXTREME band (canonical: slowStochSweep.kdCrossInZoneSignals and
+      // the Oscillators page's live badge): buy on a K↑D cross while both sit
+      // below the oversold threshold, sell on K↓D while both sit above overbought.
+      // The reconstruction had the looser "not in the opposite extreme" rule.
+      if (bullCross && kc < osThreshold && dc < osThreshold)
         out.push({ index: i, direction: "buy", type: "stoch_kd_zone_buy", value: kc });
-      else if (bearCross && kc > osThreshold && dc > osThreshold)
+      else if (bearCross && kc > obThreshold && dc > obThreshold)
         out.push({ index: i, direction: "sell", type: "stoch_kd_zone_sell", value: kc });
     }
   } else {
@@ -438,7 +445,10 @@ export function summarizeSignalsOsc(signals: OscSignal[], profile: OscForwardPro
   const arg5 = args[5];
 
   // Stoch detect form: summarizeSignalsOsc(k, d, osThreshold, obThreshold, signalMode, startIdx)
-  if (Array.isArray(arg0) && Array.isArray(arg1)) {
+  // Only when BOTH arrays are numeric series — signals[] + profile[] are arrays of
+  // objects, and matching on "two arrays" alone made the summarize form unreachable.
+  const isNumSeries = (a: unknown) => Array.isArray(a) && (a.length === 0 || a[0] === null || typeof a[0] === "number");
+  if (isNumSeries(arg0) && isNumSeries(arg1)) {
     const k = arg0 as (number | null)[];
     const d = arg1 as (number | null)[];
     const os = typeof arg2 === "number" ? arg2 : 20;
@@ -461,11 +471,13 @@ export function summarizeSignalsOsc(signals: OscSignal[], profile: OscForwardPro
 
   const summaries: OscSignalSummary[] = [];
   for (const [type, typeSigs] of byType) {
-    const relevantProfiles = (profile as OscForwardProfile[]).filter((_, i) => i < typeSigs.length);
+    // `profile` is one entry PER HORIZON (computeForwardProfileOsc aggregates
+    // over all signals), not per signal — slicing it by signal count returned
+    // the first N horizons for every type. Carry the full horizon profile.
     summaries.push({
       signalType: type,
       count: typeSigs.length,
-      profile: relevantProfiles,
+      profile: (profile as OscForwardProfile[]) ?? [],
     });
   }
   return summaries;

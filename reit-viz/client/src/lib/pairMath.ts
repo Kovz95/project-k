@@ -8,15 +8,19 @@ export type Aligned = { time: string; a: number; b: number };
 
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
 
-/** Align two time-series by date (inner join, skipping zeros / negatives) */
-export function alignSeries(a: TV[], b: TV[]): Aligned[] {
+/** Align two time-series by date (inner join). By default zeros / negatives are
+ *  skipped because most derived outputs take ratios or logs; pass
+ *  `{ keepNonPositive: true }` for outputs that are pure differences (spread) so
+ *  signed metrics (growth, cap-rate spreads) are not silently truncated. */
+export function alignSeries(a: TV[], b: TV[], opts?: { keepNonPositive?: boolean }): Aligned[] {
+  const keep = !!opts?.keepNonPositive;
   const mapB = new Map(b.map(d => [d.time, d.value]));
   const result: Aligned[] = [];
   for (const d of a) {
     const bVal = mapB.get(d.time);
-    if (bVal !== undefined && bVal !== 0 && d.value > 0 && bVal > 0) {
-      result.push({ time: d.time, a: d.value, b: bVal });
-    }
+    if (bVal === undefined || !Number.isFinite(bVal) || !Number.isFinite(d.value)) continue;
+    if (!keep && !(bVal !== 0 && d.value > 0 && bVal > 0)) continue;
+    result.push({ time: d.time, a: d.value, b: bVal });
   }
   return result;
 }

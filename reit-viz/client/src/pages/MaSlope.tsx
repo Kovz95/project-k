@@ -25,6 +25,7 @@ import {
 } from "@/components/ClassificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
+import { splitPairSymbol } from "@/lib/pairSymbol";
 import { emitChartSignals } from "@/lib/chartBridge";
 import { PagePresets } from "@/components/PagePresets";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
@@ -445,8 +446,9 @@ export default function MaSlope() {
     // drains reit-viz:pair-to-charts on mount and builds the A/B RELVAL ratio
     // pane; markers piggyback on the chartBridge sessionStorage slot keyed by
     // leg A (the pane's anchor ticker) — same recipe as MTF Setups.
-    const isPair = symbol.includes("/");
-    const anchor = isPair ? symbol.split("/")[0] : symbol;
+    const legs = splitPairSymbol(symbol);
+    const isPair = !!legs;
+    const anchor = legs ? legs[0] : symbol;
     const signals = cfg.events
       .map((e, i) => ({ e, date: cfg.eventDates[i] }))
       .filter(({ e, date }) => kinds.includes(e.kind) && !!date)
@@ -457,8 +459,8 @@ export default function MaSlope() {
       label: `MA Slope ${symbol} ${configLabel(cfg.params)} ${freq} · ${signals.length} inflections`,
       signals,
     };
-    if (isPair) {
-      const [a, b] = symbol.split("/");
+    if (isPair && legs) {
+      const [a, b] = legs;
       try {
         sessionStorage.setItem("reit-viz:pair-to-charts", JSON.stringify({ tickerA: a, tickerB: b, metric: "close" }));
         sessionStorage.setItem(`reit-viz:chart-signals:${anchor}`, JSON.stringify(payload));

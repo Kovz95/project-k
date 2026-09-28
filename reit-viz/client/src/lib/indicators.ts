@@ -136,8 +136,9 @@ export function computeRSI(data: DataPoint[], period = 14): DataPoint[] {
   avgGain /= period;
   avgLoss /= period;
   
-  const rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
-  result.push({ time: data[period].time, value: 100 - 100 / (1 + rs) });
+  // Seed: no losses in the warm-up window means RSI = 100 exactly (the loop
+  // below already does this); the old `rs = 100` shortcut printed 99.0099.
+  result.push({ time: data[period].time, value: avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss) });
   
   for (let i = period + 1; i < data.length; i++) {
     const change = data[i].value - data[i - 1].value;
