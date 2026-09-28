@@ -6,9 +6,13 @@ band rendering → optimizer pages → screener signals → chart hand-offs) and
 **pairs** feature (ratio/spread engines → /pairs, /pair-ratios, /pair-screener,
 /pair-optimizer, /pair-rank → pair modes inside other pages → hand-offs to Charts).
 
-Date: 2026-09-28 · Status: **PLAN + Phase 0 in progress.** Inventory from three parallel
-code sweeps; §2 is the defect ledger (O = oscillators, P = pairs); §5 the checks; §8 the
-scoreboard.
+Date: 2026-09-28 · Status: **ALL PHASES DONE — deployed and prod-verified the same day**
+(ea85a7f → 0f687f3 → 65295ff → 29d6d70 → 3bef91a → ae84d8e; bundle `index-Bblicd1L`).
+26 ledger items: 18 fixed (O1–O6, O11, O12, P1, P3–P7, P10, P12–P14), 8 measured/documented
+(O7–O10, P2, P8, P9, P11). Suites — engines 19/19 + Pair Rank goldens; charts 52/52 prod;
+oscillator pages 53/53 prod; pairs pages 39/40 + 3/3 prod; hand-offs all sections green on
+prod; prefs unchanged. Inventory from three parallel code sweeps; §2 is the defect ledger
+(O = oscillators, P = pairs); §4 the checks; §5 the scoreboard.
 
 Harness rules are unchanged from the first plan (§0/§3 there): network-level write
 blocking, no request interception on worker pages, `window.__chartsPanes` for series,
@@ -115,7 +119,7 @@ baskets only via `/api/baskets` and deleted afterwards, prod prefs snapshot befo
 |---|---|---|---|---|
 | 0 · Engines + pre-flight | ✅ 19/19 (`verify-op-engines.mts`) + Pair Rank golden tests all pass | n/a | (pending commit) | fixed: O1 O2 O3 O4 O5 O6 P1 P3 P4 P5 P6 P7 P10 P12; E-2: RSI(14) bit-identical across indicators.ts/rsiRegimeSweep/comboSweep after warm-up; E-6: both ROC implementations return PERCENT (RangeOptimizer's inline one returns a fraction — thresholds there are fractions by design); E-8: server OU half-life 6.41 vs true 6.58 on an AR(1) φ=0.9 |
 | 1 · Charts oscillator panes | ✅ 52/52 (`verify-op-charts.mjs`, ~6 min) | ✅ 52/52 (bundle `index-Bblicd1L`) | 0f687f3 | no app defects; sub-pane ids carry `#i1`; `window.__subCharts` (Set of chart APIs) is the sub-pane hook — match by inventory diff; presets ADD an instance |
-| 2 · Oscillator pages | ✅ 53/53 (`verify-op-pages.mjs`, ~35 min; `ONLY=OSC,OPT,SIG`) — run 1 caught O11 (HARSI TypeError) and O12 (TVA silent return), both fixed in 65295ff and green in run 2 | prod run pending | 29d6d70 | O-12: Range Optimizer HARSI RSI line now yields 12 qualifying bands (post-O4); O-14 needs `uhs-lookback` 60 on a 6-name basket; TVA optimize view still reports no-volume on the local container (workbook has no Volume; documented); out of scope: React key warning on /oscillators results, `value=null` warning on /momentum |
+| 2 · Oscillator pages | ✅ 53/53 (`verify-op-pages.mjs`, ~35 min; `ONLY=OSC,OPT,SIG`) — run 1 caught O11 (HARSI TypeError) and O12 (TVA silent return), both fixed in 65295ff and green in run 2 | ✅ 53/53 | 29d6d70 | O-12: Range Optimizer HARSI RSI line now yields 12 qualifying bands (post-O4); O-14 needs `uhs-lookback` 60 on a 6-name basket; TVA optimize view still reports no-volume on the local container (workbook has no Volume; documented); out of scope: React key warning on /oscillators results, `value=null` warning on /momentum |
 | 3 · Pairs pages | ✅ 41/42 (`verify-pairs-pages.mjs`, ~18 min; `ONLY=PAIRS,RATIOS,SCREENER,OPT,RANK,SENT`) — the miss was P14; after the fix the PAIRS subset is 18/18 | ✅ 39/40 + SENT 3/3 (R-13 needed a poll: the Pair Gaps family is a lazy chunk that takes ~4 s on prod) | 0f687f3 | R-9 golden: table z −5.04 == detail rolling z −5.043; R-10 View (P1) lands on the clicked pair |
 | 4 · Pair modes + hand-offs | ✅ 45/46 (`verify-pairs-handoffs.mjs`, ~9 min; `ONLY=H-3a,H-6d` subsets) — the miss was P13 (receiver side); after the fix H-4 is 5/5 (the suite also had to bounce through about:blank so Dashboard remounts and drains the key) | ✅ prod: 33/39 first pass → all sections green on re-run: H-3a (Heatmap load > 90 s under three concurrent suites) passes alone; H-4/H-7 source-level proofs are dev-server-only (SKIP on bundled builds; their end-to-end halves pass); H-1b was a timing miss — prod keeps the MTF Run button disabled while the legs' hourly data loads and the suite clicked too early (now waits; 6/6 in 30 s) | 3bef91a | P4 confirmed: markers draw on a remapped "ESS/MAA" layout (green 17379 / red 3503 px); P3 confirmed end to end; P12 confirmed (spread keeps the negative point); H-8: signal slots persist across reloads with no dismiss path (P2 stays documented) |
-| 5 · Prod | n/a | — | — | |
+| 5 · Prod | n/a | ✅ deploy green (bundle `index-C7JjDdzN`… → `index-Bblicd1L`); charts 52/52, oscillator pages 53/53, pairs pages 39/40 + SENT 3/3, hand-offs green across re-runs; prefs byte-identical before/after; throwaway baskets deleted | ae84d8e | prod-only lessons: three concurrent suites push Heatmap past its 90 s navigation timeout; MTF keeps Run disabled while hourly legs load; source-level `/src` proofs cannot run on a bundled build |
