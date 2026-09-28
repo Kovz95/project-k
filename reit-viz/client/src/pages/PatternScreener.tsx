@@ -87,6 +87,19 @@ interface ScreenerHit {
   startTime: string;
   endTime: string;
   ageBars: number;
+  /** 2-point line geometry of the hit (pattern sides/necklines, channel
+   *  upper/lower) so "Chart" can seed exactly what was found instead of
+   *  relying on Charts re-detecting with its own settings. */
+  geom?: HitLine[];
+}
+
+interface HitLine {
+  kind: "resistance" | "support";
+  date1: string;
+  price1: number;
+  date2: string;
+  price2: number;
+  dashed?: boolean;
 }
 
 interface ScreenerRow {
@@ -472,6 +485,27 @@ export default function PatternScreener() {
             try {
               const patterns = detectPatterns(series, patternOpts);
               for (const p of patterns) {
+                const lastClose = Number((series[lastIdx] as { value?: number } | undefined)?.value ?? NaN);
+                const geom: HitLine[] = [];
+                const cand: { mid: number; line: HitLine }[] = [];
+                for (const ln of (p.lines ?? []) as { points: { idx: number; price: number }[]; dashed?: boolean }[]) {
+                  const pts = ln?.points ?? [];
+                  if (pts.length !== 2) continue;
+                  const t1 = series[pts[0].idx]?.time, t2 = series[pts[1].idx]?.time;
+                  if (!t1 || !t2 || String(t1) >= String(t2)) continue;
+                  const mid = (pts[0].price + pts[1].price) / 2;
+                  cand.push({ mid, line: { kind: Number.isFinite(lastClose) && mid < lastClose ? "support" : "resistance", date1: String(t1), price1: pts[0].price, date2: String(t2), price2: pts[1].price, dashed: !!ln.dashed } });
+                }
+                // Two solid boundary lines (triangle/wedge/rectangle sides): the
+                // upper one is resistance, the lower one support, whatever the
+                // last close is doing. Necklines (dashed) keep the close rule.
+                const solid = cand.filter((c) => !c.line.dashed);
+                if (solid.length === 2) {
+                  const [a, b] = solid;
+                  (a.mid >= b.mid ? a : b).line.kind = "resistance";
+                  (a.mid >= b.mid ? b : a).line.kind = "support";
+                }
+                for (const c of cand) geom.push(c.line);
                 hits.push({
                   kind: "pattern",
                   ticker: item.key,
@@ -485,6 +519,7 @@ export default function PatternScreener() {
                   startTime: p.startTime,
                   endTime: p.endTime,
                   ageBars: Math.max(0, lastIdx - p.endIndex),
+                  geom: geom.length ? geom : undefined,
                 });
               }
             } catch {}
@@ -496,6 +531,14 @@ export default function PatternScreener() {
               for (const ch of channels) {
                 const dir: 1 | -1 | 0 =
                   ch.slope > 1e-4 ? 1 : ch.slope < -1e-4 ? -1 : 0;
+                const d1 = String(bars[ch.startIdx]?.time ?? ""), d2 = String(bars[ch.endIdx]?.time ?? "");
+                const up = ch.upper ?? [], lo = ch.lower ?? [];
+                const geom: HitLine[] = d1 && d2 && d1 < d2 && up.length > 1 && lo.length > 1
+                  ? ([
+                      { kind: "resistance" as const, date1: d1, price1: up[0], date2: d2, price2: up[up.length - 1] },
+                      { kind: "support" as const, date1: d1, price1: lo[0], date2: d2, price2: lo[lo.length - 1] },
+                    ] as HitLine[]).filter((l) => Number.isFinite(l.price1) && Number.isFinite(l.price2))
+                  : [];
                 hits.push({
                   kind: "channel",
                   ticker: item.key,
@@ -509,6 +552,7 @@ export default function PatternScreener() {
                   startTime: String(bars[ch.startIdx]?.time ?? ""),
                   endTime: String(bars[ch.endIdx]?.time ?? ""),
                   ageBars: Math.max(0, lastIdx - ch.endIdx),
+                  geom: geom.length ? geom : undefined,
                 });
               }
             } catch {}
@@ -614,10 +658,32 @@ export default function PatternScreener() {
     return { ok, err, sk, totalHits, filteredHits: filteredHitsCount };
   }, [rows, filteredHits]);
 
-  const handleChartNavigate = (ticker: string) => {
+  const handleChartNavigate = (ticker: string, hit?: ScreenerHit) => {
     let sym = ticker;
     if (sym.includes("/")) sym = sym.split("/")[0];
     if (sym.startsWith("BASKET:")) { navigate("/"); return; }
+    // Seed the hit's own geometry through the shared trendline seed protocol
+    // (same keys /levels uses) so Charts draws exactly what the screener found;
+    // ChartPane derives the per-bar slope from the two anchor points.
+    if (hit?.geom?.length && !ticker.includes("/")) {
+      try {
+        const key = sym.toUpperCase();
+        const seeds = hit.geom.map((g) => ({
+          kind: g.kind, date1: g.date1, price1: g.price1, date2: g.date2, price2: g.price2,
+          broken: !!g.dashed, futureBars: 1, metric: "close", hidden: false,
+          createdAt: Date.now(), source: `pattern-screener:${hit.type}`, label: hit.label,
+        }));
+        for (const store of ["reit-viz-trendline-seeds-v1", "reit-viz-trendline-persistent-v1"]) {
+          let obj: Record<string, unknown[]> = {};
+          try { obj = JSON.parse(localStorage.getItem(store) || "{}") || {}; } catch {}
+          const prev = Array.isArray(obj[key]) ? (obj[key] as unknown[]) : [];
+          // replace any earlier screener seeds for this ticker (one hit at a time)
+          const kept = prev.filter((x: any) => !(typeof x?.source === "string" && x.source.startsWith("pattern-screener:")));
+          obj[key] = [...kept, ...seeds];
+          localStorage.setItem(store, JSON.stringify(obj));
+        }
+      } catch {}
+    }
     try {
       window.dispatchEvent(new CustomEvent("reit-viz:goto-symbol", { detail: { symbol: sym } }));
     } catch {}
@@ -1056,7 +1122,7 @@ export default function PatternScreener() {
                           size="sm"
                           variant="ghost"
                           className="h-6 px-1.5 text-[10px]"
-                          onClick={() => handleChartNavigate(hit.ticker)}
+                          onClick={() => handleChartNavigate(hit.ticker, hit)}
                         >
                           Chart <ExternalLink className="w-3 h-3" />
                         </Button>
