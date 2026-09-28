@@ -664,7 +664,14 @@ export default function PatternScreener() {
     // BASKET:<id> singles hand off through pending-symbol like any ticker
     // (Dashboard resolves basket symbols itself).
     const legs = ticker.includes("/") ? splitPairSymbol(ticker) : null;
-    const sym = legs ? legs[0] : ticker;
+    let sym = legs ? legs[0] : ticker;
+    // Basket work items are keyed BASKET:<name> (display); Dashboard resolves
+    // baskets by ID, so hand off the id token.
+    if (/^BASKET:/i.test(sym)) {
+      const token = sym.slice("BASKET:".length);
+      const b = baskets.find((x: any) => x.id === token) ?? baskets.find((x: any) => x.name === token);
+      if (b) sym = `BASKET:${b.id}`;
+    }
     // Seed the hit's own geometry through the shared trendline seed protocol
     // (same keys /levels uses) so Charts draws exactly what the screener found;
     // ChartPane derives the per-bar slope from the two anchor points.

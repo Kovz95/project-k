@@ -68,6 +68,9 @@ created). Unknown `/api/*` fall through to the SPA `index.html` with 200.
 | S17 | `SetupsScreener.tsx:5` | Dead `useWorkspaceTab` import; no persistence | Import removed (persistence is out of scope) | ☑ |
 | S18 | `SetupsScreener.tsx`, `Scanner.tsx` | `text-${align}` dynamic Tailwind classes never compile → header alignment disagrees with cells | Static class map | ☑ |
 | S19 | `RidgeRanker.tsx:175` | Run button silently disabled under 20 tickers; doubles as Cancel with an unchanged label | Tooltip + inline note; label flips to "Cancel" | ☑ |
+| S20 | `PatternScreener.tsx:667` | Basket work items are keyed `BASKET:<name>` but Dashboard resolves baskets by id → basket row hand-off loaded nothing | Map name/id → `BASKET:<id>` before writing pending-symbol | ☑ |
+| S21 | `Dashboard.tsx:1986-2055` | pending-symbol path upper-cased the token and required workbook membership → any `BASKET:<id>` was silently dropped | Basket tokens keep case and go straight to `loadViewForTicker` | ☑ |
+| S22 | `PatternScreener.tsx` | Pair-row hits seed no geometry on Charts (geometry is in ratio space; guard `!ticker.includes("/")`) — Charts opens leg A without the pattern | Documented; follow-up: dual-write `pair-to-charts` and draw on the RELVAL pane like Fib (S8) | ✗ |
 | E1 | `SetupsScreener.tsx:190` | `validTimeDimKeys` built from `featureMeta` instead of `timeFeatureMeta` → every enabled technical feature is overwritten with NaN → every ticker is skipped ("today z has NaN") — the Setups Screener never produced a row | `timeFeatureMeta` | ☑ |
 | E2 | `SetupsScreener.tsx:184` | `computeFeatures` (a function) indexed as a record | Look up `featureMeta` directly | ☑ |
 | E3 | `lib/pairSignalAnalyzer.ts` | `analyzeTicker` / `analyzeSingleTicker` duplicate + the async `analyzePairSignals` overload is a null stub (P9) | Documented | ✗ |

@@ -1984,9 +1984,11 @@ export default function Dashboard() {
   // case where the ticker list has not loaded yet).
   useEffect(() => {
     const gotoSymbol = (sym: string) => {
-      const t = sym.trim().toUpperCase();
+      // BASKET:<id> tokens keep their case (ids are case-sensitive) and are not
+      // workbook tickers — load them straight through the basket path.
+      const t = isBasketTicker(sym.trim()) ? sym.trim() : sym.trim().toUpperCase();
       if (!t) return;
-      if (tickerList.length > 0 && tickerList.some((tk) => tk.ticker === t)) {
+      if (tickerList.length > 0 && (isBasketTicker(t) || tickerList.some((tk) => tk.ticker === t))) {
         pendingTickerRef.current = null;
         loadViewForTicker(t);
       } else {
@@ -2042,7 +2044,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (tickerList.length > 0 && !activeTicker && !isLoadingView && !pendingRerateRef.current && !pendingPairRef.current) {
       const pending = pendingTickerRef.current;
-      const startTicker = pending && tickerList.some((tk) => tk.ticker === pending)
+      const startTicker = pending && (isBasketTicker(pending) || tickerList.some((tk) => tk.ticker === pending))
         ? pending : tickerList[0].ticker;
       pendingTickerRef.current = null;
       loadViewForTicker(startTicker);
@@ -2052,7 +2054,7 @@ export default function Dashboard() {
   // Handle ticker param arriving after initial load (e.g. navigating from Ranking while already on Charts)
   useEffect(() => {
     const pending = pendingTickerRef.current;
-    if (pending && tickerList.length > 0 && tickerList.some((tk) => tk.ticker === pending)) {
+    if (pending && tickerList.length > 0 && (isBasketTicker(pending) || tickerList.some((tk) => tk.ticker === pending))) {
       pendingTickerRef.current = null;
       loadViewForTicker(pending);
     }
