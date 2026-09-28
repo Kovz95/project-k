@@ -1921,16 +1921,28 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // ── Auto-detection overlays (trendlines / S-R / Fibonacci) ──
   // OHLC arrays for the detectors, rebuilt only when the pane's OHLC changes.
   const detectorOhlc = useMemo(() => {
-    if (!Array.isArray(ohlcData) || ohlcData.length === 0) return null;
-    const bars = (ohlcData as any[]).filter((b) => b && typeof b.time === "string");
-    if (bars.length === 0) return null;
-    return {
-      dates: bars.map((b) => b.time as string),
-      closes: bars.map((b) => Number(b.close)),
-      highs: bars.map((b) => Number(b.high)),
-      lows: bars.map((b) => Number(b.low)),
-    };
-  }, [ohlcData]);
+    const bars = Array.isArray(ohlcData) ? (ohlcData as any[]).filter((b) => b && typeof b.time === "string") : [];
+    if (bars.length > 0) {
+      return {
+        dates: bars.map((b) => b.time as string),
+        closes: bars.map((b) => Number(b.close)),
+        highs: bars.map((b) => Number(b.high)),
+        lows: bars.map((b) => Number(b.low)),
+      };
+    }
+    // Hosts without OHLC (Correlation grid, Wall tiles, value-metric panes)
+    // pass ohlcData=null: detect on the pane's primary value series with
+    // highs = lows = closes, like the Pairs MiniChart and the band renderer.
+    const primary =
+      paneSeries.find((s: any) => s?.metric === "close" || s?.metric === "ratio") ??
+      paneSeries.find((s: any) => Array.isArray(s?.data) && s.data.length > 0);
+    const pts: { time: string; value: number }[] = Array.isArray(primary?.data)
+      ? (primary!.data as any[]).filter((d) => d && typeof d.time === "string" && typeof d.value === "number" && Number.isFinite(d.value))
+      : [];
+    if (pts.length === 0) return null;
+    const closes = pts.map((d) => d.value);
+    return { dates: pts.map((d) => d.time), closes, highs: closes, lows: closes };
+  }, [ohlcData, paneSeries]);
 
   // Diagonal support/resistance trendlines (top few by score).
   const autoTrendlineResults = useMemo(() => {
@@ -1988,11 +2000,20 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   }, [patternsKey]);
 
   const patternBars = useMemo(() => {
-    if (!Array.isArray(ohlcData)) return [];
+    if (!Array.isArray(ohlcData) || ohlcData.length === 0) {
+      // Close-only fallback (Correlation / Wall / value-metric panes): the
+      // geometric detector runs on closes with open = high = low = close.
+      const primary =
+        paneSeries.find((s: any) => s?.metric === "close" || s?.metric === "ratio") ??
+        paneSeries.find((s: any) => Array.isArray(s?.data) && s.data.length > 0);
+      return ((Array.isArray(primary?.data) ? primary!.data : []) as any[])
+        .filter((d) => d && typeof d.time === "string" && typeof d.value === "number" && Number.isFinite(d.value))
+        .map((d) => ({ time: d.time as string, open: d.value as number, high: d.value as number, low: d.value as number, close: d.value as number }));
+    }
     return (ohlcData as any[])
       .filter((b) => b && typeof b.time === "string")
       .map((b) => ({ time: b.time as string, open: Number(b.open), high: Number(b.high), low: Number(b.low), close: Number(b.close) }));
-  }, [ohlcData]);
+  }, [ohlcData, paneSeries]);
 
   const patternResults = useMemo(() => {
     const s = getPatternSettings(patternsKey);

@@ -91,6 +91,19 @@ sqlite.exec(`
   );
 `);
 
+// MA Optimizer presets (/api/ma-optimizer-presets). The CRUD below wrapped every
+// query in try/catch and nothing ever created the table, so POST fabricated a
+// Date.now() id and the list always came back empty (same silent-failure class
+// as custom_charts above). Rows are shaped like the client's `preset` payload.
+sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS ma_optimizer_presets (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    label      TEXT    NOT NULL,
+    config     TEXT    NOT NULL,
+    created_at TEXT    NOT NULL
+  );
+`);
+
 // Generic key/value preference store — server-side home for client template
 // stores (pair templates, screener saved screens, disloc presets, indicator
 // sets, ...) so they are shared across browsers/computers instead of living
@@ -215,17 +228,15 @@ export class DatabaseStorage implements IStorage {
     return result.changes > 0;
   }
 
-  // ── MA Optimizer Presets (stub — table created on demand) ──
+  // ── MA Optimizer Presets (table created at boot, see above) ──
   listMAOptimizerPresets(): any[] {
-    try {
-      return (sqlite.prepare("SELECT * FROM ma_optimizer_presets ORDER BY created_at DESC").all() as any[]);
-    } catch { return []; }
+    const rows = sqlite.prepare("SELECT * FROM ma_optimizer_presets ORDER BY created_at DESC").all() as any[];
+    return rows.map((r) => ({ id: r.id, label: r.label, config: r.config, createdAt: r.created_at }));
   }
   createMAOptimizerPreset(preset: any): any {
-    try {
-      const stmt = sqlite.prepare("INSERT INTO ma_optimizer_presets (label, config, created_at) VALUES (?, ?, ?) RETURNING *");
-      return stmt.get(preset.label, preset.config, preset.createdAt) ?? preset;
-    } catch { return { ...preset, id: Date.now() }; }
+    const stmt = sqlite.prepare("INSERT INTO ma_optimizer_presets (label, config, created_at) VALUES (?, ?, ?) RETURNING *");
+    const r = stmt.get(preset.label, preset.config, preset.createdAt) as any;
+    return { id: r.id, label: r.label, config: r.config, createdAt: r.created_at };
   }
   deleteMAOptimizerPreset(id: number): boolean {
     try {
