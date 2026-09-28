@@ -406,8 +406,15 @@ export default function FibScreener() {
       toast.className = "fixed top-4 right-4 z-50 px-3 py-2 rounded bg-amber-500/20 text-amber-300 text-xs font-mono border border-amber-500/40 shadow-lg";
       document.body.appendChild(toast);
       setTimeout(() => toast.remove(), 2500);
-      if (first.pairA && first.pairB) navigateToPairs(first.pairA.toUpperCase(), first.pairB.toUpperCase());
-      else navigateToTicker(first.ticker.toUpperCase());
+      if (first.pairA && first.pairB) {
+        // /pairs never reads the srlevel seed store; Charts does (ChartPane
+        // applies seeds keyed to the pane anchor = leg A of the RELVAL pane).
+        // Same dual-write as MTF Setups / Universal / Event Lab.
+        try {
+          sessionStorage.setItem("reit-viz:pair-to-charts", JSON.stringify({ tickerA: first.pairA.toUpperCase(), tickerB: first.pairB.toUpperCase(), metric: "close" }));
+        } catch {}
+        window.location.hash = "#/";
+      } else navigateToTicker(first.ticker.toUpperCase());
     } catch (err) { console.error("[FibScreener] send failed", err); }
   }, [seedRows]);
 

@@ -172,9 +172,14 @@ export default function RidgeRanker() {
           <span className="text-[10px] text-muted-foreground">Basket</span>
           <BasketScopeSelect scope={basketScope} className="h-6 w-[150px] text-[10px] font-mono" />
         </div>
-        <Button size="sm" className="h-7 text-[11px] gap-1.5" onClick={() => void run()} disabled={tickers.length < 20} data-testid="ranker-run">
+        <Button size="sm" className="h-7 text-[11px] gap-1.5" onClick={() => void run()} disabled={!running && tickers.length < 20}
+          title={tickers.length < 20 ? `Needs at least 20 names in scope (have ${tickers.length}) — widen the basket scope` : undefined}
+          data-testid={running ? "ranker-cancel" : "ranker-run"}>
           {running ? (<><X className="w-3 h-3" /> Cancel</>) : (<><Play className="w-3 h-3" /> Run ({tickers.length} names)</>)}
         </Button>
+        {!running && tickers.length < 20 && (
+          <span className="text-[10px] font-mono text-amber-400" data-testid="ranker-scope-note">needs {">="} 20 names (have {tickers.length})</span>
+        )}
         {running && (
           <span className="text-[10px] font-mono text-muted-foreground">{progress.done}/{progress.total} loaded</span>
         )}

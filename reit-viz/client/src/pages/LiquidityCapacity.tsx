@@ -986,7 +986,7 @@ function PairGroupRows({ label, pairs, stats, bucketName, isCollapsed, onToggle 
         const z = st?.z;
         return (
           <tr key={p.key} className="border-t border-border hover:bg-card/40 cursor-pointer" data-testid={`liqcap-pair-${p.a.ticker}-${p.b.ticker}`}
-            onClick={() => navigateToPairs(p.a.display, p.b.display)} title={`${p.a.name}  vs  ${p.b.name} — open in Pairs`}>
+            onClick={() => navigateToPairs(p.a.ticker.toUpperCase(), p.b.ticker.toUpperCase())} title={`${p.a.name}  vs  ${p.b.name} — open in Pairs`}>
             <td className="px-2 py-1 font-bold whitespace-nowrap">
               {p.a.display} <span className="text-muted-foreground font-normal">/</span> {p.b.display}
               {st?.stale && (
@@ -1053,7 +1053,7 @@ function GroupRows({ group, groupBy, colCount, bucketName, isGlobal, isCollapsed
       {(groupBy === "flat" || !isCollapsed) && shown.map((row) => (
         <tr key={row.ticker} className="border-t border-border hover:bg-card/40" data-testid={`liqcap-row-${row.ticker}`}>
           <td className="px-2 py-1 font-bold">
-            <button onClick={() => navigateToTicker(row.ticker)} className="hover:text-primary hover:underline" title="Open in Charts">
+            <button onClick={() => navigateToTicker(row.ticker.toUpperCase())} className="hover:text-primary hover:underline" title="Open in Charts">
               {row.display}
             </button>
             {row.delisted && <span className="ml-1 px-1 rounded text-[9px] bg-muted text-muted-foreground" title="Yahoo reports this symbol as not found / delisted">del</span>}

@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/Scatter-BxBV76dr.js on 2026-06-11
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { API_BASE } from "@/lib/queryClient";
 import { useAppContext } from "@/lib/appContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useQuery } from "@tanstack/react-query";
@@ -963,7 +964,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
         step: String(btRun!.step), periods: String(btRun!.periods),
       });
       if (btRun!.end) params.set("end", btRun!.end);
-      const res = await fetch(`/api/scatter-backtest?${params.toString()}`);
+      const res = await fetch(`${API_BASE}/api/scatter-backtest?${params.toString()}`);
       if (!res.ok) throw new Error(`Backtest data: HTTP ${res.status}`);
       return res.json() as Promise<{
         dates: string[];

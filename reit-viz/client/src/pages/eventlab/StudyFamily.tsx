@@ -5,6 +5,7 @@
 // Deliberate deviations from PriceAction: dead chat event bus removed,
 // duplicated math replaced by lib imports, calendar condition support added.
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { API_BASE } from "@/lib/queryClient";
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createLucideIcon } from "lucide-react";
@@ -668,7 +669,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
       if (closes.length) return { dates, closes, opens: extractColumn(raw, "open", dates.length), external: false };
     } catch { /* fall through to the proxy */ }
     try {
-      const resp = await fetch(`/api/yahoo-prices/${encodeURIComponent(symbol)}`);
+      const resp = await fetch(`${API_BASE}/api/yahoo-prices/${encodeURIComponent(symbol)}`);
       if (!resp.ok) return null;
       const j = await resp.json();
       const closes: number[] = (j.adjCloses?.length ? j.adjCloses : j.closes) ?? [];
@@ -1433,7 +1434,7 @@ function MoveInspector({ symbol, displaySymbol, tickerName, sigmaWindow, sigmaBa
         if (closes.length) return { dates, closes, opens: extractColumn(raw, "open", dates.length) };
       } catch { /* fall through */ }
       try {
-        const resp = await fetch(`/api/yahoo-prices/${encodeURIComponent(symbol)}`);
+        const resp = await fetch(`${API_BASE}/api/yahoo-prices/${encodeURIComponent(symbol)}`);
         if (!resp.ok) return null;
         const j = await resp.json();
         const closes: number[] = (j.adjCloses?.length ? j.adjCloses : j.closes) ?? [];

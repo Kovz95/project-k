@@ -589,7 +589,9 @@ const technicalSignals: CatalogSignal[] = [
     label: "TD DeMarker extreme",
     mode: "single",
     directions: ["long", "short"],
-    requires: {},
+    // DeMarker is a high/low range oscillator — on close-only bars
+    // (high = low = close) it degenerates, so require real OHLC.
+    requires: { ohlc: true },
     paramPresets: [
       { id: "dem13", label: "DeM 13, 0.3/0.7", params: { period: 13, low: 0.3, high: 0.7 } },
       { id: "dem13x", label: "DeM 13, 0.2/0.8", params: { period: 13, low: 0.2, high: 0.8 } },
@@ -609,7 +611,7 @@ const technicalSignals: CatalogSignal[] = [
     label: "TD REI extreme",
     mode: "single",
     directions: ["long", "short"],
-    requires: {},
+    requires: { ohlc: true },
     paramPresets: [
       { id: "rei5_40", label: "REI 5, ±40", params: { period: 5, thr: 40 } },
       { id: "rei5_45", label: "REI 5, ±45", params: { period: 5, thr: 45 } },
@@ -671,11 +673,11 @@ const technicalSignals: CatalogSignal[] = [
     directions: ["long", "short"],
     requires: {},
     paramPresets: [
-      { id: "d10", label: "±10%", params: { dist: 10 } },
-      { id: "d15", label: "±15%", params: { dist: 15 } },
+      { id: "d10", label: "±10%", params: { dist: 10, period: 200 } },
+      { id: "d15", label: "±15%", params: { dist: 15, period: 200 } },
     ],
     detect: (b, p, dir) => {
-      const ma = rollingMean(b.closes, 200);
+      const ma = rollingMean(b.closes, Number(p.period) || 200);
       const dist: (number | null)[] = b.closes.map((c, i) => {
         const m = ma[i];
         return m && m > 0 ? (100 * (c - m)) / m : null;
@@ -710,13 +712,14 @@ const technicalSignals: CatalogSignal[] = [
     requires: {},
     optimizerRoute: "/roc-optimizer",
     paramPresets: [
-      { id: "roc21", label: "ROC(21), 252d pctile", params: { period: 21, window: 252 } },
-      { id: "roc63", label: "ROC(63), 252d pctile", params: { period: 63, window: 252 } },
+      { id: "roc21", label: "ROC(21), 252d pctile ≤10/≥90", params: { period: 21, window: 252, lo: 10, hi: 90 } },
+      { id: "roc63", label: "ROC(63), 252d pctile ≤10/≥90", params: { period: 63, window: 252, lo: 10, hi: 90 } },
     ],
     detect: (b, p, dir) => {
       const roc = alignToBars(b, computeROC(toPoints(b), Number(p.period)));
       const pct = rollingPercentileRank(roc, Number(p.window));
-      return detectCrossings(pct, dir === "long" ? (v) => v <= 10 : (v) => v >= 90);
+      const lo = Number(p.lo ?? 10), hi = Number(p.hi ?? 90);
+      return detectCrossings(pct, dir === "long" ? (v) => v <= lo : (v) => v >= hi);
     },
   },
   {
@@ -728,20 +731,21 @@ const technicalSignals: CatalogSignal[] = [
     requires: { ohlc: true },
     optimizerRoute: "/slow-stoch-optimizer",
     paramPresets: [
-      { id: "k14", label: "(14,3,3)", params: { k: 14, d: 3, slowing: 3 } },
-      { id: "k21", label: "(21,5,5)", params: { k: 21, d: 5, slowing: 5 } },
+      { id: "k14", label: "(14,3,3) 20/80", params: { k: 14, d: 3, slowing: 3, os: 20, ob: 80 } },
+      { id: "k21", label: "(21,5,5) 20/80", params: { k: 21, d: 5, slowing: 5, os: 20, ob: 80 } },
     ],
     detect: (b, p, dir) => {
       const bars = toBars(b);
       if (!bars) return [];
       const { k } = computeSlowStochastic(bars, Number(p.k), Number(p.d), Number(p.slowing));
       const kAligned = alignToBars(b, k);
-      // Long = %K crosses up through 20 (exits oversold); short = crosses
-      // down through 80 (exits overbought). detectCrossings fires on the
+      const os = Number(p.os ?? 20), ob = Number(p.ob ?? 80);
+      // Long = %K crosses up through the OS line (exits oversold); short =
+      // crosses down through the OB line. detectCrossings fires on the
       // false→true transition of the zone test, which is exactly the cross.
       return dir === "long"
-        ? detectCrossings(kAligned, (v) => v >= 20)
-        : detectCrossings(kAligned, (v) => v <= 80);
+        ? detectCrossings(kAligned, (v) => v >= os)
+        : detectCrossings(kAligned, (v) => v <= ob);
     },
   },
   {
@@ -1123,11 +1127,11 @@ function valuationZSignal(opts: {
     mode: "single",
     directions: opts.longOnly ? ["long"] : ["long", "short"],
     requires: { valuation: [opts.metric] },
-    paramPresets: opts.presets.map((p) => ({ id: p.id, label: p.label, params: { z: p.z } })),
+    paramPresets: opts.presets.map((p) => ({ id: p.id, label: p.label, params: { z: p.z, window: 252 } })),
     detect: (b, p, dir) => {
       const series = b.valuation?.[opts.metric];
       if (!series) return [];
-      const z = rollingZScoreN(series, 252);
+      const z = rollingZScoreN(series, Number(p.window) || 252);
       const lim = Number(p.z);
       // "Cheap" fires long, "rich" fires short.
       const cheapTest = opts.lowIsCheap ? (v: number) => v <= -lim : (v: number) => v >= lim;
@@ -1160,7 +1164,8 @@ const valuationSignals: CatalogSignal[] = [
   }),
   valuationZSignal({
     id: "val.ffo_yield_z",
-    label: "FFO yield rich vs history",
+    // lowIsCheap:false + longOnly → fires LONG when the yield is HIGH (cheap).
+    label: "FFO yield cheap vs history",
     metric: "FFO Yield FY2",
     lowIsCheap: false,
     longOnly: true,

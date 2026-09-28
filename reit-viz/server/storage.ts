@@ -95,6 +95,22 @@ sqlite.exec(`
 // query in try/catch and nothing ever created the table, so POST fabricated a
 // Date.now() id and the list always came back empty (same silent-failure class
 // as custom_charts above). Rows are shaped like the client's `preset` payload.
+// Chart annotations (ChartArea/ChartPane). The table was never created, so
+// createAnnotation silently returned a fabricated row and the list was always
+// empty — same silent-failure class as ma_optimizer_presets below.
+sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS annotations (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticker     TEXT    NOT NULL,
+    date       TEXT    NOT NULL,
+    text       TEXT    NOT NULL,
+    color      TEXT    NOT NULL DEFAULT '#f59e0b',
+    created_at TEXT    NOT NULL,
+    updated_at TEXT    NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS annotations_ticker_idx ON annotations(ticker);
+`);
+
 sqlite.exec(`
   CREATE TABLE IF NOT EXISTS ma_optimizer_presets (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -301,23 +317,36 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ── Annotations ──
+  private annotationRow(r: any): any {
+    return r ? { id: r.id, ticker: r.ticker, date: r.date, text: r.text, color: r.color, createdAt: r.created_at, updatedAt: r.updated_at } : r;
+  }
   listAnnotations(ticker?: string): any[] {
     try {
-      if (ticker) {
-        return (sqlite.prepare("SELECT * FROM annotations WHERE ticker = ? ORDER BY created_at DESC").all(ticker) as any[]);
-      }
-      return (sqlite.prepare("SELECT * FROM annotations ORDER BY created_at DESC").all() as any[]);
+      const rows = ticker
+        ? (sqlite.prepare("SELECT * FROM annotations WHERE ticker = ? ORDER BY created_at DESC").all(ticker) as any[])
+        : (sqlite.prepare("SELECT * FROM annotations ORDER BY created_at DESC").all() as any[]);
+      return rows.map((r) => this.annotationRow(r));
     } catch { return []; }
   }
   createAnnotation(annotation: any): any {
-    try {
-      return { ...annotation, id: Date.now() };
-    } catch { return annotation; }
+    const now = new Date().toISOString();
+    const info = sqlite
+      .prepare("INSERT INTO annotations (ticker, date, text, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(String(annotation.ticker), String(annotation.date), String(annotation.text), String(annotation.color ?? "#f59e0b"), annotation.createdAt ?? now, annotation.updatedAt ?? now);
+    return this.annotationRow(sqlite.prepare("SELECT * FROM annotations WHERE id = ?").get(Number(info.lastInsertRowid)));
   }
   updateAnnotation(id: number, updates: any): any | undefined {
-    try {
-      return { id, ...updates };
-    } catch { return undefined; }
+    const cur = sqlite.prepare("SELECT * FROM annotations WHERE id = ?").get(id) as any;
+    if (!cur) return undefined;
+    const next = {
+      ticker: updates?.ticker ?? cur.ticker,
+      date: updates?.date ?? cur.date,
+      text: updates?.text ?? cur.text,
+      color: updates?.color ?? cur.color,
+    };
+    sqlite.prepare("UPDATE annotations SET ticker = ?, date = ?, text = ?, color = ?, updated_at = ? WHERE id = ?")
+      .run(String(next.ticker), String(next.date), String(next.text), String(next.color), new Date().toISOString(), id);
+    return this.annotationRow(sqlite.prepare("SELECT * FROM annotations WHERE id = ?").get(id));
   }
   deleteAnnotation(id: number): boolean {
     try {

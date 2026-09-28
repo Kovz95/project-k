@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/PatternScreener-BVupFpw-.js on 2026-06-11
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { splitPairSymbol } from "@/lib/pairSymbol";
 import { useLocation } from "wouter";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
@@ -659,9 +660,11 @@ export default function PatternScreener() {
   }, [rows, filteredHits]);
 
   const handleChartNavigate = (ticker: string, hit?: ScreenerHit) => {
-    let sym = ticker;
-    if (sym.includes("/")) sym = sym.split("/")[0];
-    if (sym.startsWith("BASKET:")) { navigate("/"); return; }
+    // Pair rows anchor on leg A (shared splitter keeps basket ids intact);
+    // BASKET:<id> singles hand off through pending-symbol like any ticker
+    // (Dashboard resolves basket symbols itself).
+    const legs = ticker.includes("/") ? splitPairSymbol(ticker) : null;
+    const sym = legs ? legs[0] : ticker;
     // Seed the hit's own geometry through the shared trendline seed protocol
     // (same keys /levels uses) so Charts draws exactly what the screener found;
     // ChartPane derives the per-bar slope from the two anchor points.

@@ -85,6 +85,12 @@ app.use((req, res, next) => {
     return res.status(status).json({ message });
   });
 
+  // Unknown /api/* must never fall through to the SPA index.html (clients
+  // then choke on "Unexpected token '<'"); answer with a JSON 404 instead.
+  app.use("/api/{*path}", (req: Request, res: Response) => {
+    res.status(404).json({ error: "Not found", path: req.originalUrl });
+  });
+
   // importantly only setup vite in development and after
   // setting up all the other routes so the catch-all route
   // doesn't interfere with the other routes

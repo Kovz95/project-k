@@ -61,7 +61,6 @@ import {
   Globe,
   ChevronDown as ChevronDownIcon,
 } from "lucide-react";
-import { Link } from "wouter";
 import ClassificationFilters from "@/components/ClassificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import {
@@ -79,6 +78,9 @@ import {
 } from "@/components/ui/command";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { apiRequest } from "@/lib/queryClient";
+import { computeRvVerdictBatch } from "@/lib/rvVerdict";
+import { navigateToTicker, navigateToPairs } from "@/lib/navigateToPairs";
+import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import type { ScreenerPreset } from "@shared/schema";
 
 // ─────────────────────────────────────────────
@@ -1370,6 +1372,14 @@ export default function Screener() {
     return geo.filterByGeo(base);
   }, [allTickers, universeTickers, basketScope.members, geo.filterByGeo]);
 
+  // "Pair Combo" mode: explicit leg set → all leg combinations (shared picker,
+  // same as the optimizers). The mode previously had no render branch at all.
+  const pairCombo = usePairComboPicker(
+    scopedTickers.map((t) => t.ticker),
+    screenMode === "pairCombo",
+    "reit-viz:screener:paircombo",
+  );
+
   // ── Workspace persistence ──
   const serialize = useCallback(() => ({
     conditions,
@@ -1536,16 +1546,23 @@ export default function Screener() {
         const prevWarn = warnSource;
         try {
           setWarnSource((w) => (w ? `${w} · Computing RV verdicts...` : "Computing RV verdicts..."));
-          const res = await apiRequest("POST", "/api/rv-verdict-batch", {
-            tickers: matchedResults.map((r) => r.ticker),
-            dimension: rvDimension,
-            valMetric: rvValMetric,
-            growthMetric: rvGrowthMetric,
-            band: rvBand,
-          });
-          const json = await res.json();
+          // Client-side: same peer-relative math as the P/D Screener
+          // (`/api/rv-verdict-batch` is a server stub that returns []).
+          const metaByTicker = new Map(scopedTickers.map((t) => [t.ticker, t]));
+          const rvRows = await computeRvVerdictBatch(
+            matchedResults.map((r) => ({ ticker: r.ticker, peerClass: String((metaByTicker.get(r.ticker) as any)?.[rvDimension] ?? "") })),
+            rvDimension,
+            rvValMetric,
+            rvGrowthMetric,
+            rvBand,
+            {
+              concurrency: 4,
+              isCancelled: () => abortRef.current,
+              onProgress: (done, total) => setScanProgress({ done, total }),
+            },
+          );
           const rvMap = new Map<string, RvVerdict>();
-          for (const v of json.data || []) rvMap.set(v.ticker, v);
+          for (const v of rvRows) rvMap.set(v.ticker, v);
           const wantedLabel =
             rvFilter === "attractive" ? "Attractive" : rvFilter === "expensive" ? "Expensive" : "Neutral";
           finalResults = matchedResults
@@ -1594,8 +1611,13 @@ export default function Screener() {
     setPairsScanProgress("Computing pairs...");
 
     try {
-      const tickerList = scopedTickers.map(t => t.ticker);
-      const totalPairs = (tickerList.length * (tickerList.length - 1)) / 2;
+      const comboMode = screenMode === "pairCombo";
+      const comboPairs = comboMode ? pairCombo.pairs : [];
+      if (comboMode && comboPairs.length === 0) throw new Error("Pair Combo: add at least two legs (or a pair) first");
+      const tickerList = comboMode
+        ? Array.from(new Set(comboPairs.flatMap((p) => [p.tickerA.toUpperCase(), p.tickerB.toUpperCase()])))
+        : scopedTickers.map(t => t.ticker);
+      const totalPairs = comboMode ? comboPairs.length : (tickerList.length * (tickerList.length - 1)) / 2;
       setPairsScanProgress(`Analyzing ${totalPairs} pairs across ${tickerList.length} tickers...`);
 
       const resp = await apiRequest("POST", "/api/pairs-screen", {
@@ -1611,6 +1633,10 @@ export default function Screener() {
 
       // Apply filters
       let filtered = data.results || [];
+      if (comboMode) {
+        const want = new Set(comboPairs.map((p) => `${p.tickerA.toUpperCase()}/${p.tickerB.toUpperCase()}`));
+        filtered = filtered.filter((r: any) => want.has(`${String(r.tickerA).toUpperCase()}/${String(r.tickerB).toUpperCase()}`) || want.has(`${String(r.tickerB).toUpperCase()}/${String(r.tickerA).toUpperCase()}`));
+      }
       if (pairsMinCorr > 0) {
         filtered = filtered.filter((r: any) => Math.abs(r.correlation) >= pairsMinCorr);
       }
@@ -2408,14 +2434,15 @@ export default function Screener() {
                           >
                             {/* Ticker */}
                             <td className="px-2 py-1.5 whitespace-nowrap">
-                              <Link href="/">
-                                <span
-                                  className="font-mono font-semibold text-primary hover:underline cursor-pointer"
-                                  data-testid={`link-ticker-${row.ticker}`}
-                                >
-                                  {row.ticker}
-                                </span>
-                              </Link>
+                              <span
+                                role="link"
+                                className="font-mono font-semibold text-primary hover:underline cursor-pointer"
+                                data-testid={`link-ticker-${row.ticker}`}
+                                title="Open in Charts"
+                                onClick={(e) => { e.stopPropagation(); navigateToTicker(row.ticker); }}
+                              >
+                                {row.ticker}
+                              </span>
                             </td>
 
                             {/* Name */}
@@ -2524,8 +2551,16 @@ export default function Screener() {
       )}
 
       {/* ═══════════════ PAIRS MODE ═══════════════ */}
-      {screenMode === "pairs" && (
+      {(screenMode === "pairs" || screenMode === "pairCombo") && (
         <>
+          {screenMode === "pairCombo" && (
+            <div className="px-3 pt-2 pb-2 border-b border-border shrink-0 bg-muted/5" data-testid="screener-paircombo">
+              <div className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider mb-1">
+                Pair legs · {pairCombo.pairs.length} pair{pairCombo.pairs.length === 1 ? "" : "s"}{pairCombo.capped ? " (capped)" : ""}
+              </div>
+              {pairCombo.ui}
+            </div>
+          )}
           {/* ── Pairs Controls ── */}
           <div className="px-3 pt-2 pb-2 border-b border-border shrink-0 bg-muted/5">
             {/* Row 1: Metrics + Z-Window */}
@@ -2756,10 +2791,12 @@ export default function Screener() {
                           return (
                             <tr
                               key={`${row.tickerA}-${row.tickerB}`}
-                              className={`border-b border-border/30 hover:bg-muted/20 transition-colors ${
+                              className={`border-b border-border/30 hover:bg-muted/20 transition-colors cursor-pointer ${
                                 i % 2 === 0 ? "" : "bg-muted/5"
                               }`}
                               data-testid={`row-pair-${row.tickerA}-${row.tickerB}`}
+                              title="Open in Pairs"
+                              onClick={() => navigateToPairs(String(row.tickerA).toUpperCase(), String(row.tickerB).toUpperCase())}
                             >
                               <td className="px-1.5 py-1.5 whitespace-nowrap">
                                 <span className="font-mono font-semibold text-primary">{row.tickerA}</span>

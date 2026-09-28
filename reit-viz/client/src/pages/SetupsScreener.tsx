@@ -2,7 +2,6 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useLocation } from "wouter";
 import { useBaskets } from "@/lib/baskets";
-import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import ClassificationFilters, {
   emptyClassFilters,
@@ -21,6 +20,7 @@ import {
   algoMeta,
   algoKeys,
   featureMeta,
+  timeFeatureMeta,
   featureKeys,
   computeFeatures,
   computeTimeDim,
@@ -181,13 +181,16 @@ async function analyzeOneTicker(params: {
     const hasBench = benchAligned.some(v => Number.isFinite(v));
 
     const isDisabled = (key: string): boolean => {
-      const def = (computeFeatures as unknown as Record<string, { requiresVolume?: boolean; requiresBench?: boolean }>)[key]
-        ?? (featureMeta as Record<string, { requiresVolume?: boolean; requiresBench?: boolean }>)[key];
+      const def = (featureMeta as Record<string, { requiresVolume?: boolean; requiresBench?: boolean }>)[key];
       return !!(!def || (def.requiresVolume && !hasVolume) || (def.requiresBench && !hasBench));
     };
 
     const validFeatureKeys: string[] = (featureKeys as string[]).filter(k => params.enabled.has(k) && !isDisabled(k));
-    const validTimeDimKeys: string[] = Object.keys(featureMeta as object).filter(k => params.enabled.has(k));
+    // Time-dimension keys (dowSin/…/moyCos) live in timeFeatureMeta, NOT
+    // featureMeta. Building this list from featureMeta re-listed every enabled
+    // technical feature here, and the NaN time-dim lookup below then
+    // overwrote its z-series → "today z has NaN" → every ticker skipped.
+    const validTimeDimKeys: string[] = Object.keys(timeFeatureMeta as object).filter(k => params.enabled.has(k));
 
     if (validFeatureKeys.length + validTimeDimKeys.length === 0) {
       result.status = "skipped"; result.errorMsg = "no valid features"; return result;
@@ -647,7 +650,7 @@ export default function SetupsScreener() {
 
   const sortHeader = (col: string, label: string, align: "left" | "right" = "right") => (
     <th onClick={() => { if (sortCol === col) setSortDir(sortDir === "asc" ? "desc" : "asc"); else { setSortCol(col); setSortDir(col === "ticker" ? "asc" : "desc"); } }}
-      className={`font-normal py-1 px-2 cursor-pointer hover:text-foreground select-none text-${align}`}>
+      className={`font-normal py-1 px-2 cursor-pointer hover:text-foreground select-none ${align === "right" ? "text-right" : "text-left"}`}>
       {label}
       {sortCol === col ? (sortDir === "asc" ? <SortAsc className="inline w-3 h-3 ml-0.5" /> : <SortDesc className="inline w-3 h-3 ml-0.5" />) : null}
     </th>

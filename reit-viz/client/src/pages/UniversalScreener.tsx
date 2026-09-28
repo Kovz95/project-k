@@ -9,6 +9,8 @@
 // lib/universalSweep; signal definitions live in lib/universalSignalCatalog.
 
 import { useState, useEffect, useRef, useMemo, useCallback, Fragment } from "react";
+import { splitPairSymbol } from "@/lib/pairSymbol";
+import { API_BASE } from "@/lib/queryClient";
 import { useLocation } from "wouter";
 import { useBaskets } from "@/lib/baskets";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
@@ -312,7 +314,7 @@ export default function UniversalScreener() {
 
   /** Resolve the pair list from the server cointegration screen (Run time). */
   const resolveCointegratedPairs = useCallback(async (): Promise<[string, string][]> => {
-    const resp = await fetch("/api/pairs-screen", {
+    const resp = await fetch(`${API_BASE}/api/pairs-screen`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ tickers: universeTickers }),
@@ -637,6 +639,25 @@ export default function UniversalScreener() {
   const earnings = useEarningsNow(rows.length > 0);
 
   const openOnChart = (r: QualifiedSetup) => {
+    if (r.mode === "pair") {
+      // Same dual-write as MTF Setups / Event Lab: Dashboard drains
+      // reit-viz:pair-to-charts on mount and builds ONE A/B RELVAL pane;
+      // the signal markers are keyed to leg A (the pane anchor).
+      const legs = splitPairSymbol(r.subject);
+      if (!legs) return;
+      const [a, b] = legs;
+      const payload = {
+        ticker: a,
+        label: `Pair ${a}/${b} · ${r.signalLabel} ${r.paramsLabel} (${r.direction})`,
+        signals: r.recentSignalDates.map((date) => ({ ticker: a, date, direction: r.direction === "long" ? "up" : "down", label: r.signalLabel })),
+      };
+      try {
+        sessionStorage.setItem("reit-viz:pair-to-charts", JSON.stringify({ tickerA: a, tickerB: b, metric: "close" }));
+        sessionStorage.setItem(`reit-viz:chart-signals:${a.toUpperCase()}`, JSON.stringify(payload));
+      } catch {}
+      window.location.hash = "#/";
+      return;
+    }
     if (r.mode === "single") {
       emitChartSignals({
         ticker: r.subject,
@@ -843,8 +864,10 @@ export default function UniversalScreener() {
               <div className="absolute left-0 top-full mt-1 z-30 bg-card border border-border rounded shadow-lg p-2 w-[340px] max-h-[380px] overflow-auto text-[11px]" data-testid="uhs-signals-popover">
                 <div className="flex items-center justify-between mb-1">
                   <span className="font-bold text-[10px] uppercase tracking-wider text-muted-foreground">Signals in sweep</span>
+                  {/* [] means "use defaultEnabledSignalIds()" (resolvedSettings) —
+                      this is the intended reset, not a no-op. */}
                   <button type="button" className="text-[10px] text-muted-foreground hover:text-foreground"
-                    onClick={() => set("enabledSignalIds", [])}>
+                    onClick={() => set("enabledSignalIds", [])} data-testid="uhs-signals-reset">
                     Reset to defaults
                   </button>
                 </div>
@@ -1110,8 +1133,8 @@ export default function UniversalScreener() {
                         )}
                       </td>
                       <td className="text-right py-0.5 pr-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                        {r.mode === "single" && (
-                          <button type="button" onClick={() => openOnChart(r)} title="Show signals on Charts"
+                        {(r.mode === "single" || (r.mode === "pair" && splitPairSymbol(r.subject))) && (
+                          <button type="button" onClick={() => openOnChart(r)} title={r.mode === "pair" ? "Show pair signals on Charts (A/B ratio pane)" : "Show signals on Charts"}
                             className="text-muted-foreground hover:text-primary p-0.5" data-testid={`uhs-chart-${r.key}`}>
                             <LineChart className="w-3.5 h-3.5" />
                           </button>

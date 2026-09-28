@@ -743,7 +743,7 @@ function AppShell() {
               <Route path="/premium-discount" component={PremiumDiscount} />
               {/* P/D Screener lives inside the Screeners hub (same component);
                   the old standalone route aliases there. */}
-              <Route path="/pd-screener" component={AllScreeners} />
+              <Route path="/pd-screener">{() => <AllScreeners initialKeys={["pd"]} />}</Route>
               <Route path="/distributions" component={Distributions} />
               <Route path="/val-rerate" component={ValuationRerateResidence} />
               {/* Old Residence bookmarks land on the merged page */}

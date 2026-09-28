@@ -16,6 +16,7 @@
 // the Charts page as day markers regardless of frequency.
 
 import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
+import { splitPairSymbol as splitPairShared } from "@/lib/pairSymbol";
 import { fetchDailyAnySymbol, ratioOhlc, isMonthComplete, type DailySeriesInput } from "@/lib/mtfData";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { dateOfTimestamp } from "@/lib/chartFrequency";
@@ -82,9 +83,14 @@ export function isPairSymbol(symbol: string): boolean {
   return symbol.includes("/");
 }
 
+/** {a,b}-shaped wrapper over the shared splitter (lib/pairSymbol) so both
+ *  agree on basket legs ("BASKET:x y/Z") and rejection rules. */
 export function splitPairSymbol(symbol: string): { a: string; b: string } | null {
-  const [a, b] = symbol.split("/").map((s) => s.trim().toUpperCase());
-  return a && b && a !== b ? { a, b } : null;
+  const legs = splitPairShared(symbol.trim());
+  if (!legs) return null;
+  const up = (s: string) => (s.toUpperCase().startsWith("BASKET:") ? s : s.toUpperCase());
+  const a = up(legs[0]), b = up(legs[1]);
+  return a !== b ? { a, b } : null;
 }
 
 /** Aligned A/B ratio daily arrays (adjusted closes; H/L are the o/c/h-ratio

@@ -33,13 +33,16 @@ const REGISTRY: ScreenerDef[] = [
 
 const REG_BY_KEY = new Map(REGISTRY.map((s) => [s.key, s]));
 
-export default function AllScreeners() {
-  const [selected, setSelected] = useState<string[]>([]);
+// `params` keeps the props structurally compatible with wouter's Route component prop.
+export default function AllScreeners({ initialKeys }: { initialKeys?: string[]; params?: unknown } = {}) {
+  // Alias routes (/pd-screener) preselect a section; the workspace hydrate
+  // below only ADDS to it so a saved selection is not lost.
+  const [selected, setSelected] = useState<string[]>(() => (initialKeys ?? []).filter((k) => REG_BY_KEY.has(k)));
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
   const serialize = useCallback(() => ({ selected, collapsed }), [selected, collapsed]);
   const hydrate = useCallback((s: any) => {
-    if (Array.isArray(s?.selected)) setSelected(s.selected.filter((k: string) => REG_BY_KEY.has(k)));
+    if (Array.isArray(s?.selected)) setSelected((prev) => Array.from(new Set([...prev, ...s.selected.filter((k: string) => REG_BY_KEY.has(k))])));
     if (s?.collapsed && typeof s.collapsed === "object") setCollapsed(s.collapsed);
   }, []);
   useWorkspaceState("all-screeners", serialize, hydrate);

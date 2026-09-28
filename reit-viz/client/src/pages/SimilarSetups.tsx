@@ -1312,7 +1312,10 @@ export default function SimilarSetups() {
   // Single ticker
   const initialTicker = (() => {
     try {
-      const p = new URLSearchParams(window.location.search).get("ticker");
+      // Hash router: "#/similar-setups?ticker=X" keeps the query inside the
+      // hash, so window.location.search is empty — read both.
+      const hashQ = window.location.hash.includes("?") ? window.location.hash.slice(window.location.hash.indexOf("?") + 1) : "";
+      const p = new URLSearchParams(window.location.search).get("ticker") ?? new URLSearchParams(hashQ).get("ticker");
       return p ? p.toUpperCase() : "";
     } catch {
       return "";

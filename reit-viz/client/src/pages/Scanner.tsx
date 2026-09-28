@@ -17,6 +17,7 @@ import { PagePresets } from "@/components/PagePresets";
 import { Input } from "@/components/ui/input";
 import { X, Loader2, Database, ArrowDown, ArrowUp, BarChart3, Zap } from "lucide-react";
 import { Play } from "@/lib/icons";
+import { navigateToTicker, navigateToPairs } from "@/lib/navigateToPairs";
 import {
   signalLabel as pairSignalLabel,
   signalValueFormat as pairSignalValueFormat,
@@ -614,7 +615,7 @@ type SortState = { key: string; dir: -1 | 1 };
 function SortableHeader({ k, label, align = "left", sort, setSort }: { k: string; label: string; align?: string; sort: SortState; setSort: (s: SortState) => void }) {
   const active = sort.key === k;
   return (
-    <th className={`px-2 py-1.5 cursor-pointer hover:bg-card/60 select-none text-${align}`}
+    <th className={`px-2 py-1.5 cursor-pointer hover:bg-card/60 select-none ${align === "right" ? "text-right" : "text-left"}`}
       onClick={() => setSort({ key: k, dir: active && sort.dir === -1 ? 1 : -1 })}>
       <span className="inline-flex items-center gap-1">
         {label}{active && (sort.dir === -1 ? <ArrowDown className="w-3 h-3" /> : <ArrowUp className="w-3 h-3" />)}
@@ -647,7 +648,10 @@ function SinglesTable({ rows, sort, setSort, onDrill }: { rows: SingleResult[]; 
       <tbody>
         {rows.map(t => (
           <tr key={t.ticker} className="border-t border-border/20 hover:bg-card/40 cursor-pointer" onClick={() => onDrill(t.ticker)} data-testid={`singles-row-${t.ticker}`}>
-            <td className="px-2 py-1 font-semibold text-foreground">{t.ticker}</td>
+            <td className="px-2 py-1 font-semibold text-foreground">
+              <button type="button" className="hover:text-primary hover:underline" title="Open in Charts" data-testid={`singles-chart-${t.ticker}`}
+                onClick={(e) => { e.stopPropagation(); navigateToTicker(t.ticker.toUpperCase()); }}>{t.ticker}</button>
+            </td>
             <td className="px-2 py-1 text-foreground/70 truncate max-w-[120px]" title={t.classification}>{t.classification}</td>
             <td className="px-2 py-1 text-right">${t.currentPrice.toFixed(2)}</td>
             <td className="px-2 py-1 text-foreground/80">
@@ -698,7 +702,10 @@ function PairsTable({ rows, sort, setSort, onDrill }: { rows: PairResult[]; sort
       <tbody>
         {rows.map(t => (
           <tr key={`${t.tickerA}_${t.tickerB}`} className="border-t border-border/20 hover:bg-card/40 cursor-pointer" onClick={() => onDrill(t.tickerA, t.tickerB)} data-testid={`pairs-row-${t.tickerA}-${t.tickerB}`}>
-            <td className="px-2 py-1 font-semibold text-foreground">{t.tickerA}</td>
+            <td className="px-2 py-1 font-semibold text-foreground">
+              <button type="button" className="hover:text-primary hover:underline" title="Open pair in Pairs" data-testid={`pairs-open-${t.tickerA}-${t.tickerB}`}
+                onClick={(e) => { e.stopPropagation(); navigateToPairs(t.tickerA.toUpperCase(), t.tickerB.toUpperCase()); }}>{t.tickerA}</button>
+            </td>
             <td className="px-2 py-1 font-semibold text-foreground">{t.tickerB}</td>
             <td className="px-2 py-1 text-right text-foreground/70">{isFinite(t.ratio) ? t.ratio.toFixed(4) : "—"}</td>
             <td className="px-2 py-1 text-foreground/80">
