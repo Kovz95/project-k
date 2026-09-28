@@ -5,14 +5,16 @@ across a bank of monitors, Bloomberg-Launchpad style: 8 charts per window,
 ~8 windows, every window either a browser tab or a chrome-less pop-out placed
 on a specific monitor, all driven from one definition that can be edited live.
 
-Status: PHASE 4 BUILT + headless-verified 2026-09-28 (§14 — the plan is fully
+Status: ALL PHASES DEPLOYED 2026-09-28 (Phase 4 = 818764a, prod-verified 11/11; §14 — the plan is fully
 built; Phase 3 deployed as e4d59e7 prod-verified 14/14 §13; Phase 2 as
 c428bd1 19/19 §12; Phase 1 as 49abf1d 16/16 §11).
 Routes `/walls` (index/mini-builder) and `/wall/:wallId/:page` (+ `?kiosk=1`
 in the real query string). Files: `lib/walls.ts`, `lib/wallData.ts`,
 `lib/kiosk.ts`, `pages/WallPage.tsx`, `pages/Walls.tsx`; edits in `App.tsx`,
-`GridLayoutPicker.tsx` (4x2/2x4), `ChartPane.tsx` (observer leak). The
-Window-Management spike (§10.1) still needs the user's real Chrome + monitors.
+`GridLayoutPicker.tsx` (4x2/2x4), `ChartPane.tsx` (observer leak).
+**Multi-monitor placement confirmed by the user on their desk (2026-09-28):**
+one click on "Open all" opened all 8 windows and each landed on the intended
+monitor — nothing in the plan is unverified.
 
 Working name: **"Chart Wall"**, routes `/walls` (index/builder) and
 `/wall/:wallId/:page` (one window's worth of tiles). Nav group: **Charts**
@@ -358,7 +360,11 @@ memory via `mem.ps1` (working set of the probe's own Chrome by user-data-dir
 tag). All numbers are the **dev build** (unminified, HMR) — production will
 be somewhat lower on the fixed cost.
 
-### 10.1 Window Management (needs the user's Chrome — NOT yet run)
+### 10.1 Window Management — CONFIRMED on the user's desk (2026-09-28)
+Outcome: with the `window-management` permission granted, a single click on
+the launcher's "Open all" opened all 8 pop-ups and each landed on the right
+monitor (round-robin placement + per-page screen select). The standalone
+spike page below was therefore not needed; kept for future diagnosis.
 Standalone page: scratchpad `wall-spike/window-mgmt.html`, served at
 `http://localhost:5175/` (`node serve.mjs`). Steps on the page: (1) request
 `window-management` permission + list screens; (2) one click → N pop-ups
