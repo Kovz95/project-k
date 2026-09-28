@@ -462,12 +462,23 @@ if (ONLY.includes('P')) {
   const noDir = atlRows.filter((r) => !/(^|\|)(L|S|long|short)(\||$)/i.test(r.join('|')));
   check(noDir.length === 0, 'P-6 rows carry a direction (L/S)', noDir.slice(0, 2).map((r) => r.join('|').slice(0, 120)).join(' ;; '));
   check(await count('atl-row-overlay-') > 0, 'P-6 rows expose the overlay-on-Charts button');
+  // Sweep mode: the n-list input only exists once the "Sweep mode" checkbox (id/testid atl-sweep) is on.
+  const sweepBox = (await has('atl-sweep')) ? sel('atl-sweep') : '#atl-sweep';
+  await setCheckbox('atl-sweep', true).catch(async () => { try { await page.click(sweepBox); } catch {} });
+  await settle(300);
   if (await has('atl-n-list')) {
     await setControl('atl-n-list', '5,10'); await settle(300);
     await click('atl-run'); await tryWait(async () => (await has('atl-stop')), 4000, 'run'); await waitUntil(async () => !(await has('atl-stop')), 180000, 'atl n-list run'); await settle(600);
-    const rows2 = await page.$$eval('table tbody tr', (els) => els.length);
-    check(rows2 > atlRows.length, 'P-6 n-list "5,10" yields more rows than n=5 alone', `${atlRows.length} → ${rows2}`);
-  } else log('P-6 note: atl-n-list not visible (sweep mode off) — skipped');
+    const hdrs = await page.$$eval('table thead th', (els) => els.map((e) => e.innerText.trim().toLowerCase()));
+    const nIdx = hdrs.findIndex((h) => h === 'n');
+    const rows2 = await page.$$eval('table tbody tr', (els) => els.map((e) => [...e.querySelectorAll('td')].map((td) => td.innerText.trim())).filter((c) => c.length >= 6));
+    const nSet = new Set(rows2.map((r) => (nIdx >= 0 ? r[nIdx] : '?')));
+    check(rows2.length > atlRows.length, 'P-6 sweep "5,10" yields more rows than n=5 alone', `${atlRows.length} → ${rows2.length}`);
+    check(nSet.has('5') && nSet.has('10') && nSet.size === 2, 'P-6 sweep rows carry exactly the swept n values {5,10}', `n column: ${[...nSet].join(',')}`);
+    const n5 = rows2.filter((r) => r[nIdx] === '5').length;
+    check(n5 === atlRows.length, 'P-6 the n=5 subset of the sweep equals the single-n run', `${n5} vs ${atlRows.length}`);
+    await setCheckbox('atl-sweep', false).catch(() => {});
+  } else check(false, 'P-6 atl-n-list appears once sweep mode is on');
   check(errsSince(m6).length === 0, 'P-6 no page errors', errsSince(m6).join(' || '));
 
   phase = 'P-7';

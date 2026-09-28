@@ -803,6 +803,7 @@ export default function AutoTrendlineBacktest() {
               <input
                 type="checkbox"
                 id="atl-sweep"
+                data-testid="atl-sweep"
                 checked={sweepMode}
                 onChange={(e) => setSweepMode(e.target.checked)}
                 className="h-3 w-3"
