@@ -1,7 +1,7 @@
 import { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { pairAnchor } from "@/lib/pairSymbol";
 import { getTickerEvents, getMacroEventDates, MACRO_EVENT_TYPES, getMetricSeries } from "@/lib/dataService";
-import { getChartSignals, onChartSignals } from "@/lib/chartBridge";
+import { getChartSignals, onChartSignals, clearChartSignals } from "@/lib/chartBridge";
 import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
 import {
   downsampleSeries,
@@ -2639,6 +2639,25 @@ export default function ChartArea({
           </Button>
         )}
 
+        {/* Chart-signal markers handed off from screeners/optimizers persist per ticker for
+            the session (P2: clearChartSignals had no caller) — give them a dismiss. */}
+        {bridgeSignals.length > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 text-[11px] text-muted-foreground hover:text-foreground px-2"
+            onClick={() => {
+              const tkr = activeTicker || "";
+              try { clearChartSignals(tkr); const a = pairAnchor(tkr); if (a && a !== tkr) clearChartSignals(a); } catch {}
+              setBridgeSignals([]);
+            }}
+            title={`Remove the ${bridgeSignals.length} signal marker${bridgeSignals.length === 1 ? "" : "s"} pinned on this chart`}
+            data-testid="clear-chart-signals"
+          >
+            <Trash2 className="w-3 h-3 mr-1" />
+            Signals ({bridgeSignals.length})
+          </Button>
+        )}
         {/* Clear seeded S/R levels & trendlines for the active ticker */}
         <Button
           variant="ghost"

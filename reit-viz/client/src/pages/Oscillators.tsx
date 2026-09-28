@@ -85,7 +85,11 @@ const je = FORWARD_HORIZONS;
 const ur = RANK_BY_OPTIONS;
 const go = DATE_PRESETS;
 const bo = createDateRangeFromPreset;
-const cr = TARGET_RETURN_OPTIONS;
+// forwardReturns.TARGET_RETURN_OPTIONS is a plain number list; the Target <select>
+// reads {value,label} — it rendered seven blank options (O13). Normalize here.
+const cr = (TARGET_RETURN_OPTIONS as unknown as Array<number | { value: number; label: string }>).map((v) =>
+  typeof v === "number" ? { value: v, label: `${Math.round(v * 1000) / 10}%` } : v,
+);
 const dr = RETURN_BAND_PRESETS;
 const xo = getDates;
 const nr = getDates as any;

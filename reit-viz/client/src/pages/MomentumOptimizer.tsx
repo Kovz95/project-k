@@ -838,14 +838,14 @@ export default function MomentumOptimizer() {
           </div>
           <DateInput
             data-testid="mom-date-start"
-            value={(dateRange as any).start}
+            value={(dateRange as any).start ?? ""}
             onChange={v => { setDatePreset("custom"); setDateRange({ ...(dateRange as any), start: v }); }}
             className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5"
           />
           <span className="text-[10px] font-mono text-muted-foreground">→</span>
           <DateInput
             data-testid="mom-date-end"
-            value={(dateRange as any).end}
+            value={(dateRange as any).end ?? ""}
             onChange={v => { setDatePreset("custom"); setDateRange({ ...(dateRange as any), end: v }); }}
             className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5"
           />
