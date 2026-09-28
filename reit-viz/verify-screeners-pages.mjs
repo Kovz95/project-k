@@ -7,6 +7,9 @@
 //   QOL_BASE=http://localhost:5199 node verify-screeners-pages.mjs                 (default)
 //   ONLY=HUB,STOCK,UNI,SCAN,SETUPS,PD,RANKER node verify-screeners-pages.mjs       (subset)
 //   QOL_BASE=https://45.63.20.126 NODE_TLS_REJECT_UNAUTHORIZED=0 node verify-screeners-pages.mjs   (prod)
+// KIOSK: every navigation carries ?kiosk=1 (real query string, survives hash routing) so App
+// never mounts AutoSaveManager — a fresh headless profile otherwise CREATES a new __autosave__
+// workspace row on prod (leaked once on 2026-09-28 despite the network-level block).
 import { createRequire } from 'module';
 const require = createRequire('C:/Users/NickK/AppData/Roaming/npm/node_modules/');
 const puppeteer = require('puppeteer-core');
@@ -48,7 +51,7 @@ async function fresh(route, clearStorage = true) {
   const cdp = await page.target().createCDPSession();
   await cdp.send('Network.enable');
   await cdp.send('Network.setBlockedURLs', { urls: ['*api/prefs*', '*api/kv*', '*api/workspaces*', '*api/custom-charts*', '*api/classification-overrides*'] });
-  await page.goto(`${BASE}/#/${route}`, { waitUntil: 'networkidle2', timeout: 90000 });
+  await page.goto(`${BASE}/?kiosk=1#/${route}`, { waitUntil: 'networkidle2', timeout: 90000 });
   if (clearStorage) { await page.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} }); await page.reload({ waitUntil: 'networkidle2', timeout: 90000 }); }
   await settle(800);
   return page;
@@ -56,7 +59,7 @@ async function fresh(route, clearStorage = true) {
 // Same-tab route change that remounts the target (Dashboard drains its hand-off keys on MOUNT).
 async function gotoRoute(route) {
   await page.goto('about:blank');
-  await page.goto(`${BASE}/#/${route}`, { waitUntil: 'networkidle2', timeout: 90000 });
+  await page.goto(`${BASE}/?kiosk=1#/${route}`, { waitUntil: 'networkidle2', timeout: 90000 });
   await settle(1000);
 }
 const has = async (t) => (await page.$(sel(t))) != null;

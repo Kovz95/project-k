@@ -12,7 +12,7 @@ Status legend: ☐ not started · ◐ in progress · ☑ done · ✗ won't fix /
 | Phase | Status | Notes |
 |---|---|---|
 | Inventory (3 parallel sweeps: hub+pages, engines+catalog, hand-offs+server) | ☑ | §1 |
-| Phase 0 — engine probes + mechanical fixes | ☑ | `verify-screeners-engines.mts` 20/20; commits below |
+| Phase 0 — engine probes + mechanical fixes | ☑ | `verify-screeners-engines.mts` 26/26; bfdfe2e |
 | Phase 1 — hub + Stock/Universal/Scanner/Setups/P-D screener suites (dev) | ☑ | `verify-screeners-pages.mjs` |
 | Phase 2 — hand-off suite (dev) | ☑ | `verify-screeners-handoffs.mjs` |
 | Phase 3 — deploy + prod runs + prefs diff | ☑ | see §5 scoreboard |
@@ -125,10 +125,10 @@ created). Unknown `/api/*` fall through to the SPA `index.html` with 200.
 
 | Suite | Dev | Prod |
 |---|---|---|
-| `verify-screeners-engines.mts` | 20/20 | n/a |
-| `verify-screeners-pages.mjs` | see commit log | see commit log |
-| `verify-screeners-handoffs.mjs` | see commit log | see commit log |
+| `verify-screeners-engines.mts` | 26/26 | n/a |
+| `verify-screeners-pages.mjs` | 87/87 | 87/87 (bundle `index-BAvelmR-`) |
+| `verify-screeners-handoffs.mjs` | 28/28 | 28/28 (SH-4 JSON 404 asserted on prod) |
 
-Prod prefs: snapshot before/after each prod run; must be byte-identical.
+Prod state (prefs/kv walls/workspaces/screener-presets/custom-charts/ranking-templates/baskets/annotations/overrides): snapshot before/after each prod run; must be byte-identical. 2026-09-28 prod run: identical EXCEPT one new `__autosave__` workspace row (1 KB of default Charts indicator styles) created by a fresh headless profile — `AutoSaveManager` POSTs a NEW row when its GET is blocked and no id is known; deleted via `/api/workspaces/22/delete`. Suites now navigate with `?kiosk=1`, which never mounts `AutoSaveManager`.
 Throwaway baskets: created via `POST /api/baskets`, deleted via
 `/api/baskets/<id>/delete` at the end of every run.

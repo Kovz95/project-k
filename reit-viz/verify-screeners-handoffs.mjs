@@ -7,6 +7,9 @@
 //   QOL_BASE=http://localhost:5199 node verify-screeners-handoffs.mjs                 (default)
 //   ONLY=SH-1,SH-2,SH-3,SH-4 node verify-screeners-handoffs.mjs                       (subset)
 //   NODE_TLS_REJECT_UNAUTHORIZED=0 QOL_BASE=https://45.63.20.126 QOL_API=https://45.63.20.126 node verify-screeners-handoffs.mjs
+// KIOSK: every navigation carries ?kiosk=1 (real query string, survives hash routing) so App
+// never mounts AutoSaveManager — a fresh headless profile otherwise CREATES a new __autosave__
+// workspace row on prod (leaked once on 2026-09-28 despite the network-level block).
 import { createRequire } from 'module';
 const require = createRequire('C:/Users/NickK/AppData/Roaming/npm/node_modules/');
 const puppeteer = require('puppeteer-core');
@@ -80,7 +83,7 @@ async function clickTab(re) {
 }
 async function gotoRoute(route) {
   await page.goto('about:blank');
-  await page.goto(`${BASE}/#${route}`, { waitUntil: 'networkidle2', timeout: NAV_MS });
+  await page.goto(`${BASE}/?kiosk=1#${route}`, { waitUntil: 'networkidle2', timeout: NAV_MS });
   await settle(1000);
 }
 const bodyText = () => page.evaluate(() => document.body.innerText);
@@ -143,7 +146,7 @@ async function ensureBasket() {
 try {
   // ═══ SH-4 unknown /api/* → JSON 404 (S10) ═══
   await section('SH-4', async () => {
-    await page.goto(`${BASE}/#/`, { waitUntil: 'domcontentloaded', timeout: NAV_MS });
+    await page.goto(`${BASE}/?kiosk=1#/`, { waitUntil: 'domcontentloaded', timeout: NAV_MS });
     const r = await page.evaluate(async () => { const res = await fetch('/api/nope-404-probe'); const ct = res.headers.get('content-type') || ''; const body = await res.text(); return { status: res.status, ct, body: body.slice(0, 120) }; });
     const isJson404 = r.status === 404 && /json/.test(r.ct) && /Not found/.test(r.body);
     if (IS_DEV && !isJson404) skip('SH-4 unknown /api/* → JSON 404', `dev proxy (Docker :5001 runs the pre-fix server) returned ${r.status} ${r.ct.split(';')[0]} — verify on prod`);
@@ -170,7 +173,7 @@ try {
     check(gotP, 'SH-3 Liquidity Capacity pairs table rendered (basket scope)', (await bodyText()).match(/\d+ pairs · \d+ groups?/)?.[0] ?? '');
     if (gotP) {
       const pr = await pairTid();
-      const m = pr.txt.match(/([A-Za-z][A-Za-z0-9.\-]{0,9})\s*\/\s*([A-Za-z][A-Za-z0-9.\-]{0,9})/);
+      const m = pr.txt.match(/([A-Z][A-Z0-9.\-]{0,9})\s*\/\s*([A-Z][A-Z0-9.\-]{0,9})(?![A-Z0-9])/);
       check(!!m, 'SH-3 a pair row names its legs', pr.txt);
       if (m) { await page.click(sel(pr.tid)); await expectPairsPage(m[1].toUpperCase(), m[2].toUpperCase(), 'SH-3 LiqCap pair row'); }
     }
