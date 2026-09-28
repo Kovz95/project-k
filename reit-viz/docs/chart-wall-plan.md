@@ -568,6 +568,30 @@ checks).
   wall page header grid icon, `wallOverviewUrl()`.
 - Data loads 6 tickers at a time through the slim route cache.
 
+## 16 · Per-tile metric overrides (2026-09-28, post-plan enhancement)
+
+A wall stays on its template metric, but any single name can show another
+(a name without FFO → P/AFFO FY2, EV/EBITDA, …) and/or its own close
+overlay. Verified headless (`scratchpad/wall-spike/verify-wall6.mjs`, 13
+checks; editor + overview suites still 18/18, 14/14).
+
+- `Wall.tileOverrides?: Record<ticker, { metrics?, overlayClose? }>` —
+  keyed by TICKER so it follows the name across pages, sorts and slot
+  moves. `effectiveTileTemplate(wall, tk)` merges it over `template`;
+  `setTileOverride(wall, tk, o | null)` normalizes (empty → removed).
+- Wall page: tile menu → "Metric for this tile…" opens a picker (grouped
+  select, "+ close overlay", "Use wall default"); the tile header shows an
+  amber metric badge while overridden. The data effect keys on the page's
+  overrides, so a change re-loads only that page and only the changed
+  tile hits the network (the rest are cache hits).
+- Wall card: "tile overrides" row — chips (ticker · metric · ± close · ×)
+  plus a ticker + metric form to add one.
+- Overview: thumbs use the effective metric and carry the same badge.
+- Live: it is part of the definition, so `saveWalls` broadcasts it and
+  open windows re-render without a reload (verified with a marker).
+- Note: the wall-level `universe` source still selects names by the
+  TEMPLATE metric; an override does not change membership.
+
 ### 10.5 Carry into Phase 1
 1. `WallPage` = `WallSpike` + wall definition + kiosk; slim loader with
    full-loader fallback for computed/default metrics.

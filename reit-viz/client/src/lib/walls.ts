@@ -52,8 +52,36 @@ export interface Wall {
    *  slot). When present for a page it wins over the arithmetic. Any drag in
    *  the arranger materializes ALL pages so moves stay consistent. */
   slots?: Record<string, (string | null)[]>;
+  /** Per-TICKER template overrides (a name without FFO shows P/AFFO, …).
+   *  Keyed by ticker so the override follows the name across pages/sorts.
+   *  Only the fields set here differ from `template`. */
+  tileOverrides?: Record<string, TileOverride>;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface TileOverride {
+  metrics?: string[];
+  overlayClose?: boolean;
+}
+
+/** The template a given ticker's tile actually renders with. */
+export function effectiveTileTemplate(wall: Wall, ticker: string): { metrics: string[]; overlayClose: boolean; overridden: boolean } {
+  const o = wall.tileOverrides?.[ticker.toUpperCase()];
+  const metrics = o?.metrics?.length ? o.metrics : (wall.template.metrics?.length ? wall.template.metrics : [DEFAULT_WALL_METRIC]);
+  const overlayClose = o?.overlayClose ?? !!wall.template.overlayClose;
+  return { metrics, overlayClose, overridden: !!o && ((o.metrics?.length ?? 0) > 0 || o.overlayClose != null) };
+}
+
+/** Set (or clear with null) a ticker's override; returns the new wall. */
+export function setTileOverride(wall: Wall, ticker: string, override: TileOverride | null): Wall {
+  const tk = ticker.toUpperCase();
+  const next: Record<string, TileOverride> = { ...(wall.tileOverrides ?? {}) };
+  const clean = override ? { ...override } : null;
+  if (clean && clean.metrics && clean.metrics.length === 0) delete clean.metrics;
+  if (clean && clean.overlayClose == null) delete clean.overlayClose;
+  if (!clean || (!clean.metrics && clean.overlayClose == null)) delete next[tk]; else next[tk] = clean;
+  return { ...wall, tileOverrides: Object.keys(next).length ? next : undefined };
 }
 
 export const WALLS_PREF_KEY = "walls:v1";

@@ -9,12 +9,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
-import { ChevronLeft, ChevronRight, Maximize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Sigma } from "lucide-react";
 import ChartPane from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import type { PlottedSeries } from "@/pages/Dashboard";
 import { parseGrid } from "@/components/GridLayoutPicker";
 import { getDates, getMetricSeries, type TimeValue } from "@/lib/dataService";
+import { groupMetricsByCategory } from "@/lib/metricCategories";
 import { useGridProminence, useChartChrome } from "@/lib/gridPref";
 import { useBaskets } from "@/lib/useBaskets";
 import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
@@ -22,6 +23,7 @@ import { isKiosk } from "@/lib/kiosk";
 import { onWall, postWall, currentGeom, WIN_ID } from "@/lib/wallChannel";
 import {
   useWalls, useWallTickers, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots, wallOverviewUrl,
+  effectiveTileTemplate, setTileOverride,
   type Wall,
 } from "@/lib/walls";
 
@@ -42,7 +44,7 @@ function fmt(v: number | undefined): string {
   return a >= 1000 ? v.toFixed(0) : a >= 100 ? v.toFixed(1) : v.toFixed(2);
 }
 
-interface TileData { series: PlottedSeries[]; last?: number; error?: string }
+interface TileData { series: PlottedSeries[]; last?: number; error?: string; metric?: string; overridden?: boolean }
 
 export default function WallPage() {
   const params = useParams<{ wallId: string; page: string }>();
@@ -122,15 +124,21 @@ export default function WallPage() {
   const size = wall ? wallPageSize(wall) : cols * rows;
   const gridRows = Math.max(rows, Math.ceil(size / cols));
 
-  // ── data: one PlottedSeries per template metric per tile ──
+  // ── data: one PlottedSeries per (effective) template metric per tile ──
   const metrics = wall?.template.metrics?.length ? wall.template.metrics : ["P/FFO FY2"];
   const overlayClose = !!wall?.template.overlayClose;
-  const metricsKey = metrics.join("|") + (overlayClose ? "|close" : "");
+  // Per-ticker overrides (a name without FFO shows P/AFFO, …) — part of the
+  // effect key so changing one re-loads just this page's tiles.
+  const overridesKey = wall?.tileOverrides
+    ? pageTickers.filter(Boolean).map((tk) => { const o = wall.tileOverrides![tk as string]; return o ? `${tk}=${(o.metrics ?? []).join("+")}${o.overlayClose == null ? "" : o.overlayClose ? "+c" : "-c"}` : ""; }).filter(Boolean).join(",")
+    : "";
+  const metricsKey = metrics.join("|") + (overlayClose ? "|close" : "") + "#" + overridesKey;
   const [tiles, setTiles] = useState<Record<string, TileData>>({});
   useEffect(() => {
     let alive = true;
     setTiles({});
     const list = pageTickers.filter((t): t is string => !!t);
+    const wallNow = wall;
     // Warm the global date axis BEFORE any tile mounts. ChartPane builds its
     // invisible spacer series from getDates(); the slim route answers faster
     // than that fetch, and a pane that fits its data before the spacer exists
@@ -142,11 +150,12 @@ export default function WallPage() {
       const out: PlottedSeries[] = [];
       let last: number | undefined;
       let error: string | undefined;
-      const wanted = overlayClose ? [...metrics, "close"] : metrics;
+      const eff = wallNow ? effectiveTileTemplate(wallNow, tk) : { metrics, overlayClose, overridden: false };
+      const wanted = eff.overlayClose ? [...eff.metrics, "close"] : eff.metrics;
       await Promise.all(wanted.map(async (metric, mi) => {
         try {
           const pts: TimeValue[] = dbg.get("full") ? await getMetricSeries(tk, metric) : await loadWallSeries(tk, metric);
-          const isClose = metric === "close" && overlayClose;
+          const isClose = metric === "close" && eff.overlayClose;
           if (mi === 0 && pts.length) last = pts[pts.length - 1].value;
           out.push({
             id: `wall:${tk}:${metric}`,
@@ -164,11 +173,31 @@ export default function WallPage() {
         }
       }));
       if (!alive) return;
-      setTiles((prev) => ({ ...prev, [tk]: { series: out, last, error } }));
+      setTiles((prev) => ({ ...prev, [tk]: { series: out, last, error, metric: eff.metrics[0], overridden: eff.overridden } }));
     });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageTickers.join(","), metricsKey, dataKey]);
+
+  // ── per-tile metric picker (from the tile menu) ──
+  const [metricPicker, setMetricPicker] = useState<{ ticker: string; x: number; y: number } | null>(null);
+  const metricGroups = useMemo(() => {
+    const set = new Set<string>();
+    metas.forEach((m) => m.metrics?.forEach((x) => set.add(x)));
+    return groupMetricsByCategory([...set].sort());
+  }, [metas]);
+  useEffect(() => {
+    if (!metricPicker) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMetricPicker(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [metricPicker]);
+  const setOverride = (tk: string, patch: { metrics?: string[]; overlayClose?: boolean } | null) => {
+    if (!wall) return;
+    if (patch === null) { upsertWall(setTileOverride(wall, tk, null)); return; }
+    const cur = wall.tileOverrides?.[tk] ?? {};
+    upsertWall(setTileOverride(wall, tk, { ...cur, ...patch }));
+  };
 
   // ── staggered mount: reveal one grid row per frame (§6.5) ──
   const [visibleRows, setVisibleRows] = useState(0);
@@ -394,6 +423,9 @@ export default function WallPage() {
                 >
                   <span className="font-semibold">{tk}</span>
                   {nameOf.get(tk) && <span className="text-muted-foreground max-w-[11rem] truncate">{nameOf.get(tk)}</span>}
+                  {t?.overridden && (
+                    <span className="px-1 rounded bg-amber-500/15 text-amber-300 text-[10px] leading-[14px]" title="This tile overrides the wall's metric" data-testid={`wall-tile-metric-${paneId}`}>{t.metric}</span>
+                  )}
                   {t?.last != null && <span className="font-mono text-foreground/80 ml-auto">{fmt(t.last)}</span>}
                 </button>
                 <button
@@ -442,6 +474,9 @@ export default function WallPage() {
           <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left" onClick={() => { openCharts(tileMenu.ticker); setTileMenu(null); }} data-testid="wall-tile-menu-charts">
             <ExternalLink className="w-3 h-3" /> Open in Charts
           </button>
+          <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left" onClick={() => { setMetricPicker({ ticker: tileMenu.ticker, x: tileMenu.x, y: tileMenu.y }); setTileMenu(null); }} data-testid="wall-tile-menu-metric">
+            <Sigma className="w-3 h-3" /> Metric for this tile…
+          </button>
           {wall.slots && (
             <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left" onClick={() => { clearSlot(tileMenu.paneId); setTileMenu(null); }} data-testid="wall-tile-menu-clear">
               <Eraser className="w-3 h-3" /> Clear this slot
@@ -452,6 +487,51 @@ export default function WallPage() {
           </button>
         </div>
       )}
+      {metricPicker && wall && (() => {
+        const tk = metricPicker.ticker;
+        const eff = effectiveTileTemplate(wall, tk);
+        const known = metricGroups.some((g) => g.metrics.includes(eff.metrics[0]));
+        return (
+          <div
+            className="rounded border border-border bg-popover shadow-lg text-xs p-2 space-y-1.5 w-64"
+            style={{ position: "fixed", left: Math.min(metricPicker.x, window.innerWidth - 270), top: Math.min(metricPicker.y, window.innerHeight - 140), zIndex: 70 }}
+            onMouseDown={(e) => e.stopPropagation()}
+            data-testid="wall-metric-picker"
+          >
+            <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+              <span className="font-mono text-foreground">{tk}</span> metric for this tile
+              <button className="ml-auto hover:text-foreground" onClick={() => setMetricPicker(null)} title="Close"><X className="w-3 h-3" /></button>
+            </div>
+            <select
+              className="w-full h-7 px-1 bg-background border border-border rounded text-xs"
+              value={eff.metrics[0]}
+              onChange={(e) => setOverride(tk, { metrics: [e.target.value] })}
+              data-testid="wall-metric-picker-select"
+            >
+              {!known && <option value={eff.metrics[0]}>{eff.metrics[0]}</option>}
+              {metricGroups.map((g) => (
+                <optgroup key={g.category} label={g.category}>
+                  {g.metrics.map((m) => <option key={m} value={m}>{m}</option>)}
+                </optgroup>
+              ))}
+            </select>
+            <label className="flex items-center gap-1 text-muted-foreground">
+              <input type="checkbox" checked={eff.overlayClose} onChange={(e) => setOverride(tk, { overlayClose: e.target.checked })} data-testid="wall-metric-picker-close" /> + close overlay
+            </label>
+            <div className="flex items-center gap-1">
+              <span className="text-[10px] text-muted-foreground">wall default: {metrics[0]}{overlayClose ? " + close" : ""}</span>
+              <button
+                className="ml-auto px-2 h-6 rounded border border-border text-[11px] hover:bg-accent disabled:opacity-40"
+                disabled={!eff.overridden}
+                onClick={() => setOverride(tk, null)}
+                data-testid="wall-metric-picker-reset"
+              >
+                Use wall default
+              </button>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

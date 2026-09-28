@@ -15,7 +15,7 @@ import { isAutoBasketId } from "@/lib/autoBaskets";
 import { parseGrid, type GridLayout } from "@/components/GridLayoutPicker";
 import {
   useWalls, useWallTickers, upsertWall, deleteWall, duplicateWall, newWallId, wallPageSize,
-  wallPageTickers, swapSlots, DEFAULT_WALL_METRIC, type Wall, type WallSource, type WallSort,
+  wallPageTickers, swapSlots, setTileOverride, DEFAULT_WALL_METRIC, type Wall, type WallSource, type WallSort,
 } from "@/lib/walls";
 
 const LAYOUTS: GridLayout[] = ["4x2", "2x4", "2x2", "3x2", "2x3", "3x3", "4x4", "2x1", "1x2", "1x1"];
@@ -86,6 +86,37 @@ function MetricSelect({ value, onChange, groups, testId, allowEmpty }: {
         </optgroup>
       ))}
     </select>
+  );
+}
+
+// Per-ticker metric overrides (a name without FFO shows P/AFFO, …): list the
+// current ones with a clear button, and add one from a ticker + metric pick.
+function TileOverridesRow({ wall, tickers, metricGroups }: { wall: Wall; tickers: string[]; metricGroups: { category: string; metrics: string[] }[] }) {
+  const entries = Object.entries(wall.tileOverrides ?? {});
+  const [addTk, setAddTk] = useState("");
+  const [addMetric, setAddMetric] = useState("");
+  const add = () => {
+    if (!addTk || !addMetric) return;
+    upsertWall(setTileOverride(wall, addTk, { ...(wall.tileOverrides?.[addTk] ?? {}), metrics: [addMetric] }));
+    setAddTk(""); setAddMetric("");
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-[11px]" data-testid={`wall-overrides-${wall.id}`}>
+      <span className="text-muted-foreground">tile overrides{entries.length ? "" : " (none)"}</span>
+      {entries.map(([tk, o]) => (
+        <span key={tk} className="inline-flex items-center gap-1 px-1.5 h-6 rounded border border-amber-500/40 bg-amber-500/10 font-mono" data-testid={`wall-override-${wall.id}-${tk}`}>
+          <span className="font-semibold">{tk}</span>
+          <span className="text-amber-200">{o.metrics?.join(" + ") ?? "(wall metric)"}{o.overlayClose == null ? "" : o.overlayClose ? " + close" : " − close"}</span>
+          <button className="text-muted-foreground hover:text-foreground" onClick={() => upsertWall(setTileOverride(wall, tk, null))} title={`Use the wall's metric for ${tk}`} data-testid={`wall-override-clear-${wall.id}-${tk}`}>×</button>
+        </span>
+      ))}
+      <select className="h-6 px-1 bg-background border border-border rounded text-[11px]" value={addTk} onChange={(e) => setAddTk(e.target.value)} data-testid={`wall-override-ticker-${wall.id}`}>
+        <option value="">ticker…</option>
+        {tickers.map((t) => <option key={t} value={t}>{t}</option>)}
+      </select>
+      <MetricSelect value={addMetric} onChange={setAddMetric} groups={metricGroups} allowEmpty="metric…" testId={`wall-override-metric-${wall.id}`} />
+      <Button size="sm" variant="ghost" className="h-6 text-[11px]" disabled={!addTk || !addMetric} onClick={add} data-testid={`wall-override-add-${wall.id}`}>Set</Button>
+    </div>
   );
 }
 
@@ -227,6 +258,7 @@ function WallCard({ wall, metas, baskets, metricGroups }: {
         />
       )}
       <WallLauncher wall={wall} pages={pages} />
+      <TileOverridesRow wall={wall} tickers={tickers} metricGroups={metricGroups} />
       {arrange && (
         <div className="space-y-2 pt-1 border-t border-border/40" data-testid={`wall-arranger-${wall.id}`}>
           <div className="flex items-center gap-2 text-[11px] text-muted-foreground">

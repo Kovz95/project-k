@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "wouter";
 import { LayoutGrid, Maximize2, Settings2, X, ExternalLink } from "lucide-react";
-import { useWalls, useWallTickers, wallPageTickers, wallPageUrl, DEFAULT_WALL_METRIC, type Wall } from "@/lib/walls";
+import { useWalls, useWallTickers, wallPageTickers, wallPageUrl, effectiveTileTemplate, DEFAULT_WALL_METRIC, type Wall } from "@/lib/walls";
 import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
 import { isKiosk } from "@/lib/kiosk";
 import { onWall, postWall } from "@/lib/wallChannel";
@@ -85,11 +85,13 @@ export default function WallOverview() {
     const list = tickers.slice();
     // a few at a time keeps the main thread responsive while 60+ arrive
     let i = 0;
+    const wallNow = wall;
     const next = async () => {
       while (i < list.length && alive) {
         const tk = list[i++];
         try {
-          const pts = await loadWallSeries(tk, metric);
+          const m = wallNow ? effectiveTileTemplate(wallNow, tk).metrics[0] : metric;
+          const pts = await loadWallSeries(tk, m);
           if (!alive) return;
           setSeries((prev) => ({ ...prev, [tk]: pts }));
         } catch {
@@ -101,7 +103,7 @@ export default function WallOverview() {
     Array.from({ length: 6 }, next);
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tickers.join(","), metric, dataKey]);
+  }, [tickers.join(","), metric, dataKey, JSON.stringify(wall?.tileOverrides ?? null)]);
 
   // ── grid: fit N thumbs to the container (thumb aspect ≈ 1.6) ──
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -201,6 +203,7 @@ export default function WallOverview() {
             loading={!(tk in series)}
             bars={bars}
             page={pageOf.get(tk)}
+            metricBadge={(() => { const e = effectiveTileTemplate(wall, tk); return e.overridden ? e.metrics[0] : null; })()}
             hl={hl === tk}
             onHover={hoverTicker}
             onFocusPage={focusPage}
@@ -211,8 +214,8 @@ export default function WallOverview() {
   );
 }
 
-function Thumb({ tk, name, series, loading, bars, page, hl, onHover, onFocusPage }: {
-  tk: string; name: string; series: TimeValue[] | null | undefined; loading: boolean; bars: number; page: number | undefined; hl: boolean;
+function Thumb({ tk, name, series, loading, bars, page, metricBadge, hl, onHover, onFocusPage }: {
+  tk: string; name: string; series: TimeValue[] | null | undefined; loading: boolean; bars: number; page: number | undefined; metricBadge: string | null; hl: boolean;
   onHover: (tk: string | null) => void; onFocusPage: (p: number) => void;
 }) {
   const spark = useMemo(() => (series ? buildSpark(series, bars) : null), [series, bars]);
@@ -231,6 +234,7 @@ function Thumb({ tk, name, series, loading, bars, page, hl, onHover, onFocusPage
     >
       <div className="h-[16px] shrink-0 flex items-baseline gap-1 px-1 text-[10px] leading-none overflow-hidden whitespace-nowrap">
         <span className="font-semibold shrink-0">{tk}</span>
+        {metricBadge && <span className="px-1 rounded bg-amber-500/15 text-amber-300 shrink-0" title="Overrides the wall's metric" data-testid={`wall-thumb-metric-${tk}`}>{metricBadge}</span>}
         <span className="text-muted-foreground truncate min-w-0">{name}</span>
         <span className="ml-auto font-mono text-foreground/80">{fmt(spark?.last)}</span>
         {chg != null && <span className={`font-mono ${tone}`}>{chg >= 0 ? "+" : ""}{(chg * 100).toFixed(1)}%</span>}
