@@ -23,6 +23,9 @@ import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
 import { Download } from "@/lib/icons";
+import { LineChart as LineChartIcon, Filter } from "lucide-react";
+import { sendConfigToCharts, toChartMaType, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
+import { MA_TYPES as CHART_MA_TYPES } from "@/lib/maEngine";
 import {
   getTickers,
   getDates,
@@ -124,6 +127,85 @@ import { createSweepPool } from "@/lib/sweepPool";
 
 const BULL_CATEGORIES = ["golden_cross", "price_above", "combo_bull", "slope_up", "accel_up"];
 const BEAR_CATEGORIES = ["death_cross", "price_below", "combo_bear", "slope_down", "accel_down"];
+
+// ── Research → Charts / Screen (docs §8.2/§8.3, Phase 2b) ──
+
+const miniBtnCls = "inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px] font-mono hover:bg-muted/50 disabled:opacity-40 disabled:cursor-not-allowed";
+const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const SCREEN_TITLE = "Screen the universe for names firing this config now";
+const NOT_PLOTTABLE_TITLE = "Only single symbols can carry indicators to Charts (not pairs or combined baskets)";
+
+const handoffFreqOf = (f: string): HandoffFreq =>
+  f === "weekly" || f === "weekly_on_daily" ? "weekly" : f === "monthly" || f === "monthly_on_daily" ? "monthly" : "chart";
+
+const plottableTicker = (t: string | undefined | null): t is string => !!t && !t.includes("/") && !isBasketTicker(t);
+
+/** Page settings a sweep config does not carry itself (they were fixed for the whole run). */
+interface MaCrossHandoffCtx {
+  signalFamily: string;
+  slopeLookback: number;
+  indicatorSource: string;
+  indicatorSourcePeriod: number;
+  frequency: string;
+}
+
+/**
+ * What Charts can draw of a sweep config: the MA line(s) on the price pane;
+ * slope families add the registry MA-Slope pane; Indicator × MA draws the
+ * indicator pane (RSI/ROC built-ins) — the MA there rides on the indicator,
+ * which Charts has no renderer for, so nothing is put on price.
+ */
+function maCrossHandoff(config: any, ctx: MaCrossHandoffCtx): { indicators: HandoffIndicator[]; label: string } {
+  const freq = handoffFreqOf(ctx.frequency);
+  const indicators: HandoffIndicator[] = [];
+  const pushMa = (type: string | undefined, period: number | undefined) => {
+    const k = toChartMaType(type);
+    if (k && typeof period === "number" && period > 0 && !indicators.some((d) => d.kind === "ma" && d.maType === k && d.period === period))
+      indicators.push({ kind: "ma", maType: k, period, freq });
+  };
+  const st = config?.signalType;
+  let label = "";
+  if (st === "crossover") {
+    const slowType = config.slowMaType ?? config.maType;
+    pushMa(config.maType, config.fastPeriod);
+    pushMa(slowType, config.slowPeriod);
+    label = `${config.maType} ${config.fastPeriod} × ${slowType} ${config.slowPeriod} crossover`;
+  } else if (st === "price_cross") {
+    pushMa(config.maType, config.fastPeriod);
+    label = `Price × ${config.maType} ${config.fastPeriod}`;
+  } else if (st === "combo") {
+    for (const leg of [config.legA, config.legB] as (ComboLeg | undefined)[]) {
+      if (!leg) continue;
+      pushMa(leg.maType, leg.fastPeriod);
+      if (leg.kind === "ma_cross") pushMa(legSlowMaType(leg), leg.slowPeriod);
+    }
+    label = config.legA && config.legB ? `${legLabel(config.legA)} ∧ ${legLabel(config.legB)}` : "Combo";
+  } else if (st === "slope_curvature") {
+    pushMa(config.maType, config.fastPeriod);
+    if (typeof config.fastPeriod === "number" && config.fastPeriod > 0)
+      indicators.push({
+        kind: "registry",
+        id: "maslope",
+        params: { period: config.fastPeriod, maType: Math.max(0, CHART_MA_TYPES.indexOf(config.maType)), lookback: ctx.slopeLookback },
+        freq,
+      });
+    label = `${config.maType}(${config.fastPeriod}) ${FAMILY_LABELS[ctx.signalFamily] ?? ctx.signalFamily}`;
+  } else if (st === "indicator_cross") {
+    if (ctx.indicatorSource === "rsi" || ctx.indicatorSource === "roc")
+      indicators.push({ kind: "builtin", key: ctx.indicatorSource, params: { period: ctx.indicatorSourcePeriod }, freq });
+    label = `${indicatorLabel({ kind: ctx.indicatorSource, period: ctx.indicatorSourcePeriod })} × ${config.maType}${config.fastPeriod} ${FAMILY_LABELS[ctx.signalFamily] ?? ""}`.trim();
+  }
+  return { indicators, label };
+}
+
+/** Current-signal labels that mean "crossed within the engine's look-back"
+ *  (63 bars for MA crossover, 21 for price × MA, combo state changes) rather
+ *  than a standing above/below state. Slope / indicator families report the
+ *  current slope sign only — no freshness there. */
+const FRESH_SIGNAL_MARKERS = ["Golden Cross", "Death Cross", "Price Cross Above", "Price Cross Below", "Combo Bull", "Combo Bear"];
+const isFreshSignal = (s: string) => FRESH_SIGNAL_MARKERS.some((m) => s.includes(m));
+const hasFreshInfo = (signalType: string) => signalType === "crossover" || signalType === "price_cross" || signalType === "combo";
+type FiringFilter = "all" | "fresh" | "state";
 
 function findSideCategory(cfg: any, side: "long" | "short"): any | null {
   const cats = side === "long" ? BULL_CATEGORIES : BEAR_CATEGORIES;
@@ -436,6 +518,10 @@ export default function MACrossoverOptimizer() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frequency]);
   const [evalSlowMaType, setEvalSlowMaType] = useState("SMA");
+  // "Screen this config": one sweep config pinned across the last run's rows
+  // (every row already carries currentSignalByConfig for every config).
+  const [screenCfg, setScreenCfg] = usePersistedState<{ label: string; config: any; side: "long" | "short"; signalType: string } | null>("ma:screenConfig", null);
+  const [firingFilter, setFiringFilter] = useState<FiringFilter>("fresh");
   const abortRef = useRef(false);
   const restoredTickerRef = useRef(false);
   const { universeTickers: universeSet, isFiltered } = useUniverse();
@@ -1642,6 +1728,66 @@ export default function MACrossoverOptimizer() {
       : null;
   };
 
+  // ── Plot on Charts / Screen this config (Phase 2b) ──
+  const handoffCtx: MaCrossHandoffCtx = { signalFamily, slopeLookback, indicatorSource, indicatorSourcePeriod, frequency: frequency as string };
+  const plotConfig = (ticker: string, config: any, signals?: { date: string; direction: "up" | "down"; label?: string }[]) => {
+    if (!plottableTicker(ticker)) return;
+    const { indicators, label } = maCrossHandoff(config, handoffCtx);
+    if (!indicators.length) return;
+    sendConfigToCharts({ ticker, label, source: "research:macross", indicators, signals: signals && signals.length ? signals : undefined });
+  };
+  const rowPlotTitle = (ticker: string, config: any) =>
+    !plottableTicker(ticker) ? NOT_PLOTTABLE_TITLE
+      : maCrossHandoff(config, handoffCtx).indicators.length === 0 ? "Charts has no renderer for this config's series (MA of a non-built-in indicator)"
+      : PLOT_TITLE;
+
+  // Evaluate is single-ticker here (basket = first constituent), so the
+  // screen keeps the Optimize scope: it reads each row's current signal FOR
+  // THIS config out of the last run (no re-run, no recompute) and filters to
+  // the names firing it. The row's config is also copied into the Evaluate
+  // inputs so "Evaluate" scores it on the selected name.
+  const screenFromRow = (tr: any, data: any, side: "long" | "short") => {
+    const c = data?.cfg?.config;
+    if (!c) return;
+    if (typeof c.signalType === "string") setSignalType(c.signalType);
+    if (c.signalType === "crossover") {
+      if (c.maType) setMaType(c.maType);
+      setEvalSlowMaType(c.slowMaType ?? c.maType ?? "SMA");
+      if (c.fastPeriod > 0) setEvalFastPeriod(c.fastPeriod);
+      if (c.slowPeriod > 0) setEvalSlowPeriod(c.slowPeriod);
+    } else if (c.signalType === "combo") {
+      if (c.legA) setLegA(c.legA);
+      if (c.legB) setLegB(c.legB);
+    } else {
+      if (c.maType) setMaType(c.maType);
+      if (c.fastPeriod > 0) setEvalFastPeriod(c.fastPeriod);
+    }
+    setEvalSide(side);
+    if (plottableTicker(tr.ticker)) setSelectedTicker(tr.ticker);
+    setScreenCfg({ label: data.cfg.configLabel, config: c, side, signalType: c.signalType ?? signalType });
+    setFiringFilter("fresh");
+  };
+
+  const screenRows = useMemo(() => {
+    if (!screenCfg) return [] as Array<{ tr: any; sig: string | null; dir: string; fresh: boolean }>;
+    const wantDir = screenCfg.side === "long" ? "buy" : "short";
+    const freshKnown = hasFreshInfo(screenCfg.signalType);
+    return results
+      .map((tr: any) => {
+        const sig: string | null = tr.currentSignalByConfig?.[screenCfg.label] ?? null;
+        const dir = sig ? signalDirection(sig) : "neutral";
+        return { tr, sig, dir, fresh: !!sig && (freshKnown ? isFreshSignal(sig) : true) };
+      })
+      .filter((r) => (firingFilter === "all" ? true : r.dir === wantDir && (firingFilter === "state" || r.fresh)))
+      .sort((a, b) => Number(b.fresh) - Number(a.fresh) || String(a.tr.ticker).localeCompare(String(b.tr.ticker)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screenCfg, results, firingFilter]);
+
+  const evalConfig = { signalType, maType, slowMaType: evalSlowMaType, fastPeriod: evalFastPeriod, slowPeriod: evalSlowPeriod, legA, legB };
+  const evalPlotTicker = mode === "single" ? selectedTicker : mode === "basket" && basketMode === "stocks" ? basketTickers[0] ?? "" : "";
+  const evalPlotOk = !!evalResult && plottableTicker(evalPlotTicker) && maCrossHandoff(evalConfig, handoffCtx).indicators.length > 0;
+  const evalPlotTitle = !evalResult ? "Run Evaluate first" : rowPlotTitle(evalPlotTicker, evalConfig);
+
   const crossoverComboCount = (() => {
     let n = 0;
     for (const f of FAST_PERIODS) for (const s of SLOW_PERIODS) if (f < s) n++;
@@ -1955,6 +2101,27 @@ export default function MACrossoverOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
                 <button data-testid="ma-eval-run" className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50" onClick={runEvaluate} disabled={evaluating}>
                   {evaluating ? "Evaluating…" : "Evaluate"}
+                </button>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
+                <button
+                  type="button"
+                  data-testid="plot-on-charts-eval"
+                  className={miniBtnCls}
+                  disabled={!evalPlotOk || evaluating}
+                  title={evalPlotTitle}
+                  onClick={() =>
+                    plotConfig(
+                      evalPlotTicker,
+                      evalConfig,
+                      ((evalResult?.signals ?? []) as Array<{ date: string }>)
+                        .filter((s) => typeof s?.date === "string" && s.date)
+                        .map((s) => ({ date: s.date, direction: evalSide === "long" ? "up" : "down", label: `${setupLabel}` })),
+                    )
+                  }
+                >
+                  <LineChartIcon className="w-3 h-3" /> Plot on Charts
                 </button>
               </div>
             </div>
@@ -2578,6 +2745,88 @@ export default function MACrossoverOptimizer() {
 
             {results.length > 0 && (
               <div>
+                {screenCfg && (
+                  <div className="border border-amber-500/30 rounded p-2 mb-3 bg-amber-500/5" data-testid="ma-screen-panel">
+                    <div className="flex items-center gap-2 flex-wrap mb-1">
+                      <Filter className="w-3 h-3 text-amber-400" />
+                      <span className="text-[10px] font-mono font-bold text-foreground">
+                        Screen: {screenCfg.label} [{screenCfg.side}]
+                      </span>
+                      <span className="text-[9px] font-mono text-muted-foreground">
+                        this config's current signal on every name of the last run ({results.length}) — {hasFreshInfo(screenCfg.signalType) ? "\"firing now\" = crossed within the engine window (63 bars MA cross · 21 bars price × MA · combo flips)" : "slope/indicator families report the current sign only, so \"firing now\" = current direction"}
+                      </span>
+                      <label className="ml-auto flex items-center gap-1 text-[10px] font-mono text-muted-foreground">
+                        Firing now
+                        <select
+                          data-testid="eval-firing-filter"
+                          className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 text-foreground"
+                          value={firingFilter}
+                          onChange={(e) => setFiringFilter(e.target.value as FiringFilter)}
+                        >
+                          <option value="all">all</option>
+                          <option value="fresh">firing now</option>
+                          <option value="state">in direction (state)</option>
+                        </select>
+                      </label>
+                      <span className="text-[10px] font-mono text-muted-foreground" data-testid="ma-screen-count">
+                        {screenRows.length} / {results.length}
+                      </span>
+                      <button type="button" className={miniBtnCls} onClick={() => setScreenCfg(null)} data-testid="ma-screen-clear">
+                        Clear
+                      </button>
+                    </div>
+                    {screenRows.length === 0 ? (
+                      <div className="text-[10px] font-mono text-muted-foreground px-1 py-1">
+                        {results.some((tr: any) => tr.currentSignalByConfig?.[screenCfg.label])
+                          ? "No names fire this config under the current filter."
+                          : "The last run carries no current signal for this config (different signal type or an older run) — re-run Optimize."}
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-[10px] font-mono" data-testid="ma-screen-table">
+                          <thead>
+                            <tr className="text-muted-foreground border-b border-border/30">
+                              <th className="text-left px-2 py-1 font-bold">Ticker</th>
+                              <th className="text-center px-2 py-1 font-bold">Current Signal</th>
+                              <th className="text-center px-2 py-1 font-bold">Value</th>
+                              <th className="text-left px-2 py-1 font-bold">Detail</th>
+                              <th className="text-right px-2 py-1 font-bold">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {screenRows.map((r) => {
+                              const rawVal = r.tr.currentValueByConfig?.[screenCfg.label];
+                              const val = currentValueFor(r.tr, screenCfg.label);
+                              const detail = currentDetailFor(r.tr, screenCfg.label);
+                              return (
+                                <tr key={r.tr.ticker} className="border-b border-border/10 hover:bg-white/5" data-testid={`ma-screen-row-${r.tr.ticker}`}>
+                                  <td className="px-2 py-1 font-bold text-foreground">{r.tr.ticker}</td>
+                                  <td className="text-center px-2 py-1">
+                                    <span className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold border ${signalBadgeColor(r.sig ?? "None")}`}>{r.sig ?? "n/a"}</span>
+                                  </td>
+                                  <td className={`text-center px-2 py-1 tabular-nums ${(rawVal ?? 0) >= 0 ? "text-emerald-400" : "text-red-400"}`}>{val ?? "–"}</td>
+                                  <td className="px-2 py-1 text-muted-foreground tabular-nums whitespace-nowrap">{detail ?? ""}</td>
+                                  <td className="text-right px-2 py-1 whitespace-nowrap">
+                                    <button
+                                      type="button"
+                                      className={miniBtnCls}
+                                      data-testid={`plot-on-charts-screen-${r.tr.ticker}`}
+                                      disabled={!plottableTicker(r.tr.ticker) || maCrossHandoff(screenCfg.config, handoffCtx).indicators.length === 0}
+                                      title={rowPlotTitle(r.tr.ticker, screenCfg.config)}
+                                      onClick={() => plotConfig(r.tr.ticker, screenCfg.config)}
+                                    >
+                                      <LineChartIcon className="w-3 h-3" /> Plot
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
                   <h3 className="text-xs font-bold text-foreground uppercase tracking-wider">
                     {filteredRows.length}
@@ -2645,6 +2894,7 @@ export default function MACrossoverOptimizer() {
                                 </th>
                               ))}
                               <th className={hcls("score", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("score")} data-testid="sort-header-score">Score{arrow("score")}</th>
+                              <th className="text-right px-2 py-1 font-bold bg-card">Actions</th>
                             </>
                           );
                         })()}
@@ -2721,6 +2971,31 @@ export default function MACrossoverOptimizer() {
                                 ) : (
                                   <span className="text-muted-foreground/40">–</span>
                                 )}
+                              </td>
+                              <td className="text-right px-2 py-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                {data ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className={`${miniBtnCls} mr-1`}
+                                      data-testid={`plot-on-charts-row-${tr.ticker}${key === "long" ? "" : "-short"}`}
+                                      disabled={!plottableTicker(tr.ticker) || maCrossHandoff(data.cfg.config, handoffCtx).indicators.length === 0}
+                                      title={rowPlotTitle(tr.ticker, data.cfg.config)}
+                                      onClick={() => plotConfig(tr.ticker, data.cfg.config)}
+                                    >
+                                      <LineChartIcon className="w-3 h-3" /> Plot
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={miniBtnCls}
+                                      data-testid={`screen-config-row-${tr.ticker}${key === "long" ? "" : "-short"}`}
+                                      title={SCREEN_TITLE}
+                                      onClick={() => screenFromRow(tr, data, key)}
+                                    >
+                                      <Filter className="w-3 h-3" /> Screen
+                                    </button>
+                                  </>
+                                ) : null}
                               </td>
                             </tr>
                           );

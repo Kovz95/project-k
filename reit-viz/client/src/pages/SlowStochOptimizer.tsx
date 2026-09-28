@@ -43,10 +43,46 @@ import { e as evaluateSignals, E as EvaluatorResultPanel, H as HitConditionsPane
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
 import DateInput from "@/components/DateInput";
-import { Download } from "lucide-react";
+import { Download, LineChart, Filter } from "lucide-react";
 import * as React from "react";
 import "@/lib/harsi";
 import "@/lib/tva";
+import { sendConfigToCharts, type HandoffIndicator } from "@/lib/chartIndicatorHandoff";
+
+// ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
+// A "Screen" run re-runs the sweep on the current Optimize scope with a grid
+// of exactly ONE config and, per ticker, records when that config last fired
+// (cheap single-config detection on the same series the kernel used) so the
+// results table can be filtered to names firing now. In-memory only.
+type FiringInfo = {
+  barsAgo: number | null;
+  lastDate: string | null;
+  signals: { date: string; direction: "up" | "down" }[];
+};
+type FiringFilter = "all" | "today" | "recent";
+const MAX_HANDOFF_SIGNALS = 300;
+function buildFiringInfo(sigs: { index: number; direction: string }[], dates: string[]): FiringInfo {
+  const sorted = [...sigs].filter((s) => s.index >= 0 && s.index < dates.length).sort((a, b) => a.index - b.index);
+  const last = sorted[sorted.length - 1];
+  const dir = (d: string): "up" | "down" => (d === "buy" || d === "long" || d === "up" ? "up" : "down");
+  return {
+    barsAgo: last ? dates.length - 1 - last.index : null,
+    lastDate: last ? dates[last.index] ?? null : null,
+    signals: sorted.slice(-MAX_HANDOFF_SIGNALS).map((s) => ({ date: dates[s.index], direction: dir(s.direction) })).filter((s) => !!s.date),
+  };
+}
+function firingMatches(info: FiringInfo | undefined, arrowToday: boolean, filter: FiringFilter, bars: number): boolean {
+  if (filter === "all") return true;
+  if (!info) return arrowToday; // no Screen data for this row → fall back to the Live Signal column
+  if (info.barsAgo === null) return false;
+  return filter === "today" ? info.barsAgo === 0 : info.barsAgo <= Math.max(0, bars);
+}
+function handoffFreq(f: string): "weekly" | "monthly" | undefined {
+  return f.startsWith("weekly") ? "weekly" : f.startsWith("monthly") ? "monthly" : undefined;
+}
+const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const SCREEN_TITLE = "Screen the universe for names firing this config now";
+const canPlotTicker = (t: string) => !!t && !t.includes("/") && !t.startsWith("BASKET:");
 
 // ── Types ──
 // Sweep kernel + its types now live in lib/slowStochSweep.ts so the worker
@@ -63,6 +99,7 @@ import {
   type GridSize,
   type ReturnMode,
   type StochConfigResult,
+  type StochParams,
   type TickerStochResult,
   type OptimizerOptions,
 } from "@/lib/slowStochSweep";
@@ -243,6 +280,12 @@ export default function SlowStochOptimizer() {
   const [evalSmoothD, setEvalSmoothD] = useState(3);
   const [evalOBThr, setEvalOBThr] = useState(80);
   const [evalOSThr, setEvalOSThr] = useState(20);
+  // Screen-this-config: pending one-config sweep + per-ticker firing info (in-memory).
+  const screenRef = useRef<{ kind: SignalKind; params: StochParams; label: string } | null>(null);
+  const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
+  const [screenLabel, setScreenLabel] = useState<string | null>(null);
+  const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
+  const [firingBars, setFiringBars] = useState(5);
   const cancelRef = useRef(false);
   const tickerSetRef = useRef(false);
   const { universeTickers } = useUniverse();
@@ -334,6 +377,13 @@ export default function SlowStochOptimizer() {
 
   // ── Run optimizer ──
   const handleRun = useCallback(async () => {
+    // Screen-this-config: a pending one-config spec constrains the grid (and
+    // signal kind) for THIS run only; a normal run clears it.
+    const screen = screenRef.current;
+    screenRef.current = null;
+    setScreenFiring(new Map());
+    setScreenLabel(screen?.label ?? null);
+    const firingMap = new Map<string, FiringInfo>();
     setRunning(true);
     setResults([]);
     setPriceContextMap(new Map());
@@ -369,7 +419,10 @@ export default function SlowStochOptimizer() {
 
     setProgress({ current: 0, total: tickerList.length });
     const basketObj = mode === "basket" && basketMode === "combined" ? buildBasketOhlc(basketTickers, baskets) : null;
-    const opts: OptimizerOptions = { kind: signalKind, grid: STOCH_GRIDS[gridSize], targetReturn, returnMode, bandMin, bandMax, minHold };
+    const screenGrid = screen
+      ? { kLength: [screen.params.kLength], smoothK: [screen.params.smoothK], smoothD: [screen.params.smoothD], obThresholds: [screen.params.obThreshold], osThresholds: [screen.params.osThreshold] }
+      : null;
+    const opts: OptimizerOptions = { kind: screen?.kind ?? signalKind, grid: screenGrid ?? STOCH_GRIDS[gridSize], targetReturn, returnMode, bandMin, bandMax, minHold };
     const out: TickerStochResult[] = [];
     const ctxMap = new Map<string, PriceContext>();
     let done = 0;
@@ -453,12 +506,25 @@ export default function SlowStochOptimizer() {
           (m) => setRunningConfig({ ticker: item.ticker, done: m.done, total: m.total }),
         );
         if (res) { out.push(res); ctxMap.set(res.ticker, ctx); }
+        if (res && screen) {
+          // Single-config detection on the same series the kernel used → last-fired bar + dated entries.
+          const p = screen.params;
+          const { slowK, slowD } = computeSlowStoch(s.closes, s.highs, s.lows, p.kLength, p.smoothK, p.smoothD);
+          const warmup = p.kLength + p.smoothK + p.smoothD + 20;
+          const sigs = screen.kind === "kd_cross"
+            ? kdCrossSignals(slowK, slowD, warmup)
+            : screen.kind === "k_threshold"
+            ? kThresholdSignals(slowK, p.obThreshold, p.osThreshold, warmup)
+            : kdCrossInZoneSignals(slowK, slowD, p.obThreshold, p.osThreshold, warmup);
+          firingMap.set(res.ticker, buildFiringInfo(sigs, s.priceDates));
+        }
       } catch {} finally {
         done++;
         setProgress({ current: done, total: tickerList.length });
         if (done % 3 === 0 || done === tickerList.length) {
           setResults([...out]);
           setPriceContextMap(new Map(ctxMap));
+          if (screen) setScreenFiring(new Map(firingMap));
         }
       }
     };
@@ -480,10 +546,62 @@ export default function SlowStochOptimizer() {
     setResults([...out]);
     persistResults(out);
     setPriceContextMap(new Map(ctxMap));
+    if (screen) setScreenFiring(new Map(firingMap));
     setRunningConfig(null);
     setRunning(false);
   }, [mode, frequency, selectedTicker, pairTickerA, pairTickerB, filteredTickers, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, dateRange, basketTickers, basketMode, baskets, pairComboPicker.pairs, classFilter.filteredTickers, combosCount]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
+
+  // ── Research → Charts / Screen hand-offs ──
+  const stochIndicator = useCallback((p: { kLength: number; smoothK: number; smoothD: number }): HandoffIndicator => ({
+    kind: "registry", id: "slowstoch",
+    params: { kPeriod: p.kLength, dPeriod: p.smoothD, smoothK: p.smoothK },
+    freq: handoffFreq(frequency as string),
+  }), [frequency]);
+
+  /** Plot a result row's best config (+ dated entries when a Screen run computed them). */
+  const plotRowOnCharts = useCallback((tr: TickerStochResult, cfg: StochConfigResult) => {
+    if (!canPlotTicker(tr.ticker)) return;
+    sendConfigToCharts({
+      ticker: tr.ticker,
+      label: `Slow Stoch ${cfg.configLabel} · ${SIGNAL_KIND_LABELS[cfg.kind]}`,
+      source: "research:slowstoch",
+      indicators: [stochIndicator(cfg.params)],
+      signals: screenFiring.get(tr.ticker)?.signals,
+    });
+  }, [stochIndicator, screenFiring]);
+
+  /** Copy a row's best config into the Evaluate inputs and re-run the sweep on the current scope with that ONE config. */
+  const screenConfig = useCallback((cfg: StochConfigResult) => {
+    if (running) return;
+    const p = cfg.params;
+    setEvalSignalKind(cfg.kind);
+    setEvalKLength(p.kLength); setEvalSmoothK(p.smoothK); setEvalSmoothD(p.smoothD);
+    setEvalOBThr(p.obThreshold); setEvalOSThr(p.osThreshold);
+    setFiringFilter("recent");
+    screenRef.current = { kind: cfg.kind, params: { ...p }, label: `${cfg.configLabel} · ${SIGNAL_KIND_LABELS[cfg.kind]}` };
+    void handleRun();
+  }, [running, handleRun]);
+
+  const evalPlotTicker = useMemo(() => {
+    const t = mode === "pair" ? "" : mode === "single" ? selectedTicker : mode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : filteredTickers[0]?.ticker ?? "";
+    return canPlotTicker(t) ? t : "";
+  }, [mode, selectedTicker, basketMode, basketTickers, filteredTickers]);
+
+  const plotEvalOnCharts = useCallback(() => {
+    if (!evalResult || !evalPlotTicker) return;
+    const dir: "up" | "down" = evalSide === "long" ? "up" : "down";
+    const signals = ((evalResult.signals ?? []) as Array<{ date?: string }>)
+      .filter((s) => typeof s.date === "string" && s.date)
+      .map((s) => ({ date: s.date as string, direction: dir }));
+    sendConfigToCharts({
+      ticker: evalPlotTicker,
+      label: `Slow Stoch ${SIGNAL_KIND_LABELS[evalSignalKind]} (${evalKLength},${evalSmoothK},${evalSmoothD}) OB${evalOBThr}/OS${evalOSThr}`,
+      source: "research:slowstoch",
+      indicators: [stochIndicator({ kLength: evalKLength, smoothK: evalSmoothK, smoothD: evalSmoothD })],
+      signals,
+    });
+  }, [evalResult, evalPlotTicker, evalSide, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, stochIndicator]);
 
   const handleCancel = () => { cancelRef.current = true; setRunning(false); setRunningConfig(null); };
 
@@ -585,9 +703,10 @@ export default function SlowStochOptimizer() {
 
   const filteredSortedResults = useMemo(() => {
     const query = filterText.trim().toLowerCase();
-    const filtered = query
+    const filtered = (query
       ? enrichedResults.filter(e => e.tr.ticker.toLowerCase().includes(query) || (e.tr.name && e.tr.name.toLowerCase().includes(query)))
-      : [...enrichedResults];
+      : [...enrichedResults]
+    ).filter(e => firingMatches(screenFiring.get(e.tr.ticker), e.tr.currentSignal.startsWith("→"), firingFilter, firingBars));
     const { col, dir } = runSort;
     const useBand = returnMode === "band";
     const bestOf = (e: typeof enrichedResults[number]) =>
@@ -628,7 +747,7 @@ export default function SlowStochOptimizer() {
       return dir === "asc" ? d : -d;
     });
     return filtered;
-  }, [enrichedResults, runSort, filterText, returnMode]);
+  }, [enrichedResults, runSort, filterText, returnMode, screenFiring, firingFilter, firingBars]);
 
   const handleSort = (col: string) => {
     setRunSort(prev => prev.col === col ? { col, dir: prev.dir === "desc" ? "asc" : "desc" } : { col, dir: col === "ticker" ? "asc" : "desc" });
@@ -824,6 +943,20 @@ export default function SlowStochOptimizer() {
             </div>
           </div>
           <div className="flex-1 overflow-auto p-4 space-y-3">
+            {evalResult && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="plot-on-charts-eval"
+                  disabled={!evalPlotTicker}
+                  onClick={plotEvalOnCharts}
+                  title={evalPlotTicker ? PLOT_TITLE : "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)"}
+                  className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                >
+                  <LineChart className="w-3 h-3" /> Plot on Charts
+                </button>
+              </div>
+            )}
             <EvaluatorResultPanel result={evalResult} loading={evaluating} setupLabel={evalLabel} tickerLabel={evalTickerLabel} />
             {evalResult && evalPriceContext && evalResult.profiles?.length >= 10 ? (
               <HitConditionsPanel
@@ -1018,6 +1151,33 @@ export default function SlowStochOptimizer() {
                 className="h-7 w-56 rounded-md bg-card border border-border px-2 text-xs"
               />
               <span className="text-muted-foreground">{filteredSortedResults.length} of {results.length} rows</span>
+              <div className="flex items-center gap-1" title="Firing now — Screen this config computes when each name last fired; without it the Live Signal arrow is used">
+                <Filter className="w-3 h-3 text-muted-foreground" />
+                <select
+                  data-testid="eval-firing-filter"
+                  value={firingFilter}
+                  onChange={e => setFiringFilter(e.target.value as FiringFilter)}
+                  className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5"
+                >
+                  <option value="all">All</option>
+                  <option value="today">Fires today</option>
+                  <option value="recent">Fired within N bars</option>
+                </select>
+                {firingFilter === "recent" && (
+                  <input
+                    type="number" min={0} max={252}
+                    data-testid="eval-firing-bars"
+                    value={firingBars}
+                    onChange={e => setFiringBars(Math.max(0, Math.min(252, parseInt(e.target.value) || 0)))}
+                    className="h-6 w-12 text-[10px] font-mono bg-background border border-border rounded px-1"
+                  />
+                )}
+                {screenLabel && (
+                  <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
+                    Screen: {screenLabel}
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-1 ml-auto">
                 <label className="text-[10px] font-mono text-muted-foreground">RANK BY</label>
                 <select
@@ -1075,6 +1235,7 @@ export default function SlowStochOptimizer() {
                         {h.label} avg {runSort.col === `avg-${h.label}` && (runSort.dir === "asc" ? "▲" : "▼")}
                       </th>
                     ))}
+                    <th className="text-left px-2 py-1.5">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1093,6 +1254,33 @@ export default function SlowStochOptimizer() {
                       );
                     }
                     const isExpanded = expandedTicker === e.tr.ticker;
+                    const plottable = canPlotTicker(e.tr.ticker);
+                    const firing = screenFiring.get(e.tr.ticker);
+                    const actions = (
+                      <div className="flex items-center gap-1 whitespace-nowrap" onClick={ev => ev.stopPropagation()}>
+                        <button
+                          type="button"
+                          data-testid={`plot-on-charts-row-${e.tr.ticker}`}
+                          disabled={!plottable}
+                          onClick={() => plotRowOnCharts(e.tr, best.cfg)}
+                          title={plottable ? PLOT_TITLE : "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)"}
+                          className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                        ><LineChart className="w-3 h-3" /> Plot</button>
+                        <button
+                          type="button"
+                          data-testid={`screen-config-row-${e.tr.ticker}`}
+                          disabled={running}
+                          onClick={() => screenConfig(best.cfg)}
+                          title={SCREEN_TITLE}
+                          className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                        ><Filter className="w-3 h-3" /> Screen</button>
+                        {firing && (
+                          <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${firing.lastDate}` : "Never fired"}>
+                            {firing.barsAgo === null ? "never" : firing.barsAgo === 0 ? "fires today" : `${firing.barsAgo}b ago`}
+                          </span>
+                        )}
+                      </div>
+                    );
                     return (
                       <ResultRow
                         key={e.tr.ticker}
@@ -1105,6 +1293,7 @@ export default function SlowStochOptimizer() {
                         priceContext={priceContextMap.get(e.tr.ticker)}
                         hitConditionsOpen={hitConditionsOpen}
                         toggleHitConditions={toggleHitConditions}
+                        actions={actions}
                       />
                     );
                   })}
@@ -1130,9 +1319,11 @@ interface ResultRowProps {
   priceContext?: PriceContext;
   hitConditionsOpen: Set<string>;
   toggleHitConditions: (key: string) => void;
+  /** Plot / Screen hand-off buttons (rendered in the trailing Actions cell). */
+  actions?: React.ReactNode;
 }
 
-function ResultRow({ er, best, expanded, onToggle, horizons, useBand, priceContext, hitConditionsOpen, toggleHitConditions }: ResultRowProps) {
+function ResultRow({ er, best, expanded, onToggle, horizons, useBand, priceContext, hitConditionsOpen, toggleHitConditions, actions }: ResultRowProps) {
   const tr = er.tr as TickerStochResult;
   return (
     <React.Fragment>
@@ -1160,10 +1351,11 @@ function ResultRow({ er, best, expanded, onToggle, horizons, useBand, priceConte
         {horizons.map((h: any) => (
           <td key={"avg" + h.label} className="px-1.5 py-1.5 text-right tabular-nums">{pctSigned(best.summary.avgReturn[h.label] ?? 0)}</td>
         ))}
+        <td className="px-2 py-1.5">{actions ?? null}</td>
       </tr>
       {expanded && (
         <tr className="border-b border-border/50 bg-muted/20">
-          <td colSpan={8 + horizons.length * 2} className="px-3 py-2">
+          <td colSpan={9 + horizons.length * 2} className="px-3 py-2">
             <ExpandedDetail tr={tr} horizons={horizons} useBand={useBand} priceContext={priceContext} hitConditionsOpen={hitConditionsOpen} toggleHitConditions={toggleHitConditions} />
           </td>
         </tr>

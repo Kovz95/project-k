@@ -15,7 +15,7 @@ import {
   ResponsiveContainer, LineChart, Line, BarChart, Bar,
   XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine,
 } from "recharts";
-import { Play, Loader2, LineChart as LineChartIcon, ChevronDown, ChevronRight, Flame, Search } from "lucide-react";
+import { Play, Loader2, LineChart as LineChartIcon, ChevronDown, ChevronRight, Flame, Search, Filter } from "lucide-react";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { BasketScopeSelect, useBasketScope } from "@/components/BasketScopeSelect";
@@ -29,6 +29,7 @@ import { usePersistedState } from "@/lib/persistedState";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { splitPairSymbol } from "@/lib/pairSymbol";
 import { emitChartSignals } from "@/lib/chartBridge";
+import { sendConfigToCharts, toChartMaType, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 import { PagePresets } from "@/components/PagePresets";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { DEFAULT_PERIODS } from "@/lib/findBestMA";
@@ -233,6 +234,28 @@ const edgeClass = (v: number) => (!Number.isFinite(v) ? "" : v > 0 ? "text-chart
 const inputCls = "bg-background border border-border rounded px-2 py-1 text-xs w-full";
 const selectCls = "bg-background border border-border rounded px-1.5 py-1 text-xs";
 const btnCls = "inline-flex items-center gap-1.5 rounded border border-border px-3 py-1.5 text-xs hover:bg-muted/50 disabled:opacity-50";
+/** Small research→Charts / screen verbs (docs §8.2/§8.3, Phase 2b). */
+const miniBtnCls = "inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px] hover:bg-muted/50 disabled:opacity-40 disabled:cursor-not-allowed";
+const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const SCREEN_TITLE = "Screen the universe for names firing this config now";
+const PAIR_PLOT_TITLE = "Pair rows can't carry indicators to Charts — use Chart (pair-ratio pane with the inflection markers)";
+
+const handoffFreqOf = (f: SlopeFreq): HandoffFreq => (f === "weekly" || f === "monthly" ? f : "chart");
+
+/** MA line + the registry MA-Slope pane for a slope config — what Charts can draw of it. */
+function slopeHandoffIndicators(p: MaSlopeParams, f: SlopeFreq): HandoffIndicator[] {
+  const freq = handoffFreqOf(f);
+  const out: HandoffIndicator[] = [];
+  const key = toChartMaType(p.maType);
+  if (key) out.push({ kind: "ma", maType: key, period: p.period, freq });
+  out.push({
+    kind: "registry",
+    id: "maslope",
+    params: { period: p.period, maType: Math.max(0, MA_TYPES.indexOf(p.maType)), lookback: p.slopeLookback },
+    freq,
+  });
+  return out;
+}
 
 function DirBadge({ direction, kind }: { direction: "up" | "down"; kind: "slope" | "curvature" }) {
   const up = direction === "up";
@@ -549,6 +572,24 @@ export default function MaSlope() {
     emitChartSignals(payload);
   };
 
+  // "Plot": indicator hand-off (MA line + MA-Slope pane) plus the config's
+  // dated inflections as entries — single symbols only (pairs keep "Chart").
+  const plotOnCharts = (symbol: string, cfg: ConfigEval, kinds: Array<"slope" | "curvature">) => {
+    const sym = symbol.trim().toUpperCase();
+    if (!sym || sym.includes("/")) return;
+    const signals = cfg.events
+      .map((e, i) => ({ e, date: cfg.eventDates[i] }))
+      .filter(({ e, date }) => kinds.includes(e.kind) && !!date)
+      .map(({ e, date }) => ({ date, direction: e.direction, type: e.kind, label: `${e.direction === "up" ? "▲" : "▼"} ${e.kind}` }));
+    sendConfigToCharts({
+      ticker: sym,
+      label: `MA Slope ${configLabel(cfg.params)} ${freq}`,
+      source: "research:maslope",
+      indicators: slopeHandoffIndicators(cfg.params, freq),
+      signals: signals.length ? signals : undefined,
+    });
+  };
+
   // ── Deep dive state ────────────────────────────────────────────────────────
   // The ticker lives next to its persisted results: a restored sweep is
   // labelled with it and "Send to Charts" anchors on it.
@@ -701,6 +742,16 @@ export default function MaSlope() {
     if (!row.best) return;
     setTab("deep");
     void runDeepDive(row.ticker, { maType: row.best.maType, period: row.best.period });
+  };
+
+  // "Screen this config" (docs §8.2): pin the scan to this MA type/period
+  // (detection params are already shared through settings.det), hop to the
+  // Universe Scan tab and run it on the current scope — the scan's own
+  // "fresh only" toggle is the firing filter.
+  const screenDeepConfig = (cfg: ConfigEval) => {
+    setSettings((s) => ({ ...s, scanKind: "fixed", fixedType: cfg.maType, fixedPeriod: cfg.period }));
+    setTab("scan");
+    setAutoRunScan(true);
   };
 
   const selectedStudy: StudyResult | null = useMemo(() => {
@@ -1113,6 +1164,13 @@ export default function MaSlope() {
                         <td className="py-1 px-2 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                           {b && (
                             <>
+                              <button type="button" className={`${miniBtnCls} mr-2`}
+                                data-testid={`plot-on-charts-row-${r.ticker}`}
+                                disabled={r.ticker.includes("/")}
+                                title={r.ticker.includes("/") ? PAIR_PLOT_TITLE : PLOT_TITLE}
+                                onClick={() => plotOnCharts(r.ticker, b, ["slope"])}>
+                                <LineChartIcon className="w-3 h-3" /> Plot
+                              </button>
                               <button type="button" className="text-primary hover:underline mr-2"
                                 onClick={() => sendToCharts(r.ticker, b, ["slope"])}>Chart</button>
                               <button type="button" className="text-primary hover:underline" onClick={() => openDeepDive(r)}>Deep-dive</button>
@@ -1290,6 +1348,18 @@ export default function MaSlope() {
                       <button type="button" className={`${btnCls} ml-auto`} data-testid="dd-send-to-charts"
                         onClick={() => sendToCharts(ddTicker, deepSelected, ddSide.startsWith("curv") ? ["curvature"] : ["slope"])}>
                         <LineChartIcon className="w-3.5 h-3.5" /> Send to Charts
+                      </button>
+                      <button type="button" className={miniBtnCls} data-testid="plot-on-charts-eval"
+                        disabled={ddTicker.includes("/")}
+                        title={ddTicker.includes("/") ? PAIR_PLOT_TITLE : PLOT_TITLE}
+                        onClick={() => plotOnCharts(ddTicker, deepSelected, ddSide.startsWith("curv") ? ["curvature"] : ["slope"])}>
+                        <LineChartIcon className="w-3 h-3" /> Plot
+                      </button>
+                      <button type="button" className={miniBtnCls} data-testid="screen-config-deep"
+                        disabled={scanning || !targets.length}
+                        title={!targets.length ? "No scan targets — pick a scope on the Universe Scan tab first" : SCREEN_TITLE}
+                        onClick={() => screenDeepConfig(deepSelected)}>
+                        <Filter className="w-3 h-3" /> Screen this config
                       </button>
                     </div>
                     {deepSelected.holdout && (

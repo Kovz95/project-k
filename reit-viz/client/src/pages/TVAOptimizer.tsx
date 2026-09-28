@@ -40,10 +40,46 @@ import { BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
-import { Download } from "lucide-react";
+import { Download, LineChart, Filter } from "lucide-react";
 import * as React from "react";
 import "@/lib/harsi";
 import { tvaCompute } from "@/lib/tva";
+import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
+
+// ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
+// TVA has NO Charts renderer: "Plot" hands off dated entries only (from a
+// Screen run or the Evaluate result). "Screen" re-runs the sweep on the current
+// Optimize scope restricted to the config's signal type (the TVA kernel sweeps
+// its fixed length/smo/mult/threshold grid and cannot take a single config) and
+// records, per ticker, when the EXACT config last fired via detectTvaSignals —
+// cheap, single-config — so the list can be filtered to names firing now.
+type FiringInfo = {
+  barsAgo: number | null;
+  lastDate: string | null;
+  signals: { date: string; direction: "up" | "down" }[];
+};
+type FiringFilter = "all" | "today" | "recent";
+const MAX_HANDOFF_SIGNALS = 300;
+function buildFiringInfo(sigs: { index: number; direction: string }[], dates: string[]): FiringInfo {
+  const sorted = [...sigs].filter((s) => s.index >= 0 && s.index < dates.length).sort((a, b) => a.index - b.index);
+  const last = sorted[sorted.length - 1];
+  const dir = (d: string): "up" | "down" => (d === "buy" || d === "long" || d === "up" ? "up" : "down");
+  return {
+    barsAgo: last ? dates.length - 1 - last.index : null,
+    lastDate: last ? dates[last.index] ?? null : null,
+    signals: sorted.slice(-MAX_HANDOFF_SIGNALS).map((s) => ({ date: dates[s.index], direction: dir(s.direction) })).filter((s) => !!s.date),
+  };
+}
+function firingMatches(info: FiringInfo | undefined, arrowToday: boolean, filter: FiringFilter, bars: number): boolean {
+  if (filter === "all") return true;
+  if (!info) return arrowToday; // no Screen data for this row → fall back to the Current Signal column
+  if (info.barsAgo === null) return false;
+  return filter === "today" ? info.barsAgo === 0 : info.barsAgo <= Math.max(0, bars);
+}
+const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const SCREEN_TITLE = "Screen the universe for names firing this config now";
+const NO_RENDERER_TITLE = "TVA has no Charts renderer — run Screen this config (or Evaluate) first to plot its dated entries";
+const canPlotTicker = (t: string) => !!t && !t.includes("/") && !t.startsWith("BASKET:");
 import { buildBacktestResult as buildEvalResult, EvaluatorPanelResult, EvaluatorPanelLoader as HitConditionsPanel } from "@/components/EvaluatorPanel";
 const EvalResultPanel = EvaluatorPanelResult;
 
@@ -147,6 +183,12 @@ export default function TVAOptimizer() {
   const [mult, setMult] = useState(5);
   const [threshold, setThreshold] = useState(0.5);
   const [minHold, setMinHold] = useState(0);
+  // Screen-this-config: pending spec + per-ticker firing info (in-memory).
+  const screenRef = useRef<{ params: TvaParams; label: string } | null>(null);
+  const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
+  const [screenLabel, setScreenLabel] = useState<string | null>(null);
+  const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
+  const [firingBars, setFiringBars] = useState(5);
 
   const cancelRef = useRef(false);
   const tickerInitRef = useRef(false);
@@ -366,6 +408,14 @@ export default function TVAOptimizer() {
 
   const handleRun = useCallback(async () => {
     if (running) return;
+    // Screen-this-config: a pending spec restricts THIS run to the config's
+    // signal type and records per-ticker firing info; a normal run clears it.
+    const screen = screenRef.current;
+    screenRef.current = null;
+    setScreenFiring(new Map());
+    setScreenLabel(screen?.label ?? null);
+    const firingMap = new Map<string, FiringInfo>();
+    const runSignalTypes = screen ? [screen.params.signalType] : enabledSignalTypes;
     cancelRef.current = false;
     setRunning(true);
     setResults([]);
@@ -400,7 +450,7 @@ export default function TVAOptimizer() {
 
     const combinedBasketDef = runMode === "basket" && basketMode === "combined" ? (buildBasketOhlc as any)(basketTickers, baskets) : null;
 
-    if (enabledSignalTypes.length === 0) {
+    if (runSignalTypes.length === 0) {
       setSkipped([{ ticker: "ALL", reason: "No signal type selected" }]);
       setRunning(false);
       return;
@@ -529,7 +579,7 @@ export default function TVAOptimizer() {
         // Grid search runs in a worker; inline fallback is the same kernel.
         const payload: TvaSweepPayload = {
           workPrices, workVolumes, dailyPrices, weeklyResult, weeklyResampled,
-          frequency: frequency as string, freq, enabledSignalTypes, targetReturn,
+          frequency: frequency as string, freq, enabledSignalTypes: runSignalTypes, targetReturn,
         };
         const sweep = await sweepPool.run<TvaSweepResult>(
           { type: "run", payload },
@@ -538,6 +588,19 @@ export default function TVAOptimizer() {
         if (!sweep) {
           allSkipped.push({ ticker: entry.ticker, reason: "no signals met thresholds" });
           return;
+        }
+        if (screen) {
+          // Exact-config detection on the same working series the kernel used
+          // → last-fired bar (in compute bars) + dated entries for Plot.
+          const det = detectTvaSignals(workPrices, workVolumes, screen.params);
+          const barDates: string[] = weeklyResult
+            ? (weeklyResult.weekIndex as number[]).map((wi) => workDates[wi] ?? "")
+            : workDates;
+          const sigs = [
+            ...(det.longIdx as number[]).map((i) => ({ index: i, direction: "long" })),
+            ...(det.shortIdx as number[]).map((i) => ({ index: i, direction: "short" })),
+          ];
+          firingMap.set(entry.ticker, buildFiringInfo(sigs, barDates));
         }
         const { topConfigs, bestConfigLabel, bestDirection, bestScore, currentOs, currentBullP, currentBearP } = sweep;
 
@@ -593,7 +656,10 @@ export default function TVAOptimizer() {
       } finally {
         completed++;
         setProgress({ current: completed, total: tickerEntries.length });
-        if (completed % 3 === 0 || completed === tickerEntries.length) flush();
+        if (completed % 3 === 0 || completed === tickerEntries.length) {
+          flush();
+          if (screen) setScreenFiring(new Map(firingMap));
+        }
       }
     };
 
@@ -612,9 +678,59 @@ export default function TVAOptimizer() {
     setSkipped(allSkipped);
     flush();
     persistResults(slots.filter(Boolean) as any);
+    if (screen) setScreenFiring(new Map(firingMap));
     setRunning(false);
   }, [running, runMode, filteredAllTickers, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, baskets, filteredTickers, enabledSignalTypes, targetReturn, frequency, resampleMode, dateRange, pairComboPicker.pairs]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
+
+  // ── Research → Charts / Screen hand-offs ──
+  const configParams = (c: any): TvaParams => ({
+    length: c.length, smo: c.smo, mult: c.mult, threshold: c.threshold ?? 0.5, signalType: c.signalType,
+  });
+
+  /** Plot a row's dated entries (TVA has no Charts indicator; needs a Screen run for this row). */
+  const plotRowOnCharts = useCallback((ticker: string, cfg: any) => {
+    const info = screenFiring.get(ticker);
+    if (!canPlotTicker(ticker) || !info || info.signals.length === 0) return;
+    sendConfigToCharts({
+      ticker,
+      label: `TVA ${cfg?.configLabel ?? screenLabel ?? ""}`.trim(),
+      source: "research:tva",
+      indicators: [],
+      signals: info.signals,
+    });
+  }, [screenFiring, screenLabel]);
+
+  /** Copy a row's best config into the Evaluate inputs and re-run the sweep on the current scope for that signal type + exact-config firing. */
+  const screenConfig = useCallback((cfg: any) => {
+    if (running || !cfg) return;
+    const p = configParams(cfg);
+    setSignalType(p.signalType); setLength(p.length); setSmo(p.smo); setMult(p.mult); setThreshold(p.threshold);
+    setFiringFilter("recent");
+    screenRef.current = { params: p, label: cfg.configLabel ?? `${p.signalType} L=${p.length} smo=${p.smo} m=${p.mult}` };
+    void handleRun();
+  }, [running, handleRun]);
+
+  const evalPlotTicker = useMemo(() => {
+    const t = runMode === "pair" ? "" : runMode === "single" ? selectedTicker : runMode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : filteredAllTickers[0]?.ticker ?? "";
+    return canPlotTicker(t) ? t : "";
+  }, [runMode, selectedTicker, basketMode, basketTickers, filteredAllTickers]);
+
+  const plotEvalOnCharts = useCallback(() => {
+    if (!evalResult || !evalPlotTicker) return;
+    const dir: "up" | "down" = evalSide === "long" ? "up" : "down";
+    const signals = ((evalResult.signals ?? []) as Array<{ date?: string }>)
+      .filter((s) => typeof s.date === "string" && s.date)
+      .map((s) => ({ date: s.date as string, direction: dir }));
+    if (signals.length === 0) return;
+    sendConfigToCharts({
+      ticker: evalPlotTicker,
+      label: `TVA ${SIGNAL_TYPES.find((s) => s.key === signalType)?.label ?? signalType} L=${length} smo=${smo} m=${mult}${signalType === "threshold_cross" ? ` k=${threshold}` : ""}`,
+      source: "research:tva",
+      indicators: [],
+      signals,
+    });
+  }, [evalResult, evalPlotTicker, evalSide, signalType, length, smo, mult, threshold]);
 
   // ── Sorted/filtered results ────────────────────────────────────────────────
 
@@ -638,6 +754,9 @@ export default function TVAOptimizer() {
     const q = filterText.trim().toUpperCase();
     let list = rankedResults;
     if (q) list = list.filter(e => e.ticker.toUpperCase().includes(q) || e.name.toUpperCase().includes(q));
+    // "Firing now" filter — TVA's Current Signal is a regime (BULL/BEAR), not an
+    // event, so without Screen data nothing counts as firing today.
+    if (firingFilter !== "all") list = list.filter(e => firingMatches(screenFiring.get(e.ticker), false, firingFilter, firingBars));
     const sorted = [...list];
     sorted.sort((a, b) =>
       sortBy === "ticker" ? a.ticker.localeCompare(b.ticker)
@@ -645,7 +764,7 @@ export default function TVAOptimizer() {
         : b.bestScore - a.bestScore
     );
     return sorted;
-  }, [rankedResults, sortBy, filterText]);
+  }, [rankedResults, sortBy, filterText, firingFilter, firingBars, screenFiring]);
 
   // ── CSV export ─────────────────────────────────────────────────────────────
 
@@ -845,6 +964,20 @@ export default function TVAOptimizer() {
           </div>
 
           <div className="flex-1 overflow-auto p-4 space-y-3">
+            {evalResult && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="plot-on-charts-eval"
+                  disabled={!evalPlotTicker || !(evalResult.signals?.length > 0)}
+                  onClick={plotEvalOnCharts}
+                  title={!evalPlotTicker ? "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)" : !(evalResult.signals?.length > 0) ? NO_RENDERER_TITLE : PLOT_TITLE}
+                  className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                >
+                  <LineChart className="w-3 h-3" /> Plot entries on Charts
+                </button>
+              </div>
+            )}
             <EvalResultPanel result={evalResult} loading={evaluating} setupLabel={evalSetupLabel} tickerLabel={evalTickerLabel} />
             {evalResult && evalPriceCtx && evalResult.profiles.length >= 10 && (
               <HitConditionsPanel
@@ -1037,6 +1170,33 @@ export default function TVAOptimizer() {
                     ))}
                   </select>
                 </div>
+                <div className="flex items-center gap-1" title="Firing now — Screen this config computes when each name last fired the exact config">
+                  <Filter className="w-3 h-3 text-muted-foreground" />
+                  <select
+                    data-testid="eval-firing-filter"
+                    value={firingFilter}
+                    onChange={e => setFiringFilter(e.target.value as FiringFilter)}
+                    className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5"
+                  >
+                    <option value="all">All</option>
+                    <option value="today">Fires today</option>
+                    <option value="recent">Fired within N bars</option>
+                  </select>
+                  {firingFilter === "recent" && (
+                    <input
+                      type="number" min={0} max={252}
+                      data-testid="eval-firing-bars"
+                      value={firingBars}
+                      onChange={e => setFiringBars(Math.max(0, Math.min(252, parseInt(e.target.value) || 0)))}
+                      className="h-6 w-12 text-[10px] font-mono bg-background border border-border rounded px-1"
+                    />
+                  )}
+                  {screenLabel && (
+                    <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
+                      Screen: {screenLabel}
+                    </span>
+                  )}
+                </div>
                 {skipped.length > 0 && <span className="text-muted-foreground ml-auto">{skipped.length} skipped</span>}
               </div>
             )}
@@ -1050,9 +1210,14 @@ export default function TVAOptimizer() {
             {displayResults.map(e => {
               const isExpanded = expandedTicker === e.ticker;
               const signal = formatOsSignal(e.currentOs);
+              const topCfg = e.configs[0];
+              const plottable = canPlotTicker(e.ticker);
+              const firing = screenFiring.get(e.ticker);
+              const canPlotRow = plottable && !!firing && firing.signals.length > 0;
               return (
                 <div key={e.ticker} className="border-b border-border">
-                  <button className="w-full px-4 py-2 flex items-center gap-3 hover:bg-accent/30 text-left"
+                  <div className="flex items-center">
+                  <button className="flex-1 min-w-0 px-4 py-2 flex items-center gap-3 hover:bg-accent/30 text-left"
                     onClick={() => setExpandedTicker(isExpanded ? null : e.ticker)}>
                     <span className="font-mono text-xs font-bold w-16">{e.ticker}</span>
                     <span className="text-[10px] font-mono text-muted-foreground flex-1 truncate">{e.name}</span>
@@ -1064,6 +1229,31 @@ export default function TVAOptimizer() {
                     </span>
                     <span className="font-mono text-[9px] text-muted-foreground hidden md:inline truncate max-w-[280px]">{e.bestConfigLabel}</span>
                   </button>
+                  {/* Research → Charts / Screen hand-offs (sibling of the row button — no nested buttons) */}
+                  <div className="flex items-center gap-1 px-2 whitespace-nowrap">
+                    <button
+                      type="button"
+                      data-testid={`plot-on-charts-row-${e.ticker}`}
+                      disabled={!canPlotRow}
+                      onClick={() => plotRowOnCharts(e.ticker, topCfg)}
+                      title={!plottable ? "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)" : !canPlotRow ? NO_RENDERER_TITLE : PLOT_TITLE}
+                      className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                    ><LineChart className="w-3 h-3" /> Plot</button>
+                    <button
+                      type="button"
+                      data-testid={`screen-config-row-${e.ticker}`}
+                      disabled={running || !topCfg}
+                      onClick={() => screenConfig(topCfg)}
+                      title={SCREEN_TITLE}
+                      className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                    ><Filter className="w-3 h-3" /> Screen</button>
+                    {firing && (
+                      <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${firing.lastDate}` : "Never fired"}>
+                        {firing.barsAgo === null ? "never" : firing.barsAgo === 0 ? "fires today" : `${firing.barsAgo}b ago`}
+                      </span>
+                    )}
+                  </div>
+                  </div>
 
                   {isExpanded && (
                     <div className="px-4 py-2 bg-card/20">

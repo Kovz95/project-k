@@ -43,7 +43,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
-import { weeklyDownsample as resampleWeekly, weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
+import { weeklyDownsample as resampleWeekly, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { getDailyIndexFromWeekly as getDailyIndexFromWeeklyFn } from "@/lib/getDailyIndexFromWeekly";
 const getDailyIndexFromWeekly = getDailyIndexFromWeeklyFn as any;
 import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "@/lib/fetchWorkbookSeriesForTicker";
@@ -60,11 +60,77 @@ import {
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
 import DateInput from "@/components/DateInput";
-import { Download } from "lucide-react";
+import { Download, LineChart, Filter } from "lucide-react";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import * as React from "react";
 import "@/lib/harsi";
 import "@/lib/tva";
+import { sendConfigToCharts, type HandoffIndicator } from "@/lib/chartIndicatorHandoff";
+
+// ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
+// "Screen" re-runs the sweep on the current Optimize scope in the config's
+// signal mode (the RSI kernel sweeps its fixed period/OS/OB grid and cannot
+// take a single config) and records, per ticker, when the EXACT config last
+// fired (cheap single-config RSI pass on the same series the kernel used) so
+// the table can be filtered to names firing now. In-memory only.
+type FiringInfo = {
+  barsAgo: number | null;
+  lastDate: string | null;
+  signals: { date: string; direction: "up" | "down" }[];
+};
+type FiringFilter = "all" | "today" | "recent";
+const MAX_HANDOFF_SIGNALS = 300;
+function buildFiringInfo(sigs: { index: number; direction: string }[], dates: string[]): FiringInfo {
+  const sorted = [...sigs].filter((s) => s.index >= 0 && s.index < dates.length).sort((a, b) => a.index - b.index);
+  const last = sorted[sorted.length - 1];
+  const dir = (d: string): "up" | "down" => (d === "buy" || d === "long" || d === "up" ? "up" : "down");
+  return {
+    barsAgo: last ? dates.length - 1 - last.index : null,
+    lastDate: last ? dates[last.index] ?? null : null,
+    signals: sorted.slice(-MAX_HANDOFF_SIGNALS).map((s) => ({ date: dates[s.index], direction: dir(s.direction) })).filter((s) => !!s.date),
+  };
+}
+function firingMatches(info: FiringInfo | undefined, arrowToday: boolean, filter: FiringFilter, bars: number): boolean {
+  if (filter === "all") return true;
+  if (!info) return arrowToday; // no Screen data for this row → fall back to the Current Signal column
+  if (info.barsAgo === null) return false;
+  return filter === "today" ? info.barsAgo === 0 : info.barsAgo <= Math.max(0, bars);
+}
+function handoffFreq(f: string): "weekly" | "monthly" | undefined {
+  return f.startsWith("weekly") ? "weekly" : f.startsWith("monthly") ? "monthly" : undefined;
+}
+const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const SCREEN_TITLE = "Screen the universe for names firing this config now";
+const canPlotTicker = (t: string) => !!t && !t.includes("/") && !t.startsWith("BASKET:");
+const RSI_TRANSITIONS = ["enter_oversold", "exit_oversold", "enter_overbought", "exit_overbought"];
+
+/** Signal indices of ONE RSI config/category on an RSI series (mirrors handleEvaluate's detection). */
+function detectRsiCategorySignals(rsiValues: (number | null)[], category: string, os: number, ob: number, startIdx: number): { index: number; direction: string }[] {
+  const out: { index: number; direction: string }[] = [];
+  const direction = RSI_CATEGORIES[category as keyof typeof RSI_CATEGORIES]?.direction ?? "buy";
+  if (RSI_TRANSITIONS.includes(category)) {
+    for (let d = startIdx + 1; d < rsiValues.length; d++) {
+      const cur = rsiValues[d], prev = rsiValues[d - 1];
+      if (cur === null || prev === null) continue;
+      const fired =
+        (category === "enter_oversold" && cur <= os && prev > os) ||
+        (category === "exit_oversold" && cur > os && prev <= os) ||
+        (category === "enter_overbought" && cur >= ob && prev < ob) ||
+        (category === "exit_overbought" && cur < ob && prev >= ob);
+      if (fired) out.push({ index: d, direction });
+    }
+  } else {
+    let prevZone: string | null = null;
+    for (let d = startIdx; d < rsiValues.length; d++) {
+      const v = rsiValues[d];
+      if (v === null) continue;
+      const zone = classifyRSIZone(v, os, ob);
+      if (prevZone !== null && zone !== prevZone && zone === category) out.push({ index: d, direction });
+      prevZone = zone;
+    }
+  }
+  return out;
+}
 // Sweep kernel now lives in lib/rsiRegimeSweep.ts, shared with
 // workers/rsiRegimeSweep.worker.ts.
 import {
@@ -148,6 +214,12 @@ export default function RSIRegimeOptimizer() {
   const [evalOsLevel, setEvalOsLevel] = useState(30);
   const [evalObLevel, setEvalObLevel] = useState(70);
   const [minHold, setMinHold] = useState(0);
+  // Screen-this-config: pending spec + per-ticker firing info (in-memory).
+  const screenRef = useRef<{ period: number; os: number; ob: number; category: string; label: string } | null>(null);
+  const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
+  const [screenLabel, setScreenLabel] = useState<string | null>(null);
+  const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
+  const [firingBars, setFiringBars] = useState(5);
 
   const { universeTickers, isFiltered } = useUniverse();
   const filteredByUniverse = useMemo(
@@ -189,6 +261,15 @@ export default function RSIRegimeOptimizer() {
   }, [filteredByUniverse, selectedTicker, allTickers]);
 
   const handleRunOptimizer = useCallback(async () => {
+    // Screen-this-config: a pending spec forces THIS run's signal mode to the
+    // config's category family and records per-ticker firing info; a normal
+    // run clears it.
+    const screen = screenRef.current;
+    screenRef.current = null;
+    setScreenFiring(new Map());
+    setScreenLabel(screen?.label ?? null);
+    const firingMap = new Map<string, FiringInfo>();
+    const runSignalMode = screen ? (RSI_TRANSITIONS.includes(screen.category) ? "transition" : "zone") : signalMode;
     setRunning(true);
     setResults([]);
     cancelRef.current = false;
@@ -357,7 +438,7 @@ export default function RSIRegimeOptimizer() {
         const payload: RsiSweepPayload = {
           prices, computePrices, weeklyExpanded, weekly,
           freqForCalc, freqForResample: freqForResample as string,
-          signalMode, returnMode, bandMin, bandMax, targetReturn,
+          signalMode: runSignalMode, returnMode, bandMin, bandMax, targetReturn,
         };
         const sweep = await sweepPool.run<RsiSweepResult>(
           { type: "run", payload },
@@ -365,6 +446,25 @@ export default function RSIRegimeOptimizer() {
         );
         if (!sweep) return;
         const { configs, bestConfig, currentSignal } = sweep;
+        if (screen) {
+          // Exact-config RSI pass on the same series the kernel used → last-fired bar + dated entries.
+          let rsiValues: (number | null)[];
+          let barDates: string[];
+          if (freqForCalc.endsWith("_on_daily") && weeklyExpanded) {
+            const wRsi = computeRSI((weeklyExpanded as any).prices, screen.period);
+            rsiValues = (expandWeeklyToDaily(
+              wRsi.map((v: number | null) => (v === null ? NaN : v)),
+              (weeklyExpanded as any).weekIndex,
+              prices.length,
+            ) as number[]).map((v) => (Number.isNaN(v) ? null : v));
+            barDates = tickerDates;
+          } else {
+            rsiValues = computeRSI(computePrices, screen.period);
+            barDates = freqForResample === "daily" ? tickerDates : ((weekly as any).dates as string[]) ?? tickerDates;
+          }
+          const sigs = detectRsiCategorySignals(rsiValues, screen.category, screen.os, screen.ob, screen.period + 126);
+          firingMap.set(ticker.ticker, buildFiringInfo(sigs, barDates));
+        }
 
         const priceContext = {
           prices: rawPrices,
@@ -404,7 +504,10 @@ export default function RSIRegimeOptimizer() {
       } catch {} finally {
         completed++;
         setProgress({ current: completed, total: tickers.length });
-        if (completed % 5 === 0 || completed === tickers.length) flush();
+        if (completed % 5 === 0 || completed === tickers.length) {
+          flush();
+          if (screen) setScreenFiring(new Map(firingMap));
+        }
       }
     };
 
@@ -422,6 +525,7 @@ export default function RSIRegimeOptimizer() {
 
     flush();
     persistResults(slots.filter(Boolean) as any);
+    if (screen) setScreenFiring(new Map(firingMap));
     setRunning(false);
   }, [
     filteredByUniverse,
@@ -445,6 +549,57 @@ export default function RSIRegimeOptimizer() {
     baskets,
   ]);
   useOptimizerRunAll(handleRunOptimizer); // unified /optimizers "Run selected" fan-out
+
+  // ── Research → Charts / Screen hand-offs ──
+  const rsiIndicator = useCallback((period: number): HandoffIndicator => ({
+    kind: "builtin", key: "rsi", params: { period }, freq: handoffFreq(frequency as string),
+  }), [frequency]);
+
+  /** Plot a result row's best config (+ dated entries when a Screen run computed them). */
+  const plotRowOnCharts = useCallback((ticker: string, cfg: RsiConfig | undefined) => {
+    if (!cfg || !canPlotTicker(ticker)) return;
+    const catLabel = RSI_CATEGORIES[cfg.bestCategory as keyof typeof RSI_CATEGORIES]?.label ?? cfg.bestCategory;
+    sendConfigToCharts({
+      ticker,
+      label: `${cfg.configLabel} · ${catLabel}`,
+      source: "research:rsi",
+      indicators: [rsiIndicator(cfg.config.rsiPeriod)],
+      signals: screenFiring.get(ticker)?.signals,
+    });
+  }, [rsiIndicator, screenFiring]);
+
+  /** Copy a row's best config into the Evaluate inputs and re-run the sweep on the current scope in its signal mode + exact-config firing. */
+  const screenConfig = useCallback((cfg: RsiConfig | undefined) => {
+    if (running || !cfg) return;
+    const { rsiPeriod, oversoldLevel, overboughtLevel } = cfg.config;
+    setEvalSignalMode(cfg.bestCategory);
+    setEvalRsiPeriod(rsiPeriod); setEvalOsLevel(oversoldLevel); setEvalObLevel(overboughtLevel);
+    setFiringFilter("recent");
+    const catLabel = RSI_CATEGORIES[cfg.bestCategory as keyof typeof RSI_CATEGORIES]?.label ?? cfg.bestCategory;
+    screenRef.current = { period: rsiPeriod, os: oversoldLevel, ob: overboughtLevel, category: cfg.bestCategory, label: `${cfg.configLabel} · ${catLabel}` };
+    void handleRunOptimizer();
+  }, [running, handleRunOptimizer]);
+
+  const evalPlotTicker = useMemo(() => {
+    const t = runMode === "pair" ? "" : runMode === "single" ? selectedTicker : runMode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : filteredByUniverse[0]?.ticker ?? "";
+    return canPlotTicker(t) ? t : "";
+  }, [runMode, selectedTicker, basketMode, basketTickers, filteredByUniverse]);
+
+  const plotEvalOnCharts = useCallback(() => {
+    if (!evalResult || !evalPlotTicker) return;
+    const dir: "up" | "down" = evalSide === "long" ? "up" : "down";
+    const signals = ((evalResult.signals ?? []) as Array<{ date?: string }>)
+      .filter((s) => typeof s.date === "string" && s.date)
+      .map((s) => ({ date: s.date as string, direction: dir }));
+    const label = RSI_CATEGORIES[evalSignalMode as keyof typeof RSI_CATEGORIES]?.label ?? evalSignalMode;
+    sendConfigToCharts({
+      ticker: evalPlotTicker,
+      label: `RSI(${evalRsiPeriod}) ${evalOsLevel}/${evalObLevel} · ${label}`,
+      source: "research:rsi",
+      indicators: [rsiIndicator(evalRsiPeriod)],
+      signals,
+    });
+  }, [evalResult, evalPlotTicker, evalSide, evalSignalMode, evalRsiPeriod, evalOsLevel, evalObLevel, rsiIndicator]);
 
   const handleEvaluate = useCallback(async () => {
     setEvaluating(true);
@@ -847,13 +1002,16 @@ export default function RSIRegimeOptimizer() {
   );
 
   const sortedResults = useMemo(() => {
-    const list = [...rankedResults];
+    // "Firing now" filter: Screen data when present, else the transition arrows in Current Signal.
+    const list = rankedResults.filter((r) =>
+      firingMatches(screenFiring.get(r.ticker), r.currentSignal.includes("→") || r.currentSignal.includes("←"), firingFilter, firingBars)
+    );
     if (sortBy === "score") list.sort((a, b) => b.bestScore - a.bestScore);
     else if (sortBy === "ticker") list.sort((a, b) => a.ticker.localeCompare(b.ticker));
     else if (sortBy === "rsi") list.sort((a, b) => (b.currentRSI ?? 0) - (a.currentRSI ?? 0));
     else list.sort((a, b) => a.currentSignal.localeCompare(b.currentSignal));
     return list;
-  }, [rankedResults, sortBy]);
+  }, [rankedResults, sortBy, screenFiring, firingFilter, firingBars]);
 
   // Click-to-sort on any data column. Initial key "" keeps the sortBy/RANK-BY order
   // until the user clicks a header.
@@ -1279,6 +1437,20 @@ export default function RSIRegimeOptimizer() {
 
           {/* Evaluate results */}
           <div className="flex-1 overflow-auto p-4 space-y-3">
+            {evalResult && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="plot-on-charts-eval"
+                  disabled={!evalPlotTicker}
+                  onClick={plotEvalOnCharts}
+                  title={evalPlotTicker ? PLOT_TITLE : "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)"}
+                  className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                >
+                  <LineChart className="w-3 h-3" /> Plot on Charts
+                </button>
+              </div>
+            )}
             <EvaluatorResultPanel
               result={evalResult}
               loading={evaluating}
@@ -1676,6 +1848,33 @@ export default function RSIRegimeOptimizer() {
                       : `target ${pct(targetReturn)}`}
                   </h3>
                   <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 mr-2" title="Firing now — Screen this config computes when each name last fired the exact config; without it the transition arrows in Current Signal are used">
+                      <Filter className="w-3 h-3 text-muted-foreground" />
+                      <select
+                        data-testid="eval-firing-filter"
+                        value={firingFilter}
+                        onChange={(e) => setFiringFilter(e.target.value as FiringFilter)}
+                        className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5"
+                      >
+                        <option value="all">All</option>
+                        <option value="today">Fires today</option>
+                        <option value="recent">Fired within N bars</option>
+                      </select>
+                      {firingFilter === "recent" && (
+                        <input
+                          type="number" min={0} max={252}
+                          data-testid="eval-firing-bars"
+                          value={firingBars}
+                          onChange={(e) => setFiringBars(Math.max(0, Math.min(252, parseInt(e.target.value) || 0)))}
+                          className="h-6 w-12 text-[10px] font-mono bg-background border border-border rounded px-1"
+                        />
+                      )}
+                      {screenLabel && (
+                        <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
+                          Screen: {screenLabel}
+                        </span>
+                      )}
+                    </div>
                     {["score", "rsi", "signal", "ticker"].map((s) => (
                       <button
                         key={s}
@@ -1767,6 +1966,7 @@ export default function RSIRegimeOptimizer() {
                         <th className="text-center px-2 py-1 font-bold">
                           <SortHeader label="Score" columnKey="score" sort={sort} align="center" />
                         </th>
+                        <th className="text-left px-2 py-1 font-bold">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1877,6 +2077,37 @@ export default function RSIRegimeOptimizer() {
                               >
                                 {row.bestScore}
                               </span>
+                            </td>
+                            <td className="px-2 py-1">
+                              {(() => {
+                                const plottable = canPlotTicker(row.ticker);
+                                const firing = screenFiring.get(row.ticker);
+                                return (
+                                  <div className="flex items-center gap-1 whitespace-nowrap" onClick={(ev) => ev.stopPropagation()}>
+                                    <button
+                                      type="button"
+                                      data-testid={`plot-on-charts-row-${row.ticker}`}
+                                      disabled={!plottable || !bestCfg}
+                                      onClick={() => plotRowOnCharts(row.ticker, bestCfg)}
+                                      title={plottable ? PLOT_TITLE : "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)"}
+                                      className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                                    ><LineChart className="w-3 h-3" /> Plot</button>
+                                    <button
+                                      type="button"
+                                      data-testid={`screen-config-row-${row.ticker}`}
+                                      disabled={running || !bestCfg}
+                                      onClick={() => screenConfig(bestCfg)}
+                                      title={SCREEN_TITLE}
+                                      className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                                    ><Filter className="w-3 h-3" /> Screen</button>
+                                    {firing && (
+                                      <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${firing.lastDate}` : "Never fired"}>
+                                        {firing.barsAgo === null ? "never" : firing.barsAgo === 0 ? "fires today" : `${firing.barsAgo}b ago`}
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </td>
                           </tr>
                         );

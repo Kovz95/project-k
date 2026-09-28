@@ -61,11 +61,68 @@ import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { useUniverse } from "@/lib/universeContext";
 import { CLASSIFICATION_DIMENSION_KEYS } from "@/lib/dataService";
 import { Button } from "@/components/ui/button";
-import { Download } from "lucide-react";
+import { Download, LineChart, Filter } from "lucide-react";
 import "@/lib/harsi";
 import "@/lib/tva";
 import "@/lib/globalUniverse";
 import "@/components/ClassificationFiltersWithSource";
+import { sendConfigToCharts, type HandoffIndicator } from "@/lib/chartIndicatorHandoff";
+
+// ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
+// ROC result rows already carry dated signals (CategoryResult.signalDates,
+// kept by the persisted slim copy), so "Plot" hands off the built-in `roc`
+// indicator(s) plus those entries with no recompute. "Screen" runs the Grid
+// Search kernel (which takes a config LIST) on the current Optimize scope with
+// exactly ONE config; the GridCombo bull/bear dates give per-ticker firing
+// info for the "Firing now" filter. In-memory only.
+type FiringInfo = {
+  barsAgo: number | null;
+  lastDate: string | null;
+  signals: { date: string; direction: "up" | "down" }[];
+};
+type FiringFilter = "all" | "today" | "recent";
+const MAX_HANDOFF_SIGNALS = 300;
+function firingMatches(info: FiringInfo | undefined, arrowToday: boolean, filter: FiringFilter, bars: number): boolean {
+  if (filter === "all") return true;
+  if (!info) return arrowToday; // no dated signals for this row
+  if (info.barsAgo === null) return false;
+  return filter === "today" ? info.barsAgo === 0 : info.barsAgo <= Math.max(0, bars);
+}
+function handoffFreq(f: string): "weekly" | "monthly" | undefined {
+  return f.startsWith("weekly") ? "weekly" : f.startsWith("monthly") ? "monthly" : undefined;
+}
+/** Weekday count from `dateStr` to today (fallback "bars ago" when the working axis is not in memory). */
+function weekdaysSince(dateStr: string): number | null {
+  const d = new Date(dateStr + "T00:00:00Z");
+  if (isNaN(d.getTime())) return null;
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  let n = 0;
+  for (let t = d.getTime() + 864e5; t <= today; t += 864e5) {
+    const wd = new Date(t).getUTCDay();
+    if (wd !== 0 && wd !== 6) n++;
+  }
+  return n;
+}
+/** FiringInfo from a dated-signal list (result rows / grid combos) against the working date axis when available. */
+function firingFromDates(dated: { date: string; direction: "up" | "down" }[], axisDates?: string[] | null): FiringInfo {
+  const sorted = [...dated].filter((s) => !!s.date).sort((a, b) => a.date.localeCompare(b.date));
+  const last = sorted[sorted.length - 1];
+  let barsAgo: number | null = null;
+  if (last) {
+    const idx = axisDates && axisDates.length ? axisDates.lastIndexOf(last.date) : -1;
+    barsAgo = idx >= 0 && axisDates ? axisDates.length - 1 - idx : weekdaysSince(last.date);
+  }
+  return { barsAgo, lastDate: last?.date ?? null, signals: sorted.slice(-MAX_HANDOFF_SIGNALS) };
+}
+function rocConfigIndicators(cfg: RocConfig, freq?: "weekly" | "monthly"): HandoffIndicator[] {
+  const out: HandoffIndicator[] = [{ kind: "builtin", key: "roc", params: { period: cfg.period }, freq }];
+  if (cfg.signalType === "fast_slow_cross" && cfg.slowPeriod) out.push({ kind: "builtin", key: "roc", params: { period: cfg.slowPeriod }, freq });
+  return out;
+}
+const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const SCREEN_TITLE = "Screen the universe for names firing this config now";
+const canPlotTicker = (t: string) => !!t && !t.includes("/") && !t.startsWith("BASKET:");
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -464,6 +521,12 @@ export default function ROCOptimizer() {
   const [evalResult, setEvalResult] = usePersistedState<any>("roc:evalResult", null);
   const [evalPriceContext, setEvalPriceContext] = useState<any>(null);
   const [evaluating, setEvaluating] = useState(false);
+  // Screen-this-config: pending one-config grid spec + per-ticker firing info (in-memory).
+  const screenRef = useRef<{ config: RocConfig; label: string } | null>(null);
+  const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
+  const [screenLabel, setScreenLabel] = useState<string | null>(null);
+  const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
+  const [firingBars, setFiringBars] = useState(5);
 
   const { universeTickers: globalUniverseTickers, isFiltered: universeIsFiltered } = useUniverse();
   const filteredByUniverse = useMemo(
@@ -963,7 +1026,16 @@ export default function ROCOptimizer() {
   // ── Grid search ─────────────────────────────────────────────────────────────
 
   const runGridSearch = useCallback(async () => {
-    if (mode === "universe" && (gridSize === "deep" || gridSize === "exhaustive")) {
+    // Screen-this-config: a pending spec makes THIS grid search a grid of
+    // exactly one config and records per-ticker firing info; a normal grid
+    // search clears it.
+    const screen = screenRef.current;
+    screenRef.current = null;
+    setScreenFiring(new Map());
+    setScreenLabel(screen?.label ?? null);
+    const firingMap = new Map<string, FiringInfo>();
+
+    if (!screen && mode === "universe" && (gridSize === "deep" || gridSize === "exhaustive")) {
       const n = buildConfigsForGridSize(gridSize).length;
       if (
         !window.confirm(
@@ -1028,7 +1100,7 @@ export default function ROCOptimizer() {
 
     const combinedBasket =
       mode === "basket" && basketMode === "combined" ? buildBasketOhlc(basketTickers, userBaskets) : null;
-    const gridConfigs = buildConfigsForGridSize(gridSize);
+    const gridConfigs = screen ? [screen.config] : buildConfigsForGridSize(gridSize);
     const totalWork = tickersToRun.length * gridConfigs.length;
     setProgress({ current: 0, total: totalWork });
 
@@ -1170,11 +1242,21 @@ export default function ROCOptimizer() {
         )) ?? [];
 
         slots[i] = { ticker: ticker.ticker, name: ticker.name, topCombos: top50 };
+        if (screen) {
+          // Grid-of-one: the combo's bull/bear dates ARE the screened config's entries.
+          const combo = top50[0];
+          const dated = [
+            ...((combo?.bullDates ?? []).map((d) => ({ date: d.date, direction: "up" as const }))),
+            ...((combo?.bearDates ?? []).map((d) => ({ date: d.date, direction: "down" as const }))),
+          ];
+          firingMap.set(ticker.ticker, firingFromDates(dated, workingDates));
+        }
       } catch {
       } finally {
         completed++;
         setProgress({ current: completed * gridConfigs.length, total: totalWork });
         flush();
+        if (screen) setScreenFiring(new Map(firingMap));
       }
     };
 
@@ -1192,6 +1274,7 @@ export default function ROCOptimizer() {
 
     flush();
     persistGridResults(slots.filter(Boolean) as any);
+    if (screen) setScreenFiring(new Map(firingMap));
     setRunning(false);
   }, [
     filteredByUniverse,
@@ -1215,6 +1298,73 @@ export default function ROCOptimizer() {
     userBaskets,
     classFilteredTickers,
   ]);
+
+  // ── Research → Charts / Screen hand-offs ──
+  const rowFiring = useCallback((tr: TickerResult, cat: CategoryResult | null | undefined): FiringInfo | undefined => {
+    if (!cat?.signalDates) return undefined;
+    const dir: "up" | "down" = SIGNAL_META[cat.category]?.direction === "sell" ? "down" : "up";
+    return firingFromDates(cat.signalDates.map((d) => ({ date: d.date, direction: dir })), tr.priceContext?.dates ?? null);
+  }, []);
+
+  /** Plot a result row's best config for one side: roc indicator(s) + the row's dated entries. */
+  const plotRowOnCharts = useCallback((tr: TickerResult, best: { cfg: ConfigResult; cat: CategoryResult } | null) => {
+    if (!best || !canPlotTicker(tr.ticker)) return;
+    const info = rowFiring(tr, best.cat);
+    sendConfigToCharts({
+      ticker: tr.ticker,
+      label: `${best.cfg.configLabel} · ${best.cat.label}`,
+      source: "research:roc",
+      indicators: rocConfigIndicators(best.cfg.config, handoffFreq(frequency as string)),
+      signals: info?.signals,
+    });
+  }, [rowFiring, frequency]);
+
+  /** Plot a Screen (grid-of-one) row: the screened config + its bull/bear dates. */
+  const plotGridRowOnCharts = useCallback((gr: GridTickerResult) => {
+    const combo = gr.topCombos[0];
+    if (!combo || !canPlotTicker(gr.ticker)) return;
+    sendConfigToCharts({
+      ticker: gr.ticker,
+      label: combo.configLabel,
+      source: "research:roc",
+      indicators: rocConfigIndicators(combo.config, handoffFreq(frequency as string)),
+      signals: screenFiring.get(gr.ticker)?.signals,
+    });
+  }, [frequency, screenFiring]);
+
+  /** Copy a row's best config into the Evaluate inputs and grid-search the current scope with that ONE config. */
+  const screenConfig = useCallback((cfg: ConfigResult | undefined) => {
+    if (running || !cfg) return;
+    const c = cfg.config;
+    setSignalType(c.signalType); setPeriod(c.period);
+    if (typeof c.slowPeriod === "number") setSlowPeriod(c.slowPeriod);
+    if (typeof c.threshold === "number") setThreshold(c.threshold);
+    if (typeof c.slopeLookback === "number") setSlopeLookback(c.slopeLookback);
+    setFiringFilter("recent");
+    screenRef.current = { config: { ...c }, label: cfg.configLabel };
+    void runGridSearch();
+  }, [running, runGridSearch]);
+
+  const evalPlotTicker = useMemo(() => {
+    const t = mode === "pair" ? "" : mode === "single" ? selectedTicker : mode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : filteredByUniverse[0]?.ticker ?? "";
+    return canPlotTicker(t) ? t : "";
+  }, [mode, selectedTicker, basketMode, basketTickers, filteredByUniverse]);
+
+  const plotEvalOnCharts = useCallback(() => {
+    if (!evalResult || !evalPlotTicker) return;
+    const dir: "up" | "down" = evalSide === "long" ? "up" : "down";
+    const signals = ((evalResult.signals ?? []) as Array<{ date?: string }>)
+      .filter((s) => typeof s.date === "string" && s.date)
+      .map((s) => ({ date: s.date as string, direction: dir }));
+    const cfg: RocConfig = { signalType, period, slowPeriod, threshold, slopeLookback };
+    sendConfigToCharts({
+      ticker: evalPlotTicker,
+      label: buildConfigLabel(cfg),
+      source: "research:roc",
+      indicators: rocConfigIndicators(cfg, handoffFreq(frequency as string)),
+      signals,
+    });
+  }, [evalResult, evalPlotTicker, evalSide, signalType, period, slowPeriod, threshold, slopeLookback, frequency]);
 
   // ── Workspace tab serialization ─────────────────────────────────────────────
 
@@ -1877,6 +2027,20 @@ export default function ROCOptimizer() {
           </div>
           {/* Evaluate results */}
           <div className="flex-1 overflow-auto p-4 space-y-3">
+            {evalResult && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="plot-on-charts-eval"
+                  disabled={!evalPlotTicker}
+                  onClick={plotEvalOnCharts}
+                  title={evalPlotTicker ? PLOT_TITLE : "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)"}
+                  className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                >
+                  <LineChart className="w-3 h-3" /> Plot on Charts
+                </button>
+              </div>
+            )}
             <EvaluatorPanelResult
               result={evalResult}
               loading={evaluating}
@@ -2490,13 +2654,44 @@ export default function ROCOptimizer() {
                 Tests ROC zero-cross, threshold-cross, fast/slow ROC cross, and slope/curvature signals against forward returns
               </div>
             )}
+            {/* Firing-now filter (Screen this config / dated signals) — shared by the grid list and the main table */}
+            {(results.length > 0 || gridResults.length > 0) && (
+              <div className="flex items-center gap-1 mb-2 text-[10px] font-mono" title="Firing now — uses the row's dated signals (main table) or the Screen this config run (grid list)">
+                <Filter className="w-3 h-3 text-muted-foreground" />
+                <select
+                  data-testid="eval-firing-filter"
+                  value={firingFilter}
+                  onChange={(e) => setFiringFilter(e.target.value as FiringFilter)}
+                  className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5"
+                >
+                  <option value="all">All</option>
+                  <option value="today">Fires today</option>
+                  <option value="recent">Fired within N bars</option>
+                </select>
+                {firingFilter === "recent" && (
+                  <input
+                    type="number" min={0} max={252}
+                    data-testid="eval-firing-bars"
+                    value={firingBars}
+                    onChange={(e) => setFiringBars(Math.max(0, Math.min(252, parseInt(e.target.value) || 0)))}
+                    className="h-6 w-12 text-[10px] font-mono bg-background border border-border rounded px-1"
+                  />
+                )}
+                {screenLabel && (
+                  <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
+                    Screen: {screenLabel}
+                  </span>
+                )}
+              </div>
+            )}
             {/* Grid results */}
             {gridResults.length > 0 && (
               <div className="mb-6" data-testid="grid-results">
                 <h3 className="text-xs font-bold text-foreground uppercase tracking-wider mb-2">
                   Grid Search Results — {gridResults.length} tickers
                 </h3>
-                {gridResults.map((gr) => {
+                {gridResults.filter((gr) => screenFiring.size === 0 || firingMatches(screenFiring.get(gr.ticker), false, firingFilter, firingBars)).map((gr) => {
+                  const gridFiring = screenFiring.get(gr.ticker);
                   const minSig = Math.max(0, minSignals | 0);
                   const bullCombos = [...gr.topCombos]
                     .filter((c) => c.bullSignals > 0 && c.bullSignals >= minSig)
@@ -2511,8 +2706,9 @@ export default function ROCOptimizer() {
                   const isExpanded = expandedGridTicker === gr.ticker;
                   return (
                     <div key={gr.ticker} className="border border-border rounded mb-2">
+                      <div className="flex items-center">
                       <button
-                        className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-accent/30"
+                        className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 text-left hover:bg-accent/30"
                         onClick={() => setExpandedGridTicker(isExpanded ? null : gr.ticker)}
                         data-testid={`grid-row-${gr.ticker}`}
                       >
@@ -2522,6 +2718,23 @@ export default function ROCOptimizer() {
                           {gr.topCombos.length} combos {isExpanded ? "▾" : "▸"}
                         </span>
                       </button>
+                      {/* Screen (grid-of-one) hand-offs — sibling of the row button, no nested buttons */}
+                      {gridFiring && (
+                        <div className="flex items-center gap-1 px-2 whitespace-nowrap">
+                          <button
+                            type="button"
+                            data-testid={`plot-on-charts-grid-${gr.ticker}`}
+                            disabled={!canPlotTicker(gr.ticker) || gr.topCombos.length === 0}
+                            onClick={() => plotGridRowOnCharts(gr)}
+                            title={canPlotTicker(gr.ticker) ? PLOT_TITLE : "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)"}
+                            className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                          ><LineChart className="w-3 h-3" /> Plot</button>
+                          <span className="text-[9px] font-mono text-muted-foreground" title={gridFiring.lastDate ? `Last fired ${gridFiring.lastDate}` : "Never fired"}>
+                            {gridFiring.barsAgo === null ? "never" : gridFiring.barsAgo === 0 ? "fires today" : `${gridFiring.barsAgo}b ago`}
+                          </span>
+                        </div>
+                      )}
+                      </div>
                       {isExpanded && (
                         <div className="border-t border-border">
                           {/* Long table */}
@@ -2930,6 +3143,7 @@ export default function ROCOptimizer() {
                                 </th>
                               ))}
                               <th className={thCls("score", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("score")} data-testid="sort-header-score">Score{arrow("score")}</th>
+                              <th className="text-left px-2 py-1 font-bold bg-card">Actions</th>
                             </>
                           );
                         })()}
@@ -2944,9 +3158,12 @@ export default function ROCOptimizer() {
                             { key: "long", data: longBest },
                             { key: "short", data: shortBest },
                           ] as const
-                        ).map(({ key: side, data: best }, rowIdx) => {
+                        ).filter(({ data: best }) => firingFilter === "all" || firingMatches(rowFiring(tr, best?.cat), false, firingFilter, firingBars))
+                        .map(({ key: side, data: best }, rowIdx) => {
                           const isLong = side === "long";
                           const sideLabel = isLong ? "Long" : "Short";
+                          const sideFiring = rowFiring(tr, best?.cat);
+                          const plottable = canPlotTicker(tr.ticker);
                           const sideCls = isLong
                             ? "bg-emerald-600/20 text-emerald-400 border-emerald-600/30"
                             : "bg-red-600/20 text-red-400 border-red-600/30";
@@ -3049,6 +3266,33 @@ export default function ROCOptimizer() {
                                 ) : (
                                   <span className="text-muted-foreground/40">–</span>
                                 )}
+                              </td>
+                              <td className="px-2 py-1">
+                                {best ? (
+                                  <div className="flex items-center gap-1 whitespace-nowrap" onClick={(ev) => ev.stopPropagation()}>
+                                    <button
+                                      type="button"
+                                      data-testid={`plot-on-charts-row-${tr.ticker}${isLong ? "" : "-short"}`}
+                                      disabled={!plottable}
+                                      onClick={() => plotRowOnCharts(tr, best)}
+                                      title={plottable ? PLOT_TITLE : "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)"}
+                                      className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                                    ><LineChart className="w-3 h-3" /> Plot</button>
+                                    <button
+                                      type="button"
+                                      data-testid={`screen-config-row-${tr.ticker}${isLong ? "" : "-short"}`}
+                                      disabled={running}
+                                      onClick={() => screenConfig(best.cfg)}
+                                      title={SCREEN_TITLE}
+                                      className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                                    ><Filter className="w-3 h-3" /> Screen</button>
+                                    {sideFiring && (
+                                      <span className="text-[9px] font-mono text-muted-foreground" title={sideFiring.lastDate ? `Last fired ${sideFiring.lastDate}` : "Never fired"}>
+                                        {sideFiring.barsAgo === null ? "never" : sideFiring.barsAgo === 0 ? "fires today" : `${sideFiring.barsAgo}b ago`}
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : null}
                               </td>
                             </tr>
                           );

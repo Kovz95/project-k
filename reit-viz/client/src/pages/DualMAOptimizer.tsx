@@ -27,8 +27,10 @@ import CartesianGrid from "@/components/CartesianGrid";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { Download } from "lucide-react";
+import { Download, LineChart as LineChartIcon, Filter } from "lucide-react";
 import * as React from "react";
+import { sendConfigToCharts, toChartMaType, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
+import { yieldMain } from "@/lib/yieldMain";
 import {
   ResponsiveContainer,
   LineChart,
@@ -77,6 +79,44 @@ const DEFAULT_CFG = {
   topK: 10,
   mode: "single",
 };
+
+// ── Research → Charts / Screen (docs §8.2/§8.3, Phase 2b) ──
+
+const miniBtnCls = "inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px] font-mono hover:bg-muted/50 disabled:opacity-40 disabled:cursor-not-allowed";
+const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const SCREEN_TITLE = "Screen the universe for names firing this config now";
+
+const handoffFreqOf = (f: string): HandoffFreq =>
+  f === "weekly" || f === "weekly_on_daily" ? "weekly" : f === "monthly" || f === "monthly_on_daily" ? "monthly" : "chart";
+
+/** Only plain symbols reach Charts with indicators — no A/B pairs, no BASKET: synthetics. */
+const plottable = (t: string | undefined | null): t is string => !!t && !t.includes("/") && !isBasketTicker(t);
+
+/** Bias MA + trigger MA lines — the two series the DualMA rule is read off. */
+function dualMaHandoff(p: DualMAParams, frequency: string): { indicators: HandoffIndicator[]; label: string } {
+  const freq = handoffFreqOf(frequency);
+  const indicators: HandoffIndicator[] = [];
+  const push = (type: string, period: number) => {
+    const k = toChartMaType(type);
+    if (k && period > 0 && !indicators.some((d) => d.kind === "ma" && d.maType === k && d.period === period)) indicators.push({ kind: "ma", maType: k, period, freq });
+  };
+  push(p.biasMAType, p.biasLen);
+  push(p.triggerMAType, p.triggerLen);
+  return { indicators, label: `DualMA ${p.biasMAType} ${p.biasLen} bias × ${p.triggerMAType} ${p.triggerLen} trigger` };
+}
+
+/** One fixed config evaluated on one ticker of the screen scope. */
+interface ScreenRow {
+  ticker: string;
+  name: string;
+  stats: BacktestStats;
+  /** Most recent entry of the rule (null = never entered). */
+  lastEntry: { side: "long" | "short"; date: string; barsAgo: number } | null;
+  /** Position the rule holds on the last bar. */
+  inPosition: "long" | "short" | null;
+}
+
+type FiringFilter = "all" | "today" | "within";
 
 // ── Formatters ──
 
@@ -140,6 +180,18 @@ export default function DualMAOptimizer() {
   const [evalTicker, setEvalTicker] = useState("");
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<TickerResult>("dualma:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as TickerResult[]);
   const [evalResult, setEvalResult] = usePersistedState<BacktestResult | null>("dualma:evalResult", null);
+  // Ticker + dated entries of the last Evaluate run (the BacktestResult only
+  // carries bar indices) — what "Plot" sends to Charts as entry markers.
+  const [evalEntries, setEvalEntries] = usePersistedState<{ ticker: string; entries: { date: string; side: "long" | "short" }[] } | null>("dualma:evalEntries", null);
+  // "Screen this config": the fixed config run across the optimize scope.
+  const { results: screenRows, setResults: setScreenRows, persistResults: persistScreenRows } =
+    useRunResultsState<ScreenRow>("dualma:screenRows", (r) => r);
+  const [screenCfg, setScreenCfg] = usePersistedState<{ params: DualMAParams; scope: string; frequency: string } | null>("dualma:screenCfg", null);
+  const [screening, setScreening] = useState(false);
+  const [screenProgress, setScreenProgress] = useState({ current: 0, total: 0 });
+  const [firingFilter, setFiringFilter] = useState<FiringFilter>("within");
+  const [firingBars, setFiringBars] = useState(5);
+  const screenCancelRef = useRef(false);
   const [activeTab, setActiveTab] = useState("optimize");
   const [running, setRunning] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
@@ -375,9 +427,12 @@ export default function DualMAOptimizer() {
   const handleEvaluate = useCallback(async () => {
     setEvaluating(true);
     setEvalResult(null);
+    setEvalEntries(null);
     try {
       let prices: number[];
       let priceDates: string[];
+      // Symbol the run is on (for the Charts hand-off); "" when not plottable.
+      let usedTicker = "";
 
       if (mode === "basket") {
         if (basketTickers.length === 0) { setEvaluating(false); return; }
@@ -389,6 +444,7 @@ export default function DualMAOptimizer() {
           priceDates = ohlc.dates;
         } else {
           const first = basketTickers[0];
+          usedTicker = first;
           const raw = await fetchTickerOHLCV(first);
           if (!raw || raw.adjCloses.length < 50) { setEvaluating(false); return; }
           const filtered = filterByDateRange(raw, dateRange);
@@ -398,6 +454,7 @@ export default function DualMAOptimizer() {
       } else {
         const ticker = evalTicker || selectedTicker || filteredTickers[0]?.ticker;
         if (!ticker) { setEvaluating(false); return; }
+        usedTicker = ticker;
         if (inputSelection.kind === "workbook") {
           const ws = await getWorkbookSeries(ticker, inputSelection, { dateRange });
           if (!ws || ws.closes.length < 50) { setEvaluating(false); return; }
@@ -412,10 +469,16 @@ export default function DualMAOptimizer() {
         }
       }
 
+      // Bar-aligned dates of the resampled series (entry indices → dates).
+      let evalDates: string[] = priceDates;
       if (frequency === "weekly" || frequency === "monthly") {
-        prices = resampleWeekly({ dates: priceDates, closes: prices, adjCloses: prices }, frequency).closes;
+        const rs = resampleWeekly({ dates: priceDates, closes: prices, adjCloses: prices }, frequency);
+        prices = rs.closes;
+        evalDates = Array.isArray(rs.dates) ? rs.dates : priceDates;
       } else if (frequency.endsWith("_on_daily")) {
-        prices = weeklyDownsamplePrices(prices, priceDates, frequency === "monthly_on_daily" ? "monthly" : undefined).prices;
+        const ds = weeklyDownsamplePrices(prices, priceDates, frequency === "monthly_on_daily" ? "monthly" : undefined);
+        prices = ds.prices;
+        evalDates = ds.weekIndex.map((i) => priceDates[i] ?? "");
       }
 
       if (prices.length < (frequency.startsWith("monthly") ? 24 : 50)) { setEvaluating(false); return; }
@@ -425,10 +488,137 @@ export default function DualMAOptimizer() {
         slopeMethod, slopeLookback, slopeMinPct, allowShort,
       }, barsPerYearFor(frequency));
       setEvalResult(result);
+      setEvalEntries({
+        ticker: usedTicker,
+        entries: result.trades.map((t) => ({ date: evalDates[t.entryIdx] ?? "", side: t.side })).filter((e) => !!e.date),
+      });
     } catch {} finally {
       setEvaluating(false);
     }
-  }, [evalTicker, selectedTicker, filteredTickers, biasMAType, biasLen, triggerMAType, triggerLen, slopeMethod, slopeLookback, slopeMinPct, allowShort, frequency, dateRange, inputSelection, mode, basketTickers, basketMode, baskets]);
+  }, [evalTicker, selectedTicker, filteredTickers, biasMAType, biasLen, triggerMAType, triggerLen, slopeMethod, slopeLookback, slopeMinPct, allowShort, frequency, dateRange, inputSelection, mode, basketTickers, basketMode, baskets, setEvalEntries]);
+
+  // ── "Screen this config" (docs §8.2 item 1) ──
+  // Evaluate here is single-ticker, so the screen is that same fixed-config
+  // backtest (runBacktest, the Evaluate engine) run over the optimize scope —
+  // one ticker at a time on the main thread (two MAs + one pass per ticker,
+  // ~1 ms each), yielding between tickers. Pair modes and the combined basket
+  // have no per-ticker series to screen.
+  const screenScope = useMemo((): { list: Array<{ ticker: string; name: string }>; label: string } | null => {
+    const meta = (t: any): { ticker: string; name: string } => ({ ticker: t.ticker, name: t.name ?? t.ticker });
+    if (mode === "universe") return { list: classFilter.filteredTickers.map(meta), label: "universe" };
+    if (mode === "basket" && basketMode === "stocks")
+      return { list: basketTickers.map((t) => { const m = filteredTickers.find((x) => x.ticker.toUpperCase() === t.toUpperCase()); return m ? meta(m) : { ticker: t, name: t }; }), label: "basket" };
+    if (mode === "single") {
+      const t = filteredTickers.find((m) => m.ticker === selectedTicker);
+      return t ? { list: [meta(t)], label: t.ticker } : null;
+    }
+    return null;
+  }, [mode, basketMode, basketTickers, filteredTickers, selectedTicker, classFilter.filteredTickers]);
+  const screenUnavailable = screenScope ? null : "Screen needs a ticker scope (Single / Universe / Basket stock-by-stock) — pair and combined-basket runs have no per-ticker series";
+
+  const loadTickerSeries = useCallback(async (ticker: string): Promise<{ prices: number[]; dates: string[] } | null> => {
+    let prices: number[];
+    let priceDates: string[];
+    if (inputSelection.kind === "workbook") {
+      const ws = await getWorkbookSeries(ticker, inputSelection, { dateRange });
+      if (!ws || ws.closes.length < 50) return null;
+      prices = ws.closes;
+      priceDates = ws.dates;
+    } else {
+      const raw = await fetchTickerOHLCV(ticker);
+      if (!raw || raw.adjCloses.length < 50) return null;
+      const filtered = filterByDateRange(raw, dateRange);
+      prices = filtered.adjCloses;
+      priceDates = filtered.dates;
+    }
+    let dates = priceDates;
+    if (frequency === "weekly" || frequency === "monthly") {
+      const rs = resampleWeekly({ dates: priceDates, closes: prices, adjCloses: prices }, frequency);
+      prices = rs.closes;
+      dates = Array.isArray(rs.dates) ? rs.dates : priceDates;
+    } else if (frequency.endsWith("_on_daily")) {
+      const ds = weeklyDownsamplePrices(prices, priceDates, frequency === "monthly_on_daily" ? "monthly" : undefined);
+      prices = ds.prices;
+      dates = ds.weekIndex.map((i) => priceDates[i] ?? "");
+    }
+    if (prices.length < (frequency.startsWith("monthly") ? 24 : 50)) return null;
+    return { prices, dates };
+  }, [inputSelection, dateRange, frequency]);
+
+  const runScreen = useCallback(async (params: DualMAParams) => {
+    if (screening || !screenScope || screenScope.list.length === 0) return;
+    screenCancelRef.current = false;
+    setScreening(true);
+    setScreenRows([]);
+    setScreenCfg({ params, scope: `${screenScope.label} (${screenScope.list.length})`, frequency });
+    setScreenProgress({ current: 0, total: screenScope.list.length });
+    const bpy = barsPerYearFor(frequency);
+    const rows: ScreenRow[] = [];
+    try {
+      for (let i = 0; i < screenScope.list.length && !screenCancelRef.current; i++) {
+        const item = screenScope.list[i];
+        try {
+          const s = await loadTickerSeries(item.ticker);
+          if (s) {
+            const res = runBacktest(s.prices, params, bpy);
+            const n = s.prices.length;
+            const last = res.trades[res.trades.length - 1] ?? null;
+            const pos = res.position[n - 1];
+            rows.push({
+              ticker: item.ticker,
+              name: item.name,
+              stats: res.stats,
+              lastEntry: last ? { side: last.side, date: s.dates[last.entryIdx] ?? "", barsAgo: n - 1 - last.entryIdx } : null,
+              inPosition: pos === 1 ? "long" : pos === -1 ? "short" : null,
+            });
+          }
+        } catch {}
+        setScreenProgress({ current: i + 1, total: screenScope.list.length });
+        if ((i + 1) % 5 === 0) { setScreenRows([...rows]); await yieldMain(); }
+      }
+    } finally {
+      setScreenRows([...rows]);
+      persistScreenRows(rows);
+      setScreening(false);
+    }
+  }, [screening, screenScope, frequency, loadTickerSeries, setScreenRows, persistScreenRows, setScreenCfg]);
+
+  /** Row verb: copy the row's best config into the Evaluate inputs, hop to Evaluate, screen the scope with it. */
+  const screenFromRow = useCallback((r: TickerResult) => {
+    const p = r.topK[0]?.params;
+    if (!p || !screenScope) return;
+    setBiasMAType(p.biasMAType); setBiasLen(p.biasLen);
+    setTriggerMAType(p.triggerMAType); setTriggerLen(p.triggerLen);
+    setSlopeMethod(p.slopeMethod); setSlopeLookback(p.slopeLookback);
+    setSlopeMinPct(p.slopeMinPct); setAllowShort(p.allowShort);
+    if (plottable(r.ticker)) setEvalTicker(r.ticker);
+    setActiveTab("evaluate");
+    void runScreen(p);
+  }, [screenScope, runScreen]);
+
+  const firingRows = useMemo(() => {
+    const fires = (r: ScreenRow) =>
+      firingFilter === "all" ? true
+        : !r.lastEntry ? false
+        : firingFilter === "today" ? r.lastEntry.barsAgo === 0
+        : r.lastEntry.barsAgo <= firingBars;
+    return screenRows.filter(fires).sort((a, b) => {
+      const ba = a.lastEntry ? a.lastEntry.barsAgo : Infinity;
+      const bb = b.lastEntry ? b.lastEntry.barsAgo : Infinity;
+      return ba - bb || (b.stats.sharpe || 0) - (a.stats.sharpe || 0);
+    });
+  }, [screenRows, firingFilter, firingBars]);
+
+  const plotRow = useCallback((ticker: string, p: DualMAParams, signals?: { date: string; direction: "up" | "down"; label?: string }[]) => {
+    if (!plottable(ticker)) return;
+    const { indicators, label } = dualMaHandoff(p, frequency);
+    if (!indicators.length) return;
+    sendConfigToCharts({ ticker, label, source: "research:dualma", indicators, signals: signals && signals.length ? signals : undefined });
+  }, [frequency]);
+
+  // Evaluate "Plot": the evaluated ticker + its entry dates (when the run recorded them).
+  const evalPlotTicker = evalEntries?.ticker || (mode === "basket" ? (basketMode === "stocks" ? basketTickers[0] ?? "" : "") : evalTicker || selectedTicker);
+  const evalPlotOk = !!evalResult && plottable(evalPlotTicker);
 
   const sortedResults = useMemo(() => {
     const arr = [...results];
@@ -745,6 +935,7 @@ export default function DualMAOptimizer() {
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("vsBH")}>
                           vs B&H {sortIcon("vsBH")}
                         </th>
+                        <th className="text-right px-2 py-1 font-bold">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -779,10 +970,32 @@ export default function DualMAOptimizer() {
                               <td className={`text-center px-2 py-1 ${Number.isFinite(vsAlpha) ? vsAlpha >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground"}`}>
                                 {Number.isFinite(vsAlpha) ? fmtPctSigned(vsAlpha) : "–"}
                               </td>
+                              <td className="text-right px-2 py-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  className={`${miniBtnCls} mr-1`}
+                                  data-testid={`plot-on-charts-row-${r.ticker}`}
+                                  disabled={!plottable(r.ticker)}
+                                  title={plottable(r.ticker) ? PLOT_TITLE : "Only single symbols can carry indicators to Charts (not pairs or combined baskets)"}
+                                  onClick={() => plotRow(r.ticker, top.params)}
+                                >
+                                  <LineChartIcon className="w-3 h-3" /> Plot
+                                </button>
+                                <button
+                                  type="button"
+                                  className={miniBtnCls}
+                                  data-testid={`screen-config-row-${r.ticker}`}
+                                  disabled={!!screenUnavailable || screening}
+                                  title={screenUnavailable ?? SCREEN_TITLE}
+                                  onClick={() => screenFromRow(r)}
+                                >
+                                  <Filter className="w-3 h-3" /> Screen
+                                </button>
+                              </td>
                             </tr>
                             {expanded && (
                               <tr className="bg-card/50">
-                                <td colSpan={10} className="px-3 py-2">
+                                <td colSpan={11} className="px-3 py-2">
                                   <div className="text-[9px] font-mono text-muted-foreground mb-1 uppercase tracking-wider">
                                     Top-{r.topK.length} configs (sorted by Sharpe)
                                   </div>
@@ -992,8 +1205,26 @@ export default function DualMAOptimizer() {
             {evalResult && (
               <>
                 <div className="border border-border rounded p-3 bg-card/50">
-                  <div className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider mb-2">
-                    {paramsLabel(evalResult.params)}
+                  <div className="flex items-center gap-2 mb-2">
+                    <div className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
+                      {paramsLabel(evalResult.params)}{evalEntries?.ticker ? ` — ${evalEntries.ticker}` : ""}
+                    </div>
+                    <button
+                      type="button"
+                      className={`${miniBtnCls} ml-auto`}
+                      data-testid="plot-on-charts-eval"
+                      disabled={!evalPlotOk}
+                      title={evalPlotOk ? PLOT_TITLE : "Only single symbols can carry indicators to Charts (not pairs or combined baskets)"}
+                      onClick={() =>
+                        plotRow(
+                          evalPlotTicker,
+                          evalResult.params,
+                          (evalEntries?.entries ?? []).map((e) => ({ date: e.date, direction: e.side === "long" ? "up" : "down", label: `${e.side} entry` })),
+                        )
+                      }
+                    >
+                      <LineChartIcon className="w-3 h-3" /> Plot
+                    </button>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
                     {[
@@ -1087,6 +1318,113 @@ export default function DualMAOptimizer() {
                   </div>
                 )}
               </>
+            )}
+
+            {/* Screen this config — the fixed config across the optimize scope, with a firing filter */}
+            {(screenCfg || screening) && (
+              <div className="border border-amber-500/30 rounded p-3 bg-amber-500/5" data-testid="dualma-screen">
+                <div className="flex items-center gap-2 flex-wrap mb-2">
+                  <Filter className="w-3 h-3 text-amber-400" />
+                  <span className="text-[10px] font-mono font-bold text-foreground">
+                    Screen — {screenCfg ? paramsLabel(screenCfg.params) : "…"} — {screenCfg?.scope ?? ""} — {screenCfg?.frequency ?? frequency}
+                  </span>
+                  {screening && (
+                    <span className="text-[9px] font-mono text-muted-foreground" data-testid="dualma-screen-progress">
+                      {screenProgress.current}/{screenProgress.total}
+                    </span>
+                  )}
+                  {screening ? (
+                    <button type="button" className={miniBtnCls} onClick={() => { screenCancelRef.current = true; }} data-testid="dualma-screen-cancel">Cancel</button>
+                  ) : (
+                    <button type="button" className={miniBtnCls} disabled={!screenCfg || !!screenUnavailable} title={screenUnavailable ?? "Re-run the screen on the current scope"}
+                      onClick={() => { if (screenCfg) void runScreen(screenCfg.params); }} data-testid="dualma-screen-rerun">Re-run</button>
+                  )}
+                  <label className="ml-auto flex items-center gap-1 text-[10px] font-mono text-muted-foreground">
+                    Firing now
+                    <select
+                      data-testid="eval-firing-filter"
+                      className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 text-foreground"
+                      value={firingFilter}
+                      onChange={(e) => setFiringFilter(e.target.value as FiringFilter)}
+                    >
+                      <option value="all">all</option>
+                      <option value="today">fires today</option>
+                      <option value="within">fired within N bars</option>
+                    </select>
+                  </label>
+                  {firingFilter === "within" && (
+                    <input
+                      type="number" min={1} max={250} step={1}
+                      data-testid="eval-firing-bars"
+                      className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 w-14"
+                      value={firingBars}
+                      onChange={(e) => setFiringBars(Math.max(1, Math.min(250, parseInt(e.target.value, 10) || 1)))}
+                    />
+                  )}
+                  <span className="text-[10px] font-mono text-muted-foreground" data-testid="dualma-screen-count">
+                    {firingRows.length} / {screenRows.length}
+                  </span>
+                </div>
+                {firingRows.length === 0 ? (
+                  <div className="text-[10px] font-mono text-muted-foreground px-1 py-2">
+                    {screening ? "Screening…" : screenRows.length ? "No names fire this config under the current filter." : "No results."}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-[10px] font-mono" data-testid="dualma-screen-table">
+                      <thead>
+                        <tr className="text-muted-foreground border-b border-border/30">
+                          <th className="text-left px-2 py-1 font-bold">Ticker</th>
+                          <th className="text-left px-2 py-1 font-bold">Last entry</th>
+                          <th className="text-center px-2 py-1 font-bold">Bars ago</th>
+                          <th className="text-center px-2 py-1 font-bold">Position</th>
+                          <th className="text-center px-2 py-1 font-bold">Trades</th>
+                          <th className="text-center px-2 py-1 font-bold">Hit%</th>
+                          <th className="text-center px-2 py-1 font-bold">Sharpe</th>
+                          <th className="text-center px-2 py-1 font-bold">Total Ret</th>
+                          <th className="text-right px-2 py-1 font-bold">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {firingRows.map((r) => (
+                          <tr key={r.ticker} className="border-b border-border/10 hover:bg-white/5" data-testid={`dualma-screen-row-${r.ticker}`}>
+                            <td className="px-2 py-1 font-bold text-foreground">{r.ticker}</td>
+                            <td className="px-2 py-1">
+                              {r.lastEntry ? (
+                                <span className="inline-flex items-center gap-1">
+                                  <span className={`px-1 rounded text-[8px] font-bold ${r.lastEntry.side === "long" ? "bg-blue-600/20 text-blue-400" : "bg-orange-600/20 text-orange-400"}`}>{r.lastEntry.side}</span>
+                                  <span className="text-muted-foreground">{r.lastEntry.date}</span>
+                                </span>
+                              ) : <span className="text-muted-foreground">—</span>}
+                            </td>
+                            <td className="text-center px-2 py-1">{r.lastEntry ? r.lastEntry.barsAgo : "—"}</td>
+                            <td className="text-center px-2 py-1">{r.inPosition ?? "flat"}</td>
+                            <td className="text-center px-2 py-1">{r.stats.nTrades}</td>
+                            <td className={`text-center px-2 py-1 ${r.stats.hitRate >= 0.5 ? "text-green-400" : "text-red-400"}`}>{fmtPct(r.stats.hitRate)}</td>
+                            <td className={`text-center px-2 py-1 ${sharpeColor(r.stats.sharpe)}`}>{fmtNum(r.stats.sharpe)}</td>
+                            <td className={`text-center px-2 py-1 ${signedColor(r.stats.totalReturn)}`}>{fmtPctSigned(r.stats.totalReturn)}</td>
+                            <td className="text-right px-2 py-1 whitespace-nowrap">
+                              <button
+                                type="button"
+                                className={miniBtnCls}
+                                data-testid={`plot-on-charts-screen-${r.ticker}`}
+                                disabled={!plottable(r.ticker) || !screenCfg}
+                                title={PLOT_TITLE}
+                                onClick={() => {
+                                  if (!screenCfg) return;
+                                  plotRow(r.ticker, screenCfg.params, r.lastEntry ? [{ date: r.lastEntry.date, direction: r.lastEntry.side === "long" ? "up" : "down", label: `${r.lastEntry.side} entry` }] : undefined);
+                                }}
+                              >
+                                <LineChartIcon className="w-3 h-3" /> Plot
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </>

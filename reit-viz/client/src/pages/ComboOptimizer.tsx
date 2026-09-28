@@ -28,7 +28,8 @@ import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
-import { Download } from "lucide-react";
+import { Download, LineChart, Filter } from "lucide-react";
+import { sendConfigToCharts, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { Button } from "@/components/ui/button";
 import DateInput from "@/components/DateInput";
@@ -71,6 +72,93 @@ const getDailyIndexFromWeekly = getDailyIndexFromWeeklyFn as any;
 const fetchWorkbookSeriesForTicker = fetchWorkbookSeriesForTickerFn as any;
 const clipArraysByDateRange = clipArraysByDateRangeFn as any;
 
+
+// ─── Research → Charts hand-off (docs/screeners-optimizers-merge-plan.md §8.3)
+// + "Screen this config" / firing filter (§8.2) ───────────────────────────────
+
+const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const SCREEN_TITLE = "Screen the universe for names firing this config now";
+
+function comboHandoffFreq(frequency: string): HandoffFreq | undefined {
+  if (frequency.startsWith("weekly")) return "weekly";
+  if (frequency.startsWith("monthly")) return "monthly";
+  return undefined;
+}
+
+/** Trigger + filters → the MA lines / RSI / ROC / MA-slope they reference (combo MAs are SMAs). */
+function comboHandoffIndicators(trigger: TriggerDef | undefined, filters: FilterDef[], frequency: string): HandoffIndicator[] {
+  const freq = comboHandoffFreq(frequency);
+  const out: HandoffIndicator[] = [];
+  const seen = new Set<string>();
+  const add = (ind: HandoffIndicator) => {
+    const k = JSON.stringify(ind);
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(freq ? { ...ind, freq } : ind);
+  };
+  const sma = (p?: number) => { if (p) add({ kind: "ma", maType: "sma", period: p }); };
+  const roc = (p?: number) => { if (p) add({ kind: "builtin", key: "roc", params: { period: p } }); };
+  const rsi = () => add({ kind: "builtin", key: "rsi", params: { period: 14 } });
+  if (trigger) {
+    switch (trigger.kind) {
+      case "golden_cross": case "death_cross": sma(trigger.fastPeriod); sma(trigger.slowPeriod); break;
+      case "price_above": case "price_below": sma(trigger.maPeriod); break;
+      case "roc_above_thresh": case "roc_below_thresh": case "roc_zero_up": case "roc_zero_down": roc(trigger.rocPeriod); break;
+      case "rsi_cross_up_lo": case "rsi_cross_down_hi": rsi(); break;
+    }
+  }
+  for (const f of filters) {
+    switch (f.kind) {
+      case "roc_above": case "roc_below": roc(f.period); break;
+      case "rsi_below": case "rsi_above": case "rsi_band": rsi(); break;
+      case "price_above_ma": case "price_below_ma": sma(f.period); break;
+      case "ma_slope_up": case "ma_slope_down":
+        if (f.period) add({ kind: "registry", id: "maslope", params: { period: f.period, lookback: Math.min(30, f.slopeLookback ?? 5) } });
+        break;
+    }
+  }
+  return out;
+}
+
+/** The Evaluate indicator cache (W/D + M/D compute on weekly/monthly bars, expanded onto daily). */
+function buildEvalIndicatorCache(workPrices: number[], dates: string[], frequency: string): IndicatorCache {
+  if (!frequency.endsWith("_on_daily")) return computeIndicators(workPrices);
+  const wodMode = frequency === "monthly_on_daily" ? "monthly" : undefined;
+  const weeklyResult = weeklyDownsamplePricesFn(workPrices, dates, wodMode) as any;
+  const n = workPrices.length;
+  const weeklyCache = computeIndicators(weeklyResult.prices);
+  const expandToDaily = (arr: (number | null)[]): (number | null)[] =>
+    (expandWeeklyToDailyFn(arr.map((v: number | null) => (v === null ? NaN : v)), weeklyResult.weekIndex, n) as number[])
+      .map((v: number) => (Number.isFinite(v) ? v : null));
+  const expandRaw = (arr: number[]): number[] => expandWeeklyToDailyFn(arr, weeklyResult.weekIndex, n);
+  const expandedRoc = new Map<number, number[]>();
+  Array.from(weeklyCache.rocByPeriod.entries()).forEach(([p, arr]) => expandedRoc.set(p, expandRaw(arr)));
+  const expandedSma = new Map<number, (number | null)[]>();
+  Array.from(weeklyCache.smaByPeriod.entries()).forEach(([p, arr]) => expandedSma.set(p, expandToDaily(arr)));
+  const expandedSlope = new Map<number, (number | null)[]>();
+  Array.from(weeklyCache.slopeByPeriod.entries()).forEach(([p, arr]) => expandedSlope.set(p, expandToDaily(arr)));
+  return { rsi14: expandToDaily(weeklyCache.rsi14), rocByPeriod: expandedRoc, smaByPeriod: expandedSma, slopeByPeriod: expandedSlope };
+}
+
+type FiringMode = "all" | "today" | "recent";
+function firingPass(barsSince: number | null, mode: FiringMode, n: number): boolean {
+  if (mode === "all") return true;
+  if (barsSince == null) return false;
+  return mode === "today" ? barsSince === 0 : barsSince <= Math.max(0, n);
+}
+
+interface ScreenCfg { triggerKey: string; filterKeys: string[]; direction: "long" | "short" }
+interface ScreenRow {
+  ticker: string;
+  count: number;
+  lastDate: string | null;
+  barsSince: number | null;
+  lastBar: string;
+  hit: number | null;
+  avg: number | null;
+  signals: { date: string }[];
+}
+interface ScreenMeta { label: string; scope: string; total: number; cfg: ScreenCfg; frequency: string; horizon: string }
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -739,6 +827,174 @@ export default function ComboOptimizer() {
     [runMode, pairTickerA, pairTickerB, selectedTicker, filteredAllTickers]
   );
 
+  // ─── Research → Charts hand-off + Screen this config (§8.2 / §8.3) ─────────
+  // Evaluate is single-ticker and the sweep engine has no config-list entry
+  // point, so Screen = one-config Evaluate (trigger + filters) over the current
+  // scope (universe / basket stocks / single). Filter + last screen persist
+  // (small) across the Charts round-trip.
+  const [firingMode, setFiringMode] = usePersistedState<FiringMode>("combo:firing-mode", "all");
+  const [firingN, setFiringN] = usePersistedState<number>("combo:firing-n", 5);
+  const [screenRows, setScreenRows] = usePersistedState<ScreenRow[] | null>("combo:screenRows", null);
+  const [screenMeta, setScreenMeta] = usePersistedState<ScreenMeta | null>("combo:screenMeta", null);
+  const [screening, setScreening] = useState(false);
+  const [screenProgress, setScreenProgress] = useState({ current: 0, total: 0 });
+  const screeningRef = useRef(false);
+
+  const evalTicker = useMemo(() => {
+    if (runMode === "pair" || runMode === "pairCombo") return null;
+    if (runMode === "basket") return basketMode === "combined" ? null : basketTickers[0] ?? null;
+    const t = runMode === "single" ? selectedTicker : filteredAllTickers[0]?.ticker ?? "";
+    return t && !isBasketTicker(t) ? t : null;
+  }, [runMode, basketMode, basketTickers, selectedTicker, filteredAllTickers]);
+
+  const screenScope = useMemo((): { tickers: string[]; label: string } | null => {
+    if (runMode === "universe") return { tickers: visibleTickers.map((t: any) => t.ticker), label: `universe (${visibleTickers.length})` };
+    if (runMode === "basket" && basketMode === "stocks") return basketTickers.length ? { tickers: basketTickers, label: `basket (${basketTickers.length})` } : null;
+    if (runMode === "single" && selectedTicker && !isBasketTicker(selectedTicker)) return { tickers: [selectedTicker], label: selectedTicker };
+    return null;
+  }, [runMode, basketMode, basketTickers, selectedTicker, visibleTickers]);
+
+  const comboConfigLabel = (cfg: ScreenCfg) => `${cfg.triggerKey}${cfg.filterKeys.length ? " ∧ " + cfg.filterKeys.join(" ∧ ") : ""} [${cfg.direction}]`;
+
+  /** Same load/clip/resample/indicator/trigger/filter path as handleEvaluate, for ONE ticker + explicit config. */
+  const evalOneTicker = useCallback(async (t: string, globalDates: string[], cfg: ScreenCfg): Promise<{ prices: number[]; dates: string[]; signalIndices: number[] } | null> => {
+    const trigger = allTriggers.find(x => x.label === cfg.triggerKey);
+    if (!trigger) return null;
+    const ohlcv = await loadTickerData(t, globalDates, inputSelection as any);
+    if (!ohlcv || ohlcv.closes.length < 252) return null;
+    const clipped = clipArraysByDateRange(ohlcv.priceDates, dateRange, ohlcv.closes, ohlcv.highs, ohlcv.lows, ohlcv.volumes);
+    if (clipped.arrays[0].length < 252) return null;
+    let prices: number[] = clipped.arrays[0];
+    const highs: number[] = clipped.arrays[1];
+    const lows: number[] = clipped.arrays[2];
+    let dates: string[] = clipped.dates;
+    if (frequency === "weekly" || frequency === "monthly") {
+      const resampled = weeklyDownsample({ dates, closes: prices, adjCloses: prices, highs, lows }, frequency);
+      prices = resampled.adjCloses;
+      dates = resampled.dates;
+    }
+    const indCache = buildEvalIndicatorCache(prices, dates, frequency as string);
+    const signalIndices = detectTriggerSignals(trigger, prices, indCache);
+    const activeFilters = allFilters.filter(f => cfg.filterKeys.includes(f.label));
+    const filtered = signalIndices.filter(si => activeFilters.every(filt => evalFilterCondition(filt, si, prices, indCache) === true));
+    return { prices, dates, signalIndices: filtered };
+  }, [allTriggers, allFilters, inputSelection, dateRange, frequency]);
+
+  const runScreen = useCallback(async (cfg: ScreenCfg, scope: { tickers: string[]; label: string }) => {
+    if (screeningRef.current) return;
+    screeningRef.current = true;
+    setScreening(true);
+    setScreenRows(null);
+    setScreenMeta({ label: comboConfigLabel(cfg), scope: scope.label, total: scope.tickers.length, cfg, frequency, horizon });
+    setScreenProgress({ current: 0, total: scope.tickers.length });
+    const rows: ScreenRow[] = [];
+    try {
+      const globalDates = await getDates();
+      let next = 0;
+      let done = 0;
+      const lane = async () => {
+        while (next < scope.tickers.length) {
+          const t = scope.tickers[next++];
+          try {
+            const r = await evalOneTicker(t, globalDates, cfg);
+            if (r) {
+              const lastBar = r.dates[r.dates.length - 1] ?? "";
+              if (r.signalIndices.length > 0) {
+                const bt = evaluateSignals(r.prices, r.dates, r.signalIndices, cfg.direction, targetReturn, minHold, undefined, horizon);
+                const lastIdx = r.signalIndices[r.signalIndices.length - 1];
+                const hz = bt.rows.find((x: any) => x.horizon === horizon);
+                rows.push({ ticker: t, count: bt.signalCount, lastDate: r.dates[lastIdx] ?? null, barsSince: r.dates.length - 1 - lastIdx, lastBar, hit: hz?.hitRate ?? null, avg: hz?.avgReturn ?? null, signals: bt.signals.slice(-100).map((s: any) => ({ date: s.date })) });
+              } else {
+                rows.push({ ticker: t, count: 0, lastDate: null, barsSince: null, lastBar, hit: null, avg: null, signals: [] });
+              }
+            }
+          } catch {}
+          finally {
+            done++;
+            setScreenProgress({ current: done, total: scope.tickers.length });
+          }
+          await yieldMain();
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, scope.tickers.length) }, lane));
+    } finally {
+      rows.sort((a, b) => {
+        const ba = a.barsSince ?? Infinity, bb = b.barsSince ?? Infinity;
+        return ba !== bb ? ba - bb : a.ticker.localeCompare(b.ticker);
+      });
+      setScreenRows(rows);
+      setScreening(false);
+      screeningRef.current = false;
+    }
+  }, [evalOneTicker, targetReturn, minHold, horizon, frequency, setScreenRows, setScreenMeta]);
+
+  const currentEvalCfg = useMemo((): ScreenCfg => ({ triggerKey: evalTriggerKey, filterKeys: evalFilterKeys, direction: evalDirection }), [evalTriggerKey, evalFilterKeys, evalDirection]);
+
+  const handlePlotRow = useCallback((tickerResult: ComboResult, combo: ComboEntry) => {
+    const trigger = allTriggers.find(t => t.label === combo.triggerLabel);
+    const filters = allFilters.filter(f => combo.filterLabels.includes(f.label));
+    const label = `${combo.triggerLabel}${combo.filterLabels.length ? " ∧ " + combo.filterLabels.join(" ∧ ") : ""} [${combo.direction}]`;
+    // Row results already carry the entry indices + the run's dates (in-memory
+    // only — the persisted snapshot drops priceContext, then it's indicators only).
+    const dates = tickerResult.priceContext?.dates;
+    const dir = combo.direction === "buy" ? "up" : "down";
+    const signals = dates && Array.isArray(combo.signalIndices)
+      ? combo.signalIndices.map((i) => dates[i]).filter((d): d is string => typeof d === "string" && d.length > 0).map((date) => ({ date, direction: dir, label }))
+      : undefined;
+    sendConfigToCharts({
+      ticker: tickerResult.ticker,
+      label,
+      source: "research:combo",
+      indicators: comboHandoffIndicators(trigger, filters, frequency as string),
+      signals: signals && signals.length ? signals : undefined,
+    });
+  }, [allTriggers, allFilters, frequency]);
+
+  /** Copy the combo's trigger + filters + direction into Evaluate, switch view, screen the scope. */
+  const handleScreenRow = useCallback((combo: ComboEntry) => {
+    if (!screenScope) return;
+    const cfg: ScreenCfg = { triggerKey: combo.triggerLabel, filterKeys: [...combo.filterLabels], direction: combo.direction === "buy" ? "long" : "short" };
+    setEvalTriggerKey(cfg.triggerKey);
+    setEvalFilterKeys(cfg.filterKeys);
+    setEvalDirection(cfg.direction);
+    setView("evaluate");
+    void runScreen(cfg, screenScope);
+  }, [screenScope, runScreen]);
+
+  const handlePlotEval = useCallback(() => {
+    if (!evalTicker || !evalResult) return;
+    const label = comboConfigLabel(currentEvalCfg);
+    const dir = evalDirection === "long" ? "up" : "down";
+    sendConfigToCharts({
+      ticker: evalTicker,
+      label,
+      source: "research:combo",
+      indicators: comboHandoffIndicators(allTriggers.find(t => t.label === evalTriggerKey), allFilters.filter(f => evalFilterKeys.includes(f.label)), frequency as string),
+      signals: ((evalResult.signals ?? []) as any[]).filter((s) => s?.date).map((s) => ({ date: s.date, direction: dir, label })),
+    });
+  }, [evalTicker, evalResult, currentEvalCfg, evalDirection, allTriggers, allFilters, evalTriggerKey, evalFilterKeys, frequency]);
+
+  const handlePlotScreenRow = useCallback((row: ScreenRow) => {
+    if (!screenMeta) return;
+    const { cfg } = screenMeta;
+    const dir = cfg.direction === "long" ? "up" : "down";
+    sendConfigToCharts({
+      ticker: row.ticker,
+      label: screenMeta.label,
+      source: "research:combo",
+      indicators: comboHandoffIndicators(allTriggers.find(t => t.label === cfg.triggerKey), allFilters.filter(f => cfg.filterKeys.includes(f.label)), screenMeta.frequency),
+      signals: row.signals.map((s) => ({ date: s.date, direction: dir, label: screenMeta.label })),
+    });
+  }, [screenMeta, allTriggers, allFilters]);
+
+  const evalBarsSince = useMemo(() => {
+    if (!evalResult?.lastSignalDate || !evalPriceCtx?.dates) return null;
+    const idx = evalPriceCtx.dates.lastIndexOf(evalResult.lastSignalDate);
+    return idx >= 0 ? evalPriceCtx.dates.length - 1 - idx : null;
+  }, [evalResult, evalPriceCtx]);
+
+  const firingRows = useMemo(() => (screenRows ?? []).filter((r) => firingPass(r.barsSince, firingMode, firingN)), [screenRows, firingMode, firingN]);
+
   // Filtered + sorted results
   const displayResults = useMemo(() => {
     const q = filterText.trim().toLowerCase();
@@ -1215,6 +1471,7 @@ export default function ComboOptimizer() {
                         <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Avg ${horizon}`} columnKey="avg" sort={resultSort} align="center" /></th>
                         <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`PF ${horizon}`} columnKey="pf" sort={resultSort} align="center" /></th>
                         <th className="text-center px-2 py-1 font-bold bg-card" title="Hit Conditions — profile what other indicators looked like at hit-bars vs miss-bars">HC</th>
+                        <th className="text-center px-2 py-1 font-bold bg-card" title="Plot on Charts / Screen this config">Charts</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1274,13 +1531,29 @@ export default function ComboOptimizer() {
                                   >{hcExpanded ? "▾" : "▸"}</button>
                                 ) : null}
                               </td>
+                              <td className="text-center px-2 py-1 whitespace-nowrap" onClick={e => e.stopPropagation()}>
+                                {(() => {
+                                  const plottable = !tickerResult.ticker.includes("/") && !tickerResult.ticker.startsWith("BASKET:");
+                                  const suffix = comboIdx === 0 ? "" : `-${comboIdx}`;
+                                  return (
+                                    <span className="inline-flex items-center gap-1">
+                                      <button data-testid={`plot-on-charts-row-${tickerResult.ticker}${suffix}`} type="button" onClick={() => handlePlotRow(tickerResult, combo)} disabled={!plottable} title={plottable ? PLOT_TITLE : "Charts plots single tickers only (no pairs / combined baskets)"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+                                        <LineChart className="w-3 h-3" /> Plot
+                                      </button>
+                                      <button data-testid={`screen-config-row-${tickerResult.ticker}${suffix}`} type="button" onClick={() => handleScreenRow(combo)} disabled={!screenScope || screening} title={screenScope ? `${SCREEN_TITLE} — scope: ${screenScope.label}` : "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single)"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+                                        <Filter className="w-3 h-3" /> Screen
+                                      </button>
+                                    </span>
+                                  );
+                                })()}
+                              </td>
                             </tr>,
                           ];
 
                           if (hcExpanded && canShowHC && combo.profiles && tickerResult.priceContext) {
                             rows.push(
                               <tr key={`${tickerResult.ticker}-${comboIdx}-hc`} className="border-t border-border/30">
-                                <td colSpan={11} className="px-3 py-2 bg-card/30">
+                                <td colSpan={12} className="px-3 py-2 bg-card/30">
                                   <HitConditionsPanel
                                     ticker={tickerResult.priceContext.mode === "pair" && tickerResult.priceContext.pairLegA ? tickerResult.priceContext.pairLegA : tickerResult.ticker}
                                     priceContext={tickerResult.priceContext}
@@ -1470,6 +1743,32 @@ export default function ComboOptimizer() {
               </div>
             )}
 
+            {/* Firing filter + Charts hand-off + scope screen (§8.2 / §8.3) */}
+            <div className="flex items-center gap-2 flex-wrap text-[10px] font-mono mb-3" data-testid="combo-eval-actions">
+              <Filter className="w-3 h-3 text-muted-foreground" />
+              <span className="text-muted-foreground uppercase tracking-wider">Firing now</span>
+              <select data-testid="eval-firing-filter" value={firingMode} onChange={(e) => setFiringMode(e.target.value as FiringMode)} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5" title="Filter the screen table (and flag the Evaluate result) by recency of the last signal">
+                <option value="all">All</option>
+                <option value="today">Fires today (last bar)</option>
+                <option value="recent">Fired within N bars</option>
+              </select>
+              {firingMode === "recent" && (
+                <input data-testid="eval-firing-n" type="number" min={0} max={500} value={firingN} onChange={(e) => setFiringN(Math.max(0, parseInt(e.target.value, 10) || 0))} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 w-14" title="N bars" />
+              )}
+              {evalResult && evalBarsSince != null && (
+                <span data-testid="eval-firing-badge" className={`px-1.5 py-0.5 rounded border font-bold ${firingPass(evalBarsSince, firingMode, firingN) ? "bg-amber-500/15 text-amber-300 border-amber-500/40" : "bg-card text-muted-foreground border-border"}`} title={`Last signal ${evalResult.lastSignalDate} — ${evalBarsSince} bar(s) ago`}>
+                  {evalBarsSince === 0 ? "FIRING (last bar)" : `last signal ${evalBarsSince} bar${evalBarsSince === 1 ? "" : "s"} ago`}
+                </span>
+              )}
+              <span className="flex-1" />
+              <button data-testid="plot-on-charts-eval" type="button" onClick={handlePlotEval} disabled={!evalTicker || !evalResult} title={evalTicker ? PLOT_TITLE : "Plot needs a single-ticker Evaluate target"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+                <LineChart className="w-3 h-3" /> Plot
+              </button>
+              <button data-testid="eval-screen-run" type="button" onClick={() => { if (screenScope) void runScreen(currentEvalCfg, screenScope); }} disabled={!screenScope || screening} title={screenScope ? `${SCREEN_TITLE} — scope: ${screenScope.label}` : "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single on the Optimize view)"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+                <Filter className="w-3 h-3" /> {screening ? `Screening ${screenProgress.current}/${screenProgress.total}…` : `Screen ${screenScope?.label ?? "scope"}`}
+              </button>
+            </div>
+
             <EvaluatorResultPanel result={evalResult} loading={evaluating} setupLabel={evalSetupLabel} tickerLabel={tickerLabel} />
 
             {evalResult && evalPriceCtx && evalResult.profiles.length >= 10 ? (
@@ -1482,6 +1781,57 @@ export default function ComboOptimizer() {
                 useBand={false}
               />
             ) : null}
+
+            {(screening || (screenRows && screenMeta)) && (
+              <div className="border border-border rounded mt-3" data-testid="combo-screen-results">
+                <div className="flex items-center gap-2 px-2 py-1.5 border-b border-border text-[10px] font-mono flex-wrap">
+                  <span className="font-bold text-foreground uppercase tracking-wider">Screen</span>
+                  <span className="text-muted-foreground">{screenMeta?.label} · {screenMeta?.scope}</span>
+                  {screening ? (
+                    <span className="text-amber-300">{screenProgress.current}/{screenProgress.total}…</span>
+                  ) : (
+                    <span className="text-muted-foreground">{firingRows.length}/{screenRows?.length ?? 0} shown{firingMode !== "all" ? ` (${firingMode === "today" ? "fires today" : `within ${firingN} bars`})` : ""}</span>
+                  )}
+                </div>
+                {!screening && screenRows && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-[10px] font-mono">
+                      <thead>
+                        <tr className="bg-card text-muted-foreground">
+                          <th className="text-left px-2 py-1 font-bold">Ticker</th>
+                          <th className="text-left px-2 py-1 font-bold">Last signal</th>
+                          <th className="text-right px-2 py-1 font-bold">Bars since</th>
+                          <th className="text-right px-2 py-1 font-bold">Signals</th>
+                          <th className="text-right px-2 py-1 font-bold">Hit {screenMeta?.horizon ?? horizon}</th>
+                          <th className="text-right px-2 py-1 font-bold">Avg {screenMeta?.horizon ?? horizon}</th>
+                          <th className="text-right px-2 py-1 font-bold"></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {firingRows.length === 0 && (
+                          <tr><td colSpan={7} className="px-2 py-2 text-center text-muted-foreground">No names match the firing filter.</td></tr>
+                        )}
+                        {firingRows.map((row) => (
+                          <tr key={row.ticker} data-testid={`screen-row-${row.ticker}`} className={`border-t border-border/40 ${row.barsSince === 0 ? "bg-amber-500/10" : "hover:bg-white/5"}`}>
+                            <td className="px-2 py-1 font-bold text-foreground">{row.ticker}</td>
+                            <td className="px-2 py-1 text-muted-foreground">{row.lastDate ?? "—"}</td>
+                            <td className={`px-2 py-1 text-right ${row.barsSince === 0 ? "text-amber-300 font-bold" : ""}`}>{row.barsSince ?? "—"}</td>
+                            <td className="px-2 py-1 text-right">{row.count}</td>
+                            <td className={`px-2 py-1 text-right ${row.hit != null ? hitRateColor(row.hit) : ""}`}>{row.hit != null ? pct(row.hit) : "—"}</td>
+                            <td className={`px-2 py-1 text-right ${row.avg != null ? (row.avg >= 0 ? "text-green-400" : "text-red-400") : ""}`}>{row.avg != null ? pctSigned(row.avg) : "—"}</td>
+                            <td className="px-2 py-1 text-right">
+                              <button data-testid={`plot-on-charts-screen-${row.ticker}`} type="button" onClick={() => handlePlotScreenRow(row)} title={PLOT_TITLE} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground">
+                                <LineChart className="w-3 h-3" /> Plot
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </>
       )}

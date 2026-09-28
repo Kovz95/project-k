@@ -83,6 +83,9 @@ import {
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { consumeResearchOrigin, goBackToResearch } from "@/lib/researchReturn";
+import { consumeIndicatorHandoff, writeIndicatorHandoff } from "@/lib/chartIndicatorHandoff";
+import { getMaLines, setMaLines, MA_KEYS, type MaKey } from "./ChartPane";
+import { nextIid } from "@/lib/indicatorInstances";
 import { Input } from "@/components/ui/input";
 import DateInput from "@/components/DateInput";
 import {
@@ -1084,6 +1087,65 @@ export default function ChartArea({
     }
     return () => { alive = false; };
   }, [frequency, activeTicker, panes, seriesByPane, intradayCache]);
+
+  // ── Research → Charts indicator hand-off (lib/chartIndicatorHandoff) ──
+  // An optimizer/screener row stored its indicator config under the ticker;
+  // apply it to the ticker's price pane through the per-instance API so it
+  // renders exactly like a hand-added indicator. Runs again when panes/series
+  // settle (the slot is written back until a close pane exists).
+  useEffect(() => {
+    if (!activeTicker || activeTicker.includes("/")) return;
+    const handoff = consumeIndicatorHandoff(activeTicker);
+    if (!handoff || !handoff.indicators.length) return;
+    const upper = activeTicker.toUpperCase();
+    const closeTicker = (p: PaneInfo) => (p.ticker || (seriesByPane[p.id] || []).find((s) => s.metric === "close")?.ticker || "").toUpperCase();
+    const hasClose = (p: PaneInfo) => (seriesByPane[p.id] || []).some((s) => s.metric === "close");
+    const target = panes.find((p) => closeTicker(p) === upper && hasClose(p)) ?? panes.find(hasClose);
+    if (!target) { writeIndicatorHandoff(handoff); return; }
+    let ind: ActiveIndicators = { ...(indicatorsMapRef.current[target.id] ?? {}) };
+    let applied = 0;
+    const labels: string[] = [];
+    for (const d of handoff.indicators) {
+      try {
+        if (d.kind === "ma") {
+          if (!(MA_KEYS as readonly string[]).includes(d.maType) || !(d.period > 0)) continue;
+          const key = d.maType as MaKey;
+          const f = d.freq === "weekly" || d.freq === "monthly" ? d.freq : "chart";
+          const lines = getMaLines(ind, key);
+          if (!lines.some((l) => l.p === d.period && (l.f ?? "chart") === f)) lines.push({ p: d.period, f });
+          ind = setMaLines(ind, key, lines);
+          labels.push(`${key.toUpperCase()} ${d.period}${f === "chart" ? "" : f === "weekly" ? "W" : "M"}`);
+          applied++;
+        } else {
+          const key = d.kind === "builtin" ? d.key : d.id;
+          const params: Record<string, number> = {};
+          for (const [k, v] of Object.entries(d.params ?? {})) if (typeof v === "number" && Number.isFinite(v)) params[k] = v;
+          const freq = d.freq === "weekly" || d.freq === "monthly" ? d.freq : undefined;
+          const list = getInstances(ind, key);
+          const same = (i: { params: Record<string, number | number[]>; freq?: string }) =>
+            (i.freq ?? undefined) === freq && Object.entries(params).every(([k, v]) => { const pv = i.params[k]; return (Array.isArray(pv) ? pv[0] : pv) === v; });
+          if (!list.some(same)) list.push({ iid: nextIid(list), params, ...(freq ? { freq } : {}) });
+          ind = setInstances(ind, key, list);
+          labels.push(`${key} ${Object.values(params).join("/")}${freq ? ` ${freq[0].toUpperCase()}` : ""}`);
+          applied++;
+        }
+      } catch (e) {
+        console.warn("[ChartArea] research indicator hand-off skipped", d, e);
+      }
+    }
+    if (!applied) return;
+    setIndicatorsMap((prev) => ({ ...prev, [target.id]: ind }));
+    console.log(`[ChartArea] Applied ${applied} research indicator(s) for ${upper} from ${handoff.source}: ${labels.join(", ")}`);
+    try {
+      const toast = document.createElement("div");
+      toast.textContent = `${handoff.label || "Research config"} → ${labels.join(", ")} on ${upper}`;
+      toast.setAttribute("data-testid", "research-indicators-toast");
+      toast.className = "fixed top-4 right-4 z-50 px-3 py-2 rounded bg-amber-500/20 text-amber-200 text-xs font-mono border border-amber-500/40 shadow-lg";
+      document.body.appendChild(toast);
+      setTimeout(() => { toast.remove(); }, 3500);
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTicker, panes, seriesByPane]);
 
   // Per-frequency view of series/OHLC/vertical-line props. null = plain daily.
   // Pane sync is logical-range based, so all panes must share bar density:

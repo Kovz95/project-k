@@ -52,9 +52,78 @@ import { B as BasketPicker } from "@/components/BasketPicker";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
 import DateInput from "@/components/DateInput";
-import { Download } from "lucide-react";
+import { Download, LineChart, Filter } from "lucide-react";
 import "@/lib/harsi";
 import "@/lib/tva";
+import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
+
+// ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
+// HARSI has NO Charts renderer: "Plot" hands off dated entries only (from a
+// Screen run or the Evaluate result). "Screen" re-runs the sweep on the
+// current Optimize scope with a grid of exactly ONE config (the worker takes
+// grid arrays) and records, per ticker, when that config last fired (one
+// harsiCompute + detect pass on the same series the worker got) so the table
+// can be filtered to names firing now. In-memory only.
+type FiringInfo = {
+  barsAgo: number | null;
+  lastDate: string | null;
+  signals: { date: string; direction: "up" | "down" }[];
+};
+type FiringFilter = "all" | "today" | "recent";
+type HarsiScreenSpec = {
+  kind: string;
+  /** Grid-of-one for the worker (filled in by parseHarsiConfig). */
+  grid?: any;
+  label: string;
+  candleLength: number; candleSmoothing: number | null; rsiLength: number; stochLength: number;
+  smoothK: number; smoothD: number; ob: number; os: number; confirmation: number; lookback: number;
+};
+const MAX_HANDOFF_SIGNALS = 300;
+function buildFiringInfo(sigs: { index: number; direction: string }[], dates: string[]): FiringInfo {
+  const sorted = [...sigs].filter((s) => s.index >= 0 && s.index < dates.length).sort((a, b) => a.index - b.index);
+  const last = sorted[sorted.length - 1];
+  const dir = (d: string): "up" | "down" => (d === "buy" || d === "long" || d === "up" ? "up" : "down");
+  return {
+    barsAgo: last ? dates.length - 1 - last.index : null,
+    lastDate: last ? dates[last.index] ?? null : null,
+    signals: sorted.slice(-MAX_HANDOFF_SIGNALS).map((s) => ({ date: dates[s.index], direction: dir(s.direction) })).filter((s) => !!s.date),
+  };
+}
+function firingMatches(info: FiringInfo | undefined, arrowToday: boolean, filter: FiringFilter, bars: number): boolean {
+  if (filter === "all") return true;
+  if (!info) return arrowToday; // no Screen data for this row → fall back to the Live Signal column
+  if (info.barsAgo === null) return false;
+  return filter === "today" ? info.barsAgo === 0 : info.barsAgo <= Math.max(0, bars);
+}
+/** Parse a HARSI config's configKey (per-kind axis order from the worker) into a grid-of-one spec. */
+function parseHarsiConfig(cfg: { kind: string; configKey: string; configLabel: string } | null | undefined, preset: any): HarsiScreenSpec | null {
+  if (!cfg) return null;
+  const p = String(cfg.configKey ?? "").split("_").map(Number);
+  if (p.length === 0 || p.some((n) => !Number.isFinite(n))) return null;
+  const first = (arr: any, fallback: number) => (Array.isArray(arr) && arr.length ? arr[0] : fallback);
+  const base = {
+    kind: cfg.kind, label: `${cfg.configLabel} · ${cfg.kind}`,
+    candleLength: 14, candleSmoothing: null as number | null, rsiLength: first(preset?.rsiLength, 14), stochLength: first(preset?.stochLength, 14),
+    smoothK: first(preset?.smoothK, 3), smoothD: first(preset?.smoothD, 3), ob: first(preset?.obThresholds, 20), os: first(preset?.osThresholds, -20),
+    confirmation: first(preset?.confirmation, 0), lookback: first(preset?.compositeLookback, 5),
+  };
+  let spec: HarsiScreenSpec;
+  if (cfg.kind === "rsi_threshold" && p.length === 4) spec = { ...base, candleLength: p[0], rsiLength: p[1], ob: p[2], os: p[3] };
+  else if (cfg.kind === "stoch_kd_cross" && p.length === 7) spec = { ...base, candleLength: p[0], rsiLength: p[1], stochLength: p[2], smoothK: p[3], smoothD: p[4], ob: p[5], os: p[6] };
+  else if (cfg.kind === "ha_flip" && p.length === 3) spec = { ...base, candleLength: p[0], candleSmoothing: p[1], confirmation: p[2] };
+  else if (cfg.kind === "composite" && p.length === 8) spec = { ...base, candleLength: p[0], rsiLength: p[1], stochLength: p[2], smoothK: p[3], smoothD: p[4], ob: p[5], os: p[6], lookback: p[7] };
+  else return null;
+  spec.grid = {
+    candleLength: [spec.candleLength], candleSmoothing: [spec.candleSmoothing ?? first(preset?.candleSmoothing, 1)],
+    rsiLength: [spec.rsiLength], stochLength: [spec.stochLength], smoothK: [spec.smoothK], smoothD: [spec.smoothD],
+    obThresholds: [spec.ob], osThresholds: [spec.os], confirmation: [spec.confirmation], compositeLookback: [spec.lookback],
+  };
+  return spec;
+}
+const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const SCREEN_TITLE = "Screen the universe for names firing this config now";
+const NO_RENDERER_TITLE = "HARSI has no Charts renderer — run Screen this config (or Evaluate) first to plot its dated entries";
+const canPlotTicker = (t: string) => !!t && !t.includes("/") && !t.startsWith("BASKET:");
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -473,6 +542,8 @@ interface HarsiRowProps {
   priceContext: any;
   hitConditionsOpen: Set<string>;
   toggleHitConditions: (key: string) => void;
+  /** Plot / Screen hand-off buttons (rendered in the trailing Actions cell). */
+  actions?: React.ReactNode;
 }
 
 function HarsiRow({
@@ -485,6 +556,7 @@ function HarsiRow({
   priceContext,
   hitConditionsOpen,
   toggleHitConditions,
+  actions,
 }: HarsiRowProps) {
   const tr = er.tr;
   return (
@@ -559,10 +631,11 @@ function HarsiRow({
             {pctSigned(best.summary.avgReturn[h.label] ?? 0)}
           </td>
         ))}
+        <td className="px-2 py-1.5">{actions ?? null}</td>
       </tr>
       {expanded && (
         <tr className="border-b border-border/50 bg-muted/20">
-          <td colSpan={10 + horizons.length * 2} className="px-3 py-2">
+          <td colSpan={11 + horizons.length * 2} className="px-3 py-2">
             <HarsiDetailPanel
               tr={tr}
               horizons={horizons}
@@ -650,6 +723,12 @@ export default function HarsiOptimizer() {
   const [evalOsThreshold, setEvalOsThreshold] = useState(-20);
   const [evalConfirmation, setEvalConfirmation] = useState(0);
   const [evalCompositeLookback, setEvalCompositeLookback] = useState(5);
+  // Screen-this-config: pending one-config spec + per-ticker firing info (in-memory).
+  const screenRef = useRef<HarsiScreenSpec | null>(null);
+  const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
+  const [screenLabel, setScreenLabel] = useState<string | null>(null);
+  const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
+  const [firingBars, setFiringBars] = useState(5);
 
   const cancelRef = useRef(false);
   const tickerInitRef = useRef(false);
@@ -835,6 +914,31 @@ export default function HarsiOptimizer() {
   }
 
   const handleRunOptimizer = useCallback(async () => {
+    // Screen-this-config: a pending one-config spec constrains the grid (and
+    // signal kind) for THIS run only and records per-ticker firing info; a
+    // normal run clears it.
+    const screen = screenRef.current;
+    screenRef.current = null;
+    setScreenFiring(new Map());
+    setScreenLabel(screen?.label ?? null);
+    const firingMap = new Map<string, FiringInfo>();
+    const harsiModule: any = screen ? await import("@/lib/harsi" as any) : null;
+    const harsiFiring = (data: { closes: number[]; highs: number[]; lows: number[]; priceDates: string[] }): FiringInfo | null => {
+      if (!screen || !harsiModule) return null;
+      const computeHarsi = harsiModule.harsiCompute ?? harsiModule.c ?? harsiModule.default;
+      const ind = computeHarsi(data.closes, data.highs, data.lows, {
+        candleLength: screen.candleLength, candleSmoothing: screen.candleSmoothing ?? candleSmoothing,
+        rsiLength: screen.rsiLength, rsiSmoothed, stochLength: screen.stochLength,
+        smoothK: screen.smoothK, smoothD: screen.smoothD, stochFit,
+      });
+      const warmup = Math.max(screen.candleLength, screen.rsiLength, screen.stochLength) + 30;
+      const sigs =
+        screen.kind === "rsi_threshold" ? detectRsiThresholdSignals(ind.rsi, screen.ob, screen.os, warmup)
+        : screen.kind === "stoch_kd_cross" ? detectStochKDCross(ind.stochK, ind.stochD, screen.ob, screen.os, warmup)
+        : screen.kind === "ha_flip" ? detectHaFlip(ind.haClose, ind.haOpen, screen.confirmation, warmup)
+        : detectComposite(ind.rsi, ind.stochK, ind.stochD, screen.ob, screen.os, screen.lookback, warmup);
+      return buildFiringInfo(sigs, data.priceDates);
+    };
     setRunning(true);
     setResults([]);
     setPriceContextMap(new Map());
@@ -919,8 +1023,8 @@ export default function HarsiOptimizer() {
     }
 
     const optimizerParams = {
-      kind: signalKind,
-      grid: GRID_PRESETS[gridSize],
+      kind: screen?.kind ?? signalKind,
+      grid: screen?.grid ?? GRID_PRESETS[gridSize],
       rsiSmoothed,
       candleSmoothing,
       stochFit,
@@ -994,6 +1098,12 @@ export default function HarsiOptimizer() {
           }
         }
         if (!data || cancelRef.current) return;
+        if (screen) {
+          try {
+            const info = harsiFiring(data);
+            if (info) firingMap.set(ticker.ticker, info);
+          } catch {}
+        }
 
         const priceContext = {
           prices: data.closes,
@@ -1074,6 +1184,7 @@ export default function HarsiOptimizer() {
         if (completedCount % 3 === 0 || completedCount === tickerList.length) {
           setResults([...accumulated]);
           setPriceContextMap(new Map(ctxMap));
+          if (screen) setScreenFiring(new Map(firingMap));
         }
       }
     });
@@ -1082,6 +1193,7 @@ export default function HarsiOptimizer() {
     setResults([...accumulated]);
     persistResults(accumulated);
     setPriceContextMap(new Map(ctxMap));
+    if (screen) setScreenFiring(new Map(firingMap));
     pool?.terminate();
     workerPoolRef.current = null;
     setWorkerProgress(null);
@@ -1111,6 +1223,57 @@ export default function HarsiOptimizer() {
     pairComboPicker.pairs,
   ]);
   useOptimizerRunAll(handleRunOptimizer); // unified /optimizers "Run selected" fan-out
+
+  // ── Research → Charts / Screen hand-offs ──
+  /** Plot a row's dated entries (HARSI has no Charts indicator; needs a Screen run for this row). */
+  const plotRowOnCharts = useCallback((ticker: string, cfg: HarsiConfig | undefined) => {
+    const info = screenFiring.get(ticker);
+    if (!cfg || !canPlotTicker(ticker) || !info || info.signals.length === 0) return;
+    sendConfigToCharts({
+      ticker,
+      label: `HARSI ${cfg.configLabel} · ${SIGNAL_KIND_LABELS[cfg.kind] ?? cfg.kind}`,
+      source: "research:harsi",
+      indicators: [],
+      signals: info.signals,
+    });
+  }, [screenFiring]);
+
+  /** Copy a row's best config into the Evaluate inputs and re-run the sweep on the current scope with that ONE config. */
+  const screenConfig = useCallback((cfg: HarsiConfig | undefined) => {
+    if (running || !cfg) return;
+    const spec = parseHarsiConfig(cfg, GRID_PRESETS[gridSize]);
+    if (!spec) return;
+    setEvalSignalKind(spec.kind);
+    setEvalCandleLen(spec.candleLength); setEvalRsiLen(spec.rsiLength); setEvalStochLen(spec.stochLength);
+    setEvalSmoothK(spec.smoothK); setEvalSmoothD(spec.smoothD);
+    setEvalObThreshold(spec.ob); setEvalOsThreshold(spec.os);
+    setEvalConfirmation(spec.confirmation); setEvalCompositeLookback(spec.lookback);
+    if (spec.candleSmoothing !== null) setCandleSmoothing(spec.candleSmoothing);
+    setFiringFilter("recent");
+    screenRef.current = spec;
+    void handleRunOptimizer();
+  }, [running, gridSize, handleRunOptimizer]);
+
+  const evalPlotTicker = useMemo(() => {
+    const t = runMode === "pair" ? "" : runMode === "single" ? selectedTicker : runMode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : filteredByUniverse[0]?.ticker ?? "";
+    return canPlotTicker(t) ? t : "";
+  }, [runMode, selectedTicker, basketMode, basketTickers, filteredByUniverse]);
+
+  const plotEvalOnCharts = useCallback(() => {
+    if (!evalResult || !evalPlotTicker) return;
+    const dir: "up" | "down" = evalSide === "long" ? "up" : "down";
+    const signals = ((evalResult.signals ?? []) as Array<{ date?: string }>)
+      .filter((s) => typeof s.date === "string" && s.date)
+      .map((s) => ({ date: s.date as string, direction: dir }));
+    if (signals.length === 0) return;
+    sendConfigToCharts({
+      ticker: evalPlotTicker,
+      label: `HARSI ${SIGNAL_KIND_LABELS[evalSignalKind]} CL${evalCandleLen} RSI${evalRsiLen} OB${evalObThreshold}/OS${evalOsThreshold}`,
+      source: "research:harsi",
+      indicators: [],
+      signals,
+    });
+  }, [evalResult, evalPlotTicker, evalSide, evalSignalKind, evalCandleLen, evalRsiLen, evalObThreshold, evalOsThreshold]);
 
   const handleCancel = () => {
     cancelRef.current = true;
@@ -1475,13 +1638,14 @@ export default function HarsiOptimizer() {
 
   const filteredRows = useMemo(() => {
     const q = filterText.trim().toLowerCase();
-    const filtered = q
+    const filtered = (q
       ? processedRows.filter(
           (r) =>
             r.tr.ticker.toLowerCase().includes(q) ||
             (r.tr.name && r.tr.name.toLowerCase().includes(q))
         )
-      : [...processedRows];
+      : [...processedRows]
+    ).filter((r) => firingMatches(screenFiring.get(r.tr.ticker), String(r.tr.currentSignal ?? "").startsWith("→"), firingFilter, firingBars));
     const { col, dir } = sortState;
     const bestOf = (r: (typeof filtered)[number]) => {
       const lb = r.longBest,
@@ -1543,7 +1707,7 @@ export default function HarsiOptimizer() {
       return dir === "asc" ? cmp : -cmp;
     });
     return filtered;
-  }, [processedRows, filterText, sortState, returnMode]);
+  }, [processedRows, filterText, sortState, returnMode, screenFiring, firingFilter, firingBars]);
 
   const handleSort = (col: string) => {
     setSortState((prev) =>
@@ -2054,6 +2218,20 @@ export default function HarsiOptimizer() {
 
           {/* Evaluate results */}
           <div className="flex-1 overflow-auto p-4 space-y-3">
+            {evalResult && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="plot-on-charts-eval"
+                  disabled={!evalPlotTicker || !(evalResult.signals?.length > 0)}
+                  onClick={plotEvalOnCharts}
+                  title={!evalPlotTicker ? "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)" : !(evalResult.signals?.length > 0) ? NO_RENDERER_TITLE : PLOT_TITLE}
+                  className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                >
+                  <LineChart className="w-3 h-3" /> Plot entries on Charts
+                </button>
+              </div>
+            )}
             <EvaluatorResultPanel
               result={evalResult}
               loading={evaluating}
@@ -2478,6 +2656,33 @@ export default function HarsiOptimizer() {
                 <span className="text-muted-foreground">
                   {filteredRows.length} of {results.length} rows
                 </span>
+                <div className="flex items-center gap-1" title="Firing now — Screen this config computes when each name last fired the exact config">
+                  <Filter className="w-3 h-3 text-muted-foreground" />
+                  <select
+                    data-testid="eval-firing-filter"
+                    value={firingFilter}
+                    onChange={(e) => setFiringFilter(e.target.value as FiringFilter)}
+                    className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5"
+                  >
+                    <option value="all">All</option>
+                    <option value="today">Fires today</option>
+                    <option value="recent">Fired within N bars</option>
+                  </select>
+                  {firingFilter === "recent" && (
+                    <input
+                      type="number" min={0} max={252}
+                      data-testid="eval-firing-bars"
+                      value={firingBars}
+                      onChange={(e) => setFiringBars(Math.max(0, Math.min(252, parseInt(e.target.value) || 0)))}
+                      className="h-6 w-12 text-[10px] font-mono bg-background border border-border rounded px-1"
+                    />
+                  )}
+                  {screenLabel && (
+                    <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
+                      Screen: {screenLabel}
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-1 ml-auto">
                   <label className="text-[10px] font-mono text-muted-foreground">RANK BY</label>
                   <select
@@ -2594,6 +2799,7 @@ export default function HarsiOptimizer() {
                             (sortState.dir === "asc" ? "▲" : "▼")}
                         </th>
                       ))}
+                      <th className="text-left px-2 py-1.5">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2624,6 +2830,34 @@ export default function HarsiOptimizer() {
                       }
 
                       const isExpanded = expandedTicker === row.tr.ticker;
+                      const plottable = canPlotTicker(row.tr.ticker);
+                      const firing = screenFiring.get(row.tr.ticker);
+                      const canPlotRow = plottable && !!firing && firing.signals.length > 0;
+                      const actions = (
+                        <div className="flex items-center gap-1 whitespace-nowrap" onClick={(ev) => ev.stopPropagation()}>
+                          <button
+                            type="button"
+                            data-testid={`plot-on-charts-row-${row.tr.ticker}`}
+                            disabled={!canPlotRow}
+                            onClick={() => plotRowOnCharts(row.tr.ticker, best.cfg)}
+                            title={!plottable ? "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)" : !canPlotRow ? NO_RENDERER_TITLE : PLOT_TITLE}
+                            className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                          ><LineChart className="w-3 h-3" /> Plot</button>
+                          <button
+                            type="button"
+                            data-testid={`screen-config-row-${row.tr.ticker}`}
+                            disabled={running}
+                            onClick={() => screenConfig(best.cfg)}
+                            title={SCREEN_TITLE}
+                            className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
+                          ><Filter className="w-3 h-3" /> Screen</button>
+                          {firing && (
+                            <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${firing.lastDate}` : "Never fired"}>
+                              {firing.barsAgo === null ? "never" : firing.barsAgo === 0 ? "fires today" : `${firing.barsAgo}b ago`}
+                            </span>
+                          )}
+                        </div>
+                      );
                       return (
                         <HarsiRow
                           key={row.tr.ticker}
@@ -2638,6 +2872,7 @@ export default function HarsiOptimizer() {
                           priceContext={priceContextMap.get(row.tr.ticker)}
                           hitConditionsOpen={hitConditionsOpen}
                           toggleHitConditions={toggleHitConditions}
+                          actions={actions}
                         />
                       );
                     })}

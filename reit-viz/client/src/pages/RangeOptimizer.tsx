@@ -32,8 +32,11 @@ import {
   Plus,
   Download,
   Play,
+  LineChart,
+  Filter,
 } from "lucide-react";
 import { harsiCompute } from "@/lib/harsi";
+import { sendConfigToCharts, toChartMaType, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 
 // HARSI feature series. The reconstructed page used to call window.__harsiCompute /
 // __harsiLabel, which nothing ever assigned — every harsi_* indicator kind silently
@@ -525,6 +528,83 @@ function fmtPct(v: number): string {
 }
 function fmtSigned(v: number): string {
   return (v >= 0 ? "+" : "") + (v * 100).toFixed(2) + "%";
+}
+
+// ─── Research → Charts hand-off (docs/screeners-optimizers-merge-plan.md §8.3)
+// + firing filter on the band tables (§8.2 — Range has no Evaluate tab; the
+// "Now" / "Last Hit" columns already carry the screen) ─────────────────────────
+
+const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+
+type FiringMode = "all" | "today" | "recent";
+function firingPass(barsSince: number | null, mode: FiringMode, n: number): boolean {
+  if (mode === "all") return true;
+  if (barsSince == null) return false;
+  return mode === "today" ? barsSince === 0 : barsSince <= Math.max(0, n);
+}
+
+/** Bars between `lastDate` and the last bar of the run (dates tail captured at run time). */
+function barsSinceDate(datesTail: string[] | null | undefined, lastDate: string | undefined): number | null {
+  if (!datesTail || !datesTail.length || !lastDate) return null;
+  const idx = datesTail.lastIndexOf(lastDate);
+  if (idx >= 0) return datesTail.length - 1 - idx;
+  // Not in the tail: count bars after it (older than the tail → null).
+  if (lastDate < datesTail[0]) return null;
+  let n = 0;
+  for (let i = datesTail.length - 1; i >= 0 && datesTail[i] > lastDate; i--) n++;
+  return n;
+}
+
+function rangeHandoffFreq(frequency: string): HandoffFreq | undefined {
+  return frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : undefined;
+}
+
+/** One configured indicator series → what Charts can draw for it (HARSI has no renderer). */
+function rangeHandoffIndicators(ind: Indicator, freq: HandoffFreq | undefined): HandoffIndicator[] {
+  const out: HandoffIndicator[] = [];
+  const add = (i: HandoffIndicator) => out.push(freq ? { ...i, freq } : i);
+  const ma = (type: string | undefined, period: number | undefined) => {
+    if (period) add({ kind: "ma", maType: toChartMaType(type) ?? "sma", period });
+  };
+  switch (ind.kind) {
+    case "rsi": add({ kind: "builtin", key: "rsi", params: { period: ind.period ?? 14 } }); break;
+    case "roc": add({ kind: "builtin", key: "roc", params: { period: ind.period ?? 10 } }); break;
+    case "stoch_k": case "stoch_d": case "stoch_kd":
+      add({ kind: "builtin", key: "stochastic", params: { kPeriod: ind.period ?? 14, dPeriod: ind.dPeriod ?? 3 } });
+      break;
+    case "ma_slope":
+      add({ kind: "registry", id: "maslope", params: { period: ind.period ?? 50, lookback: Math.min(30, ind.slopeLookback ?? 5) } });
+      break;
+    case "price_vs_ma":
+      ma(ind.maType, ind.period ?? 50);
+      add({ kind: "registry", id: "madist", params: { period: ind.period ?? 50 } });
+      break;
+    case "ma_spread":
+      ma(ind.fastMaType, ind.fastPeriod ?? 20);
+      ma(ind.slowMaType, ind.slowPeriod ?? 50);
+      break;
+    default: break; // harsi_* — no chart renderer
+  }
+  return out;
+}
+
+/** Band parts only carry display strings — resolve each back to the run's feature by label prefix. */
+function bandFeatures(band: Band, features: Indicator[] | null | undefined): Indicator[] {
+  if (!features?.length) return [];
+  const out: Indicator[] = [];
+  for (const part of band.parts) {
+    const f = features.find((ind) => part.display === ind.label || part.display.startsWith(ind.label + " "));
+    if (f && !out.includes(f)) out.push(f);
+  }
+  return out;
+}
+
+/** What a run was made of, kept next to the persisted result so Plot works after a reload. */
+interface RunMeta {
+  ticker: string | null;
+  frequency: string;
+  datesTail: string[];
+  features: Indicator[];
 }
 
 // ─── Worker creator ───────────────────────────────────────────────────────────
@@ -1111,6 +1191,11 @@ function BandTable({
   setLimit,
   currentTickersByIdx,
   showOos,
+  firingMode = "all",
+  firingN = 5,
+  datesTail,
+  plotTicker,
+  onPlot,
 }: {
   title: string;
   accent: "green" | "red";
@@ -1119,11 +1204,31 @@ function BandTable({
   setLimit: (v: number) => void;
   currentTickersByIdx?: Map<number, string[]>;
   showOos: boolean;
+  firingMode?: FiringMode;
+  firingN?: number;
+  datesTail?: string[] | null;
+  plotTicker?: string | null;
+  onPlot?: (band: Band, origIdx: number) => void;
 }) {
   const titleColor = accent === "green" ? "text-emerald-500" : "text-red-500";
   const sort = useTableSort<{ band: Band; origIdx: number }>("", "desc", "desc", "rangeoptimizer-bands");
+  // Bars since a band last fired: pool mode = 0 when any ticker sits in it now,
+  // single = 0 when currentlyIn, else distance of lastDate from the run's last bar.
+  const barsSinceOf = (band: Band, origIdx: number): number | null => {
+    if (currentTickersByIdx) {
+      if ((currentTickersByIdx.get(origIdx)?.length ?? 0) > 0) return 0;
+    } else if (band.currentlyIn) return 0;
+    return barsSinceDate(datesTail, band.lastDate);
+  };
+  const filteredCount = { hidden: 0 };
   const sortedBands = sort.apply(
-    bands.map((band, origIdx) => ({ band, origIdx })),
+    bands
+      .map((band, origIdx) => ({ band, origIdx }))
+      .filter((row) => {
+        const ok = firingPass(barsSinceOf(row.band, row.origIdx), firingMode, firingN);
+        if (!ok) filteredCount.hidden++;
+        return ok;
+      }),
     (row, key) => {
       const b = row.band;
       switch (key) {
@@ -1156,6 +1261,9 @@ function BandTable({
         <span className={`text-xs font-bold ${titleColor}`}>{title}</span>
         <span className="text-[10px] font-mono text-muted-foreground">
           {bands.length} qualifying band{bands.length === 1 ? "" : "s"}
+          {filteredCount.hidden > 0 && (
+            <span className="text-amber-400/80"> · {filteredCount.hidden} hidden by firing filter</span>
+          )}
         </span>
         <div className="ml-auto flex items-center gap-1">
           <span className="text-[10px] font-mono text-muted-foreground">show top</span>
@@ -1174,7 +1282,9 @@ function BandTable({
       </div>
       {visible.length === 0 ? (
         <div className="px-2 py-3 text-[11px] font-mono text-muted-foreground text-center">
-          No bands met the filters. Try lowering Min Lift or Min Hits.
+          {filteredCount.hidden > 0
+            ? `No bands match the firing filter (${filteredCount.hidden} hidden).`
+            : "No bands met the filters. Try lowering Min Lift or Min Hits."}
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -1201,12 +1311,16 @@ function BandTable({
                 )}
                 <th className="text-right px-2 py-1 font-bold"><SortHeader label="Last Hit" columnKey="lastDate" sort={sort} align="right" /></th>
                 <th className="text-left px-2 py-1 font-bold"><SortHeader label="Now" columnKey="now" sort={sort} /></th>
+                {onPlot && <th className="text-right px-2 py-1 font-bold" title="Plot this band's indicators on Charts">Charts</th>}
               </tr>
             </thead>
             <tbody>
               {visible.map(({ band, origIdx }) => {
                 const tickers = currentTickersByIdx?.get(origIdx) ?? [];
                 const hasPool = !!currentTickersByIdx;
+                const plotTestId = plotTicker
+                  ? (accent === "green" && origIdx === 0 ? `plot-on-charts-row-${plotTicker}` : `plot-on-charts-row-${plotTicker}-${accent === "green" ? "long" : "short"}-${origIdx}`)
+                  : undefined;
                 return (
                   <tr
                     key={origIdx}
@@ -1304,6 +1418,20 @@ function BandTable({
                         <span className="text-muted-foreground/40">·</span>
                       )}
                     </td>
+                    {onPlot && (
+                      <td className="px-2 py-1 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          data-testid={plotTestId}
+                          onClick={() => onPlot(band, origIdx)}
+                          disabled={!plotTicker}
+                          title={plotTicker ? PLOT_TITLE : "Charts plots single tickers only (run in Single mode on a workbook ticker)"}
+                          className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40"
+                        >
+                          <LineChart className="w-3 h-3" /> Plot
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -1423,6 +1551,12 @@ function ResultPanel({
   setLongLimit,
   setShortLimit,
   tickerLabel,
+  firingMode,
+  setFiringMode,
+  firingN,
+  setFiringN,
+  runMeta,
+  onPlot,
 }: {
   result: RangeResult;
   mode: RunMode;
@@ -1433,9 +1567,16 @@ function ResultPanel({
   setLongLimit: (v: number) => void;
   setShortLimit: (v: number) => void;
   tickerLabel: string;
+  firingMode: FiringMode;
+  setFiringMode: (m: FiringMode) => void;
+  firingN: number;
+  setFiringN: (n: number) => void;
+  runMeta: RunMeta | null;
+  onPlot: (band: Band, side: "long" | "short") => void;
 }) {
   const horizonLabel = HORIZON_OPTIONS.find((h) => h.days === horizonDays)?.label ?? `${horizonDays}d`;
   const hasWalkForward = !!result.walkForward;
+  const plotTicker = runMeta?.ticker ?? null;
 
   const handleExportCsv = useCallback(() => {
     const headers = [
@@ -1537,12 +1678,40 @@ function ResultPanel({
           {mode === "pool" ? "pool / cross-sectional" : "single ticker"}
           {hasWalkForward && " · walk-forward"}
         </span>
+        {/* Firing filter (§8.2) — Range's "Now" / "Last Hit" columns are the screen */}
+        <span className="flex items-center gap-1 text-[10px] font-mono ml-auto" data-testid="range-firing-filter">
+          <Filter className="w-3 h-3 text-muted-foreground" />
+          <span className="text-muted-foreground uppercase tracking-wider">Firing now</span>
+          <select
+            data-testid="eval-firing-filter"
+            value={firingMode}
+            onChange={(e) => setFiringMode(e.target.value as FiringMode)}
+            className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5"
+            title="Show only bands firing on the last bar (Now) or whose Last Hit is within N bars"
+          >
+            <option value="all">All</option>
+            <option value="today">Fires today (Now)</option>
+            <option value="recent">Fired within N bars</option>
+          </select>
+          {firingMode === "recent" && (
+            <input
+              data-testid="eval-firing-n"
+              type="number"
+              min={0}
+              max={500}
+              value={firingN}
+              onChange={(e) => setFiringN(Math.max(0, parseInt(e.target.value, 10) || 0))}
+              className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 w-14"
+              title="N bars"
+            />
+          )}
+        </span>
         <Button
           size="sm"
           variant="outline"
           onClick={handleExportCsv}
           disabled={result.longs.length === 0 && result.shorts.length === 0}
-          className="h-7 text-[11px] ml-auto"
+          className="h-7 text-[11px]"
         >
           <Download className="w-3.5 h-3.5 mr-1" />
           Export CSV
@@ -1561,6 +1730,11 @@ function ResultPanel({
         setLimit={setLongLimit}
         currentTickersByIdx={poolExtras?.longsByTicker}
         showOos={hasWalkForward}
+        firingMode={firingMode}
+        firingN={firingN}
+        datesTail={runMeta?.datesTail}
+        plotTicker={plotTicker}
+        onPlot={mode === "single" ? (band) => onPlot(band, "long") : undefined}
       />
       {/* Short bands */}
       <BandTable
@@ -1571,6 +1745,11 @@ function ResultPanel({
         setLimit={setShortLimit}
         currentTickersByIdx={poolExtras?.shortsByTicker}
         showOos={hasWalkForward}
+        firingMode={firingMode}
+        firingN={firingN}
+        datesTail={runMeta?.datesTail}
+        plotTicker={plotTicker}
+        onPlot={mode === "single" ? (band) => onPlot(band, "short") : undefined}
       />
     </div>
   );
@@ -1670,6 +1849,45 @@ export default function RangeOptimizer() {
   const [longLimit, setLongLimit] = useState(25);
   const [shortLimit, setShortLimit] = useState(25);
   const [editingIndicator, setEditingIndicator] = useState<Indicator | null>(null);
+
+  // Firing filter (§8.2) + what the persisted result was run on (§8.3 Plot
+  // needs the ticker, the frequency, the run's dates tail and its features —
+  // band parts only carry display strings).
+  const [firingMode, setFiringMode] = usePersistedState<FiringMode>("range:firing-mode", "all");
+  const [firingN, setFiringN] = usePersistedState<number>("range:firing-n", 5);
+  const [runMeta, setRunMeta] = usePersistedState<RunMeta | null>("range:runMeta", null);
+  const pendingRunMetaRef = useRef<RunMeta | null>(null);
+  const captureRunMeta = (ticker: string | null, dates: string[]) => {
+    pendingRunMetaRef.current = {
+      ticker: ticker && !isBasketTicker(ticker) ? ticker : null,
+      frequency,
+      datesTail: (dates ?? []).slice(-600),
+      features: activeIndicators.map((i) => ({ ...i })),
+    };
+  };
+
+  const handlePlotBand = useCallback((band: Band, side: "long" | "short") => {
+    const meta = runMeta;
+    if (!meta?.ticker) return;
+    const freq = rangeHandoffFreq(meta.frequency);
+    const indicators: HandoffIndicator[] = [];
+    const seen = new Set<string>();
+    for (const feat of bandFeatures(band, meta.features)) {
+      for (const ind of rangeHandoffIndicators(feat, freq)) {
+        const k = JSON.stringify(ind);
+        if (!seen.has(k)) { seen.add(k); indicators.push(ind); }
+      }
+    }
+    const label = `${side === "long" ? "Long" : "Short"} band: ${band.parts.map((p) => p.display).join(" & ")}`;
+    sendConfigToCharts({
+      ticker: meta.ticker,
+      label,
+      source: "research:range",
+      indicators,
+      // Bands carry only their last hit date — that is the one dated entry we have.
+      signals: band.lastDate ? [{ date: band.lastDate, direction: side === "long" ? "up" : "down", label: `${label} — last hit` }] : undefined,
+    });
+  }, [runMeta]);
 
   // Worker
   const workerRef = useRef<Worker | null>(null);
@@ -1865,6 +2083,7 @@ export default function RangeOptimizer() {
         } else if (data.type === "result") {
           worker.removeEventListener("message", onMsg);
           setResult(data.result);
+          setRunMeta(pendingRunMetaRef.current);
           if (data.result.longsByTicker || data.result.shortsByTicker) {
             setPoolExtras({
               longsByTicker: new Map(data.result.longsByTicker ?? []),
@@ -1952,6 +2171,7 @@ export default function RangeOptimizer() {
         featureSeriesLen: ds.adjCloses.length,
       },
     };
+    captureRunMeta(selectedTicker, ds.dates);
     await dispatchWorker(payload, [flat.buffer]);
   };
 
@@ -1996,6 +2216,7 @@ export default function RangeOptimizer() {
         featureSeriesLen: prices.length,
       },
     };
+    captureRunMeta(null, ratDates);
     await dispatchWorker(payload, [flat.buffer]);
   };
 
@@ -2052,6 +2273,7 @@ export default function RangeOptimizer() {
     }
 
     setProgress({ current: 0, total: 0, stage: "search", fetched: poolItems.length, fetchTotal: poolItems.length });
+    captureRunMeta(null, poolItems[0].dates);
 
     const transfers = poolItems.map((p) => p.featureSeriesFlat.buffer);
     const payload = {
@@ -2138,6 +2360,7 @@ export default function RangeOptimizer() {
     if (poolItems.length === 0) throw new Error("No tickers had sufficient Yahoo history.");
 
     setProgress({ current: 0, total: 0, stage: "search", fetched: poolItems.length, fetchTotal: poolItems.length });
+    captureRunMeta(null, poolItems[0].dates);
 
     const transfers = poolItems.map((p) => p.featureSeriesFlat.buffer);
     const payload = {
@@ -2192,6 +2415,7 @@ export default function RangeOptimizer() {
           featureSeriesLen: combined.closes.length,
         },
       };
+      captureRunMeta(null, combined.priceDates);
       await dispatchWorker(payload, [flat.buffer]);
       return;
     }
@@ -2262,6 +2486,7 @@ export default function RangeOptimizer() {
     if (poolItems.length === 0) throw new Error("No basket tickers had sufficient Yahoo history.");
 
     setProgress({ current: 0, total: 0, stage: "search", fetched: poolItems.length, fetchTotal: poolItems.length });
+    captureRunMeta(null, poolItems[0].dates);
 
     const transfers = poolItems.map((p) => p.featureSeriesFlat.buffer);
     const payload = {
@@ -2729,6 +2954,12 @@ export default function RangeOptimizer() {
           shortLimit={shortLimit}
           setLongLimit={setLongLimit}
           setShortLimit={setShortLimit}
+          firingMode={firingMode}
+          setFiringMode={setFiringMode}
+          firingN={firingN}
+          setFiringN={setFiringN}
+          runMeta={runMeta}
+          onPlot={handlePlotBand}
           tickerLabel={
             mode === "single"
               ? selectedTicker

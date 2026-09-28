@@ -23,7 +23,7 @@ import { ChevronDown, ChevronRight, X, Play, FlaskConical, ExternalLink } from "
 import { useLocation } from "wouter";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { OptimizerRunProvider, useOptimizerRunTrigger } from "@/lib/optimizerRunSignal";
-import { clearResearchOrigin, markResearchOrigin } from "@/lib/researchReturn";
+import { clearResearchOrigin, markResearchOrigin, RESEARCH_ROUTE } from "@/lib/researchReturn";
 import {
   RESEARCH_BY_KEY,
   RESEARCH_FAMILIES,
@@ -169,10 +169,11 @@ export default function Research({ initialKeys, initialVerb, pageTestId }: Resea
   // Round-trip marker: clear on arrival, write on the way out (hash nav → unmount; full reload → pagehide).
   useEffect(() => {
     clearResearchOrigin();
-    window.addEventListener("pagehide", markResearchOrigin);
+    const mark = () => markResearchOrigin(RESEARCH_ROUTE);
+    window.addEventListener("pagehide", mark);
     return () => {
-      window.removeEventListener("pagehide", markResearchOrigin);
-      markResearchOrigin();
+      window.removeEventListener("pagehide", mark);
+      mark();
     };
   }, []);
 
