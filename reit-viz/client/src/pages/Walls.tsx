@@ -5,7 +5,8 @@
 // (drag between slots or pages → explicit `slots` override; reset → arithmetic).
 // Phase 3 adds the positioned pop-out launcher.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Trash2, CopyPlus, Grid3X3, RotateCcw } from "lucide-react";
+import { Plus, Trash2, CopyPlus, Grid3X3, RotateCcw, X } from "lucide-react";
+import UnifiedTickerPicker from "@/components/UnifiedTickerPicker";
 import WallLauncher from "@/components/wall/WallLauncher";
 import { cloneIndicators, loadIndicatorSets, INDICATOR_SETS_KEY, type IndicatorSet } from "@/components/IndicatorsPanel";
 import { loadServerPref } from "@/lib/serverPrefs";
@@ -156,6 +157,101 @@ function TileOverridesRow({ wall, tickers, metricGroups }: { wall: Wall; tickers
   );
 }
 
+// Hand-picked list: names as removable, draggable chips; add one at a time
+// from the shared ticker search (classification chips, Enter adds, the box
+// clears and stays open for the next), or pull a basket's members in.
+// Bulk paste stays available behind "Paste…".
+function WallListEditor({ wall, tickers, metas, baskets, nameOf, onChange }: {
+  wall: Wall; tickers: string[]; metas: TickerMeta[]; baskets: { id: string; name: string; tickers: string[] }[];
+  nameOf: Map<string, string>; onChange: (tickers: string[]) => void;
+}) {
+  const [paste, setPaste] = useState<string | null>(null);
+  const dragIdx = useRef<number | null>(null);
+  const [overIdx, setOverIdx] = useState<number | null>(null);
+  const inList = useMemo(() => new Set(tickers), [tickers]);
+  const available = useMemo(() => metas.filter((m) => !inList.has(m.ticker.toUpperCase())), [metas, inList]);
+  const add = (tks: string[]) => {
+    const next = [...tickers];
+    for (const t of tks) { const u = t.trim().toUpperCase(); if (u && !next.includes(u)) next.push(u); }
+    if (next.length !== tickers.length) onChange(next);
+  };
+  const move = (from: number, to: number) => {
+    if (from === to) return;
+    const next = [...tickers];
+    const [x] = next.splice(from, 1);
+    next.splice(to, 0, x);
+    onChange(next);
+  };
+  return (
+    <div className="rounded border border-border/50 p-2 space-y-2" data-testid={`wall-list-${wall.id}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <UnifiedTickerPicker
+          tickers={available}
+          value=""
+          onChange={(t) => add([t])}
+          label=""
+          placeholder="Add a name — search ticker or company…"
+          clearOnSelect
+          testId={`wall-list-add-${wall.id}`}
+        />
+        <select
+          className="h-7 px-1 bg-background border border-border rounded text-xs"
+          value=""
+          onChange={(e) => { const b = baskets.find((x) => x.id === e.target.value); if (b) add(b.tickers); }}
+          title="Append every name of a basket (the list stays hand-picked)"
+          data-testid={`wall-list-add-basket-${wall.id}`}
+        >
+          <option value="">+ add a basket's names…</option>
+          {baskets.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.tickers.length})</option>)}
+        </select>
+        <span className="text-[11px] text-muted-foreground" data-testid={`wall-list-count-${wall.id}`}>{tickers.length} name{tickers.length === 1 ? "" : "s"}</span>
+        <span className="flex-1" />
+        <Button size="sm" variant="ghost" className="h-6 text-[11px]" onClick={() => setPaste(paste === null ? tickers.join(" ") : null)} data-testid={`wall-list-paste-${wall.id}`}>{paste === null ? "Paste…" : "Close paste"}</Button>
+        {tickers.length > 0 && (
+          <Button size="sm" variant="ghost" className="h-6 text-[11px] text-destructive" onClick={() => { if (window.confirm(`Remove all ${tickers.length} names from "${wall.name}"?`)) onChange([]); }} data-testid={`wall-list-clear-${wall.id}`}>Clear all</Button>
+        )}
+      </div>
+      {paste !== null && (
+        <div className="flex items-start gap-2">
+          <textarea
+            className="flex-1 h-16 px-2 py-1 bg-background border border-border rounded text-xs font-mono"
+            value={paste}
+            onChange={(e) => setPaste(e.target.value)}
+            placeholder="PLD EQIX AMT …"
+            data-testid={`wall-list-paste-text-${wall.id}`}
+          />
+          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => { onChange([...new Set(paste.split(/[\s,]+/).filter(Boolean).map((t) => t.toUpperCase()))]); setPaste(null); }} data-testid={`wall-list-paste-apply-${wall.id}`}>Replace list</Button>
+        </div>
+      )}
+      {tickers.length === 0 ? (
+        <div className="text-[11px] text-muted-foreground">No names yet — add some above.</div>
+      ) : (
+        <div className="flex flex-wrap gap-1" onDragLeave={() => setOverIdx(null)}>
+          {tickers.map((t, i) => (
+            <span
+              key={t}
+              draggable
+              onDragStart={(e) => { dragIdx.current = i; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t); }}
+              onDragOver={(e) => { e.preventDefault(); setOverIdx(i); }}
+              onDrop={(e) => { e.preventDefault(); const f = dragIdx.current; dragIdx.current = null; setOverIdx(null); if (f != null) move(f, i); }}
+              onDragEnd={() => { dragIdx.current = null; setOverIdx(null); }}
+              className={`inline-flex items-center gap-1 h-6 pl-1.5 pr-0.5 rounded border text-[11px] cursor-grab select-none ${overIdx === i ? "border-primary bg-primary/10" : "border-border bg-muted/30"}`}
+              title={`${nameOf.get(t) ?? t} — drag to reorder`}
+              data-testid={`wall-list-chip-${wall.id}-${t}`}
+            >
+              <span className="text-muted-foreground/60 font-mono text-[9px]">{i + 1}</span>
+              <span className="font-mono font-semibold">{t}</span>
+              {nameOf.get(t) && <span className="text-muted-foreground max-w-[9rem] truncate">{nameOf.get(t)}</span>}
+              <button className="px-0.5 text-muted-foreground hover:text-destructive" onClick={() => onChange(tickers.filter((x) => x !== t))} title={`Remove ${t}`} data-testid={`wall-list-remove-${wall.id}-${t}`}><X className="w-3 h-3" /></button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="text-[10px] text-muted-foreground">Order here = order on the wall when sort is "source order". Drag chips to reorder.</div>
+    </div>
+  );
+}
+
 function WallCard({ wall, metas, baskets, metricGroups }: {
   wall: Wall; metas: TickerMeta[]; baskets: { id: string; name: string; tickers: string[] }[]; metricGroups: { category: string; metrics: string[] }[];
 }) {
@@ -217,7 +313,7 @@ function WallCard({ wall, metas, baskets, metricGroups }: {
           <select className="h-7 px-1 bg-background border border-border rounded text-xs" value={sourceValue} onChange={(e) => setSource(e.target.value)} data-testid={`wall-source-${wall.id}`}>
             <option value="universe">Universe (names with the metric)</option>
             {baskets.map((b) => <option key={b.id} value={`basket:${b.id}`}>Basket · {b.name} ({b.tickers.length})</option>)}
-            <option value="list">Frozen list</option>
+            <option value="list">Hand-picked list</option>
           </select>
         </label>
         <label className="flex items-center gap-1 text-muted-foreground">
@@ -285,13 +381,7 @@ function WallCard({ wall, metas, baskets, metricGroups }: {
         </Button>
       </div>
       {wall.source.kind === "list" && (
-        <textarea
-          className="w-full h-16 px-2 py-1 bg-background border border-border rounded text-xs font-mono"
-          value={wall.source.tickers.join(" ")}
-          onChange={(e) => patch({ source: { kind: "list", tickers: e.target.value.split(/[\s,]+/).filter(Boolean).map((t) => t.toUpperCase()) }, slots: undefined })}
-          placeholder="PLD EQIX AMT …"
-          data-testid={`wall-list-${wall.id}`}
-        />
+        <WallListEditor wall={wall} tickers={wall.source.tickers} metas={metas} baskets={baskets} nameOf={nameOf} onChange={(t) => patch({ source: { kind: "list", tickers: t }, slots: undefined })} />
       )}
       <WallLauncher wall={wall} pages={pages} />
       <IndicatorsRow wall={wall} />

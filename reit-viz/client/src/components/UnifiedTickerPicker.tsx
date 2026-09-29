@@ -17,6 +17,10 @@ interface UnifiedTickerPickerProps {
   disabled?: boolean;
   label?: string;
   placeholder?: string;
+  /** "Add" mode: after a pick, clear the box and keep the list open so the
+   *  next name can be picked right away (multi-add editors). */
+  clearOnSelect?: boolean;
+  testId?: string;
 }
 
 function UnifiedTickerPicker({
@@ -26,6 +30,8 @@ function UnifiedTickerPicker({
   disabled,
   label = "Ticker",
   placeholder = "Search ticker / name or type any Yahoo symbol…",
+  clearOnSelect = false,
+  testId = "input-ticker-unified",
 }: UnifiedTickerPickerProps) {
   const [inputValue, setInputValue] = useState(value || "");
   const [open, setOpen] = useState(false);
@@ -78,8 +84,15 @@ function UnifiedTickerPicker({
     const normalized = raw.trim().toUpperCase();
     if (normalized) {
       onChange(normalized);
-      setInputValue(normalized);
-      setOpen(false);
+      if (clearOnSelect) {
+        setInputValue("");
+        setHighlightIndex(0);
+        setNavigated(false);
+        inputRef.current?.focus();
+      } else {
+        setInputValue(normalized);
+        setOpen(false);
+      }
     }
   };
 
@@ -114,9 +127,11 @@ function UnifiedTickerPicker({
 
   return (
     <div ref={containerRef} className="flex flex-col gap-0.5 relative">
-      <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
-        {label}
-      </label>
+      {label && (
+        <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
+          {label}
+        </label>
+      )}
       <div className="flex items-center gap-1">
         <div className="relative">
           <input
@@ -133,7 +148,7 @@ function UnifiedTickerPicker({
             onFocus={() => setOpen(true)}
             onKeyDown={handleKeyDown}
             disabled={disabled}
-            data-testid="input-ticker-unified"
+            data-testid={testId}
             className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[260px] focus:outline-none focus:ring-1 focus:ring-primary"
           />
           {open && (
