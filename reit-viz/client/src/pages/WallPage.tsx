@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
-import { ChevronLeft, ChevronRight, Maximize2, Minimize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Sigma, TrendingUp } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2, Minimize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Sigma, TrendingUp, ScanSearch, Info } from "lucide-react";
 import ChartPane from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import IndicatorsPanel, { cloneIndicators, type PanelPane } from "@/components/IndicatorsPanel";
@@ -22,6 +22,10 @@ import { useGridProminence, useChartChrome } from "@/lib/gridPref";
 import { useBaskets } from "@/lib/useBaskets";
 import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
 import { isKiosk } from "@/lib/kiosk";
+import WallScanPanel from "@/components/wall/WallScanPanel";
+import WallInfoPopover, { wallSourceLabel } from "@/components/wall/WallInfoPopover";
+import type { WallScanHit } from "@/lib/wallScan";
+import { usePatternSettings, setPatternSettings, notifyPatternsSettingsChanged } from "@/lib/patternSettings";
 import { onWall, postWall, currentGeom, WIN_ID } from "@/lib/wallChannel";
 import {
   useWalls, useWallTickers, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots, wallOverviewUrl,
@@ -59,9 +63,19 @@ export default function WallPage() {
   const wall: Wall | undefined = walls.find((w) => w.id === wallId);
 
   // Source → sort (latest values when sorting by metric) → ordered tickers.
-  const { tickers: allTickers, pages: pageCount, metas } = useWallTickers(wall);
+  const { tickers: allTickers, pages: wallPages, metas } = useWallTickers(wall);
   const nameOf = useMemo(() => new Map(metas.map((m) => [m.ticker.toUpperCase(), m.name])), [metas]);
-  const pageTickers = useMemo(() => (wall ? wallPageTickers(wall, allTickers, page) : []), [wall, allTickers, page]);
+  // Scan "matches only" view: a temporary ticker list paged arithmetically
+  // (the wall definition — source, sort, slots — is untouched).
+  const [scanFilter, setScanFilter] = useState<string[] | null>(null);
+  useEffect(() => { setScanFilter(null); }, [wallId]);
+  const viewSize = wall ? wallPageSize(wall) : 8;
+  const pageCount = scanFilter ? Math.max(1, Math.ceil(scanFilter.length / viewSize)) : wallPages;
+  const pageTickers = useMemo(() => {
+    if (!wall) return [];
+    if (scanFilter) return scanFilter.slice(page * viewSize, (page + 1) * viewSize);
+    return wallPageTickers(wall, allTickers, page);
+  }, [wall, allTickers, page, scanFilter, viewSize]);
 
   // ── expand one tile to the whole grid (double-click, like a Charts pane) ──
   // The other tiles stay mounted (hidden) so restoring is instant and keeps
@@ -402,6 +416,70 @@ export default function WallPage() {
     if (wall) document.title = `${wall.name} · ${page + 1}/${pageCount}`;
   }, [wall, page, pageCount]);
 
+  // ── scan (patterns / trendlines across every name) + ⓘ source/legend ──
+  const [showScan, setShowScan] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
+  const [scanHits, setScanHits] = useState<WallScanHit[] | null>(null);
+  useEffect(() => { setScanHits(null); }, [wallId]);
+  const basketName = wall?.source.kind === "basket" ? baskets.find((b) => b.id === (wall.source as { id: string }).id)?.name : undefined;
+  const hitsByTicker = useMemo(() => {
+    const m = new Map<string, WallScanHit[]>();
+    for (const h of scanHits ?? []) { const a = m.get(h.ticker); if (a) a.push(h); else m.set(h.ticker, [h]); }
+    return m;
+  }, [scanHits]);
+  const wallPageOf = useCallback((tk: string): number | null => {
+    if (!wall) return null;
+    for (let p = 0; p < wallPages; p++) if (wallPageTickers(wall, allTickers, p).includes(tk)) return p;
+    return null;
+  }, [wall, wallPages, allTickers]);
+  const pageOf = useCallback((tk: string): number | null => {
+    if (!scanFilter) return wallPageOf(tk);
+    const i = scanFilter.indexOf(tk);
+    return i < 0 ? null : Math.floor(i / viewSize);
+  }, [scanFilter, viewSize, wallPageOf]);
+  const hlTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const jumpToTicker = (tk: string) => {
+    let p = pageOf(tk);
+    if (p == null && scanFilter) {
+      // Not in the filtered view — drop the filter and find it on the wall.
+      setScanFilter(null);
+      p = wallPageOf(tk);
+    }
+    if (p != null && p !== page) setLocation(`/wall/${encodeURIComponent(wallId)}/${p + 1}`);
+    setExpandedPane(null);
+    setHlTicker(tk);
+    if (hlTimer.current) clearTimeout(hlTimer.current);
+    hlTimer.current = setTimeout(() => setHlTicker((cur) => (cur === tk ? null : cur)), 4000);
+  };
+  const applyScanFilter = (list: string[] | null) => {
+    setScanFilter(list);
+    setLocation(`/wall/${encodeURIComponent(wallId)}/1`);
+  };
+  // Detector overlays on every tile: trendlines are a wall indicator (server,
+  // every window); Pattern Recognition settings are per pane slot in this
+  // browser (the same `wall:<slot>` keys the Indicators panel edits).
+  const [patternSlot1] = usePatternSettings("wall:1");
+  const overlays = { trendlines: !!wall?.template.indicators?.autoTrendlines, patterns: patternSlot1.enabled };
+  const setOverlays = (next: { trendlines: boolean; patterns: boolean }) => {
+    if (!wall) return;
+    if (next.trendlines !== overlays.trendlines) {
+      const flip = (ind?: ActiveIndicators): ActiveIndicators => ({ ...(ind ?? {}), autoTrendlines: next.trendlines || undefined });
+      const tileOverrides = wall.tileOverrides
+        ? Object.fromEntries(Object.entries(wall.tileOverrides).map(([tk, o]) => [tk, o.indicators ? { ...o, indicators: flip(o.indicators) } : o]))
+        : undefined;
+      upsertWall({ ...wall, template: { ...wall.template, indicators: flip(wall.template.indicators) }, tileOverrides });
+    }
+    if (next.patterns !== overlays.patterns) {
+      for (let i = 1; i <= Math.max(viewSize, cols * rows); i++) {
+        // Turning on from the wall = a tile-sized view: the 3 most recent
+        // patterns in the last 2 years (the Charts default of 12 over all
+        // history buries a small tile). The Indicators panel can widen it.
+        setPatternSettings(`wall:${i}`, next.patterns ? { enabled: true, maxPatterns: 3, lookbackBars: 504 } : { enabled: false });
+        notifyPatternsSettingsChanged(`wall:${i}`);
+      }
+    }
+  };
+
   if (!ready) return <div className="h-full flex items-center justify-center text-xs text-muted-foreground">Loading wall…</div>;
   if (!wall) {
     return (
@@ -428,7 +506,15 @@ export default function WallPage() {
         <button className="px-1 text-muted-foreground hover:text-foreground disabled:opacity-30" disabled={page >= pageCount - 1} onClick={() => goto(page + 1)} data-testid="wall-next" title="Next page (→)">
           <ChevronRight className="w-3 h-3" />
         </button>
-        <span className="text-muted-foreground">{cols}×{rows} · {allTickers.length} names</span>
+        <button className="text-muted-foreground hover:text-foreground underline decoration-dotted underline-offset-2" onClick={() => setShowInfo((s) => !s)} title="Where these names come from" data-testid="wall-source">
+          {cols}×{rows} · {wallSourceLabel(wall, basketName)} · {allTickers.length} names
+        </button>
+        {scanFilter && (
+          <span className="flex items-center gap-1 px-1.5 rounded bg-primary/15 text-primary" data-testid="wall-scan-filter-chip">
+            scan matches · {scanFilter.length}
+            <button className="hover:text-foreground" onClick={() => applyScanFilter(null)} title="Show every name again"><X className="w-3 h-3" /></button>
+          </span>
+        )}
         <span className="flex-1" />
         {isKiosk && <span className="text-[10px] text-muted-foreground/70">kiosk</span>}
         {expandedPane !== null && (
@@ -436,6 +522,12 @@ export default function WallPage() {
             <Minimize2 className="w-3 h-3" /> {pageTickers[expandedPane - 1]}
           </button>
         )}
+        <button className={`px-1 flex items-center gap-1 hover:text-foreground ${showScan ? "text-primary" : "text-muted-foreground"}`} onClick={() => setShowScan((s) => !s)} title="Scan every name for chart patterns / trendline setups" data-testid="wall-scan-btn">
+          <ScanSearch className="w-3 h-3" />{scanHits ? <span className="font-mono text-[10px]">{hitsByTicker.size}</span> : null}
+        </button>
+        <button className={`px-1 hover:text-foreground ${showInfo ? "text-primary" : "text-muted-foreground"}`} onClick={() => setShowInfo((s) => !s)} title="About this wall: source + what each box means" data-testid="wall-info-btn">
+          <Info className="w-3 h-3" />
+        </button>
         <button className={`px-1 hover:text-foreground ${showIndicators ? "text-primary" : "text-muted-foreground"}`} onClick={() => setShowIndicators((s) => !s)} title="Indicators (wall default or per tile)" data-testid="wall-indicators-btn">
           <TrendingUp className="w-3 h-3" />
         </button>
@@ -501,6 +593,17 @@ export default function WallPage() {
                   {wall.tileOverrides?.[tk]?.indicators && (
                     <span className="px-1 rounded bg-sky-500/15 text-sky-300 text-[10px] leading-[14px] inline-flex items-center gap-0.5" title="This tile has its own indicators" data-testid={`wall-tile-ind-${paneId}`}><TrendingUp className="w-2.5 h-2.5" />own</span>
                   )}
+                  {hitsByTicker.has(tk) && (() => {
+                    const hs = hitsByTicker.get(tk)!;
+                    const d = hs[0].direction;
+                    return (
+                      <span
+                        className={`px-1 rounded text-[10px] leading-[14px] truncate max-w-[12rem] ${d > 0 ? "bg-emerald-500/15 text-emerald-300" : d < 0 ? "bg-rose-500/15 text-rose-300" : "bg-muted text-muted-foreground"}`}
+                        title={hs.map((h) => `${h.label} — ${h.date} · ${h.detail}`).join("\n")}
+                        data-testid={`wall-tile-scan-${paneId}`}
+                      >{hs[0].label}{hs.length > 1 ? ` +${hs.length - 1}` : ""}</span>
+                    );
+                  })()}
                   {t?.last != null && <span className="font-mono text-foreground/80 ml-auto">{fmt(t.last)}</span>}
                 </button>
                 <button
@@ -549,6 +652,21 @@ export default function WallPage() {
           );
         })}
       </div>
+      {showScan && (
+        <WallScanPanel
+          wall={wall}
+          tickers={allTickers}
+          pageOf={pageOf}
+          onJump={jumpToTicker}
+          hits={scanHits}
+          onHits={setScanHits}
+          filterActive={!!scanFilter}
+          onFilter={applyScanFilter}
+          overlays={overlays}
+          onOverlays={setOverlays}
+          onClose={() => setShowScan(false)}
+        />
+      )}
       {showIndicators && panelPanes.length > 0 && (
         <IndicatorsPanel<number>
           panes={panelPanes}
@@ -564,6 +682,9 @@ export default function WallPage() {
         />
       )}
       </div>
+      {showInfo && (
+        <WallInfoPopover wall={wall} tickers={allTickers} basketName={basketName} onClose={() => setShowInfo(false)} />
+      )}
       {tileMenu && (
         <div
           className="rounded border border-border bg-popover shadow-lg text-xs overflow-hidden"

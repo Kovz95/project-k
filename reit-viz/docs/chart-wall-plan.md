@@ -637,3 +637,24 @@ overrides, crosshair and wall-page suites still green).
    `NavBar`/`StatusBar` **and** skips `AutoSaveManager`.
 3. Launcher opens with `popup=1,noopener`; close/focus via channel.
 4. Keep the row-stagger; keep intra-window axis sync default on.
+
+## 15. Wall scan + source / legend (2026-09-29)
+- **Scan** (header 🔍, `components/wall/WallScanPanel.tsx`): runs the tiles' own
+  detectors — `detectChartPatterns` (Pattern Recognition) and `detectTrendlines`
+  (auto trendlines) — over EVERY name of the wall (all pages) in
+  `workers/wallScan.worker.ts` (kernel `lib/wallScan.ts`, inline fallback via
+  `createSweepPool`). Hit kinds: *Pattern* (confidence ≥ 60%, completed within
+  N bars), *At trendline* (last value within near % of one of the chart's 3
+  strongest unbroken lines with ≥ 4 touches), *Trendline break* (broken within
+  N bars). Series = tile metric (default) or price. Results: click → page +
+  highlight; kind/direction filters; "Wall = matches only" is a temporary
+  paged view (definition untouched); tile headers get a hit chip. Session-only
+  state — nothing persisted.
+- **Draw on tiles**: trendlines = `template.indicators.autoTrendlines` (server,
+  every window); patterns = `wall:<slot>` Pattern Recognition settings (this
+  browser) with maxPatterns 3 / lookback 504 on enable.
+- **ⓘ / source chip** (`components/wall/WallInfoPopover.tsx`): where the names
+  come from (universe = `/api/tickers` names carrying the metric — the Universe
+  tab's unfiltered list; its filters don't apply), the ticker list, and a
+  legend for the title strip, pane toolbar and right-axis last-value tags.
+- Verify: scratchpad `verify-scan.mjs` (14 checks; prefs writes aborted).

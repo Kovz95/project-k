@@ -1,0 +1,211 @@
+// Wall scan panel (wall page, right side): run pattern + trendline detection
+// across EVERY name of the wall (all pages), list the hits, jump to a tile,
+// narrow the wall to the matches, and draw the detectors on the tiles.
+// Compute runs in workers/wallScan.worker.ts (inline fallback = same kernel).
+import { useEffect, useMemo, useRef, useState } from "react";
+import { X, ScanSearch, Filter, FilterX, ArrowUpRight, ArrowDownRight, Minus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
+import { loadWallSeries } from "@/lib/wallData";
+import { effectiveTileTemplate, type Wall } from "@/lib/walls";
+import { scanSeries, DEFAULT_WALL_SCAN, type WallScanHit, type WallScanKind, type WallScanOptions } from "@/lib/wallScan";
+
+const KIND_LABEL: Record<WallScanKind, string> = { pattern: "Pattern", "tl-near": "At trendline", "tl-break": "Trendline break" };
+const BATCH = 6;
+
+export interface WallScanPanelProps {
+  wall: Wall;
+  tickers: string[];
+  /** 0-based page a ticker sits on in the CURRENT view (null = not on the wall view). */
+  pageOf: (ticker: string) => number | null;
+  onJump: (ticker: string) => void;
+  hits: WallScanHit[] | null;
+  onHits: (hits: WallScanHit[] | null) => void;
+  filterActive: boolean;
+  onFilter: (tickers: string[] | null) => void;
+  overlays: { trendlines: boolean; patterns: boolean };
+  onOverlays: (next: { trendlines: boolean; patterns: boolean }) => void;
+  onClose: () => void;
+}
+
+export default function WallScanPanel(p: WallScanPanelProps) {
+  const [opts, setOpts] = useState<WallScanOptions>(DEFAULT_WALL_SCAN);
+  const [seriesMode, setSeriesMode] = useState<"tile" | "close">("tile");
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [kinds, setKinds] = useState<Record<WallScanKind, boolean>>({ pattern: true, "tl-near": true, "tl-break": true });
+  const [dir, setDir] = useState<"all" | "bull" | "bear">("all");
+  const runRef = useRef(0);
+  const poolRef = useRef<SweepPool | null>(null);
+  useEffect(() => () => { runRef.current++; poolRef.current?.terminate(); }, []);
+
+  const run = async () => {
+    const id = ++runRef.current;
+    const list = p.tickers.slice();
+    setProgress({ done: 0, total: list.length });
+    p.onHits(null);
+    const pool = poolRef.current ?? (poolRef.current = createSweepPool(
+      () => new Worker(new URL("../../workers/wallScan.worker.ts", import.meta.url), { type: "module" }),
+      Math.min(4, Math.max(2, (navigator.hardwareConcurrency || 4) - 2)),
+    ));
+    const out: WallScanHit[] = [];
+    let done = 0;
+    const batches: string[][] = [];
+    for (let i = 0; i < list.length; i += BATCH) batches.push(list.slice(i, i + BATCH));
+    let next = 0;
+    const worker = async () => {
+      while (next < batches.length && runRef.current === id) {
+        const batch = batches[next++];
+        const items = (await Promise.all(batch.map(async (tk) => {
+          const metric = seriesMode === "close" ? "close" : effectiveTileTemplate(p.wall, tk).metrics[0];
+          try { return { ticker: tk, pts: await loadWallSeries(tk, metric) }; } catch { return null; }
+        }))).filter((x): x is { ticker: string; pts: { time: string; value: number }[] } => !!x);
+        const res = await pool.run<WallScanHit[]>({ items, opts }, async () => {
+          const r: WallScanHit[] = [];
+          for (const it of items) r.push(...scanSeries(it.ticker, it.pts, opts));
+          return r;
+        });
+        if (runRef.current !== id) return;
+        if (res) out.push(...res);
+        done += batch.length;
+        setProgress({ done, total: list.length });
+      }
+    };
+    await Promise.all(Array.from({ length: pool.size }, worker));
+    if (runRef.current !== id) return;
+    out.sort((a, b) => b.score - a.score);
+    p.onHits(out);
+    setProgress(null);
+  };
+  const cancel = () => { runRef.current++; setProgress(null); };
+
+  const shown = useMemo(() => (p.hits ?? []).filter((h) =>
+    kinds[h.kind] && (dir === "all" || (dir === "bull" ? h.direction > 0 : h.direction < 0))), [p.hits, kinds, dir]);
+  const matchTickers = useMemo(() => [...new Set(shown.map((h) => h.ticker))], [shown]);
+
+  const num = (k: keyof WallScanOptions, v: string, lo: number, hi: number) => {
+    const n = Number(v);
+    if (Number.isFinite(n)) setOpts((o) => ({ ...o, [k]: Math.max(lo, Math.min(hi, n)) }));
+  };
+
+  return (
+    <div className="w-80 shrink-0 border-l border-border/60 flex flex-col min-h-0 text-xs bg-background" data-testid="wall-scan-panel">
+      <div className="h-7 shrink-0 flex items-center gap-2 px-2 border-b border-border/40">
+        <ScanSearch className="w-3.5 h-3.5 text-primary" />
+        <span className="font-medium">Scan wall</span>
+        <span className="text-[10px] text-muted-foreground">{p.tickers.length} names · all pages</span>
+        <span className="flex-1" />
+        <button className="text-muted-foreground hover:text-foreground" onClick={p.onClose} title="Close"><X className="w-3.5 h-3.5" /></button>
+      </div>
+
+      <div className="p-2 space-y-2 border-b border-border/40">
+        <div className="text-[10px] text-muted-foreground leading-snug">
+          Runs the tiles' own detectors (Pattern Recognition + auto trendlines) on every name and lists who is in a setup <i>now</i>.
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <label className="flex items-center gap-1"><input type="checkbox" checked={opts.patterns} onChange={(e) => setOpts({ ...opts, patterns: e.target.checked })} data-testid="wall-scan-opt-patterns" /> chart patterns</label>
+          <label className="flex items-center gap-1"><input type="checkbox" checked={opts.trendlines} onChange={(e) => setOpts({ ...opts, trendlines: e.target.checked })} data-testid="wall-scan-opt-trendlines" /> trendlines</label>
+        </div>
+        <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+          <label className="flex items-center justify-between gap-1" title="Scan the tile's plotted metric (what you see) or the share price">
+            series
+            <select className="h-6 px-1 bg-background border border-border rounded text-[11px]" value={seriesMode} onChange={(e) => setSeriesMode(e.target.value as "tile" | "close")} data-testid="wall-scan-series">
+              <option value="tile">tile metric</option>
+              <option value="close">price (close)</option>
+            </select>
+          </label>
+          <label className="flex items-center justify-between gap-1" title="A pattern must complete / a line must break within this many trading days">
+            recent bars
+            <input type="number" className="h-6 w-14 px-1 bg-background border border-border rounded" value={opts.recentBars} onChange={(e) => num("recentBars", e.target.value, 1, 500)} data-testid="wall-scan-recent" />
+          </label>
+          <label className="flex items-center justify-between gap-1" title="Pattern sensitivity: 0 strict … 100 loose">
+            sensitivity
+            <input type="number" className="h-6 w-14 px-1 bg-background border border-border rounded" value={opts.sensitivity} onChange={(e) => num("sensitivity", e.target.value, 0, 100)} />
+          </label>
+          <label className="flex items-center justify-between gap-1" title="'At trendline' = last value within this % of the line">
+            near %
+            <input type="number" step="0.5" className="h-6 w-14 px-1 bg-background border border-border rounded" value={opts.nearPct} onChange={(e) => num("nearPct", e.target.value, 0.1, 20)} />
+          </label>
+          <label className="flex items-center justify-between gap-1 col-span-2" title="How much history the detectors look at (trading days; 0 = all)">
+            history
+            <select className="h-6 px-1 bg-background border border-border rounded text-[11px]" value={opts.historyBars} onChange={(e) => setOpts({ ...opts, historyBars: Number(e.target.value) })}>
+              <option value={252}>1 year</option>
+              <option value={504}>2 years</option>
+              <option value={756}>3 years</option>
+              <option value={1260}>5 years</option>
+              <option value={0}>all</option>
+            </select>
+          </label>
+        </div>
+        <div className="flex items-center gap-2">
+          {progress ? (
+            <>
+              <div className="flex-1 h-1.5 rounded bg-muted overflow-hidden"><div className="h-full bg-primary transition-all" style={{ width: `${(100 * progress.done) / Math.max(1, progress.total)}%` }} /></div>
+              <span className="font-mono text-[10px]" data-testid="wall-scan-progress">{progress.done}/{progress.total}</span>
+              <Button size="sm" variant="ghost" className="h-6 text-[11px]" onClick={cancel}>Cancel</Button>
+            </>
+          ) : (
+            <Button size="sm" className="h-6 text-[11px] gap-1 flex-1" disabled={!opts.patterns && !opts.trendlines} onClick={run} data-testid="wall-scan-run">
+              <ScanSearch className="w-3 h-3" /> Scan {p.tickers.length} names
+            </Button>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-border/30 text-[11px]">
+          <span className="text-muted-foreground">draw on tiles</span>
+          <label className="flex items-center gap-1" title="Auto support/resistance trendlines on every tile (wall setting)"><input type="checkbox" checked={p.overlays.trendlines} onChange={(e) => p.onOverlays({ ...p.overlays, trendlines: e.target.checked })} data-testid="wall-scan-draw-trendlines" /> trendlines</label>
+          <label className="flex items-center gap-1" title="Pattern Recognition overlays on every tile (this browser)"><input type="checkbox" checked={p.overlays.patterns} onChange={(e) => p.onOverlays({ ...p.overlays, patterns: e.target.checked })} data-testid="wall-scan-draw-patterns" /> patterns</label>
+        </div>
+      </div>
+
+      {p.hits && (
+        <div className="px-2 py-1.5 space-y-1 border-b border-border/40">
+          <div className="flex flex-wrap items-center gap-1">
+            {(Object.keys(KIND_LABEL) as WallScanKind[]).map((k) => (
+              <button key={k} className={`px-1.5 h-5 rounded border text-[10px] ${kinds[k] ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`} onClick={() => setKinds({ ...kinds, [k]: !kinds[k] })} data-testid={`wall-scan-kind-${k}`}>
+                {KIND_LABEL[k]} {(p.hits ?? []).filter((h) => h.kind === k).length}
+              </button>
+            ))}
+            <select className="h-5 px-1 bg-background border border-border rounded text-[10px] ml-auto" value={dir} onChange={(e) => setDir(e.target.value as "all" | "bull" | "bear")} data-testid="wall-scan-dir">
+              <option value="all">bull + bear</option>
+              <option value="bull">bullish</option>
+              <option value="bear">bearish</option>
+            </select>
+          </div>
+          <div className="flex items-center gap-2 text-[11px]">
+            <span className="text-muted-foreground" data-testid="wall-scan-summary">{shown.length} hits · {matchTickers.length} names</span>
+            <span className="flex-1" />
+            {p.filterActive ? (
+              <Button size="sm" variant="secondary" className="h-6 text-[11px] gap-1" onClick={() => p.onFilter(null)} data-testid="wall-scan-unfilter"><FilterX className="w-3 h-3" /> Show all names</Button>
+            ) : (
+              <Button size="sm" variant="outline" className="h-6 text-[11px] gap-1" disabled={!matchTickers.length} onClick={() => p.onFilter(matchTickers)} title="Page through only the matching names (temporary — the wall itself is unchanged)" data-testid="wall-scan-filter"><Filter className="w-3 h-3" /> Wall = matches only</Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="flex-1 min-h-0 overflow-y-auto" data-testid="wall-scan-results">
+        {p.hits && shown.length === 0 && <div className="p-3 text-[11px] text-muted-foreground">No setups match. Try more recent bars, a looser sensitivity, or a wider near %.</div>}
+        {shown.map((h, i) => {
+          const pg = p.pageOf(h.ticker);
+          const Icon = h.direction > 0 ? ArrowUpRight : h.direction < 0 ? ArrowDownRight : Minus;
+          return (
+            <button
+              key={`${h.ticker}:${h.kind}:${h.label}:${i}`}
+              className="w-full text-left px-2 py-1 border-b border-border/20 hover:bg-accent/40 block"
+              onClick={() => p.onJump(h.ticker)}
+              title="Go to this tile"
+              data-testid={`wall-scan-hit-${i}`}
+            >
+              <div className="flex items-center gap-1.5">
+                <Icon className={`w-3 h-3 shrink-0 ${h.direction > 0 ? "text-emerald-400" : h.direction < 0 ? "text-rose-400" : "text-muted-foreground"}`} />
+                <span className="font-mono font-semibold">{h.ticker}</span>
+                <span className="truncate">{h.label}</span>
+                <span className="ml-auto text-[10px] text-muted-foreground font-mono shrink-0">{pg != null ? `p${pg + 1}` : "—"}</span>
+              </div>
+              <div className="pl-[18px] text-[10px] text-muted-foreground truncate">{h.date} · {h.detail}</div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
