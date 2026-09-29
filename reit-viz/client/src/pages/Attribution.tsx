@@ -13,7 +13,7 @@ import {
 } from "lightweight-charts";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { makeSplitViewPreserver } from "@/lib/chartView";
-import { Download, RefreshCw, Info, SortAsc, SortDesc, Megaphone, FlaskConical, Tag, EyeOff, Maximize2, Minimize2, ExternalLink, CopyPlus, X, Plus, Shrink } from "lucide-react";
+import { Download, RefreshCw, Info, SortAsc, SortDesc, Megaphone, FlaskConical, Tag, EyeOff, Maximize2, Minimize2, ExternalLink, CopyPlus, X, Plus, Shrink, Gauge } from "lucide-react";
 import { VerticalLinePrimitive } from "@/lib/verticalLinePrimitive";
 import { setSeriesAxisLabels } from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
@@ -373,6 +373,99 @@ function CumulativeChart({ data, earningsDates = [], spacerTimes = [], sync, hei
           <div className="flex items-center justify-between gap-3"><span style={{ color: COLOR_EST }}>Estimates</span><span className="font-mono">{tooltip.est.toFixed(2)}%</span></div>
         </div>
       )}
+    </div>
+  );
+}
+
+// ── Multiple Level Chart ──────────────────────────────────────────────────────
+// The multiple itself (x) over the window, with its trailing-5Y average and
+// ±1σ / ±2σ as reference lines — the level the cumulative chart's "Multiple"
+// % line is moving through. Same spacer axis + sync group as the others.
+
+interface MultipleLevelChartProps { data: { date: string; value: number }[]; ctx: MultipleContext | null; spacerTimes?: string[]; sync?: ChartSyncGroup; height?: number; fill?: boolean; showAxisLabels?: boolean }
+
+function MultipleLevelChart({ data, ctx, spacerTimes = [], sync, height = 200, fill = false, showAxisLabels = true }: MultipleLevelChartProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const viewRef = useRef(makeSplitViewPreserver());
+  const seriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const spacerSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const linesRef = useRef<any[]>([]);
+  const detachSyncRef = useRef<(() => void) | null>(null);
+  const gridColor = useGridColor("rgba(255,255,255,0.04)");
+  // Autoscale always includes avg ±1σ so the band is visible even when the
+  // window never reached it (read at scale time via the ref).
+  const ctxRef = useRef(ctx);
+  ctxRef.current = ctx;
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const init = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) { requestAnimationFrame(init); return; }
+      const chart = createChart(el, { ...CHART_OPTIONS_BASE, grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } }, width: rect.width, height: rect.height });
+      ctrlWheelZoom(el, chart);
+      chartRef.current = chart;
+      viewRef.current.markRecreated();
+      spacerSeriesRef.current = chart.addSeries(LineSeries, { color: "transparent", priceScaleId: "attr-spacer", lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+      seriesRef.current = chart.addSeries(LineSeries, { color: COLOR_MULT, lineWidth: 2, title: "Multiple", priceFormat: { type: "custom", formatter: (v: number) => `${v.toFixed(1)}x`, minMove: 0.01 }, lastValueVisible: true, priceLineVisible: false,
+        autoscaleInfoProvider: (orig: () => any) => {
+          const r = orig();
+          const c = ctxRef.current;
+          if (!r?.priceRange || !c) return r;
+          return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, c.mean - c.sd), maxValue: Math.max(r.priceRange.maxValue, c.mean + c.sd) } };
+        },
+      });
+      if (sync) detachSyncRef.current = sync.attach(chart, seriesRef.current, el);
+      const ro = new ResizeObserver(entries => {
+        if (!chartRef.current) return;
+        const { width, height } = entries[0].contentRect;
+        if (width > 0 && height > 0) chartRef.current.applyOptions({ width, height });
+      });
+      ro.observe(el);
+      (chart as any).__ro = ro;
+    };
+    init();
+    return () => {
+      const c = chartRef.current;
+      if ((c as any)?.__ro) (c as any).__ro.disconnect();
+      detachSyncRef.current?.(); detachSyncRef.current = null;
+      if (chartRef.current) viewRef.current.capture(chartRef.current);
+      chartRef.current?.remove();
+      chartRef.current = null; seriesRef.current = null; spacerSeriesRef.current = null; linesRef.current = [];
+    };
+  }, [gridColor]);
+
+  useEffect(() => {
+    const s = seriesRef.current;
+    if (!chartRef.current || !s) return;
+    spacerSeriesRef.current?.setData(spacerTimes.map(t => ({ time: t, value: 0 })));
+    for (const l of linesRef.current) { try { s.removePriceLine(l); } catch {} }
+    linesRef.current = [];
+    if (data.length < 2) { s.setData([]); return; }
+    const seen = new Set<string>();
+    s.setData(data.filter(p => { const k = p.date.slice(0, 10); return seen.has(k) ? false : (seen.add(k), true); }).map(p => ({ time: p.date.slice(0, 10), value: p.value })));
+    if (ctx) {
+      const lb = lookbackLabel(ctx);
+      const mk = (price: number, title: string, color: string, style: LineStyle) =>
+        linesRef.current.push(s.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title }));
+      mk(ctx.mean, `${lb} avg`, "rgba(148,163,184,0.9)", LineStyle.Dashed);
+      mk(ctx.mean + ctx.sd, "+1σ", "rgba(251,113,133,0.55)", LineStyle.Dotted);
+      mk(ctx.mean - ctx.sd, "−1σ", "rgba(52,211,153,0.55)", LineStyle.Dotted);
+      mk(ctx.mean + 2 * ctx.sd, "+2σ", "rgba(251,113,133,0.35)", LineStyle.Dotted);
+      mk(ctx.mean - 2 * ctx.sd, "−2σ", "rgba(52,211,153,0.35)", LineStyle.Dotted);
+    }
+    viewRef.current.applyView(chartRef.current, `${data.length}:${data[data.length - 1]?.date ?? ""}`);
+  }, [data, ctx, spacerTimes, gridColor]);
+
+  useAutosizeRefit(chartRef);
+  useEffect(() => { if (seriesRef.current) setSeriesAxisLabels(seriesRef.current, showAxisLabels); }, [showAxisLabels, data, gridColor]);
+
+  return (
+    <div className={`relative w-full ${fill ? "flex-1 min-h-0" : ""}`} style={fill ? undefined : { height }}>
+      <div ref={containerRef} className="absolute inset-0" />
+      {data.length < 2 && <div className="absolute inset-0 flex items-center justify-center text-[10px] text-muted-foreground">No multiple history.</div>}
     </div>
   );
 }
@@ -742,8 +835,9 @@ function deriveAttributionView(aligned: AlignedData | null, freq: AttrFreq, wind
   const effWindowDays = freq !== "daily" && windowDays > 0
     ? Math.max(2, Math.round(windowDays / (freq === "monthly" ? 21 : 5)))
     : windowDays;
-  if (!alignedView) return { alignedView, effWindowDays, cumPath: [] as CumPoint[], rollingPath: [] as RollingPoint[], summary: null as AttributionSummary | null };
+  if (!alignedView) return { alignedView, effWindowDays, start: 0, multPath: [] as { date: string; value: number }[], cumPath: [] as CumPoint[], rollingPath: [] as RollingPoint[], summary: null as AttributionSummary | null };
   const start = getStartIndex(alignedView.dates, effWindowDays);
+  const multPath = alignedView.dates.slice(start).map((date, i) => ({ date, value: alignedView.multiple[start + i] }));
   const cumPath = buildCumulativePath(alignedView, start);
   const rollingPath = buildRollingPath(alignedView, start, rollingDays);
   let summary: AttributionSummary | null = null;
@@ -759,7 +853,102 @@ function deriveAttributionView(aligned: AlignedData | null, freq: AttrFreq, wind
       endDate: last.date,
     };
   }
-  return { alignedView, effWindowDays, cumPath, rollingPath, summary };
+  return { alignedView, effWindowDays, start, multPath, cumPath, rollingPath, summary };
+}
+
+// ── Valuation context ─────────────────────────────────────────────────────────
+// The decomposition says the multiple moved X%; this says where it now SITS:
+// current multiple vs its own trailing-5Y average, σ, percentile and range
+// (shorter if the history is shorter), plus its level at the window start.
+export interface MultipleContext {
+  name: string;          // "P/FFO FY2"
+  now: number;
+  atStart: number;
+  mean: number;
+  sd: number;
+  z: number;             // (now − mean) / sd
+  pct: number;           // 0..100, share of lookback values ≤ now
+  min: number;
+  max: number;
+  since: string;         // first date of the lookback
+  years: number;         // lookback length actually used
+}
+const CONTEXT_YEARS = 5;
+function barsPerYear(freq: AttrFreq) { return freq === "weekly" ? 52 : freq === "monthly" ? 12 : 252; }
+export function multipleName(basisLabel: string, period: BasisPeriod): string {
+  const fam = basisLabel.split(" × ")[0];
+  return period === "ACT" ? `${fam} TTM` : `${fam} ${period}`;
+}
+export function multipleContext(view: AlignedData | null, startIdx: number, freq: AttrFreq, name: string): MultipleContext | null {
+  if (!view || view.multiple.length < 20) return null;
+  const n = view.multiple.length;
+  const look = Math.min(n, CONTEXT_YEARS * barsPerYear(freq));
+  const vals = view.multiple.slice(n - look).filter((v) => Number.isFinite(v) && v > 0);
+  if (vals.length < 20) return null;
+  const now = view.multiple[n - 1];
+  const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+  const sd = Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length);
+  return {
+    name, now, atStart: view.multiple[Math.max(0, Math.min(startIdx, n - 1))], mean, sd,
+    z: sd > 0 ? (now - mean) / sd : 0,
+    pct: (vals.filter((v) => v <= now).length / vals.length) * 100,
+    min: Math.min(...vals), max: Math.max(...vals),
+    since: view.dates[n - look], years: look / barsPerYear(freq),
+  };
+}
+const fmtX = (v: number) => `${v.toFixed(1)}x`;
+const ordinal = (n: number) => { const r = Math.round(n); const s = r % 100 >= 11 && r % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][r % 10] ?? "th"; return `${r}${s}`; };
+function richCheap(z: number): { label: string; cls: string } {
+  if (z >= 2) return { label: "very rich", cls: "text-rose-400" };
+  if (z >= 1) return { label: "rich", cls: "text-rose-400" };
+  if (z <= -2) return { label: "very cheap", cls: "text-emerald-400" };
+  if (z <= -1) return { label: "cheap", cls: "text-emerald-400" };
+  return { label: "near average", cls: "text-muted-foreground" };
+}
+export function lookbackLabel(c: MultipleContext) { return c.years >= CONTEXT_YEARS - 0.05 ? `${CONTEXT_YEARS}Y` : `since ${c.since.slice(0, 4)}`; }
+
+/** min–max range bar with the average (tick), ±1σ (shaded) and now (dot). */
+function MultipleRangeBar({ c, width = 150 }: { c: MultipleContext; width?: number }) {
+  const span = c.max - c.min || 1;
+  const x = (v: number) => Math.max(0, Math.min(width, ((v - c.min) / span) * width));
+  const rc = richCheap(c.z);
+  const dot = rc.cls.includes("rose") ? "#fb7185" : rc.cls.includes("emerald") ? "#34d399" : "#e5e7eb";
+  return (
+    <svg width={width} height={12} className="block overflow-visible" aria-label="multiple range">
+      <rect x={0} y={4} width={width} height={4} rx={2} fill="hsl(var(--muted) / 0.5)" />
+      <rect x={x(c.mean - c.sd)} y={3} width={Math.max(1, x(c.mean + c.sd) - x(c.mean - c.sd))} height={6} fill="rgba(56,189,248,0.25)" />
+      <line x1={x(c.mean)} x2={x(c.mean)} y1={1} y2={11} stroke="#94a3b8" strokeWidth={1} />
+      <circle cx={x(c.now)} cy={6} r={3.5} fill={dot} stroke="#0b0f14" strokeWidth={1} />
+    </svg>
+  );
+}
+
+/** Compact "where does the multiple sit" block (Single header, run columns). */
+function ValuationStrip({ c, compact = false, testId }: { c: MultipleContext; compact?: boolean; testId?: string }) {
+  const rc = richCheap(c.z);
+  const title = `${c.name} now ${fmtX(c.now)} vs ${lookbackLabel(c)} average ${fmtX(c.mean)} (σ ${c.sd.toFixed(2)}x, range ${fmtX(c.min)}–${fmtX(c.max)}). z ${c.z >= 0 ? "+" : ""}${c.z.toFixed(2)}, ${ordinal(c.pct)} percentile. Window start ${fmtX(c.atStart)}.`;
+  if (compact) {
+    return (
+      <div className="flex items-center gap-2 text-[10px] flex-wrap" title={title} data-testid={testId}>
+        <span className="text-muted-foreground">{c.name}</span>
+        <span className="font-bold text-foreground">{fmtX(c.now)}</span>
+        <span className="text-muted-foreground">vs {lookbackLabel(c)} avg {fmtX(c.mean)}</span>
+        <MultipleRangeBar c={c} width={90} />
+        <span className={rc.cls}>{ordinal(c.pct)} pct · {rc.label}</span>
+      </div>
+    );
+  }
+  return (
+    <div title={title} data-testid={testId}>
+      <div className="text-[9px] uppercase tracking-wide text-muted-foreground">{c.name} vs {lookbackLabel(c)}</div>
+      <div className="flex items-baseline gap-2">
+        <span className="text-sm font-bold">{fmtX(c.now)}</span>
+        <span className={`text-[10px] ${rc.cls}`}>{rc.label}</span>
+      </div>
+      <MultipleRangeBar c={c} />
+      <div className="text-[9px] text-muted-foreground">avg {fmtX(c.mean)} · z {c.z >= 0 ? "+" : ""}{c.z.toFixed(1)} · {ordinal(c.pct)} pct · window {fmtX(c.atStart)} → {fmtX(c.now)}</div>
+    </div>
+  );
 }
 
 // ── One-line takeaway ─────────────────────────────────────────────────────────
@@ -774,7 +963,7 @@ export function windowPhrase(days: number): string {
   return `${days} trading days`;
 }
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-export function attributionTakeaway(label: string, windowLbl: string, cumPath: CumPoint[], s: AttributionSummary): string {
+export function attributionTakeaway(label: string, windowLbl: string, cumPath: CumPoint[], s: AttributionSummary, ctx?: MultipleContext | null): string {
   const p = (v: number) => fmtPct(v, 1);
   const multWord = s.mult >= 0 ? "multiple expansion" : "multiple compression";
   const estWord = s.est >= 0 ? "upward estimate revisions" : "estimate cuts";
@@ -806,7 +995,10 @@ export function attributionTakeaway(label: string, windowLbl: string, cumPath: C
   flush();
   const b = best as { key: string; d: number } | null;
   const month = b && Math.abs(b.d) >= 0.5 ? `; largest monthly ${leg === "mult" ? "multiple" : "estimate"} swing: ${MONTHS[Number(b.key.slice(5, 7)) - 1]} ${b.key.slice(0, 4)} (${p(b.d)})` : "";
-  return `${head}: ${body}${month}.`;
+  const val = ctx
+    ? ` ${ctx.name} now ${ctx.now.toFixed(1)}x, ${Math.abs(ctx.z) < 1 ? "in line with" : `${richCheap(ctx.z).label} vs`} its ${lookbackLabel(ctx)} avg ${ctx.mean.toFixed(1)}x (${ordinal(ctx.pct)} pct).`
+    : "";
+  return `${head}: ${body}${month}.${val}`;
 }
 
 // ── Single Ticker Panel ───────────────────────────────────────────────────────
@@ -833,16 +1025,20 @@ interface SinglePanelProps {
   fit?: boolean;
   /** Company name(s) for the symbol (ticker, pair legs); undefined for baskets. */
   companyName?: string;
+  /** Where the multiple sits vs its own history + the multiple over the window. */
+  multCtx?: MultipleContext | null;
+  multPath?: { date: string; value: number }[];
+  showValuation?: boolean;
 }
 
 const CHART_HEIGHTS_KEY = "reit-viz:attr-chart-heights";
 const DEFAULT_CHART_HEIGHTS = [280, 260, 200];
 const MIN_CHART_HEIGHT = 120;
 
-function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit, setActiveTicker, aligned, cumPath, rollingPath, summary, resolvedBasis, basisPeriod, windowDays, rollingDays, loadingSingle, earningsDates, showAxisLabels, indicatorsMap, fit = false, companyName }: SinglePanelProps) {
+function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit, setActiveTicker, aligned, cumPath, rollingPath, summary, resolvedBasis, basisPeriod, windowDays, rollingDays, loadingSingle, earningsDates, showAxisLabels, indicatorsMap, fit = false, companyName, multCtx = null, multPath = [], showValuation = true }: SinglePanelProps) {
   const takeaway = useMemo(
-    () => (summary && cumPath.length ? attributionTakeaway(activeTickerLabel, windowPhrase(windowDays), cumPath, summary) : ""),
-    [summary, cumPath, activeTickerLabel, windowDays],
+    () => (summary && cumPath.length ? attributionTakeaway(activeTickerLabel, windowPhrase(windowDays), cumPath, summary, multCtx) : ""),
+    [summary, cumPath, activeTickerLabel, windowDays, multCtx],
   );
   // One sync group per mounted panel: the cumulative + rolling charts share a
   // spacer axis (union of both date lists) and mirror pan/zoom + crosshair.
@@ -864,7 +1060,7 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
     } catch {}
     return DEFAULT_CHART_HEIGHTS;
   });
-  const [expanded, setExpanded] = useState<"cum" | "roll" | "share" | null>(null);
+  const [expanded, setExpanded] = useState<"cum" | "roll" | "share" | "mult" | null>(null);
   const heightsRef = useRef(heights);
   heightsRef.current = heights;
   // Auto-size: restore default heights + un-maximize (charts refit themselves
@@ -900,7 +1096,7 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
     document.body.style.cursor = "row-resize";
   }, []);
 
-  const expandBtn = (id: "cum" | "roll" | "share", title: string) => (
+  const expandBtn = (id: "cum" | "roll" | "share" | "mult", title: string) => (
     <button
       className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
       onClick={() => setExpanded(v => (v === id ? null : id))}
@@ -919,11 +1115,11 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
       <div className="h-[3px] w-16 rounded bg-border/60 group-hover:bg-primary/60" />
     </div>
   );
-  const sectionCls = (id: "cum" | "roll" | "share", base: string) =>
+  const sectionCls = (id: "cum" | "roll" | "share" | "mult", base: string) =>
     expanded === id ? "p-3 flex-1 min-h-0 flex flex-col" : fit ? `${base} min-h-[150px] flex flex-col` : base;
   // Fit: split the height in the default 280 : 260 : 200 proportions.
-  const fitStyle = (i: number) => (fit && expanded === null ? { flex: `${DEFAULT_CHART_HEIGHTS[i]} 1 0px` } : undefined);
-  const fillChart = (id: "cum" | "roll" | "share") => expanded === id || (fit && expanded === null);
+  const fitStyle = (i: number) => (fit && expanded === null ? { flex: `${i === 3 ? 200 : DEFAULT_CHART_HEIGHTS[i]} 1 0px` } : undefined);
+  const fillChart = (id: "cum" | "roll" | "share" | "mult") => expanded === id || (fit && expanded === null);
   return (
     <div className="flex h-full">
       {/* Charts */}
@@ -972,6 +1168,7 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
                   <Info className="w-2.5 h-2.5" /> Residual {fmtPct(summary.total - summary.mult - summary.est, 2)}
                 </div>
               </div>
+              {multCtx && <ValuationStrip c={multCtx} testId="attr-valuation" />}
             </div>
           )}
           {!loadingSingle && takeaway && (
@@ -1024,6 +1221,24 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
               </div>
             </div>
             <ShareChart data={rollingPath} earningsDates={earningsDates} spacerTimes={spacerTimes} sync={syncRef.current!} height={heights[2]} fill={fillChart("share")} showAxisLabels={showAxisLabels} activeIndicators={indicatorsMap?.["share"]} />
+          </div>
+        )}
+        {/* Multiple level vs its own history */}
+        {showValuation && (expanded === null || expanded === "mult") && (
+          <div className={sectionCls("mult", "p-3 border-t border-border")} style={fitStyle(3)} data-testid="attr-section-mult">
+            <div className="flex items-center justify-between mb-1">
+              <div className="text-[11px] font-semibold" title="The multiple itself over the window, against its trailing average and ±1σ / ±2σ bands — where the re-rating has taken it.">
+                {multCtx ? `${multCtx.name} level vs ${lookbackLabel(multCtx)} average ±1σ / ±2σ` : "Multiple level"}
+              </div>
+              <div className="flex items-center gap-3 text-[10px]">
+                <span className="flex items-center gap-1"><span className="inline-block w-3 h-0.5 bg-sky-400" /> Multiple</span>
+                <span className="flex items-center gap-1"><span className="inline-block w-3 border-t border-dashed border-slate-400" /> Avg</span>
+                <span className="flex items-center gap-1"><span className="inline-block w-3 border-t border-dotted border-rose-400" /> +σ</span>
+                <span className="flex items-center gap-1"><span className="inline-block w-3 border-t border-dotted border-emerald-400" /> −σ</span>
+                {expandBtn("mult", "Multiple level")}
+              </div>
+            </div>
+            <MultipleLevelChart data={multPath} ctx={multCtx} spacerTimes={spacerTimes} sync={syncRef.current!} height={200} fill={fillChart("mult")} showAxisLabels={showAxisLabels} />
           </div>
         )}
       </div>
@@ -1103,6 +1318,10 @@ function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, ca
   const syncRef = useRef<ChartSyncGroup | null>(null);
   if (!syncRef.current) syncRef.current = createChartSyncGroup();
   const { cumPath, rollingPath, summary } = run.view;
+  const multCtx = useMemo(
+    () => multipleContext(run.view.alignedView, run.view.start, cfg.freq, multipleName(getBasisDef(run.resolvedBasis, cfg.basisPeriod).label, cfg.basisPeriod)),
+    [run.view, run.resolvedBasis, cfg.freq, cfg.basisPeriod],
+  );
   const spacerTimes = useMemo(() => {
     const seen = new Set<string>();
     for (const p of cumPath) seen.add(p.date.slice(0, 10));
@@ -1115,8 +1334,8 @@ function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, ca
   const company = nameOf(cfg.ticker);
   const unit = cfg.freq === "weekly" ? "w" : cfg.freq === "monthly" ? "mo" : "d";
   const takeaway = useMemo(
-    () => (summary && cumPath.length ? attributionTakeaway(label, windowPhrase(cfg.windowDays), cumPath, summary) : ""),
-    [summary, cumPath, label, cfg.windowDays],
+    () => (summary && cumPath.length ? attributionTakeaway(label, windowPhrase(cfg.windowDays), cumPath, summary, multCtx) : ""),
+    [summary, cumPath, label, cfg.windowDays, multCtx],
   );
   return (
     <div className={`min-w-0 flex flex-col border-r border-border last:border-r-0 ${fit ? "min-h-0" : ""}`} data-testid={`attr-run-${letter}`}>
@@ -1165,6 +1384,7 @@ function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, ca
               <div><div className="text-[9px] uppercase text-muted-foreground">Estimates</div><div className={`text-sm font-bold ${colorForValue(summary.est)}`}>{fmtPct(summary.est)}</div><div className="text-[9px] text-muted-foreground">{fmtShare(summary.estShare)} of move</div></div>
             </div>
             <CompositionBar multShare={summary.multShare} estShare={summary.estShare} multSign={Math.sign(summary.mult)} estSign={Math.sign(summary.est)} />
+            {multCtx && <ValuationStrip c={multCtx} compact testId={`attr-run-${letter}-valuation`} />}
             {takeaway && <div className="text-[10px] text-foreground/90 leading-snug" data-testid={`attr-run-${letter}-takeaway`}>{takeaway}</div>}
           </div>
         )}
@@ -1223,7 +1443,9 @@ function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket,
               <th className="text-right pr-3 font-normal">Total</th>
               <th className="text-right pr-3 font-normal">Multiple</th>
               <th className="text-right pr-3 font-normal">Estimates</th>
-              <th className="text-right font-normal">Mult. share</th>
+              <th className="text-right pr-3 font-normal">Mult. share</th>
+              <th className="text-right pr-3 font-normal" title="Current multiple">Multiple now</th>
+              <th className="text-right font-normal" title="Percentile of the current multiple within its trailing 5Y (or available) history">vs 5Y</th>
             </tr>
           </thead>
           <tbody>
@@ -1241,7 +1463,17 @@ function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket,
                   <td className={`pr-3 text-right font-bold ${s ? colorForValue(s.totalSimple) : ""}`}>{s ? fmtPct(s.totalSimple) : "—"}</td>
                   <td className={`pr-3 text-right ${s ? colorForValue(s.mult) : ""}`}>{s ? fmtPct(s.mult) : "—"}</td>
                   <td className={`pr-3 text-right ${s ? colorForValue(s.est) : ""}`}>{s ? fmtPct(s.est) : "—"}</td>
-                  <td className="text-right">{s ? fmtShare(s.multShare) : "—"}</td>
+                  <td className="pr-3 text-right">{s ? fmtShare(s.multShare) : "—"}</td>
+                  {(() => {
+                    const c = res ? multipleContext(res.view.alignedView, res.view.start, r.freq, multipleName(getBasisDef(res.resolvedBasis, r.basisPeriod).label, r.basisPeriod)) : null;
+                    const rc = c ? richCheap(c.z) : null;
+                    return (
+                      <>
+                        <td className="pr-3 text-right" data-testid={`attr-runs-mult-${RUN_LETTERS[i]}`}>{c ? fmtX(c.now) : "—"}</td>
+                        <td className={`text-right ${rc?.cls ?? ""}`} title={c ? `avg ${fmtX(c.mean)} · z ${c.z.toFixed(2)} · ${rc!.label}` : ""}>{c ? `${ordinal(c.pct)} pct` : "—"}</td>
+                      </>
+                    );
+                  })()}
                 </tr>
               );
             })}
@@ -1410,6 +1642,13 @@ export default function Attribution() {
   });
   const toggleFit = useCallback(() => {
     setFitCharts(v => { try { localStorage.setItem("reit-viz:attr-fit", v ? "0" : "1"); } catch {} return !v; });
+  }, []);
+  // Valuation chart (multiple level vs history) in Single mode. Remembered.
+  const [showValuation, setShowValuation] = useState(() => {
+    try { return localStorage.getItem("reit-viz:attr-valuation") !== "0"; } catch { return true; }
+  });
+  const toggleValuation = useCallback(() => {
+    setShowValuation(v => { try { localStorage.setItem("reit-viz:attr-valuation", v ? "0" : "1"); } catch {} return !v; });
   }, []);
   // Axis "Labels" toggle (same behavior as the Charts-tab toolbar button).
   const [showAxisLabels, setShowAxisLabels] = useState(() => {
@@ -1600,9 +1839,13 @@ export default function Attribution() {
   // ISO week (identity survives pointwise) and convert the calendar window
   // from trading days to bars; the Rolling number then means BARS of the
   // chosen frequency (21 = 21 weeks on weekly).
-  const { alignedView, cumPath, rollingPath, summary } = useMemo(
+  const { alignedView, cumPath, rollingPath, summary, start: viewStart, multPath } = useMemo(
     () => deriveAttributionView(aligned, attrFreq, windowDays, rollingDays),
     [aligned, attrFreq, windowDays, rollingDays],
+  );
+  const multCtx = useMemo(
+    () => multipleContext(alignedView, viewStart, attrFreq, multipleName(getBasisDef(resolvedBasis, basisPeriod).label, basisPeriod)),
+    [alignedView, viewStart, attrFreq, resolvedBasis, basisPeriod],
   );
 
   // Sort table rows
@@ -1843,6 +2086,18 @@ export default function Attribution() {
               <TrendingUp className="w-3 h-3 mr-1" /> Indicators
             </Button>
           )}
+          {mode === "single" && (
+            <Button
+              variant={showValuation ? "default" : "outline"}
+              size="sm"
+              className="h-7 px-2 text-[10px]"
+              onClick={toggleValuation}
+              data-testid="attr-toggle-valuation"
+              title="Show the multiple's level against its trailing 5Y average and ±1σ/±2σ bands"
+            >
+              <Gauge className="w-3 h-3 mr-1" /> Valuation
+            </Button>
+          )}
           {(mode === "single" || mode === "runs") && (
             <Button
               variant={fitCharts ? "default" : "outline"}
@@ -1919,6 +2174,9 @@ export default function Attribution() {
             showAxisLabels={showAxisLabels}
             fit={fitCharts}
             companyName={nameOf(activeTicker)}
+            multCtx={multCtx}
+            multPath={multPath}
+            showValuation={showValuation}
           />
         ) : mode === "compare" ? (
           <AttributionCompare
