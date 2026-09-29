@@ -27,6 +27,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { PagePresets } from "@/components/PagePresets";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
+import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import {
   Select,
   SelectContent,
@@ -742,6 +743,108 @@ function IndicatorPicker({
 }
 
 // ─────────────────────────────────────────────
+// Pairs extras: relative multiple z band + MA slope state
+// (computed server-side in /api/pairs-screen → server/pairsScreenExtras.ts;
+// the band / state / N-bars are client-side filters over the returned rows,
+// so changing them re-filters instantly without a re-run).
+// ─────────────────────────────────────────────
+
+interface PairsRelCfg {
+  enabled: boolean;
+  metric: string;
+  /** Trailing aligned observations; 0 = full history. */
+  lookback: number;
+  orient: "cheapFirst" | "asis";
+  zMin: number | null;
+  zMax: number | null;
+}
+
+type PairsMaState =
+  | "any" | "rising" | "falling" | "curvUp" | "curvDown" | "bottoming" | "topping"
+  | "slopeTurnUp" | "slopeTurnDown" | "curvTurnUp" | "curvTurnDown";
+
+interface PairsMaCfg {
+  enabled: boolean;
+  source: "screen" | "rel";
+  maType: MaType;
+  period: number;
+  slopeLookback: number;
+  state: PairsMaState;
+  /** Bars window for the "turned" states. */
+  within: number;
+}
+
+const DEFAULT_PAIRS_REL: PairsRelCfg = {
+  enabled: false, metric: "P/FFO FY2", lookback: 1260, orient: "cheapFirst", zMin: null, zMax: -2,
+};
+const DEFAULT_PAIRS_MA: PairsMaCfg = {
+  // Slope L 10, not /ma-slope's 3: on a daily DEMA20 pair ratio the L=3
+  // curvature regime flips every ~2 bars (median), which makes "curving up" a
+  // coin toss; L=10 roughly halves the flip rate.
+  enabled: false, source: "screen", maType: "DEMA", period: 20, slopeLookback: 10, state: "curvUp", within: 5,
+};
+
+const REL_LOOKBACKS = [
+  { label: "1Y", value: 252 },
+  { label: "3Y", value: 756 },
+  { label: "5Y", value: 1260 },
+  { label: "10Y", value: 2520 },
+  { label: "All", value: 0 },
+];
+
+const REL_BANDS: { label: string; zMin: number | null; zMax: number | null; asisOnly?: boolean }[] = [
+  { label: "≤ −2σ", zMin: null, zMax: -2 },
+  { label: "−2 to −1σ", zMin: -2, zMax: -1 },
+  { label: "≤ −1σ", zMin: null, zMax: -1 },
+  { label: "+1 to +2σ", zMin: 1, zMax: 2, asisOnly: true },
+  { label: "≥ +2σ", zMin: 2, zMax: null, asisOnly: true },
+  { label: "Any", zMin: null, zMax: null },
+];
+
+const MA_STATE_OPTS: { key: PairsMaState; label: string; tip: string }[] = [
+  { key: "any", label: "Any (columns only)", tip: "No MA filter — just add the slope/curvature columns" },
+  { key: "curvUp", label: "Curving up", tip: "Curvature regime up: the slope itself is rising (last curvature inflection was up)" },
+  { key: "curvDown", label: "Curving down", tip: "Curvature regime down: the slope is falling" },
+  { key: "bottoming", label: "Bottoming (curv ↑, slope ↓)", tip: "Still in a down-slope regime but the slope has started rising — early turn" },
+  { key: "topping", label: "Topping (curv ↓, slope ↑)", tip: "Still in an up-slope regime but the slope has started falling" },
+  { key: "rising", label: "Slope rising", tip: "Slope regime up (last slope inflection was up)" },
+  { key: "falling", label: "Slope falling", tip: "Slope regime down" },
+  { key: "curvTurnUp", label: "Curvature turned ↑ ≤ N bars", tip: "Curvature inflected up within the last N bars" },
+  { key: "curvTurnDown", label: "Curvature turned ↓ ≤ N bars", tip: "Curvature inflected down within the last N bars" },
+  { key: "slopeTurnUp", label: "Slope turned ↑ ≤ N bars", tip: "Slope inflected up within the last N bars" },
+  { key: "slopeTurnDown", label: "Slope turned ↓ ≤ N bars", tip: "Slope inflected down within the last N bars" },
+];
+
+function pairMatchesMaState(r: any, state: PairsMaState, within: number): boolean {
+  switch (state) {
+    case "any": return true;
+    case "rising": return r.maSlopeDir === "up";
+    case "falling": return r.maSlopeDir === "down";
+    case "curvUp": return r.maCurvDir === "up";
+    case "curvDown": return r.maCurvDir === "down";
+    case "bottoming": return r.maCurvDir === "up" && r.maSlopeDir === "down";
+    case "topping": return r.maCurvDir === "down" && r.maSlopeDir === "up";
+    case "slopeTurnUp": return r.maSlopeDir === "up" && r.maSlopeBarsAgo != null && r.maSlopeBarsAgo <= within;
+    case "slopeTurnDown": return r.maSlopeDir === "down" && r.maSlopeBarsAgo != null && r.maSlopeBarsAgo <= within;
+    case "curvTurnUp": return r.maCurvDir === "up" && r.maCurvBarsAgo != null && r.maCurvBarsAgo <= within;
+    case "curvTurnDown": return r.maCurvDir === "down" && r.maCurvBarsAgo != null && r.maCurvBarsAgo <= within;
+  }
+}
+
+/** Server-side part of the extras config — a change here needs a re-run. */
+function pairsExtrasRequest(rel: PairsRelCfg, ma: PairsMaCfg) {
+  const needRel = rel.enabled || (ma.enabled && ma.source === "rel");
+  return {
+    relMult: needRel
+      ? { metric: rel.metric, lookback: rel.lookback, orient: rel.enabled ? rel.orient : "asis" }
+      : undefined,
+    maState: ma.enabled
+      ? { source: ma.source, maType: ma.maType, period: ma.period, slopeLookback: ma.slopeLookback }
+      : undefined,
+  };
+}
+
+// ─────────────────────────────────────────────
 // Sub-component: MetricSelect
 // ─────────────────────────────────────────────
 function MetricSelect({
@@ -1298,6 +1401,10 @@ export default function Screener() {
   const [pairsResults, setPairsResults] = useState<any[]>([]);
   const [pairsHasRun, setPairsHasRun] = useState(false);
   const [pairsScanProgress, setPairsScanProgress] = useState<string | null>(null);
+  const [pairsRel, setPairsRel] = useState<PairsRelCfg>(DEFAULT_PAIRS_REL);
+  const [pairsMa, setPairsMa] = useState<PairsMaCfg>(DEFAULT_PAIRS_MA);
+  // Extras request the current pairsResults were computed with (null = none).
+  const [pairsRunExtras, setPairsRunExtras] = useState<ReturnType<typeof pairsExtrasRequest> | null>(null);
   const [pairsSort, setPairsSort] = useState<{ key: string; dir: "asc" | "desc" }>({ key: "absRawZ", dir: "desc" });
 
   const abortRef = useRef(false);
@@ -1399,7 +1506,10 @@ export default function Screener() {
     pairsResults,
     pairsHasRun,
     pairsSort,
-  }), [conditions, results, hasRun, sort, screenMode, pairsMetricA, pairsMetricB, pairsZWindow, pairsBetaLookback, pairsSpreadZWindow, pairsOlsResidWindow, pairsMinCorr, pairsMaxHalfLife, pairsZFilter, pairsResults, pairsHasRun, pairsSort]);
+    pairsRel,
+    pairsMa,
+    pairsRunExtras,
+  }), [conditions, results, hasRun, sort, screenMode, pairsMetricA, pairsMetricB, pairsZWindow, pairsBetaLookback, pairsSpreadZWindow, pairsOlsResidWindow, pairsMinCorr, pairsMaxHalfLife, pairsZFilter, pairsResults, pairsHasRun, pairsSort, pairsRel, pairsMa, pairsRunExtras]);
 
   const restore = useCallback((saved: any) => {
     if (!saved) return;
@@ -1446,6 +1556,13 @@ export default function Screener() {
     if (Array.isArray(saved.pairsResults)) setPairsResults(saved.pairsResults);
     if (typeof saved.pairsHasRun === "boolean") setPairsHasRun(saved.pairsHasRun);
     if (saved.pairsSort) setPairsSort(saved.pairsSort);
+    if (saved.pairsRel && typeof saved.pairsRel === "object") setPairsRel({ ...DEFAULT_PAIRS_REL, ...saved.pairsRel });
+    if (saved.pairsMa && typeof saved.pairsMa === "object") {
+      const m = { ...DEFAULT_PAIRS_MA, ...saved.pairsMa };
+      if (!MA_TYPES.includes(m.maType)) m.maType = DEFAULT_PAIRS_MA.maType;
+      setPairsMa(m);
+    }
+    if (saved.pairsRunExtras !== undefined) setPairsRunExtras(saved.pairsRunExtras ?? null);
   }, []);
 
   useWorkspaceTab("screener", serialize, restore);
@@ -1620,6 +1737,7 @@ export default function Screener() {
       const totalPairs = comboMode ? comboPairs.length : (tickerList.length * (tickerList.length - 1)) / 2;
       setPairsScanProgress(`Analyzing ${totalPairs} pairs across ${tickerList.length} tickers...`);
 
+      const extras = pairsExtrasRequest(pairsRel, pairsMa);
       const resp = await apiRequest("POST", "/api/pairs-screen", {
         tickers: tickerList,
         metricA: pairsMetricA,
@@ -1628,6 +1746,7 @@ export default function Screener() {
         betaLookback: pairsBetaLookback,
         spreadZWindow: pairsSpreadZWindow,
         olsResidWindow: pairsOlsResidWindow,
+        ...extras,
       });
       const data = await resp.json();
 
@@ -1650,6 +1769,7 @@ export default function Screener() {
       }
 
       setPairsResults(filtered);
+      setPairsRunExtras(extras);
       setPairsHasRun(true);
     } catch (err: any) {
       setScanError(err?.message ?? "Pairs scan failed");
@@ -1659,9 +1779,27 @@ export default function Screener() {
     }
   }
 
+  // ── Pairs extras: live filters over the last run's rows ──
+  const pairsExtrasStale = useMemo(
+    () => pairsHasRun && JSON.stringify(pairsExtrasRequest(pairsRel, pairsMa)) !== JSON.stringify(pairsRunExtras ?? {}),
+    [pairsHasRun, pairsRel, pairsMa, pairsRunExtras],
+  );
+  // Columns / filters only apply when the last run actually computed them.
+  const pairsRelShown = !!pairsRunExtras?.relMult;
+  const pairsMaShown = !!pairsRunExtras?.maState;
+  const pairsRelFilterOn = pairsRel.enabled && pairsRelShown && (pairsRel.zMin != null || pairsRel.zMax != null);
+  const pairsMaFilterOn = pairsMa.enabled && pairsMaShown && pairsMa.state !== "any";
+
   // ── Pairs sorting ──
   const sortedPairsResults = useMemo(() => {
-    const arr = [...pairsResults];
+    let arr = [...pairsResults];
+    if (pairsRelFilterOn) {
+      arr = arr.filter((r: any) =>
+        r.relZ != null
+        && (pairsRel.zMin == null || r.relZ >= pairsRel.zMin)
+        && (pairsRel.zMax == null || r.relZ <= pairsRel.zMax));
+    }
+    if (pairsMaFilterOn) arr = arr.filter((r: any) => pairMatchesMaState(r, pairsMa.state, pairsMa.within));
     arr.sort((a, b) => {
       let av: number, bv: number;
       const key = pairsSort.key;
@@ -1679,7 +1817,7 @@ export default function Screener() {
       return pairsSort.dir === "asc" ? cmp : -cmp;
     });
     return arr;
-  }, [pairsResults, pairsSort]);
+  }, [pairsResults, pairsSort, pairsRelFilterOn, pairsMaFilterOn, pairsRel.zMin, pairsRel.zMax, pairsMa.state, pairsMa.within]);
 
   function togglePairsSort(key: string) {
     setPairsSort(prev =>
@@ -1692,10 +1830,14 @@ export default function Screener() {
   // ── Export pairs CSV ──
   function exportPairsCSV() {
     if (sortedPairsResults.length === 0) return;
-    const header = "Ticker A,Ticker B,Ratio,Log Ratio,Raw Z,Spread Z,OLS Resid Z,Correlation,Rolling Beta,Rolling R2,Beta-Adj Spread,Half-Life,Data Points";
+    const relCols = pairsRelShown ? `,Rel ${pairsRunExtras!.relMult!.metric} Ratio,Rel Z,Rel Pctile` : "";
+    const maCols = pairsMaShown ? ",MA Slope (bps/bar),MA Curvature,Slope Regime,Slope Inflection Bars Ago,Curvature Regime,Curvature Inflection Bars Ago" : "";
+    const header = `Ticker A,Ticker B,Ratio,Log Ratio,Raw Z,Spread Z,OLS Resid Z,Correlation,Rolling Beta,Rolling R2,Beta-Adj Spread,Half-Life,Data Points${relCols}${maCols}`;
     const f = (v: any) => v !== null && v !== undefined ? v : "N/A";
     const lines = sortedPairsResults.map(r =>
       `${r.tickerA},${r.tickerB},${f(r.ratio)},${f(r.logRatio)},${f(r.rawZ)},${f(r.spreadZ)},${f(r.olsResidZ)},${f(r.correlation)},${f(r.rollingBeta)},${f(r.rollingR2)},${f(r.betaAdjSpread)},${f(r.halfLife)},${f(r.dataPoints)}`
+      + (pairsRelShown ? `,${f(r.relRatio)},${f(r.relZ)},${f(r.relPctile)}` : "")
+      + (pairsMaShown ? `,${f(r.maSlope)},${f(r.maCurv)},${f(r.maSlopeDir)},${f(r.maSlopeBarsAgo)},${f(r.maCurvDir)},${f(r.maCurvBarsAgo)}` : "")
     );
     const csv = [header, ...lines].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
@@ -2672,6 +2814,187 @@ export default function Screener() {
                 </div>
               </div>
             </div>
+            {/* Row 3: Relative multiple z band */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mt-2" data-testid="pairs-rel-controls">
+              <label
+                className="flex items-center gap-1.5 cursor-pointer"
+                title="Z-score of log(multiple A ÷ multiple B) vs its own trailing window — e.g. P/FFO relative multiple ≤ −2σ"
+              >
+                <input
+                  type="checkbox"
+                  checked={pairsRel.enabled}
+                  onChange={(e) => setPairsRel((c) => ({ ...c, enabled: e.target.checked }))}
+                  data-testid="chk-pairs-rel"
+                />
+                <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Rel Multiple</span>
+              </label>
+              <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 ${pairsRel.enabled ? "" : "opacity-40 pointer-events-none"}`}>
+                <MetricSelect value={pairsRel.metric} onChange={(v) => setPairsRel((c) => ({ ...c, metric: v }))} width={138} />
+                <div className="flex rounded overflow-hidden border border-border/60 h-7" title="History window the relative multiple is z-scored against">
+                  {REL_LOOKBACKS.map((lb) => (
+                    <button
+                      key={lb.value}
+                      onClick={() => setPairsRel((c) => ({ ...c, lookback: lb.value }))}
+                      className={`px-2 text-[10px] font-medium transition-colors ${
+                        pairsRel.lookback === lb.value ? "bg-primary text-primary-foreground" : "bg-muted/20 text-muted-foreground hover:bg-muted/40"
+                      }`}
+                      data-testid={`btn-pairs-rel-lb-${lb.value}`}
+                    >
+                      {lb.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex rounded overflow-hidden border border-border/60 h-7">
+                  {(["cheapFirst", "asis"] as const).map((o) => (
+                    <button
+                      key={o}
+                      onClick={() => setPairsRel((c) => ({
+                        ...c, orient: o,
+                        // A signed-positive band can't match once every pair is oriented cheap-leg-first.
+                        ...(o === "cheapFirst" && ((c.zMin ?? -Infinity) > 0) ? { zMin: null, zMax: -2 } : {}),
+                      }))}
+                      className={`px-2 text-[10px] font-medium transition-colors ${
+                        pairsRel.orient === o ? "bg-primary text-primary-foreground" : "bg-muted/20 text-muted-foreground hover:bg-muted/40"
+                      }`}
+                      title={o === "cheapFirst"
+                        ? "Orient every pair so A is the relatively cheap leg (z ≤ 0) — each unordered pair is checked both ways"
+                        : "Keep the screen's A/B order — z is signed for A÷B"}
+                      data-testid={`btn-pairs-rel-orient-${o}`}
+                    >
+                      {o === "cheapFirst" ? "Cheap leg = A" : "As listed"}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Z Band</span>
+                  <div className="flex rounded overflow-hidden border border-border/60 h-7">
+                    {REL_BANDS.filter((b) => !b.asisOnly || pairsRel.orient === "asis").map((b) => {
+                      const on = pairsRel.zMin === b.zMin && pairsRel.zMax === b.zMax;
+                      return (
+                        <button
+                          key={b.label}
+                          onClick={() => setPairsRel((c) => ({ ...c, zMin: b.zMin, zMax: b.zMax }))}
+                          className={`px-2 text-[10px] font-medium transition-colors ${
+                            on ? "bg-primary text-primary-foreground" : "bg-muted/20 text-muted-foreground hover:bg-muted/40"
+                          }`}
+                          data-testid={`btn-pairs-rel-band-${b.label}`}
+                        >
+                          {b.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <Input
+                    type="number" step={0.1}
+                    value={pairsRel.zMin ?? ""}
+                    placeholder="min"
+                    onChange={(e) => { const v = parseFloat(e.target.value); setPairsRel((c) => ({ ...c, zMin: Number.isFinite(v) ? v : null })); }}
+                    className="h-7 w-14 text-[11px] bg-muted/20 border-border text-center px-1"
+                    title="Minimum z (blank = open)"
+                    data-testid="input-pairs-rel-zmin"
+                  />
+                  <span className="text-[10px] text-muted-foreground">to</span>
+                  <Input
+                    type="number" step={0.1}
+                    value={pairsRel.zMax ?? ""}
+                    placeholder="max"
+                    onChange={(e) => { const v = parseFloat(e.target.value); setPairsRel((c) => ({ ...c, zMax: Number.isFinite(v) ? v : null })); }}
+                    className="h-7 w-14 text-[11px] bg-muted/20 border-border text-center px-1"
+                    title="Maximum z (blank = open)"
+                    data-testid="input-pairs-rel-zmax"
+                  />
+                </div>
+              </div>
+            </div>
+            {/* Row 4: MA slope / curvature state */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mt-2" data-testid="pairs-ma-controls">
+              <label
+                className="flex items-center gap-1.5 cursor-pointer"
+                title="MA slope inflection engine (same as /ma-slope) run on each pair's ratio"
+              >
+                <input
+                  type="checkbox"
+                  checked={pairsMa.enabled}
+                  onChange={(e) => setPairsMa((c) => ({ ...c, enabled: e.target.checked }))}
+                  data-testid="chk-pairs-ma"
+                />
+                <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">MA Slope</span>
+              </label>
+              <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 ${pairsMa.enabled ? "" : "opacity-40 pointer-events-none"}`}>
+                <div className="flex rounded overflow-hidden border border-border/60 h-7">
+                  {(["screen", "rel"] as const).map((src) => (
+                    <button
+                      key={src}
+                      onClick={() => setPairsMa((c) => ({ ...c, source: src }))}
+                      className={`px-2 text-[10px] font-medium transition-colors ${
+                        pairsMa.source === src ? "bg-primary text-primary-foreground" : "bg-muted/20 text-muted-foreground hover:bg-muted/40"
+                      }`}
+                      title={src === "screen"
+                        ? `MA on the screen ratio (${pairsMetricA}${pairsMetricA !== pairsMetricB ? ` ÷ ${pairsMetricB}` : ""} of A ÷ B)`
+                        : `MA on the relative multiple ratio (${pairsRel.metric} A ÷ B)`}
+                      data-testid={`btn-pairs-ma-src-${src}`}
+                    >
+                      {src === "screen" ? "Screen ratio" : "Rel multiple"}
+                    </button>
+                  ))}
+                </div>
+                <Select value={pairsMa.maType} onValueChange={(v) => setPairsMa((c) => ({ ...c, maType: v as MaType }))}>
+                  <SelectTrigger className="h-7 w-[76px] text-[11px] bg-muted/20 border-border" data-testid="select-pairs-ma-type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="text-xs">
+                    {MA_TYPES.map((t) => <SelectItem key={t} value={t} className="text-xs">{t}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Period</span>
+                  <Input
+                    type="number" min={2} max={500}
+                    value={pairsMa.period}
+                    onChange={(e) => setPairsMa((c) => ({ ...c, period: Math.max(2, Math.min(500, parseInt(e.target.value) || 20)) }))}
+                    className="h-7 w-14 text-[11px] bg-muted/20 border-border text-center px-1"
+                    data-testid="input-pairs-ma-period"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5" title="Bars the slope difference spans (L). Larger = smoother slope and a steadier curvature state (short L flips curvature every few bars on daily ratios)">
+                  <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Slope L</span>
+                  <Input
+                    type="number" min={1} max={50}
+                    value={pairsMa.slopeLookback}
+                    onChange={(e) => setPairsMa((c) => ({ ...c, slopeLookback: Math.max(1, Math.min(50, parseInt(e.target.value) || 10)) }))}
+                    className="h-7 w-12 text-[11px] bg-muted/20 border-border text-center px-1"
+                    data-testid="input-pairs-ma-slope-lb"
+                  />
+                </div>
+                <Select value={pairsMa.state} onValueChange={(v) => setPairsMa((c) => ({ ...c, state: v as PairsMaState }))}>
+                  <SelectTrigger className="h-7 w-[190px] text-[11px] bg-muted/20 border-border" data-testid="select-pairs-ma-state">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="text-xs">
+                    {MA_STATE_OPTS.map((o) => (
+                      <SelectItem key={o.key} value={o.key} className="text-xs" title={o.tip}>{o.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {pairsMa.state.includes("Turn") && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">N</span>
+                    <Input
+                      type="number" min={0} max={250}
+                      value={pairsMa.within}
+                      onChange={(e) => setPairsMa((c) => ({ ...c, within: Math.max(0, parseInt(e.target.value) || 0) }))}
+                      className="h-7 w-12 text-[11px] bg-muted/20 border-border text-center px-1"
+                      data-testid="input-pairs-ma-within"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+            {pairsExtrasStale && (
+              <div className="mt-2 text-[10px] text-amber-400" data-testid="pairs-extras-stale">
+                Rel Multiple / MA Slope settings changed since the last run — re-run the pairs screen to recompute. (Z band, MA state and N re-filter live.)
+              </div>
+            )}
           </div>
 
           {/* ── Pairs progress ── */}
@@ -2727,6 +3050,19 @@ export default function Screener() {
                   <span className="text-[10px] text-muted-foreground">
                     ({pairsMetricA}{pairsMetricA !== pairsMetricB ? ` / ${pairsMetricB}` : ""}, z{pairsZWindow}d, β{pairsBetaLookback}d)
                   </span>
+                  {(pairsRelFilterOn || pairsMaFilterOn) && (
+                    <span className="text-[10px] text-primary" data-testid="text-pairs-extras-filter">
+                      {pairsRelFilterOn && `rel ${pairsRunExtras!.relMult!.metric} z ${
+                        pairsRel.zMin != null && pairsRel.zMax != null ? `${pairsRel.zMin} to ${pairsRel.zMax}`
+                          : pairsRel.zMax != null ? `≤ ${pairsRel.zMax}` : `≥ ${pairsRel.zMin}`
+                      }`}
+                      {pairsRelFilterOn && pairsMaFilterOn && " · "}
+                      {pairsMaFilterOn && `${pairsRunExtras!.maState!.maType}${pairsRunExtras!.maState!.period}: ${
+                        MA_STATE_OPTS.find((o) => o.key === pairsMa.state)?.label.replace("N bars", `${pairsMa.within} bars`)
+                      }`}
+                      {` (of ${pairsResults.length})`}
+                    </span>
+                  )}
                   <div className="flex-1" />
                   {sortedPairsResults.length > 0 && (
                     <Button
@@ -2766,13 +3102,23 @@ export default function Screener() {
                             { key: "betaAdjSpread", label: "β-Adj Sprd" },
                             { key: "halfLife", label: "Half-Life" },
                             { key: "dataPoints", label: "Pts" },
-                          ] as { key: string; label: string; align?: string }[]).map((col) => (
+                            ...(pairsRelShown ? [
+                              { key: "relZ", label: "Rel Z", title: `Relative ${pairsRunExtras!.relMult!.metric} (A ÷ B) z vs its ${pairsRunExtras!.relMult!.lookback ? `${Math.round(pairsRunExtras!.relMult!.lookback / 252)}Y` : "full-history"} window` },
+                              { key: "relPctile", label: "Rel %ile", title: "Percentile of the relative multiple within the same window" },
+                            ] : []),
+                            ...(pairsMaShown ? [
+                              { key: "maSlope", label: `${pairsRunExtras!.maState!.maType}${pairsRunExtras!.maState!.period} Slope`, title: "MA slope now, bps/bar (on the " + (pairsRunExtras!.maState!.source === "rel" ? "relative multiple" : "screen") + " ratio A ÷ B)" },
+                              { key: "maCurv", label: "Curv", title: "Raw change in slope over the last bar (bps/bar²). The ▲/▼ curvature state uses /ma-slope's hysteresis, so a small opposite reading inside the dead zone doesn't flip it" },
+                              { key: "maCurvBarsAgo", label: "MA State", title: "Slope / curvature regime (last inflection) and bars since it — sorts by bars since the last curvature inflection" },
+                            ] : []),
+                          ] as { key: string; label: string; align?: string; title?: string }[]).map((col) => (
                             <th
                               key={col.key}
                               className={`px-1.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap ${
                                 col.align === "left" ? "text-left" : "text-right"
                               }`}
                               onClick={() => togglePairsSort(col.key)}
+                              title={col.title}
                               data-testid={`th-${col.key}`}
                             >
                               {col.label} <PairsSortIcon colKey={col.key} />
@@ -2815,6 +3161,41 @@ export default function Screener() {
                               <td className="px-1.5 py-1.5 text-right font-mono tabular-nums">{fmt(row.betaAdjSpread, 4)}</td>
                               <td className="px-1.5 py-1.5 text-right font-mono tabular-nums">{row.halfLife !== null ? row.halfLife.toFixed(1) : "N/A"}</td>
                               <td className="px-1.5 py-1.5 text-right text-muted-foreground font-mono tabular-nums">{row.dataPoints ?? "—"}</td>
+                              {pairsRelShown && (
+                                <>
+                                  <td
+                                    className={`px-1.5 py-1.5 text-right font-mono tabular-nums ${
+                                      row.relZ == null ? "text-muted-foreground" : row.relZ <= -2 ? "text-green-400 font-semibold" : row.relZ <= -1 ? "text-green-400" : row.relZ >= 2 ? "text-red-400 font-semibold" : row.relZ >= 1 ? "text-red-400" : "text-foreground"
+                                    }`}
+                                    title={row.relRatio != null ? `${pairsRunExtras!.relMult!.metric} ratio ${Number(row.relRatio).toFixed(3)} · ${row.relN} obs` : "Relative multiple unavailable (missing or non-positive multiples)"}
+                                    data-testid="cell-pairs-relz"
+                                  >
+                                    {fmt(row.relZ)}
+                                  </td>
+                                  <td className="px-1.5 py-1.5 text-right font-mono tabular-nums">{row.relPctile != null ? Number(row.relPctile).toFixed(0) : "—"}</td>
+                                </>
+                              )}
+                              {pairsMaShown && (
+                                <>
+                                  <td className={`px-1.5 py-1.5 text-right font-mono tabular-nums ${row.maSlope == null ? "text-muted-foreground" : row.maSlope > 0 ? "text-green-400" : "text-red-400"}`}>{fmt(row.maSlope, 1)}</td>
+                                  <td className={`px-1.5 py-1.5 text-right font-mono tabular-nums ${row.maCurv == null ? "text-muted-foreground" : row.maCurv > 0 ? "text-green-400" : "text-red-400"}`}>{fmt(row.maCurv, 2)}</td>
+                                  <td className="px-1.5 py-1.5 text-right font-mono tabular-nums whitespace-nowrap" data-testid="cell-pairs-mastate">
+                                    {row.maSlopeDir == null && row.maCurvDir == null ? (
+                                      <span className="text-muted-foreground">—</span>
+                                    ) : (
+                                      <>
+                                        <span className={row.maSlopeDir === "up" ? "text-green-400" : "text-red-400"} title="Slope regime · bars since the last slope inflection">
+                                          slope {row.maSlopeDir === "up" ? "▲" : "▼"}{row.maSlopeBarsAgo != null ? ` ${row.maSlopeBarsAgo}b` : ""}
+                                        </span>
+                                        <span className="text-muted-foreground mx-1">·</span>
+                                        <span className={row.maCurvDir === "up" ? "text-green-400" : "text-red-400"} title="Curvature regime · bars since the last curvature inflection">
+                                          curv {row.maCurvDir === "up" ? "▲" : "▼"}{row.maCurvBarsAgo != null ? ` ${row.maCurvBarsAgo}b` : ""}
+                                        </span>
+                                      </>
+                                    )}
+                                  </td>
+                                </>
+                              )}
                             </tr>
                           );
                         })}

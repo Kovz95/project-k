@@ -18,6 +18,7 @@ import { fetchYahooPrices, clearCache } from "./yahooPrices";
 import { fetchYahooIntraday } from "./intradayPrices";
 import { getAdvBatch } from "./adv";
 import { engleGranger } from "./cointegration";
+import { parseRelMultOpts, parseMaStateOpts, relMultipleZ, maSlopeState } from "./pairsScreenExtras";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 
@@ -1108,7 +1109,9 @@ export async function registerRoutes(server: Server, app: Express) {
   });
 
   // ── Pairs screening: compute quick pair stats for many pairs at once ──
-  // POST /api/pairs-screen { tickers, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow }
+  // POST /api/pairs-screen { tickers, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow,
+  //   relMult?: { metric, lookback, orient }, maState?: { source, maType, period, slopeLookback } }
+  // relMult / maState are optional extras (server/pairsScreenExtras.ts).
   app.post("/api/pairs-screen", async (req, res) => {
     try {
       const {
@@ -1123,11 +1126,14 @@ export async function registerRoutes(server: Server, app: Express) {
       if (!Array.isArray(tickers) || tickers.length < 2) {
         return res.status(400).json({ error: "Need at least 2 tickers" });
       }
+      const relMult = parseRelMultOpts(req.body.relMult);
+      const maState = parseMaStateOpts(req.body.maState);
 
       const dates = getDates();
       // Load all ticker data for both metrics
       const tickerDataA: Map<string, Map<number, number>> = new Map();
       const tickerDataB: Map<string, Map<number, number>> = new Map();
+      const relData: Map<string, Map<number, number>> = new Map();
       const sameMetric = metricA === metricB;
       let loadedCount = 0;
       for (const ticker of tickers) {
@@ -1143,6 +1149,14 @@ export async function registerRoutes(server: Server, app: Express) {
         if (!raw[metricA] || !raw[metricB]) continue;
         tickerDataA.set(ticker.toUpperCase(), decodeMetricToMap(raw[metricA]));
         tickerDataB.set(ticker.toUpperCase(), sameMetric ? tickerDataA.get(ticker.toUpperCase())! : decodeMetricToMap(raw[metricB]));
+        if (relMult && raw[relMult.metric]) {
+          relData.set(
+            ticker.toUpperCase(),
+            relMult.metric === metricA ? tickerDataA.get(ticker.toUpperCase())!
+              : relMult.metric === metricB ? tickerDataB.get(ticker.toUpperCase())!
+              : decodeMetricToMap(raw[relMult.metric]),
+          );
+        }
       }
 
       const validTickers = Array.from(tickerDataA.keys()).filter(t => tickerDataB.has(t));
@@ -1158,8 +1172,18 @@ export async function registerRoutes(server: Server, app: Express) {
           if (++processedPairs % 25 === 0) {
             await new Promise<void>((resolve) => setImmediate(resolve));
           }
-          const tA = validTickers[i];
-          const tB = validTickers[j];
+          let tA = validTickers[i];
+          let tB = validTickers[j];
+          // Relative multiple first: with orient "cheapFirst" the pair is
+          // flipped so A is the relatively cheap leg, and every stat below is
+          // computed in that displayed orientation.
+          let rel = relMult && relData.has(tA) && relData.has(tB)
+            ? relMultipleZ(relData.get(tA)!, relData.get(tB)!, dates.length, relMult.lookback)
+            : null;
+          if (rel && relMult!.orient === "cheapFirst" && rel.z > 0) {
+            [tA, tB] = [tB, tA];
+            rel = { ...rel, z: -rel.z, ratio: 1 / rel.ratio, pctile: 100 - rel.pctile, series: rel.series.map((v) => 1 / v) };
+          }
           const mapA = tickerDataA.get(tA)!;
           const mapB = tickerDataB.get(tB)!;
 
@@ -1323,6 +1347,15 @@ export async function registerRoutes(server: Server, app: Express) {
 
           const r4 = (v: number) => Math.round(v * 10000) / 10000;
 
+          // ── MA slope state on the screen ratio or the relative multiple ratio ──
+          let ma = null as ReturnType<typeof maSlopeState>;
+          if (maState) {
+            const src = maState.source === "rel"
+              ? rel?.series ?? null
+              : valsA.map((v, k) => v / valsB[k]);
+            if (src) ma = maSlopeState(src, maState);
+          }
+
           // ── Engle-Granger cointegration test on full sample ──
           // Adds: adfPValue (lower = more cointegrated), ouHalfLife (days, on residuals),
           // hurstH (<0.5 mean-reverting), isCointegrated (adfPValue < 0.05).
@@ -1358,11 +1391,25 @@ export async function registerRoutes(server: Server, app: Express) {
             hurstH,
             isCointegrated,
             dataPoints: nPts,
+            ...(relMult ? {
+              relZ: rel ? r4(rel.z) : null,
+              relRatio: rel ? r4(rel.ratio) : null,
+              relPctile: rel ? Math.round(rel.pctile * 10) / 10 : null,
+              relN: rel ? rel.n : null,
+            } : {}),
+            ...(maState ? {
+              maSlope: ma?.maSlope ?? null,
+              maCurv: ma?.maCurv ?? null,
+              maSlopeDir: ma?.maSlopeDir ?? null,
+              maSlopeBarsAgo: ma?.maSlopeBarsAgo ?? null,
+              maCurvDir: ma?.maCurvDir ?? null,
+              maCurvBarsAgo: ma?.maCurvBarsAgo ?? null,
+            } : {}),
           });
         }
       }
 
-      res.json({ results, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow });
+      res.json({ results, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, relMult, maState });
     } catch (e: any) {
       res.status(500).json({ error: e.message || "Failed to compute pairs screen" });
     }
