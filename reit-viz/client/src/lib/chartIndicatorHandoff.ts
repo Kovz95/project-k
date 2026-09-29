@@ -22,6 +22,7 @@
 import { emitChartSignals, type ChartSignal } from "@/lib/chartBridge";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { markResearchOrigin } from "@/lib/researchReturn";
+import { MA_TYPES as REGISTRY_MA_TYPES } from "@/lib/maEngine";
 
 export type HandoffFreq = "chart" | "weekly" | "monthly";
 
@@ -57,6 +58,13 @@ export function toChartMaType(label: string | undefined | null): string | null {
   };
   const k = alias[s];
   return k && (MA_TYPE_KEYS as readonly string[]).includes(k) ? k : null;
+}
+
+/** MA label → the `maType` option index of the registry indicators (maslope / madist); {} when unknown (registry default). */
+export function registryMaTypeParam(label: string | undefined | null): { maType?: number } {
+  const k = toChartMaType(label);
+  const i = k ? REGISTRY_MA_TYPES.findIndex((t) => t.toLowerCase() === k) : -1;
+  return i >= 0 ? { maType: i } : {};
 }
 
 const slot = (ticker: string) => PREFIX + ticker.toUpperCase();
@@ -98,7 +106,7 @@ export function sendConfigToCharts(payload: Omit<ChartIndicatorHandoff, "created
   writeIndicatorHandoff({ ...payload, ticker });
   // Charts shows "← Back to Research" and returns to the page (or hub) the Plot came from.
   markResearchOrigin();
-  const signals = (payload.signals ?? []).filter((s) => s && typeof s.date === "string");
+  const signals = (payload.signals ?? []).filter((s) => s && typeof s.date === "string" && s.date.length > 0);
   if (signals.length) emitChartSignals({ ticker, label: payload.label, signals: signals.map((s) => ({ ...s, ticker })) });
   else navigateToTicker(ticker);
 }

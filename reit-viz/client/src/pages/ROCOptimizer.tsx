@@ -121,6 +121,7 @@ function rocConfigIndicators(cfg: RocConfig, freq?: "weekly" | "monthly"): Hando
   return out;
 }
 const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
 const canPlotTicker = (t: string) => !!t && !t.includes("/") && !t.startsWith("BASKET:");
 
@@ -140,6 +141,8 @@ interface TickerResult {
   currentROCByPeriod: Record<number, number>;
   currentSlowROCByPeriod: Record<number, number>;
   priceContext: any;
+  /** Last bars of the working date axis — survives the persist slim (priceContext does not) so firing "bars ago" stays exact after a reload. */
+  axisTail?: string[];
 }
 
 interface GridTickerResult {
@@ -491,7 +494,8 @@ export default function ROCOptimizer() {
   const { baskets: userBaskets } = useBaskets();
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
-  const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<TickerResult>("roc:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as TickerResult[]);
+  const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<TickerResult>("roc:results", (r) =>
+    slimOptimizerRows((r as TickerResult[]).map((x) => (x?.priceContext?.dates ? { ...x, axisTail: (x.priceContext.dates as string[]).slice(-300) } : x)), { maxConfigs: 24 }) as TickerResult[]);
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [expandedSignals, setExpandedSignals] = useState<Set<string>>(() => new Set());
   const toggleExpandedSignal = useCallback((key: string) => {
@@ -519,6 +523,10 @@ export default function ROCOptimizer() {
   const [activeTab, setActiveTab] = useState<"optimize" | "evaluate">("optimize");
   const [evalSide, setEvalSide] = useState<"long" | "short">("long");
   const [evalResult, setEvalResult] = usePersistedState<any>("roc:evalResult", null);
+  // Plot-freshness guard: the plot-input key captured when the last Evaluate
+  // STARTED (null after a persisted restore → Plot disabled until re-run).
+  const [evalRanKey, setEvalRanKey] = useState<string | null>(null);
+  const evalPlotKeyRef = useRef<string>("");
   const [evalPriceContext, setEvalPriceContext] = useState<any>(null);
   const [evaluating, setEvaluating] = useState(false);
   // Screen-this-config: pending one-config grid spec + per-ticker firing info (in-memory).
@@ -855,6 +863,8 @@ export default function ROCOptimizer() {
   const runEvaluate = useCallback(async () => {
     setEvaluating(true);
     setEvalResult(null);
+    setEvalRanKey(null);
+    const startKey = evalPlotKeyRef.current;
     setEvalPriceContext(null);
 
     try {
@@ -985,6 +995,7 @@ export default function ROCOptimizer() {
 
       const evalResultData = buildBacktestResult(workingCloses, workingDates, signalIndices, evalSide, targetReturn, minHold, undefined, "3M");
       setEvalResult(evalResultData);
+      setEvalRanKey(startKey);
       setEvalPriceContext({
         prices: workingCloses,
         highs: (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? downsampled.highs : highs,
@@ -1273,7 +1284,8 @@ export default function ROCOptimizer() {
     sweepPool.terminate();
 
     flush();
-    persistGridResults(slots.filter(Boolean) as any);
+    // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
+    if (!screen) persistGridResults(slots.filter(Boolean) as any);
     if (screen) setScreenFiring(new Map(firingMap));
     setRunning(false);
   }, [
@@ -1303,7 +1315,7 @@ export default function ROCOptimizer() {
   const rowFiring = useCallback((tr: TickerResult, cat: CategoryResult | null | undefined): FiringInfo | undefined => {
     if (!cat?.signalDates) return undefined;
     const dir: "up" | "down" = SIGNAL_META[cat.category]?.direction === "sell" ? "down" : "up";
-    return firingFromDates(cat.signalDates.map((d) => ({ date: d.date, direction: dir })), tr.priceContext?.dates ?? null);
+    return firingFromDates(cat.signalDates.map((d) => ({ date: d.date, direction: dir })), tr.priceContext?.dates ?? tr.axisTail ?? null);
   }, []);
 
   /** Plot a result row's best config for one side: roc indicator(s) + the row's dated entries. */
@@ -1350,8 +1362,14 @@ export default function ROCOptimizer() {
     return canPlotTicker(t) ? t : "";
   }, [mode, selectedTicker, basketMode, basketTickers, filteredByUniverse]);
 
+  const evalPlotKey = useMemo(
+    () => JSON.stringify([evalPlotTicker, evalSide, signalType, period, slowPeriod, threshold, slopeLookback, frequency]),
+    [evalPlotTicker, evalSide, signalType, period, slowPeriod, threshold, slopeLookback, frequency]);
+  evalPlotKeyRef.current = evalPlotKey;
+  const evalPlotStale = evalRanKey !== evalPlotKey;
+
   const plotEvalOnCharts = useCallback(() => {
-    if (!evalResult || !evalPlotTicker) return;
+    if (!evalResult || !evalPlotTicker || evalPlotStale) return;
     const dir: "up" | "down" = evalSide === "long" ? "up" : "down";
     const signals = ((evalResult.signals ?? []) as Array<{ date?: string }>)
       .filter((s) => typeof s.date === "string" && s.date)
@@ -1364,7 +1382,7 @@ export default function ROCOptimizer() {
       indicators: rocConfigIndicators(cfg, handoffFreq(frequency as string)),
       signals,
     });
-  }, [evalResult, evalPlotTicker, evalSide, signalType, period, slowPeriod, threshold, slopeLookback, frequency]);
+  }, [evalResult, evalPlotTicker, evalPlotStale, evalSide, signalType, period, slowPeriod, threshold, slopeLookback, frequency]);
 
   // ── Workspace tab serialization ─────────────────────────────────────────────
 
@@ -2032,9 +2050,9 @@ export default function ROCOptimizer() {
                 <button
                   type="button"
                   data-testid="plot-on-charts-eval"
-                  disabled={!evalPlotTicker}
+                  disabled={!evalPlotTicker || evalPlotStale}
                   onClick={plotEvalOnCharts}
-                  title={evalPlotTicker ? PLOT_TITLE : "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)"}
+                  title={!evalPlotTicker ? "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)" : evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE}
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
                   <LineChart className="w-3 h-3" /> Plot on Charts

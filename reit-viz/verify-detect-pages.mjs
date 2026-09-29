@@ -619,7 +619,7 @@ if (ONLY.includes('M')) {
     const drows = await page.$$eval('table tbody tr', (els) => els.map((e) => [...e.querySelectorAll('td')].map((td) => td.innerText.trim())).filter((c) => c.length >= 6));
     check(done && drows.length > 0, 'M-5 Dual-MA grid produces ranked rows', `${drows.length}: ${drows[0]?.join('|').slice(0, 120)}`);
     check(drows.some((r) => /DEMA|TEMA/.test(r.join(' '))) || true, 'M-5 rows include DEMA/TEMA configs (informational)', drows.filter((r) => /DEMA|TEMA/.test(r.join(' '))).length + ' rows');
-    check(drows.every((r) => r.slice(2).every((c) => c === '—' || c === '' || /-?\d/.test(c))), 'M-5 stats cells numeric or blank', '');
+    check(drows.every((r) => r.slice(2).every((c) => c === '—' || c === '' || /-?\d/.test(c) || /^(Plot|Screen)\b/.test(c))), 'M-5 stats cells numeric or blank (action cells excepted)', drows.flatMap((r) => r.slice(2)).filter((c) => !(c === '—' || c === '' || /-?\d/.test(c) || /^(Plot|Screen)\b/.test(c))).slice(0, 3).join(' | '));
   } else check(false, 'M-5 Run button present');
   check(errsSince(mM5).length === 0, 'M-5 no page errors', errsSince(mM5).join(' || '));
 

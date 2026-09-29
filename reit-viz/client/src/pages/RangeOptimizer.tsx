@@ -36,7 +36,7 @@ import {
   Filter,
 } from "lucide-react";
 import { harsiCompute } from "@/lib/harsi";
-import { sendConfigToCharts, toChartMaType, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
+import { sendConfigToCharts, toChartMaType, registryMaTypeParam, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 
 // HARSI feature series. The reconstructed page used to call window.__harsiCompute /
 // __harsiLabel, which nothing ever assigned — every harsi_* indicator kind silently
@@ -556,7 +556,8 @@ function barsSinceDate(datesTail: string[] | null | undefined, lastDate: string 
 }
 
 function rangeHandoffFreq(frequency: string): HandoffFreq | undefined {
-  return frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : undefined;
+  // weekly_on_daily / monthly_on_daily build their features on the coarse bars too.
+  return frequency.startsWith("weekly") ? "weekly" : frequency.startsWith("monthly") ? "monthly" : undefined;
 }
 
 /** One configured indicator series → what Charts can draw for it (HARSI has no renderer). */
@@ -570,14 +571,15 @@ function rangeHandoffIndicators(ind: Indicator, freq: HandoffFreq | undefined): 
     case "rsi": add({ kind: "builtin", key: "rsi", params: { period: ind.period ?? 14 } }); break;
     case "roc": add({ kind: "builtin", key: "roc", params: { period: ind.period ?? 10 } }); break;
     case "stoch_k": case "stoch_d": case "stoch_kd":
-      add({ kind: "builtin", key: "stochastic", params: { kPeriod: ind.period ?? 14, dPeriod: ind.dPeriod ?? 3 } });
+      // computeStoch is the H/L fast stochastic → registry slow stoch with slowing 1 (built-in "stochastic" is close-only).
+      add({ kind: "registry", id: "slowstoch", params: { kPeriod: ind.period ?? 14, dPeriod: ind.dPeriod ?? 3, slowing: 1 } });
       break;
     case "ma_slope":
-      add({ kind: "registry", id: "maslope", params: { period: ind.period ?? 50, lookback: Math.min(30, ind.slopeLookback ?? 5) } });
+      add({ kind: "registry", id: "maslope", params: { period: ind.period ?? 50, ...registryMaTypeParam(ind.maType ?? "EMA"), lookback: Math.min(30, ind.slopeLookback ?? 5) } });
       break;
     case "price_vs_ma":
       ma(ind.maType, ind.period ?? 50);
-      add({ kind: "registry", id: "madist", params: { period: ind.period ?? 50 } });
+      add({ kind: "registry", id: "madist", params: { period: ind.period ?? 50, ...registryMaTypeParam(ind.maType ?? "SMA") } });
       break;
     case "ma_spread":
       ma(ind.fastMaType, ind.fastPeriod ?? 20);

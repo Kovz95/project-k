@@ -100,6 +100,7 @@ function handoffFreq(f: string): "weekly" | "monthly" | undefined {
   return f.startsWith("weekly") ? "weekly" : f.startsWith("monthly") ? "monthly" : undefined;
 }
 const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
 const canPlotTicker = (t: string) => !!t && !t.includes("/") && !t.startsWith("BASKET:");
 const RSI_TRANSITIONS = ["enter_oversold", "exit_oversold", "enter_overbought", "exit_overbought"];
@@ -207,6 +208,10 @@ export default function RSIRegimeOptimizer() {
   const [activeTab, setActiveTab] = useState("optimize");
   const [evalSide, setEvalSide] = useState<"long" | "short">("long");
   const [evalResult, setEvalResult] = usePersistedState<any>("rsi:evalResult", null);
+  // Plot-freshness guard: the plot-input key captured when the last Evaluate
+  // STARTED (null after a persisted restore → Plot disabled until re-run).
+  const [evalRanKey, setEvalRanKey] = useState<string | null>(null);
+  const evalPlotKeyRef = useRef<string>("");
   const [evalPriceContext, setEvalPriceContext] = useState<any>(null);
   const [evaluating, setEvaluating] = useState(false);
   const [evalSignalMode, setEvalSignalMode] = useState("exit_oversold");
@@ -524,7 +529,8 @@ export default function RSIRegimeOptimizer() {
     sweepPool.terminate();
 
     flush();
-    persistResults(slots.filter(Boolean) as any);
+    // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
+    if (!screen) persistResults(slots.filter(Boolean) as any);
     if (screen) setScreenFiring(new Map(firingMap));
     setRunning(false);
   }, [
@@ -585,8 +591,14 @@ export default function RSIRegimeOptimizer() {
     return canPlotTicker(t) ? t : "";
   }, [runMode, selectedTicker, basketMode, basketTickers, filteredByUniverse]);
 
+  const evalPlotKey = useMemo(
+    () => JSON.stringify([evalPlotTicker, evalSide, evalSignalMode, evalRsiPeriod, evalOsLevel, evalObLevel, frequency]),
+    [evalPlotTicker, evalSide, evalSignalMode, evalRsiPeriod, evalOsLevel, evalObLevel, frequency]);
+  evalPlotKeyRef.current = evalPlotKey;
+  const evalPlotStale = evalRanKey !== evalPlotKey;
+
   const plotEvalOnCharts = useCallback(() => {
-    if (!evalResult || !evalPlotTicker) return;
+    if (!evalResult || !evalPlotTicker || evalPlotStale) return;
     const dir: "up" | "down" = evalSide === "long" ? "up" : "down";
     const signals = ((evalResult.signals ?? []) as Array<{ date?: string }>)
       .filter((s) => typeof s.date === "string" && s.date)
@@ -599,11 +611,13 @@ export default function RSIRegimeOptimizer() {
       indicators: [rsiIndicator(evalRsiPeriod)],
       signals,
     });
-  }, [evalResult, evalPlotTicker, evalSide, evalSignalMode, evalRsiPeriod, evalOsLevel, evalObLevel, rsiIndicator]);
+  }, [evalResult, evalPlotTicker, evalPlotStale, evalSide, evalSignalMode, evalRsiPeriod, evalOsLevel, evalObLevel, rsiIndicator]);
 
   const handleEvaluate = useCallback(async () => {
     setEvaluating(true);
     setEvalResult(null);
+    setEvalRanKey(null);
+    const startKey = evalPlotKeyRef.current;
     setEvalPriceContext(null);
     try {
       const dates = await getDates();
@@ -814,6 +828,7 @@ export default function RSIRegimeOptimizer() {
         "3M"
       );
       setEvalResult(evalRes);
+      setEvalRanKey(startKey);
       setEvalPriceContext({
         prices,
         highs: prices.slice(),
@@ -1442,9 +1457,9 @@ export default function RSIRegimeOptimizer() {
                 <button
                   type="button"
                   data-testid="plot-on-charts-eval"
-                  disabled={!evalPlotTicker}
+                  disabled={!evalPlotTicker || evalPlotStale}
                   onClick={plotEvalOnCharts}
-                  title={evalPlotTicker ? PLOT_TITLE : "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)"}
+                  title={!evalPlotTicker ? "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)" : evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE}
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
                   <LineChart className="w-3 h-3" /> Plot on Charts

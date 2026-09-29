@@ -1100,8 +1100,15 @@ export default function ChartArea({
     const upper = activeTicker.toUpperCase();
     const closeTicker = (p: PaneInfo) => (p.ticker || (seriesByPane[p.id] || []).find((s) => s.metric === "close")?.ticker || "").toUpperCase();
     const hasClose = (p: PaneInfo) => (seriesByPane[p.id] || []).some((s) => s.metric === "close");
-    const target = panes.find((p) => closeTicker(p) === upper && hasClose(p)) ?? panes.find(hasClose);
-    if (!target) { writeIndicatorHandoff(handoff); return; }
+    // Only THIS ticker's close pane — never another ticker's pane that happens
+    // to have loaded first. Wait (bounded) for it to appear.
+    const target = panes.find((p) => closeTicker(p) === upper && hasClose(p));
+    if (!target) {
+      const retries = Number((handoff as any)._retries ?? 0);
+      if (retries < 40) writeIndicatorHandoff({ ...(handoff as any), _retries: retries + 1 });
+      else console.warn(`[ChartArea] research indicator hand-off for ${upper} dropped: no close pane after ${retries} renders`);
+      return;
+    }
     let ind: ActiveIndicators = { ...(indicatorsMapRef.current[target.id] ?? {}) };
     let applied = 0;
     const labels: string[] = [];

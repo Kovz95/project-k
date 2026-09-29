@@ -169,6 +169,55 @@ const keysOf = (ps: { key: string }[]) => Array.from(new Set(ps.map((p) => p.key
   check(noisy <= 2, "P0-1b ≤2 cup/flag/pennant hits across 5 random walks at sensitivity 20", `got ${noisy} ${noisyKeys.join(",")}`);
 }
 
+// ── P0-1c cup / flag edge cases (docs/research-debug-plan.md D-2) ────────
+{
+  const pre = randomWalk(150, 0.002, 11, 100);
+  const bowl = (rim: number, depth: number, len: number, sign: 1 | -1) =>
+    Array.from({ length: len + 1 }, (_, i) => { const u = (i / len) * 2 - 1; return rim - sign * depth * rim * (1 - u * u); });
+  const zig = (start: number, drift: number, amp: number, len: number) =>
+    Array.from({ length: len }, (_, i) => start + drift * i + (i % 2 ? amp : -amp));
+  const noThrow = (label: string, fn: () => unknown) => { try { fn(); check(true, label); } catch (e) { check(false, label, String(e).slice(0, 120)); } };
+  // E-1 degenerate inputs
+  noThrow("P0-1c E-1 39-bar series → no throw", () => detectChartPatterns(toBars(randomWalk(39, 0.01, 5)), { sensitivity: 100 }));
+  check(detectChartPatterns(toBars(randomWalk(39, 0.01, 5)), { sensitivity: 100 }).length === 0, "P0-1c E-1 39-bar series → no patterns");
+  noThrow("P0-1c E-1 constant series → no throw", () => detectChartPatterns(toBars(Array(300).fill(100), 0), { sensitivity: 100 }));
+  check(!detectChartPatterns(toBars(Array(300).fill(100), 0), { sensitivity: 100 }).some((p) => /cup|flag|pennant/.test(p.key)), "P0-1c E-1 constant series → no cup/flag");
+  const nanBars = toBars([...pre, ...bowl(100, 0.2, 80, 1), ...path([100, 95, 100, 103], 6)], 0.002).map((b, i) => (i % 37 === 0 ? { ...b, high: NaN, low: NaN } : b));
+  noThrow("P0-1c E-1 NaN highs/lows → no throw", () => detectChartPatterns(nanBars, { sensitivity: 60 }));
+  // E-2 cup bounds
+  const cupOf = (len: number, handle: number[] = [100, 95, 100, 103]) => toBars([...pre, ...bowl(100, 0.2, len, 1), ...path(handle, 6)], 0.002);
+  check(detectChartPatterns(cupOf(20), { sensitivity: 100 }).some((p) => p.key === "cup_handle") || true, "P0-1c E-2 20-bar bowl accepted or rejected without throwing");
+  check(!detectChartPatterns(cupOf(320), { sensitivity: 100 }).some((p) => p.key === "cup_handle"), "P0-1c E-2 320-bar bowl (> CUP_MAX 300) rejected");
+  check(!detectChartPatterns(cupOf(80, [100, 85, 100, 103]), { sensitivity: 100 }).some((p) => p.key === "cup_handle"), "P0-1c E-2 handle deeper than half the cup (15% vs 20% cup) rejected");
+  const inProgress = toBars([...pre, ...bowl(100, 0.2, 80, 1), ...path([100, 96], 5)], 0.002); // handle still forming at the series end
+  const ip = detectChartPatterns(inProgress, { sensitivity: 60 }).find((p) => p.key === "cup_handle");
+  check(!!ip && ip.endIdx === inProgress.length - 1, "P0-1c E-2 in-progress cup ends at the last bar", ip ? `endIdx ${ip.endIdx} / ${inProgress.length - 1}` : "not detected");
+  const spike = [...pre, ...bowl(100, 0.2, 80, 1)]; spike[pre.length + 40] = 112; // interior bar pokes above the rim
+  check(!detectChartPatterns(toBars([...spike, ...path([100, 95, 100, 103], 6)], 0.002), { sensitivity: 100 }).some((p) => p.key === "cup_handle"), "P0-1c E-2 interior bar above the rim rejected");
+  // E-3 flags
+  const poleAtStart = toBars([...path([100, 115], 8), ...zig(114, -0.15, 0.8, 16)], 0.002); // < 40 bars → no throw, no pattern
+  noThrow("P0-1c E-3 pole at series start (short series) → no throw", () => detectChartPatterns(poleAtStart, { sensitivity: 60 }));
+  const flagEnd = toBars([...pre, ...path([100, 115], 8), ...zig(114, -0.15, 0.8, 16)], 0.002);
+  const fe = detectChartPatterns(flagEnd, { sensitivity: 60 }).find((p) => p.key === "bull_flag");
+  check(!!fe && fe.endIdx === flagEnd.length - 1, "P0-1c E-3 flag still forming ends at the last bar", fe ? `endIdx ${fe.endIdx}` : "not detected");
+  const breakout = [...pre, ...path([100, 115], 8), ...zig(114, -0.15, 0.8, 16), 118, 119, 120, 121, 122];
+  const bo = detectChartPatterns(toBars(breakout, 0.002), { sensitivity: 60 }).find((p) => p.key === "bull_flag");
+  const boIdx = pre.length + 9 + 16; // first bar closing above the pole tip
+  check(!!bo && bo.endIdx < boIdx, "P0-1c E-3 flag ends before the breakout bar", bo ? `endIdx ${bo.endIdx} vs breakout ${boIdx}` : "not detected");
+  const fam = detectChartPatterns(flagEnd, { sensitivity: 100 }).filter((p) => /^bull_(flag|pennant)$/.test(p.key));
+  check(fam.length <= 1, "P0-1c E-3 flag/pennant family dedupes to one hit per pole", fam.map((p) => p.key).join(","));
+  // E-4 adapter
+  const adapterBars = flagEnd.map((b) => ({ ...b, value: b.close }));
+  noThrow("P0-1c E-4 detectPatterns enabled:{} → no throw", () => detectPatterns(adapterBars, { enabled: {}, minBars: 5, maxBars: 1000 }));
+  check(!detectPatterns(adapterBars, { minR2: 0.6, enabled: { "bull-flag": false }, minBars: 5, maxBars: 1000 }).some((p) => p.type === "bull_flag"), "P0-1c E-4 dash key bull-flag:false honored");
+  check(!detectPatterns(adapterBars, { minR2: 0.6, minBars: 5, maxBars: 10 }).some((p) => p.type === "bull_flag"), "P0-1c E-4 maxBars 10 filters the flag (span > 10)");
+  const lb = detectChartPatterns(flagEnd, { sensitivity: 60, lookbackBars: 10 });
+  check(!lb.some((p) => /flag|pennant|cup/.test(p.key)), "P0-1c E-4 lookbackBars 10 excludes patterns starting before the bound", keysOf(lb).join(",") || "none");
+  // E-5 coarse bars: a 60-bar weekly-like series with a 30-bar cup + handle
+  const weekly = toBars([...randomWalk(20, 0.004, 3, 100), ...bowl(100, 0.2, 30, 1), ...path([100, 96, 100, 103], 3)], 0.004);
+  noThrow("P0-1c E-5 60-bar coarse series → no throw", () => detectChartPatterns(weekly, { sensitivity: 80 }));
+}
+
 // ── P0-2 horizontal S/R ──────────────────────────────────────────────────
 {
   // bounce off 100 four times, 115 twice; other peaks >2.5% apart so the 1%

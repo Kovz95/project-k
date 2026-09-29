@@ -391,9 +391,19 @@ function detectCups(bars: PatternBar[], pivots: Pivot[], startBound: number, t: 
     const key = inverse ? "inv_cup_handle" : "cup_handle";
     if (!enabled(key)) continue;
     const sgn = inverse ? -1 : 1;                       // +1: bowl opens upward (cup)
-    const rims = pivots.filter((p) => p.kind === (inverse ? "L" : "H"));
     const edge = (i: number) => (inverse ? bars[i].high : bars[i].low);     // bowl side
     const far = (i: number) => (inverse ? bars[i].low : bars[i].high);      // rim side
+    const rims = pivots.filter((p) => p.kind === (inverse ? "L" : "H"));
+    // A cup whose handle is younger than the pivot strength has no confirmed
+    // right-rim pivot yet. Admit "late rims": bars in the last `strength` bars
+    // that are the extreme of everything from `strength` bars before them to
+    // the series end, with ≥3 bars after them (the handle minimum).
+    const lastRim = rims.length ? rims[rims.length - 1].idx : -1;
+    for (let i = Math.max(n - t.strength, lastRim + 1, t.strength); i <= n - 4; i++) {
+      let ok = true;
+      for (let k = i - t.strength; k < n && ok; k++) if (k !== i && sgn * (far(k) - far(i)) >= 0) ok = false;
+      if (ok) rims.push({ idx: i, price: far(i), kind: inverse ? "L" : "H" });
+    }
     for (let i = 0; i < rims.length; i++) {
       const A = rims[i];
       if (A.idx < startBound) continue;

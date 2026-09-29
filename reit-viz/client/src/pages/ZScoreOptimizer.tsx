@@ -205,6 +205,7 @@ function scoreSignalStat(summary: SignalSummary, compositeScore: number, directi
 // + "Screen this config" / firing filter (§8.2) ──
 
 const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
 
 const TRANSFORM_LABELS: Record<string, string> = {
@@ -338,6 +339,10 @@ export default function ZScoreOptimizer() {
   const [activeTab, setActiveTab] = useState<"optimize" | "evaluate">("optimize");
   const [evalSide, setEvalSide] = useState<"long" | "short">("long");
   const [evalResult, setEvalResult] = usePersistedState<any>("zscore:evalResult", null);
+  // Plot-freshness guard: the plot-input key captured when the last Evaluate
+  // STARTED (null after a persisted restore → Plot disabled until re-run).
+  const [evalRanKey, setEvalRanKey] = useState<string | null>(null);
+  const evalPlotKeyRef = useRef<string>("");
   const [evalPriceContext, setEvalPriceContext] = useState<PriceContext | null>(null);
   const [evaluating, setEvaluating] = useState(false);
   const [evalSignalType, setEvalSignalType] = useState<"breakout" | "reversion" | "both">("breakout");
@@ -571,6 +576,8 @@ export default function ZScoreOptimizer() {
   const handleEvaluate = useCallback(async () => {
     setEvaluating(true);
     setEvalResult(null);
+    setEvalRanKey(null);
+    const startKey = evalPlotKeyRef.current;
     setEvalPriceContext(null);
     try {
       const globalDates = await getDates();
@@ -704,6 +711,7 @@ export default function ZScoreOptimizer() {
       const signalIndices = (direction === "buy" ? buyIdx : sellIdx).sort((a, b) => a - b);
       const result = evaluateSignals(priceVals, dates, signalIndices, evalSide, targetReturn, evalHold, undefined, "3M");
       setEvalResult(result);
+      setEvalRanKey(startKey);
       setEvalPriceContext({
         prices: priceVals,
         highs: priceVals.slice(),
@@ -901,8 +909,14 @@ export default function ZScoreOptimizer() {
     void runScreen(cfg, screenScope);
   }, [screenScope, buyThreshold, sellThreshold, signalType, transform, evalFracDiffD, runScreen]);
 
+  const evalPlotKey = useMemo(
+    () => JSON.stringify([evalTicker, evalWindow, transform, evalFracDiffD, evalThreshold, evalSignalType, evalSide, frequency]),
+    [evalTicker, evalWindow, transform, evalFracDiffD, evalThreshold, evalSignalType, evalSide, frequency]);
+  evalPlotKeyRef.current = evalPlotKey;
+  const evalPlotStale = evalRanKey !== evalPlotKey;
+
   const handlePlotEval = useCallback(() => {
-    if (!evalTicker || !evalResult) return;
+    if (!evalTicker || !evalResult || evalPlotStale) return;
     const label = zConfigLabel(evalWindow, transform === "fracdiff" ? evalFracDiffD : undefined, evalThreshold, evalSignalType, evalSide);
     const dir = evalSide === "long" ? "up" : "down";
     sendConfigToCharts({
@@ -912,7 +926,7 @@ export default function ZScoreOptimizer() {
       indicators: zHandoffIndicators(transform, evalWindow, transform === "fracdiff" ? evalFracDiffD : undefined, frequency),
       signals: ((evalResult.signals ?? []) as any[]).filter((s) => s?.date).map((s) => ({ date: s.date, direction: dir, label })),
     });
-  }, [evalTicker, evalResult, zConfigLabel, evalWindow, transform, evalFracDiffD, evalThreshold, evalSignalType, evalSide, frequency]);
+  }, [evalTicker, evalResult, evalPlotStale, zConfigLabel, evalWindow, transform, evalFracDiffD, evalThreshold, evalSignalType, evalSide, frequency]);
 
   const handlePlotScreenRow = useCallback((row: ScreenRow) => {
     if (!screenMeta) return;
@@ -1196,7 +1210,7 @@ export default function ZScoreOptimizer() {
                 </span>
               )}
               <span className="flex-1" />
-              <button data-testid="plot-on-charts-eval" type="button" onClick={handlePlotEval} disabled={!evalTicker || !evalResult} title={evalTicker ? PLOT_TITLE : "Plot needs a single-ticker Evaluate target"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+              <button data-testid="plot-on-charts-eval" type="button" onClick={handlePlotEval} disabled={!evalTicker || !evalResult || evalPlotStale} title={!evalTicker ? "Plot needs a single-ticker Evaluate target" : evalResult && evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                 <LineChart className="w-3 h-3" /> Plot
               </button>
               <button data-testid="eval-screen-run" type="button" onClick={() => { if (screenScope) void runScreen(currentEvalCfg, screenScope); }} disabled={!screenScope || screening} title={screenScope ? `${SCREEN_TITLE} — scope: ${screenScope.label}` : "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single on the Optimize tab)"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">

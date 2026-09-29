@@ -320,10 +320,12 @@ const SLOW_STOCH: IndicatorDef = {
   params: [
     { key: "kPeriod", label: "%K", default: 14, min: 1, max: 100 },
     { key: "dPeriod", label: "%D", default: 3, min: 1, max: 50 },
+    // %K smoothing (the optimizers' smoothK) — research hand-offs carry it.
+    { key: "slowing", label: "Slow", default: 3, min: 1, max: 20 },
   ],
   colorKeys: ["slowstoch_k", "slowstoch_d", "slowstoch_ref"],
   renderPane: (ctx, bars, p) => {
-    const { k, d } = computeSlowStochastic(bars, p.kPeriod, p.dPeriod);
+    const { k, d } = computeSlowStochastic(bars, p.kPeriod, p.dPeriod, p.slowing ?? 3);
     if (!k.length) return;
     const kS = ctx.chart.addSeries(LineSeries, {
       color: ctx.colors.slowstoch_k,

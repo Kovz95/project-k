@@ -81,6 +81,7 @@ function handoffFreq(f: string): "weekly" | "monthly" | undefined {
   return f.startsWith("weekly") ? "weekly" : f.startsWith("monthly") ? "monthly" : undefined;
 }
 const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
 const canPlotTicker = (t: string) => !!t && !t.includes("/") && !t.startsWith("BASKET:");
 
@@ -272,6 +273,10 @@ export default function SlowStochOptimizer() {
   const [activeTab, setActiveTab] = useState<"optimize" | "evaluate">("optimize");
   const [evalSide, setEvalSide] = useState<"long" | "short">("long");
   const [evalResult, setEvalResult] = usePersistedState<any>("slowstoch:evalResult", null);
+  // Plot-freshness guard: the plot-input key captured when the last Evaluate
+  // STARTED (null after a persisted restore → Plot disabled until re-run).
+  const [evalRanKey, setEvalRanKey] = useState<string | null>(null);
+  const evalPlotKeyRef = useRef<string>("");
   const [evalPriceContext, setEvalPriceContext] = useState<PriceContext | null>(null);
   const [evaluating, setEvaluating] = useState(false);
   const [evalSignalKind, setEvalSignalKind] = useState<SignalKind>("kd_cross_in_zone");
@@ -544,7 +549,8 @@ export default function SlowStochOptimizer() {
     // flight leaves its pool.run promise unsettled forever.
     sweepPool.terminate();
     setResults([...out]);
-    persistResults(out);
+    // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
+    if (!screen) persistResults(out);
     setPriceContextMap(new Map(ctxMap));
     if (screen) setScreenFiring(new Map(firingMap));
     setRunningConfig(null);
@@ -555,7 +561,7 @@ export default function SlowStochOptimizer() {
   // ── Research → Charts / Screen hand-offs ──
   const stochIndicator = useCallback((p: { kLength: number; smoothK: number; smoothD: number }): HandoffIndicator => ({
     kind: "registry", id: "slowstoch",
-    params: { kPeriod: p.kLength, dPeriod: p.smoothD, smoothK: p.smoothK },
+    params: { kPeriod: p.kLength, dPeriod: p.smoothD, slowing: p.smoothK },
     freq: handoffFreq(frequency as string),
   }), [frequency]);
 
@@ -588,8 +594,14 @@ export default function SlowStochOptimizer() {
     return canPlotTicker(t) ? t : "";
   }, [mode, selectedTicker, basketMode, basketTickers, filteredTickers]);
 
+  const evalPlotKey = useMemo(
+    () => JSON.stringify([evalPlotTicker, evalSide, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, frequency]),
+    [evalPlotTicker, evalSide, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, frequency]);
+  evalPlotKeyRef.current = evalPlotKey;
+  const evalPlotStale = evalRanKey !== evalPlotKey;
+
   const plotEvalOnCharts = useCallback(() => {
-    if (!evalResult || !evalPlotTicker) return;
+    if (!evalResult || !evalPlotTicker || evalPlotStale) return;
     const dir: "up" | "down" = evalSide === "long" ? "up" : "down";
     const signals = ((evalResult.signals ?? []) as Array<{ date?: string }>)
       .filter((s) => typeof s.date === "string" && s.date)
@@ -601,7 +613,7 @@ export default function SlowStochOptimizer() {
       indicators: [stochIndicator({ kLength: evalKLength, smoothK: evalSmoothK, smoothD: evalSmoothD })],
       signals,
     });
-  }, [evalResult, evalPlotTicker, evalSide, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, stochIndicator]);
+  }, [evalResult, evalPlotTicker, evalPlotStale, evalSide, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, stochIndicator]);
 
   const handleCancel = () => { cancelRef.current = true; setRunning(false); setRunningConfig(null); };
 
@@ -609,6 +621,8 @@ export default function SlowStochOptimizer() {
   const handleEvaluate = useCallback(async () => {
     setEvaluating(true);
     setEvalResult(null);
+    setEvalRanKey(null);
+    const startKey = evalPlotKeyRef.current;
     setEvalPriceContext(null);
     try {
       const globalDates = await getDates();
@@ -658,6 +672,7 @@ export default function SlowStochOptimizer() {
       signalIndices.sort((a, b) => a - b);
       const evalResult = evaluateSignals(closes, priceDates, signalIndices, evalSide, targetReturn, minHold, undefined, "3M");
       setEvalResult(evalResult);
+      setEvalRanKey(startKey);
       setEvalPriceContext({
         prices: closes, highs, lows, volumes, dates: priceDates, globalIndices, benchmarkPrices: null,
         mode: mode === "pair" ? "pair" : "single",
@@ -948,9 +963,9 @@ export default function SlowStochOptimizer() {
                 <button
                   type="button"
                   data-testid="plot-on-charts-eval"
-                  disabled={!evalPlotTicker}
+                  disabled={!evalPlotTicker || evalPlotStale}
                   onClick={plotEvalOnCharts}
-                  title={evalPlotTicker ? PLOT_TITLE : "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)"}
+                  title={!evalPlotTicker ? "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)" : evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE}
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
                   <LineChart className="w-3 h-3" /> Plot on Charts

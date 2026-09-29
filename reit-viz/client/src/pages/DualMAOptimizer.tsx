@@ -84,6 +84,7 @@ const DEFAULT_CFG = {
 
 const miniBtnCls = "inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px] font-mono hover:bg-muted/50 disabled:opacity-40 disabled:cursor-not-allowed";
 const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
 
 const handoffFreqOf = (f: string): HandoffFreq =>
@@ -183,6 +184,10 @@ export default function DualMAOptimizer() {
   // Ticker + dated entries of the last Evaluate run (the BacktestResult only
   // carries bar indices) — what "Plot" sends to Charts as entry markers.
   const [evalEntries, setEvalEntries] = usePersistedState<{ ticker: string; entries: { date: string; side: "long" | "short" }[] } | null>("dualma:evalEntries", null);
+  // Plot-freshness guard: the plot-input key captured when the last Evaluate
+  // STARTED (null after a persisted restore → Plot disabled until re-run).
+  const [evalRanKey, setEvalRanKey] = useState<string | null>(null);
+  const evalPlotKeyRef = useRef<string>("");
   // "Screen this config": the fixed config run across the optimize scope.
   const { results: screenRows, setResults: setScreenRows, persistResults: persistScreenRows } =
     useRunResultsState<ScreenRow>("dualma:screenRows", (r) => r);
@@ -428,6 +433,8 @@ export default function DualMAOptimizer() {
     setEvaluating(true);
     setEvalResult(null);
     setEvalEntries(null);
+    setEvalRanKey(null);
+    const startKey = evalPlotKeyRef.current;
     try {
       let prices: number[];
       let priceDates: string[];
@@ -488,6 +495,7 @@ export default function DualMAOptimizer() {
         slopeMethod, slopeLookback, slopeMinPct, allowShort,
       }, barsPerYearFor(frequency));
       setEvalResult(result);
+      setEvalRanKey(startKey);
       setEvalEntries({
         ticker: usedTicker,
         entries: result.trades.map((t) => ({ date: evalDates[t.entryIdx] ?? "", side: t.side })).filter((e) => !!e.date),
@@ -618,7 +626,12 @@ export default function DualMAOptimizer() {
 
   // Evaluate "Plot": the evaluated ticker + its entry dates (when the run recorded them).
   const evalPlotTicker = evalEntries?.ticker || (mode === "basket" ? (basketMode === "stocks" ? basketTickers[0] ?? "" : "") : evalTicker || selectedTicker);
-  const evalPlotOk = !!evalResult && plottable(evalPlotTicker);
+  // Params come from evalResult itself; the ticker scope + hand-off frequency
+  // are read from live inputs, so a change since the run makes Plot stale.
+  const evalPlotKey = JSON.stringify([mode === "basket" ? (basketMode === "stocks" ? basketTickers[0] ?? "" : "") : evalTicker || selectedTicker || filteredTickers[0]?.ticker || "", frequency]);
+  evalPlotKeyRef.current = evalPlotKey;
+  const evalPlotStale = evalRanKey !== evalPlotKey;
+  const evalPlotOk = !!evalResult && !evalPlotStale && plottable(evalPlotTicker);
 
   const sortedResults = useMemo(() => {
     const arr = [...results];
@@ -1214,9 +1227,9 @@ export default function DualMAOptimizer() {
                       className={`${miniBtnCls} ml-auto`}
                       data-testid="plot-on-charts-eval"
                       disabled={!evalPlotOk}
-                      title={evalPlotOk ? PLOT_TITLE : "Only single symbols can carry indicators to Charts (not pairs or combined baskets)"}
+                      title={evalPlotOk ? PLOT_TITLE : evalPlotStale ? EVAL_STALE_TITLE : "Only single symbols can carry indicators to Charts (not pairs or combined baskets)"}
                       onClick={() =>
-                        plotRow(
+                        !evalPlotStale && plotRow(
                           evalPlotTicker,
                           evalResult.params,
                           (evalEntries?.entries ?? []).map((e) => ({ date: e.date, direction: e.side === "long" ? "up" : "down", label: `${e.side} entry` })),

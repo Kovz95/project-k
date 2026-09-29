@@ -237,6 +237,7 @@ const btnCls = "inline-flex items-center gap-1.5 rounded border border-border px
 /** Small research→Charts / screen verbs (docs §8.2/§8.3, Phase 2b). */
 const miniBtnCls = "inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px] hover:bg-muted/50 disabled:opacity-40 disabled:cursor-not-allowed";
 const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
 const PAIR_PLOT_TITLE = "Pair rows can't carry indicators to Charts — use Chart (pair-ratio pane with the inflection markers)";
 
@@ -594,6 +595,14 @@ export default function MaSlope() {
   // The ticker lives next to its persisted results: a restored sweep is
   // labelled with it and "Send to Charts" anchors on it.
   const [ddTicker, setDdTicker] = usePersistedState<string>("maslope:ddTicker", "");
+  // Plot-freshness guard: ddTicker doubles as the input box and freq is live,
+  // so Plot / Send are only enabled while both still match the last completed
+  // run. Persisted beside the results so a reload keeps them usable.
+  const [evalRanKey, setEvalRanKey] = usePersistedState<string | null>("maslope:ddRanKey", null);
+  const evalPlotKey = JSON.stringify([ddTicker.trim().toUpperCase(), freq]);
+  const evalPlotStale = evalRanKey !== evalPlotKey;
+  /** Key of the last completed shootout (its combos load into the deep-dive results). */
+  const [shootoutRanKey, setShootoutRanKey] = usePersistedState<string | null>("maslope:shootoutRanKey", null);
   const [ddRunning, setDdRunning] = useState(false);
   const [ddProgress, setDdProgress] = useState<[number, number] | null>(null);
   const { results: ddResults, setResults: setDdResults, persistResults: persistDdResults } =
@@ -630,6 +639,8 @@ export default function MaSlope() {
     const ticker = (tickerArg ?? ddTicker).trim().toUpperCase();
     if (!ticker || ddRunning) return;
     setDdTicker(ticker);
+    setEvalRanKey(null);
+    const startKey = JSON.stringify([ticker, freq]);
     ddCancel.current = { current: false };
     setDdRunning(true);
     setDdError(null);
@@ -662,6 +673,7 @@ export default function MaSlope() {
       });
       setDdResults(results);
       persistDdResults(results);
+      setEvalRanKey(startKey);
       if (prefill) {
         const match = results.find((r) => r.maType === prefill.maType && r.period === prefill.period);
         if (match) setDdSelectedKey(match.key);
@@ -695,6 +707,9 @@ export default function MaSlope() {
     const ticker = ddTicker.trim().toUpperCase();
     if (!ticker || ddRunning || shootoutRunning) return;
     setDdTicker(ticker);
+    setEvalRanKey(null);
+    setShootoutRanKey(null);
+    const startKey = JSON.stringify([ticker, freq]);
     ddCancel.current = { current: false };
     setShootoutRunning(true);
     setDdError(null);
@@ -722,6 +737,7 @@ export default function MaSlope() {
       });
       setShootout(results);
       persistShootoutBox([results]);
+      setShootoutRanKey(startKey);
     } catch (e: any) {
       setDdError(String(e?.message ?? e));
     } finally {
@@ -732,7 +748,9 @@ export default function MaSlope() {
 
   const openShootoutCombo = (combo: ShootoutResult) => {
     setShootoutActive(combo.key);
+    setEvalRanKey(shootoutRanKey);
     setDdResults(combo.results);
+    persistDdResults(combo.results);
     setDdSelectedKey(combo.results[0]?.key ?? null);
     // Sync the detection panel so a follow-up single sweep uses this methodology.
     set("det", { ...settings.det, ...combo.overrides });
@@ -1346,13 +1364,14 @@ export default function MaSlope() {
                         ))}
                       </div>
                       <button type="button" className={`${btnCls} ml-auto`} data-testid="dd-send-to-charts"
-                        onClick={() => sendToCharts(ddTicker, deepSelected, ddSide.startsWith("curv") ? ["curvature"] : ["slope"])}>
+                        disabled={evalPlotStale} title={evalPlotStale ? EVAL_STALE_TITLE : undefined}
+                        onClick={() => !evalPlotStale && sendToCharts(ddTicker, deepSelected, ddSide.startsWith("curv") ? ["curvature"] : ["slope"])}>
                         <LineChartIcon className="w-3.5 h-3.5" /> Send to Charts
                       </button>
                       <button type="button" className={miniBtnCls} data-testid="plot-on-charts-eval"
-                        disabled={ddTicker.includes("/")}
-                        title={ddTicker.includes("/") ? PAIR_PLOT_TITLE : PLOT_TITLE}
-                        onClick={() => plotOnCharts(ddTicker, deepSelected, ddSide.startsWith("curv") ? ["curvature"] : ["slope"])}>
+                        disabled={ddTicker.includes("/") || evalPlotStale}
+                        title={ddTicker.includes("/") ? PAIR_PLOT_TITLE : evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE}
+                        onClick={() => !evalPlotStale && plotOnCharts(ddTicker, deepSelected, ddSide.startsWith("curv") ? ["curvature"] : ["slope"])}>
                         <LineChartIcon className="w-3 h-3" /> Plot
                       </button>
                       <button type="button" className={miniBtnCls} data-testid="screen-config-deep"

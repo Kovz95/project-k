@@ -86,6 +86,8 @@ const Screener = lazy(() => import("@/pages/Screener"));
 // /research hosts every screener + optimizer; /screeners, /optimizers and
 // /pd-screener are alias entrances (docs/screeners-optimizers-merge-plan.md).
 const Research = lazy(() => import("@/pages/Research"));
+// Stable identity: Research re-applies initialKeys when the prop identity changes.
+const PD_SCREENER_KEYS = ["pd"];
 const GapFillScreener = lazy(() => import("@/pages/GapFillScreener"));
 const FibScreener = lazy(() => import("@/pages/FibScreener"));
 const LiquidityCapacity = lazy(() => import("@/pages/LiquidityCapacity"));
@@ -745,7 +747,7 @@ function AppShell() {
               <Route path="/premium-discount" component={PremiumDiscount} />
               {/* P/D Screener lives inside the Screeners hub (same component);
                   the old standalone route aliases there. */}
-              <Route path="/pd-screener">{() => <Research initialKeys={["pd"]} pageTestId="all-screeners-page" />}</Route>
+              <Route path="/pd-screener">{() => <Research initialKeys={PD_SCREENER_KEYS} pageTestId="all-screeners-page" />}</Route>
               <Route path="/distributions" component={Distributions} />
               <Route path="/val-rerate" component={ValuationRerateResidence} />
               {/* Old Residence bookmarks land on the merged page */}

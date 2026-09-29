@@ -91,6 +91,7 @@ const DEFAULT_REVISION_METRICS = [
 // + "Screen this config" / firing filter (§8.2) ──
 
 const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
 
 function momHandoffFreq(frequency: string): HandoffFreq | undefined {
@@ -126,6 +127,8 @@ interface ScreenCfg {
   side: "long" | "short";
   revMetric: string;
   revLookback: number;
+  /** Crossing direction; default follows the side (long = cross up, short = cross down). Reversal categories invert it. */
+  cross?: "up" | "down";
 }
 interface ScreenRow {
   ticker: string;
@@ -205,6 +208,10 @@ export default function MomentumOptimizer() {
   const [activeTab, setActiveTab] = useState<"optimize" | "evaluate">("optimize");
   const [evalSide, setEvalSide] = useState<"long" | "short">("long");
   const [evalResult, setEvalResult] = usePersistedState<any>("mom:evalResult", null);
+  // Plot-freshness guard: the plot-input key captured when the last Evaluate
+  // STARTED (null after a persisted restore → Plot disabled until re-run).
+  const [evalRanKey, setEvalRanKey] = useState<string | null>(null);
+  const evalPlotKeyRef = useRef<string>("");
   const [evalPriceContext, setEvalPriceContext] = useState<any>(null);
   const [evalRunning, setEvalRunning] = useState(false);
   const [signalMode, setSignalMode] = useState<SignalMode>("momentum");
@@ -335,6 +342,8 @@ export default function MomentumOptimizer() {
   const runEvaluate = useCallback(async () => {
     setEvalRunning(true);
     setEvalResult(null);
+    setEvalRanKey(null);
+    const startKey = evalPlotKeyRef.current;
     setEvalPriceContext(null);
     try {
       const globalDates = await getDates();
@@ -457,6 +466,7 @@ export default function MomentumOptimizer() {
       signalIndices.sort((a, b) => a - b);
       const evalRes = (evaluateSignals as any)(closes, priceDates, signalIndices, evalSide, targetReturn, minHold, null, "3M");
       setEvalResult(evalRes);
+      setEvalRanKey(startKey);
       setEvalPriceContext({
         prices: closes,
         highs: closes.slice(),
@@ -521,7 +531,8 @@ export default function MomentumOptimizer() {
     const hLabel = MOMENTUM_HORIZONS.find(h => h.days === cfg.lookback)?.label ?? `${cfg.lookback}d`;
     if (cfg.signalMode === "momentum") return `Mom ${hLabel} >${(cfg.threshold * 100).toFixed(0)}% cross [${cfg.side}]`;
     if (cfg.signalMode === "revision") return `Rev ${cfg.revLookback}d >${(cfg.threshold * 100).toFixed(0)}% cross (${cfg.revMetric}) [${cfg.side}]`;
-    return `Pctile ${hLabel} ${cfg.side === "long" ? "↑" : "↓"}${(cfg.threshold * 100).toFixed(0)}th cross [${cfg.side}]`;
+    const up = (cfg.cross ?? (cfg.side === "long" ? "up" : "down")) === "up";
+    return `Pctile ${hLabel} ${up ? "↑" : "↓"}${(cfg.threshold * 100).toFixed(0)}th cross [${cfg.side}]`;
   }, []);
 
   /** fetchSeriesData with an explicit config (no dependence on the Evaluate inputs' state). */
@@ -599,7 +610,7 @@ export default function MomentumOptimizer() {
       }
       return computeMomentumReturn(closes, lookback);
     };
-    const side = cfg.side === "long" ? "buy" : "sell";
+    const crossUp = (cfg.cross ?? (cfg.side === "long" ? "up" : "down")) === "up";
     const signalIndices: number[] = [];
     const pushCrossings = (series: (number | null)[], start: number, thresholdOf: (i: number) => number | null) => {
       let prevAbove: boolean | null = null;
@@ -608,8 +619,8 @@ export default function MomentumOptimizer() {
         if (val === null) { prevAbove = null; continue; }
         const above = val >= cfg.threshold;
         if (prevAbove !== null) {
-          if (side === "buy" && !prevAbove && above) signalIndices.push(i);
-          if (side === "sell" && prevAbove && !above) signalIndices.push(i);
+          if (crossUp && !prevAbove && above) signalIndices.push(i);
+          if (!crossUp && prevAbove && !above) signalIndices.push(i);
         }
         prevAbove = above;
       }
@@ -703,11 +714,17 @@ export default function MomentumOptimizer() {
     const best = bestConfigOf(r);
     if (!best) return;
     const buy = isBuyCategory(best.bestCategory);
+    // Entry quantile per category (momentumSweep): momentum_buy / reversal_sell fire on entering
+    // the TOP quantile; reversal_buy / momentum_sell the bottom; oversold_quality / value_trap the deep bottom.
+    const cat = best.bestCategory;
+    const top = cat === "momentum_buy" || cat === "reversal_sell";
+    const deep = cat === "oversold_quality" || cat === "value_trap";
     const cfg: ScreenCfg = {
       signalMode: "percentile",
       lookback: best.config.lookback,
-      threshold: buy ? +(1 - momThreshold).toFixed(4) : momThreshold,
+      threshold: top ? +(1 - momThreshold).toFixed(4) : deep ? +(momThreshold / 2).toFixed(4) : momThreshold,
       side: buy ? "long" : "short",
+      cross: top ? "up" : "down",
       revMetric: best.config.revisionMetric,
       revLookback: best.config.revisionLookback,
     };
@@ -721,8 +738,12 @@ export default function MomentumOptimizer() {
     void runScreen(cfg, screenScope);
   }, [screenScope, momThreshold, runScreen]);
 
+  const evalPlotKey = useMemo(() => JSON.stringify([evalTicker, currentEvalCfg, frequency]), [evalTicker, currentEvalCfg, frequency]);
+  evalPlotKeyRef.current = evalPlotKey;
+  const evalPlotStale = evalRanKey !== evalPlotKey;
+
   const handlePlotEval = useCallback(() => {
-    if (!evalTicker || !evalResult) return;
+    if (!evalTicker || !evalResult || evalPlotStale) return;
     const label = momConfigLabel(currentEvalCfg);
     const dir = evalSide === "long" ? "up" : "down";
     sendConfigToCharts({
@@ -732,7 +753,7 @@ export default function MomentumOptimizer() {
       indicators: momHandoffIndicators(signalMode, momentumLookback, frequency),
       signals: ((evalResult.signals ?? []) as any[]).filter((s) => s?.date).map((s) => ({ date: s.date, direction: dir, label })),
     });
-  }, [evalTicker, evalResult, momConfigLabel, currentEvalCfg, evalSide, signalMode, momentumLookback, frequency]);
+  }, [evalTicker, evalResult, evalPlotStale, momConfigLabel, currentEvalCfg, evalSide, signalMode, momentumLookback, frequency]);
 
   const handlePlotScreenRow = useCallback((row: ScreenRow) => {
     if (!screenMeta) return;
@@ -1353,7 +1374,7 @@ export default function MomentumOptimizer() {
                 </span>
               )}
               <span className="flex-1" />
-              <button data-testid="plot-on-charts-eval" type="button" onClick={handlePlotEval} disabled={!evalTicker || !evalResult} title={evalTicker ? PLOT_TITLE : "Plot needs a single-ticker Evaluate target"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+              <button data-testid="plot-on-charts-eval" type="button" onClick={handlePlotEval} disabled={!evalTicker || !evalResult || evalPlotStale} title={!evalTicker ? "Plot needs a single-ticker Evaluate target" : evalResult && evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                 <LineChart className="w-3 h-3" /> Plot
               </button>
               <button data-testid="eval-screen-run" type="button" onClick={() => { if (screenScope) void runScreen(currentEvalCfg, screenScope); }} disabled={!screenScope || screening} title={screenScope ? `${SCREEN_TITLE} — scope: ${screenScope.label}` : "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single on the Optimize tab)"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">

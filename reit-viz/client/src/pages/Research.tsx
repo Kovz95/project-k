@@ -127,6 +127,16 @@ export default function Research({ initialKeys, initialVerb, pageTestId }: Resea
   const [familyFilter, setFamilyFilter] = useState<string | "all">("all");
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const restoreScrollRef = useRef<number>(0);
+  // Live scrollTop mirror: on a hash navigation React detaches `bodyRef` before
+  // the workspace unmount-save runs, so the ref alone would serialize 0.
+  const scrollTopRef = useRef<number>(0);
+  // The entrance route this hub instance is showing (#/research, #/screeners…),
+  // captured while it is current so the Back-to-Research marker can name it.
+  const hubRouteRef = useRef<string>(RESEARCH_ROUTE);
+  try {
+    const h = window.location.hash;
+    if (/^#\/(research|screeners|optimizers|pd-screener)(\/|\?|$)/.test(h)) hubRouteRef.current = h;
+  } catch {}
 
   // Alias-route stale-prop bug (4c0956f): navigating /screeners → /optimizers
   // re-renders this same instance, so re-apply the props when they change.
@@ -141,7 +151,7 @@ export default function Research({ initialKeys, initialVerb, pageTestId }: Resea
   }
 
   const serialize = useCallback(
-    (): HubState => ({ selected, collapsed, verb, scrollTop: bodyRef.current?.scrollTop ?? 0 }),
+    (): HubState => ({ selected, collapsed, verb, scrollTop: bodyRef.current?.scrollTop ?? scrollTopRef.current }),
     [selected, collapsed, verb],
   );
   const hydrate = useCallback((s: any) => {
@@ -169,11 +179,16 @@ export default function Research({ initialKeys, initialVerb, pageTestId }: Resea
   // Round-trip marker: clear on arrival, write on the way out (hash nav → unmount; full reload → pagehide).
   useEffect(() => {
     clearResearchOrigin();
-    const mark = () => markResearchOrigin(RESEARCH_ROUTE);
-    window.addEventListener("pagehide", mark);
+    const mark = () => markResearchOrigin(hubRouteRef.current);
+    window.addEventListener("pagehide", mark);          // full-reload hand-offs (navigateToTicker / chartBridge)
     return () => {
       window.removeEventListener("pagehide", mark);
-      mark();
+      // Hash-navigation hand-offs (pattern/fib/gap seeds → Charts): the new hash
+      // is already in place here. Only Charts gets the chip; leaving for any
+      // other page must not arm it.
+      let h = "";
+      try { h = window.location.hash; } catch {}
+      if (h === "" || h === "#" || h === "#/" || h.startsWith("#/?")) mark();
     };
   }, []);
 
@@ -182,13 +197,15 @@ export default function Research({ initialKeys, initialVerb, pageTestId }: Resea
     const target = restoreScrollRef.current;
     if (!target) return;
     let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const tick = () => {
       const el = bodyRef.current;
       if (el) el.scrollTop = target;
-      if (++tries < 12 && el && Math.abs(el.scrollTop - target) > 2) setTimeout(tick, 250);
+      if (++tries < 12 && el && Math.abs(el.scrollTop - target) > 2) timer = setTimeout(tick, 250);
+      else restoreScrollRef.current = 0;               // restored once; later add/remove must not yank the scroll
     };
-    const id = setTimeout(tick, 50);
-    return () => clearTimeout(id);
+    timer = setTimeout(tick, 50);
+    return () => { if (timer) clearTimeout(timer); };
   }, [selected.length]);
 
   const toggleEntry = useCallback((key: string) => {
@@ -311,7 +328,7 @@ export default function Research({ initialKeys, initialVerb, pageTestId }: Resea
         </div>
 
         {/* Body */}
-        <div ref={bodyRef} className="flex-1 overflow-auto" data-testid="research-body">
+        <div ref={bodyRef} className="flex-1 overflow-auto" data-testid="research-body" onScroll={(e) => { scrollTopRef.current = (e.currentTarget as HTMLDivElement).scrollTop; }}>
           {selectedInOrder.length === 0 ? (
             <div className="flex items-center justify-center h-full text-sm text-muted-foreground">
               Pick screeners and optimizers above to add them.

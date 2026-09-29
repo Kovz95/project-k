@@ -115,6 +115,7 @@ function parseOscConfig(family: string, cfg: any): ScreenSpec | null {
   return null;
 }
 const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
 const EWO_NO_RENDERER_TITLE = "EWO has no Charts renderer — run Screen this config (or Evaluate) first to plot its dated entries";
 const canPlotTicker = (t: string) => !!t && !t.includes("/") && !t.startsWith("BASKET:");
@@ -275,6 +276,10 @@ export default function Oscillators() {
   const [evalSide, setEvalSide] = useState("long");
   // Persisted like every sibling optimizer (`<page>:evalResult`) so the result survives navigation.
   const [evalResult, setEvalResult] = usePersistedState<any>("osc:evalResult", null);
+  // Plot-freshness guard: the plot-input key captured when the last Evaluate
+  // STARTED (null after a persisted restore → Plot disabled until re-run).
+  const [evalRanKey, setEvalRanKey] = useState<string | null>(null);
+  const evalPlotKeyRef = useRef<string>("");
   /** Why the last Evaluate produced nothing (bad ticker / no data) — was a silent no-op. */
   const [evalNote, setEvalNote] = useState<string | null>(null);
   const [evalPriceContext, setEvalPriceContext] = useState<any>(null);
@@ -592,7 +597,8 @@ export default function Oscillators() {
 
         await Promise.all(tasks);
         setResults([...accumulated]);
-        persistResults(accumulated);
+        // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
+        if (!screen) persistResults(accumulated);
         if (screen) setScreenFiring(new Map(firingMap));
         pool.terminate();
         workerPoolRef.current = null;
@@ -723,7 +729,8 @@ export default function Oscillators() {
 
         await Promise.all(tasks);
         setResults([...accumulated]);
-        persistResults(accumulated);
+        // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
+        if (!screen) persistResults(accumulated);
         if (screen) setScreenFiring(new Map(firingMap));
         pool.terminate();
         workerPoolRef.current = null;
@@ -940,7 +947,8 @@ export default function Oscillators() {
       }
     }
     setResults(accumulated);
-    persistResults(accumulated);
+    // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
+    if (!screen) persistResults(accumulated);
     if (screen) setScreenFiring(new Map(firingMap));
     setIsRunning(false);
   }, [
@@ -952,7 +960,8 @@ export default function Oscillators() {
 
   // ── Research → Charts / Screen hand-offs ──
   const stochIndicator = useCallback((kLen: number, sk: number, sd: number): HandoffIndicator => ({
-    kind: "builtin", key: "stochastic", params: { kPeriod: kLen, dPeriod: sd, smoothK: sk }, freq: handoffFreq(frequency as string),
+    // Registry slow stochastic = the same H/L %K → SMA(sk) → SMA(sd) the sweep uses (the built-in "stochastic" is close-only, unsmoothed).
+    kind: "registry", id: "slowstoch", params: { kPeriod: kLen, dPeriod: sd, slowing: sk }, freq: handoffFreq(frequency as string),
   }), [frequency]);
 
   /** Plot a row's best config: Stoch → built-in stochastic (+ entries when screened); EWO → entries only (needs Screen data). */
@@ -990,8 +999,14 @@ export default function Oscillators() {
     return canPlotTicker(t) ? t : "";
   }, [mode, selectedTicker, filteredAllTickers]);
 
+  const evalPlotKey = useMemo(
+    () => JSON.stringify([evalPlotTicker, evalSide, subMode, stochK, stochSmoothK, stochSmoothD, stochOS, stochOB, stochSignalMode, ewoFast, ewoSlow, ewoThreshPct, frequency]),
+    [evalPlotTicker, evalSide, subMode, stochK, stochSmoothK, stochSmoothD, stochOS, stochOB, stochSignalMode, ewoFast, ewoSlow, ewoThreshPct, frequency]);
+  evalPlotKeyRef.current = evalPlotKey;
+  const evalPlotStale = evalRanKey !== evalPlotKey;
+
   const plotEvalOnCharts = useCallback(() => {
-    if (!evalResult || !evalPlotTicker) return;
+    if (!evalResult || !evalPlotTicker || evalPlotStale) return;
     const dir: "up" | "down" = evalSide === "long" ? "up" : "down";
     const signals = ((evalResult.signals ?? []) as Array<{ date?: string }>)
       .filter((s) => typeof s.date === "string" && s.date)
@@ -1008,11 +1023,13 @@ export default function Oscillators() {
       if (signals.length === 0) return;
       sendConfigToCharts({ ticker: evalPlotTicker, label: `EWO(${ewoFast},${ewoSlow}) thr ${ewoThreshPct}%`, source: "research:oscillators", indicators: [], signals });
     }
-  }, [evalResult, evalPlotTicker, evalSide, subMode, stochK, stochSmoothK, stochSmoothD, stochOS, stochOB, stochSignalMode, ewoFast, ewoSlow, ewoThreshPct, stochIndicator]);
+  }, [evalResult, evalPlotTicker, evalPlotStale, evalSide, subMode, stochK, stochSmoothK, stochSmoothD, stochOS, stochOB, stochSignalMode, ewoFast, ewoSlow, ewoThreshPct, stochIndicator]);
 
   const runEvaluate = useCallback(async () => {
     setIsEvaluating(true);
     setEvalResult(null);
+    setEvalRanKey(null);
+    const startKey = evalPlotKeyRef.current;
     setEvalPriceContext(null);
     setEvalNote(null);
     try {
@@ -1103,6 +1120,7 @@ export default function Oscillators() {
       signalIndices.sort((a, b) => a - b);
       const result = hr(closes, datesArr, signalIndices, evalSide, targetReturn, minHold, null, "3M");
       setEvalResult(result);
+      setEvalRanKey(startKey);
       setEvalPriceContext({
         prices: closes,
         highs,
@@ -1164,7 +1182,9 @@ export default function Oscillators() {
       evalResult,
       evalSide,
     }),
-    [selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, evalResult, evalSide]
+    // `results` stays in the deps so a completed run changes the serialize identity and gets pushed to the workspace (the payload itself is the slim snapshot).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, results, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, evalResult, evalSide]
   );
 
   const applyInputs = useCallback((saved: any) => {
@@ -1185,13 +1205,14 @@ export default function Oscillators() {
     }
     if (["single", "universe", "pair", "pairCombo", "basket"].includes(saved.mode)) setMode(saved.mode);
     if (saved.pairCombo) pairComboPicker.hydrate(saved.pairCombo);
-    if (Array.isArray(saved.results)) setResults(saved.results);
+    // A stale empty array (captured mid-run) must not erase rows restored from localStorage.
+    if (Array.isArray(saved.results) && saved.results.length > 0) setResults(saved.results);
     if (saved.expandedTicker !== undefined) setExpandedTicker(saved.expandedTicker);
     if (saved.sortBy) setSortBy(saved.sortBy);
     if (saved.pairTickerA) setPairTickerA(saved.pairTickerA);
     if (saved.pairTickerB) setPairTickerB(saved.pairTickerB);
     if (Array.isArray(saved.basketTickers)) setBasketTickers(saved.basketTickers.filter((s: any) => typeof s === "string"));
-    if (saved.evalResult !== undefined) setEvalResult(saved.evalResult);
+    if (saved.evalResult !== undefined) { setEvalResult(saved.evalResult); setEvalRanKey(null); }
     if (saved.evalSide === "long" || saved.evalSide === "short") setEvalSide(saved.evalSide);
   }, []);
 
@@ -1569,9 +1590,9 @@ export default function Oscillators() {
                 <button
                   type="button"
                   data-testid="plot-on-charts-eval"
-                  disabled={!evalPlotTicker || (subMode === "ewo" && !(evalResult.signals?.length > 0))}
+                  disabled={!evalPlotTicker || (subMode === "ewo" && !(evalResult.signals?.length > 0)) || evalPlotStale}
                   onClick={plotEvalOnCharts}
-                  title={!evalPlotTicker ? "Plot needs a single ticker (pairs have no Charts hand-off)" : subMode === "ewo" && !(evalResult.signals?.length > 0) ? EWO_NO_RENDERER_TITLE : PLOT_TITLE}
+                  title={!evalPlotTicker ? "Plot needs a single ticker (pairs have no Charts hand-off)" : evalPlotStale ? EVAL_STALE_TITLE : subMode === "ewo" && !(evalResult.signals?.length > 0) ? EWO_NO_RENDERER_TITLE : PLOT_TITLE}
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
                   <LineChart className="w-3 h-3" /> {subMode === "ewo" ? "Plot entries on Charts" : "Plot on Charts"}

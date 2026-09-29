@@ -67,6 +67,15 @@ import {
 } from "@/lib/forwardReturns";
 import { weeklyDownsample, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { sliceDateRange } from "@/lib/datePresets";
+
+/** [start, end] positions of the sorted `dates` inside the range (end < start when none).
+ *  sliceDateRange returns parallel arrays, not bounds — passing a bare string[] made every pair run empty. */
+function dateRangeBounds(dates: string[], range: any): { start: number; end: number } {
+  const kept = sliceDateRange({ dates }, range).dates;
+  if (!kept.length) return { start: 0, end: -1 };
+  const start = dates.indexOf(kept[0]);
+  return { start, end: start + kept.length - 1 };
+}
 import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import "@/lib/globalUniverse";
@@ -132,6 +141,7 @@ const BEAR_CATEGORIES = ["death_cross", "price_below", "combo_bear", "slope_down
 
 const miniBtnCls = "inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px] font-mono hover:bg-muted/50 disabled:opacity-40 disabled:cursor-not-allowed";
 const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
+const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
 const NOT_PLOTTABLE_TITLE = "Only single symbols can carry indicators to Charts (not pairs or combined baskets)";
 
@@ -493,6 +503,10 @@ export default function MACrossoverOptimizer() {
   const [viewMode, setViewMode] = useState("optimize");
   const [evalSide, setEvalSide] = useState<"long" | "short">("long");
   const [evalResult, setEvalResult] = usePersistedState<any>("ma:evalResult", null);
+  // Plot-freshness guard: the plot-input key captured when the last Evaluate
+  // STARTED (null after a persisted restore → Plot disabled until re-run).
+  const [evalRanKey, setEvalRanKey] = useState<string | null>(null);
+  const evalPlotKeyRef = useRef<string>("");
   const [evalPriceContext, setEvalPriceContext] = useState<any>(null);
   const [evaluating, setEvaluating] = useState(false);
   const [evalFastPeriod, setEvalFastPeriod] = useState(50);
@@ -628,8 +642,8 @@ export default function MACrossoverOptimizer() {
           const present: number[] = [];
           for (let a = 0; a < dates.length; a++) if (ratioMap.has(a)) present.push(a);
           const presentDates = present.map((a) => dates[a]);
-          const slice = sliceDateRange(presentDates, dateRange);
-          const kept = slice ? present.slice((slice as any).start, (slice as any).end + 1) : [];
+          const slice = dateRangeBounds(presentDates, dateRange);
+          const kept = slice ? present.slice(slice.start, slice.end + 1) : [];
           if (kept.length < 252) return;
           closes = kept.map((a) => ratioMap.get(a) as number);
           priceDates = kept.map((a) => dates[a]);
@@ -853,6 +867,8 @@ export default function MACrossoverOptimizer() {
   const runEvaluate = useCallback(async () => {
     setEvaluating(true);
     setEvalResult(null);
+    setEvalRanKey(null);
+    const startKey = evalPlotKeyRef.current;
     setEvalPriceContext(null);
     try {
       const dates = await getDates();
@@ -872,9 +888,9 @@ export default function MACrossoverOptimizer() {
           return;
         }
         const ratioDates = ratio.indices.map((z) => dates[z] ?? "");
-        const slice = sliceDateRange(ratioDates, dateRange);
-        const keptIdx = slice ? ratio.indices.slice((slice as any).start, (slice as any).end + 1) : [];
-        const keptPrices = slice ? ratio.prices.slice((slice as any).start, (slice as any).end + 1) : [];
+        const slice = dateRangeBounds(ratioDates, dateRange);
+        const keptIdx = slice ? ratio.indices.slice(slice.start, slice.end + 1) : [];
+        const keptPrices = slice ? ratio.prices.slice(slice.start, slice.end + 1) : [];
         if (keptIdx.length < 252) {
           setEvaluating(false);
           return;
@@ -1185,6 +1201,7 @@ export default function MACrossoverOptimizer() {
         "3M"
       );
       setEvalResult(result);
+      setEvalRanKey(startKey);
       setEvalPriceContext({
         prices: workClose,
         highs: workHigh,
@@ -1300,8 +1317,8 @@ export default function MACrossoverOptimizer() {
           const present: number[] = [];
           for (let z = 0; z < dates.length; z++) if (ratioMap.has(z)) present.push(z);
           const presentDates = present.map((z) => dates[z] ?? "");
-          const slice = sliceDateRange(presentDates, dateRange);
-          const kept = slice ? present.slice((slice as any).start, (slice as any).end + 1) : [];
+          const slice = dateRangeBounds(presentDates, dateRange);
+          const kept = slice ? present.slice(slice.start, slice.end + 1) : [];
           if (kept.length < 252) {
             return;
           }
@@ -1785,8 +1802,11 @@ export default function MACrossoverOptimizer() {
 
   const evalConfig = { signalType, maType, slowMaType: evalSlowMaType, fastPeriod: evalFastPeriod, slowPeriod: evalSlowPeriod, legA, legB };
   const evalPlotTicker = mode === "single" ? selectedTicker : mode === "basket" && basketMode === "stocks" ? basketTickers[0] ?? "" : "";
-  const evalPlotOk = !!evalResult && plottableTicker(evalPlotTicker) && maCrossHandoff(evalConfig, handoffCtx).indicators.length > 0;
-  const evalPlotTitle = !evalResult ? "Run Evaluate first" : rowPlotTitle(evalPlotTicker, evalConfig);
+  const evalPlotKey = JSON.stringify([evalPlotTicker, evalConfig, handoffCtx, evalSide, setupLabel]);
+  evalPlotKeyRef.current = evalPlotKey;
+  const evalPlotStale = evalRanKey !== evalPlotKey;
+  const evalPlotOk = !!evalResult && !evalPlotStale && plottableTicker(evalPlotTicker) && maCrossHandoff(evalConfig, handoffCtx).indicators.length > 0;
+  const evalPlotTitle = !evalResult ? "Run Evaluate first" : evalPlotStale ? EVAL_STALE_TITLE : rowPlotTitle(evalPlotTicker, evalConfig);
 
   const crossoverComboCount = (() => {
     let n = 0;
@@ -2112,7 +2132,7 @@ export default function MACrossoverOptimizer() {
                   disabled={!evalPlotOk || evaluating}
                   title={evalPlotTitle}
                   onClick={() =>
-                    plotConfig(
+                    !evalPlotStale && plotConfig(
                       evalPlotTicker,
                       evalConfig,
                       ((evalResult?.signals ?? []) as Array<{ date: string }>)
