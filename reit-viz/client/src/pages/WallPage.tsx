@@ -73,7 +73,10 @@ export default function WallPage() {
   useEffect(() => { setScanFilter(null); }, [wallId]);
   const viewSize = wall ? wallPageSize(wall) : 8;
   const pageCount = scanFilter ? Math.max(1, Math.ceil(scanFilter.length / viewSize)) : wallPages;
-  const pageTickers = useMemo(() => {
+  // targetTickers = what this page SHOULD show; pageTickers (below) = what is
+  // on screen. A page flip loads the new page's data first and then swaps
+  // every tile in one commit — tiles never blank and pop in one by one.
+  const targetTickers = useMemo(() => {
     if (!wall) return [];
     if (scanFilter) return scanFilter.slice(page * viewSize, (page + 1) * viewSize);
     return wallPageTickers(wall, allTickers, page);
@@ -84,9 +87,6 @@ export default function WallPage() {
   // their synced range. Esc or a second double-click restores the grid.
   const [expandedPane, setExpandedPane] = useState<number | null>(null);
   useEffect(() => { setExpandedPane(null); }, [wallId, page]);
-  useEffect(() => {
-    if (expandedPane !== null && !pageTickers[expandedPane - 1]) setExpandedPane(null);
-  }, [expandedPane, pageTickers]);
 
   // ── per-tile menu (⋯): open in Charts / remove from wall / clear slot ──
   const [tileMenu, setTileMenu] = useState<{ paneId: number; ticker: string; x: number; y: number } | null>(null);
@@ -157,22 +157,29 @@ export default function WallPage() {
   // Per-ticker overrides (a name without FFO shows P/AFFO, …) — part of the
   // effect key so changing one re-loads just this page's tiles.
   const overridesKey = wall?.tileOverrides
-    ? pageTickers.filter(Boolean).map((tk) => { const o = wall.tileOverrides![tk as string]; return o ? `${tk}=${(o.metrics ?? []).join("+")}${o.overlayClose == null ? "" : o.overlayClose ? "+c" : "-c"}` : ""; }).filter(Boolean).join(",")
+    ? targetTickers.filter(Boolean).map((tk) => { const o = wall.tileOverrides![tk as string]; return o ? `${tk}=${(o.metrics ?? []).join("+")}${o.overlayClose == null ? "" : o.overlayClose ? "+c" : "-c"}` : ""; }).filter(Boolean).join(",")
     : "";
   const metricsKey = metrics.join("|") + (overlayClose ? "|close" : "") + "#" + overridesKey;
-  const [tiles, setTiles] = useState<Record<string, TileData>>({});
+  const [shown, setShown] = useState<{ tickers: (string | null)[]; tiles: Record<string, TileData> }>({ tickers: [], tiles: {} });
+  const pageTickers = shown.tickers;
+  const tiles = shown.tiles;
+  useEffect(() => {
+    if (expandedPane !== null && !pageTickers[expandedPane - 1]) setExpandedPane(null);
+  }, [expandedPane, pageTickers]);
   useEffect(() => {
     let alive = true;
-    setTiles({});
-    const list = pageTickers.filter((t): t is string => !!t);
+    const target = targetTickers;
+    const list = target.filter((t): t is string => !!t);
     const wallNow = wall;
+    const next: Record<string, TileData> = {};
     // Warm the global date axis BEFORE any tile mounts. ChartPane builds its
     // invisible spacer series from getDates(); the slim route answers faster
     // than that fetch, and a pane that fits its data before the spacer exists
     // broadcasts a range on the wrong axis through the sync (range ended up
     // 130 bars past the last date). The full loader never hit this because
     // getMetricSeries awaits getDates() itself.
-    list.forEach(async (tk, i) => {
+    void Promise.all(list.map(async (tk) => {
+      const i = target.indexOf(tk);
       await getDates();
       const out: PlottedSeries[] = [];
       let last: number | undefined;
@@ -199,12 +206,11 @@ export default function WallPage() {
           error = e?.message ?? String(e);
         }
       }));
-      if (!alive) return;
-      setTiles((prev) => ({ ...prev, [tk]: { series: out, last, error, metric: eff.metrics[0], overridden: eff.overridden } }));
-    });
+      next[tk] = { series: out, last, error, metric: eff.metrics[0], overridden: eff.overridden };
+    })).then(() => { if (alive) setShown({ tickers: target, tiles: next }); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageTickers.join(","), metricsKey, dataKey]);
+  }, [targetTickers.join(","), metricsKey, dataKey]);
 
   // ── indicators: the canonical IndicatorsPanel, scoped to this page's tiles ──
   // Single-pane edits become that ticker's override; "apply to all" becomes
@@ -287,7 +293,10 @@ export default function WallPage() {
     };
     step();
     return () => { cancelAnimationFrame(raf); if (timer) clearTimeout(timer); };
-  }, [pageTickers.join(","), gridRows]);
+    // First mount only: later page flips REUSE the mounted charts (slot-keyed
+    // tiles), so re-staggering would unmount them and flash empty rows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gridRows, pageTickers.length > 0]);
 
   // ── chart config + intra-window axis sync ──
   const [gridProminence] = useGridProminence();
@@ -337,6 +346,20 @@ export default function WallPage() {
     const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     return { from: iso(f), to: last.slice(0, 10) };
   };
+  // Page-wide window, applied synchronously (same task as the tiles' setData,
+  // so the next frame paints the final range — no intermediate jumps).
+  const applyPageWindow = (): boolean => {
+    if (syncingRef.current) return false;
+    const entries = [...chartsRef.current.entries()];
+    const win = periodWindow(rangeRef.current, entries.map(([id]) => id));
+    if (!win) return false;
+    syncingRef.current = true;
+    try { for (const [, c] of entries) { try { c.timeScale().setVisibleRange({ from: win.from as any, to: win.to as any }); } catch {} } }
+    finally { syncingRef.current = false; }
+    return true;
+  };
+  const applyPageWindowRef = useRef(applyPageWindow);
+  applyPageWindowRef.current = applyPageWindow;
   const scheduleCoordinatedSync = useCallback(() => {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     syncTimerRef.current = setTimeout(() => {
@@ -428,7 +451,7 @@ export default function WallPage() {
   const onSeriesMapUpdate = useCallback((paneId: number, map: Map<string, ISeriesApi<any>>) => {
     paneSeriesRef.current.set(paneId, new Map(map));
     (window as any).__wallSeries = paneSeriesRef.current; // probe hook
-    if (sync) scheduleCoordinatedSync();
+    if (sync) { applyPageWindowRef.current(); scheduleCoordinatedSync(); }
   }, [sync, scheduleCoordinatedSync]);
 
   // ── paging + keyboard ──
@@ -634,7 +657,7 @@ export default function WallPage() {
           const t = tiles[tk];
           return (
             <div
-              key={`${i}:${tk}`}
+              key={`tile:${i}`}
               className={`relative flex flex-col min-w-0 min-h-0 overflow-hidden border ${hlTicker === tk ? "border-amber-400 ring-1 ring-amber-400/60" : "border-border/30"} ${hiddenByExpand ? "hidden" : ""}`}
               style={isExpanded ? { gridColumn: "1 / -1", gridRow: "1 / -1" } : undefined}
               data-testid={`wall-tile-${paneId}`}
@@ -711,7 +734,7 @@ export default function WallPage() {
                     setTileIndicators(paneId, { ...ind, hiddenSubCharts: nextHidden.length ? nextHidden : undefined });
                   }}
                   onReorderSubChart={(order) => setTileIndicators(paneId, { ...(indicatorsMap[paneId] ?? {}), subPaneOrder: order })}
-                  timeRange={rangeView}
+                  timeRange={sync ? "host" : rangeView}
                   minBarSpacing={TILE_MIN_BAR_SPACING}
                   activeTool="none"
                   drawColor="#f59e0b"

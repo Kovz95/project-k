@@ -4871,6 +4871,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !chartReady) return;
+    // "host": the host owns the visible range (Chart Wall applies one window
+    // to every synced tile) — a per-pane fit here would flash between them.
+    if (timeRange === "host") return;
 
     const now = new Date();
     let from: Date | null = null;
