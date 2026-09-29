@@ -13,7 +13,7 @@ import {
 } from "lightweight-charts";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { makeSplitViewPreserver } from "@/lib/chartView";
-import { Download, RefreshCw, Info, SortAsc, SortDesc, Megaphone, FlaskConical, Tag, EyeOff, Maximize2, Minimize2 } from "lucide-react";
+import { Download, RefreshCw, Info, SortAsc, SortDesc, Megaphone, FlaskConical, Tag, EyeOff, Maximize2, Minimize2, ExternalLink, CopyPlus, X, Plus } from "lucide-react";
 import { VerticalLinePrimitive } from "@/lib/verticalLinePrimitive";
 import { setSeriesAxisLabels } from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
@@ -637,11 +637,13 @@ function CompositionBar({ multShare, estShare, multSign, estSign }: CompositionB
  *  `ticker` carries the canonical "BASKET:<id>" value). */
 export interface TickerOption { ticker: string; name?: string; label?: string }
 
-export function TickerSearchSelect({ options, value, valueLabel, onChange }: {
+export function TickerSearchSelect({ options, value, valueLabel, onChange, testId = "attr-ticker", widthClass = "w-60" }: {
   options: TickerOption[];
   value: string;
   valueLabel?: string;
   onChange: (t: string) => void;
+  testId?: string;
+  widthClass?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -688,7 +690,7 @@ export function TickerSearchSelect({ options, value, valueLabel, onChange }: {
     return { value: `${a.value}/${b.value}`, label: `${a.label}/${b.label}` };
   }, [q, resolveLeg]);
   return (
-    <div className="relative" data-testid="attr-ticker-select">
+    <div className="relative" data-testid={`${testId}-select`}>
       <input
         value={open ? q : (valueLabel ?? value)}
         placeholder="Ticker, pair, or basket…"
@@ -697,8 +699,8 @@ export function TickerSearchSelect({ options, value, valueLabel, onChange }: {
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onChange={e => setQ(e.target.value)}
         onKeyDown={e => { if (e.key === "Enter" && pairQ) { onChange(pairQ.value); setOpen(false); (e.target as HTMLInputElement).blur(); } }}
-        className="w-60 px-2 py-1 text-[11px] bg-input border border-border rounded outline-none focus:border-primary"
-        data-testid="attr-ticker-input"
+        className={`${widthClass} px-2 py-1 text-[11px] bg-input border border-border rounded outline-none focus:border-primary`}
+        data-testid={`${testId}-input`}
       />
       {open && (
         <div className="absolute z-30 mt-1 w-80 max-h-72 overflow-y-auto bg-popover border border-border rounded shadow-lg">
@@ -728,6 +730,36 @@ export function TickerSearchSelect({ options, value, valueLabel, onChange }: {
       )}
     </div>
   );
+}
+
+// ── Derived view (shared by Single mode and every Side-by-Side column) ───────
+// Weekly/monthly: sample the aligned data to one point per ISO week / month
+// (identity survives pointwise) and convert the calendar window from trading
+// days to bars; the Rolling number then means BARS of that frequency.
+type AttrFreq = "daily" | "weekly" | "monthly";
+function deriveAttributionView(aligned: AlignedData | null, freq: AttrFreq, windowDays: number, rollingDays: number) {
+  const alignedView = aligned && freq !== "daily" ? resampleAlignedWeekly(aligned, freq) : aligned;
+  const effWindowDays = freq !== "daily" && windowDays > 0
+    ? Math.max(2, Math.round(windowDays / (freq === "monthly" ? 21 : 5)))
+    : windowDays;
+  if (!alignedView) return { alignedView, effWindowDays, cumPath: [] as CumPoint[], rollingPath: [] as RollingPoint[], summary: null as AttributionSummary | null };
+  const start = getStartIndex(alignedView.dates, effWindowDays);
+  const cumPath = buildCumulativePath(alignedView, start);
+  const rollingPath = buildRollingPath(alignedView, start, rollingDays);
+  let summary: AttributionSummary | null = null;
+  if (cumPath.length) {
+    const last = cumPath[cumPath.length - 1];
+    const sumAbs = Math.abs(last.mult) + Math.abs(last.est);
+    summary = {
+      total: last.total, mult: last.mult, est: last.est,
+      multShare: sumAbs > 0 ? Math.abs(last.mult) / sumAbs : 0,
+      estShare: sumAbs > 0 ? Math.abs(last.est) / sumAbs : 0,
+      totalSimple: (alignedView.close[alignedView.close.length - 1] / alignedView.close[start] - 1) * 100,
+      startDate: cumPath[0].date,
+      endDate: last.date,
+    };
+  }
+  return { alignedView, effWindowDays, cumPath, rollingPath, summary };
 }
 
 // ── Single Ticker Panel ───────────────────────────────────────────────────────
@@ -936,6 +968,235 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
   );
 }
 
+// ── Side-by-Side runs ─────────────────────────────────────────────────────────
+// 2–3 independent attribution runs in one tab: each column has its OWN
+// symbol, basis, estimate period, window, frequency and rolling window, so
+// "same name, FFO vs AFFO", "FY1 vs FY2", "1Y vs 3Y" or "O vs NNN on different
+// windows" read side by side instead of across browser tabs. A comparison
+// table on top lines the headline numbers up.
+
+export interface AttrRunConfig {
+  id: string;
+  ticker: string;
+  basisMode: BasisMode;
+  basisPeriod: BasisPeriod;
+  windowDays: number;
+  rollingDays: number;
+  freq: AttrFreq;
+}
+const RUN_LETTERS = ["A", "B", "C"];
+const RUN_COLORS = ["#38bdf8", "#f472b6", "#a78bfa"];
+export const MAX_RUNS = 3;
+
+export function newRunId(): string { return `r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`; }
+
+export function sanitizeRuns(raw: unknown): AttrRunConfig[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, MAX_RUNS).filter((r: any) => r && typeof r.ticker === "string").map((r: any) => ({
+    id: typeof r.id === "string" ? r.id : newRunId(),
+    ticker: r.ticker,
+    basisMode: (["auto", ...BASIS_FAMILIES] as string[]).includes(r.basisMode) ? r.basisMode : "auto",
+    basisPeriod: (BASIS_PERIODS as readonly string[]).includes(r.basisPeriod) ? r.basisPeriod : "FY2",
+    windowDays: Number.isFinite(r.windowDays) ? r.windowDays : 252,
+    rollingDays: Number.isFinite(r.rollingDays) && r.rollingDays >= 2 ? r.rollingDays : 21,
+    freq: r.freq === "weekly" || r.freq === "monthly" ? r.freq : "daily",
+  }));
+}
+
+const windowLabel = (d: number) => WINDOW_OPTIONS.find(o => o.days === d)?.label ?? `${d}d`;
+
+type RunResult = { loading: boolean; resolvedBasis: BasisFamily; view: ReturnType<typeof deriveAttributionView> };
+
+function useRun(cfg: AttrRunConfig, resolveBasket: (id: string) => any): RunResult {
+  const [aligned, setAligned] = useState<AlignedData | null>(null);
+  const [resolvedBasis, setResolvedBasis] = useState<BasisFamily>("FFO");
+  const [loading, setLoading] = useState(false);
+  const resolveRef = useRef(resolveBasket);
+  resolveRef.current = resolveBasket;
+  useEffect(() => {
+    if (!cfg.ticker) { setAligned(null); return; }
+    let alive = true;
+    setLoading(true);
+    loadBasisAlignedAny(cfg.ticker, cfg.basisMode, cfg.basisPeriod, undefined, (id) => resolveRef.current(id))
+      .then(res => { if (!alive) return; setAligned(res?.aligned ?? null); if (res) setResolvedBasis(res.basis); })
+      .catch(() => { if (alive) setAligned(null); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [cfg.ticker, cfg.basisMode, cfg.basisPeriod]);
+  const view = useMemo(() => deriveAttributionView(aligned, cfg.freq, cfg.windowDays, cfg.rollingDays), [aligned, cfg.freq, cfg.windowDays, cfg.rollingDays]);
+  return { loading, resolvedBasis, view };
+}
+
+const selCls = "h-6 px-1 bg-background border border-border rounded text-[10px]";
+
+function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, canRemove, canDuplicate, tickerOptions, displaySymbol, resolveBasket, showAxisLabels, onResult }: {
+  idx: number; cfg: AttrRunConfig; onChange: (c: AttrRunConfig) => void; onRemove: () => void; onDuplicate: () => void; onOpenSingle: () => void;
+  canRemove: boolean; canDuplicate: boolean; tickerOptions: TickerOption[]; displaySymbol: (s: string) => string;
+  resolveBasket: (id: string) => any; showAxisLabels: boolean; onResult: (id: string, r: RunResult) => void;
+}) {
+  const run = useRun(cfg, resolveBasket);
+  useEffect(() => { onResult(cfg.id, run); }, [run.loading, run.resolvedBasis, run.view]); // eslint-disable-line react-hooks/exhaustive-deps
+  const syncRef = useRef<ChartSyncGroup | null>(null);
+  if (!syncRef.current) syncRef.current = createChartSyncGroup();
+  const { cumPath, rollingPath, summary } = run.view;
+  const spacerTimes = useMemo(() => {
+    const seen = new Set<string>();
+    for (const p of cumPath) seen.add(p.date.slice(0, 10));
+    for (const p of rollingPath) seen.add(p.date.slice(0, 10));
+    return Array.from(seen).sort();
+  }, [cumPath, rollingPath]);
+  const set = (p: Partial<AttrRunConfig>) => onChange({ ...cfg, ...p });
+  const letter = RUN_LETTERS[idx];
+  const label = displaySymbol(cfg.ticker);
+  const unit = cfg.freq === "weekly" ? "w" : cfg.freq === "monthly" ? "mo" : "d";
+  return (
+    <div className="min-w-0 flex flex-col border-r border-border last:border-r-0" data-testid={`attr-run-${letter}`}>
+      <div className="px-2 py-1.5 border-b border-border bg-muted/20 space-y-1.5">
+        <div className="flex items-center gap-1.5">
+          <span className="w-5 h-5 rounded flex items-center justify-center text-[11px] font-bold text-black shrink-0" style={{ background: RUN_COLORS[idx] }}>{letter}</span>
+          <TickerSearchSelect options={tickerOptions} value={cfg.ticker} valueLabel={label} onChange={(t) => set({ ticker: t })} testId={`attr-run-${letter}-ticker`} widthClass="w-44" />
+          <span className="flex-1" />
+          <button className="p-1 text-muted-foreground hover:text-foreground" onClick={onOpenSingle} title="Open this run in Single Ticker (full charts, Backtest, Indicators)" data-testid={`attr-run-${letter}-open`}><ExternalLink className="w-3 h-3" /></button>
+          {canDuplicate && <button className="p-1 text-muted-foreground hover:text-foreground" onClick={onDuplicate} title="Duplicate this run into a new column" data-testid={`attr-run-${letter}-dup`}><CopyPlus className="w-3 h-3" /></button>}
+          {canRemove && <button className="p-1 text-muted-foreground hover:text-destructive" onClick={onRemove} title="Remove this run" data-testid={`attr-run-${letter}-remove`}><X className="w-3 h-3" /></button>}
+        </div>
+        <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
+          <select className={selCls} value={cfg.basisMode} onChange={e => set({ basisMode: e.target.value as BasisMode })} title="Basis" data-testid={`attr-run-${letter}-basis`}>
+            {(["auto", ...BASIS_FAMILIES] as BasisMode[]).map(b => <option key={b} value={b}>{b === "auto" ? "Auto basis" : b}</option>)}
+          </select>
+          <select className={selCls} value={cfg.basisPeriod} onChange={e => set({ basisPeriod: e.target.value as BasisPeriod })} title="Estimate period" data-testid={`attr-run-${letter}-period`}>
+            {BASIS_PERIODS.map(p => <option key={p} value={p}>{p}</option>)}
+          </select>
+          <select className={selCls} value={String(cfg.windowDays)} onChange={e => set({ windowDays: Number(e.target.value) })} title="Window" data-testid={`attr-run-${letter}-window`}>
+            {!WINDOW_OPTIONS.some(o => o.days === cfg.windowDays) && <option value={String(cfg.windowDays)}>{cfg.windowDays}d</option>}
+            {WINDOW_OPTIONS.map(o => <option key={o.label} value={String(o.days)}>{o.label}</option>)}
+          </select>
+          <select className={selCls} value={cfg.freq} onChange={e => set({ freq: e.target.value as AttrFreq })} title="Frequency" data-testid={`attr-run-${letter}-freq`}>
+            <option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option>
+          </select>
+          <span>roll</span>
+          <select className={selCls} value={String(cfg.rollingDays)} onChange={e => set({ rollingDays: Number(e.target.value) })} title={`Rolling window (${unit})`} data-testid={`attr-run-${letter}-rolling`}>
+            {!ROLLING_OPTIONS.some(o => o.days === cfg.rollingDays) && <option value={String(cfg.rollingDays)}>{cfg.rollingDays}{unit}</option>}
+            {ROLLING_OPTIONS.map(o => <option key={o.label} value={String(o.days)}>{o.days}{unit}</option>)}
+          </select>
+        </div>
+      </div>
+      <div className="px-2 py-1.5 border-b border-border min-h-[64px]" data-testid={`attr-run-${letter}-summary`}>
+        {run.loading ? (
+          <div className="flex items-center gap-2 text-muted-foreground"><RefreshCw className="w-3 h-3 animate-spin" /> Loading {label}…</div>
+        ) : !summary ? (
+          <div className="text-muted-foreground">{cfg.ticker ? `No data for ${label}${run.resolvedBasis === "EPS" ? "" : " — try another basis"}` : "Pick a ticker, pair or basket"}</div>
+        ) : (
+          <div className="space-y-1">
+            <div className="text-[10px] text-muted-foreground">{getBasisDef(run.resolvedBasis, cfg.basisPeriod).label} · {summary.startDate} → {summary.endDate}</div>
+            <div className="grid grid-cols-3 gap-2">
+              <div><div className="text-[9px] uppercase text-muted-foreground">Total</div><div className={`text-sm font-bold ${colorForValue(summary.totalSimple)}`}>{fmtPct(summary.totalSimple)}</div></div>
+              <div><div className="text-[9px] uppercase text-muted-foreground">Multiple</div><div className={`text-sm font-bold ${colorForValue(summary.mult)}`}>{fmtPct(summary.mult)}</div><div className="text-[9px] text-muted-foreground">{fmtShare(summary.multShare)} of move</div></div>
+              <div><div className="text-[9px] uppercase text-muted-foreground">Estimates</div><div className={`text-sm font-bold ${colorForValue(summary.est)}`}>{fmtPct(summary.est)}</div><div className="text-[9px] text-muted-foreground">{fmtShare(summary.estShare)} of move</div></div>
+            </div>
+            <CompositionBar multShare={summary.multShare} estShare={summary.estShare} multSign={Math.sign(summary.mult)} estSign={Math.sign(summary.est)} />
+          </div>
+        )}
+      </div>
+      <div className="px-2 pt-1.5 pb-1 border-b border-border">
+        <div className="text-[10px] font-semibold mb-0.5">Cumulative (from window start)</div>
+        <CumulativeChart data={cumPath} spacerTimes={spacerTimes} sync={syncRef.current!} height={240} showAxisLabels={showAxisLabels} />
+      </div>
+      <div className="px-2 pt-1.5 pb-1">
+        <div className="text-[10px] font-semibold mb-0.5">Rolling {cfg.rollingDays}{unit} contribution</div>
+        <RollingChart data={rollingPath} spacerTimes={spacerTimes} sync={syncRef.current!} height={200} showAxisLabels={showAxisLabels} />
+      </div>
+    </div>
+  );
+}
+
+function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket, showAxisLabels, onOpenSingle, newRunFromPage }: {
+  runs: AttrRunConfig[]; setRuns: (r: AttrRunConfig[]) => void; tickerOptions: TickerOption[]; displaySymbol: (s: string) => string;
+  resolveBasket: (id: string) => any; showAxisLabels: boolean; onOpenSingle: (c: AttrRunConfig) => void; newRunFromPage: () => AttrRunConfig;
+}) {
+  const [results, setResults] = useState<Record<string, RunResult>>({});
+  const onResult = useCallback((id: string, r: RunResult) => setResults(prev => ({ ...prev, [id]: r })), []);
+  const update = (i: number, c: AttrRunConfig) => setRuns(runs.map((r, j) => (j === i ? c : r)));
+  const add = (from?: AttrRunConfig) => { if (runs.length < MAX_RUNS) setRuns([...runs, { ...(from ?? newRunFromPage()), id: newRunId() }]); };
+  // What differs between runs → bold in the table, so the comparison reads at a glance.
+  const differs = (k: keyof AttrRunConfig) => new Set(runs.map(r => String(r[k]))).size > 1;
+  // Adding/removing a column resizes the others; their view preservers keep
+  // the old bar spacing, so a 1Y run would show only its last few months.
+  // Refit every chart once the grid has re-laid out.
+  useEffect(() => {
+    const t = setTimeout(() => window.dispatchEvent(new CustomEvent(ATTR_AUTOSIZE_EVENT)), 250);
+    return () => clearTimeout(t);
+  }, [runs.length]);
+  return (
+    <div className="flex flex-col" data-testid="attr-runs">
+      <div className="px-3 py-2 border-b border-border bg-muted/10 flex items-start gap-3 flex-wrap">
+        <table className="text-[11px] border-collapse" data-testid="attr-runs-table">
+          <thead>
+            <tr className="text-[9px] uppercase text-muted-foreground">
+              <th className="text-left pr-3 font-normal">Run</th>
+              <th className="text-left pr-3 font-normal">Symbol</th>
+              <th className="text-left pr-3 font-normal">Basis</th>
+              <th className="text-left pr-3 font-normal">Window</th>
+              <th className="text-left pr-3 font-normal">Period</th>
+              <th className="text-right pr-3 font-normal">Total</th>
+              <th className="text-right pr-3 font-normal">Multiple</th>
+              <th className="text-right pr-3 font-normal">Estimates</th>
+              <th className="text-right font-normal">Mult. share</th>
+            </tr>
+          </thead>
+          <tbody>
+            {runs.map((r, i) => {
+              const res = results[r.id];
+              const s = res?.view.summary;
+              const basisTxt = res ? getBasisDef(res.resolvedBasis, r.basisPeriod).label : `${r.basisMode} ${r.basisPeriod}`;
+              return (
+                <tr key={r.id} data-testid={`attr-runs-row-${RUN_LETTERS[i]}`}>
+                  <td className="pr-3"><span className="inline-block w-4 h-4 rounded text-center text-[10px] font-bold text-black leading-4" style={{ background: RUN_COLORS[i] }}>{RUN_LETTERS[i]}</span></td>
+                  <td className={`pr-3 ${differs("ticker") ? "font-bold" : ""}`}>{displaySymbol(r.ticker) || "—"}</td>
+                  <td className={`pr-3 ${differs("basisMode") || differs("basisPeriod") ? "font-bold" : ""}`}>{basisTxt}</td>
+                  <td className={`pr-3 ${differs("windowDays") || differs("freq") ? "font-bold" : ""}`}>{windowLabel(r.windowDays)}{r.freq !== "daily" ? ` · ${r.freq}` : ""}</td>
+                  <td className="pr-3 text-muted-foreground">{s ? `${s.startDate} → ${s.endDate}` : res?.loading ? "loading…" : "—"}</td>
+                  <td className={`pr-3 text-right font-bold ${s ? colorForValue(s.totalSimple) : ""}`}>{s ? fmtPct(s.totalSimple) : "—"}</td>
+                  <td className={`pr-3 text-right ${s ? colorForValue(s.mult) : ""}`}>{s ? fmtPct(s.mult) : "—"}</td>
+                  <td className={`pr-3 text-right ${s ? colorForValue(s.est) : ""}`}>{s ? fmtPct(s.est) : "—"}</td>
+                  <td className="text-right">{s ? fmtShare(s.multShare) : "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <span className="flex-1" />
+        <div className="flex flex-col items-end gap-1">
+          <Button size="sm" variant="outline" className="h-7 px-2 text-[10px]" disabled={runs.length >= MAX_RUNS} onClick={() => add()} data-testid="attr-runs-add" title="Add a column (starts from the Single Ticker settings)">
+            <Plus className="w-3 h-3 mr-1" /> Add run {runs.length >= MAX_RUNS ? `(max ${MAX_RUNS})` : ""}
+          </Button>
+          <span className="text-[9px] text-muted-foreground">Bold = what differs between runs</span>
+        </div>
+      </div>
+      <div className="grid overflow-x-auto" style={{ gridTemplateColumns: `repeat(${runs.length}, minmax(360px, 1fr))` }}>
+        {runs.map((r, i) => (
+          <RunColumn
+            key={r.id}
+            idx={i}
+            cfg={r}
+            onChange={(c) => update(i, c)}
+            onRemove={() => setRuns(runs.filter((_, j) => j !== i))}
+            onDuplicate={() => add(r)}
+            onOpenSingle={() => onOpenSingle(r)}
+            canRemove={runs.length > 1}
+            canDuplicate={runs.length < MAX_RUNS}
+            tickerOptions={tickerOptions}
+            displaySymbol={displaySymbol}
+            resolveBasket={resolveBasket}
+            showAxisLabels={showAxisLabels}
+            onResult={onResult}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // ── Universe Table Panel ──────────────────────────────────────────────────────
 
 interface TablePanelProps {
@@ -1018,7 +1279,9 @@ export default function Attribution() {
   const { filteredTickersList } = useAppContext();
   const tickers = useMemo(() => filteredTickersList.map(t => t.ticker), [filteredTickersList]);
 
-  const [mode, setMode] = useState<"single" | "compare" | "basket" | "table">("single");
+  const [mode, setModeRaw] = useState<"single" | "compare" | "runs" | "basket" | "table">("single");
+  // Side-by-Side columns (each its own symbol/basis/period/window/freq/rolling).
+  const [runs, setRuns] = useState<AttrRunConfig[]>([]);
   const [basisMode, setBasisMode] = useState<BasisMode>("auto");
   const [basisPeriod, setBasisPeriod] = useState<BasisPeriod>("FY2");
   const [windowDays, setWindowDays] = useState(252);
@@ -1064,20 +1327,41 @@ export default function Attribution() {
     });
   }, []);
 
+  // A new Side-by-Side column starts from the Single Ticker settings.
+  const newRunFromPage = useCallback((): AttrRunConfig => ({
+    id: newRunId(), ticker: activeTicker, basisMode, basisPeriod, windowDays, rollingDays, freq: attrFreq,
+  }), [activeTicker, basisMode, basisPeriod, windowDays, rollingDays, attrFreq]);
+  const setMode = useCallback((m: "single" | "compare" | "runs" | "basket" | "table") => {
+    // First visit: A = the current settings, B = same name on the other
+    // estimate year (the most common "run it again" question).
+    if (m === "runs") setRuns(prev => {
+      if (prev.length) return prev;
+      const a = newRunFromPage();
+      return [a, { ...a, id: newRunId(), basisPeriod: a.basisPeriod === "FY2" ? "FY1" : "FY2" }];
+    });
+    setModeRaw(m);
+  }, [newRunFromPage]);
+  const openRunInSingle = useCallback((c: AttrRunConfig) => {
+    setActiveTicker(c.ticker); setBasisMode(c.basisMode); setBasisPeriod(c.basisPeriod);
+    setWindowDays(c.windowDays); setRollingDays(c.rollingDays); setAttrFreq(c.freq);
+    setModeRaw("single");
+  }, []);
+
   // ── Workspace persistence (config only) — shared with the Templates button ──
   const captureState = useCallback(() => ({
     mode, basisMode, basisPeriod, windowDays, rollingDays, attrFreq,
-    activeTicker, basketId, sortKey, sortDir, showEarnings,
+    activeTicker, basketId, sortKey, sortDir, showEarnings, runs,
     classFilters: serializeClassFilters(classFilters),
     clfSearch,
     manualTickers: [...manualTickers],
     geo: { nations: [...geo.state.nations], exchanges: [...geo.state.exchanges] },
     indicatorsMap, showIndicators,
   }), [mode, basisMode, basisPeriod, windowDays, rollingDays, attrFreq, activeTicker, basketId,
-    sortKey, sortDir, showEarnings, classFilters, clfSearch, manualTickers, geo.state, indicatorsMap, showIndicators]);
+    sortKey, sortDir, showEarnings, runs, classFilters, clfSearch, manualTickers, geo.state, indicatorsMap, showIndicators]);
 
   const applyState = useCallback((c: any) => {
-    if (c?.mode === "single" || c?.mode === "compare" || c?.mode === "basket" || c?.mode === "table") setMode(c.mode);
+    if (c?.mode === "single" || c?.mode === "compare" || c?.mode === "runs" || c?.mode === "basket" || c?.mode === "table") setModeRaw(c.mode);
+    if (Array.isArray(c?.runs)) setRuns(sanitizeRuns(c.runs));
     if (typeof c?.basisMode === "string" && c.basisMode) setBasisMode(c.basisMode);
     if (typeof c?.basisPeriod === "string" && c.basisPeriod) setBasisPeriod(c.basisPeriod);
     if (Number.isFinite(c?.windowDays)) setWindowDays(c.windowDays);
@@ -1221,28 +1505,10 @@ export default function Attribution() {
   // ISO week (identity survives pointwise) and convert the calendar window
   // from trading days to bars; the Rolling number then means BARS of the
   // chosen frequency (21 = 21 weeks on weekly).
-  const alignedView = useMemo(
-    () => (aligned && attrFreq !== "daily" ? resampleAlignedWeekly(aligned, attrFreq) : aligned),
-    [aligned, attrFreq],
+  const { alignedView, cumPath, rollingPath, summary } = useMemo(
+    () => deriveAttributionView(aligned, attrFreq, windowDays, rollingDays),
+    [aligned, attrFreq, windowDays, rollingDays],
   );
-  const effWindowDays = attrFreq !== "daily" && windowDays > 0
-    ? Math.max(2, Math.round(windowDays / (attrFreq === "monthly" ? 21 : 5)))
-    : windowDays;
-  const cumPath = useMemo(() => alignedView ? buildCumulativePath(alignedView, getStartIndex(alignedView.dates, effWindowDays)) : [], [alignedView, effWindowDays]);
-  const rollingPath = useMemo(() => alignedView ? buildRollingPath(alignedView, getStartIndex(alignedView.dates, effWindowDays), rollingDays) : [], [alignedView, effWindowDays, rollingDays]);
-  const summary: AttributionSummary | null = useMemo(() => {
-    if (!cumPath.length || !alignedView) return null;
-    const last = cumPath[cumPath.length - 1];
-    const sumAbs = Math.abs(last.mult) + Math.abs(last.est);
-    return {
-      total: last.total, mult: last.mult, est: last.est,
-      multShare: sumAbs > 0 ? Math.abs(last.mult) / sumAbs : 0,
-      estShare: sumAbs > 0 ? Math.abs(last.est) / sumAbs : 0,
-      totalSimple: (alignedView.close[alignedView.close.length - 1] / alignedView.close[getStartIndex(alignedView.dates, effWindowDays)] - 1) * 100,
-      startDate: cumPath[0].date,
-      endDate: last.date,
-    };
-  }, [cumPath, alignedView, effWindowDays]);
 
   // Sort table rows
   const sortedRows = useMemo(() => {
@@ -1330,14 +1596,15 @@ export default function Attribution() {
         <div className="flex items-center gap-2">
           {/* Mode toggle */}
           <div className="flex items-center gap-0.5 border border-border rounded">
-            {(["single", "compare", "basket", "table"] as const).map(m => (
-              <button key={m} onClick={() => setMode(m)} className={`px-2 py-1 text-[10px] ${mode === m ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`} data-testid={`attr-mode-${m}`}>
-                {m === "single" ? "Single Ticker" : m === "compare" ? "Compare" : m === "basket" ? "Basket" : "Universe Table"}
+            {(["single", "compare", "runs", "basket", "table"] as const).map(m => (
+              <button key={m} onClick={() => setMode(m)} className={`px-2 py-1 text-[10px] ${mode === m ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`} data-testid={`attr-mode-${m}`} title={m === "runs" ? "2–3 independent runs next to each other — each with its own ticker, basis, period and window" : undefined}>
+                {m === "single" ? "Single Ticker" : m === "compare" ? "Compare" : m === "runs" ? "Side by Side" : m === "basket" ? "Basket" : "Universe Table"}
               </button>
             ))}
           </div>
+          {mode === "runs" && <span className="text-[10px] text-muted-foreground" data-testid="attr-runs-note">Each column has its own settings ↓</span>}
           {/* Basis */}
-          <div className="flex items-center gap-1">
+          {mode !== "runs" && <div className="flex items-center gap-1">
             <span className="text-[10px] text-muted-foreground">Basis:</span>
             <div className="flex items-center gap-0.5 border border-border rounded">
               {(["auto", ...BASIS_FAMILIES] as BasisMode[]).map(b => (
@@ -1346,9 +1613,9 @@ export default function Attribution() {
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
           {/* Estimate period */}
-          <div className="flex items-center gap-1">
+          {mode !== "runs" && <div className="flex items-center gap-1">
             <span className="text-[10px] text-muted-foreground">Est:</span>
             <div className="flex items-center gap-0.5 border border-border rounded">
               {BASIS_PERIODS.map(p => (
@@ -1357,9 +1624,9 @@ export default function Attribution() {
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
           {/* Window */}
-          <div className="flex items-center gap-1">
+          {mode !== "runs" && <div className="flex items-center gap-1">
             <span className="text-[10px] text-muted-foreground">Window:</span>
             <div className="flex items-center gap-0.5 border border-border rounded">
               {WINDOW_OPTIONS.map(o => (
@@ -1385,7 +1652,7 @@ export default function Attribution() {
                 }
               }}
             />
-          </div>
+          </div>}
           {/* Rolling (single mode only) */}
           {(mode === "single" || mode === "compare") && (
             <div className="flex items-center gap-1">
@@ -1495,9 +1762,11 @@ export default function Attribution() {
               <FlaskConical className="w-3 h-3 mr-1" /> Backtest
             </Button>
           )}
-          <Button variant="outline" size="sm" onClick={handleExport} className="h-7 px-2 text-[10px]">
-            <Download className="w-3 h-3 mr-1" /> CSV
-          </Button>
+          {mode !== "runs" && (
+            <Button variant="outline" size="sm" onClick={handleExport} className="h-7 px-2 text-[10px]">
+              <Download className="w-3 h-3 mr-1" /> CSV
+            </Button>
+          )}
           {mode === "table" && (
             <Button variant="default" size="sm" onClick={() => runTable(filteredUniverseTickers)} disabled={loadingTable || filteredUniverseTickers.length === 0} className="h-7 px-2 text-[10px]" data-testid="attr-run-table">
               {loadingTable ? <RefreshCw className="w-3 h-3 mr-1 animate-spin" /> : <RefreshCw className="w-3 h-3 mr-1" />}
@@ -1543,6 +1812,17 @@ export default function Attribution() {
             displaySymbol={displaySymbol}
             resolveBasket={resolveBasketFn}
             onOpenSingle={(sym) => { setActiveTicker(sym); setMode("single"); }}
+          />
+        ) : mode === "runs" ? (
+          <RunsPanel
+            runs={runs}
+            setRuns={setRuns}
+            tickerOptions={tickerOptions}
+            displaySymbol={displaySymbol}
+            resolveBasket={resolveBasketFn}
+            showAxisLabels={showAxisLabels}
+            onOpenSingle={openRunInSingle}
+            newRunFromPage={newRunFromPage}
           />
         ) : mode === "basket" ? (
           <div>
