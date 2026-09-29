@@ -33,10 +33,11 @@ import { catalogJudges, catalogJudgeCandidates, CATALOG_JUDGE_PREFIX } from "@/l
 import {
   JUDGES, JUDGE_PRESETS, getPreset, getJudge, buildPanel, pairCount, scorePairChunk, assembleMatrix, applyOverrides,
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
-  monthEndIndices, scorePairsAtDates, walkForwardEval, alignPanelTo,
+  monthEndIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval,
   type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
-  type ValidatePayload, type ValidateResult, type WalkForwardResult,
+  type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult,
 } from "@/lib/pairRank";
+import { PairLevelValidation } from "@/components/pairRank/PairLevelValidation";
 import { PairRankTriangle, type TrianglePair } from "@/components/pairRank/PairRankTriangle";
 import { PairRankMatrix } from "@/components/pairRank/PairRankMatrix";
 import { Button } from "@/components/ui/button";
@@ -109,7 +110,9 @@ interface Snapshot { id: string; date: string; key: string; presetLabel: string;
 
 type Tab = "rank" | "matrix" | "logic" | "calls" | "validate";
 const VAL_HORIZONS = [21, 63];
-interface ValidationEntry { label: string; presetId: string; basis: string; aggregation: Aggregation; tau: number; confMin: number; wf: WalkForwardResult; n: number; ms: number; }
+const VAL_TOP_KS = [10, 25];
+const VAL_NAME_CAP = 3;
+interface ValidationEntry { label: string; presetId: string; basis: string; aggregation: Aggregation; tau: number; confMin: number; wf: WalkForwardResult; pw: PairWFResult; n: number; ms: number; }
 const pct1 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
 const num2 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : v.toFixed(2));
 
@@ -393,7 +396,8 @@ export default function PairRank() {
           flat.sort((a, b) => a.e - b.e);
           for (const f of flat) { merged.endIdxs.push(f.e); merged.s.push(f.s); merged.conf.push(f.c); }
           const wf = walkForwardEval(panel, merged, VAL_HORIZONS, cfg.aggregation, set.tau, set.confMin, returnSeries);
-          entries.push({ label: set.label, presetId: set.presetId, basis: cfg.basis, aggregation: cfg.aggregation, tau: set.tau, confMin: set.confMin, wf, n: usable.length, ms: Math.round(performance.now() - t0) });
+          const pw = pairWalkForwardEval(panel, merged, VAL_HORIZONS, set.tau, set.confMin, returnSeries, VAL_TOP_KS, VAL_NAME_CAP);
+          entries.push({ label: set.label, presetId: set.presetId, basis: cfg.basis, aggregation: cfg.aggregation, tau: set.tau, confMin: set.confMin, wf, pw, n: usable.length, ms: Math.round(performance.now() - t0) });
           setValEntries(entries.slice());
         }
       } finally { pool.terminate(); }
@@ -923,6 +927,10 @@ export default function PairRank() {
                   <th className="text-right px-2">Periods</th>
                   <th className="text-right px-2">IC 1M</th><th className="text-right px-2">t</th><th className="text-right px-2">Hit</th><th className="text-right px-2">Q1−Q5 1M ann.</th>
                   <th className="text-right px-2">IC 3M</th><th className="text-right px-2">t</th><th className="text-right px-2">Q1−Q5 3M ann.</th>
+                  <th className="text-right px-2 border-l border-border" title="Pair level: IC of the pair verdicts vs the ratio's forward 1M move">Pair IC 1M</th>
+                  <th className="text-right px-2" title="IC of the excess (pair-only) part of the verdict, 1M; t across month-ends">Excess IC 1M</th><th className="text-right px-2">t</th>
+                  <th className="text-right px-2" title="Top-10 pair book (direct verdict, name-capped), 1M, annualised">Top-10 ann.</th>
+                  <th className="text-right px-2" title="Share of verdict variance the name ranking can't reproduce">Excess share</th>
                 </tr></thead>
                 <tbody>
                   {valEntries.slice().sort((a, b) => (b.wf.summaries[0].icT ?? -99) - (a.wf.summaries[0].icT ?? -99)).map((en) => {
@@ -938,6 +946,13 @@ export default function PairRank() {
                         <td className={`text-right px-2 font-mono ${(s3.meanIc ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{num2(s3.meanIc)}</td>
                         <td className="text-right px-2 font-mono">{num2(s3.icT)}</td>
                         <td className={`text-right px-2 font-mono ${(s3.annSpread ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{pct1(s3.annSpread)}</td>
+                        {(() => { const p1 = en.pw.summaries[0]; return (<>
+                          <td className={`text-right px-2 font-mono border-l border-border ${(p1.ic.direct.mean ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{num2(p1.ic.direct.mean)}</td>
+                          <td className={`text-right px-2 font-mono ${(p1.ic.excess.mean ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{num2(p1.ic.excess.mean)}</td>
+                          <td className="text-right px-2 font-mono">{num2(p1.ic.excess.t)}</td>
+                          <td className={`text-right px-2 font-mono ${(p1.top.direct[0].ann ?? 0) > 0 ? "text-emerald-400" : "text-rose-400"}`}>{pct1(p1.top.direct[0].ann)}</td>
+                          <td className="text-right px-2 font-mono">{pct1(en.pw.meanExcessShare)}</td>
+                        </>); })()}
                       </tr>
                     );
                   })}
@@ -978,6 +993,7 @@ export default function PairRank() {
                     <line x1={0} x2={W} y1={sy(0)} y2={sy(0)} stroke="rgba(148,163,184,0.35)" strokeDasharray="3 3" />
                     <path d={path} fill="none" stroke={cum[cum.length - 1] >= 0 ? "#10b981" : "#f43f5e"} strokeWidth={1.5} />
                   </svg></div>
+                  {en.pw && <PairLevelValidation pw={en.pw} />}
                   <div className="max-h-[360px] overflow-auto border-t border-border">
                     <table className="w-full text-[11px]">
                       <thead className="sticky top-0 bg-card text-[10px] text-muted-foreground"><tr>

@@ -939,3 +939,210 @@ export function alignPanelTo(dates: string[], src: Panel): Float64Array[] {
     return out;
   });
 }
+
+// ─── Pair-level decomposition + validation (Pair Book, Phase 0) ─────────────
+//
+// Every verdict splits into implied_ij = tanh(u_i − u_j) — the part a single
+// score per name can express — and excess_ij = s_ij − implied_ij. u is the
+// conf-weighted least-squares fit (HodgeRank gradient component) solved in
+// atanh space so tanh saturation doesn't read as excess. Linear judges on the
+// log-ratio leave excess ≈ 0; non-linear judges don't.
+
+export interface VerdictDecomposition {
+  /** Per-name potential (atanh space), mean 0 over names with any qualifying pair. */
+  u: Float64Array;
+  /** Row-major n×n, antisymmetric; 0 where conf < confMin. */
+  implied: Float32Array;
+  excess: Float32Array;
+  /** Share of conf-weighted verdict variance (atanh space) NOT explained by u; null if nothing qualifies. */
+  excessShare: number | null;
+}
+
+const ATANH_CLIP = 0.995;
+const atanhClip = (v: number) => Math.atanh(clamp(v, -ATANH_CLIP, ATANH_CLIP));
+
+export function decomposeVerdicts(m: VerdictMatrix, confMin: number, maxIter = 500, tol = 1e-9): VerdictDecomposition {
+  const { n, s, conf } = m;
+  const deg = new Float64Array(n), b = new Float64Array(n);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    if (i === j) continue;
+    const k = i * n + j, w = conf[k];
+    if (w < confMin || w <= 0) continue;
+    deg[i] += w; b[i] += w * atanhClip(s[k]);
+  }
+  // Gauss–Seidel on the weighted graph Laplacian: L u = b.
+  const u = new Float64Array(n);
+  for (let it = 0; it < maxIter; it++) {
+    let delta = 0;
+    for (let i = 0; i < n; i++) {
+      if (deg[i] <= 0) continue;
+      let acc = b[i];
+      for (let j = 0; j < n; j++) { if (i === j) continue; const w = conf[i * n + j]; if (w >= confMin && w > 0) acc += w * u[j]; }
+      const next = acc / deg[i];
+      delta = Math.max(delta, Math.abs(next - u[i]));
+      u[i] = next;
+    }
+    if (delta < tol) break;
+  }
+  let mu = 0, cnt = 0; for (let i = 0; i < n; i++) if (deg[i] > 0) { mu += u[i]; cnt++; }
+  if (cnt) { mu /= cnt; for (let i = 0; i < n; i++) if (deg[i] > 0) u[i] -= mu; }
+  const implied = new Float32Array(n * n), excess = new Float32Array(n * n);
+  let resid = 0, total = 0;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    const k = i * n + j, w = conf[k];
+    if (w < confMin || w <= 0) continue;
+    const d = u[i] - u[j], y = atanhClip(s[k]);
+    const imp = tanh(d);
+    implied[k] = imp; implied[j * n + i] = -imp;
+    excess[k] = s[k] - imp; excess[j * n + i] = -(s[k] - imp);
+    resid += w * (y - d) ** 2; total += w * y * y;
+  }
+  return { u, implied, excess, excessShare: total > 0 ? resid / total : null };
+}
+
+/** t-stat of the mean with a Newey–West (Bartlett) long-run variance; lag 0 = the plain t. */
+export function neweyWestT(x: number[], lag: number): number | null {
+  const n = x.length;
+  if (n < 3) return null;
+  const m = mean(x);
+  let lrv = 0;
+  for (let t = 0; t < n; t++) lrv += (x[t] - m) ** 2;
+  for (let l = 1; l <= Math.min(lag, n - 1); l++) {
+    let g = 0; for (let t = l; t < n; t++) g += (x[t] - m) * (x[t - l] - m);
+    lrv += 2 * (1 - l / (lag + 1)) * g;
+  }
+  // lrv is n·(long-run variance); divide by n−1 so lag 0 equals the sample-σ t.
+  const v = lrv / (n - 1);
+  return v > 0 ? m / Math.sqrt(v / n) : null;
+}
+
+export type PairSignal = "direct" | "implied" | "excess";
+export const PAIR_SIGNALS: PairSignal[] = ["direct", "implied", "excess"];
+
+export interface PairWFRow {
+  date: string;
+  endIdx: number;
+  decided: number;
+  excessShare: number | null;
+  /** [horizon][signal] Spearman IC over decided pairs (both orientations). */
+  ic: (number | null)[][];
+  /** [horizon][signal][k] mean forward pair return (log, fraction) of the top-K book. */
+  top: (number | null)[][][];
+}
+
+export interface PairStat { mean: number | null; t: number | null; tNW: number | null; hit: number | null; periods: number }
+
+export interface PairWFSummary {
+  horizon: number;
+  nwLag: number;
+  ic: Record<PairSignal, PairStat>;
+  /** Per signal, per K: per-period return stats + annualised + cumulative path (scaled to 1M steps). */
+  top: Record<PairSignal, Array<PairStat & { k: number; ann: number | null; cum: number[] }>>;
+}
+
+export interface PairWFResult {
+  rows: PairWFRow[];
+  summaries: PairWFSummary[];
+  horizons: number[];
+  topKs: number[];
+  nameCap: number;
+  meanExcessShare: number | null;
+  meanDecided: number;
+}
+
+/** Greedy top-K from a list pre-sorted best-first; k = i·n + j; each name used ≤ nameCap times. */
+export function pickTopPairs<R extends { k: number }>(ranked: R[], n: number, K: number, nameCap: number): R[] {
+  const used = new Int32Array(n); const out: R[] = [];
+  for (const r of ranked) {
+    if (out.length >= K) break;
+    const i = Math.floor(r.k / n), j = r.k % n;
+    if (used[i] >= nameCap || used[j] >= nameCap) continue;
+    used[i]++; used[j]++; out.push(r);
+  }
+  return out;
+}
+
+function pairStat(v: number[], lag: number): PairStat {
+  if (!v.length) return { mean: null, t: null, tNW: null, hit: null, periods: 0 };
+  return { mean: mean(v), t: neweyWestT(v, 0), tNW: neweyWestT(v, lag), hit: v.filter((x) => x > 0).length / v.length, periods: v.length };
+}
+
+/**
+ * Pair-level walk-forward over the as-of matrices from scorePairsAtDates.
+ * Forward pair return of (i,j) over h bars = Δ log(A/B) = r_i − r_j.
+ * IC uses both orientations of every pair so it doesn't depend on the
+ * arbitrary i<j orientation. Top-K books trade each pair in the signal's
+ * direction, ranked by |signal|·conf, greedy with ≤ nameCap appearances per
+ * name. t-stats are across rebalance dates (never across overlapping pairs);
+ * tNW uses lag round(h/21)−1 for overlapping horizons on monthly rebalances.
+ */
+export function pairWalkForwardEval(
+  panel: Panel,
+  val: ValidateResult,
+  horizons: number[],
+  tau: number,
+  confMin: number,
+  returnSeries: Float64Array[] = panel.series,
+  topKs: number[] = [10, 25],
+  nameCap = 3,
+): PairWFResult {
+  const n = panel.legs.length;
+  const T = panel.dates.length;
+  const rows: PairWFRow[] = [];
+  let shareSum = 0, shareCnt = 0, decSum = 0;
+  val.endIdxs.forEach((endIdx, vk) => {
+    const t = endIdx - 1;
+    const m = assembleMatrix(n, [{ start: 0, s: val.s[vk], conf: val.conf[vk], parts: new Float32Array(0), whys: [], bars: new Int32Array(0) }]);
+    const dec = decomposeVerdicts(m, confMin);
+    const pairs: number[] = [];
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (isDecided(m, i, j, tau, confMin)) pairs.push(i * n + j);
+    if (dec.excessShare !== null) { shareSum += dec.excessShare; shareCnt++; }
+    decSum += pairs.length;
+    const sig = (sgl: PairSignal, k: number) => (sgl === "direct" ? m.s[k] : sgl === "implied" ? dec.implied[k] : dec.excess[k]);
+    const row: PairWFRow = { date: panel.dates[t], endIdx, decided: pairs.length, excessShare: dec.excessShare, ic: [], top: [] };
+    for (const h of horizons) {
+      const icH: (number | null)[] = [], topH: (number | null)[][] = [];
+      const fwd = new Map<number, number>();
+      if (t + h < T) {
+        for (const k of pairs) {
+          const i = Math.floor(k / n), j = k % n;
+          const a0 = returnSeries[i][t], a1 = returnSeries[i][t + h], b0 = returnSeries[j][t], b1 = returnSeries[j][t + h];
+          if (Number.isFinite(a0) && Number.isFinite(a1) && Number.isFinite(b0) && Number.isFinite(b1)) fwd.set(k, (a1 - a0) - (b1 - b0));
+        }
+      }
+      const ks = pairs.filter((k) => fwd.has(k));
+      for (const sgl of PAIR_SIGNALS) {
+        const xs: number[] = [], ys: number[] = [];
+        for (const k of ks) { const v = sig(sgl, k), f = fwd.get(k)!; xs.push(v, -v); ys.push(f, -f); }
+        icH.push(ks.length >= 3 ? spearman(xs, ys) : null);
+        const ranked = ks.map((k) => { const v = sig(sgl, k); return { k, v, w: Math.abs(v) * m.conf[k] }; }).filter((r) => r.v !== 0).sort((p, q) => q.w - p.w);
+        const perK: (number | null)[] = [];
+        for (const K of topKs) {
+          const book = pickTopPairs(ranked, n, K, nameCap);
+          let sum = 0; for (const r of book) sum += sgn(r.v) * fwd.get(r.k)!;
+          perK.push(book.length >= Math.min(K, 3) ? sum / book.length : null);
+        }
+        topH.push(perK);
+      }
+      row.ic.push(icH); row.top.push(topH);
+    }
+    rows.push(row);
+  });
+  const summaries: PairWFSummary[] = horizons.map((h, hi) => {
+    const lag = Math.max(0, Math.round(h / 21) - 1);
+    const ic = {} as Record<PairSignal, PairStat>;
+    const top = {} as PairWFSummary["top"];
+    PAIR_SIGNALS.forEach((sgl, si) => {
+      ic[sgl] = pairStat(rows.map((r) => r.ic[hi][si]).filter((v): v is number => v !== null), lag);
+      top[sgl] = topKs.map((K, ki) => {
+        const v = rows.map((r) => r.top[hi][si][ki]).filter((x): x is number => x !== null);
+        const cum: number[] = []; let acc = 0;
+        for (const r of rows) { const x = r.top[hi][si][ki]; if (x !== null) acc += x * (21 / h); cum.push(acc); }
+        const st = pairStat(v, lag);
+        return { ...st, k: K, ann: st.mean !== null ? st.mean * (252 / h) : null, cum };
+      });
+    });
+    return { horizon: h, nwLag: lag, ic, top };
+  });
+  return { rows, summaries, horizons, topKs, nameCap, meanExcessShare: shareCnt ? shareSum / shareCnt : null, meanDecided: rows.length ? decSum / rows.length : 0 };
+}

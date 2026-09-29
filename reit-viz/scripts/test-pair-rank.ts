@@ -4,6 +4,7 @@ import {
   triangleCensus, orderConflicts, pairAt, pairCount, alignedLogRatio, weekKey, applyOverrides, nameStats,
   type VerdictMatrix, type ChunkResult,
   monthEndIndices, scorePairsAtDates, walkForwardEval, spearman, quantileSpread, alignPanelTo,
+  decomposeVerdicts, neweyWestT, pairWalkForwardEval, pickTopPairs,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -208,6 +209,77 @@ console.log("7. walk-forward: momentum judge has positive IC on persistently dri
   check(Math.abs((spearman([1, 2, 3, 4], [10, 20, 30, 40]) ?? 0) - 1) < 1e-12 && Math.abs((spearman([1, 2, 3, 4], [4, 3, 2, 1]) ?? 0) + 1) < 1e-12, "spearman ±1 on monotone inputs");
   const qs = quantileSpread([5, 4, 3, 2, 1, 0, -1, -2, -3, -4], [5, 4, 3, 2, 1, 0, -1, -2, -3, -4]);
   check(qs !== null && qs.top === 4.5 && qs.bottom === -3.5 && qs.spread === 8, "quantile spread = top-20% mean − bottom-20% mean");
+}
+
+console.log("8. verdict decomposition: implied (name-expressible) + excess");
+{
+  const n = 12; const r = rng(81);
+  const u = Array.from({ length: n }, () => gauss(r) * 0.6);
+  const s = new Float32Array(n * n), conf = new Float32Array(n * n).fill(1);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (i !== j) s[i * n + j] = Math.tanh(u[i] - u[j]);
+  const lin = decomposeVerdicts({ n, s, conf }, 0.5);
+  let maxEx = 0; for (let k = 0; k < n * n; k++) maxEx = Math.max(maxEx, Math.abs(lin.excess[k]));
+  const um = u.reduce((a, b) => a + b, 0) / n;
+  let uErr = 0; for (let i = 0; i < n; i++) uErr = Math.max(uErr, Math.abs(lin.u[i] - (u[i] - um)));
+  check(maxEx < 1e-5 && (lin.excessShare ?? 1) < 1e-8, `transitive matrix → excess ≡ 0 (max ${maxEx.toExponential(2)}, share ${lin.excessShare?.toExponential(2)})`);
+  check(uErr < 1e-6, `potentials recovered up to a constant (max err ${uErr.toExponential(2)})`);
+  // Plant a 3-cycle 0▸1▸2▸0 in atanh space (curl — orthogonal to every gradient on a complete graph).
+  const s2 = s.slice(); const c = 0.8;
+  const plant = (i: number, j: number) => { const y = Math.atanh(s2[i * n + j]) + c; s2[i * n + j] = Math.tanh(y); s2[j * n + i] = -Math.tanh(y); };
+  plant(0, 1); plant(1, 2); plant(2, 0);
+  const cyc = decomposeVerdicts({ n, s: s2, conf }, 0.5);
+  const exOn = [cyc.excess[0 * n + 1], cyc.excess[1 * n + 2], cyc.excess[2 * n + 0]];
+  let exOff = 0; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (i !== j && !((i < 3) && (j < 3))) exOff = Math.max(exOff, Math.abs(cyc.excess[i * n + j]));
+  check(exOn.every((v) => v > 0.05), `planted cycle shows as positive excess along 0▸1▸2▸0 (${exOn.map((v) => v.toFixed(3)).join(", ")})`);
+  check(exOff < 1e-5 && (cyc.excessShare ?? 0) > 0.001, `pairs off the cycle keep excess ≈ 0 (max ${exOff.toExponential(2)}); share ${(cyc.excessShare ?? 0).toFixed(4)}`);
+  // Low-conf pairs are ignored.
+  const conf2 = conf.slice(); conf2[0 * n + 1] = conf2[1 * n + 0] = 0.1;
+  const lc = decomposeVerdicts({ n, s: s2, conf: conf2 }, 0.5);
+  check(lc.implied[0 * n + 1] === 0 && lc.excess[0 * n + 1] === 0, "pairs below the conf floor get no implied/excess");
+  // Newey–West lag 0 equals the plain t.
+  const xs = [0.1, -0.05, 0.2, 0.03, 0.07, -0.02, 0.11];
+  const m = xs.reduce((a, b) => a + b, 0) / xs.length; const sd = Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / (xs.length - 1));
+  check(Math.abs((neweyWestT(xs, 0) ?? 0) - m / (sd / Math.sqrt(xs.length))) < 1e-12, "neweyWestT(lag 0) = plain t");
+}
+
+console.log("9. pair-level walk-forward");
+{
+  const n = 14; const T = 1100; const r = rng(99);
+  const legs = Array.from({ length: n }, (_, i) => `P${String(i).padStart(2, "0")}`);
+  const dates: string[] = []; { const d = new Date(Date.UTC(2021, 0, 4)); while (dates.length < T) { if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) dates.push(d.toISOString().slice(0, 10)); d.setUTCDate(d.getUTCDate() + 1); } }
+  const closes = new Map<string, { time: string; value: number }[]>();
+  const strength = legs.map(() => gauss(r) * 0.0015);
+  legs.forEach((leg, i) => { const w = randomWalk(T, 400 + i, strength[i], 0.012); closes.set(leg, dates.map((d, t) => ({ time: d, value: 100 * Math.exp(w[t]) }))); });
+  const panel = buildPanel(legs, closes);
+  const endIdxs = monthEndIndices(panel.dates).filter((i) => i + 1 >= 300 && i + 63 < T).map((i) => i + 1);
+  const specs = JUDGE_PRESETS.find((p) => p.id === "trend")!.specs;
+  const val = scorePairsAtDates({ dates: panel.dates, series: panel.series, specs, n, minBars: 126, freq: "daily", endIdxs });
+  const pw = pairWalkForwardEval(panel, val, [21, 63], 0.1, 0.5);
+  const d1 = pw.summaries[0];
+  check(pw.rows.length === endIdxs.length && pw.rows.every((row) => row.ic.length === 2 && row.top[0].length === 3 && row.top[0][0].length === 2), "rows carry 2 horizons × 3 signals × 2 books");
+  check((d1.ic.direct.mean ?? 0) > 0.05 && (d1.top.direct[0].mean ?? 0) > 0, `drifting walks, trend judge: pair IC ${d1.ic.direct.mean?.toFixed(3)} (t ${d1.ic.direct.t?.toFixed(2)}), top-10 ${((d1.top.direct[0].mean ?? 0) * 100).toFixed(2)}%/mo`);
+  check((pw.meanExcessShare ?? 1) < 0.1, `trend judge is near-transitive: mean excess share ${((pw.meanExcessShare ?? 0) * 100).toFixed(1)}%`);
+  check(Math.abs((d1.ic.implied.mean ?? 0) - (d1.ic.direct.mean ?? 0)) < 0.05, `implied IC ≈ direct IC for a transitive judge (${d1.ic.implied.mean?.toFixed(3)} vs ${d1.ic.direct.mean?.toFixed(3)})`);
+  check(pw.summaries[0].nwLag === 0 && pw.summaries[1].nwLag === 2, "NW lag 0 at 1M, 2 at 3M on monthly rebalances");
+  // Perfect-foresight planted matrices: s_ij = sign of the realised 1M pair return → IC ≈ 1, every book wins.
+  const P = pairCount(n);
+  const plantS: Float32Array[] = [], plantC: Float32Array[] = [];
+  for (const e of endIdxs) {
+    const t = e - 1; const sArr = new Float32Array(P), cArr = new Float32Array(P).fill(1);
+    for (let p = 0; p < P; p++) { const [i, j] = pairAt(n, p); const f = (panel.series[i][t + 21] - panel.series[i][t]) - (panel.series[j][t + 21] - panel.series[j][t]); sArr[p] = Math.tanh(f * 20); }
+    plantS.push(sArr); plantC.push(cArr);
+  }
+  const oracle = pairWalkForwardEval(panel, { endIdxs, s: plantS, conf: plantC }, [21], 0.0, 0.5);
+  check((oracle.summaries[0].ic.direct.mean ?? 0) > 0.95 && oracle.summaries[0].top.direct.every((b) => (b.hit ?? 0) === 1), `oracle verdicts → pair IC ${oracle.summaries[0].ic.direct.mean?.toFixed(3)}, every top-K book positive every period`);
+  // Name cap: name 0 owns the 13 strongest pairs → a cap of 3 admits only 3 of them.
+  {
+    const ranked = Array.from({ length: n - 1 }, (_, q) => ({ k: 0 * n + (q + 1) }))
+      .concat([{ k: 1 * n + 2 }, { k: 3 * n + 4 }, { k: 5 * n + 6 }, { k: 7 * n + 8 }, { k: 9 * n + 10 }, { k: 11 * n + 12 }, { k: 2 * n + 13 }]);
+    const book = pickTopPairs(ranked, n, 10, 3);
+    const zeroUses = book.filter((r) => Math.floor(r.k / n) === 0).length;
+    check(book.length === 10 && zeroUses === 3, `name cap 3: book of ${book.length}, dominant name used ${zeroUses}×`);
+    check(pickTopPairs(ranked, n, 10, 100).every((r) => Math.floor(r.k / n) === 0), "no cap → book is all the dominant name");
+  }
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");
