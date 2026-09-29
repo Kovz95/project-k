@@ -1630,6 +1630,13 @@ function SubIndicatorChart({
   );
 }
 
+// Stable empty default for the optional marker-line props: a fresh `[]` per
+// render re-triggered the full indicator-rebuild effect on EVERY render — and
+// the hover readout re-renders on every mouse move, so hosts that omit these
+// props (Chart Wall tiles) tore down and re-attached every overlay per move
+// (the lookback-window hover lines flickered).
+const NO_LINES: readonly never[] = Object.freeze([]) as readonly never[];
+
 const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   paneId,
   paneLabel,
@@ -1665,10 +1672,10 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   onChartDestroyed,
   onSeriesMapUpdate,
   showQuarterShading = false,
-  earningsDates = [],
-  fyBoundaryLines = [],
-  exDivDates = [],
-  macroEventLines = [],
+  earningsDates = NO_LINES as any,
+  fyBoundaryLines = NO_LINES as any,
+  exDivDates = NO_LINES as any,
+  macroEventLines = NO_LINES as any,
   colorByData = null,
   colorByMetric,
   colorByRange = null,
