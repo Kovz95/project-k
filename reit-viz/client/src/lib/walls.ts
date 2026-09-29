@@ -30,6 +30,8 @@ export interface WallTileTemplate {
   /** Crosshair date sync: within the window (default), across every open
    *  window of this wall, or off. */
   crosshair?: "off" | "window" | "all";
+  /** Visible period on every tile ("3M" | "6M" | "YTD" | "1Y" | … | "Max"). Default Max. */
+  range?: string;
   /** Indicators every tile renders (the same object Charts' panes use —
    *  MAs, Bollinger, RSI sub-panes, …). Set from the wall page's Indicators
    *  panel ("apply to all") or a saved Indicator Set on the wall card. */

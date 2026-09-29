@@ -434,6 +434,9 @@ interface ChartPaneProps {
    *  nothing (bare keys preserved). Must match the IndicatorsPanel's
    *  patternsScope so the panel edits the same key this pane reads. */
   patternsScope?: string;
+  /** Daily-axis floor on px per bar (default 1). Small hosts (wall tiles)
+   *  lower it so a narrow pane can still show years of daily bars. */
+  minBarSpacing?: number;
   /** Persisted per-pane display frequency (from PaneInfo.freq); when provided
    *  with onPaneFreqChange the C/W/M chip is controlled and survives reloads.
    *  Absent (e.g. Correlation's reuse) -> local uncontrolled state. */
@@ -1631,6 +1634,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   paneId,
   paneLabel,
   patternsScope,
+  minBarSpacing: dailyMinBarSpacing = 1,
   paneFreqProp,
   onPaneFreqChange,
   series: paneSeries,
@@ -2254,7 +2258,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           timeVisible: false,
           rightOffset: 5,
           barSpacing: 3,
-          minBarSpacing: 1,
+          minBarSpacing: dailyMinBarSpacing,
         },
         // Wheel zooms (cursor-anchored) but does NOT scroll: pointing devices that
         // emit a horizontal delta (tilt wheels, trackpads) would otherwise pan the
@@ -4398,7 +4402,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     try { chart.clearCrosshairPosition(); } catch {}
     try {
       chart.applyOptions({
-        timeScale: { timeVisible: intraday, secondsVisible: false, minBarSpacing: intraday ? 0.05 : 1 },
+        timeScale: { timeVisible: intraday, secondsVisible: false, minBarSpacing: intraday ? 0.05 : dailyMinBarSpacing },
       });
     } catch {}
   }, [intraday, chartReady]);
@@ -4871,9 +4875,14 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     const now = new Date();
     let from: Date | null = null;
     switch (timeRange) {
+      case "1M": from = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()); break;
+      case "3M": from = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()); break;
+      case "6M": from = new Date(now.getFullYear(), now.getMonth() - 6, now.getDate()); break;
       case "1Y": from = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()); break;
+      case "2Y": from = new Date(now.getFullYear() - 2, now.getMonth(), now.getDate()); break;
       case "3Y": from = new Date(now.getFullYear() - 3, now.getMonth(), now.getDate()); break;
       case "5Y": from = new Date(now.getFullYear() - 5, now.getMonth(), now.getDate()); break;
+      case "10Y": from = new Date(now.getFullYear() - 10, now.getMonth(), now.getDate()); break;
       case "YTD": from = new Date(now.getFullYear(), 0, 1); break;
       default: from = null; // Max
     }
@@ -4919,6 +4928,13 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
     const fmt = (d: Date) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    // Periods count back from the pane's LAST DATA DATE, not the wall clock:
+    // a series that stopped updating a few weeks ago must still show a full
+    // 3M/1Y of bars (from "today" 3M was just the last few weeks of data).
+    if (from !== null && timeRange !== "YTD") {
+      const lastD = new Date(`${last.slice(0, 10)}T00:00:00`);
+      if (!Number.isNaN(lastD.getTime()) && lastD < now) from = new Date(from.getTime() - (now.getTime() - lastD.getTime()));
+    }
     let fromStr = from === null ? first : fmt(from);
     let toStr = fmt(now);
     if (fromStr < first) fromStr = first;

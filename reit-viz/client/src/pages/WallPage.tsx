@@ -37,6 +37,8 @@ const EMPTY_INDICATORS: ActiveIndicators = {};
 const TILE_COLORS = ["#60a5fa", "#f59e0b", "#34d399", "#f472b6", "#a78bfa", "#fb7185", "#22d3ee", "#facc15",
   "#93c5fd", "#fdba74", "#6ee7b7", "#f9a8d4", "#c4b5fd", "#fda4af", "#67e8f9", "#fde047"];
 const CLOSE_COLOR = "rgba(200,205,215,0.55)";
+const TILE_MIN_BAR_SPACING = 0.05;
+const WALL_RANGES = ["1M", "3M", "6M", "YTD", "1Y", "2Y", "3Y", "5Y", "10Y", "Max"];
 
 /** Open (or reuse) the app's Charts tab on a ticker without leaving this window. */
 function openCharts(ticker: string) {
@@ -309,11 +311,47 @@ export default function WallPage() {
   // Mirrors ChartArea.scheduleCoordinatedSync: after tiles mount/load, align
   // every chart to pane 1's range (all panes share the global spacer axis, so
   // logical indices map to the same dates).
+  const rangeRef = useRef<string>("Max");
+  const periodWindow = (r: string, paneIds: number[]): { from: string; to: string } | null => {
+    if (!r) return null;
+    let last = "", first = "";
+    for (const id of paneIds) {
+      for (const sr of paneSeriesRef.current.get(id)?.values() ?? []) {
+        try {
+          const d = sr.data();
+          if (!d.length) continue;
+          const t0 = String(d[0].time), t1 = String(d[d.length - 1].time);
+          if (t1 > last) last = t1;
+          if (!first || t0 < first) first = t0;
+        } catch {}
+      }
+    }
+    if (!/^\d{4}-\d{2}-\d{2}/.test(last)) return null;
+    if (r === "Max") return /^\d{4}-\d{2}-\d{2}/.test(first) ? { from: first.slice(0, 10), to: last.slice(0, 10) } : null;
+    const a = new Date(`${last.slice(0, 10)}T00:00:00`);
+    const f = new Date(a);
+    const m = /^(\d+)([MY])$/.exec(r);
+    if (r === "YTD") { f.setMonth(0, 1); }
+    else if (m) { if (m[2] === "M") f.setMonth(f.getMonth() - Number(m[1])); else f.setFullYear(f.getFullYear() - Number(m[1])); }
+    else return null;
+    const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return { from: iso(f), to: last.slice(0, 10) };
+  };
   const scheduleCoordinatedSync = useCallback(() => {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     syncTimerRef.current = setTimeout(() => {
       if (syncingRef.current) return;
       const entries = [...chartsRef.current.entries()].sort((a, b) => a[0] - b[0]);
+      // A period is selected: ONE window for the whole page, anchored on the
+      // latest date any tile has (tiles share the axis; per-tile anchoring let
+      // a name that stopped updating drag everyone to its own window).
+      const win = periodWindow(rangeRef.current, entries.map(([id]) => id));
+      if (win) {
+        syncingRef.current = true;
+        try { for (const [, c] of entries) { try { c.applyOptions({ timeScale: { minBarSpacing: TILE_MIN_BAR_SPACING } }); c.timeScale().setVisibleRange({ from: win.from as any, to: win.to as any }); } catch {} } }
+        finally { syncingRef.current = false; }
+        return;
+      }
       if (entries.length < 2) return;
       try {
         const range = entries[0][1].timeScale().getVisibleLogicalRange();
@@ -330,6 +368,9 @@ export default function WallPage() {
   const subscribeCrosshairRef = useRef<((paneId: number, chart: IChartApi) => void) | null>(null);
   const onChartReady = useCallback((paneId: number, chart: IChartApi) => {
     chartsRef.current.set(paneId, chart);
+    // A tile is ~350 px wide; ChartPane's 1 px/bar floor capped it at ~16
+    // months of daily bars, so 5Y / Max silently showed the same window.
+    try { chart.applyOptions({ timeScale: { minBarSpacing: TILE_MIN_BAR_SPACING } }); } catch {}
     (window as any).__wallCharts = chartsRef.current; // probe hook
     subscribeCrosshairRef.current?.(paneId, chart);
     if (!sync) return;
@@ -415,6 +456,26 @@ export default function WallPage() {
   useEffect(() => {
     if (wall) document.title = `${wall.name} · ${page + 1}/${pageCount}`;
   }, [wall, page, pageCount]);
+
+  // ── period buttons: saved on the wall (every window follows). Re-clicking
+  // the active period (after panning/zooming) re-applies it: ChartPane only
+  // reacts to a CHANGE of timeRange, so blink through "" for one frame. ──
+  const savedRange = wall?.template.range ?? "Max";
+  const [rangeView, setRangeView] = useState(savedRange);
+  useEffect(() => { setRangeView(savedRange); }, [savedRange]);
+  rangeRef.current = rangeView;
+  // Re-apply the page-wide window after the tiles' own range effects ran.
+  useEffect(() => { if (rangeView && sync) scheduleCoordinatedSync(); }, [rangeView, sync, scheduleCoordinatedSync]);
+  const pickRange = (r: string) => {
+    if (!wall) return;
+    if (r === savedRange) {
+      setRangeView("");
+      requestAnimationFrame(() => setRangeView(r));
+      return;
+    }
+    setRangeView(r);
+    upsertWall({ ...wall, template: { ...wall.template, range: r === "Max" ? undefined : r } });
+  };
 
   // ── scan (patterns / trendlines across every name) + ⓘ source/legend ──
   const [showScan, setShowScan] = useState(false);
@@ -509,6 +570,17 @@ export default function WallPage() {
         <button className="text-muted-foreground hover:text-foreground underline decoration-dotted underline-offset-2" onClick={() => setShowInfo((s) => !s)} title="Where these names come from" data-testid="wall-source">
           {cols}×{rows} · {wallSourceLabel(wall, basketName)} · {allTickers.length} names
         </button>
+        <span className="flex items-center gap-px" data-testid="wall-range">
+          {WALL_RANGES.map((r) => (
+            <button
+              key={r}
+              className={`px-1 rounded font-mono text-[10px] leading-[14px] ${savedRange === r ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground hover:bg-accent/40"}`}
+              onClick={() => pickRange(r)}
+              title={savedRange === r ? `${r} (click again to reset the zoom)` : `Show the last ${r === "Max" ? "full history" : r === "YTD" ? "year to date" : r} on every tile`}
+              data-testid={`wall-range-${r}`}
+            >{r}</button>
+          ))}
+        </span>
         {scanFilter && (
           <span className="flex items-center gap-1 px-1.5 rounded bg-primary/15 text-primary" data-testid="wall-scan-filter-chip">
             scan matches · {scanFilter.length}
@@ -639,7 +711,8 @@ export default function WallPage() {
                     setTileIndicators(paneId, { ...ind, hiddenSubCharts: nextHidden.length ? nextHidden : undefined });
                   }}
                   onReorderSubChart={(order) => setTileIndicators(paneId, { ...(indicatorsMap[paneId] ?? {}), subPaneOrder: order })}
-                  timeRange="all"
+                  timeRange={rangeView}
+                  minBarSpacing={TILE_MIN_BAR_SPACING}
                   activeTool="none"
                   drawColor="#f59e0b"
                   onChartReady={onChartReady}
