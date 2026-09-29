@@ -13,7 +13,7 @@ import {
 } from "lightweight-charts";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { makeSplitViewPreserver } from "@/lib/chartView";
-import { Download, RefreshCw, Info, SortAsc, SortDesc, Megaphone, FlaskConical, Tag, EyeOff, Maximize2, Minimize2, ExternalLink, CopyPlus, X, Plus } from "lucide-react";
+import { Download, RefreshCw, Info, SortAsc, SortDesc, Megaphone, FlaskConical, Tag, EyeOff, Maximize2, Minimize2, ExternalLink, CopyPlus, X, Plus, Shrink } from "lucide-react";
 import { VerticalLinePrimitive } from "@/lib/verticalLinePrimitive";
 import { setSeriesAxisLabels } from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
@@ -782,13 +782,15 @@ interface SinglePanelProps {
   earningsDates: string[];
   showAxisLabels: boolean;
   indicatorsMap?: Record<string, ActiveIndicators>;
+  /** Fit to screen: the three charts share the panel height (no scrolling). */
+  fit?: boolean;
 }
 
 const CHART_HEIGHTS_KEY = "reit-viz:attr-chart-heights";
 const DEFAULT_CHART_HEIGHTS = [280, 260, 200];
 const MIN_CHART_HEIGHT = 120;
 
-function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit, setActiveTicker, aligned, cumPath, rollingPath, summary, resolvedBasis, basisPeriod, windowDays, rollingDays, loadingSingle, earningsDates, showAxisLabels, indicatorsMap }: SinglePanelProps) {
+function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit, setActiveTicker, aligned, cumPath, rollingPath, summary, resolvedBasis, basisPeriod, windowDays, rollingDays, loadingSingle, earningsDates, showAxisLabels, indicatorsMap, fit = false }: SinglePanelProps) {
   // One sync group per mounted panel: the cumulative + rolling charts share a
   // spacer axis (union of both date lists) and mirror pan/zoom + crosshair.
   const syncRef = useRef<ChartSyncGroup | null>(null);
@@ -865,13 +867,17 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
     </div>
   );
   const sectionCls = (id: "cum" | "roll" | "share", base: string) =>
-    expanded === id ? "p-3 flex-1 min-h-0 flex flex-col" : base;
+    expanded === id ? "p-3 flex-1 min-h-0 flex flex-col" : fit ? `${base} min-h-[150px] flex flex-col` : base;
+  // Fit: split the height in the default 280 : 260 : 200 proportions.
+  const fitStyle = (i: number) => (fit && expanded === null ? { flex: `${DEFAULT_CHART_HEIGHTS[i]} 1 0px` } : undefined);
+  const fillChart = (id: "cum" | "roll" | "share") => expanded === id || (fit && expanded === null);
   return (
     <div className="flex h-full">
       {/* Charts */}
       <div className="flex-1 flex flex-col overflow-auto">
-        {/* Ticker picker + summary header */}
-        <div className="px-3 py-2 border-b border-border bg-muted/20 flex items-start gap-4 flex-wrap">
+        {/* Ticker picker + summary header — sticky so the picker and the
+            headline numbers stay in view while the charts scroll. */}
+        <div className="sticky top-0 z-20 shrink-0 px-3 py-2 border-b border-border bg-background shadow-[0_1px_0_0_hsl(var(--border))] flex items-start gap-4 flex-wrap" data-testid="attr-single-header">
           <TickerSearchSelect options={tickerOptions} value={activeTicker} valueLabel={activeTickerLabel} onChange={setActiveTicker} />
           {loadingSingle ? (
             <div className="flex items-center gap-2 text-muted-foreground">
@@ -917,7 +923,7 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
         </div>
         {/* Cumulative chart */}
         {(expanded === null || expanded === "cum") && (
-          <div className={sectionCls("cum", "p-3 border-b border-border")}>
+          <div className={sectionCls("cum", "p-3 border-b border-border")} style={fitStyle(0)} data-testid="attr-section-cum">
             <div className="flex items-center justify-between mb-1">
               <div className="text-[11px] font-semibold">Cumulative Decomposition (anchored at window start)</div>
               <div className="flex items-center gap-3 text-[10px]">
@@ -927,13 +933,13 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
                 {expandBtn("cum", "Cumulative")}
               </div>
             </div>
-            <CumulativeChart data={cumPath} earningsDates={earningsDates} spacerTimes={spacerTimes} sync={syncRef.current!} height={heights[0]} fill={expanded === "cum"} showAxisLabels={showAxisLabels} activeIndicators={indicatorsMap?.["cum"]} />
+            <CumulativeChart data={cumPath} earningsDates={earningsDates} spacerTimes={spacerTimes} sync={syncRef.current!} height={heights[0]} fill={fillChart("cum")} showAxisLabels={showAxisLabels} activeIndicators={indicatorsMap?.["cum"]} />
           </div>
         )}
-        {expanded === null && divider(0)}
+        {expanded === null && !fit && divider(0)}
         {/* Rolling chart */}
         {(expanded === null || expanded === "roll") && (
-          <div className={sectionCls("roll", "p-3")}>
+          <div className={sectionCls("roll", "p-3")} style={fitStyle(1)} data-testid="attr-section-roll">
             <div className="flex items-center justify-between mb-1">
               <div className="text-[11px] font-semibold">Rolling {rollingDays}-{freqUnit} Contribution (stacked)</div>
               <div className="flex items-center gap-3 text-[10px]">
@@ -943,13 +949,13 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
                 {expandBtn("roll", "Rolling")}
               </div>
             </div>
-            <RollingChart data={rollingPath} earningsDates={earningsDates} spacerTimes={spacerTimes} sync={syncRef.current!} height={heights[1]} fill={expanded === "roll"} showAxisLabels={showAxisLabels} activeIndicators={indicatorsMap?.["roll"]} />
+            <RollingChart data={rollingPath} earningsDates={earningsDates} spacerTimes={spacerTimes} sync={syncRef.current!} height={heights[1]} fill={fillChart("roll")} showAxisLabels={showAxisLabels} activeIndicators={indicatorsMap?.["roll"]} />
           </div>
         )}
-        {expanded === null && divider(1)}
+        {expanded === null && !fit && divider(1)}
         {/* Share-of-move chart */}
         {(expanded === null || expanded === "share") && (
-          <div className={sectionCls("share", "p-3 border-t border-border")}>
+          <div className={sectionCls("share", "p-3 border-t border-border")} style={fitStyle(2)} data-testid="attr-section-share">
             <div className="flex items-center justify-between mb-1">
               <div className="text-[11px] font-semibold" title="Over each trailing window: |Δln M| / (|Δln M| + |Δln E|). The two lines sum to 100%.">
                 Share of Rolling {rollingDays}-{freqUnit} Move (% multiple vs % estimates)
@@ -960,7 +966,7 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
                 {expandBtn("share", "Share of move")}
               </div>
             </div>
-            <ShareChart data={rollingPath} earningsDates={earningsDates} spacerTimes={spacerTimes} sync={syncRef.current!} height={heights[2]} fill={expanded === "share"} showAxisLabels={showAxisLabels} activeIndicators={indicatorsMap?.["share"]} />
+            <ShareChart data={rollingPath} earningsDates={earningsDates} spacerTimes={spacerTimes} sync={syncRef.current!} height={heights[2]} fill={fillChart("share")} showAxisLabels={showAxisLabels} activeIndicators={indicatorsMap?.["share"]} />
           </div>
         )}
       </div>
@@ -1029,10 +1035,11 @@ function useRun(cfg: AttrRunConfig, resolveBasket: (id: string) => any): RunResu
 
 const selCls = "h-6 px-1 bg-background border border-border rounded text-[10px]";
 
-function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, canRemove, canDuplicate, tickerOptions, displaySymbol, resolveBasket, showAxisLabels, onResult }: {
+function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, canRemove, canDuplicate, tickerOptions, displaySymbol, resolveBasket, showAxisLabels, onResult, fit, stickyTop }: {
   idx: number; cfg: AttrRunConfig; onChange: (c: AttrRunConfig) => void; onRemove: () => void; onDuplicate: () => void; onOpenSingle: () => void;
   canRemove: boolean; canDuplicate: boolean; tickerOptions: TickerOption[]; displaySymbol: (s: string) => string;
   resolveBasket: (id: string) => any; showAxisLabels: boolean; onResult: (id: string, r: RunResult) => void;
+  fit: boolean; stickyTop: number;
 }) {
   const run = useRun(cfg, resolveBasket);
   useEffect(() => { onResult(cfg.id, run); }, [run.loading, run.resolvedBasis, run.view]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1050,8 +1057,9 @@ function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, ca
   const label = displaySymbol(cfg.ticker);
   const unit = cfg.freq === "weekly" ? "w" : cfg.freq === "monthly" ? "mo" : "d";
   return (
-    <div className="min-w-0 flex flex-col border-r border-border last:border-r-0" data-testid={`attr-run-${letter}`}>
-      <div className="px-2 py-1.5 border-b border-border bg-muted/20 space-y-1.5">
+    <div className={`min-w-0 flex flex-col border-r border-border last:border-r-0 ${fit ? "min-h-0" : ""}`} data-testid={`attr-run-${letter}`}>
+      {/* Column controls stay pinned under the comparison table while scrolling. */}
+      <div className="sticky z-10 px-2 py-1.5 border-b border-border bg-background space-y-1.5" style={{ top: stickyTop }} data-testid={`attr-run-${letter}-header`}>
         <div className="flex items-center gap-1.5">
           <span className="w-5 h-5 rounded flex items-center justify-center text-[11px] font-bold text-black shrink-0" style={{ background: RUN_COLORS[idx] }}>{letter}</span>
           <TickerSearchSelect options={tickerOptions} value={cfg.ticker} valueLabel={label} onChange={(t) => set({ ticker: t })} testId={`attr-run-${letter}-ticker`} widthClass="w-44" />
@@ -1098,22 +1106,33 @@ function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, ca
           </div>
         )}
       </div>
-      <div className="px-2 pt-1.5 pb-1 border-b border-border">
+      <div className={`px-2 pt-1.5 pb-1 border-b border-border ${fit ? "min-h-[140px] flex flex-col" : ""}`} style={fit ? { flex: "240 1 0px" } : undefined} data-testid={`attr-run-${letter}-cum`}>
         <div className="text-[10px] font-semibold mb-0.5">Cumulative (from window start)</div>
-        <CumulativeChart data={cumPath} spacerTimes={spacerTimes} sync={syncRef.current!} height={240} showAxisLabels={showAxisLabels} />
+        <CumulativeChart data={cumPath} spacerTimes={spacerTimes} sync={syncRef.current!} height={240} fill={fit} showAxisLabels={showAxisLabels} />
       </div>
-      <div className="px-2 pt-1.5 pb-1">
+      <div className={`px-2 pt-1.5 pb-1 ${fit ? "min-h-[120px] flex flex-col" : ""}`} style={fit ? { flex: "200 1 0px" } : undefined} data-testid={`attr-run-${letter}-roll`}>
         <div className="text-[10px] font-semibold mb-0.5">Rolling {cfg.rollingDays}{unit} contribution</div>
-        <RollingChart data={rollingPath} spacerTimes={spacerTimes} sync={syncRef.current!} height={200} showAxisLabels={showAxisLabels} />
+        <RollingChart data={rollingPath} spacerTimes={spacerTimes} sync={syncRef.current!} height={200} fill={fit} showAxisLabels={showAxisLabels} />
       </div>
     </div>
   );
 }
 
-function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket, showAxisLabels, onOpenSingle, newRunFromPage }: {
+function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket, showAxisLabels, onOpenSingle, newRunFromPage, fit }: {
   runs: AttrRunConfig[]; setRuns: (r: AttrRunConfig[]) => void; tickerOptions: TickerOption[]; displaySymbol: (s: string) => string;
   resolveBasket: (id: string) => any; showAxisLabels: boolean; onOpenSingle: (c: AttrRunConfig) => void; newRunFromPage: () => AttrRunConfig;
+  fit: boolean;
 }) {
+  // The comparison table is sticky; column headers pin right under it.
+  const tableRef = useRef<HTMLDivElement>(null);
+  const [tableH, setTableH] = useState(0);
+  useEffect(() => {
+    const el = tableRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setTableH(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [results, setResults] = useState<Record<string, RunResult>>({});
   const onResult = useCallback((id: string, r: RunResult) => setResults(prev => ({ ...prev, [id]: r })), []);
   const update = (i: number, c: AttrRunConfig) => setRuns(runs.map((r, j) => (j === i ? c : r)));
@@ -1128,8 +1147,8 @@ function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket,
     return () => clearTimeout(t);
   }, [runs.length]);
   return (
-    <div className="flex flex-col" data-testid="attr-runs">
-      <div className="px-3 py-2 border-b border-border bg-muted/10 flex items-start gap-3 flex-wrap">
+    <div className={`flex flex-col ${fit ? "h-full min-h-0" : ""}`} data-testid="attr-runs">
+      <div ref={tableRef} className="sticky top-0 z-20 shrink-0 px-3 py-2 border-b border-border bg-background flex items-start gap-3 flex-wrap" data-testid="attr-runs-top">
         <table className="text-[11px] border-collapse" data-testid="attr-runs-table">
           <thead>
             <tr className="text-[9px] uppercase text-muted-foreground">
@@ -1173,7 +1192,9 @@ function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket,
           <span className="text-[9px] text-muted-foreground">Bold = what differs between runs</span>
         </div>
       </div>
-      <div className="grid overflow-x-auto" style={{ gridTemplateColumns: `repeat(${runs.length}, minmax(360px, 1fr))` }}>
+      {/* No overflow on the grid itself: it would become the scroll container
+          and break the sticky column headers (the page body scrolls). */}
+      <div className={`grid ${fit ? "flex-1 min-h-0" : ""}`} style={{ gridTemplateColumns: `repeat(${runs.length}, minmax(340px, 1fr))`, gridTemplateRows: fit ? "minmax(0, 1fr)" : undefined }}>
         {runs.map((r, i) => (
           <RunColumn
             key={r.id}
@@ -1190,6 +1211,8 @@ function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket,
             resolveBasket={resolveBasket}
             showAxisLabels={showAxisLabels}
             onResult={onResult}
+            fit={fit}
+            stickyTop={tableH}
           />
         ))}
       </div>
@@ -1316,6 +1339,14 @@ export default function Attribution() {
   const [indicatorsMap, setIndicatorsMap] = useState<Record<string, ActiveIndicators>>({});
   const [showIndicators, setShowIndicators] = useState(false);
   const [indicatorPaneId, setIndicatorPaneId] = useState("cum");
+  // Fit to screen (Single + Side by Side): charts share the visible height
+  // instead of fixed heights that push the page into scrolling. Remembered.
+  const [fitCharts, setFitCharts] = useState(() => {
+    try { return localStorage.getItem("reit-viz:attr-fit") !== "0"; } catch { return true; }
+  });
+  const toggleFit = useCallback(() => {
+    setFitCharts(v => { try { localStorage.setItem("reit-viz:attr-fit", v ? "0" : "1"); } catch {} return !v; });
+  }, []);
   // Axis "Labels" toggle (same behavior as the Charts-tab toolbar button).
   const [showAxisLabels, setShowAxisLabels] = useState(() => {
     try { return localStorage.getItem("reit-viz:attr-axis-labels") !== "0"; } catch { return true; }
@@ -1597,7 +1628,7 @@ export default function Attribution() {
           {/* Mode toggle */}
           <div className="flex items-center gap-0.5 border border-border rounded">
             {(["single", "compare", "runs", "basket", "table"] as const).map(m => (
-              <button key={m} onClick={() => setMode(m)} className={`px-2 py-1 text-[10px] ${mode === m ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`} data-testid={`attr-mode-${m}`} title={m === "runs" ? "2–3 independent runs next to each other — each with its own ticker, basis, period and window" : undefined}>
+              <button key={m} onClick={() => setMode(m)} className={`px-2 py-1 text-[10px] whitespace-nowrap ${mode === m ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`} data-testid={`attr-mode-${m}`} title={m === "runs" ? "2–3 independent runs next to each other — each with its own ticker, basis, period and window" : undefined}>
                 {m === "single" ? "Single Ticker" : m === "compare" ? "Compare" : m === "runs" ? "Side by Side" : m === "basket" ? "Basket" : "Universe Table"}
               </button>
             ))}
@@ -1737,6 +1768,18 @@ export default function Attribution() {
               <TrendingUp className="w-3 h-3 mr-1" /> Indicators
             </Button>
           )}
+          {(mode === "single" || mode === "runs") && (
+            <Button
+              variant={fitCharts ? "default" : "outline"}
+              size="sm"
+              className="h-7 px-2 text-[10px]"
+              onClick={toggleFit}
+              data-testid="attr-fit"
+              title={fitCharts ? "Fit to screen is ON: charts share the visible height. Click for fixed heights (scroll)." : "Fit all charts to the screen (no scrolling)"}
+            >
+              <Shrink className="w-3 h-3 mr-1" /> Fit
+            </Button>
+          )}
           {mode === "single" && (
             <Button
               variant="ghost"
@@ -1799,6 +1842,7 @@ export default function Attribution() {
             loadingSingle={loadingSingle}
             earningsDates={showEarnings ? earningsDates : []}
             showAxisLabels={showAxisLabels}
+            fit={fitCharts}
           />
         ) : mode === "compare" ? (
           <AttributionCompare
@@ -1823,6 +1867,7 @@ export default function Attribution() {
             showAxisLabels={showAxisLabels}
             onOpenSingle={openRunInSingle}
             newRunFromPage={newRunFromPage}
+            fit={fitCharts}
           />
         ) : mode === "basket" ? (
           <div>
