@@ -57,6 +57,24 @@ const LOOKBACK_OPTIONS = [
   { label: "All", value: 99999 },
 ];
 
+/** Z-score band filter (bounds inclusive; null = open). Cheap/Rich match the
+ *  row shading and the summary chips: z ≤ −1 / z ≥ +1. */
+interface ZBand { zMin: number | null; zMax: number | null }
+const Z_BANDS: { key: string; label: string; zMin: number | null; zMax: number | null }[] = [
+  { key: "all", label: "All", zMin: null, zMax: null },
+  { key: "le-2", label: "≤ −2σ", zMin: null, zMax: -2 },
+  { key: "-2to-1", label: "−2 to −1σ", zMin: -2, zMax: -1 },
+  { key: "le-1", label: "≤ −1σ", zMin: null, zMax: -1 },
+  { key: "fair", label: "−1 to +1σ", zMin: -1, zMax: 1 },
+  { key: "ge1", label: "≥ +1σ", zMin: 1, zMax: null },
+  { key: "1to2", label: "+1 to +2σ", zMin: 1, zMax: 2 },
+  { key: "ge2", label: "≥ +2σ", zMin: 2, zMax: null },
+];
+const inZBand = (z: number | null, b: ZBand) =>
+  z !== null && (b.zMin === null || z >= b.zMin) && (b.zMax === null || z <= b.zMax);
+const zBandLabel = (b: ZBand) =>
+  b.zMin !== null && b.zMax !== null ? `${b.zMin} ≤ z ≤ ${b.zMax}` : b.zMax !== null ? `z ≤ ${b.zMax}` : `z ≥ ${b.zMin}`;
+
 interface ValuationStats {
   mean: number;
   std: number;
@@ -229,6 +247,8 @@ export default function Valuation() {
   const [manualTickers, setManualTickers] = useState(new Set<string>());
   const [expandedGroups, setExpandedGroups] = useState(new Set<string>());
   const [groupByLevel, setGroupByLevel] = useState("none");
+  const [zBand, setZBand] = useState<ZBand>({ zMin: null, zMax: null });
+  const zBandOn = zBand.zMin !== null || zBand.zMax !== null;
 
   const getState = useCallback(
     () => ({
@@ -239,8 +259,9 @@ export default function Valuation() {
       classFilters: serializeClassFilters(classFilters),
       manualTickers: [...manualTickers],
       groupByLevel,
+      zBand,
     }),
-    [metric, lookback, sortCol, sortDir, classFilters, manualTickers, groupByLevel]
+    [metric, lookback, sortCol, sortDir, classFilters, manualTickers, groupByLevel, zBand]
   );
 
   const restoreState = useCallback((saved: any) => {
@@ -254,6 +275,10 @@ export default function Valuation() {
       setGroupByLevel(saved.groupByLevel);
     } else if (saved.groupBySubind !== undefined) {
       setGroupByLevel(saved.groupBySubind ? "subindustry" : "none");
+    }
+    if (saved.zBand && typeof saved.zBand === "object") {
+      const num = (v: any) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+      setZBand({ zMin: num(saved.zBand.zMin), zMax: num(saved.zBand.zMax) });
     }
   }, []);
 
@@ -319,7 +344,10 @@ export default function Valuation() {
 
   const geo = useGeoFilter(enrichedRows, "val-geo");
 
-  const filteredRows = useMemo<ValuationRow[]>(() => {
+  // In-scope rows (universe / basket / classification / geo / search), before
+  // the z band — the summary chips count these so they stay stable while a
+  // band is applied.
+  const scopedRows = useMemo<ValuationRow[]>(() => {
     let rows = enrichedRows.filter((r) => r.current !== null);
     if (universeTickers) rows = rows.filter((r) => universeTickers.has(r.ticker));
     if (basketScope.members) rows = rows.filter((r) => basketScope.inScope(r.ticker));
@@ -358,6 +386,11 @@ export default function Valuation() {
     });
     return rows;
   }, [enrichedRows, sortCol, sortDir, search, classFilters, manualTickers, universeTickers, basketScope.members, geo.filterByGeo]);
+
+  const filteredRows = useMemo<ValuationRow[]>(
+    () => (zBandOn ? scopedRows.filter((r) => inZBand(r.zScore, zBand)) : scopedRows),
+    [scopedRows, zBand, zBandOn],
+  );
 
   const groupedRows = useMemo<[string, ValuationRow[]][] | null>(() => {
     if (groupByLevel === "none") return null;
@@ -420,16 +453,17 @@ export default function Valuation() {
   };
 
   const summaryStats = useMemo<SummaryStats | null>(() => {
-    const valid = filteredRows.filter((r) => r.zScore !== null);
+    const valid = scopedRows.filter((r) => r.zScore !== null);
     if (valid.length === 0) return null;
-    const cheapCount = valid.filter((r) => r.zScore! < -1).length;
-    const fairCount = valid.filter((r) => r.zScore! >= -1 && r.zScore! <= 1).length;
-    const richCount = valid.filter((r) => r.zScore! > 1).length;
+    // Same boundaries as the row shading and the chip click-through bands.
+    const cheapCount = valid.filter((r) => r.zScore! <= -1).length;
+    const fairCount = valid.filter((r) => r.zScore! > -1 && r.zScore! < 1).length;
+    const richCount = valid.filter((r) => r.zScore! >= 1).length;
     const sorted = [...valid].sort((a, b) => a.zScore! - b.zScore!);
     const medianZ = sorted[Math.floor(valid.length / 2)].zScore!;
     const avgZ = valid.reduce((acc, r) => acc + r.zScore!, 0) / valid.length;
     return { cheapCount, fairCount, richCount, medianZ, avgZ, total: valid.length };
-  }, [filteredRows]);
+  }, [scopedRows]);
 
   const SortHeader = ({ col, label, className = "" }: { col: string; label: string; className?: string }) => (
     <th className={`px-2 py-1.5 text-muted-foreground font-medium ${className}`}>
@@ -627,15 +661,24 @@ export default function Valuation() {
 
         {summaryStats && (
           <div className="flex items-center gap-2 ml-auto mr-2">
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] bg-green-500/10 text-green-400 font-mono">
-              Cheap: {summaryStats.cheapCount}
-            </span>
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] bg-muted text-muted-foreground font-mono">
-              Fair: {summaryStats.fairCount}
-            </span>
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] bg-red-500/10 text-red-400 font-mono">
-              Rich: {summaryStats.richCount}
-            </span>
+            {([
+              { key: "cheap", label: "Cheap", count: summaryStats.cheapCount, band: { zMin: null, zMax: -1 }, cls: "bg-green-500/10 text-green-400", tip: "z ≤ −1" },
+              { key: "fair", label: "Fair", count: summaryStats.fairCount, band: { zMin: -1, zMax: 1 }, cls: "bg-muted text-muted-foreground", tip: "−1 < z < +1" },
+              { key: "rich", label: "Rich", count: summaryStats.richCount, band: { zMin: 1, zMax: null }, cls: "bg-red-500/10 text-red-400", tip: "z ≥ +1" },
+            ] as const).map((c) => {
+              const on = zBand.zMin === c.band.zMin && zBand.zMax === c.band.zMax;
+              return (
+                <button
+                  key={c.key}
+                  onClick={() => setZBand(on ? { zMin: null, zMax: null } : { ...c.band })}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors ${c.cls} ${on ? "ring-1 ring-current" : "hover:brightness-125"}`}
+                  title={`${c.tip} — click to show only these${on ? " (click again to clear)" : ""}`}
+                  data-testid={`val-chip-${c.key}`}
+                >
+                  {c.label}: {c.count}
+                </button>
+              );
+            })}
             <span className="text-[10px] text-muted-foreground/60 font-mono">
               Med Z: {summaryStats.medianZ.toFixed(2)}
             </span>
@@ -668,6 +711,53 @@ export default function Valuation() {
           testIdPrefix="val"
           extraFilters={geo.geoFilterUI}
         />
+        <div className="h-5 w-px bg-border mx-1" />
+        <div className="flex items-center gap-1.5" data-testid="val-zband">
+          <span className="text-xs font-semibold text-muted-foreground" title="Show only tickers whose current multiple z-score (vs its own lookback history) falls in this band">
+            Z band
+          </span>
+          <div className="flex rounded overflow-hidden border border-border/60 h-6">
+            {Z_BANDS.map((b) => {
+              const on = zBand.zMin === b.zMin && zBand.zMax === b.zMax;
+              return (
+                <button
+                  key={b.key}
+                  onClick={() => setZBand({ zMin: b.zMin, zMax: b.zMax })}
+                  className={`px-1.5 text-[10px] font-medium transition-colors ${
+                    on ? "bg-primary text-primary-foreground" : "bg-muted/20 text-muted-foreground hover:bg-muted/40"
+                  }`}
+                  data-testid={`val-zband-${b.key}`}
+                >
+                  {b.label}
+                </button>
+              );
+            })}
+          </div>
+          <Input
+            type="number" step={0.1}
+            value={zBand.zMin ?? ""}
+            placeholder="min"
+            onChange={(e) => { const v = parseFloat(e.target.value); setZBand((b) => ({ ...b, zMin: Number.isFinite(v) ? v : null })); }}
+            className="h-6 w-[52px] text-[11px] font-mono px-1 text-center"
+            title="Minimum z (blank = open)"
+            data-testid="val-zband-min"
+          />
+          <span className="text-[10px] text-muted-foreground">to</span>
+          <Input
+            type="number" step={0.1}
+            value={zBand.zMax ?? ""}
+            placeholder="max"
+            onChange={(e) => { const v = parseFloat(e.target.value); setZBand((b) => ({ ...b, zMax: Number.isFinite(v) ? v : null })); }}
+            className="h-6 w-[52px] text-[11px] font-mono px-1 text-center"
+            title="Maximum z (blank = open)"
+            data-testid="val-zband-max"
+          />
+          {zBandOn && (
+            <span className="text-[10px] text-primary font-mono" data-testid="val-zband-summary">
+              {zBandLabel(zBand)}: {filteredRows.length} of {scopedRows.length}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Table */}
