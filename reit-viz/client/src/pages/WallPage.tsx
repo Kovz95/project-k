@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
-import { ChevronLeft, ChevronRight, Maximize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Sigma, TrendingUp } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2, Minimize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Sigma, TrendingUp } from "lucide-react";
 import ChartPane from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import IndicatorsPanel, { cloneIndicators, type PanelPane } from "@/components/IndicatorsPanel";
@@ -62,6 +62,15 @@ export default function WallPage() {
   const { tickers: allTickers, pages: pageCount, metas } = useWallTickers(wall);
   const nameOf = useMemo(() => new Map(metas.map((m) => [m.ticker.toUpperCase(), m.name])), [metas]);
   const pageTickers = useMemo(() => (wall ? wallPageTickers(wall, allTickers, page) : []), [wall, allTickers, page]);
+
+  // ── expand one tile to the whole grid (double-click, like a Charts pane) ──
+  // The other tiles stay mounted (hidden) so restoring is instant and keeps
+  // their synced range. Esc or a second double-click restores the grid.
+  const [expandedPane, setExpandedPane] = useState<number | null>(null);
+  useEffect(() => { setExpandedPane(null); }, [wallId, page]);
+  useEffect(() => {
+    if (expandedPane !== null && !pageTickers[expandedPane - 1]) setExpandedPane(null);
+  }, [expandedPane, pageTickers]);
 
   // ── per-tile menu (⋯): open in Charts / remove from wall / clear slot ──
   const [tileMenu, setTileMenu] = useState<{ paneId: number; ticker: string; x: number; y: number } | null>(null);
@@ -379,10 +388,11 @@ export default function WallPage() {
       if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); goto(page + 1); }
       else if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); goto(page - 1); }
       else if (e.key === "f" || e.key === "F") { e.preventDefault(); toggleFullscreen(); }
+      else if (e.key === "Escape" && expandedPane !== null) { e.preventDefault(); setExpandedPane(null); }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [goto, page]);
+  }, [goto, page, expandedPane]);
   const toggleFullscreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen();
     else void document.documentElement.requestFullscreen?.();
@@ -421,6 +431,11 @@ export default function WallPage() {
         <span className="text-muted-foreground">{cols}×{rows} · {allTickers.length} names</span>
         <span className="flex-1" />
         {isKiosk && <span className="text-[10px] text-muted-foreground/70">kiosk</span>}
+        {expandedPane !== null && (
+          <button className="px-1 flex items-center gap-1 text-primary hover:text-foreground" onClick={() => setExpandedPane(null)} title="Back to the grid (Esc / double-click the chart)" data-testid="wall-restore">
+            <Minimize2 className="w-3 h-3" /> {pageTickers[expandedPane - 1]}
+          </button>
+        )}
         <button className={`px-1 hover:text-foreground ${showIndicators ? "text-primary" : "text-muted-foreground"}`} onClick={() => setShowIndicators((s) => !s)} title="Indicators (wall default or per tile)" data-testid="wall-indicators-btn">
           <TrendingUp className="w-3 h-3" />
         </button>
@@ -448,15 +463,19 @@ export default function WallPage() {
         {pageTickers.map((tk, i) => {
           const paneId = i + 1;
           const row = Math.floor(i / cols);
-          if (row >= visibleRows) return <div key={`slot:${i}`} className="border border-border/20" />;
-          if (!tk) return <div key={`slot:${i}`} className="border border-border/20 bg-muted/5" data-testid={`wall-tile-empty-${paneId}`} />;
+          const isExpanded = expandedPane === paneId;
+          const hiddenByExpand = expandedPane !== null && !isExpanded;
+          if (row >= visibleRows) return <div key={`slot:${i}`} className={`border border-border/20 ${hiddenByExpand ? "hidden" : ""}`} />;
+          if (!tk) return <div key={`slot:${i}`} className={`border border-border/20 bg-muted/5 ${hiddenByExpand ? "hidden" : ""}`} data-testid={`wall-tile-empty-${paneId}`} />;
           const t = tiles[tk];
           return (
             <div
               key={`${i}:${tk}`}
-              className={`relative flex flex-col min-w-0 min-h-0 overflow-hidden border ${hlTicker === tk ? "border-amber-400 ring-1 ring-amber-400/60" : "border-border/30"}`}
+              className={`relative flex flex-col min-w-0 min-h-0 overflow-hidden border ${hlTicker === tk ? "border-amber-400 ring-1 ring-amber-400/60" : "border-border/30"} ${hiddenByExpand ? "hidden" : ""}`}
+              style={isExpanded ? { gridColumn: "1 / -1", gridRow: "1 / -1" } : undefined}
               data-testid={`wall-tile-${paneId}`}
               data-highlight={hlTicker === tk ? "1" : "0"}
+              data-expanded={isExpanded ? "1" : "0"}
               onMouseEnter={() => { hoveredPaneRef.current = paneId; }}
               onMouseLeave={() => {
                 if (hoveredPaneRef.current === paneId) hoveredPaneRef.current = null;
@@ -496,7 +515,10 @@ export default function WallPage() {
               </div>
               {t?.error && <div className="flex-1 flex items-center justify-center text-[11px] text-destructive">{t.error}</div>}
               {t && !t.error && (
-                <div className="relative flex-1 min-h-0">
+                <div
+                  className="relative flex-1 min-h-0"
+                  onDoubleClick={() => setExpandedPane(isExpanded ? null : paneId)}
+                >
                 <ChartPane
                   paneId={paneId}
                   paneLabel={tk}
