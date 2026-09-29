@@ -309,6 +309,22 @@ function persistPairTemplates(list: PairTemplate[]): void {
   saveServerPref(PAIR_TEMPLATES_KEY, list);
 }
 
+// Named custom lists for the Matrix tab's Custom scope (server-synced).
+interface MatrixList { id: string; name: string; specs: string[] }
+const MATRIX_LISTS_KEY = "reit-viz:corr-matrix-lists";
+function sanitizeMatrixLists(raw: any): MatrixList[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((l) => l && typeof l.id === "string" && typeof l.name === "string" && Array.isArray(l.specs))
+    .map((l) => ({ id: l.id, name: l.name, specs: l.specs.filter((s: any) => typeof s === "string") }));
+}
+function loadMatrixLists(): MatrixList[] {
+  try {
+    return sanitizeMatrixLists(JSON.parse(localStorage.getItem(MATRIX_LISTS_KEY) || "[]"));
+  } catch {
+    return [];
+  }
+}
+
 function sanitizeTransform(raw: any): LegTransform | null {
   if (!raw || typeof raw !== "object") return null;
   const kinds = ["rsi", "sma", "ema", "roc", "zscore", "vol"];
@@ -3176,6 +3192,34 @@ export default function Correlation() {
     "SPG:close", "O:close", "PLD:close", "PSA:close", "MACRO:DGS10", "MACRO:VIXCLS",
   ]);
   const [newMatrixSpec, setNewMatrixSpec] = useState("");
+  const [matrixLists, setMatrixLists] = useState<MatrixList[]>(() => loadMatrixLists());
+  const [matrixListName, setMatrixListName] = useState("");
+  // Hydrate saved lists from the server so lists made on another computer show up.
+  useEffect(() => {
+    let cancelled = false;
+    void loadServerPref<MatrixList[]>(MATRIX_LISTS_KEY).then((srv) => {
+      if (!cancelled && srv) setMatrixLists(sanitizeMatrixLists(srv));
+    });
+    return () => { cancelled = true; };
+  }, []);
+  const persistMatrixLists = useCallback((next: MatrixList[]) => {
+    setMatrixLists(next);
+    saveServerPref(MATRIX_LISTS_KEY, next);
+  }, []);
+  // Saving under an existing name overwrites that list (case-insensitive).
+  const saveMatrixList = useCallback(() => {
+    if (matrixSpecs.length === 0) return;
+    const name = matrixListName.trim() || `List ${matrixLists.length + 1}`;
+    const existing = matrixLists.find((l) => l.name.toLowerCase() === name.toLowerCase());
+    const next = existing
+      ? matrixLists.map((l) => (l.id === existing.id ? { ...l, specs: [...matrixSpecs] } : l))
+      : [...matrixLists, { id: `ml_${Date.now().toString(36)}`, name, specs: [...matrixSpecs] }];
+    persistMatrixLists(next);
+    setMatrixListName("");
+  }, [matrixSpecs, matrixListName, matrixLists, persistMatrixLists]);
+  const deleteMatrixList = useCallback((id: string) => {
+    persistMatrixLists(matrixLists.filter((l) => l.id !== id));
+  }, [matrixLists, persistMatrixLists]);
 
   const toggleWindow = useCallback((w: number) => {
     setVisibleWindows(prev => {
@@ -4070,8 +4114,20 @@ export default function Correlation() {
 
             {uniScope === "custom" && (<>
             <div className="space-y-1">
-              <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
-                Matrix Series ({matrixSpecs.length})
+              <div className="flex items-center justify-between">
+                <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
+                  Matrix Series ({matrixSpecs.length})
+                </div>
+                {matrixSpecs.length > 0 && (
+                  <button
+                    className="text-[9px] text-muted-foreground hover:text-destructive"
+                    onClick={() => setMatrixSpecs([])}
+                    data-testid="matrix-clear"
+                    title="Remove all series (start a new list)"
+                  >
+                    Clear
+                  </button>
+                )}
               </div>
               <div className="space-y-0.5 max-h-[200px] overflow-y-auto">
                 {matrixSpecs.map(spec => (
@@ -4111,6 +4167,68 @@ export default function Correlation() {
                   setMatrixSpecs((prev) => [...new Set([...prev, ...b.tickers.map((t) => `${t}:close`)])]);
                 }}
               />
+            </div>
+
+            {/* Saved custom lists — server-synced; same name overwrites */}
+            <div className="space-y-1.5">
+              <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">My Lists</div>
+              <div className="flex items-center gap-1">
+                <Input
+                  value={matrixListName}
+                  onChange={(e) => setMatrixListName(e.target.value)}
+                  placeholder="List name…"
+                  className="h-6 text-[11px] flex-1 px-1.5"
+                  data-testid="matrix-list-name"
+                  onKeyDown={(e) => { if (e.key === "Enter") saveMatrixList(); }}
+                />
+                <Button variant="outline" size="sm" className="h-6 px-2 text-[10px]"
+                  onClick={saveMatrixList} disabled={matrixSpecs.length === 0}
+                  data-testid="matrix-list-save"
+                  title="Save the current series as a named list (an existing name is overwritten)">
+                  Save
+                </Button>
+              </div>
+              {matrixLists.length === 0 ? (
+                <div className="text-[9px] text-muted-foreground leading-snug">
+                  Save the series above as a named list, then load it back with one click. Use Clear to start another.
+                </div>
+              ) : (
+                <div className="space-y-0.5 max-h-[180px] overflow-y-auto">
+                  {matrixLists.map((l) => {
+                    const slug = l.name.replace(/\s+/g, "-");
+                    return (
+                      <div key={l.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
+                        <button
+                          className="flex-1 text-left truncate hover:text-primary font-mono"
+                          onClick={() => setMatrixSpecs([...l.specs])}
+                          data-testid={`matrix-list-load-${slug}`}
+                          title={`Load: ${l.specs.map(formatSpec).join(", ")}`}
+                        >
+                          {l.name}
+                        </button>
+                        <span className="text-[9px] text-muted-foreground/50">{l.specs.length}</span>
+                        <button
+                          className="opacity-0 group-hover:opacity-100 p-0.5 text-[9px] text-muted-foreground hover:text-primary"
+                          onClick={() => persistMatrixLists(matrixLists.map((x) => (x.id === l.id ? { ...x, specs: [...matrixSpecs] } : x)))}
+                          disabled={matrixSpecs.length === 0}
+                          data-testid={`matrix-list-update-${slug}`}
+                          title="Overwrite this list with the current series"
+                        >
+                          ↻
+                        </button>
+                        <button
+                          className="opacity-0 group-hover:opacity-100 p-0.5 text-destructive"
+                          onClick={() => deleteMatrixList(l.id)}
+                          data-testid={`matrix-list-delete-${slug}`}
+                          title="Delete list"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Quick matrix presets */}
