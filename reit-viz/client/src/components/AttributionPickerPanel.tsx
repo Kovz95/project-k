@@ -53,7 +53,8 @@ export default function AttributionPickerPanel({
     activeTicker && tickerList.some((t) => t.ticker === activeTicker) ? activeTicker : ""
   );
   const [basisMode, setBasisMode] = useState<BasisMode>("auto");
-  const [period, setPeriod] = useState<BasisPeriod>("FY1");
+  // FY2 = the /attribution page's default, so both views agree out of the box.
+  const [period, setPeriod] = useState<BasisPeriod>("FY2");
   const [win, setWin] = useState(63);
   const [display, setDisplay] = useState<"components" | "stacked" | "share">("components");
   const [plotMode, setPlotMode] = useState<"new" | string>("new");

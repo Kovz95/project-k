@@ -762,6 +762,53 @@ function deriveAttributionView(aligned: AlignedData | null, freq: AttrFreq, wind
   return { alignedView, effWindowDays, cumPath, rollingPath, summary };
 }
 
+// ── One-line takeaway ─────────────────────────────────────────────────────────
+// Plain-English read of a decomposition: direction, which leg drove it (or
+// that they offset), and the calendar month where the dominant leg moved
+// most. Values are the page's own numbers (price = simple %, legs = ln %).
+export function windowPhrase(days: number): string {
+  if (days === 0) return "the year to date";
+  const lbl = WINDOW_OPTIONS.find(o => o.days === days)?.label;
+  const m = lbl ? /^(\d+)([MY])$/.exec(lbl) : null;
+  if (m) { const n = Number(m[1]); return `${n} ${m[2] === "M" ? "month" : "year"}${n === 1 ? "" : "s"}`; }
+  return `${days} trading days`;
+}
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export function attributionTakeaway(label: string, windowLbl: string, cumPath: CumPoint[], s: AttributionSummary): string {
+  const p = (v: number) => fmtPct(v, 1);
+  const multWord = s.mult >= 0 ? "multiple expansion" : "multiple compression";
+  const estWord = s.est >= 0 ? "upward estimate revisions" : "estimate cuts";
+  const head = `${label} ${s.totalSimple >= 0 ? "rose" : "fell"} ${p(s.totalSimple)} over ${windowLbl}`;
+  let body: string;
+  const offset = Math.sign(s.mult) !== Math.sign(s.est) && Math.abs(s.mult) > 0.5 && Math.abs(s.est) > 0.5;
+  if (offset) {
+    const [win, lose] = Math.abs(s.mult) >= Math.abs(s.est)
+      ? [`${multWord} (${p(s.mult)})`, `${estWord} (${p(s.est)})`]
+      : [`${estWord} (${p(s.est)})`, `${multWord} (${p(s.mult)})`];
+    body = `${win} outweighed ${lose}`;
+  } else if (s.multShare >= 0.6) {
+    body = `mostly ${multWord} (${p(s.mult)}, ${fmtShare(s.multShare)} of the move); estimates ${p(s.est)}`;
+  } else if (s.estShare >= 0.6) {
+    body = `mostly ${estWord} (${p(s.est)}, ${fmtShare(s.estShare)} of the move); multiple ${p(s.mult)}`;
+  } else {
+    body = `a roughly even mix of ${multWord} (${p(s.mult)}) and ${estWord} (${p(s.est)})`;
+  }
+  // Month where the dominant leg moved most (month-end to month-end).
+  const leg: "mult" | "est" = Math.abs(s.mult) >= Math.abs(s.est) ? "mult" : "est";
+  let best: { key: string; d: number } | null = null;
+  let prevVal = 0, curKey = "", curEnd = 0;
+  const flush = () => { if (curKey) { const d = curEnd - prevVal; if (!best || Math.abs(d) > Math.abs(best.d)) best = { key: curKey, d }; prevVal = curEnd; } };
+  for (const pt of cumPath) {
+    const key = pt.date.slice(0, 7);
+    if (key !== curKey) { flush(); curKey = key; }
+    curEnd = pt[leg];
+  }
+  flush();
+  const b = best as { key: string; d: number } | null;
+  const month = b && Math.abs(b.d) >= 0.5 ? `; largest monthly ${leg === "mult" ? "multiple" : "estimate"} swing: ${MONTHS[Number(b.key.slice(5, 7)) - 1]} ${b.key.slice(0, 4)} (${p(b.d)})` : "";
+  return `${head}: ${body}${month}.`;
+}
+
 // ── Single Ticker Panel ───────────────────────────────────────────────────────
 
 interface SinglePanelProps {
@@ -784,13 +831,19 @@ interface SinglePanelProps {
   indicatorsMap?: Record<string, ActiveIndicators>;
   /** Fit to screen: the three charts share the panel height (no scrolling). */
   fit?: boolean;
+  /** Company name(s) for the symbol (ticker, pair legs); undefined for baskets. */
+  companyName?: string;
 }
 
 const CHART_HEIGHTS_KEY = "reit-viz:attr-chart-heights";
 const DEFAULT_CHART_HEIGHTS = [280, 260, 200];
 const MIN_CHART_HEIGHT = 120;
 
-function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit, setActiveTicker, aligned, cumPath, rollingPath, summary, resolvedBasis, basisPeriod, windowDays, rollingDays, loadingSingle, earningsDates, showAxisLabels, indicatorsMap, fit = false }: SinglePanelProps) {
+function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit, setActiveTicker, aligned, cumPath, rollingPath, summary, resolvedBasis, basisPeriod, windowDays, rollingDays, loadingSingle, earningsDates, showAxisLabels, indicatorsMap, fit = false, companyName }: SinglePanelProps) {
+  const takeaway = useMemo(
+    () => (summary && cumPath.length ? attributionTakeaway(activeTickerLabel, windowPhrase(windowDays), cumPath, summary) : ""),
+    [summary, cumPath, activeTickerLabel, windowDays],
+  );
   // One sync group per mounted panel: the cumulative + rolling charts share a
   // spacer axis (union of both date lists) and mirror pan/zoom + crosshair.
   const syncRef = useRef<ChartSyncGroup | null>(null);
@@ -878,7 +931,7 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
         {/* Ticker picker + summary header — sticky so the picker and the
             headline numbers stay in view while the charts scroll. */}
         <div className="sticky top-0 z-20 shrink-0 px-3 py-2 border-b border-border bg-background shadow-[0_1px_0_0_hsl(var(--border))] flex items-start gap-4 flex-wrap" data-testid="attr-single-header">
-          <TickerSearchSelect options={tickerOptions} value={activeTicker} valueLabel={activeTickerLabel} onChange={setActiveTicker} />
+          <TickerSearchSelect options={tickerOptions} value={activeTicker} valueLabel={companyName ? `${activeTickerLabel} · ${companyName}` : activeTickerLabel} onChange={setActiveTicker} />
           {loadingSingle ? (
             <div className="flex items-center gap-2 text-muted-foreground">
               <RefreshCw className="w-3 h-3 animate-spin" /> Loading {activeTickerLabel}…
@@ -892,6 +945,7 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
               <div>
                 <div className="text-[9px] uppercase tracking-wide text-muted-foreground">Ticker / Basis</div>
                 <div className="text-sm font-bold">{activeTickerLabel} <span className="text-[10px] text-muted-foreground font-normal">({getBasisDef(resolvedBasis, basisPeriod).label})</span></div>
+                {companyName && <div className="text-[10px] text-foreground/80 max-w-[18rem] truncate" title={companyName} data-testid="attr-company-name">{companyName}</div>}
                 <div className="text-[9px] text-muted-foreground">{summary.startDate} → {summary.endDate}</div>
               </div>
               <div>
@@ -919,6 +973,9 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
                 </div>
               </div>
             </div>
+          )}
+          {!loadingSingle && takeaway && (
+            <div className="basis-full text-[11px] text-foreground/90 leading-snug" data-testid="attr-takeaway">{takeaway}</div>
           )}
         </div>
         {/* Cumulative chart */}
@@ -1035,11 +1092,11 @@ function useRun(cfg: AttrRunConfig, resolveBasket: (id: string) => any): RunResu
 
 const selCls = "h-6 px-1 bg-background border border-border rounded text-[10px]";
 
-function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, canRemove, canDuplicate, tickerOptions, displaySymbol, resolveBasket, showAxisLabels, onResult, fit, stickyTop }: {
+function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, canRemove, canDuplicate, tickerOptions, displaySymbol, resolveBasket, showAxisLabels, onResult, fit, stickyTop, nameOf }: {
   idx: number; cfg: AttrRunConfig; onChange: (c: AttrRunConfig) => void; onRemove: () => void; onDuplicate: () => void; onOpenSingle: () => void;
   canRemove: boolean; canDuplicate: boolean; tickerOptions: TickerOption[]; displaySymbol: (s: string) => string;
   resolveBasket: (id: string) => any; showAxisLabels: boolean; onResult: (id: string, r: RunResult) => void;
-  fit: boolean; stickyTop: number;
+  fit: boolean; stickyTop: number; nameOf: (sym: string) => string | undefined;
 }) {
   const run = useRun(cfg, resolveBasket);
   useEffect(() => { onResult(cfg.id, run); }, [run.loading, run.resolvedBasis, run.view]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1055,14 +1112,19 @@ function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, ca
   const set = (p: Partial<AttrRunConfig>) => onChange({ ...cfg, ...p });
   const letter = RUN_LETTERS[idx];
   const label = displaySymbol(cfg.ticker);
+  const company = nameOf(cfg.ticker);
   const unit = cfg.freq === "weekly" ? "w" : cfg.freq === "monthly" ? "mo" : "d";
+  const takeaway = useMemo(
+    () => (summary && cumPath.length ? attributionTakeaway(label, windowPhrase(cfg.windowDays), cumPath, summary) : ""),
+    [summary, cumPath, label, cfg.windowDays],
+  );
   return (
     <div className={`min-w-0 flex flex-col border-r border-border last:border-r-0 ${fit ? "min-h-0" : ""}`} data-testid={`attr-run-${letter}`}>
       {/* Column controls stay pinned under the comparison table while scrolling. */}
       <div className="sticky z-10 px-2 py-1.5 border-b border-border bg-background space-y-1.5" style={{ top: stickyTop }} data-testid={`attr-run-${letter}-header`}>
         <div className="flex items-center gap-1.5">
           <span className="w-5 h-5 rounded flex items-center justify-center text-[11px] font-bold text-black shrink-0" style={{ background: RUN_COLORS[idx] }}>{letter}</span>
-          <TickerSearchSelect options={tickerOptions} value={cfg.ticker} valueLabel={label} onChange={(t) => set({ ticker: t })} testId={`attr-run-${letter}-ticker`} widthClass="w-44" />
+          <TickerSearchSelect options={tickerOptions} value={cfg.ticker} valueLabel={company ? `${label} · ${company}` : label} onChange={(t) => set({ ticker: t })} testId={`attr-run-${letter}-ticker`} widthClass="w-56" />
           <span className="flex-1" />
           <button className="p-1 text-muted-foreground hover:text-foreground" onClick={onOpenSingle} title="Open this run in Single Ticker (full charts, Backtest, Indicators)" data-testid={`attr-run-${letter}-open`}><ExternalLink className="w-3 h-3" /></button>
           {canDuplicate && <button className="p-1 text-muted-foreground hover:text-foreground" onClick={onDuplicate} title="Duplicate this run into a new column" data-testid={`attr-run-${letter}-dup`}><CopyPlus className="w-3 h-3" /></button>}
@@ -1096,13 +1158,14 @@ function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, ca
           <div className="text-muted-foreground">{cfg.ticker ? `No data for ${label}${run.resolvedBasis === "EPS" ? "" : " — try another basis"}` : "Pick a ticker, pair or basket"}</div>
         ) : (
           <div className="space-y-1">
-            <div className="text-[10px] text-muted-foreground">{getBasisDef(run.resolvedBasis, cfg.basisPeriod).label} · {summary.startDate} → {summary.endDate}</div>
+            <div className="text-[10px] text-muted-foreground truncate">{company ? <span className="text-foreground/80" data-testid={`attr-run-${letter}-company`}>{company} · </span> : null}{getBasisDef(run.resolvedBasis, cfg.basisPeriod).label} · {summary.startDate} → {summary.endDate}</div>
             <div className="grid grid-cols-3 gap-2">
               <div><div className="text-[9px] uppercase text-muted-foreground">Total</div><div className={`text-sm font-bold ${colorForValue(summary.totalSimple)}`}>{fmtPct(summary.totalSimple)}</div></div>
               <div><div className="text-[9px] uppercase text-muted-foreground">Multiple</div><div className={`text-sm font-bold ${colorForValue(summary.mult)}`}>{fmtPct(summary.mult)}</div><div className="text-[9px] text-muted-foreground">{fmtShare(summary.multShare)} of move</div></div>
               <div><div className="text-[9px] uppercase text-muted-foreground">Estimates</div><div className={`text-sm font-bold ${colorForValue(summary.est)}`}>{fmtPct(summary.est)}</div><div className="text-[9px] text-muted-foreground">{fmtShare(summary.estShare)} of move</div></div>
             </div>
             <CompositionBar multShare={summary.multShare} estShare={summary.estShare} multSign={Math.sign(summary.mult)} estSign={Math.sign(summary.est)} />
+            {takeaway && <div className="text-[10px] text-foreground/90 leading-snug" data-testid={`attr-run-${letter}-takeaway`}>{takeaway}</div>}
           </div>
         )}
       </div>
@@ -1118,10 +1181,10 @@ function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, ca
   );
 }
 
-function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket, showAxisLabels, onOpenSingle, newRunFromPage, fit }: {
+function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket, showAxisLabels, onOpenSingle, newRunFromPage, fit, nameOf }: {
   runs: AttrRunConfig[]; setRuns: (r: AttrRunConfig[]) => void; tickerOptions: TickerOption[]; displaySymbol: (s: string) => string;
   resolveBasket: (id: string) => any; showAxisLabels: boolean; onOpenSingle: (c: AttrRunConfig) => void; newRunFromPage: () => AttrRunConfig;
-  fit: boolean;
+  fit: boolean; nameOf: (sym: string) => string | undefined;
 }) {
   // The comparison table is sticky; column headers pin right under it.
   const tableRef = useRef<HTMLDivElement>(null);
@@ -1171,7 +1234,7 @@ function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket,
               return (
                 <tr key={r.id} data-testid={`attr-runs-row-${RUN_LETTERS[i]}`}>
                   <td className="pr-3"><span className="inline-block w-4 h-4 rounded text-center text-[10px] font-bold text-black leading-4" style={{ background: RUN_COLORS[i] }}>{RUN_LETTERS[i]}</span></td>
-                  <td className={`pr-3 ${differs("ticker") ? "font-bold" : ""}`}>{displaySymbol(r.ticker) || "—"}</td>
+                  <td className={`pr-3 ${differs("ticker") ? "font-bold" : ""}`} title={nameOf(r.ticker) ?? ""}>{displaySymbol(r.ticker) || "—"}{nameOf(r.ticker) && <span className="ml-1.5 font-normal text-muted-foreground inline-block max-w-[12rem] truncate align-bottom">{nameOf(r.ticker)}</span>}</td>
                   <td className={`pr-3 ${differs("basisMode") || differs("basisPeriod") ? "font-bold" : ""}`}>{basisTxt}</td>
                   <td className={`pr-3 ${differs("windowDays") || differs("freq") ? "font-bold" : ""}`}>{windowLabel(r.windowDays)}{r.freq !== "daily" ? ` · ${r.freq}` : ""}</td>
                   <td className="pr-3 text-muted-foreground">{s ? `${s.startDate} → ${s.endDate}` : res?.loading ? "loading…" : "—"}</td>
@@ -1213,6 +1276,7 @@ function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket,
             onResult={onResult}
             fit={fit}
             stickyTop={tableH}
+            nameOf={nameOf}
           />
         ))}
       </div>
@@ -1604,6 +1668,17 @@ export default function Attribution() {
     return pair ? `${nameOf(pair.a)}/${nameOf(pair.b)}` : nameOf(sym);
   }, [baskets]);
   const activeTickerLabel = useMemo(() => displaySymbol(activeTicker), [displaySymbol, activeTicker]);
+  // Company name(s) for a symbol: a ticker's name, or both legs of a pair
+  // ("Realty Income / NNN REIT"); baskets already display their own name.
+  const nameByTicker = useMemo(() => new Map(filteredTickersList.map((t: any) => [String(t.ticker).toUpperCase(), t.name as string | undefined])), [filteredTickersList]);
+  const nameOf = useCallback((sym: string): string | undefined => {
+    if (!sym) return undefined;
+    const one = (leg: string) => (leg.startsWith("BASKET:") ? undefined : nameByTicker.get(leg.toUpperCase()) || undefined);
+    const pair = parseAttributionPair(sym);
+    if (!pair) return one(sym);
+    const a = one(pair.a), b = one(pair.b);
+    return a || b ? `${a ?? displaySymbol(pair.a)} / ${b ?? displaySymbol(pair.b)}` : undefined;
+  }, [nameByTicker, displaySymbol]);
   const resolveBasketFn = useCallback((id: string) => {
     const b = baskets.find(x => x.id === id);
     return b ? { ...b } : undefined;
@@ -1843,6 +1918,7 @@ export default function Attribution() {
             earningsDates={showEarnings ? earningsDates : []}
             showAxisLabels={showAxisLabels}
             fit={fitCharts}
+            companyName={nameOf(activeTicker)}
           />
         ) : mode === "compare" ? (
           <AttributionCompare
@@ -1868,6 +1944,7 @@ export default function Attribution() {
             onOpenSingle={openRunInSingle}
             newRunFromPage={newRunFromPage}
             fit={fitCharts}
+            nameOf={nameOf}
           />
         ) : mode === "basket" ? (
           <div>
