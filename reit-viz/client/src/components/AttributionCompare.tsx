@@ -18,17 +18,21 @@ import { ctrlWheelZoom } from "@/lib/ctrlWheelZoom";
 import { createChart, ColorType, CrosshairMode, LineSeries, LineStyle } from "lightweight-charts";
 import type { IChartApi } from "lightweight-charts";
 import { makeViewPreserver } from "@/lib/chartView";
-import { X, RefreshCw, Users, Grid as GridIcon, Rows3, ScatterChart as ScatterIcon, LineChart as LineChartIcon } from "lucide-react";
+import { X, RefreshCw, Users, Grid as GridIcon, Rows3, ScatterChart as ScatterIcon, LineChart as LineChartIcon, Gauge } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { useGridColor } from "@/lib/gridPref";
 import {
   getStartIndex, loadBasisAlignedAny, buildCumulativePath, buildRollingPath, computeAttributionRow,
-  resampleAlignedWeekly,
+  resampleAlignedWeekly, getBasisDef,
   type BasisMode, type BasisPeriod, type BasisFamily, type AlignedData, type AttributionBasketLike,
   type CumPoint, type RollingPoint,
 } from "@/lib/attribution";
 import { TickerSearchSelect, type TickerOption } from "@/pages/Attribution";
+import {
+  multipleContext, multipleName, richCheap, ordinal, fmtX, lookbackLabel, MultipleRangeBar,
+  type MultipleContext,
+} from "@/components/AttributionValuation";
 
 const PALETTE = [
   "#38bdf8", "#fbbf24", "#34d399", "#f472b6", "#a78bfa", "#fb923c",
@@ -38,7 +42,7 @@ const COLOR_MULT = "#38bdf8";
 const COLOR_EST = "#fbbf24";
 const UNIVERSE_CAP = 40;
 
-type CompareView = "overlay" | "grid" | "heatmap" | "scatter";
+type CompareView = "overlay" | "grid" | "heatmap" | "scatter" | "valuation";
 type OverlayMetric = "share" | "cummult" | "cumest" | "cumtotal";
 
 const OVERLAY_METRIC_LABELS: Record<OverlayMetric, string> = {
@@ -58,6 +62,8 @@ interface CompareEntry {
   cum: CumPoint[];
   roll: RollingPoint[];
   row: { totalPct: number; multiplePct: number; estimatePct: number } | null;
+  /** Where the multiple sits vs its own trailing-5Y history. */
+  val: MultipleContext | null;
 }
 
 interface AttributionCompareProps {
@@ -96,7 +102,7 @@ export default function AttributionCompare({
   const [view, setView] = useState<CompareView>(() => {
     try {
       const s = localStorage.getItem("attr-compare-view-v1");
-      if (s === "overlay" || s === "grid" || s === "heatmap" || s === "scatter") return s;
+      if (s === "overlay" || s === "grid" || s === "heatmap" || s === "scatter" || s === "valuation") return s;
     } catch {}
     return "overlay";
   });
@@ -155,8 +161,8 @@ export default function AttributionCompare({
     const color = PALETTE[i % PALETTE.length];
     const name = displaySymbol(sym);
     const res = cacheRef.current.get(sym);
-    if (res === undefined) return { sym, name, color, failed: false, loading: true, cum: [], roll: [], row: null };
-    if (res === null) return { sym, name, color, failed: true, loading: false, cum: [], roll: [], row: null };
+    if (res === undefined) return { sym, name, color, failed: false, loading: true, cum: [], roll: [], row: null, val: null };
+    if (res === null) return { sym, name, color, failed: true, loading: false, cum: [], roll: [], row: null, val: null };
     const aligned = freq !== "daily" ? resampleAlignedWeekly(res.aligned, freq) : res.aligned;
     const effWindow = freq !== "daily" && windowDays > 0 ? Math.max(2, Math.round(windowDays / (freq === "monthly" ? 21 : 5))) : windowDays;
     const startIdx = getStartIndex(aligned.dates, effWindow);
@@ -165,9 +171,10 @@ export default function AttributionCompare({
       cum: buildCumulativePath(aligned, startIdx),
       roll: buildRollingPath(aligned, startIdx, rollingDays),
       row: computeAttributionRow(sym, res.basis, aligned, effWindow),
+      val: multipleContext(aligned, startIdx, freq, multipleName(getBasisDef(res.basis, period).label, period)),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [symbols, windowDays, rollingDays, freq, cacheVer, displaySymbol]);
+  }), [symbols, windowDays, rollingDays, freq, cacheVer, displaySymbol, period]);
 
   const ready = entries.filter(e => !e.loading && !e.failed && e.cum.length >= 2);
 
@@ -265,6 +272,7 @@ export default function AttributionCompare({
           ["grid", "Grid", GridIcon],
           ["heatmap", "Heatmap", Rows3],
           ["scatter", "Scatter", ScatterIcon],
+          ["valuation", "Valuation", Gauge],
         ] as const).map(([v, label, Icon]) => (
           <Button
             key={v}
@@ -301,6 +309,8 @@ export default function AttributionCompare({
         <GridView entries={ready} windowDays={windowDays} onOpenSingle={onOpenSingle} remountKey={remountKey} />
       ) : view === "heatmap" ? (
         <HeatmapView entries={ready} rollingDays={rollingDays} onOpenSingle={onOpenSingle} />
+      ) : view === "valuation" ? (
+        <ValuationView entries={ready} windowDays={windowDays} onOpenSingle={onOpenSingle} />
       ) : (
         <ScatterView entries={ready} windowDays={windowDays} onOpenSingle={onOpenSingle} />
       )}
@@ -477,6 +487,17 @@ function GridView({ entries, windowDays, onOpenSingle, remountKey }: {
               )}
             </div>
             <GridMini entry={e} />
+            {e.val && (() => {
+              const rc = richCheap(e.val.z);
+              return (
+                <div className="flex items-center gap-1.5 mt-1 text-[9px] font-mono" title={`${e.val.name} vs its ${lookbackLabel(e.val)} avg ${fmtX(e.val.mean)} · z ${e.val.z.toFixed(2)}`} data-testid={`compare-grid-val-${e.sym}`}>
+                  <span className="text-muted-foreground">{e.val.name}</span>
+                  <span className="text-foreground font-bold">{fmtX(e.val.now)}</span>
+                  <MultipleRangeBar c={e.val} width={70} />
+                  <span className={rc.cls}>{ordinal(e.val.pct)} pct</span>
+                </div>
+              );
+            })()}
           </div>
         );
       })}
@@ -625,7 +646,7 @@ function HeatmapView({ entries, rollingDays, onOpenSingle }: {
 function ScatterView({ entries, windowDays, onOpenSingle }: {
   entries: CompareEntry[]; windowDays: number; onOpenSingle: (sym: string) => void;
 }) {
-  const pts = entries.filter(e => e.row).map(e => ({ sym: e.sym, name: e.name, color: e.color, x: e.row!.multiplePct, y: e.row!.estimatePct, total: e.row!.totalPct }));
+  const pts = entries.filter(e => e.row).map(e => ({ sym: e.sym, name: e.name, color: e.color, x: e.row!.multiplePct, y: e.row!.estimatePct, total: e.row!.totalPct, val: e.val }));
   const [hover, setHover] = useState<string | null>(null);
   const W = 720, H = 480, M = 46;
   const maxAbs = Math.max(5, ...pts.map(p => Math.max(Math.abs(p.x), Math.abs(p.y)))) * 1.15;
@@ -662,6 +683,7 @@ function ScatterView({ entries, windowDays, onOpenSingle }: {
             {hover === p.sym && (
               <text x={sx(p.x) + 8} y={sy(p.y) + 15} fill="#64748b" fontSize={9} fontFamily="monospace">
                 M {p.x >= 0 ? "+" : ""}{p.x.toFixed(1)} · E {p.y >= 0 ? "+" : ""}{p.y.toFixed(1)} · T {p.total >= 0 ? "+" : ""}{p.total.toFixed(1)}
+                {p.val ? ` · ${fmtX(p.val.now)} (${ordinal(p.val.pct)} pct)` : ""}
               </text>
             )}
           </g>
@@ -670,6 +692,138 @@ function ScatterView({ entries, windowDays, onOpenSingle }: {
       <div className="text-[9px] text-muted-foreground">
         Each dot = one symbol's {winLabel} move split into multiple (x) vs estimate (y) contribution. On the diagonal x=y the move is evenly driven; click a dot to open it in Single Ticker view.
       </div>
+    </div>
+  );
+}
+
+// ── Valuation ────────────────────────────────────────────────────────────────
+// Where each symbol's multiple sits vs its own trailing-5Y history (table,
+// sortable) + re-rating vs valuation scatter: x = this window's multiple
+// contribution, y = today's z-score vs its own history. Top-right = re-rated
+// AND now rich (stretched); bottom-right = re-rated but still below average
+// (room); top-left = de-rated yet still rich; bottom-left = de-rated to cheap.
+
+type ValSortKey = "name" | "now" | "mean" | "z" | "pct" | "mult" | "start";
+
+function ValuationView({ entries, windowDays, onOpenSingle }: {
+  entries: CompareEntry[]; windowDays: number; onOpenSingle: (sym: string) => void;
+}) {
+  const [sort, setSort] = useState<{ key: ValSortKey; dir: 1 | -1 }>({ key: "z", dir: -1 });
+  const [hover, setHover] = useState<string | null>(null);
+  const rows = useMemo(() => {
+    const withVal = entries.filter((e) => e.val);
+    const get = (e: CompareEntry): number | string => {
+      const v = e.val!;
+      switch (sort.key) {
+        case "name": return e.name;
+        case "now": return v.now;
+        case "mean": return v.mean;
+        case "pct": return v.pct;
+        case "mult": return e.row?.multiplePct ?? 0;
+        case "start": return v.now / v.atStart - 1;
+        default: return v.z;
+      }
+    };
+    return [...withVal].sort((a, b) => {
+      const va = get(a), vb = get(b);
+      return typeof va === "string" ? sort.dir * va.localeCompare(vb as string) : sort.dir * ((va as number) - (vb as number));
+    });
+  }, [entries, sort]);
+  const missing = entries.length - rows.length;
+  const winLabel = windowDays === 0 ? "YTD" : `${windowDays}d`;
+  const th = (key: ValSortKey, label: string, cls = "text-right", title?: string) => (
+    <th className={`${cls} pr-3 font-normal cursor-pointer select-none hover:text-foreground`} title={title} onClick={() => setSort((s) => ({ key, dir: s.key === key ? (-s.dir as 1 | -1) : key === "name" ? 1 : -1 }))} data-testid={`compare-val-sort-${key}`}>
+      {label}{sort.key === key ? (sort.dir === 1 ? " ↑" : " ↓") : ""}
+    </th>
+  );
+  // scatter geometry
+  const pts = rows.map((e) => ({ e, x: e.row?.multiplePct ?? 0, y: e.val!.z }));
+  const W = 720, H = 420, M = 46;
+  const maxX = Math.max(5, ...pts.map((p) => Math.abs(p.x))) * 1.15;
+  const maxY = Math.max(2.5, ...pts.map((p) => Math.abs(p.y))) * 1.15;
+  const sx = (v: number) => M + ((v + maxX) / (2 * maxX)) * (W - 2 * M);
+  const sy = (v: number) => H - M - ((v + maxY) / (2 * maxY)) * (H - 2 * M);
+  return (
+    <div className="space-y-3" data-testid="compare-valuation">
+      <div className="overflow-x-auto">
+        <table className="text-[11px] border-collapse" data-testid="compare-val-table">
+          <thead>
+            <tr className="text-[9px] uppercase text-muted-foreground">
+              {th("name", "Symbol", "text-left")}
+              <th className="text-left pr-3 font-normal">Multiple</th>
+              {th("now", "Now")}
+              {th("mean", "5Y avg")}
+              {th("z", "z", "text-right", "Standard deviations from its own 5Y average")}
+              {th("pct", "Pctile", "text-right", "Percentile of today's multiple within its 5Y history")}
+              <th className="text-left pr-3 font-normal">5Y range</th>
+              {th("start", `Since ${winLabel}`, "text-right", "Multiple at the window start → now")}
+              {th("mult", `Mult Δ ${winLabel}`, "text-right", "Multiple contribution to the price move over the window (ln %)")}
+              <th className="text-left font-normal">Read</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((e) => {
+              const v = e.val!;
+              const rc = richCheap(v.z);
+              return (
+                <tr key={e.sym} className="hover:bg-muted/30 cursor-pointer" onClick={() => onOpenSingle(e.sym)} onMouseEnter={() => setHover(e.sym)} onMouseLeave={() => setHover(null)} title="Open in Single Ticker view" data-testid={`compare-val-row-${e.sym}`}>
+                  <td className="pr-3 font-mono font-bold" style={{ color: e.color }}>{e.name}</td>
+                  <td className="pr-3 text-muted-foreground">{v.name}</td>
+                  <td className="pr-3 text-right font-bold">{fmtX(v.now)}</td>
+                  <td className="pr-3 text-right text-muted-foreground">{fmtX(v.mean)}</td>
+                  <td className={`pr-3 text-right ${rc.cls}`}>{v.z >= 0 ? "+" : ""}{v.z.toFixed(2)}</td>
+                  <td className={`pr-3 text-right ${rc.cls}`}>{ordinal(v.pct)}</td>
+                  <td className="pr-3"><MultipleRangeBar c={v} width={110} /></td>
+                  <td className="pr-3 text-right text-muted-foreground">{fmtX(v.atStart)} → {fmtX(v.now)}</td>
+                  <td className={`pr-3 text-right ${(e.row?.multiplePct ?? 0) >= 0 ? "text-emerald-500" : "text-rose-500"}`}>{e.row ? `${e.row.multiplePct >= 0 ? "+" : ""}${e.row.multiplePct.toFixed(1)}%` : "—"}</td>
+                  <td className={rc.cls}>{rc.label}{v.years < 4.95 ? <span className="text-muted-foreground"> ({lookbackLabel(v)})</span> : null}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {missing > 0 && <div className="text-[9px] text-muted-foreground mt-1">{missing} symbol{missing === 1 ? "" : "s"} without enough multiple history.</div>}
+      </div>
+      {pts.length > 0 && (
+        <div className="overflow-x-auto" data-testid="compare-val-scatter">
+          <svg width={W} height={H} className="max-w-full">
+            {[-maxX / 1.15, -maxX / 2.3, 0, maxX / 2.3, maxX / 1.15].map((v) => Math.round(v)).map((t) => (
+              <g key={`x${t}`}>
+                <line x1={sx(t)} y1={M} x2={sx(t)} y2={H - M} stroke="rgba(255,255,255,0.05)" />
+                <text x={sx(t)} y={H - M + 14} fill="#64748b" fontSize={9} textAnchor="middle" fontFamily="monospace">{t > 0 ? "+" : ""}{t}%</text>
+              </g>
+            ))}
+            {[-2, -1, 1, 2].map((z) => (
+              <g key={z}>
+                <line x1={M} y1={sy(z)} x2={W - M} y2={sy(z)} stroke={z > 0 ? "rgba(251,113,133,0.25)" : "rgba(52,211,153,0.25)"} strokeDasharray="3 3" />
+                <text x={M - 6} y={sy(z) + 3} fill="#64748b" fontSize={9} textAnchor="end" fontFamily="monospace">{z > 0 ? "+" : ""}{z}σ</text>
+              </g>
+            ))}
+            <line x1={sx(0)} y1={M} x2={sx(0)} y2={H - M} stroke="rgba(255,255,255,0.25)" />
+            <line x1={M} y1={sy(0)} x2={W - M} y2={sy(0)} stroke="rgba(255,255,255,0.25)" />
+            <text x={W - M - 4} y={M + 12} fill="#475569" fontSize={9} textAnchor="end">re-rated · now rich (stretched)</text>
+            <text x={M + 4} y={M + 12} fill="#475569" fontSize={9}>de-rated · still rich</text>
+            <text x={W - M - 4} y={H - M - 6} fill="#475569" fontSize={9} textAnchor="end">re-rated · still below avg (room)</text>
+            <text x={M + 4} y={H - M - 6} fill="#475569" fontSize={9}>de-rated · now cheap</text>
+            <text x={W / 2} y={H - 8} fill="#94a3b8" fontSize={10} textAnchor="middle">Multiple contribution ({winLabel}, ln %)</text>
+            <text x={12} y={H / 2} fill="#94a3b8" fontSize={10} textAnchor="middle" transform={`rotate(-90 12 ${H / 2})`}>Multiple now vs its 5Y avg (z)</text>
+            {pts.map((p) => (
+              <g key={p.e.sym} className="cursor-pointer" onClick={() => onOpenSingle(p.e.sym)} onMouseEnter={() => setHover(p.e.sym)} onMouseLeave={() => setHover(null)} data-testid={`compare-val-dot-${p.e.sym}`}>
+                <circle cx={sx(p.x)} cy={sy(p.y)} r={hover === p.e.sym ? 7 : 5} fill={p.e.color} fillOpacity={0.85} stroke="#0b1220" strokeWidth={1} />
+                <text x={sx(p.x) + 8} y={sy(p.y) + 3} fill={hover === p.e.sym ? "#e2e8f0" : "#94a3b8"} fontSize={hover === p.e.sym ? 11 : 9} fontFamily="monospace">{p.e.name}</text>
+                {hover === p.e.sym && (
+                  <text x={sx(p.x) + 8} y={sy(p.y) + 15} fill="#64748b" fontSize={9} fontFamily="monospace">
+                    {fmtX(p.e.val!.now)} vs avg {fmtX(p.e.val!.mean)} · {ordinal(p.e.val!.pct)} pct · M {p.x >= 0 ? "+" : ""}{p.x.toFixed(1)}%
+                  </text>
+                )}
+              </g>
+            ))}
+          </svg>
+          <div className="text-[9px] text-muted-foreground">
+            x = how much the multiple moved this window; y = where it sits now vs its own 5Y history. Right side re-rated, left de-rated; above zero is richer than its average, below is cheaper. Click a row or dot to open it in Single Ticker view.
+          </div>
+        </div>
+      )}
     </div>
   );
 }
