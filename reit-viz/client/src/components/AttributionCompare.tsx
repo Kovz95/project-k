@@ -14,6 +14,7 @@
  *              contribution, y = estimate contribution.
  */
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { ctrlWheelZoom } from "@/lib/ctrlWheelZoom";
 import { createChart, ColorType, CrosshairMode, LineSeries, LineStyle } from "lightweight-charts";
 import type { IChartApi } from "lightweight-charts";
 import { makeViewPreserver } from "@/lib/chartView";
@@ -336,9 +337,10 @@ function OverlayView({ entries, metric }: { entries: CompareEntry[]; metric: Ove
         rightPriceScale: { borderColor: "rgba(255,255,255,0.08)", scaleMargins: { top: 0.08, bottom: 0.08 } },
         timeScale: { borderColor: "rgba(255,255,255,0.08)", rightOffset: 5, minBarSpacing: 0.05 },
         handleScroll: { mouseWheel: false, pressedMouseMove: true },
-        handleScale: { mouseWheel: true, pinch: true },
+        handleScale: { mouseWheel: false, pinch: true }, // wheel scrolls the page; Ctrl/⌘+wheel zooms
         width: rect.width, height: rect.height,
       });
+      ctrlWheelZoom(el, chart);
       const seriesByEntry: { name: string; color: string; s: ReturnType<IChartApi["addSeries"]> }[] = [];
       for (const e of entries) {
         const data = metric === "share"

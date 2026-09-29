@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/Attribution-DFOfL3Ra.js on 2026-06-11
+import { ctrlWheelZoom } from "@/lib/ctrlWheelZoom";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useAppContext } from "@/lib/appContext";
 import { Button } from "@/components/ui/button";
@@ -89,9 +90,11 @@ const CHART_OPTIONS_BASE = {
   },
   rightPriceScale: { borderColor: "rgba(255,255,255,0.08)", scaleMargins: { top: 0.1, bottom: 0.1 }, minimumWidth: 70 },
   timeScale: { borderColor: "rgba(255,255,255,0.08)", timeVisible: false, rightOffset: 5, barSpacing: 3, minBarSpacing: 0.05 },
-  // Same interaction set as the Charts-tab panes: wheel/pinch zoom + drag pan.
+  // Wheel scrolls the PAGE (these charts span the full width, so a zooming
+  // wheel left only a thin side strip to scroll from); Ctrl/⌘+wheel zooms
+  // via ctrlWheelZoom, drag pans, pinch zooms.
   handleScroll: { mouseWheel: false, pressedMouseMove: true },
-  handleScale: { mouseWheel: true, pinch: true },
+  handleScale: { mouseWheel: false, pinch: true },
 };
 
 // ── Cross-chart sync (cumulative ↔ rolling) ──────────────────────────────────
@@ -283,6 +286,7 @@ function CumulativeChart({ data, earningsDates = [], spacerTimes = [], sync, hei
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) { requestAnimationFrame(init); return; }
       const chart = createChart(el, { ...CHART_OPTIONS_BASE, grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } }, width: rect.width, height: rect.height });
+      ctrlWheelZoom(el, chart);
       chartRef.current = chart;
       viewRef.current.markRecreated();
       const pf = { type: "price" as const, precision: 2, minMove: 0.01 };
@@ -396,6 +400,7 @@ function RollingChart({ data, earningsDates = [], spacerTimes = [], sync, height
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) { requestAnimationFrame(init); return; }
       const chart = createChart(el, { ...CHART_OPTIONS_BASE, grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } }, width: rect.width, height: rect.height });
+      ctrlWheelZoom(el, chart);
       chartRef.current = chart;
       viewRef.current.markRecreated();
       const pf = { type: "price" as const, precision: 2, minMove: 0.01 };
@@ -509,6 +514,7 @@ function ShareChart({ data, earningsDates = [], spacerTimes = [], sync, height =
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) { requestAnimationFrame(init); return; }
       const chart = createChart(el, { ...CHART_OPTIONS_BASE, grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } }, width: rect.width, height: rect.height });
+      ctrlWheelZoom(el, chart);
       chartRef.current = chart;
       viewRef.current.markRecreated();
       const pf = { type: "price" as const, precision: 0, minMove: 1 };
