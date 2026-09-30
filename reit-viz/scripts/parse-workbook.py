@@ -384,6 +384,237 @@ def parse_events_calamine(rows):
     return events
 
 
+# ─── Bloomberg layout (<TICKER>_bbg sheets) ───
+# Built by scripts/build-bloomberg-template.py. Unlike _mktdata (one shared date
+# row, every metric row positional against it), each metric here is its own
+# vertical BDH block: row 6 holds the metric label in the block's first column,
+# row 8 the BDH formula, whose output is [date, value] pairs going down. Blocks
+# are aligned BY DATE, so fields whose history starts later (or skips days)
+# can't shift sideways. Two BDS blocks carry the event dates. A "Field Map" sheet
+# supplies an optional per-label Scale (e.g. 0.01 for a percent field the app
+# stores as a fraction). Metrics Bloomberg has no field for are derived here
+# from the pulled ones (multiples, yields, growth, price changes, …).
+
+BBG_LABEL_ROW = 6   # 1-based
+BBG_DATA_ROW = 8    # 1-based — BDH/BDS formula cell (BDS header lands here)
+# Carry a value forward onto later anchor dates for at most this many days —
+# periodic series (fundamentals, short interest) become daily step series the
+# way the FactSet workbook delivered them, without resurrecting dead fields.
+BBG_CARRY_DAYS = 400
+# Event blocks: label → (events key, header keyword, fallback column offset).
+# DVD_HIST_ALL columns: Declared, Ex-Date, Record, Payable, …;
+# EARN_ANN_DT_TIME_HIST_WITH_EPS: Year/Period, Announcement Date, …
+BBG_EVENT_BLOCKS = {
+    "ex dividend dates": ("ex_dividend", "ex", 1),
+    "earnings report dates": ("earnings", "announcement", 1),
+}
+
+
+def _assign_metric_names(labels):
+    """labels: ordered list of raw label strings. Returns {position: metric name}
+    using the same two passes as build_row_map_from_labels (canonical rules pick
+    the FIRST matching label; every other label keeps its raw text)."""
+    toks = [_tokenize_label(l) for l in labels]
+    found, used = {}, set()
+    for metric_name, patterns in METRIC_LABEL_RULES:
+        for i, t in enumerate(toks):
+            if t and i not in found and _tokens_match_in_order(t, patterns):
+                found[i] = metric_name
+                used.add(metric_name)
+                break
+    for i, raw in enumerate(labels):
+        if i in found or not toks[i] or " ".join(toks[i]) in NON_METRIC_LABELS:
+            continue
+        name = " ".join(str(raw).split())
+        if name and name not in used:
+            found[i] = name
+            used.add(name)
+    return found
+
+
+def parse_field_map_scales(rows):
+    """'Field Map' sheet → {label: scale}. Header row 1; col A label, col E scale."""
+    scales = {}
+    for row in rows[1:]:
+        if not row or not row[0]:
+            continue
+        s = clean_numeric(row[4]) if len(row) > 4 else None
+        if s is not None and s != 1:
+            scales[" ".join(str(row[0]).split())] = s
+    return scales
+
+
+def _cell(rows, r, c):
+    return rows[r][c] if r < len(rows) and c < len(rows[r]) else None
+
+
+def _align_asof(series, anchor_dates):
+    """series: {iso_date: value}. Value on/before each anchor date (≤ BBG_CARRY_DAYS old)."""
+    pts = sorted(series.items())
+    out, j, last_d, last_v = [], 0, None, None
+    for d in anchor_dates:
+        while j < len(pts) and pts[j][0] <= d:
+            last_d, last_v = pts[j]
+            j += 1
+        if last_d is not None and (datetime.strptime(d, "%Y-%m-%d") - datetime.strptime(last_d, "%Y-%m-%d")).days <= BBG_CARRY_DAYS:
+            out.append(last_v)
+        else:
+            out.append(None)
+    return out
+
+
+def _months_back(iso, months):
+    """Same day-of-month `months` earlier (clipped to that month's last day)."""
+    y, m, d = int(iso[:4]), int(iso[5:7]), int(iso[8:10])
+    m -= months
+    while m <= 0:
+        m += 12
+        y -= 1
+    last = (datetime(y + (m == 12), m % 12 + 1, 1) - timedelta(days=1)).day
+    return f"{y:04d}-{m:02d}-{min(d, last):02d}"
+
+
+def derive_bbg_metrics(S, dates):
+    """Fill metrics Bloomberg has no field for, from the pulled ones. S: {name:
+    dense list aligned to `dates`}; only adds names that are absent. Units match
+    the FactSet workbook: price changes in percent, yields / growth / Bull% /
+    % off 52wk as fractions, multiples as plain ratios."""
+    import bisect
+    n = len(dates)
+
+    def put(name, arr):
+        if name not in S and any(v is not None for v in arr):
+            S[name] = arr
+
+    def div(a, b, minus1=False):
+        A, B = S.get(a), S.get(b)
+        if A is None or B is None:
+            return [None] * n
+        return [(x / y - 1 if minus1 else x / y) if x is not None and y is not None and y > 0 else None
+                for x, y in zip(A, B)]
+
+    close = S.get("close")
+    if close:
+        # Calendar-month lookback, close on/before the same day N months earlier —
+        # reproduces the FactSet workbook's US price-change rows exactly.
+        known = [(d, v) for d, v in zip(dates, close) if v is not None]
+        kd = [d for d, _ in known]
+        for name, months in (("1M Price Chg%", 1), ("3M Price Chg%", 3), ("6M Price Chg%", 6), ("1Y Price Chg%", 12)):
+            arr = []
+            for d, v in zip(dates, close):
+                k = bisect.bisect_right(kd, _months_back(d, months)) - 1
+                base = known[k][1] if k >= 0 and kd[0] <= _months_back(d, months) else None
+                arr.append((v / base - 1) * 100 if v is not None and base else None)
+            put(name, arr)
+        hi_src, lo_src = S.get("high") or close, S.get("low") or close
+        for name, src, fn in (("52wk High", hi_src, max), ("52wk Low", lo_src, min)):
+            put(name, [(fn(w) if (w := [v for v in src[max(0, i - 251):i + 1] if v is not None]) else None)
+                       for i in range(n)])
+        put("% off 52wk High", div("close", "52wk High", minus1=True))
+        put("% off 52wk Low", div("close", "52wk Low", minus1=True))
+        for vol, win, dollar in (("3M Avg Daily Volume (shares)", 63, "3M Avg Daily Dollar Volume ($)"),
+                                 ("6M Avg Daily Volume (shares)", 126, "6M Avg Daily Dollar Volume ($)")):
+            v = S.get("Volume (shares)")
+            if v:
+                put(vol, [(sum(w) / len(w) if (w := [x for x in v[max(0, i - win + 1):i + 1] if x is not None]) and i >= win - 1 else None)
+                          for i in range(n)])
+            if vol in S:
+                put(dollar, [a * b if a is not None and b is not None else None for a, b in zip(S[vol], close)])
+
+    for fam in ("EPS", "FFO", "AFFO", "EBITDA"):
+        put(f"FY1 {fam} Growth", div(f"{fam} FY1", f"{fam} FY0", minus1=True))
+        put(f"FY2 {fam} Growth", div(f"{fam} FY2", f"{fam} FY1", minus1=True))
+    for name, num, den in (
+        ("Sales growth (FY1)", "Sales FY1", "Sales (FY0)"),
+        ("Sales growth (FY2)", "Sales FY2", "Sales FY1"),
+        ("Operating Income growth (FY1)", "Operating Income (consensus FY1)", "Operating Income (FY0)"),
+        ("Operating Income growth (FY2)", "Operating Income (consensus FY2)", "Operating Income (consensus FY1)"),
+        ("Book growth (FY1)", "Book value (consensus FY1)", "Book value (FY0)"),
+        ("Book growth (FY2)", "Book value (consensus FY2)", "Book value (consensus FY1)"),
+    ):
+        put(name, div(num, den, minus1=True))
+
+    for name, den in (
+        ("P/E LTM", "EPS LTM"), ("P/E FY2", "EPS FY2"), ("P/E (FY1)", "EPS FY1"), ("P/E (FY0)", "EPS FY0"),
+        ("P/FFO LTM", "FFO LTM"), ("P/FFO FY2", "FFO FY2"), ("P/FFO (FY1)", "FFO FY1"), ("P/FFO (FY0)", "FFO FY0"),
+        ("P/AFFO LTM", "AFFO LTM"), ("P/AFFO FY2", "AFFO FY2"), ("P/AFFO (FY1)", "AFFO FY1"), ("P/AFFO (FY0)", "AFFO FY0"),
+        ("P / Tangible book value (P/TBV)", "Tangible book value per share"),
+        ("P / NAV", "NAV per share (reported)"),
+    ):
+        put(name, div("close", den))
+    for name, num in (("FFO Yield LTM", "FFO LTM"), ("FFO Yield FY2", "FFO FY2"),
+                      ("AFFO Yield LTM", "AFFO LTM"), ("AFFO Yield FY2", "AFFO FY2"),
+                      ("Dividend Yield", "Dividend")):
+        put(name, div(num, "close"))
+    for name, den in (("EV/EBITDA LTM", "EBITDA LTM"), ("EV/EBITDA FY2", "EBITDA FY2"),
+                      ("EV/S (LTM)", "Sales LTM"), ("EV/S (FY2)", "Sales FY2")):
+        put(name, div("Enterprise Value", den))
+
+    b, h, s = S.get("Buy Ratings"), S.get("Hold Ratings"), S.get("Sell Ratings")
+    if b and h and s:
+        put("Total ratings", [x + y + z if None not in (x, y, z) else None for x, y, z in zip(b, h, s)])
+    put("Bull%", div("Buy Ratings", "Total ratings"))
+    put("Bear%", div("Sell Ratings", "Total ratings"))
+
+
+def parse_bbg_sheet_calamine(rows, ticker, scales=None):
+    """Parse a <TICKER>_bbg sheet. Returns (dates, data, metrics, events) or None."""
+    scales = scales or {}
+    lr, dr = BBG_LABEL_ROW - 1, BBG_DATA_ROW - 1
+    if len(rows) <= dr:
+        return None
+    label_row = rows[lr]
+    starts = [c for c in range(1, len(label_row)) if label_row[c] is not None and str(label_row[c]).strip()]
+    metric_blocks, events = [], {}
+    for k, c in enumerate(starts):
+        end = starts[k + 1] if k + 1 < len(starts) else max(len(r) for r in rows)
+        label = " ".join(str(label_row[c]).split())
+        ev = BBG_EVENT_BLOCKS.get(label.lower())
+        if ev:
+            key, keyword, fallback = ev
+            col, first = c + fallback, dr
+            for cc in range(c, end):  # BDS "Headers=Y" puts the header on the formula row
+                t = _tokenize_label(_cell(rows, dr, cc))
+                if keyword in t and "date" in t:
+                    col, first = cc, dr + 1
+                    break
+            ds = sorted({d for r in range(first, len(rows)) if (d := parse_date(_cell(rows, r, col)))})
+            if ds:
+                events[key] = ds
+            continue
+        metric_blocks.append((label, c))
+
+    names = _assign_metric_names([l for l, _ in metric_blocks])
+    raw = {}
+    for i, (label, c) in enumerate(metric_blocks):
+        name = names.get(i)
+        if not name:
+            continue
+        scale = scales.get(label, 1)
+        ser = {}
+        for r in range(dr, len(rows)):
+            d = parse_date(_cell(rows, r, c))
+            v = clean_numeric(_cell(rows, r, c + 1))
+            if d and v is not None:
+                ser[d] = v * scale
+        if ser:
+            raw[name] = ser
+    if not raw:
+        return None
+
+    # Anchor on the price calendar when there is one; otherwise the union.
+    anchor = sorted(raw["close"]) if "close" in raw else sorted({d for s in raw.values() for d in s})
+    S = {name: (_align_asof(ser, anchor) if name != "close" else [ser.get(d) for d in anchor])
+         for name, ser in raw.items()}
+    derive_bbg_metrics(S, anchor)
+    data, metrics = {}, []
+    for name, vals in S.items():
+        if any(v is not None for v in vals):
+            data[name] = rle(vals)
+            metrics.append(name)
+    return anchor, data, metrics, events
+
+
 # ─── pyxlsb parsing (xlsb) ───
 
 def parse_mktdata_sheet_xlsb(ws, ticker, num_dates_hint=None):
@@ -579,7 +810,33 @@ def parse_workbook(file_path, output_dir=None):
         pending_tickers.append((ticker, dates, data))
         
         print(f"  [{idx+1}/{total_sheets}] {ticker}: {len(dates)} dates, {len(metrics)} metrics", file=sys.stderr)
-    
+
+    # Bloomberg-layout sheets (build-bloomberg-template.py) — xlsx/xlsm only.
+    bbg_sheets = [s for s in sheet_names if s.lower().endswith("_bbg")]
+    if bbg_sheets and not use_calamine:
+        print("  Bloomberg _bbg sheets need .xlsx/.xlsm (not .xlsb) — skipped", file=sys.stderr)
+        bbg_sheets = []
+    scales = {}
+    if bbg_sheets:
+        fm = next((s for s in sheet_names if s.lower() == "field map"), None)
+        if fm:
+            scales = parse_field_map_scales(wb.get_sheet_by_name(fm).to_python())
+    for idx, sheet_name in enumerate(bbg_sheets):
+        rows = wb.get_sheet_by_name(sheet_name).to_python()
+        # B2 = app ticker (the sheet name can't hold every symbol); fall back to the name.
+        ticker = str(_cell(rows, 1, 1) or "").strip() or sheet_name[:-4].strip()
+        update_progress(idx + 1, len(bbg_sheets), ticker)
+        result = parse_bbg_sheet_calamine(rows, ticker, scales)
+        if result is None:
+            print(f"  [bbg {idx+1}/{len(bbg_sheets)}] Skipped {ticker} (no data)", file=sys.stderr)
+            continue
+        dates, data, metrics, ev = result
+        tickers_map[ticker] = {"ticker": ticker, "dates": len(dates), "metrics": metrics}
+        pending_tickers.append((ticker, dates, data))
+        if ev:
+            events.setdefault(ticker, {}).update(ev)
+        print(f"  [bbg {idx+1}/{len(bbg_sheets)}] {ticker}: {len(dates)} dates, {len(metrics)} metrics, events {list(ev)}", file=sys.stderr)
+
     # Build global date axis as UNION of all tickers' dates (sorted ISO strings sort chronologically)
     date_set = set()
     for _, local_dates, _ in pending_tickers:
