@@ -21,3 +21,10 @@ reit-viz/diag-shots/
 reit-viz/data/yahoo-intraday-cache/
 # Permanent intraday bar store (FMP/Yahoo merged history) - runtime data, not source
 reit-viz/data/intraday-store/
+
+# Python bytecode, stray client build output, and ad-hoc data backups
+__pycache__/
+*.pyc
+reit-viz/client/dist/
+reit-viz/data/*.bak
+reit-viz/data/*.bak-*
