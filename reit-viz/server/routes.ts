@@ -11,7 +11,7 @@ import { registerChatRoute } from "./chatRoute";
 // Bundled into the server build (esbuild inlines JSON) — the deploy ships only
 // dist/, so macro dates must ride inside the bundle, not as a loose file.
 import macroEventsJson from "./macro-events.json";
-import { realignTickerFiles, rleDecode, rleEncode, type RleArray } from "./realign";
+import { realignTickerFiles, mergeTickerDataByDate, rleDecode, rleEncode, type RleArray } from "./realign";
 import { ingestFundamentalsWorkbook, wipeFundamentals } from "./fundamentals";
 import { computeRvVerdictBatch } from "./rvVerdict";
 import { fetchYahooPrices, clearCache } from "./yahooPrices";
@@ -3560,7 +3560,8 @@ export async function registerRoutes(server: Server, app: Express) {
     (job as any).batchCurrent = 0;
     (job as any).batchWorkbooks = workbookNames;
     (job as any).batchResults = [] as { workbookName: string; tickers: number; status: string }[];
-    (job as any).mergeMode = mergeMode || "merge";
+    // "replace" | "merge" (whole ticker files) | "update" (merge by date)
+    (job as any).mergeMode = ["replace", "merge", "update"].includes(mergeMode) ? mergeMode : "merge";
     (job as any).filesReceived = 0;
     (job as any).filePaths = [] as { path: string; originalname: string; size: number }[];
     parseJobs.set(jobId, job);
@@ -3690,15 +3691,6 @@ export async function registerRoutes(server: Server, app: Express) {
               activeParseOutputDir = tempDir;
               const result = await runPythonParser(scriptPath, file.path, tempDir);
 
-              const tempTickerDir = path.join(tempDir, "tickers");
-              for (const t of result.tickers) {
-                const src = path.join(tempTickerDir, `${t.ticker}.json`);
-                const dst = path.join(tickerDir, `${t.ticker}.json`);
-                if (fs.existsSync(src)) {
-                  fs.copyFileSync(src, dst);
-                }
-              }
-
               let existingTickers: any[] = [];
               let existingDates: string[] = [];
               let existingEvents: any = {};
@@ -3708,19 +3700,49 @@ export async function registerRoutes(server: Server, app: Express) {
               try { existingEvents = readJSON(path.join(dataDir, "events.json")); } catch (_) {}
               try { existingSources = readJSON(path.join(dataDir, "sources.json")); } catch (_) {}
 
+              const dateSet = new Set([...existingDates, ...result.dates]);
+              const mergedDates = Array.from(dateSet).sort();
+
+              // "update" = merge BY DATE: the workbook's dates overwrite, older
+              // history is kept (daily short-window refreshes). "merge" replaces
+              // each workbook ticker's whole file.
+              const updateMode = mergeOrReplace === "update";
+              const dateMerged = new Set<string>();
+              const tempTickerDir = path.join(tempDir, "tickers");
+              for (const t of result.tickers) {
+                const src = path.join(tempTickerDir, `${t.ticker}.json`);
+                const dst = path.join(tickerDir, `${t.ticker}.json`);
+                if (!fs.existsSync(src)) continue;
+                if (updateMode && fs.existsSync(dst)) {
+                  const merged = mergeTickerDataByDate(readJSON(dst), existingDates, readJSON(src), result.dates, mergedDates);
+                  fs.writeFileSync(dst, JSON.stringify(merged));
+                  dateMerged.add(t.ticker);
+                } else {
+                  fs.copyFileSync(src, dst);
+                }
+              }
+
               const existingTickerSet = new Set(existingTickers.map((t: any) => t.ticker));
               for (const t of result.tickers) {
                 if (!existingTickerSet.has(t.ticker)) {
                   existingTickers.push(t);
                 } else {
                   const idx = existingTickers.findIndex((et: any) => et.ticker === t.ticker);
-                  if (idx >= 0) existingTickers[idx] = t;
+                  if (idx >= 0) {
+                    const prev = existingTickers[idx];
+                    existingTickers[idx] = updateMode
+                      ? {
+                          ...prev,
+                          // Keep existing metadata where the workbook's Tickerlist is blank.
+                          ...Object.fromEntries(Object.entries(t).filter(([k, v]) => k !== "metrics" && k !== "dates" && v !== "" && v != null)),
+                          metrics: Array.from(new Set([...(prev.metrics || []), ...(t.metrics || [])])),
+                          dates: Math.max(prev.dates || 0, t.dates || 0),
+                        }
+                      : t;
+                  }
                 }
               }
               existingTickers.sort((a: any, b: any) => a.ticker.localeCompare(b.ticker));
-
-              const dateSet = new Set([...existingDates, ...result.dates]);
-              const mergedDates = Array.from(dateSet).sort();
 
               // Realign every per-ticker RLE array to the merged axis. A date
               // union can insert dates mid-array; without this, position-indexed
@@ -3729,6 +3751,7 @@ export async function registerRoutes(server: Server, app: Express) {
               // alignment — dropping the newest values (e.g. the latest week).
               const workbookTickerSet = new Set(result.tickers.map((t: any) => t.ticker));
               const realignedCount = realignTickerFiles(tickerDir, mergedDates, (ticker) => {
+                if (dateMerged.has(ticker)) return null; // already written on the merged axis
                 const from = workbookTickerSet.has(ticker) ? result.dates : existingDates;
                 return from.length ? from : null;
               });
@@ -3737,7 +3760,9 @@ export async function registerRoutes(server: Server, app: Express) {
               for (const [ticker, evts] of Object.entries(result.events) as [string, any][]) {
                 if (!existingEvents[ticker]) existingEvents[ticker] = {};
                 for (const [key, vals] of Object.entries(evts) as [string, any][]) {
-                  existingEvents[ticker][key] = vals;
+                  existingEvents[ticker][key] = updateMode
+                    ? Array.from(new Set([...(existingEvents[ticker][key] || []), ...vals])).sort()
+                    : vals;
                 }
               }
 

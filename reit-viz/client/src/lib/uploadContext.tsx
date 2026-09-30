@@ -39,7 +39,7 @@ interface UploadContextType {
   /** Start a background upload. Returns immediately after file is sent. */
   startBackgroundUpload: (file: File, mergeMode: "replace" | "merge" | "merge-preview") => Promise<void>;
   /** Start a batch background upload of multiple files. */
-  startBatchUpload: (files: File[], mergeMode: "replace" | "merge") => Promise<void>;
+  startBatchUpload: (files: File[], mergeMode: "replace" | "merge" | "update") => Promise<void>;
   /** Dismiss the completed/errored job notification */
   dismissJob: () => void;
   /** Merge preview result from a completed merge-preview job */
@@ -224,7 +224,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   );
 
   const startBatchUpload = useCallback(
-    async (files: File[], mergeMode: "replace" | "merge") => {
+    async (files: File[], mergeMode: "replace" | "merge" | "update") => {
       const names = files.map(f => f.name);
       const job: UploadJob = {
         jobId: "",

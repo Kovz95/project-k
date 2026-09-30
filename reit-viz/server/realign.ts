@@ -121,3 +121,41 @@ export function realignTickerFiles(
   }
   return count;
 }
+
+/**
+ * Date-level merge for "update" uploads: `existing` (aligned to existingDates)
+ * and `incoming` (aligned to incomingDates) onto `mergedDates`. Incoming
+ * non-null values win on the dates they cover; every other date keeps the
+ * existing value, so a short-window workbook (e.g. the last two weeks)
+ * refreshes those dates without truncating older history. Metrics present on
+ * only one side are kept.
+ */
+export function mergeTickerDataByDate(
+  existing: Record<string, RleArray>,
+  existingDates: string[],
+  incoming: Record<string, RleArray>,
+  incomingDates: string[],
+  mergedDates: string[],
+): Record<string, RleArray> {
+  const mergedIndex = new Map<string, number>(mergedDates.map((d, i) => [d, i]));
+  const mergedLen = mergedDates.length;
+  const place = (dense: (number | null)[], data: Record<string, RleArray>, dates: string[], metric: string) => {
+    const rle = data[metric];
+    if (!rle) return;
+    const src = rleDecode(rle, dates.length);
+    for (let i = 0; i < src.length; i++) {
+      const v = src[i];
+      if (v === null) continue;
+      const gi = mergedIndex.get(dates[i]);
+      if (gi !== undefined) dense[gi] = v;
+    }
+  };
+  const out: Record<string, RleArray> = {};
+  for (const metric of new Set([...Object.keys(existing), ...Object.keys(incoming)])) {
+    const dense: (number | null)[] = new Array(mergedLen).fill(null);
+    place(dense, existing, existingDates, metric);
+    place(dense, incoming, incomingDates, metric);
+    out[metric] = rleEncode(dense);
+  }
+  return out;
+}

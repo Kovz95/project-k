@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useMemo, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Database, Upload, CheckCircle2, AlertCircle, Loader2, GitMerge, Replace, ArrowRight, Check, X, ChevronDown, ChevronRight, FileSpreadsheet, Search, Clock, Trash2 } from "lucide-react";
+import { Database, Upload, CheckCircle2, AlertCircle, Loader2, GitMerge, Replace, RefreshCw, ArrowRight, Check, X, ChevronDown, ChevronRight, FileSpreadsheet, Search, Clock, Trash2 } from "lucide-react";
 import { apiRequest, API_BASE, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { parseExcelClientSide, rleToTuples, type ParseProgress, type ParsedWorkbook } from "@/lib/excelParser";
@@ -47,7 +47,7 @@ interface SourcesData {
   workbooks: WorkbookSummary[];
 }
 
-type UploadMode = "replace" | "merge";
+type UploadMode = "replace" | "merge" | "update";
 type ConflictStep = "idle" | "uploading" | "preview" | "resolving" | "merging" | "done";
 
 export default function DataManager() {
@@ -105,6 +105,7 @@ export default function DataManager() {
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const updateFileInputRef = useRef<HTMLInputElement>(null);
   const mergeFileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   const { startBackgroundUpload, startBatchUpload, activeJob, mergePreviewResult, clearMergePreview } = useUpload();
@@ -799,6 +800,30 @@ export default function DataManager() {
     }
   }, [fetchStatus, toast, sendParsedToBackend, checkBackend, injectParsedIntoClientCache, parseWorkbook, serverParseUpload, startProgressPolling, startBackgroundUpload, startBatchUpload]);
 
+  // ── Update upload: merge BY DATE (server batch job, mode "update") ──
+  // The workbook's dates overwrite; every older date is kept — for daily
+  // short-window refreshes (e.g. a Bloomberg workbook pulling the last 2 weeks).
+  const handleUpdateUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    setUploadError(null);
+    try {
+      if (!(await checkBackend())) {
+        setUploadError("Update uploads need the backend server.");
+        return;
+      }
+      await startBatchUpload(files, "update");
+      toast({
+        title: `Updating from ${files.length} workbook${files.length > 1 ? "s" : ""}`,
+        description: "Only the dates in the file are refreshed — older history is kept.",
+      });
+    } catch (err: any) {
+      setUploadError(`Error: ${err.message}`);
+    } finally {
+      if (updateFileInputRef.current) updateFileInputRef.current.value = "";
+    }
+  }, [checkBackend, startBatchUpload, toast]);
+
   // Store the parsed workbook data for merge flow
   const parsedWorkbookRef = useRef<import("@/lib/excelParser").ParsedWorkbook | null>(null);
   // Store server-side preview data for merge apply
@@ -1344,7 +1369,72 @@ export default function DataManager() {
             <Replace className="w-3.5 h-3.5" />
             Replace All
           </button>
+          <button
+            className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border text-xs font-medium transition-colors ${
+              uploadMode === "update"
+                ? "border-primary bg-primary/10 text-primary"
+                : "border-border text-muted-foreground hover:text-foreground hover:bg-accent"
+            }`}
+            onClick={() => { setUploadMode("update"); resetState(); }}
+            data-testid="upload-mode-update"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Update Dates
+          </button>
         </div>
+
+        {/* ═══ UPDATE MODE (merge by date) ═══ */}
+        {uploadMode === "update" && (
+          <div className="space-y-3">
+            <div className="text-xs text-muted-foreground leading-relaxed">
+              Upload one or more workbooks to <strong>refresh only the dates they contain</strong>. Values on those dates are
+              overwritten; all older history, other metrics and other tickers are kept. Use this for daily refreshes with a short
+              date window (e.g. the Bloomberg workbook with Settings → Start date set to <code>=TODAY()-14</code>). New tickers are added.
+            </div>
+            <input
+              ref={updateFileInputRef}
+              type="file"
+              accept=".xlsb,.xlsx,.xlsm"
+              multiple
+              className="hidden"
+              onChange={handleUpdateUpload}
+              data-testid="update-file-input"
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full"
+              onClick={() => updateFileInputRef.current?.click()}
+              disabled={activeJob != null && activeJob.status !== "complete" && activeJob.status !== "error"}
+              data-testid="update-workbook-btn"
+            >
+              <Upload className="w-3.5 h-3.5 mr-1.5" />
+              Upload &amp; Update Dates
+            </Button>
+            {activeJob && (activeJob.status === "uploading" || activeJob.status === "parsing" || activeJob.status === "writing") && (
+              <div className="flex items-start gap-2 text-xs text-primary bg-primary/10 rounded-md p-2" data-testid="update-status">
+                <Loader2 className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 animate-spin" />
+                <div>
+                  {activeJob.status === "uploading" ? `Uploading ${activeJob.workbookName}...` : `Processing ${activeJob.workbookName}...`}
+                  <br />
+                  <span className="text-primary/60 text-[10px]">You can close this panel and keep using the app.</span>
+                </div>
+              </div>
+            )}
+            {activeJob && activeJob.status === "complete" && (
+              <div className="flex items-start gap-2 text-xs text-green-400 bg-green-400/10 rounded-md p-2" data-testid="update-status">
+                <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                <div>Updated. {activeJob.result?.tickers} tickers, {activeJob.result?.dates} dates on file.</div>
+              </div>
+            )}
+            {(uploadError || (activeJob && activeJob.status === "error")) && (
+              <div className="flex items-start gap-2 text-xs text-destructive bg-destructive/10 rounded-md p-2" data-testid="update-status">
+                <AlertCircle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                <div>{uploadError || activeJob?.error}</div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* ═══ MERGE MODE ═══ */}
         {uploadMode === "merge" && (

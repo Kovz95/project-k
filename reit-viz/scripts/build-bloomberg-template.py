@@ -237,7 +237,9 @@ def build(tickers, out_path):
         ("Important", FB),
         ("• Bloomberg meters Excel downloads per terminal. Full daily history for every ticker × field is a very large pull and can hit your terminal's data limits — do the first", F),
         ("  backfill in batches (e.g. a slice of ticker sheets per day, or a later start date) and ask your Bloomberg rep about limits. Automated/shared refresh is what Bloomberg Data License is for.", F),
-        ("• Each upload REPLACES a ticker's whole history in the app (it does not append), so every refresh must cover the full date range you want to keep.", F),
+        ("• Daily refresh: do ONE full-history upload first (Merge or Replace), then for daily updates set Settings → Start date to =TODAY()-14 and upload with", F),
+        ("  Data Manager → 'Update Dates'. That mode overwrites only the dates in the file and keeps all older history — a tiny Bloomberg pull each day.", F),
+        ("  (Merge / Replace uploads replace each ticker's whole history, so never use them with a short-window file.)", F),
         ("• Licensing: terminal data is generally for the licensed user. Don't put the refreshed file or the app's data anywhere others can reach without checking your Bloomberg agreement.", F),
         ("• UK (LN) lines price in pence (GBp). Keep price and per-share estimates in the same currency unit so derived multiples stay right.", F),
         ("• If formulas show #NAME? after opening: the add-in wasn't loaded. Enable it, then Find & Replace '_xll.' with nothing (Formulas) to re-enter them.", F),
@@ -260,7 +262,7 @@ def build(tickers, out_path):
     for c in ("A3", "B3", "C3"):
         st[c].font = FB
     st["A4"], st["B4"] = "Start date", date(2010, 1, 1)
-    st["C4"] = "First date requested for every BDH. The FactSet workbooks started around 2010."
+    st["C4"] = "First date requested for every BDH. Full backfill: 2010-01-01. Daily refresh: =TODAY()-14, uploaded with Data Manager → Update Dates."
     st["A5"], st["B5"] = "End date", "=TODAY()"
     st["C5"] = "Leave as =TODAY() for a full refresh."
     for r in (4, 5):
