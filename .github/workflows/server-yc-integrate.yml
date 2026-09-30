@@ -107,10 +107,11 @@ jobs:
             echo "════ verify through nginx ════"
             sleep 2
             curl -sk -o /dev/null -w "/yield-corr-app/ → %{http_code}\n" https://127.0.0.1/yield-corr-app/ -H "$HOSTHDR"
-            N=$(curl -sk https://127.0.0.1/yield-corr-app/assets/index-BfT0dtcc.js -H "$HOSTHDR" | grep -o "/api/yc/" | wc -l)
+            # (set -e/pipefail: never let a curl/grep status abort the run here)
+            N=$( { curl -sk --max-time 20 https://127.0.0.1/yield-corr-app/assets/index-BfT0dtcc.js -H "$HOSTHDR" || true; } | grep -o "/api/yc/" | wc -l || true)
             echo "bundle served with $N /api/yc/ references (0 = still the old app)"
             [ "$N" -gt 0 ] || { echo "::error::nginx still serves the old bundle"; exit 1; }
-            curl -sk https://127.0.0.1/api/yc/health -H "$HOSTHDR"; echo
+            curl -sk --max-time 20 https://127.0.0.1/api/yc/health -H "$HOSTHDR" || true; echo
 
             echo "════ 4. retire the old process + cron ════"
             crontab -l > "/root/crontab.pre-yc-integrate.$TS" 2>/dev/null || true
