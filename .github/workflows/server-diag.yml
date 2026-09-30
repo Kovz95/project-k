@@ -39,56 +39,10 @@ jobs:
             tail -n 40 /var/log/nginx/error.log 2>/dev/null || true
             echo; echo "════ nginx reit-viz site config ════"
             cat /etc/nginx/sites-enabled/reit-viz-https 2>/dev/null || true
-            echo; echo "════ yield-corr app (:8091) — who serves it, how fresh is its data ════"
-            ss -ltnp 2>/dev/null | grep ":8091" || true
-            echo "── /opt/reit-yc-backend (top-level + data files by mtime) ──"
-            ls -lat /opt/reit-yc-backend 2>/dev/null | head -15
-            find /opt/reit-yc-backend -maxdepth 2 \( -name "*.json" -o -name "*.csv" -o -name "*.parquet" -o -name "*.db" \) -printf "%TY-%Tm-%Td %TH:%TM  %10s  %p\n" 2>/dev/null | sort -r | head -15
-            echo "── update mechanism (cron/systemd timers mentioning yc/yield) ──"
-            crontab -l 2>/dev/null | grep -iE "yc|yield|corr" || echo "(no matching cron entries)"
-            systemctl list-timers 2>/dev/null | grep -iE "yc|yield|corr" || echo "(no matching timers)"
-            echo "── scripts in the app dir ──"
-            find /opt/reit-yc-backend -maxdepth 2 \( -name "*.sh" -o -name "*.py" -o -name "*.mjs" \) 2>/dev/null | head -10
-            echo "── yc updater: process alive? FRED reachable? ──"
-            pgrep -af "update-data" || echo "(no updater process)"
-            curl -sI --max-time 10 "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10" | head -3 || echo "(FRED unreachable)"
-            curl -s --max-time 15 "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS2,DGS5,DGS10,DFII10,T10YIE" | head -2 || echo "(FRED CSV fetch failed)"
-            echo "── yc updater first-run outcome ──"
-            echo "done marker: $(cat /tmp/yc-first-run.done 2>/dev/null || echo '(absent)')"
-            tail -n 8 /tmp/yc-first-run.log 2>/dev/null || echo "(no log)"
-            ls -la /opt/reit-yc-backend/data.json /opt/reit-yc-backend/data.json.bak 2>/dev/null
-            node -e 'const d=require("/opt/reit-yc-backend/data.json"); console.log("endDate:", d.endDate, "rows:", d.dataPoints, "lastUpdated:", d.lastUpdated)' 2>&1
-            echo "── pm2 reit-yc-backend log tail ──"
-            tail -n 25 /root/.pm2/logs/reit-yc-backend-error.log 2>/dev/null || true
-            tail -n 15 /root/.pm2/logs/reit-yc-backend-out.log 2>/dev/null || true
-            echo "── server.js routes + refresh/fetch mechanisms ──"
-            grep -nE "app\.(get|post)\(|setInterval|cron|refresh|fetchData|buildData|fmpFetch|node-cron" /opt/reit-yc-backend/server.js 2>/dev/null | head -30
-            echo "── all crontabs (data.json is owned by linuxuser — root's was empty) ──"
-            for u in linuxuser root nick; do echo "· $u:"; crontab -l -u "$u" 2>/dev/null | grep -v "^#" | head -12 || true; done
-            ls -la /etc/cron.d/ 2>/dev/null | head -10
-            grep -rl "yc\|yield\|8091\|data.json" /etc/cron.d/ 2>/dev/null || echo "(nothing in /etc/cron.d)"
-            echo "── data.json schema (for rebuilding the pipeline) ──"
-            node -e '
-              const d = require("/opt/reit-yc-backend/data.json");
-              const shape = (v, depth) => {
-                if (Array.isArray(v)) return `array[${v.length}]` + (v.length && depth > 0 ? ` of ${shape(v[0], depth - 1)}` : "");
-                if (v && typeof v === "object") {
-                  const ks = Object.keys(v);
-                  if (depth <= 0) return `object{${ks.length} keys}`;
-                  return "{" + ks.slice(0, 12).map((k) => `${k}: ${shape(v[k], depth - 1)}`).join(", ") + (ks.length > 12 ? ", …" : "") + "}";
-                }
-                return typeof v === "string" ? `"${String(v).slice(0, 24)}"` : String(v);
-              };
-              console.log("top:", shape(d, 1));
-              for (const k of Object.keys(d)) console.log(" ", k, "→", shape(d[k], 2).slice(0, 500));
-            ' 2>&1 | head -30
-            echo "── server.js RAW field usage ──"
-            grep -noE "RAW\.[A-Za-z_]+" /opt/reit-yc-backend/server.js | sort -t: -k2 -u | head -20
-            echo "── .env keys (names only) ──"
-            grep -oE "^[A-Z_]+" /opt/reit-yc-backend/.env 2>/dev/null || true
-            echo "── how data.json gets built (writers) ──"
-            grep -rn "data.json" /opt/reit-yc-backend/*.js /opt/reit-yc-backend/*.sh 2>/dev/null | grep -vE "read|require|loadRaw" | head -10
-            find /home/linuxuser /root -maxdepth 3 \( -name "*yc*" -o -name "*yield*" \) -not -path "*/node_modules/*" 2>/dev/null | head -10
+            echo; echo "════ yield-corr (integrated in reit-viz: /api/yc/*, data/yield-corr/data.json) ════"
+            ls -la /opt/reit-viz/data/yield-corr/ 2>/dev/null || echo "(no yield-corr data dir)"
+            curl -s --max-time 8 http://127.0.0.1:3000/api/yc/health || echo "(health endpoint unreachable)"; echo
+            grep -i "\[yc\]" /root/.pm2/logs/reit-viz-out.log /root/.pm2/logs/reit-viz-error.log 2>/dev/null | tail -8 || true
 
             echo; echo "════ bundle self-test from the box (10x direct :3000) ════"
             ASSET=$(ls /opt/reit-viz/dist/public/assets/index-*.js | head -1 | xargs -n1 basename)

@@ -119,19 +119,11 @@ jobs:
             rm -rf "$VDIR/dist.new"
             # 3) Refresh production deps (rebuilds native modules e.g. better-sqlite3).
             npm ci --omit=dev --no-audit --no-fund
-            # 3b) FMP key (intraday provider, earnings calendar, yield-corr data).
-            # It lives in reit-viz's own $VDIR/.env (root-only, never in git or
-            # backups). One-time migration: if that file has no key yet, copy the
-            # line from the retired yield-corr app's .env. The server also loads
-            # $VDIR/.env itself at startup; exporting here keeps pm2's stored env
-            # in step. No key, no problem: Yahoo fallback.
+            # 3b) FMP key (intraday provider, earnings calendar, yield-corr data)
+            # lives in reit-viz's own $VDIR/.env (root-only, never in git or
+            # backups); the server also loads that file itself at startup, and
+            # exporting it here keeps pm2's stored env in step. No key: Yahoo fallback.
             touch "$VDIR/.env" && chmod 600 "$VDIR/.env"
-            OLD_KEY="$(grep -o 'FMP_API_KEY=[^[:space:]]*' /opt/reit-yc-backend/.env 2>/dev/null | head -1 || true)"
-            if ! grep -q '^FMP_API_KEY=.' "$VDIR/.env" && [ -n "${OLD_KEY#FMP_API_KEY=}" ]; then
-              echo "$OLD_KEY" >> "$VDIR/.env"
-              echo "FMP key migrated from /opt/reit-yc-backend/.env into $VDIR/.env"
-            fi
-            unset OLD_KEY
             FMP_API_KEY="$(grep -o '^FMP_API_KEY=[^[:space:]]*' "$VDIR/.env" | head -1 | cut -d= -f2- || true)"
             if [ -n "$FMP_API_KEY" ]; then export FMP_API_KEY; echo "FMP key found in $VDIR/.env — exporting to $APP env"; else echo "no FMP key in $VDIR/.env — Yahoo fallback"; fi
             # 4) Restart. If it fails to come up, roll back dist and restart.
