@@ -1,7 +1,7 @@
 // REIT × Treasury yield correlation (Macro → Yield Corr) — backend, folded into
 // reit-viz from the former standalone app (/opt/reit-yc-backend, pm2 on :8091).
-// The analytics are a straight port of its server.js; the frontend it served is
-// vendored under client/public/yield-corr-app/ with its API paths moved to /api/yc/.
+// The analytics are a straight port of its server.js; the UI is a native React
+// page (client/src/pages/YieldCorrelation.tsx + pages/yieldcorr/).
 //
 // Data: data/yield-corr/data.json — { tickers, timeSeries: [{date, yield2y,
 // yield5y, yield10y, realYield10y, breakeven10y, <TICKER>: adjClose, …}],
@@ -297,7 +297,12 @@ function buildDashboard(ds: Dataset, ticker: string, win: number) {
   };
   const regimeCorrelations = {
     correlations: [regimeCorr(null), regimeCorr("rising"), regimeCorr("falling"), regimeCorr("flat")],
-    timeSeries: a.dates.map((date, i) => ({ date, regime: regimes[i] })),
+    // yieldChange = trailing-126d Δ10y in % points (the timeline bars; the
+    // original server omitted it, leaving that chart empty).
+    timeSeries: a.dates.map((date, i) => ({
+      date, regime: regimes[i],
+      yieldChange: regimes[i] != null ? +(a.y10[i]! - a.y10[i - REGIME_WIN]!).toFixed(4) : null,
+    })),
   };
 
   const cmRet: number[] = [], cmY2: number[] = [], cmY5: number[] = [], cmY10: number[] = [];

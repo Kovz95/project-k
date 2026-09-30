@@ -1,8 +1,8 @@
 name: Yield-corr — switch prod to the integrated version
 
 # One-time cut-over after the reit-viz deploy that folded the yield-correlation
-# app in (server/yieldCorr.ts serves /api/yc/*, the UI is vendored at
-# /yield-corr-app/). mode=integrate:
+# app in (server/yieldCorr.ts serves /api/yc/*; the tab is a native page).
+# Already run on prod 2026-09-30 — kept for its rollback mode. mode=integrate:
 #   1. refuses to run unless the deployed reit-viz answers /api/yc/health;
 #   2. seeds /opt/reit-viz/data/yield-corr/data.json from the old app's file
 #      (only if absent) so the tab has data immediately;
@@ -106,11 +106,6 @@ jobs:
 
             echo "════ verify through nginx ════"
             sleep 2
-            curl -sk -o /dev/null -w "/yield-corr-app/ → %{http_code}\n" https://127.0.0.1/yield-corr-app/ -H "$HOSTHDR"
-            # (set -e/pipefail: never let a curl/grep status abort the run here)
-            N=$( { curl -sk --compressed --max-time 20 https://127.0.0.1/yield-corr-app/assets/index-BfT0dtcc.js -H "$HOSTHDR" || true; } | grep -o "/api/yc/" | wc -l || true)
-            echo "bundle served with $N /api/yc/ references (0 = still the old app)"
-            [ "$N" -gt 0 ] || { echo "::error::nginx still serves the old bundle"; exit 1; }
             curl -sk --compressed --max-time 20 https://127.0.0.1/api/yc/health -H "$HOSTHDR" || true; echo
 
             echo "════ 4. retire the old process + cron ════"
