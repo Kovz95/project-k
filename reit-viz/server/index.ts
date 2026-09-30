@@ -121,4 +121,8 @@ app.use((req, res, next) => {
   // opt in elsewhere). Catch-up pass shortly after boot, then daily pre-open.
   const { scheduleNightlyAdv } = await import("./advNightly");
   scheduleNightlyAdv();
+
+  // Daily yield-correlation dataset rebuild (FRED + FMP/Yahoo) at 23:30 UTC.
+  const { scheduleYieldCorrNightly } = await import("./yieldCorr");
+  scheduleYieldCorrNightly();
 })();

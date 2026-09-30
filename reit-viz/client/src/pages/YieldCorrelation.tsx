@@ -1,13 +1,9 @@
-// Reconstructed from recovered-bundle/YieldCorrelation-Dp9JZcNi.js on 2026-06-11
-
-// The embedded app runs on :8091. On HTTPS, a plain http:// iframe is blocked
-// as mixed content, so prod nginx proxies it at /yield-corr-app/ (same-origin)
-// — see .github/workflows/server-nginx-yieldcorr.yml. Plain-http contexts
-// (local dev, the 5001 container) hit the port directly.
-const EMBED_URL =
-  typeof window !== "undefined" && window.location.protocol === "https:"
-    ? "/yield-corr-app/"
-    : "http://45.63.20.126:8091/";
+// Macro → Yield Corr. The REIT × Treasury yield-correlation dashboard used to be
+// a separate app (pm2 on :8091). It is now served by this app: the analytics run
+// in server/yieldCorr.ts (/api/yc/*) and its prebuilt UI is vendored under
+// client/public/yield-corr-app/ (API paths rewritten to /api/yc/). Same origin,
+// so this works on http, https and any host — no nginx proxy, no second port.
+const EMBED_URL = "./yield-corr-app/";
 
 export default function YieldCorrelation() {
   return (

@@ -28,3 +28,6 @@ __pycache__/
 reit-viz/client/dist/
 reit-viz/data/*.bak
 reit-viz/data/*.bak-*
+
+# Yield-correlation dataset — rebuilt daily in-process by server/yieldCorr.ts
+reit-viz/data/yield-corr/

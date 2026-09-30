@@ -1,0 +1,617 @@
+// REIT × Treasury yield correlation (Macro → Yield Corr) — backend, folded into
+// reit-viz from the former standalone app (/opt/reit-yc-backend, pm2 on :8091).
+// The analytics are a straight port of its server.js; the frontend it served is
+// vendored under client/public/yield-corr-app/ with its API paths moved to /api/yc/.
+//
+// Data: data/yield-corr/data.json — { tickers, timeSeries: [{date, yield2y,
+// yield5y, yield10y, realYield10y, breakeven10y, <TICKER>: adjClose, …}],
+// startDate, endDate, dataPoints, lastUpdated }. Rebuilt daily in-process
+// (buildYieldCorrData) from FRED yields + adjusted closes (FMP when FMP_API_KEY
+// is set, else Yahoo). The dataset is re-read whenever the file changes.
+//
+// Endpoints (all GET unless noted):
+//   /api/yc/dashboard?window=W&ticker=T   /api/yc/sector-heatmap   /api/yc/curve-ranking
+//   /api/yc/data-freshness   /api/yc/spread-ta?spread=10y2y|5y2y|10y5y
+//   /api/yc/health   POST /api/yc/refresh (rebuild data.json now)
+
+import type { Express } from "express";
+import fs from "fs";
+import path from "path";
+import https from "https";
+import { execFileSync } from "child_process";
+import { fetchYahooPrices } from "./yahooPrices";
+
+const DATA_DIR = path.join(process.cwd(), "data", "yield-corr");
+const DATA_PATH = path.join(DATA_DIR, "data.json");
+const START_DATE = "2010-01-01";
+
+export const YC_TICKERS = [
+  "ADC", "AHR", "AKR", "AMH", "AMT", "APLE", "ARE", "AVB", "BNL", "BRX", "BXP", "CCI", "CDP", "COLD", "CPT",
+  "CTRE", "CUBE", "CUZ", "DEI", "DLR", "DOC", "DRH", "EGP", "ELS", "EPR", "EPRT", "EQIX", "EQR", "ESRT", "ESS",
+  "EXR", "FCPT", "FR", "FRT", "GLPI", "HIW", "HR", "HST", "INVH", "IRM", "IRT", "KIM", "KRC", "KRG", "LAMR",
+  "LINE", "LXP", "MAA", "MAC", "MPT", "NHI", "NNN", "NSA", "NTST", "O", "OHI", "OUT", "PEB", "PECO", "PK",
+  "PLD", "PSA", "REG", "REXR", "RHP", "RYN", "SBAC", "SBRA", "SKT", "SLG", "SMA", "SPG", "STAG", "SUI",
+  "TRNO", "UDR", "VICI", "VNO", "VNQ", "VTR", "WELL", "WPC", "WY",
+];
+
+// ---------- Sector classifications (from the S&P REIT subindustry mapping) ----------
+const SECTOR_MAP: Record<string, string> = {
+  AVB: "Residential", CPT: "Residential", EQR: "Residential", ESS: "Residential",
+  MAA: "Residential", UDR: "Residential", AMH: "Residential", INVH: "Residential",
+  IRT: "Residential", ELS: "Residential", SUI: "Residential",
+  BXP: "Office", CDP: "Office", CUZ: "Office", HIW: "Office", KRC: "Office",
+  SLG: "Office", VNO: "Office", DEI: "Office", ESRT: "Office",
+  ADC: "Retail", AKR: "Retail", BRX: "Retail", FRT: "Retail", KIM: "Retail",
+  KRG: "Retail", MAC: "Retail", NNN: "Retail", O: "Retail", PECO: "Retail",
+  REG: "Retail", SKT: "Retail", SPG: "Retail", EPRT: "Retail", FCPT: "Retail",
+  NTST: "Retail",
+  EGP: "Industrial", FR: "Industrial", PLD: "Industrial", REXR: "Industrial",
+  STAG: "Industrial", TRNO: "Industrial", COLD: "Industrial",
+  ARE: "Healthcare", DOC: "Healthcare", HR: "Healthcare", MPT: "Healthcare",
+  NHI: "Healthcare", OHI: "Healthcare", SBRA: "Healthcare", VTR: "Healthcare",
+  WELL: "Healthcare", CTRE: "Healthcare", AHR: "Healthcare",
+  APLE: "Hotel", DRH: "Hotel", HST: "Hotel", PEB: "Hotel", PK: "Hotel",
+  RHP: "Hotel", SMA: "Hotel",
+  CUBE: "Self Storage", EXR: "Self Storage", PSA: "Self Storage", NSA: "Self Storage",
+  AMT: "Towers", CCI: "Towers", SBAC: "Towers", DLR: "Data Center", EQIX: "Data Center",
+  IRM: "Specialty", LAMR: "Specialty", OUT: "Specialty", VICI: "Specialty",
+  GLPI: "Specialty", EPR: "Specialty", LXP: "Specialty", WPC: "Diversified",
+  BNL: "Diversified", LINE: "Diversified",
+  RYN: "Timber", WY: "Timber",
+  VNQ: "Index",
+};
+
+type Num = number | null;
+type Row = { date: string; yield2y: Num; yield5y: Num; yield10y: Num; realYield10y: Num; breakeven10y: Num; [t: string]: any };
+interface Dataset { tickers: string[]; timeSeries: Row[]; startDate: string; endDate: string; dataPoints: number; lastUpdated: string }
+
+// ---------- Math helpers ----------
+function pearson(x: number[], y: number[]): Num {
+  const n = x.length;
+  if (n < 3) return null;
+  let mx = 0, my = 0;
+  for (let i = 0; i < n; i++) { mx += x[i]; my += y[i]; }
+  mx /= n; my /= n;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = x[i] - mx, dy = y[i] - my;
+    sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
+  }
+  if (sxx === 0 || syy === 0) return null;
+  return sxy / Math.sqrt(sxx * syy);
+}
+function olsBetaR2(x: number[], y: number[]): { beta: Num; r2: Num } {
+  const n = x.length;
+  if (n < 3) return { beta: null, r2: null };
+  let mx = 0, my = 0;
+  for (let i = 0; i < n; i++) { mx += x[i]; my += y[i]; }
+  mx /= n; my /= n;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = x[i] - mx, dy = y[i] - my;
+    sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
+  }
+  if (sxx === 0) return { beta: null, r2: null };
+  return { beta: sxy / sxx, r2: syy === 0 ? null : (sxy * sxy) / (sxx * syy) };
+}
+function autocorr(a: number[], k: number): number {
+  if (a.length <= k + 2) return 0;
+  const n = a.length;
+  let m = 0;
+  for (let i = 0; i < n; i++) m += a[i];
+  m /= n;
+  let num = 0, den = 0;
+  for (let i = 0; i < n; i++) {
+    const d = a[i] - m;
+    den += d * d;
+    if (i + k < n) num += d * (a[i + k] - m);
+  }
+  return den === 0 ? 0 : num / den;
+}
+/** Bartlett-style effective N: n · (1 − r1x·r1y) / (1 + r1x·r1y). */
+function effectiveN(n: number, r1x: number, r1y: number): number {
+  const num = 1 - r1x * r1y;
+  const den = 1 + r1x * r1y;
+  if (den <= 0) return Math.max(3, Math.floor(n * 0.5));
+  return Math.max(3, Math.floor(n * (num / den)));
+}
+/** Standard normal CDF (Abramowitz & Stegun 26.2.17). */
+function normCdf(z: number): number {
+  const t = 1 / (1 + 0.2316419 * Math.abs(z));
+  const d = 0.3989423 * Math.exp(-z * z / 2);
+  const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+  return z > 0 ? 1 - p : p;
+}
+const ok = (v: Num | undefined): v is number => v != null && Number.isFinite(v);
+/** Sliding-window Pearson (min obs max(20, 70% of w)). */
+function rollingPearson(x: Num[], y: Num[], w: number): Num[] {
+  const out: Num[] = new Array(x.length).fill(null);
+  if (x.length < w) return out;
+  let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, count = 0;
+  for (let i = 0; i < x.length; i++) {
+    const xi = x[i], yi = y[i];
+    if (ok(xi) && ok(yi)) { sx += xi; sy += yi; sxx += xi * xi; syy += yi * yi; sxy += xi * yi; count++; }
+    if (i >= w) {
+      const xo = x[i - w], yo = y[i - w];
+      if (ok(xo) && ok(yo)) { sx -= xo; sy -= yo; sxx -= xo * xo; syy -= yo * yo; sxy -= xo * yo; count--; }
+    }
+    if (count >= Math.max(20, Math.floor(w * 0.7))) {
+      const num = sxy - (sx * sy) / count;
+      const dx = sxx - (sx * sx) / count;
+      const dy = syy - (sy * sy) / count;
+      out[i] = dx > 0 && dy > 0 ? num / Math.sqrt(dx * dy) : null;
+    }
+  }
+  return out;
+}
+function rollingBetaR2(x: Num[], y: Num[], w: number): { beta: Num[]; r2: Num[] } {
+  const beta: Num[] = new Array(x.length).fill(null);
+  const r2: Num[] = new Array(x.length).fill(null);
+  if (x.length < w) return { beta, r2 };
+  let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, count = 0;
+  for (let i = 0; i < x.length; i++) {
+    const xi = x[i], yi = y[i];
+    if (ok(xi) && ok(yi)) { sx += xi; sy += yi; sxx += xi * xi; syy += yi * yi; sxy += xi * yi; count++; }
+    if (i >= w) {
+      const xo = x[i - w], yo = y[i - w];
+      if (ok(xo) && ok(yo)) { sx -= xo; sy -= yo; sxx -= xo * xo; syy -= yo * yo; sxy -= xo * yo; count--; }
+    }
+    if (count >= Math.max(20, Math.floor(w * 0.7))) {
+      const num = sxy - (sx * sy) / count;
+      const dx = sxx - (sx * sx) / count;
+      const dy = syy - (sy * sy) / count;
+      if (dx > 0) {
+        beta[i] = num / dx;
+        r2[i] = dy > 0 ? (num * num) / (dx * dy) : null;
+      }
+    }
+  }
+  return { beta, r2 };
+}
+
+// ---------- Dataset (re-read when the file changes) ----------
+let DS: Dataset | null = null;
+let dsMtime = 0;
+const dashboardCache = new Map<string, any>(); // LRU, key `${ticker}|${win}` (~5 MB each)
+const DASHBOARD_CACHE_MAX = 12;
+let staticCaches: Record<string, any> = {};
+
+function dataset(): Dataset | null {
+  let mtime = 0;
+  try { mtime = fs.statSync(DATA_PATH).mtimeMs; } catch { return DS; }
+  if (!DS || mtime !== dsMtime) {
+    try {
+      DS = JSON.parse(fs.readFileSync(DATA_PATH, "utf8"));
+      dsMtime = mtime;
+      dashboardCache.clear();
+      staticCaches = {};
+      console.log(`[yc] loaded ${DS!.timeSeries.length} rows, ${DS!.tickers.length} tickers, ${DS!.startDate} → ${DS!.endDate}`);
+    } catch (e: any) {
+      console.error(`[yc] failed to load ${DATA_PATH}: ${e.message}`);
+    }
+  }
+  return DS;
+}
+
+// Daily REIT % returns and Δyield (bps) per tenor — only on dates where the REIT has data.
+function buildAligned(ds: Dataset, ticker: string) {
+  const dates: string[] = [], reitPx: number[] = [];
+  const y2: Num[] = [], y5: Num[] = [], y10: Num[] = [], rY: Num[] = [], be: Num[] = [];
+  for (const r of ds.timeSeries) {
+    const p = r[ticker];
+    if (p == null) continue;
+    dates.push(r.date); reitPx.push(p);
+    y2.push(r.yield2y); y5.push(r.yield5y); y10.push(r.yield10y); rY.push(r.realYield10y); be.push(r.breakeven10y);
+  }
+  const n = reitPx.length;
+  const ret: Num[] = new Array(n).fill(null), dy2: Num[] = new Array(n).fill(null), dy5: Num[] = new Array(n).fill(null);
+  const dy10: Num[] = new Array(n).fill(null), drY: Num[] = new Array(n).fill(null), dbe: Num[] = new Array(n).fill(null);
+  const d = (a: Num[], i: number) => (a[i] != null && a[i - 1] != null ? (a[i]! - a[i - 1]!) * 100 : null);
+  for (let i = 1; i < n; i++) {
+    if (reitPx[i] != null && reitPx[i - 1] != null && reitPx[i - 1] > 0) ret[i] = (reitPx[i] / reitPx[i - 1] - 1) * 100;
+    dy2[i] = d(y2, i); dy5[i] = d(y5, i); dy10[i] = d(y10, i); drY[i] = d(rY, i); dbe[i] = d(be, i);
+  }
+  return { dates, reitPx, y2, y5, y10, rY, be, ret, dy2, dy5, dy10, drY, dbe };
+}
+
+function buildDashboard(ds: Dataset, ticker: string, win: number) {
+  const a = buildAligned(ds, ticker);
+  if (a.dates.length < 30) return null;
+  const timeSeries = ds.timeSeries.map((r) => ({
+    date: r.date, yield2y: r.yield2y, yield5y: r.yield5y, yield10y: r.yield10y,
+    realYield10y: r.realYield10y, breakeven10y: r.breakeven10y, reit: r[ticker] ?? null,
+  }));
+
+  const rc2 = rollingPearson(a.ret, a.dy2, win);
+  const rc5 = rollingPearson(a.ret, a.dy5, win);
+  const rc10 = rollingPearson(a.ret, a.dy10, win);
+  const rollingCorrelations = a.dates.map((date, i) => ({ date, reit_vs_2y: rc2[i], reit_vs_5y: rc5[i], reit_vs_10y: rc10[i] }));
+
+  // ±1.96/√n_eff significance band (Bartlett-adjusted, vs Δ10y)
+  const sig: Num[] = a.dates.map((_, i) => {
+    if (i < win) return null;
+    const xs = (a.ret.slice(i - win + 1, i + 1) as number[]).filter(Number.isFinite);
+    const ys = (a.dy10.slice(i - win + 1, i + 1) as number[]).filter(Number.isFinite);
+    if (xs.length < 30 || ys.length < 30) return null;
+    const nEff = effectiveN(Math.min(xs.length, ys.length), autocorr(xs, 1), autocorr(ys, 1));
+    return 1.96 / Math.sqrt(nEff);
+  });
+  const band = (i: number) => ({ sig_upper: sig[i], sig_lower: sig[i] != null ? -sig[i]! : null });
+  const adjustedRollingCorrelations = a.dates.map((date, i) => ({
+    date, adj_r_2y: rc2[i], adj_r_5y: rc5[i], adj_r_10y: rc10[i], ...band(i),
+  }));
+
+  const diff = (p: Num[], q: Num[]) => a.dates.map((_, i) => (p[i] != null && q[i] != null ? p[i]! - q[i]! : null));
+  const dSpread10_2 = diff(a.dy10, a.dy2), dSpread5_2 = diff(a.dy5, a.dy2), dSpread10_5 = diff(a.dy10, a.dy5);
+  const cc10_2 = rollingPearson(a.ret, dSpread10_2, win);
+  const cc5_2 = rollingPearson(a.ret, dSpread5_2, win);
+  const cc10_5 = rollingPearson(a.ret, dSpread10_5, win);
+  const rollingCurveCorr = a.dates.map((date, i) => ({ date, corr_10y2y: cc10_2[i], corr_5y2y: cc5_2[i], corr_10y5y: cc10_5[i], ...band(i) }));
+
+  const b2 = rollingBetaR2(a.dy2, a.ret, win), b5 = rollingBetaR2(a.dy5, a.ret, win), b10 = rollingBetaR2(a.dy10, a.ret, win);
+  const rollingBeta = a.dates.map((date, i) => ({
+    date, beta_2y: b2.beta[i], beta_5y: b5.beta[i], beta_10y: b10.beta[i], r2_2y: b2.r2[i], r2_5y: b5.r2[i], r2_10y: b10.r2[i],
+  }));
+
+  const spreadSensitivity = a.dates.map((date, i) => ({
+    date, corr_vs_spread: cc10_2[i],
+    spread: a.y10[i] != null && a.y2[i] != null ? +(a.y10[i]! - a.y2[i]!).toFixed(4) : null,
+  }));
+
+  const cReal = rollingPearson(a.ret, a.drY, win), cBreak = rollingPearson(a.ret, a.dbe, win);
+  const realRateSensitivity = a.dates.map((date, i) => ({
+    date, corr_vs_real: cReal[i], corr_vs_breakeven: cBreak[i], realYield: a.rY[i], breakeven: a.be[i],
+  }));
+
+  // Cumulative REIT return vs a 10y Treasury total-return proxy (carry − duration·Δy, duration 9).
+  const DUR = 9.0;
+  const reitCum: number[] = [], trCum: number[] = [];
+  let cR = 0, cT = 0;
+  for (let i = 0; i < a.dates.length; i++) {
+    if (a.ret[i] != null) cR += a.ret[i]!;
+    reitCum.push(cR);
+    if (a.y10[i] != null && a.dy10[i] != null) cT += a.y10[i]! / 365.25 - DUR * (a.dy10[i]! / 100);
+    trCum.push(cT);
+  }
+  const earningsYieldSpread = a.dates.map((date, i) => ({
+    date, reitCumReturn: +reitCum[i].toFixed(2), treasuryCumReturn: +trCum[i].toFixed(2),
+    spread: +(reitCum[i] - trCum[i]).toFixed(2), yield10y: a.y10[i],
+  }));
+
+  // Regimes by trailing-126d Δ10y: rising > +50bp, falling < −50bp, else flat.
+  const REGIME_WIN = 126, REGIME_THRESH = 0.5;
+  const regimes: (string | null)[] = a.dates.map((_, i) => {
+    if (i < REGIME_WIN || a.y10[i] == null || a.y10[i - REGIME_WIN] == null) return null;
+    const delta = a.y10[i]! - a.y10[i - REGIME_WIN]!;
+    return delta > REGIME_THRESH ? "rising" : delta < -REGIME_THRESH ? "falling" : "flat";
+  });
+  const regimeCorr = (filter: string | null) => {
+    const ret: number[] = [], y2x: number[] = [], y5x: number[] = [], y10x: number[] = [];
+    for (let i = 0; i < a.dates.length; i++) {
+      if (filter != null && regimes[i] !== filter) continue;
+      if (a.ret[i] != null && a.dy2[i] != null && a.dy5[i] != null && a.dy10[i] != null) {
+        ret.push(a.ret[i]!); y2x.push(a.dy2[i]!); y5x.push(a.dy5[i]!); y10x.push(a.dy10[i]!);
+      }
+    }
+    return { regime: filter ?? "all", count: ret.length, r_vs_2y: pearson(ret, y2x), r_vs_5y: pearson(ret, y5x), r_vs_10y: pearson(ret, y10x) };
+  };
+  const regimeCorrelations = {
+    correlations: [regimeCorr(null), regimeCorr("rising"), regimeCorr("falling"), regimeCorr("flat")],
+    timeSeries: a.dates.map((date, i) => ({ date, regime: regimes[i] })),
+  };
+
+  const cmRet: number[] = [], cmY2: number[] = [], cmY5: number[] = [], cmY10: number[] = [];
+  for (let i = 0; i < a.dates.length; i++) {
+    if (a.ret[i] != null && a.dy2[i] != null && a.dy5[i] != null && a.dy10[i] != null) {
+      cmRet.push(a.ret[i]!); cmY2.push(a.dy2[i]!); cmY5.push(a.dy5[i]!); cmY10.push(a.dy10[i]!);
+    }
+  }
+  const correlationMatrix = {
+    reit_vs_2y: pearson(cmRet, cmY2), reit_vs_5y: pearson(cmRet, cmY5), reit_vs_10y: pearson(cmRet, cmY10),
+    yield2y_vs_5y: pearson(cmY2, cmY5), yield2y_vs_10y: pearson(cmY2, cmY10), yield5y_vs_10y: pearson(cmY5, cmY10),
+  };
+
+  // Stat Tests: Bartlett-effective N, t-stat, two-sided p, 95% CI on r.
+  const statRow = (pair: string, X: number[], Y: number[]) => {
+    const r = pearson(X, Y) as number;
+    const nEff = Math.max(3, effectiveN(X.length, autocorr(X, 1), autocorr(Y, 1)));
+    const se = Math.sqrt(Math.max(1e-10, (1 - r * r) / Math.max(1, nEff - 2)));
+    const t = r / se;
+    const p = 2 * (1 - normCdf(Math.abs(t)));
+    return {
+      pair, raw_correlation: r, raw_n: X.length, effective_n: Math.round(nEff), adjusted_se: se,
+      t_stat: t, p_value: p, ci_lower: r - 1.96 * se, ci_upper: r + 1.96 * se, significant: p < 0.05,
+    };
+  };
+  const autocorrelationAdjusted = [
+    statRow(`${ticker} vs Δ2Y`, cmRet, cmY2), statRow(`${ticker} vs Δ5Y`, cmRet, cmY5), statRow(`${ticker} vs Δ10Y`, cmRet, cmY10),
+  ];
+
+  return {
+    metadata: { startDate: ds.startDate, endDate: ds.endDate, dataPoints: ds.dataPoints, lastUpdated: ds.lastUpdated, window: win, ticker },
+    tickers: ds.tickers,
+    timeSeries, correlationMatrix, autocorrelationAdjusted, rollingCorrelations, adjustedRollingCorrelations,
+    rollingCurveCorr, rollingBeta, spreadSensitivity, realRateSensitivity, earningsYieldSpread, regimeCorrelations,
+  };
+}
+
+/** Full-sample Pearson of ret vs `other`, over indices where both are present. */
+function pairedCorr(ret: Num[], other: Num[]): Num {
+  const x: number[] = [], y: number[] = [];
+  for (let i = 0; i < ret.length; i++) if (ret[i] != null && other[i] != null) { x.push(ret[i]!); y.push(other[i]!); }
+  return pearson(x, y);
+}
+
+function buildSectorHeatmap(ds: Dataset) {
+  const bySector: Record<string, { tickers: string[]; r_vs_2y: number[]; r_vs_5y: number[]; r_vs_10y: number[]; r_vs_spread: number[] }> = {};
+  for (const t of ds.tickers) {
+    const sector = SECTOR_MAP[t] || "Other";
+    const a = buildAligned(ds, t);
+    if (a.dates.length < 252) continue;
+    const dSpread = a.dates.map((_, i) => (a.dy10[i] != null && a.dy2[i] != null ? a.dy10[i]! - a.dy2[i]! : null));
+    const s = (bySector[sector] ??= { tickers: [], r_vs_2y: [], r_vs_5y: [], r_vs_10y: [], r_vs_spread: [] });
+    s.tickers.push(t);
+    for (const [key, series] of [["r_vs_2y", a.dy2], ["r_vs_5y", a.dy5], ["r_vs_10y", a.dy10], ["r_vs_spread", dSpread]] as const) {
+      const r = pairedCorr(a.ret, series);
+      if (r != null) s[key].push(r);
+    }
+  }
+  const avg = (arr: number[]) => (arr.length ? arr.reduce((x, v) => x + v, 0) / arr.length : null);
+  const sectors = Object.entries(bySector).map(([sector, o]) => ({
+    sector, tickers: o.tickers, r_vs_2y: avg(o.r_vs_2y), r_vs_5y: avg(o.r_vs_5y), r_vs_10y: avg(o.r_vs_10y), r_vs_spread: avg(o.r_vs_spread),
+  }));
+  sectors.sort((p, q) => Math.abs(q.r_vs_10y ?? 0) - Math.abs(p.r_vs_10y ?? 0));
+  return { sectors };
+}
+
+function buildCurveRanking(ds: Dataset) {
+  const rankings: any[] = [];
+  const last = new Date(ds.endDate);
+  const oneY = new Date(last); oneY.setFullYear(oneY.getFullYear() - 1);
+  const threeY = new Date(last); threeY.setFullYear(threeY.getFullYear() - 3);
+  const iso1 = oneY.toISOString().slice(0, 10), iso3 = threeY.toISOString().slice(0, 10);
+  for (const t of ds.tickers) {
+    const a = buildAligned(ds, t);
+    if (a.dates.length < 252) continue;
+    const dSpread = a.dates.map((_, i) => (a.dy10[i] != null && a.dy2[i] != null ? a.dy10[i]! - a.dy2[i]! : null));
+    const ret: number[] = [], y2x: number[] = [], y5x: number[] = [], y10x: number[] = [], spx: number[] = [];
+    for (let i = 0; i < a.dates.length; i++) {
+      if (a.ret[i] == null) continue;
+      if (a.dy2[i] != null && a.dy5[i] != null && a.dy10[i] != null && dSpread[i] != null) {
+        ret.push(a.ret[i]!); y2x.push(a.dy2[i]!); y5x.push(a.dy5[i]!); y10x.push(a.dy10[i]!); spx.push(dSpread[i]!);
+      }
+    }
+    const corr_vs_spread = pearson(ret, spx);
+    const { beta: beta_vs_spread, r2: r2_spread } = olsBetaR2(spx, ret);
+    let mean = 0; for (const v of ret) mean += v; mean /= Math.max(1, ret.length);
+    let varSum = 0; for (const v of ret) varSum += (v - mean) * (v - mean);
+    const annualized_vol = Math.sqrt(varSum / Math.max(1, ret.length - 1)) * Math.sqrt(252);
+    const nEffSp = Math.max(3, effectiveN(ret.length, autocorr(ret, 1), autocorr(spx, 1)));
+    const cs = corr_vs_spread as number;
+    const seSp = Math.sqrt(Math.max(1e-10, (1 - cs * cs) / Math.max(1, nEffSp - 2)));
+    const pSp = 2 * (1 - normCdf(Math.abs(cs / seSp)));
+    const ret1: number[] = [], sp1: number[] = [], ret3: number[] = [], sp3: number[] = [];
+    for (let i = 0; i < a.dates.length; i++) {
+      if (a.ret[i] == null || dSpread[i] == null) continue;
+      if (a.dates[i] >= iso1) { ret1.push(a.ret[i]!); sp1.push(dSpread[i]!); }
+      if (a.dates[i] >= iso3) { ret3.push(a.ret[i]!); sp3.push(dSpread[i]!); }
+    }
+    rankings.push({
+      ticker: t, sector: SECTOR_MAP[t] || "Other", n_obs: ret.length,
+      corr_vs_2y: pearson(ret, y2x), corr_vs_5y: pearson(ret, y5x), corr_vs_10y: pearson(ret, y10x), corr_vs_spread,
+      r_vs_spread: corr_vs_spread, beta_vs_spread, r2_spread, annualized_vol,
+      corr_spread_1y: ret1.length >= 60 ? pearson(ret1, sp1) : null,
+      corr_spread_3y: ret3.length >= 180 ? pearson(ret3, sp3) : null,
+      significant: pSp < 0.05,
+    });
+  }
+  rankings.sort((p, q) => Math.abs(q.corr_vs_spread ?? 0) - Math.abs(p.corr_vs_spread ?? 0));
+  rankings.forEach((row, idx) => { row.rank = idx + 1; });
+  return { rankings };
+}
+
+function buildDataFreshness(ds: Dataset) {
+  const DAY = 86400000;
+  const last = new Date(ds.endDate);
+  const ageDays = Math.floor((Date.now() - last.getTime()) / DAY);
+  const items = ds.tickers.map((t) => {
+    let lastDate: string | null = null;
+    for (let i = ds.timeSeries.length - 1; i >= 0; i--) if (ds.timeSeries[i][t] != null) { lastDate = ds.timeSeries[i].date; break; }
+    const daysOld = lastDate ? Math.floor((last.getTime() - new Date(lastDate).getTime()) / DAY) : null;
+    const status = daysOld == null ? "missing" : daysOld > 7 ? "stale" : daysOld > 1 ? "slightly_stale" : "current";
+    return { ticker: t, lastDate, daysOld, status };
+  });
+  const count = (s: string) => items.filter((i) => i.status === s).length;
+  return {
+    lastUpdated: ds.lastUpdated, latestDate: ds.endDate, calendarDaysOld: ageDays,
+    overallStatus: ageDays > 7 ? "stale" : ageDays > 2 ? "slightly_stale" : "current",
+    totalTickers: ds.tickers.length,
+    summary: { current: count("current"), slightlyStale: count("slightly_stale"), stale: count("stale"), missing: count("missing") },
+    staleTickers: items.filter((i) => i.status === "stale").map((i) => i.ticker),
+    slightlyStaleTickers: items.filter((i) => i.status === "slightly_stale").map((i) => i.ticker),
+    items,
+  };
+}
+
+function buildSpreadTA(ds: Dataset, which: string) {
+  const getters: Record<string, (r: Row) => Num> = {
+    "10y2y": (r) => (r.yield10y != null && r.yield2y != null ? r.yield10y - r.yield2y : null),
+    "5y2y": (r) => (r.yield5y != null && r.yield2y != null ? r.yield5y - r.yield2y : null),
+    "10y5y": (r) => (r.yield10y != null && r.yield5y != null ? r.yield10y - r.yield5y : null),
+  };
+  const g = getters[which] || getters["10y2y"];
+  const data: { time: string; value: number }[] = [];
+  for (const r of ds.timeSeries) {
+    const v = g(r);
+    if (v != null) data.push({ time: r.date, value: +v.toFixed(4) });
+  }
+  return { data };
+}
+
+function cached<T>(key: string, build: () => T): T {
+  if (!(key in staticCaches)) staticCaches[key] = build();
+  return staticCaches[key];
+}
+
+// ---------- Data build (FRED yields + adjusted closes) ----------
+let building: Promise<void> | null = null;
+let lastBuild: { at: string; ok: boolean; message: string } | null = null;
+
+function httpsGet(url: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { "User-Agent": "reit-viz-yc" } }, (res) => {
+      let buf = "";
+      res.on("data", (c) => (buf += c));
+      res.on("end", () => (res.statusCode === 200 ? resolve(buf) : reject(new Error(`${res.statusCode}`))));
+    });
+    req.setTimeout(45000, () => req.destroy(new Error("timeout")));
+    req.on("error", reject);
+  });
+}
+
+async function fetchCloses(ticker: string, fmpKey: string): Promise<Map<string, number>> {
+  const m = new Map<string, number>();
+  if (fmpKey) {
+    try {
+      const raw = JSON.parse(await httpsGet(`https://financialmodelingprep.com/api/v3/historical-price-full/${encodeURIComponent(ticker)}?from=${START_DATE}&apikey=${fmpKey}`));
+      for (const h of raw?.historical ?? []) if (h?.date && Number.isFinite(h.adjClose)) m.set(h.date, h.adjClose);
+      if (m.size > 0) return m;
+    } catch { /* fall through to Yahoo */ }
+  }
+  const y = await fetchYahooPrices(ticker, true);
+  y.dates.forEach((d, i) => { if (d >= START_DATE && Number.isFinite(y.adjCloses[i])) m.set(d, y.adjCloses[i]); });
+  return m;
+}
+
+/** Rebuild data.json. Full rebuild each run — adjusted closes shift retroactively
+ *  on distributions, so appending would leave seams. Safety gates keep the old
+ *  file when a rebuild comes back short. */
+export function buildYieldCorrData(): Promise<void> {
+  if (building) return building;
+  building = (async () => {
+    const t0 = Date.now();
+    const fmpKey = process.env.FMP_API_KEY || "";
+    try {
+      // FRED blackholes node's HTTPS client but serves curl fine — shell out.
+      const csv = execFileSync("curl", ["-s", "--max-time", "90", "--fail",
+        "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS2,DGS5,DGS10,DFII10,T10YIE"], { maxBuffer: 64 * 1024 * 1024 }).toString();
+      const num = (s: string | undefined) => (s == null || s === "." || s === "" ? null : parseFloat(s));
+      const fred = new Map<string, { yield2y: Num; yield5y: Num; yield10y: Num; realYield10y: Num; breakeven10y: Num }>();
+      for (const line of csv.trim().split("\n").slice(1)) {
+        const p = line.split(",");
+        fred.set(p[0], { yield2y: num(p[1]), yield5y: num(p[2]), yield10y: num(p[3]), realYield10y: num(p[4]), breakeven10y: num(p[5]) });
+      }
+      if (fred.size < 1000) throw new Error(`FRED returned ${fred.size} rows`);
+
+      const px = new Map<string, Map<string, number>>();
+      for (const t of YC_TICKERS) {
+        try { px.set(t, await fetchCloses(t, fmpKey)); } catch (e: any) { console.error(`[yc] ${t} failed: ${e.message}`); px.set(t, new Map()); }
+        await new Promise((r) => setTimeout(r, fmpKey ? 250 : 400));
+      }
+
+      // Rows = VNQ trading days (the anchor series); yields forward-filled.
+      const anchor = px.get("VNQ")?.size ? px.get("VNQ")! : px.get(YC_TICKERS[0])!;
+      const dates = [...anchor.keys()].filter((d) => d >= START_DATE).sort();
+      let lastY: any = null;
+      const timeSeries: Row[] = [];
+      for (const d of dates) {
+        const y = fred.get(d);
+        if (y && y.yield10y != null) lastY = y;
+        if (!lastY) continue;
+        const row: Row = { date: d, ...lastY };
+        for (const t of YC_TICKERS) {
+          const v = px.get(t)?.get(d);
+          if (v != null) row[t] = Math.round(v * 100) / 100;
+        }
+        timeSeries.push(row);
+      }
+
+      const old = dataset();
+      if (old && timeSeries.length < old.dataPoints - 50) throw new Error(`rebuilt ${timeSeries.length} rows < existing ${old.dataPoints} − 50`);
+      const lastRow = timeSeries[timeSeries.length - 1];
+      const covered = YC_TICKERS.filter((t) => lastRow?.[t] != null).length;
+      if (!lastRow || covered < YC_TICKERS.length * 0.7) throw new Error(`only ${covered}/${YC_TICKERS.length} tickers priced on ${lastRow?.date}`);
+
+      const next: Dataset = {
+        tickers: YC_TICKERS, timeSeries, startDate: timeSeries[0].date, endDate: lastRow.date,
+        dataPoints: timeSeries.length, lastUpdated: new Date().toISOString().slice(0, 19).replace("T", " "),
+      };
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      if (fs.existsSync(DATA_PATH)) fs.copyFileSync(DATA_PATH, DATA_PATH + ".bak");
+      fs.writeFileSync(DATA_PATH + ".tmp", JSON.stringify(next));
+      fs.renameSync(DATA_PATH + ".tmp", DATA_PATH);
+      lastBuild = { at: new Date().toISOString(), ok: true, message: `${timeSeries.length} rows → ${next.endDate} via ${fmpKey ? "FMP" : "Yahoo"} in ${Math.round((Date.now() - t0) / 1000)}s` };
+      console.log(`[yc] data rebuilt: ${lastBuild.message}`);
+    } catch (e: any) {
+      lastBuild = { at: new Date().toISOString(), ok: false, message: e.message };
+      console.error(`[yc] data rebuild failed (keeping old file): ${e.message}`);
+    } finally {
+      building = null;
+    }
+  })();
+  return building;
+}
+
+/** Daily rebuild at 23:30 UTC (after the US close), plus one on boot when the
+ *  file is missing. Production-gated like the ADV job; YC_NIGHTLY=1 opts in. */
+export function scheduleYieldCorrNightly(): void {
+  if (process.env.NODE_ENV !== "production" && process.env.YC_NIGHTLY !== "1") return;
+  if (!fs.existsSync(DATA_PATH)) setTimeout(() => { buildYieldCorrData(); }, 60 * 1000);
+  const msUntilNext = () => {
+    const now = new Date();
+    const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 30));
+    if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1);
+    return next.getTime() - now.getTime();
+  };
+  const tick = () => setTimeout(() => { buildYieldCorrData().finally(tick); }, msUntilNext());
+  tick();
+  console.log("[yc] scheduled: daily data rebuild at 23:30 UTC");
+}
+
+// ---------- Routes ----------
+export function registerYieldCorrRoutes(app: Express): void {
+  const withData = (res: any): Dataset | null => {
+    const ds = dataset();
+    if (!ds) {
+      buildYieldCorrData(); // kick off a first build in the background
+      res.status(503).json({ error: "Yield-correlation data is being built — try again in a minute or two." });
+    }
+    return ds;
+  };
+  app.get("/api/yc/health", (_req, res) => {
+    const ds = dataset();
+    res.json({ ok: !!ds, lastUpdated: ds?.lastUpdated ?? null, endDate: ds?.endDate ?? null, tickers: ds?.tickers.length ?? 0, building: !!building, lastBuild });
+  });
+  app.get("/api/yc/dashboard", (req, res) => {
+    const ds = withData(res);
+    if (!ds) return;
+    const ticker = String(req.query.ticker || "VNQ").toUpperCase();
+    const win = parseInt(String(req.query.window || "252"), 10);
+    if (!ds.tickers.includes(ticker)) return res.status(404).json({ error: "unknown ticker", ticker });
+    if (![63, 126, 252, 378, 504, 756].includes(win)) return res.status(400).json({ error: "bad window", win });
+    const key = `${ticker}|${win}`;
+    let data = dashboardCache.get(key);
+    if (data) {
+      dashboardCache.delete(key); // refresh LRU position
+    } else {
+      data = buildDashboard(ds, ticker, win);
+      if (!data) return res.status(500).json({ error: "compute failed" });
+    }
+    dashboardCache.set(key, data);
+    while (dashboardCache.size > DASHBOARD_CACHE_MAX) dashboardCache.delete(dashboardCache.keys().next().value!);
+    res.json(data);
+  });
+  app.get("/api/yc/sector-heatmap", (_req, res) => { const ds = withData(res); if (ds) res.json(cached("sector", () => buildSectorHeatmap(ds))); });
+  app.get("/api/yc/curve-ranking", (_req, res) => { const ds = withData(res); if (ds) res.json(cached("ranking", () => buildCurveRanking(ds))); });
+  app.get("/api/yc/data-freshness", (_req, res) => { const ds = withData(res); if (ds) res.json(buildDataFreshness(ds)); });
+  app.get("/api/yc/spread-ta", (req, res) => {
+    const ds = withData(res);
+    if (!ds) return;
+    const which = ["10y2y", "5y2y", "10y5y"].includes(String(req.query.spread)) ? String(req.query.spread) : "10y2y";
+    res.json(cached(`spread:${which}`, () => buildSpreadTA(ds, which)));
+  });
+  app.post("/api/yc/refresh", (_req, res) => {
+    buildYieldCorrData();
+    res.json({ ok: true, building: true });
+  });
+}

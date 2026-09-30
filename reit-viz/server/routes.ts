@@ -19,6 +19,7 @@ import { fetchYahooIntraday } from "./intradayPrices";
 import { getAdvBatch } from "./adv";
 import { engleGranger } from "./cointegration";
 import { parseRelMultOpts, parseMaStateOpts, relMultipleZ, maSlopeState } from "./pairsScreenExtras";
+import { registerYieldCorrRoutes } from "./yieldCorr";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 
@@ -38,6 +39,8 @@ function getDates(): string[] {
 export async function registerRoutes(server: Server, app: Express) {
   // Chat assistant route
   registerChatRoute(app);
+  // Macro → Yield Corr (formerly the standalone :8091 app) — /api/yc/*
+  registerYieldCorrRoutes(app);
 
   // Serve data/macro/ directory as static files (needed for macro JSON in dev mode)
   // NOTE: Only serve macro subdir — ticker data in data/ uses flat arrays,
