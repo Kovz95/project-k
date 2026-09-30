@@ -3,6 +3,25 @@ import compression from "compression";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
+import fs from "fs";
+import path from "path";
+
+// Load ./.env (KEY=VALUE lines; gitignored) without overriding variables that are
+// already set — e.g. FMP_API_KEY for intraday bars, the earnings calendar and the
+// yield-correlation dataset. Optional: every consumer falls back without it.
+try {
+  const envPath = path.join(process.cwd(), ".env");
+  if (fs.existsSync(envPath)) {
+    for (const line of fs.readFileSync(envPath, "utf8").split(/\r?\n/)) {
+      const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
+      if (!m || line.trimStart().startsWith("#")) continue;
+      const value = m[2].replace(/^(["'])(.*)\1$/, "$2");
+      if (process.env[m[1]] === undefined) process.env[m[1]] = value;
+    }
+  }
+} catch (e: any) {
+  console.warn(`[env] could not read .env: ${e.message}`);
+}
 
 const app = express();
 const httpServer = createServer(app);
