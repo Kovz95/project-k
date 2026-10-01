@@ -37,6 +37,8 @@ import { usePersistedState } from "@/lib/persistedState";
 import { useGridColor } from "@/lib/gridPref";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import {
   buildPriceMatrix,
   alignAndClean,
@@ -449,8 +451,20 @@ function ResidualTable({
     }
   };
   const arrow = (key: string) => (sortKey === key ? (sortDir === "asc" ? " ▴" : " ▾") : "");
+  // Column filters — keys match the sort keys; β columns follow numFactors.
+  // Resid Z filters on the signed value shown (sort uses |z|); ∞ half-life counts as blank.
+  const filterColumns = useMemo<FilterColumn<ResidualRow>[]>(() => [
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+    { key: "z", type: "num", label: "Resid Z", get: (r) => r.residualZ },
+    { key: "halfLife", type: "num", label: "Half-life", get: (r) => r.halfLife },
+    ...Array.from({ length: numFactors }, (_, c): FilterColumn<ResidualRow> => ({
+      key: `beta:${c}`, type: "num", label: `β${c + 1}`, get: (r) => r.betas[c],
+    })),
+  ], [numFactors]);
+  const cf = useColumnFilters(filterColumns, { persistKey: "pca-residuals" });
+  const filtered = useMemo(() => cf.apply(residuals), [cf.apply, residuals]);
   const sorted = useMemo(() => {
-    const rows = [...residuals];
+    const rows = [...filtered];
     const dir = sortDir === "asc" ? 1 : -1;
     const val = (r: ResidualRow): number | string => {
       if (sortKey === "ticker") return r.ticker;
@@ -469,10 +483,11 @@ function ResidualTable({
       return dir * (av - bv);
     });
     return rows;
-  }, [residuals, sortKey, sortDir]);
+  }, [filtered, sortKey, sortDir]);
 
   return (
     <div className="absolute inset-0 overflow-auto">
+      <ColumnFilterBar cf={cf} shown={filtered.length} total={residuals.length} className="px-1 py-1" />
       <table className="w-full text-[10px] font-mono">
         <thead className="sticky top-0 bg-card">
           <tr className="text-muted-foreground">
@@ -480,19 +495,19 @@ function ResidualTable({
               className="p-1 text-left cursor-pointer hover:text-foreground"
               onClick={() => handleSort("ticker")}
             >
-              Ticker{arrow("ticker")}
+              <span className="inline-flex items-center gap-1">Ticker{arrow("ticker")}<ColumnFilterButton cf={cf} columnKey="ticker" rows={residuals} /></span>
             </th>
             <th
               className="p-1 text-right cursor-pointer hover:text-foreground"
               onClick={() => handleSort("z")}
             >
-              Resid Z{arrow("z")}
+              <span className="inline-flex items-center gap-1"><ColumnFilterButton cf={cf} columnKey="z" rows={residuals} />Resid Z{arrow("z")}</span>
             </th>
             <th
               className="p-1 text-right cursor-pointer hover:text-foreground"
               onClick={() => handleSort("halfLife")}
             >
-              Half-life{arrow("halfLife")}
+              <span className="inline-flex items-center gap-1"><ColumnFilterButton cf={cf} columnKey="halfLife" rows={residuals} />Half-life{arrow("halfLife")}</span>
             </th>
             {Array.from({ length: numFactors }, (_, c) => (
               <th
@@ -500,7 +515,7 @@ function ResidualTable({
                 className="p-1 text-right cursor-pointer hover:text-foreground"
                 onClick={() => handleSort(`beta:${c}`)}
               >
-                β{c + 1}{arrow(`beta:${c}`)}
+                <span className="inline-flex items-center gap-1"><ColumnFilterButton cf={cf} columnKey={`beta:${c}`} rows={residuals} />β{c + 1}{arrow(`beta:${c}`)}</span>
               </th>
             ))}
           </tr>

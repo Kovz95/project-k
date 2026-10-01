@@ -21,6 +21,8 @@ import type { ActiveIndicators } from "@/components/ChartPane";
 import { ArrowUpDown } from "@/components/ui/icons";
 import { useGridColor } from "@/lib/gridPref";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
+import { useColumnFilters, type ColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ── Regime Constants ──────────────────────────────────────────────────────────
 
@@ -902,8 +904,24 @@ function RegimeTimeline({ classifications, episodes, granularEpisodes, shading, 
   );
 }
 
+type PerTickerRow = { ticker: string; byR: Record<string, TickerRegimeStat | undefined> };
+
+// Column filters for the per-ticker table — keys match the sort keys
+// (`${regime}:annReturn` etc.). annualizedReturn / hitRate are already in % units.
+const PER_TICKER_FILTER_COLUMNS: FilterColumn<PerTickerRow>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  ...COARSE_ORDER.flatMap((reg): FilterColumn<PerTickerRow>[] => [
+    { key: `${reg}:annReturn`, type: "num", label: `${COARSE_META[reg].label} Ann Ret`, get: (r) => r.byR[reg]?.annualizedReturn },
+    { key: `${reg}:hitRate`, type: "num", label: `${COARSE_META[reg].label} Hit %`, get: (r) => r.byR[reg]?.hitRate },
+    { key: `${reg}:sharpe`, type: "num", label: `${COARSE_META[reg].label} Sharpe`, get: (r) => r.byR[reg]?.sharpe },
+  ]),
+];
+
 interface PerTickerTableProps {
-  rows: Array<{ ticker: string; byR: Record<string, TickerRegimeStat | undefined> }>;
+  rows: PerTickerRow[];
+  /** Rows before column filters (for filter popovers / empty state). */
+  baseRows: PerTickerRow[];
+  cf: ColumnFilters<PerTickerRow>;
   sortColumn: string;
   sortDir: "asc" | "desc";
   onSort: (col: string) => void;
@@ -938,8 +956,8 @@ function SortableHeader({ label, column, sortColumn, sortDir, onSort, className 
   );
 }
 
-function PerTickerTable({ rows, sortColumn, sortDir, onSort }: PerTickerTableProps) {
-  if (rows.length === 0) {
+function PerTickerTable({ rows, baseRows, cf, sortColumn, sortDir, onSort }: PerTickerTableProps) {
+  if (baseRows.length === 0) {
     return (
       <div className="text-xs text-muted-foreground py-6 text-center border border-dashed border-border rounded-md">
         No ticker data yet — adjust your Universe filter or wait for prices to load.
@@ -953,7 +971,10 @@ function PerTickerTable({ rows, sortColumn, sortDir, onSort }: PerTickerTablePro
           <thead className="bg-card sticky top-0 z-10">
             <tr className="border-b border-border">
               <th className="text-left px-2 py-1.5 sticky left-0 bg-card" rowSpan={2}>
-                <SortableHeader label="Ticker" column="ticker" sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} align="left" testId="sort-header-ticker" />
+                <span className="inline-flex items-center gap-1">
+                  <SortableHeader label="Ticker" column="ticker" sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} align="left" testId="sort-header-ticker" />
+                  <ColumnFilterButton cf={cf} columnKey="ticker" rows={baseRows} />
+                </span>
               </th>
               {COARSE_ORDER.map(r => (
                 <th key={r} colSpan={3} className="text-center px-2 py-1.5 border-l border-border" style={{ color: COARSE_META[r].color }}>{COARSE_META[r].label}</th>
@@ -963,13 +984,22 @@ function PerTickerTable({ rows, sortColumn, sortDir, onSort }: PerTickerTablePro
               {COARSE_ORDER.map(r => (
                 <Fragment key={r + "-headers"}>
                   <th className="px-1.5 py-1 border-l border-border">
-                    <SortableHeader label="Ann Ret" column={`${r}:annReturn`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-annreturn`} />
+                    <span className="flex items-center justify-end gap-1">
+                      <SortableHeader label="Ann Ret" column={`${r}:annReturn`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-annreturn`} />
+                      <ColumnFilterButton cf={cf} columnKey={`${r}:annReturn`} rows={baseRows} />
+                    </span>
                   </th>
                   <th className="px-1.5 py-1">
-                    <SortableHeader label="Hit %" column={`${r}:hitRate`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-hitrate`} />
+                    <span className="flex items-center justify-end gap-1">
+                      <SortableHeader label="Hit %" column={`${r}:hitRate`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-hitrate`} />
+                      <ColumnFilterButton cf={cf} columnKey={`${r}:hitRate`} rows={baseRows} />
+                    </span>
                   </th>
                   <th className="px-1.5 py-1">
-                    <SortableHeader label="Sharpe" column={`${r}:sharpe`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-sharpe`} />
+                    <span className="flex items-center justify-end gap-1">
+                      <SortableHeader label="Sharpe" column={`${r}:sharpe`} sortColumn={sortColumn} sortDir={sortDir} onSort={onSort} testId={`sort-header-${r.toLowerCase()}-sharpe`} />
+                      <ColumnFilterButton cf={cf} columnKey={`${r}:sharpe`} rows={baseRows} />
+                    </span>
                   </th>
                 </Fragment>
               ))}
@@ -1100,13 +1130,19 @@ export default function MacroRegime() {
 
   const recentTrajectory = useMemo(() => classifications.slice(-24), [classifications]);
 
-  const sortedRows = useMemo(() => {
+  const tickerBaseRows = useMemo<PerTickerRow[]>(() => {
     const byTicker = new Map<string, Record<string, TickerRegimeStat>>();
     for (const s of tickerStats) {
       if (!byTicker.has(s.ticker)) byTicker.set(s.ticker, {});
       byTicker.get(s.ticker)![s.regime] = s;
     }
-    const rows = [...byTicker.entries()].map(([ticker, byR]) => ({ ticker, byR }));
+    return [...byTicker.entries()].map(([ticker, byR]) => ({ ticker, byR }));
+  }, [tickerStats]);
+  const perTickerCf = useColumnFilters(PER_TICKER_FILTER_COLUMNS, { persistKey: "macro-regime" });
+  const tickerFilteredRows = useMemo(() => perTickerCf.apply(tickerBaseRows), [perTickerCf.apply, tickerBaseRows]);
+
+  const sortedRows = useMemo(() => {
+    const rows = [...tickerFilteredRows];
     const dir = sortDir === "asc" ? 1 : -1;
     if (sortColumn === "ticker") rows.sort((a, b) => a.ticker.localeCompare(b.ticker) * dir);
     else {
@@ -1124,7 +1160,7 @@ export default function MacroRegime() {
       });
     }
     return rows;
-  }, [tickerStats, sortColumn, sortDir]);
+  }, [tickerFilteredRows, sortColumn, sortDir]);
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-background text-foreground">
@@ -1334,7 +1370,7 @@ export default function MacroRegime() {
                 <div className="text-xs uppercase tracking-wider text-muted-foreground">Per-ticker performance</div>
                 {loadingTickers && (
                   <span className="text-[11px] text-muted-foreground flex items-center gap-1">
-                    <RefreshCw className="w-3 h-3 animate-spin" />Loading {tickerStats.length > 0 ? `(${sortedRows.length}/${tickers.length})` : ""}
+                    <RefreshCw className="w-3 h-3 animate-spin" />Loading {tickerStats.length > 0 ? `(${tickerBaseRows.length}/${tickers.length})` : ""}
                   </span>
                 )}
                 <div className="flex-1" />
@@ -1344,7 +1380,8 @@ export default function MacroRegime() {
                 </label>
                 <div className="text-[11px] text-muted-foreground">Click any column header to sort</div>
               </div>
-              <PerTickerTable rows={sortedRows} sortColumn={sortColumn} sortDir={sortDir} onSort={handleSort} />
+              <ColumnFilterBar cf={perTickerCf} shown={tickerFilteredRows.length} total={tickerBaseRows.length} className="mb-1.5" />
+              <PerTickerTable rows={sortedRows} baseRows={tickerBaseRows} cf={perTickerCf} sortColumn={sortColumn} sortDir={sortDir} onSort={handleSort} />
             </div>
           </>
         )}

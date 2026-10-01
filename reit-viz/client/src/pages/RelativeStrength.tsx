@@ -14,6 +14,8 @@ import { Settings, Loader2, Download, LineChart } from "lucide-react";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { PairSeriesDetailOverlay } from "@/pages/PairRatios";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { driverScan } from "@/lib/driverScan";
 import { Play as PlayIcon } from "@/lib/icons";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
@@ -596,9 +598,19 @@ function fmtNum(v: number, decimals = 2): string { return Number.isFinite(v) ? v
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
+// Column filters shared by the decile tables and the full universe ranking.
+// scorePercentile is already 0–100 (shown via fmtPct), so filter on it raw.
+const RS_FILTER_COLUMNS: FilterColumn<SnapshotRow>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "score", type: "num", label: "Score", get: (r) => r.score },
+  { key: "pctile", type: "num", label: "Percentile", get: (r) => r.scorePercentile },
+];
+
 function DecileTable({ title, rows, positive }: { title: string; rows: SnapshotRow[]; positive: boolean }) {
   const sort = useTableSort<SnapshotRow>("", "desc", "desc", "rse-decile-" + title);
-  const displayRows = sort.apply(rows, (row, key) => {
+  const cf = useColumnFilters(RS_FILTER_COLUMNS, { persistKey: positive ? "rs-decile-long" : "rs-decile-short" });
+  const filteredRows = useMemo(() => cf.apply(rows), [cf.apply, rows]);
+  const displayRows = sort.apply(filteredRows, (row, key) => {
     switch (key) {
       case "ticker": return row.ticker;
       case "score": return row.score;
@@ -609,11 +621,12 @@ function DecileTable({ title, rows, positive }: { title: string; rows: SnapshotR
   return (
     <div>
       <div className={cx("text-sm font-semibold mb-1", positive ? "text-green-600" : "text-red-600")}>{title}</div>
+      <ColumnFilterBar cf={cf} shown={filteredRows.length} total={rows.length} className="mb-1" />
       <table className="w-full text-xs">
         <thead><tr className="text-left border-b">
-          <th className="p-1"><SortHeader label="Ticker" columnKey="ticker" sort={sort} /></th>
-          <th className="p-1 text-right"><SortHeader label="Score" columnKey="score" sort={sort} align="right" /></th>
-          <th className="p-1 text-right"><SortHeader label="Pctile" columnKey="pctile" sort={sort} align="right" /></th>
+          <th className="p-1"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={rows} />} /></th>
+          <th className="p-1 text-right"><SortHeader label="Score" columnKey="score" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="score" rows={rows} />} /></th>
+          <th className="p-1 text-right"><SortHeader label="Pctile" columnKey="pctile" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="pctile" rows={rows} />} /></th>
         </tr></thead>
         <tbody>
           {displayRows.map(row => (
@@ -630,9 +643,11 @@ function DecileTable({ title, rows, positive }: { title: string; rows: SnapshotR
 }
 
 function UniverseRankingPanel({ snapshot, asOfDate }: { snapshot: SnapshotRow[]; backtest: BacktestResult | null; asOfDate: string }) {
+  const cf = useColumnFilters(RS_FILTER_COLUMNS, { persistKey: "rs-universe" });
+  const filteredSnapshot = useMemo(() => cf.apply(snapshot), [cf.apply, snapshot]);
   const handleExport = () => {
     const header = "rank,ticker,score,percentile\n";
-    const rows = snapshot.map((r, i) => `${i + 1},${r.ticker},${r.score.toFixed(2)},${r.scorePercentile.toFixed(1)}`).join("\n");
+    const rows = filteredSnapshot.map((r, i) => `${i + 1},${r.ticker},${r.score.toFixed(2)},${r.scorePercentile.toFixed(1)}`).join("\n");
     const blob = new Blob([header + rows], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -640,7 +655,7 @@ function UniverseRankingPanel({ snapshot, asOfDate }: { snapshot: SnapshotRow[];
   };
   const decileSize = Math.ceil(snapshot.length / 10);
   const rankSort = useTableSort<SnapshotRow>("", "desc", "desc", "rse-ranking");
-  const rankedRows = rankSort.apply(snapshot, (row, key) => {
+  const rankedRows = rankSort.apply(filteredSnapshot, (row, key) => {
     switch (key) {
       case "ticker": return row.ticker;
       case "score": return row.score;
@@ -660,11 +675,12 @@ function UniverseRankingPanel({ snapshot, asOfDate }: { snapshot: SnapshotRow[];
       </div>
       <details className="mt-4 text-sm">
         <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Show full ranking ({snapshot.length} tickers)</summary>
+        <ColumnFilterBar cf={cf} shown={filteredSnapshot.length} total={snapshot.length} className="mt-2" />
         <div className="mt-2 max-h-[400px] overflow-y-auto">
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-card"><tr className="text-left border-b">
-              <th className="p-1">#</th><th className="p-1"><SortHeader label="Ticker" columnKey="ticker" sort={rankSort} /></th>
-              <th className="p-1 text-right"><SortHeader label="Score" columnKey="score" sort={rankSort} align="right" /></th><th className="p-1 text-right"><SortHeader label="Percentile" columnKey="pctile" sort={rankSort} align="right" /></th>
+              <th className="p-1">#</th><th className="p-1"><SortHeader label="Ticker" columnKey="ticker" sort={rankSort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={snapshot} />} /></th>
+              <th className="p-1 text-right"><SortHeader label="Score" columnKey="score" sort={rankSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="score" rows={snapshot} />} /></th><th className="p-1 text-right"><SortHeader label="Percentile" columnKey="pctile" sort={rankSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="pctile" rows={snapshot} />} /></th>
             </tr></thead>
             <tbody>
               {rankedRows.map((row, idx) => (

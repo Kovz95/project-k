@@ -24,6 +24,8 @@ import { fetchWorkbookData } from "@/lib/fetchWorkbookData";
 import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
 import { useUniverseSignature } from "@/lib/universeSignature";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 import { MiniChart, PairsHiddenSubPanes, usePairChartSync, pairPanelFrequency, type PairChartFreq } from "@/pages/Pairs";
@@ -35,6 +37,18 @@ import { TrendingUp } from "lucide-react";
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
+// Per-column filters for the main table — keys match the header sort keys;
+// 30d/90d Chg are already stored in percent units.
+const RATIO_FILTER_COLUMNS: FilterColumn<RatioPair>[] = [
+  { key: "pair", type: "text", label: "Pair", get: (p) => `${p.tickerA}/${p.tickerB}` },
+  { key: "ratio", type: "num", label: "Ratio", get: (p) => p.currentRatio },
+  { key: "zscore", type: "num", label: "Z-Score", get: (p) => p.zScore },
+  { key: "mean", type: "num", label: "Mean", get: (p) => p.mean },
+  { key: "std", type: "num", label: "Std", get: (p) => p.std },
+  { key: "chg30", type: "num", label: "30d Chg", get: (p) => p.pctChange30d },
+  { key: "chg90", type: "num", label: "90d Chg", get: (p) => p.pctChange90d },
+];
+
 interface RatioPair {
   tickerA: string;
   tickerB: string;
@@ -540,6 +554,7 @@ export default function PairRatios() {
   const [zThreshold, setZThreshold] = useState(2);
   const [sortBy, setSortBy] = useState("zscore");
   const headerSort = useTableSort<RatioPair>("", "desc", "desc", "pairratios"); // click-to-sort headers; "" = defer to sortBy dropdown
+  const cf = useColumnFilters(RATIO_FILTER_COLUMNS, { persistKey: "pair-ratios" });
   const [showZScore, setShowZScore] = useState(true);
   const [selectedPair, setSelectedPair] = useState<RatioPair | null>(null);
   const [filterMode, setFilterMode] = useState("all");
@@ -605,8 +620,9 @@ export default function PairRatios() {
       vfMean,
       vfStd,
       detailIndicators: detailIndicatorsMap,
+      colFilters: cf.filters,
     }),
-    [metric, lookback, zThreshold, sortBy, showZScore, filterMode, searchQuery, vfZScore, vfRatio, vfChg30, vfChg90, vfMean, vfStd, detailIndicatorsMap]
+    [metric, lookback, zThreshold, sortBy, showZScore, filterMode, searchQuery, vfZScore, vfRatio, vfChg30, vfChg90, vfMean, vfStd, detailIndicatorsMap, cf.filters]
   );
 
   const restoreState = useCallback((saved: any) => {
@@ -624,7 +640,8 @@ export default function PairRatios() {
     if (saved?.vfMean) setVfMean(saved.vfMean);
     if (saved?.vfStd) setVfStd(saved.vfStd);
     if (saved?.detailIndicators) setDetailIndicatorsMap(saved.detailIndicators);
-  }, []);
+    if (saved?.colFilters !== undefined) cf.setAll(saved.colFilters);
+  }, [cf.setAll]);
 
   const universeSig = useUniverseSignature();
   useWorkspaceState("pair-ratios", getState, restoreState, {
@@ -785,14 +802,16 @@ export default function PairRatios() {
         (p.tickerA.includes(parts[1]) && p.tickerB.includes(parts[0]))
     );
   }, [filteredPairs, searchQuery]);
+  // Per-column header filters, applied after every page-level filter, before sort/paging.
+  const colFilteredPairs = useMemo(() => cf.apply(searchFilteredPairs), [cf.apply, searchFilteredPairs]);
 
   useEffect(() => {
     setPage(0);
-  }, [filterMode, sortBy, headerSort.sortKey, headerSort.sortDir, metric, lookback, zThreshold, searchQuery, vfZScore, vfRatio, vfChg30, vfChg90, vfMean, vfStd]);
+  }, [filterMode, sortBy, headerSort.sortKey, headerSort.sortDir, metric, lookback, zThreshold, searchQuery, vfZScore, vfRatio, vfChg30, vfChg90, vfMean, vfStd, cf.filters]);
 
   // Header click-sort applied to the FULL filtered list before paging; "" keeps
   // the dropdown (sortBy) order until a column header is clicked.
-  const headerSortedPairs = headerSort.apply(searchFilteredPairs, (p, key) => {
+  const headerSortedPairs = headerSort.apply(colFilteredPairs, (p, key) => {
     switch (key) {
       case "pair": return `${p.tickerA}/${p.tickerB}`;
       case "ratio": return p.currentRatio;
@@ -838,7 +857,7 @@ export default function PairRatios() {
 
   const handleExportCsv = useCallback(() => {
     const header = "Pair,Current Ratio,Z-Score,Mean,Std Dev,30d Chg%,90d Chg%";
-    const rows = filteredPairs.map(
+    const rows = cf.apply(filteredPairs).map(
       (p) =>
         `${p.tickerA}/${p.tickerB},${p.currentRatio.toFixed(4)},${p.zScore.toFixed(3)},${p.mean.toFixed(4)},${p.std.toFixed(4)},${p.pctChange30d.toFixed(2)},${p.pctChange90d.toFixed(2)}`
     );
@@ -850,7 +869,7 @@ export default function PairRatios() {
     a.download = `pair_ratios_${metric}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [filteredPairs, metric]);
+  }, [filteredPairs, metric, cf.apply]);
 
   const detailChartData = useMemo(() => {
     if (!selectedPair || !workbookData || !globalDates) return null;
@@ -1252,17 +1271,18 @@ export default function PairRatios() {
               </div>
             </div>
             {/* Table */}
+            <ColumnFilterBar cf={cf} shown={colFilteredPairs.length} total={searchFilteredPairs.length} className="px-3 py-1 border-b border-border bg-card/30" />
             <div className="flex-1 overflow-auto">
               <table className="w-full table-fixed text-[11px] font-mono">
                 <thead className="sticky top-0 z-10 bg-card border-b border-border">
                   <tr>
-                    <th className="text-left px-3 py-2 font-semibold text-muted-foreground w-[140px]"><SortHeader label="Pair (A/B)" columnKey="pair" sort={headerSort} /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[90px]"><SortHeader label="Ratio" columnKey="ratio" sort={headerSort} align="right" /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[70px]"><SortHeader label="Z-Score" columnKey="zscore" sort={headerSort} align="right" /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[60px]"><SortHeader label="Mean" columnKey="mean" sort={headerSort} align="right" /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[60px]"><SortHeader label="Std" columnKey="std" sort={headerSort} align="right" /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[65px]"><SortHeader label="30d Chg" columnKey="chg30" sort={headerSort} align="right" /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[65px]"><SortHeader label="90d Chg" columnKey="chg90" sort={headerSort} align="right" /></th>
+                    <th className="text-left px-3 py-2 font-semibold text-muted-foreground w-[140px]"><SortHeader label="Pair (A/B)" columnKey="pair" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[90px]"><SortHeader label="Ratio" columnKey="ratio" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="ratio" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[70px]"><SortHeader label="Z-Score" columnKey="zscore" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="zscore" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[60px]"><SortHeader label="Mean" columnKey="mean" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="mean" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[60px]"><SortHeader label="Std" columnKey="std" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="std" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[65px]"><SortHeader label="30d Chg" columnKey="chg30" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="chg30" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[65px]"><SortHeader label="90d Chg" columnKey="chg90" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="chg90" rows={searchFilteredPairs} />} /></th>
                     <th className="px-2 py-2 font-semibold text-muted-foreground w-[180px] min-w-[180px] max-w-[180px]">Ratio Z-Score Chart</th>
                   </tr>
                 </thead>
@@ -1345,11 +1365,11 @@ export default function PairRatios() {
                 </tbody>
               </table>
               {/* Pagination */}
-              {searchFilteredPairs.length > 100 && (
+              {colFilteredPairs.length > 100 && (
                 <div className="flex items-center justify-between px-3 py-2 border-t border-border bg-card/50 text-xs">
                   <span className="text-muted-foreground">
-                    Showing {page * 100 + 1}–{Math.min((page + 1) * 100, searchFilteredPairs.length)} of{" "}
-                    {searchFilteredPairs.length.toLocaleString()} pairs
+                    Showing {page * 100 + 1}–{Math.min((page + 1) * 100, colFilteredPairs.length)} of{" "}
+                    {colFilteredPairs.length.toLocaleString()} pairs
                   </span>
                   <div className="flex items-center gap-1">
                     <Button variant="ghost" size="sm" className="h-6 px-2 text-[10px]" disabled={page === 0} onClick={() => setPage(0)}>First</Button>
@@ -1360,9 +1380,11 @@ export default function PairRatios() {
                   </div>
                 </div>
               )}
-              {searchFilteredPairs.length === 0 && (
+              {colFilteredPairs.length === 0 && (
                 <div className="flex items-center justify-center h-[200px] text-muted-foreground text-sm">
-                  {searchQuery.trim()
+                  {searchFilteredPairs.length > 0
+                    ? "No pairs match the column filters"
+                    : searchQuery.trim()
                     ? `No pairs matching "${searchQuery.trim()}"`
                     : filterMode === "extreme"
                     ? `No pairs beyond ±${zThreshold}σ`

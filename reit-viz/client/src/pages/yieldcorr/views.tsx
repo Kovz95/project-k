@@ -9,6 +9,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import {
   AXIS_LABEL, BandTip, Empty, GRID, matrixCell, monthYear, Note, OverlayTip, PE, sectorCell, TICK, ValueTip, ViewCard,
   downsample, fullDate, type Num, type YcDashboard, type YcRankingRow, type YcSector,
@@ -258,6 +260,20 @@ const RANK_COLS: { key: keyof YcRankingRow; label: string; w: string }[] = [
   { key: "corr_spread_1y", label: "1Y Corr", w: "w-20" }, { key: "corr_spread_3y", label: "3Y Corr", w: "w-20" },
   { key: "annualized_vol", label: "Ann. Vol", w: "w-20" }, { key: "significant", label: "Sig.", w: "w-12" },
 ];
+// Column filters (keys = sort keys; # is rank-only, unfiltered). annualized_vol is
+// already in % units (shown as "x.x%"), correlations / beta / R² are raw.
+const RANK_FILTER_COLUMNS: FilterColumn<YcRankingRow>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "sector", type: "cat", label: "Sector", get: (r) => r.sector },
+  { key: "corr_vs_spread", type: "num", label: "Corr vs Δ(2s10s)", get: (r) => r.corr_vs_spread },
+  { key: "beta_vs_spread", type: "num", label: "Beta vs Δ(2s10s)", get: (r) => r.beta_vs_spread },
+  { key: "r2_spread", type: "num", label: "R²", get: (r) => r.r2_spread },
+  { key: "corr_vs_10y", type: "num", label: "Corr vs Δ10Y", get: (r) => r.corr_vs_10y },
+  { key: "corr_spread_1y", type: "num", label: "1Y Corr", get: (r) => r.corr_spread_1y },
+  { key: "corr_spread_3y", type: "num", label: "3Y Corr", get: (r) => r.corr_spread_3y },
+  { key: "annualized_vol", type: "num", label: "Ann. Vol", get: (r) => r.annualized_vol },
+  { key: "significant", type: "bool", label: "Sig.", get: (r) => r.significant },
+];
 const tone = (v: Num, flip = false) => {
   if (v == null) return "text-muted-foreground/50";
   const x = flip ? -v : v;
@@ -271,16 +287,21 @@ export function CurveRanking({ rows, onPick }: { rows: YcRankingRow[] | undefine
   // Filter on the sectors the rows actually carry (the original offered a
   // different, finer sector list that matched almost nothing).
   const sectors = useMemo(() => [...new Set((rows ?? []).map((r) => r.sector))].sort(), [rows]);
+  const cf = useColumnFilters(RANK_FILTER_COLUMNS, { persistKey: "yc-ranking" });
+  // Sector Select first (page-level), then column filters, then sort.
+  const baseRows = useMemo(() => {
+    const r = rows ?? [];
+    return sector !== "All" ? r.filter((x) => x.sector === sector) : r;
+  }, [rows, sector]);
+  const filtered = useMemo(() => cf.apply(baseRows), [cf.apply, baseRows]);
   const shown = useMemo(() => {
-    let r = rows ?? [];
-    if (sector !== "All") r = r.filter((x) => x.sector === sector);
-    return [...r].sort((a, b) => {
+    return [...filtered].sort((a, b) => {
       const x = a[sortKey], y = b[sortKey];
       if (typeof x === "string" || typeof y === "string") return (asc ? 1 : -1) * String(x).localeCompare(String(y));
       const nx = x == null ? -Infinity : Number(x), ny = y == null ? -Infinity : Number(y);
       return asc ? nx - ny : ny - nx;
     });
-  }, [rows, sortKey, asc, sector]);
+  }, [filtered, sortKey, asc]);
   return (
     <ViewCard title="Cross-REIT Curve Spread Ranking" bodyClass="p-0"
       subtitle="Daily returns vs daily Δ(10Y-2Y) spread — sorted by correlation to identify strongest curve-steepening long candidates. Click a row to load that REIT."
@@ -298,6 +319,7 @@ export function CurveRanking({ rows, onPick }: { rows: YcRankingRow[] | undefine
       }>
       {!rows ? <Skeleton className="h-60 m-4" /> : (
         <>
+          <ColumnFilterBar cf={cf} shown={filtered.length} total={baseRows.length} className="px-2 py-1 border-b border-border/50" />
           <div className="overflow-x-auto">
             <table className="w-full text-xs" data-testid="yc-ranking-table">
               <thead>
@@ -306,7 +328,7 @@ export function CurveRanking({ rows, onPick }: { rows: YcRankingRow[] | undefine
                     <th key={c.key} className={`px-2 py-2 text-left font-semibold cursor-pointer hover:bg-muted/50 select-none ${c.w} ${sortKey === c.key ? "text-primary" : "text-muted-foreground"}`}
                       onClick={() => { if (sortKey === c.key) setAsc(!asc); else { setSortKey(c.key); setAsc(c.key === "ticker" || c.key === "sector"); } }}
                       data-testid={`yc-ranking-sort-${c.key}`}>
-                      <span className="flex items-center gap-1">{c.label}{sortKey === c.key && <span className="text-[10px]">{asc ? "▲" : "▼"}</span>}</span>
+                      <span className="flex items-center gap-1">{c.label}{sortKey === c.key && <span className="text-[10px]">{asc ? "▲" : "▼"}</span>}<ColumnFilterButton cf={cf} columnKey={c.key} rows={baseRows} /></span>
                     </th>
                   ))}
                 </tr>

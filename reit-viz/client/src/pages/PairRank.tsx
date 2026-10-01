@@ -22,6 +22,8 @@ import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import { PagePresets } from "@/components/PagePresets";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { PairDetailCharts } from "@/pages/PairRatios";
 import type { ActiveIndicators } from "@/components/ChartPane";
@@ -118,6 +120,27 @@ const num2 = (v: number | null | undefined) => (v === null || v === undefined ? 
 
 const pairIndex = (n: number, i: number, j: number) => (i < j ? i * n - (i * (i + 1)) / 2 + (j - i - 1) : j * n - (j * (j + 1)) / 2 + (i - j - 1));
 const fmtS = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
+
+// Per-column filters — keys match the sort keys; values in displayed units (Agree% ×100).
+const RANK_COLUMNS: FilterColumn<any>[] = [
+  { key: "delta", type: "num", label: "Δ", get: (r) => r.delta },
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "name", type: "text", label: "Name", get: (r) => r.name },
+  { key: "score", type: "num", label: "Score", get: (r) => r.score },
+  { key: "wins", type: "num", label: "W", get: (r) => r.wins },
+  { key: "losses", type: "num", label: "L", get: (r) => r.losses },
+  { key: "neutral", type: "num", label: "N", get: (r) => r.neutral },
+  { key: "margin", type: "num", label: "Avg margin", get: (r) => r.margin },
+  { key: "agree", type: "num", label: "Agree%", get: (r) => (r.agree == null ? null : r.agree * 100) },
+  { key: "best", type: "text", label: "Best pair", get: (r) => (r.bestT ? `${r.ticker}/${r.bestT}` : null) },
+  { key: "worst", type: "text", label: "Worst pair", get: (r) => (r.worstT ? `${r.ticker}/${r.worstT}` : null) },
+];
+const CALLS_COLUMNS: FilterColumn<any>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (m) => m.ticker },
+  { key: "to", type: "num", label: "Pair Rank", get: (m) => m.to },
+  { key: "from", type: "num", label: "Your rank", get: (m) => m.from },
+  { key: "delta", type: "num", label: "Δ", get: (m) => m.delta },
+];
 const todayStr = () => new Date().toISOString().slice(0, 10);
 const uniq = <T,>(a: T[]) => [...new Set(a)];
 
@@ -477,17 +500,20 @@ export default function PairRank() {
         idx, ticker: t, rank: r + 1, name: meta?.name ?? "", group: cfg.groupBy === "none" ? "" : ((meta as any)?.[cfg.groupBy] || "— unclassified —"),
         score: st.score, wins: st.wins, losses: st.losses, neutral: st.neutral, margin: st.avgMargin, agree: st.agreement,
         best: st.bestPair, worst: st.worstPair, prior, delta: prior === null ? null : prior - (r + 1),
+        bestT: st.bestPair === null ? null : result.legs[st.bestPair], worstT: st.worstPair === null ? null : result.legs[st.worstPair],
       };
     });
   }, [result, derived, metaMap, priorRank, cfg.groupBy]);
-  const sortedRows = useMemo(() => sort.sortKey ? sort.apply(rows, (row, key) => {
+  const cf = useColumnFilters(RANK_COLUMNS, { persistKey: "pair-rank" });
+  const filteredRows = useMemo(() => cf.apply(rows), [cf.apply, rows]);
+  const sortedRows = useMemo(() => sort.sortKey ? sort.apply(filteredRows, (row, key) => {
     switch (key) {
       case "ticker": case "name": case "group": return row[key];
       case "best": return row.best === null ? null : result!.legs[row.best];
       case "worst": return row.worst === null ? null : result!.legs[row.worst];
       default: return row[key] as number | null;
     }
-  }) : rows, [rows, sort, result]);
+  }) : filteredRows, [filteredRows, sort, result]);
   const groups = useMemo(() => {
     if (cfg.groupBy === "none") return null;
     const m = new Map<string, typeof sortedRows>();
@@ -517,11 +543,14 @@ export default function PairRank() {
     const l = wrLists.find((x) => x.id === compareWr); if (!l) return null;
     return compareRankings(derived.order.map((i) => result.legs[i]), l.order);
   }, [result, derived, compareWr, wrLists]);
+  const cfCalls = useColumnFilters(CALLS_COLUMNS, { persistKey: "pair-rank-calls" });
+  const moverBase = useMemo(() => (wrCompare ? wrCompare.movers.filter((m) => m.from !== null) : []), [wrCompare]);
+  const moverRows = useMemo(() => cfCalls.apply(moverBase), [cfCalls.apply, moverBase]);
 
   const exportCsv = () => {
     if (!result) return;
     const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta"];
-    const lines = rows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree.toFixed(3), r.prior ?? "", r.delta ?? ""].join(","));
+    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree.toFixed(3), r.prior ?? "", r.delta ?? ""].join(","));
     const blob = new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `pair_rank_${todayStr()}.csv`; a.click();
   };
@@ -603,8 +632,8 @@ export default function PairRank() {
             storageKey="reit-viz:pair-rank:presets"
             label="Presets"
             testIdPrefix="prk-presets"
-            capture={() => ({ cfg, legEdits })}
-            apply={(c: any) => { if (c?.cfg) setCfg({ ...DEFAULT_CFG, ...c.cfg }); if (c?.legEdits) setLegEdits({ extras: c.legEdits.extras ?? [], removed: c.legEdits.removed ?? [] }); }}
+            capture={() => ({ cfg, legEdits, colFilters: cf.filters, callsColFilters: cfCalls.filters })}
+            apply={(c: any) => { if (c?.cfg) setCfg({ ...DEFAULT_CFG, ...c.cfg }); if (c?.legEdits) setLegEdits({ extras: c.legEdits.extras ?? [], removed: c.legEdits.removed ?? [] }); if (c?.colFilters !== undefined) cf.setAll(c.colFilters); if (c?.callsColFilters !== undefined) cfCalls.setAll(c.callsColFilters); }}
           />
         </div>
       </div>
@@ -737,22 +766,24 @@ export default function PairRank() {
         )}
 
         {result && derived && matrix && tab === "rank" && (
+          <>
+          <ColumnFilterBar cf={cf} shown={filteredRows.length} total={rows.length} className="px-2 py-1 border-b border-border bg-card/30" />
           <table className="w-full text-xs border-collapse" data-testid="prk-rank-table">
             <thead className="sticky top-0 bg-card z-10 text-[10px] text-muted-foreground">
               <tr className="border-b border-border">
                 <th className="w-8 py-1 pr-1"><SortHeader label="#" columnKey="rank" sort={sort} align="right" /></th>
-                <th className="w-10 py-1 pr-1"><SortHeader label="Δ" columnKey="delta" sort={sort} align="right" title="Rank change vs the comparison snapshot (+ = moved up)" /></th>
+                <th className="w-10 py-1 pr-1"><SortHeader label="Δ" columnKey="delta" sort={sort} align="right" title="Rank change vs the comparison snapshot (+ = moved up)" filter={<ColumnFilterButton cf={cf} columnKey="delta" rows={rows} />} /></th>
                 <th className="w-6" />
-                <th className="text-left py-1"><SortHeader label="Ticker" columnKey="ticker" sort={sort} /></th>
-                <th className="text-left py-1"><SortHeader label="Name" columnKey="name" sort={sort} /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Score" columnKey="score" sort={sort} align="right" title={cfg.aggregation === "mean" ? "Confidence-weighted mean margin over decided pairs" : cfg.aggregation === "copeland" ? "(wins − losses) / (n − 1)" : "Bradley–Terry log-strength"} /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="W" columnKey="wins" sort={sort} align="right" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="L" columnKey="losses" sort={sort} align="right" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="N" columnKey="neutral" sort={sort} align="right" title="Neutral pairs (|s| < τ or conf below floor)" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Avg margin" columnKey="margin" sort={sort} align="right" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Agree%" columnKey="agree" sort={sort} align="right" title="Share of this name's decided pairs whose chart agrees with the final order" /></th>
-                <th className="text-left py-1 pl-2"><SortHeader label="Best pair" columnKey="best" sort={sort} /></th>
-                <th className="text-left py-1 pl-2"><SortHeader label="Worst pair" columnKey="worst" sort={sort} /></th>
+                <th className="text-left py-1"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={rows} />} /></th>
+                <th className="text-left py-1"><SortHeader label="Name" columnKey="name" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="name" rows={rows} />} /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="Score" columnKey="score" sort={sort} align="right" title={cfg.aggregation === "mean" ? "Confidence-weighted mean margin over decided pairs" : cfg.aggregation === "copeland" ? "(wins − losses) / (n − 1)" : "Bradley–Terry log-strength"} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={rows} />} /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="W" columnKey="wins" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="wins" rows={rows} />} /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="L" columnKey="losses" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="losses" rows={rows} />} /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="N" columnKey="neutral" sort={sort} align="right" title="Neutral pairs (|s| < τ or conf below floor)" filter={<ColumnFilterButton cf={cf} columnKey="neutral" rows={rows} />} /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="Avg margin" columnKey="margin" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="margin" rows={rows} />} /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="Agree%" columnKey="agree" sort={sort} align="right" title="Share of this name's decided pairs whose chart agrees with the final order" filter={<ColumnFilterButton cf={cf} columnKey="agree" rows={rows} />} /></th>
+                <th className="text-left py-1 pl-2"><SortHeader label="Best pair" columnKey="best" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="best" rows={rows} />} /></th>
+                <th className="text-left py-1 pl-2"><SortHeader label="Worst pair" columnKey="worst" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="worst" rows={rows} />} /></th>
                 <th className="w-6" />
               </tr>
             </thead>
@@ -819,6 +850,7 @@ export default function PairRank() {
               ))}
             </tbody>
           </table>
+          </>
         )}
 
         {result && derived && matrix && tab === "matrix" && (
@@ -1075,11 +1107,17 @@ export default function PairRank() {
                   <div className="px-2 py-1 text-muted-foreground border-b border-border/40">
                     {wrCompare.commonCount} names in common · Spearman {wrCompare.spearman === null ? "—" : wrCompare.spearman.toFixed(2)} · churn {wrCompare.churn} · {wrCompare.entered.length} only here · {wrCompare.dropped.length} only in your list
                   </div>
+                  <ColumnFilterBar cf={cfCalls} shown={moverRows.length} total={moverBase.length} className="px-2 py-1 border-b border-border/40" />
                   <div className="max-h-[520px] overflow-auto">
                     <table className="w-full">
-                      <thead className="text-[10px] text-muted-foreground"><tr><th className="text-left px-2">Ticker</th><th className="text-right px-2">Pair Rank</th><th className="text-right px-2">Your rank</th><th className="text-right px-2">Δ</th></tr></thead>
+                      <thead className="text-[10px] text-muted-foreground"><tr>
+                        <th className="text-left px-2"><span className="inline-flex items-center gap-1">Ticker<ColumnFilterButton cf={cfCalls} columnKey="ticker" rows={moverBase} /></span></th>
+                        <th className="text-right px-2"><span className="inline-flex items-center gap-1 flex-row-reverse">Pair Rank<ColumnFilterButton cf={cfCalls} columnKey="to" rows={moverBase} /></span></th>
+                        <th className="text-right px-2"><span className="inline-flex items-center gap-1 flex-row-reverse">Your rank<ColumnFilterButton cf={cfCalls} columnKey="from" rows={moverBase} /></span></th>
+                        <th className="text-right px-2"><span className="inline-flex items-center gap-1 flex-row-reverse">Δ<ColumnFilterButton cf={cfCalls} columnKey="delta" rows={moverBase} /></span></th>
+                      </tr></thead>
                       <tbody>
-                        {wrCompare.movers.filter((m) => m.from !== null).map((m) => (
+                        {moverRows.map((m) => (
                           <tr key={m.ticker} className="border-t border-border/40 font-mono">
                             <td className="px-2">{m.ticker}</td><td className="text-right px-2">{m.to}</td><td className="text-right px-2">{m.from}</td>
                             <td className={`text-right px-2 ${(m.delta ?? 0) > 0 ? "text-emerald-400" : (m.delta ?? 0) < 0 ? "text-rose-400" : "text-muted-foreground"}`}>{m.delta === null ? "" : m.delta > 0 ? `▲${m.delta}` : m.delta < 0 ? `▼${-m.delta}` : "="}</td>

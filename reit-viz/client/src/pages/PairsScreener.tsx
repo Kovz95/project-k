@@ -26,6 +26,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { ShieldAlert, ShieldCheck, Shield, Download, Play, Square, ExternalLink, ArrowUpDown, ChevronUp, ChevronDown, Loader2 } from "lucide-react";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -44,6 +46,19 @@ interface PairResult {
   backtestWinRate: number;
   backtestAvgPnL: number;
 }
+
+// Per-column header filters (lib/columnFilters). Keys = sort keys.
+const PAIR_SCREENER_COLUMNS: FilterColumn<PairResult>[] = [
+  { key: "ticker", type: "text", label: "Pair", get: (r) => `${r.tickerA}/${r.tickerB}` },
+  { key: "pValue", type: "num", label: "Coint p", get: (r) => r.pValue },
+  { key: "adfStat", type: "num", label: "ADF", get: (r) => r.adfStat },
+  { key: "halfLife", type: "num", label: "Half-Life (d)", get: (r) => r.halfLife },
+  { key: "hedgeRatio", type: "num", label: "Hedge β", get: (r) => r.hedgeRatio },
+  // Shown signed; the column SORTS by |Z| — filter is on the signed value displayed.
+  { key: "absZ", type: "num", label: "Current Z (signed)", get: (r) => r.currentZ },
+  { key: "backtestWinRate", type: "num", label: "BT Win %", get: (r) => (r.backtestN > 0 && Number.isFinite(r.backtestWinRate) ? r.backtestWinRate * 100 : null) },
+  { key: "pValueRecent", type: "num", label: "Stability (recent p)", get: (r) => r.pValueRecent },
+];
 
 interface ClassFilters {
   economy: Set<string>;
@@ -282,6 +297,7 @@ export default function PairsScreener() {
 
   const [sortKey, setSortKey] = useState("pValue");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const cf = useColumnFilters(PAIR_SCREENER_COLUMNS, { persistKey: "pairs-screener" });
 
   const getWorkspaceState = useCallback(() => ({
     model, scope,
@@ -297,8 +313,9 @@ export default function PairsScreener() {
     pcManualTickersSer: Array.from(manualTickers),
     olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin,
     stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir,
+    colFilters: cf.filters,
     allResults,
-  }), [model, scope, classFilters, classSearch, manualTickers, olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir, allResults]);
+  }), [model, scope, classFilters, classSearch, manualTickers, olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir, cf.filters, allResults]);
 
   const restoreWorkspaceState = useCallback((state: any) => {
     if (!state) return;
@@ -330,8 +347,9 @@ export default function PairsScreener() {
     if (typeof state.btRollingWindow === "number") setBtRollingWindow(state.btRollingWindow);
     if (state.sortKey) setSortKey(state.sortKey);
     if (state.sortDir) setSortDir(state.sortDir);
+    if (state.colFilters !== undefined) cf.setAll(state.colFilters);
     if (Array.isArray(state.allResults)) setAllResults(state.allResults);
-  }, []);
+  }, [cf.setAll]);
 
   const universeSignatureVal = universeSignature as any;
   (useWorkspaceTab as any)("pair-screener", getWorkspaceState, restoreWorkspaceState, { universeSig: universeSignatureVal, resultFields: ["allResults"] });
@@ -449,8 +467,9 @@ export default function PairsScreener() {
 
   const handleCancel = useCallback(() => { cancelRef.current = true; }, []);
 
-  const filteredResults = useMemo(() => {
-    const filtered = allResults.filter(t => {
+  // Page-level composite filters → baseRows (column filters apply on top, before sort).
+  const baseResults = useMemo(() => {
+    return allResults.filter(t => {
       if (!Number.isFinite(t.pValue) || t.pValue > pMax) return false;
       if (!Number.isFinite(t.halfLife) || t.halfLife < hlMin || t.halfLife > hlMax) return false;
       if (!Number.isFinite(t.currentZ) || Math.abs(t.currentZ) < absZMin) return false;
@@ -458,6 +477,10 @@ export default function PairsScreener() {
       if (Number.isFinite(minWinRate) && minWinRate > 0 && (!Number.isFinite(t.backtestWinRate) || t.backtestN < 5 || t.backtestWinRate < minWinRate)) return false;
       return true;
     });
+  }, [allResults, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate]);
+
+  const filteredResults = useMemo(() => {
+    const filtered = cf.apply(baseResults);
     const dir = sortDir === "asc" ? 1 : -1;
     return [...filtered].sort((a, b) => {
       switch (sortKey) {
@@ -480,7 +503,7 @@ export default function PairsScreener() {
         default: return 0;
       }
     });
-  }, [allResults, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate, sortKey, sortDir]);
+  }, [baseResults, cf.apply, sortKey, sortDir]);
 
   const handleSort = useCallback((key: string) => {
     if (key === sortKey) setSortDir(d => d === "asc" ? "desc" : "asc");
@@ -724,20 +747,22 @@ export default function PairsScreener() {
             </div>
           </div>
         ) : (
+          <>
+          <ColumnFilterBar cf={cf} shown={filteredResults.length} total={baseResults.length} className="px-3 py-1 border-b border-border bg-card/30" />
           <table className="w-full text-xs font-mono">
             <thead className="sticky top-0 bg-card border-b border-border z-10">
               <tr className="text-left text-muted-foreground">
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("ticker")}><div className="flex items-center gap-1">Pair <SortIcon col="ticker" /></div></th>
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("pValue")}><div className="flex items-center gap-1">Coint p <SortIcon col="pValue" /></div></th>
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("adfStat")}><div className="flex items-center gap-1">ADF <SortIcon col="adfStat" /></div></th>
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("halfLife")}><div className="flex items-center gap-1">Half-Life (d) <SortIcon col="halfLife" /></div></th>
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("hedgeRatio")}><div className="flex items-center gap-1">Hedge β{model === "ratio" && <span className="text-muted-foreground/60">(=1)</span>} <SortIcon col="hedgeRatio" /></div></th>
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("absZ")}><div className="flex items-center gap-1">{model === "ols" ? "Current OLS Z" : "Current Ratio Z"} <SortIcon col="absZ" /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("ticker")}><div className="flex items-center gap-1">Pair <SortIcon col="ticker" /><ColumnFilterButton cf={cf} columnKey="ticker" rows={baseResults} /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("pValue")}><div className="flex items-center gap-1">Coint p <SortIcon col="pValue" /><ColumnFilterButton cf={cf} columnKey="pValue" rows={baseResults} /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("adfStat")}><div className="flex items-center gap-1">ADF <SortIcon col="adfStat" /><ColumnFilterButton cf={cf} columnKey="adfStat" rows={baseResults} /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("halfLife")}><div className="flex items-center gap-1">Half-Life (d) <SortIcon col="halfLife" /><ColumnFilterButton cf={cf} columnKey="halfLife" rows={baseResults} /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("hedgeRatio")}><div className="flex items-center gap-1">Hedge β{model === "ratio" && <span className="text-muted-foreground/60">(=1)</span>} <SortIcon col="hedgeRatio" /><ColumnFilterButton cf={cf} columnKey="hedgeRatio" rows={baseResults} /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("absZ")}><div className="flex items-center gap-1">{model === "ols" ? "Current OLS Z" : "Current Ratio Z"} <SortIcon col="absZ" /><ColumnFilterButton cf={cf} columnKey="absZ" rows={baseResults} /></div></th>
                 <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("backtestWinRate")}>
                   <TooltipProvider delayDuration={200}>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <div className="flex items-center gap-1">BT Win% <SortIcon col="backtestWinRate" /></div>
+                        <div className="flex items-center gap-1">BT Win% <SortIcon col="backtestWinRate" /><ColumnFilterButton cf={cf} columnKey="backtestWinRate" rows={baseResults} /></div>
                       </TooltipTrigger>
                       <TooltipContent side="bottom" className="max-w-xs text-xs leading-relaxed">
                         Real-P&L backtest: historical |Z| entries on the cointegrating series, with the same entry threshold, exits, and costs you set above. Format: <span className="font-mono">N · win%</span>.
@@ -745,14 +770,14 @@ export default function PairsScreener() {
                     </Tooltip>
                   </TooltipProvider>
                 </th>
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("pValueRecent")}><div className="flex items-center gap-1">Stability <SortIcon col="pValueRecent" /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("pValueRecent")}><div className="flex items-center gap-1">Stability <SortIcon col="pValueRecent" /><ColumnFilterButton cf={cf} columnKey="pValueRecent" rows={baseResults} /></div></th>
                 <th className="px-3 py-2" />
               </tr>
             </thead>
             <tbody>
               {filteredResults.length === 0 ? (
                 <tr><td colSpan={9} className="px-3 py-8 text-center text-muted-foreground">
-                  {running ? <span>Scanning… filters will populate once results arrive.</span> : <span>No pairs pass the current composite filters. Try loosening p, half-life, or |Z| thresholds.</span>}
+                  {running ? <span>Scanning… filters will populate once results arrive.</span> : baseResults.length > 0 ? <span>No pairs match the column filters.</span> : <span>No pairs pass the current composite filters. Try loosening p, half-life, or |Z| thresholds.</span>}
                 </td></tr>
               ) : filteredResults.map(row => {
                 const key = `${row.tickerA}-${row.tickerB}`;
@@ -800,6 +825,7 @@ export default function PairsScreener() {
               })}
             </tbody>
           </table>
+          </>
         )}
       </div>
 

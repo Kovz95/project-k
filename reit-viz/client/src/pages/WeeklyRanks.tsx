@@ -20,6 +20,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { analyzeConviction, compareRankings, pairKey, type ConvictionState } from "@/lib/convictionGraph";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { takeWeeklyRanksImport, WEEKLY_RANKS_IMPORT_EVENT, type WeeklyRanksImport } from "@/lib/pairRankHandoff";
 
 interface Snapshot { id: string; name: string; date: string; order: string[]; pins: Array<[string, string]>; ties?: Array<[string, string]>; }
@@ -279,10 +281,37 @@ export default function WeeklyRanks() {
   // Week-over-week diff for the Changes view.
   const cmp = useMemo(() => (compareSnap ? compareRankings(order, compareSnap.order) : null), [order, compareSnap]);
 
+  // Per-column filters on the rank view. Rows are tickers in hand-ranked order;
+  // filtering only hides rows (ranks / order are never changed by a filter).
+  const rankFilterCols = useMemo<FilterColumn<string>[]>(() => {
+    const pos = new Map<string, number>();
+    order.forEach((t, i) => pos.set(t, i + 1));
+    return [
+      { key: "ticker", type: "text", label: "Ticker", get: (t) => t },
+      { key: "name", type: "text", label: "Name", get: (t) => metaMap.get(t)?.name ?? "" },
+      { key: "sector", type: "cat", label: "Sector", get: (t) => metaMap.get(t)?.subsector || metaMap.get(t)?.sector || "" },
+      { key: "lw", type: "num", label: "LW", get: (t) => lastWeekRank.get(t) ?? null },
+      { key: "delta", type: "num", label: "Δ", get: (t) => { const lw = lastWeekRank.get(t); return lw != null ? lw - (pos.get(t) ?? 0) : null; } },
+    ];
+  }, [order, metaMap, lastWeekRank]);
+  const cf = useColumnFilters(rankFilterCols, { persistKey: "weekly-ranks" });
+  const filteredOrder = useMemo(() => cf.apply(order), [cf.apply, order]);
+
+  const moverFilterCols = useMemo<FilterColumn<any>[]>(() => [
+    { key: "ticker", type: "text", label: "Ticker", get: (m) => m.ticker },
+    { key: "name", type: "text", label: "Name", get: (m) => metaMap.get(m.ticker)?.name ?? "" },
+    { key: "from", type: "num", label: "Last", get: (m) => m.from ?? null },
+    { key: "to", type: "num", label: "Now", get: (m) => m.to },
+    { key: "delta", type: "num", label: "Δ", get: (m) => m.delta ?? null },
+  ], [metaMap]);
+  const cfMovers = useColumnFilters(moverFilterCols, { persistKey: "weekly-ranks-changes" });
+  const moverBase = useMemo(() => cmp?.movers ?? [], [cmp]);
+  const filteredMovers = useMemo(() => cfMovers.apply(moverBase), [cfMovers.apply, moverBase]);
+
   // Movers table sort — empty key keeps compareRankings' |Δ|-desc default.
   const moversSort = useTableSort<any>("", "desc", "desc", "wr-movers");
   const sortedMovers = useMemo(() => {
-    const movers = cmp?.movers ?? [];
+    const movers = filteredMovers;
     return moversSort.apply(movers, (m: any, key) => {
       switch (key) {
         case "ticker": return m.ticker;
@@ -293,7 +322,7 @@ export default function WeeklyRanks() {
         default: return null;
       }
     });
-  }, [cmp, moversSort.apply, metaMap]);
+  }, [filteredMovers, moversSort.apply, metaMap]);
 
   // Group the ranking by a classification level, preserving each name's global
   // rank. Groups are ordered by their best (top) rank; each carries count +
@@ -301,7 +330,7 @@ export default function WeeklyRanks() {
   const groups = useMemo(() => {
     if (groupBy === "none") return null;
     const g = new Map<string, string[]>();
-    order.forEach((t) => { const v = classOf(t, groupBy); (g.get(v) ?? g.set(v, []).get(v)!).push(t); });
+    filteredOrder.forEach((t) => { const v = classOf(t, groupBy); (g.get(v) ?? g.set(v, []).get(v)!).push(t); });
     const posOf = new Map<string, number>();
     order.forEach((t, i) => posOf.set(t, i));
     return [...g.entries()]
@@ -313,7 +342,7 @@ export default function WeeklyRanks() {
       })
       .sort((a, b) => a.best - b.best);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groupBy, order, metaMap]);
+  }, [groupBy, order, filteredOrder, metaMap]);
 
   // ── Actions ───────────────────────────────────────────────────────────────
   const move = (ticker: string, dir: -1 | 1) => {
@@ -459,7 +488,8 @@ export default function WeeklyRanks() {
 
   const exportCsv = () => {
     const lines = ["rank,ticker,name,last_week_rank,delta"];
-    order.forEach((t, i) => {
+    filteredOrder.forEach((t) => {
+      const i = order.indexOf(t);
       const lw = lastWeekRank.get(t);
       const delta = lw != null ? lw - (i + 1) : "";
       lines.push([i + 1, t, `"${(metaMap.get(t)?.name ?? t).replace(/"/g, '""')}"`, lw ?? "", delta].join(","));
@@ -602,8 +632,10 @@ export default function WeeklyRanks() {
           storageKey="reit-viz:weekly-ranks:presets"
           label="Presets"
           testIdPrefix="wr-presets"
-          capture={() => ({ order, pins, ties, extras, removed, compareId })}
+          capture={() => ({ order, pins, ties, extras, removed, compareId, colFilters: cf.filters, changesColFilters: cfMovers.filters })}
           apply={(c: any) => {
+            if (c?.colFilters !== undefined) cf.setAll(c.colFilters);
+            if (c?.changesColFilters !== undefined) cfMovers.setAll(c.changesColFilters);
             if (Array.isArray(c?.order)) setOrder(c.order.filter((x: any) => typeof x === "string"));
             if (Array.isArray(c?.pins)) setPins(c.pins.filter((p: any) => Array.isArray(p) && p.length === 2));
             if (Array.isArray(c?.ties)) setTies(c.ties.filter((p: any) => Array.isArray(p) && p.length === 2));
@@ -664,16 +696,18 @@ export default function WeeklyRanks() {
               Pick a basket or add tickers to start ranking your book.
             </div>
           ) : (
+            <>
+            <ColumnFilterBar cf={cf} shown={filteredOrder.length} total={order.length} className="px-2 py-1 border-b border-border bg-card/30" />
             <table className="w-full text-xs border-collapse">
               <thead className="sticky top-0 bg-card z-10 text-[10px] text-muted-foreground">
                 <tr className="border-b border-border">
                   <th className="w-8 py-1 text-right pr-1">#</th>
                   <th className="w-6"></th>
-                  <th className="text-left py-1">Ticker</th>
-                  <th className="text-left py-1">Name</th>
-                  <th className="text-left py-1">Sector</th>
-                  <th className="text-right py-1 pr-2" title="Last week's rank">LW</th>
-                  <th className="text-right py-1 pr-2" title="Change vs last week (+ = moved up)">Δ</th>
+                  <th className="text-left py-1"><span className="inline-flex items-center gap-1">Ticker<ColumnFilterButton cf={cf} columnKey="ticker" rows={order} /></span></th>
+                  <th className="text-left py-1"><span className="inline-flex items-center gap-1">Name<ColumnFilterButton cf={cf} columnKey="name" rows={order} /></span></th>
+                  <th className="text-left py-1"><span className="inline-flex items-center gap-1">Sector<ColumnFilterButton cf={cf} columnKey="sector" rows={order} /></span></th>
+                  <th className="text-right py-1 pr-2" title="Last week's rank"><span className="inline-flex items-center gap-1 flex-row-reverse">LW<ColumnFilterButton cf={cf} columnKey="lw" rows={order} /></span></th>
+                  <th className="text-right py-1 pr-2" title="Change vs last week (+ = moved up)"><span className="inline-flex items-center gap-1 flex-row-reverse">Δ<ColumnFilterButton cf={cf} columnKey="delta" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2">Move</th>
                   <th className="text-right py-1 pr-2">Calls</th>
                 </tr>
@@ -693,9 +727,10 @@ export default function WeeklyRanks() {
                       {!grpCollapse.isCollapsed(grp.label) && grp.members.map(renderRow)}
                     </Fragment>
                   ))
-                  : order.map(renderRow)}
+                  : filteredOrder.map(renderRow)}
               </tbody>
             </table>
+            </>
           )}
         </div>
 
@@ -842,14 +877,15 @@ export default function WeeklyRanks() {
                 <StatCard label="Dropped" value={String(cmp.dropped.length)} testid="wr-dropped-count" />
               </div>
               <div className="border border-border rounded overflow-hidden">
+                <ColumnFilterBar cf={cfMovers} shown={filteredMovers.length} total={moverBase.length} className="px-2 py-1 border-b border-border bg-card/30" />
                 <table className="w-full text-xs" data-testid="wr-movers">
                   <thead className="bg-card text-[10px] text-muted-foreground">
                     <tr>
-                      <th className="text-left p-1.5"><SortHeader label="Ticker" columnKey="ticker" sort={moversSort} /></th>
-                      <th className="text-left p-1.5"><SortHeader label="Name" columnKey="name" sort={moversSort} /></th>
-                      <th className="text-right p-1.5"><SortHeader label="Last" columnKey="from" sort={moversSort} align="right" /></th>
-                      <th className="text-right p-1.5"><SortHeader label="Now" columnKey="to" sort={moversSort} align="right" /></th>
-                      <th className="text-right p-1.5 pr-3"><SortHeader label="Δ" columnKey="delta" sort={moversSort} align="right" title="Default order: biggest |Δ| first; NEW entries sort last on Δ" /></th>
+                      <th className="text-left p-1.5"><SortHeader label="Ticker" columnKey="ticker" sort={moversSort} filter={<ColumnFilterButton cf={cfMovers} columnKey="ticker" rows={moverBase} />} /></th>
+                      <th className="text-left p-1.5"><SortHeader label="Name" columnKey="name" sort={moversSort} filter={<ColumnFilterButton cf={cfMovers} columnKey="name" rows={moverBase} />} /></th>
+                      <th className="text-right p-1.5"><SortHeader label="Last" columnKey="from" sort={moversSort} align="right" filter={<ColumnFilterButton cf={cfMovers} columnKey="from" rows={moverBase} />} /></th>
+                      <th className="text-right p-1.5"><SortHeader label="Now" columnKey="to" sort={moversSort} align="right" filter={<ColumnFilterButton cf={cfMovers} columnKey="to" rows={moverBase} />} /></th>
+                      <th className="text-right p-1.5 pr-3"><SortHeader label="Δ" columnKey="delta" sort={moversSort} align="right" title="Default order: biggest |Δ| first; NEW entries sort last on Δ" filter={<ColumnFilterButton cf={cfMovers} columnKey="delta" rows={moverBase} />} /></th>
                     </tr>
                   </thead>
                   <tbody>
