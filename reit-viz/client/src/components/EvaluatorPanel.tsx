@@ -12,6 +12,29 @@ import {
 import { harsiCompute } from "@/lib/harsi";
 import { tvaCompute } from "@/lib/tva";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+
+// ---------------------------------------------------------------------------
+// Column-filter persist keys. These panels mount on ~10 optimizer pages (and
+// inline in result rows), so default keys are prefixed by the current route
+// ("#/combo-optimizer" -> "combo-optimizer-..."); inline instances get a stable
+// per-title suffix so several open at once never share state.
+// ---------------------------------------------------------------------------
+function routeSlug(): string {
+  try {
+    const raw = (window.location.hash || "").replace(/^#/, "").split("?")[0];
+    const slug = raw.replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "").toLowerCase();
+    return slug || "charts";
+  } catch {
+    return "page";
+  }
+}
+function shortHash(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1519,15 +1542,35 @@ function SignalStatsTable({ rows }: SignalStatsTableProps) {
 
 interface SignalDetailTableProps {
   signals: SignalDetailRow[];
+  /** Column-filter persist key (default "<route>-signal-log"). */
+  filterKey?: string;
 }
 
-function SignalDetailTable({ signals }: SignalDetailTableProps) {
+const SIGNAL_LOG_FILTER_COLUMNS: FilterColumn<SignalDetailRow>[] = [
+  { key: "date", type: "date", label: "Date", get: (s) => s.date },
+  { key: "entry", type: "num", label: "Entry", get: (s) => s.entryPrice },
+  ...(HORIZONS as { label: string }[]).map((h): FilterColumn<SignalDetailRow> => ({
+    key: h.label,
+    type: "num",
+    label: `${h.label} %`,
+    get: (s) => {
+      const v = s.returns[h.label];
+      return v == null ? null : v * 100;
+    },
+  })),
+];
+
+function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
   const [open, setOpen] = React.useState(false);
   const [sortKey, setSortKey] = React.useState<string>("date");
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("asc");
+  const persistKey = React.useMemo(() => filterKey ?? `${routeSlug()}-signal-log`, [filterKey]);
+  const cf = useColumnFilters(SIGNAL_LOG_FILTER_COLUMNS, { persistKey });
+  const filteredSignals = React.useMemo(() => cf.apply(signals), [cf.apply, signals]);
+  const fb = (key: string) => <ColumnFilterButton cf={cf} columnKey={key} rows={signals} className="ml-1" />;
 
   const sorted = React.useMemo(() => {
-    const copy = [...signals];
+    const copy = [...filteredSignals];
     copy.sort((a, b) => {
       let va: number;
       let vb: number;
@@ -1544,7 +1587,7 @@ function SignalDetailTable({ signals }: SignalDetailTableProps) {
       return sortDir === "asc" ? va - vb : vb - va;
     });
     return copy;
-  }, [signals, sortKey, sortDir]);
+  }, [filteredSignals, sortKey, sortDir]);
 
   function handleSort(key: string) {
     if (sortKey === key) {
@@ -1563,7 +1606,7 @@ function SignalDetailTable({ signals }: SignalDetailTableProps) {
       ...(HORIZONS as { label: string }[]).map((h) => h.label),
       ...(HORIZONS as { label: string }[]).map((h) => `${h.label}_hit`),
     ].join(",");
-    const rows = signals.map((sig) => {
+    const rows = filteredSignals.map((sig) => {
       const cells = [String(sig.num), sig.date, sig.entryPrice.toFixed(4)];
       for (const { label } of HORIZONS as { label: string }[]) {
         const v = sig.returns[label];
@@ -1595,7 +1638,9 @@ function SignalDetailTable({ signals }: SignalDetailTableProps) {
       >
         <span className="font-medium text-foreground">
           <span className="font-mono mr-2">{open ? "▼" : "▶"}</span>
-          Per-signal detail · {signals.length} signal{signals.length === 1 ? "" : "s"}
+          Per-signal detail ·{" "}
+          {filteredSignals.length !== signals.length ? `${filteredSignals.length} of ${signals.length}` : signals.length} signal
+          {signals.length === 1 ? "" : "s"}
         </span>
         <span className="text-muted-foreground">
           {open ? "hide" : "show entry dates and forward returns"}
@@ -1617,6 +1662,7 @@ function SignalDetailTable({ signals }: SignalDetailTableProps) {
               Download CSV
             </button>
           </div>
+          <ColumnFilterBar cf={cf} shown={filteredSignals.length} total={signals.length} className="mb-2" />
           <div className="overflow-x-auto max-h-[420px]">
             <table className="w-full text-[11px] font-mono">
               <thead className="sticky top-0 bg-card">
@@ -1633,6 +1679,7 @@ function SignalDetailTable({ signals }: SignalDetailTableProps) {
                     title="Signal entry date. Click to sort."
                   >
                     Date{sortKey === "date" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
+                    {fb("date")}
                   </th>
                   <th
                     className="text-right px-2 py-1 cursor-pointer hover:text-foreground"
@@ -1640,6 +1687,7 @@ function SignalDetailTable({ signals }: SignalDetailTableProps) {
                     title="Entry price. Click to sort."
                   >
                     Entry{sortKey === "entry" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
+                    {fb("entry")}
                   </th>
                   {(HORIZONS as { label: string; days: number }[]).map((h) => (
                     <th
@@ -1650,11 +1698,19 @@ function SignalDetailTable({ signals }: SignalDetailTableProps) {
                     >
                       {h.label}
                       {sortKey === h.label ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
+                      {fb(h.label)}
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
+                {sorted.length === 0 && (
+                  <tr>
+                    <td colSpan={3 + HORIZONS.length} className="text-center px-2 py-3 text-muted-foreground">
+                      No rows match the column filters.
+                    </td>
+                  </tr>
+                )}
                 {sorted.map((sig) => (
                   <tr
                     key={sig.num}
@@ -1719,7 +1775,13 @@ interface HitConditionsTableProps {
   useBand?: boolean;
   direction?: "buy" | "sell";
   title?: string;
+  /** Column-filter persist key (see EvaluatorPanelLoaderProps.filterKey). */
+  filterKey?: string;
 }
+
+/** Value as the Hit/Miss median cells show it (pct features render x100). */
+const hcDisplay = (row: FeatureAnalysisRow, v: number) =>
+  Number.isFinite(v) ? (row.feature.format === "pct" ? v * 100 : v) : null;
 
 function HitConditionsTable({
   signals,
@@ -1728,6 +1790,7 @@ function HitConditionsTable({
   useBand = false,
   direction = "buy",
   title,
+  filterKey,
 }: HitConditionsTableProps) {
   const [horizon, setHorizon] = React.useState(defaultHorizon);
   const [minSamples, setMinSamples] = React.useState(5);
@@ -1774,17 +1837,50 @@ function HitConditionsTable({
   // Empty initial sort key preserves the default order (rows arrive pre-sorted by
   // separationScore); clicking any header re-ranks by that column.
   const sort = useTableSort<FeatureAnalysisRow>("", "desc", "desc", "evaluator-hitconditions");
-  const visibleRows = React.useMemo(
-    () => {
-      const filteredRows = analysis.rows.filter((row) => {
+  // Column filters (same keys as the sort), applied after Group / q<0.05.
+  const qValues = analysis.qValues;
+  const hcColumns = React.useMemo<FilterColumn<FeatureAnalysisRow>[]>(
+    () => [
+      { key: "indicator", type: "text", label: "Indicator", get: (r) => r.feature.label },
+      { key: "hitMedian", type: "num", label: "Hit median", get: (r) => hcDisplay(r, r.hitMedian) },
+      { key: "missMedian", type: "num", label: "Miss median", get: (r) => hcDisplay(r, r.missMedian) },
+      { key: "medianSpread", type: "num", label: "Δ med", get: (r) => hcDisplay(r, r.medianSpread) },
+      { key: "cohensD", type: "num", label: "|d|", get: (r) => Math.abs(r.cohensD) },
+      { key: "ks", type: "num", label: "KS", get: (r) => r.ks },
+      { key: "auc", type: "num", label: "AUC", get: (r) => r.auc },
+      { key: "p", type: "num", label: "p", get: (r) => r.ksPVal },
+      { key: "q", type: "num", label: "q", get: (r) => qValues[r.feature.id] },
+      { key: "hitN", type: "num", label: "n hit", get: (r) => r.hitN },
+      { key: "missN", type: "num", label: "n miss", get: (r) => r.missN },
+    ],
+    [qValues]
+  );
+  const persistKey = React.useMemo(
+    () =>
+      filterKey ??
+      (title && !/^Hit Conditions/i.test(title)
+        ? `${routeSlug()}-hit-conditions-${shortHash(`${direction}|${title}`)}`
+        : `${routeSlug()}-hit-conditions`),
+    [filterKey, title, direction]
+  );
+  const cf = useColumnFilters(hcColumns, { persistKey });
+  const hcBaseRows = React.useMemo(
+    () =>
+      analysis.rows.filter((row) => {
         if (categoryFilter !== "all" && row.feature.category !== categoryFilter) return false;
         if (sigFilter === "q05") {
           const q = analysis.qValues[row.feature.id];
           if (q === undefined || q > 0.05) return false;
         }
         return true;
-      });
-      return sort.apply(filteredRows, (row, key) => {
+      }),
+    [analysis, categoryFilter, sigFilter]
+  );
+  const hcFiltered = React.useMemo(() => cf.apply(hcBaseRows), [cf.apply, hcBaseRows]);
+  const fb = (key: string) => <ColumnFilterButton cf={cf} columnKey={key} rows={hcBaseRows} />;
+  const visibleRows = React.useMemo(
+    () => {
+      return sort.apply(hcFiltered, (row, key) => {
         switch (key) {
           case "indicator": return row.feature.label;
           case "hitMedian": return row.hitMedian;
@@ -1801,7 +1897,7 @@ function HitConditionsTable({
         }
       });
     },
-    [analysis, categoryFilter, sigFilter, sort.apply]
+    [analysis, hcFiltered, sort.apply]
   );
 
   function updateFilter(idx: number, patch: Partial<FilterRule>) {
@@ -1900,28 +1996,37 @@ function HitConditionsTable({
         </span>
       </div>
 
+      <ColumnFilterBar cf={cf} shown={hcFiltered.length} total={hcBaseRows.length} />
+
       {/* Table */}
       <div className="overflow-x-auto">
         <table className="w-full text-[10px] font-mono">
           <thead className="text-[9px] text-muted-foreground uppercase tracking-wide border-b border-border/40">
             <tr>
-              <th className="text-left px-1 py-1"><SortHeader label="Indicator" columnKey="indicator" sort={sort} /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="Hit median" columnKey="hitMedian" sort={sort} align="center" /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="Miss median" columnKey="missMedian" sort={sort} align="center" /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="Δ med" columnKey="medianSpread" sort={sort} align="center" /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="|d|" columnKey="cohensD" sort={sort} align="center" /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="KS" columnKey="ks" sort={sort} align="center" /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="AUC" columnKey="auc" sort={sort} align="center" /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="p" columnKey="p" sort={sort} align="center" /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="q" columnKey="q" sort={sort} align="center" /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="n hit" columnKey="hitN" sort={sort} align="center" /></th>
-              <th className="text-center px-1 py-1"><SortHeader label="n miss" columnKey="missN" sort={sort} align="center" /></th>
+              <th className="text-left px-1 py-1"><SortHeader label="Indicator" columnKey="indicator" sort={sort} filter={fb("indicator")} /></th>
+              <th className="text-center px-1 py-1"><SortHeader label="Hit median" columnKey="hitMedian" sort={sort} align="center" filter={fb("hitMedian")} /></th>
+              <th className="text-center px-1 py-1"><SortHeader label="Miss median" columnKey="missMedian" sort={sort} align="center" filter={fb("missMedian")} /></th>
+              <th className="text-center px-1 py-1"><SortHeader label="Δ med" columnKey="medianSpread" sort={sort} align="center" filter={fb("medianSpread")} /></th>
+              <th className="text-center px-1 py-1"><SortHeader label="|d|" columnKey="cohensD" sort={sort} align="center" filter={fb("cohensD")} /></th>
+              <th className="text-center px-1 py-1"><SortHeader label="KS" columnKey="ks" sort={sort} align="center" filter={fb("ks")} /></th>
+              <th className="text-center px-1 py-1"><SortHeader label="AUC" columnKey="auc" sort={sort} align="center" filter={fb("auc")} /></th>
+              <th className="text-center px-1 py-1"><SortHeader label="p" columnKey="p" sort={sort} align="center" filter={fb("p")} /></th>
+              <th className="text-center px-1 py-1"><SortHeader label="q" columnKey="q" sort={sort} align="center" filter={fb("q")} /></th>
+              <th className="text-center px-1 py-1"><SortHeader label="n hit" columnKey="hitN" sort={sort} align="center" filter={fb("hitN")} /></th>
+              <th className="text-center px-1 py-1"><SortHeader label="n miss" columnKey="missN" sort={sort} align="center" filter={fb("missN")} /></th>
               <th className="text-left px-1 py-1">Distribution (IQR + median)</th>
               <th className="text-center px-1 py-1">Filter</th>
             </tr>
           </thead>
           <tbody>
-            {visibleRows.length === 0 && (
+            {visibleRows.length === 0 && hcBaseRows.length > 0 && (
+              <tr>
+                <td colSpan={13} className="text-center py-4 text-muted-foreground">
+                  No rows match the column filters.
+                </td>
+              </tr>
+            )}
+            {visibleRows.length === 0 && hcBaseRows.length === 0 && (
               <tr>
                 <td colSpan={13} className="text-center py-4 text-muted-foreground">
                   No features have enough hit AND miss samples (≥ {minSamples} each).
@@ -2305,6 +2410,8 @@ export interface EvaluatorPanelResultProps {
   loading: boolean;
   setupLabel: string;
   tickerLabel: string;
+  /** Column-filter persist key for the per-signal log (default "<route>-signal-log"). */
+  filterKey?: string;
 }
 
 export function EvaluatorPanelResult({
@@ -2312,6 +2419,7 @@ export function EvaluatorPanelResult({
   loading,
   setupLabel,
   tickerLabel,
+  filterKey,
 }: EvaluatorPanelResultProps) {
   if (loading) {
     return (
@@ -2384,7 +2492,7 @@ export function EvaluatorPanelResult({
         <EquityCurveChart result={result} />
       </div>
 
-      <SignalDetailTable signals={result.signals} />
+      <SignalDetailTable signals={result.signals} filterKey={filterKey} />
     </div>
   );
 }
@@ -2402,6 +2510,11 @@ export interface EvaluatorPanelLoaderProps {
   useBand?: boolean;
   direction?: "buy" | "sell";
   title?: string;
+  /** Column-filter persist key for the hit-conditions table. Default:
+   *  "<route>-hit-conditions" for the main panel (title "Hit Conditions - ..."
+   *  or no title), "<route>-hit-conditions-<hash(direction|title)>" for
+   *  inline per-row instances so concurrent panels never collide. */
+  filterKey?: string;
 }
 
 export function EvaluatorPanelLoader({
@@ -2412,6 +2525,7 @@ export function EvaluatorPanelLoader({
   useBand = false,
   direction = "buy",
   title,
+  filterKey,
 }: EvaluatorPanelLoaderProps) {
   const [context, setContext] = React.useState<FeatureContext | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -2517,6 +2631,7 @@ export function EvaluatorPanelLoader({
         useBand={useBand}
         direction={direction}
         title={title}
+        filterKey={filterKey}
       />
     );
   }

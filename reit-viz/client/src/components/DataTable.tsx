@@ -3,6 +3,8 @@ import { ChevronUp, ChevronDown, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { PlottedSeries, PaneInfo } from "@/pages/Dashboard";
 import { downsampleSeries } from "@/lib/chartFrequency";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 interface DataTableProps {
   plottedSeries: PlottedSeries[];
@@ -12,11 +14,17 @@ interface DataTableProps {
   frequency?: string;
   /** Pane info so per-pane C/W/M chips are honored per series. */
   panes?: PaneInfo[];
+  /** Column-filter persistence key (sessionStorage) — override when several
+   *  DataTables can be visible at once. */
+  persistKey?: string;
 }
+
+type DataRow = { date: string; values: (number | null)[] };
+const ROW_CAP = 2000;
 
 const FREQ_RANK: Record<string, number> = { daily: 0, weekly: 1, monthly: 2 };
 
-export default function DataTable({ plottedSeries, crosshairTime, frequency, panes }: DataTableProps) {
+export default function DataTable({ plottedSeries, crosshairTime, frequency, panes, persistKey = "charts-data-table" }: DataTableProps) {
   const [isOpen, setIsOpen] = useState(true);
   const [sortAsc, setSortAsc] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -54,11 +62,26 @@ export default function DataTable({ plottedSeries, crosshairTime, frequency, pan
       return m;
     });
 
-    return allDates.slice(0, 2000).map((date) => ({
+    return allDates.map((date): DataRow => ({
       date,
       values: maps.map((m) => m.get(date) ?? null),
     }));
   }, [visibleSeries, sortAsc, frequency, panes]);
+
+  // Column filters: Date + one numeric column per visible series (keyed by
+  // series id, filtered on the raw value behind the 2-dp cell).
+  const seriesSig = visibleSeries.map((s) => `${s.id}|${s.label}`).join("~");
+  const filterColumns = useMemo<FilterColumn<DataRow>[]>(
+    () => [
+      { key: "date", type: "date", label: "Date", get: (r) => r.date },
+      ...visibleSeries.map((s, i): FilterColumn<DataRow> => ({ key: `s:${s.id}`, type: "num", label: s.label, get: (r) => r.values[i] })),
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [seriesSig],
+  );
+  const cf = useColumnFilters(filterColumns, { persistKey });
+  const filteredAll = useMemo(() => cf.apply(tableData), [cf.apply, tableData]);
+  const shownRows = useMemo(() => filteredAll.slice(0, ROW_CAP), [filteredAll]);
 
   // Auto-scroll to the crosshair row when it changes
   useEffect(() => {
@@ -67,9 +90,9 @@ export default function DataTable({ plottedSeries, crosshairTime, frequency, pan
   }, [crosshairTime, isOpen]);
 
   const exportCSV = () => {
-    if (tableData.length === 0) return;
+    if (shownRows.length === 0) return;
     const header = ["Date", ...visibleSeries.map((s) => s.label)].join(",");
-    const rows = tableData.map(
+    const rows = shownRows.map(
       (row) =>
         [row.date, ...row.values.map((v) => (v !== null ? v.toString() : ""))].join(",")
     );
@@ -101,7 +124,7 @@ export default function DataTable({ plottedSeries, crosshairTime, frequency, pan
           )}
           Data Table
           <span className="text-muted-foreground text-[10px]">
-            {tableData.length} dates · {visibleSeries.length} series
+            {shownRows.length} dates · {visibleSeries.length} series
           </span>
         </button>
         <div className="flex gap-1">
@@ -126,13 +149,19 @@ export default function DataTable({ plottedSeries, crosshairTime, frequency, pan
         </div>
       </div>
 
+      {isOpen && cf.active.length > 0 && (
+        <ColumnFilterBar cf={cf} shown={filteredAll.length} total={tableData.length} className="px-3 py-1 border-b border-border" />
+      )}
       {isOpen && (
         <div ref={scrollRef} className="max-h-[200px] overflow-auto">
           <table className="w-full text-[11px]">
             <thead className="sticky top-0 bg-card z-10">
               <tr>
                 <th className="text-left px-2 py-1 font-medium text-muted-foreground border-b border-border">
-                  Date
+                  <span className="inline-flex items-center gap-1">
+                    Date
+                    <ColumnFilterButton cf={cf} columnKey="date" rows={tableData} />
+                  </span>
                 </th>
                 {visibleSeries.map((s) => (
                   <th
@@ -144,12 +173,20 @@ export default function DataTable({ plottedSeries, crosshairTime, frequency, pan
                       style={{ backgroundColor: s.color }}
                     />
                     {s.label}
+                    <ColumnFilterButton cf={cf} columnKey={`s:${s.id}`} rows={tableData} className="ml-1" />
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {tableData.map((row) => {
+              {shownRows.length === 0 && tableData.length > 0 && (
+                <tr>
+                  <td colSpan={visibleSeries.length + 1} className="px-2 py-2 text-center text-muted-foreground">
+                    No rows match the column filters.
+                  </td>
+                </tr>
+              )}
+              {shownRows.map((row) => {
                 const isHighlighted = crosshairTime === row.date;
                 return (
                   <tr

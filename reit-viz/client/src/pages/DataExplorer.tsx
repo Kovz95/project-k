@@ -102,6 +102,36 @@ const PREVIEW_STATS = [...STAT_ROWS, ...POSITION_ROWS];
 
 const MS_PER_DAY = 86400000;
 
+// Row date-range presets, anchored on the latest date in the data (not
+// today), so "1Y" always means the trailing year of what's actually loaded.
+// A preset is stored by key (not as fixed dates) so it keeps tracking the
+// latest date across tickers / reloads; typing a date switches to "custom".
+const RANGE_PRESETS: { key: string; label: string; months: number | null }[] = [
+  { key: "1m", label: "1M", months: 1 },
+  { key: "3m", label: "3M", months: 3 },
+  { key: "6m", label: "6M", months: 6 },
+  { key: "ytd", label: "YTD", months: null },
+  { key: "1y", label: "1Y", months: 12 },
+  { key: "5y", label: "5Y", months: 60 },
+  { key: "all", label: "All", months: null },
+];
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+// YYYY-MM-DD minus N calendar months (UTC, day clamped to the target month).
+function isoMinusMonths(iso: string, months: number): string {
+  const d = new Date(iso + "T00:00:00Z");
+  if (Number.isNaN(d.getTime())) return "";
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() - months);
+  const lastDay = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, lastDay));
+  return d.toISOString().slice(0, 10);
+}
+
+// A value counts as "set" when it's a finite number (null/NaN render blank).
+const isSet = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
+
 // Linear-interpolated quantile (matches Distributions.tsx convention).
 function quantile(sorted: number[], q: number): number {
   if (!sorted.length) return NaN;
@@ -304,6 +334,14 @@ export default function DataExplorer() {
   const [customPickerOpen, setCustomPickerOpen] = useState(false);
   const [previewStat, setPreviewStat] = useState<StatKey>("median");
   const [previewPickerOpen, setPreviewPickerOpen] = useState(false);
+  // Row/column filters for the wide table (applied before virtualization).
+  // rangePreset: a RANGE_PRESETS key, or null = custom (dateFrom/dateTo, ""
+  // meaning open-ended). requireCol: "" = any row.
+  const [rangePreset, setRangePreset] = useState<string | null>("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [hideEmptyCols, setHideEmptyCols] = useState(false);
+  const [requireCol, setRequireCol] = useState("");
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number | null>(null);
@@ -351,8 +389,13 @@ export default function DataExplorer() {
       lookbackByTicker,
       lastLookback,
       previewStat,
+      rangePreset,
+      dateFrom,
+      dateTo,
+      hideEmptyCols,
+      requireCol,
     }),
-    [activeTicker, sortAsc, pinnedMetrics, visibleMetrics, groupFilterByTicker, lastGroupFilter, showStats, statsExpanded, lookbackByTicker, lastLookback, previewStat]
+    [activeTicker, sortAsc, pinnedMetrics, visibleMetrics, groupFilterByTicker, lastGroupFilter, showStats, statsExpanded, lookbackByTicker, lastLookback, previewStat, rangePreset, dateFrom, dateTo, hideEmptyCols, requireCol]
   );
 
   const restoreState = useCallback((saved: any) => {
@@ -395,6 +438,13 @@ export default function DataExplorer() {
       });
     }
     if (PREVIEW_STATS.some((s) => s.key === saved.previewStat)) setPreviewStat(saved.previewStat);
+    if (saved.rangePreset === null || RANGE_PRESETS.some((p) => p.key === saved.rangePreset)) {
+      setRangePreset(saved.rangePreset);
+    }
+    if (typeof saved.dateFrom === "string" && (saved.dateFrom === "" || ISO_DATE_RE.test(saved.dateFrom))) setDateFrom(saved.dateFrom);
+    if (typeof saved.dateTo === "string" && (saved.dateTo === "" || ISO_DATE_RE.test(saved.dateTo))) setDateTo(saved.dateTo);
+    if (typeof saved.hideEmptyCols === "boolean") setHideEmptyCols(saved.hideEmptyCols);
+    if (typeof saved.requireCol === "string") setRequireCol(saved.requireCol);
   }, []);
 
   usePageState("data-explorer", getState, restoreState);
@@ -496,7 +546,52 @@ export default function DataExplorer() {
       .filter(([, ms]) => ms.length > 0);
   }, [availableGroups, columnSearch, groupFilter]);
 
-  const displayMetrics = useMemo(() => {
+  // Latest date this ticker actually has data for — the anchor for the range
+  // presets (a stale ticker's "1M" should mean its last month, not today's).
+  const dataLastDate = useMemo(() => {
+    let maxIdx = -1;
+    for (const m in rawData) {
+      const pairs = rawData[m];
+      if (pairs) for (const [idx] of pairs) if (idx > maxIdx) maxIdx = idx;
+    }
+    return maxIdx >= 0 ? dates[maxIdx] ?? "" : dates[dates.length - 1] ?? "";
+  }, [rawData, dates]);
+
+  // Effective inclusive row range as YYYY-MM-DD strings ("" = open-ended).
+  const { rangeFrom, rangeTo } = useMemo(() => {
+    if (rangePreset === null) return { rangeFrom: dateFrom, rangeTo: dateTo };
+    if (rangePreset === "all" || !dataLastDate) return { rangeFrom: "", rangeTo: "" };
+    if (rangePreset === "ytd") return { rangeFrom: dataLastDate.slice(0, 4) + "-01-01", rangeTo: "" };
+    const p = RANGE_PRESETS.find((r) => r.key === rangePreset);
+    return { rangeFrom: p?.months ? isoMinusMonths(dataLastDate, p.months) : "", rangeTo: "" };
+  }, [rangePreset, dateFrom, dateTo, dataLastDate]);
+  const rangeActive = rangeFrom !== "" || rangeTo !== "";
+
+  // Columns with at least one set value inside the date range. Computed over
+  // ALL metrics so it only reruns when the data or range changes (not on
+  // pin/search/group tweaks); null when the toggle is off (skip the scan).
+  const nonEmptyCols = useMemo(() => {
+    if (!hideEmptyCols) return null;
+    const set = new Set<string>();
+    for (const m of allMetrics) {
+      const pairs = rawData[m];
+      if (!pairs) continue;
+      for (const [idx, val] of pairs) {
+        if (!isSet(val)) continue;
+        if (rangeActive) {
+          const d = dates[idx];
+          if (!d || (rangeFrom && d < rangeFrom) || (rangeTo && d > rangeTo)) continue;
+        }
+        set.add(m);
+        break;
+      }
+    }
+    return set;
+  }, [hideEmptyCols, allMetrics, rawData, dates, rangeFrom, rangeTo, rangeActive]);
+
+  // Metric columns after the picker / group / search filters but BEFORE the
+  // hide-empty filter — the "L" in the status line.
+  const baseMetrics = useMemo(() => {
     let cols = visibleMetrics ? allMetrics.filter((m) => visibleMetrics.has(m)) : allMetrics;
     if (groupFilter) cols = cols.filter((m) => categorizeMetric(m) === groupFilter);
     if (metricFilter) {
@@ -508,8 +603,21 @@ export default function DataExplorer() {
     return [...pinned, ...rest];
   }, [allMetrics, visibleMetrics, groupFilter, metricFilter, pinnedMetrics]);
 
-  const tableRows = useMemo(() => {
-    if (dates.length === 0 || displayMetrics.length === 0) return [];
+  // The columns the table (and virtualizer, stats, export) actually render.
+  const displayMetrics = useMemo(
+    () => (nonEmptyCols ? baseMetrics.filter((m) => nonEmptyCols.has(m)) : baseMetrics),
+    [baseMetrics, nonEmptyCols]
+  );
+
+  // "Only rows where [column] is set" — ignored when that column isn't shown.
+  const requireIdx = requireCol ? displayMetrics.indexOf(requireCol) : -1;
+
+  // Rows after the date-range + required-column filters, plus the unfiltered
+  // row count (same sampling) for the status line.
+  const { tableRows, unfilteredRowCount } = useMemo(() => {
+    type Row = { dateIdx: number; date: string; values: (number | null)[] };
+    const empty = { tableRows: [] as Row[], unfilteredRowCount: 0 };
+    if (dates.length === 0 || displayMetrics.length === 0) return empty;
     const metricMaps = displayMetrics.map((m) => {
       const map = new Map<number, number>();
       const pairs = rawData[m];
@@ -521,40 +629,57 @@ export default function DataExplorer() {
       const pairs = rawData[m];
       if (pairs) for (const [idx] of pairs) allDateIdxs.add(idx);
     }
-    const dateIdxArr = Array.from(allDateIdxs).sort((a, b) => a - b);
+    const allDateIdxArr = Array.from(allDateIdxs).sort((a, b) => a - b);
+    // Date-range filter on the raw (daily) rows, BEFORE sampling, so a
+    // weekly/monthly row only aggregates values from inside the range.
+    let dateIdxArr = rangeActive
+      ? allDateIdxArr.filter((idx) => {
+          const d = dates[idx];
+          return !!d && (!rangeFrom || d >= rangeFrom) && (!rangeTo || d <= rangeTo);
+        })
+      : allDateIdxArr;
 
     if (rowFreq === "daily") {
-      if (!sortAsc) dateIdxArr.reverse();
-      return dateIdxArr.map((dateIdx) => ({
-        dateIdx,
-        date: dates[dateIdx] ?? `idx:${dateIdx}`,
-        values: metricMaps.map((m) => m.get(dateIdx) ?? null),
-      }));
+      const reqMap = requireIdx >= 0 ? metricMaps[requireIdx] : null;
+      if (reqMap) dateIdxArr = dateIdxArr.filter((idx) => isSet(reqMap.get(idx)));
+      const ordered = sortAsc ? dateIdxArr : [...dateIdxArr].reverse();
+      return {
+        unfilteredRowCount: allDateIdxArr.length,
+        tableRows: ordered.map((dateIdx) => ({
+          dateIdx,
+          date: dates[dateIdx] ?? `idx:${dateIdx}`,
+          values: metricMaps.map((m) => m.get(dateIdx) ?? null),
+        })),
+      };
     }
 
     // Weekly/monthly sampling: bucket the (ascending) date rows by calendar
     // period; one row per period stamped on its LAST date. Each column takes
     // its latest value WITHIN the period (metrics are sparse — the month-end
     // row alone would show blanks for anything not updated that exact day).
-    const buckets: number[][] = [];
-    let cur: number[] = [];
-    let prevKey: string | number | null = null;
-    for (const idx of dateIdxArr) {
-      const d = dates[idx] ?? "";
-      if (rowFreq === "monthly") {
-        const key = d.slice(0, 7);
-        if (prevKey !== null && key !== prevKey && cur.length) { buckets.push(cur); cur = []; }
-        prevKey = key;
-      } else {
-        const dow = new Date(d + "T00:00:00Z").getUTCDay();
-        if (prevKey !== null && dow <= (prevKey as number) && cur.length) { buckets.push(cur); cur = []; }
-        prevKey = dow;
+    const bucketize = (arr: number[]): number[][] => {
+      const buckets: number[][] = [];
+      let cur: number[] = [];
+      let prevKey: string | number | null = null;
+      for (const idx of arr) {
+        const d = dates[idx] ?? "";
+        if (rowFreq === "monthly") {
+          const key = d.slice(0, 7);
+          if (prevKey !== null && key !== prevKey && cur.length) { buckets.push(cur); cur = []; }
+          prevKey = key;
+        } else {
+          const dow = new Date(d + "T00:00:00Z").getUTCDay();
+          if (prevKey !== null && dow <= (prevKey as number) && cur.length) { buckets.push(cur); cur = []; }
+          prevKey = dow;
+        }
+        cur.push(idx);
       }
-      cur.push(idx);
-    }
-    if (cur.length) buckets.push(cur);
+      if (cur.length) buckets.push(cur);
+      return buckets;
+    };
+    const buckets = bucketize(dateIdxArr);
 
-    const rows = buckets.map((bucket) => {
+    let rows: Row[] = buckets.map((bucket) => {
       const last = bucket[bucket.length - 1];
       return {
         dateIdx: last,
@@ -568,9 +693,13 @@ export default function DataExplorer() {
         }),
       };
     });
+    if (requireIdx >= 0) rows = rows.filter((r) => isSet(r.values[requireIdx]));
     if (!sortAsc) rows.reverse();
-    return rows;
-  }, [dates, displayMetrics, rawData, sortAsc, rowFreq]);
+    return {
+      tableRows: rows,
+      unfilteredRowCount: dateIdxArr === allDateIdxArr ? buckets.length : bucketize(allDateIdxArr).length,
+    };
+  }, [dates, displayMetrics, rawData, sortAsc, rowFreq, rangeFrom, rangeTo, rangeActive, requireIdx]);
 
   // Per-column summary statistics over the selected lookback window.
   // Values are the raw (unscaled) metric values; they're formatted for display
@@ -674,6 +803,23 @@ export default function DataExplorer() {
     a.download = `${activeTicker}_data.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  // Editing either date input switches to a custom range, carrying over the
+  // other end as currently shown (so 1Y → edit "To" keeps the 1Y start).
+  const setCustomRange = (from: string, to: string) => {
+    setRangePreset(null);
+    setDateFrom(from);
+    setDateTo(to);
+  };
+
+  const filtersActive = rangeActive || hideEmptyCols || requireCol !== "";
+  const clearRowColFilters = () => {
+    setRangePreset("all");
+    setDateFrom("");
+    setDateTo("");
+    setHideEmptyCols(false);
+    setRequireCol("");
   };
 
   const togglePin = (metric: string) => {
@@ -1399,9 +1545,105 @@ export default function DataExplorer() {
           CSV
         </Button>
 
-        <span className="text-[10px] text-muted-foreground tabular-nums">
-          {tableRows.length} rows · {displayMetrics.length} cols
-        </span>
+        {!filtersActive && (
+          <span className="text-[10px] text-muted-foreground tabular-nums">
+            {tableRows.length} rows · {displayMetrics.length} cols
+          </span>
+        )}
+      </div>
+
+      {/* Row/column filters — a header-popover per column doesn't suit a
+          table with hundreds of columns, so the filters live here: a date
+          range for the rows, hide-empty-columns, and a required column. */}
+      <div className="flex items-center gap-2 px-3 py-1 border-b border-border flex-shrink-0 flex-wrap text-[10px]">
+        <span className="text-muted-foreground">Rows</span>
+        <div
+          className="flex items-center rounded-md border border-border overflow-hidden"
+          title={`Date range presets, measured back from the latest data date${dataLastDate ? ` (${dataLastDate})` : ""}`}
+        >
+          {RANGE_PRESETS.map((p) => (
+            <button
+              key={p.key}
+              onClick={() => setRangePreset(p.key)}
+              className={`px-1.5 h-6 text-[10px] tabular-nums transition-colors ${
+                rangePreset === p.key
+                  ? "bg-primary text-primary-foreground"
+                  : "hover:bg-accent/50 text-muted-foreground"
+              }`}
+              data-testid={`dx-range-${p.key}`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <Input
+          type="date"
+          value={rangeFrom}
+          onChange={(e) => setCustomRange(e.target.value, rangeTo)}
+          className="h-6 w-[124px] text-[10px] px-1.5"
+          title="From date (inclusive)"
+          data-testid="dx-date-from"
+        />
+        <span className="text-muted-foreground">to</span>
+        <Input
+          type="date"
+          value={rangeTo}
+          onChange={(e) => setCustomRange(rangeFrom, e.target.value)}
+          className="h-6 w-[124px] text-[10px] px-1.5"
+          title="To date (inclusive)"
+          data-testid="dx-date-to"
+        />
+
+        <label
+          className="flex items-center gap-1 cursor-pointer select-none text-muted-foreground hover:text-foreground"
+          title="Hide metric columns with no values inside the selected date range"
+        >
+          <input
+            type="checkbox"
+            checked={hideEmptyCols}
+            onChange={(e) => setHideEmptyCols(e.target.checked)}
+            className="h-3 w-3 accent-primary"
+            data-testid="dx-hide-empty-cols"
+          />
+          Hide empty columns
+        </label>
+
+        <label className="flex items-center gap-1 text-muted-foreground" title="Keep only rows where this column has a value">
+          Only rows where
+          <select
+            value={requireCol}
+            onChange={(e) => setRequireCol(e.target.value)}
+            className={`h-6 max-w-[220px] rounded border border-border bg-card px-1 text-[10px] ${requireIdx >= 0 ? "text-primary" : "text-foreground"}`}
+            data-testid="dx-require-col"
+          >
+            <option value="">(any)</option>
+            {requireCol && requireIdx < 0 && (
+              <option value={requireCol}>{requireCol} (not shown)</option>
+            )}
+            {displayMetrics.map((m) => (
+              <option key={m} value={m}>{m}</option>
+            ))}
+          </select>
+          is set
+        </label>
+
+        {filtersActive && (
+          <>
+            <span className="text-muted-foreground tabular-nums" data-testid="dx-filter-status">
+              Showing {tableRows.length.toLocaleString()} of {unfilteredRowCount.toLocaleString()} rows · {displayMetrics.length} of {baseMetrics.length} columns
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-1.5 text-[10px] gap-1"
+              onClick={clearRowColFilters}
+              data-testid="dx-filter-clear"
+            >
+              <X className="w-3 h-3" />
+              Clear
+            </Button>
+          </>
+        )}
       </div>
 
       {/* Table */}
@@ -1446,7 +1688,9 @@ export default function DataExplorer() {
                     colSpan={displayMetrics.length + 1}
                     className="text-center py-8 text-muted-foreground"
                   >
-                    No data available for {activeTicker}
+                    {filtersActive && unfilteredRowCount > 0
+                      ? "No rows match the current row/column filters"
+                      : `No data available for ${activeTicker}`}
                   </td>
                 </tr>
               )}

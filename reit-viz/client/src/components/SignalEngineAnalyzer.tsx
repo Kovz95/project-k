@@ -23,6 +23,20 @@ import { Button } from "@/components/ui/button";
 import { getMetricSeries, getTickersCacheSync } from "@/lib/dataService";
 import { groupMetricsByCategory, categorizeMetric } from "@/lib/metricCategories";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+
+// Column filters for the per-category signal tables (one shared filter state,
+// applied within each category group like the shared sort).
+const SIGNAL_FILTER_COLUMNS: FilterColumn<SignalResult>[] = [
+  { key: "signal", type: "text", label: "Signal", get: (s) => SIGNAL_DEFS[s.signal]?.label ?? s.signal },
+  { key: "now", type: "num", label: "Now", get: (s) => s.currentValue },
+  { key: "firing", type: "cat", label: "Firing", get: (s) => (s.firing ? s.firing.toUpperCase() : null) },
+  { key: "edge", type: "num", label: "20d edge %", get: (s) => s.meanForward20d },
+  { key: "hit", type: "num", label: "Hit %", get: (s) => s.hitRate20d },
+  { key: "n", type: "num", label: "n", get: (s) => s.currentBucket?.n ?? 0 },
+  { key: "trig", type: "num", label: "Trig", get: (s) => s.triggerCount },
+];
 
 // ---------------------------------------------------------------------------
 // Props
@@ -1432,6 +1446,9 @@ function ResultView({
 
   // One shared click-to-sort applied within each category group ("" = keep order).
   const sort = useTableSort<SignalResult>("", "desc", "desc", "signalengine");
+  const cf = useColumnFilters(SIGNAL_FILTER_COLUMNS, { persistKey: "charts-signal-engine" });
+  const filteredCount = cf.apply(result.signals).length;
+  const fb = (key: string) => <ColumnFilterButton cf={cf} columnKey={key} rows={result.signals} />;
   const sortSigs = (sigs: SignalResult[]) =>
     sort.apply(sigs, (sig, key) => {
       switch (key) {
@@ -1545,10 +1562,13 @@ function ResultView({
         )}
       </div>
 
+      <ColumnFilterBar cf={cf} shown={filteredCount} total={result.signals.length} />
+
       <div className="space-y-2">
         {CATEGORIES.map((category) => {
-          const sigs = byCategory.get(category) || [];
-          if (sigs.length === 0) return null;
+          const allSigs = byCategory.get(category) || [];
+          if (allSigs.length === 0) return null;
+          const sigs = cf.apply(allSigs);
           const sortedSigs = sortSigs(sigs);
           return (
             <div className="space-y-1" key={category}>
@@ -1562,17 +1582,24 @@ function ResultView({
                   <thead className="bg-card/40 text-muted-foreground">
                     <tr>
                       <th className="text-left px-2 py-1 w-[44px]">Chart</th>
-                      <th className="text-left px-2 py-1"><SortHeader label="Signal" columnKey="signal" sort={sort} /></th>
-                      <th className="text-right px-2 py-1"><SortHeader label="Now" columnKey="now" sort={sort} align="right" /></th>
-                      <th className="text-right px-2 py-1"><SortHeader label="Firing" columnKey="firing" sort={sort} align="right" /></th>
-                      <th className="text-right px-2 py-1"><SortHeader label="20d edge" columnKey="edge" sort={sort} align="right" /></th>
-                      <th className="text-right px-2 py-1"><SortHeader label="Hit" columnKey="hit" sort={sort} align="right" /></th>
-                      <th className="text-right px-2 py-1"><SortHeader label="n" columnKey="n" sort={sort} align="right" /></th>
-                      <th className="text-right px-2 py-1"><SortHeader label="Trig" columnKey="trig" sort={sort} align="right" /></th>
+                      <th className="text-left px-2 py-1"><SortHeader label="Signal" columnKey="signal" sort={sort} filter={fb("signal")} /></th>
+                      <th className="text-right px-2 py-1"><SortHeader label="Now" columnKey="now" sort={sort} align="right" filter={fb("now")} /></th>
+                      <th className="text-right px-2 py-1"><SortHeader label="Firing" columnKey="firing" sort={sort} align="right" filter={fb("firing")} /></th>
+                      <th className="text-right px-2 py-1"><SortHeader label="20d edge" columnKey="edge" sort={sort} align="right" filter={fb("edge")} /></th>
+                      <th className="text-right px-2 py-1"><SortHeader label="Hit" columnKey="hit" sort={sort} align="right" filter={fb("hit")} /></th>
+                      <th className="text-right px-2 py-1"><SortHeader label="n" columnKey="n" sort={sort} align="right" filter={fb("n")} /></th>
+                      <th className="text-right px-2 py-1"><SortHeader label="Trig" columnKey="trig" sort={sort} align="right" filter={fb("trig")} /></th>
                       <th className="text-right px-2 py-1 w-[20px]" />
                     </tr>
                   </thead>
                   <tbody>
+                    {sortedSigs.length === 0 && (
+                      <tr>
+                        <td colSpan={9} className="px-2 py-1.5 text-center text-muted-foreground">
+                          No rows match the column filters.
+                        </td>
+                      </tr>
+                    )}
                     {sortedSigs.map((sig) => (
                       <SignalRow
                         key={sig.signal}

@@ -11,6 +11,8 @@ import { useState, useEffect, useMemo } from "react";
 import { Sparkles, ChevronDown, ChevronUp, Maximize2, Minimize2 } from "lucide-react";
 import { getOhlcData, type OhlcPoint } from "@/lib/dataService";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ── Signal keys + labels (bundle M2 / PT) ───────────────────────────────────
 type SignalKey = "smaDist50" | "smaDist200" | "ret20" | "ret63" | "vol30" | "rsi14";
@@ -447,7 +449,25 @@ export function ChartsSimilarSetupsPanel({
 
   // Click-to-sort for the matched-dates table ("" = keep nearest-distance order).
   const sort = useTableSort<MatchedSetup>("", "desc", "desc", "charts-similar-setups");
-  const sortedMatches = sort.apply(result?.matches ?? [], (match, key) => {
+  // Column filters (same keys as the sort). z columns follow the enabled signals.
+  const enabledSig = result?.enabledList.join(",") ?? "";
+  const filterColumns = useMemo<FilterColumn<MatchedSetup>[]>(() => {
+    const enabled = enabledSig ? (enabledSig.split(",") as SignalKey[]) : [];
+    return [
+      { key: "date", type: "date", label: "Date", get: (m) => m.date },
+      ...enabled.map((k, i): FilterColumn<MatchedSetup> => ({ key: `z:${k}`, type: "num", label: `${SIGNAL_LABELS[k]} z`, get: (m) => m.zVec[i] })),
+      { key: "distance", type: "num", label: "dist", get: (m) => m.distance },
+      { key: "fwd1M", type: "num", label: "fwd 1M %", get: (m) => m.fwd1M },
+      { key: "fwd3M", type: "num", label: "fwd 3M %", get: (m) => m.fwd3M },
+      { key: "fwd6M", type: "num", label: "fwd 6M %", get: (m) => m.fwd6M },
+      { key: "fwd1Y", type: "num", label: "fwd 1Y %", get: (m) => m.fwd1Y },
+    ];
+  }, [enabledSig]);
+  const cf = useColumnFilters(filterColumns, { persistKey: "charts-similar-setups" });
+  const baseMatches = result?.matches ?? [];
+  const filteredMatches = cf.apply(baseMatches);
+  const fb = (key: string) => <ColumnFilterButton cf={cf} columnKey={key} rows={baseMatches} />;
+  const sortedMatches = sort.apply(filteredMatches, (match, key) => {
     switch (key) {
       case "date": return match.date;
       case "distance": return match.distance;
@@ -604,23 +624,31 @@ export function ChartsSimilarSetupsPanel({
                 Show top-{result.matches.length} matched dates
               </summary>
               <div className="px-3 pb-2 overflow-x-auto max-h-64">
+                <ColumnFilterBar cf={cf} shown={filteredMatches.length} total={baseMatches.length} className="py-1" />
                 <table className="w-full text-[10px] font-mono">
                   <thead className="sticky top-0 bg-card">
                     <tr className="text-muted-foreground/70 uppercase tracking-wider">
-                      <th className="text-left font-normal pr-3 py-1"><SortHeader label="Date" columnKey="date" sort={sort} /></th>
+                      <th className="text-left font-normal pr-3 py-1"><SortHeader label="Date" columnKey="date" sort={sort} filter={fb("date")} /></th>
                       {result.enabledList.map((key) => (
                         <th className="text-right font-normal pr-3 py-1" key={key}>
-                          <SortHeader label={`${SIGNAL_LABELS[key]} z`} columnKey={`z:${key}`} sort={sort} align="right" />
+                          <SortHeader label={`${SIGNAL_LABELS[key]} z`} columnKey={`z:${key}`} sort={sort} align="right" filter={fb(`z:${key}`)} />
                         </th>
                       ))}
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="dist" columnKey="distance" sort={sort} align="right" /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 1M" columnKey="fwd1M" sort={sort} align="right" /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 3M" columnKey="fwd3M" sort={sort} align="right" /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 6M" columnKey="fwd6M" sort={sort} align="right" /></th>
-                      <th className="text-right font-normal py-1"><SortHeader label="fwd 1Y" columnKey="fwd1Y" sort={sort} align="right" /></th>
+                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="dist" columnKey="distance" sort={sort} align="right" filter={fb("distance")} /></th>
+                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 1M" columnKey="fwd1M" sort={sort} align="right" filter={fb("fwd1M")} /></th>
+                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 3M" columnKey="fwd3M" sort={sort} align="right" filter={fb("fwd3M")} /></th>
+                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 6M" columnKey="fwd6M" sort={sort} align="right" filter={fb("fwd6M")} /></th>
+                      <th className="text-right font-normal py-1"><SortHeader label="fwd 1Y" columnKey="fwd1Y" sort={sort} align="right" filter={fb("fwd1Y")} /></th>
                     </tr>
                   </thead>
                   <tbody>
+                    {sortedMatches.length === 0 && (
+                      <tr>
+                        <td colSpan={result.enabledList.length + 6} className="py-1.5 text-center text-muted-foreground">
+                          No rows match the column filters.
+                        </td>
+                      </tr>
+                    )}
                     {sortedMatches.map((match) => (
                       <tr className="border-t border-border/40" key={match.date}>
                         <td className="text-foreground pr-3 py-0.5">{match.date}</td>
