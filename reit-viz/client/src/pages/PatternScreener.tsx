@@ -60,6 +60,8 @@ interface ScreenerConfig {
   patternsEnabled: boolean;
   patternPivotLookback: number;
   patternMinR2: number;
+  /** 0–100, same scale/default as Charts' Pattern panel. */
+  patternSensitivity: number;
   patternMinTouches: number;
   patternMinBars: number;
   patternMaxBars: number;
@@ -161,6 +163,7 @@ const DEFAULT_CONFIG: ScreenerConfig = {
   patternsEnabled: true,
   patternPivotLookback: 5,
   patternMinR2: 0.6,
+  patternSensitivity: 60,
   patternMinTouches: 4,
   patternMinBars: 15,
   patternMaxBars: 120,
@@ -216,6 +219,7 @@ function buildPatternOptions(config: ScreenerConfig) {
     ...getDefaultPatternOptions(),
     pivotLookback: config.patternPivotLookback,
     minR2: config.patternMinR2,
+    sensitivity: config.patternSensitivity ?? 60,
     minTouches: config.patternMinTouches,
     minBars: config.patternMinBars,
     maxBars: config.patternMaxBars,
@@ -894,14 +898,14 @@ export default function PatternScreener() {
                   <>
                     <div>
                       <div className="flex justify-between text-[10px] text-muted-foreground">
-                        <span>Min R²</span>
-                        <span>{config.patternMinR2.toFixed(2)}</span>
+                        <span title="Same scale as the Charts Pattern panel (default 60). Higher = more, looser patterns.">Sensitivity</span>
+                        <span>{config.patternSensitivity ?? 60}</span>
                       </div>
                       <Slider
-                        value={[config.patternMinR2]}
-                        min={0.2} max={0.95} step={0.05}
-                        onValueChange={([v]) => setConfig((c) => ({ ...c, patternMinR2: v }))}
-                        data-testid="sl-pat-r2"
+                        value={[config.patternSensitivity ?? 60]}
+                        min={0} max={100} step={5}
+                        onValueChange={([v]) => setConfig((c) => ({ ...c, patternSensitivity: v }))}
+                        data-testid="sl-pat-sensitivity"
                       />
                     </div>
                     <div>

@@ -41,6 +41,8 @@ export interface ChannelResult {
 export interface PatternOptions {
   pivotLookback?: number;
   minR2?: number;
+  /** Detector sensitivity 0–100 (same scale as Charts' Pattern panel; 60 = Charts default). Wins over minR2. */
+  sensitivity?: number;
   minTouches?: number;
   minBars?: number;
   maxBars?: number;
@@ -176,9 +178,11 @@ export function detectPatterns(
       if (key in o.enabled) perPattern[key] = o.enabled[key] !== false;
     }
   }
-  // Stricter minR2 → lower sensitivity for the geometric detector.
+  // Explicit sensitivity (Charts' scale) wins; legacy minR2 callers map stricter → lower.
   const sensitivity =
-    o.minR2 != null ? Math.round(Math.min(100, Math.max(0, (1 - o.minR2) * 333))) : 60;
+    o.sensitivity != null && Number.isFinite(o.sensitivity)
+      ? Math.round(Math.min(100, Math.max(0, o.sensitivity)))
+      : o.minR2 != null ? Math.round(Math.min(100, Math.max(0, (1 - o.minR2) * 333))) : 60;
 
   const detected: DetectedPattern[] = detectChartPatterns(patternBars, {
     sensitivity,

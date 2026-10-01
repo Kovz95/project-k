@@ -42,6 +42,7 @@ import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { TrendingUp } from "lucide-react";
+import { detectCrossDirection } from "@/lib/lineCross";
 import {
   createChart,
   CandlestickSeries,
@@ -169,20 +170,6 @@ const CROSS_COLUMNS: FilterColumn<CrossResult>[] = [
 
 // ─── Helpers (crossing detection — shared by the run pipeline) ────────────────
 
-function detectCrossDirection(
-  prevClose: number,
-  currClose: number,
-  prevLevel: number,
-  currLevel: number
-): "up" | "down" | null {
-  if (![prevClose, currClose, prevLevel, currLevel].every(Number.isFinite)) return null;
-  const deltaClose = prevClose - currClose;
-  const deltaLevel = prevLevel - currLevel;
-  if (deltaClose === 0 || deltaLevel === 0) return null;
-  if (deltaClose < 0 && deltaLevel > 0) return "up";
-  if (deltaClose > 0 && deltaLevel < 0) return "down";
-  return null;
-}
 
 function getLevelSeries(
   level: any,
@@ -1074,7 +1061,8 @@ export default function LevelsAndTrendlines() {
             for (let lb = 0; lb < effectiveLookback; lb++) {
               const idxCurr = barCount - 1 - lb;
               const idxPrev = idxCurr - 1;
-              if (idxPrev < 0) break;
+              // Only after the line exists (its second anchor) — earlier bars are a backward projection.
+              if (idxPrev < 0 || idxPrev < (tl.i2 ?? tl.i1 ?? 0)) break;
               const vc = getTrendlineValue(tl, idxCurr);
               const vp = getTrendlineValue(tl, idxPrev);
               const dir = detectCrossDirection(closes[idxPrev], closes[idxCurr], vp, vc);
