@@ -1864,6 +1864,15 @@ export default function IndicatorsPanel<Id extends number | string>({
               data-testid="toggle-key-lines-only"
             />
           </div>
+          <button
+            type="button"
+            className="mt-1 text-[10px] text-primary hover:underline"
+            title="Open the breakouts screener (Levels & Trendlines → Crossing Screener): every stock that broke a trendline, support/resistance level or chart pattern within the last N candles."
+            onClick={() => { window.location.hash = "#/levels"; }}
+            data-testid="key-lines-scan-link"
+          >
+            Scan all stocks for breaks →
+          </button>
 
           {/* Auto Trendlines (pivot-pair detection) */}
           <div className="flex items-center justify-between mt-3">

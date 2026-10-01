@@ -189,6 +189,6 @@ Each phase: tsc, local browser checks (Vite :5199), commit, push, deploy, **prod
 | P0 | ☑ shipped b44a30b (prod verified: 394/394 crosses on the right side, level rows present) |
 | P1 | ☑ lib/keyTechnicals.ts (14 unit tests) |
 | P2 | ☑ Charts "Main lines only" (default ON) + S/R side colours + break markers |
-| P3 | ◐ Levels screener: chart-pattern breakouts + top-3 default; Universal Screener signals pending |
+| P3 | ☑ Levels screener: chart-pattern breakouts + top-3 default (4e300cb); Universal Screener: tech.trendline_break / tech.sr_break / tech.pattern_breakout, walk-forward (no lookahead, unit-tested); Charts "Scan all stocks for breaks" link |
 | P4 | deferred |
 | P5 | ☐ |

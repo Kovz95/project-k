@@ -28,6 +28,23 @@ import {
 } from "@/lib/indicators";
 import { computeFracDiff, computeRobustZScore, computeMinMaxNorm, computeRegResidual, computeRollingPercentile, computePctBandPosition, computeWinsorizedZScore, computeIqrPosition, computeRankRoc, computePersistence, computePctileDispersion, computeTDSequential, computeDeMarker, computeTDREI } from "@/lib/quantIndicators";
 import { fundPattern, printIndices, GUIDANCE_SLOT } from "@/lib/fundMetrics";
+import { walkForwardBreaks, type BreakKind } from "@/lib/keyTechnicals";
+
+// Walk-forward break events are direction-agnostic and expensive — compute once
+// per bundle + kind, then each direction filters.
+const breaksMemo = new WeakMap<SeriesBundle, Map<string, { idx: number; direction: "up" | "down" }[]>>();
+function bundleBreaks(b: SeriesBundle, kind: BreakKind): { idx: number; direction: "up" | "down" }[] {
+  let m = breaksMemo.get(b);
+  if (!m) { m = new Map(); breaksMemo.set(b, m); }
+  let ev = m.get(kind);
+  if (!ev) {
+    ev = walkForwardBreaks({ dates: b.dates, closes: b.closes, highs: b.highs, lows: b.lows, opens: b.opens }, kind);
+    m.set(kind, ev);
+  }
+  return ev;
+}
+const breakSignal = (kind: BreakKind) => (b: SeriesBundle, _p: Record<string, number | string>, dir: SignalDirection) =>
+  bundleBreaks(b, kind).filter((e) => e.direction === (dir === "long" ? "up" : "down")).map((e) => e.idx);
 
 export type SignalFamily = "technical" | "event" | "valuation" | "fundamental" | "pair";
 export type SignalDirection = "long" | "short";
@@ -1078,6 +1095,45 @@ const eventSignals: CatalogSignal[] = [
       }
       return detectCrossings(vals, dir === "long" ? (v) => v >= k : (v) => v <= -k);
     },
+  },
+  // ── Trendline / S/R / pattern breaks (lib/keyTechnicals — same lines as
+  // Charts' "Main lines only" and the Levels Breakouts screener). Walk-forward:
+  // lines are re-detected every 20 bars on the trailing 2y only, so history has
+  // no lookahead and the events are backtestable.
+  {
+    id: "tech.trendline_break",
+    family: "technical",
+    label: "Trendline break (key diagonals)",
+    mode: "single",
+    directions: ["long", "short"],
+    requires: {},
+    costly: true,
+    optimizerRoute: "/levels",
+    paramPresets: [{ id: "key3", label: "top 3 lines", params: {} }],
+    detect: breakSignal("trendline"),
+  },
+  {
+    id: "tech.sr_break",
+    family: "technical",
+    label: "Support/resistance break (key levels)",
+    mode: "single",
+    directions: ["long", "short"],
+    requires: {},
+    optimizerRoute: "/levels",
+    paramPresets: [{ id: "key2x2", label: "2 S + 2 R", params: {} }],
+    detect: breakSignal("level"),
+  },
+  {
+    id: "tech.pattern_breakout",
+    family: "technical",
+    label: "Chart pattern breakout (18 patterns)",
+    mode: "single",
+    directions: ["long", "short"],
+    requires: {},
+    costly: true,
+    optimizerRoute: "/levels",
+    paramPresets: [{ id: "sens60", label: "sensitivity 60", params: {} }],
+    detect: breakSignal("pattern"),
   },
 ];
 

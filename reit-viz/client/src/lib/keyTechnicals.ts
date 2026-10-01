@@ -204,6 +204,73 @@ export function patternBreakouts(
   return [...seen.values()].sort((a, b) => (b.trigger.idx ?? 0) - (a.trigger.idx ?? 0));
 }
 
+// ─── walk-forward history (backtestable, no lookahead) ──────────────────────
+
+/**
+ * Historical break events without lookahead: every `step` bars, lines / levels /
+ * patterns are re-detected on the trailing `window` bars ending at t0 (data the
+ * trader had), then the next `step` bars are checked for a close through them.
+ * Same selection rules as Charts/the screener. Returns one event per bar.
+ */
+export function walkForwardBreaks(
+  bars: KeyBars,
+  kind: BreakKind,
+  opts: { step?: number; window?: number; startIdx?: number; patternSensitivity?: number } = {},
+): { idx: number; direction: BreakDir }[] {
+  const { dates, closes } = bars;
+  const n = closes.length;
+  const step = Math.max(1, opts.step ?? 20);
+  const window = Math.max(120, opts.window ?? 504);
+  const highs = bars.highs && bars.highs.length === n ? bars.highs : closes;
+  const lows = bars.lows && bars.lows.length === n ? bars.lows : closes;
+  const opens = bars.opens && bars.opens.length === n ? bars.opens : closes;
+  const out = new Map<number, BreakDir>();
+  const record = (t: number, d: BreakDir) => { if (!out.has(t)) out.set(t, d); };
+  for (let t0 = Math.max(opts.startIdx ?? 250, 60); t0 < n - 1; t0 += step) {
+    const lo = Math.max(0, t0 - window + 1);
+    const sl = { dates: dates.slice(lo, t0 + 1), closes: closes.slice(lo, t0 + 1), highs: highs.slice(lo, t0 + 1), lows: lows.slice(lo, t0 + 1) };
+    const lastLocal = t0 - lo;
+    const tEnd = Math.min(n - 1, t0 + step);
+    try {
+      if (kind === "trendline") {
+        const all = detectTrendlines(sl, TrendlinesPanel);
+        for (const tl of selectKeyDiagonals(all.filter((l) => !l.broken), lastLocal)) {
+          for (let t = t0 + 1; t <= tEnd; t++) {
+            const d = detectCrossDirection(closes[t - 1], closes[t], trendlineValueAt(tl, t - 1 - lo), trendlineValueAt(tl, t - lo));
+            if (d) { record(t, d); break; }
+          }
+        }
+      } else if (kind === "level") {
+        const all = detectSRLevels(sl, { ...DEFAULT_SR_CONFIG, enableMA: false, enableFib: false });
+        const k = selectKeyLevels(all, closes[t0]);
+        for (const lv of [...k.support, ...k.resistance]) {
+          for (let t = t0 + 1; t <= tEnd; t++) {
+            const d = detectCrossDirection(closes[t - 1], closes[t], lv.price, lv.price);
+            if (d) { record(t, d); break; }
+          }
+        }
+      } else {
+        const ohlc = sl.closes.map((c, i) => ({ time: sl.dates[i], open: opens[lo + i], high: sl.highs[i], low: sl.lows[i], close: c }));
+        const detected = detectChartPatterns(ohlc as any, { sensitivity: opts.patternSensitivity ?? KEY_DEFAULTS.patternSensitivity, lookbackBars: 0, maxPatterns: 0 });
+        for (const p of detected) {
+          if (lastLocal - p.endIdx > KEY_DEFAULTS.patternMaxAgeBars) continue;
+          if (patternTrigger(p, sl.closes).status !== "forming") continue; // already resolved by t0
+          const neck = p.neckline;
+          if (neck == null || !Number.isFinite(neck)) continue;
+          const want: BreakDir | null = p.direction > 0 ? "up" : p.direction < 0 ? "down" : null;
+          for (let t = t0 + 1; t <= tEnd; t++) {
+            const d = detectCrossDirection(closes[t - 1], closes[t], neck, neck);
+            if (!d) continue;
+            if (want == null || d === want) record(t, d);
+            break; // first cross resolves the pattern either way
+          }
+        }
+      }
+    } catch { /* skip window */ }
+  }
+  return [...out.entries()].map(([idx, direction]) => ({ idx, direction })).sort((a, b) => a.idx - b.idx);
+}
+
 // ─── one-call API ───────────────────────────────────────────────────────────
 
 export interface KeyTechnicalsOptions {
