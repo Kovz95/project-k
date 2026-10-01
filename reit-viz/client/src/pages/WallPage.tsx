@@ -506,11 +506,16 @@ export default function WallPage() {
   const [scanHits, setScanHits] = useState<WallScanHit[] | null>(null);
   useEffect(() => { setScanHits(null); }, [wallId]);
   const basketName = wall?.source.kind === "basket" ? baskets.find((b) => b.id === (wall.source as { id: string }).id)?.name : undefined;
+  // Per-ticker hits, actionable first (breaks / patterns / at-a-line); "intact"
+  // listings trail and don't count as a setup on the scan button.
+  const isIntact = (h: WallScanHit) => h.kind === "tl-intact" || h.kind === "sr-intact";
   const hitsByTicker = useMemo(() => {
     const m = new Map<string, WallScanHit[]>();
     for (const h of scanHits ?? []) { const a = m.get(h.ticker); if (a) a.push(h); else m.set(h.ticker, [h]); }
+    for (const a of m.values()) a.sort((x, y) => Number(isIntact(x)) - Number(isIntact(y)));
     return m;
   }, [scanHits]);
+  const setupTickerCount = useMemo(() => [...hitsByTicker.values()].filter((hs) => hs.some((h) => !isIntact(h))).length, [hitsByTicker]);
   const wallPageOf = useCallback((tk: string): number | null => {
     if (!wall) return null;
     for (let p = 0; p < wallPages; p++) if (wallPageTickers(wall, allTickers, p).includes(tk)) return p;
@@ -618,7 +623,7 @@ export default function WallPage() {
           </button>
         )}
         <button className={`px-1 flex items-center gap-1 hover:text-foreground ${showScan ? "text-primary" : "text-muted-foreground"}`} onClick={() => setShowScan((s) => !s)} title="Scan every name for chart patterns / trendline setups" data-testid="wall-scan-btn">
-          <ScanSearch className="w-3 h-3" />{scanHits ? <span className="font-mono text-[10px]">{hitsByTicker.size}</span> : null}
+          <ScanSearch className="w-3 h-3" />{scanHits ? <span className="font-mono text-[10px]">{setupTickerCount}</span> : null}
         </button>
         <button className={`px-1 hover:text-foreground ${showInfo ? "text-primary" : "text-muted-foreground"}`} onClick={() => setShowInfo((s) => !s)} title="About this wall: source + what each box means" data-testid="wall-info-btn">
           <Info className="w-3 h-3" />
@@ -690,13 +695,14 @@ export default function WallPage() {
                   )}
                   {hitsByTicker.has(tk) && (() => {
                     const hs = hitsByTicker.get(tk)!;
+                    const actionable = hs.filter((h) => !isIntact(h)).length;
                     const d = hs[0].direction;
                     return (
                       <span
                         className={`px-1 rounded text-[10px] leading-[14px] truncate max-w-[12rem] ${d > 0 ? "bg-emerald-500/15 text-emerald-300" : d < 0 ? "bg-rose-500/15 text-rose-300" : "bg-muted text-muted-foreground"}`}
                         title={hs.map((h) => `${h.label} — ${h.date} · ${h.detail}`).join("\n")}
                         data-testid={`wall-tile-scan-${paneId}`}
-                      >{hs[0].label}{hs.length > 1 ? ` +${hs.length - 1}` : ""}</span>
+                      >{hs[0].label}{actionable > 1 ? ` +${actionable - 1}` : ""}{actionable < hs.length ? ` · ${hs.length - actionable} intact` : ""}</span>
                     );
                   })()}
                   {t?.last != null && <span className="font-mono text-foreground/80 ml-auto">{fmt(t.last)}</span>}

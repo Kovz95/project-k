@@ -1207,6 +1207,26 @@ export function RegistryIndicatorControls({
   );
 }
 
+/** Integer box that can be cleared/retyped freely; commits a valid value on
+ *  Enter / blur (or as soon as the typed text is valid), reverts otherwise. */
+function BarsInput({ value, min, max, onCommit, testId }: { value: number; min: number; max: number; onCommit: (v: number) => void; testId: string }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => { setDraft(String(value)); }, [value]);
+  const parse = (s: string) => { const v = parseInt(s, 10); return Number.isFinite(v) && v >= min && v <= max ? v : null; };
+  const commit = () => { const v = parse(draft); if (v == null) setDraft(String(value)); else if (v !== value) onCommit(v); };
+  return (
+    <input
+      type="number" min={min} max={max} step={1}
+      value={draft}
+      onChange={(e) => { setDraft(e.target.value); const v = parse(e.target.value); if (v != null && v !== value) onCommit(v); }}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === "Enter") { commit(); (e.target as HTMLInputElement).blur(); } }}
+      className="w-12 h-5 px-1 bg-background border border-border rounded text-[10px] text-foreground"
+      data-testid={testId}
+    />
+  );
+}
+
 export default function IndicatorsPanel<Id extends number | string>({
   panes,
   indicatorsMap,
@@ -1855,8 +1875,20 @@ export default function IndicatorsPanel<Id extends number | string>({
             <div>
               <Label className="text-xs font-medium">Main lines only</Label>
               <p className="text-[10px] text-muted-foreground mt-0.5" title="Applies to Auto Trendlines, S/R Levels and Pattern Recognition. Off = show every detected line (up to 6 + 6) and patterns per the Pattern panel's max.">
-                3 trendlines · 2 <span className="text-green-400">S</span> + 2 <span className="text-red-400">R</span> near price · 2 patterns, with ▲/▼ at breaks in the last {20} bars
+                3 trendlines · 2 <span className="text-green-400">S</span> + 2 <span className="text-red-400">R</span> near price · 2 patterns, with ▲/▼ at breaks in the last {activeIndicators.keyLookbackBars ?? 20} bars
               </p>
+              {activeIndicators.keyLinesOnly !== false && (
+                <label className="flex items-center gap-1 mt-1 text-[10px] text-muted-foreground" title="How many recent bars count as a 'recent break' (markers + keeping recently broken lines/patterns on the chart). 1 = last candle only.">
+                  Breaks in last
+                  <BarsInput
+                    value={activeIndicators.keyLookbackBars ?? 20}
+                    min={1} max={500}
+                    onCommit={(v) => setActiveIndicators({ ...activeIndicators, keyLookbackBars: v === 20 ? undefined : v })}
+                    testId="key-lines-lookback"
+                  />
+                  bars
+                </label>
+              )}
             </div>
             <Switch
               checked={activeIndicators.keyLinesOnly !== false}

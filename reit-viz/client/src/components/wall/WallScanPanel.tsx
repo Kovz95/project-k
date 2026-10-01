@@ -10,7 +10,7 @@ import { loadWallSeries } from "@/lib/wallData";
 import { effectiveTileTemplate, type Wall } from "@/lib/walls";
 import { scanSeries, DEFAULT_WALL_SCAN, type WallScanHit, type WallScanKind, type WallScanOptions } from "@/lib/wallScan";
 
-const KIND_LABEL: Record<WallScanKind, string> = { pattern: "Pattern", "tl-near": "At trendline", "tl-break": "Trendline break", "sr-break": "S/R break" };
+const KIND_LABEL: Record<WallScanKind, string> = { pattern: "Pattern", "tl-near": "At trendline", "tl-break": "Trendline break", "sr-break": "S/R break", "tl-intact": "Intact trendline", "sr-intact": "Intact S/R" };
 const BATCH = 6;
 
 export interface WallScanPanelProps {
@@ -32,7 +32,7 @@ export default function WallScanPanel(p: WallScanPanelProps) {
   const [opts, setOpts] = useState<WallScanOptions>(DEFAULT_WALL_SCAN);
   const [seriesMode, setSeriesMode] = useState<"tile" | "close">("tile");
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const [kinds, setKinds] = useState<Record<WallScanKind, boolean>>({ pattern: true, "tl-near": true, "tl-break": true, "sr-break": true });
+  const [kinds, setKinds] = useState<Record<WallScanKind, boolean>>({ pattern: true, "tl-near": true, "tl-break": true, "sr-break": true, "tl-intact": true, "sr-intact": true });
   const [dir, setDir] = useState<"all" | "bull" | "bear">("all");
   const runRef = useRef(0);
   const poolRef = useRef<SweepPool | null>(null);
@@ -105,6 +105,7 @@ export default function WallScanPanel(p: WallScanPanelProps) {
           <label className="flex items-center gap-1"><input type="checkbox" checked={opts.patterns} onChange={(e) => setOpts({ ...opts, patterns: e.target.checked })} data-testid="wall-scan-opt-patterns" /> chart patterns</label>
           <label className="flex items-center gap-1"><input type="checkbox" checked={opts.trendlines} onChange={(e) => setOpts({ ...opts, trendlines: e.target.checked })} data-testid="wall-scan-opt-trendlines" /> trendlines</label>
           <label className="flex items-center gap-1"><input type="checkbox" checked={opts.levels !== false} onChange={(e) => setOpts({ ...opts, levels: e.target.checked })} data-testid="wall-scan-opt-levels" /> S/R levels</label>
+          <label className="flex items-center gap-1" title="Also list key trendlines and S/R levels that have NOT broken in the window, with distance from price"><input type="checkbox" checked={opts.intact !== false} onChange={(e) => setOpts({ ...opts, intact: e.target.checked })} data-testid="wall-scan-opt-intact" /> intact levels</label>
         </div>
         <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
           <label className="flex items-center justify-between gap-1" title="Scan the tile's plotted metric (what you see) or the share price">

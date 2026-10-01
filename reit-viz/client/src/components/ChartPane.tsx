@@ -302,6 +302,9 @@ export interface ActiveIndicators {
   /** Main lines only (default ON): 3 diagonals, 2 support + 2 resistance near price,
    *  2 patterns, with ▲/▼ markers where price broke them recently. false = show all. */
   keyLinesOnly?: boolean;
+  /** Main-lines mode: "recent" window in bars for break markers and for keeping
+   *  recently broken lines/patterns on the chart (default 20; 1 = last candle). */
+  keyLookbackBars?: number;
   /** Fibonacci retracement levels from the recent swing. */
   fibLevels?: boolean;
   indicatorOverlays?: IndicatorOverlay[];
@@ -1961,15 +1964,16 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
   // Main-lines mode (default ON) — selection shared with the Breakouts screener (lib/keyTechnicals).
   const keyLinesOnly = activeIndicators.keyLinesOnly !== false;
+  const keyLb = Math.max(1, Math.floor(activeIndicators.keyLookbackBars ?? KEY_DEFAULTS.lookbackBars));
 
   // Diagonal support/resistance trendlines.
   const autoTrendlineResults = useMemo(() => {
     if (!activeIndicators.autoTrendlines || !detectorOhlc || detectorOhlc.closes.length < 40) return [];
     try {
       const all = detectTrendlines(detectorOhlc, TRENDLINE_CFG);
-      return keyLinesOnly ? selectKeyDiagonals(all, detectorOhlc.closes.length - 1) : all.slice(0, 6);
+      return keyLinesOnly ? selectKeyDiagonals(all, detectorOhlc.closes.length - 1, { lookbackBars: keyLb }) : all.slice(0, 6);
     } catch { return []; }
-  }, [activeIndicators.autoTrendlines, detectorOhlc, keyLinesOnly]);
+  }, [activeIndicators.autoTrendlines, detectorOhlc, keyLinesOnly, keyLb]);
 
   // Horizontal support/resistance levels (side = relative to the last close).
   const srLevelResults = useMemo((): any[] => {
@@ -2084,18 +2088,18 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       : [];
     // Main-lines mode: only the 2 key patterns (recent, best first) are drawn.
     if (keyLinesOnly) {
-      patterns = selectKeyPatterns(patterns, detectionBars.map((b) => b.close)).map((x) => x.pattern);
+      patterns = selectKeyPatterns(patterns, detectionBars.map((b) => b.close), { lookbackBars: keyLb }).map((x) => x.pattern);
     }
     return { patterns, relevant, bars: detectionBars };
     // patternNonce forces re-read of localStorage settings.
-  }, [patternBars, patternsKey, patternNonce, keyLinesOnly]);
+  }, [patternBars, patternsKey, patternNonce, keyLinesOnly, keyLb]);
 
   // ▲/▼ markers where price closed through a drawn line / level / pattern trigger
   // within the recent window (main-lines mode only).
   const keyBreakMarkers = useMemo(() => {
     const out: { time: string; value: number; up: boolean; text: string }[] = [];
     if (!keyLinesOnly) return out;
-    const lb = KEY_DEFAULTS.lookbackBars;
+    const lb = keyLb;
     if (detectorOhlc) {
       const { closes, dates } = detectorOhlc;
       for (const tl of autoTrendlineResults as any[]) {
@@ -2110,13 +2114,13 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     const pb = patternResults.bars;
     if (pb.length) {
       const pc = pb.map((b) => b.close);
-      for (const { pattern, trigger } of selectKeyPatterns(patternResults.patterns, pc, { max: 99 })) {
+      for (const { pattern, trigger } of selectKeyPatterns(patternResults.patterns, pc, { max: 99, lookbackBars: lb })) {
         if (trigger.status === "forming" || trigger.idx == null || trigger.idx < pc.length - lb) continue;
         out.push({ time: pb[trigger.idx].time, value: pc[trigger.idx], up: trigger.direction === "up", text: `${pattern.label} ${trigger.status === "failed" ? "failed" : "breakout"}` });
       }
     }
     return out.sort((a, b) => a.time.localeCompare(b.time));
-  }, [keyLinesOnly, detectorOhlc, autoTrendlineResults, srLevelResults, patternResults]);
+  }, [keyLinesOnly, keyLb, detectorOhlc, autoTrendlineResults, srLevelResults, patternResults]);
 
   // Publish results to the PatternsPanel (badge count + most-relevant list).
   // Keyed by the SCOPED key so the panel (which uses the same scope) matches.
