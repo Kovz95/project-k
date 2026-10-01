@@ -67,15 +67,23 @@ function refresh(namespace: string): Promise<Set<string>> {
 
 /** Hook returning the current excluded set for a namespace (reactive). */
 export function useExcludedTickers(namespace: string): Set<string> {
+  return useExcludedTickersState(namespace).excluded;
+}
+
+/** Same, plus `loaded` — true once the server fetch has settled (success or
+ *  failure), for callers that must not act on the initial empty set (e.g. a
+ *  default-ticker pick that should skip excluded names). */
+export function useExcludedTickersState(namespace: string): { excluded: Set<string>; loaded: boolean } {
   const [excluded, setExcluded] = useState<Set<string>>(() => cache.get(namespace) ?? new Set());
+  const [loaded, setLoaded] = useState(() => cache.has(namespace));
   useEffect(() => {
     let alive = true;
     const sync = () => setExcluded(new Set(cache.get(namespace) ?? new Set<string>()));
-    refresh(namespace).then(() => { if (alive) sync(); });
+    refresh(namespace).finally(() => { if (alive) { sync(); setLoaded(true); } });
     window.addEventListener(changedEvent(namespace), sync);
     return () => { alive = false; window.removeEventListener(changedEvent(namespace), sync); };
   }, [namespace]);
-  return excluded;
+  return { excluded, loaded };
 }
 
 /** Optimistically update the cache, emit, then reconcile with the server. */

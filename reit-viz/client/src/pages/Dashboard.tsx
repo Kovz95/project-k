@@ -13,6 +13,7 @@ import DataTable from "@/components/DataTable";
 import WorkspaceManager from "@/components/WorkspaceManager";
 import { getSeriesColor } from "@/lib/chartColors";
 import { useUniverse } from "@/lib/universeContext";
+import { useExcludedTickersState } from "@/lib/excludedTickers";
 import { apiRequest, API_BASE } from "@/lib/queryClient";
 import { useWorkspaceContext, useWorkspaceTab } from "@/lib/workspaceContext";
 import { useBaskets } from "@/lib/useBaskets";
@@ -968,9 +969,19 @@ export default function Dashboard() {
   // navigation to the selected classifications (Economy → Subindustry).
   const [carouselClassFilters, setCarouselClassFilters] = useState<ClassFilters>(emptyClassFilters);
 
+  // Excluded ("retired") workbook tickers leave the browse lists + the default
+  // pick, but stay in tickerList so links / typed symbols can still chart them.
+  const { excluded: excludedWb, loaded: excludedLoaded } = useExcludedTickersState("workbook");
+  const browseTickerList = useMemo(() => tickerList.filter((t) => !excludedWb.has(t.ticker)), [tickerList, excludedWb]);
+  const firstBrowseTicker = browseTickerList[0]?.ticker ?? tickerList[0]?.ticker ?? null;
+  const sidebarTickers = useMemo(
+    () => tickers.filter((t) => !excludedWb.has(t.ticker) || t.ticker === activeTicker),
+    [tickers, excludedWb, activeTicker]
+  );
+
   const filteredTickerList = useMemo(
-    () => applyClassFilters(tickerList as any, carouselClassFilters, "", new Set<string>()) as TickerMeta[],
-    [tickerList, carouselClassFilters]
+    () => applyClassFilters(browseTickerList as any, carouselClassFilters, "", new Set<string>()) as TickerMeta[],
+    [browseTickerList, carouselClassFilters]
   );
 
   // Unique values per classification level (full universe) — feeds the filter chips.
@@ -1835,9 +1846,9 @@ export default function Dashboard() {
   // Exit custom-chart mode, returning to the carousel default view
   const handleExitCustomChart = useCallback(() => {
     setActiveCustomChartId(null);
-    const ticker = activeTicker || (tickerList.length > 0 ? tickerList[0].ticker : null);
+    const ticker = activeTicker || firstBrowseTicker;
     if (ticker) loadViewForTicker(ticker);
-  }, [activeTicker, tickerList, loadViewForTicker]);
+  }, [activeTicker, firstBrowseTicker, loadViewForTicker]);
 
   // Navigate to next/prev ticker
   const navigateTicker = useCallback(
@@ -2044,12 +2055,15 @@ export default function Dashboard() {
   useEffect(() => {
     if (tickerList.length > 0 && !activeTicker && !isLoadingView && !pendingRerateRef.current && !pendingPairRef.current) {
       const pending = pendingTickerRef.current;
+      // Wait for the exclusion list unless a specific ticker was requested, so the
+      // default pick never lands on a retired (excluded) name.
+      if (!pending && !excludedLoaded) return;
       const startTicker = pending && (isBasketTicker(pending) || tickerList.some((tk) => tk.ticker === pending))
-        ? pending : tickerList[0].ticker;
+        ? pending : (firstBrowseTicker ?? tickerList[0].ticker);
       pendingTickerRef.current = null;
       loadViewForTicker(startTicker);
     }
-  }, [tickerList, activeTicker, isLoadingView, loadViewForTicker]);
+  }, [tickerList, activeTicker, isLoadingView, loadViewForTicker, firstBrowseTicker, excludedLoaded]);
 
   // Handle ticker param arriving after initial load (e.g. navigating from Ranking while already on Charts)
   useEffect(() => {
@@ -2064,7 +2078,7 @@ export default function Dashboard() {
   const changeView = useCallback(
     (viewName: string) => {
       setActiveView(viewName);
-      const ticker = activeTicker || (tickerList.length > 0 ? tickerList[0].ticker : null);
+      const ticker = activeTicker || firstBrowseTicker;
       if (ticker) {
         loadViewForTicker(ticker, viewName);
       }
@@ -2228,7 +2242,7 @@ export default function Dashboard() {
     <div className="flex h-full w-full overflow-hidden" data-testid="dashboard">
       {sidebarOpen && (
         <Sidebar
-          tickers={tickers}
+          tickers={sidebarTickers}
           plottedSeries={plottedSeries}
           panes={panes}
           indicatorsMap={indicatorsMap}
