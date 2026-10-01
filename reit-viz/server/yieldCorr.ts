@@ -26,17 +26,18 @@ const DATA_PATH = path.join(DATA_DIR, "data.json");
 const START_DATE = "2010-01-01";
 
 export const YC_TICKERS = [
-  "ADC", "AHR", "AKR", "AMH", "AMT", "APLE", "ARE", "AVB", "BNL", "BRX", "BXP", "CCI", "CDP", "COLD", "CPT",
-  "CTRE", "CUBE", "CUZ", "DEI", "DLR", "DOC", "DRH", "EGP", "ELS", "EPR", "EPRT", "EQIX", "EQR", "ESRT", "ESS",
+  // AVB + EQR merged into VMRK on 2026-08-17 (Yahoo carries VMRK's history back to 2010).
+  "ADC", "AHR", "AKR", "AMH", "AMT", "APLE", "ARE", "BNL", "BRX", "BXP", "CCI", "CDP", "COLD", "CPT",
+  "CTRE", "CUBE", "CUZ", "DEI", "DLR", "DOC", "DRH", "EGP", "ELS", "EPR", "EPRT", "EQIX", "ESRT", "ESS",
   "EXR", "FCPT", "FR", "FRT", "GLPI", "HIW", "HR", "HST", "INVH", "IRM", "IRT", "KIM", "KRC", "KRG", "LAMR",
   "LINE", "LXP", "MAA", "MAC", "MPT", "NHI", "NNN", "NSA", "NTST", "O", "OHI", "OUT", "PEB", "PECO", "PK",
   "PLD", "PSA", "REG", "REXR", "RHP", "RYN", "SBAC", "SBRA", "SKT", "SLG", "SMA", "SPG", "STAG", "SUI",
-  "TRNO", "UDR", "VICI", "VNO", "VNQ", "VTR", "WELL", "WPC", "WY",
+  "TRNO", "UDR", "VICI", "VMRK", "VNO", "VNQ", "VTR", "WELL", "WPC", "WY",
 ];
 
 // ---------- Sector classifications (from the S&P REIT subindustry mapping) ----------
 const SECTOR_MAP: Record<string, string> = {
-  AVB: "Residential", CPT: "Residential", EQR: "Residential", ESS: "Residential",
+  VMRK: "Residential", CPT: "Residential", ESS: "Residential",
   MAA: "Residential", UDR: "Residential", AMH: "Residential", INVH: "Residential",
   IRT: "Residential", ELS: "Residential", SUI: "Residential",
   BXP: "Office", CDP: "Office", CUZ: "Office", HIW: "Office", KRC: "Office",
@@ -561,7 +562,17 @@ export function buildYieldCorrData(): Promise<void> {
  *  file is missing. Production-gated like the ADV job; YC_NIGHTLY=1 opts in. */
 export function scheduleYieldCorrNightly(): void {
   if (process.env.NODE_ENV !== "production" && process.env.YC_NIGHTLY !== "1") return;
-  if (!fs.existsSync(DATA_PATH)) setTimeout(() => { buildYieldCorrData(); }, 60 * 1000);
+  // Rebuild on boot when the file is missing OR was built for a different ticker
+  // list (e.g. a universe change like AVB/EQR → VMRK), instead of waiting a day.
+  let stale = !fs.existsSync(DATA_PATH);
+  if (!stale) {
+    try {
+      const built: string[] = JSON.parse(fs.readFileSync(DATA_PATH, "utf8"))?.tickers ?? [];
+      stale = built.length !== YC_TICKERS.length || YC_TICKERS.some((t) => !built.includes(t));
+      if (stale) console.log("[yc] ticker list changed since last build — rebuilding on boot");
+    } catch { stale = true; }
+  }
+  if (stale) setTimeout(() => { buildYieldCorrData(); }, 60 * 1000);
   const msUntilNext = () => {
     const now = new Date();
     const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 30));

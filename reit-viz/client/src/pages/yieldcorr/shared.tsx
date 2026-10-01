@@ -65,7 +65,7 @@ export function downsample<T>(rows: T[], max = 1000): T[] {
 
 // ── Sector groups for the ticker picker (the original UI's grouping) ──
 export const SECTOR_GROUPS: Record<string, string[]> = {
-  Apartments: ["AVB", "CPT", "EQR", "ESS", "IRT", "MAA", "UDR"], "Single-Family Rental": ["AMH", "INVH"],
+  Apartments: ["CPT", "ESS", "IRT", "MAA", "UDR", "VMRK"], "Single-Family Rental": ["AMH", "INVH"],
   "Manufactured Housing": ["ELS", "SUI"], "Data Centers": ["DLR", "EQIX"],
   Healthcare: ["AHR", "DOC", "HR", "VTR", "WELL", "OHI", "SBRA", "MPT", "NHI", "CTRE"], "Life Science": ["ARE"],
   Hotels: ["APLE", "DRH", "HST", "PEB", "PK", "RHP"], Industrial: ["COLD", "EGP", "FR", "LINE", "LXP", "PLD", "REXR", "STAG", "TRNO"],
