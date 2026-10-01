@@ -543,11 +543,11 @@ export default function WallPage() {
   // every window); Pattern Recognition settings are per pane slot in this
   // browser (the same `wall:<slot>` keys the Indicators panel edits).
   const [patternSlot1] = usePatternSettings("wall:1");
-  const overlays = { trendlines: !!wall?.template.indicators?.autoTrendlines, patterns: patternSlot1.enabled };
-  const setOverlays = (next: { trendlines: boolean; patterns: boolean }) => {
+  const overlays = { trendlines: !!wall?.template.indicators?.autoTrendlines, levels: !!wall?.template.indicators?.srLevels, patterns: patternSlot1.enabled };
+  const setOverlays = (next: { trendlines: boolean; levels: boolean; patterns: boolean }) => {
     if (!wall) return;
-    if (next.trendlines !== overlays.trendlines) {
-      const flip = (ind?: ActiveIndicators): ActiveIndicators => ({ ...(ind ?? {}), autoTrendlines: next.trendlines || undefined });
+    if (next.trendlines !== overlays.trendlines || next.levels !== overlays.levels) {
+      const flip = (ind?: ActiveIndicators): ActiveIndicators => ({ ...(ind ?? {}), autoTrendlines: next.trendlines || undefined, srLevels: next.levels || undefined });
       const tileOverrides = wall.tileOverrides
         ? Object.fromEntries(Object.entries(wall.tileOverrides).map(([tk, o]) => [tk, o.indicators ? { ...o, indicators: flip(o.indicators) } : o]))
         : undefined;

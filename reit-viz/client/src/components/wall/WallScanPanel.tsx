@@ -23,8 +23,8 @@ export interface WallScanPanelProps {
   onHits: (hits: WallScanHit[] | null) => void;
   filterActive: boolean;
   onFilter: (tickers: string[] | null) => void;
-  overlays: { trendlines: boolean; patterns: boolean };
-  onOverlays: (next: { trendlines: boolean; patterns: boolean }) => void;
+  overlays: { trendlines: boolean; levels: boolean; patterns: boolean };
+  onOverlays: (next: { trendlines: boolean; levels: boolean; patterns: boolean }) => void;
   onClose: () => void;
 }
 
@@ -153,6 +153,7 @@ export default function WallScanPanel(p: WallScanPanelProps) {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-border/30 text-[11px]">
           <span className="text-muted-foreground">draw on tiles</span>
           <label className="flex items-center gap-1" title="Auto support/resistance trendlines on every tile (wall setting)"><input type="checkbox" checked={p.overlays.trendlines} onChange={(e) => p.onOverlays({ ...p.overlays, trendlines: e.target.checked })} data-testid="wall-scan-draw-trendlines" /> trendlines</label>
+          <label className="flex items-center gap-1" title="Key support/resistance levels on every tile (wall setting; 2 S + 2 R near price in Main-lines mode)"><input type="checkbox" checked={p.overlays.levels} onChange={(e) => p.onOverlays({ ...p.overlays, levels: e.target.checked })} data-testid="wall-scan-draw-levels" /> S/R levels</label>
           <label className="flex items-center gap-1" title="Pattern Recognition overlays on every tile (this browser)"><input type="checkbox" checked={p.overlays.patterns} onChange={(e) => p.onOverlays({ ...p.overlays, patterns: e.target.checked })} data-testid="wall-scan-draw-patterns" /> patterns</label>
         </div>
       </div>

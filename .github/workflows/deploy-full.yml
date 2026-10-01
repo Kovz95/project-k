@@ -36,6 +36,9 @@ concurrency:
 jobs:
   deploy-full:
     runs-on: ubuntu-latest
+    # A normal deploy takes ~4 min. Without a cap a hung step (2026-10-01: the
+    # runner's apt-get hung silently) holds the deploy group for GitHub's 6h default.
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: reit-viz
@@ -84,8 +87,10 @@ jobs:
           if [ -z "$SSHPASS" ]; then
             echo "::error::VULTR_SSH_PASSWORD secret is not set."; exit 1
           fi
-          sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
-          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=15 -o ServerAliveCountMax=8"
+          echo "Installing sshpass…"
+          timeout 300 bash -c 'sudo apt-get update -qq && sudo apt-get install -y -qq sshpass'             || { echo "::error::sshpass install timed out/failed (apt mirror?) — re-run the deploy."; exit 1; }
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=8"
+          echo "Uploading release…"
           sshpass -e scp $SSHOPTS /tmp/reit-viz-full.tar.gz "$VUSER@$VHOST:/tmp/"
           sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "VDIR='$VDIR' APP='$PM2_APP' bash -s" <<'REMOTE'
             set -euo pipefail

@@ -95,6 +95,8 @@ interface CrossResult {
   target?: number | null;
   level?: any;
   trendline?: any;
+  /** Detected chart pattern (pattern rows) — its boundary lines go to Charts. */
+  pattern?: any;
   pairA?: string;
   pairB?: string;
 }
@@ -1163,7 +1165,7 @@ export default function LevelsAndTrendlines() {
             const neck = (trigger.level ?? pattern.neckline) as number;
             if (!Number.isFinite(neck)) continue;
             if (pattern.confidence < minScore) continue;
-            crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "pattern", subtype: pattern.label, status: "broke", direction: trigger.direction, candlesAgo: barCount - t, crossDate: dates[t], closeAtCross: closes[t], levelValueAtCross: neck, distancePct: (currentPrice - neck) / neck, score: pattern.confidence, volRatio: volumeRatioAt(volumes, t), target: pattern.target ?? null, scoreNote: `score = pattern confidence; level @ cross = trigger (neckline/boundary)${pattern.target != null ? `; measured-move target ${pattern.target.toFixed(2)}` : ""}`, pairA: item.pairA, pairB: item.pairB });
+            crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "pattern", subtype: pattern.label, status: "broke", pattern, direction: trigger.direction, candlesAgo: barCount - t, crossDate: dates[t], closeAtCross: closes[t], levelValueAtCross: neck, distancePct: (currentPrice - neck) / neck, score: pattern.confidence, volRatio: volumeRatioAt(volumes, t), target: pattern.target ?? null, scoreNote: `score = pattern confidence; level @ cross = trigger (neckline/boundary)${pattern.target != null ? `; measured-move target ${pattern.target.toFixed(2)}` : ""}`, pairA: item.pairA, pairB: item.pairB });
           }
         }
 
@@ -1176,7 +1178,7 @@ export default function LevelsAndTrendlines() {
             const k = `${p.key}|${tr.idx}`; if (seen.has(k)) continue; seen.add(k);
             const lvl = (tr.level ?? p.neckline) as number;
             if (!Number.isFinite(lvl) || p.confidence < minScore) continue;
-            crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "pattern", subtype: p.label, status: "failed", direction: tr.direction, candlesAgo: barCount - tr.idx, crossDate: dates[tr.idx], closeAtCross: closes[tr.idx], levelValueAtCross: lvl, distancePct: (currentPrice - lvl) / lvl, score: p.confidence, volRatio: volumeRatioAt(volumes, tr.idx), target: p.target ?? null, scoreNote: "failed = closed through the pattern's opposite boundary (against its expected direction)", pairA: item.pairA, pairB: item.pairB });
+            crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "pattern", subtype: p.label, status: "failed", pattern: p, direction: tr.direction, candlesAgo: barCount - tr.idx, crossDate: dates[tr.idx], closeAtCross: closes[tr.idx], levelValueAtCross: lvl, distancePct: (currentPrice - lvl) / lvl, score: p.confidence, volRatio: volumeRatioAt(volumes, tr.idx), target: p.target ?? null, scoreNote: "failed = closed through the pattern's opposite boundary (against its expected direction)", pairA: item.pairA, pairB: item.pairB });
           }
         }
 
@@ -1209,7 +1211,7 @@ export default function LevelsAndTrendlines() {
               const f = p.direction < 0 ? b.lower : b.upper;
               const trig = f ? f(barCount - 1) : (p.neckline as number);
               if (!Number.isFinite(trig)) continue;
-              push({ kind: "pattern", subtype: p.label, status: "forming", direction: p.direction > 0 ? "up" : p.direction < 0 ? "down" : "none", levelValueAtCross: trig, distancePct: (currentPrice - trig) / trig, score: p.confidence, target: p.target ?? null, scoreNote: `forming — Level = breakout line today${p.target != null ? `; target ${p.target.toFixed(2)}` : ""}; Direction = expected` });
+              push({ kind: "pattern", subtype: p.label, status: "forming", pattern: p, direction: p.direction > 0 ? "up" : p.direction < 0 ? "down" : "none", levelValueAtCross: trig, distancePct: (currentPrice - trig) / trig, score: p.confidence, target: p.target ?? null, scoreNote: `forming — Level = breakout line today${p.target != null ? `; target ${p.target.toFixed(2)}` : ""}; Direction = expected` });
             }
           }
         }
@@ -1307,6 +1309,44 @@ export default function LevelsAndTrendlines() {
     } catch (err) { console.error("[LevelsAndTrendlines] send lines failed", err); }
   }, [futureBars]);
 
+  // ── Send a chart pattern to Charts: its breakout line + its failure line as
+  // trendline seeds (upper / lower boundary over the pattern's span, extended
+  // `futureBars` like any sent line). Prices are rescaled adj→raw by the
+  // raw/adj close ratio at each anchor (pattern lines aren't pivot closes).
+  const sendPatternToCharts = useCallback((det: DetectorResult, pattern: any) => {
+    try {
+      const isPair = !!(det.pairA && det.pairB);
+      const primary = isPair && det.pairA ? det.pairA.toUpperCase() : det.ticker.toUpperCase();
+      const { dates, closes, rawCloses } = det.bars;
+      const ratio = (i: number) => (Array.isArray(rawCloses) && rawCloses.length === closes.length && closes[i] > 0 && rawCloses[i] > 0 ? rawCloses[i] / closes[i] : 1);
+      const { upper, lower } = patternBounds(pattern);
+      const i1 = Math.max(0, pattern.startIdx), i2 = Math.min(dates.length - 1, Math.max(pattern.endIdx, i1 + 1));
+      const mk = (f: ((i: number) => number) | null, kind: "resistance" | "support") => {
+        if (!f) return null;
+        const p1 = f(i1) * ratio(i1), p2 = f(i2) * ratio(i2);
+        if (!Number.isFinite(p1) || !Number.isFinite(p2)) return null;
+        return { kind, date1: dates[i1], price1: p1, date2: dates[i2], price2: p2, slope: (p2 - p1) / (i2 - i1), slopePctPerYear: 0, broken: false, compositeScore: pattern.confidence ?? 0, futureBars, createdAt: Date.now(), metric: det.metric, label: pattern.label };
+      };
+      const payload = [mk(upper, "resistance"), mk(lower, "support")].filter(Boolean);
+      if (!payload.length) return;
+      for (const key of ["reit-viz-trendline-seeds-v1", "reit-viz-trendline-persistent-v1"]) {
+        const raw = localStorage.getItem(key);
+        let store: Record<string, any[]> = {};
+        try { store = raw ? JSON.parse(raw) : {}; } catch { store = {}; }
+        const existing = Array.isArray(store[primary]) ? store[primary] : [];
+        existing.push(...payload);
+        store[primary] = existing;
+        localStorage.setItem(key, JSON.stringify(store));
+      }
+      const toast = document.createElement("div");
+      toast.textContent = `Sent ${pattern.label} lines for ${primary} → Charts`;
+      toast.className = "fixed top-4 right-4 z-50 px-3 py-2 rounded bg-cyan-500/20 text-cyan-300 text-xs font-mono border border-cyan-500/40 shadow-lg";
+      document.body.appendChild(toast);
+      setTimeout(() => toast.remove(), 2500);
+      if (isPair && det.pairA && det.pairB) navigateToPairs(det.pairA.toUpperCase(), det.pairB.toUpperCase()); else navigateToTicker(primary);
+    } catch (err) { console.error("[LevelsAndTrendlines] send pattern failed", err); }
+  }, [futureBars]);
+
   // ── Send a crossing row to Charts ──
   const handleSendCross = useCallback((row: CrossResult) => {
     if (row.kind === "level" && row.level) sendLevelsToCharts(row.ticker, [row.level], row.pairA, row.pairB);
@@ -1314,11 +1354,13 @@ export default function LevelsAndTrendlines() {
       const det = detResults.find((d) => d.ticker === row.ticker);
       if (det) sendLinesToCharts(det, [row.trendline]);
       else sendLevelsToCharts(row.ticker, [], row.pairA, row.pairB); // fallback: nav only
+    } else if (row.kind === "pattern" && row.pattern && detResults.some((d) => d.ticker === row.ticker)) {
+      sendPatternToCharts(detResults.find((d) => d.ticker === row.ticker)!, row.pattern);
     } else if (row.kind === "breakout" || row.kind === "pattern") {
       // Send the broken level (prior N-bar extreme / Bollinger band) as a horizontal overlay.
       sendLevelsToCharts(row.ticker, [{ type: "horizontal", price: row.levelValueAtCross, touchCount: 0, bounceReverseRate: 0, holdRate: 0, compositeScore: row.score }], row.pairA, row.pairB);
     }
-  }, [detResults, sendLevelsToCharts, sendLinesToCharts]);
+  }, [detResults, sendLevelsToCharts, sendLinesToCharts, sendPatternToCharts]);
 
   // ── Sorted detector rows (outer table) ──
   const sortedDetResults = useMemo(() => {
