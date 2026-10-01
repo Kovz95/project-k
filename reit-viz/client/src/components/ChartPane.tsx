@@ -2111,8 +2111,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     if (pb.length) {
       const pc = pb.map((b) => b.close);
       for (const { pattern, trigger } of selectKeyPatterns(patternResults.patterns, pc, { max: 99 })) {
-        if (trigger.status !== "triggered" || trigger.idx == null || trigger.idx < pc.length - lb) continue;
-        out.push({ time: pb[trigger.idx].time, value: pc[trigger.idx], up: trigger.direction === "up", text: `${pattern.label} breakout` });
+        if (trigger.status === "forming" || trigger.idx == null || trigger.idx < pc.length - lb) continue;
+        out.push({ time: pb[trigger.idx].time, value: pc[trigger.idx], up: trigger.direction === "up", text: `${pattern.label} ${trigger.status === "failed" ? "failed" : "breakout"}` });
       }
     }
     return out.sort((a, b) => a.time.localeCompare(b.time));

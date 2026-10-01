@@ -191,4 +191,5 @@ Each phase: tsc, local browser checks (Vite :5199), commit, push, deploy, **prod
 | P2 | ☑ Charts "Main lines only" (default ON) + S/R side colours + break markers |
 | P3 | ☑ Levels screener: chart-pattern breakouts + top-3 default (4e300cb); Universal Screener: tech.trendline_break / tech.sr_break / tech.pattern_breakout, walk-forward (no lookahead, unit-tested); Charts "Scan all stocks for breaks" link |
 | P4 | deferred |
+| P6 | ☑ One screen for current AND broken: Levels screener Status column (Broke / Intact / Forming / Failed, "Include current" toggle); per-family pattern boundaries (sloped triangle/wedge/flag lines, neckline vs extremes for reversals, rim vs cup low) — neutral patterns break either way, recent consolidation breakouts no longer hidden; all 18 patterns verified (17 in live data + synthetic asc/desc triangle & rectangle); Charts marks failed patterns |
 | P5 | ☑ Breaks need a close ≥ 0.5% beyond the line with hysteresis (no whipsaw; Levels screener "Break ≥ %" setting); Chart Walls scan on the shared module (pattern breakouts/forming, key-trendline breaks, new S/R-break kind, 20-bar default) |

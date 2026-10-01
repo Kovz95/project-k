@@ -43,7 +43,7 @@ import { renderBandIndicators } from "@/lib/bandIndicators";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { TrendingUp } from "lucide-react";
 import { detectChartPatterns } from "@/lib/detectChartPatterns";
-import { patternBreakouts, KEY_DEFAULTS, lastCross } from "@/lib/keyTechnicals";
+import { patternBreakouts, KEY_DEFAULTS, lastCross, selectKeyLevels, selectKeyPatterns, patternBounds, patternTrigger } from "@/lib/keyTechnicals";
 import {
   createChart,
   CandlestickSeries,
@@ -74,8 +74,14 @@ interface CrossResult {
   currentPrice: number;
   kind: "level" | "trendline" | "breakout" | "pattern";
   subtype: string;
-  direction: "up" | "down";
-  candlesAgo: number;
+  /** broke = price closed through it within the lookback; intact = key level/line
+   *  still holding; forming = key pattern not yet broken; failed = pattern broke
+   *  the wrong way. */
+  status: "broke" | "intact" | "forming" | "failed";
+  /** Break direction; for forming patterns the EXPECTED direction; "none" = n/a. */
+  direction: "up" | "down" | "none";
+  /** null for intact / forming rows (no break yet). */
+  candlesAgo: number | null;
   crossDate: string;
   closeAtCross: number;
   levelValueAtCross: number;
@@ -157,9 +163,11 @@ const TL_COLUMNS: FilterColumn<LineRow>[] = [
   { key: "broken", type: "bool", label: "Broken", get: (r) => !!r.line.broken },
   { key: "score", type: "num", label: "Score", get: (r) => r.line.compositeScore * 100 },
 ];
+const STATUS_LABEL: Record<CrossResult["status"], string> = { broke: "Broke", intact: "Intact", forming: "Forming", failed: "Failed" };
 const CROSS_COLUMNS: FilterColumn<CrossResult>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
   { key: "kind", type: "text", label: "Kind", get: (r) => r.subtype },
+  { key: "status", type: "cat", label: "Status", get: (r) => STATUS_LABEL[r.status] },
   { key: "direction", type: "cat", label: "Direction", get: (r) => r.direction },
   { key: "candlesAgo", type: "num", label: "Candles ago", get: (r) => r.candlesAgo },
   { key: "crossDate", type: "date", label: "Cross date", get: (r) => r.crossDate },
@@ -569,6 +577,9 @@ export default function LevelsAndTrendlines() {
   // A break needs a close at least this % beyond the line (and price must clear the
   // line by the same margin before it can break back) — no whipsaw "breaks".
   const [breakPctUi, setBreakPctUi] = useState(KEY_DEFAULTS.breakPct * 100);
+  // Also list what's still in play: key S/R levels + trendlines that haven't
+  // broken, key patterns still forming, and patterns that failed.
+  const [includeCurrent, setIncludeCurrent] = useState(true);
   const [minScore, setMinScore] = useState(0);
   const [minVolX, setMinVolX] = useState(0);
   // Main lines only (approved budget: top 3 per kind) — minor lines flood the screener.
@@ -662,12 +673,12 @@ export default function LevelsAndTrendlines() {
   const exportScreenerCsv = useCallback((rows: CrossResult[]) => {
     if (rows.length === 0) return;
     const headers = [
-      "ticker", "kind", "subtype", "direction", "candles_ago", "cross_date",
+      "ticker", "kind", "subtype", "status", "direction", "candles_ago", "cross_date",
       "close_at_cross", "level_at_cross", "current_price", "distance_pct", "vol_ratio", "score",
     ];
     const dataRows = rows.map((r) => [
-      r.ticker, r.kind, `"${r.subtype.replace(/"/g, '""')}"`, r.direction, r.candlesAgo, r.crossDate,
-      r.closeAtCross, r.levelValueAtCross, r.currentPrice, r.distancePct, r.volRatio ?? "", r.score,
+      r.ticker, r.kind, `"${r.subtype.replace(/"/g, '""')}"`, r.status, r.direction, r.candlesAgo ?? "", r.crossDate,
+      Number.isFinite(r.closeAtCross) ? r.closeAtCross : "", r.levelValueAtCross, r.currentPrice, r.distancePct, r.volRatio ?? "", r.score,
     ]);
     const csv = [headers.join(","), ...dataRows.map((r) => r.join(","))].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
@@ -715,7 +726,7 @@ export default function LevelsAndTrendlines() {
   // Crossing-screener table sort (header-click; "" keeps candles-ago-then-score order).
   const sort = useTableSort<CrossResult>("", "desc", "desc", "levels-crossings");
   const volFilteredResults = useMemo(
-    () => (minVolX > 0 ? results.filter((r) => r.volRatio != null && r.volRatio >= minVolX) : results),
+    () => (minVolX > 0 ? results.filter((r) => r.candlesAgo == null || (r.volRatio != null && r.volRatio >= minVolX)) : results),
     [results, minVolX]
   );
   const cfCross = useColumnFilters(CROSS_COLUMNS, { persistKey: "levels-cross" });
@@ -727,6 +738,7 @@ export default function LevelsAndTrendlines() {
     switch (key) {
       case "ticker": return row.ticker;
       case "kind": return row.subtype;
+      case "status": return row.status;
       case "direction": return row.direction;
       case "candlesAgo": return row.candlesAgo;
       case "crossDate": return row.crossDate;
@@ -818,7 +830,7 @@ export default function LevelsAndTrendlines() {
         pcClassSearch, pcManualTickersSer: Array.from(pcManualTickers), pcSource,
         datePreset, dateRange, timeframe,
         scanHorizontal, scanMA, scanFib, scanTrendlines,
-        scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, minVolX,
+        scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, minVolX,
         lookback, minScore, topN, futureBars,
         srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList,
         tlMethod, tlTolerancePct, tlBreakTolerancePct, tlMinTouchCount, tlMinSpanBars, tlMaxAnchorGapBars, tlPivotLR, tlUseAtr, tlAtrMultiplier, tlRansacIters, tlRansacMinInliers, tlFilterBroken,
@@ -869,6 +881,7 @@ export default function LevelsAndTrendlines() {
     if (typeof state.scanPatterns === "boolean") setScanPatterns(state.scanPatterns);
     if (typeof state.patternSens === "number") setPatternSens(state.patternSens);
     if (typeof state.breakPctUi === "number") setBreakPctUi(state.breakPctUi);
+    if (typeof state.includeCurrent === "boolean") setIncludeCurrent(state.includeCurrent);
     if (typeof state.minVolX === "number") setMinVolX(state.minVolX);
     if (typeof state.lookback === "number") setLookback(state.lookback);
     if (typeof state.minScore === "number") setMinScore(state.minScore);
@@ -1051,7 +1064,7 @@ export default function LevelsAndTrendlines() {
             if (x) {
               const idxCurr = x.idx;
               const vc = series[idxCurr] as number;
-              crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "level", subtype: getLevelLabel(level), direction: x.direction, candlesAgo: barCount - idxCurr, crossDate: dates[idxCurr], closeAtCross: closes[idxCurr], levelValueAtCross: vc, distancePct: (currentPrice - currentVal) / currentVal, score: level.compositeScore, volRatio: volumeRatioAt(volumes, idxCurr), level, pairA: item.pairA, pairB: item.pairB });
+              crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "level", subtype: getLevelLabel(level), status: "broke", direction: x.direction, candlesAgo: barCount - idxCurr, crossDate: dates[idxCurr], closeAtCross: closes[idxCurr], levelValueAtCross: vc, distancePct: (currentPrice - currentVal) / currentVal, score: level.compositeScore, volRatio: volumeRatioAt(volumes, idxCurr), level, pairA: item.pairA, pairB: item.pairB });
             }
           }
         }
@@ -1069,7 +1082,7 @@ export default function LevelsAndTrendlines() {
             if (x) {
               const idxCurr = x.idx;
               const vc = getTrendlineValue(tl, idxCurr);
-              crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "trendline", subtype: `Trendline (${tl.kind})`, direction: x.direction, candlesAgo: barCount - idxCurr, crossDate: dates[idxCurr], closeAtCross: closes[idxCurr], levelValueAtCross: vc, distancePct: (currentPrice - currentTlVal) / currentTlVal, score: tl.compositeScore, volRatio: volumeRatioAt(volumes, idxCurr), trendline: tl, pairA: item.pairA, pairB: item.pairB });
+              crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "trendline", subtype: `Trendline (${tl.kind})`, status: "broke", direction: x.direction, candlesAgo: barCount - idxCurr, crossDate: dates[idxCurr], closeAtCross: closes[idxCurr], levelValueAtCross: vc, distancePct: (currentPrice - currentTlVal) / currentTlVal, score: tl.compositeScore, volRatio: volumeRatioAt(volumes, idxCurr), trendline: tl, pairA: item.pairA, pairB: item.pairB });
             }
           }
         }
@@ -1095,7 +1108,7 @@ export default function LevelsAndTrendlines() {
               const vr = volumeRatioAt(volumes, t);
               const score = Math.min(1, Math.abs(distPct) * 10 + (vr != null && vr >= 2 ? 0.2 : 0));
               if (score < minScore) break;
-              crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "breakout", subtype: dir === "up" ? `New ${label} High` : `New ${label} Low`, direction: dir, candlesAgo: lb + 1, crossDate: dates[t], closeAtCross: closes[t], levelValueAtCross: levelVal, distancePct: distPct, score, volRatio: vr, scoreNote: "score = min(1, |break distance| × 10 + 0.2 volume-surge bonus when Vol× ≥ 2)", pairA: item.pairA, pairB: item.pairB });
+              crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "breakout", subtype: dir === "up" ? `New ${label} High` : `New ${label} Low`, status: "broke", direction: dir, candlesAgo: lb + 1, crossDate: dates[t], closeAtCross: closes[t], levelValueAtCross: levelVal, distancePct: distPct, score, volRatio: vr, scoreNote: "score = min(1, |break distance| × 10 + 0.2 volume-surge bonus when Vol× ≥ 2)", pairA: item.pairA, pairB: item.pairB });
               break; // most recent breakout per N
             }
           }
@@ -1134,21 +1147,70 @@ export default function LevelsAndTrendlines() {
             const tightBonus = Math.max(0, 1 - minPct / 100) * 0.5;
             const score = Math.min(1, tightBonus + Math.abs(distPct) * 10);
             if (score < minScore) break;
-            crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "breakout", subtype: "Squeeze Breakout", direction: dir, candlesAgo: lb + 1, crossDate: dates[t], closeAtCross: closes[t], levelValueAtCross: band, distancePct: distPct, score, volRatio: vr, scoreNote: `score = min(1, tightness × 0.5 + |band-break distance| × 10); tightest bandwidth pctile in prior 10 bars = ${minPct.toFixed(0)}`, pairA: item.pairA, pairB: item.pairB });
+            crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "breakout", subtype: "Squeeze Breakout", status: "broke", direction: dir, candlesAgo: lb + 1, crossDate: dates[t], closeAtCross: closes[t], levelValueAtCross: band, distancePct: distPct, score, volRatio: vr, scoreNote: `score = min(1, tightness × 0.5 + |band-break distance| × 10); tightest bandwidth pctile in prior 10 bars = ${minPct.toFixed(0)}`, pairA: item.pairA, pairB: item.pairB });
             break; // most recent squeeze breakout
           }
         }
 
         // Chart-pattern breakouts (all 18 patterns, Charts' detector + sensitivity)
+        let detected: ReturnType<typeof detectChartPatterns> = [];
         if (scanPatterns && barCount >= 40) {
           const ohlc = closes.map((c, t) => ({ time: dates[t], open: c, high: highs?.[t] ?? c, low: lows?.[t] ?? c, close: c }));
-          const detected = detectChartPatterns(ohlc as any, { sensitivity: patternSens, lookbackBars: 0, maxPatterns: 0 });
+          detected = detectChartPatterns(ohlc as any, { sensitivity: patternSens, lookbackBars: 0, maxPatterns: 0 });
           for (const { pattern, trigger } of patternBreakouts(detected, closes, effectiveLookback, breakPctUi / 100)) {
-            if (trigger.idx == null || trigger.direction == null || !Number.isFinite(pattern.neckline as number)) continue;
+            if (trigger.idx == null || trigger.direction == null) continue;
             const t = trigger.idx;
-            const neck = pattern.neckline as number;
+            const neck = (trigger.level ?? pattern.neckline) as number;
+            if (!Number.isFinite(neck)) continue;
             if (pattern.confidence < minScore) continue;
-            crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "pattern", subtype: pattern.label, direction: trigger.direction, candlesAgo: barCount - t, crossDate: dates[t], closeAtCross: closes[t], levelValueAtCross: neck, distancePct: (currentPrice - neck) / neck, score: pattern.confidence, volRatio: volumeRatioAt(volumes, t), target: pattern.target ?? null, scoreNote: `score = pattern confidence; level @ cross = trigger (neckline/boundary)${pattern.target != null ? `; measured-move target ${pattern.target.toFixed(2)}` : ""}`, pairA: item.pairA, pairB: item.pairB });
+            crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "pattern", subtype: pattern.label, status: "broke", direction: trigger.direction, candlesAgo: barCount - t, crossDate: dates[t], closeAtCross: closes[t], levelValueAtCross: neck, distancePct: (currentPrice - neck) / neck, score: pattern.confidence, volRatio: volumeRatioAt(volumes, t), target: pattern.target ?? null, scoreNote: `score = pattern confidence; level @ cross = trigger (neckline/boundary)${pattern.target != null ? `; measured-move target ${pattern.target.toFixed(2)}` : ""}`, pairA: item.pairA, pairB: item.pairB });
+          }
+        }
+
+        // Patterns that broke the WRONG way within the lookback (failed).
+        if (scanPatterns && includeCurrent) {
+          const seen = new Set<string>();
+          for (const p of detected) {
+            const tr = patternTrigger(p, closes, breakPctUi / 100);
+            if (tr.status !== "failed" || tr.idx == null || tr.direction == null || tr.idx < barCount - effectiveLookback) continue;
+            const k = `${p.key}|${tr.idx}`; if (seen.has(k)) continue; seen.add(k);
+            const lvl = (tr.level ?? p.neckline) as number;
+            if (!Number.isFinite(lvl) || p.confidence < minScore) continue;
+            crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "pattern", subtype: p.label, status: "failed", direction: tr.direction, candlesAgo: barCount - tr.idx, crossDate: dates[tr.idx], closeAtCross: closes[tr.idx], levelValueAtCross: lvl, distancePct: (currentPrice - lvl) / lvl, score: p.confidence, volRatio: volumeRatioAt(volumes, tr.idx), target: p.target ?? null, scoreNote: "failed = closed through the pattern's opposite boundary (against its expected direction)", pairA: item.pairA, pairB: item.pairB });
+          }
+        }
+
+        // What's still in play (key items only — same budget as Charts' Main lines).
+        if (includeCurrent) {
+          const brokeRefs = new Set<any>(crossRows.filter((r) => r.ticker === item.ticker).map((r) => r.level ?? r.trendline).filter(Boolean));
+          const push = (r: Omit<CrossResult, "ticker" | "name" | "currentPrice" | "candlesAgo" | "crossDate" | "closeAtCross" | "volRatio" | "pairA" | "pairB">) =>
+            crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, candlesAgo: null, crossDate: "", closeAtCross: NaN, volRatio: null, pairA: item.pairA, pairB: item.pairB, ...r });
+          if (scanHorizontal && srLevels.length) {
+            const k = selectKeyLevels(srLevels.filter((l: any) => l.type === "horizontal"), currentPrice);
+            for (const [side, arr] of [["support", k.support], ["resistance", k.resistance]] as const) {
+              for (const lv of arr as any[]) {
+                if (brokeRefs.has(lv)) continue;
+                push({ kind: "level", subtype: `Horizontal ${side}`, status: "intact", direction: "none", levelValueAtCross: lv.price, distancePct: (currentPrice - lv.price) / lv.price, score: lv.compositeScore, scoreNote: "intact key level (2 support + 2 resistance within 15% of price); Level = the level now", level: lv });
+              }
+            }
+          }
+          if (scanTrendlines) {
+            for (const tl of topLines) {
+              if (brokeRefs.has(tl) || tl.broken) continue;
+              const v = getTrendlineValue(tl, barCount - 1);
+              if (!Number.isFinite(v) || tl.compositeScore < minScore) continue;
+              push({ kind: "trendline", subtype: `Trendline (${tl.kind})`, status: "intact", direction: "none", levelValueAtCross: v, distancePct: (currentPrice - v) / v, score: tl.compositeScore, scoreNote: "intact key trendline; Level = the line's value today", trendline: tl });
+            }
+          }
+          if (scanPatterns && detected.length) {
+            for (const { pattern: p, trigger } of selectKeyPatterns(detected, closes, { lookbackBars: effectiveLookback })) {
+              if (trigger.status !== "forming" || p.confidence < minScore) continue;
+              const b = patternBounds(p);
+              const f = p.direction < 0 ? b.lower : b.upper;
+              const trig = f ? f(barCount - 1) : (p.neckline as number);
+              if (!Number.isFinite(trig)) continue;
+              push({ kind: "pattern", subtype: p.label, status: "forming", direction: p.direction > 0 ? "up" : p.direction < 0 ? "down" : "none", levelValueAtCross: trig, distancePct: (currentPrice - trig) / trig, score: p.confidence, target: p.target ?? null, scoreNote: `forming — Level = breakout line today${p.target != null ? `; target ${p.target.toFixed(2)}` : ""}; Direction = expected` });
+            }
           }
         }
 
@@ -1160,7 +1222,12 @@ export default function LevelsAndTrendlines() {
       if (i % 5 === 4) await new Promise((res) => setTimeout(res, 0));
     }
 
-    crossRows.sort((a, b) => (a.candlesAgo !== b.candlesAgo ? a.candlesAgo - b.candlesAgo : b.score - a.score));
+    crossRows.sort((a, b) => {
+      const ca = a.candlesAgo ?? Infinity, cb = b.candlesAgo ?? Infinity;
+      if (ca !== cb) return ca - cb;
+      if (a.candlesAgo == null && b.candlesAgo == null) return Math.abs(a.distancePct) - Math.abs(b.distancePct);
+      return b.score - a.score;
+    });
     setResults(crossRows);
     setDetResults(detRows);
     setSkipped(resultSkipped);
@@ -1169,7 +1236,7 @@ export default function LevelsAndTrendlines() {
     setSelectedLevelIdxs(Object.fromEntries(detRows.map((r) => [r.ticker, new Set([0])])));
     setSelectedLineIdxs(Object.fromEntries(detRows.map((r) => [r.ticker, new Set([0])])));
     setRunning(false);
-  }, [anyDetector, anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, tickerList, lookback, dateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source, baskets]);
+  }, [anyDetector, anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, scanHorizontal, tickerList, lookback, dateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source, baskets]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   const handleStop = useCallback(() => { cancelRef.current = true; }, []);
@@ -1452,6 +1519,7 @@ export default function LevelsAndTrendlines() {
                 sens <input type="number" min={0} max={100} step={5} value={patternSens} onChange={(e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v >= 0 && v <= 100) setPatternSens(v); }} className="text-[10px] bg-background border border-border rounded px-1 py-0.5 w-12" data-testid="cs-pattern-sens" />
               </span>
             )}
+            <label className="flex items-center gap-1 text-[11px] ml-2 pl-2 border-l border-border" title="Also list what's still in play for each ticker: key horizontal S/R levels (2 support + 2 resistance near price) and key trendlines that haven't broken (Status = Intact, with distance), key chart patterns not yet broken (Forming, with distance to the breakout line), and patterns that broke the wrong way (Failed). Off = breaks only."><input type="checkbox" checked={includeCurrent} onChange={(e) => setIncludeCurrent(e.target.checked)} data-testid="cs-include-current" />Include current (intact / forming)</label>
             <span className="text-[10px] text-muted-foreground ml-1" data-testid="cs-detect-summary">
               {[scanHorizontal && "Horizontal", scanMA && "MA", scanFib && "Fib", scanTrendlines && "Trendlines", scanPatterns && "Patterns", scanDonchian && donchianNs.length > 0 && `Donchian ${donchianNs.join("/")}`, scanSqueeze && "Squeeze"].filter(Boolean).join(" · ") || <span className="text-amber-400">none selected</span>}
             </span>
@@ -1866,11 +1934,12 @@ export default function LevelsAndTrendlines() {
                           <tr>
                             <th className="text-left px-2 py-1 font-mono"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="ticker" rows={volFilteredResults} />} /></th>
                             <th className="text-left px-2 py-1 font-mono"><SortHeader label="Kind" columnKey="kind" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="kind" rows={volFilteredResults} />} /></th>
+                            <th className="text-left px-2 py-1 font-mono" title="Broke = closed through it within the lookback · Intact = key level/line still holding · Forming = key pattern not broken yet · Failed = pattern broke against its expected direction"><SortHeader label="Status" columnKey="status" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="status" rows={volFilteredResults} />} /></th>
                             <th className="text-left px-2 py-1 font-mono"><SortHeader label="Direction" columnKey="direction" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="direction" rows={volFilteredResults} />} /></th>
                             <th className="text-right px-2 py-1 font-mono"><SortHeader label="Candles ago" columnKey="candlesAgo" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="candlesAgo" rows={volFilteredResults} />} align="right" /></th>
                             <th className="text-left px-2 py-1 font-mono"><SortHeader label="Cross date" columnKey="crossDate" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="crossDate" rows={volFilteredResults} />} /></th>
                             <th className="text-right px-2 py-1 font-mono"><SortHeader label="Close @ cross" columnKey="closeAtCross" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="closeAtCross" rows={volFilteredResults} />} align="right" /></th>
-                            <th className="text-right px-2 py-1 font-mono"><SortHeader label="Level @ cross" columnKey="levelValueAtCross" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="levelValueAtCross" rows={volFilteredResults} />} align="right" /></th>
+                            <th className="text-right px-2 py-1 font-mono"><SortHeader label="Level" columnKey="levelValueAtCross" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="levelValueAtCross" rows={volFilteredResults} />} align="right" /></th>
                             <th className="text-right px-2 py-1 font-mono"><SortHeader label="Current" columnKey="currentPrice" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="currentPrice" rows={volFilteredResults} />} align="right" /></th>
                             <th className="text-right px-2 py-1 font-mono"><SortHeader label="Dist from level" columnKey="distancePct" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="distancePct" rows={volFilteredResults} />} align="right" /></th>
                             <th className="text-right px-2 py-1 font-mono" title="Cross-bar volume ÷ trailing 20-bar average volume. — when no volume data (e.g. pair ratios)."><SortHeader label="Vol×" columnKey="volRatio" sort={sort} filter={<ColumnFilterButton cf={cfCross} columnKey="volRatio" rows={volFilteredResults} />} align="right" /></th>
@@ -1880,18 +1949,23 @@ export default function LevelsAndTrendlines() {
                         </thead>
                         <tbody>
                           {rows.length === 0 && (
-                            <tr><td colSpan={12} className="px-2 py-2 text-muted-foreground" data-testid={`cs-cf-empty-${slug}`}>No rows match the column filters.</td></tr>
+                            <tr><td colSpan={13} className="px-2 py-2 text-muted-foreground" data-testid={`cs-cf-empty-${slug}`}>No rows match the column filters.</td></tr>
                           )}
                           {rows.map((row, idx) => (
                             <tr key={`${row.ticker}-${row.kind}-${idx}`} className="border-t border-border hover:bg-card/40" data-testid={`cs-row-${row.ticker}-${slug}-${idx}`}>
                               <td className="px-2 py-1 font-bold">{row.ticker}</td>
                               <td className="px-2 py-1">{row.subtype}</td>
-                              <td className="px-2 py-1">
-                                <span className={row.direction === "up" ? "text-emerald-400 font-bold" : "text-rose-400 font-bold"} title={row.direction === "up" ? "Close moved from below to above the level" : "Close moved from above to below the level"}>{row.direction === "up" ? "▲ up" : "▼ down"}</span>
+                              <td className="px-2 py-1" data-testid={`cs-status-${row.ticker}-${slug}-${idx}`}>
+                                <span className={row.status === "broke" ? "font-bold" : row.status === "failed" ? "text-amber-400" : "text-muted-foreground"}>{STATUS_LABEL[row.status]}</span>
                               </td>
-                              <td className="px-2 py-1 text-right">{row.candlesAgo}</td>
-                              <td className="px-2 py-1">{row.crossDate}</td>
-                              <td className="px-2 py-1 text-right">{row.closeAtCross.toFixed(2)}</td>
+                              <td className="px-2 py-1">
+                                {row.direction === "none"
+                                  ? <span className="text-muted-foreground">—</span>
+                                  : <span className={`${row.direction === "up" ? "text-emerald-400" : "text-rose-400"} ${row.status === "broke" || row.status === "failed" ? "font-bold" : ""}`} title={row.status === "forming" ? "Expected breakout direction" : row.direction === "up" ? "Close moved from below to above the level" : "Close moved from above to below the level"}>{row.direction === "up" ? "▲ up" : "▼ down"}</span>}
+                              </td>
+                              <td className="px-2 py-1 text-right">{row.candlesAgo ?? "—"}</td>
+                              <td className="px-2 py-1">{row.crossDate || "—"}</td>
+                              <td className="px-2 py-1 text-right">{Number.isFinite(row.closeAtCross) ? row.closeAtCross.toFixed(2) : "—"}</td>
                               <td className="px-2 py-1 text-right">{row.levelValueAtCross.toFixed(2)}</td>
                               <td className="px-2 py-1 text-right">{row.currentPrice.toFixed(2)}</td>
                               <td className="px-2 py-1 text-right">{(row.distancePct * 100).toFixed(2)}%</td>

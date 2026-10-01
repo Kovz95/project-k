@@ -75,6 +75,8 @@ export interface PatternTrigger {
   status: "forming" | "triggered" | "failed";
   idx: number | null;
   direction: BreakDir | null;
+  /** Boundary value at the break bar (the line/level price closed through). */
+  level?: number | null;
 }
 
 // ─── helpers ────────────────────────────────────────────────────────────────
@@ -174,21 +176,84 @@ export function selectKeyLevels(
   };
 }
 
+// Pattern families → which lines bound the pattern (see detectChartPatterns.ts).
+const CONSOLIDATION = new Set(["asc_triangle", "desc_triangle", "sym_triangle", "rising_wedge", "falling_wedge", "rectangle"]);
+const FLAGS = new Set(["bull_flag", "bear_flag", "bull_pennant", "bear_pennant"]);
+const REVERSALS = new Set(["double_top", "triple_top", "head_shoulders", "double_bottom", "triple_bottom", "inv_head_shoulders"]);
+const CUPS = new Set(["cup_handle", "inv_cup_handle"]);
+
+type Pt = { idx: number; price: number };
+/** Straight line through a polyline's first and last point, extended both ways. */
+const extend = (pts: Pt[] | undefined): ((i: number) => number) | null => {
+  if (!pts || pts.length < 2) return null;
+  const a = pts[0], b = pts[pts.length - 1];
+  if (b.idx === a.idx) return () => a.price;
+  const m = (b.price - a.price) / (b.idx - a.idx);
+  return (i) => a.price + m * (i - a.idx);
+};
+const flat = (v: number | undefined | null) => (v != null && Number.isFinite(v) ? () => v : null);
+
 /**
- * Has price closed through the pattern's trigger (neckline / boundary) since the
- * pattern formed? Directional patterns breaking the wrong way are "failed";
- * neutral patterns (direction 0) trigger either way.
+ * The pattern's upper / lower breakout boundaries, as functions of bar index:
+ *  - triangles, wedges, rectangles: the fitted top / bottom lines (extended with
+ *    their slope);
+ *  - flags & pennants: the flag's channel lines;
+ *  - double/triple tops, H&S (bearish): lower = neckline (sloped for H&S),
+ *    upper = the pattern's highs (a close above them = failed); mirrored for
+ *    bottoms / inverse H&S;
+ *  - cups: rim on the breakout side, the cup's extreme on the other.
+ * Accepts the engine's DetectedPattern or the Pattern Screener adapter shape
+ * (type/points instead of key/markers).
+ */
+export function patternBounds(p: any): { upper: ((i: number) => number) | null; lower: ((i: number) => number) | null } {
+  const key: string = p.key ?? p.type ?? "";
+  const lines: { points: Pt[] }[] = Array.isArray(p.lines) ? p.lines : [];
+  const marks: Pt[] = Array.isArray(p.markers) ? p.markers : Array.isArray(p.points) ? p.points.map((q: any) => ({ idx: q.idx, price: q.price ?? q.value })) : [];
+  const extremes = (lines[0]?.points ?? []).concat(marks).map((q) => q.price).filter(Number.isFinite);
+  const hi = extremes.length ? Math.max(...extremes) : null;
+  const lo = extremes.length ? Math.min(...extremes) : null;
+  if (CONSOLIDATION.has(key)) return { upper: extend(lines[0]?.points), lower: extend(lines[1]?.points) };
+  if (FLAGS.has(key)) return { upper: extend(lines[1]?.points), lower: extend(lines[2]?.points) };
+  if (REVERSALS.has(key)) {
+    const neck = extend(lines[1]?.points) ?? flat(p.neckline);
+    return p.direction < 0 ? { upper: flat(hi), lower: neck } : { upper: neck, lower: flat(lo) };
+  }
+  if (CUPS.has(key)) {
+    const rim = flat(p.neckline);
+    return p.direction > 0 ? { upper: rim, lower: flat(lo) } : { upper: flat(hi), lower: rim };
+  }
+  return { upper: flat(p.neckline), lower: flat(p.neckline) };
+}
+
+/**
+ * Has price broken out of the pattern since it formed? The first confirmed close
+ * through either boundary (after the pattern's end) resolves it: the expected
+ * side = "triggered", the other side = "failed"; neutral patterns (direction 0)
+ * trigger either way.
  */
 export function patternTrigger(p: DetectedPattern, closes: number[], breakPct: number = KEY_DEFAULTS.breakPct): PatternTrigger {
-  const neck = p.neckline;
-  if (neck == null || !Number.isFinite(neck)) return { status: "forming", idx: null, direction: null };
+  const { upper, lower } = patternBounds(p);
+  const last = closes.length - 1;
+  const from = Math.max(0, p.startIdx);
+  // Where a breakout may first count. Reversals/cups: after the pattern's last
+  // pivot (endIdx). Triangles/wedges/rectangles: the detector's endIdx is the end
+  // of its scan window (often the last bar, i.e. AFTER a recent breakout), so
+  // count any confirmed close through a boundary past the pattern's first half —
+  // inside the shape price stays between the lines by construction. Flags: from
+  // the start of the flag channel.
+  const key: string = (p as any).key ?? (p as any).type ?? "";
+  const anyLines = (p as any).lines as { points: Pt[] }[] | undefined;
+  const searchFrom = CONSOLIDATION.has(key)
+    ? from + Math.floor((p.endIdx - from) / 2)
+    : FLAGS.has(key) ? (anyLines?.[1]?.points?.[0]?.idx ?? p.endIdx) + 1
+    : p.endIdx;
+  const up = upper ? bandCrosses(closes, upper, from, last, breakPct).find((e) => e.idx >= searchFrom && e.direction === "up") : undefined;
+  const dn = lower ? bandCrosses(closes, lower, from, last, breakPct).find((e) => e.idx >= searchFrom && e.direction === "down") : undefined;
+  const first = up && dn ? (up.idx <= dn.idx ? up : dn) : up ?? dn;
+  if (!first) return { status: "forming", idx: null, direction: null, level: null };
+  const level = (first.direction === "up" ? upper : lower)!(first.idx);
   const want: BreakDir | null = p.direction > 0 ? "up" : p.direction < 0 ? "down" : null;
-  // Side is established inside the pattern; the first confirmed flip at/after its
-  // end resolves it.
-  const first = bandCrosses(closes, () => neck, p.startIdx, closes.length - 1, breakPct).find((e) => e.idx >= p.endIdx);
-  if (!first) return { status: "forming", idx: null, direction: null };
-  if (want == null || first.direction === want) return { status: "triggered", idx: first.idx, direction: first.direction };
-  return { status: "failed", idx: first.idx, direction: first.direction };
+  return { status: want == null || first.direction === want ? "triggered" : "failed", idx: first.idx, direction: first.direction, level };
 }
 
 /** Key patterns: recent (formed within patternMaxAgeBars), best confidence first. */
@@ -280,12 +345,9 @@ export function walkForwardBreaks(
         for (const p of detected) {
           if (lastLocal - p.endIdx > KEY_DEFAULTS.patternMaxAgeBars) continue;
           if (patternTrigger(p, sl.closes).status !== "forming") continue; // already resolved by t0
-          const neck = p.neckline;
-          if (neck == null || !Number.isFinite(neck)) continue;
-          const want: BreakDir | null = p.direction > 0 ? "up" : p.direction < 0 ? "down" : null;
-          // First confirmed flip after t0 resolves the pattern either way.
-          const e = bandCrosses(closes, () => neck, lo + p.startIdx, tEnd).find((x) => x.idx > t0);
-          if (e && (want == null || e.direction === want)) record(e.idx, e.direction);
+          // Resolve with data through tEnd only (pattern indices are slice-local).
+          const tr = patternTrigger(p, closes.slice(lo, tEnd + 1));
+          if (tr.status === "triggered" && tr.idx != null && tr.direction && lo + tr.idx > t0) record(lo + tr.idx, tr.direction);
         }
       }
     } catch { /* skip window */ }
@@ -374,7 +436,7 @@ export function computeKeyTechnicals(bars: KeyBars, opts: KeyTechnicalsOptions =
     patterns = selectKeyPatterns(detected, closes, { max: opts.maxPatterns, lookbackBars: lb });
     for (const { pattern, trigger } of patternBreakouts(detected, closes, lb)) {
       if (trigger.idx == null || trigger.direction == null) continue;
-      push({ kind: "pattern", direction: trigger.direction, idx: trigger.idx, label: pattern.label, lineValue: pattern.neckline as number, strength: clamp01(pattern.confidence), target: pattern.target ?? null, ref: pattern });
+      push({ kind: "pattern", direction: trigger.direction, idx: trigger.idx, label: pattern.label, lineValue: trigger.level ?? (pattern.neckline as number), strength: clamp01(pattern.confidence), target: pattern.target ?? null, ref: pattern });
     }
   }
 
