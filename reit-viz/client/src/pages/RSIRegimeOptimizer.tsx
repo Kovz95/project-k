@@ -62,6 +62,8 @@ import { Button } from "@/components/ui/button";
 import DateInput from "@/components/DateInput";
 import { Download, LineChart, Filter } from "lucide-react";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import * as React from "react";
 import "@/lib/harsi";
 import "@/lib/tva";
@@ -163,6 +165,48 @@ interface RsiTickerResult {
   currentSignal: string;
   currentRSI: number | null;
   priceContext: any;
+}
+
+// ── Column filters (header popovers) ──────────────────────────────────────────
+// Filter in DISPLAYED units: hit/avg fractions are shown ×100 as %; RSI is already 0–100.
+
+const pct100 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v * 100);
+
+/** Best config + its summary for a results row (same pick as the table cells). */
+function rsiRowBest(row: RsiTickerResult) {
+  const bestCfg = row.configs.reduce((a, b) => (a.bestScore > b.bestScore ? a : b), row.configs[0]);
+  const summary = (
+    bestCfg?.categories.find((c) => c.category === bestCfg.bestCategory) ??
+    bestCfg?.categories.reduce((a, b) => (a.composite.score > b.composite.score ? a : b), bestCfg.categories[0])
+  )?.summary;
+  return { bestCfg, summary };
+}
+
+function rsiResultColumns(returnMode: string): FilterColumn<RsiTickerResult>[] {
+  const hz = FORWARD_HORIZONS.filter((_, i) => i >= 2);
+  const sum = (r: RsiTickerResult) => rsiRowBest(r).summary ?? null;
+  return [
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+    { key: "rsi", type: "num", label: "RSI", get: (r) => r.currentRSI },
+    { key: "currentSignal", type: "cat", label: "Current Signal", get: (r) => r.currentSignal },
+    { key: "bestConfig", type: "text", label: "Best Config", get: (r) => rsiRowBest(r).bestCfg?.configLabel ?? null },
+    { key: "bestSignal", type: "cat", label: "Best Signal", get: (r) => r.bestCategory },
+    ...hz.map((h): FilterColumn<RsiTickerResult> => ({
+      key: `hit_${h.label}`, type: "num", label: `${returnMode === "band" ? "Band" : "Hit"} ${h.label} %`,
+      get: (r) => {
+        const s = sum(r);
+        if (!s) return null;
+        return pct100(returnMode === "band" ? (s as any).bandHitRate?.[h.label] ?? (s.hitRate as Record<string, number>)[h.label] : (s.hitRate as Record<string, number>)[h.label]);
+      },
+    })),
+    ...hz.map((h): FilterColumn<RsiTickerResult> => ({
+      key: `avg_${h.label}`, type: "num", label: `Avg ${h.label} %`, get: (r) => pct100((sum(r)?.avgReturn as Record<string, number> | undefined)?.[h.label]),
+    })),
+    ...hz.map((h): FilterColumn<RsiTickerResult> => ({
+      key: `pf_${h.label}`, type: "num", label: `PF ${h.label}`, get: (r) => (sum(r)?.profitFactor as Record<string, number> | undefined)?.[h.label] ?? null,
+    })),
+    { key: "score", type: "num", label: "Score", get: (r) => r.bestScore },
+  ];
 }
 
 // ── Main Component ─────────────────────────────────────────────────────────────
@@ -881,6 +925,9 @@ export default function RSIRegimeOptimizer() {
     [runMode, pairTickerA, pairTickerB, selectedTicker, filteredByUniverse]
   );
 
+  const resultColumns = useMemo(() => rsiResultColumns(returnMode), [returnMode]);
+  const cfResults = useColumnFilters(resultColumns, { persistKey: "rsi-regime-opt-results" });
+
   const getWorkspaceState = useCallback(
     () => ({
       selectedTicker,
@@ -900,6 +947,7 @@ export default function RSIRegimeOptimizer() {
       frequency,
       pairCombo: pairComboPicker.serialize(),
       inputSelection,
+      colFilters: cfResults.filters,
     }),
     [
       selectedTicker,
@@ -919,6 +967,7 @@ export default function RSIRegimeOptimizer() {
       frequency,
       pairComboPicker,
       inputSelection,
+      cfResults.filters,
     ]
   );
 
@@ -966,8 +1015,9 @@ export default function RSIRegimeOptimizer() {
         else if (sel.kind === "workbook" && typeof sel.metric === "string")
           setInputSelection({ kind: "workbook", metric: sel.metric });
       }
+      if (state.colFilters !== undefined) cfResults.setAll(state.colFilters);
     },
-    [setFrequency, setInputSelection]
+    [setFrequency, setInputSelection, cfResults.setAll]
   );
 
   useWorkspaceTab("rsi-regime-optimizer", getWorkspaceState, restoreWorkspaceState);
@@ -1045,7 +1095,9 @@ export default function RSIRegimeOptimizer() {
     )?.summary;
     return { bestCfg, summary };
   };
-  const displayRows = sort.apply(sortedResults, (row, key) => {
+  // Page-level firing filter (sortedResults) → column filters → header sort.
+  const filteredResults = useMemo(() => cfResults.apply(sortedResults) as typeof sortedResults,[cfResults.apply, sortedResults]);
+  const displayRows = sort.apply(filteredResults, (row, key) => {
     switch (key) {
       case "ticker": return row.ticker;
       case "rsi": return row.currentRSI;
@@ -1074,7 +1126,7 @@ export default function RSIRegimeOptimizer() {
 
   const handleExportCsv = () => {
     const horizons = FORWARD_HORIZONS.filter((_, i) => i >= 2);
-    const rows = sortedResults.map((r) => {
+    const rows = displayRows.map((r) => {
       const bestCfg = r.configs.reduce(
         (a, b) => (a.bestScore > b.bestScore ? a : b),
         r.configs[0]
@@ -1810,6 +1862,7 @@ export default function RSIRegimeOptimizer() {
                   <button
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                     onClick={handleRunOptimizer}
+                    data-testid="rsi-run"
                   >
                     Run Optimizer
                   </button>
@@ -1857,7 +1910,7 @@ export default function RSIRegimeOptimizer() {
                 {/* Results header */}
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-xs font-bold text-foreground uppercase tracking-wider">
-                    {sortedResults.length} tickers — RSI {signalMode} —{" "}
+                    {displayRows.length}{displayRows.length !== sortedResults.length ? ` of ${sortedResults.length}` : ""} tickers — RSI {signalMode} —{" "}
                     {returnMode === "band"
                       ? `band ${pct(bandMin)}–${pct(bandMax)}`
                       : `target ${pct(targetReturn)}`}
@@ -1939,24 +1992,25 @@ export default function RSIRegimeOptimizer() {
                 </div>
 
                 {/* Results table */}
+                <ColumnFilterBar cf={cfResults} shown={displayRows.length} total={sortedResults.length} className="mb-1" />
                 <div className="overflow-x-auto border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">
                     <thead>
                       <tr className="bg-card text-muted-foreground">
                         <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border">
-                          <SortHeader label="Ticker" columnKey="ticker" sort={sort} />
+                          <SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={sortedResults} />} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold">
-                          <SortHeader label="RSI" columnKey="rsi" sort={sort} align="center" />
+                          <SortHeader label="RSI" columnKey="rsi" sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey="rsi" rows={sortedResults} />} align="center" />
                         </th>
                         <th className="text-center px-2 py-1 font-bold">
-                          <SortHeader label="Current Signal" columnKey="currentSignal" sort={sort} align="center" />
+                          <SortHeader label="Current Signal" columnKey="currentSignal" sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey="currentSignal" rows={sortedResults} />} align="center" />
                         </th>
                         <th className="text-center px-2 py-1 font-bold">
-                          <SortHeader label="Best Config" columnKey="bestConfig" sort={sort} align="center" />
+                          <SortHeader label="Best Config" columnKey="bestConfig" sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey="bestConfig" rows={sortedResults} />} align="center" />
                         </th>
                         <th className="text-center px-2 py-1 font-bold">
-                          <SortHeader label="Best Signal" columnKey="bestSignal" sort={sort} align="center" />
+                          <SortHeader label="Best Signal" columnKey="bestSignal" sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey="bestSignal" rows={sortedResults} />} align="center" />
                         </th>
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
                           <th key={h.label} className="text-center px-2 py-1 font-bold">
@@ -1964,27 +2018,35 @@ export default function RSIRegimeOptimizer() {
                               label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`}
                               columnKey={`hit_${h.label}`}
                               sort={sort}
+                              filter={<ColumnFilterButton cf={cfResults} columnKey={`hit_${h.label}`} rows={sortedResults} />}
                               align="center"
                             />
                           </th>
                         ))}
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
                           <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold">
-                            <SortHeader label={`Avg ${h.label}`} columnKey={`avg_${h.label}`} sort={sort} align="center" />
+                            <SortHeader label={`Avg ${h.label}`} columnKey={`avg_${h.label}`} sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey={`avg_${h.label}`} rows={sortedResults} />} align="center" />
                           </th>
                         ))}
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
                           <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold">
-                            <SortHeader label={`PF ${h.label}`} columnKey={`pf_${h.label}`} sort={sort} align="center" />
+                            <SortHeader label={`PF ${h.label}`} columnKey={`pf_${h.label}`} sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey={`pf_${h.label}`} rows={sortedResults} />} align="center" />
                           </th>
                         ))}
                         <th className="text-center px-2 py-1 font-bold">
-                          <SortHeader label="Score" columnKey="score" sort={sort} align="center" />
+                          <SortHeader label="Score" columnKey="score" sort={sort} filter={<ColumnFilterButton cf={cfResults} columnKey="score" rows={sortedResults} />} align="center" />
                         </th>
                         <th className="text-left px-2 py-1 font-bold">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
+                      {displayRows.length === 0 && (
+                        <tr>
+                          <td colSpan={7 + FORWARD_HORIZONS.filter((_, i) => i >= 2).length * 3} className="px-2 py-2 text-muted-foreground">
+                            No rows match the column filters.
+                          </td>
+                        </tr>
+                      )}
                       {displayRows.map((row) => {
                         const isExpanded = expandedTicker === row.ticker;
                         const bestCfg = row.configs.reduce(

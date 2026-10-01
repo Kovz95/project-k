@@ -9,7 +9,9 @@ import { injectTickers, injectDates, injectEvents, injectTickerData, clearTicker
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { useUpload, type UploadedSheet } from "@/lib/uploadContext";
-import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useTableSort, SortHeader, type TableSort } from "@/lib/useTableSort";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 interface DataStatus {
   tickers: number;
@@ -1283,53 +1285,15 @@ export default function DataManager() {
                                 </div>
 
                                 {/* Ticker table */}
-                                <div className="max-h-48 overflow-y-auto">
-                                  <table className="w-full text-[10px]">
-                                    <thead>
-                                      <tr className="text-muted-foreground border-b border-border">
-                                        <th className="text-left py-1 pr-2 font-medium"><SortHeader label="Ticker" columnKey="ticker" sort={tickerSort} /></th>
-                                        <th className="text-right py-1 px-2 font-medium"><SortHeader label="Dates" columnKey="dates" sort={tickerSort} align="right" /></th>
-                                        <th className="text-right py-1 px-2 font-medium"><SortHeader label="Metrics" columnKey="metrics" sort={tickerSort} align="right" /></th>
-                                        <th className="text-right py-1 pl-2 font-medium"><SortHeader label="Size" columnKey="size" sort={tickerSort} align="right" /></th>
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {tickerSort.apply(filteredTickers, (ticker, key) => {
-                                        const info = sourcesData.sources[ticker];
-                                        switch (key) {
-                                          case "ticker": return ticker;
-                                          case "dates": return info?.dates ?? null;
-                                          case "metrics": return info?.metrics ?? null;
-                                          case "size": return info?.fileSize ?? null;
-                                          default: return null;
-                                        }
-                                      }).map(ticker => {
-                                        const info = sourcesData.sources[ticker];
-                                        if (!info) return null;
-                                        const tickerStale = isStale(info.uploadedAt);
-                                        return (
-                                          <tr key={ticker} className={`border-b border-border/50 ${tickerStale ? "bg-red-500/8 hover:bg-red-500/12" : "hover:bg-muted/40"}`}>
-                                            <td className={`py-1 pr-2 font-mono font-medium ${tickerStale ? "text-red-400" : ""}`}>
-                                              {ticker}
-                                              {tickerStale && (
-                                                <span className="ml-1.5 inline-flex items-center gap-0.5 px-1 py-px rounded bg-red-500/15 text-red-400 text-[8px] font-semibold uppercase tracking-wide">
-                                                  <Clock className="w-2 h-2" />
-                                                  {daysAgo(info.uploadedAt)}d
-                                                </span>
-                                              )}
-                                            </td>
-                                            <td className={`py-1 px-2 text-right tabular-nums ${tickerStale ? "text-red-400/70" : "text-muted-foreground"}`}>{info.dates.toLocaleString()}</td>
-                                            <td className={`py-1 px-2 text-right tabular-nums ${tickerStale ? "text-red-400/70" : "text-muted-foreground"}`}>{info.metrics}</td>
-                                            <td className={`py-1 pl-2 text-right tabular-nums ${tickerStale ? "text-red-400/70" : "text-muted-foreground"}`}>{formatBytes(info.fileSize)}</td>
-                                          </tr>
-                                        );
-                                      })}
-                                    </tbody>
-                                  </table>
-                                  {filteredTickers.length === 0 && (
-                                    <div className="text-[10px] text-muted-foreground py-2 text-center">No matching tickers</div>
-                                  )}
-                                </div>
+                                <WorkbookTickerTable
+                                  workbookName={wb.name}
+                                  tickers={filteredTickers}
+                                  sources={sourcesData.sources}
+                                  tickerSort={tickerSort}
+                                  isStale={isStale}
+                                  daysAgo={daysAgo}
+                                  formatBytes={formatBytes}
+                                />
                               </div>
                             )}
                           </div>
@@ -2240,6 +2204,89 @@ function FundamentalUploadSection() {
           <AlertCircle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
           <div>{error}</div>
         </div>
+      )}
+    </div>
+  );
+}
+
+// Per-workbook ticker table in the Data Sources audit. Module-level so each
+// expanded workbook gets its own column-filter state (several can be open).
+const WB_TICKER_COLUMNS: FilterColumn<{ ticker: string; info: SourceInfo }>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "dates", type: "num", label: "Dates", get: (r) => r.info.dates },
+  { key: "metrics", type: "num", label: "Metrics", get: (r) => r.info.metrics },
+  // Size cell shows B/KB/MB; filter in bytes so "> 500K" / "< 2M" read naturally.
+  { key: "size", type: "num", label: "Size (bytes)", get: (r) => r.info.fileSize },
+];
+
+function WorkbookTickerTable({
+  workbookName, tickers, sources, tickerSort, isStale, daysAgo, formatBytes,
+}: {
+  workbookName: string;
+  tickers: string[];
+  sources: Record<string, SourceInfo>;
+  tickerSort: TableSort<string>;
+  isStale: (iso: string) => boolean;
+  daysAgo: (iso: string) => number;
+  formatBytes: (bytes: number) => string;
+}) {
+  const slug = workbookName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "wb";
+  const cf = useColumnFilters(WB_TICKER_COLUMNS, { persistKey: `datamanager-sources-${slug}` });
+  const baseRows = useMemo(
+    () => tickers.filter((t) => sources[t]).map((ticker) => ({ ticker, info: sources[ticker] })),
+    [tickers, sources],
+  );
+  const filtered = useMemo(() => cf.apply(baseRows), [cf.apply, baseRows]);
+  const shown = tickerSort.apply(filtered.map((r) => r.ticker), (ticker, key) => {
+    const info = sources[ticker];
+    switch (key) {
+      case "ticker": return ticker;
+      case "dates": return info?.dates ?? null;
+      case "metrics": return info?.metrics ?? null;
+      case "size": return info?.fileSize ?? null;
+      default: return null;
+    }
+  }).map((ticker) => ({ ticker, info: sources[ticker] }));
+  const btn = (key: string) => <ColumnFilterButton cf={cf} columnKey={key} rows={baseRows} />;
+  return (
+    <div className="max-h-48 overflow-y-auto">
+      <ColumnFilterBar cf={cf} shown={filtered.length} total={baseRows.length} className="py-1" />
+      <table className="w-full text-[10px]">
+        <thead>
+          <tr className="text-muted-foreground border-b border-border">
+            <th className="text-left py-1 pr-2 font-medium"><SortHeader label="Ticker" columnKey="ticker" sort={tickerSort} filter={btn("ticker")} /></th>
+            <th className="text-right py-1 px-2 font-medium"><SortHeader label="Dates" columnKey="dates" sort={tickerSort} align="right" filter={btn("dates")} /></th>
+            <th className="text-right py-1 px-2 font-medium"><SortHeader label="Metrics" columnKey="metrics" sort={tickerSort} align="right" filter={btn("metrics")} /></th>
+            <th className="text-right py-1 pl-2 font-medium"><SortHeader label="Size" columnKey="size" sort={tickerSort} align="right" filter={btn("size")} /></th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.length === 0 && baseRows.length > 0 && (
+            <tr><td colSpan={4} className="py-2 text-center text-muted-foreground" data-testid={`datamanager-sources-${slug}-cf-empty`}>No rows match the column filters.</td></tr>
+          )}
+          {shown.map(({ ticker, info }) => {
+            const tickerStale = isStale(info.uploadedAt);
+            return (
+              <tr key={ticker} className={`border-b border-border/50 ${tickerStale ? "bg-red-500/8 hover:bg-red-500/12" : "hover:bg-muted/40"}`}>
+                <td className={`py-1 pr-2 font-mono font-medium ${tickerStale ? "text-red-400" : ""}`}>
+                  {ticker}
+                  {tickerStale && (
+                    <span className="ml-1.5 inline-flex items-center gap-0.5 px-1 py-px rounded bg-red-500/15 text-red-400 text-[8px] font-semibold uppercase tracking-wide">
+                      <Clock className="w-2 h-2" />
+                      {daysAgo(info.uploadedAt)}d
+                    </span>
+                  )}
+                </td>
+                <td className={`py-1 px-2 text-right tabular-nums ${tickerStale ? "text-red-400/70" : "text-muted-foreground"}`}>{info.dates.toLocaleString()}</td>
+                <td className={`py-1 px-2 text-right tabular-nums ${tickerStale ? "text-red-400/70" : "text-muted-foreground"}`}>{info.metrics}</td>
+                <td className={`py-1 pl-2 text-right tabular-nums ${tickerStale ? "text-red-400/70" : "text-muted-foreground"}`}>{formatBytes(info.fileSize)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {tickers.length === 0 && (
+        <div className="text-[10px] text-muted-foreground py-2 text-center">No matching tickers</div>
       )}
     </div>
   );

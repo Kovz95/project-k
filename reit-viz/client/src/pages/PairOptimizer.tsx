@@ -37,11 +37,31 @@ import { getCapWeightedBasketSeries, getCapWeightedPriceSeries } from "@/lib/bas
 // workers/pairSweep.worker.ts.
 import { runPairSweep, type PairResult, type PairSweepPayload } from "@/lib/pairSweep";
 import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
 interface HorizonDef { label: string; days: number; }
 const FWD_HORIZONS = FORWARD_HORIZONS as HorizonDef[];
+
+/** Size-weighted buy+sell hit rate at one horizon — what the "Hit/Band <h>" cell shows. */
+function combinedHitRate(row: PairResult, label: string, returnMode: string): number | null {
+  const buy: any = row.buySummary;
+  const sell: any = row.sellSummary;
+  const rateField = returnMode === "band" ? "bandHitRate" : "hitRate";
+  const br = buy?.[rateField]?.[label] ?? buy?.hitRate[label];
+  const sr = sell?.[rateField]?.[label] ?? sell?.hitRate[label];
+  const combined = buy?.count > 0 && sell?.count > 0
+    ? (br * buy.count + sr * sell.count) / (buy.count + sell.count)
+    : buy?.count > 0 ? br : sr;
+  return combined ?? null;
+}
+function pairProfitFactor(row: PairResult, label: string): number | null {
+  const buy: any = row.buySummary;
+  const sell: any = row.sellSummary;
+  return (buy?.count > 0 ? buy.profitFactor[label] : sell?.profitFactor[label]) ?? null;
+}
 
 const DEFAULT_METRICS = [
   "P/E LTM", "P/E FY2", "P/S LTM", "P/S FY2", "EV/EBITDA LTM", "EV/EBITDA FY2",
@@ -107,6 +127,26 @@ export default function PairOptimizer() {
   // Display label for pair legs: basket legs show the basket's name.
   const dispTicker = useCallback((tk: string) => basketDisplayName(tk, baskets as any[]), [baskets]);
 
+  // ── Column filters (results table) — displayed units: hit rates in %. ──
+  const resultColumns = useMemo<FilterColumn<PairResult>[]>(() => [
+    { key: "pair", type: "text", label: "Pair", get: (r) => `${dispTicker(r.tickerA)} / ${dispTicker(r.tickerB)}` },
+    { key: "halfLife", type: "num", label: "Half-Life (d)", get: (r) => r.halfLife },
+    { key: "hurst", type: "num", label: "Hurst", get: (r) => r.hurstExponent },
+    { key: "adf", type: "num", label: "ADF p", get: (r) => r.adfPValue },
+    { key: "window", type: "num", label: "Window (d)", get: (r) => r.bestWindow },
+    { key: "buySigs", type: "num", label: "Buy Sigs", get: (r) => (r.buySummary as any)?.count ?? null },
+    { key: "sellSigs", type: "num", label: "Sell Sigs", get: (r) => (r.sellSummary as any)?.count ?? null },
+    ...FWD_HORIZONS.map((h): FilterColumn<PairResult> => ({
+      key: `hit-${h.label}`, type: "num", label: `${returnMode === "band" ? "Band" : "Hit"} ${h.label} %`,
+      get: (r) => { const v = combinedHitRate(r, h.label, returnMode); return v == null ? null : v * 100; },
+    })),
+    ...FWD_HORIZONS.filter((_: HorizonDef, i: number) => i >= 2).map((h): FilterColumn<PairResult> => ({
+      key: `pf-${h.label}`, type: "num", label: `PF ${h.label}`, get: (r) => pairProfitFactor(r, h.label),
+    })),
+    { key: "score", type: "num", label: "Score", get: (r) => r.compositeScore },
+  ], [dispTicker, returnMode]);
+  const cf = useColumnFilters(resultColumns, { persistKey: "pair-opt-results" });
+
   const effectiveTickers = mode === "scan" ? scanFilteredTickers : filteredTickers;
   const [availableMetrics, setAvailableMetrics] = useState<string[]>(DEFAULT_METRICS);
 
@@ -150,8 +190,9 @@ export default function PairOptimizer() {
       bandMin,
       bandMax,
       frequency,
+      colFilters: cf.filters,
     }),
-    [selectedMetric, targetReturn, buyThreshold, sellThreshold, signalType, mode, groupBy, spreadMethod, tickerA, tickerB, results, expandedPair, sortBy, returnMode, bandMin, bandMax, frequency]
+    [selectedMetric, targetReturn, buyThreshold, sellThreshold, signalType, mode, groupBy, spreadMethod, tickerA, tickerB, results, expandedPair, sortBy, returnMode, bandMin, bandMax, frequency, cf.filters]
   );
 
   const hydrateState = useCallback(
@@ -174,8 +215,9 @@ export default function PairOptimizer() {
       if (state.expandedPair !== undefined) setExpandedPair(state.expandedPair);
       if (state.sortBy) setSortBy(state.sortBy);
       if (isValidFrequency(state.frequency)) setFrequency(state.frequency);
+      if (state.colFilters !== undefined) cf.setAll(state.colFilters);
     },
-    [setFrequency, setResults]
+    [setFrequency, setResults, cf.setAll]
   );
 
   useWorkspaceState("pair-optimizer", serializeState, hydrateState);
@@ -343,7 +385,8 @@ export default function PairOptimizer() {
 
   // Header click-sort (layers on top of the sortBy button order)
   const headerSort = useTableSort<(typeof sortedResults)[number]>("", "desc", "desc", "pairoptimizer");
-  const displayResults = headerSort.apply(sortedResults, (row, key) => {
+  const filteredResults = useMemo(() => cf.apply(sortedResults), [cf.apply, sortedResults]);
+  const displayResults = headerSort.apply(filteredResults, (row, key) => {
     if (key === "pair") return `${row.tickerA}/${row.tickerB}`;
     if (key === "halfLife") return row.halfLife;
     if (key === "hurst") return row.hurstExponent;
@@ -352,29 +395,15 @@ export default function PairOptimizer() {
     if (key === "buySigs") return row.buySummary?.count ?? null;
     if (key === "sellSigs") return row.sellSummary?.count ?? null;
     if (key === "score") return row.compositeScore;
-    const buy = row.buySummary;
-    const sell = row.sellSummary;
-    if (key.startsWith("hit-")) {
-      const label = key.slice(4);
-      const rateField = returnMode === "band" ? "bandHitRate" : "hitRate";
-      const br = buy?.[rateField]?.[label] ?? buy?.hitRate[label];
-      const sr = sell?.[rateField]?.[label] ?? sell?.hitRate[label];
-      const combined = buy?.count > 0 && sell?.count > 0
-        ? (br * buy.count + sr * sell.count) / (buy.count + sell.count)
-        : buy?.count > 0 ? br : sr;
-      return combined ?? null;
-    }
-    if (key.startsWith("pf-")) {
-      const label = key.slice(3);
-      return (buy?.count > 0 ? buy.profitFactor[label] : sell?.profitFactor[label]) ?? null;
-    }
+    if (key.startsWith("hit-")) return combinedHitRate(row, key.slice(4), returnMode);
+    if (key.startsWith("pf-")) return pairProfitFactor(row, key.slice(3));
     return null;
   });
 
   // ── CSV export ──
   const handleExportCsv = () => {
     const horizonCols = FWD_HORIZONS.filter((_: HorizonDef, i: number) => i >= 2);
-    const rows = sortedResults.map((r) => {
+    const rows = displayResults.map((r) => {
       const row: Record<string, any> = {
         tickerA: r.tickerA,
         tickerB: r.tickerB,
@@ -696,6 +725,7 @@ export default function PairOptimizer() {
               <button
                 className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                 onClick={handleRun}
+                data-testid="pair-opt-run"
               >
                 Run Optimizer
               </button>
@@ -732,7 +762,7 @@ export default function PairOptimizer() {
           <div>
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-xs font-bold text-foreground uppercase tracking-wider">
-                {sortedResults.length} pairs — {selectedMetric} ({spreadMethod === "ratio" ? "A/B" : "A−B"}) —{" "}
+                {cf.active.length > 0 ? `${filteredResults.length} of ${sortedResults.length}` : sortedResults.length} pairs — {selectedMetric} ({spreadMethod === "ratio" ? "A/B" : "A−B"}) —{" "}
                 {mode === "scan" ? `by ${GROUP_BY_OPTIONS.find((o) => o.key === groupBy)?.label || groupBy}` : "manual"} —{" "}
                 {returnMode === "band" ? `band ${formatPct(bandMin)}–${formatPct(bandMax)}` : `target ${formatPct(targetReturn)}`}
               </h3>
@@ -752,29 +782,33 @@ export default function PairOptimizer() {
               </div>
             </div>
 
+            <ColumnFilterBar cf={cf} shown={filteredResults.length} total={sortedResults.length} className="mb-1.5" />
             <div className="overflow-x-auto border border-border rounded">
               <table className="w-full text-[10px] font-mono">
                 <thead>
                   <tr className="bg-card text-muted-foreground">
-                    <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border"><SortHeader label="Pair" columnKey="pair" sort={headerSort} /></th>
-                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Half-Life" columnKey="halfLife" sort={headerSort} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Hurst" columnKey="hurst" sort={headerSort} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="ADF p" columnKey="adf" sort={headerSort} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Window" columnKey="window" sort={headerSort} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Buy Sigs" columnKey="buySigs" sort={headerSort} align="center" /></th>
-                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Sell Sigs" columnKey="sellSigs" sort={headerSort} align="center" /></th>
+                    <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border"><SortHeader label="Pair" columnKey="pair" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={sortedResults} />} /></th>
+                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Half-Life" columnKey="halfLife" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="halfLife" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Hurst" columnKey="hurst" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="hurst" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="ADF p" columnKey="adf" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="adf" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Window" columnKey="window" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="window" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Buy Sigs" columnKey="buySigs" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="buySigs" rows={sortedResults} />} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Sell Sigs" columnKey="sellSigs" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="sellSigs" rows={sortedResults} />} align="center" /></th>
                     {FWD_HORIZONS.map((h: HorizonDef) => (
                       <th key={h.label} className="text-center px-2 py-1 font-bold">
-                        <SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} align="center" />
+                        <SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={sortedResults} />} align="center" />
                       </th>
                     ))}
                     {FWD_HORIZONS.filter((_: HorizonDef, i: number) => i >= 2).map((h: HorizonDef) => (
-                      <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} align="center" /></th>
+                      <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={sortedResults} />} align="center" /></th>
                     ))}
-                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Score" columnKey="score" sort={headerSort} align="center" /></th>
+                    <th className="text-center px-2 py-1 font-bold"><SortHeader label="Score" columnKey="score" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={sortedResults} />} align="center" /></th>
                   </tr>
                 </thead>
                 <tbody>
+                  {displayResults.length === 0 && (
+                    <tr><td colSpan={6 + FWD_HORIZONS.length * 2} className="px-2 py-3 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+                  )}
                   {displayResults.map((row) => {
                     const pairKey = `${row.tickerA}/${row.tickerB}`;
                     const isExpanded = expandedPair === pairKey;

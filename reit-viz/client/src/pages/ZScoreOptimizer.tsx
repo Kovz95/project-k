@@ -45,6 +45,8 @@ import { B as BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
 import { e as evaluateSignals, E as EvaluatorResultPanel, H as HitConditionsPanel } from "@/components/EvaluatorPanel";
 import { Button } from "@/components/ui/button";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Download, LineChart, Filter } from "lucide-react";
 import { sendConfigToCharts, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 import "@/lib/globalUniverse";
@@ -265,6 +267,14 @@ interface ScreenRow {
   signals: { date: string }[];
 }
 interface ScreenMeta { label: string; scope: string; total: number; cfg: ScreenCfg; metric: string; frequency: string }
+const Z_SCREEN_COLUMNS: FilterColumn<ScreenRow>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "lastDate", type: "date", label: "Last signal", get: (r) => r.lastDate },
+  { key: "barsSince", type: "num", label: "Bars since", get: (r) => r.barsSince },
+  { key: "count", type: "num", label: "Signals", get: (r) => r.count },
+  { key: "hit", type: "num", label: "Hit 3M %", get: (r) => (r.hit == null ? null : r.hit * 100) },
+  { key: "avg", type: "num", label: "Avg 3M %", get: (r) => (r.avg == null ? null : r.avg * 100) },
+];
 
 // ── Types ──
 
@@ -948,7 +958,57 @@ export default function ZScoreOptimizer() {
     return idx >= 0 ? evalPriceContext.dates.length - 1 - idx : null;
   }, [evalResult, evalPriceContext]);
 
-  const firingRows = useMemo(() => (screenRows ?? []).filter((r) => firingPass(r.barsSince, firingMode, firingN)), [screenRows, firingMode, firingN]);
+  const firingRowsBase = useMemo(() => (screenRows ?? []).filter((r) => firingPass(r.barsSince, firingMode, firingN)), [screenRows, firingMode, firingN]);
+
+  // ── Column filters ──
+  // Screen table (Evaluate view)
+  const cfScreen = useColumnFilters<ScreenRow>(Z_SCREEN_COLUMNS, { persistKey: "zscore-screen" });
+  const firingRows = useMemo(() => cfScreen.apply(firingRowsBase), [cfScreen.apply, firingRowsBase]);
+  // Results-by-ticker list (universe mode header strip)
+  const resultColumns = useMemo<FilterColumn<TickerResult>[]>(() => [
+    { key: "ticker", type: "text", label: "Ticker", get: (e) => e.ticker },
+    { key: "name", type: "text", label: "Name", get: (e) => e.name },
+    { key: "bestWindow", type: "text", label: "Best", get: (e) => `${windowLabelFor(e.bestWindow, frequency)}${e.bestD != null ? ` · d=${e.bestD}` : ""}` },
+    { key: "bestScore", type: "num", label: "Score", get: (e) => e.bestScore },
+  ], [frequency]);
+  const cfResults = useColumnFilters<TickerResult>(resultColumns, { persistKey: "zscore-results" });
+  // Composite-score heatmap (universe mode): one numeric column per window
+  const heatmapWindows = useMemo(() => {
+    const ws = new Set<number>();
+    for (const r of results) for (const wr of r.results) ws.add(wr.window);
+    return Array.from(ws).sort((a, b) => a - b);
+  }, [results]);
+  const heatmapBestLabel = useMemo(() => new Map(results.map((r) => [r.ticker, windowLabelFor(r.bestWindow, frequency)])), [results, frequency]);
+  const heatmapColumns = useMemo<FilterColumn<{ ticker: string; scores: (number | null)[] }>[]>(() => [
+    { key: "ticker", type: "text", label: "Ticker", get: (m) => m.ticker },
+    ...heatmapWindows.map((w, i): FilterColumn<{ ticker: string; scores: (number | null)[] }> => ({ key: String(w), type: "num", label: windowLabelFor(w, frequency), get: (m) => m.scores[i] })),
+    { key: "best", type: "text", label: "Best", get: (m) => heatmapBestLabel.get(m.ticker) ?? null },
+  ], [heatmapWindows, heatmapBestLabel, frequency]);
+  const cfHeatmap = useColumnFilters(heatmapColumns, { persistKey: "zscore-heatmap" });
+  // Per-ticker window grid. Filters act per WINDOW (the BRK row's stats); in
+  // Breakout + Reversion mode the REV sub-row rides along with its window.
+  const windowColumns = useMemo<FilterColumn<WindowResult>[]>(() => {
+    const band = returnMode === "band";
+    const hit = (s: SignalSummary | undefined, l: string) => (s && s.count > 0 ? (band ? ((s.bandHitRate as any)?.[l] ?? 0) : (s.hitRate as any)[l]) * 100 : null);
+    const avg = (s: SignalSummary | undefined, l: string) => (s && s.count > 0 ? (s.avgReturn as any)[l] * 100 : null);
+    const longH = FORWARD_HORIZONS.filter((_, d) => d >= 2);
+    const kind = band ? "Band" : "Hit";
+    return [
+      { key: "window", type: "text", label: "Window", get: (r) => `${windowLabelFor(r.window, frequency)}${r.d != null ? ` · d=${r.d}` : ""}` },
+      { key: "buySig", type: "num", label: "Buy Sig", get: (r) => r.buySummary?.count ?? null },
+      { key: "sellSig", type: "num", label: "Sell Sig", get: (r) => r.sellSummary?.count ?? null },
+      ...FORWARD_HORIZONS.map((h): FilterColumn<WindowResult> => ({ key: `bh-${h.label}`, type: "num", label: `Buy ${kind} ${h.label} %`, get: (r) => hit(r.buySummary, h.label) })),
+      ...longH.map((h): FilterColumn<WindowResult> => ({ key: `ba-${h.label}`, type: "num", label: `Buy Avg ${h.label} %`, get: (r) => avg(r.buySummary, h.label) })),
+      ...FORWARD_HORIZONS.map((h): FilterColumn<WindowResult> => ({ key: `sh-${h.label}`, type: "num", label: `Sell ${kind} ${h.label} %`, get: (r) => hit(r.sellSummary, h.label) })),
+      ...longH.map((h): FilterColumn<WindowResult> => ({ key: `sa-${h.label}`, type: "num", label: `Sell Avg ${h.label} %`, get: (r) => avg(r.sellSummary, h.label) })),
+      ...longH.map((h): FilterColumn<WindowResult> => ({
+        key: `pf-${h.label}`, type: "num", label: `PF ${h.label}`,
+        get: (r) => (r.buySummary?.count > 0 ? (r.buySummary.profitFactor as any)[h.label] : r.sellSummary?.count > 0 ? (r.sellSummary.profitFactor as any)[h.label] : null),
+      })),
+      { key: "score", type: "num", label: "Score", get: (r) => r.compositeScore },
+    ];
+  }, [returnMode, frequency]);
+  const cfWindows = useColumnFilters<WindowResult>(windowColumns, { persistKey: "zscore-windows" });
 
   // ── Workspace state ──
   const serializeState = useCallback(() => ({
@@ -973,7 +1033,11 @@ export default function ZScoreOptimizer() {
     signalType,
     frequency,
     pairCombo: pairComboPicker.serialize(),
-  }), [selectedMetric, transform, evalFracDiffD, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, mode, buyThreshold, sellThreshold, returnMode, targetReturn, bandMin, bandMax, results, expandedTicker, sortBy, signalType, frequency, pairComboPicker]);
+    colFiltersScreen: cfScreen.filters,
+    colFiltersResults: cfResults.filters,
+    colFiltersHeatmap: cfHeatmap.filters,
+    colFiltersWindows: cfWindows.filters,
+  }), [selectedMetric, transform, evalFracDiffD, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, mode, buyThreshold, sellThreshold, returnMode, targetReturn, bandMin, bandMax, results, expandedTicker, sortBy, signalType, frequency, pairComboPicker, cfScreen.filters, cfResults.filters, cfHeatmap.filters, cfWindows.filters]);
 
   const hydrateState = useCallback((saved: any) => {
     if (!saved) return;
@@ -999,7 +1063,11 @@ export default function ZScoreOptimizer() {
     if (saved.signalType) setSignalType(saved.signalType);
     if (saved.frequency === "daily" || saved.frequency === "weekly" || saved.frequency === "monthly" || saved.frequency === "weekly_on_daily" || saved.frequency === "monthly_on_daily") setFrequency(saved.frequency);
     else if (saved.timeframe === "weekly") setFrequency("weekly");
-  }, [setFrequency, setResults, setBasketMode, pairComboPicker]);
+    if (saved.colFiltersScreen !== undefined) cfScreen.setAll(saved.colFiltersScreen);
+    if (saved.colFiltersResults !== undefined) cfResults.setAll(saved.colFiltersResults);
+    if (saved.colFiltersHeatmap !== undefined) cfHeatmap.setAll(saved.colFiltersHeatmap);
+    if (saved.colFiltersWindows !== undefined) cfWindows.setAll(saved.colFiltersWindows);
+  }, [setFrequency, setResults, setBasketMode, pairComboPicker, cfScreen.setAll, cfResults.setAll, cfHeatmap.setAll, cfWindows.setAll]);
 
   useWorkspaceTab("z-optimizer", serializeState, hydrateState);
 
@@ -1023,12 +1091,15 @@ export default function ZScoreOptimizer() {
     return { ...e, bestScore: best === -Infinity ? e.bestScore : best, bestWindow, bestD };
   }), [results, scoreWeights]);
 
+  // Column filters apply to the ticker list only when several tickers are
+  // listed (universe / basket stock-by-stock) — the header strip is shown then.
+  const resultsFilterable = mode === "universe" || enrichedResults.length > 1;
   const sortedResults = useMemo(() => {
-    const r = [...enrichedResults];
+    const r = [...(resultsFilterable ? cfResults.apply(enrichedResults) : enrichedResults)];
     if (sortBy === "bestScore") r.sort((a, b) => b.bestScore - a.bestScore);
     else r.sort((a, b) => a.ticker.localeCompare(b.ticker));
     return r;
-  }, [enrichedResults, sortBy]);
+  }, [enrichedResults, sortBy, resultsFilterable, cfResults.apply]);
 
   const handleExportCSV = () => {
     const horizons = FORWARD_HORIZONS.filter((_, i) => i >= 2);
@@ -1071,8 +1142,9 @@ export default function ZScoreOptimizer() {
     setMatrixSort((prev) => (prev && prev.key === key ? { key, asc: !prev.asc } : { key, asc: key === "ticker" }));
   const sortedMatrix = useMemo(() => {
     if (!heatmapData) return null;
-    if (!matrixSort) return heatmapData.matrix;
-    const rows = [...heatmapData.matrix];
+    const filtered = cfHeatmap.apply(heatmapData.matrix);
+    if (!matrixSort) return filtered;
+    const rows = [...filtered];
     const { key, asc } = matrixSort;
     rows.sort((a, b) => {
       if (key === "ticker") return asc ? a.ticker.localeCompare(b.ticker) : b.ticker.localeCompare(a.ticker);
@@ -1084,7 +1156,7 @@ export default function ZScoreOptimizer() {
       return asc ? va - vb : vb - va;
     });
     return rows;
-  }, [heatmapData, matrixSort]);
+  }, [heatmapData, matrixSort, cfHeatmap.apply]);
 
   const isBand = returnMode === "band";
 
@@ -1241,21 +1313,22 @@ export default function ZScoreOptimizer() {
                 </div>
                 {!screening && screenRows && (
                   <div className="overflow-x-auto">
+                    <ColumnFilterBar cf={cfScreen} shown={firingRows.length} total={firingRowsBase.length} className="px-2 py-1 border-b border-border" />
                     <table className="w-full text-[10px] font-mono">
                       <thead>
                         <tr className="bg-card text-muted-foreground">
-                          <th className="text-left px-2 py-1 font-bold">Ticker</th>
-                          <th className="text-left px-2 py-1 font-bold">Last signal</th>
-                          <th className="text-right px-2 py-1 font-bold">Bars since</th>
-                          <th className="text-right px-2 py-1 font-bold">Signals</th>
-                          <th className="text-right px-2 py-1 font-bold">Hit 3M</th>
-                          <th className="text-right px-2 py-1 font-bold">Avg 3M</th>
+                          {([["ticker", "Ticker", "text-left"], ["lastDate", "Last signal", "text-left"], ["barsSince", "Bars since", "text-right"], ["count", "Signals", "text-right"], ["hit", "Hit 3M", "text-right"], ["avg", "Avg 3M", "text-right"]] as const).map(([key, label, cls]) => (
+                            <th key={key} className={`${cls} px-2 py-1 font-bold`}><span className="inline-flex items-center gap-0.5">{label}<ColumnFilterButton cf={cfScreen} columnKey={key} rows={firingRowsBase} /></span></th>
+                          ))}
                           <th className="text-right px-2 py-1 font-bold"></th>
                         </tr>
                       </thead>
                       <tbody>
-                        {firingRows.length === 0 && (
+                        {firingRowsBase.length === 0 && (
                           <tr><td colSpan={7} className="px-2 py-2 text-center text-muted-foreground">No names match the firing filter.</td></tr>
+                        )}
+                        {firingRows.length === 0 && firingRowsBase.length > 0 && (
+                          <tr><td colSpan={7} className="px-2 py-2 text-center text-muted-foreground">No rows match the column filters.</td></tr>
                         )}
                         {firingRows.map((row) => (
                           <tr key={row.ticker} data-testid={`screen-row-${row.ticker}`} className={`border-t border-border/40 ${row.barsSince === 0 ? "bg-amber-500/10" : "hover:bg-white/5"}`}>
@@ -1501,25 +1574,35 @@ export default function ZScoreOptimizer() {
                     ))}
                   </div>
                 </div>
+                <ColumnFilterBar cf={cfHeatmap} shown={sortedMatrix?.length ?? 0} total={heatmapData.matrix.length} className="py-1" />
                 <div className="overflow-x-auto border border-border rounded">
-                  <table className="w-full text-[10px] font-mono">
+                  <table className="w-full text-[10px] font-mono" data-testid="z-heatmap-table">
                     <thead>
                       <tr className="bg-card">
                         <th className="text-left px-2 py-1 text-muted-foreground font-bold sticky left-0 bg-card z-10 border-r border-border cursor-pointer hover:text-foreground select-none"
                           onClick={() => toggleMatrixSort("ticker")} title="Sort A→Z">
-                          Ticker{matrixSort?.key === "ticker" ? (matrixSort.asc ? " ▲" : " ▼") : ""}
+                          <span className="inline-flex items-center gap-0.5">
+                            Ticker{matrixSort?.key === "ticker" ? (matrixSort.asc ? " ▲" : " ▼") : ""}
+                            <ColumnFilterButton cf={cfHeatmap} columnKey="ticker" rows={heatmapData.matrix} />
+                          </span>
                         </th>
                         {heatmapData.windows.map((e) => (
                           <th key={e} className="text-center px-2 py-1 text-muted-foreground font-bold whitespace-nowrap cursor-pointer hover:text-foreground select-none"
                             onClick={() => toggleMatrixSort(e)} title={`Sort tickers by their ${windowLabelFor(e, frequency)} score`}>
-                            {windowLabelFor(e, frequency)}{matrixSort?.key === e ? (matrixSort.asc ? " ▲" : " ▼") : ""}
+                            <span className="inline-flex items-center gap-0.5">
+                              {windowLabelFor(e, frequency)}{matrixSort?.key === e ? (matrixSort.asc ? " ▲" : " ▼") : ""}
+                              <ColumnFilterButton cf={cfHeatmap} columnKey={String(e)} rows={heatmapData.matrix} />
+                            </span>
                           </th>
                         ))}
-                        <th className="text-center px-2 py-1 text-muted-foreground font-bold">Best</th>
+                        <th className="text-center px-2 py-1 text-muted-foreground font-bold"><span className="inline-flex items-center gap-0.5">Best<ColumnFilterButton cf={cfHeatmap} columnKey="best" rows={heatmapData.matrix} /></span></th>
                       </tr>
                     </thead>
                     <tbody>
-                      {(sortedMatrix ?? heatmapData.matrix).map((e) => {
+                      {(sortedMatrix?.length ?? 0) === 0 && (
+                        <tr><td colSpan={heatmapData.windows.length + 2} className="px-2 py-2 text-center text-muted-foreground italic">No rows match the column filters.</td></tr>
+                      )}
+                      {(sortedMatrix ?? []).map((e) => {
                         const tr = results.find((r) => r.ticker === e.ticker);
                         return (
                           <tr key={e.ticker} className="hover:bg-white/5 cursor-pointer" onClick={() => setExpandedTicker(expandedTicker === e.ticker ? null : e.ticker)}>
@@ -1539,7 +1622,7 @@ export default function ZScoreOptimizer() {
               </div>
             )}
 
-            {sortedResults.length > 0 && (
+            {enrichedResults.length > 0 && (
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-xs font-bold text-foreground uppercase tracking-wider">
@@ -1566,6 +1649,23 @@ export default function ZScoreOptimizer() {
                   </div>
                 </div>
 
+                {resultsFilterable && (
+                  <>
+                    <ColumnFilterBar cf={cfResults} shown={sortedResults.length} total={enrichedResults.length} className="py-1" />
+                    {/* Column header strip for the ticker list (mirrors the row layout) */}
+                    <div className="flex items-center gap-2 px-2 py-1 mb-1 border-b border-border text-[9px] font-mono uppercase text-muted-foreground" data-testid="z-results-header">
+                      <span className="w-3" />
+                      <span className="inline-flex items-center gap-0.5">Ticker<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={enrichedResults} /></span>
+                      <span className="inline-flex items-center gap-0.5">Name<ColumnFilterButton cf={cfResults} columnKey="name" rows={enrichedResults} /></span>
+                      <span className="ml-auto inline-flex items-center gap-0.5">Best<ColumnFilterButton cf={cfResults} columnKey="bestWindow" rows={enrichedResults} /></span>
+                      <span className="inline-flex items-center gap-0.5 pr-36">Score<ColumnFilterButton cf={cfResults} columnKey="bestScore" rows={enrichedResults} /></span>
+                    </div>
+                    {sortedResults.length === 0 && (
+                      <div className="px-2 py-3 text-center text-[10px] font-mono text-muted-foreground italic">No rows match the column filters.</div>
+                    )}
+                  </>
+                )}
+
                 {sortedResults.map((e) => {
                   const isExpanded = mode === "single" || expandedTicker === e.ticker;
                   const plottable = !e.ticker.includes("/") && !e.ticker.startsWith("BASKET:");
@@ -1578,6 +1678,11 @@ export default function ZScoreOptimizer() {
                         <Filter className="w-3 h-3" /> Screen
                       </button>
                     </span>
+                  );
+                  const winBase = isExpanded ? e.results.filter((r) => r.buySummary && r.sellSummary) : [];
+                  const winRows = isExpanded ? cfWindows.apply(winBase) : [];
+                  const winTh = (key: string, label: string, cls = "text-center") => (
+                    <th key={key} className={`${cls} px-2 py-1 font-bold`}><span className="inline-flex items-center gap-0.5">{label}<ColumnFilterButton cf={cfWindows} columnKey={key} rows={winBase} /></span></th>
                   );
                   return (
                     <div key={e.ticker} className="mb-3">
@@ -1603,23 +1708,27 @@ export default function ZScoreOptimizer() {
                       )}
                       {isExpanded && (
                         <div className="overflow-x-auto border border-border rounded mt-1">
-                          <table className="w-full text-[10px] font-mono">
+                          <ColumnFilterBar cf={cfWindows} shown={winRows.length} total={winBase.length} className="px-2 py-1 border-b border-border" />
+                          <table className="w-full text-[10px] font-mono" data-testid={`z-window-table-${e.ticker}`}>
                             <thead>
                               <tr className="bg-card text-muted-foreground">
-                                <th className="text-left px-2 py-1 font-bold">Window</th>
+                                {winTh("window", "Window", "text-left")}
                                 {signalType === "both" && <th className="text-center px-2 py-1 font-bold">Type</th>}
-                                <th className="text-center px-2 py-1 font-bold">Buy Sig</th>
-                                <th className="text-center px-2 py-1 font-bold">Sell Sig</th>
-                                {FORWARD_HORIZONS.map((r) => <th key={`bh-${r.label}`} className="text-center px-2 py-1 font-bold">Buy {isBand ? "Band" : "Hit"} {r.label}</th>)}
-                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => <th key={`ba-${r.label}`} className="text-center px-2 py-1 font-bold">Buy Avg {r.label}</th>)}
-                                {FORWARD_HORIZONS.map((r) => <th key={`sh-${r.label}`} className="text-center px-2 py-1 font-bold">Sell {isBand ? "Band" : "Hit"} {r.label}</th>)}
-                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => <th key={`sa-${r.label}`} className="text-center px-2 py-1 font-bold">Sell Avg {r.label}</th>)}
-                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => <th key={`pf-${r.label}`} className="text-center px-2 py-1 font-bold">PF {r.label}</th>)}
-                                <th className="text-center px-2 py-1 font-bold">Score</th>
+                                {winTh("buySig", "Buy Sig")}
+                                {winTh("sellSig", "Sell Sig")}
+                                {FORWARD_HORIZONS.map((r) => winTh(`bh-${r.label}`, `Buy ${isBand ? "Band" : "Hit"} ${r.label}`))}
+                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => winTh(`ba-${r.label}`, `Buy Avg ${r.label}`))}
+                                {FORWARD_HORIZONS.map((r) => winTh(`sh-${r.label}`, `Sell ${isBand ? "Band" : "Hit"} ${r.label}`))}
+                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => winTh(`sa-${r.label}`, `Sell Avg ${r.label}`))}
+                                {FORWARD_HORIZONS.filter((_, d) => d >= 2).map((r) => winTh(`pf-${r.label}`, `PF ${r.label}`))}
+                                {winTh("score", "Score")}
                               </tr>
                             </thead>
                             <tbody>
-                              {e.results.filter((r) => r.buySummary && r.sellSummary).flatMap((r) => {
+                              {winRows.length === 0 && winBase.length > 0 && (
+                                <tr><td colSpan={4 + (signalType === "both" ? 1 : 0) + FORWARD_HORIZONS.length * 2 + FORWARD_HORIZONS.filter((_, d) => d >= 2).length * 3} className="px-2 py-2 text-center text-muted-foreground italic">No rows match the column filters.</td></tr>
+                              )}
+                              {winRows.flatMap((r) => {
                                 const isBest = r.window === e.bestWindow;
                                 const subRows: { key: string; label: string; bs: SignalSummary; ss: SignalSummary; score: number | null; highlight: boolean }[] = [];
                                 if (signalType === "both") {

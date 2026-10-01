@@ -31,6 +31,8 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { Download, LineChart, Filter } from "lucide-react";
 import { sendConfigToCharts, registryMaTypeParam, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Button } from "@/components/ui/button";
 import DateInput from "@/components/DateInput";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
@@ -161,6 +163,34 @@ interface ScreenRow {
   signals: { date: string }[];
 }
 interface ScreenMeta { label: string; scope: string; total: number; cfg: ScreenCfg; frequency: string; horizon: string }
+
+// ─── Column filters (header funnels) — filter in the units the cells show ───
+
+const pct100 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v * 100);
+/** One combo row of the results table (the collapsed row is the ticker's best combo). */
+interface ComboFilterRow { ticker: string; combo: ComboEntry }
+function comboFilterColumns(horizon: string): FilterColumn<ComboFilterRow>[] {
+  return [
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+    { key: "trigger", type: "text", label: "Trigger", get: (r) => r.combo.triggerLabel },
+    { key: "filters", type: "text", label: "Filters", get: (r) => (r.combo.filterLabels.length ? r.combo.filterLabels.join(" & ") : "(trigger alone)") },
+    { key: "dir", type: "cat", label: "Dir", get: (r) => (r.combo.direction === "buy" ? "Buy" : "Sell") },
+    { key: "n", type: "num", label: "N", get: (r) => r.combo.summary.count },
+    { key: "hit", type: "num", label: `Hit ${horizon} %`, get: (r) => pct100(r.combo.summary.hitRate[horizon] ?? 0) },
+    { key: "base", type: "num", label: `Base ${horizon} %`, get: (r) => pct100(r.combo.baselineHitRate) },
+    { key: "lift", type: "num", label: "Lift %", get: (r) => pct100((r.combo.summary.hitRate[horizon] ?? 0) - r.combo.baselineHitRate) },
+    { key: "avg", type: "num", label: `Avg ${horizon} %`, get: (r) => pct100(r.combo.summary.avgReturn[horizon] ?? 0) },
+    { key: "pf", type: "num", label: `PF ${horizon}`, get: (r) => r.combo.summary.profitFactor[horizon] ?? 0 },
+  ];
+}
+const SCREEN_FILTER_COLUMNS: FilterColumn<ScreenRow>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "lastDate", type: "date", label: "Last signal", get: (r) => r.lastDate },
+  { key: "barsSince", type: "num", label: "Bars since", get: (r) => r.barsSince },
+  { key: "count", type: "num", label: "Signals", get: (r) => r.count },
+  { key: "hit", type: "num", label: "Hit %", get: (r) => pct100(r.hit) },
+  { key: "avg", type: "num", label: "Avg %", get: (r) => pct100(r.avg) },
+];
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -300,6 +330,12 @@ export default function ComboOptimizer() {
   const initRef = useRef(false);
 
   const { frequency, setFrequency, frequencyUI } = useFrequency("combo", "daily", running);
+
+  // Column filters — results grid (judged on each ticker's best combo; expanded
+  // combos are filtered too) + the Screen table. Only the filter objects persist.
+  const comboColumns = useMemo(() => comboFilterColumns(horizon), [horizon]);
+  const cfResults = useColumnFilters(comboColumns, { persistKey: "combo-opt-results" });
+  const cfScreen = useColumnFilters(SCREEN_FILTER_COLUMNS, { persistKey: "combo-opt-screen" });
   const resampleMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
 
   // captureInputs: snapshot of persistent/UI state (excludes ephemeral per-run state)
@@ -328,11 +364,13 @@ export default function ComboOptimizer() {
       evalResult,
       frequency,
       inputSelection,
+      colFilters: { results: cfResults.filters, screen: cfScreen.filters },
     };
     return full;
   }, [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, runMode, horizon,
       direction, maxFilters, targetReturn, minSignals, minLift, minHold, topN, view, evalDirection,
-      evalTriggerKey, evalFilterKeys, results, expandedTicker, evalResult, frequency, inputSelection]);
+      evalTriggerKey, evalFilterKeys, results, expandedTicker, evalResult, frequency, inputSelection,
+      cfResults.filters, cfScreen.filters]);
 
   // captureInputsForPreset: strip ephemeral state before saving preset
   const captureInputsForPreset = useCallback(() => {
@@ -396,6 +434,10 @@ export default function ComboOptimizer() {
       } else if (sel.kind === "workbook" && typeof sel.metric === "string") {
         setInputSelection({ kind: "workbook", metric: sel.metric });
       }
+    }
+    if (state.colFilters && typeof state.colFilters === "object") {
+      if (state.colFilters.results !== undefined) cfResults.setAll(state.colFilters.results);
+      if (state.colFilters.screen !== undefined) cfScreen.setAll(state.colFilters.screen);
     }
   }
 
@@ -1006,14 +1048,16 @@ export default function ComboOptimizer() {
     return idx >= 0 ? evalPriceCtx.dates.length - 1 - idx : null;
   }, [evalResult, evalPriceCtx]);
 
-  const firingRows = useMemo(() => (screenRows ?? []).filter((r) => firingPass(r.barsSince, firingMode, firingN)), [screenRows, firingMode, firingN]);
+  const baseFiringRows = useMemo(() => (screenRows ?? []).filter((r) => firingPass(r.barsSince, firingMode, firingN)), [screenRows, firingMode, firingN]);
+  const firingRows = useMemo(() => cfScreen.apply(baseFiringRows), [cfScreen.apply, baseFiringRows]);
 
   // Filtered + sorted results
   const displayResults = useMemo(() => {
     const q = filterText.trim().toLowerCase();
-    const filtered = q
+    const textFiltered = q
       ? results.filter(r => r.ticker.toLowerCase().includes(q) || (r.name && r.name.toLowerCase().includes(q)))
-      : [...results];
+      : results;
+    const filtered = textFiltered.filter(r => !cfResults.active.length || (r.topCombos[0] != null && cfResults.apply([{ ticker: r.ticker, combo: r.topCombos[0] }]).length === 1));
     filtered.sort((a, b) => {
       const ca = a.topCombos[0], cb = b.topCombos[0];
       if (!ca && !cb) return 0;
@@ -1022,7 +1066,17 @@ export default function ComboOptimizer() {
       return compareSummaries(ca.summary, 0, cb.summary, 0, ca.direction, scoreWeights);
     });
     return filtered;
-  }, [results, filterText, scoreWeights]);
+  }, [results, filterText, scoreWeights, cfResults.apply, cfResults.active]);
+  // Rows the funnels list / range over: best combo of every ticker passing the text box.
+  const comboFilterBaseRows = useMemo<ComboFilterRow[]>(() => {
+    const q = filterText.trim().toLowerCase();
+    const out: ComboFilterRow[] = [];
+    for (const r of results) {
+      if (q && !(r.ticker.toLowerCase().includes(q) || (r.name && r.name.toLowerCase().includes(q)))) continue;
+      if (r.topCombos[0]) out.push({ ticker: r.ticker, combo: r.topCombos[0] });
+    }
+    return out;
+  }, [results, filterText]);
 
   // Header click-sort layered on top of the "RANK BY" <select>; initial key ""
   // preserves the dropdown's ordering until a header is clicked.
@@ -1048,8 +1102,9 @@ export default function ComboOptimizer() {
   // CSV export
   const handleExportCSV = () => {
     const rows: Record<string, any>[] = [];
-    for (const res of displayResults) {
+    for (const res of sortedDisplayResults) {
       for (const combo of res.topCombos) {
+        if (cfResults.active.length && cfResults.apply([{ ticker: res.ticker, combo }]).length === 0) continue;
         rows.push({
           ticker: res.ticker,
           name: res.name,
@@ -1450,6 +1505,7 @@ export default function ComboOptimizer() {
                     <button onClick={() => setFilterText("")} className="text-[10px] font-mono px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground">Clear</button>
                   )}
                   <span className="text-[10px] font-mono text-muted-foreground">{displayResults.length} ticker{displayResults.length !== 1 ? "s" : ""}</span>
+                  <ColumnFilterBar cf={cfResults} shown={displayResults.length} total={comboFilterBaseRows.length} />
                   <div className="flex items-center gap-1">
                     <label className="text-[10px] font-mono text-muted-foreground">RANK BY</label>
                     <select
@@ -1470,27 +1526,33 @@ export default function ComboOptimizer() {
 
                 {/* Results table */}
                 <div className="border border-border rounded mb-4">
-                  <table className="w-full text-[10px] font-mono">
+                  <table className="w-full text-[10px] font-mono" data-testid="combo-results-table">
                     <thead className="sticky top-0 z-20">
                       <tr className="bg-card text-muted-foreground shadow-[0_1px_0_0_hsl(var(--border))]">
-                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={resultSort} /></th>
-                        <th className="text-left px-2 py-1 font-bold bg-card"><SortHeader label="Trigger" columnKey="trigger" sort={resultSort} /></th>
-                        <th className="text-left px-2 py-1 font-bold bg-card"><SortHeader label="Filters" columnKey="filters" sort={resultSort} /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="Dir" columnKey="dir" sort={resultSort} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="N" columnKey="n" sort={resultSort} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Hit ${horizon}`} columnKey="hit" sort={resultSort} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Base ${horizon}`} columnKey="base" sort={resultSort} align="center" title="Trigger-alone hit rate" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="Lift" columnKey="lift" sort={resultSort} align="center" title="Hit rate improvement over baseline" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Avg ${horizon}`} columnKey="avg" sort={resultSort} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`PF ${horizon}`} columnKey="pf" sort={resultSort} align="center" /></th>
+                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={comboFilterBaseRows} />} /></th>
+                        <th className="text-left px-2 py-1 font-bold bg-card"><SortHeader label="Trigger" columnKey="trigger" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="trigger" rows={comboFilterBaseRows} />} /></th>
+                        <th className="text-left px-2 py-1 font-bold bg-card"><SortHeader label="Filters" columnKey="filters" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="filters" rows={comboFilterBaseRows} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="Dir" columnKey="dir" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="dir" rows={comboFilterBaseRows} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="N" columnKey="n" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="n" rows={comboFilterBaseRows} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Hit ${horizon}`} columnKey="hit" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="hit" rows={comboFilterBaseRows} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Base ${horizon}`} columnKey="base" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="base" rows={comboFilterBaseRows} />} align="center" title="Trigger-alone hit rate" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label="Lift" columnKey="lift" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="lift" rows={comboFilterBaseRows} />} align="center" title="Hit rate improvement over baseline" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`Avg ${horizon}`} columnKey="avg" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="avg" rows={comboFilterBaseRows} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold bg-card"><SortHeader label={`PF ${horizon}`} columnKey="pf" sort={resultSort} filter={<ColumnFilterButton cf={cfResults} columnKey="pf" rows={comboFilterBaseRows} />} align="center" /></th>
                         <th className="text-center px-2 py-1 font-bold bg-card" title="Hit Conditions — profile what other indicators looked like at hit-bars vs miss-bars">HC</th>
                         <th className="text-center px-2 py-1 font-bold bg-card" title="Plot on Charts / Screen this config">Charts</th>
                       </tr>
                     </thead>
                     <tbody>
+                      {sortedDisplayResults.length === 0 && (
+                        <tr><td colSpan={12} className="px-2 py-3 text-center text-muted-foreground">{cfResults.active.length ? "No rows match the column filters." : "No tickers match the filter."}</td></tr>
+                      )}
                       {sortedDisplayResults.map(tickerResult => {
                         const expanded = expandedTicker === tickerResult.ticker;
+                        // Expanded: every top combo that passes the column filters (original
+                        // index kept for keys / test ids); the best combo always passes here.
                         return (expanded ? tickerResult.topCombos : tickerResult.topCombos.slice(0, 1)).flatMap((combo, comboIdx) => {
+                          if (comboIdx > 0 && cfResults.active.length && cfResults.apply([{ ticker: tickerResult.ticker, combo }]).length === 0) return [];
                           const hitRate  = combo.summary.hitRate[horizon] ?? 0;
                           const lift     = hitRate - combo.baselineHitRate;
                           const avgRet   = combo.summary.avgReturn[horizon] ?? 0;
@@ -1808,21 +1870,22 @@ export default function ComboOptimizer() {
                 </div>
                 {!screening && screenRows && (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-[10px] font-mono">
+                    <ColumnFilterBar cf={cfScreen} shown={firingRows.length} total={baseFiringRows.length} className="px-2 py-1 border-b border-border" />
+                    <table className="w-full text-[10px] font-mono" data-testid="combo-screen-table">
                       <thead>
                         <tr className="bg-card text-muted-foreground">
-                          <th className="text-left px-2 py-1 font-bold">Ticker</th>
-                          <th className="text-left px-2 py-1 font-bold">Last signal</th>
-                          <th className="text-right px-2 py-1 font-bold">Bars since</th>
-                          <th className="text-right px-2 py-1 font-bold">Signals</th>
-                          <th className="text-right px-2 py-1 font-bold">Hit {screenMeta?.horizon ?? horizon}</th>
-                          <th className="text-right px-2 py-1 font-bold">Avg {screenMeta?.horizon ?? horizon}</th>
+                          <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Ticker<ColumnFilterButton cf={cfScreen} columnKey="ticker" rows={baseFiringRows} /></span></th>
+                          <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Last signal<ColumnFilterButton cf={cfScreen} columnKey="lastDate" rows={baseFiringRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Bars since<ColumnFilterButton cf={cfScreen} columnKey="barsSince" rows={baseFiringRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Signals<ColumnFilterButton cf={cfScreen} columnKey="count" rows={baseFiringRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Hit {screenMeta?.horizon ?? horizon}<ColumnFilterButton cf={cfScreen} columnKey="hit" rows={baseFiringRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Avg {screenMeta?.horizon ?? horizon}<ColumnFilterButton cf={cfScreen} columnKey="avg" rows={baseFiringRows} /></span></th>
                           <th className="text-right px-2 py-1 font-bold"></th>
                         </tr>
                       </thead>
                       <tbody>
                         {firingRows.length === 0 && (
-                          <tr><td colSpan={7} className="px-2 py-2 text-center text-muted-foreground">No names match the firing filter.</td></tr>
+                          <tr><td colSpan={7} className="px-2 py-2 text-center text-muted-foreground">{baseFiringRows.length > 0 ? "No rows match the column filters." : "No names match the firing filter."}</td></tr>
                         )}
                         {firingRows.map((row) => (
                           <tr key={row.ticker} data-testid={`screen-row-${row.ticker}`} className={`border-t border-border/40 ${row.barsSince === 0 ? "bg-amber-500/10" : "hover:bg-white/5"}`}>

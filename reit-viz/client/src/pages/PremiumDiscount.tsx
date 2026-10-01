@@ -6,6 +6,8 @@ import { createChart, ColorType, CrosshairMode, AreaSeries, LineSeries, Histogra
 import { usePersistedState } from "@/lib/persistedState";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { PagePresets } from "@/components/PagePresets";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useBaskets } from "@/lib/useBaskets";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { getTickers } from "@/lib/dataService";
@@ -109,6 +111,17 @@ const CHART_LABELS: Record<string, string> = {
   rvVerdictTs: "RV Verdict",
   similar: "Similar Setups",
 };
+
+// Analog matched-dates table: fwd returns are already in % units (shown as "+5.3").
+const ANALOG_COLUMNS: FilterColumn<any>[] = [
+  { key: "date", type: "date", label: "Date", get: (m) => m.date },
+  { key: "zPrem", type: "num", label: "z-prem", get: (m) => m.zPrem },
+  { key: "zGrowth", type: "num", label: "z-growth", get: (m) => m.zGrowth },
+  { key: "distance", type: "num", label: "dist", get: (m) => m.distance },
+  { key: "fwd3M", type: "num", label: "fwd 3M %", get: (m) => m.fwd3M },
+  { key: "fwd6M", type: "num", label: "fwd 6M %", get: (m) => m.fwd6M },
+  { key: "fwd1Y", type: "num", label: "fwd 1Y %", get: (m) => m.fwd1Y },
+];
 
 const TRANSPARENT_COLOR = "transparent";
 const TEXT_COLOR = "rgba(255,255,255,0.55)";
@@ -256,7 +269,10 @@ export default function PremiumDiscount() {
   const [showIndicators, setShowIndicators] = useState(false);
   const [indicatorPaneId, setIndicatorPaneId] = useState("premium");
 
+  const cfAnalog = useColumnFilters(ANALOG_COLUMNS, { persistKey: "pd-analog-matches" });
+
   const captureState = useCallback(() => ({
+    colFilters: cfAnalog.filters,
     target,
     dimension,
     valMetric,
@@ -293,7 +309,7 @@ export default function PremiumDiscount() {
     showEarnings, compareMode, peerTicker, peerValueOverride, groupADim, groupAValue, groupBDim,
     groupBValue, groupAKind, groupBKind, groupABasketId, groupBBasketId, basketId,
     basketAggregation, visibleCharts, similarN, similarExclusion, similarMinGap, scatterView, rvBand,
-    pdDetailIndicators, inlineIndicators, showIndicators,
+    pdDetailIndicators, inlineIndicators, showIndicators, cfAnalog.filters,
   ]);
 
   const applyState = useCallback((data: any) => {
@@ -338,8 +354,9 @@ export default function PremiumDiscount() {
     if (data.pdDetailIndicators !== undefined) setPdDetailIndicators(data.pdDetailIndicators);
     if (data.inlineIndicators && typeof data.inlineIndicators === "object") setInlineIndicators(data.inlineIndicators);
     if (typeof data.showIndicators === "boolean") setShowIndicators(data.showIndicators);
+    if (data.colFilters !== undefined) cfAnalog.setAll(data.colFilters);
     stateRestoredRef.current = true;
-  }, []);
+  }, [cfAnalog.setAll]);
 
   const universeSig = useUniverseSignature();
   useWorkspaceTab("premium-discount", captureState, applyState, {
@@ -1286,13 +1303,13 @@ export default function PremiumDiscount() {
   // Matched-dates table sort (default: closest analogs first, like before).
   const analogSort = useTableSort<any>("", "desc", "desc", "pd-analog-matches");
   const sortedAnalogMatches = useMemo(() => {
-    const matches = similarAnalysis?.matches ?? [];
+    const matches = cfAnalog.apply(similarAnalysis?.matches ?? []);
     return analogSort.apply(matches, (m: any, key) => {
       const v = m[key];
       if (key === "date") return v;
       return Number.isFinite(v) ? v : null;
     });
-  }, [similarAnalysis, analogSort.apply]);
+  }, [similarAnalysis, analogSort.apply, cfAnalog.apply]);
 
   // ── In-page series detail (chart expand → PairDetailCharts + indicators) ──
   const pdDetailData = useMemo(() => {
@@ -2599,19 +2616,23 @@ export default function PremiumDiscount() {
                 Show top-{similarAnalysis.matches.length} matched dates
               </summary>
               <div className="px-3 pb-2 overflow-x-auto">
+                <ColumnFilterBar cf={cfAnalog} shown={sortedAnalogMatches.length} total={similarAnalysis.matches.length} className="py-1" />
                 <table className="w-full text-[10px] font-mono">
                   <thead>
                     <tr className="text-muted-foreground/70 uppercase tracking-wider">
-                      <th className="text-left font-normal pr-3 py-1"><SortHeader label="Date" columnKey="date" sort={analogSort} /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="z‑prem" columnKey="zPrem" sort={analogSort} align="right" /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="z‑growth" columnKey="zGrowth" sort={analogSort} align="right" /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="dist" columnKey="distance" sort={analogSort} align="right" /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 3M" columnKey="fwd3M" sort={analogSort} align="right" /></th>
-                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 6M" columnKey="fwd6M" sort={analogSort} align="right" /></th>
-                      <th className="text-right font-normal py-1"><SortHeader label="fwd 1Y" columnKey="fwd1Y" sort={analogSort} align="right" /></th>
+                      <th className="text-left font-normal pr-3 py-1"><SortHeader label="Date" columnKey="date" sort={analogSort} filter={<ColumnFilterButton cf={cfAnalog} columnKey="date" rows={similarAnalysis.matches} />} /></th>
+                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="z‑prem" columnKey="zPrem" sort={analogSort} filter={<ColumnFilterButton cf={cfAnalog} columnKey="zPrem" rows={similarAnalysis.matches} />} align="right" /></th>
+                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="z‑growth" columnKey="zGrowth" sort={analogSort} filter={<ColumnFilterButton cf={cfAnalog} columnKey="zGrowth" rows={similarAnalysis.matches} />} align="right" /></th>
+                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="dist" columnKey="distance" sort={analogSort} filter={<ColumnFilterButton cf={cfAnalog} columnKey="distance" rows={similarAnalysis.matches} />} align="right" /></th>
+                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 3M" columnKey="fwd3M" sort={analogSort} filter={<ColumnFilterButton cf={cfAnalog} columnKey="fwd3M" rows={similarAnalysis.matches} />} align="right" /></th>
+                      <th className="text-right font-normal pr-3 py-1"><SortHeader label="fwd 6M" columnKey="fwd6M" sort={analogSort} filter={<ColumnFilterButton cf={cfAnalog} columnKey="fwd6M" rows={similarAnalysis.matches} />} align="right" /></th>
+                      <th className="text-right font-normal py-1"><SortHeader label="fwd 1Y" columnKey="fwd1Y" sort={analogSort} filter={<ColumnFilterButton cf={cfAnalog} columnKey="fwd1Y" rows={similarAnalysis.matches} />} align="right" /></th>
                     </tr>
                   </thead>
                   <tbody>
+                    {sortedAnalogMatches.length === 0 && (
+                      <tr><td colSpan={7} className="py-1 text-muted-foreground" data-testid="pd-analog-matches-cf-empty">No rows match the column filters.</td></tr>
+                    )}
                     {sortedAnalogMatches.map((m: any) => (
                       <tr key={m.date} className="border-t border-border/40" data-testid={`similar-row-${m.date}`}>
                         <td className="text-foreground pr-3 py-0.5">{m.date}</td>

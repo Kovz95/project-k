@@ -41,6 +41,8 @@ import { B as BasketPicker } from "@/components/BasketPicker";
 import { P as PresetBar } from "@/components/PresetBar";
 import { e as evaluateSignals, E as EvaluatorResultPanel, H as HitConditionsPanel } from "@/components/EvaluatorPanel";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Button } from "@/components/ui/button";
 import DateInput from "@/components/DateInput";
 import { Download, LineChart, Filter } from "lucide-react";
@@ -229,6 +231,18 @@ async function fetchPairSeries(
 
 // ── Main component ──
 
+// Results-table row (one per ticker) and its displayed best side — shared by
+// the sort, the column filters and the row renderer.
+type SSBest = { cfg: StochConfigResult; summary: SignalSummary; score: number; comp: CompositeScore };
+type SSEnriched = { tr: TickerStochResult; longBest: SSBest | null; shortBest: SSBest | null };
+function ssBestOf(e: SSEnriched): (SSBest & { side: "Long" | "Short" }) | null {
+  return e.longBest && e.shortBest
+    ? (e.longBest.score >= e.shortBest.score ? { side: "Long", ...e.longBest } : { side: "Short", ...e.shortBest })
+    : e.longBest ? { side: "Long", ...e.longBest }
+    : e.shortBest ? { side: "Short", ...e.shortBest }
+    : null;
+}
+
 export default function SlowStochOptimizer() {
   const [tickers, setTickers] = useState<TickerMeta[]>([]);
   const [selectedTicker, setSelectedTicker] = useState("");
@@ -268,6 +282,35 @@ export default function SlowStochOptimizer() {
   }, []);
   const [filterText, setFilterText] = useState("");
   const [runSort, setRunSort] = useState<{ col: string; dir: "asc" | "desc" }>({ col: "score", dir: "desc" });
+  const resultColumns = useMemo<FilterColumn<SSEnriched>[]>(() => {
+    const cols: FilterColumn<SSEnriched>[] = [
+      { key: "ticker", type: "text", label: "Ticker", get: (e) => e.tr.ticker },
+      { key: "currentSignal", type: "cat", label: "Live Signal", get: (e) => e.tr.currentSignal },
+      { key: "slowK", type: "num", label: "Slow K", get: (e) => e.tr.currentSlowK },
+      { key: "slowD", type: "num", label: "Slow D", get: (e) => e.tr.currentSlowD },
+      { key: "score", type: "num", label: "Score", get: (e) => ssBestOf(e)?.score ?? null },
+      { key: "bestConfig", type: "text", label: "Best Config", get: (e) => ssBestOf(e)?.cfg.configLabel ?? null },
+      { key: "side", type: "cat", label: "Side", get: (e) => ssBestOf(e)?.side ?? null },
+      { key: "sigs", type: "num", label: "Sigs", get: (e) => ssBestOf(e)?.summary.count ?? null },
+    ];
+    for (const h of FORWARD_HORIZONS) {
+      const lbl = h.label as HorizonLabel;
+      cols.push({
+        key: `hit-${lbl}`, type: "num", label: `${lbl} hit %`, get: (e) => {
+          const b = ssBestOf(e);
+          if (!b) return null;
+          const hr = returnMode === "band" ? (b.summary.bandHitRate?.[lbl] ?? b.summary.hitRate[lbl]) : b.summary.hitRate[lbl];
+          return hr == null ? null : hr * 100;
+        },
+      });
+    }
+    for (const h of FORWARD_HORIZONS) {
+      const lbl = h.label as HorizonLabel;
+      cols.push({ key: `avg-${lbl}`, type: "num", label: `${lbl} avg %`, get: (e) => { const b = ssBestOf(e); return b ? (b.summary.avgReturn[lbl] ?? 0) * 100 : null; } });
+    }
+    return cols;
+  }, [returnMode]);
+  const cfResults = useColumnFilters(resultColumns, { persistKey: "slowstoch-opt-results" });
   const [rankBy, setRankBy] = useState("composite");
   const scoreWeights = useMemo(() => (getScoreWeights as any)(rankBy), [rankBy]);
   const [activeTab, setActiveTab] = useState<"optimize" | "evaluate">("optimize");
@@ -340,8 +383,8 @@ export default function SlowStochOptimizer() {
     selectedTicker, pairTickerA, pairTickerB, basketTickers, mode,
     frequency, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax,
     minHold, results: persistedSnapshot(), expandedTicker, runSort, pairCombo: pairComboPicker.serialize(),
-    inputSelection, basketMode,
-  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, mode, frequency, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, results, expandedTicker, runSort, inputSelection, basketMode]);
+    inputSelection, basketMode, colFilters: cfResults.filters,
+  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, mode, frequency, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, results, expandedTicker, runSort, inputSelection, basketMode, cfResults.filters]);
 
   const hydrateState = useCallback((saved: any) => {
     if (!saved) return;
@@ -369,7 +412,8 @@ export default function SlowStochOptimizer() {
       else if (sel.kind === "workbook" && typeof sel.metric === "string") setInputSelection({ kind: "workbook", metric: sel.metric });
     }
     if (saved.basketMode === "stocks" || saved.basketMode === "combined") setBasketMode(saved.basketMode);
-  }, [pairComboPicker, setResults, setFrequency, setInputSelection]);
+    if (saved.colFilters !== undefined) cfResults.setAll(saved.colFilters);
+  }, [pairComboPicker, setResults, setFrequency, setInputSelection, cfResults.setAll]);
 
   useWorkspaceTab("slow-stoch-optimizer", serializeState, hydrateState);
 
@@ -716,12 +760,17 @@ export default function SlowStochOptimizer() {
     return { tr: r, longBest: pickBest("buy"), shortBest: pickBest("sell") };
   }), [results, scoreWeights]);
 
-  const filteredSortedResults = useMemo(() => {
+  // Page-level filters (text box + firing) → baseResultRows → column filters → sort.
+  const baseResultRows = useMemo(() => {
     const query = filterText.trim().toLowerCase();
-    const filtered = (query
+    return (query
       ? enrichedResults.filter(e => e.tr.ticker.toLowerCase().includes(query) || (e.tr.name && e.tr.name.toLowerCase().includes(query)))
-      : [...enrichedResults]
+      : enrichedResults
     ).filter(e => firingMatches(screenFiring.get(e.tr.ticker), e.tr.currentSignal.startsWith("→"), firingFilter, firingBars));
+  }, [enrichedResults, filterText, screenFiring, firingFilter, firingBars]);
+
+  const filteredSortedResults = useMemo(() => {
+    const filtered = [...cfResults.apply(baseResultRows)];
     const { col, dir } = runSort;
     const useBand = returnMode === "band";
     const bestOf = (e: typeof enrichedResults[number]) =>
@@ -762,7 +811,7 @@ export default function SlowStochOptimizer() {
       return dir === "asc" ? d : -d;
     });
     return filtered;
-  }, [enrichedResults, runSort, filterText, returnMode, screenFiring, firingFilter, firingBars]);
+  }, [baseResultRows, cfResults.apply, runSort, returnMode]);
 
   const handleSort = (col: string) => {
     setRunSort(prev => prev.col === col ? { col, dir: prev.dir === "desc" ? "asc" : "desc" } : { col, dir: col === "ticker" ? "asc" : "desc" });
@@ -1131,6 +1180,7 @@ export default function SlowStochOptimizer() {
                 <Button onClick={handleCancel} size="sm" variant="destructive" className="h-7 px-3 text-xs">Cancel</Button>
               ) : (
                 <Button
+                  data-testid="slowstoch-run"
                   onClick={handleRun} size="sm"
                   disabled={mode === "single" ? !selectedTicker : mode === "pair" ? !pairTickerA || !pairTickerB || pairTickerA === pairTickerB : filteredTickers.length === 0}
                   className="h-7 px-3 text-xs"
@@ -1206,6 +1256,10 @@ export default function SlowStochOptimizer() {
             </div>
           )}
 
+          {results.length > 0 && (
+            <ColumnFilterBar cf={cfResults} shown={filteredSortedResults.length} total={baseResultRows.length} className="px-4 py-1 border-b border-border flex-shrink-0" />
+          )}
+
           {/* Results table */}
           <div className="flex-1 overflow-auto">
             {results.length === 0 ? (
@@ -1216,50 +1270,30 @@ export default function SlowStochOptimizer() {
               <table className="w-full text-xs">
                 <thead className="sticky top-0 bg-card border-b border-border">
                   <tr>
-                    <th className="text-left px-3 py-1.5 cursor-pointer hover:bg-accent" onClick={() => handleSort("ticker")}>
-                      Ticker {runSort.col === "ticker" && (runSort.dir === "asc" ? "▲" : "▼")}
-                    </th>
-                    <th className="text-left px-2 py-1.5 cursor-pointer hover:bg-accent" onClick={() => handleSort("currentSignal")}>
-                      Live Signal {runSort.col === "currentSignal" && (runSort.dir === "asc" ? "▲" : "▼")}
-                    </th>
-                    <th className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent" onClick={() => handleSort("slowK")}>
-                      Slow K {runSort.col === "slowK" && (runSort.dir === "asc" ? "▲" : "▼")}
-                    </th>
-                    <th className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent" onClick={() => handleSort("slowD")}>
-                      Slow D {runSort.col === "slowD" && (runSort.dir === "asc" ? "▲" : "▼")}
-                    </th>
-                    <th className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent" onClick={() => handleSort("score")}>
-                      Score {runSort.col === "score" && (runSort.dir === "asc" ? "▲" : "▼")}
-                    </th>
-                    <th className="text-left px-2 py-1.5 cursor-pointer hover:bg-accent" onClick={() => handleSort("bestConfig")}>
-                      Best Config {runSort.col === "bestConfig" && (runSort.dir === "asc" ? "▲" : "▼")}
-                    </th>
-                    <th className="text-left px-2 py-1.5 cursor-pointer hover:bg-accent" onClick={() => handleSort("side")}>
-                      Side {runSort.col === "side" && (runSort.dir === "asc" ? "▲" : "▼")}
-                    </th>
-                    <th className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent" onClick={() => handleSort("sigs")}>
-                      Sigs {runSort.col === "sigs" && (runSort.dir === "asc" ? "▲" : "▼")}
-                    </th>
-                    {horizons.map((h: any) => (
-                      <th key={h.label} className="text-right px-1.5 py-1.5 cursor-pointer hover:bg-accent" onClick={() => handleSort(`hit-${h.label}`)}>
-                        {h.label} hit {runSort.col === `hit-${h.label}` && (runSort.dir === "asc" ? "▲" : "▼")}
-                      </th>
-                    ))}
-                    {horizons.map((h: any) => (
-                      <th key={"avg" + h.label} className="text-right px-1.5 py-1.5 cursor-pointer hover:bg-accent" onClick={() => handleSort(`avg-${h.label}`)}>
-                        {h.label} avg {runSort.col === `avg-${h.label}` && (runSort.dir === "asc" ? "▲" : "▼")}
+                    {([
+                      ["ticker", "Ticker", "text-left px-3"], ["currentSignal", "Live Signal", "text-left px-2"],
+                      ["slowK", "Slow K", "text-right px-2"], ["slowD", "Slow D", "text-right px-2"],
+                      ["score", "Score", "text-right px-2"], ["bestConfig", "Best Config", "text-left px-2"],
+                      ["side", "Side", "text-left px-2"], ["sigs", "Sigs", "text-right px-2"],
+                      ...horizons.map((h: any) => [`hit-${h.label}`, `${h.label} hit`, "text-right px-1.5"]),
+                      ...horizons.map((h: any) => [`avg-${h.label}`, `${h.label} avg`, "text-right px-1.5"]),
+                    ] as [string, string, string][]).map(([key, label, cls]) => (
+                      <th key={key} className={`${cls} py-1.5 cursor-pointer hover:bg-accent`} onClick={() => handleSort(key)}>
+                        <span className="inline-flex items-center gap-0.5">
+                          {label} {runSort.col === key && (runSort.dir === "asc" ? "▲" : "▼")}
+                          <ColumnFilterButton cf={cfResults} columnKey={key} rows={baseResultRows} />
+                        </span>
                       </th>
                     ))}
                     <th className="text-left px-2 py-1.5">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
+                  {filteredSortedResults.length === 0 && baseResultRows.length > 0 && cfResults.active.length > 0 && (
+                    <tr><td colSpan={9 + horizons.length * 2} className="px-3 py-3 text-center text-muted-foreground italic">No rows match the column filters.</td></tr>
+                  )}
                   {filteredSortedResults.map(e => {
-                    const best = e.longBest && e.shortBest
-                      ? (e.longBest.score >= e.shortBest.score ? { side: "Long", ...e.longBest } : { side: "Short", ...e.shortBest })
-                      : e.longBest ? { side: "Long", ...e.longBest }
-                      : e.shortBest ? { side: "Short", ...e.shortBest }
-                      : null;
+                    const best = ssBestOf(e);
                     if (!best) {
                       return (
                         <tr key={e.tr.ticker} className="border-b border-border/50">

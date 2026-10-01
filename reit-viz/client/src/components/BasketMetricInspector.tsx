@@ -29,6 +29,8 @@ import { computeBasketWeights } from "@/lib/basketWeights";
 import { getTickers, getTickersCacheSync } from "@/lib/dataService";
 import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -233,7 +235,20 @@ export function BasketMetricInspector({
 
   // Click-to-sort for the constituent table ("" = keep computed order until clicked).
   const sort = useTableSort<ConstituentRow>("", "desc", "desc", "basket-metric-inspector");
-  const displayRows = sort.apply(rows, (row, key) => {
+  // Column filters in displayed units (weight shown as %; excluded rows show "—" = blank).
+  const filterColumns = useMemo<FilterColumn<ConstituentRow>[]>(() => {
+    const excluded = (r: ConstituentRow) => !Number.isFinite(r.value) || (r.weight === 0 && aggregationKind !== "sum");
+    return [
+      { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+      { key: "value", type: "num", label: "Value", get: (r) => (Number.isFinite(r.value) ? r.value : null) },
+      { key: "asOf", type: "date", label: "As of", get: (r) => r.asOf },
+      { key: "weight", type: "num", label: "Weight %", get: (r) => (aggregationKind === "sum" || excluded(r) ? null : r.weight * 100) },
+      { key: "contribution", type: "num", label: "Contribution", get: (r) => (excluded(r) ? null : r.contribution) },
+    ];
+  }, [aggregationKind]);
+  const cf = useColumnFilters(filterColumns, { persistKey: "basket-metric-inspector" });
+  const filteredRows = useMemo(() => cf.apply(rows), [cf.apply, rows]);
+  const displayRows = sort.apply(filteredRows, (row, key) => {
     switch (key) {
       case "ticker": return row.ticker;
       case "value": return row.value;
@@ -593,14 +608,15 @@ export function BasketMetricInspector({
 
         {!loading && !error && rows.length > 0 && (
           <>
+            <ColumnFilterBar cf={cf} shown={filteredRows.length} total={rows.length} className="mb-1" />
             <div className="overflow-x-auto border border-border rounded">
               <table className="w-full text-[11px] font-mono">
                 <thead className="bg-muted/60 text-muted-foreground">
                   <tr>
-                    <th className="text-left px-2 py-1"><SortHeader label="Ticker" columnKey="ticker" sort={sort} /></th>
-                    <th className="text-right px-2 py-1"><SortHeader label="Value" columnKey="value" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1"><SortHeader label="As of" columnKey="asOf" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1"><SortHeader label="Weight" columnKey="weight" sort={sort} align="right" /></th>
+                    <th className="text-left px-2 py-1"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={rows} />} /></th>
+                    <th className="text-right px-2 py-1"><SortHeader label="Value" columnKey="value" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="value" rows={rows} />} /></th>
+                    <th className="text-right px-2 py-1"><SortHeader label="As of" columnKey="asOf" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="asOf" rows={rows} />} /></th>
+                    <th className="text-right px-2 py-1"><SortHeader label="Weight" columnKey="weight" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="weight" rows={rows} />} /></th>
                     <th className="text-right px-2 py-1">
                       <SortHeader
                         label={
@@ -613,11 +629,15 @@ export function BasketMetricInspector({
                         columnKey="contribution"
                         sort={sort}
                         align="right"
+                        filter={<ColumnFilterButton cf={cf} columnKey="contribution" rows={rows} />}
                       />
                     </th>
                   </tr>
                 </thead>
                 <tbody>
+                  {displayRows.length === 0 && (
+                    <tr><td colSpan={5} className="px-2 py-2 text-muted-foreground" data-testid="basket-metric-inspector-cf-empty">No rows match the column filters.</td></tr>
+                  )}
                   {displayRows.map((row) => {
                     const noData = !Number.isFinite(row.value);
                     const zeroWeight =

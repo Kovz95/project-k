@@ -6,6 +6,20 @@ import { Input } from "@/components/ui/input";
 import { getMetricSeries } from "@/lib/dataService";
 import { runPairBacktest, runPairAnalogs, DEFAULT_BT_PARAMS, type PairBtParams, type PairBtResult } from "@/lib/pairBacktest";
 import type { SignalAnalogResult } from "@/lib/pairSignalAnalyzer";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+
+type BtTrade = PairBtResult["trades"][number];
+// Trade log columns; Return / MAE are already in % units (cells show "+1.23%").
+const TRADE_COLUMNS: FilterColumn<BtTrade>[] = [
+  { key: "entry", type: "date", label: "Entry", get: (t) => t.entryDate },
+  { key: "exit", type: "date", label: "Exit", get: (t) => t.exitDate },
+  { key: "days", type: "num", label: "Days", get: (t) => t.days },
+  { key: "entryZ", type: "num", label: "Entry z", get: (t) => t.entryZ },
+  { key: "ret", type: "num", label: "Return %", get: (t) => t.retPct },
+  { key: "mae", type: "num", label: "MAE %", get: (t) => t.maePct },
+  { key: "exitVia", type: "cat", label: "Exit via", get: (t) => t.exitReason },
+];
 
 export default function PairBacktestModal({ a, b, onClose }: { a: string; b: string; onClose: () => void }) {
   const [params, setParams] = useState<PairBtParams>(DEFAULT_BT_PARAMS);
@@ -38,10 +52,14 @@ export default function PairBacktestModal({ a, b, onClose }: { a: string; b: str
   const setP = (key: keyof PairBtParams, v: number | string) =>
     setParams((p) => ({ ...p, [key]: v }));
 
+  const cf = useColumnFilters(TRADE_COLUMNS, { persistKey: "pair-bt-trades" });
+  const allTrades = useMemo(() => (result ? [...result.trades].reverse() : []), [result]);
+  const shownTrades = useMemo(() => cf.apply(allTrades), [cf.apply, allTrades]);
+
   const exportCsv = () => {
     if (!result) return;
     const lines = ["entry,exit,days,entryZ,retPct,maePct,exitReason"];
-    for (const t of result.trades) lines.push([t.entryDate, t.exitDate, t.days, t.entryZ.toFixed(2), t.retPct.toFixed(3), t.maePct.toFixed(3), t.exitReason].join(","));
+    for (const t of [...shownTrades].reverse()) lines.push([t.entryDate, t.exitDate, t.days, t.entryZ.toFixed(2), t.retPct.toFixed(3), t.maePct.toFixed(3), t.exitReason].join(","));
     const blob = new Blob([lines.join("\n")], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
     const el = document.createElement("a");
@@ -182,20 +200,25 @@ export default function PairBacktestModal({ a, b, onClose }: { a: string; b: str
             {result.n === 0 ? (
               <div className="text-xs text-muted-foreground text-center py-4">No trades at these thresholds — loosen entry z or extend max hold.</div>
             ) : (
-              <table className="w-full text-[11px]">
+              <>
+              <ColumnFilterBar cf={cf} shown={shownTrades.length} total={allTrades.length} />
+              <table className="w-full text-[11px]" data-testid="pair-bt-trades">
                 <thead className="text-[9px] uppercase tracking-wider text-muted-foreground border-b border-border">
                   <tr>
-                    <th className="px-2 py-1 text-left">Entry</th>
-                    <th className="px-2 py-1 text-left">Exit</th>
-                    <th className="px-2 py-1 text-right">Days</th>
-                    <th className="px-2 py-1 text-right">Entry z</th>
-                    <th className="px-2 py-1 text-right">Return</th>
-                    <th className="px-2 py-1 text-right">MAE</th>
-                    <th className="px-2 py-1 text-left">Exit via</th>
+                    <th className="px-2 py-1 text-left"><span className="inline-flex items-center gap-0.5">Entry<ColumnFilterButton cf={cf} columnKey="entry" rows={allTrades} /></span></th>
+                    <th className="px-2 py-1 text-left"><span className="inline-flex items-center gap-0.5">Exit<ColumnFilterButton cf={cf} columnKey="exit" rows={allTrades} /></span></th>
+                    <th className="px-2 py-1 text-right"><span className="inline-flex items-center gap-0.5">Days<ColumnFilterButton cf={cf} columnKey="days" rows={allTrades} /></span></th>
+                    <th className="px-2 py-1 text-right"><span className="inline-flex items-center gap-0.5">Entry z<ColumnFilterButton cf={cf} columnKey="entryZ" rows={allTrades} /></span></th>
+                    <th className="px-2 py-1 text-right"><span className="inline-flex items-center gap-0.5">Return<ColumnFilterButton cf={cf} columnKey="ret" rows={allTrades} /></span></th>
+                    <th className="px-2 py-1 text-right"><span className="inline-flex items-center gap-0.5">MAE<ColumnFilterButton cf={cf} columnKey="mae" rows={allTrades} /></span></th>
+                    <th className="px-2 py-1 text-left"><span className="inline-flex items-center gap-0.5">Exit via<ColumnFilterButton cf={cf} columnKey="exitVia" rows={allTrades} /></span></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {[...result.trades].reverse().map((t, i) => (
+                  {shownTrades.length === 0 && (
+                    <tr><td colSpan={7} className="px-2 py-2 text-muted-foreground" data-testid="pair-bt-trades-cf-empty">No rows match the column filters.</td></tr>
+                  )}
+                  {shownTrades.map((t, i) => (
                     <tr key={i} className="border-b border-border/30">
                       <td className="px-2 py-0.5 font-mono">{t.entryDate}</td>
                       <td className="px-2 py-0.5 font-mono">{t.exitDate}</td>
@@ -210,6 +233,7 @@ export default function PairBacktestModal({ a, b, onClose }: { a: string; b: str
                   ))}
                 </tbody>
               </table>
+              </>
             )}
           </>
         )}

@@ -26,6 +26,8 @@ import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { usePersistedState } from "@/lib/persistedState";
 import { useRunResultsState, slimOptimizerRows } from "@/lib/runResultsState";
+import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useBaskets } from "@/lib/useBaskets";
 import { buildBasketOhlc as buildBasketOhlcFn, getBasketOhlc as getBasketOhlcFn } from "@/lib/basketOhlc";
 const buildBasketOhlc = buildBasketOhlcFn as any;
@@ -388,6 +390,58 @@ interface ProcessedRow {
   tr: HarsiTickerResult;
   longBest: { cfg: HarsiConfig; summary: SignalSummary; score: number; comp: CompositeScore } | null;
   shortBest: { cfg: HarsiConfig; summary: SignalSummary; score: number; comp: CompositeScore } | null;
+}
+
+// ── Column filters (header funnels) — filter in the units the cells show ─────
+
+/** The row's displayed "best" side/config (same pick as the table render). */
+function bestOfRow(r: ProcessedRow) {
+  if (r.longBest && r.shortBest) return r.longBest.score >= r.shortBest.score ? { side: "Long", ...r.longBest } : { side: "Short", ...r.shortBest };
+  if (r.longBest) return { side: "Long", ...r.longBest };
+  if (r.shortBest) return { side: "Short", ...r.shortBest };
+  return null;
+}
+const pct100 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v * 100);
+function harsiFilterColumns(useBand: boolean): FilterColumn<ProcessedRow>[] {
+  const cols: FilterColumn<ProcessedRow>[] = [
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.tr.ticker },
+    { key: "currentSignal", type: "cat", label: "Live Signal", get: (r) => r.tr.currentSignal },
+    { key: "rsi", type: "num", label: "RSI", get: (r) => r.tr.currentRsi },
+    { key: "k", type: "num", label: "K", get: (r) => r.tr.currentStochK },
+    { key: "d", type: "num", label: "D", get: (r) => r.tr.currentStochD },
+    { key: "ha", type: "num", label: "HA", get: (r) => r.tr.currentHaClose },
+    { key: "score", type: "num", label: "Score", get: (r) => bestOfRow(r)?.score },
+    { key: "config", type: "text", label: "Best Config", get: (r) => bestOfRow(r)?.cfg.configLabel },
+    { key: "side", type: "cat", label: "Side", get: (r) => bestOfRow(r)?.side },
+    { key: "sigs", type: "num", label: "Sigs", get: (r) => bestOfRow(r)?.summary.count },
+  ];
+  for (const h of FORWARD_HORIZONS) {
+    cols.push({
+      key: "hit_" + h.label, type: "num", label: `${h.label} hit %`,
+      get: (r) => {
+        const b = bestOfRow(r);
+        if (!b) return null;
+        return pct100(useBand ? (b.summary as any).bandHitRate?.[h.label] ?? b.summary.hitRate[h.label] : b.summary.hitRate[h.label]);
+      },
+    });
+  }
+  for (const h of FORWARD_HORIZONS) {
+    cols.push({
+      key: "avg_" + h.label, type: "num", label: `${h.label} avg %`,
+      get: (r) => { const b = bestOfRow(r); return b ? pct100(b.summary.avgReturn[h.label] ?? 0) : null; },
+    });
+  }
+  return cols;
+}
+
+/** Header label + funnel (module-level so the popover survives re-renders). */
+function FH<T>({ label, cf, k, rows }: { label: React.ReactNode; cf: ColumnFilters<T>; k: string; rows: T[] }) {
+  return (
+    <span className="inline-flex items-center gap-0.5">
+      {label}
+      <ColumnFilterButton cf={cf} columnKey={k} rows={rows} />
+    </span>
+  );
 }
 
 // ── Sub-components ─────────────────────────────────────────────────────────────
@@ -1490,6 +1544,10 @@ export default function HarsiOptimizer() {
     [runMode, pairTickerA, pairTickerB, selectedTicker, filteredByUniverse]
   );
 
+  // Column filters on the results grid (only the small filter object persists).
+  const harsiColumns = useMemo(() => harsiFilterColumns(returnMode === "band"), [returnMode]);
+  const cfResults = useColumnFilters(harsiColumns, { persistKey: "harsi-opt-results" });
+
   // ── Workspace persistence ─────────────────────────────────────────────────
 
   const getWorkspaceState = useCallback(
@@ -1516,6 +1574,7 @@ export default function HarsiOptimizer() {
       runSort: sortState,
       pairCombo: pairComboPicker.serialize(),
       inputSelection,
+      colFilters: cfResults.filters,
     }),
     [
       selectedTicker,
@@ -1540,6 +1599,7 @@ export default function HarsiOptimizer() {
       sortState,
       pairComboPicker,
       inputSelection,
+      cfResults.filters,
     ]
   );
 
@@ -1597,8 +1657,9 @@ export default function HarsiOptimizer() {
         else if (sel.kind === "workbook" && typeof sel.metric === "string")
           setInputSelection({ kind: "workbook", metric: sel.metric });
       }
+      if (state.colFilters !== undefined) cfResults.setAll(state.colFilters);
     },
-    [setFrequency, setInputSelection]
+    [setFrequency, setInputSelection, cfResults.setAll]
   );
 
   // captureInputs / applyInputs for PresetBar (excludes per-run state)
@@ -1651,16 +1712,21 @@ export default function HarsiOptimizer() {
     [results, scoreWeights]
   );
 
-  const filteredRows = useMemo(() => {
+  // Page-level filters (text box + firing) → baseRows → column filters → sort.
+  const baseRows = useMemo(() => {
     const q = filterText.trim().toLowerCase();
-    const filtered = (q
+    return (q
       ? processedRows.filter(
           (r) =>
             r.tr.ticker.toLowerCase().includes(q) ||
             (r.tr.name && r.tr.name.toLowerCase().includes(q))
         )
-      : [...processedRows]
+      : processedRows
     ).filter((r) => firingMatches(screenFiring.get(r.tr.ticker), String(r.tr.currentSignal ?? "").startsWith("→"), firingFilter, firingBars));
+  }, [processedRows, filterText, screenFiring, firingFilter, firingBars]);
+
+  const filteredRows = useMemo(() => {
+    const filtered = [...cfResults.apply(baseRows)];
     const { col, dir } = sortState;
     const bestOf = (r: (typeof filtered)[number]) => {
       const lb = r.longBest,
@@ -1722,7 +1788,7 @@ export default function HarsiOptimizer() {
       return dir === "asc" ? cmp : -cmp;
     });
     return filtered;
-  }, [processedRows, filterText, sortState, returnMode, screenFiring, firingFilter, firingBars]);
+  }, [baseRows, cfResults.apply, sortState, returnMode]);
 
   const handleSort = (col: string) => {
     setSortState((prev) =>
@@ -2603,6 +2669,7 @@ export default function HarsiOptimizer() {
                 ) : (
                   <Button
                     onClick={handleRunOptimizer}
+                    data-testid="harsi-run"
                     size="sm"
                     disabled={
                       runMode === "single"
@@ -2671,6 +2738,7 @@ export default function HarsiOptimizer() {
                 <span className="text-muted-foreground">
                   {filteredRows.length} of {results.length} rows
                 </span>
+                <ColumnFilterBar cf={cfResults} shown={filteredRows.length} total={baseRows.length} />
                 <div className="flex items-center gap-1" title="Firing now — Screen this config computes when each name last fired the exact config">
                   <Filter className="w-3 h-3 text-muted-foreground" />
                   <select
@@ -2725,72 +2793,58 @@ export default function HarsiOptimizer() {
                     : `Configure parameters and click Run Optimizer. Estimated ${comboCount.toLocaleString()} combos for ${SIGNAL_KIND_LABELS[signalKind]} (${gridSize}).`}
                 </div>
               ) : (
-                <table className="w-full text-xs">
+                <table className="w-full text-xs" data-testid="harsi-results-table">
                   <thead className="sticky top-0 bg-card border-b border-border">
                     <tr>
                       <th
                         className="text-left px-3 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("ticker")}
                       >
-                        Ticker{" "}
-                        {sortState.col === "ticker" &&
-                          (sortState.dir === "asc" ? "▲" : "▼")}
+                        <FH label={<>Ticker{" "}{sortState.col === "ticker" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="ticker" rows={baseRows} />
                       </th>
                       <th
                         className="text-left px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("currentSignal")}
                       >
-                        Live Signal
+                        <FH label="Live Signal" cf={cfResults} k="currentSignal" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("rsi")}
                       >
-                        RSI{" "}
-                        {sortState.col === "rsi" &&
-                          (sortState.dir === "asc" ? "▲" : "▼")}
+                        <FH label={<>RSI{" "}{sortState.col === "rsi" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="rsi" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("k")}
                       >
-                        K{" "}
-                        {sortState.col === "k" &&
-                          (sortState.dir === "asc" ? "▲" : "▼")}
+                        <FH label={<>K{" "}{sortState.col === "k" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="k" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("d")}
                       >
-                        D{" "}
-                        {sortState.col === "d" &&
-                          (sortState.dir === "asc" ? "▲" : "▼")}
+                        <FH label={<>D{" "}{sortState.col === "d" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="d" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("ha")}
                       >
-                        HA{" "}
-                        {sortState.col === "ha" &&
-                          (sortState.dir === "asc" ? "▲" : "▼")}
+                        <FH label={<>HA{" "}{sortState.col === "ha" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="ha" rows={baseRows} />
                       </th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("score")}
                       >
-                        Score{" "}
-                        {sortState.col === "score" &&
-                          (sortState.dir === "asc" ? "▲" : "▼")}
+                        <FH label={<>Score{" "}{sortState.col === "score" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="score" rows={baseRows} />
                       </th>
-                      <th className="text-left px-2 py-1.5">Best Config</th>
-                      <th className="text-left px-2 py-1.5">Side</th>
+                      <th className="text-left px-2 py-1.5"><FH label="Best Config" cf={cfResults} k="config" rows={baseRows} /></th>
+                      <th className="text-left px-2 py-1.5"><FH label="Side" cf={cfResults} k="side" rows={baseRows} /></th>
                       <th
                         className="text-right px-2 py-1.5 cursor-pointer hover:bg-accent"
                         onClick={() => handleSort("sigs")}
                       >
-                        Sigs{" "}
-                        {sortState.col === "sigs" &&
-                          (sortState.dir === "asc" ? "▲" : "▼")}
+                        <FH label={<>Sigs{" "}{sortState.col === "sigs" && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k="sigs" rows={baseRows} />
                       </th>
                       {horizons.map((h) => (
                         <th
@@ -2798,9 +2852,7 @@ export default function HarsiOptimizer() {
                           className="text-right px-1.5 py-1.5 cursor-pointer hover:bg-accent"
                           onClick={() => handleSort("hit_" + h.label)}
                         >
-                          {h.label} hit{" "}
-                          {sortState.col === "hit_" + h.label &&
-                            (sortState.dir === "asc" ? "▲" : "▼")}
+                          <FH label={<>{h.label} hit{" "}{sortState.col === "hit_" + h.label && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k={"hit_" + h.label} rows={baseRows} />
                         </th>
                       ))}
                       {horizons.map((h) => (
@@ -2809,15 +2861,20 @@ export default function HarsiOptimizer() {
                           className="text-right px-1.5 py-1.5 cursor-pointer hover:bg-accent"
                           onClick={() => handleSort("avg_" + h.label)}
                         >
-                          {h.label} avg{" "}
-                          {sortState.col === "avg_" + h.label &&
-                            (sortState.dir === "asc" ? "▲" : "▼")}
+                          <FH label={<>{h.label} avg{" "}{sortState.col === "avg_" + h.label && (sortState.dir === "asc" ? "▲" : "▼")}</>} cf={cfResults} k={"avg_" + h.label} rows={baseRows} />
                         </th>
                       ))}
                       <th className="text-left px-2 py-1.5">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
+                    {filteredRows.length === 0 && (
+                      <tr>
+                        <td colSpan={11 + horizons.length * 2} className="px-3 py-3 text-center text-muted-foreground">
+                          {cfResults.active.length && baseRows.length ? "No rows match the column filters." : "No rows match the current filters."}
+                        </td>
+                      </tr>
+                    )}
                     {filteredRows.map((row) => {
                       const best =
                         row.longBest && row.shortBest

@@ -2,6 +2,8 @@
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { useUniverse } from "@/lib/universeContext";
 import { useTableSort, SortHeader, type TableSort } from "@/lib/useTableSort";
+import { useColumnFilters, type FilterColumn, type ColumnFilters, type ColumnFilterState } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import BasketPicker from "@/components/BasketPicker";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -388,6 +390,29 @@ function fmtInt(v: number | null | undefined): string { return v == null || !Num
 
 type RunMode = "universe" | "basket";
 
+// Bucket-table column filters. Rows are { bucket, horizon }; stats resolve via
+// the statsMap join. Returns/hit rates are fractions shown as % → ×100.
+type BucketRow = { bucket: string; horizon: string };
+function bucketFilterColumns(statsMap: Map<string, BucketStat>, thresholdPct: string, sectorRelative: boolean): FilterColumn<BucketRow>[] {
+  const st = (r: BucketRow) => statsMap.get(`${r.bucket}|${r.horizon}`);
+  const pctOf = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v * 100);
+  const cols: FilterColumn<BucketRow>[] = [
+    { key: "bucket", type: "cat", label: "Bucket", get: (r) => r.bucket },
+    { key: "horizon", type: "cat", label: "Horizon", get: (r) => r.horizon },
+    { key: "n", type: "num", label: "N", get: (r) => st(r)?.n ?? null },
+    { key: "mean", type: "num", label: "Mean %", get: (r) => pctOf(st(r)?.meanReturn) },
+    { key: "median", type: "num", label: "Median %", get: (r) => pctOf(st(r)?.medianReturn) },
+    { key: "stdev", type: "num", label: "Stdev %", get: (r) => pctOf(st(r)?.stdReturn) },
+    { key: "hit", type: "num", label: `Hit ≥${thresholdPct}% %`, get: (r) => pctOf(st(r)?.hitRate) },
+  ];
+  // SR columns exist only when shown (filters on hidden columns are ignored).
+  if (sectorRelative) cols.push(
+    { key: "meanSR", type: "num", label: "Mean (SR) %", get: (r) => pctOf(st(r)?.meanReturnSR) },
+    { key: "hitSR", type: "num", label: "Hit (SR) %", get: (r) => pctOf(st(r)?.hitRateSR) },
+  );
+  return cols;
+}
+
 export default function FactorBacktest() {
   const [metricY, setMetricY] = useState("P/FFO FY2");
   const [metricX, setMetricX] = useState("FY2 FFO Growth");
@@ -404,7 +429,17 @@ export default function FactorBacktest() {
   const [result, setResult] = useState<BacktestResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const getWorkspaceState = useCallback(() => ({ metricY, metricX, startDate, endDate, rebalanceDays, thresholdPct, sectorRelative, rankingMode, runMode, basketTickers }), [metricY, metricX, startDate, endDate, rebalanceDays, thresholdPct, sectorRelative, rankingMode, runMode, basketTickers]);
+  // Build lookup maps for table rendering
+  const quintileMap = useMemo(() => { const m = new Map<string, BucketStat>(); if (result) for (const s of result.quintile.bucketStats) m.set(`${s.bucket}|${s.horizon}`, s); return m; }, [result]);
+  const quadMap = useMemo(() => { const m = new Map<string, BucketStat>(); if (result) for (const s of result.quadrant.bucketStats) m.set(`${s.bucket}|${s.horizon}`, s); return m; }, [result]);
+
+  // Column filters for the two bucket tables (quintile / quadrant).
+  const quintileColumns = useMemo(() => bucketFilterColumns(quintileMap, thresholdPct, sectorRelative), [quintileMap, thresholdPct, sectorRelative]);
+  const quadColumns = useMemo(() => bucketFilterColumns(quadMap, thresholdPct, sectorRelative), [quadMap, thresholdPct, sectorRelative]);
+  const cfQuintile = useColumnFilters(quintileColumns, { persistKey: "fb-quintile" });
+  const cfQuad = useColumnFilters(quadColumns, { persistKey: "fb-quadrant" });
+
+  const getWorkspaceState = useCallback(() => ({ metricY, metricX, startDate, endDate, rebalanceDays, thresholdPct, sectorRelative, rankingMode, runMode, basketTickers, colFiltersQuintile: cfQuintile.filters, colFiltersQuadrant: cfQuad.filters }), [metricY, metricX, startDate, endDate, rebalanceDays, thresholdPct, sectorRelative, rankingMode, runMode, basketTickers, cfQuintile.filters, cfQuad.filters]);
   const restoreWorkspaceState = useCallback((saved: Record<string, unknown>) => {
     if (!saved || typeof saved !== "object") return;
     if (typeof saved.metricY === "string") setMetricY(saved.metricY);
@@ -417,7 +452,9 @@ export default function FactorBacktest() {
     if (saved.rankingMode === "peg" || saved.rankingMode === "zscore") setRankingMode(saved.rankingMode);
     if (saved.runMode === "universe" || saved.runMode === "basket") setRunMode(saved.runMode);
     if (Array.isArray(saved.basketTickers)) setBasketTickers((saved.basketTickers as unknown[]).filter((t): t is string => typeof t === "string"));
-  }, []);
+    if (saved.colFiltersQuintile !== undefined) cfQuintile.setAll(saved.colFiltersQuintile as ColumnFilterState);
+    if (saved.colFiltersQuadrant !== undefined) cfQuad.setAll(saved.colFiltersQuadrant as ColumnFilterState);
+  }, [cfQuintile.setAll, cfQuad.setAll]);
   useWorkspaceTab("factor-backtest", getWorkspaceState, restoreWorkspaceState);
 
   const datesQuery = useQuery({ queryKey: ["fb-dates"], queryFn: fetchTradingDates });
@@ -606,15 +643,15 @@ export default function FactorBacktest() {
   // Download callbacks
   const downloadQuintile = useCallback(() => {
     if (!result) return;
-    const rows = result.quintile.bucketStats.map(s => ({ bucket: s.bucket, horizon: s.horizon, n: s.n, meanReturn: s.meanReturn, medianReturn: s.medianReturn, stdReturn: s.stdReturn, hitRate: s.hitRate, meanReturnSR: s.meanReturnSR ?? "", hitRateSR: s.hitRateSR ?? "" }));
+    const rows = (cfQuintile.apply(result.quintile.bucketStats) as BucketStat[]).map(s => ({ bucket: s.bucket, horizon: s.horizon, n: s.n, meanReturn: s.meanReturn, medianReturn: s.medianReturn, stdReturn: s.stdReturn, hitRate: s.hitRate, meanReturnSR: s.meanReturnSR ?? "", hitRateSR: s.hitRateSR ?? "" }));
     downloadCsv(`factor_bt_quintile_${metricY}_${metricX}.csv`, buildCsv(rows, ["bucket", "horizon", "n", "meanReturn", "medianReturn", "stdReturn", "hitRate", "meanReturnSR", "hitRateSR"]));
-  }, [result, metricY, metricX]);
+  }, [result, metricY, metricX, cfQuintile.apply]);
 
   const downloadQuadrant = useCallback(() => {
     if (!result) return;
-    const rows = result.quadrant.bucketStats.map(s => ({ bucket: s.bucket, horizon: s.horizon, n: s.n, meanReturn: s.meanReturn, medianReturn: s.medianReturn, stdReturn: s.stdReturn, hitRate: s.hitRate, meanReturnSR: s.meanReturnSR ?? "", hitRateSR: s.hitRateSR ?? "" }));
+    const rows = (cfQuad.apply(result.quadrant.bucketStats) as BucketStat[]).map(s => ({ bucket: s.bucket, horizon: s.horizon, n: s.n, meanReturn: s.meanReturn, medianReturn: s.medianReturn, stdReturn: s.stdReturn, hitRate: s.hitRate, meanReturnSR: s.meanReturnSR ?? "", hitRateSR: s.hitRateSR ?? "" }));
     downloadCsv(`factor_bt_quadrant_${metricY}_${metricX}.csv`, buildCsv(rows, ["bucket", "horizon", "n", "meanReturn", "medianReturn", "stdReturn", "hitRate", "meanReturnSR", "hitRateSR"]));
-  }, [result, metricY, metricX]);
+  }, [result, metricY, metricX, cfQuad.apply]);
 
   const downloadIC = useCallback(() => {
     if (!result) return;
@@ -625,10 +662,6 @@ export default function FactorBacktest() {
     if (!result) return;
     downloadCsv(`factor_bt_equity_${metricY}_${metricX}.csv`, buildCsv(result.quintile.equityCurve.map(r => ({ date: r.date, q1: r.q1, q5: r.q5, ls: r.ls })), ["date", "q1", "q5", "ls"]));
   }, [result, metricY, metricX]);
-
-  // Build lookup maps for table rendering
-  const quintileMap = useMemo(() => { const m = new Map<string, BucketStat>(); if (result) for (const s of result.quintile.bucketStats) m.set(`${s.bucket}|${s.horizon}`, s); return m; }, [result]);
-  const quadMap = useMemo(() => { const m = new Map<string, BucketStat>(); if (result) for (const s of result.quadrant.bucketStats) m.set(`${s.bucket}|${s.horizon}`, s); return m; }, [result]);
 
   const quintileRows = useMemo(() => { const rows: { bucket: string; horizon: string }[] = []; for (const q of ["Q1", "Q2", "Q3", "Q4", "Q5"]) for (const h of HORIZON_LABELS) rows.push({ bucket: q, horizon: h }); return rows; }, []);
   const quadRows = useMemo(() => { const rows: { bucket: string; horizon: string }[] = []; for (const q of ["BR", "BL", "TR", "TL"]) for (const h of HORIZON_LABELS) rows.push({ bucket: q, horizon: h }); return rows; }, []);
@@ -666,26 +699,33 @@ export default function FactorBacktest() {
   const quintileSort = useTableSort<{ bucket: string; horizon: string }>("", "desc", "desc", "fb-quintile");
   const quadSort = useTableSort<{ bucket: string; horizon: string }>("", "desc", "desc", "fb-quadrant");
 
-  const renderBucketTable = (title: string, rows: { bucket: string; horizon: string }[], statsMap: Map<string, BucketStat>, onDownload: () => void, sort: TableSort<{ bucket: string; horizon: string }>) => (
+  const renderBucketTable = (title: string, rows: { bucket: string; horizon: string }[], statsMap: Map<string, BucketStat>, onDownload: () => void, sort: TableSort<{ bucket: string; horizon: string }>, cf: ColumnFilters<BucketRow>) => {
+    const shown = cf.apply(rows);
+    const fb = (key: string) => <ColumnFilterButton cf={cf} columnKey={key} rows={rows} />;
+    return (
     <div className="border border-border rounded bg-card/40">
       <div className="px-3 py-2 border-b border-border flex items-center justify-between">
         <div className="font-semibold text-sm">{title}</div>
         <Button size="sm" variant="ghost" onClick={onDownload} className="h-7 text-xs"><Download className="w-3 h-3 mr-1" /> CSV</Button>
       </div>
+      <ColumnFilterBar cf={cf} shown={shown.length} total={rows.length} className="px-3 py-1 border-b border-border" />
       <div className="overflow-x-auto">
-        <table className="text-xs w-full">
+        <table className="text-xs w-full" data-testid={`${cf.persistKey}-table`}>
           <thead><tr className="border-b border-border bg-muted/30">
-            <th className="text-left px-2 py-1.5 font-medium"><SortHeader label="Bucket" columnKey="bucket" sort={sort} /></th>
-            <th className="text-right px-2 py-1.5 font-medium"><SortHeader label="Horizon" columnKey="horizon" sort={sort} align="right" /></th>
-            <th className="text-right px-2 py-1.5 font-medium"><SortHeader label="N" columnKey="n" sort={sort} align="right" /></th>
-            <th className="text-right px-2 py-1.5 font-medium"><SortHeader label="Mean" columnKey="mean" sort={sort} align="right" /></th>
-            <th className="text-right px-2 py-1.5 font-medium"><SortHeader label="Median" columnKey="median" sort={sort} align="right" /></th>
-            <th className="text-right px-2 py-1.5 font-medium"><SortHeader label="Stdev" columnKey="stdev" sort={sort} align="right" /></th>
-            <th className="text-right px-2 py-1.5 font-medium"><SortHeader label={`Hit ≥${thresholdPct}%`} columnKey="hit" sort={sort} align="right" /></th>
-            {sectorRelative && <><th className="text-right px-2 py-1.5 font-medium text-amber-400"><SortHeader label="Mean (SR)" columnKey="meanSR" sort={sort} align="right" /></th><th className="text-right px-2 py-1.5 font-medium text-amber-400"><SortHeader label="Hit (SR)" columnKey="hitSR" sort={sort} align="right" /></th></>}
+            <th className="text-left px-2 py-1.5 font-medium"><SortHeader label="Bucket" columnKey="bucket" sort={sort} filter={fb("bucket")} /></th>
+            <th className="text-right px-2 py-1.5 font-medium"><SortHeader label="Horizon" columnKey="horizon" sort={sort} align="right" filter={fb("horizon")} /></th>
+            <th className="text-right px-2 py-1.5 font-medium"><SortHeader label="N" columnKey="n" sort={sort} align="right" filter={fb("n")} /></th>
+            <th className="text-right px-2 py-1.5 font-medium"><SortHeader label="Mean" columnKey="mean" sort={sort} align="right" filter={fb("mean")} /></th>
+            <th className="text-right px-2 py-1.5 font-medium"><SortHeader label="Median" columnKey="median" sort={sort} align="right" filter={fb("median")} /></th>
+            <th className="text-right px-2 py-1.5 font-medium"><SortHeader label="Stdev" columnKey="stdev" sort={sort} align="right" filter={fb("stdev")} /></th>
+            <th className="text-right px-2 py-1.5 font-medium"><SortHeader label={`Hit ≥${thresholdPct}%`} columnKey="hit" sort={sort} align="right" filter={fb("hit")} /></th>
+            {sectorRelative && <><th className="text-right px-2 py-1.5 font-medium text-amber-400"><SortHeader label="Mean (SR)" columnKey="meanSR" sort={sort} align="right" filter={fb("meanSR")} /></th><th className="text-right px-2 py-1.5 font-medium text-amber-400"><SortHeader label="Hit (SR)" columnKey="hitSR" sort={sort} align="right" filter={fb("hitSR")} /></th></>}
           </tr></thead>
           <tbody>
-            {sort.apply(rows, bucketAccessor(statsMap)).map(({ bucket, horizon }) => {
+            {shown.length === 0 && rows.length > 0 && (
+              <tr><td colSpan={sectorRelative ? 9 : 7} className="px-2 py-3 text-center text-muted-foreground italic">No rows match the column filters.</td></tr>
+            )}
+            {sort.apply(shown, bucketAccessor(statsMap)).map(({ bucket, horizon }) => {
               const stat = statsMap.get(`${bucket}|${horizon}`);
               if (!stat) return null;
               return (
@@ -708,7 +748,8 @@ export default function FactorBacktest() {
         </table>
       </div>
     </div>
-  );
+    );
+  };
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -800,7 +841,7 @@ export default function FactorBacktest() {
           {runMode === "universe" && classFilter.globalLoading && <span className="text-muted-foreground ml-1">(loading global…)</span>}
         </div>
         <div className="flex-1" />
-        <Button onClick={handleRun} disabled={isRunning || datesQuery.isLoading || tickersQuery.isLoading} size="sm" className="h-7 text-xs">
+        <Button data-testid="fb-run" onClick={handleRun} disabled={isRunning || datesQuery.isLoading || tickersQuery.isLoading} size="sm" className="h-7 text-xs">
           {isRunning ? <><Loader2 className="w-3 h-3 mr-1 animate-spin" /> Running…</> : <><PlayIcon className="w-3 h-3 mr-1" /> Run Backtest</>}
         </Button>
 
@@ -919,7 +960,7 @@ export default function FactorBacktest() {
               </div>
             )}
 
-            {renderBucketTable("Quintile Buckets (Q1 = cheapest PEG = lowest mult/grw)", quintileRows, quintileMap, downloadQuintile, quintileSort)}
+            {renderBucketTable("Quintile Buckets (Q1 = cheapest PEG = lowest mult/grw)", quintileRows, quintileMap, downloadQuintile, quintileSort, cfQuintile)}
 
             {/* Long-short spread */}
             <div className="border border-border rounded bg-card/40">
@@ -975,7 +1016,7 @@ export default function FactorBacktest() {
               </div>
             )}
 
-            {renderBucketTable("Quadrant Buckets (BR = LowMult + HighGrowth — your target)", quadRows, quadMap, downloadQuadrant, quadSort)}
+            {renderBucketTable("Quadrant Buckets (BR = LowMult + HighGrowth — your target)", quadRows, quadMap, downloadQuadrant, quadSort, cfQuad)}
 
             {/* BR vs Rest */}
             <div className="border border-border rounded bg-card/40">

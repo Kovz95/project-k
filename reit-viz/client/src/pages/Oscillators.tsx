@@ -35,6 +35,8 @@ import { PairSeriesDetailOverlay } from "@/pages/PairRatios";
 import { PresetBar } from "@/components/PresetBar";
 import DateInput from "@/components/DateInput";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import {
   stochOscillator,
   detectSignals,
@@ -144,6 +146,12 @@ const Dt = hitRateColor;
 const je = FORWARD_HORIZONS;
 const ur = RANK_BY_OPTIONS;
 const go = DATE_PRESETS;
+/** Best config (by bestScore) and its best category's summary — what a results row shows. */
+function oscBest(e: any): { bestCfg: any; bestSummary: any } {
+  const bestCfg = e.configs?.reduce((a: any, b: any) => (a.bestScore > b.bestScore ? a : b), e.configs[0]);
+  const bestSummary = bestCfg?.categories?.reduce((a: any, b: any) => (a.composite.score > b.composite.score ? a : b), bestCfg.categories[0])?.summary;
+  return { bestCfg, bestSummary };
+}
 const bo = createDateRangeFromPreset;
 // forwardReturns.TARGET_RETURN_OPTIONS is a plain number list; the Target <select>
 // reads {value,label} — it rendered seven blank options (O13). Normalize here.
@@ -1158,8 +1166,42 @@ export default function Oscillators() {
     [mode, pairTickerA, pairTickerB, selectedTicker, filteredAllTickers]
   );
 
+  // Column filters on the results table (filter in displayed units: hit/avg are fractions shown as %).
+  const resultColumns = useMemo<FilterColumn<any>[]>(() => {
+    const usePct = subMode === "ewo" && ewoDisplay === "pct";
+    const valueLabel = subMode === "stoch" ? "%K" : usePct ? "EWO %" : "EWO";
+    const hzs = (FORWARD_HORIZONS as readonly any[]).filter((_: any, i: number) => i >= 2);
+    return [
+      { key: "ticker", type: "text", label: "Ticker", get: (e) => e.ticker },
+      { key: "value", type: "num", label: valueLabel, get: (e) => (usePct ? e.currentValuePct : e.currentValue) ?? null },
+      { key: "signal", type: "cat", label: "Current Signal", get: (e) => e.currentSignal ?? null },
+      { key: "config", type: "text", label: "Best Config", get: (e) => oscBest(e).bestCfg?.configLabel ?? null },
+      { key: "side", type: "cat", label: "Best Side", get: (e) => e.bestCategory ?? null },
+      ...hzs.map((h: any): FilterColumn<any> => ({
+        key: `hit-${h.label}`, type: "num", label: `${returnMode === "band" ? "Band" : "Hit"} ${h.label} %`,
+        get: (e) => {
+          const s = oscBest(e).bestSummary;
+          if (!s) return null;
+          const r = returnMode === "band" ? (s.bandHitRate?.[h.label] ?? s.hitRate[h.label]) : s.hitRate[h.label];
+          return r == null ? null : r * 100;
+        },
+      })),
+      ...hzs.map((h: any): FilterColumn<any> => ({
+        key: `avg-${h.label}`, type: "num", label: `Avg ${h.label} %`,
+        get: (e) => { const v = oscBest(e).bestSummary?.avgReturn[h.label]; return v == null ? null : v * 100; },
+      })),
+      ...hzs.map((h: any): FilterColumn<any> => ({
+        key: `pf-${h.label}`, type: "num", label: `PF ${h.label}`,
+        get: (e) => oscBest(e).bestSummary?.profitFactor[h.label] ?? null,
+      })),
+      { key: "score", type: "num", label: "Score", get: (e) => e.bestScore ?? null },
+    ];
+  }, [subMode, ewoDisplay, returnMode]);
+  const cf = useColumnFilters(resultColumns, { persistKey: "oscillators-results" });
+
   const captureInputs = useCallback(
     () => ({
+      colFilters: cf.filters,
       selectedTicker,
       subMode,
       stochSignalMode,
@@ -1184,7 +1226,7 @@ export default function Oscillators() {
     }),
     // `results` stays in the deps so a completed run changes the serialize identity and gets pushed to the workspace (the payload itself is the slim snapshot).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, results, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, evalResult, evalSide]
+    [cf.filters, selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, results, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, evalResult, evalSide]
   );
 
   const applyInputs = useCallback((saved: any) => {
@@ -1214,7 +1256,8 @@ export default function Oscillators() {
     if (Array.isArray(saved.basketTickers)) setBasketTickers(saved.basketTickers.filter((s: any) => typeof s === "string"));
     if (saved.evalResult !== undefined) { setEvalResult(saved.evalResult); setEvalRanKey(null); }
     if (saved.evalSide === "long" || saved.evalSide === "short") setEvalSide(saved.evalSide);
-  }, []);
+    if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
+  }, [cf.setAll]);
 
   (useWorkspaceTab as any)("oscillators", captureInputs, applyInputs);
 
@@ -1265,7 +1308,8 @@ export default function Oscillators() {
 
   // Header click-sort (layers on top of the sortBy button order)
   const headerSort = useTableSort<(typeof filteredSortedResults)[number]>("", "desc", "desc", "oscillators");
-  const displayResults = headerSort.apply(filteredSortedResults, (e, key) => {
+  const cfResults = useMemo(() => cf.apply(filteredSortedResults), [cf.apply, filteredSortedResults]);
+  const displayResults = headerSort.apply(cfResults, (e, key) => {
     if (key === "ticker") return e.ticker;
     if (key === "value") {
       const usePct = subMode === "ewo" && ewoDisplay === "pct";
@@ -1292,7 +1336,7 @@ export default function Oscillators() {
 
   const exportCsv = () => {
     const horizons = je.filter((_: any, i: number) => i >= 2);
-    const rows = filteredSortedResults.map((e) => {
+    const rows = cfResults.map((e) => {
       const bestCfg = e.configs.reduce((a: any, b: any) => (a.bestScore > b.bestScore ? a : b), e.configs[0]);
       const bestSummary = bestCfg?.categories.reduce(
         (a: any, b: any) => (a.composite.score > b.composite.score ? a : b),
@@ -1942,6 +1986,7 @@ export default function Oscillators() {
                   <button
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                     onClick={runOptimizer}
+                    data-testid="oscillators-run"
                   >
                     Run Optimizer
                   </button>
@@ -1979,7 +2024,7 @@ export default function Oscillators() {
               <div>
                 <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
                   <h3 className="text-xs font-bold text-foreground uppercase tracking-wider">
-                    {filteredSortedResults.length}{filterText ? ` of ${results.length}` : ""} tickers — {subMode === "stoch" ? `Stoch (${stochSignalMode === "cross_out_of_band" ? "Exit Band" : "K×D"})` : "EWO"} — {returnMode === "band" ? `band ${ze(bandMin)}–${ze(bandMax)}` : `target ${ze(targetReturn)}`}
+                    {cfResults.length}{filterText || cf.active.length ? ` of ${results.length}` : ""} tickers — {subMode === "stoch" ? `Stoch (${stochSignalMode === "cross_out_of_band" ? "Exit Band" : "K×D"})` : "EWO"} — {returnMode === "band" ? `band ${ze(bandMin)}–${ze(bandMax)}` : `target ${ze(targetReturn)}`}
                     {minHold > 0 ? ` — min hold ${minHold}d` : ""}
                   </h3>
                   <div className="flex items-center gap-1">
@@ -2060,29 +2105,33 @@ export default function Oscillators() {
                     </Button>
                   </div>
                 </div>
+                <ColumnFilterBar cf={cf} shown={cfResults.length} total={filteredSortedResults.length} className="mb-1" />
                 <div className="overflow-x-auto border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">
                     <thead>
                       <tr className="bg-card text-muted-foreground">
-                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} /></th>
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label={valueColLabel} columnKey="value" sort={headerSort} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Current Signal" columnKey="signal" sort={headerSort} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Best Config" columnKey="config" sort={headerSort} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Best Side" columnKey="side" sort={headerSort} align="center" /></th>
+                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={filteredSortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold"><SortHeader label={valueColLabel} columnKey="value" sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey="value" rows={filteredSortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Current Signal" columnKey="signal" sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={filteredSortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Best Config" columnKey="config" sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey="config" rows={filteredSortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Best Side" columnKey="side" sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey="side" rows={filteredSortedResults} />} /></th>
                         {(je as readonly any[]).filter((_: any, i: number) => i >= 2).map((h: any) => (
-                          <th key={h.label} className="text-center px-2 py-1 font-bold"><SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} align="center" /></th>
+                          <th key={h.label} className="text-center px-2 py-1 font-bold"><SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={filteredSortedResults} />} /></th>
                         ))}
                         {(je as readonly any[]).filter((_: any, i: number) => i >= 2).map((h: any) => (
-                          <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`Avg ${h.label}`} columnKey={`avg-${h.label}`} sort={headerSort} align="center" /></th>
+                          <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`Avg ${h.label}`} columnKey={`avg-${h.label}`} sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey={`avg-${h.label}`} rows={filteredSortedResults} />} /></th>
                         ))}
                         {(je as readonly any[]).filter((_: any, i: number) => i >= 2).map((h: any) => (
-                          <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} align="center" /></th>
+                          <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={filteredSortedResults} />} /></th>
                         ))}
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Score" columnKey="score" sort={headerSort} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Score" columnKey="score" sort={headerSort} align="center" filter={<ColumnFilterButton cf={cf} columnKey="score" rows={filteredSortedResults} />} /></th>
                         <th className="text-left px-2 py-1 font-bold">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
+                      {displayResults.length === 0 && filteredSortedResults.length > 0 && (
+                        <tr><td colSpan={7 + 3 * (je as readonly any[]).filter((_: any, i: number) => i >= 2).length} className="px-2 py-2 text-muted-foreground" data-testid="oscillators-results-cf-empty">No rows match the column filters.</td></tr>
+                      )}
                       {displayResults.map((e) => {
                         const isExpanded = expandedTicker === e.ticker;
                         const bestCfg = e.configs.reduce(

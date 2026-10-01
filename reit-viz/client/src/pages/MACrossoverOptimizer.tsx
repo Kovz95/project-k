@@ -10,6 +10,8 @@ import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 import { PresetBar } from "@/components/PresetBar";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import DateInput from "@/components/DateInput";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { BasketTickerPill } from "@/components/BasketTickerPill";
@@ -283,6 +285,51 @@ function sortGridCombos(combos: any[], side: "long" | "short", sort: { col: stri
     return sort.dir === "asc" ? cmp : -cmp;
   });
   return arr;
+}
+
+// ── Column filters (displayed units: hit / avg / value columns in %) ──
+
+const fin100 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v * 100 : null);
+const finNum = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const MA_HORIZONS_SHOWN = FORWARD_HORIZONS.filter((_, i) => i >= 2);
+
+function makeGridColumns(side: "long" | "short"): FilterColumn<any>[] {
+  const sum = (c: any) => (side === "long" ? c.bullSummary : c.bearSummary);
+  return [
+    { key: "side", type: "cat", label: "Side", get: () => (side === "long" ? "Long" : "Short") },
+    { key: "legA", type: "text", label: "Leg A (Px vs MA)", get: (c) => c.legAlabel },
+    { key: "legB", type: "text", label: "Leg B (MA vs MA)", get: (c) => c.legBlabel },
+    { key: "signals", type: "num", label: "Signals", get: (c) => (side === "long" ? c.bullSignals : c.bearSignals) },
+    ...["1M", "3M", "6M"].map((hz): FilterColumn<any> => ({ key: `hit-${hz}`, type: "num", label: `Hit ${hz} %`, get: (c) => fin100(sum(c)?.hitRate?.[hz]) })),
+    { key: "avg-3M", type: "num", label: "Avg 3M %", get: (c) => fin100(sum(c)?.avgReturn?.["3M"]) },
+    { key: "pf-3M", type: "num", label: "PF 3M", get: (c) => finNum(sum(c)?.profitFactor?.["3M"]) },
+    { key: "score", type: "num", label: "Score", get: (c) => finNum(side === "long" ? c.bullScore : c.bearScore) },
+  ];
+}
+const MA_GRID_LONG_COLUMNS = makeGridColumns("long");
+const MA_GRID_SHORT_COLUMNS = makeGridColumns("short");
+
+/** One rendered line of the results table: a ticker's best Long or best Short config. */
+interface MaSubRow { tr: any; side: "long" | "short"; data: any | null }
+
+function maCurrentSignalOf(tr: any, label?: string): string {
+  if (!label) return "None";
+  const byCfg = tr.currentSignalByConfig;
+  return byCfg && byCfg[label] ? byCfg[label] : tr.currentSignal;
+}
+function maCurrentDetailOf(tr: any, label?: string): string | null {
+  if (!label) return null;
+  const d = tr.currentDetailByConfig?.[label];
+  if (!d) return null;
+  const fmt = (x: any) => (x === undefined || !Number.isFinite(x) ? "–" : x >= 1e3 ? `$${x.toFixed(0)}` : x >= 10 ? `$${x.toFixed(2)}` : `$${x.toFixed(3)}`);
+  const fq = d.freq === "weekly" ? "weekly" : d.freq === "monthly" ? "monthly" : d.freq === "weekly_on_daily" ? "weekly→daily" : d.freq === "monthly_on_daily" ? "monthly→daily" : "daily";
+  return d.ma !== undefined && d.maType && d.fastPeriod !== undefined
+    ? `${fmt(d.price)} vs ${d.maType}${d.fastPeriod} ${fmt(d.ma)} · ${fq}`
+    : d.fastMA !== undefined && d.slowMA !== undefined && d.fastType && d.slowType
+    ? `${d.fastType}${d.fastPeriod} ${fmt(d.fastMA)} vs ${d.slowType}${d.slowPeriod} ${fmt(d.slowMA)} · ${fq}`
+    : d.price !== undefined
+    ? `${fmt(d.price)} · ${fq}`
+    : null;
 }
 
 // ── Weekly aggregation (legacy "weekly" frequency path) ──
@@ -1417,6 +1464,37 @@ export default function MACrossoverOptimizer() {
     frequency, dateRange, filteredUniverse, basketTickers, basketMode, baskets, pairCombo.pairs, inputSelection, timeframeMode,
   ]);
 
+  // ── Column filters ──
+  const resultColumns = useMemo<FilterColumn<MaSubRow>[]>(() => {
+    const sum = (r: MaSubRow) => r.data?.cat.summary ?? null;
+    return [
+      { key: "ticker", type: "text", label: "Ticker", get: (r) => r.tr.ticker },
+      { key: "currentSignal", type: "cat", label: "Current Signal", get: (r) => (r.data ? maCurrentSignalOf(r.tr, r.data.cfg.configLabel) : null) },
+      { key: "side", type: "cat", label: "Side", get: (r) => (r.side === "long" ? "Long" : "Short") },
+      { key: "bestConfig", type: "text", label: "Best Config", get: (r) => r.data?.cfg.configLabel ?? null },
+      { key: "bestSignal", type: "cat", label: "Best Signal", get: (r) => r.data?.cat.label ?? null },
+      { key: "signals", type: "num", label: "N", get: (r) => sum(r)?.count ?? null },
+      ...MA_HORIZONS_SHOWN.map((h): FilterColumn<MaSubRow> => ({
+        key: `hit-${h.label}`, type: "num", label: `${returnMode === "band" ? "Band" : "Hit"} ${h.label} %`,
+        get: (r) => { const s = sum(r); return s ? fin100(returnMode === "band" ? s.bandHitRate?.[h.label] ?? s.hitRate[h.label] : s.hitRate[h.label]) : null; },
+      })),
+      ...MA_HORIZONS_SHOWN.map((h): FilterColumn<MaSubRow> => ({ key: `avg-${h.label}`, type: "num", label: `Avg ${h.label} %`, get: (r) => fin100(sum(r)?.avgReturn[h.label]) })),
+      ...MA_HORIZONS_SHOWN.map((h): FilterColumn<MaSubRow> => ({ key: `pf-${h.label}`, type: "num", label: `PF ${h.label}`, get: (r) => finNum(sum(r)?.profitFactor[h.label]) })),
+      { key: "score", type: "num", label: "Score", get: (r) => (r.data ? finNum(r.data.score) : null) },
+    ];
+  }, [returnMode]);
+  const cf = useColumnFilters(resultColumns, { persistKey: "ma-cross-results" });
+  const screenLabel = screenCfg?.label;
+  const screenColumns = useMemo<FilterColumn<{ tr: any; sig: string | null }>[]>(() => [
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.tr.ticker },
+    { key: "signal", type: "cat", label: "Current Signal", get: (r) => r.sig },
+    { key: "value", type: "num", label: "Value %", get: (r) => (screenLabel ? fin100(r.tr.currentValueByConfig?.[screenLabel]) : null) },
+    { key: "detail", type: "text", label: "Detail", get: (r) => maCurrentDetailOf(r.tr, screenLabel) },
+  ], [screenLabel]);
+  const cfScreen = useColumnFilters(screenColumns, { persistKey: "ma-cross-screen" });
+  const cfGridLong = useColumnFilters(MA_GRID_LONG_COLUMNS, { persistKey: "ma-cross-grid-long" });
+  const cfGridShort = useColumnFilters(MA_GRID_SHORT_COLUMNS, { persistKey: "ma-cross-grid-short" });
+
   const captureState = useCallback(
     () => ({
       selectedTicker,
@@ -1456,6 +1534,10 @@ export default function MACrossoverOptimizer() {
       indicatorSource,
       indicatorSourcePeriod,
       inputSelection,
+      colFilters: cf.filters,
+      colFiltersScreen: cfScreen.filters,
+      colFiltersGridLong: cfGridLong.filters,
+      colFiltersGridShort: cfGridShort.filters,
     }),
     [
       selectedTicker, targetReturn, signalType, maType, mode, results, expandedTicker, sortBy, runSort,
@@ -1463,6 +1545,7 @@ export default function MACrossoverOptimizer() {
       expandedGridTicker, frequency, signalFamily, slopeLookback, returnBasis, peerLevel, framaFC,
       framaSC, t3Vf, almaOffset, almaSigma, optimizerMaScope, pairTickerA, pairTickerB, basketTickers,
       basketMode, indicatorSource, indicatorSourcePeriod, inputSelection,
+      cf.filters, cfScreen.filters, cfGridLong.filters, cfGridShort.filters,
     ]
   );
 
@@ -1513,8 +1596,12 @@ export default function MACrossoverOptimizer() {
         if (sel.kind === "close") setInputSelection({ kind: "close" } as InputSelection);
         else if (sel.kind === "workbook" && typeof sel.metric === "string") setInputSelection({ kind: "workbook", metric: sel.metric } as InputSelection);
       }
+      if (s.colFilters !== undefined) cf.setAll(s.colFilters);
+      if (s.colFiltersScreen !== undefined) cfScreen.setAll(s.colFiltersScreen);
+      if (s.colFiltersGridLong !== undefined) cfGridLong.setAll(s.colFiltersGridLong);
+      if (s.colFiltersGridShort !== undefined) cfGridShort.setAll(s.colFiltersGridShort);
     },
-    [setInputSelection, pairCombo, setResults, setGridResults, setBasketMode]
+    [setInputSelection, pairCombo, setResults, setGridResults, setBasketMode, cf.setAll, cfScreen.setAll, cfGridLong.setAll, cfGridShort.setAll]
   );
 
   useWorkspaceTab("ma-crossover-optimizer", captureState, restoreState);
@@ -1640,6 +1727,18 @@ export default function MACrossoverOptimizer() {
     return base;
   }, [rows, runSort, returnMode, resultsFilter]);
 
+  // Column filters act per rendered line (ticker × Long/Short), after the
+  // ticker search + header sort; ticker grouping/order is preserved.
+  const baseSubRows = useMemo<MaSubRow[]>(
+    () => filteredRows.flatMap((row) => [
+      { tr: row.tr, side: "long" as const, data: row.longBest },
+      { tr: row.tr, side: "short" as const, data: row.shortBest },
+    ]),
+    [filteredRows]
+  );
+  const visibleSubRows = useMemo(() => cf.apply(baseSubRows), [cf.apply, baseSubRows]);
+  const visibleTickerCount = useMemo(() => new Set(visibleSubRows.map((r) => r.tr.ticker)).size, [visibleSubRows]);
+
   const toggleRunSort = (col: string) => {
     setRunSort((prev) =>
       prev.col === col
@@ -1651,9 +1750,11 @@ export default function MACrossoverOptimizer() {
   const exportCsv = () => {
     const horizons = FORWARD_HORIZONS.filter((_, i) => i >= 2);
     const rowsOut: any[] = [];
+    const visibleKeys = cf.active.length > 0 ? new Set(visibleSubRows.map((r) => `${r.tr.ticker}|${r.side}`)) : null;
     for (const row of filteredRows) {
       const tr = row.tr;
       for (const side of ["long", "short"] as const) {
+        if (visibleKeys && !visibleKeys.has(`${tr.ticker}|${side}`)) continue;
         let cfg: any = null;
         let cat: any = null;
         let score = -1;
@@ -1720,30 +1821,13 @@ export default function MACrossoverOptimizer() {
       ? "short"
       : "neutral";
 
-  const currentSignalFor = (tr: any, label?: string) => {
-    if (!label) return "None";
-    const byCfg = tr.currentSignalByConfig;
-    return byCfg && byCfg[label] ? byCfg[label] : tr.currentSignal;
-  };
+  const currentSignalFor = maCurrentSignalOf;
   const currentValueFor = (tr: any, label?: string) => {
     if (!label) return null;
     const v = tr.currentValueByConfig?.[label];
     return v === undefined || !Number.isFinite(v) ? null : pctSigned(v);
   };
-  const currentDetailFor = (tr: any, label?: string) => {
-    if (!label) return null;
-    const d = tr.currentDetailByConfig?.[label];
-    if (!d) return null;
-    const fmt = (x: any) => (x === undefined || !Number.isFinite(x) ? "–" : x >= 1e3 ? `$${x.toFixed(0)}` : x >= 10 ? `$${x.toFixed(2)}` : `$${x.toFixed(3)}`);
-    const fq = d.freq === "weekly" ? "weekly" : d.freq === "monthly" ? "monthly" : d.freq === "weekly_on_daily" ? "weekly→daily" : d.freq === "monthly_on_daily" ? "monthly→daily" : "daily";
-    return d.ma !== undefined && d.maType && d.fastPeriod !== undefined
-      ? `${fmt(d.price)} vs ${d.maType}${d.fastPeriod} ${fmt(d.ma)} · ${fq}`
-      : d.fastMA !== undefined && d.slowMA !== undefined && d.fastType && d.slowType
-      ? `${d.fastType}${d.fastPeriod} ${fmt(d.fastMA)} vs ${d.slowType}${d.slowPeriod} ${fmt(d.slowMA)} · ${fq}`
-      : d.price !== undefined
-      ? `${fmt(d.price)} · ${fq}`
-      : null;
-  };
+  const currentDetailFor = maCurrentDetailOf;
 
   // ── Plot on Charts / Screen this config (Phase 2b) ──
   const handoffCtx: MaCrossHandoffCtx = { signalFamily, slopeLookback, indicatorSource, indicatorSourcePeriod, frequency: frequency as string };
@@ -1799,6 +1883,7 @@ export default function MACrossoverOptimizer() {
       .sort((a, b) => Number(b.fresh) - Number(a.fresh) || String(a.tr.ticker).localeCompare(String(b.tr.ticker)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screenCfg, results, firingFilter]);
+  const shownScreenRows = useMemo(() => cfScreen.apply(screenRows), [cfScreen.apply, screenRows]);
 
   const evalConfig = { signalType, maType, slowMaType: evalSlowMaType, fastPeriod: evalFastPeriod, slowPeriod: evalSlowPeriod, legA, legB };
   const evalPlotTicker = mode === "single" ? selectedTicker : mode === "basket" && basketMode === "stocks" ? basketTickers[0] ?? "" : "";
@@ -1939,6 +2024,7 @@ export default function MACrossoverOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Signal</label>
                 <select
+                  data-testid="ma-signal-type"
                   className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground"
                   value={signalType}
                   onChange={(e) => setSignalType(e.target.value)}
@@ -2549,6 +2635,7 @@ export default function MACrossoverOptimizer() {
                   <button
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                     onClick={runOptimizer}
+                    data-testid="ma-cross-run"
                     title={signalType === "combo" ? "Test the specific Leg A + Leg B combo configured in the header against every ticker. Output: per-ticker hit rate for THIS one combo." : "Sweep the full MA-type × period parameter space and rank results by hit rate."}
                   >
                     {signalType === "combo" ? "Test Combo" : "Run Optimizer"}
@@ -2588,10 +2675,13 @@ export default function MACrossoverOptimizer() {
                 </div>
                 {gridResults.map((t) => {
                   const open = expandedGridTicker === t.ticker;
-                  const bullSorted = [...t.topCombos].filter((p: any) => p.bullSignals > 0).sort((p: any, v: any) => v.bullScore - p.bullScore).slice(0, 25);
-                  const bearSorted = [...t.topCombos].filter((p: any) => p.bearSignals > 0).sort((p: any, v: any) => v.bearScore - p.bearScore).slice(0, 25);
-                  const longRows = sortGridCombos(bullSorted, "long", gridLongSort);
-                  const shortRows = sortGridCombos(bearSorted, "short", gridShortSort);
+                  const bullAll = [...t.topCombos].filter((p: any) => p.bullSignals > 0).sort((p: any, v: any) => v.bullScore - p.bullScore);
+                  const bearAll = [...t.topCombos].filter((p: any) => p.bearSignals > 0).sort((p: any, v: any) => v.bearScore - p.bearScore);
+                  const bullSorted = bullAll.slice(0, 25);
+                  const bearSorted = bearAll.slice(0, 25);
+                  // Column filters → top-25 cap → header sort (the "best long/short" summary stays unfiltered).
+                  const longRows = sortGridCombos(cfGridLong.apply(bullAll).slice(0, 25), "long", gridLongSort);
+                  const shortRows = sortGridCombos(cfGridShort.apply(bearAll).slice(0, 25), "short", gridShortSort);
                   const topLong = bullSorted[0];
                   const topShort = bearSorted[0];
                   const longHeader = (col: string, base: string) => `${base} cursor-pointer select-none hover:text-foreground ${gridLongSort.col === col ? "text-foreground" : ""}`;
@@ -2637,28 +2727,32 @@ export default function MACrossoverOptimizer() {
                       </button>
                       {open && (
                         <div className="overflow-x-auto bg-background">
-                          {longRows.length > 0 && (
+                          {bullAll.length > 0 && (
                             <>
                               <div className="px-3 py-1.5 bg-emerald-600/10 border-b border-emerald-600/20">
                                 <span className="text-[10px] font-bold font-mono text-emerald-400 uppercase tracking-wider">Top Long Combos — Bull Signals</span>
                               </div>
+                              <ColumnFilterBar cf={cfGridLong} shown={longRows.length} total={bullAll.length} className="px-3 py-1 border-b border-border" />
                               <table className="w-full text-[10px] font-mono">
                                 <thead className="bg-card border-b border-border">
                                   <tr className="text-muted-foreground">
                                     <th className="text-left px-2 py-1 font-medium">#</th>
-                                    <th className={longHeader("side", "text-left px-2 py-1 font-medium")} onClick={() => longClick("side")} data-testid={`sort-grid-long-${t.ticker}-side`}>Side{longArrow("side")}</th>
-                                    <th className={longHeader("legA", "text-left px-2 py-1 font-medium")} onClick={() => longClick("legA")} data-testid={`sort-grid-long-${t.ticker}-legA`}>Leg A (Px vs MA){longArrow("legA")}</th>
-                                    <th className={longHeader("legB", "text-left px-2 py-1 font-medium")} onClick={() => longClick("legB")} data-testid={`sort-grid-long-${t.ticker}-legB`}>Leg B (MA vs MA){longArrow("legB")}</th>
-                                    <th className={longHeader("signals", "text-right px-2 py-1 font-medium")} onClick={() => longClick("signals")} data-testid={`sort-grid-long-${t.ticker}-signals`}>Signals{longArrow("signals")}</th>
-                                    <th className={longHeader("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-1M")} data-testid={`sort-grid-long-${t.ticker}-hit-1M`}>Hit 1M{longArrow("hit-1M")}</th>
-                                    <th className={longHeader("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-3M")} data-testid={`sort-grid-long-${t.ticker}-hit-3M`}>Hit 3M{longArrow("hit-3M")}</th>
-                                    <th className={longHeader("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-6M")} data-testid={`sort-grid-long-${t.ticker}-hit-6M`}>Hit 6M{longArrow("hit-6M")}</th>
-                                    <th className={longHeader("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("avg-3M")} data-testid={`sort-grid-long-${t.ticker}-avg-3M`}>Avg 3M{longArrow("avg-3M")}</th>
-                                    <th className={longHeader("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("pf-3M")} data-testid={`sort-grid-long-${t.ticker}-pf-3M`}>PF 3M{longArrow("pf-3M")}</th>
-                                    <th className={longHeader("score", "text-right px-2 py-1 font-medium")} onClick={() => longClick("score")} data-testid={`sort-grid-long-${t.ticker}-score`}>Score{longArrow("score")}</th>
+                                    <th className={longHeader("side", "text-left px-2 py-1 font-medium")} onClick={() => longClick("side")} data-testid={`sort-grid-long-${t.ticker}-side`}><span className="inline-flex items-center gap-0.5">Side{longArrow("side")}<ColumnFilterButton cf={cfGridLong} columnKey="side" rows={bullAll} /></span></th>
+                                    <th className={longHeader("legA", "text-left px-2 py-1 font-medium")} onClick={() => longClick("legA")} data-testid={`sort-grid-long-${t.ticker}-legA`}><span className="inline-flex items-center gap-0.5">Leg A (Px vs MA){longArrow("legA")}<ColumnFilterButton cf={cfGridLong} columnKey="legA" rows={bullAll} /></span></th>
+                                    <th className={longHeader("legB", "text-left px-2 py-1 font-medium")} onClick={() => longClick("legB")} data-testid={`sort-grid-long-${t.ticker}-legB`}><span className="inline-flex items-center gap-0.5">Leg B (MA vs MA){longArrow("legB")}<ColumnFilterButton cf={cfGridLong} columnKey="legB" rows={bullAll} /></span></th>
+                                    <th className={longHeader("signals", "text-right px-2 py-1 font-medium")} onClick={() => longClick("signals")} data-testid={`sort-grid-long-${t.ticker}-signals`}><span className="inline-flex items-center gap-0.5">Signals{longArrow("signals")}<ColumnFilterButton cf={cfGridLong} columnKey="signals" rows={bullAll} /></span></th>
+                                    <th className={longHeader("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-1M")} data-testid={`sort-grid-long-${t.ticker}-hit-1M`}><span className="inline-flex items-center gap-0.5">Hit 1M{longArrow("hit-1M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-1M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-3M")} data-testid={`sort-grid-long-${t.ticker}-hit-3M`}><span className="inline-flex items-center gap-0.5">Hit 3M{longArrow("hit-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-3M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("hit-6M")} data-testid={`sort-grid-long-${t.ticker}-hit-6M`}><span className="inline-flex items-center gap-0.5">Hit 6M{longArrow("hit-6M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-6M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("avg-3M")} data-testid={`sort-grid-long-${t.ticker}-avg-3M`}><span className="inline-flex items-center gap-0.5">Avg 3M{longArrow("avg-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="avg-3M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => longClick("pf-3M")} data-testid={`sort-grid-long-${t.ticker}-pf-3M`}><span className="inline-flex items-center gap-0.5">PF 3M{longArrow("pf-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="pf-3M" rows={bullAll} /></span></th>
+                                    <th className={longHeader("score", "text-right px-2 py-1 font-medium")} onClick={() => longClick("score")} data-testid={`sort-grid-long-${t.ticker}-score`}><span className="inline-flex items-center gap-0.5">Score{longArrow("score")}<ColumnFilterButton cf={cfGridLong} columnKey="score" rows={bullAll} /></span></th>
                                   </tr>
                                 </thead>
                                 <tbody>
+                                  {longRows.length === 0 && (
+                                    <tr><td colSpan={11} className="px-2 py-2 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+                                  )}
                                   {longRows.map((p: any, v: number) => {
                                     const s = p.bullSummary;
                                     return (
@@ -2683,28 +2777,32 @@ export default function MACrossoverOptimizer() {
                               </table>
                             </>
                           )}
-                          {shortRows.length > 0 && (
+                          {bearAll.length > 0 && (
                             <>
                               <div className="px-3 py-1.5 bg-red-600/10 border-b border-t border-red-600/20">
                                 <span className="text-[10px] font-bold font-mono text-red-400 uppercase tracking-wider">Top Short Combos — Bear Signals</span>
                               </div>
+                              <ColumnFilterBar cf={cfGridShort} shown={shortRows.length} total={bearAll.length} className="px-3 py-1 border-b border-border" />
                               <table className="w-full text-[10px] font-mono">
                                 <thead className="bg-card border-b border-border">
                                   <tr className="text-muted-foreground">
                                     <th className="text-left px-2 py-1 font-medium">#</th>
-                                    <th className={shortHeader("side", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("side")} data-testid={`sort-grid-short-${t.ticker}-side`}>Side{shortArrow("side")}</th>
-                                    <th className={shortHeader("legA", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("legA")} data-testid={`sort-grid-short-${t.ticker}-legA`}>Leg A (Px vs MA){shortArrow("legA")}</th>
-                                    <th className={shortHeader("legB", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("legB")} data-testid={`sort-grid-short-${t.ticker}-legB`}>Leg B (MA vs MA){shortArrow("legB")}</th>
-                                    <th className={shortHeader("signals", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("signals")} data-testid={`sort-grid-short-${t.ticker}-signals`}>Signals{shortArrow("signals")}</th>
-                                    <th className={shortHeader("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-1M")} data-testid={`sort-grid-short-${t.ticker}-hit-1M`}>Hit 1M{shortArrow("hit-1M")}</th>
-                                    <th className={shortHeader("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-3M")} data-testid={`sort-grid-short-${t.ticker}-hit-3M`}>Hit 3M{shortArrow("hit-3M")}</th>
-                                    <th className={shortHeader("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-6M")} data-testid={`sort-grid-short-${t.ticker}-hit-6M`}>Hit 6M{shortArrow("hit-6M")}</th>
-                                    <th className={shortHeader("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("avg-3M")} data-testid={`sort-grid-short-${t.ticker}-avg-3M`}>Avg 3M{shortArrow("avg-3M")}</th>
-                                    <th className={shortHeader("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("pf-3M")} data-testid={`sort-grid-short-${t.ticker}-pf-3M`}>PF 3M{shortArrow("pf-3M")}</th>
-                                    <th className={shortHeader("score", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("score")} data-testid={`sort-grid-short-${t.ticker}-score`}>Score{shortArrow("score")}</th>
+                                    <th className={shortHeader("side", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("side")} data-testid={`sort-grid-short-${t.ticker}-side`}><span className="inline-flex items-center gap-0.5">Side{shortArrow("side")}<ColumnFilterButton cf={cfGridShort} columnKey="side" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("legA", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("legA")} data-testid={`sort-grid-short-${t.ticker}-legA`}><span className="inline-flex items-center gap-0.5">Leg A (Px vs MA){shortArrow("legA")}<ColumnFilterButton cf={cfGridShort} columnKey="legA" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("legB", "text-left px-2 py-1 font-medium")} onClick={() => shortClick("legB")} data-testid={`sort-grid-short-${t.ticker}-legB`}><span className="inline-flex items-center gap-0.5">Leg B (MA vs MA){shortArrow("legB")}<ColumnFilterButton cf={cfGridShort} columnKey="legB" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("signals", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("signals")} data-testid={`sort-grid-short-${t.ticker}-signals`}><span className="inline-flex items-center gap-0.5">Signals{shortArrow("signals")}<ColumnFilterButton cf={cfGridShort} columnKey="signals" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-1M")} data-testid={`sort-grid-short-${t.ticker}-hit-1M`}><span className="inline-flex items-center gap-0.5">Hit 1M{shortArrow("hit-1M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-1M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-3M")} data-testid={`sort-grid-short-${t.ticker}-hit-3M`}><span className="inline-flex items-center gap-0.5">Hit 3M{shortArrow("hit-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-3M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("hit-6M")} data-testid={`sort-grid-short-${t.ticker}-hit-6M`}><span className="inline-flex items-center gap-0.5">Hit 6M{shortArrow("hit-6M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-6M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("avg-3M")} data-testid={`sort-grid-short-${t.ticker}-avg-3M`}><span className="inline-flex items-center gap-0.5">Avg 3M{shortArrow("avg-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="avg-3M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("pf-3M")} data-testid={`sort-grid-short-${t.ticker}-pf-3M`}><span className="inline-flex items-center gap-0.5">PF 3M{shortArrow("pf-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="pf-3M" rows={bearAll} /></span></th>
+                                    <th className={shortHeader("score", "text-right px-2 py-1 font-medium")} onClick={() => shortClick("score")} data-testid={`sort-grid-short-${t.ticker}-score`}><span className="inline-flex items-center gap-0.5">Score{shortArrow("score")}<ColumnFilterButton cf={cfGridShort} columnKey="score" rows={bearAll} /></span></th>
                                   </tr>
                                 </thead>
                                 <tbody>
+                                  {shortRows.length === 0 && (
+                                    <tr><td colSpan={11} className="px-2 py-2 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+                                  )}
                                   {shortRows.map((p: any, v: number) => {
                                     const s = p.bearSummary;
                                     return (
@@ -2789,7 +2887,7 @@ export default function MACrossoverOptimizer() {
                         </select>
                       </label>
                       <span className="text-[10px] font-mono text-muted-foreground" data-testid="ma-screen-count">
-                        {screenRows.length} / {results.length}
+                        {shownScreenRows.length} / {results.length}
                       </span>
                       <button type="button" className={miniBtnCls} onClick={() => setScreenCfg(null)} data-testid="ma-screen-clear">
                         Clear
@@ -2803,18 +2901,22 @@ export default function MACrossoverOptimizer() {
                       </div>
                     ) : (
                       <div className="overflow-x-auto">
+                        <ColumnFilterBar cf={cfScreen} shown={shownScreenRows.length} total={screenRows.length} className="px-1 py-1" />
                         <table className="w-full text-[10px] font-mono" data-testid="ma-screen-table">
                           <thead>
                             <tr className="text-muted-foreground border-b border-border/30">
-                              <th className="text-left px-2 py-1 font-bold">Ticker</th>
-                              <th className="text-center px-2 py-1 font-bold">Current Signal</th>
-                              <th className="text-center px-2 py-1 font-bold">Value</th>
-                              <th className="text-left px-2 py-1 font-bold">Detail</th>
+                              <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Ticker<ColumnFilterButton cf={cfScreen} columnKey="ticker" rows={screenRows} /></span></th>
+                              <th className="text-center px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Current Signal<ColumnFilterButton cf={cfScreen} columnKey="signal" rows={screenRows} /></span></th>
+                              <th className="text-center px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Value<ColumnFilterButton cf={cfScreen} columnKey="value" rows={screenRows} /></span></th>
+                              <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Detail<ColumnFilterButton cf={cfScreen} columnKey="detail" rows={screenRows} /></span></th>
                               <th className="text-right px-2 py-1 font-bold">Actions</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {screenRows.map((r) => {
+                            {shownScreenRows.length === 0 && (
+                              <tr><td colSpan={5} className="px-2 py-2 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+                            )}
+                            {shownScreenRows.map((r) => {
                               const rawVal = r.tr.currentValueByConfig?.[screenCfg.label];
                               const val = currentValueFor(r.tr, screenCfg.label);
                               const detail = currentDetailFor(r.tr, screenCfg.label);
@@ -2849,8 +2951,8 @@ export default function MACrossoverOptimizer() {
                 )}
                 <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
                   <h3 className="text-xs font-bold text-foreground uppercase tracking-wider">
-                    {filteredRows.length}
-                    {resultsFilter ? ` of ${results.length}` : ""} tickers — {signalType === "combo" ? `combo: ${legLabel(legA)} ∧ ${legLabel(legB)}` : `${maType} ${signalType === "crossover" ? "crossover" : "price cross"}`} — {returnMode === "band" ? `band ${pct(bandMin)}–${pct(bandMax)}` : `target ${pct(targetReturn)}`}
+                    {cf.active.length > 0 ? visibleTickerCount : filteredRows.length}
+                    {resultsFilter || cf.active.length > 0 ? ` of ${results.length}` : ""} tickers — {signalType === "combo" ? `combo: ${legLabel(legA)} ∧ ${legLabel(legB)}` : `${maType} ${signalType === "crossover" ? "crossover" : "price cross"}`} — {returnMode === "band" ? `band ${pct(bandMin)}–${pct(bandMax)}` : `target ${pct(targetReturn)}`}
                     {returnBasis === "relative" ? ` — vs ${peerLevel} median` : ""}
                   </h3>
                   <div className="flex items-center gap-1">
@@ -2883,6 +2985,7 @@ export default function MACrossoverOptimizer() {
                     </Button>
                   </div>
                 </div>
+                <ColumnFilterBar cf={cf} shown={visibleSubRows.length} total={baseSubRows.length} className="mb-1.5" />
                 <div className="border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">
                     <thead className="sticky top-0 z-20">
@@ -2892,28 +2995,28 @@ export default function MACrossoverOptimizer() {
                           const arrow = (col: string) => (runSort.col === col ? (runSort.dir === "desc" ? " ▼" : " ▲") : "");
                           return (
                             <>
-                              <th className={hcls("ticker", "text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border")} onClick={() => toggleRunSort("ticker")} data-testid="sort-header-ticker">Ticker{arrow("ticker")}</th>
-                              <th className={hcls("currentSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("currentSignal")} data-testid="sort-header-currentSignal">Current Signal{arrow("currentSignal")}</th>
-                              <th className={hcls("side", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("side")} data-testid="sort-header-side">Side{arrow("side")}</th>
-                              <th className={hcls("bestConfig", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("bestConfig")} data-testid="sort-header-bestConfig">Best Config{arrow("bestConfig")}</th>
-                              <th className={hcls("bestSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("bestSignal")} data-testid="sort-header-bestSignal">Best Signal{arrow("bestSignal")}</th>
-                              <th className={hcls("signals", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("signals")} data-testid="sort-header-signals">N{arrow("signals")}</th>
+                              <th className={hcls("ticker", "text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border")} onClick={() => toggleRunSort("ticker")} data-testid="sort-header-ticker"><span className="inline-flex items-center gap-0.5">Ticker{arrow("ticker")}<ColumnFilterButton cf={cf} columnKey="ticker" rows={baseSubRows} /></span></th>
+                              <th className={hcls("currentSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("currentSignal")} data-testid="sort-header-currentSignal"><span className="inline-flex items-center gap-0.5">Current Signal{arrow("currentSignal")}<ColumnFilterButton cf={cf} columnKey="currentSignal" rows={baseSubRows} /></span></th>
+                              <th className={hcls("side", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("side")} data-testid="sort-header-side"><span className="inline-flex items-center gap-0.5">Side{arrow("side")}<ColumnFilterButton cf={cf} columnKey="side" rows={baseSubRows} /></span></th>
+                              <th className={hcls("bestConfig", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("bestConfig")} data-testid="sort-header-bestConfig"><span className="inline-flex items-center gap-0.5">Best Config{arrow("bestConfig")}<ColumnFilterButton cf={cf} columnKey="bestConfig" rows={baseSubRows} /></span></th>
+                              <th className={hcls("bestSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("bestSignal")} data-testid="sort-header-bestSignal"><span className="inline-flex items-center gap-0.5">Best Signal{arrow("bestSignal")}<ColumnFilterButton cf={cf} columnKey="bestSignal" rows={baseSubRows} /></span></th>
+                              <th className={hcls("signals", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("signals")} data-testid="sort-header-signals"><span className="inline-flex items-center gap-0.5">N{arrow("signals")}<ColumnFilterButton cf={cf} columnKey="signals" rows={baseSubRows} /></span></th>
                               {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
                                 <th key={h.label} className={hcls(`hit-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort(`hit-${h.label}`)} data-testid={`sort-header-hit-${h.label}`}>
-                                  {returnMode === "band" ? "Band" : "Hit"} {h.label}{arrow(`hit-${h.label}`)}
+                                  <span className="inline-flex items-center gap-0.5">{returnMode === "band" ? "Band" : "Hit"} {h.label}{arrow(`hit-${h.label}`)}<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={baseSubRows} /></span>
                                 </th>
                               ))}
                               {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
                                 <th key={`avg-${h.label}`} className={hcls(`avg-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort(`avg-${h.label}`)} data-testid={`sort-header-avg-${h.label}`}>
-                                  Avg {h.label}{arrow(`avg-${h.label}`)}
+                                  <span className="inline-flex items-center gap-0.5">Avg {h.label}{arrow(`avg-${h.label}`)}<ColumnFilterButton cf={cf} columnKey={`avg-${h.label}`} rows={baseSubRows} /></span>
                                 </th>
                               ))}
                               {FORWARD_HORIZONS.filter((_, i) => i >= 2).map((h) => (
                                 <th key={`pf-${h.label}`} className={hcls(`pf-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort(`pf-${h.label}`)} data-testid={`sort-header-pf-${h.label}`}>
-                                  PF {h.label}{arrow(`pf-${h.label}`)}
+                                  <span className="inline-flex items-center gap-0.5">PF {h.label}{arrow(`pf-${h.label}`)}<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={baseSubRows} /></span>
                                 </th>
                               ))}
-                              <th className={hcls("score", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("score")} data-testid="sort-header-score">Score{arrow("score")}</th>
+                              <th className={hcls("score", "text-center px-2 py-1 font-bold bg-card")} onClick={() => toggleRunSort("score")} data-testid="sort-header-score"><span className="inline-flex items-center gap-0.5">Score{arrow("score")}<ColumnFilterButton cf={cf} columnKey="score" rows={baseSubRows} /></span></th>
                               <th className="text-right px-2 py-1 font-bold bg-card">Actions</th>
                             </>
                           );
@@ -2921,18 +3024,19 @@ export default function MACrossoverOptimizer() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredRows.flatMap((row) => {
-                        const tr = row.tr;
+                      {visibleSubRows.length === 0 && (
+                        <tr><td colSpan={8 + MA_HORIZONS_SHOWN.length * 3} className="px-2 py-3 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+                      )}
+                      {visibleSubRows.map((sr, vi) => {
+                        const tr = sr.tr;
                         const expanded = expandedTicker === tr.ticker;
-                        return [
-                          { key: "long" as const, data: row.longBest },
-                          { key: "short" as const, data: row.shortBest },
-                        ].map(({ key, data }, p) => {
+                        const key = sr.side;
+                        const data = sr.data;
                           const sideLabel = key === "long" ? "Long" : "Short";
                           const sideBadge = key === "long" ? "bg-emerald-600/20 text-emerald-400 border-emerald-600/30" : "bg-red-600/20 text-red-400 border-red-600/30";
                           const summary = data?.cat.summary ?? null;
                           const score = data?.score ?? 0;
-                          const first = p === 0;
+                          const first = vi === 0 || visibleSubRows[vi - 1].tr !== tr;
                           const curSig = currentSignalFor(tr, data?.cfg.configLabel);
                           const curVal = currentValueFor(tr, data?.cfg.configLabel);
                           const rawVal = data ? tr.currentValueByConfig?.[data.cfg.configLabel] : undefined;
@@ -3019,7 +3123,6 @@ export default function MACrossoverOptimizer() {
                               </td>
                             </tr>
                           );
-                        });
                       })}
                     </tbody>
                   </table>

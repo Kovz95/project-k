@@ -39,6 +39,8 @@ import { BasketTickerPill } from "@/components/BasketTickerPill";
 import { BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Button } from "@/components/ui/button";
 import { Download, LineChart, Filter } from "lucide-react";
 import * as React from "react";
@@ -138,6 +140,31 @@ async function fetchYahooVolumesByDate(ticker: string): Promise<Map<string, numb
 
 // ── Component ──────────────────────────────────────────────────────────────────
 
+// ── Column-filter definitions (module level → stable identities) ──
+const TVA_RESULT_COLUMNS: FilterColumn<any>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (e) => e.ticker },
+  { key: "name", type: "text", label: "Name", get: (e) => e.name },
+  { key: "signal", type: "cat", label: "Signal", get: (e) => formatOsSignal(e.currentOs) },
+  { key: "dir", type: "cat", label: "Dir", get: (e) => (e.bestDirection ? String(e.bestDirection).toUpperCase() : null) },
+  { key: "score", type: "num", label: "Score", get: (e) => e.bestScore },
+  { key: "config", type: "text", label: "Best Config", get: (e) => e.bestConfigLabel },
+];
+type TvaConfigRow = { c: any; dir: any };
+const TVA_CONFIG_COLUMNS: FilterColumn<TvaConfigRow>[] = [
+  { key: "config", type: "text", label: "Config", get: (r) => r.c.configLabel },
+  { key: "dir", type: "cat", label: "Dir", get: (r) => (r.dir.direction === "long" ? "L" : "S") },
+  { key: "sigs", type: "num", label: "# Sig", get: (r) => r.dir.summary.count },
+  { key: "score", type: "num", label: "Score", get: (r) => r.dir.composite.score },
+  ...(FORWARD_HORIZONS as unknown as any[]).map((h: any): FilterColumn<TvaConfigRow> => ({
+    key: `hit-${h.label}`, type: "num", label: `${h.label} Hit %`,
+    get: (r) => { const v = r.dir.summary.hitRate[h.label]; return v == null ? null : v * 100; },
+  })),
+  ...(FORWARD_HORIZONS as unknown as any[]).map((h: any): FilterColumn<TvaConfigRow> => ({
+    key: `ret-${h.label}`, type: "num", label: `${h.label} Ret %`,
+    get: (r) => { const v = r.dir.summary.avgReturn[h.label]; return v == null ? null : v * 100; },
+  })),
+];
+
 export default function TVAOptimizer() {
   const [allTickers, setAllTickers] = useState<any[]>([]);
   const [selectedTicker, setSelectedTicker] = useState("");
@@ -157,6 +184,10 @@ export default function TVAOptimizer() {
   const [rankBy, setRankBy] = useState("composite");
   const scoreWeights = useMemo(() => (getScoreWeights as any)(rankBy), [rankBy]);
   const [filterText, setFilterText] = useState("");
+  // Column filters: per-ticker results list + the expanded ticker's config grid
+  // (only one ticker expands at a time, so one filter state serves it).
+  const cfResults = useColumnFilters<any>(TVA_RESULT_COLUMNS, { persistKey: "tva-opt-results" });
+  const cfConfigs = useColumnFilters<TvaConfigRow>(TVA_CONFIG_COLUMNS, { persistKey: "tva-opt-configs" });
   const [expandedRows, setExpandedRows] = useState(new Set<string>());
   const toggleRow = useCallback((key: string) => {
     setExpandedRows(prev => {
@@ -242,7 +273,9 @@ export default function TVAOptimizer() {
     expandedTicker,
     sortBy,
     expandedRows: [...expandedRows],
-  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, runMode, frequency, targetReturn, includeRegime, includeThreshold, includeDivergence, pairComboPicker, inputSelection, expandedTicker, sortBy, expandedRows]);
+    colFilters: cfResults.filters,
+    colFiltersConfigs: cfConfigs.filters,
+  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, runMode, frequency, targetReturn, includeRegime, includeThreshold, includeDivergence, pairComboPicker, inputSelection, expandedTicker, sortBy, expandedRows, cfResults.filters, cfConfigs.filters]);
 
   const restoreWorkspaceState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -271,7 +304,9 @@ export default function TVAOptimizer() {
     if (typeof state.expandedTicker === "string" || state.expandedTicker === null) setExpandedTicker(state.expandedTicker);
     if (typeof state.sortBy === "string") setSortBy(state.sortBy);
     if (Array.isArray(state.expandedRows)) setExpandedRows(new Set(state.expandedRows.filter((t: any) => typeof t === "string")));
-  }, [pairComboPicker, setBasketMode, setFrequency, setInputSelection]);
+    if (state.colFilters !== undefined) cfResults.setAll(state.colFilters);
+    if (state.colFiltersConfigs !== undefined) cfConfigs.setAll(state.colFiltersConfigs);
+  }, [pairComboPicker, setBasketMode, setFrequency, setInputSelection, cfResults.setAll, cfConfigs.setAll]);
 
   useWorkspaceTab("tva-optimizer", getWorkspaceState, restoreWorkspaceState);
 
@@ -765,21 +800,33 @@ export default function TVAOptimizer() {
     });
   }, [results, scoreWeights]);
 
-  const displayResults = useMemo(() => {
+  // Page-level filters (text box + firing) → baseResults → column filters → sort.
+  const baseResults = useMemo(() => {
     const q = filterText.trim().toUpperCase();
     let list = rankedResults;
     if (q) list = list.filter(e => e.ticker.toUpperCase().includes(q) || e.name.toUpperCase().includes(q));
     // "Firing now" filter — TVA's Current Signal is a regime (BULL/BEAR), not an
     // event, so without Screen data nothing counts as firing today.
     if (firingFilter !== "all") list = list.filter(e => firingMatches(screenFiring.get(e.ticker), false, firingFilter, firingBars));
-    const sorted = [...list];
+    return list;
+  }, [rankedResults, filterText, firingFilter, firingBars, screenFiring]);
+
+  const displayResults = useMemo(() => {
+    const sorted = [...cfResults.apply(baseResults)];
     sorted.sort((a, b) =>
       sortBy === "ticker" ? a.ticker.localeCompare(b.ticker)
         : sortBy === "signal" ? formatOsSignal(a.currentOs).localeCompare(formatOsSignal(b.currentOs))
         : b.bestScore - a.bestScore
     );
     return sorted;
-  }, [rankedResults, sortBy, filterText, firingFilter, firingBars, screenFiring]);
+  }, [baseResults, cfResults.apply, sortBy]);
+
+  // Expanded ticker's config × direction grid (rows for the column filters).
+  const expandedConfigRows = useMemo<TvaConfigRow[]>(() => {
+    const e = expandedTicker ? rankedResults.find(r => r.ticker === expandedTicker) : null;
+    return e ? e.configs.flatMap((c: any) => c.directions.map((dir: any) => ({ c, dir }))) : [];
+  }, [rankedResults, expandedTicker]);
+  const shownConfigRows = useMemo(() => cfConfigs.apply(expandedConfigRows), [cfConfigs.apply, expandedConfigRows]);
 
   // ── CSV export ─────────────────────────────────────────────────────────────
 
@@ -1165,8 +1212,9 @@ export default function TVAOptimizer() {
 
           {/* Results */}
           <div className="flex-1 overflow-auto">
-            {displayResults.length > 0 && (
-              <div className="px-4 py-2 flex items-center gap-3 border-b border-border bg-card/10 sticky top-0 z-10 text-[10px] font-mono">
+            {rankedResults.length > 0 && (
+              <div className="sticky top-0 z-10 bg-background">
+              <div className="px-4 py-2 flex items-center gap-3 border-b border-border bg-card/10 text-[10px] font-mono">
                 <span className="text-muted-foreground">{displayResults.length} tickers</span>
                 <input type="text" placeholder="Filter ticker…" value={filterText} onChange={e => setFilterText(e.target.value)}
                   className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-40" />
@@ -1214,9 +1262,26 @@ export default function TVAOptimizer() {
                 </div>
                 {skipped.length > 0 && <span className="text-muted-foreground ml-auto">{skipped.length} skipped</span>}
               </div>
+              <ColumnFilterBar cf={cfResults} shown={displayResults.length} total={baseResults.length} className="px-4 py-1 border-b border-border" />
+              {/* Column header strip (widths mirror the row spans below) */}
+              <div className="flex items-center border-b border-border bg-card/30 text-[9px] font-mono uppercase text-muted-foreground" data-testid="tva-results-header">
+                <div className="flex-1 min-w-0 px-4 py-1 flex items-center gap-3">
+                  <span className="w-16 inline-flex items-center gap-0.5">Ticker<ColumnFilterButton cf={cfResults} columnKey="ticker" rows={baseResults} /></span>
+                  <span className="flex-1 inline-flex items-center gap-0.5">Name<ColumnFilterButton cf={cfResults} columnKey="name" rows={baseResults} /></span>
+                  <span className="w-12 inline-flex items-center justify-center gap-0.5">Sig<ColumnFilterButton cf={cfResults} columnKey="signal" rows={baseResults} /></span>
+                  <span className="w-16 inline-flex items-center justify-center gap-0.5">Dir<ColumnFilterButton cf={cfResults} columnKey="dir" rows={baseResults} /></span>
+                  <span className="w-12 inline-flex items-center justify-center gap-0.5">Score<ColumnFilterButton cf={cfResults} columnKey="score" rows={baseResults} /></span>
+                  <span className="hidden md:inline-flex items-center gap-0.5 max-w-[280px]">Best Config<ColumnFilterButton cf={cfResults} columnKey="config" rows={baseResults} /></span>
+                </div>
+              </div>
+              </div>
             )}
 
-            {displayResults.length === 0 && !running && (
+            {displayResults.length === 0 && baseResults.length > 0 && cfResults.active.length > 0 && (
+              <div className="p-6 text-xs font-mono text-muted-foreground text-center">No rows match the column filters.</div>
+            )}
+
+            {rankedResults.length === 0 && !running && (
               <div className="p-6 text-xs font-mono text-muted-foreground text-center">
                 Configure the grid and click Run Optimization. TVA needs Yahoo price data with non-zero volume — tickers without volume will be skipped.
               </div>
@@ -1275,21 +1340,24 @@ export default function TVAOptimizer() {
                       <div className="text-[10px] font-mono text-muted-foreground mb-1">
                         Top {e.configs.length} configs (best per signal type/length/smo/mult/threshold):
                       </div>
-                      <table className="w-full text-[10px] font-mono">
+                      <ColumnFilterBar cf={cfConfigs} shown={shownConfigRows.length} total={expandedConfigRows.length} className="py-1" />
+                      <table className="w-full text-[10px] font-mono" data-testid="tva-config-table">
                         <thead className="text-muted-foreground">
                           <tr className="border-b border-border">
-                            <th className="text-left p-1">Config</th>
-                            <th className="p-1">Dir</th>
-                            <th className="p-1"># Sig</th>
-                            <th className="p-1">Score</th>
+                            <th className="text-left p-1"><span className="inline-flex items-center gap-0.5">Config<ColumnFilterButton cf={cfConfigs} columnKey="config" rows={expandedConfigRows} /></span></th>
+                            <th className="p-1"><span className="inline-flex items-center gap-0.5">Dir<ColumnFilterButton cf={cfConfigs} columnKey="dir" rows={expandedConfigRows} /></span></th>
+                            <th className="p-1"><span className="inline-flex items-center gap-0.5"># Sig<ColumnFilterButton cf={cfConfigs} columnKey="sigs" rows={expandedConfigRows} /></span></th>
+                            <th className="p-1"><span className="inline-flex items-center gap-0.5">Score<ColumnFilterButton cf={cfConfigs} columnKey="score" rows={expandedConfigRows} /></span></th>
                             <th className="p-1">HC</th>
-                            {(FORWARD_HORIZONS as unknown as any[]).map((h: any) => <th key={h.label} className="p-1">{h.label} Hit</th>)}
-                            {(FORWARD_HORIZONS as unknown as any[]).map((h: any) => <th key={h.label + "ret"} className="p-1">{h.label} Ret</th>)}
+                            {(FORWARD_HORIZONS as unknown as any[]).map((h: any) => <th key={h.label} className="p-1"><span className="inline-flex items-center gap-0.5">{h.label} Hit<ColumnFilterButton cf={cfConfigs} columnKey={`hit-${h.label}`} rows={expandedConfigRows} /></span></th>)}
+                            {(FORWARD_HORIZONS as unknown as any[]).map((h: any) => <th key={h.label + "ret"} className="p-1"><span className="inline-flex items-center gap-0.5">{h.label} Ret<ColumnFilterButton cf={cfConfigs} columnKey={`ret-${h.label}`} rows={expandedConfigRows} /></span></th>)}
                           </tr>
                         </thead>
                         <tbody>
-                          {e.configs.flatMap((c: any) =>
-                            c.directions.map((dir: any) => {
+                          {shownConfigRows.length === 0 && expandedConfigRows.length > 0 && (
+                            <tr><td colSpan={5 + (FORWARD_HORIZONS as unknown as any[]).length * 2} className="p-2 text-center text-muted-foreground italic">No rows match the column filters.</td></tr>
+                          )}
+                          {shownConfigRows.map(({ c, dir }: TvaConfigRow) => {
                               const rowKey = `${e.ticker}::${c.configLabel}::${dir.direction}`;
                               const expanded = expandedRows.has(rowKey);
                               const hasHC = !!(dir.profiles && dir.profiles.length >= 10 && e.priceContext);
@@ -1342,8 +1410,7 @@ export default function TVAOptimizer() {
                                   )}
                                 </React.Fragment>
                               );
-                            })
-                          )}
+                            })}
                         </tbody>
                       </table>
                     </div>

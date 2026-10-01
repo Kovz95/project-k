@@ -62,6 +62,8 @@ import { useUniverse } from "@/lib/universeContext";
 import { CLASSIFICATION_DIMENSION_KEYS } from "@/lib/dataService";
 import { Button } from "@/components/ui/button";
 import { Download, LineChart, Filter } from "lucide-react";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import "@/lib/harsi";
 import "@/lib/tva";
 import "@/lib/globalUniverse";
@@ -143,6 +145,14 @@ interface TickerResult {
   priceContext: any;
   /** Last bars of the working date axis — survives the persist slim (priceContext does not) so firing "bars ago" stays exact after a reload. */
   axisTail?: string[];
+}
+
+/** One rendered row of the main results table (a ticker's long or short side). */
+interface RocMainRow {
+  tr: TickerResult;
+  side: "long" | "short";
+  best: { cfg: ConfigResult; cat: CategoryResult; score: number } | null;
+  currentSig: string;
 }
 
 interface GridTickerResult {
@@ -281,6 +291,86 @@ function sortGridCombos(combos: GridCombo[], side: "long" | "short", sort: SortS
     return sort.dir === "asc" ? diff : -diff;
   });
   return sorted;
+}
+
+// ─── Column filters (header popovers) ─────────────────────────────────────────
+// Filter in DISPLAYED units: hit/avg/return fractions are shown ×100 as %.
+
+const pct100 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v * 100);
+
+function gridComboColumns(side: "long" | "short"): FilterColumn<GridCombo>[] {
+  const sum = (c: GridCombo) => (side === "long" ? c.bullSummary : c.bearSummary);
+  return [
+    { key: "side", type: "cat", label: "Side", get: () => (side === "long" ? "Long" : "Short") },
+    { key: "config", type: "text", label: "Config", get: (c) => c.configLabel },
+    { key: "signals", type: "num", label: "Signals", get: (c) => (side === "long" ? c.bullSignals : c.bearSignals) },
+    { key: "hit-1M", type: "num", label: "Hit 1M %", get: (c) => pct100(sum(c)?.hitRate?.["1M"]) },
+    { key: "hit-3M", type: "num", label: "Hit 3M %", get: (c) => pct100(sum(c)?.hitRate?.["3M"]) },
+    { key: "hit-6M", type: "num", label: "Hit 6M %", get: (c) => pct100(sum(c)?.hitRate?.["6M"]) },
+    { key: "avg-3M", type: "num", label: "Avg 3M %", get: (c) => pct100(sum(c)?.avgReturn?.["3M"]) },
+    { key: "pf-3M", type: "num", label: "PF 3M", get: (c) => sum(c)?.profitFactor?.["3M"] ?? null },
+    { key: "score", type: "num", label: "Score", get: (c) => (side === "long" ? c.bullScore : c.bearScore) },
+  ];
+}
+const GRID_LONG_COLUMNS = gridComboColumns("long");
+const GRID_SHORT_COLUMNS = gridComboColumns("short");
+
+const SIGNAL_DATE_COLUMNS: FilterColumn<SignalDate>[] = [
+  { key: "date", type: "date", label: "Date", get: (d) => d.date },
+  { key: "ret1m", type: "num", label: "1M %", get: (d) => pct100(d.ret1m) },
+  { key: "ret3m", type: "num", label: "3M %", get: (d) => pct100(d.ret3m) },
+  { key: "ret6m", type: "num", label: "6M %", get: (d) => pct100(d.ret6m) },
+];
+
+/** Signal-date log (newest first, capped at 50) with its own column filters.
+ *  Module-level so the filter popover survives parent re-renders. */
+function SignalDatesTable({ dates, persistKey, variant }: { dates: SignalDate[]; persistKey: string; variant: "grid" | "detail" }) {
+  const cf = useColumnFilters(SIGNAL_DATE_COLUMNS, { persistKey });
+  const filtered = cf.apply(dates);
+  const shown = filtered.slice(-50).reverse();
+  const extra = filtered.length > 50 ? filtered.length - 50 : 0;
+  const grid = variant === "grid";
+  const retCls = (v: number | null) => (v !== null ? (v >= 0 ? "text-green-400" : "text-red-400") : "text-muted-foreground/40");
+  const cellPad = grid ? "pr-4 py-0.5" : "px-2 py-0.5";
+  const th = (key: string, label: string, right: boolean) => (
+    <th className={`${right ? "text-right" : "text-left"} ${cellPad}`}>
+      <span className="inline-flex items-center gap-0.5">{label}<ColumnFilterButton cf={cf} columnKey={key} rows={dates} /></span>
+    </th>
+  );
+  const body = (
+    <>
+      <ColumnFilterBar cf={cf} shown={filtered.length} total={dates.length} className={grid ? "py-0.5" : "px-2 py-0.5"} />
+      {extra > 0 && (
+        <div className={grid ? "text-[8px] font-mono text-muted-foreground mb-0.5" : "px-2 py-0.5 text-[8px] font-mono text-muted-foreground bg-card/50"}>
+          + {extra} older signals not shown
+        </div>
+      )}
+      <table className={grid ? "text-[9px] font-mono" : "w-full text-[9px] font-mono"}>
+        <thead className={grid ? undefined : "bg-card"}>
+          <tr className="text-muted-foreground">
+            {th("date", "Date", false)}
+            {th("ret1m", "1M", true)}
+            {th("ret3m", "3M", true)}
+            {th("ret6m", "6M", true)}
+          </tr>
+        </thead>
+        <tbody>
+          {shown.length === 0 && dates.length > 0 && (
+            <tr><td colSpan={4} className={`${cellPad} text-muted-foreground`}>No rows match the column filters.</td></tr>
+          )}
+          {shown.map((d, di) => (
+            <tr key={di} className={grid ? undefined : "border-t border-border/20"}>
+              <td className={`${cellPad} text-foreground`}>{d.date}</td>
+              <td className={`${cellPad} text-right ${retCls(d.ret1m)}`}>{d.ret1m !== null ? pctSigned(d.ret1m) : "—"}</td>
+              <td className={`${cellPad} text-right ${retCls(d.ret3m)}`}>{d.ret3m !== null ? pctSigned(d.ret3m) : "—"}</td>
+              <td className={`${cellPad} text-right ${retCls(d.ret6m)}`}>{d.ret6m !== null ? pctSigned(d.ret6m) : "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+  return grid ? body : <div className="mt-1 border border-border/40 rounded overflow-hidden">{body}</div>;
 }
 
 function getCurrentSignalLabel(signalType: string): string {
@@ -1384,6 +1474,38 @@ export default function ROCOptimizer() {
     });
   }, [evalResult, evalPlotTicker, evalPlotStale, evalSide, signalType, period, slowPeriod, threshold, slopeLookback, frequency]);
 
+  // ── Column filters (header popovers) ────────────────────────────────────────
+  const mainColumns = useMemo<FilterColumn<RocMainRow>[]>(() => {
+    const sum = (r: RocMainRow) => r.best?.cat.summary ?? null;
+    const hz = FORWARD_HORIZONS.filter((_: any, i: number) => i >= 2);
+    return [
+      { key: "ticker", type: "text", label: "Ticker", get: (r) => r.tr.ticker },
+      { key: "currentSignal", type: "cat", label: "Current Signal", get: (r) => (r.best ? r.currentSig : null) },
+      { key: "side", type: "cat", label: "Side", get: (r) => (r.side === "long" ? "Long" : "Short") },
+      { key: "bestConfig", type: "text", label: "Best Config", get: (r) => r.best?.cfg.configLabel ?? null },
+      { key: "bestSignal", type: "cat", label: "Best Signal", get: (r) => r.best?.cat.label ?? null },
+      { key: "signals", type: "num", label: "N", get: (r) => sum(r)?.count ?? null },
+      ...hz.map((h: any): FilterColumn<RocMainRow> => ({
+        key: `hit-${h.label}`, type: "num", label: `${returnMode === "band" ? "Band" : "Hit"} ${h.label} %`,
+        get: (r) => {
+          const s = sum(r);
+          if (!s) return null;
+          return pct100(returnMode === "band" ? s.bandHitRate?.[h.label] ?? s.hitRate[h.label] : s.hitRate[h.label]);
+        },
+      })),
+      ...hz.map((h: any): FilterColumn<RocMainRow> => ({
+        key: `avg-${h.label}`, type: "num", label: `Avg ${h.label} %`, get: (r) => pct100(sum(r)?.avgReturn[h.label]),
+      })),
+      ...hz.map((h: any): FilterColumn<RocMainRow> => ({
+        key: `pf-${h.label}`, type: "num", label: `PF ${h.label}`, get: (r) => sum(r)?.profitFactor[h.label] ?? null,
+      })),
+      { key: "score", type: "num", label: "Score", get: (r) => (r.best ? r.best.score : null) },
+    ];
+  }, [returnMode]);
+  const cfMain = useColumnFilters(mainColumns, { persistKey: "roc-opt-results" });
+  const cfGridLong = useColumnFilters(GRID_LONG_COLUMNS, { persistKey: "roc-opt-grid-long" });
+  const cfGridShort = useColumnFilters(GRID_SHORT_COLUMNS, { persistKey: "roc-opt-grid-short" });
+
   // ── Workspace tab serialization ─────────────────────────────────────────────
 
   const captureInputs = useCallback(
@@ -1420,6 +1542,9 @@ export default function ROCOptimizer() {
       basketMode,
       pairCombo: pairComboState.serialize(),
       inputSelection,
+      colFiltersMain: cfMain.filters,
+      colFiltersGridLong: cfGridLong.filters,
+      colFiltersGridShort: cfGridShort.filters,
     }),
     [
       selectedTicker,
@@ -1454,6 +1579,9 @@ export default function ROCOptimizer() {
       basketMode,
       pairComboState,
       inputSelection,
+      cfMain.filters,
+      cfGridLong.filters,
+      cfGridShort.filters,
     ]
   );
 
@@ -1524,8 +1652,11 @@ export default function ROCOptimizer() {
         else if (sel.kind === "workbook" && typeof sel.metric === "string")
           setInputSelection({ kind: "workbook", metric: sel.metric });
       }
+      if (data.colFiltersMain !== undefined) cfMain.setAll(data.colFiltersMain);
+      if (data.colFiltersGridLong !== undefined) cfGridLong.setAll(data.colFiltersGridLong);
+      if (data.colFiltersGridShort !== undefined) cfGridShort.setAll(data.colFiltersGridShort);
     },
-    [pairComboState]
+    [pairComboState, cfMain.setAll, cfGridLong.setAll, cfGridShort.setAll]
   );
 
   useWorkspaceTab("roc-optimizer", captureInputs, applyInputs);
@@ -1660,6 +1791,21 @@ export default function ROCOptimizer() {
     return filtered;
   }, [resultsWithLongShortBest, runSort, filterText, returnMode]);
 
+  // Side-level rows (long + short per ticker, in ticker sort order) after the page-level
+  // firing filter → column filters. Order is preserved, so the ticker sort still holds.
+  const mainBaseRows = useMemo<RocMainRow[]>(() => {
+    const out: RocMainRow[] = [];
+    for (const { tr, longBest, shortBest } of sortedResults) {
+      for (const [side, best] of [["long", longBest], ["short", shortBest]] as const) {
+        if (firingFilter !== "all" && !firingMatches(rowFiring(tr, best?.cat), false, firingFilter, firingBars)) continue;
+        out.push({ tr, side, best: best as RocMainRow["best"], currentSig: getTickerCurrentSignal(tr, best?.cfg.config, signalType) });
+      }
+    }
+    return out;
+  }, [sortedResults, firingFilter, firingBars, rowFiring, signalType]);
+  const mainRows = useMemo(() => cfMain.apply(mainBaseRows), [cfMain.apply, mainBaseRows]);
+  const mainTickerCount = useMemo(() => new Set(mainRows.map((r) => r.tr.ticker)).size, [mainRows]);
+
   const handleRunSortColumn = (col: string) => {
     setRunSort((prev) =>
       prev.col === col
@@ -1681,9 +1827,10 @@ export default function ROCOptimizer() {
   const exportCsv = () => {
     const horizons = FORWARD_HORIZONS.filter((_: any, i: number) => i >= 2);
     const rows: any[] = [];
-    for (const row of sortedResults) {
-      const { tr } = row;
-      for (const side of ["long", "short"] as const) {
+    // Export exactly the rows shown (firing filter + column filters applied).
+    for (const row of mainRows) {
+      const { tr, side } = row;
+      {
         let bestCfg: ConfigResult | null = null;
         let bestCat: CategoryResult | null = null;
         let bestScore = -1;
@@ -2616,6 +2763,7 @@ export default function ROCOptimizer() {
                   <button
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                     onClick={runOptimize}
+                    data-testid="roc-run"
                   >
                     Run Optimizer
                   </button>
@@ -2711,12 +2859,15 @@ export default function ROCOptimizer() {
                 {gridResults.filter((gr) => screenFiring.size === 0 || firingMatches(screenFiring.get(gr.ticker), false, firingFilter, firingBars)).map((gr) => {
                   const gridFiring = screenFiring.get(gr.ticker);
                   const minSig = Math.max(0, minSignals | 0);
-                  const bullCombos = [...gr.topCombos]
-                    .filter((c) => c.bullSignals > 0 && c.bullSignals >= minSig)
+                  // min-signals filter → column filters → top 25 by score → header sort
+                  const bullBase = gr.topCombos.filter((c) => c.bullSignals > 0 && c.bullSignals >= minSig);
+                  const bearBase = gr.topCombos.filter((c) => c.bearSignals > 0 && c.bearSignals >= minSig);
+                  const bullFiltered = cfGridLong.apply(bullBase);
+                  const bearFiltered = cfGridShort.apply(bearBase);
+                  const bullCombos = [...bullFiltered]
                     .sort((a, b) => b.bullScore - a.bullScore)
                     .slice(0, 25);
-                  const bearCombos = [...gr.topCombos]
-                    .filter((c) => c.bearSignals > 0 && c.bearSignals >= minSig)
+                  const bearCombos = [...bearFiltered]
                     .sort((a, b) => b.bearScore - a.bearScore)
                     .slice(0, 25);
                   const sortedBull = sortGridCombos(bullCombos, "long", gridLongSort);
@@ -2756,13 +2907,14 @@ export default function ROCOptimizer() {
                       {isExpanded && (
                         <div className="border-t border-border">
                           {/* Long table */}
-                          {sortedBull.length > 0 && (
+                          {bullBase.length > 0 && (
                             <>
                               <div className="px-3 py-1.5 bg-emerald-600/10 border-b border-emerald-600/20">
                                 <span className="text-[10px] font-bold font-mono text-emerald-400 uppercase tracking-wider">
                                   Top Long Configs — Bull Signals
                                 </span>
                               </div>
+                              <ColumnFilterBar cf={cfGridLong} shown={bullFiltered.length} total={bullBase.length} className="px-3 py-1 border-b border-border" />
                               <table className="w-full text-[10px] font-mono">
                                 <thead className="bg-card border-b border-border">
                                   <tr className="text-muted-foreground">
@@ -2788,28 +2940,29 @@ export default function ROCOptimizer() {
                                       return (
                                         <>
                                           <th className="text-left px-2 py-1 font-medium">#</th>
-                                          <th className={thCls("side", "text-left px-2 py-1 font-medium")} onClick={() => onSort("side")} data-testid={`sort-grid-long-${gr.ticker}-side`}>Side{arrow("side")}</th>
-                                          <th className={thCls("config", "text-left px-2 py-1 font-medium")} onClick={() => onSort("config")} data-testid={`sort-grid-long-${gr.ticker}-config`}>Config{arrow("config")}</th>
-                                          <th className={thCls("signals", "text-right px-2 py-1 font-medium")} onClick={() => onSort("signals")} data-testid={`sort-grid-long-${gr.ticker}-signals`}>Signals{arrow("signals")}</th>
-                                          <th className={thCls("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-1M")} data-testid={`sort-grid-long-${gr.ticker}-hit-1M`}>Hit 1M{arrow("hit-1M")}</th>
-                                          <th className={thCls("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-3M")} data-testid={`sort-grid-long-${gr.ticker}-hit-3M`}>Hit 3M{arrow("hit-3M")}</th>
-                                          <th className={thCls("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-6M")} data-testid={`sort-grid-long-${gr.ticker}-hit-6M`}>Hit 6M{arrow("hit-6M")}</th>
-                                          <th className={thCls("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("avg-3M")} data-testid={`sort-grid-long-${gr.ticker}-avg-3M`}>Avg 3M{arrow("avg-3M")}</th>
-                                          <th className={thCls("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("pf-3M")} data-testid={`sort-grid-long-${gr.ticker}-pf-3M`}>PF 3M{arrow("pf-3M")}</th>
-                                          <th className={thCls("score", "text-right px-2 py-1 font-medium")} onClick={() => onSort("score")} data-testid={`sort-grid-long-${gr.ticker}-score`}>Score{arrow("score")}</th>
+                                          <th className={thCls("side", "text-left px-2 py-1 font-medium")} onClick={() => onSort("side")} data-testid={`sort-grid-long-${gr.ticker}-side`}><span className="inline-flex items-center gap-0.5">Side{arrow("side")}<ColumnFilterButton cf={cfGridLong} columnKey="side" rows={bullBase} /></span></th>
+                                          <th className={thCls("config", "text-left px-2 py-1 font-medium")} onClick={() => onSort("config")} data-testid={`sort-grid-long-${gr.ticker}-config`}><span className="inline-flex items-center gap-0.5">Config{arrow("config")}<ColumnFilterButton cf={cfGridLong} columnKey="config" rows={bullBase} /></span></th>
+                                          <th className={thCls("signals", "text-right px-2 py-1 font-medium")} onClick={() => onSort("signals")} data-testid={`sort-grid-long-${gr.ticker}-signals`}><span className="inline-flex items-center gap-0.5">Signals{arrow("signals")}<ColumnFilterButton cf={cfGridLong} columnKey="signals" rows={bullBase} /></span></th>
+                                          <th className={thCls("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-1M")} data-testid={`sort-grid-long-${gr.ticker}-hit-1M`}><span className="inline-flex items-center gap-0.5">Hit 1M{arrow("hit-1M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-1M" rows={bullBase} /></span></th>
+                                          <th className={thCls("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-3M")} data-testid={`sort-grid-long-${gr.ticker}-hit-3M`}><span className="inline-flex items-center gap-0.5">Hit 3M{arrow("hit-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-3M" rows={bullBase} /></span></th>
+                                          <th className={thCls("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-6M")} data-testid={`sort-grid-long-${gr.ticker}-hit-6M`}><span className="inline-flex items-center gap-0.5">Hit 6M{arrow("hit-6M")}<ColumnFilterButton cf={cfGridLong} columnKey="hit-6M" rows={bullBase} /></span></th>
+                                          <th className={thCls("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("avg-3M")} data-testid={`sort-grid-long-${gr.ticker}-avg-3M`}><span className="inline-flex items-center gap-0.5">Avg 3M{arrow("avg-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="avg-3M" rows={bullBase} /></span></th>
+                                          <th className={thCls("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("pf-3M")} data-testid={`sort-grid-long-${gr.ticker}-pf-3M`}><span className="inline-flex items-center gap-0.5">PF 3M{arrow("pf-3M")}<ColumnFilterButton cf={cfGridLong} columnKey="pf-3M" rows={bullBase} /></span></th>
+                                          <th className={thCls("score", "text-right px-2 py-1 font-medium")} onClick={() => onSort("score")} data-testid={`sort-grid-long-${gr.ticker}-score`}><span className="inline-flex items-center gap-0.5">Score{arrow("score")}<ColumnFilterButton cf={cfGridLong} columnKey="score" rows={bullBase} /></span></th>
                                         </>
                                       );
                                     })()}
                                   </tr>
                                 </thead>
                                 <tbody>
+                                  {sortedBull.length === 0 && (
+                                    <tr><td colSpan={10} className="px-2 py-1 text-muted-foreground">No rows match the column filters.</td></tr>
+                                  )}
                                   {sortedBull.map((combo, idx) => {
                                     const s = combo.bullSummary;
                                     const expandKey = `${gr.ticker}:${combo.configLabel}:long`;
                                     const isExpSig = expandedSignalsSet.has(expandKey);
                                     const dates = combo.bullDates ?? [];
-                                    const shown = dates.slice(-50).reverse();
-                                    const extra = dates.length > 50 ? dates.length - 50 : 0;
                                     return (
                                       <React.Fragment key={`l-frag-${idx}`}>
                                         <tr className="border-b border-border/50 hover:bg-accent/30">
@@ -2857,37 +3010,7 @@ export default function ROCOptimizer() {
                                         {isExpSig && (
                                           <tr className="border-b border-border/50 bg-emerald-600/5">
                                             <td colSpan={10} className="px-3 py-1">
-                                              {extra > 0 && (
-                                                <div className="text-[8px] font-mono text-muted-foreground mb-0.5">
-                                                  + {extra} older signals not shown
-                                                </div>
-                                              )}
-                                              <table className="text-[9px] font-mono">
-                                                <thead>
-                                                  <tr className="text-muted-foreground">
-                                                    <th className="text-left pr-4 py-0.5">Date</th>
-                                                    <th className="text-right pr-4 py-0.5">1M</th>
-                                                    <th className="text-right pr-4 py-0.5">3M</th>
-                                                    <th className="text-right py-0.5">6M</th>
-                                                  </tr>
-                                                </thead>
-                                                <tbody>
-                                                  {shown.map((d, di) => (
-                                                    <tr key={di}>
-                                                      <td className="pr-4 py-0.5 text-foreground">{d.date}</td>
-                                                      <td className={`pr-4 py-0.5 text-right ${d.ret1m !== null ? d.ret1m >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground/40"}`}>
-                                                        {d.ret1m !== null ? pctSigned(d.ret1m) : "—"}
-                                                      </td>
-                                                      <td className={`pr-4 py-0.5 text-right ${d.ret3m !== null ? d.ret3m >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground/40"}`}>
-                                                        {d.ret3m !== null ? pctSigned(d.ret3m) : "—"}
-                                                      </td>
-                                                      <td className={`py-0.5 text-right ${d.ret6m !== null ? d.ret6m >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground/40"}`}>
-                                                        {d.ret6m !== null ? pctSigned(d.ret6m) : "—"}
-                                                      </td>
-                                                    </tr>
-                                                  ))}
-                                                </tbody>
-                                              </table>
+                                              <SignalDatesTable dates={dates} persistKey={`roc-opt-grid-signals-${expandKey}`} variant="grid" />
                                             </td>
                                           </tr>
                                         )}
@@ -2899,13 +3022,14 @@ export default function ROCOptimizer() {
                             </>
                           )}
                           {/* Short table */}
-                          {sortedBear.length > 0 && (
+                          {bearBase.length > 0 && (
                             <>
                               <div className="px-3 py-1.5 bg-red-600/10 border-b border-t border-red-600/20">
                                 <span className="text-[10px] font-bold font-mono text-red-400 uppercase tracking-wider">
                                   Top Short Configs — Bear Signals
                                 </span>
                               </div>
+                              <ColumnFilterBar cf={cfGridShort} shown={bearFiltered.length} total={bearBase.length} className="px-3 py-1 border-b border-border" />
                               <table className="w-full text-[10px] font-mono">
                                 <thead className="bg-card border-b border-border">
                                   <tr className="text-muted-foreground">
@@ -2930,28 +3054,29 @@ export default function ROCOptimizer() {
                                       return (
                                         <>
                                           <th className="text-left px-2 py-1 font-medium">#</th>
-                                          <th className={thCls("side", "text-left px-2 py-1 font-medium")} onClick={() => onSort("side")} data-testid={`sort-grid-short-${gr.ticker}-side`}>Side{arrow("side")}</th>
-                                          <th className={thCls("config", "text-left px-2 py-1 font-medium")} onClick={() => onSort("config")} data-testid={`sort-grid-short-${gr.ticker}-config`}>Config{arrow("config")}</th>
-                                          <th className={thCls("signals", "text-right px-2 py-1 font-medium")} onClick={() => onSort("signals")} data-testid={`sort-grid-short-${gr.ticker}-signals`}>Signals{arrow("signals")}</th>
-                                          <th className={thCls("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-1M")} data-testid={`sort-grid-short-${gr.ticker}-hit-1M`}>Hit 1M{arrow("hit-1M")}</th>
-                                          <th className={thCls("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-3M")} data-testid={`sort-grid-short-${gr.ticker}-hit-3M`}>Hit 3M{arrow("hit-3M")}</th>
-                                          <th className={thCls("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-6M")} data-testid={`sort-grid-short-${gr.ticker}-hit-6M`}>Hit 6M{arrow("hit-6M")}</th>
-                                          <th className={thCls("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("avg-3M")} data-testid={`sort-grid-short-${gr.ticker}-avg-3M`}>Avg 3M{arrow("avg-3M")}</th>
-                                          <th className={thCls("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("pf-3M")} data-testid={`sort-grid-short-${gr.ticker}-pf-3M`}>PF 3M{arrow("pf-3M")}</th>
-                                          <th className={thCls("score", "text-right px-2 py-1 font-medium")} onClick={() => onSort("score")} data-testid={`sort-grid-short-${gr.ticker}-score`}>Score{arrow("score")}</th>
+                                          <th className={thCls("side", "text-left px-2 py-1 font-medium")} onClick={() => onSort("side")} data-testid={`sort-grid-short-${gr.ticker}-side`}><span className="inline-flex items-center gap-0.5">Side{arrow("side")}<ColumnFilterButton cf={cfGridShort} columnKey="side" rows={bearBase} /></span></th>
+                                          <th className={thCls("config", "text-left px-2 py-1 font-medium")} onClick={() => onSort("config")} data-testid={`sort-grid-short-${gr.ticker}-config`}><span className="inline-flex items-center gap-0.5">Config{arrow("config")}<ColumnFilterButton cf={cfGridShort} columnKey="config" rows={bearBase} /></span></th>
+                                          <th className={thCls("signals", "text-right px-2 py-1 font-medium")} onClick={() => onSort("signals")} data-testid={`sort-grid-short-${gr.ticker}-signals`}><span className="inline-flex items-center gap-0.5">Signals{arrow("signals")}<ColumnFilterButton cf={cfGridShort} columnKey="signals" rows={bearBase} /></span></th>
+                                          <th className={thCls("hit-1M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-1M")} data-testid={`sort-grid-short-${gr.ticker}-hit-1M`}><span className="inline-flex items-center gap-0.5">Hit 1M{arrow("hit-1M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-1M" rows={bearBase} /></span></th>
+                                          <th className={thCls("hit-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-3M")} data-testid={`sort-grid-short-${gr.ticker}-hit-3M`}><span className="inline-flex items-center gap-0.5">Hit 3M{arrow("hit-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-3M" rows={bearBase} /></span></th>
+                                          <th className={thCls("hit-6M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("hit-6M")} data-testid={`sort-grid-short-${gr.ticker}-hit-6M`}><span className="inline-flex items-center gap-0.5">Hit 6M{arrow("hit-6M")}<ColumnFilterButton cf={cfGridShort} columnKey="hit-6M" rows={bearBase} /></span></th>
+                                          <th className={thCls("avg-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("avg-3M")} data-testid={`sort-grid-short-${gr.ticker}-avg-3M`}><span className="inline-flex items-center gap-0.5">Avg 3M{arrow("avg-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="avg-3M" rows={bearBase} /></span></th>
+                                          <th className={thCls("pf-3M", "text-right px-2 py-1 font-medium")} onClick={() => onSort("pf-3M")} data-testid={`sort-grid-short-${gr.ticker}-pf-3M`}><span className="inline-flex items-center gap-0.5">PF 3M{arrow("pf-3M")}<ColumnFilterButton cf={cfGridShort} columnKey="pf-3M" rows={bearBase} /></span></th>
+                                          <th className={thCls("score", "text-right px-2 py-1 font-medium")} onClick={() => onSort("score")} data-testid={`sort-grid-short-${gr.ticker}-score`}><span className="inline-flex items-center gap-0.5">Score{arrow("score")}<ColumnFilterButton cf={cfGridShort} columnKey="score" rows={bearBase} /></span></th>
                                         </>
                                       );
                                     })()}
                                   </tr>
                                 </thead>
                                 <tbody>
+                                  {sortedBear.length === 0 && (
+                                    <tr><td colSpan={10} className="px-2 py-1 text-muted-foreground">No rows match the column filters.</td></tr>
+                                  )}
                                   {sortedBear.map((combo, idx) => {
                                     const s = combo.bearSummary;
                                     const expandKey = `${gr.ticker}:${combo.configLabel}:short`;
                                     const isExpSig = expandedSignalsSet.has(expandKey);
                                     const dates = combo.bearDates ?? [];
-                                    const shown = dates.slice(-50).reverse();
-                                    const extra = dates.length > 50 ? dates.length - 50 : 0;
                                     return (
                                       <React.Fragment key={`s-frag-${idx}`}>
                                         <tr className="border-b border-border/50 hover:bg-accent/30">
@@ -2999,37 +3124,7 @@ export default function ROCOptimizer() {
                                         {isExpSig && (
                                           <tr className="border-b border-border/50 bg-red-600/5">
                                             <td colSpan={10} className="px-3 py-1">
-                                              {extra > 0 && (
-                                                <div className="text-[8px] font-mono text-muted-foreground mb-0.5">
-                                                  + {extra} older signals not shown
-                                                </div>
-                                              )}
-                                              <table className="text-[9px] font-mono">
-                                                <thead>
-                                                  <tr className="text-muted-foreground">
-                                                    <th className="text-left pr-4 py-0.5">Date</th>
-                                                    <th className="text-right pr-4 py-0.5">1M</th>
-                                                    <th className="text-right pr-4 py-0.5">3M</th>
-                                                    <th className="text-right py-0.5">6M</th>
-                                                  </tr>
-                                                </thead>
-                                                <tbody>
-                                                  {shown.map((d, di) => (
-                                                    <tr key={di}>
-                                                      <td className="pr-4 py-0.5 text-foreground">{d.date}</td>
-                                                      <td className={`pr-4 py-0.5 text-right ${d.ret1m !== null ? d.ret1m >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground/40"}`}>
-                                                        {d.ret1m !== null ? pctSigned(d.ret1m) : "—"}
-                                                      </td>
-                                                      <td className={`pr-4 py-0.5 text-right ${d.ret3m !== null ? d.ret3m >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground/40"}`}>
-                                                        {d.ret3m !== null ? pctSigned(d.ret3m) : "—"}
-                                                      </td>
-                                                      <td className={`py-0.5 text-right ${d.ret6m !== null ? d.ret6m >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground/40"}`}>
-                                                        {d.ret6m !== null ? pctSigned(d.ret6m) : "—"}
-                                                      </td>
-                                                    </tr>
-                                                  ))}
-                                                </tbody>
-                                              </table>
+                                              <SignalDatesTable dates={dates} persistKey={`roc-opt-grid-signals-${expandKey}`} variant="grid" />
                                             </td>
                                           </tr>
                                         )}
@@ -3072,8 +3167,8 @@ export default function ROCOptimizer() {
                 {/* Table header controls */}
                 <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
                   <h3 className="text-xs font-bold text-foreground uppercase tracking-wider">
-                    {sortedResults.length}
-                    {filterText ? ` of ${results.length}` : ""} tickers — ROC{" "}
+                    {mainTickerCount}
+                    {filterText || cfMain.active.length > 0 || firingFilter !== "all" ? ` of ${results.length}` : ""} tickers — ROC{" "}
                     {signalType.replace(/_/g, " ")} —{" "}
                     {returnMode === "band"
                       ? `band ${pctSigned(bandMin)}–${pctSigned(bandMax)}`
@@ -3128,6 +3223,7 @@ export default function ROCOptimizer() {
                 </div>
 
                 {/* Main results table */}
+                <ColumnFilterBar cf={cfMain} shown={mainRows.length} total={mainBaseRows.length} className="mb-1" />
                 <div className="border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">
                     <thead className="sticky top-0 z-20">
@@ -3139,28 +3235,28 @@ export default function ROCOptimizer() {
                             runSort.col === col ? (runSort.dir === "desc" ? " ▼" : " ▲") : "";
                           return (
                             <>
-                              <th className={thCls("ticker", "text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border")} onClick={() => handleRunSortColumn("ticker")} data-testid="sort-header-ticker">Ticker{arrow("ticker")}</th>
-                              <th className={thCls("currentSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("currentSignal")} data-testid="sort-header-currentSignal">Current Signal{arrow("currentSignal")}</th>
-                              <th className={thCls("side", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("side")} data-testid="sort-header-side">Side{arrow("side")}</th>
-                              <th className={thCls("bestConfig", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("bestConfig")} data-testid="sort-header-bestConfig">Best Config{arrow("bestConfig")}</th>
-                              <th className={thCls("bestSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("bestSignal")} data-testid="sort-header-bestSignal">Best Signal{arrow("bestSignal")}</th>
-                              <th className={thCls("signals", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("signals")} data-testid="sort-header-signals" title="Sample size — number of signal occurrences for this configuration">N{arrow("signals")}</th>
+                              <th className={thCls("ticker", "text-left px-2 py-1 font-bold sticky left-0 bg-card z-30 border-r border-border")} onClick={() => handleRunSortColumn("ticker")} data-testid="sort-header-ticker"><span className="inline-flex items-center gap-0.5">Ticker{arrow("ticker")}<ColumnFilterButton cf={cfMain} columnKey="ticker" rows={mainBaseRows} /></span></th>
+                              <th className={thCls("currentSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("currentSignal")} data-testid="sort-header-currentSignal"><span className="inline-flex items-center gap-0.5">Current Signal{arrow("currentSignal")}<ColumnFilterButton cf={cfMain} columnKey="currentSignal" rows={mainBaseRows} /></span></th>
+                              <th className={thCls("side", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("side")} data-testid="sort-header-side"><span className="inline-flex items-center gap-0.5">Side{arrow("side")}<ColumnFilterButton cf={cfMain} columnKey="side" rows={mainBaseRows} /></span></th>
+                              <th className={thCls("bestConfig", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("bestConfig")} data-testid="sort-header-bestConfig"><span className="inline-flex items-center gap-0.5">Best Config{arrow("bestConfig")}<ColumnFilterButton cf={cfMain} columnKey="bestConfig" rows={mainBaseRows} /></span></th>
+                              <th className={thCls("bestSignal", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("bestSignal")} data-testid="sort-header-bestSignal"><span className="inline-flex items-center gap-0.5">Best Signal{arrow("bestSignal")}<ColumnFilterButton cf={cfMain} columnKey="bestSignal" rows={mainBaseRows} /></span></th>
+                              <th className={thCls("signals", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("signals")} data-testid="sort-header-signals" title="Sample size — number of signal occurrences for this configuration"><span className="inline-flex items-center gap-0.5">N{arrow("signals")}<ColumnFilterButton cf={cfMain} columnKey="signals" rows={mainBaseRows} /></span></th>
                               {horizonsFiltered.map((h: any) => (
                                 <th key={h.label} className={thCls(`hit-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn(`hit-${h.label}`)} data-testid={`sort-header-hit-${h.label}`}>
-                                  {returnMode === "band" ? "Band" : "Hit"} {h.label}{arrow(`hit-${h.label}`)}
+                                  <span className="inline-flex items-center gap-0.5">{returnMode === "band" ? "Band" : "Hit"} {h.label}{arrow(`hit-${h.label}`)}<ColumnFilterButton cf={cfMain} columnKey={`hit-${h.label}`} rows={mainBaseRows} /></span>
                                 </th>
                               ))}
                               {horizonsFiltered.map((h: any) => (
                                 <th key={`avg-${h.label}`} className={thCls(`avg-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn(`avg-${h.label}`)} data-testid={`sort-header-avg-${h.label}`}>
-                                  Avg {h.label}{arrow(`avg-${h.label}`)}
+                                  <span className="inline-flex items-center gap-0.5">Avg {h.label}{arrow(`avg-${h.label}`)}<ColumnFilterButton cf={cfMain} columnKey={`avg-${h.label}`} rows={mainBaseRows} /></span>
                                 </th>
                               ))}
                               {horizonsFiltered.map((h: any) => (
                                 <th key={`pf-${h.label}`} className={thCls(`pf-${h.label}`, "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn(`pf-${h.label}`)} data-testid={`sort-header-pf-${h.label}`}>
-                                  PF {h.label}{arrow(`pf-${h.label}`)}
+                                  <span className="inline-flex items-center gap-0.5">PF {h.label}{arrow(`pf-${h.label}`)}<ColumnFilterButton cf={cfMain} columnKey={`pf-${h.label}`} rows={mainBaseRows} /></span>
                                 </th>
                               ))}
-                              <th className={thCls("score", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("score")} data-testid="sort-header-score">Score{arrow("score")}</th>
+                              <th className={thCls("score", "text-center px-2 py-1 font-bold bg-card")} onClick={() => handleRunSortColumn("score")} data-testid="sort-header-score"><span className="inline-flex items-center gap-0.5">Score{arrow("score")}<ColumnFilterButton cf={cfMain} columnKey="score" rows={mainBaseRows} /></span></th>
                               <th className="text-left px-2 py-1 font-bold bg-card">Actions</th>
                             </>
                           );
@@ -3168,16 +3264,16 @@ export default function ROCOptimizer() {
                       </tr>
                     </thead>
                     <tbody>
-                      {sortedResults.flatMap((row) => {
-                        const { tr, longBest, shortBest } = row;
-                        const isExpanded = expandedTicker === tr.ticker;
-                        return (
-                          [
-                            { key: "long", data: longBest },
-                            { key: "short", data: shortBest },
-                          ] as const
-                        ).filter(({ data: best }) => firingFilter === "all" || firingMatches(rowFiring(tr, best?.cat), false, firingFilter, firingBars))
-                        .map(({ key: side, data: best }, rowIdx) => {
+                      {mainRows.length === 0 && (
+                        <tr className="border-t border-border">
+                          <td colSpan={8 + horizonsFiltered.length * 3} className="px-2 py-2 text-muted-foreground">
+                            {mainBaseRows.length > 0 ? "No rows match the column filters." : "No rows."}
+                          </td>
+                        </tr>
+                      )}
+                      {mainRows.map((mrow, mIdx) => {
+                          const { tr, side, best, currentSig } = mrow;
+                          const isExpanded = expandedTicker === tr.ticker;
                           const isLong = side === "long";
                           const sideLabel = isLong ? "Long" : "Short";
                           const sideFiring = rowFiring(tr, best?.cat);
@@ -3187,8 +3283,7 @@ export default function ROCOptimizer() {
                             : "bg-red-600/20 text-red-400 border-red-600/30";
                           const summary = best?.cat.summary ?? null;
                           const score = best?.score ?? 0;
-                          const isFirst = rowIdx === 0;
-                          const currentSig = getTickerCurrentSignal(tr, best?.cfg.config, signalType);
+                          const isFirst = mIdx === 0 || mainRows[mIdx - 1].tr.ticker !== tr.ticker;
                           const currentROCFmt = getTickerCurrentROCFormatted(tr, best?.cfg.config);
                           const sigClass = classifyCurrentSignal(currentSig);
                           const rowBg = isExpanded
@@ -3314,7 +3409,6 @@ export default function ROCOptimizer() {
                               </td>
                             </tr>
                           );
-                        });
                       })}
                     </tbody>
                   </table>
@@ -3376,8 +3470,6 @@ export default function ROCOptimizer() {
                                     const signalKey = `${tickerData.ticker}::${cfg.configLabel}::${cat.category}`;
                                     const isExpHitCond = expandedSignals.has(signalKey);
                                     const catDates = cat.signalDates ?? [];
-                                    const shown = catDates.slice(-50).reverse();
-                                    const extra = catDates.length > 50 ? catDates.length - 50 : 0;
                                     const hasHitCond =
                                       !!(cat.profiles && cat.profiles.length >= 10 && tickerData.priceContext);
                                     const direction =
@@ -3476,39 +3568,7 @@ export default function ROCOptimizer() {
                                         </table>
                                         {/* Signal dates table */}
                                         {isExpSig && (
-                                          <div className="mt-1 border border-border/40 rounded overflow-hidden">
-                                            {extra > 0 && (
-                                              <div className="px-2 py-0.5 text-[8px] font-mono text-muted-foreground bg-card/50">
-                                                + {extra} older signals not shown
-                                              </div>
-                                            )}
-                                            <table className="w-full text-[9px] font-mono">
-                                              <thead className="bg-card">
-                                                <tr className="text-muted-foreground">
-                                                  <th className="text-left px-2 py-0.5">Date</th>
-                                                  <th className="text-right px-2 py-0.5">1M</th>
-                                                  <th className="text-right px-2 py-0.5">3M</th>
-                                                  <th className="text-right px-2 py-0.5">6M</th>
-                                                </tr>
-                                              </thead>
-                                              <tbody>
-                                                {shown.map((sd: any, sdIdx: number) => (
-                                                  <tr key={sdIdx} className="border-t border-border/20">
-                                                    <td className="px-2 py-0.5 text-foreground">{sd.date}</td>
-                                                    <td className={`px-2 py-0.5 text-right ${sd.ret1m !== null ? sd.ret1m >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground/40"}`}>
-                                                      {sd.ret1m !== null ? pctSigned(sd.ret1m) : "—"}
-                                                    </td>
-                                                    <td className={`px-2 py-0.5 text-right ${sd.ret3m !== null ? sd.ret3m >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground/40"}`}>
-                                                      {sd.ret3m !== null ? pctSigned(sd.ret3m) : "—"}
-                                                    </td>
-                                                    <td className={`px-2 py-0.5 text-right ${sd.ret6m !== null ? sd.ret6m >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground/40"}`}>
-                                                      {sd.ret6m !== null ? pctSigned(sd.ret6m) : "—"}
-                                                    </td>
-                                                  </tr>
-                                                ))}
-                                              </tbody>
-                                            </table>
-                                          </div>
+                                          <SignalDatesTable dates={catDates} persistKey={`roc-opt-detail-signals-${expandKey}`} variant="detail" />
                                         )}
                                         {/* Hit conditions evaluator */}
                                         {isExpHitCond && tickerData.priceContext && cat.profiles ? (

@@ -23,6 +23,8 @@ import { BasketTickerPill } from "@/components/BasketTickerPill";
 import { BasketPicker } from "@/components/BasketPicker";
 import { Button } from "@/components/ui/button";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useColumnFilters, type ColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import {
   X,
   ChevronDown,
@@ -1185,6 +1187,34 @@ function IndicatorPanel({
 }
 
 // BandTable
+// ─── Column filters (header popovers) ────────────────────────────────────────
+// Filter in DISPLAYED units: win/return/lift fractions are shown ×100 as %.
+
+type BandRow = { band: Band; origIdx: number };
+const pct100 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v * 100);
+
+/** Band-table filter columns. "Now" is the tickers list in pool mode (text), ● in single mode (bool). */
+function bandColumns(currentTickersByIdx: Map<number, string[]> | undefined): FilterColumn<BandRow>[] {
+  return [
+    { key: "band", type: "text", label: "Band", get: (r) => r.band.parts.map((p) => p.display).join(" ") },
+    { key: "hits", type: "num", label: "Hits", get: (r) => r.band.hits },
+    { key: "winRate", type: "num", label: "Win %", get: (r) => pct100(r.band.winRate) },
+    { key: "meanReturn", type: "num", label: "μ Ret %", get: (r) => pct100(r.band.meanReturn) },
+    { key: "medianReturn", type: "num", label: "Med %", get: (r) => pct100(r.band.medianReturn) },
+    { key: "stdReturn", type: "num", label: "σ %", get: (r) => pct100(r.band.stdReturn) },
+    { key: "lift", type: "num", label: "Lift %", get: (r) => pct100(r.band.lift) },
+    { key: "tStat", type: "num", label: "t-stat", get: (r) => r.band.tStat },
+    { key: "oosHits", type: "num", label: "OOS Hits", get: (r) => r.band.oosHits ?? 0 },
+    { key: "oosMean", type: "num", label: "OOS μ %", get: (r) => pct100(r.band.oosMean) },
+    { key: "oosLift", type: "num", label: "OOS Lift %", get: (r) => pct100(r.band.oosLift) },
+    { key: "oosWinRate", type: "num", label: "OOS Win %", get: (r) => pct100(r.band.oosWinRate) },
+    { key: "lastDate", type: "date", label: "Last Hit", get: (r) => r.band.lastDate ?? null },
+    currentTickersByIdx
+      ? { key: "now", type: "text", label: "Now", get: (r) => (currentTickersByIdx.get(r.origIdx) ?? []).join(", ") || null }
+      : { key: "now", type: "bool", label: "Now", get: (r) => !!r.band.currentlyIn },
+  ];
+}
+
 function BandTable({
   title,
   accent,
@@ -1198,7 +1228,9 @@ function BandTable({
   datesTail,
   plotTicker,
   onPlot,
+  cf,
 }: {
+  cf: ColumnFilters<BandRow>;
   title: string;
   accent: "green" | "red";
   bands: Band[];
@@ -1223,14 +1255,17 @@ function BandTable({
     return barsSinceDate(datesTail, band.lastDate);
   };
   const filteredCount = { hidden: 0 };
+  // Page-level firing filter → column filters → header sort → "show top N".
+  const baseRows: BandRow[] = bands
+    .map((band, origIdx) => ({ band, origIdx }))
+    .filter((row) => {
+      const ok = firingPass(barsSinceOf(row.band, row.origIdx), firingMode, firingN);
+      if (!ok) filteredCount.hidden++;
+      return ok;
+    });
+  const cfRows = cf.apply(baseRows);
   const sortedBands = sort.apply(
-    bands
-      .map((band, origIdx) => ({ band, origIdx }))
-      .filter((row) => {
-        const ok = firingPass(barsSinceOf(row.band, row.origIdx), firingMode, firingN);
-        if (!ok) filteredCount.hidden++;
-        return ok;
-      }),
+    cfRows,
     (row, key) => {
       const b = row.band;
       switch (key) {
@@ -1282,7 +1317,8 @@ function BandTable({
           </select>
         </div>
       </div>
-      {visible.length === 0 ? (
+      <ColumnFilterBar cf={cf} shown={cfRows.length} total={baseRows.length} className="px-2 py-1 border-b border-border" />
+      {baseRows.length === 0 ? (
         <div className="px-2 py-3 text-[11px] font-mono text-muted-foreground text-center">
           {filteredCount.hidden > 0
             ? `No bands match the firing filter (${filteredCount.hidden} hidden).`
@@ -1293,30 +1329,35 @@ function BandTable({
           <table className="w-full text-[11px] font-mono">
             <thead className="bg-muted/40">
               <tr>
-                <th className="text-left px-2 py-1 font-bold"><SortHeader label="Band" columnKey="band" sort={sort} /></th>
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Hits" columnKey="hits" sort={sort} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Win %" columnKey="winRate" sort={sort} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="μ Ret" columnKey="meanReturn" sort={sort} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Med" columnKey="medianReturn" sort={sort} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="σ" columnKey="stdReturn" sort={sort} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Lift" columnKey="lift" sort={sort} align="right" /></th>
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="t-stat" columnKey="tStat" sort={sort} align="right" /></th>
+                <th className="text-left px-2 py-1 font-bold"><SortHeader label="Band" columnKey="band" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="band" rows={baseRows} />} /></th>
+                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Hits" columnKey="hits" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="hits" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Win %" columnKey="winRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="winRate" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold"><SortHeader label="μ Ret" columnKey="meanReturn" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="meanReturn" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Med" columnKey="medianReturn" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="medianReturn" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold"><SortHeader label="σ" columnKey="stdReturn" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="stdReturn" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Lift" columnKey="lift" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="lift" rows={baseRows} />} align="right" /></th>
+                <th className="text-right px-2 py-1 font-bold"><SortHeader label="t-stat" columnKey="tStat" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="tStat" rows={baseRows} />} align="right" /></th>
                 {showOos && (
                   <>
                     <th className="text-right px-2 py-1 font-bold text-cyan-400 border-l border-border">
-                      <SortHeader label="OOS Hits" columnKey="oosHits" sort={sort} align="right" />
+                      <SortHeader label="OOS Hits" columnKey="oosHits" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="oosHits" rows={baseRows} />} align="right" />
                     </th>
-                    <th className="text-right px-2 py-1 font-bold text-cyan-400"><SortHeader label="OOS μ" columnKey="oosMean" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-bold text-cyan-400"><SortHeader label="OOS Lift" columnKey="oosLift" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-bold text-cyan-400"><SortHeader label="OOS Win%" columnKey="oosWinRate" sort={sort} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-bold text-cyan-400"><SortHeader label="OOS μ" columnKey="oosMean" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="oosMean" rows={baseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-bold text-cyan-400"><SortHeader label="OOS Lift" columnKey="oosLift" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="oosLift" rows={baseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-bold text-cyan-400"><SortHeader label="OOS Win%" columnKey="oosWinRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="oosWinRate" rows={baseRows} />} align="right" /></th>
                   </>
                 )}
-                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Last Hit" columnKey="lastDate" sort={sort} align="right" /></th>
-                <th className="text-left px-2 py-1 font-bold"><SortHeader label="Now" columnKey="now" sort={sort} /></th>
+                <th className="text-right px-2 py-1 font-bold"><SortHeader label="Last Hit" columnKey="lastDate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="lastDate" rows={baseRows} />} align="right" /></th>
+                <th className="text-left px-2 py-1 font-bold"><SortHeader label="Now" columnKey="now" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="now" rows={baseRows} />} /></th>
                 {onPlot && <th className="text-right px-2 py-1 font-bold" title="Plot this band's indicators on Charts">Charts</th>}
               </tr>
             </thead>
             <tbody>
+              {visible.length === 0 && (
+                <tr className="border-t border-border">
+                  <td colSpan={20} className="px-2 py-2 text-muted-foreground">No rows match the column filters.</td>
+                </tr>
+              )}
               {visible.map(({ band, origIdx }) => {
                 const tickers = currentTickersByIdx?.get(origIdx) ?? [];
                 const hasPool = !!currentTickersByIdx;
@@ -1559,7 +1600,11 @@ function ResultPanel({
   setFiringN,
   runMeta,
   onPlot,
+  cfLong,
+  cfShort,
 }: {
+  cfLong: ColumnFilters<BandRow>;
+  cfShort: ColumnFilters<BandRow>;
   result: RangeResult;
   mode: RunMode;
   poolExtras: PoolExtras | null;
@@ -1631,8 +1676,9 @@ function ResultPanel({
       rows.push(row);
     };
 
-    result.longs.forEach((b, i) => appendBand(b, "Long", i));
-    result.shorts.forEach((b, i) => appendBand(b, "Short", i));
+    // Export the rows that pass the column filters.
+    cfLong.apply(result.longs.map((band, origIdx) => ({ band, origIdx }))).forEach((r) => appendBand(r.band, "Long", r.origIdx));
+    cfShort.apply(result.shorts.map((band, origIdx) => ({ band, origIdx }))).forEach((r) => appendBand(r.band, "Short", r.origIdx));
 
     const csv = rows
       .map((row) =>
@@ -1657,7 +1703,7 @@ function ResultPanel({
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     }, 0);
-  }, [result, hasWalkForward, mode, poolExtras, tickerLabel, horizonLabel]);
+  }, [result, hasWalkForward, mode, poolExtras, tickerLabel, horizonLabel, cfLong.apply, cfShort.apply]);
 
   return (
     <div className="flex flex-col gap-3">
@@ -1737,6 +1783,7 @@ function ResultPanel({
         datesTail={runMeta?.datesTail}
         plotTicker={plotTicker}
         onPlot={mode === "single" ? (band) => onPlot(band, "long") : undefined}
+        cf={cfLong}
       />
       {/* Short bands */}
       <BandTable
@@ -1752,6 +1799,7 @@ function ResultPanel({
         datesTail={runMeta?.datesTail}
         plotTicker={plotTicker}
         onPlot={mode === "single" ? (band) => onPlot(band, "short") : undefined}
+        cf={cfShort}
       />
     </div>
   );
@@ -1907,6 +1955,12 @@ export default function RangeOptimizer() {
     return workerRef.current;
   };
 
+  // Column filters for the long / short band tables (owned here so presets/workspace carry them).
+  const longBandColumns = useMemo(() => bandColumns(poolExtras?.longsByTicker), [poolExtras]);
+  const shortBandColumns = useMemo(() => bandColumns(poolExtras?.shortsByTicker), [poolExtras]);
+  const cfLongBands = useColumnFilters(longBandColumns, { persistKey: "range-opt-long-bands" });
+  const cfShortBands = useColumnFilters(shortBandColumns, { persistKey: "range-opt-short-bands" });
+
   // Workspace tab
   const captureInputs = useCallback(
     () => ({
@@ -1929,6 +1983,8 @@ export default function RangeOptimizer() {
       frequency,
       pairCombo: pairCombo.serialize(),
       inputSelection,
+      colFiltersLong: cfLongBands.filters,
+      colFiltersShort: cfShortBands.filters,
     }),
     [
       mode,
@@ -1950,6 +2006,8 @@ export default function RangeOptimizer() {
       frequency,
       pairCombo,
       inputSelection,
+      cfLongBands.filters,
+      cfShortBands.filters,
     ]
   );
 
@@ -2009,8 +2067,10 @@ export default function RangeOptimizer() {
           setInputSelection({ kind: "workbook", metric: sel.metric });
         }
       }
+      if (saved.colFiltersLong !== undefined) cfLongBands.setAll(saved.colFiltersLong);
+      if (saved.colFiltersShort !== undefined) cfShortBands.setAll(saved.colFiltersShort);
     },
-    [setFrequency, setInputSelection, setBasketMode, pairCombo]
+    [setFrequency, setInputSelection, setBasketMode, pairCombo, cfLongBands.setAll, cfShortBands.setAll]
   );
 
   useWorkspaceTab("range-optimizer", captureInputs, applyInputs);
@@ -2881,6 +2941,7 @@ export default function RangeOptimizer() {
             variant="default"
             onClick={handleRun}
             disabled={runDisabled}
+            data-testid="range-run"
             className="h-8"
           >
             <Play className="w-3.5 h-3.5 mr-1" />
@@ -2962,6 +3023,8 @@ export default function RangeOptimizer() {
           setFiringN={setFiringN}
           runMeta={runMeta}
           onPlot={handlePlotBand}
+          cfLong={cfLongBands}
+          cfShort={cfShortBands}
           tickerLabel={
             mode === "single"
               ? selectedTicker

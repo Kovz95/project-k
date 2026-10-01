@@ -63,6 +63,8 @@ import {
   type GridConfig,
 } from "@/lib/dualMaSweep";
 import { createSweepPool } from "@/lib/sweepPool";
+import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ── Default state ──
 
@@ -118,6 +120,61 @@ interface ScreenRow {
 }
 
 type FiringFilter = "all" | "today" | "within";
+
+// ── Column filters (header funnels) — filter in the units the cells show ──
+
+const pct100 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v * 100);
+const statCols = <T,>(stats: (r: T) => BacktestStats | undefined): FilterColumn<T>[] => [
+  { key: "nTrades", type: "num", label: "Trades", get: (r) => stats(r)?.nTrades },
+  { key: "hitRate", type: "num", label: "Hit%", get: (r) => pct100(stats(r)?.hitRate) },
+  { key: "meanRet", type: "num", label: "Mean Ret %", get: (r) => pct100(stats(r)?.meanRet) },
+  { key: "sharpe", type: "num", label: "Sharpe", get: (r) => stats(r)?.sharpe },
+  { key: "profitFactor", type: "num", label: "PF", get: (r) => stats(r)?.profitFactor },
+  { key: "maxDD", type: "num", label: "MaxDD %", get: (r) => pct100(stats(r)?.maxDD) },
+  { key: "totalReturn", type: "num", label: "Total Ret %", get: (r) => pct100(stats(r)?.totalReturn) },
+];
+const RESULT_COLUMNS: FilterColumn<TickerResult>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "bestParams", type: "text", label: "Best Params", get: (r) => (r.topK[0] ? paramsLabel(r.topK[0].params) : null) },
+  ...statCols<TickerResult>((r) => r.topK[0]?.stats),
+  {
+    key: "vsBH", type: "num", label: "vs B&H %",
+    get: (r) => { const s = r.topK[0]?.stats; return s ? pct100(s.totalReturn - s.buyHoldReturn) : null; },
+  },
+];
+type TopKRow = ParamResult & { idx: number };
+const TOPK_COLUMNS: FilterColumn<TopKRow>[] = [
+  { key: "params", type: "text", label: "Params", get: (r) => paramsLabel(r.params) },
+  ...statCols<TopKRow>((r) => r.stats),
+];
+type TradeRow = TradeRecord & { idx: number };
+const TRADE_COLUMNS: FilterColumn<TradeRow>[] = [
+  { key: "side", type: "cat", label: "Side", get: (t) => t.side },
+  { key: "entryIdx", type: "num", label: "Entry Bar", get: (t) => t.entryIdx },
+  { key: "exitIdx", type: "num", label: "Exit Bar", get: (t) => t.exitIdx },
+  { key: "bars", type: "num", label: "Bars", get: (t) => t.bars },
+  { key: "entryPrice", type: "num", label: "Entry Px", get: (t) => t.entryPrice },
+  { key: "exitPrice", type: "num", label: "Exit Px", get: (t) => t.exitPrice },
+  { key: "ret", type: "num", label: "Return %", get: (t) => pct100(t.ret) },
+];
+const SCREEN_COLUMNS: FilterColumn<ScreenRow>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "lastEntry", type: "date", label: "Last entry", get: (r) => r.lastEntry?.date },
+  { key: "lastSide", type: "cat", label: "Last side", get: (r) => r.lastEntry?.side },
+  { key: "barsAgo", type: "num", label: "Bars ago", get: (r) => r.lastEntry?.barsAgo },
+  { key: "position", type: "cat", label: "Position", get: (r) => r.inPosition ?? "flat" },
+  ...statCols<ScreenRow>((r) => r.stats).filter((c) => c.key === "nTrades" || c.key === "hitRate" || c.key === "sharpe" || c.key === "totalReturn"),
+];
+
+/** Header label + funnel (module-level so the popover survives re-renders). */
+function FH<T>({ label, cf, k, rows }: { label: React.ReactNode; cf: ColumnFilters<T>; k: string; rows: T[] }) {
+  return (
+    <span className="inline-flex items-center gap-0.5">
+      {label}
+      <ColumnFilterButton cf={cf} columnKey={k} rows={rows} />
+    </span>
+  );
+}
 
 // ── Formatters ──
 
@@ -204,6 +261,12 @@ export default function DualMAOptimizer() {
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState("sharpe");
   const [sortAsc, setSortAsc] = useState(false);
+  // Column filters (header funnels) — one per table; only the small filter
+  // objects persist (sessionStorage + workspace tab), never the result rows.
+  const cfResults = useColumnFilters(RESULT_COLUMNS, { persistKey: "dualma-opt-results" });
+  const cfTopK = useColumnFilters(TOPK_COLUMNS, { persistKey: "dualma-opt-topk" });
+  const cfTrades = useColumnFilters(TRADE_COLUMNS, { persistKey: "dualma-opt-trades" });
+  const cfScreen = useColumnFilters(SCREEN_COLUMNS, { persistKey: "dualma-opt-screen" });
   const [dateRange] = useState(() => createDateRange());
   const cancelRef = useRef(false);
   const { universeTickers, isFiltered } = useUniverse();
@@ -251,6 +314,7 @@ export default function DualMAOptimizer() {
       evalSlopeMinPct: slopeMinPct, evalAllowShort: allowShort,
       frequency, pairCombo: pairComboPicker.serialize(),
       inputSelection,
+      colFilters: { results: cfResults.filters, topK: cfTopK.filters, trades: cfTrades.filters, screen: cfScreen.filters },
     }),
     [
       selectedTicker, pairTickerA, pairTickerB,
@@ -259,6 +323,7 @@ export default function DualMAOptimizer() {
       biasMAType, biasLen, triggerMAType, triggerLen,
       slopeMethod, slopeLookback, slopeMinPct, allowShort,
       frequency, pairComboPicker, inputSelection,
+      cfResults.filters, cfTopK.filters, cfTrades.filters, cfScreen.filters,
     ]
   );
 
@@ -297,8 +362,15 @@ export default function DualMAOptimizer() {
         if (sel.kind === "close") setInputSelection({ kind: "close" });
         else if (sel.kind === "workbook" && typeof sel.metric === "string") setInputSelection({ kind: "workbook", metric: sel.metric });
       }
+      if (saved.colFilters && typeof saved.colFilters === "object") {
+        const cfs = saved.colFilters;
+        if (cfs.results !== undefined) cfResults.setAll(cfs.results);
+        if (cfs.topK !== undefined) cfTopK.setAll(cfs.topK);
+        if (cfs.trades !== undefined) cfTrades.setAll(cfs.trades);
+        if (cfs.screen !== undefined) cfScreen.setAll(cfs.screen);
+      }
     },
-    [pairComboPicker, setResults, setFrequency, setInputSelection]
+    [pairComboPicker, setResults, setFrequency, setInputSelection, cfResults.setAll, cfTopK.setAll, cfTrades.setAll, cfScreen.setAll]
   );
 
   useWorkspaceTab("dual-ma-optimizer", serializeState, hydrateState);
@@ -604,18 +676,22 @@ export default function DualMAOptimizer() {
     void runScreen(p);
   }, [screenScope, runScreen]);
 
-  const firingRows = useMemo(() => {
+  // Page-level "firing now" filter → baseFiringRows → column filters → sort.
+  const baseFiringRows = useMemo(() => {
     const fires = (r: ScreenRow) =>
       firingFilter === "all" ? true
         : !r.lastEntry ? false
         : firingFilter === "today" ? r.lastEntry.barsAgo === 0
         : r.lastEntry.barsAgo <= firingBars;
-    return screenRows.filter(fires).sort((a, b) => {
+    return screenRows.filter(fires);
+  }, [screenRows, firingFilter, firingBars]);
+  const firingRows = useMemo(() => {
+    return cfScreen.apply(baseFiringRows).slice().sort((a, b) => {
       const ba = a.lastEntry ? a.lastEntry.barsAgo : Infinity;
       const bb = b.lastEntry ? b.lastEntry.barsAgo : Infinity;
       return ba - bb || (b.stats.sharpe || 0) - (a.stats.sharpe || 0);
     });
-  }, [screenRows, firingFilter, firingBars]);
+  }, [baseFiringRows, cfScreen.apply]);
 
   const plotRow = useCallback((ticker: string, p: DualMAParams, signals?: { date: string; direction: "up" | "down"; label?: string }[]) => {
     if (!plottable(ticker)) return;
@@ -633,8 +709,12 @@ export default function DualMAOptimizer() {
   const evalPlotStale = evalRanKey !== evalPlotKey;
   const evalPlotOk = !!evalResult && !evalPlotStale && plottable(evalPlotTicker);
 
+  const tradeRowsAll = useMemo<TradeRow[]>(() => (evalResult?.trades ?? []).map((t, idx) => ({ ...t, idx })), [evalResult]);
+  const tradeRowsFiltered = useMemo(() => cfTrades.apply(tradeRowsAll), [cfTrades.apply, tradeRowsAll]);
+  const tradeRowsShown = useMemo(() => tradeRowsFiltered.slice(-50), [tradeRowsFiltered]);
+
   const sortedResults = useMemo(() => {
-    const arr = [...results];
+    const arr = [...cfResults.apply(results)];
     arr.sort((a, b) => {
       const ta = a.topK[0], tb = b.topK[0];
       if (!ta || !tb) return 0;
@@ -660,7 +740,7 @@ export default function DualMAOptimizer() {
       return sortAsc ? va - vb : vb - va;
     });
     return arr;
-  }, [results, sortKey, sortAsc]);
+  }, [results, sortKey, sortAsc, cfResults.apply]);
 
   function handleSortClick(key: string) {
     if (sortKey === key) setSortAsc(a => !a);
@@ -755,6 +835,7 @@ export default function DualMAOptimizer() {
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${mode === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                       onClick={() => setMode(m)}
                       disabled={running}
+                      data-testid={`dualma-mode-${m}`}
                     >
                       {m === "single" ? "Single" : m === "universe" ? "Universe" : m === "pair" ? "Pair" : m === "pairCombo" ? "Pair Combo" : "Basket"}
                     </button>
@@ -870,6 +951,7 @@ export default function DualMAOptimizer() {
                   <button
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                     onClick={handleRun}
+                    data-testid="dualma-run"
                   >
                     Run
                   </button>
@@ -902,7 +984,7 @@ export default function DualMAOptimizer() {
               </div>
             )}
 
-            {sortedResults.length > 0 && (
+            {results.length > 0 && (
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-xs font-bold text-foreground uppercase tracking-wider">
@@ -914,44 +996,48 @@ export default function DualMAOptimizer() {
                     </Button>
                   </div>
                 </div>
+                <ColumnFilterBar cf={cfResults} shown={sortedResults.length} total={results.length} className="mb-1" />
                 <div className="overflow-x-auto border border-border rounded mb-4">
-                  <table className="w-full text-[10px] font-mono">
+                  <table className="w-full text-[10px] font-mono" data-testid="dualma-results-table">
                     <thead>
                       <tr className="bg-card text-muted-foreground">
                         <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border cursor-pointer" onClick={() => handleSortClick("ticker")}>
-                          Ticker {sortIcon("ticker")}
+                          <FH label={<>Ticker {sortIcon("ticker")}</>} cf={cfResults} k="ticker" rows={results} />
                         </th>
                         <th className="text-left px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("bestParams")}>
-                          Best Params {sortIcon("bestParams")}
+                          <FH label={<>Best Params {sortIcon("bestParams")}</>} cf={cfResults} k="bestParams" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("nTrades")}>
-                          Trades {sortIcon("nTrades")}
+                          <FH label={<>Trades {sortIcon("nTrades")}</>} cf={cfResults} k="nTrades" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("hitRate")}>
-                          Hit% {sortIcon("hitRate")}
+                          <FH label={<>Hit% {sortIcon("hitRate")}</>} cf={cfResults} k="hitRate" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("meanRet")}>
-                          Mean Ret {sortIcon("meanRet")}
+                          <FH label={<>Mean Ret {sortIcon("meanRet")}</>} cf={cfResults} k="meanRet" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("sharpe")}>
-                          Sharpe {sortIcon("sharpe")}
+                          <FH label={<>Sharpe {sortIcon("sharpe")}</>} cf={cfResults} k="sharpe" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("profitFactor")}>
-                          PF {sortIcon("profitFactor")}
+                          <FH label={<>PF {sortIcon("profitFactor")}</>} cf={cfResults} k="profitFactor" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("maxDD")}>
-                          MaxDD {sortIcon("maxDD")}
+                          <FH label={<>MaxDD {sortIcon("maxDD")}</>} cf={cfResults} k="maxDD" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("totalReturn")}>
-                          Total Ret {sortIcon("totalReturn")}
+                          <FH label={<>Total Ret {sortIcon("totalReturn")}</>} cf={cfResults} k="totalReturn" rows={results} />
                         </th>
                         <th className="text-center px-2 py-1 font-bold cursor-pointer" onClick={() => handleSortClick("vsBH")}>
-                          vs B&H {sortIcon("vsBH")}
+                          <FH label={<>vs B&H {sortIcon("vsBH")}</>} cf={cfResults} k="vsBH" rows={results} />
                         </th>
                         <th className="text-right px-2 py-1 font-bold">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
+                      {sortedResults.length === 0 && (
+                        <tr><td colSpan={11} className="px-2 py-3 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+                      )}
                       {sortedResults.map(r => {
                         const top = r.topK[0];
                         if (!top) return null;
@@ -1013,24 +1099,32 @@ export default function DualMAOptimizer() {
                                     Top-{r.topK.length} configs (sorted by Sharpe)
                                   </div>
                                   <div className="overflow-x-auto">
-                                    <table className="w-full text-[9px] font-mono">
+                                    {(() => {
+                                      const topRows: TopKRow[] = r.topK.map((res, idx) => ({ ...res, idx }));
+                                      const topShown = cfTopK.apply(topRows);
+                                      return (<>
+                                    <ColumnFilterBar cf={cfTopK} shown={topShown.length} total={topRows.length} className="mb-1" />
+                                    <table className="w-full text-[9px] font-mono" data-testid="dualma-topk-table">
                                       <thead>
                                         <tr className="text-muted-foreground border-b border-border/30">
                                           <th className="text-left px-1 py-0.5">#</th>
-                                          <th className="text-left px-1 py-0.5">Params</th>
-                                          <th className="text-center px-1 py-0.5">Trades</th>
-                                          <th className="text-center px-1 py-0.5">Hit%</th>
-                                          <th className="text-center px-1 py-0.5">Mean Ret</th>
-                                          <th className="text-center px-1 py-0.5">Sharpe</th>
-                                          <th className="text-center px-1 py-0.5">PF</th>
-                                          <th className="text-center px-1 py-0.5">MaxDD</th>
-                                          <th className="text-center px-1 py-0.5">Total Ret</th>
+                                          <th className="text-left px-1 py-0.5"><FH label="Params" cf={cfTopK} k="params" rows={topRows} /></th>
+                                          <th className="text-center px-1 py-0.5"><FH label="Trades" cf={cfTopK} k="nTrades" rows={topRows} /></th>
+                                          <th className="text-center px-1 py-0.5"><FH label="Hit%" cf={cfTopK} k="hitRate" rows={topRows} /></th>
+                                          <th className="text-center px-1 py-0.5"><FH label="Mean Ret" cf={cfTopK} k="meanRet" rows={topRows} /></th>
+                                          <th className="text-center px-1 py-0.5"><FH label="Sharpe" cf={cfTopK} k="sharpe" rows={topRows} /></th>
+                                          <th className="text-center px-1 py-0.5"><FH label="PF" cf={cfTopK} k="profitFactor" rows={topRows} /></th>
+                                          <th className="text-center px-1 py-0.5"><FH label="MaxDD" cf={cfTopK} k="maxDD" rows={topRows} /></th>
+                                          <th className="text-center px-1 py-0.5"><FH label="Total Ret" cf={cfTopK} k="totalReturn" rows={topRows} /></th>
                                         </tr>
                                       </thead>
                                       <tbody>
-                                        {r.topK.map((res, idx) => (
-                                          <tr key={idx} className="hover:bg-white/5 border-b border-border/10">
-                                            <td className="px-1 py-0.5 text-muted-foreground">{idx + 1}</td>
+                                        {topShown.length === 0 && (
+                                          <tr><td colSpan={9} className="px-1 py-2 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+                                        )}
+                                        {topShown.map((res) => (
+                                          <tr key={res.idx} className="hover:bg-white/5 border-b border-border/10">
+                                            <td className="px-1 py-0.5 text-muted-foreground">{res.idx + 1}</td>
                                             <td className="px-1 py-0.5 text-foreground max-w-[220px] truncate">{paramsLabel(res.params)}</td>
                                             <td className="text-center px-1 py-0.5">{res.stats.nTrades}</td>
                                             <td className={`text-center px-1 py-0.5 ${res.stats.hitRate >= 0.5 ? "text-green-400" : "text-red-400"}`}>{fmtPct(res.stats.hitRate)}</td>
@@ -1045,6 +1139,8 @@ export default function DualMAOptimizer() {
                                         ))}
                                       </tbody>
                                     </table>
+                                      </>);
+                                    })()}
                                   </div>
                                 </td>
                               </tr>
@@ -1196,6 +1292,7 @@ export default function DualMAOptimizer() {
                   className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   onClick={handleEvaluate}
                   disabled={evaluating}
+                  data-testid="dualma-evaluate"
                 >
                   {evaluating ? "Evaluating…" : "Evaluate"}
                 </button>
@@ -1284,25 +1381,29 @@ export default function DualMAOptimizer() {
                 {evalResult.trades.length > 0 && (
                   <div className="border border-border rounded p-3 bg-card/50">
                     <div className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider mb-2">
-                      Last {Math.min(50, evalResult.trades.length)} of {evalResult.trades.length} Trades
+                      Last {tradeRowsShown.length} of {tradeRowsFiltered.length} Trades
                     </div>
+                    <ColumnFilterBar cf={cfTrades} shown={tradeRowsFiltered.length} total={tradeRowsAll.length} className="mb-1" />
                     <div className="overflow-x-auto">
-                      <table className="w-full text-[9px] font-mono">
+                      <table className="w-full text-[9px] font-mono" data-testid="dualma-trades-table">
                         <thead>
                           <tr className="text-muted-foreground border-b border-border/30">
                             <th className="text-left px-1 py-0.5">#</th>
-                            <th className="text-center px-1 py-0.5">Side</th>
-                            <th className="text-center px-1 py-0.5">Entry Bar</th>
-                            <th className="text-center px-1 py-0.5">Exit Bar</th>
-                            <th className="text-center px-1 py-0.5">Bars</th>
-                            <th className="text-right px-1 py-0.5">Entry Px</th>
-                            <th className="text-right px-1 py-0.5">Exit Px</th>
-                            <th className="text-right px-1 py-0.5">Return</th>
+                            <th className="text-center px-1 py-0.5"><FH label="Side" cf={cfTrades} k="side" rows={tradeRowsAll} /></th>
+                            <th className="text-center px-1 py-0.5"><FH label="Entry Bar" cf={cfTrades} k="entryIdx" rows={tradeRowsAll} /></th>
+                            <th className="text-center px-1 py-0.5"><FH label="Exit Bar" cf={cfTrades} k="exitIdx" rows={tradeRowsAll} /></th>
+                            <th className="text-center px-1 py-0.5"><FH label="Bars" cf={cfTrades} k="bars" rows={tradeRowsAll} /></th>
+                            <th className="text-right px-1 py-0.5"><FH label="Entry Px" cf={cfTrades} k="entryPrice" rows={tradeRowsAll} /></th>
+                            <th className="text-right px-1 py-0.5"><FH label="Exit Px" cf={cfTrades} k="exitPrice" rows={tradeRowsAll} /></th>
+                            <th className="text-right px-1 py-0.5"><FH label="Return" cf={cfTrades} k="ret" rows={tradeRowsAll} /></th>
                           </tr>
                         </thead>
                         <tbody>
-                          {evalResult.trades.slice(-50).map((t, i) => {
-                            const globalIdx = evalResult.trades.length - Math.min(50, evalResult.trades.length) + i;
+                          {tradeRowsShown.length === 0 && (
+                            <tr><td colSpan={8} className="px-1 py-2 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+                          )}
+                          {tradeRowsShown.map((t) => {
+                            const globalIdx = t.idx;
                             return (
                               <tr
                                 key={globalIdx}
@@ -1378,27 +1479,37 @@ export default function DualMAOptimizer() {
                     {firingRows.length} / {screenRows.length}
                   </span>
                 </div>
-                {firingRows.length === 0 ? (
+                {baseFiringRows.length === 0 ? (
                   <div className="text-[10px] font-mono text-muted-foreground px-1 py-2">
                     {screening ? "Screening…" : screenRows.length ? "No names fire this config under the current filter." : "No results."}
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
+                    <ColumnFilterBar cf={cfScreen} shown={firingRows.length} total={baseFiringRows.length} className="mb-1" />
                     <table className="w-full text-[10px] font-mono" data-testid="dualma-screen-table">
                       <thead>
                         <tr className="text-muted-foreground border-b border-border/30">
-                          <th className="text-left px-2 py-1 font-bold">Ticker</th>
-                          <th className="text-left px-2 py-1 font-bold">Last entry</th>
-                          <th className="text-center px-2 py-1 font-bold">Bars ago</th>
-                          <th className="text-center px-2 py-1 font-bold">Position</th>
-                          <th className="text-center px-2 py-1 font-bold">Trades</th>
-                          <th className="text-center px-2 py-1 font-bold">Hit%</th>
-                          <th className="text-center px-2 py-1 font-bold">Sharpe</th>
-                          <th className="text-center px-2 py-1 font-bold">Total Ret</th>
+                          <th className="text-left px-2 py-1 font-bold"><FH label="Ticker" cf={cfScreen} k="ticker" rows={baseFiringRows} /></th>
+                          <th className="text-left px-2 py-1 font-bold">
+                            <span className="inline-flex items-center gap-0.5">
+                              Last entry
+                              <ColumnFilterButton cf={cfScreen} columnKey="lastSide" rows={baseFiringRows} />
+                              <ColumnFilterButton cf={cfScreen} columnKey="lastEntry" rows={baseFiringRows} />
+                            </span>
+                          </th>
+                          <th className="text-center px-2 py-1 font-bold"><FH label="Bars ago" cf={cfScreen} k="barsAgo" rows={baseFiringRows} /></th>
+                          <th className="text-center px-2 py-1 font-bold"><FH label="Position" cf={cfScreen} k="position" rows={baseFiringRows} /></th>
+                          <th className="text-center px-2 py-1 font-bold"><FH label="Trades" cf={cfScreen} k="nTrades" rows={baseFiringRows} /></th>
+                          <th className="text-center px-2 py-1 font-bold"><FH label="Hit%" cf={cfScreen} k="hitRate" rows={baseFiringRows} /></th>
+                          <th className="text-center px-2 py-1 font-bold"><FH label="Sharpe" cf={cfScreen} k="sharpe" rows={baseFiringRows} /></th>
+                          <th className="text-center px-2 py-1 font-bold"><FH label="Total Ret" cf={cfScreen} k="totalReturn" rows={baseFiringRows} /></th>
                           <th className="text-right px-2 py-1 font-bold">Actions</th>
                         </tr>
                       </thead>
                       <tbody>
+                        {firingRows.length === 0 && (
+                          <tr><td colSpan={9} className="px-2 py-3 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+                        )}
                         {firingRows.map((r) => (
                           <tr key={r.ticker} className="border-b border-border/10 hover:bg-white/5" data-testid={`dualma-screen-row-${r.ticker}`}>
                             <td className="px-2 py-1 font-bold text-foreground">{r.ticker}</td>

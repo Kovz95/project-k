@@ -73,8 +73,26 @@ import {
   type MomentumSweepResult,
 } from "@/lib/momentumSweep";
 import { createSweepPool } from "@/lib/sweepPool";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ── Constants ──
+
+/** Best config's top-scoring category summary — what the results row's Hit/Avg/PF cells show. */
+function momBestSummary(r: any): any {
+  const bestCfg = r.configs.reduce((a: any, b: any) => a.bestScore > b.bestScore ? a : b, r.configs[0]);
+  return bestCfg?.categories.reduce((a: any, b: any) => a.composite.score > b.composite.score ? a : b, bestCfg.categories[0])?.summary ?? null;
+}
+const MOM_HORIZONS_SHOWN = FORWARD_HORIZONS.filter((_, i) => i >= 2);
+const x100 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v * 100 : null);
+const MOM_SCREEN_COLUMNS: FilterColumn<ScreenRow>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "last", type: "date", label: "Last signal", get: (r) => r.lastDate },
+  { key: "barsSince", type: "num", label: "Bars since", get: (r) => r.barsSince },
+  { key: "count", type: "num", label: "Signals", get: (r) => r.count },
+  { key: "hit", type: "num", label: "Hit 3M %", get: (r) => x100(r.hit) },
+  { key: "avg", type: "num", label: "Avg 3M %", get: (r) => x100(r.avg) },
+];
 
 
 const DEFAULT_REVISION_METRICS = [
@@ -775,6 +793,27 @@ export default function MomentumOptimizer() {
   }, [evalResult, evalPriceContext]);
 
   const firingRows = useMemo(() => (screenRows ?? []).filter((r) => firingPass(r.barsSince, firingMode, firingN)), [screenRows, firingMode, firingN]);
+  const cfScreen = useColumnFilters(MOM_SCREEN_COLUMNS, { persistKey: "momentum-opt-screen" });
+  const shownScreenRows = useMemo(() => cfScreen.apply(firingRows), [cfScreen.apply, firingRows]);
+
+  // ── Column filters (main results table) — displayed units: hit/avg in %. ──
+  const resultColumns = useMemo<FilterColumn<any>[]>(() => [
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+    { key: "signal", type: "cat", label: "Current Signal", get: (r) => r.currentSignal },
+    { key: "category", type: "cat", label: "Best Category", get: (r) => r.bestCategory },
+    ...MOM_HORIZONS_SHOWN.map((h): FilterColumn<any> => ({
+      key: `hit-${h.label}`, type: "num", label: `${returnMode === "band" ? "Band" : "Hit"} ${h.label} %`,
+      get: (r) => { const s = momBestSummary(r); return s ? x100(returnMode === "band" ? (s.bandHitRate?.[h.label] ?? s.hitRate[h.label]) : s.hitRate[h.label]) : null; },
+    })),
+    ...MOM_HORIZONS_SHOWN.map((h): FilterColumn<any> => ({
+      key: `avg-${h.label}`, type: "num", label: `Avg ${h.label} %`, get: (r) => x100(momBestSummary(r)?.avgReturn[h.label]),
+    })),
+    ...MOM_HORIZONS_SHOWN.map((h): FilterColumn<any> => ({
+      key: `pf-${h.label}`, type: "num", label: `PF ${h.label}`, get: (r) => momBestSummary(r)?.profitFactor[h.label] ?? null,
+    })),
+    { key: "score", type: "num", label: "Score", get: (r) => r.bestScore },
+  ], [returnMode]);
+  const cf = useColumnFilters(resultColumns, { persistKey: "momentum-opt-results" });
 
   const runOptimizer = useCallback(async () => {
     setRunning(true);
@@ -999,9 +1038,11 @@ export default function MomentumOptimizer() {
     frequency,
     pairCombo: pairComboPicker.serialize(),
     inputSelection,
+    colFilters: cf.filters,
+    colFiltersScreen: cfScreen.filters,
   }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, targetReturn,
       selectedRevMetric, momThreshold, revThreshold, runMode, results, expandedTicker, sortBy,
-      returnMode, bandMin, bandMax, frequency, pairComboPicker, inputSelection]);
+      returnMode, bandMin, bandMax, frequency, pairComboPicker, inputSelection, cf.filters, cfScreen.filters]);
 
   const hydrateState = useCallback((saved: any) => {
     if (!saved) return;
@@ -1033,7 +1074,9 @@ export default function MomentumOptimizer() {
       if (sel.kind === "close") setInputSelection({ kind: "close" as any });
       else if (sel.kind === "workbook" && typeof sel.metric === "string") setInputSelection({ kind: "workbook", metric: sel.metric });
     }
-  }, [pairComboPicker, setResults, setFrequency, setInputSelection, setBasketMode]);
+    if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
+    if (saved.colFiltersScreen !== undefined) cfScreen.setAll(saved.colFiltersScreen);
+  }, [pairComboPicker, setResults, setFrequency, setInputSelection, setBasketMode, cf.setAll, cfScreen.setAll]);
 
   useWorkspaceTab("momentum-optimizer", serializeState, hydrateState);
 
@@ -1085,7 +1128,8 @@ export default function MomentumOptimizer() {
 
   // Header click-sort (layers on top of the sortBy button order)
   const headerSort = useTableSort<(typeof scoredResults)[number]>("", "desc", "desc", "momentum-main");
-  const displayResults = headerSort.apply(sortedResults, (r, key) => {
+  const filteredResults = useMemo(() => cf.apply(sortedResults) as typeof sortedResults, [cf.apply, sortedResults]);
+  const displayResults = headerSort.apply(filteredResults, (r, key) => {
     if (key === "ticker") return r.ticker;
     if (key === "signal") return r.currentSignal;
     if (key === "category") return r.bestCategory;
@@ -1103,9 +1147,9 @@ export default function MomentumOptimizer() {
   });
 
   const exportCsv = () => {
-    if (!sortedResults || sortedResults.length === 0) return;
+    if (!displayResults || displayResults.length === 0) return;
     const horizons = FORWARD_HORIZONS.filter((_, i) => i >= 2);
-    const rows = sortedResults.map(r => {
+    const rows = displayResults.map(r => {
       const bestCfg = r.configs.reduce((a, b) => a.bestScore > b.bestScore ? a : b, r.configs[0]);
       const bestCatResult = bestCfg?.categories.reduce((a, b) => a.composite.score > b.composite.score ? a : b, bestCfg.categories[0])?.summary;
       const row: Record<string, any> = {
@@ -1400,28 +1444,29 @@ export default function MomentumOptimizer() {
                   {screening ? (
                     <span className="text-amber-300">{screenProgress.current}/{screenProgress.total}…</span>
                   ) : (
-                    <span className="text-muted-foreground">{firingRows.length}/{screenRows?.length ?? 0} shown{firingMode !== "all" ? ` (${firingMode === "today" ? "fires today" : `within ${firingN} bars`})` : ""}</span>
+                    <span className="text-muted-foreground">{shownScreenRows.length}/{screenRows?.length ?? 0} shown{firingMode !== "all" ? ` (${firingMode === "today" ? "fires today" : `within ${firingN} bars`})` : ""}</span>
                   )}
                 </div>
                 {!screening && screenRows && (
                   <div className="overflow-x-auto">
+                    <ColumnFilterBar cf={cfScreen} shown={shownScreenRows.length} total={firingRows.length} className="px-2 py-1 border-b border-border" />
                     <table className="w-full text-[10px] font-mono">
                       <thead>
                         <tr className="bg-card text-muted-foreground">
-                          <th className="text-left px-2 py-1 font-bold">Ticker</th>
-                          <th className="text-left px-2 py-1 font-bold">Last signal</th>
-                          <th className="text-right px-2 py-1 font-bold">Bars since</th>
-                          <th className="text-right px-2 py-1 font-bold">Signals</th>
-                          <th className="text-right px-2 py-1 font-bold">Hit 3M</th>
-                          <th className="text-right px-2 py-1 font-bold">Avg 3M</th>
+                          <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Ticker<ColumnFilterButton cf={cfScreen} columnKey="ticker" rows={firingRows} /></span></th>
+                          <th className="text-left px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Last signal<ColumnFilterButton cf={cfScreen} columnKey="last" rows={firingRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Bars since<ColumnFilterButton cf={cfScreen} columnKey="barsSince" rows={firingRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Signals<ColumnFilterButton cf={cfScreen} columnKey="count" rows={firingRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Hit 3M<ColumnFilterButton cf={cfScreen} columnKey="hit" rows={firingRows} /></span></th>
+                          <th className="text-right px-2 py-1 font-bold"><span className="inline-flex items-center gap-0.5">Avg 3M<ColumnFilterButton cf={cfScreen} columnKey="avg" rows={firingRows} /></span></th>
                           <th className="text-right px-2 py-1 font-bold"></th>
                         </tr>
                       </thead>
                       <tbody>
-                        {firingRows.length === 0 && (
-                          <tr><td colSpan={7} className="px-2 py-2 text-center text-muted-foreground">No names match the firing filter.</td></tr>
+                        {shownScreenRows.length === 0 && (
+                          <tr><td colSpan={7} className="px-2 py-2 text-center text-muted-foreground">{firingRows.length === 0 ? "No names match the firing filter." : "No rows match the column filters."}</td></tr>
                         )}
-                        {firingRows.map((row) => (
+                        {shownScreenRows.map((row) => (
                           <tr key={row.ticker} data-testid={`screen-row-${row.ticker}`} className={`border-t border-border/40 ${row.barsSince === 0 ? "bg-amber-500/10" : "hover:bg-white/5"}`}>
                             <td className="px-2 py-1 font-bold text-foreground">{row.ticker}</td>
                             <td className="px-2 py-1 text-muted-foreground">{row.lastDate ?? "—"}</td>
@@ -1688,6 +1733,7 @@ export default function MomentumOptimizer() {
                   <button
                     className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90"
                     onClick={runOptimizer}
+                    data-testid="mom-run"
                   >Run Optimizer</button>
                 )}
               </div>
@@ -1721,7 +1767,7 @@ export default function MomentumOptimizer() {
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-xs font-bold text-foreground uppercase tracking-wider">
-                    {sortedResults.length} tickers — {selectedRevMetric} revisions —{" "}
+                    {cf.active.length > 0 ? `${filteredResults.length} of ${sortedResults.length}` : sortedResults.length} tickers — {selectedRevMetric} revisions —{" "}
                     {returnMode === "band" ? `band ${pct(bandMin)}–${pct(bandMax)}` : `target ${pct(targetReturn)}`}
                   </h3>
                   <div className="flex items-center gap-1">
@@ -1751,29 +1797,33 @@ export default function MomentumOptimizer() {
                   </div>
                 </div>
 
+                <ColumnFilterBar cf={cf} shown={filteredResults.length} total={sortedResults.length} className="mb-1.5" />
                 <div className="overflow-x-auto border border-border rounded mb-4">
                   <table className="w-full text-[10px] font-mono">
                     <thead>
                       <tr className="bg-card text-muted-foreground">
-                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} /></th>
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Current Signal" columnKey="signal" sort={headerSort} align="center" /></th>
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Best Category" columnKey="category" sort={headerSort} align="center" /></th>
+                        <th className="text-left px-2 py-1 font-bold sticky left-0 bg-card z-10 border-r border-border"><SortHeader label="Ticker" columnKey="ticker" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={sortedResults} />} /></th>
+                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Current Signal" columnKey="signal" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={sortedResults} />} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Best Category" columnKey="category" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="category" rows={sortedResults} />} align="center" /></th>
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map(h => (
                           <th key={h.label} className="text-center px-2 py-1 font-bold">
-                            <SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} align="center" />
+                            <SortHeader label={`${returnMode === "band" ? "Band" : "Hit"} ${h.label}`} columnKey={`hit-${h.label}`} sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey={`hit-${h.label}`} rows={sortedResults} />} align="center" />
                           </th>
                         ))}
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map(h => (
-                          <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`Avg ${h.label}`} columnKey={`avg-${h.label}`} sort={headerSort} align="center" /></th>
+                          <th key={`avg-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`Avg ${h.label}`} columnKey={`avg-${h.label}`} sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey={`avg-${h.label}`} rows={sortedResults} />} align="center" /></th>
                         ))}
                         {FORWARD_HORIZONS.filter((_, i) => i >= 2).map(h => (
-                          <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} align="center" /></th>
+                          <th key={`pf-${h.label}`} className="text-center px-2 py-1 font-bold"><SortHeader label={`PF ${h.label}`} columnKey={`pf-${h.label}`} sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey={`pf-${h.label}`} rows={sortedResults} />} align="center" /></th>
                         ))}
-                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Score" columnKey="score" sort={headerSort} align="center" /></th>
+                        <th className="text-center px-2 py-1 font-bold"><SortHeader label="Score" columnKey="score" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={sortedResults} />} align="center" /></th>
                         <th className="text-center px-2 py-1 font-bold" title="Plot on Charts / Screen this config">Charts</th>
                       </tr>
                     </thead>
                     <tbody>
+                      {displayResults.length === 0 && (
+                        <tr><td colSpan={5 + MOM_HORIZONS_SHOWN.length * 3} className="px-2 py-3 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+                      )}
                       {displayResults.map(r => {
                         const isExpanded = expandedTicker === r.ticker;
                         const bestCfg = r.configs.reduce((a, b) => a.bestScore > b.bestScore ? a : b, r.configs[0]);
