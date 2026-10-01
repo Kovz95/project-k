@@ -1841,7 +1841,7 @@ function HitConditionsTable({
   const qValues = analysis.qValues;
   const hcColumns = React.useMemo<FilterColumn<FeatureAnalysisRow>[]>(
     () => [
-      { key: "indicator", type: "text", label: "Indicator", get: (r) => r.feature.label },
+      { key: "indicator", type: "text", label: "Indicator", get: (r) => `${r.feature.category.split("-")[0].slice(0, 4)} ${r.feature.label}` },
       { key: "hitMedian", type: "num", label: "Hit median", get: (r) => hcDisplay(r, r.hitMedian) },
       { key: "missMedian", type: "num", label: "Miss median", get: (r) => hcDisplay(r, r.missMedian) },
       { key: "medianSpread", type: "num", label: "Δ med", get: (r) => hcDisplay(r, r.medianSpread) },
