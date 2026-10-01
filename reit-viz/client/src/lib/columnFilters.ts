@@ -91,9 +91,14 @@ export function compileFilter(type: ColumnType, value: ColumnFilterValue | undef
   }
 
   if (type === "num") {
-    const fn = parseNumericFilter(normalizeNumericExpr(raw, scale));
+    // "|>2|" applies the inner expression to the absolute value (big moves either way).
+    const absM = /^\|(.+)\|$/.exec(raw);
+    const fn = parseNumericFilter(normalizeNumericExpr(absM ? absM[1].trim() : raw, scale));
     if (!fn) return null;
-    return (v) => fn(typeof v === "number" ? v : v == null || v === "" ? null : Number(v));
+    return (v) => {
+      const n = typeof v === "number" ? v : v == null || v === "" ? null : Number(v);
+      return fn(absM && n != null && isFinite(n) ? Math.abs(n) : n);
+    };
   }
 
   if (type === "date") {

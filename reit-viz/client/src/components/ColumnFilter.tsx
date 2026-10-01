@@ -88,7 +88,7 @@ function ExprBody<T>({ cf, columnKey, type, rows, tid, onDone }: { cf: ColumnFil
         className={cn("w-full h-7 px-2 rounded border border-border bg-background font-mono text-xs outline-none focus:ring-1 focus:ring-primary", type === "num" && "text-right")}
         data-testid={`${tid}-input`}
       />
-      <p className="text-[10px] text-muted-foreground leading-snug">{HELP[type].hint}{type === "num" && " · suffixes: 500M, 2B"}</p>
+      <p className="text-[10px] text-muted-foreground leading-snug">{HELP[type].hint}{type === "num" && " · suffixes: 500M, 2B · |>2| = absolute value"}</p>
       {range && (
         <p className="text-[10px] text-muted-foreground font-mono">
           range {scale ? `${fmtCompact(range.min * scale)} … ${fmtCompact(range.max * scale)}` : `${fmtRange(range.min)} … ${fmtRange(range.max)}`}
