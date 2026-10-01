@@ -29,6 +29,8 @@ import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { S as SquareIcon } from "@/lib/square";
 import { P as PlayIcon } from "@/lib/play";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -108,6 +110,25 @@ function formatReturn(val: number | null | undefined): string {
   return val == null || !Number.isFinite(val)
     ? "—"
     : `${val >= 0 ? "+" : ""}${(val * 100).toFixed(2)}%`;
+}
+
+// Column filters — hit rates / returns are 0–1 fractions shown as % → ×100.
+// The per-horizon columns show "hit · avg" and filter on the hit rate (what they sort by).
+const pct100 = (v: number | null | undefined) => (v != null && Number.isFinite(v) ? v * 100 : null);
+function atlColumns(primaryHorizon: string): FilterColumn<BacktestRow>[] {
+  return [
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+    { key: "name", type: "text", label: "Name", get: (r) => r.name },
+    { key: "n", type: "num", label: "n", get: (r) => r.n },
+    { key: "kind", type: "cat", label: "Cross Kind", get: (r) => CROSS_KIND_LABELS[r.kind] ?? r.kind },
+    { key: "direction", type: "cat", label: "Dir", get: (r) => (r.direction === "long" ? "L" : "S") },
+    { key: "count", type: "num", label: "N", get: (r) => r.count },
+    { key: "barsSinceLast", type: "num", label: "Bars Ago", get: (r) => r.barsSinceLast },
+    { key: "lastSignalDate", type: "date", label: "Last Date", get: (r) => r.lastSignalDate || null },
+    { key: "hitRate", type: "num", label: `Hit ${primaryHorizon} %`, get: (r) => pct100(r.hitRate[primaryHorizon]) },
+    { key: "avgReturn", type: "num", label: `Avg Ret ${primaryHorizon} %`, get: (r) => pct100(r.avgReturn[primaryHorizon]) },
+    ...HORIZONS.map((h): FilterColumn<BacktestRow> => ({ key: "horizon_" + h.label, type: "num", label: `${h.label} hit %`, get: (r) => pct100(r.hitRate[h.label]) })),
+  ];
 }
 
 function hitRateClass(val: number): string {
@@ -197,6 +218,9 @@ export default function AutoTrendlineBacktest() {
 
   const cancelRef = useRef(false);
 
+  const cfColumns = useMemo(() => atlColumns(primaryHorizon), [primaryHorizon]);
+  const cf = useColumnFilters(cfColumns, { persistKey: "auto-trendline" });
+
   // ── Workspace state serialization ──
   const serializeState = useCallback(() => ({
     n,
@@ -218,7 +242,8 @@ export default function AutoTrendlineBacktest() {
     liveOnly,
     liveMaxBars,
     inputSelection,
-  }), [n, sweepMode, nList, scopeMode, singleTicker, pairTickerA, pairTickerB, basketTickers, pairCombo, timeframe, minSignals, minBars, enabledKinds, primaryHorizon, sortKey, sortDir, liveOnly, liveMaxBars, inputSelection]);
+    colFilters: cf.filters,
+  }), [n, sweepMode, nList, scopeMode, singleTicker, pairTickerA, pairTickerB, basketTickers, pairCombo, timeframe, minSignals, minBars, enabledKinds, primaryHorizon, sortKey, sortDir, liveOnly, liveMaxBars, inputSelection, cf.filters]);
 
   const hydrateState = useCallback((state: any) => {
     try {
@@ -254,8 +279,9 @@ export default function AutoTrendlineBacktest() {
           setInputSelection(sel);
         }
       }
+      if (state?.colFilters !== undefined) cf.setAll(state.colFilters);
     } catch {}
-  }, [pairCombo, setInputSelection]);
+  }, [pairCombo, setInputSelection, cf.setAll]);
 
   useWorkspaceState("auto-trendline-backtest", serializeState, hydrateState);
 
@@ -564,13 +590,16 @@ export default function AutoTrendlineBacktest() {
   );
 
   // ── Filtered & sorted rows ──
-  const displayRows = useMemo(() => {
+  const baseRows = useMemo(() => {
     let filtered = (rows as BacktestRow[]).filter((r: BacktestRow) => enabledKinds.has(r.kind));
     if (liveOnly) {
       filtered = filtered.filter((r: BacktestRow) => r.barsSinceLast <= liveMaxBars);
     }
+    return filtered;
+  }, [rows, enabledKinds, liveOnly, liveMaxBars]);
+  const displayRows = useMemo(() => {
     const dir = sortDir === "asc" ? 1 : -1;
-    return filtered.slice().sort((a: BacktestRow, b: BacktestRow) => {
+    return cf.apply(baseRows).slice().sort((a: BacktestRow, b: BacktestRow) => {
       let av: any, bv: any;
       switch (sortKey) {
         case "hitRate":
@@ -609,7 +638,7 @@ export default function AutoTrendlineBacktest() {
         ? dir * av.localeCompare(bv)
         : dir * (av - bv);
     });
-  }, [rows, enabledKinds, liveOnly, liveMaxBars, sortKey, sortDir, primaryHorizon]);
+  }, [baseRows, cf.apply, sortKey, sortDir, primaryHorizon]);
 
   const handleSort = (key: string) => {
     if (sortKey === key) {
@@ -1094,7 +1123,7 @@ export default function AutoTrendlineBacktest() {
 
       {/* ── Results table ── */}
       <div className="flex-1 overflow-auto">
-        {displayRows.length === 0 ? (
+        {baseRows.length === 0 ? (
           <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
             {running
               ? `Scanning ${progress.current} / ${progress.total}…`
@@ -1109,6 +1138,8 @@ export default function AutoTrendlineBacktest() {
               : "No rows match the current filters."}
           </div>
         ) : (
+          <>
+          <ColumnFilterBar cf={cf} shown={displayRows.length} total={baseRows.length} className="px-2 py-1 border-b border-border" />
           <table className="w-full text-[11px] font-mono border-collapse">
             <thead className="bg-muted/30 sticky top-0 z-10">
               <tr className="border-b border-border">
@@ -1116,64 +1147,64 @@ export default function AutoTrendlineBacktest() {
                   className="text-left px-2 py-1.5 cursor-pointer hover:bg-muted/50"
                   onClick={() => handleSort("ticker")}
                 >
-                  Ticker{sortIndicator("ticker")}
+                  <span className="inline-flex items-center gap-0.5">Ticker{sortIndicator("ticker")}<ColumnFilterButton cf={cf} columnKey="ticker" rows={baseRows} /></span>
                 </th>
                 <th
                   className="text-left px-2 py-1.5 cursor-pointer hover:bg-muted/50"
                   onClick={() => handleSort("name")}
                 >
-                  Name{sortIndicator("name")}
+                  <span className="inline-flex items-center gap-0.5">Name{sortIndicator("name")}<ColumnFilterButton cf={cf} columnKey="name" rows={baseRows} /></span>
                 </th>
                 <th
                   className="text-right px-2 py-1.5 cursor-pointer hover:bg-muted/50"
                   onClick={() => handleSort("n")}
                 >
-                  n{sortIndicator("n")}
+                  <span className="inline-flex items-center gap-0.5">n{sortIndicator("n")}<ColumnFilterButton cf={cf} columnKey="n" rows={baseRows} /></span>
                 </th>
                 <th
                   className="text-left px-2 py-1.5 cursor-pointer hover:bg-muted/50"
                   onClick={() => handleSort("kind")}
                 >
-                  Cross Kind{sortIndicator("kind")}
+                  <span className="inline-flex items-center gap-0.5">Cross Kind{sortIndicator("kind")}<ColumnFilterButton cf={cf} columnKey="kind" rows={baseRows} /></span>
                 </th>
                 <th
                   className="text-center px-2 py-1.5 cursor-pointer hover:bg-muted/50"
                   onClick={() => handleSort("direction")}
                 >
-                  Dir{sortIndicator("direction")}
+                  <span className="inline-flex items-center gap-0.5">Dir{sortIndicator("direction")}<ColumnFilterButton cf={cf} columnKey="direction" rows={baseRows} /></span>
                 </th>
                 <th
                   className="text-right px-2 py-1.5 cursor-pointer hover:bg-muted/50"
                   onClick={() => handleSort("count")}
                 >
-                  N{sortIndicator("count")}
+                  <span className="inline-flex items-center gap-0.5">N{sortIndicator("count")}<ColumnFilterButton cf={cf} columnKey="count" rows={baseRows} /></span>
                 </th>
                 <th
                   className="text-right px-2 py-1.5 cursor-pointer hover:bg-muted/50"
                   onClick={() => handleSort("barsSinceLast")}
                   title="Bars since most recent signal (in the detection timeframe)."
                 >
-                  Bars Ago{sortIndicator("barsSinceLast")}
+                  <span className="inline-flex items-center gap-0.5">Bars Ago{sortIndicator("barsSinceLast")}<ColumnFilterButton cf={cf} columnKey="barsSinceLast" rows={baseRows} /></span>
                 </th>
                 <th
                   className="text-right px-2 py-1.5 cursor-pointer hover:bg-muted/50"
                   onClick={() => handleSort("lastSignalDate")}
                 >
-                  Last Date{sortIndicator("lastSignalDate")}
+                  <span className="inline-flex items-center gap-0.5">Last Date{sortIndicator("lastSignalDate")}<ColumnFilterButton cf={cf} columnKey="lastSignalDate" rows={baseRows} /></span>
                 </th>
                 <th
                   className="text-right px-2 py-1.5 cursor-pointer hover:bg-muted/50"
                   onClick={() => handleSort("hitRate")}
                   title={`Hit rate at ${primaryHorizon} — long hits when fwd ret > 0; short hits when fwd ret < 0.`}
                 >
-                  Hit {primaryHorizon}{sortIndicator("hitRate")}
+                  <span className="inline-flex items-center gap-0.5">Hit {primaryHorizon}{sortIndicator("hitRate")}<ColumnFilterButton cf={cf} columnKey="hitRate" rows={baseRows} /></span>
                 </th>
                 <th
                   className="text-right px-2 py-1.5 cursor-pointer hover:bg-muted/50"
                   onClick={() => handleSort("avgReturn")}
                   title={`Mean forward return at ${primaryHorizon}.`}
                 >
-                  Avg Ret {primaryHorizon}{sortIndicator("avgReturn")}
+                  <span className="inline-flex items-center gap-0.5">Avg Ret {primaryHorizon}{sortIndicator("avgReturn")}<ColumnFilterButton cf={cf} columnKey="avgReturn" rows={baseRows} /></span>
                 </th>
                 {HORIZONS.map((h) => (
                   <th
@@ -1182,7 +1213,7 @@ export default function AutoTrendlineBacktest() {
                     onClick={() => handleSort("horizon_" + h.label)}
                     title={`Hit rate · avg return at ${h.label} (sorts by hit rate)`}
                   >
-                    {h.label}{sortIndicator("horizon_" + h.label)}
+                    <span className="inline-flex items-center gap-0.5">{h.label}{sortIndicator("horizon_" + h.label)}<ColumnFilterButton cf={cf} columnKey={"horizon_" + h.label} rows={baseRows} /></span>
                   </th>
                 ))}
                 <th
@@ -1194,6 +1225,9 @@ export default function AutoTrendlineBacktest() {
               </tr>
             </thead>
             <tbody>
+              {displayRows.length === 0 && (
+                <tr><td colSpan={11 + HORIZONS.length} className="px-2 py-4 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+              )}
               {displayRows.map((row: BacktestRow, idx: number) => (
                 <tr
                   key={`${row.ticker}-${row.n}-${row.kind}-${idx}`}
@@ -1275,6 +1309,7 @@ export default function AutoTrendlineBacktest() {
               ))}
             </tbody>
           </table>
+          </>
         )}
       </div>
     </div>

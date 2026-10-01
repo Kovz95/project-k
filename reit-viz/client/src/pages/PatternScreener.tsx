@@ -38,6 +38,8 @@ import { fetchWorkbookSeriesForTicker } from "@/lib/fetchWorkbookSeriesForTicker
 import { detectPatterns, getDefaultPatternOptions } from "@/lib/computeAutoTrendlines";
 import { detectChannels, getDefaultChannelOptions } from "@/lib/computeAutoTrendlines";
 import { PagePresets } from "@/components/PagePresets";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useRunResultsState } from "@/lib/runResultsState";
 
 // ---------------------------------------------------------------------------
@@ -292,6 +294,19 @@ function matchesDirectionFilter(dir: number, filter: string): boolean {
   if (filter === "bear") return dir === -1;
   return dir === 0;
 }
+
+// Column filters for the results table (Conf is a 0–1 fraction shown as % → ×100).
+const HIT_COLUMNS: FilterColumn<ScreenerHit>[] = [
+  { key: "ticker", type: "text", label: "Scope", get: (h) => h.scope },
+  { key: "kind", type: "cat", label: "Kind", get: (h) => (h.kind === "pattern" ? "Pattern" : "Channel") },
+  { key: "type", type: "cat", label: "Type", get: (h) => h.label },
+  { key: "direction", type: "cat", label: "Dir", get: (h) => getDirectionLabel(h.direction) },
+  { key: "confidence", type: "num", label: "Conf %", get: (h) => (Number.isFinite(h.confidence) ? Math.round(h.confidence * 100) : null) },
+  { key: "r2", type: "num", label: "R²", get: (h) => h.r2 },
+  { key: "touches", type: "num", label: "Touch", get: (h) => (h.touches ? h.touches : null) },
+  { key: "ageBars", type: "num", label: "Age (bars)", get: (h) => h.ageBars },
+  { key: "endTime", type: "date", label: "End", get: (h) => h.endTime?.slice(0, 10) || null },
+];
 
 // ---------------------------------------------------------------------------
 // Main PatternScreener page
@@ -637,9 +652,10 @@ export default function PatternScreener() {
 
   const [sortColumn, setSortColumn] = useState("confidence");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const cf = useColumnFilters(HIT_COLUMNS, { persistKey: "pattern-screener" });
 
   const sortedHits = useMemo(() => {
-    const list = filteredHits.slice();
+    const list = cf.apply(filteredHits).slice();
     const multiplier = sortDir === "asc" ? 1 : -1;
     list.sort((a, b) => {
       let va: any, vb: any;
@@ -660,7 +676,7 @@ export default function PatternScreener() {
         : multiplier * (va - vb);
     });
     return list;
-  }, [filteredHits, sortColumn, sortDir]);
+  }, [filteredHits, cf.apply, sortColumn, sortDir]);
 
   const handleSort = (col: string) => {
     if (sortColumn === col) {
@@ -743,8 +759,12 @@ export default function PatternScreener() {
           <Badge variant="outline" className="text-[10px]">Patterns + Channels</Badge>
           <PagePresets
             storageKey="reit-viz:pattern-screener:presets"
-            capture={() => config}
-            apply={(cfg) => setConfig((prev) => ({ ...prev, ...cfg }))}
+            capture={() => ({ ...config, colFilters: cf.filters })}
+            apply={(cfg) => {
+              const { colFilters, ...rest } = (cfg ?? {}) as any;
+              setConfig((prev) => ({ ...prev, ...rest }));
+              if (colFilters !== undefined) cf.setAll(colFilters);
+            }}
             testIdPrefix="pattern-presets"
           />
         </div>
@@ -1105,19 +1125,20 @@ export default function PatternScreener() {
                 {errorMessage}
               </div>
             )}
+            <ColumnFilterBar cf={cf} shown={sortedHits.length} total={filteredHits.length} className="px-3 py-1 border-b border-border" />
             <ScrollArea className="h-[68vh]">
               <table className="w-full text-xs">
                 <thead className="bg-muted/50 sticky top-0">
                   <tr className="text-left">
-                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("ticker")}>Scope{sortIcon("ticker")}</th>
-                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("kind")}>Kind{sortIcon("kind")}</th>
-                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("type")}>Type{sortIcon("type")}</th>
-                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("direction")}>Dir{sortIcon("direction")}</th>
-                    <th className="px-2 py-1.5 text-right cursor-pointer" onClick={() => handleSort("confidence")}>Conf{sortIcon("confidence")}</th>
-                    <th className="px-2 py-1.5 text-right cursor-pointer" onClick={() => handleSort("r2")}>R²{sortIcon("r2")}</th>
-                    <th className="px-2 py-1.5 text-right cursor-pointer" onClick={() => handleSort("touches")}>Touch{sortIcon("touches")}</th>
-                    <th className="px-2 py-1.5 text-right cursor-pointer" onClick={() => handleSort("ageBars")}>Age{sortIcon("ageBars")}</th>
-                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("endTime")}>End{sortIcon("endTime")}</th>
+                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("ticker")}><span className="inline-flex items-center gap-0.5">Scope{sortIcon("ticker")}<ColumnFilterButton cf={cf} columnKey="ticker" rows={filteredHits} /></span></th>
+                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("kind")}><span className="inline-flex items-center gap-0.5">Kind{sortIcon("kind")}<ColumnFilterButton cf={cf} columnKey="kind" rows={filteredHits} /></span></th>
+                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("type")}><span className="inline-flex items-center gap-0.5">Type{sortIcon("type")}<ColumnFilterButton cf={cf} columnKey="type" rows={filteredHits} /></span></th>
+                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("direction")}><span className="inline-flex items-center gap-0.5">Dir{sortIcon("direction")}<ColumnFilterButton cf={cf} columnKey="direction" rows={filteredHits} /></span></th>
+                    <th className="px-2 py-1.5 text-right cursor-pointer" onClick={() => handleSort("confidence")}><span className="inline-flex items-center gap-0.5">Conf{sortIcon("confidence")}<ColumnFilterButton cf={cf} columnKey="confidence" rows={filteredHits} /></span></th>
+                    <th className="px-2 py-1.5 text-right cursor-pointer" onClick={() => handleSort("r2")}><span className="inline-flex items-center gap-0.5">R²{sortIcon("r2")}<ColumnFilterButton cf={cf} columnKey="r2" rows={filteredHits} /></span></th>
+                    <th className="px-2 py-1.5 text-right cursor-pointer" onClick={() => handleSort("touches")}><span className="inline-flex items-center gap-0.5">Touch{sortIcon("touches")}<ColumnFilterButton cf={cf} columnKey="touches" rows={filteredHits} /></span></th>
+                    <th className="px-2 py-1.5 text-right cursor-pointer" onClick={() => handleSort("ageBars")}><span className="inline-flex items-center gap-0.5">Age{sortIcon("ageBars")}<ColumnFilterButton cf={cf} columnKey="ageBars" rows={filteredHits} /></span></th>
+                    <th className="px-2 py-1.5 cursor-pointer" onClick={() => handleSort("endTime")}><span className="inline-flex items-center gap-0.5">End{sortIcon("endTime")}<ColumnFilterButton cf={cf} columnKey="endTime" rows={filteredHits} /></span></th>
                     <th className="px-2 py-1.5" />
                   </tr>
                 </thead>
@@ -1127,6 +1148,8 @@ export default function PatternScreener() {
                       <td colSpan={10} className="px-3 py-6 text-center text-muted-foreground">
                         {rows.length === 0
                           ? "Configure scope & press Run to scan."
+                          : filteredHits.length > 0
+                          ? "No rows match the column filters."
                           : stats.totalHits > 0
                           ? `No hits match the current filters. ${stats.totalHits} raw hits were found — try lowering Min confidence, raising Max age, or switching Direction to Any.`
                           : "No patterns or channels detected. Try lowering Min R² / Min touches or widening the scan window."}

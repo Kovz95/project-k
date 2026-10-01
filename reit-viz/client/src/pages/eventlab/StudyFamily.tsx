@@ -53,6 +53,8 @@ import {
 } from "@/lib/eventSources";
 import { resolveFundPattern, fundPattern, forwardFillOnDates, fetchGuidanceIssuePts, type FundKind } from "@/lib/fundMetrics";
 import { getMetricSeries } from "@/lib/dataService";
+import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // Inline icon creation (from bundle)
 const UserIcon = createLucideIcon("User", [
@@ -174,6 +176,26 @@ function pctFmt(v: number | null | undefined, decimals = 2): string {
 function numFmt(v: number | null | undefined, decimals = 2): string {
   if (v == null || !Number.isFinite(v)) return "—";
   return v.toFixed(decimals);
+}
+
+/** Column-filter columns for an event list (Date · Trigger · +h forward %).
+ *  Values are already in the displayed % units. */
+function eventFilterColumns(horizons: number[], unit: string): FilterColumn<EventEntry>[] {
+  return [
+    { key: "date", type: "date", label: "Date", get: (ev) => ev.date },
+    { key: "trigger", type: "num", label: "Trigger", get: (ev) => ev.triggerValue },
+    ...horizons.map((h): FilterColumn<EventEntry> => ({ key: `h${h}`, type: "num", label: `+${h}${unit} %`, get: (ev) => ev.fwd[h] })),
+  ];
+}
+
+/** Header cell content: label + funnel. */
+function FilterHead<T>({ label, cf, k, rows }: { label: React.ReactNode; cf: ColumnFilters<T>; k: string; rows: T[] }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      {label}
+      <ColumnFilterButton cf={cf} columnKey={k} rows={rows} />
+    </span>
+  );
 }
 
 function sigmaZClass(t: number): string {
@@ -350,11 +372,15 @@ function ConditionEditor({ cond, onChange, onRemove, canRemove }: {
   );
 }
 
-function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShowAllSingleEvents, pairsTickerA, pairsTickerB, barMode = "daily" }: {
+function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShowAllSingleEvents, pairsTickerA, pairsTickerB, barMode = "daily", cf }: {
   run: any; result: StudyResult; triggerSummary: string;
   showAllSingleEvents: boolean; setShowAllSingleEvents: (v: boolean) => void;
   pairsTickerA?: string; pairsTickerB?: string; barMode?: StudyBarMode;
+  /** Event-log column filters (owned by the page so CSV export + presets see them). */
+  cf: ColumnFilters<EventEntry>;
 }) {
+  // Event log: column filters → most-recent-200 cap → newest first.
+  const filteredEvents = cf.apply(result.events);
   const isPairs = !!pairsTickerA && !!pairsTickerB;
   const displayName = useBasketName();
   // Horizons come from the run's own stats, so tables always match the bar
@@ -523,7 +549,7 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
                 title="Jump to Charts and pin these signals on the price chart">
                 <ChevronRight className="h-3 w-3" /> Show on chart
               </Button>
-              {result.events.length > 200 && (
+              {filteredEvents.length > 200 && (
                 <div className="flex items-center gap-1.5">
                   <Label htmlFor="show-all-single" className="text-[10px] text-muted-foreground">Show all</Label>
                   <Switch id="show-all-single" checked={showAllSingleEvents}
@@ -533,17 +559,21 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
             </div>
           </CardHeader>
           <CardContent className="pt-0">
+            <ColumnFilterBar cf={cf} shown={filteredEvents.length} total={result.events.length} className="mb-1.5" />
             <div className="max-h-96 overflow-auto">
-              <table className="w-full text-xs border-collapse">
+              <table className="w-full text-xs border-collapse" data-testid={isPairs ? "study-pairs-event-log" : "study-event-log"}>
                 <thead className="sticky top-0 bg-card z-10">
                   <tr className="text-left text-muted-foreground border-b border-border">
-                    <th className="py-1.5 pr-3 font-medium">Date</th>
-                    <th className="py-1.5 pr-3 font-medium">Trigger value</th>
-                    {horizons.map(h => <th key={h} className="py-1.5 pr-3 font-medium">+{h}{unit}</th>)}
+                    <th className="py-1.5 pr-3 font-medium"><FilterHead label="Date" cf={cf} k="date" rows={result.events} /></th>
+                    <th className="py-1.5 pr-3 font-medium"><FilterHead label="Trigger value" cf={cf} k="trigger" rows={result.events} /></th>
+                    {horizons.map(h => <th key={h} className="py-1.5 pr-3 font-medium"><FilterHead label={`+${h}${unit}`} cf={cf} k={`h${h}`} rows={result.events} /></th>)}
                   </tr>
                 </thead>
                 <tbody>
-                  {(showAllSingleEvents ? result.events : result.events.slice(-200)).slice().reverse().map((ev, i) => {
+                  {filteredEvents.length === 0 && (
+                    <tr><td colSpan={2 + horizons.length} className="py-4 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+                  )}
+                  {(showAllSingleEvents ? filteredEvents : filteredEvents.slice(-200)).slice().reverse().map((ev, i) => {
                     const firstCond = run.conditions[0];
                     // Calendar trigger values are the event day's % move.
                     const isSigmaOrGap = firstCond && (firstCond.type === "sigma" || firstCond.type === "gap" || isCalendarType(firstCond.type));
@@ -561,9 +591,9 @@ function ResultStats({ run, result, triggerSummary, showAllSingleEvents, setShow
                   })}
                 </tbody>
               </table>
-              {result.events.length > 200 && !showAllSingleEvents && (
+              {filteredEvents.length > 200 && !showAllSingleEvents && (
                 <div className="text-[10px] text-muted-foreground mt-1">
-                  Showing most recent 200 of {result.events.length} signals. Toggle "Show all" above or use CSV export for the full list.
+                  Showing most recent 200 of {filteredEvents.length} signals. Toggle "Show all" above or use CSV export for the full list.
                 </div>
               )}
             </div>
@@ -847,47 +877,34 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   const barUnit = BAR_UNIT[activeBarMode];
   const effRankHorizon = horizons.includes(rankHorizon) ? rankHorizon : horizons[Math.min(2, horizons.length - 1)];
 
-  const exportSingleCsv = useCallback(() => {
-    if (!singleResult || !runConfig) return;
-    const lines = ["Date,TriggerValue," + horizons.map(h => `Fwd_${h}${barUnit}_%`).join(","),
-      ...singleResult.events.map(ev => [ev.date, ev.triggerValue.toFixed(4), ...horizons.map(h => ev.fwd[h] != null ? ev.fwd[h]!.toFixed(4) : "")].join(","))];
-    downloadCsv(`${ticker}_event_study.csv`, lines.join("\n"));
-  }, [singleResult, runConfig, ticker]);
+  // ── Column filters ──
+  const eventCols = useMemo(() => eventFilterColumns(horizons, barUnit), [horizons, barUnit]);
+  const cfSingleEvents = useColumnFilters(eventCols, { persistKey: "study-events" });
+  const cfPairsEvents = useColumnFilters(eventCols, { persistKey: "study-pairs-events" });
+  // Shared by whichever cross-mode ticker row is expanded (only one at a time).
+  const cfCrossEvents = useColumnFilters(eventCols, { persistKey: "study-cross-events" });
+  // Per-ticker ranked results — stats at the rank horizon, as displayed.
+  const crossCols = useMemo<FilterColumn<CrossTickerResult>[]>(() => {
+    const st = (r: CrossTickerResult) => r.stats.find(x => x.horizon === effRankHorizon);
+    const bs = (r: CrossTickerResult) => r.baseline.find(x => x.horizon === effRankHorizon);
+    return [
+      { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+      { key: "name", type: "text", label: "Name", get: (r) => r.name },
+      { key: "events", type: "num", label: "N", get: (r) => r.events },
+      { key: "mean", type: "num", label: `Mean@${effRankHorizon}${barUnit} %`, get: (r) => st(r)?.mean },
+      { key: "median", type: "num", label: "Median %", get: (r) => st(r)?.median },
+      { key: "pUp", type: "num", label: "P(up) %", get: (r) => { const p = st(r)?.pUp; return p == null || !Number.isFinite(p) ? null : p * 100; } },
+      { key: "baseMean", type: "num", label: "Baseline Mean %", get: (r) => bs(r)?.mean },
+      { key: "edge", type: "num", label: "Edge vs. base (pp)", get: (r) => { const s = st(r), b = bs(r); return s && b && Number.isFinite(s.mean) && Number.isFinite(b.mean) ? s.mean - b.mean : null; } },
+    ];
+  }, [effRankHorizon, barUnit]);
+  const cfCross = useColumnFilters(crossCols, { persistKey: "study-cross" });
+  const filteredCrossResults = useMemo(() => (crossResults ? cfCross.apply(crossResults) : null), [crossResults, cfCross.apply]);
 
-  const exportPairsCsv = useCallback(() => {
-    if (!pairsResult || !runConfig) return;
-    const lines = ["Date,RatioTriggerValue," + horizons.map(h => `Fwd_${h}${barUnit}_%`).join(","),
-      ...pairsResult.events.map(ev => [ev.date, ev.triggerValue.toFixed(4), ...horizons.map(h => ev.fwd[h] != null ? ev.fwd[h]!.toFixed(4) : "")].join(","))];
-    downloadCsv(`${ticker}_over_${tickerB}_event_study.csv`, lines.join("\n"));
-  }, [pairsResult, runConfig, ticker, tickerB]);
-
-  const exportCrossCsv = useCallback(() => {
-    if (!crossResults || !runConfig) return;
-    const lines = [["Ticker", "Name", "Events", ...horizons.flatMap(h => [`Mean_${h}${barUnit}`, `Pup_${h}${barUnit}`, `Edge_${h}${barUnit}_pp`])].join(",")];
-    for (const row of crossResults) {
-      const cols = [row.ticker, `"${row.name.replace(/"/g, '""')}"`, String(row.events), ...horizons.flatMap(h => {
-        const s = row.stats.find(x => x.horizon === h)!;
-        const b = row.baseline.find(x => x.horizon === h)!;
-        const edge = Number.isFinite(s.mean) && Number.isFinite(b.mean) ? s.mean - b.mean : NaN;
-        return [Number.isFinite(s.mean) ? s.mean.toFixed(4) : "", Number.isFinite(s.pUp) ? s.pUp.toFixed(4) : "", Number.isFinite(edge) ? edge.toFixed(4) : ""];
-      })];
-      lines.push(cols.join(","));
-    }
-    downloadCsv("cross_sectional_event_study.csv", lines.join("\n"));
-  }, [crossResults, runConfig]);
-
-  const exportCrossEventsCsv = useCallback(() => {
-    if (!crossResults || !runConfig) return;
-    const lines = [["Ticker", "Name", "Date", "TriggerValue", ...horizons.map(h => `Fwd_${h}${barUnit}_%`)].join(",")];
-    for (const row of crossResults)
-      for (const ev of row.eventRows)
-        lines.push([row.ticker, `"${row.name.replace(/"/g, '""')}"`, ev.date, Number.isFinite(ev.triggerValue) ? ev.triggerValue.toFixed(4) : "", ...horizons.map(h => ev.fwd[h] != null ? ev.fwd[h]!.toFixed(4) : "")].join(","));
-    downloadCsv("cross_sectional_all_events.csv", lines.join("\n"));
-  }, [crossResults, runConfig]);
-
+  // Pipeline: crossResults → column filters → sort.
   const sortedCrossResults = useMemo(() => {
-    if (!crossResults) return null;
-    const sorted = crossResults.slice();
+    if (!filteredCrossResults) return null;
+    const sorted = filteredCrossResults.slice();
     sorted.sort((a, b) => {
       const sk = a.stats.find(x => x.horizon === effRankHorizon)!;
       const mk = b.stats.find(x => x.horizon === effRankHorizon)!;
@@ -909,11 +926,51 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
       return 0;
     });
     return sorted;
-  }, [crossResults, sortKey, sortDir, effRankHorizon]);
+  }, [filteredCrossResults, sortKey, sortDir, effRankHorizon]);
 
+  const exportSingleCsv = useCallback(() => {
+    if (!singleResult || !runConfig) return;
+    const lines = ["Date,TriggerValue," + horizons.map(h => `Fwd_${h}${barUnit}_%`).join(","),
+      ...cfSingleEvents.apply(singleResult.events).map(ev => [ev.date, ev.triggerValue.toFixed(4), ...horizons.map(h => ev.fwd[h] != null ? ev.fwd[h]!.toFixed(4) : "")].join(","))];
+    downloadCsv(`${ticker}_event_study.csv`, lines.join("\n"));
+  }, [singleResult, runConfig, ticker, cfSingleEvents.apply]);
+
+  const exportPairsCsv = useCallback(() => {
+    if (!pairsResult || !runConfig) return;
+    const lines = ["Date,RatioTriggerValue," + horizons.map(h => `Fwd_${h}${barUnit}_%`).join(","),
+      ...cfPairsEvents.apply(pairsResult.events).map(ev => [ev.date, ev.triggerValue.toFixed(4), ...horizons.map(h => ev.fwd[h] != null ? ev.fwd[h]!.toFixed(4) : "")].join(","))];
+    downloadCsv(`${ticker}_over_${tickerB}_event_study.csv`, lines.join("\n"));
+  }, [pairsResult, runConfig, ticker, tickerB, cfPairsEvents.apply]);
+
+  const exportCrossCsv = useCallback(() => {
+    if (!sortedCrossResults || !runConfig) return;
+    const lines = [["Ticker", "Name", "Events", ...horizons.flatMap(h => [`Mean_${h}${barUnit}`, `Pup_${h}${barUnit}`, `Edge_${h}${barUnit}_pp`])].join(",")];
+    for (const row of sortedCrossResults) {
+      const cols = [row.ticker, `"${row.name.replace(/"/g, '""')}"`, String(row.events), ...horizons.flatMap(h => {
+        const s = row.stats.find(x => x.horizon === h)!;
+        const b = row.baseline.find(x => x.horizon === h)!;
+        const edge = Number.isFinite(s.mean) && Number.isFinite(b.mean) ? s.mean - b.mean : NaN;
+        return [Number.isFinite(s.mean) ? s.mean.toFixed(4) : "", Number.isFinite(s.pUp) ? s.pUp.toFixed(4) : "", Number.isFinite(edge) ? edge.toFixed(4) : ""];
+      })];
+      lines.push(cols.join(","));
+    }
+    downloadCsv("cross_sectional_event_study.csv", lines.join("\n"));
+  }, [sortedCrossResults, runConfig]);
+
+  const exportCrossEventsCsv = useCallback(() => {
+    if (!sortedCrossResults || !runConfig) return;
+    const lines = [["Ticker", "Name", "Date", "TriggerValue", ...horizons.map(h => `Fwd_${h}${barUnit}_%`)].join(",")];
+    for (const row of sortedCrossResults)
+      for (const ev of cfCrossEvents.apply(row.eventRows))
+        lines.push([row.ticker, `"${row.name.replace(/"/g, '""')}"`, ev.date, Number.isFinite(ev.triggerValue) ? ev.triggerValue.toFixed(4) : "", ...horizons.map(h => ev.fwd[h] != null ? ev.fwd[h]!.toFixed(4) : "")].join(","));
+    downloadCsv("cross_sectional_all_events.csv", lines.join("\n"));
+  }, [sortedCrossResults, runConfig, cfCrossEvents.apply]);
+
+  // Aggregate stays on the FULL result set (it is the universe-wide summary);
+  // column filters only narrow the per-ticker table + exports.
   const crossAggregate = useMemo(() => {
-    if (!sortedCrossResults) return null;
-    const withEvents = sortedCrossResults.filter(t => t.events > 0);
+    if (!crossResults) return null;
+    const withEvents = crossResults.filter(t => t.events > 0);
     if (!withEvents.length) return null;
     return horizons.map(h => {
       const means = withEvents.map(t => t.stats.find(x => x.horizon === h)?.mean).filter((v): v is number => Number.isFinite(v as number));
@@ -933,9 +990,9 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
         posEdgeFraction: edges.length ? posEdge / edges.length : NaN,
       };
     });
-  }, [sortedCrossResults]);
+  }, [crossResults]);
 
-  const totalCrossEvents = useMemo(() => sortedCrossResults?.reduce((s, t) => s + t.events, 0) ?? 0, [sortedCrossResults]);
+  const totalCrossEvents = useMemo(() => crossResults?.reduce((s, t) => s + t.events, 0) ?? 0, [crossResults]);
 
   const SortIcon = ({ col }: { col: string }) =>
     col !== sortKey ? <ChevronRight className="w-3 h-3 inline ml-0.5 opacity-40" />
@@ -970,7 +1027,13 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
               label="Templates"
               testIdPrefix="study-presets"
               className="ml-auto font-normal"
-              capture={() => ({ mode, ticker, tickerB, conditions, combinator, barMode, rankHorizon, sortKey, sortDir })}
+              capture={() => ({
+                mode, ticker, tickerB, conditions, combinator, barMode, rankHorizon, sortKey, sortDir,
+                colFiltersCross: cfCross.filters,
+                colFiltersCrossEvents: cfCrossEvents.filters,
+                colFiltersEvents: cfSingleEvents.filters,
+                colFiltersPairsEvents: cfPairsEvents.filters,
+              })}
               apply={(c) => {
                 if (c?.mode === "single" || c?.mode === "cross" || c?.mode === "pairs") setMode(c.mode);
                 if (typeof c?.ticker === "string") setTicker(c.ticker);
@@ -981,6 +1044,10 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                 if (Number.isFinite(c?.rankHorizon)) setRankHorizon(c.rankHorizon);
                 if (typeof c?.sortKey === "string" && c.sortKey) setSortKey(c.sortKey);
                 if (c?.sortDir === "asc" || c?.sortDir === "desc") setSortDir(c.sortDir);
+                if (c?.colFiltersCross !== undefined) cfCross.setAll(c.colFiltersCross);
+                if (c?.colFiltersCrossEvents !== undefined) cfCrossEvents.setAll(c.colFiltersCrossEvents);
+                if (c?.colFiltersEvents !== undefined) cfSingleEvents.setAll(c.colFiltersEvents);
+                if (c?.colFiltersPairsEvents !== undefined) cfPairsEvents.setAll(c.colFiltersPairsEvents);
               }}
             />
           </CardTitle>
@@ -1198,7 +1265,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
       {runConfig?.mode === "single" && singleResult && (
         <ResultStats run={runConfig} result={singleResult} triggerSummary={triggerSummary}
           showAllSingleEvents={showAllSingleEvents} setShowAllSingleEvents={setShowAllSingleEvents}
-          barMode={runConfig.barMode} />
+          barMode={runConfig.barMode} cf={cfSingleEvents} />
       )}
 
       {runConfig?.mode === "pairs" && isLoadingPairs && (
@@ -1219,7 +1286,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
           result={pairsResult} triggerSummary={triggerSummary}
           showAllSingleEvents={showAllSingleEvents} setShowAllSingleEvents={setShowAllSingleEvents}
           pairsTickerA={runConfig.symbol} pairsTickerB={runConfig.symbolB}
-          barMode={runConfig.barMode} />
+          barMode={runConfig.barMode} cf={cfPairsEvents} />
       )}
 
       {runConfig?.mode === "cross" && (isCrossRunning || crossProgress) && (
@@ -1241,8 +1308,8 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
         <>
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <Badge variant="outline">{triggerSummary}</Badge>
-            <Badge variant="secondary">{sortedCrossResults.length} tickers · {totalCrossEvents} events</Badge>
-            <span className="text-xs text-muted-foreground">{sortedCrossResults.filter(t => t.events > 0).length} tickers had at least one match</span>
+            <Badge variant="secondary">{crossResults?.length ?? 0} tickers · {totalCrossEvents} events</Badge>
+            <span className="text-xs text-muted-foreground">{(crossResults ?? []).filter(t => t.events > 0).length} tickers had at least one match</span>
           </div>
 
           {crossAggregate && (
@@ -1297,19 +1364,20 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
               </div>
             </CardHeader>
             <CardContent className="pt-0">
+              <ColumnFilterBar cf={cfCross} shown={sortedCrossResults.length} total={crossResults?.length ?? 0} className="mb-1.5" />
               <div className="max-h-[600px] overflow-auto">
-                <table className="w-full text-xs border-collapse">
+                <table className="w-full text-xs border-collapse" data-testid="study-cross-table">
                   <thead className="sticky top-0 bg-card">
                     <tr className="text-left text-muted-foreground border-b border-border">
                       <th className="py-1.5 pr-1 font-medium w-6"></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("ticker")}>Ticker <SortIcon col="ticker" /></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("name")}>Name <SortIcon col="name" /></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("events")}>N <SortIcon col="events" /></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("mean")}>Mean@{effRankHorizon}{barUnit} <SortIcon col="mean" /></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("median")}>Median <SortIcon col="median" /></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("pUp")}>P(up) <SortIcon col="pUp" /></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("baseMean")}>Baseline Mean <SortIcon col="baseMean" /></th>
-                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("edge")}>Edge vs. base <SortIcon col="edge" /></th>
+                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("ticker")}><FilterHead label={<>Ticker <SortIcon col="ticker" /></>} cf={cfCross} k="ticker" rows={crossResults ?? []} /></th>
+                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("name")}><FilterHead label={<>Name <SortIcon col="name" /></>} cf={cfCross} k="name" rows={crossResults ?? []} /></th>
+                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("events")}><FilterHead label={<>N <SortIcon col="events" /></>} cf={cfCross} k="events" rows={crossResults ?? []} /></th>
+                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("mean")}><FilterHead label={<>Mean@{effRankHorizon}{barUnit} <SortIcon col="mean" /></>} cf={cfCross} k="mean" rows={crossResults ?? []} /></th>
+                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("median")}><FilterHead label={<>Median <SortIcon col="median" /></>} cf={cfCross} k="median" rows={crossResults ?? []} /></th>
+                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("pUp")}><FilterHead label={<>P(up) <SortIcon col="pUp" /></>} cf={cfCross} k="pUp" rows={crossResults ?? []} /></th>
+                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("baseMean")}><FilterHead label={<>Baseline Mean <SortIcon col="baseMean" /></>} cf={cfCross} k="baseMean" rows={crossResults ?? []} /></th>
+                      <th className="py-1.5 pr-3 font-medium cursor-pointer select-none" onClick={() => handleColSort("edge")}><FilterHead label={<>Edge vs. base <SortIcon col="edge" /></>} cf={cfCross} k="edge" rows={crossResults ?? []} /></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1324,6 +1392,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                       const hasEvents = row.events > 0;
                       const firstCond = runConfig.conditions[0];
                       const isSigmaOrGap = firstCond && (firstCond.type === "sigma" || firstCond.type === "gap" || isCalendarType(firstCond.type));
+                      const crossEventRows = isExpanded && hasEvents ? cfCrossEvents.apply(row.eventRows) : row.eventRows;
                       return (
                         <React.Fragment key={row.ticker}>
                           <tr className="border-b border-border/50 hover:bg-muted/30" data-testid={`row-ticker-${row.ticker}`}>
@@ -1369,17 +1438,21 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                                       <div className="text-[10px] text-muted-foreground">Click ticker to open in Charts</div>
                                     </div>
                                   </div>
+                                  <ColumnFilterBar cf={cfCrossEvents} shown={crossEventRows.length} total={row.eventRows.length} className="mb-1" />
                                   <div className="max-h-60 overflow-auto border border-border/50 rounded">
-                                    <table className="w-full text-[11px] border-collapse">
+                                    <table className="w-full text-[11px] border-collapse" data-testid={`study-cross-events-${row.ticker}`}>
                                       <thead className="sticky top-0 bg-card z-10">
                                         <tr className="text-left text-muted-foreground border-b border-border">
-                                          <th className="py-1 px-2 font-medium">Date</th>
-                                          <th className="py-1 px-2 font-medium">Trigger</th>
-                                          {horizons.map(h => <th key={h} className="py-1 px-2 font-medium">+{h}{barUnit}</th>)}
+                                          <th className="py-1 px-2 font-medium"><FilterHead label="Date" cf={cfCrossEvents} k="date" rows={row.eventRows} /></th>
+                                          <th className="py-1 px-2 font-medium"><FilterHead label="Trigger" cf={cfCrossEvents} k="trigger" rows={row.eventRows} /></th>
+                                          {horizons.map(h => <th key={h} className="py-1 px-2 font-medium"><FilterHead label={`+${h}${barUnit}`} cf={cfCrossEvents} k={`h${h}`} rows={row.eventRows} /></th>)}
                                         </tr>
                                       </thead>
                                       <tbody>
-                                        {row.eventRows.slice().reverse().map((ev, idx) => (
+                                        {crossEventRows.length === 0 && (
+                                          <tr><td colSpan={2 + horizons.length} className="py-3 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+                                        )}
+                                        {crossEventRows.slice().reverse().map((ev, idx) => (
                                           <tr key={`${ev.date}-${idx}`} className="border-b border-border/30 hover:bg-muted/30">
                                             <td className="py-0.5 px-2 font-mono">{ev.date}</td>
                                             <td className="py-0.5 px-2">{isSigmaOrGap ? pctFmt(ev.triggerValue) : numFmt(ev.triggerValue)}</td>
@@ -1401,7 +1474,9 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                       );
                     })}
                     {sortedCrossResults.length === 0 && (
-                      <tr><td colSpan={9} className="py-6 text-center text-muted-foreground text-xs">No tickers returned data. Check universe filter.</td></tr>
+                      <tr><td colSpan={9} className="py-6 text-center text-muted-foreground text-xs">
+                        {(crossResults?.length ?? 0) > 0 ? "No rows match the column filters." : "No tickers returned data. Check universe filter."}
+                      </td></tr>
                     )}
                   </tbody>
                 </table>
@@ -1680,8 +1755,21 @@ function BiggestMoves({ tickers, sigmaWindow, sigmaBasis, dates }: {
   // Header click-sort layered on top of the sortMode <Select>; when no header
   // is active (initial key ""), the Select order is preserved.
   const moveSort = useTableSort<any>("", "desc", "desc", "studyfamily-moves");
+  const moveFilterCols = useMemo<FilterColumn<any>[]>(() => [
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+    { key: "name", type: "text", label: "Name", get: (r) => r.name },
+    { key: "date", type: "date", label: "Date", get: (r) => r.date },
+    { key: "pct", type: "num", label: "Move %", get: (r) => r.pct },
+    { key: "sigma", type: "num", label: "Sigma (z)", get: (r) => r.sigma?.z },
+    { key: "pctile", type: "num", label: "|Move| pctile %", get: (r) => (r.sigma ? r.sigma.percentileAbs * 100 : null) },
+    { key: "freq", type: "num", label: "Freq (1-in-N days)", get: (r) => r.sigma?.oneInNDays },
+    { key: "gap", type: "num", label: "Gap %", get: (r) => r.gap },
+    { key: "gapSigma", type: "num", label: "Gap σ (z)", get: (r) => r.gapSigma?.z },
+  ], []);
+  const cfMoves = useColumnFilters(moveFilterCols, { persistKey: "study-moves" });
+  const baseMoves = sorted ?? [];
   const displaySorted = sorted
-    ? moveSort.apply(sorted, (r, key) => {
+    ? moveSort.apply(cfMoves.apply(sorted), (r, key) => {
         switch (key) {
           case "ticker": return r.ticker;
           case "name": return r.name;
@@ -1726,25 +1814,30 @@ function BiggestMoves({ tickers, sigmaWindow, sigmaBasis, dates }: {
       </CardHeader>
       <CardContent className="pt-0">
         {displaySorted ? (
-          displaySorted.length === 0 ? (
+          baseMoves.length === 0 ? (
             <div className="text-xs text-muted-foreground py-2">No tickers returned data.</div>
           ) : (
+            <>
+            <ColumnFilterBar cf={cfMoves} shown={displaySorted.length} total={baseMoves.length} className="mb-1.5" />
             <div className="max-h-[400px] overflow-auto">
-              <table className="w-full text-xs border-collapse">
+              <table className="w-full text-xs border-collapse" data-testid="study-moves-table">
                 <thead className="sticky top-0 bg-card z-10">
                   <tr className="text-left text-muted-foreground border-b border-border">
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Ticker" columnKey="ticker" sort={moveSort} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Name" columnKey="name" sort={moveSort} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Date" columnKey="date" sort={moveSort} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Move %" columnKey="pct" sort={moveSort} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Sigma" columnKey="sigma" sort={moveSort} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="|Move| pctile" columnKey="pctile" sort={moveSort} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Freq" columnKey="freq" sort={moveSort} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Gap %" columnKey="gap" sort={moveSort} /></th>
-                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Gap σ" columnKey="gapSigma" sort={moveSort} /></th>
+                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Ticker" columnKey="ticker" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="ticker" rows={baseMoves} />} /></th>
+                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Name" columnKey="name" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="name" rows={baseMoves} />} /></th>
+                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Date" columnKey="date" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="date" rows={baseMoves} />} /></th>
+                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Move %" columnKey="pct" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="pct" rows={baseMoves} />} /></th>
+                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Sigma" columnKey="sigma" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="sigma" rows={baseMoves} />} /></th>
+                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="|Move| pctile" columnKey="pctile" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="pctile" rows={baseMoves} />} /></th>
+                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Freq" columnKey="freq" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="freq" rows={baseMoves} />} /></th>
+                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Gap %" columnKey="gap" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="gap" rows={baseMoves} />} /></th>
+                    <th className="py-1.5 pr-3 font-medium"><SortHeader label="Gap σ" columnKey="gapSigma" sort={moveSort} filter={<ColumnFilterButton cf={cfMoves} columnKey="gapSigma" rows={baseMoves} />} /></th>
                   </tr>
                 </thead>
                 <tbody>
+                  {displaySorted.length === 0 && (
+                    <tr><td colSpan={9} className="py-4 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+                  )}
                   {displaySorted.map(r => {
                     const pctCls = !Number.isFinite(r.pct) || r.pct === 0 ? "" : r.pct > 0 ? "text-chart-2" : "text-destructive";
                     const gapCls = !Number.isFinite(r.gap) || r.gap === 0 ? "" : r.gap > 0 ? "text-chart-2" : "text-destructive";
@@ -1784,6 +1877,7 @@ function BiggestMoves({ tickers, sigmaWindow, sigmaBasis, dates }: {
                 </tbody>
               </table>
             </div>
+            </>
           )
         ) : (
           <div className="text-xs text-muted-foreground py-2">

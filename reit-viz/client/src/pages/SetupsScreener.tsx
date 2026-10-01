@@ -30,6 +30,8 @@ import {
 import { Play as PlayIcon } from "@/lib/icons";
 import { Sparkles, Zap, Loader2, X, AlertCircle, SortAsc, SortDesc } from "lucide-react";
 import { PagePresets } from "@/components/PagePresets";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -403,6 +405,42 @@ function reviveSetupsRow(r: any): TickerResult {
   return out as TickerResult;
 }
 
+// ─── Column filters (main results table) ──────────────────────────────────────
+// Returns / hit rates / edges are already in % / pp; Agreement is a 0–1
+// fraction shown as % → ×100. Horizon-dependent getters follow the selected
+// horizon, mirroring the cells.
+const STATUS_LABEL: Record<TickerResult["status"], string> = { pending: "queued", running: "running", ok: "ok", skipped: "skipped", error: "error" };
+const fin = (v: number | undefined) => (Number.isFinite(v ?? NaN) ? (v as number) : null);
+function setupsColumns(horizon: Horizon, consensus: boolean): FilterColumn<TickerResult>[] {
+  // Only columns currently rendered — filters on hidden columns are kept but ignored.
+  const hidden = new Set(consensus ? ["mean", "p25", "p75", "n"] : ["agreement", "dispersion", "snr", "validPresets", "verdict"]);
+  if (horizon === "6M" || horizon === "1Y") { hidden.add("p25"); hidden.add("p75"); }
+  return allSetupsColumns(horizon).filter((c) => !hidden.has(c.key));
+}
+function allSetupsColumns(horizon: Horizon): FilterColumn<TickerResult>[] {
+  const h = (r: TickerResult) => getHorizonStats(r, horizon);
+  const sd = (r: TickerResult) => (horizon === "1M" ? r.consensus_sd1M : horizon === "3M" ? r.consensus_sd3M : horizon === "6M" ? r.consensus_sd6M : r.consensus_sd1Y);
+  return [
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+    { key: "composite", type: "num", label: `Composite ${horizon}`, get: (r) => fin(r.composite) },
+    { key: "median", type: "num", label: `Median ${horizon} %`, get: (r) => fin(h(r).med) },
+    { key: "mean", type: "num", label: `Mean ${horizon} %`, get: (r) => fin(h(r).mean) },
+    { key: "p25", type: "num", label: `p25 ${horizon} %`, get: (r) => fin(h(r).p25) },
+    { key: "p75", type: "num", label: `p75 ${horizon} %`, get: (r) => fin(h(r).p75) },
+    { key: "hitLong", type: "num", label: `L hit ${horizon} %`, get: (r) => fin(h(r).hL) },
+    { key: "hitLongEdge", type: "num", label: "L edge (pp)", get: (r) => fin((h(r).hL ?? NaN) - (h(r).bL ?? NaN)) },
+    { key: "hitShort", type: "num", label: `S hit ${horizon} %`, get: (r) => fin(h(r).hS) },
+    { key: "hitShortEdge", type: "num", label: "S edge (pp)", get: (r) => fin((h(r).hS ?? NaN) - (h(r).bS ?? NaN)) },
+    { key: "agreement", type: "num", label: "Agreement %", get: (r) => (Number.isFinite(r.consensus_agreement ?? NaN) ? Math.round(r.consensus_agreement! * 100) : null) },
+    { key: "dispersion", type: "num", label: `±sd ${horizon} (pp)`, get: (r) => fin(sd(r)) },
+    { key: "snr", type: "num", label: "SNR", get: (r) => fin(r.consensus_snr) },
+    { key: "validPresets", type: "num", label: "Presets", get: (r) => fin(r.consensus_validPresets) },
+    { key: "n", type: "num", label: "matches", get: (r) => fin(r.matchN) },
+    { key: "verdict", type: "cat", label: "Verdict", get: (r) => r.consensus_verdict || null },
+    { key: "status", type: "cat", label: "status", get: (r) => STATUS_LABEL[r.status] ?? r.status },
+  ];
+}
+
 // ─── TopSetupsList mini-component ─────────────────────────────────────────────
 
 function TopSetupsList({ title, tone, rows, horizon, onOpen }: { title: string; tone: "long" | "short"; rows: TickerResult[]; horizon: Horizon; onOpen: (ticker: string) => void }) {
@@ -639,15 +677,19 @@ export default function SetupsScreener() {
 
   const resultsWithComposite = useMemo(() => results.map(r => r.status === "ok" ? { ...r, composite: compositeScore(r, selectedHorizon, consensusMode) } : r), [results, selectedHorizon, consensusMode]);
 
+  const cfColumns = useMemo(() => setupsColumns(selectedHorizon, consensusMode), [selectedHorizon, consensusMode]);
+  const cf = useColumnFilters(cfColumns, { persistKey: "setups-screener" });
+  const filteredResults = useMemo(() => cf.apply(resultsWithComposite), [cf.apply, resultsWithComposite]);
+
   const sortedResults = useMemo(() => {
     // Status sorts the WHOLE list (the ok/other split below intentionally
     // pins non-ok rows to the bottom for every other column).
     if (sortCol === "status") {
-      return [...resultsWithComposite].sort((a, b) =>
+      return [...filteredResults].sort((a, b) =>
         sortDir === "asc" ? a.status.localeCompare(b.status) : b.status.localeCompare(a.status));
     }
-    const ok = resultsWithComposite.filter(r => r.status === "ok");
-    const other = resultsWithComposite.filter(r => r.status !== "ok");
+    const ok = filteredResults.filter(r => r.status === "ok");
+    const other = filteredResults.filter(r => r.status !== "ok");
     const getVal = (r: TickerResult): number | string => {
       const h = getHorizonStats(r, selectedHorizon);
       switch (sortCol) {
@@ -681,7 +723,7 @@ export default function SetupsScreener() {
       return sortDir === "asc" ? na - nb : nb - na;
     });
     return [...ok, ...other];
-  }, [resultsWithComposite, sortCol, sortDir, selectedHorizon]);
+  }, [filteredResults, sortCol, sortDir, selectedHorizon]);
 
   const topLong = useMemo(() => [...resultsWithComposite].filter(r => r.status === "ok" && Number.isFinite(r.composite ?? NaN)).sort((a, b) => (b.composite ?? -Infinity) - (a.composite ?? -Infinity)).slice(0, 10), [resultsWithComposite]);
   const topShort = useMemo(() => [...resultsWithComposite].filter(r => r.status === "ok" && Number.isFinite(r.composite ?? NaN)).sort((a, b) => (a.composite ?? Infinity) - (b.composite ?? Infinity)).slice(0, 10), [resultsWithComposite]);
@@ -702,8 +744,11 @@ export default function SetupsScreener() {
   const sortHeader = (col: string, label: string, align: "left" | "right" = "right") => (
     <th onClick={() => { if (sortCol === col) setSortDir(sortDir === "asc" ? "desc" : "asc"); else { setSortCol(col); setSortDir(col === "ticker" ? "asc" : "desc"); } }}
       className={`font-normal py-1 px-2 cursor-pointer hover:text-foreground select-none ${align === "right" ? "text-right" : "text-left"}`}>
-      {label}
-      {sortCol === col ? (sortDir === "asc" ? <SortAsc className="inline w-3 h-3 ml-0.5" /> : <SortDesc className="inline w-3 h-3 ml-0.5" />) : null}
+      <span className="inline-flex items-center gap-0.5">
+        {label}
+        {sortCol === col ? (sortDir === "asc" ? <SortAsc className="inline w-3 h-3 ml-0.5" /> : <SortDesc className="inline w-3 h-3 ml-0.5" />) : null}
+        <ColumnFilterButton cf={cf} columnKey={col} rows={resultsWithComposite} />
+      </span>
     </th>
   );
 
@@ -729,6 +774,7 @@ export default function SetupsScreener() {
             consensusPresets: [...consensusPresets],
             classFilters: serializeClassFilters(classFilters),
             manualTickers: [...manualTickers],
+            colFilters: cf.filters,
           })}
           apply={(cfg) => {
             if (typeof cfg?.universeMode === "string") setUniverseMode(cfg.universeMode as UniverseMode);
@@ -738,6 +784,7 @@ export default function SetupsScreener() {
             if (Array.isArray(cfg?.consensusPresets)) setConsensusPresets(new Set(cfg.consensusPresets));
             if (cfg?.classFilters) setClassFilters(deserializeClassFilters(cfg.classFilters));
             if (Array.isArray(cfg?.manualTickers)) setManualTickers(new Set(cfg.manualTickers));
+            if (cfg?.colFilters !== undefined) cf.setAll(cfg.colFilters);
           }}
           testIdPrefix="setups-presets"
         />
@@ -945,6 +992,8 @@ export default function SetupsScreener() {
           </div>
         )}
         {results.length > 0 && (
+          <>
+          <ColumnFilterBar cf={cf} shown={sortedResults.length} total={resultsWithComposite.length} className="px-3 py-1 border-b border-border" />
           <table className="w-full text-[10px] font-mono">
             <thead className="sticky top-0 bg-card border-b border-border z-10">
               <tr className="text-muted-foreground/80 uppercase tracking-wider">
@@ -968,6 +1017,9 @@ export default function SetupsScreener() {
               </tr>
             </thead>
             <tbody>
+              {sortedResults.length === 0 && (
+                <tr><td colSpan={20} className="py-4 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+              )}
               {sortedResults.map(row => {
                 const h = getHorizonStats(row, selectedHorizon);
                 const longEdge = (h.hL ?? NaN) - (h.bL ?? NaN);
@@ -1024,6 +1076,7 @@ export default function SetupsScreener() {
               })}
             </tbody>
           </table>
+          </>
         )}
       </div>
     </div>

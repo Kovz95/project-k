@@ -20,6 +20,8 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { PagePresets } from "@/components/PagePresets";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import ClassificationFilters, {
   emptyClassFilters,
   applyClassFilters,
@@ -57,6 +59,18 @@ function gapFarLevel(row: GapRow): number {
 const rowKey = (row: GapRow) => `${row.ticker}|${row.gapDate}|${row.direction}`;
 
 interface SkippedEntry { ticker: string; reason: string; }
+
+// Column filters — % columns are already stored in % units.
+const GAP_COLUMNS: FilterColumn<GapRow>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "direction", type: "cat", label: "Dir", get: (r) => (r.filled ? `${r.direction} (filled)` : r.direction) },
+  { key: "gapDate", type: "date", label: "Gap date", get: (r) => r.gapDate },
+  { key: "gapSizePct", type: "num", label: "Gap size %", get: (r) => r.gapSizePct },
+  { key: "fillLevel", type: "num", label: "Fill level", get: (r) => r.fillLevel },
+  { key: "currentPrice", type: "num", label: "Current", get: (r) => r.currentPrice },
+  { key: "pctToFill", type: "num", label: "% to fill", get: (r) => r.pctToFill },
+  { key: "daysOpen", type: "num", label: "Days open", get: (r) => r.daysOpen },
+];
 
 const MIN_BARS = 60;
 
@@ -99,6 +113,8 @@ export default function GapFillScreener() {
   const [skipped, setSkipped] = useState<SkippedEntry[]>([]);
   const cancelRef = useRef(false);
 
+  const cf = useColumnFilters(GAP_COLUMNS, { persistKey: "gap-fill" });
+
   // ── Persistence (config + results)
   const serializeState = useCallback(
     () => ({
@@ -109,10 +125,11 @@ export default function GapFillScreener() {
       minGapPct,
       dirFilter,
       includeFilled,
+      colFilters: cf.filters,
       rows: results,
       skipped,
     }),
-    [classFilters, search, manualTickers, datePreset, minGapPct, dirFilter, includeFilled, results, skipped],
+    [classFilters, search, manualTickers, datePreset, minGapPct, dirFilter, includeFilled, cf.filters, results, skipped],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -125,7 +142,8 @@ export default function GapFillScreener() {
     if (typeof state.includeFilled === "boolean") setIncludeFilled(state.includeFilled);
     if (Array.isArray(state.rows)) setResults(state.rows);
     if (Array.isArray(state.skipped)) setSkipped(state.skipped);
-  }, []);
+    if (state.colFilters !== undefined) cf.setAll(state.colFilters);
+  }, [cf.setAll]);
   useWorkspaceState("gap-fill", serializeState, hydrateState);
 
   // ── Run
@@ -223,7 +241,8 @@ export default function GapFillScreener() {
 
   // ── Sortable results
   const sort = useTableSort<GapRow>("", "desc", "desc", "gapfill");
-  const sortedResults = sort.apply(results, (row, key) => {
+  const cfResults = useMemo(() => cf.apply(results), [cf.apply, results]);
+  const sortedResults = sort.apply(cfResults, (row, key) => {
     switch (key) {
       case "ticker": return row.ticker;
       case "direction": return row.direction;
@@ -237,8 +256,8 @@ export default function GapFillScreener() {
     }
   });
 
-  const openCount = results.filter((r) => !r.filled).length;
-  const tickerCount = useMemo(() => new Set(results.map((r) => r.ticker)).size, [results]);
+  const openCount = cfResults.filter((r) => !r.filled).length;
+  const tickerCount = useMemo(() => new Set(cfResults.map((r) => r.ticker)).size, [cfResults]);
 
   // ── Multi-select for sending several gaps at once.
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
@@ -403,7 +422,7 @@ export default function GapFillScreener() {
           <div className="flex items-center bg-card/50 border-b border-border">
             <span className="flex-1 px-2 py-1 text-[11px] font-bold">
               {openCount} open gap{openCount === 1 ? "" : "s"} across {tickerCount} ticker{tickerCount === 1 ? "" : "s"}
-              {includeFilled && results.length > openCount && (<span className="ml-2 text-[10px] text-muted-foreground">(+{results.length - openCount} filled)</span>)}
+              {includeFilled && cfResults.length > openCount && (<span className="ml-2 text-[10px] text-muted-foreground">(+{cfResults.length - openCount} filled)</span>)}
               {skipped.length > 0 && (<span className="ml-2 text-[10px] text-muted-foreground">({skipped.length} skipped)</span>)}
             </span>
             <button
@@ -424,6 +443,7 @@ export default function GapFillScreener() {
             <div className="p-3 text-[11px] text-muted-foreground">No gaps yet. Set the filters and date range above, then click Run.</div>
           ) : (
             <div className="overflow-x-auto">
+              <ColumnFilterBar cf={cf} shown={cfResults.length} total={results.length} className="px-2 py-1 border-b border-border" />
               <table className="w-full text-[11px]">
                 <thead className="bg-card/40 sticky top-0">
                   <tr>
@@ -438,18 +458,21 @@ export default function GapFillScreener() {
                         data-testid="gapfill-select-all"
                       />
                     </th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Ticker" columnKey="ticker" sort={sort} /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Dir" columnKey="direction" sort={sort} /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Gap date" columnKey="gapDate" sort={sort} /></th>
-                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Gap size %" columnKey="gapSizePct" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Fill level" columnKey="fillLevel" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Current" columnKey="currentPrice" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="(fill level ÷ current price − 1) × 100 — the % move needed to fill the gap"><SortHeader label="% to fill" columnKey="pctToFill" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Days open" columnKey="daysOpen" sort={sort} align="right" /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={results} />} /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Dir" columnKey="direction" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="direction" rows={results} />} /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Gap date" columnKey="gapDate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="gapDate" rows={results} />} /></th>
+                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Gap size %" columnKey="gapSizePct" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="gapSizePct" rows={results} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Fill level" columnKey="fillLevel" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="fillLevel" rows={results} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Current" columnKey="currentPrice" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="currentPrice" rows={results} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="(fill level ÷ current price − 1) × 100 — the % move needed to fill the gap"><SortHeader label="% to fill" columnKey="pctToFill" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="pctToFill" rows={results} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Days open" columnKey="daysOpen" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="daysOpen" rows={results} />} align="right" /></th>
                     <th className="px-2 py-1" />
                   </tr>
                 </thead>
                 <tbody>
+                  {sortedResults.length === 0 && results.length > 0 && (
+                    <tr><td colSpan={10} className="px-2 py-2 text-muted-foreground" data-testid="gapfill-cf-empty">No rows match the column filters.</td></tr>
+                  )}
                   {sortedResults.map((row, idx) => (
                     <tr key={`${row.ticker}-${row.gapDate}-${idx}`} className="border-t border-border hover:bg-card/40" data-testid={`gapfill-row-${row.ticker}-${idx}`}>
                       <td className="px-2 py-1">

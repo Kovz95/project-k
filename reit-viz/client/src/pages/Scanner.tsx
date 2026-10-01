@@ -16,6 +16,8 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PagePresets } from "@/components/PagePresets";
 import { Input } from "@/components/ui/input";
+import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { X, Loader2, Database, ArrowDown, ArrowUp, BarChart3, Zap } from "lucide-react";
 import { Play } from "@/lib/icons";
 import { navigateToTicker, navigateToPairs } from "@/lib/navigateToPairs";
@@ -613,40 +615,78 @@ const CLASS_LABELS: Record<string, string> = {
 
 type SortState = { key: string; dir: -1 | 1 };
 
-function SortableHeader({ k, label, align = "left", sort, setSort }: { k: string; label: string; align?: string; sort: SortState; setSort: (s: SortState) => void }) {
+function SortableHeader({ k, label, align = "left", sort, setSort, filter }: { k: string; label: string; align?: string; sort: SortState; setSort: (s: SortState) => void; filter?: React.ReactNode }) {
   const active = sort.key === k;
   return (
     <th className={`px-2 py-1.5 cursor-pointer hover:bg-card/60 select-none ${align === "right" ? "text-right" : "text-left"}`}
       onClick={() => setSort({ key: k, dir: active && sort.dir === -1 ? 1 : -1 })}>
       <span className="inline-flex items-center gap-1">
         {label}{active && (sort.dir === -1 ? <ArrowDown className="w-3 h-3" /> : <ArrowUp className="w-3 h-3" />)}
+        {filter}
       </span>
     </th>
   );
 }
 
+// ── Column filters (displayed units: Exp 20d / Hit are already in %) ─────────
+
+const dirLabel = (d: SingleResult["direction"]) => (d === "long" ? "LONG" : d === "short" ? "SHORT" : null);
+const SINGLES_COLUMNS: FilterColumn<SingleResult>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "classification", type: "cat", label: "Class", get: (r) => r.classification },
+  { key: "currentPrice", type: "num", label: "Price", get: (r) => r.currentPrice },
+  { key: "bestSignal", type: "cat", label: "Best signal", get: (r) => (r.bestSignal ? signalLabel(r.bestSignal as SignalType) : null) },
+  { key: "bestBucketLabel", type: "text", label: "Bucket", get: (r) => r.bestBucketLabel },
+  { key: "direction", type: "cat", label: "Dir", get: (r) => dirLabel(r.direction) },
+  { key: "quality", type: "num", label: "Q", get: (r) => (r.quality ? r.quality : null) },
+  { key: "expectedMove20dPct", type: "num", label: "Exp 20d %", get: (r) => r.expectedMove20dPct },
+  { key: "expectedPrice20d", type: "num", label: "Target $", get: (r) => r.expectedPrice20d },
+  { key: "hit20d", type: "num", label: "Hit %", get: (r) => r.hit20d },
+  { key: "n", type: "num", label: "n", get: (r) => (r.n ? r.n : null) },
+  { key: "halfLifeDays", type: "num", label: "HL (d)", get: (r) => (r.halfLifeDays ? r.halfLifeDays : null) },
+];
+const PAIRS_COLUMNS: FilterColumn<PairResult>[] = [
+  { key: "tickerA", type: "text", label: "A", get: (r) => r.tickerA },
+  { key: "tickerB", type: "text", label: "B", get: (r) => r.tickerB },
+  { key: "ratio", type: "num", label: "A/B", get: (r) => r.ratio },
+  { key: "bestSignal", type: "cat", label: "Best signal", get: (r) => (r.bestSignal ? pairSignalLabel(r.bestSignal) : null) },
+  { key: "bestBucketLabel", type: "text", label: "Bucket", get: (r) => r.bestBucketLabel },
+  { key: "direction", type: "cat", label: "Setup", get: (r) => (r.direction === "long_ratio" ? "Long A / Short B" : r.direction === "short_ratio" ? "Short A / Long B" : null) },
+  { key: "quality", type: "num", label: "Q", get: (r) => (r.quality ? r.quality : null) },
+  { key: "expectedMove20dPct", type: "num", label: "Ratio 20d %", get: (r) => r.expectedMove20dPct },
+  { key: "expectedRatio20d", type: "num", label: "Tgt ratio", get: (r) => r.expectedRatio20d },
+  { key: "expectedAIfBFlat", type: "num", label: "A tgt (B flat)", get: (r) => r.expectedAIfBFlat },
+  { key: "expectedBIfAFlat", type: "num", label: "B tgt (A flat)", get: (r) => r.expectedBIfAFlat },
+  { key: "hit20d", type: "num", label: "Hit %", get: (r) => r.hit20d },
+  { key: "n", type: "num", label: "n", get: (r) => r.n },
+];
+
 // ── SinglesTable ──────────────────────────────────────────────────────────────
 
-function SinglesTable({ rows, sort, setSort, onDrill }: { rows: SingleResult[]; sort: SortState; setSort: (s: SortState) => void; onDrill: (ticker: string) => void }) {
+function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill }: { rows: SingleResult[]; baseRows: SingleResult[]; cf: ColumnFilters<SingleResult>; sort: SortState; setSort: (s: SortState) => void; onDrill: (ticker: string) => void }) {
+  const fb = (k: string) => <ColumnFilterButton cf={cf} columnKey={k} rows={baseRows} />;
   return (
     <table className="w-full text-[10px] font-mono">
       <thead className="bg-card/40 text-muted-foreground sticky top-0">
         <tr>
-          <SortableHeader k="ticker" label="Ticker" sort={sort} setSort={setSort} />
-          <SortableHeader k="classification" label="Class" sort={sort} setSort={setSort} />
-          <SortableHeader k="currentPrice" label="Price" align="right" sort={sort} setSort={setSort} />
-          <SortableHeader k="bestSignal" label="Best signal" sort={sort} setSort={setSort} />
-          <SortableHeader k="bestBucketLabel" label="Bucket" sort={sort} setSort={setSort} />
-          <SortableHeader k="direction" label="Dir" sort={sort} setSort={setSort} />
-          <SortableHeader k="quality" label="Q" align="right" sort={sort} setSort={setSort} />
-          <SortableHeader k="expectedMove20dPct" label="Exp 20d" align="right" sort={sort} setSort={setSort} />
-          <SortableHeader k="expectedPrice20d" label="Target $" align="right" sort={sort} setSort={setSort} />
-          <SortableHeader k="hit20d" label="Hit" align="right" sort={sort} setSort={setSort} />
-          <SortableHeader k="n" label="n" align="right" sort={sort} setSort={setSort} />
-          <SortableHeader k="halfLifeDays" label="HL" align="right" sort={sort} setSort={setSort} />
+          <SortableHeader k="ticker" label="Ticker" sort={sort} setSort={setSort} filter={fb("ticker")} />
+          <SortableHeader k="classification" label="Class" sort={sort} setSort={setSort} filter={fb("classification")} />
+          <SortableHeader k="currentPrice" label="Price" align="right" sort={sort} setSort={setSort} filter={fb("currentPrice")} />
+          <SortableHeader k="bestSignal" label="Best signal" sort={sort} setSort={setSort} filter={fb("bestSignal")} />
+          <SortableHeader k="bestBucketLabel" label="Bucket" sort={sort} setSort={setSort} filter={fb("bestBucketLabel")} />
+          <SortableHeader k="direction" label="Dir" sort={sort} setSort={setSort} filter={fb("direction")} />
+          <SortableHeader k="quality" label="Q" align="right" sort={sort} setSort={setSort} filter={fb("quality")} />
+          <SortableHeader k="expectedMove20dPct" label="Exp 20d" align="right" sort={sort} setSort={setSort} filter={fb("expectedMove20dPct")} />
+          <SortableHeader k="expectedPrice20d" label="Target $" align="right" sort={sort} setSort={setSort} filter={fb("expectedPrice20d")} />
+          <SortableHeader k="hit20d" label="Hit" align="right" sort={sort} setSort={setSort} filter={fb("hit20d")} />
+          <SortableHeader k="n" label="n" align="right" sort={sort} setSort={setSort} filter={fb("n")} />
+          <SortableHeader k="halfLifeDays" label="HL" align="right" sort={sort} setSort={setSort} filter={fb("halfLifeDays")} />
         </tr>
       </thead>
       <tbody>
+        {rows.length === 0 && baseRows.length > 0 && (
+          <tr><td colSpan={12} className="px-2 py-4 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+        )}
         {rows.map(t => (
           <tr key={t.ticker} className="border-t border-border/20 hover:bg-card/40 cursor-pointer" onClick={() => onDrill(t.ticker)} data-testid={`singles-row-${t.ticker}`}>
             <td className="px-2 py-1 font-semibold text-foreground">
@@ -680,27 +720,31 @@ function SinglesTable({ rows, sort, setSort, onDrill }: { rows: SingleResult[]; 
 
 // ── PairsTable ────────────────────────────────────────────────────────────────
 
-function PairsTable({ rows, sort, setSort, onDrill }: { rows: PairResult[]; sort: SortState; setSort: (s: SortState) => void; onDrill: (a: string, b: string) => void }) {
+function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill }: { rows: PairResult[]; baseRows: PairResult[]; cf: ColumnFilters<PairResult>; sort: SortState; setSort: (s: SortState) => void; onDrill: (a: string, b: string) => void }) {
+  const fb = (k: string) => <ColumnFilterButton cf={cf} columnKey={k} rows={baseRows} />;
   return (
     <table className="w-full text-[10px] font-mono">
       <thead className="bg-card/40 text-muted-foreground sticky top-0">
         <tr>
-          <SortableHeader k="tickerA" label="A" sort={sort} setSort={setSort} />
-          <SortableHeader k="tickerB" label="B" sort={sort} setSort={setSort} />
-          <SortableHeader k="ratio" label="A/B" align="right" sort={sort} setSort={setSort} />
-          <SortableHeader k="bestSignal" label="Best signal" sort={sort} setSort={setSort} />
-          <SortableHeader k="bestBucketLabel" label="Bucket" sort={sort} setSort={setSort} />
-          <SortableHeader k="direction" label="Setup" sort={sort} setSort={setSort} />
-          <SortableHeader k="quality" label="Q" align="right" sort={sort} setSort={setSort} />
-          <SortableHeader k="expectedMove20dPct" label="Ratio 20d" align="right" sort={sort} setSort={setSort} />
-          <SortableHeader k="expectedRatio20d" label="Tgt ratio" align="right" sort={sort} setSort={setSort} />
-          <SortableHeader k="expectedAIfBFlat" label="A tgt (B flat)" align="right" sort={sort} setSort={setSort} />
-          <SortableHeader k="expectedBIfAFlat" label="B tgt (A flat)" align="right" sort={sort} setSort={setSort} />
-          <SortableHeader k="hit20d" label="Hit" align="right" sort={sort} setSort={setSort} />
-          <SortableHeader k="n" label="n" align="right" sort={sort} setSort={setSort} />
+          <SortableHeader k="tickerA" label="A" sort={sort} setSort={setSort} filter={fb("tickerA")} />
+          <SortableHeader k="tickerB" label="B" sort={sort} setSort={setSort} filter={fb("tickerB")} />
+          <SortableHeader k="ratio" label="A/B" align="right" sort={sort} setSort={setSort} filter={fb("ratio")} />
+          <SortableHeader k="bestSignal" label="Best signal" sort={sort} setSort={setSort} filter={fb("bestSignal")} />
+          <SortableHeader k="bestBucketLabel" label="Bucket" sort={sort} setSort={setSort} filter={fb("bestBucketLabel")} />
+          <SortableHeader k="direction" label="Setup" sort={sort} setSort={setSort} filter={fb("direction")} />
+          <SortableHeader k="quality" label="Q" align="right" sort={sort} setSort={setSort} filter={fb("quality")} />
+          <SortableHeader k="expectedMove20dPct" label="Ratio 20d" align="right" sort={sort} setSort={setSort} filter={fb("expectedMove20dPct")} />
+          <SortableHeader k="expectedRatio20d" label="Tgt ratio" align="right" sort={sort} setSort={setSort} filter={fb("expectedRatio20d")} />
+          <SortableHeader k="expectedAIfBFlat" label="A tgt (B flat)" align="right" sort={sort} setSort={setSort} filter={fb("expectedAIfBFlat")} />
+          <SortableHeader k="expectedBIfAFlat" label="B tgt (A flat)" align="right" sort={sort} setSort={setSort} filter={fb("expectedBIfAFlat")} />
+          <SortableHeader k="hit20d" label="Hit" align="right" sort={sort} setSort={setSort} filter={fb("hit20d")} />
+          <SortableHeader k="n" label="n" align="right" sort={sort} setSort={setSort} filter={fb("n")} />
         </tr>
       </thead>
       <tbody>
+        {rows.length === 0 && baseRows.length > 0 && (
+          <tr><td colSpan={13} className="px-2 py-4 text-center text-muted-foreground">No rows match the column filters.</td></tr>
+        )}
         {rows.map(t => (
           <tr key={`${t.tickerA}_${t.tickerB}`} className="border-t border-border/20 hover:bg-card/40 cursor-pointer" onClick={() => onDrill(t.tickerA, t.tickerB)} data-testid={`pairs-row-${t.tickerA}-${t.tickerB}`}>
             <td className="px-2 py-1 font-semibold text-foreground">
@@ -757,6 +801,8 @@ export default function Scanner() {
   const [minN, setMinN] = useState(20);
   const [filterQuery, setFilterQuery] = useState("");
   const [hideSmall, setHideSmall] = useState(false);
+  const singlesCf = useColumnFilters(SINGLES_COLUMNS, { persistKey: "scanner-singles" });
+  const pairsCf = useColumnFilters(PAIRS_COLUMNS, { persistKey: "scanner-pairs" });
 
   // ── Persistence: scan results survive unmount / refresh / navigation.
   // A scan in flight at save time is NOT persisted (its results land on the
@@ -899,27 +945,35 @@ export default function Scanner() {
   function cancelScan() { cancelRef.current = true; }
 
   // Sorted results
-  const sortedSingles = useMemo(() => {
+  const baseSingles = useMemo(() => {
     let rows = singleResults.filter(r => hideSmall ? r.bestSignal != null && r.n >= minN : (r.bestSignal == null || r.n >= minN));
     if (filterQuery) { const q = filterQuery.toUpperCase(); rows = rows.filter(r => r.ticker.includes(q) || r.classification.toUpperCase().includes(q)); }
+    return rows;
+  }, [singleResults, minN, filterQuery, hideSmall]);
+  const sortedSingles = useMemo(() => {
+    const rows = [...singlesCf.apply(baseSingles)];
     const d = singleSort.dir;
     return rows.sort((a, b) => {
       const va = (a as any)[singleSort.key], vb = (b as any)[singleSort.key];
       if (va == null && vb == null) return 0; if (va == null) return 1; if (vb == null) return -1;
       return typeof va === "string" ? d * va.localeCompare(vb) : d * (va - vb);
     });
-  }, [singleResults, singleSort, minN, filterQuery, hideSmall]);
+  }, [baseSingles, singlesCf.apply, singleSort]);
 
-  const sortedPairs = useMemo(() => {
+  const basePairs = useMemo(() => {
     let rows = pairResults.filter(r => hideSmall ? r.bestSignal != null && r.n >= minN : (r.bestSignal == null || r.n >= minN));
     if (filterQuery) { const q = filterQuery.toUpperCase(); rows = rows.filter(r => r.tickerA.includes(q) || r.tickerB.includes(q) || r.classA.toUpperCase().includes(q) || r.classB.toUpperCase().includes(q)); }
+    return rows;
+  }, [pairResults, minN, filterQuery, hideSmall]);
+  const sortedPairs = useMemo(() => {
+    const rows = [...pairsCf.apply(basePairs)];
     const d = pairSort.dir;
     return rows.sort((a, b) => {
       const va = (a as any)[pairSort.key], vb = (b as any)[pairSort.key];
       if (va == null && vb == null) return 0; if (va == null) return 1; if (vb == null) return -1;
       return typeof va === "string" ? d * va.localeCompare(vb) : d * (va - vb);
     });
-  }, [pairResults, pairSort, minN, filterQuery, hideSmall]);
+  }, [basePairs, pairsCf.apply, pairSort]);
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -933,7 +987,7 @@ export default function Scanner() {
             storageKey="reit-viz:scanner:presets"
             label="Templates"
             testIdPrefix="scanner-presets"
-            capture={() => ({ universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort, minN, filterQuery, hideSmall })}
+            capture={() => ({ universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort, minN, filterQuery, hideSmall, colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters })}
             apply={(c) => {
               if (c?.universeMode === "workbook" || c?.universeMode === "basket" || c?.universeMode === "classification") setUniverseMode(c.universeMode);
               if (typeof c?.selectedBasket === "string") setSelectedBasket(c.selectedBasket);
@@ -945,6 +999,8 @@ export default function Scanner() {
               if (Number.isFinite(c?.minN)) setMinN(c.minN);
               if (typeof c?.filterQuery === "string") setFilterQuery(c.filterQuery);
               if (typeof c?.hideSmall === "boolean") setHideSmall(c.hideSmall);
+              if (c?.colFiltersSingles !== undefined) singlesCf.setAll(c.colFiltersSingles);
+              if (c?.colFiltersPairs !== undefined) pairsCf.setAll(c.colFiltersPairs);
             }}
           />
         </div>
@@ -1054,9 +1110,15 @@ export default function Scanner() {
       {/* Results */}
       <div className="flex-1 overflow-auto">
         {scanMode === "singles" ? (
-          <SinglesTable rows={sortedSingles} sort={singleSort} setSort={setSingleSort} onDrill={t => setDrillTicker(t)} />
+          <>
+            <ColumnFilterBar cf={singlesCf} shown={sortedSingles.length} total={baseSingles.length} className="px-2 py-1" />
+            <SinglesTable rows={sortedSingles} baseRows={baseSingles} cf={singlesCf} sort={singleSort} setSort={setSingleSort} onDrill={t => setDrillTicker(t)} />
+          </>
         ) : (
-          <PairsTable rows={sortedPairs} sort={pairSort} setSort={setPairSort} onDrill={(a, b) => setDrillPair({ a, b })} />
+          <>
+            <ColumnFilterBar cf={pairsCf} shown={sortedPairs.length} total={basePairs.length} className="px-2 py-1" />
+            <PairsTable rows={sortedPairs} baseRows={basePairs} cf={pairsCf} sort={pairSort} setSort={setPairSort} onDrill={(a, b) => setDrillPair({ a, b })} />
+          </>
         )}
         {!scanning && singleResults.length === 0 && pairResults.length === 0 && (
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2">

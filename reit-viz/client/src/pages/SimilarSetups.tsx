@@ -31,6 +31,8 @@ import { fetchOhlcSeries } from "@/lib/fetchOhlcSeries";
 import { fetchCloseSeries } from "@/lib/fetchCloseSeries";
 import { getBasketOhlc } from "@/lib/basketOhlc";
 import type { Basket } from "@/lib/baskets";
+import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -134,6 +136,38 @@ interface ConsensusResult {
   snr: number;
   verdict: string;
 }
+
+// ---------------------------------------------------------------------------
+// Column filters (header funnels). Forward returns / medians / hit rates are
+// already stored in percent units (0–100), so they filter raw.
+// ---------------------------------------------------------------------------
+
+const finOrNull = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : v);
+const dirArrow3M = (v: number) => (Number.isFinite(v) ? (v > 0.25 ? "↑" : v < -0.25 ? "↓" : "·") : null);
+
+const PER_TICKER_FILTER_COLUMNS: FilterColumn<PerTickerRow>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "nMatches", type: "num", label: "# matches", get: (r) => r.nMatches || null },
+  { key: "med1M", type: "num", label: "Med 1M %", get: (r) => finOrNull(r.med1M) },
+  { key: "med3M", type: "num", label: "Med 3M %", get: (r) => finOrNull(r.med3M) },
+  { key: "med6M", type: "num", label: "Med 6M %", get: (r) => finOrNull(r.med6M) },
+  { key: "med1Y", type: "num", label: "Med 1Y %", get: (r) => finOrNull(r.med1Y) },
+  { key: "hLong3M", type: "num", label: "Hit L 3M %", get: (r) => finOrNull(r.hLong3M) },
+  { key: "hShort3M", type: "num", label: "Hit S 3M %", get: (r) => finOrNull(r.hShort3M) },
+  { key: "note", type: "text", label: "Note", get: (r) => r.note || null },
+];
+
+const CONSENSUS_FILTER_COLUMNS: FilterColumn<ConsensusPresetRow>[] = [
+  { key: "preset", type: "cat", label: "Preset", get: (r) => r.preset },
+  { key: "n", type: "num", label: "N", get: (r) => (r.valid ? r.n : null) },
+  { key: "med1M", type: "num", label: "med 1M %", get: (r) => finOrNull(r.med1M) },
+  { key: "med3M", type: "num", label: "med 3M %", get: (r) => finOrNull(r.med3M) },
+  { key: "med6M", type: "num", label: "med 6M %", get: (r) => finOrNull(r.med6M) },
+  { key: "med1Y", type: "num", label: "med 1Y %", get: (r) => finOrNull(r.med1Y) },
+  { key: "hLong3M", type: "num", label: "L hit %", get: (r) => (r.valid ? finOrNull(r.hLong3M) : null) },
+  { key: "hShort3M", type: "num", label: "S hit %", get: (r) => (r.valid ? finOrNull(r.hShort3M) : null) },
+  { key: "dir3M", type: "cat", label: "dir 3M", get: (r) => dirArrow3M(r.med3M) },
+];
 
 // ---------------------------------------------------------------------------
 // Feature categories
@@ -846,10 +880,12 @@ interface PerTickerTableProps {
   onTickerClick: (ticker: string) => void;
   sourceCount: number;
   unitLabel?: string;
+  /** Header-popover column filters (owned by the page so presets can save them). */
+  cf: ColumnFilters<PerTickerRow>;
 }
 
 function PerTickerTable({
-  rows,
+  rows: allRows,
   running,
   progress,
   error,
@@ -858,6 +894,7 @@ function PerTickerTable({
   onTickerClick,
   sourceCount,
   unitLabel = "ticker",
+  cf,
 }: PerTickerTableProps) {
   const plural = unitLabel === "pair" ? "pairs" : "tickers";
   const fmtRet = (v: number) =>
@@ -884,7 +921,7 @@ function PerTickerTable({
     );
   }
 
-  if (!rows) {
+  if (!allRows) {
     return (
       <div className="px-3 py-6 text-[11px] font-mono text-muted-foreground">
         Per-{unitLabel} mode — click{" "}
@@ -896,7 +933,7 @@ function PerTickerTable({
     );
   }
 
-  if (rows.length === 0 && running) {
+  if (allRows.length === 0 && running) {
     return (
       <div className="px-3 py-6 flex items-center gap-2 text-muted-foreground text-[11px] font-mono">
         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -905,13 +942,18 @@ function PerTickerTable({
     );
   }
 
-  if (rows.length === 0) {
+  if (allRows.length === 0) {
     return (
       <div className="px-3 py-6 text-[11px] font-mono text-muted-foreground">
         No {plural} produced a result.
       </div>
     );
   }
+
+  // Column filters → the rows shown (and the summary counters) are the
+  // filtered subset; allRows is already sorted, apply() preserves order.
+  const rows = cf.apply(allRows);
+  const ptf = (key: string) => <ColumnFilterButton cf={cf} columnKey={key} rows={allRows} />;
 
   const valid = rows.filter(
     (r) => r.nMatches > 0 && Number.isFinite(r.med3M)
@@ -937,14 +979,21 @@ function PerTickerTable({
     medOfMed1Y: calcMedian("med1Y"),
   };
 
+  // Called as a plain function ({SortHeader({...})}), NOT mounted as <SortHeader/>:
+  // it is declared inside this component, so mounting it would remount the
+  // header (and close the filter popover) on every render.
   type SortableHeader = { k: string; label: string; align?: "left" | "right" };
   const SortHeader = ({ k, label, align = "right" }: SortableHeader) => (
     <th
+      key={k}
       className={`${align === "left" ? "text-left" : "text-right"} font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground`}
       onClick={() => onSort(k)}
       title="Sort by this column"
     >
-      {label}{sortSuffix(k)}
+      <span className="inline-flex items-center gap-1">
+        {label}{sortSuffix(k)}
+        {ptf(k)}
+      </span>
     </th>
   );
 
@@ -980,22 +1029,30 @@ function PerTickerTable({
           </span>
         </span>
       </div>
+      <ColumnFilterBar cf={cf} shown={rows.length} total={allRows.length} className="px-3 py-1" />
       <div className="px-3 pb-2 overflow-x-auto max-h-[72vh]">
-        <table className="w-full text-[11px] font-mono">
+        <table className="w-full text-[11px] font-mono" data-testid="ss-per-ticker-table">
           <thead className="sticky top-0 bg-card text-muted-foreground/70 uppercase tracking-wider">
             <tr>
-              <SortHeader k="ticker" label="Ticker" align="left" />
-              <SortHeader k="nMatches" label="# matches" />
-              <SortHeader k="med1M" label="Med 1M" />
-              <SortHeader k="med3M" label="Med 3M" />
-              <SortHeader k="med6M" label="Med 6M" />
-              <SortHeader k="med1Y" label="Med 1Y" />
-              <SortHeader k="hLong3M" label="Hit L 3M" />
-              <SortHeader k="hShort3M" label="Hit S 3M" />
-              <SortHeader k="note" label="Note" align="left" />
+              {SortHeader({ k: "ticker", label: "Ticker", align: "left" })}
+              {SortHeader({ k: "nMatches", label: "# matches" })}
+              {SortHeader({ k: "med1M", label: "Med 1M" })}
+              {SortHeader({ k: "med3M", label: "Med 3M" })}
+              {SortHeader({ k: "med6M", label: "Med 6M" })}
+              {SortHeader({ k: "med1Y", label: "Med 1Y" })}
+              {SortHeader({ k: "hLong3M", label: "Hit L 3M" })}
+              {SortHeader({ k: "hShort3M", label: "Hit S 3M" })}
+              {SortHeader({ k: "note", label: "Note", align: "left" })}
             </tr>
           </thead>
           <tbody>
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={9} className="px-3 py-6 text-center text-muted-foreground" data-testid="ss-per-ticker-colfilter-empty">
+                  No rows match the column filters.
+                </td>
+              </tr>
+            )}
             {rows.map((row) => (
               <tr
                 key={row.ticker}
@@ -1078,7 +1135,11 @@ function PerTickerTable({
   );
 }
 
-function ConsensusView({ consensus }: { consensus: ConsensusResult }) {
+function ConsensusView({ consensus, cf }: { consensus: ConsensusResult; cf: ColumnFilters<ConsensusPresetRow> }) {
+  // Column filters narrow the per-preset rows only; the √N-weighted consensus
+  // row (and verdict) always reflect every selected preset.
+  const shownRows = cf.apply(consensus.rows);
+  const csf = (key: string) => <ColumnFilterButton cf={cf} columnKey={key} rows={consensus.rows} />;
   const fmtRet = (v: number) =>
     Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` : "—";
   const fmtPp = (v: number) =>
@@ -1164,22 +1225,30 @@ function ConsensusView({ consensus }: { consensus: ConsensusResult }) {
       )}
 
       <div className="overflow-x-auto">
-        <table className="w-full text-[10px] font-mono">
+        <ColumnFilterBar cf={cf} shown={shownRows.length} total={consensus.rows.length} className="py-1" />
+        <table className="w-full text-[10px] font-mono" data-testid="ss-consensus-table">
           <thead className="bg-card">
             <tr className="text-muted-foreground/70 uppercase tracking-wider">
-              <th className="text-left font-normal pr-3 py-1">Preset</th>
-              <th className="text-right font-normal pr-3 py-1">N</th>
-              <th className="text-right font-normal pr-3 py-1">med 1M</th>
-              <th className="text-right font-normal pr-3 py-1">med 3M</th>
-              <th className="text-right font-normal pr-3 py-1">med 6M</th>
-              <th className="text-right font-normal pr-3 py-1">med 1Y</th>
-              <th className="text-right font-normal pr-3 py-1">L hit% (Δ)</th>
-              <th className="text-right font-normal pr-3 py-1">S hit% (Δ)</th>
-              <th className="text-center font-normal py-1">dir 3M</th>
+              <th className="text-left font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">Preset{csf("preset")}</span></th>
+              <th className="text-right font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">N{csf("n")}</span></th>
+              <th className="text-right font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">med 1M{csf("med1M")}</span></th>
+              <th className="text-right font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">med 3M{csf("med3M")}</span></th>
+              <th className="text-right font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">med 6M{csf("med6M")}</span></th>
+              <th className="text-right font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">med 1Y{csf("med1Y")}</span></th>
+              <th className="text-right font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">L hit% (Δ){csf("hLong3M")}</span></th>
+              <th className="text-right font-normal pr-3 py-1"><span className="inline-flex items-center gap-1">S hit% (Δ){csf("hShort3M")}</span></th>
+              <th className="text-center font-normal py-1"><span className="inline-flex items-center gap-1">dir 3M{csf("dir3M")}</span></th>
             </tr>
           </thead>
           <tbody>
-            {consensus.rows.map((row) => (
+            {shownRows.length === 0 && (
+              <tr>
+                <td colSpan={9} className="px-3 py-4 text-center text-muted-foreground" data-testid="ss-consensus-colfilter-empty">
+                  No rows match the column filters.
+                </td>
+              </tr>
+            )}
+            {shownRows.map((row) => (
               <tr key={row.preset} className="border-t border-border/40">
                 <td className="text-foreground pr-3 py-0.5">{row.preset}</td>
                 <td className="text-right text-muted-foreground pr-3 py-0.5">
@@ -1827,13 +1896,46 @@ export default function SimilarSetups() {
     return { rows, valid, cons, agreement, direction, long3M, short3M, snr, verdict };
   }, [consensusMode, consensusPresets, priceSeries, nNeighbors, exclusion, lookbackBars, hasVolume, hasBench, algo, dtwWindow, kernelH, regimeK]);
 
+  // Column filters (header funnels) for the three tables. Per-ticker and
+  // consensus are rendered by module-level components; the hooks live here so
+  // the page's Templates (PagePresets) can capture/restore them.
+  const perTickerCf = useColumnFilters<PerTickerRow>(PER_TICKER_FILTER_COLUMNS, { persistKey: "similar-per-ticker" });
+  const consensusCf = useColumnFilters<ConsensusPresetRow>(CONSENSUS_FILTER_COLUMNS, { persistKey: "similar-consensus" });
+  // Matched-dates columns: z-score columns are keyed by FEATURE key ("z:<feature>"),
+  // so a saved filter follows its feature when the enabled set changes.
+  const matchEnabledList = mainResult?.enabledList;
+  const matchFilterColumns = React.useMemo<FilterColumn<MatchedBar>[]>(() => {
+    const cols: FilterColumn<MatchedBar>[] = [
+      { key: "date", type: "date", label: "Date", get: (m) => (m.date ? m.date.slice(0, 10) : null) },
+    ];
+    (matchEnabledList ?? []).forEach((fk, idx) => {
+      const lbl =
+        ((featureMeta as Record<string, { label: string }>)[fk] ??
+          (featureKeys as unknown as Record<string, { label: string }>)[fk])?.label ?? fk;
+      cols.push({ key: `z:${fk}`, type: "num", label: `${lbl} z`, get: (m) => finOrNull(m.zVec[idx]) });
+    });
+    cols.push({ key: "distance", type: "num", label: "dist", get: (m) => finOrNull(m.distance) });
+    if (algo === "kernel") cols.push({ key: "weight", type: "num", label: "wt %", get: (m) => (Number.isFinite(m.weight) ? m.weight * 100 : null) });
+    cols.push(
+      { key: "fwd1M", type: "num", label: "fwd 1M %", get: (m) => finOrNull(m.fwd1M) },
+      { key: "fwd3M", type: "num", label: "fwd 3M %", get: (m) => finOrNull(m.fwd3M) },
+      { key: "fwd6M", type: "num", label: "fwd 6M %", get: (m) => finOrNull(m.fwd6M) },
+      { key: "fwd1Y", type: "num", label: "fwd 1Y %", get: (m) => finOrNull(m.fwd1Y) },
+    );
+    return cols;
+  }, [matchEnabledList, algo]);
+  const matchCf = useColumnFilters<MatchedBar>(matchFilterColumns, { persistKey: "similar-matches" });
+  const matchBaseRows = React.useMemo(() => mainResult?.matches ?? [], [mainResult]);
+
   // Match sort
   const [matchSort, setMatchSort] = React.useState<SortConfig>({ key: "distance", dir: "asc" });
   const sortedMatches = React.useMemo(() => {
-    if (!mainResult?.matches?.length) return mainResult?.matches ?? [];
-    const copy = [...mainResult.matches];
+    const filteredMatches = matchCf.apply(matchBaseRows);
+    if (!filteredMatches.length) return filteredMatches;
+    const copy = [...filteredMatches];
     const { key, dir } = matchSort;
     const mult = dir === "asc" ? 1 : -1;
+    const enabledList = mainResult?.enabledList ?? [];
     const getVal = (m: MatchedBar): string | number => {
       if (key === "date") return m.date;
       if (key === "distance") return m.distance;
@@ -1843,8 +1945,8 @@ export default function SimilarSetups() {
       if (key === "fwd6M") return m.fwd6M;
       if (key === "fwd1Y") return m.fwd1Y;
       if (key.startsWith("z:")) {
-        const idx = parseInt(key.slice(2), 10);
-        return Number.isFinite(idx) ? m.zVec[idx] ?? NaN : NaN;
+        const idx = enabledList.indexOf(key.slice(2));
+        return idx >= 0 ? m.zVec[idx] ?? NaN : NaN;
       }
       return NaN;
     };
@@ -1862,7 +1964,7 @@ export default function SimilarSetups() {
       return 1;
     });
     return copy;
-  }, [mainResult, matchSort]);
+  }, [mainResult, matchSort, matchBaseRows, matchCf.apply]);
 
   const matchSortSuffix = (key: string) =>
     matchSort.key === key ? (matchSort.dir === "desc" ? " ↓" : " ↑") : "";
@@ -1877,6 +1979,7 @@ export default function SimilarSetups() {
 
   const fmtReturn = (v: number) =>
     Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` : "—";
+  const mf = (key: string) => <ColumnFilterButton cf={matchCf} columnKey={key} rows={matchBaseRows} />;
   const targetLabel = priceSeries?.label ?? "—";
   const featureLabelOf = (key: string): string =>
     (
@@ -1910,6 +2013,7 @@ export default function SimilarSetups() {
             consensusPresets: [...consensusPresets],
             perTickerMode,
             pairCombo: pairComboCtx.serialize(),
+            colFilters: { matches: matchCf.filters, perTicker: perTickerCf.filters, consensus: consensusCf.filters },
           })}
           apply={(c) => {
             if (typeof c?.mode === "string" && c.mode) setMode(c.mode);
@@ -1942,6 +2046,11 @@ export default function SimilarSetups() {
             if (Array.isArray(c?.consensusPresets)) setConsensusPresets(new Set(c.consensusPresets.filter((p: any) => typeof p === "string")));
             if (typeof c?.perTickerMode === "boolean") setPerTickerMode(c.perTickerMode);
             if (c?.pairCombo) pairComboCtx.hydrate(c.pairCombo);
+            if (c?.colFilters && typeof c.colFilters === "object") {
+              if (c.colFilters.matches) matchCf.setAll(c.colFilters.matches);
+              if (c.colFilters.perTicker) perTickerCf.setAll(c.colFilters.perTicker);
+              if (c.colFilters.consensus) consensusCf.setAll(c.colFilters.consensus);
+            }
           }}
         />
         {!consensusMode && mainResult && (
@@ -2617,11 +2726,12 @@ export default function SimilarSetups() {
             }}
             sourceCount={constituentList.length}
             unitLabel={mode === "pairCombo" ? "pair" : "ticker"}
+            cf={perTickerCf}
           />
         )}
 
         {!perTickerMode && consensusMode && consensusResult && (
-          <ConsensusView consensus={consensusResult} />
+          <ConsensusView consensus={consensusResult} cf={consensusCf} />
         )}
 
         {!perTickerMode && !consensusMode && mainResult && (
@@ -2640,8 +2750,9 @@ export default function SimilarSetups() {
                 <summary className="px-3 py-1.5 text-[10px] font-mono text-muted-foreground hover:text-foreground cursor-pointer select-none bg-card/40">
                   Show top-{mainResult.matches.length} matched dates
                 </summary>
+                <ColumnFilterBar cf={matchCf} shown={sortedMatches.length} total={matchBaseRows.length} className="px-3 py-1" />
                 <div className="px-3 pb-2 overflow-x-auto max-h-[60vh]">
-                  <table className="w-full text-[10px] font-mono">
+                  <table className="w-full text-[10px] font-mono" data-testid="ss-matches-table">
                     <thead className="sticky top-0 bg-card">
                       <tr className="text-muted-foreground/70 uppercase tracking-wider">
                         <th
@@ -2649,16 +2760,22 @@ export default function SimilarSetups() {
                           onClick={() => handleMatchSort("date", "asc")}
                           title="Sort by date"
                         >
-                          Date{matchSortSuffix("date")}
+                          <span className="inline-flex items-center gap-1">
+                            Date{matchSortSuffix("date")}
+                            {mf("date")}
+                          </span>
                         </th>
-                        {mainResult.enabledList.map((key, idx) => (
+                        {mainResult.enabledList.map((key) => (
                           <th
                             key={key}
                             className="text-right font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
-                            onClick={() => handleMatchSort(`z:${idx}`, "desc")}
+                            onClick={() => handleMatchSort(`z:${key}`, "desc")}
                             title={`Sort by ${featureLabelOf(key)} z-score`}
                           >
-                            {featureLabelOf(key)} z{matchSortSuffix(`z:${idx}`)}
+                            <span className="inline-flex items-center gap-1">
+                              {featureLabelOf(key)} z{matchSortSuffix(`z:${key}`)}
+                              {mf(`z:${key}`)}
+                            </span>
                           </th>
                         ))}
                         <th
@@ -2666,7 +2783,10 @@ export default function SimilarSetups() {
                           onClick={() => handleMatchSort("distance", "asc")}
                           title="Sort by distance (closer = more similar)"
                         >
-                          dist{matchSortSuffix("distance")}
+                          <span className="inline-flex items-center gap-1">
+                            dist{matchSortSuffix("distance")}
+                            {mf("distance")}
+                          </span>
                         </th>
                         {algo === "kernel" && (
                           <th
@@ -2674,7 +2794,10 @@ export default function SimilarSetups() {
                             onClick={() => handleMatchSort("weight", "desc")}
                             title="Sort by kernel weight"
                           >
-                            wt{matchSortSuffix("weight")}
+                            <span className="inline-flex items-center gap-1">
+                              wt{matchSortSuffix("weight")}
+                              {mf("weight")}
+                            </span>
                           </th>
                         )}
                         <th
@@ -2682,32 +2805,55 @@ export default function SimilarSetups() {
                           onClick={() => handleMatchSort("fwd1M", "desc")}
                           title="Sort by forward 1M return"
                         >
-                          fwd 1M{matchSortSuffix("fwd1M")}
+                          <span className="inline-flex items-center gap-1">
+                            fwd 1M{matchSortSuffix("fwd1M")}
+                            {mf("fwd1M")}
+                          </span>
                         </th>
                         <th
                           className="text-right font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
                           onClick={() => handleMatchSort("fwd3M", "desc")}
                           title="Sort by forward 3M return"
                         >
-                          fwd 3M{matchSortSuffix("fwd3M")}
+                          <span className="inline-flex items-center gap-1">
+                            fwd 3M{matchSortSuffix("fwd3M")}
+                            {mf("fwd3M")}
+                          </span>
                         </th>
                         <th
                           className="text-right font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
                           onClick={() => handleMatchSort("fwd6M", "desc")}
                           title="Sort by forward 6M return"
                         >
-                          fwd 6M{matchSortSuffix("fwd6M")}
+                          <span className="inline-flex items-center gap-1">
+                            fwd 6M{matchSortSuffix("fwd6M")}
+                            {mf("fwd6M")}
+                          </span>
                         </th>
                         <th
                           className="text-right font-normal py-1 cursor-pointer select-none hover:text-foreground"
                           onClick={() => handleMatchSort("fwd1Y", "desc")}
                           title="Sort by forward 1Y return"
                         >
-                          fwd 1Y{matchSortSuffix("fwd1Y")}
+                          <span className="inline-flex items-center gap-1">
+                            fwd 1Y{matchSortSuffix("fwd1Y")}
+                            {mf("fwd1Y")}
+                          </span>
                         </th>
                       </tr>
                     </thead>
                     <tbody>
+                      {sortedMatches.length === 0 && (
+                        <tr>
+                          <td
+                            colSpan={mainResult.enabledList.length + 6 + (algo === "kernel" ? 1 : 0)}
+                            className="px-3 py-4 text-center text-muted-foreground"
+                            data-testid="ss-matches-colfilter-empty"
+                          >
+                            No rows match the column filters.
+                          </td>
+                        </tr>
+                      )}
                       {sortedMatches.map((match) => (
                         <tr
                           key={match.date}

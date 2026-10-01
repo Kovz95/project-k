@@ -49,6 +49,8 @@ import {
 } from "@/lib/mtfEngine";
 import { Play, Loader2, Layers, LineChart, ChevronDown, ChevronRight, Flame } from "lucide-react";
 import { PagePresets } from "@/components/PagePresets";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 const TF_LABEL: Record<Timeframe, string> = { H: "Hourly", D: "Daily", W: "Weekly", M: "Monthly" };
 const TF_CHIP_CLASS: Record<Timeframe, string> = {
@@ -121,6 +123,23 @@ const CLASS_FIELDS = [
   { key: "industry", label: "Industry" },
   { key: "subindustry", label: "Subindustry" },
 ] as const;
+
+// Column filters for the discovered-setups table. Hit%/Win% are 0–1 fractions
+// shown as % → filter in the shown %; Avg is already in %.
+const MTF_COLUMNS: FilterColumn<MtfSetupRow>[] = [
+  { key: "symbol", type: "text", label: "Symbol", get: (r) => r.symbol },
+  { key: "legs", type: "text", label: "Setup", get: (r) => r.legs.map((l) => l.label).join(" + ") },
+  { key: "direction", type: "cat", label: "Dir", get: (r) => r.direction },
+  { key: "hitRate", type: "num", label: "Hit%", get: (r) => (Number.isFinite(r.hitRate) ? r.hitRate * 100 : null) },
+  { key: "winRate", type: "num", label: "Win%", get: (r) => (Number.isFinite(r.winRate) ? r.winRate * 100 : null) },
+  { key: "avgReturn", type: "num", label: "Avg %", get: (r) => r.avgReturn },
+  { key: "tStat", type: "num", label: "t", get: (r) => r.tStat },
+  { key: "occurrences", type: "num", label: "N", get: (r) => r.occurrences },
+  { key: "freqPerYear", type: "num", label: "Freq/yr", get: (r) => r.freqPerYear },
+  // Monthly bases label entries "YYYY-MM" — pad so date comparisons work.
+  { key: "lastFiredLabel", type: "date", label: "Last fired", get: (r) => (/^\d{4}-\d{2}$/.test(r.lastFiredLabel ?? "") ? `${r.lastFiredLabel}-01` : r.lastFiredLabel) },
+  { key: "activeNow", type: "bool", label: "Now", get: (r) => r.activeNow },
+];
 
 function fmtPct(v: number | null | undefined, d = 1): string {
   if (v == null || !Number.isFinite(v)) return "—";
@@ -435,11 +454,15 @@ export default function MTFSetups() {
   const sortApply = sort.apply;
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [onlyActive, setOnlyActive] = useState(false);
+  const cf = useColumnFilters(MTF_COLUMNS, { persistKey: "mtf-setups" });
+
+  const baseRows = useMemo(() => {
+    const rows = scan?.qualified ?? [];
+    return onlyActive ? rows.filter((r) => r.activeNow) : rows;
+  }, [scan, onlyActive]);
 
   const visibleRows = useMemo(() => {
-    const rows = scan?.qualified ?? [];
-    const base = onlyActive ? rows.filter((r) => r.activeNow) : rows;
-    return sortApply(base, (row, key) => {
+    return sortApply(cf.apply(baseRows), (row, key) => {
       switch (key) {
         case "symbol": return row.symbol;
         case "legs": return row.legs.map((l) => l.label).join(" + ");
@@ -449,7 +472,7 @@ export default function MTFSetups() {
         default: return row[key as keyof MtfSetupRow] as number;
       }
     });
-  }, [scan, onlyActive, sortApply]);
+  }, [baseRows, cf.apply, sortApply]);
 
   // The expanded catalog can qualify tens of thousands of (mostly redundant)
   // combos — rendering them all stalls the DOM. Sort first, then cap.
@@ -507,8 +530,9 @@ export default function MTFSetups() {
       scope, listTickers, pairA, pairB,
       classFilters: serializeClassFilters(classFilters),
       combo: combo.serialize(),
+      colFilters: cf.filters,
     }),
-    [ticker, settings, customLegs, customDir, onlyActive, gridOpen, scope, listTickers, pairA, pairB, classFilters, combo],
+    [ticker, settings, customLegs, customDir, onlyActive, gridOpen, scope, listTickers, pairA, pairB, classFilters, combo, cf.filters],
   );
   const hydrate = useCallback((s: any) => {
     if (typeof s?.ticker === "string" && s.ticker) setTicker(s.ticker);
@@ -530,7 +554,8 @@ export default function MTFSetups() {
     if (typeof s?.pairB === "string") setPairB(s.pairB);
     if (s?.classFilters) setClassFilters(deserializeClassFilters(s.classFilters));
     if (s?.combo) combo.hydrate(s.combo);
-  }, [combo.hydrate]);
+    if (s?.colFilters !== undefined) cf.setAll(s.colFilters);
+  }, [combo.hydrate, cf.setAll]);
   useWorkspaceState("mtf-setups", serialize, hydrate);
 
   const horizonOptions = horizonsForBase(effectiveBase);
@@ -807,29 +832,34 @@ export default function MTFSetups() {
           </div>
           {!scan ? (
             <div className="text-sm text-muted-foreground py-6 text-center">Run a scan to discover the highest-hit-rate cross-timeframe setups.</div>
-          ) : visibleRows.length === 0 ? (
+          ) : baseRows.length === 0 ? (
             <div className="text-sm text-muted-foreground py-6 text-center">
               {onlyActive ? "No qualified setups are active right now." : "Nothing qualified — loosen the thresholds."}
             </div>
           ) : (
+            <>
+            <ColumnFilterBar cf={cf} shown={visibleRows.length} total={baseRows.length} className="mb-1" />
             <table className="w-full text-[11px] font-mono border-collapse" data-testid="mtf-results-table">
               <thead className="sticky top-0 bg-card z-10">
                 <tr className="text-muted-foreground text-[10px] border-b border-border">
-                  <th className="text-left py-1 px-2"><SortHeader label="Symbol" columnKey="symbol" sort={sort} /></th>
-                  <th className="text-left py-1 px-2"><SortHeader label="Setup" columnKey="legs" sort={sort} /></th>
-                  <th className="text-left py-1 pr-2"><SortHeader label="Dir" columnKey="direction" sort={sort} /></th>
-                  <th className="text-right py-1 pr-2"><SortHeader label="Hit%" columnKey="hitRate" sort={sort} align="right" title="Reached the target favorable move within the horizon" /></th>
-                  <th className="text-right py-1 pr-2"><SortHeader label="Win%" columnKey="winRate" sort={sort} align="right" title="Directionally-correct horizon return" /></th>
-                  <th className="text-right py-1 pr-2"><SortHeader label="Avg" columnKey="avgReturn" sort={sort} align="right" /></th>
-                  <th className="text-right py-1 pr-2"><SortHeader label="t" columnKey="tStat" sort={sort} align="right" /></th>
-                  <th className="text-right py-1 pr-2"><SortHeader label="N" columnKey="occurrences" sort={sort} align="right" /></th>
-                  <th className="text-right py-1 pr-2"><SortHeader label="Freq/yr" columnKey="freqPerYear" sort={sort} align="right" /></th>
-                  <th className="text-right py-1 pr-2"><SortHeader label="Last fired" columnKey="lastFiredLabel" sort={sort} align="right" /></th>
-                  <th className="text-center py-1 pr-2"><SortHeader label="Now" columnKey="activeNow" sort={sort} align="center" title="Active setups first" /></th>
+                  <th className="text-left py-1 px-2"><SortHeader label="Symbol" columnKey="symbol" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="symbol" rows={baseRows} />} /></th>
+                  <th className="text-left py-1 px-2"><SortHeader label="Setup" columnKey="legs" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="legs" rows={baseRows} />} /></th>
+                  <th className="text-left py-1 pr-2"><SortHeader label="Dir" columnKey="direction" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="direction" rows={baseRows} />} /></th>
+                  <th className="text-right py-1 pr-2"><SortHeader label="Hit%" columnKey="hitRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="hitRate" rows={baseRows} />} align="right" title="Reached the target favorable move within the horizon" /></th>
+                  <th className="text-right py-1 pr-2"><SortHeader label="Win%" columnKey="winRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="winRate" rows={baseRows} />} align="right" title="Directionally-correct horizon return" /></th>
+                  <th className="text-right py-1 pr-2"><SortHeader label="Avg" columnKey="avgReturn" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="avgReturn" rows={baseRows} />} align="right" /></th>
+                  <th className="text-right py-1 pr-2"><SortHeader label="t" columnKey="tStat" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="tStat" rows={baseRows} />} align="right" /></th>
+                  <th className="text-right py-1 pr-2"><SortHeader label="N" columnKey="occurrences" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="occurrences" rows={baseRows} />} align="right" /></th>
+                  <th className="text-right py-1 pr-2"><SortHeader label="Freq/yr" columnKey="freqPerYear" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="freqPerYear" rows={baseRows} />} align="right" /></th>
+                  <th className="text-right py-1 pr-2"><SortHeader label="Last fired" columnKey="lastFiredLabel" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="lastFiredLabel" rows={baseRows} />} align="right" /></th>
+                  <th className="text-center py-1 pr-2"><SortHeader label="Now" columnKey="activeNow" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="activeNow" rows={baseRows} />} align="center" title="Active setups first" /></th>
                   <th className="text-right py-1 pr-2" />
                 </tr>
               </thead>
               <tbody>
+                {visibleRows.length === 0 && (
+                  <tr><td colSpan={12} className="py-4 text-center text-muted-foreground text-[11px]">No rows match the column filters.</td></tr>
+                )}
                 {shownRows.map((r) => {
                   const expanded = expandedKey === r.key;
                   return (
@@ -912,6 +942,7 @@ export default function MTFSetups() {
                 })}
               </tbody>
             </table>
+            </>
           )}
         </div>
 

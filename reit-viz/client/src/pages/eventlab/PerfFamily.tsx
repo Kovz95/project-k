@@ -37,6 +37,8 @@ import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelec
 import { PagePresets } from "@/components/PagePresets";
 import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { getBasketOhlc } from "@/lib/basketOhlc";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -359,7 +361,23 @@ function UpcomingWindowsPanel({ data }: { data: SeasonalPatternRow[] }) {
     return d;
   }, []);
 
-  const windows = useMemo(() => {
+  const upcomingCols = useMemo<FilterColumn<any>[]>(() => [
+    { key: "status", type: "cat", label: "Status", get: (r) => (r.isActive ? "Live" : r.daysUntilEnd < 0 ? "Ended" : "Soon") },
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+    { key: "name", type: "text", label: "Name", get: (r) => r.name },
+    { key: "dir", type: "cat", label: "Dir", get: (r) => (r.direction === "bullish" ? "Bullish" : "Bearish") },
+    { key: "window", type: "text", label: "Window", get: (r) => `${r.window.startLabel} → ${r.window.endLabel}` },
+    { key: "starts", type: "num", label: "Starts in (days; ≤0 = already started)", get: (r) => r.daysUntilStart },
+    { key: "avg", type: "num", label: "Avg %", get: (r) => r.window.avgReturn },
+    { key: "median", type: "num", label: "Med %", get: (r) => r.window.medianReturn },
+    { key: "win", type: "num", label: "Win %", get: (r) => r.window.winRate },
+    { key: "n", type: "num", label: "N", get: (r) => r.window.years },
+    { key: "t", type: "num", label: "t-stat", get: (r) => r.window.tStat },
+  ], []);
+  const cfUp = useColumnFilters(upcomingCols, { persistKey: "perf-upcoming" });
+
+  // Pre-column-filter pool (lookahead + direction + search applied).
+  const baseWindows = useMemo(() => {
     const results: any[] = [];
     for (const row of data) {
       for (const w of row.bullish) {
@@ -378,6 +396,11 @@ function UpcomingWindowsPanel({ data }: { data: SeasonalPatternRow[] }) {
         (r) => r.ticker.toLowerCase().includes(q) || (r.name || "").toLowerCase().includes(q)
       );
     }
+    return filtered;
+  }, [data, today, lookaheadDays, dirFilter, search]);
+
+  const windows = useMemo(() => {
+    const filtered = cfUp.apply(baseWindows).slice();
     const val = (r: any): number | string => {
       switch (sortKey) {
         case "ticker": return r.ticker;
@@ -403,7 +426,7 @@ function UpcomingWindowsPanel({ data }: { data: SeasonalPatternRow[] }) {
       const cmp = typeof av === "string" ? av.localeCompare(bv as string) : (av as number) - (bv as number);
       return sortAsc ? cmp : -cmp;
     });
-  }, [data, today, lookaheadDays, dirFilter, search, sortKey, sortAsc]);
+  }, [baseWindows, cfUp.apply, sortKey, sortAsc]);
 
   const activeCount = windows.filter((w) => w.isActive).length;
   const upcomingCount = windows.filter((w) => !w.isActive && w.daysUntilStart > 0).length;
@@ -414,13 +437,19 @@ function UpcomingWindowsPanel({ data }: { data: SeasonalPatternRow[] }) {
     else { setSortKey(key); setSortAsc(key === "starts" || key === "ticker" || key === "name" || key === "dir" || key === "window"); }
   };
 
-  const SortableTh = ({ k, label, className }: { k: UpcomingSortKey; label: string; className?: string }) => (
+  // Call-style ({sortableTh(...)}), not <SortableTh/>: a component declared in
+  // the render body remounts every render and would close the filter popover.
+  const sortableTh = (k: UpcomingSortKey, label: string, className?: string) => (
     <th
+      key={k}
       className={`px-2 py-1 text-[10px] font-medium text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap ${className || ""}`}
       onClick={() => handleSort(k)}
       data-testid={`upcoming-sort-${k}`}
     >
-      {label}{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}
+      <span className="inline-flex items-center gap-1">
+        {label}{sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""}
+        <ColumnFilterButton cf={cfUp} columnKey={k} rows={baseWindows} />
+      </span>
     </th>
   );
 
@@ -443,7 +472,7 @@ function UpcomingWindowsPanel({ data }: { data: SeasonalPatternRow[] }) {
             {upcomingCount} upcoming
           </span>
         )}
-        {windows.length === 0 && (
+        {baseWindows.length === 0 && (
           <span className="text-[10px] text-muted-foreground">None in range</span>
         )}
         <div className="ml-auto flex items-center gap-1">
@@ -524,22 +553,23 @@ function UpcomingWindowsPanel({ data }: { data: SeasonalPatternRow[] }) {
             </span>
           </div>
 
-          {windows.length > 0 ? (
+          <ColumnFilterBar cf={cfUp} shown={windows.length} total={baseWindows.length} className="mb-1.5" />
+          {baseWindows.length > 0 ? (
             <div className={`${tall ? "max-h-[70vh]" : "max-h-[38vh]"} overflow-y-auto rounded border border-border/50`}>
-              <table className="w-full text-xs">
+              <table className="w-full text-xs" data-testid="upcoming-windows-table">
                 <thead className="sticky top-0 bg-card border-b border-border/50 z-10">
                   <tr>
-                    <SortableTh k="status" label="Status" className="text-left w-12" />
-                    <SortableTh k="ticker" label="Ticker" className="text-left w-16" />
-                    <SortableTh k="name" label="Name" className="text-left" />
-                    <SortableTh k="dir" label="Dir" className="text-left w-10" />
-                    <SortableTh k="window" label="Window" className="text-left" />
-                    <SortableTh k="starts" label="Starts" className="text-right w-20" />
-                    <SortableTh k="avg" label="Avg" className="text-right w-14" />
-                    <SortableTh k="median" label="Med" className="text-right w-14" />
-                    <SortableTh k="win" label="Win%" className="text-right w-12" />
-                    <SortableTh k="n" label="N" className="text-right w-8" />
-                    <SortableTh k="t" label="t-stat" className="text-right w-12" />
+                    {sortableTh("status", "Status", "text-left w-12")}
+                    {sortableTh("ticker", "Ticker", "text-left w-16")}
+                    {sortableTh("name", "Name", "text-left")}
+                    {sortableTh("dir", "Dir", "text-left w-10")}
+                    {sortableTh("window", "Window", "text-left")}
+                    {sortableTh("starts", "Starts", "text-right w-20")}
+                    {sortableTh("avg", "Avg", "text-right w-14")}
+                    {sortableTh("median", "Med", "text-right w-14")}
+                    {sortableTh("win", "Win%", "text-right w-12")}
+                    {sortableTh("n", "N", "text-right w-8")}
+                    {sortableTh("t", "t-stat", "text-right w-12")}
                   </tr>
                 </thead>
                 <tbody>
@@ -619,6 +649,13 @@ function UpcomingWindowsPanel({ data }: { data: SeasonalPatternRow[] }) {
                     </tr>
                     );
                   })}
+                  {windows.length === 0 && (
+                    <tr>
+                      <td colSpan={11} className="text-center py-3 text-[11px] text-muted-foreground">
+                        No rows match the column filters.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -730,6 +767,67 @@ export default function PerfFamily() {
   // touched within the period vs its start ("did it hit X% intra-period?").
   const [periodStat, setPeriodStat] = useState<"end" | "max" | "min">("end");
 
+  // ── Column filters ──
+  // Main grid (periods / quarterly / monthly / events): columns follow the
+  // active view and the DISPLAYED statistic (all values are already in % units).
+  const mainFilterCols = useMemo<FilterColumn<any>[]>(() => {
+    const cols: FilterColumn<any>[] = [
+      { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+      { key: "name", type: "text", label: "Name", get: (r) => r.name },
+    ];
+    if (viewMode === "periods") {
+      const suf = periodStat === "max" ? "Max" : periodStat === "min" ? "Min" : "";
+      const statLbl = periodStat === "end" ? "" : ` ${suf}`;
+      cols.push({ key: "lastClose", type: "num", label: "Last Close", get: (r) => r.lastClose });
+      for (const c of PERIOD_COLUMNS) cols.push({ key: c, type: "num", label: `${c}${statLbl} %`, get: (r) => r[`${c}${suf}`] });
+      if (customStart && customEnd) cols.push({ key: "custom", type: "num", label: `Custom${statLbl} %`, get: (r) => r[`custom${suf}`] });
+    } else if (viewMode === "seasonality") {
+      cols.push({ key: "lastClose", type: "num", label: "Last Close", get: (r) => r.lastClose });
+      for (const c of QUARTER_COLUMNS) cols.push({ key: c, type: "num", label: `Avg ${c} %`, get: (r) => r[c] });
+    } else if (viewMode === "monthly") {
+      const suf = monthlyStat === "win" ? "Win" : monthlyStat === "hit" ? "Hit" : monthlyStat === "rel" ? "Rel" : "";
+      const statLbl = monthlyStat === "avg" ? "" : monthlyStat === "rel" ? " vs Subind" : ` ${suf}`;
+      for (const m of MONTHLY_LABELS as string[]) cols.push({ key: m, type: "num", label: `${m}${statLbl} %`, get: (r) => r[`${m}${suf}`] });
+      cols.push({ key: "yearsOfData", type: "num", label: "Years", get: (r) => r.yearsOfData });
+    } else if (viewMode === "events") {
+      const statLbl = eventStat === "avg" ? "Avg" : eventStat === "median" ? "Median" : "Win Rate";
+      cols.push({ key: "eventCount", type: "num", label: "Events", get: (r) => r.eventCount });
+      const wins = eventHasPreWindows(eventType as EventType) ? [...EVENT_WINDOWS_PRE, ...EVENT_WINDOWS_POST] : [...EVENT_WINDOWS_POST];
+      for (const w of wins) cols.push({ key: `w_${w}`, type: "num", label: `${EVENT_WINDOW_LABELS[w]} ${statLbl} %`, get: (r) => r[eventStat]?.[w] });
+    }
+    return cols;
+  }, [viewMode, periodStat, monthlyStat, eventStat, eventType, customStart, customEnd]);
+  const cfMain = useColumnFilters(mainFilterCols, { persistKey: "perf-main" });
+
+  // Seasonal Patterns grid: one row per ticker; window stats filter on the
+  // TOP window (same value the bull_/bear_ sub-headers sort by); the Window
+  // text column matches any of the ticker's windows on that side.
+  const seasonalFilterCols = useMemo<FilterColumn<any>[]>(() => {
+    const cols: FilterColumn<any>[] = [
+      { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+      { key: "name", type: "text", label: "Name", get: (r) => r.name },
+      { key: "yearsOfData", type: "num", label: "Yrs", get: (r) => r.yearsOfData },
+    ];
+    for (const side of ["bull", "bear"] as const) {
+      const arr = (r: any): SeasonalWindow[] => (side === "bull" ? r.bullish : r.bearish) ?? [];
+      const top = (r: any): SeasonalWindow | undefined => arr(r)[0];
+      const S = side === "bull" ? "Bull" : "Bear";
+      cols.push(
+        { key: `${side}_window`, type: "text", label: `${S} Windows`, get: (r) => arr(r).map((w) => `${w.startLabel} → ${w.endLabel}`).join("; ") || null },
+        { key: `${side}_days`, type: "num", label: `Top ${S} Days`, get: (r) => top(r)?.calendarDays },
+        { key: `${side}_avg`, type: "num", label: `Top ${S} Avg %`, get: (r) => top(r)?.avgReturn },
+        { key: `${side}_med`, type: "num", label: `Top ${S} Med %`, get: (r) => top(r)?.medianReturn },
+        { key: `${side}_win`, type: "num", label: `Top ${S} Win %`, get: (r) => top(r)?.winRate },
+        { key: `${side}_n`, type: "num", label: `Top ${S} N`, get: (r) => top(r)?.years },
+        { key: `${side}_t`, type: "num", label: `Top ${S} t-stat`, get: (r) => top(r)?.tStat },
+      );
+    }
+    return cols;
+  }, []);
+  const cfSeasonal = useColumnFilters(seasonalFilterCols, { persistKey: "perf-seasonal" });
+  const cfMainSetAll = cfMain.setAll;
+  const cfSeasonalSetAll = cfSeasonal.setAll;
+
   // ── Workspace state ──
   const serializeState = useCallback(
     () => ({
@@ -751,8 +849,10 @@ export default function PerfFamily() {
       monthlyStat,
       periodStat,
       touchPct,
+      colFilters: cfMain.filters,
+      colFiltersSeasonal: cfSeasonal.filters,
     }),
-    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonalMinDays, seasonalMaxDays, showBaskets, pairDefs, monthlyStat, periodStat, touchPct, groupBy, collapsedGroups]
+    [viewMode, filters, manualTickers, customStart, customEnd, sortKey, sortAsc, eventType, eventStat, seasonalMinDays, seasonalMaxDays, showBaskets, pairDefs, monthlyStat, periodStat, touchPct, groupBy, collapsedGroups, cfMain.filters, cfSeasonal.filters]
   );
 
   const hydrateState = useCallback((state: any) => {
@@ -774,7 +874,9 @@ export default function PerfFamily() {
     if (state.monthlyStat !== undefined) setMonthlyStat(state.monthlyStat);
     if (state.periodStat !== undefined) setPeriodStat(state.periodStat);
     if (state.touchPct !== undefined) setTouchPct(state.touchPct);
-  }, []);
+    if (state.colFilters !== undefined) cfMainSetAll(state.colFilters);
+    if (state.colFiltersSeasonal !== undefined) cfSeasonalSetAll(state.colFiltersSeasonal);
+  }, [cfMainSetAll, cfSeasonalSetAll]);
 
   useWorkspaceState("performance", serializeState, hydrateState);
 
@@ -902,7 +1004,9 @@ export default function PerfFamily() {
   }, [perfData, monthlyData, seasonalData, eventData, viewMode]);
   const geo = useGeoFilter(geoBasePool, "perf-geo");
 
-  const displayRows = useMemo(() => {
+  // Rows after page-level filters (universe / basket scope / classification /
+  // geo / search) — the pool the column filters run on.
+  const baseRows = useMemo(() => {
     let rows: any[] = [];
     if (viewMode === "periods" || viewMode === "seasonality") rows = perfData || [];
     else if (viewMode === "monthly") rows = monthlyData || [];
@@ -939,7 +1043,12 @@ export default function PerfFamily() {
       }
     }
 
-    return [...geo.filterByGeo(filterPerformanceData(rows, filters, searchText, manualTickers)), ...basketExtras].sort(
+    return [...geo.filterByGeo(filterPerformanceData(rows, filters, searchText, manualTickers)), ...basketExtras];
+  }, [perfData, monthlyData, eventData, seasonalData, viewMode, filters, searchText, manualTickers, universeTickers, basketScope.members, geo.filterByGeo, showBaskets, basketRowData, pairDefs, pairRowData]);
+
+  const activeCf = viewMode === "seasonal-patterns" ? cfSeasonal : cfMain;
+  const displayRows = useMemo(() => {
+    return activeCf.apply(baseRows).slice().sort(
       (a: any, b: any) => {
         let av: any, bv: any;
         if (viewMode === "events" && sortKey.startsWith("w_")) {
@@ -986,7 +1095,7 @@ export default function PerfFamily() {
         return sortAsc ? av - bv : bv - av;
       }
     );
-  }, [perfData, monthlyData, eventData, seasonalData, viewMode, filters, searchText, manualTickers, sortKey, sortAsc, universeTickers, basketScope.members, eventStat, geo.filterByGeo, showBaskets, basketRowData, pairDefs, pairRowData, monthlyStat, periodStat]);
+  }, [baseRows, activeCf.apply, viewMode, sortKey, sortAsc, eventStat, monthlyStat, periodStat]);
 
   // Classification lookup for rows whose feed omits those fields (monthly
   // rows carry only ticker + month stats) — join from the periods feed.
@@ -1126,22 +1235,19 @@ export default function PerfFamily() {
       <SortDesc className="w-3 h-3" />
     );
 
-  const ColHeader = ({
-    col,
-    label,
-    className,
-  }: {
-    col: string;
-    label: string;
-    className?: string;
-  }) => (
+  // Call-style ({colHeader(...)}), not <ColHeader/>: a component declared in
+  // the render body remounts every render and would close the filter popover.
+  // The funnel binds to the active view's column-filter set.
+  const colHeader = (col: string, label: string, className?: string) => (
     <th
+      key={col}
       className={`px-2 py-1.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground select-none whitespace-nowrap ${className || ""}`}
       onClick={() => handleSort(col)}
     >
       <div className="flex items-center gap-1">
         {label}
         <SortIcon col={col} />
+        <ColumnFilterButton cf={activeCf} columnKey={col} rows={baseRows} />
       </div>
     </th>
   );
@@ -1454,13 +1560,15 @@ export default function PerfFamily() {
           </div>
         ) : viewMode === "seasonal-patterns" ? (
           <>
-            <UpcomingWindowsPanel data={displayRows as SeasonalPatternRow[]} />
+            {/* Page-level filters only — the panel has its own column filters. */}
+            <UpcomingWindowsPanel data={baseRows as SeasonalPatternRow[]} />
+            <ColumnFilterBar cf={cfSeasonal} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
             <table className="w-full text-xs" data-testid="seasonal-patterns-table">
               <thead className="sticky top-0 bg-card border-b border-border z-10">
                 <tr>
-                  <ColHeader col="ticker" label="Ticker" className="w-16" />
-                  <ColHeader col="name" label="Name" className="w-44" />
-                  <ColHeader col="yearsOfData" label="Yrs" className="w-10" />
+                  {colHeader("ticker", "Ticker", "w-16")}
+                  {colHeader("name", "Name", "w-44")}
+                  {colHeader("yearsOfData", "Yrs", "w-10")}
                   <th className="px-2 py-1.5 text-left text-xs font-medium text-emerald-500" colSpan={7}>Top Bullish Windows</th>
                   <th className="px-2 py-1.5 text-left text-xs font-medium text-red-500" colSpan={7}>Top Bearish Windows</th>
                 </tr>
@@ -1475,7 +1583,10 @@ export default function PerfFamily() {
                         title={`Sort tickers by their top ${side === "bull" ? "bullish" : "bearish"} window's ${label}`}
                         data-testid={`seasonal-sort-${side}-${stat}`}
                       >
-                        {label}{sortKey === `${side}_${stat}` ? (sortAsc ? " ▲" : " ▼") : ""}
+                        <span className={`inline-flex items-center gap-1 ${align === "text-right" ? "flex-row-reverse" : ""}`}>
+                          <span>{label}{sortKey === `${side}_${stat}` ? (sortAsc ? " ▲" : " ▼") : ""}</span>
+                          <ColumnFilterButton cf={cfSeasonal} columnKey={`${side}_${stat}`} rows={baseRows} />
+                        </span>
                       </th>
                     ))
                   )}
@@ -1537,7 +1648,7 @@ export default function PerfFamily() {
                 {displayRows.length === 0 && !isLoading && (
                   <tr>
                     <td colSpan={17} className="text-center py-8 text-muted-foreground">
-                      No tickers match the current filters
+                      {baseRows.length > 0 ? "No rows match the column filters." : "No tickers match the current filters"}
                     </td>
                   </tr>
                 )}
@@ -1545,57 +1656,44 @@ export default function PerfFamily() {
             </table>
           </>
         ) : (
+          <>
+          <ColumnFilterBar cf={cfMain} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
           <table className="w-full text-xs" data-testid="performance-table">
             <thead className="sticky top-0 bg-card border-b border-border z-10">
               <tr>
-                <ColHeader col="ticker" label="Ticker" className="text-left sticky left-0 bg-card z-20" />
-                <ColHeader col="name" label="Name" className="text-left" />
+                {colHeader("ticker", "Ticker", "text-left sticky left-0 bg-card z-20")}
+                {colHeader("name", "Name", "text-left")}
                 {viewMode === "periods" && (
                   <>
-                    <ColHeader col="lastClose" label="Last Close" className="text-right" />
-                    {PERIOD_COLUMNS.map((col) => (
-                      <ColHeader key={col} col={col} label={col} className="text-right" />
-                    ))}
-                    {customStart && customEnd && (
-                      <ColHeader col="custom" label="Custom" className="text-right" />
-                    )}
+                    {colHeader("lastClose", "Last Close", "text-right")}
+                    {PERIOD_COLUMNS.map((col) => colHeader(col, col, "text-right"))}
+                    {customStart && customEnd && colHeader("custom", "Custom", "text-right")}
                   </>
                 )}
                 {viewMode === "seasonality" && (
                   <>
-                    <ColHeader col="lastClose" label="Last Close" className="text-right" />
-                    {QUARTER_COLUMNS.map((col) => (
-                      <ColHeader key={col} col={col} label={`Avg ${col}`} className="text-right" />
-                    ))}
+                    {colHeader("lastClose", "Last Close", "text-right")}
+                    {QUARTER_COLUMNS.map((col) => colHeader(col, `Avg ${col}`, "text-right"))}
                   </>
                 )}
                 {viewMode === "monthly" && (
                   <>
-                    {MONTHLY_LABELS.map((col: string, mi: number) => (
-                      <ColHeader
-                        key={col}
-                        col={col}
-                        label={col}
-                        className={`text-right ${mi === new Date().getMonth() ? "!text-primary" : ""}`}
-                      />
-                    ))}
-                    <ColHeader col="yearsOfData" label="Years" className="text-right" />
+                    {MONTHLY_LABELS.map((col: string, mi: number) =>
+                      colHeader(col, col, `text-right ${mi === new Date().getMonth() ? "!text-primary" : ""}`)
+                    )}
+                    {colHeader("yearsOfData", "Years", "text-right")}
                   </>
                 )}
                 {viewMode === "events" && (
                   <>
-                    <ColHeader col="eventCount" label="Events" className="text-right" />
+                    {colHeader("eventCount", "Events", "text-right")}
                     {eventHasPreWindows(eventType as EventType) && (
                       <>
-                        {EVENT_WINDOWS_PRE.map((w: number) => (
-                          <ColHeader key={w} col={`w_${w}`} label={EVENT_WINDOW_LABELS[w]} className="text-right" />
-                        ))}
+                        {EVENT_WINDOWS_PRE.map((w: number) => colHeader(`w_${w}`, EVENT_WINDOW_LABELS[w], "text-right"))}
                         <th className="px-0.5 py-1.5 w-[1px] bg-border/50" />
                       </>
                     )}
-                    {EVENT_WINDOWS_POST.map((w: number) => (
-                      <ColHeader key={w} col={`w_${w}`} label={EVENT_WINDOW_LABELS[w]} className="text-right" />
-                    ))}
+                    {EVENT_WINDOWS_POST.map((w: number) => colHeader(`w_${w}`, EVENT_WINDOW_LABELS[w], "text-right"))}
                   </>
                 )}
               </tr>
@@ -1701,12 +1799,13 @@ export default function PerfFamily() {
               {displayRows.length === 0 && !isLoading && (
                 <tr>
                   <td colSpan={20} className="text-center py-8 text-muted-foreground">
-                    No tickers match the current filters
+                    {baseRows.length > 0 ? "No rows match the column filters." : "No tickers match the current filters"}
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
+          </>
         )}
       </div>
     </div>

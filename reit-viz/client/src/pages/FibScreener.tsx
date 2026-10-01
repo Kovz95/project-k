@@ -21,6 +21,8 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { PagePresets } from "@/components/PagePresets";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { PairSeriesDetailOverlay } from "@/pages/PairRatios";
 import { computeFibAnalysis, type FibConfig } from "@/lib/fibAnalysis";
 import ClassificationFilters, {
@@ -82,6 +84,22 @@ const FREQS: Array<{ key: FibFreq; label: string }> = [
   { key: "daily", label: "Daily" },
   { key: "weekly", label: "Weekly" },
   { key: "monthly", label: "Monthly" },
+];
+
+// Column filters — values in DISPLAYED units (rates shown as %, so ×100).
+const FIB_COLUMNS: FilterColumn<FibDisplayRow>[] = [
+  { key: "ticker", type: "text", label: "Sym", get: (r) => r.key },
+  { key: "swingHighDate", type: "date", label: "Swing end", get: (r) => (r.swingDirection === "up" ? r.swingHighDate : r.swingLowDate) },
+  { key: "nearestRatio", type: "num", label: "Nearest ratio", get: (r) => r.nearest.ratio },
+  { key: "distancePct", type: "num", label: "Dist %", get: (r) => r.nearest.distancePct },
+  { key: "absDist", type: "num", label: "|Dist| %", get: (r) => r.absDist },
+  { key: "touchCount", type: "num", label: "Touches", get: (r) => r.nearest.touchCount },
+  { key: "bounceReverseRate", type: "num", label: "Bounce %", get: (r) => r.nearest.bounceReverseRate * 100 },
+  { key: "avgBounce", type: "num", label: "Avg bnc %", get: (r) => r.nearest.avgBounceMagnitudePct },
+  { key: "holdRate", type: "num", label: "Hold %", get: (r) => r.nearest.holdRate * 100 },
+  { key: "lastTouchDate", type: "date", label: "Last touch", get: (r) => r.nearest.lastTouchDate },
+  { key: "recentBounce", type: "bool", label: "Recent bounce", get: (r) => r.nearest.recentBounce },
+  { key: "compositeScore", type: "num", label: "Score", get: (r) => r.nearest.compositeScore },
 ];
 
 const fmtRatio = (r: number) => (r === 0 || r === 1 ? r.toFixed(0) : String(r));
@@ -149,6 +167,8 @@ export default function FibScreener() {
     }));
   }, [mode, filteredPool, pairLegInfo.legs]);
 
+  const cf = useColumnFilters(FIB_COLUMNS, { persistKey: "fib-screener" });
+
   // ── Persistence (config + results)
   const serializeState = useCallback(
     () => ({
@@ -158,12 +178,13 @@ export default function FibScreener() {
       mode, freq, datePreset, lookbackBars,
       tolPct, bounceThreshPct, bounceLookahead, holdBars, recentBounceBars,
       maxAbsDistPct, minTouchesFilter, onlyRecentBounces, levelKind,
+      colFilters: cf.filters,
       rows: results,
       skipped,
     }),
     [classFilters, search, manualTickers, mode, freq, datePreset, lookbackBars, tolPct,
      bounceThreshPct, bounceLookahead, holdBars, recentBounceBars, maxAbsDistPct,
-     minTouchesFilter, onlyRecentBounces, levelKind, results, skipped],
+     minTouchesFilter, onlyRecentBounces, levelKind, cf.filters, results, skipped],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -186,7 +207,8 @@ export default function FibScreener() {
     if (state.levelKind === "all" || state.levelKind === "retracement" || state.levelKind === "extension") setLevelKind(state.levelKind);
     if (Array.isArray(state.rows)) setResults(state.rows);
     if (Array.isArray(state.skipped)) setSkipped(state.skipped);
-  }, []);
+    if (state.colFilters !== undefined) cf.setAll(state.colFilters);
+  }, [cf.setAll]);
   useWorkspaceState("fib-analysis", serializeState, hydrateState);
 
   // ── Run
@@ -336,7 +358,8 @@ export default function FibScreener() {
   }, [results, levelKind, maxAbsDistPct, minTouchesFilter, onlyRecentBounces]);
 
   const sort = useTableSort<FibDisplayRow>("absDist", "asc", "asc", "fib");
-  const sortedRows = sort.apply(displayRows, (row, key) => {
+  const cfRows = useMemo(() => cf.apply(displayRows), [cf.apply, displayRows]);
+  const sortedRows = sort.apply(cfRows, (row, key) => {
     switch (key) {
       case "ticker": return row.key;
       case "swingHighDate": return row.swingDirection === "up" ? row.swingHighDate : row.swingLowDate;
@@ -656,7 +679,7 @@ export default function FibScreener() {
           </label>
           <div className="flex-1" />
           <span className="text-[10px] text-muted-foreground pb-1">
-            {displayRows.length} of {results.length} scanned rows shown
+            {cfRows.length} of {results.length} scanned rows shown
           </span>
         </div>
 
@@ -664,7 +687,7 @@ export default function FibScreener() {
         <div className="border border-border rounded">
           <div className="flex items-center bg-card/50 border-b border-border">
             <span className="flex-1 px-2 py-1 text-[11px] font-bold">
-              {displayRows.length} symbol{displayRows.length === 1 ? "" : "s"} near a fib level
+              {cfRows.length} symbol{cfRows.length === 1 ? "" : "s"} near a fib level
               {skipped.length > 0 && (<span className="ml-2 text-[10px] text-muted-foreground">({skipped.length} skipped)</span>)}
             </span>
             <button
@@ -685,6 +708,7 @@ export default function FibScreener() {
             <div className="p-3 text-[11px] text-muted-foreground">No results yet. Set the scope and config above, then click Run.</div>
           ) : (
             <div className="overflow-x-auto">
+              <ColumnFilterBar cf={cf} shown={cfRows.length} total={displayRows.length} className="px-2 py-1 border-b border-border" />
               <table className="w-full text-[11px]">
                 <thead className="bg-card/40 sticky top-0">
                   <tr>
@@ -695,22 +719,25 @@ export default function FibScreener() {
                         title="Select all" data-testid="fib-select-all" />
                     </th>
                     <th className="px-2 py-1" />
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Sym" columnKey="ticker" sort={sort} /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Swing" columnKey="swingHighDate" sort={sort} /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Nearest" columnKey="nearestRatio" sort={sort} /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="(current − level) ÷ level × 100; positive = price above the level"><SortHeader label="Dist %" columnKey="distancePct" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="|Dist|" columnKey="absDist" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Touches" columnKey="touchCount" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Share of touches followed by a confirmed reversal"><SortHeader label="Bounce %" columnKey="bounceReverseRate" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Average post-touch move away from the level"><SortHeader label="Avg bnc %" columnKey="avgBounce" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Share of touches where the level held without a close through it"><SortHeader label="Hold %" columnKey="holdRate" sort={sort} align="right" /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Last touch" columnKey="lastTouchDate" sort={sort} /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Recent" columnKey="recentBounce" sort={sort} /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Composite of touch count, bounce rate, hold rate, recency"><SortHeader label="Score" columnKey="compositeScore" sort={sort} align="right" /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Sym" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={displayRows} />} /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Swing" columnKey="swingHighDate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="swingHighDate" rows={displayRows} />} /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Nearest" columnKey="nearestRatio" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="nearestRatio" rows={displayRows} />} /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="(current − level) ÷ level × 100; positive = price above the level"><SortHeader label="Dist %" columnKey="distancePct" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="distancePct" rows={displayRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="|Dist|" columnKey="absDist" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="absDist" rows={displayRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono"><SortHeader label="Touches" columnKey="touchCount" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="touchCount" rows={displayRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="Share of touches followed by a confirmed reversal"><SortHeader label="Bounce %" columnKey="bounceReverseRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="bounceReverseRate" rows={displayRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="Average post-touch move away from the level"><SortHeader label="Avg bnc %" columnKey="avgBounce" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="avgBounce" rows={displayRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="Share of touches where the level held without a close through it"><SortHeader label="Hold %" columnKey="holdRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="holdRate" rows={displayRows} />} align="right" /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Last touch" columnKey="lastTouchDate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="lastTouchDate" rows={displayRows} />} /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Recent" columnKey="recentBounce" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="recentBounce" rows={displayRows} />} /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="Composite of touch count, bounce rate, hold rate, recency"><SortHeader label="Score" columnKey="compositeScore" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="compositeScore" rows={displayRows} />} align="right" /></th>
                     <th className="px-2 py-1" />
                   </tr>
                 </thead>
                 <tbody>
+                  {sortedRows.length === 0 && displayRows.length > 0 && (
+                    <tr><td colSpan={15} className="px-2 py-2 text-muted-foreground" data-testid="fib-cf-empty">No rows match the column filters.</td></tr>
+                  )}
                   {sortedRows.map((row, idx) => {
                     const isPair = !!(row.pairA && row.pairB);
                     const isOpen = expanded.has(row.key);
