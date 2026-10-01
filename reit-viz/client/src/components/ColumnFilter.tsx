@@ -16,6 +16,10 @@ const HELP: Record<Exclude<ColumnType, "cat" | "bool">, { placeholder: string; h
   date: { placeholder: ">2026-06-01", hint: ">2026-06-01 · 2026-01-01..2026-03-31 · last 30d · next 14d · blank" },
 };
 
+const fmtCompact = (n: number) => {
+  const a = Math.abs(n);
+  return a >= 1e12 ? `${(n / 1e12).toFixed(2)}T` : a >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : a >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : a >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : n.toFixed(0);
+};
 const fmtRange = (n: number) => (Math.abs(n) >= 1e6 ? n.toExponential(2) : Math.abs(n) >= 100 ? n.toFixed(0) : Math.abs(n) >= 1 ? n.toFixed(2) : n.toPrecision(3));
 
 export function ColumnFilterButton<T>({ cf, columnKey, rows, className }: { cf: ColumnFilters<T>; columnKey: string; rows: T[]; className?: string }) {
@@ -72,6 +76,7 @@ function ExprBody<T>({ cf, columnKey, type, rows, tid, onDone }: { cf: ColumnFil
   useEffect(() => () => clearTimeout(timer.current), []);
   const commit = (v: string) => { clearTimeout(timer.current); cf.setFilter(columnKey, v); };
   const range = type === "num" ? cf.range(columnKey, rows) : null;
+  const scale = cf.columns.find((c) => c.key === columnKey)?.scale;
   return (
     <div className="space-y-1.5">
       <input
@@ -83,8 +88,12 @@ function ExprBody<T>({ cf, columnKey, type, rows, tid, onDone }: { cf: ColumnFil
         className={cn("w-full h-7 px-2 rounded border border-border bg-background font-mono text-xs outline-none focus:ring-1 focus:ring-primary", type === "num" && "text-right")}
         data-testid={`${tid}-input`}
       />
-      <p className="text-[10px] text-muted-foreground leading-snug">{HELP[type].hint}</p>
-      {range && <p className="text-[10px] text-muted-foreground font-mono">range {fmtRange(range.min)} … {fmtRange(range.max)}</p>}
+      <p className="text-[10px] text-muted-foreground leading-snug">{HELP[type].hint}{type === "num" && " · suffixes: 500M, 2B"}</p>
+      {range && (
+        <p className="text-[10px] text-muted-foreground font-mono">
+          range {scale ? `${fmtCompact(range.min * scale)} … ${fmtCompact(range.max * scale)}` : `${fmtRange(range.min)} … ${fmtRange(range.max)}`}
+        </p>
+      )}
     </div>
   );
 }

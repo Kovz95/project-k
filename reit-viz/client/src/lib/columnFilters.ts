@@ -9,6 +9,9 @@
 //
 // Filter expressions by column type:
 //   num   ">5"  ">=5"  "<0.5"  "=0"  "1-3" / "1..3"  "5" (= ≥5)  "blank"  "!blank"
+//         Unit suffixes K / M / B / T work everywhere ("> 2B", "500M-2B"); a column whose
+//         raw values are in millions declares scale: 1e6 so "2B" means 2,000 of its units.
+//         "%" and "$" are ignored ("> 5%" = "> 5" — percent columns filter in the % shown).
 //   text  "office" (contains)  "office|retail" (OR)  "!office" (exclude)  "=O" (exact)  "blank" "!blank"
 //   date  ">2026-06-01"  "<=2026-09-30"  "2026-01-01..2026-03-31"  "last 30d"  "next 14d"  "blank" "!blank"
 //   bool  "yes" | "no"
@@ -26,6 +29,9 @@ export interface FilterColumn<T> {
   get: (row: T) => unknown;
   /** Human label for chips; defaults to the key. */
   label?: string;
+  /** num only: size of one raw unit in absolute terms, for K/M/B/T suffixes
+   *  (e.g. 1e6 when values are $ millions). Default 1. */
+  scale?: number;
 }
 export type ColumnFilterValue = string | string[];
 export type ColumnFilterState = Record<string, ColumnFilterValue>;
@@ -59,8 +65,16 @@ const isoOffset = (days: number) => {
   return d.toISOString().slice(0, 10);
 };
 
+const SUFFIX: Record<string, number> = { k: 1e3, m: 1e6, b: 1e9, bn: 1e9, t: 1e12 };
+/** "> 2B" → "> 2000" for scale 1e6; strips $ % and spaces between number and suffix. */
+export function normalizeNumericExpr(raw: string, scale = 1): string {
+  return raw
+    .replace(/[$%]/g, "")
+    .replace(/(\d+(?:\.\d+)?)\s*(bn|[kmbt])(?![a-z])/gi, (_, n, suf) => String((parseFloat(n) * SUFFIX[suf.toLowerCase()]) / scale));
+}
+
 /** Compile one filter expression into a predicate over a cell value (null = no-op). */
-export function compileFilter(type: ColumnType, value: ColumnFilterValue | undefined): ((v: unknown) => boolean) | null {
+export function compileFilter(type: ColumnType, value: ColumnFilterValue | undefined, scale = 1): ((v: unknown) => boolean) | null {
   if (!isActive(value)) return null;
   if (type === "cat") {
     const set = new Set(value as string[]);
@@ -77,7 +91,7 @@ export function compileFilter(type: ColumnType, value: ColumnFilterValue | undef
   }
 
   if (type === "num") {
-    const fn = parseNumericFilter(raw);
+    const fn = parseNumericFilter(normalizeNumericExpr(raw, scale));
     if (!fn) return null;
     return (v) => fn(typeof v === "number" ? v : v == null || v === "" ? null : Number(v));
   }
@@ -196,7 +210,7 @@ export function useColumnFilters<T>(columns: FilterColumn<T>[], opts: { persistK
     for (const [key, value] of Object.entries(filters)) {
       const col = byKey.get(key);
       if (!col) continue;
-      const test = compileFilter(col.type, value);
+      const test = compileFilter(col.type, value, col.scale ?? 1);
       if (test) out.push({ key, get: col.get, test });
     }
     return out;

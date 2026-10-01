@@ -30,6 +30,8 @@ import {
   SelectItem,
 } from "@/components/ui/select";
 import { Download, ChevronDown, ChevronRight, ArrowUpDown, ExternalLink } from "lucide-react";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 const METRIC_GROUPS_BASE: Record<string, string[]> = {
   Valuation: [
@@ -235,6 +237,18 @@ interface SummaryStats {
   total: number;
 }
 
+const VAL_COLUMNS: FilterColumn<ValuationRow>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "name", type: "text", label: "Name", get: (r) => r.name },
+  { key: "subindustry", type: "cat", label: "SubInd", get: (r) => r.subindustry || null },
+  { key: "current", type: "num", label: "Current", get: (r) => r.current },
+  { key: "mean5Y", type: "num", label: "Mean", get: (r) => r.mean5Y },
+  { key: "std5Y", type: "num", label: "Std", get: (r) => r.std5Y },
+  { key: "zScore", type: "num", label: "Z-Score", get: (r) => r.zScore },
+  { key: "histPctile", type: "num", label: "Pctile", get: (r) => r.histPctile },
+  { key: "premium", type: "num", label: "Prem/Disc %", get: (r) => r.premium },
+];
+
 export default function Valuation() {
   const { universeTickers } = useUniverse();
   const basketScope = useBasketScope("reit-viz:basket-scope:valuation");
@@ -249,6 +263,7 @@ export default function Valuation() {
   const [groupByLevel, setGroupByLevel] = useState("none");
   const [zBand, setZBand] = useState<ZBand>({ zMin: null, zMax: null });
   const zBandOn = zBand.zMin !== null || zBand.zMax !== null;
+  const cf = useColumnFilters(VAL_COLUMNS, { persistKey: "valuation" });
 
   const getState = useCallback(
     () => ({
@@ -260,8 +275,9 @@ export default function Valuation() {
       manualTickers: [...manualTickers],
       groupByLevel,
       zBand,
+      colFilters: cf.filters,
     }),
-    [metric, lookback, sortCol, sortDir, classFilters, manualTickers, groupByLevel, zBand]
+    [metric, lookback, sortCol, sortDir, classFilters, manualTickers, groupByLevel, zBand, cf.filters]
   );
 
   const restoreState = useCallback((saved: any) => {
@@ -280,6 +296,7 @@ export default function Valuation() {
       const num = (v: any) => (typeof v === "number" && Number.isFinite(v) ? v : null);
       setZBand({ zMin: num(saved.zBand.zMin), zMax: num(saved.zBand.zMax) });
     }
+    if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
   }, []);
 
   usePageState("valuation", getState, restoreState);
@@ -387,10 +404,14 @@ export default function Valuation() {
     return rows;
   }, [enrichedRows, sortCol, sortDir, search, classFilters, manualTickers, universeTickers, basketScope.members, geo.filterByGeo]);
 
-  const filteredRows = useMemo<ValuationRow[]>(
+  // baseRows = in-scope rows after the z band (feeds the column-filter popovers);
+  // column filters on top. Sort already happened in scopedRows; grouping, the
+  // table and CSV all use filteredRows.
+  const baseRows = useMemo<ValuationRow[]>(
     () => (zBandOn ? scopedRows.filter((r) => inZBand(r.zScore, zBand)) : scopedRows),
     [scopedRows, zBand, zBandOn],
   );
+  const filteredRows = useMemo<ValuationRow[]>(() => cf.apply(baseRows), [cf.apply, baseRows]);
 
   const groupedRows = useMemo<[string, ValuationRow[]][] | null>(() => {
     if (groupByLevel === "none") return null;
@@ -452,6 +473,8 @@ export default function Valuation() {
     URL.revokeObjectURL(url);
   };
 
+  // Intentionally on scopedRows (pre-band, pre-column-filter): the chips
+  // describe the whole in-scope universe and double as band shortcuts.
   const summaryStats = useMemo<SummaryStats | null>(() => {
     const valid = scopedRows.filter((r) => r.zScore !== null);
     if (valid.length === 0) return null;
@@ -465,16 +488,21 @@ export default function Valuation() {
     return { cheapCount, fairCount, richCount, medianZ, avgZ, total: valid.length };
   }, [scopedRows]);
 
+  // Plain render function (called, not mounted as <SortHeader/>) so the
+  // column-filter popover isn't remounted/closed on every page re-render.
   const SortHeader = ({ col, label, className = "" }: { col: string; label: string; className?: string }) => (
-    <th className={`px-2 py-1.5 text-muted-foreground font-medium ${className}`}>
-      <button
-        className="inline-flex items-center gap-0.5 hover:text-foreground"
-        onClick={() => handleSort(col)}
-        data-testid={`sort-${col}`}
-      >
-        {label}
-        <ArrowUpDown className="w-2.5 h-2.5" />
-      </button>
+    <th key={col} className={`px-2 py-1.5 text-muted-foreground font-medium ${className}`}>
+      <span className={`inline-flex items-center gap-1 ${className.includes("text-right") ? "flex-row-reverse" : ""}`}>
+        <button
+          className="inline-flex items-center gap-0.5 hover:text-foreground"
+          onClick={() => handleSort(col)}
+          data-testid={`sort-${col}`}
+        >
+          {label}
+          <ArrowUpDown className="w-2.5 h-2.5" />
+        </button>
+        <ColumnFilterButton cf={cf} columnKey={col} rows={baseRows} />
+      </span>
     </th>
   );
 
@@ -754,11 +782,13 @@ export default function Valuation() {
           />
           {zBandOn && (
             <span className="text-[10px] text-primary font-mono" data-testid="val-zband-summary">
-              {zBandLabel(zBand)}: {filteredRows.length} of {scopedRows.length}
+              {zBandLabel(zBand)}: {baseRows.length} of {scopedRows.length}
             </span>
           )}
         </div>
       </div>
+
+      <ColumnFilterBar cf={cf} shown={filteredRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border/50" />
 
       {/* Table */}
       <div className="flex-1 overflow-auto">
@@ -771,15 +801,15 @@ export default function Valuation() {
             <thead className="sticky top-0 bg-card z-10">
               <tr className="border-b border-border">
                 <th className="text-center px-2 py-1.5 w-8 text-muted-foreground font-medium">#</th>
-                <SortHeader col="ticker" label="Ticker" className="text-left w-14" />
-                <SortHeader col="name" label="Name" className="text-left max-w-[140px]" />
-                <SortHeader col="subindustry" label="SubInd" className="text-left w-28" />
-                <SortHeader col="current" label="Current" className="text-right" />
-                <SortHeader col="mean5Y" label="Mean" className="text-right" />
-                <SortHeader col="std5Y" label="Std" className="text-right" />
-                <SortHeader col="zScore" label="Z-Score" className="text-right" />
-                <SortHeader col="histPctile" label="Pctile" className="text-right" />
-                <SortHeader col="premium" label="Prem/Disc" className="text-right" />
+                {SortHeader({ col: "ticker", label: "Ticker", className: "text-left w-14" })}
+                {SortHeader({ col: "name", label: "Name", className: "text-left max-w-[140px]" })}
+                {SortHeader({ col: "subindustry", label: "SubInd", className: "text-left w-28" })}
+                {SortHeader({ col: "current", label: "Current", className: "text-right" })}
+                {SortHeader({ col: "mean5Y", label: "Mean", className: "text-right" })}
+                {SortHeader({ col: "std5Y", label: "Std", className: "text-right" })}
+                {SortHeader({ col: "zScore", label: "Z-Score", className: "text-right" })}
+                {SortHeader({ col: "histPctile", label: "Pctile", className: "text-right" })}
+                {SortHeader({ col: "premium", label: "Prem/Disc", className: "text-right" })}
                 <th className="text-center px-2 py-1.5 text-muted-foreground font-medium w-[130px]">
                   Trail
                 </th>

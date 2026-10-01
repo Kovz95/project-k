@@ -10,6 +10,8 @@ import { navigateToPairs } from "@/lib/navigateToPairs";
 import { marketOf } from "@/lib/tickerMarket";
 import { apiRequest } from "@/lib/queryClient";
 import { PagePresets } from "@/components/PagePresets";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import ClassificationFilters, {
   emptyClassFilters,
   applyClassFilters,
@@ -292,6 +294,26 @@ export default function Heatmap() {
   const [matrixPair, setMatrixPair] = useState<{ a: string; b: string } | null>(null);
   const [matrixIndicators, setMatrixIndicators] = useState<Record<string, ActiveIndicators>>({});
 
+  // Per-column filters (metrics table). Keys = sort keys; `get` mirrors the sort
+  // comparator's value, so metric filters follow displayMode (raw / z / pctile) + as-of.
+  const filterColumns = useMemo((): FilterColumn<HeatmapRow>[] => [
+    { key: "ticker", type: "text", label: "Ticker", get: r => r.ticker },
+    { key: "name", type: "text", label: "Name", get: r => r.name ?? "" },
+    {
+      key: "group", type: "cat",
+      label: groupBy !== "none" ? GROUP_LEVELS.find(g => g.value === groupBy)?.label || "Group" : "Subindustry",
+      get: r => (groupBy === "none" ? r.subindustry : (r as any)[groupBy]) ?? "",
+    },
+    { key: "conviction", type: "num", label: "Conv", get: r => r.conviction },
+    ...COLUMNS.map((col): FilterColumn<HeatmapRow> => ({
+      key: col.key, type: "num", label: col.short,
+      get: r => displayMode === "zscore" ? r.zScores[col.key]
+        : displayMode === "percentile" ? r.percentiles[col.key]
+        : (asOfOffset > 0 ? r.effValues[col.key] : r.values[col.metric]),
+    })),
+  ], [groupBy, displayMode, asOfOffset]);
+  const cf = useColumnFilters(filterColumns, { persistKey: "heatmap" });
+
   const serializeHeatmap = useCallback(() => ({
     viewMode,
     sortCol,
@@ -303,7 +325,8 @@ export default function Heatmap() {
     manualTickers: [...manualTickers],
     trailingDays, peerScope, minZ, asOfOffset,
     matrixIndicators,
-  }), [viewMode, sortCol, sortDir, reference, displayMode, groupBy, classFilters, manualTickers, trailingDays, peerScope, minZ, asOfOffset, matrixIndicators]);
+    colFilters: cf.filters,
+  }), [viewMode, sortCol, sortDir, reference, displayMode, groupBy, classFilters, manualTickers, trailingDays, peerScope, minZ, asOfOffset, matrixIndicators, cf.filters]);
 
   const restoreHeatmap = useCallback((state: any) => {
     // Whitelist: the render branches are "matrix" and "metrics", so an unknown value
@@ -326,7 +349,8 @@ export default function Heatmap() {
     if (typeof state.minZ === "number") setMinZ(state.minZ);
     if (typeof state.asOfOffset === "number") setAsOfOffset(state.asOfOffset);
     if (state.matrixIndicators !== undefined) setMatrixIndicators(state.matrixIndicators);
-  }, []);
+    if (state.colFilters !== undefined) cf.setAll(state.colFilters);
+  }, [cf.setAll]);
 
   useWorkspaceTab("heatmap", serializeHeatmap, restoreHeatmap);
 
@@ -476,8 +500,8 @@ export default function Heatmap() {
 
   const geo = useGeoFilter(enrichedRows, "heatmap-geo");
 
-  // Filter
-  const filtered = useMemo(() => {
+  // Filter — page-level filters (baseRows), then per-column filters on top (filtered).
+  const baseRows = useMemo(() => {
     let base = enrichedRows;
     if (universeTickers) base = base.filter(r => universeTickers.has(r.ticker));
     if (basketScope.members) base = base.filter(r => basketScope.inScope(r.ticker));
@@ -486,6 +510,7 @@ export default function Heatmap() {
     if (minZ > 0) out = out.filter(r => r.maxAbsZ >= minZ);
     return out;
   }, [enrichedRows, classFilters, search, manualTickers, universeTickers, basketScope.members, geo.filterByGeo, minZ]);
+  const filtered = useMemo(() => cf.apply(baseRows), [cf.apply, baseRows]);
 
   // Sort
   const sorted = useMemo(() => {
@@ -556,17 +581,17 @@ export default function Heatmap() {
   const matrixTickers = useMemo(() => {
     const colDef = COLUMNS.find(c => c.key === sortCol);
     const base = colDef
-      ? [...filtered].sort((a, b) => {
+      ? [...baseRows].sort((a, b) => {
           const miss = sortDir === "asc" ? Infinity : -Infinity;
           const va = a.values[colDef.metric] ?? miss;
           const vb = b.values[colDef.metric] ?? miss;
           return sortDir === "asc" ? va - vb : vb - va;
         })
-      : filtered;
+      : baseRows;
     const g = groupByLevel(base, groupBy);
     const rows = g ? [...g.values()].flat() : base;
     return rows.slice(0, MATRIX_CAP).map(r => r.ticker);
-  }, [filtered, sortCol, sortDir, groupBy]);
+  }, [baseRows, sortCol, sortDir, groupBy]);
   const matrixTickerKey = matrixTickers.join(",");
 
   // Fetch per-ticker close series (bounded concurrency); only in matrix mode
@@ -1324,6 +1349,9 @@ export default function Heatmap() {
 
       {/* Table */}
       {viewMode === "metrics" && (
+        <ColumnFilterBar cf={cf} shown={filtered.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border bg-card/60" />
+      )}
+      {viewMode === "metrics" && (
       <div className="flex-1 overflow-auto">
         {loadingSnapshot ? (
           <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
@@ -1335,15 +1363,15 @@ export default function Heatmap() {
               <tr>
                 <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground sticky left-0 bg-card z-30 w-[60px] cursor-pointer hover:text-foreground select-none"
                   onClick={() => toggleSort("ticker")} data-testid="heatmap-sort-ticker">
-                  <span className="inline-flex items-center gap-1">Ticker<SortIcon colKey="ticker" /></span>
+                  <span className="inline-flex items-center gap-1">Ticker<SortIcon colKey="ticker" /><ColumnFilterButton cf={cf} columnKey="ticker" rows={baseRows} /></span>
                 </th>
                 <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground sticky left-[60px] bg-card z-30 w-[140px] cursor-pointer hover:text-foreground select-none"
                   onClick={() => toggleSort("name")} data-testid="heatmap-sort-name">
-                  <span className="inline-flex items-center gap-1">Name<SortIcon colKey="name" /></span>
+                  <span className="inline-flex items-center gap-1">Name<SortIcon colKey="name" /><ColumnFilterButton cf={cf} columnKey="name" rows={baseRows} /></span>
                 </th>
                 <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground sticky left-[200px] bg-card z-30 w-[100px] cursor-pointer hover:text-foreground select-none"
                   onClick={() => toggleSort("group")} data-testid="heatmap-sort-group">
-                  <span className="inline-flex items-center gap-1">{groupBy !== "none" ? GROUP_LEVELS.find(g => g.value === groupBy)?.label || "Group" : "Subindustry"}<SortIcon colKey="group" /></span>
+                  <span className="inline-flex items-center gap-1">{groupBy !== "none" ? GROUP_LEVELS.find(g => g.value === groupBy)?.label || "Group" : "Subindustry"}<SortIcon colKey="group" /><ColumnFilterButton cf={cf} columnKey="group" rows={baseRows} /></span>
                 </th>
                 <th
                   className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none whitespace-nowrap sticky left-[300px] bg-card z-30 border-r border-border/40"
@@ -1351,7 +1379,7 @@ export default function Heatmap() {
                   title="Conviction — mean cheap-z across valuation metrics (cheap on everything)"
                   data-testid="heatmap-sort-conviction"
                 >
-                  <div className="flex items-center justify-end gap-1">Conv<SortIcon colKey="conviction" /></div>
+                  <div className="flex items-center justify-end gap-1">Conv<SortIcon colKey="conviction" /><ColumnFilterButton cf={cf} columnKey="conviction" rows={baseRows} /></div>
                 </th>
                 {COLUMNS.map(col => (
                   <th
@@ -1364,6 +1392,7 @@ export default function Heatmap() {
                     <div className="flex items-center justify-end gap-1">
                       {col.short}
                       <SortIcon colKey={col.key} />
+                      <ColumnFilterButton cf={cf} columnKey={col.key} rows={baseRows} />
                     </div>
                   </th>
                 ))}

@@ -48,8 +48,11 @@ const LABELS: Record<string, string> = {
   price: "Px", marketCapMM: "Mkt Cap", salesMM: "Sales", adv: "ADV (sh)", dollarVolMM: "$ ADV", peFy2: "P/E Fy2",
   nextEarnings: "Next Earn", earnDays: "Days",
 };
+// Mkt Cap / Sales / $ ADV are stored in $ millions (shown as …M / …B) → scale 1e6
+// so "> 2B" / "500M-2B" filter in the units on screen.
+const MM_COLS = new Set(["marketCapMM", "salesMM", "dollarVolMM"]);
 const guCol = (key: string, type: FilterColumn<GlobalRecord>["type"]): FilterColumn<GlobalRecord> =>
-  ({ key, type, label: LABELS[key], get: (r) => r[key] });
+  ({ key, type, label: LABELS[key], get: (r) => r[key], ...(MM_COLS.has(key) ? { scale: 1e6 } : {}) });
 const GU_COLUMNS: FilterColumn<GlobalRecord>[] = [
   guCol("ticker", "text"), guCol("name", "text"),
   ...CAT.map((k) => guCol(k, "cat")), ...NUM.map((k) => guCol(k, "num")),

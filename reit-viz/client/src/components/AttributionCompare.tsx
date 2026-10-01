@@ -22,6 +22,8 @@ import { X, RefreshCw, Users, Grid as GridIcon, Rows3, ScatterChart as ScatterIc
 import { Button } from "@/components/ui/button";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { useGridColor } from "@/lib/gridPref";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import {
   getStartIndex, loadBasisAlignedAny, buildCumulativePath, buildRollingPath, computeAttributionRow,
   resampleAlignedWeekly, getBasisDef,
@@ -705,13 +707,29 @@ function ScatterView({ entries, windowDays, onOpenSingle }: {
 
 type ValSortKey = "name" | "now" | "mean" | "z" | "pct" | "mult" | "start";
 
+// Column filters (raw values, same lookups as the sort; only rows with a multiple context are shown).
+const VAL_COLUMNS: FilterColumn<CompareEntry>[] = [
+  { key: "name", type: "text", label: "Symbol", get: (e) => e.name },
+  { key: "multiple", type: "cat", label: "Multiple", get: (e) => e.val?.name ?? null },
+  { key: "now", type: "num", label: "Now", get: (e) => e.val?.now ?? null },
+  { key: "mean", type: "num", label: "5Y avg", get: (e) => e.val?.mean ?? null },
+  { key: "z", type: "num", label: "z", get: (e) => e.val?.z ?? null },
+  { key: "pct", type: "num", label: "Pctile", get: (e) => e.val?.pct ?? null },
+  // % change in the multiple since the window start (cell shows "12.3x → 14.0x").
+  { key: "start", type: "num", label: "Since start Δ %", get: (e) => (e.val ? (e.val.now / e.val.atStart - 1) * 100 : null) },
+  { key: "mult", type: "num", label: "Mult Δ %", get: (e) => e.row?.multiplePct ?? null },
+  { key: "read", type: "cat", label: "Read", get: (e) => (e.val ? richCheap(e.val.z).label : null) },
+];
+
 function ValuationView({ entries, windowDays, onOpenSingle }: {
   entries: CompareEntry[]; windowDays: number; onOpenSingle: (sym: string) => void;
 }) {
   const [sort, setSort] = useState<{ key: ValSortKey; dir: 1 | -1 }>({ key: "z", dir: -1 });
   const [hover, setHover] = useState<string | null>(null);
+  const cf = useColumnFilters(VAL_COLUMNS, { persistKey: "attribution-compare" });
+  const baseRows = useMemo(() => entries.filter((e) => e.val), [entries]);
   const rows = useMemo(() => {
-    const withVal = entries.filter((e) => e.val);
+    const withVal = cf.apply(baseRows);
     const get = (e: CompareEntry): number | string => {
       const v = e.val!;
       switch (sort.key) {
@@ -728,12 +746,12 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
       const va = get(a), vb = get(b);
       return typeof va === "string" ? sort.dir * va.localeCompare(vb as string) : sort.dir * ((va as number) - (vb as number));
     });
-  }, [entries, sort]);
-  const missing = entries.length - rows.length;
+  }, [baseRows, cf.apply, sort]);
+  const missing = entries.length - baseRows.length;
   const winLabel = windowDays === 0 ? "YTD" : `${windowDays}d`;
   const th = (key: ValSortKey, label: string, cls = "text-right", title?: string) => (
     <th className={`${cls} pr-3 font-normal cursor-pointer select-none hover:text-foreground`} title={title} onClick={() => setSort((s) => ({ key, dir: s.key === key ? (-s.dir as 1 | -1) : key === "name" ? 1 : -1 }))} data-testid={`compare-val-sort-${key}`}>
-      {label}{sort.key === key ? (sort.dir === 1 ? " ↑" : " ↓") : ""}
+      <span className="inline-flex items-center gap-1">{label}{sort.key === key ? (sort.dir === 1 ? " ↑" : " ↓") : ""}<ColumnFilterButton cf={cf} columnKey={key} rows={baseRows} /></span>
     </th>
   );
   // scatter geometry
@@ -746,11 +764,12 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
   return (
     <div className="space-y-3" data-testid="compare-valuation">
       <div className="overflow-x-auto">
+        <ColumnFilterBar cf={cf} shown={rows.length} total={baseRows.length} className="mb-1" />
         <table className="text-[11px] border-collapse" data-testid="compare-val-table">
           <thead>
             <tr className="text-[9px] uppercase text-muted-foreground">
               {th("name", "Symbol", "text-left")}
-              <th className="text-left pr-3 font-normal">Multiple</th>
+              <th className="text-left pr-3 font-normal"><span className="inline-flex items-center gap-1">Multiple<ColumnFilterButton cf={cf} columnKey="multiple" rows={baseRows} /></span></th>
               {th("now", "Now")}
               {th("mean", "5Y avg")}
               {th("z", "z", "text-right", "Standard deviations from its own 5Y average")}
@@ -758,7 +777,7 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
               <th className="text-left pr-3 font-normal">5Y range</th>
               {th("start", `Since ${winLabel}`, "text-right", "Multiple at the window start → now")}
               {th("mult", `Mult Δ ${winLabel}`, "text-right", "Multiple contribution to the price move over the window (ln %)")}
-              <th className="text-left font-normal">Read</th>
+              <th className="text-left font-normal"><span className="inline-flex items-center gap-1">Read<ColumnFilterButton cf={cf} columnKey="read" rows={baseRows} /></span></th>
             </tr>
           </thead>
           <tbody>

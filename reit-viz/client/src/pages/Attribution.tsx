@@ -29,6 +29,8 @@ import { useGridColor } from "@/lib/gridPref";
 import ClassificationFilters, { emptyClassFilters, applyClassFilters, serializeClassFilters, deserializeClassFilters } from "@/components/ClassificationFilters";
 import { PagePresets } from "@/components/PagePresets";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
+import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import AttributionCompare from "@/components/AttributionCompare";
 import {
   multipleContext, multipleName, richCheap, ordinal, fmtX, lookbackLabel, ValuationStrip,
@@ -1194,6 +1196,25 @@ const windowLabel = (d: number) => WINDOW_OPTIONS.find(o => o.days === d)?.label
 
 type RunResult = { loading: boolean; resolvedBasis: BasisFamily; view: ReturnType<typeof deriveAttributionView> };
 
+/** One row of the Runs comparison table (raw values for the column filters). */
+interface RunTableRow {
+  id: string; run: string; symbol: string; basis: string; window: string; period: string;
+  total: number | null; mult: number | null; est: number | null; multShare: number | null;
+  multNow: number | null; pct5Y: number | null; ctx: MultipleContext | null;
+}
+// multShare is stored 0–1 but shown as a % → filter in the % shown.
+const runNum = (key: "total" | "mult" | "est" | "multShare" | "multNow" | "pct5Y", label: string): FilterColumn<RunTableRow> =>
+  ({ key, type: "num", label, get: (r) => (key === "multShare" && r[key] != null ? (r[key] as number) * 100 : r[key]) });
+const RUN_TABLE_COLUMNS: FilterColumn<RunTableRow>[] = [
+  { key: "run", type: "cat", label: "Run", get: (r) => r.run },
+  { key: "symbol", type: "text", label: "Symbol", get: (r) => r.symbol },
+  { key: "basis", type: "cat", label: "Basis", get: (r) => r.basis },
+  { key: "window", type: "cat", label: "Window", get: (r) => r.window },
+  { key: "period", type: "text", label: "Period", get: (r) => r.period },
+  runNum("total", "Total %"), runNum("mult", "Multiple %"), runNum("est", "Estimates %"),
+  runNum("multShare", "Mult. share (0–1)"), runNum("multNow", "Multiple now"), runNum("pct5Y", "vs 5Y pctile"),
+];
+
 function useRun(cfg: AttrRunConfig, resolveBasket: (id: string) => any): RunResult {
   const [aligned, setAligned] = useState<AlignedData | null>(null);
   const [resolvedBasis, setResolvedBasis] = useState<BasisFamily>("FFO");
@@ -1310,10 +1331,10 @@ function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, ca
   );
 }
 
-function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket, showAxisLabels, onOpenSingle, newRunFromPage, fit, nameOf }: {
+function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket, showAxisLabels, onOpenSingle, newRunFromPage, fit, nameOf, cf }: {
   runs: AttrRunConfig[]; setRuns: (r: AttrRunConfig[]) => void; tickerOptions: TickerOption[]; displaySymbol: (s: string) => string;
   resolveBasket: (id: string) => any; showAxisLabels: boolean; onOpenSingle: (c: AttrRunConfig) => void; newRunFromPage: () => AttrRunConfig;
-  fit: boolean; nameOf: (sym: string) => string | undefined;
+  fit: boolean; nameOf: (sym: string) => string | undefined; cf: ColumnFilters<RunTableRow>;
 }) {
   // The comparison table is sticky; column headers pin right under it.
   const tableRef = useRef<HTMLDivElement>(null);
@@ -1331,6 +1352,27 @@ function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket,
   const add = (from?: AttrRunConfig) => { if (runs.length < MAX_RUNS) setRuns([...runs, { ...(from ?? newRunFromPage()), id: newRunId() }]); };
   // What differs between runs → bold in the table, so the comparison reads at a glance.
   const differs = (k: keyof AttrRunConfig) => new Set(runs.map(r => String(r[k]))).size > 1;
+  // Table rows with raw values (column filters); the chart grid below is never filtered.
+  const runRows = useMemo<RunTableRow[]>(() => runs.map((r, i) => {
+    const res = results[r.id];
+    const s = res?.view.summary;
+    const ctx = res ? multipleContext(res.view.alignedView, res.view.start, r.freq, multipleName(getBasisDef(res.resolvedBasis, r.basisPeriod).label, r.basisPeriod)) : null;
+    return {
+      id: r.id, run: RUN_LETTERS[i], symbol: displaySymbol(r.ticker) || "",
+      basis: res ? getBasisDef(res.resolvedBasis, r.basisPeriod).label : `${r.basisMode} ${r.basisPeriod}`,
+      window: `${windowLabel(r.windowDays)}${r.freq !== "daily" ? ` · ${r.freq}` : ""}`,
+      period: s ? `${s.startDate} → ${s.endDate}` : "",
+      total: s ? s.totalSimple : null, mult: s ? s.mult : null, est: s ? s.est : null, multShare: s ? s.multShare : null,
+      multNow: ctx ? ctx.now : null, pct5Y: ctx ? ctx.pct : null, ctx,
+    };
+  }), [runs, results, displaySymbol]);
+  const shownRunRows = useMemo(() => cf.apply(runRows), [cf.apply, runRows]);
+  const shownRunById = useMemo(() => new Map(shownRunRows.map(x => [x.id, x])), [shownRunRows]);
+  const runHead = (label: string, key: string, right = false, title?: string) => (
+    <th className={`${right ? "text-right" : "text-left"} ${key === "pct5Y" ? "" : "pr-3"} font-normal`} title={title}>
+      <span className="inline-flex items-center gap-1">{label}<ColumnFilterButton cf={cf} columnKey={key} rows={runRows} /></span>
+    </th>
+  );
   // Adding/removing a column resizes the others; their view preservers keep
   // the old bar spacing, so a 1Y run would show only its last few months.
   // Refit every chart once the grid has re-laid out.
@@ -1341,24 +1383,28 @@ function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket,
   return (
     <div className={`flex flex-col ${fit ? "h-full min-h-0" : ""}`} data-testid="attr-runs">
       <div ref={tableRef} className="sticky top-0 z-20 shrink-0 px-3 py-2 border-b border-border bg-background flex items-start gap-3 flex-wrap" data-testid="attr-runs-top">
+        <div className="flex flex-col gap-1">
+        <ColumnFilterBar cf={cf} shown={shownRunRows.length} total={runRows.length} />
         <table className="text-[11px] border-collapse" data-testid="attr-runs-table">
           <thead>
             <tr className="text-[9px] uppercase text-muted-foreground">
-              <th className="text-left pr-3 font-normal">Run</th>
-              <th className="text-left pr-3 font-normal">Symbol</th>
-              <th className="text-left pr-3 font-normal">Basis</th>
-              <th className="text-left pr-3 font-normal">Window</th>
-              <th className="text-left pr-3 font-normal">Period</th>
-              <th className="text-right pr-3 font-normal">Total</th>
-              <th className="text-right pr-3 font-normal">Multiple</th>
-              <th className="text-right pr-3 font-normal">Estimates</th>
-              <th className="text-right pr-3 font-normal">Mult. share</th>
-              <th className="text-right pr-3 font-normal" title="Current multiple">Multiple now</th>
-              <th className="text-right font-normal" title="Percentile of the current multiple within its trailing 5Y (or available) history">vs 5Y</th>
+              {runHead("Run", "run")}
+              {runHead("Symbol", "symbol")}
+              {runHead("Basis", "basis")}
+              {runHead("Window", "window")}
+              {runHead("Period", "period")}
+              {runHead("Total", "total", true)}
+              {runHead("Multiple", "mult", true)}
+              {runHead("Estimates", "est", true)}
+              {runHead("Mult. share", "multShare", true)}
+              {runHead("Multiple now", "multNow", true, "Current multiple")}
+              {runHead("vs 5Y", "pct5Y", true, "Percentile of the current multiple within its trailing 5Y (or available) history")}
             </tr>
           </thead>
           <tbody>
             {runs.map((r, i) => {
+              const shown = shownRunById.get(r.id);
+              if (!shown) return null;
               const res = results[r.id];
               const s = res?.view.summary;
               const basisTxt = res ? getBasisDef(res.resolvedBasis, r.basisPeriod).label : `${r.basisMode} ${r.basisPeriod}`;
@@ -1374,7 +1420,7 @@ function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket,
                   <td className={`pr-3 text-right ${s ? colorForValue(s.est) : ""}`}>{s ? fmtPct(s.est) : "—"}</td>
                   <td className="pr-3 text-right">{s ? fmtShare(s.multShare) : "—"}</td>
                   {(() => {
-                    const c = res ? multipleContext(res.view.alignedView, res.view.start, r.freq, multipleName(getBasisDef(res.resolvedBasis, r.basisPeriod).label, r.basisPeriod)) : null;
+                    const c = shown.ctx;
                     const rc = c ? richCheap(c.z) : null;
                     return (
                       <>
@@ -1388,6 +1434,7 @@ function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket,
             })}
           </tbody>
         </table>
+        </div>
         <span className="flex-1" />
         <div className="flex flex-col items-end gap-1">
           <Button size="sm" variant="outline" className="h-7 px-2 text-[10px]" disabled={runs.length >= MAX_RUNS} onClick={() => add()} data-testid="attr-runs-add" title="Add a column (starts from the Single Ticker settings)">
@@ -1435,9 +1482,23 @@ interface TablePanelProps {
   loadingTable: boolean;
   tableProgress: { done: number; total: number } | null;
   windowDays: number;
+  /** Column filters + the unfiltered (page-level) rows they draw value lists from. */
+  cf: ColumnFilters<AttributionRow>;
+  baseRows: AttributionRow[];
 }
 
-function TablePanel({ rows, sortKey, sortDir, handleSort, loadingTable, tableProgress, windowDays }: TablePanelProps) {
+const ATTR_TABLE_COLUMNS: FilterColumn<AttributionRow>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "basis", type: "cat", label: "Basis", get: (r) => r.basis },
+  { key: "totalPct", type: "num", label: "Total %", get: (r) => r.totalPct },
+  { key: "multiplePct", type: "num", label: "Multiple %", get: (r) => r.multiplePct },
+  { key: "estimatePct", type: "num", label: "Estimate %", get: (r) => r.estimatePct },
+  // Stored 0–1, shown as a % → filter in the % shown.
+  { key: "multipleShare", type: "num", label: "Multiple Share %", get: (r) => (r.multipleShare == null ? null : r.multipleShare * 100) },
+  { key: "direction", type: "cat", label: "Direction", get: (r) => (r.sameDirection ? "aligned" : "offsetting") },
+];
+
+function TablePanel({ rows, sortKey, sortDir, handleSort, loadingTable, tableProgress, windowDays, cf, baseRows }: TablePanelProps) {
   const windowLabel = windowDays === 0 ? "YTD" : (WINDOW_OPTIONS.find(o => o.days === windowDays)?.label ?? `${windowDays}d`);
 
   function SortableHeader({ k, label, align = "right" }: { k: string; label: string; align?: "left" | "right" }) {
@@ -1446,6 +1507,7 @@ function TablePanel({ rows, sortKey, sortDir, handleSort, loadingTable, tablePro
         <div className={`flex items-center gap-1 ${align === "right" ? "justify-end" : ""}`}>
           <span>{label}</span>
           {sortKey === k ? (sortDir === "asc" ? <SortAsc className="w-2.5 h-2.5" /> : <SortDesc className="w-2.5 h-2.5" />) : <ArrowUpDown className="w-2.5 h-2.5 opacity-30" />}
+          <ColumnFilterButton cf={cf} columnKey={k} rows={baseRows} />
         </div>
       </th>
     );
@@ -1457,21 +1519,23 @@ function TablePanel({ rows, sortKey, sortDir, handleSort, loadingTable, tablePro
         <div className="flex items-center gap-2 mb-2 text-[10px] text-muted-foreground">
           <RefreshCw className="w-3 h-3 animate-spin" />Computing {tableProgress.done} / {tableProgress.total}…
         </div>
-      ) : rows.length === 0 ? (
+      ) : baseRows.length === 0 ? (
         <div className="text-[11px] text-muted-foreground">
           Click "Run on N" above to compute the attribution table for the active universe over the {windowLabel} window. Each row decomposes the ticker's total log-return into multiple-expansion vs estimate-revision contributions.
         </div>
       ) : (
+        <>
+        <ColumnFilterBar cf={cf} shown={rows.length} total={baseRows.length} className="mb-1.5" />
         <table className="w-full border-collapse text-[10px]">
           <thead className="bg-muted/30 border-b border-border sticky top-0">
             <tr>
-              <SortableHeader k="ticker" label="Ticker" align="left" />
-              <SortableHeader k="basis" label="Basis" align="left" />
-              <SortableHeader k="totalPct" label={`Total % (${windowLabel})`} />
-              <SortableHeader k="multiplePct" label="Multiple %" />
-              <SortableHeader k="estimatePct" label="Estimate %" />
-              <SortableHeader k="multipleShare" label="Multiple Share" />
-              <SortableHeader k="direction" label="Direction" align="left" />
+              {SortableHeader({ k: "ticker", label: "Ticker", align: "left" })}
+              {SortableHeader({ k: "basis", label: "Basis", align: "left" })}
+              {SortableHeader({ k: "totalPct", label: `Total % (${windowLabel})` })}
+              {SortableHeader({ k: "multiplePct", label: "Multiple %" })}
+              {SortableHeader({ k: "estimatePct", label: "Estimate %" })}
+              {SortableHeader({ k: "multipleShare", label: "Multiple Share" })}
+              {SortableHeader({ k: "direction", label: "Direction", align: "left" })}
               <th className="px-2 py-1.5 text-left w-[200px]">Composition</th>
             </tr>
           </thead>
@@ -1496,6 +1560,7 @@ function TablePanel({ rows, sortKey, sortDir, handleSort, loadingTable, tablePro
             ))}
           </tbody>
         </table>
+        </>
       )}
     </div>
   );
@@ -1535,6 +1600,9 @@ export default function Attribution() {
   const [activeTicker, setActiveTicker] = useState("");
   const [sortKey, setSortKey] = useState("multipleShare");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  // Per-column filters: universe/basket table + the Runs comparison table.
+  const cf = useColumnFilters(ATTR_TABLE_COLUMNS, { persistKey: "attribution" });
+  const cfRuns = useColumnFilters(RUN_TABLE_COLUMNS, { persistKey: "attribution-runs" });
   // Earnings-date vertical lines on the single-ticker charts (Charts-tab style)
   const [showEarnings, setShowEarnings] = useState(false);
   const [earningsDates, setEarningsDates] = useState<string[]>([]);
@@ -1599,8 +1667,10 @@ export default function Attribution() {
     manualTickers: [...manualTickers],
     geo: { nations: [...geo.state.nations], exchanges: [...geo.state.exchanges] },
     indicatorsMap, showIndicators,
+    colFilters: cf.filters, runsColFilters: cfRuns.filters,
   }), [mode, basisMode, basisPeriod, windowDays, rollingDays, attrFreq, activeTicker, basketId,
-    sortKey, sortDir, showEarnings, runs, classFilters, clfSearch, manualTickers, geo.state, indicatorsMap, showIndicators]);
+    sortKey, sortDir, showEarnings, runs, classFilters, clfSearch, manualTickers, geo.state, indicatorsMap, showIndicators,
+    cf.filters, cfRuns.filters]);
 
   const applyState = useCallback((c: any) => {
     if (c?.mode === "single" || c?.mode === "compare" || c?.mode === "runs" || c?.mode === "basket" || c?.mode === "table") setModeRaw(c.mode);
@@ -1624,8 +1694,10 @@ export default function Attribution() {
     }
     if (c?.indicatorsMap && typeof c.indicatorsMap === "object") setIndicatorsMap(c.indicatorsMap);
     if (typeof c?.showIndicators === "boolean") setShowIndicators(c.showIndicators);
+    if (c?.colFilters !== undefined) cf.setAll(c.colFilters);
+    if (c?.runsColFilters !== undefined) cfRuns.setAll(c.runsColFilters);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [geo.setNations, geo.setExchanges]);
+  }, [geo.setNations, geo.setExchanges, cf.setAll, cfRuns.setAll]);
 
   useWorkspaceTab("attribution", captureState, applyState);
 
@@ -1730,19 +1802,21 @@ export default function Attribution() {
   }, [mode, activeBasket, runTable]);
 
   // Equal-weight aggregate across the computed rows (basket summary strip).
+  // Column filters on top of the computed rows (tableRows = baseRows).
+  const filteredTableRows = useMemo(() => cf.apply(tableRows), [cf.apply, tableRows]);
   const aggregate = useMemo(() => {
-    if (!tableRows.length) return null;
-    const mean = (f: (r: AttributionRow) => number) => tableRows.reduce((s, r) => s + f(r), 0) / tableRows.length;
+    if (!filteredTableRows.length) return null;
+    const mean = (f: (r: AttributionRow) => number) => filteredTableRows.reduce((s, r) => s + f(r), 0) / filteredTableRows.length;
     const mult = mean(r => r.multiplePct), est = mean(r => r.estimatePct);
     const sumAbs = Math.abs(mult) + Math.abs(est);
     return {
-      n: tableRows.length,
+      n: filteredTableRows.length,
       total: mean(r => r.totalPct),
       mult, est,
       multShare: sumAbs > 0 ? Math.abs(mult) / sumAbs : 0,
       estShare: sumAbs > 0 ? Math.abs(est) / sumAbs : 0,
     };
-  }, [tableRows]);
+  }, [filteredTableRows]);
 
   // Derived paths. Weekly frequency: sample the aligned data to one point per
   // ISO week (identity survives pointwise) and convert the calendar window
@@ -1759,7 +1833,7 @@ export default function Attribution() {
 
   // Sort table rows
   const sortedRows = useMemo(() => {
-    const arr = [...tableRows];
+    const arr = [...filteredTableRows];
     arr.sort((a, b) => {
       let va: number | string, vb: number | string;
       switch (sortKey) {
@@ -1775,7 +1849,7 @@ export default function Attribution() {
       return sortDir === "asc" ? (va as number) - (vb as number) : (vb as number) - (va as number);
     });
     return arr;
-  }, [tableRows, sortKey, sortDir]);
+  }, [filteredTableRows, sortKey, sortDir]);
 
   function handleSort(k: string) {
     if (k === sortKey) setSortDir(d => d === "asc" ? "desc" : "asc");
@@ -2112,6 +2186,7 @@ export default function Attribution() {
             newRunFromPage={newRunFromPage}
             fit={fitCharts}
             nameOf={nameOf}
+            cf={cfRuns}
           />
         ) : mode === "basket" ? (
           <div>
@@ -2153,6 +2228,8 @@ export default function Attribution() {
             {activeBasket ? (
               <TablePanel
                 rows={sortedRows}
+                baseRows={tableRows}
+                cf={cf}
                 sortKey={sortKey}
                 sortDir={sortDir}
                 handleSort={handleSort}
@@ -2182,6 +2259,8 @@ export default function Attribution() {
             </div>
             <TablePanel
               rows={sortedRows}
+              baseRows={tableRows}
+              cf={cf}
               sortKey={sortKey}
               sortDir={sortDir}
               handleSort={handleSort}

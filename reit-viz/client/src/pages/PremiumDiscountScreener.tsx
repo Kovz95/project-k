@@ -25,6 +25,8 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { P as PlayIcon } from "@/lib/play";
 import { PagePresets } from "@/components/PagePresets";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 const VALUATION_METRICS = [
   { id: "P/FFO FY2", label: "P/FFO FY2" },
@@ -72,6 +74,23 @@ function revivePdRow(r: any): any {
   return out;
 }
 
+// Raw row values (NaN = n/a; the filter treats non-finite numbers as blank).
+const PD_COLUMNS: FilterColumn<any>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "name", type: "text", label: "Name", get: (r) => r.name },
+  { key: "peerClass", type: "cat", label: "Peer", get: (r) => r.peerClass || null },
+  { key: "verdict", type: "cat", label: "Verdict", get: (r) => r.verdict || null },
+  { key: "score", type: "num", label: "Score", get: (r) => r.score },
+  { key: "lastP", type: "num", label: "Prem %", get: (r) => r.lastP },
+  { key: "premGap", type: "num", label: "Prem gap", get: (r) => r.premGap },
+  { key: "premPctile", type: "num", label: "Prem pct", get: (r) => r.premPctile },
+  { key: "lastG", type: "num", label: "Growth Δ (pp)", get: (r) => r.lastG },
+  { key: "growthGap", type: "num", label: "Growth gap", get: (r) => r.growthGap },
+  { key: "growthPctile", type: "num", label: "Growth pct", get: (r) => r.growthPctile },
+  { key: "n", type: "num", label: "n", get: (r) => r.n },
+  { key: "rationale", type: "text", label: "Rationale", get: (r) => r.rationale },
+];
+
 function verdictScore(verdict: string): number {
   if (verdict === "Attractive") return 2;
   if (verdict === "Neutral") return 1;
@@ -112,6 +131,7 @@ export default function PremiumDiscountScreener() {
   const [verdictFilter, setVerdictFilter] = useState("all");
   const [searchText, setSearchText] = useState("");
   const [sortState, setSortState] = useState({ key: "score", dir: -1 });
+  const cf = useColumnFilters(PD_COLUMNS, { persistKey: "pd-screener" });
   const [results, setResults] = useState<any[]>([]);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0, currentTask: "" });
@@ -286,13 +306,21 @@ export default function PremiumDiscountScreener() {
     setRunning(false);
   }
 
-  const filteredResults = useMemo(() => {
+  // baseResults = verdict chip + search (feeds the column-filter popovers);
+  // column filters on top, then sort.
+  const baseResults = useMemo(() => {
     let rows = results;
     if (verdictFilter !== "all") rows = rows.filter(r => r.verdict === verdictFilter);
     if (searchText) {
       const q = searchText.toUpperCase();
       rows = rows.filter(r => r.ticker.includes(q) || r.name.toUpperCase().includes(q) || r.peerClass.toUpperCase().includes(q));
     }
+    return rows;
+  }, [results, verdictFilter, searchText]);
+  const colFilteredResults = useMemo(() => cf.apply(baseResults), [cf.apply, baseResults]);
+
+  const filteredResults = useMemo(() => {
+    const rows = colFilteredResults;
     const dir = sortState.dir;
     return [...rows].sort((a, b) => {
       const ak = a[sortState.key];
@@ -304,8 +332,9 @@ export default function PremiumDiscountScreener() {
       if (typeof ak === "string") return dir * ak.localeCompare(bk);
       return dir * (ak - bk);
     });
-  }, [results, verdictFilter, searchText, sortState]);
+  }, [colFilteredResults, sortState]);
 
+  // Verdict-chip counts intentionally cover the whole screen (pre-filter scope).
   const counts = useMemo(() => {
     let a = 0, e = 0, n = 0, d = 0;
     for (const r of results) {
@@ -321,16 +350,22 @@ export default function PremiumDiscountScreener() {
     setSortState(s => ({ key, dir: s.key === key && s.dir === -1 ? 1 : -1 }));
   }
 
+  // Called as a plain render function (not <SortTh/>): a component declared in
+  // the page body remounts every render, closing the column-filter popover.
   function SortTh({ k, label, align = "left" }: { k: string; label: string; align?: "left" | "right" }) {
     const active = sortState.key === k;
     return (
       <th
+        key={k}
         className={`px-2 py-1.5 cursor-pointer select-none hover:bg-white/5 ${align === "right" ? "text-right" : "text-left"}`}
         onClick={() => handleSort(k)}
       >
-        <span className="inline-flex items-center gap-1">
-          {label}
-          {active && (sortState.dir === -1 ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />)}
+        <span className={`inline-flex items-center gap-1 ${align === "right" ? "flex-row-reverse" : ""}`}>
+          <span className="inline-flex items-center gap-1">
+            {label}
+            {active && (sortState.dir === -1 ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />)}
+          </span>
+          <ColumnFilterButton cf={cf} columnKey={k} rows={baseResults} />
         </span>
       </th>
     );
@@ -351,6 +386,7 @@ export default function PremiumDiscountScreener() {
               valuationMetricSel, growthMetricSel, sigmaFactor, verdictFilter,
               classFilters: serializeClassFilters(classFilters),
               manualTickers: [...manualTickers],
+              colFilters: cf.filters,
             })}
             apply={(cfg) => {
               if (cfg?.universeMode === "workbook" || cfg?.universeMode === "basket" || cfg?.universeMode === "classification") setUniverseMode(cfg.universeMode);
@@ -364,6 +400,7 @@ export default function PremiumDiscountScreener() {
               if (typeof cfg?.verdictFilter === "string") setVerdictFilter(cfg.verdictFilter);
               if (cfg?.classFilters) setClassFilters(deserializeClassFilters(cfg.classFilters));
               if (Array.isArray(cfg?.manualTickers)) setManualTickers(new Set(cfg.manualTickers));
+              if (cfg?.colFilters !== undefined) cf.setAll(cfg.colFilters);
             }}
             testIdPrefix="pdscreener-presets"
           />
@@ -535,6 +572,9 @@ export default function PremiumDiscountScreener() {
           </div>
         )}
       </div>
+      {results.length > 0 && (
+        <ColumnFilterBar cf={cf} shown={filteredResults.length} total={baseResults.length} className="px-3 py-1 border-b border-border bg-card/40" />
+      )}
       <div className="flex-1 overflow-auto">
         {results.length === 0 && !running ? (
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground text-sm gap-2">
@@ -553,19 +593,24 @@ export default function PremiumDiscountScreener() {
           <table className="w-full text-[11px] font-mono">
             <thead className="sticky top-0 bg-card/95 backdrop-blur text-muted-foreground border-b border-border">
               <tr>
-                <SortTh k="ticker" label="Ticker" />
-                <SortTh k="name" label="Name" />
-                <SortTh k="peerClass" label={`Peer ${CLASSIFICATION_LABELS[peerDimension]}`} />
-                <SortTh k="verdict" label="Verdict" />
-                <SortTh k="score" label="Score" align="right" />
-                <SortTh k="lastP" label="Prem %" align="right" />
-                <SortTh k="premGap" label="Prem gap" align="right" />
-                <SortTh k="premPctile" label="Prem pct" align="right" />
-                <SortTh k="lastG" label="Growth Δ" align="right" />
-                <SortTh k="growthGap" label="Growth gap" align="right" />
-                <SortTh k="growthPctile" label="Growth pct" align="right" />
-                <SortTh k="n" label="n" align="right" />
-                <th className="px-2 py-1.5 text-left">Rationale</th>
+                {SortTh({ k: "ticker", label: "Ticker" })}
+                {SortTh({ k: "name", label: "Name" })}
+                {SortTh({ k: "peerClass", label: `Peer ${CLASSIFICATION_LABELS[peerDimension]}` })}
+                {SortTh({ k: "verdict", label: "Verdict" })}
+                {SortTh({ k: "score", label: "Score", align: "right" })}
+                {SortTh({ k: "lastP", label: "Prem %", align: "right" })}
+                {SortTh({ k: "premGap", label: "Prem gap", align: "right" })}
+                {SortTh({ k: "premPctile", label: "Prem pct", align: "right" })}
+                {SortTh({ k: "lastG", label: "Growth Δ", align: "right" })}
+                {SortTh({ k: "growthGap", label: "Growth gap", align: "right" })}
+                {SortTh({ k: "growthPctile", label: "Growth pct", align: "right" })}
+                {SortTh({ k: "n", label: "n", align: "right" })}
+                <th className="px-2 py-1.5 text-left">
+                  <span className="inline-flex items-center gap-1">
+                    Rationale
+                    <ColumnFilterButton cf={cf} columnKey="rationale" rows={baseResults} />
+                  </span>
+                </th>
                 <th className="px-2 py-1.5" />
               </tr>
             </thead>

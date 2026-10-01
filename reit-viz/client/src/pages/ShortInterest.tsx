@@ -13,6 +13,8 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { getTickers, getDates, getMetricSeries } from "@/lib/dataService";
 import { getLatestMetricForAllTickers } from "@/lib/dataService";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Button } from "@/components/ui/button";
 import {
   TrendingDown,
@@ -136,6 +138,14 @@ interface SIRow {
 
 type SortKey = keyof SIRow;
 
+const siNum = (key: keyof SIRow, label: string): FilterColumn<SIRow> => ({ key, type: "num", label, get: (r) => r[key] });
+const SI_COLUMNS: FilterColumn<SIRow>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "name", type: "text", label: "Name", get: (r) => r.name },
+  siNum("siPct", "SI %"), siNum("pctile3Y", "%ile 3Y"), siNum("z3Y", "z 3Y"), siNum("exSub", "vs Sub"),
+  siNum("delta1W", "Δ 1W"), siNum("delta1M", "Δ 1M"), siNum("delta3M", "Δ 3M"), siNum("delta6M", "Δ 6M"),
+];
+
 export default function ShortInterest() {
   const { universeTickers } = useUniverse();
   const basketScope = useBasketScope("reit-viz:basket-scope:short-interest");
@@ -159,6 +169,7 @@ export default function ShortInterest() {
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
   const [sortKey, setSortKey] = useState<string>("siPct");
   const [sortAsc, setSortAsc] = useState(false);
+  const cf = useColumnFilters(SI_COLUMNS, { persistKey: "short-interest" });
 
   const getState = useCallback(
     () => ({
@@ -167,8 +178,9 @@ export default function ShortInterest() {
       manualTickers: [...manualTickers],
       sortKey,
       sortAsc,
+      colFilters: cf.filters,
     }),
-    [viewMode, classFilters, manualTickers, sortKey, sortAsc]
+    [viewMode, classFilters, manualTickers, sortKey, sortAsc, cf.filters]
   );
 
   const restoreState = useCallback((saved: any) => {
@@ -177,7 +189,8 @@ export default function ShortInterest() {
     if (saved.manualTickers !== undefined) setManualTickers(new Set(saved.manualTickers));
     if (saved.sortKey !== undefined) setSortKey(saved.sortKey);
     if (saved.sortAsc !== undefined) setSortAsc(saved.sortAsc);
-  }, []);
+    if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
+  }, [cf.setAll]);
 
   usePageState("shortInterest", getState, restoreState);
 
@@ -318,7 +331,9 @@ export default function ShortInterest() {
 
   const geo = useGeoFilter(allRows, "si-geo");
 
-  const filteredRows = useMemo(() => {
+  // Page-level filters (universe, basket, classification, geo) → baseRows;
+  // column filters (table view only) on top → filteredRows (sorted).
+  const baseRows = useMemo(() => {
     let rows = allRows;
     if (universeTickers && universeTickers.size > 0) {
       rows = rows.filter((r) => universeTickers.has(r.ticker));
@@ -328,7 +343,11 @@ export default function ShortInterest() {
     }
     rows = applyClassFilters(rows as any[], classFilters, search, manualTickers) as unknown as SIRow[];
     rows = geo.filterByGeo(rows);
-    rows = [...rows].sort((a, b) => {
+    return rows;
+  }, [allRows, classFilters, universeTickers, basketScope.members, search, manualTickers, geo.filterByGeo]);
+
+  const filteredRows = useMemo(() => {
+    const rows = [...(viewMode === "table" ? cf.apply(baseRows) : baseRows)].sort((a, b) => {
       const av = (a as any)[sortKey];
       const bv = (b as any)[sortKey];
       if (av === null && bv === null) return 0;
@@ -339,7 +358,7 @@ export default function ShortInterest() {
       return sortAsc ? av - bv : bv - av;
     });
     return rows;
-  }, [allRows, classFilters, universeTickers, basketScope.members, search, sortKey, sortAsc, manualTickers, geo.filterByGeo]);
+  }, [baseRows, viewMode, cf.apply, sortKey, sortAsc]);
 
   const maxSI = useMemo(
     () => Math.max(...filteredRows.map((r) => r.siPct ?? 0), 1),
@@ -489,19 +508,22 @@ export default function ShortInterest() {
         </div>
       </div>
 
+      {viewMode === "table" && (
+        <ColumnFilterBar cf={cf} shown={filteredRows.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border" />
+      )}
       {viewMode === "table" ? (
         <div className="flex-1 overflow-auto">
           <table
             className="text-xs"
-            style={{ tableLayout: "fixed", width: "1110px" }}
+            style={{ tableLayout: "fixed", width: "1156px" }}
           >
             <colgroup>
-              <col style={{ width: "56px" }} />
+              <col style={{ width: "72px" }} />
               <col style={{ width: "230px" }} />
               <col style={{ width: "146px" }} />
-              <col style={{ width: "64px" }} />
-              <col style={{ width: "56px" }} />
-              <col style={{ width: "78px" }} />
+              <col style={{ width: "76px" }} />
+              <col style={{ width: "68px" }} />
+              <col style={{ width: "84px" }} />
               <col style={{ width: "88px" }} />
               <col style={{ width: "24px" }} />
               <col style={{ width: "82px" }} />
@@ -519,6 +541,7 @@ export default function ShortInterest() {
                   >
                     Ticker <SortIcon col="ticker" />
                   </button>
+                  <ColumnFilterButton cf={cf} columnKey="ticker" rows={baseRows} className="ml-0.5" />
                 </th>
                 <th className="text-left px-2 py-1.5 whitespace-nowrap">
                   <button
@@ -527,6 +550,7 @@ export default function ShortInterest() {
                   >
                     Name <SortIcon col="name" />
                   </button>
+                  <ColumnFilterButton cf={cf} columnKey="name" rows={baseRows} className="ml-0.5" />
                 </th>
                 <th className="text-right px-2 py-1.5 whitespace-nowrap">
                   <button
@@ -535,6 +559,7 @@ export default function ShortInterest() {
                   >
                     SI % <SortIcon col="siPct" />
                   </button>
+                  <ColumnFilterButton cf={cf} columnKey="siPct" rows={baseRows} className="ml-0.5" />
                 </th>
                 <th className="text-right px-2 py-1.5 whitespace-nowrap">
                   <button
@@ -544,6 +569,7 @@ export default function ShortInterest() {
                   >
                     %ile 3Y <SortIcon col="pctile3Y" />
                   </button>
+                  <ColumnFilterButton cf={cf} columnKey="pctile3Y" rows={baseRows} className="ml-0.5" />
                 </th>
                 <th className="text-right px-2 py-1.5 whitespace-nowrap">
                   <button
@@ -553,6 +579,7 @@ export default function ShortInterest() {
                   >
                     z 3Y <SortIcon col="z3Y" />
                   </button>
+                  <ColumnFilterButton cf={cf} columnKey="z3Y" rows={baseRows} className="ml-0.5" />
                 </th>
                 <th className="text-right px-2 py-1.5 whitespace-nowrap">
                   <button
@@ -562,6 +589,7 @@ export default function ShortInterest() {
                   >
                     vs Sub <SortIcon col="exSub" />
                   </button>
+                  <ColumnFilterButton cf={cf} columnKey="exSub" rows={baseRows} className="ml-0.5" />
                 </th>
                 <th className="text-center px-2 py-1.5 whitespace-nowrap">
                   <span className="text-muted-foreground font-medium text-[10px]">1Y Trend</span>
@@ -576,6 +604,7 @@ export default function ShortInterest() {
                   >
                     Δ 1W <SortIcon col="delta1W" />
                   </button>
+                  <ColumnFilterButton cf={cf} columnKey="delta1W" rows={baseRows} className="ml-0.5" />
                 </th>
                 <th className="text-right px-2 py-1.5 whitespace-nowrap">
                   <button
@@ -584,6 +613,7 @@ export default function ShortInterest() {
                   >
                     Δ 1M <SortIcon col="delta1M" />
                   </button>
+                  <ColumnFilterButton cf={cf} columnKey="delta1M" rows={baseRows} className="ml-0.5" />
                 </th>
                 <th className="text-right px-2 py-1.5 whitespace-nowrap">
                   <button
@@ -592,6 +622,7 @@ export default function ShortInterest() {
                   >
                     Δ 3M <SortIcon col="delta3M" />
                   </button>
+                  <ColumnFilterButton cf={cf} columnKey="delta3M" rows={baseRows} className="ml-0.5" />
                 </th>
                 <th className="text-right px-2 py-1.5 whitespace-nowrap">
                   <button
@@ -600,6 +631,7 @@ export default function ShortInterest() {
                   >
                     Δ 6M <SortIcon col="delta6M" />
                   </button>
+                  <ColumnFilterButton cf={cf} columnKey="delta6M" rows={baseRows} className="ml-0.5" />
                 </th>
                 <th className="px-1 py-1.5" />
               </tr>

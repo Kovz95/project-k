@@ -39,6 +39,8 @@ import {
 import RatingsChart from "@/components/RatingsChart";
 import RatingsBacktestModal from "@/components/RatingsBacktestModal";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ── Types ──
 
@@ -191,6 +193,23 @@ export default function Ratings() {
   const [backtestRow, setBacktestRow] = useState<{ ticker: string; name: string } | null>(null);
   const [, navigate] = useLocation();
 
+  // Per-column filters (keys = sort keys; "group" follows the active groupBy).
+  const filterColumns = useMemo<FilterColumn<RatingsRow>[]>(() => {
+    const num = (key: SortKey, label: string): FilterColumn<RatingsRow> =>
+      ({ key, type: "num", label, get: (r) => (r as any)[key] });
+    return [
+      { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+      { key: "name", type: "text", label: "Name", get: (r) => r.name },
+      ...(groupBy !== "none"
+        ? [{ key: "group", type: "cat", label: "Group", get: (r: RatingsRow) => (r as any)[groupBy] || "Other" } as FilterColumn<RatingsRow>]
+        : []),
+      num("buyPct", "Buy%"), num("buyD1M", "Δ1M"), num("buyD3M", "Δ3M"), num("pctile2Y", "%ile 2Y"),
+      num("exSub", "vs Sub"), num("holdPct", "Hold%"), num("sellPct", "Sell%"), num("totalCount", "# An"),
+      num("anD3M", "ΔAn 3M"), num("bullPct", "Bull%"), num("bearPct", "Bear%"),
+    ];
+  }, [groupBy]);
+  const cf = useColumnFilters(filterColumns, { persistKey: "ratings" });
+
   // Row button → Charts with price + Buy Ratings panes via the metric-agnostic
   // rerate hand-off Dashboard drains (same pattern as Short Interest rows).
   const openOnCharts = useCallback((ticker: string) => {
@@ -213,7 +232,8 @@ export default function Ratings() {
     manualTickers: [...manualTickers],
     collapsed: [...collapsed],
     expandedTicker,
-  }), [groupBy, sortKey, sortDir, classFilters, search, manualTickers, collapsed, expandedTicker]);
+    colFilters: cf.filters,
+  }), [groupBy, sortKey, sortDir, classFilters, search, manualTickers, collapsed, expandedTicker, cf.filters]);
 
   const restoreRatings = useCallback((state: any) => {
     if (state.groupBy !== undefined) setGroupBy(state.groupBy);
@@ -224,7 +244,8 @@ export default function Ratings() {
     if (state.manualTickers !== undefined) setManualTickers(new Set(state.manualTickers));
     if (state.collapsed !== undefined) setCollapsed(new Set(state.collapsed));
     if (state.expandedTicker !== undefined) setExpandedTicker(state.expandedTicker);
-  }, []);
+    if (state.colFilters !== undefined) cf.setAll(state.colFilters);
+  }, [cf.setAll]);
 
   useWorkspaceTab("ratings", serializeRatings, restoreRatings);
 
@@ -393,9 +414,12 @@ export default function Ratings() {
       .filter((r) => r.totalCount > 0);
   }, [rawData, ratingsHistory, activeTickers, basketScope.members, classFilters, search, manualTickers, geo.filterByGeo]);
 
+  // Column filters on top of the page-level filters (`rows` = baseRows).
+  const filteredRows = useMemo(() => cf.apply(rows), [cf.apply, rows]);
+
   // ── Sort ──
   const sortedRows = useMemo(() => {
-    const arr = [...rows];
+    const arr = [...filteredRows];
     const dir = sortDir === "asc" ? 1 : -1;
     arr.sort((a, b) => {
       if (sortKey === "ticker") return dir * a.ticker.localeCompare(b.ticker);
@@ -416,7 +440,7 @@ export default function Ratings() {
       return dir * (va - vb);
     });
     return arr;
-  }, [rows, sortKey, sortDir, groupBy]);
+  }, [filteredRows, sortKey, sortDir, groupBy]);
 
   // ── Group ──
   const groups: { label: string; rows: RatingsRow[] }[] = useMemo(() => {
@@ -443,15 +467,15 @@ export default function Ratings() {
 
   // ── Summary stats ──
   const summary = useMemo(() => {
-    if (rows.length === 0) return null;
+    if (filteredRows.length === 0) return null;
     const avgBuy =
-      rows.reduce((s, r) => s + (r.buyPct ?? 0), 0) / rows.length;
+      filteredRows.reduce((s, r) => s + (r.buyPct ?? 0), 0) / filteredRows.length;
     const avgHold =
-      rows.reduce((s, r) => s + (r.holdPct ?? 0), 0) / rows.length;
+      filteredRows.reduce((s, r) => s + (r.holdPct ?? 0), 0) / filteredRows.length;
     const avgSell =
-      rows.reduce((s, r) => s + (r.sellPct ?? 0), 0) / rows.length;
+      filteredRows.reduce((s, r) => s + (r.sellPct ?? 0), 0) / filteredRows.length;
     return { avgBuy, avgHold, avgSell };
-  }, [rows]);
+  }, [filteredRows]);
 
   // Toggle group collapse
   const toggleGroup = (label: string) => {
@@ -543,6 +567,7 @@ export default function Ratings() {
         ) : (
           <ArrowUpDown className="w-2.5 h-2.5 opacity-30" />
         )}
+        <ColumnFilterButton cf={cf} columnKey={field} rows={rows} />
       </span>
     </th>
   );
@@ -680,14 +705,15 @@ export default function Ratings() {
       </div>
 
       {/* ── Table ── */}
+      <ColumnFilterBar cf={cf} shown={filteredRows.length} total={rows.length} className="flex-shrink-0 px-3 py-1 border-b border-border" />
       <div className="flex-1 overflow-auto">
         <table className="w-full text-xs border-collapse">
           <thead className="sticky top-0 z-10 bg-card border-b border-border">
             <tr>
-              <SortHeader label="Ticker" field="ticker" className="text-left w-16" />
-              <SortHeader label="Name" field="name" className="text-left w-36" />
+              {SortHeader({ label: "Ticker", field: "ticker", className: "text-left w-16" })}
+              {SortHeader({ label: "Name", field: "name", className: "text-left w-36" })}
               {groupBy !== "none" && (
-                <SortHeader label="Group" field="group" className="text-left w-32" />
+                SortHeader({ label: "Group", field: "group", className: "text-left w-32" })
               )}
               <th className="px-2 py-1.5 text-[10px] font-medium text-muted-foreground text-left w-[220px]">
                 Rating Distribution
@@ -695,17 +721,17 @@ export default function Ratings() {
               <th className="px-2 py-1.5 text-[10px] font-medium text-muted-foreground text-center w-20" title="Trailing 1Y Buy% trend">
                 Buy% 1Y
               </th>
-              <SortHeader label="Buy%" field="buyPct" className="text-right w-14" />
-              <SortHeader label="Δ1M" field="buyD1M" className="text-right w-12" />
-              <SortHeader label="Δ3M" field="buyD3M" className="text-right w-12" />
-              <SortHeader label="%ile 2Y" field="pctile2Y" className="text-right w-14" />
-              <SortHeader label="vs Sub" field="exSub" className="text-right w-14" />
-              <SortHeader label="Hold%" field="holdPct" className="text-right w-14" />
-              <SortHeader label="Sell%" field="sellPct" className="text-right w-14" />
-              <SortHeader label="# An" field="totalCount" className="text-right w-12" />
-              <SortHeader label="ΔAn 3M" field="anD3M" className="text-right w-14" />
-              <SortHeader label="Bull%" field="bullPct" className="text-right w-14" />
-              <SortHeader label="Bear%" field="bearPct" className="text-right w-14" />
+              {SortHeader({ label: "Buy%", field: "buyPct", className: "text-right w-14" })}
+              {SortHeader({ label: "Δ1M", field: "buyD1M", className: "text-right w-12" })}
+              {SortHeader({ label: "Δ3M", field: "buyD3M", className: "text-right w-12" })}
+              {SortHeader({ label: "%ile 2Y", field: "pctile2Y", className: "text-right w-14" })}
+              {SortHeader({ label: "vs Sub", field: "exSub", className: "text-right w-14" })}
+              {SortHeader({ label: "Hold%", field: "holdPct", className: "text-right w-14" })}
+              {SortHeader({ label: "Sell%", field: "sellPct", className: "text-right w-14" })}
+              {SortHeader({ label: "# An", field: "totalCount", className: "text-right w-12" })}
+              {SortHeader({ label: "ΔAn 3M", field: "anD3M", className: "text-right w-14" })}
+              {SortHeader({ label: "Bull%", field: "bullPct", className: "text-right w-14" })}
+              {SortHeader({ label: "Bear%", field: "bearPct", className: "text-right w-14" })}
               <th className="px-1 py-1.5 w-14" />
             </tr>
           </thead>

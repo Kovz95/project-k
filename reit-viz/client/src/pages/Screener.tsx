@@ -83,6 +83,8 @@ import { computeRvVerdictBatch } from "@/lib/rvVerdict";
 import { navigateToTicker, navigateToPairs } from "@/lib/navigateToPairs";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import type { ScreenerPreset } from "@shared/schema";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ─────────────────────────────────────────────
 // Metric options (mirror Ranking.tsx exactly)
@@ -1487,6 +1489,73 @@ export default function Screener() {
     "reit-viz:screener:paircombo",
   );
 
+  // ── Per-column filters (lib/columnFilters) ──
+  // Single-mode columns are dynamic: one value column per condition (key = condition
+  // id, same as the sort key) + "<condId>-date" when the condition has a lookback,
+  // + the RV columns when the RV filter is on.
+  const singleFilterColumns = useMemo<FilterColumn<ScreenerResult>[]>(() => {
+    const cols: FilterColumn<ScreenerResult>[] = [
+      { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+      { key: "name", type: "text", label: "Name", get: (r) => r.name },
+      { key: "sector", type: "cat", label: "Sector", get: (r) => r.sector || r.subsector || null },
+    ];
+    for (const cond of conditions) {
+      const label = cond.leftIndicator ? `${cond.leftIndicator.type}(${cond.leftIndicator.period})` : cond.leftMetric;
+      cols.push({ key: cond.id, type: "num", label, get: (r) => r.values?.[cond.id] ?? null });
+      if ((cond.lookbackMode ?? "now") !== "now") {
+        cols.push({ key: `${cond.id}-date`, type: "date", label: `${label} Match Date`, get: (r) => r.matchDates?.[cond.id] ?? null });
+      }
+    }
+    if (rvFilter !== "all") {
+      cols.push(
+        { key: "rv_label", type: "cat", label: "Verdict", get: (r) => r.rv?.label ?? null },
+        { key: "rv_prem_pct", type: "num", label: "Prem %ile", get: (r) => r.rv?.premPctile ?? null },
+        { key: "rv_growth_pct", type: "num", label: "Growth %ile", get: (r) => r.rv?.growthPctile ?? null },
+        { key: "rv_prem_gap", type: "num", label: "Prem Gap", get: (r) => r.rv?.premGap ?? null },
+      );
+    }
+    return cols;
+  }, [conditions, rvFilter]);
+  const cf = useColumnFilters(singleFilterColumns, { persistKey: "screener" });
+
+  // Pairs columns: Rel / MA columns exist only when the last run computed them.
+  const pairsFilterColumns = useMemo<FilterColumn<any>[]>(() => {
+    const cols: FilterColumn<any>[] = [
+      { key: "pair", type: "text", label: "Pair", get: (r) => `${r.tickerA}/${r.tickerB}` },
+      { key: "ratio", type: "num", label: "Ratio", get: (r) => r.ratio },
+      { key: "logRatio", type: "num", label: "Log Ratio", get: (r) => r.logRatio },
+      { key: "rawZ", type: "num", label: "Raw Z", get: (r) => r.rawZ },
+      { key: "absRawZ", type: "num", label: "|Raw Z|", get: (r) => (r.rawZ == null ? null : Math.abs(r.rawZ)) },
+      { key: "spreadZ", type: "num", label: "Spread Z", get: (r) => r.spreadZ },
+      { key: "olsResidZ", type: "num", label: "OLS Z", get: (r) => r.olsResidZ },
+      { key: "correlation", type: "num", label: "Corr", get: (r) => r.correlation },
+      { key: "rollingBeta", type: "num", label: "Beta", get: (r) => r.rollingBeta },
+      { key: "rollingR2", type: "num", label: "R²", get: (r) => r.rollingR2 },
+      { key: "betaAdjSpread", type: "num", label: "β-Adj Sprd", get: (r) => r.betaAdjSpread },
+      { key: "halfLife", type: "num", label: "Half-Life", get: (r) => r.halfLife },
+      { key: "dataPoints", type: "num", label: "Pts", get: (r) => r.dataPoints },
+    ];
+    if (pairsRunExtras?.relMult) {
+      cols.push(
+        { key: "relZ", type: "num", label: "Rel Z", get: (r) => r.relZ },
+        { key: "relPctile", type: "num", label: "Rel %ile", get: (r) => r.relPctile },
+      );
+    }
+    if (pairsRunExtras?.maState) {
+      cols.push(
+        { key: "maSlope", type: "num", label: "MA Slope", get: (r) => r.maSlope },
+        { key: "maCurv", type: "num", label: "Curv", get: (r) => r.maCurv },
+        // MA State column (sort key maCurvBarsAgo) filters on the regime label.
+        {
+          key: "maCurvBarsAgo", type: "cat", label: "MA State",
+          get: (r) => (r.maSlopeDir == null && r.maCurvDir == null ? null : `slope ${r.maSlopeDir ?? "?"} · curv ${r.maCurvDir ?? "?"}`),
+        },
+      );
+    }
+    return cols;
+  }, [pairsRunExtras]);
+  const cfPairs = useColumnFilters(pairsFilterColumns, { persistKey: "screener-pairs" });
+
   // ── Workspace persistence ──
   const serialize = useCallback(() => ({
     conditions,
@@ -1509,7 +1578,9 @@ export default function Screener() {
     pairsRel,
     pairsMa,
     pairsRunExtras,
-  }), [conditions, results, hasRun, sort, screenMode, pairsMetricA, pairsMetricB, pairsZWindow, pairsBetaLookback, pairsSpreadZWindow, pairsOlsResidWindow, pairsMinCorr, pairsMaxHalfLife, pairsZFilter, pairsResults, pairsHasRun, pairsSort, pairsRel, pairsMa, pairsRunExtras]);
+    colFilters: cf.filters,
+    pairsColFilters: cfPairs.filters,
+  }), [conditions, results, hasRun, sort, screenMode, pairsMetricA, pairsMetricB, pairsZWindow, pairsBetaLookback, pairsSpreadZWindow, pairsOlsResidWindow, pairsMinCorr, pairsMaxHalfLife, pairsZFilter, pairsResults, pairsHasRun, pairsSort, pairsRel, pairsMa, pairsRunExtras, cf.filters, cfPairs.filters]);
 
   const restore = useCallback((saved: any) => {
     if (!saved) return;
@@ -1563,7 +1634,9 @@ export default function Screener() {
       setPairsMa(m);
     }
     if (saved.pairsRunExtras !== undefined) setPairsRunExtras(saved.pairsRunExtras ?? null);
-  }, []);
+    if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
+    if (saved.pairsColFilters !== undefined) cfPairs.setAll(saved.pairsColFilters);
+  }, [cf.setAll, cfPairs.setAll]);
 
   useWorkspaceTab("screener", serialize, restore);
 
@@ -1790,9 +1863,9 @@ export default function Screener() {
   const pairsRelFilterOn = pairsRel.enabled && pairsRelShown && (pairsRel.zMin != null || pairsRel.zMax != null);
   const pairsMaFilterOn = pairsMa.enabled && pairsMaShown && pairsMa.state !== "any";
 
-  // ── Pairs sorting ──
-  const sortedPairsResults = useMemo(() => {
-    let arr = [...pairsResults];
+  // ── Pairs live filters (Rel z band, MA state) → base rows for column filters ──
+  const pairsBaseRows = useMemo(() => {
+    let arr = pairsResults;
     if (pairsRelFilterOn) {
       arr = arr.filter((r: any) =>
         r.relZ != null
@@ -1800,6 +1873,13 @@ export default function Screener() {
         && (pairsRel.zMax == null || r.relZ <= pairsRel.zMax));
     }
     if (pairsMaFilterOn) arr = arr.filter((r: any) => pairMatchesMaState(r, pairsMa.state, pairsMa.within));
+    return arr;
+  }, [pairsResults, pairsRelFilterOn, pairsMaFilterOn, pairsRel.zMin, pairsRel.zMax, pairsMa.state, pairsMa.within]);
+  const pairsFilteredRows = useMemo(() => cfPairs.apply(pairsBaseRows), [cfPairs.apply, pairsBaseRows]);
+
+  // ── Pairs sorting ──
+  const sortedPairsResults = useMemo(() => {
+    const arr = [...pairsFilteredRows];
     arr.sort((a, b) => {
       let av: number, bv: number;
       const key = pairsSort.key;
@@ -1817,7 +1897,7 @@ export default function Screener() {
       return pairsSort.dir === "asc" ? cmp : -cmp;
     });
     return arr;
-  }, [pairsResults, pairsSort, pairsRelFilterOn, pairsMaFilterOn, pairsRel.zMin, pairsRel.zMax, pairsMa.state, pairsMa.within]);
+  }, [pairsFilteredRows, pairsSort]);
 
   function togglePairsSort(key: string) {
     setPairsSort(prev =>
@@ -1858,8 +1938,9 @@ export default function Screener() {
     );
   }
 
+  const filteredResults = useMemo(() => cf.apply(results), [cf.apply, results]);
   const sortedResults = useMemo(() => {
-    const arr = [...results];
+    const arr = [...filteredResults];
     arr.sort((a, b) => {
       let av: any;
       let bv: any;
@@ -1888,7 +1969,7 @@ export default function Screener() {
       return sort.dir === "asc" ? cmp : -cmp;
     });
     return arr;
-  }, [results, sort]);
+  }, [filteredResults, sort]);
 
   // ── Stale-results detection (filters changed since last run) ──
   const isStale = useMemo(() => {
@@ -1958,6 +2039,7 @@ export default function Screener() {
       >
         {label}
         <SortIcon colKey={sortKey} />
+        <ColumnFilterButton cf={cf} columnKey={sortKey} rows={results} className="ml-0.5" />
       </th>
     );
   }
@@ -2484,6 +2566,8 @@ export default function Screener() {
                   )}
                 </div>
 
+                <ColumnFilterBar cf={cf} shown={filteredResults.length} total={results.length} className="px-3 py-1 border-b border-border/40 shrink-0" />
+
                 {results.length === 0 ? (
                   <div className="flex flex-col items-center justify-center flex-1 gap-2 text-muted-foreground">
                     <AlertCircle size={18} className="text-muted-foreground/50" />
@@ -2494,9 +2578,9 @@ export default function Screener() {
                     <table className="w-full text-xs border-separate border-spacing-0">
                       <thead className="sticky top-0 z-10 bg-background">
                         <tr className="border-b border-border">
-                          <ColHeader label="Ticker" sortKey="ticker" />
-                          <ColHeader label="Name" sortKey="name" />
-                          <ColHeader label="Sector" sortKey="sector" />
+                          {ColHeader({ label: "Ticker", sortKey: "ticker" })}
+                          {ColHeader({ label: "Name", sortKey: "name" })}
+                          {ColHeader({ label: "Sector", sortKey: "sector" })}
                           {conditions.map((cond) => {
                             const hasLookback = (cond.lookbackMode ?? "now") !== "now";
                             return [
@@ -2513,6 +2597,7 @@ export default function Screener() {
                                     : cond.leftMetric}
                                 </span>
                                 <SortIcon colKey={cond.id} />
+                                <ColumnFilterButton cf={cf} columnKey={cond.id} rows={results} className="ml-0.5" />
                               </th>,
                               hasLookback && (
                                 <th
@@ -2523,6 +2608,7 @@ export default function Screener() {
                                 >
                                   Match Date
                                   <SortIcon colKey={`${cond.id}-date`} />
+                                  <ColumnFilterButton cf={cf} columnKey={`${cond.id}-date`} rows={results} className="ml-0.5" />
                                 </th>
                               ),
                             ];
@@ -2535,7 +2621,7 @@ export default function Screener() {
                                 title="Relative Value verdict (cross-sectional vs peers)"
                                 data-testid="th-rv-label"
                               >
-                                Verdict <SortIcon colKey="rv_label" />
+                                Verdict <SortIcon colKey="rv_label" /><ColumnFilterButton cf={cf} columnKey="rv_label" rows={results} className="ml-0.5" />
                               </th>
                               <th
                                 className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap"
@@ -2543,7 +2629,7 @@ export default function Screener() {
                                 title="Premium percentile within peers at similar growth (lower = cheaper)"
                                 data-testid="th-rv-prem-pct"
                               >
-                                Prem %ile <SortIcon colKey="rv_prem_pct" />
+                                Prem %ile <SortIcon colKey="rv_prem_pct" /><ColumnFilterButton cf={cf} columnKey="rv_prem_pct" rows={results} className="ml-0.5" />
                               </th>
                               <th
                                 className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap"
@@ -2551,7 +2637,7 @@ export default function Screener() {
                                 title="Growth percentile within peers at similar premium (higher = stronger)"
                                 data-testid="th-rv-growth-pct"
                               >
-                                Growth %ile <SortIcon colKey="rv_growth_pct" />
+                                Growth %ile <SortIcon colKey="rv_growth_pct" /><ColumnFilterButton cf={cf} columnKey="rv_growth_pct" rows={results} className="ml-0.5" />
                               </th>
                               <th
                                 className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer select-none hover:text-foreground whitespace-nowrap"
@@ -2559,7 +2645,7 @@ export default function Screener() {
                                 title="Today's premium minus the median premium of peers at similar growth (negative = below fair)"
                                 data-testid="th-rv-prem-gap"
                               >
-                                Prem Gap <SortIcon colKey="rv_prem_gap" />
+                                Prem Gap <SortIcon colKey="rv_prem_gap" /><ColumnFilterButton cf={cf} columnKey="rv_prem_gap" rows={results} className="ml-0.5" />
                               </th>
                             </>
                           )}
@@ -3078,7 +3164,9 @@ export default function Screener() {
                   )}
                 </div>
 
-                {sortedPairsResults.length === 0 ? (
+                <ColumnFilterBar cf={cfPairs} shown={pairsFilteredRows.length} total={pairsBaseRows.length} className="px-3 py-1 border-b border-border/40 shrink-0" />
+
+                {pairsBaseRows.length === 0 ? (
                   <div className="flex flex-col items-center justify-center flex-1 gap-2 text-muted-foreground">
                     <AlertCircle size={18} className="text-muted-foreground/50" />
                     <p className="text-xs">No pairs matched the current filters. Try relaxing correlation or half-life thresholds.</p>
@@ -3122,6 +3210,7 @@ export default function Screener() {
                               data-testid={`th-${col.key}`}
                             >
                               {col.label} <PairsSortIcon colKey={col.key} />
+                              <ColumnFilterButton cf={cfPairs} columnKey={col.key} rows={pairsBaseRows} className="ml-0.5" />
                             </th>
                           ))}
                         </tr>

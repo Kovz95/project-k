@@ -29,6 +29,8 @@ import { useEarningsNow, EarningsChip } from "@/lib/earningsNow";
 import { PENDING_SCREEN_KEY } from "@/components/CommandPalette";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useColumnFilters, type FilterColumn, type ColumnFilterState } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { formatHitRate, hitRateColorClass, HORIZONS } from "@/lib/signalUtils";
 import {
   UNIVERSAL_SIGNAL_CATALOG,
@@ -83,7 +85,26 @@ interface SavedScreen {
   manualTickers: string[];
   geoNations: string[];
   geoExchanges: string[];
+  /** Results-table column filters (lib/columnFilters); absent on older saves. */
+  colFilters?: ColumnFilterState;
 }
+
+// Results-table column filters — keys match the SortHeader/sort accessor keys.
+const UHS_COLUMNS: FilterColumn<QualifiedSetup>[] = [
+  { key: "subject", type: "text", label: "Subject", get: (r) => r.subject },
+  { key: "family", type: "cat", label: "Family", get: (r) => r.family },
+  { key: "signal", type: "cat", label: "Signal", get: (r) => `${r.signalLabel} ${r.paramsLabel}` },
+  { key: "direction", type: "cat", label: "Dir", get: (r) => r.direction },
+  // Stored 0–1, shown as % → filter in the % shown.
+  { key: "hitRate", type: "num", label: "Hit%", get: (r) => (r.hitRate == null ? null : r.hitRate * 100) },
+  { key: "winRate", type: "num", label: "Win%", get: (r) => (r.winRate == null ? null : r.winRate * 100) },
+  { key: "avgReturn", type: "num", label: "Avg", get: (r) => r.avgReturn },
+  { key: "medianReturn", type: "num", label: "Med", get: (r) => r.medianReturn },
+  { key: "occurrences", type: "num", label: "Occ", get: (r) => r.occurrences },
+  { key: "freqPerYear", type: "num", label: "Freq/yr", get: (r) => r.freqPerYear },
+  { key: "lastSignalDate", type: "date", label: "Last fired", get: (r) => r.lastSignalDate },
+  { key: "firing", type: "bool", label: "Firing", get: (r) => r.firingNow },
+];
 
 function loadSavedScreens(): SavedScreen[] {
   try {
@@ -351,6 +372,8 @@ export default function UniversalScreener() {
     return () => document.removeEventListener("mousedown", onDown);
   }, []);
 
+  const cf = useColumnFilters(UHS_COLUMNS, { persistKey: "universal-screener" });
+
   const saveScreen = useCallback(() => {
     const name = screenName.trim() || `Screen ${savedScreens.length + 1}`;
     const snap: SavedScreen = {
@@ -363,12 +386,13 @@ export default function UniversalScreener() {
       manualTickers: Array.from(manualTickers),
       geoNations: Array.from(geo.state.nations),
       geoExchanges: Array.from(geo.state.exchanges),
+      colFilters: cf.filters,
     };
     const next = [...savedScreens.filter((s) => s.name !== name), snap];
     setSavedScreens(next);
     persistSavedScreens(next);
     setScreenName("");
-  }, [screenName, savedScreens, settings, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges]);
+  }, [screenName, savedScreens, settings, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
 
   const applyScreen = useCallback((s: SavedScreen) => {
     setSettings(migrateBarModeKnobs({ ...DEFAULT_SWEEP_SETTINGS, ...s.settings }));
@@ -383,8 +407,9 @@ export default function UniversalScreener() {
     setManualTickers(new Set(Array.isArray(s.manualTickers) ? s.manualTickers : []));
     geo.setNations(new Set(Array.isArray(s.geoNations) ? s.geoNations : []));
     geo.setExchanges(new Set(Array.isArray(s.geoExchanges) ? s.geoExchanges : []));
+    if (s.colFilters !== undefined) cf.setAll(s.colFilters);
     setScreensOpen(false);
-  }, [geo]);
+  }, [geo, cf.setAll]);
 
   const deleteScreen = useCallback((id: string) => {
     setSavedScreens((prev) => {
@@ -643,9 +668,11 @@ export default function UniversalScreener() {
   // useTableSort returns a fresh object literal every render, which would
   // defeat this memo and re-sort the full library on every progress tick.
   const sortApply = sort.apply;
+  // View filter → baseRows (column-filter popovers' value lists) → column filters → sort.
+  const baseRows = useMemo(() => (view === "firing" ? rows.filter((r) => r.firingNow) : rows), [rows, view]);
+  const filteredRows = useMemo(() => cf.apply(baseRows), [cf.apply, baseRows]);
   const visibleRows = useMemo(() => {
-    const base = view === "firing" ? rows.filter((r) => r.firingNow) : rows;
-    return sortApply(base, (row, key) => {
+    return sortApply(filteredRows, (row, key) => {
       switch (key) {
         case "subject": return row.subject;
         case "family": return row.family;
@@ -657,7 +684,7 @@ export default function UniversalScreener() {
         default: return row[key as keyof QualifiedSetup] as number;
       }
     });
-  }, [rows, view, sortApply]);
+  }, [filteredRows, sortApply]);
 
   const firingCount = useMemo(() => rows.filter((r) => r.firingNow).length, [rows]);
 
@@ -1092,8 +1119,9 @@ export default function UniversalScreener() {
         )}
       </div>
 
+      <ColumnFilterBar cf={cf} shown={filteredRows.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border bg-card/60" />
       <div className="flex-1 overflow-auto">
-        {visibleRows.length === 0 ? (
+        {baseRows.length === 0 ? (
           <div className="flex items-center justify-center h-full text-sm text-muted-foreground px-6 text-center">
             {rows.length === 0
               ? "Run a sweep to build the qualified-setup library."
@@ -1105,18 +1133,18 @@ export default function UniversalScreener() {
           <table className="w-full text-[11px] font-mono border-collapse" data-testid="uhs-results-table">
             <thead className="sticky top-0 bg-card z-10">
               <tr className="text-muted-foreground text-[10px] border-b border-border">
-                <th className="text-left py-1 px-2"><SortHeader label="Subject" columnKey="subject" sort={sort} /></th>
-                <th className="text-left py-1 pr-2"><SortHeader label="Family" columnKey="family" sort={sort} /></th>
-                <th className="text-left py-1 pr-2"><SortHeader label="Signal" columnKey="signal" sort={sort} /></th>
-                <th className="text-left py-1 pr-2"><SortHeader label="Dir" columnKey="direction" sort={sort} /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Hit%" columnKey="hitRate" sort={sort} align="right" title="Share of signals whose favorable move reached the target within the horizon" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Win%" columnKey="winRate" sort={sort} align="right" title="Share of signals with a directionally-correct horizon return" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Avg" columnKey="avgReturn" sort={sort} align="right" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Med" columnKey="medianReturn" sort={sort} align="right" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Occ" columnKey="occurrences" sort={sort} align="right" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Freq/yr" columnKey="freqPerYear" sort={sort} align="right" /></th>
-                <th className="text-right py-1 pr-2"><SortHeader label="Last fired" columnKey="lastSignalDate" sort={sort} align="right" /></th>
-                <th className="text-center py-1 pr-2"><SortHeader label="Firing" columnKey="firing" sort={sort} align="center" title="Firing rows first, then by bars since the last signal" /></th>
+                <th className="text-left py-1 px-2"><SortHeader label="Subject" columnKey="subject" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="subject" rows={baseRows} />} /></th>
+                <th className="text-left py-1 pr-2"><SortHeader label="Family" columnKey="family" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="family" rows={baseRows} />} /></th>
+                <th className="text-left py-1 pr-2"><SortHeader label="Signal" columnKey="signal" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="signal" rows={baseRows} />} /></th>
+                <th className="text-left py-1 pr-2"><SortHeader label="Dir" columnKey="direction" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="direction" rows={baseRows} />} /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="Hit%" columnKey="hitRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="hitRate" rows={baseRows} />} align="right" title="Share of signals whose favorable move reached the target within the horizon" /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="Win%" columnKey="winRate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="winRate" rows={baseRows} />} align="right" title="Share of signals with a directionally-correct horizon return" /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="Avg" columnKey="avgReturn" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="avgReturn" rows={baseRows} />} align="right" /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="Med" columnKey="medianReturn" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="medianReturn" rows={baseRows} />} align="right" /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="Occ" columnKey="occurrences" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="occurrences" rows={baseRows} />} align="right" /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="Freq/yr" columnKey="freqPerYear" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="freqPerYear" rows={baseRows} />} align="right" /></th>
+                <th className="text-right py-1 pr-2"><SortHeader label="Last fired" columnKey="lastSignalDate" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="lastSignalDate" rows={baseRows} />} align="right" /></th>
+                <th className="text-center py-1 pr-2"><SortHeader label="Firing" columnKey="firing" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="firing" rows={baseRows} />} align="center" title="Firing rows first, then by bars since the last signal" /></th>
                 <th className="text-right py-1 pr-2">Actions</th>
               </tr>
             </thead>

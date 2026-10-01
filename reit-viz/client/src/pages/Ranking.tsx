@@ -24,6 +24,8 @@ import ClassificationFilters, {
   type ClassFilters,
 } from "@/components/ClassificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useUniverse } from "@/lib/universeContext";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import {
@@ -716,6 +718,49 @@ export default function Ranking() {
   const [pairDetail, setPairDetail] = useState<{ a: string; b: string } | null>(null);
   const [pairDetailIndicators, setPairDetailIndicators] = useState<Record<string, ActiveIndicators>>({});
 
+  // Per-column filters. Keys = the sort keys used by handleSort / the comparator, so
+  // filters line up with the dynamic per-metric columns (filters on hidden columns are
+  // kept but ignored). Revision/attribution data is fetched further down, so their
+  // getters read it through a ref refreshed every render (filteredRows depends on both).
+  const cfLateDataRef = useRef<{ rev: Map<string, RevisionData>; attr: Record<string, AttributionRow> }>({ rev: new Map(), attr: {} });
+  const rankFilterColumns = useMemo((): FilterColumn<CompositeRow>[] => {
+    const ms = rankMode === "pairs" ? PAIR_METRICS : metrics;
+    const cols: FilterColumn<CompositeRow>[] = [
+      { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+      { key: "name", type: "text", label: "Name", get: (r) => r.name },
+      { key: "subindustry", type: "cat", label: "SubInd", get: (r) => r.subindustry },
+    ];
+    for (const m of ms) {
+      if (colVis.value) cols.push({ key: `sub:val::${m}`, type: "num", label: `${m} Value`, get: (r) => r.values[m] });
+      if (colVis.zScore) cols.push({ key: `sub:z::${m}`, type: "num", label: `${m} AllZ`, get: (r) => r.zScores[m] });
+      for (const lv of CLASS_LEVELS) {
+        if (colVis.groupPctile[lv.key]) cols.push({ key: `sub:gp:${lv.key}:${m}`, type: "num", label: `${m} ${lv.label}%`, get: (r) => r.groupPctile[m]?.[lv.key] });
+        if (colVis.groupZScore[lv.key]) cols.push({ key: `sub:gz:${lv.key}:${m}`, type: "num", label: `${m} ${lv.label}Z`, get: (r) => r.groupZScore[m]?.[lv.key] });
+      }
+      if (colVis.histPctile) cols.push({ key: `sub:hp::${m}`, type: "num", label: `${m} Hist%`, get: (r) => r.histPctile[m] });
+      if (colVis.histZScore) cols.push({ key: `sub:hz::${m}`, type: "num", label: `${m} HistZ`, get: (r) => r.histZScore[m] });
+    }
+    if (ms.length > 1) cols.push({ key: "compositeZ", type: "num", label: "Comp Z", get: (r) => r.compositeZ });
+    if (showRevisions) {
+      cols.push(
+        { key: "rev30d", type: "num", label: "Rev 30d", get: (r) => cfLateDataRef.current.rev.get(r.ticker)?.rev30d },
+        { key: "rev60d", type: "num", label: "Rev 60d", get: (r) => cfLateDataRef.current.rev.get(r.ticker)?.rev60d },
+        { key: "rev90d", type: "num", label: "Rev 90d", get: (r) => cfLateDataRef.current.rev.get(r.ticker)?.rev90d },
+        { key: "revEst", type: "num", label: "Rev Est", get: (r) => cfLateDataRef.current.rev.get(r.ticker)?.currentEstimate },
+      );
+    }
+    if (showAttribution) {
+      cols.push(
+        { key: "attrTotal", type: "num", label: "Attr Tot", get: (r) => cfLateDataRef.current.attr[r.ticker]?.totalPct },
+        { key: "attrMult", type: "num", label: "Attr Mult", get: (r) => cfLateDataRef.current.attr[r.ticker]?.multiplePct },
+        { key: "attrEst", type: "num", label: "Attr Est", get: (r) => cfLateDataRef.current.attr[r.ticker]?.estimatePct },
+        { key: "attrShare", type: "num", label: "Attr M%", get: (r) => { const s = cfLateDataRef.current.attr[r.ticker]?.multipleShare; return s == null ? null : s * 100; } }, // shown as %
+      );
+    }
+    return cols;
+  }, [rankMode, metrics, colVis, showRevisions, showAttribution]);
+  const cf = useColumnFilters(rankFilterColumns, { persistKey: "ranking" });
+
   const serializeRanking = useCallback(() => ({
     rankMode,
     metrics,
@@ -739,7 +784,8 @@ export default function Ranking() {
     metricWeights,
     metricDirections,
     pairDetailIndicators,
-  }), [rankMode, metrics, sortCol, sortDir, classFilters, manualTickers, avgDays, customDays, dateInput, sparklineLookback, showRevisions, revMetric, showAttribution, attrWindow, attrBasis, attrPeriod, memTemplates, colVis, groupBy, metricWeights, metricDirections, pairDetailIndicators]);
+    colFilters: cf.filters,
+  }), [rankMode, metrics, sortCol, sortDir, classFilters, manualTickers, avgDays, customDays, dateInput, sparklineLookback, showRevisions, revMetric, showAttribution, attrWindow, attrBasis, attrPeriod, memTemplates, colVis, groupBy, metricWeights, metricDirections, pairDetailIndicators, cf.filters]);
 
   const restoreRanking = useCallback((state: any) => {
     if (state.rankMode !== undefined) setRankMode(state.rankMode);
@@ -764,7 +810,8 @@ export default function Ranking() {
     if (state.metricWeights !== undefined) setMetricWeights(state.metricWeights);
     if (state.metricDirections !== undefined) setMetricDirections(state.metricDirections);
     if (state.pairDetailIndicators !== undefined) setPairDetailIndicators(state.pairDetailIndicators);
-  }, []);
+    if (state.colFilters !== undefined) cf.setAll(state.colFilters);
+  }, [cf.setAll]);
 
   useWorkspaceTab("ranking", serializeRanking, restoreRanking);
 
@@ -1088,7 +1135,9 @@ export default function Ranking() {
 
   const geo = useGeoFilter(compositeRows, "rank-geo");
 
-  const sorted = useMemo(() => {
+  // Page-level filters (scope/class/search/geo) → baseRows; per-column filters on top
+  // → filteredRows; then sort. Grouping, counts, CSV and backtest all read `sorted`.
+  const baseRows = useMemo(() => {
     let filtered = compositeRows.filter((r) =>
       activeMetrics.some((m) => r.values[m] !== null)
     );
@@ -1107,8 +1156,19 @@ export default function Ranking() {
       filtered = applyClassFilters(filtered, classFilters, search, manualTickers);
       filtered = geo.filterByGeo(filtered);
     }
+    return filtered;
+  }, [compositeRows, search, classFilters, manualTickers, activeMetrics, rankMode, universeTickers, basketScope.members, geo.filterByGeo]);
 
-    return filtered.sort((a, b) => {
+  cfLateDataRef.current = { rev: revisionMap, attr: attributionMap };
+  const filteredRows = useMemo(
+    () => cf.apply(baseRows),
+    // revisionMap / attributionMap feed the rev*/attr* getters via cfLateDataRef.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cf.apply, baseRows, revisionMap, attributionMap],
+  );
+
+  const sorted = useMemo(() => {
+    return [...filteredRows].sort((a, b) => {
       let av: number, bv: number;
       const inf = sortDir === "asc" ? Infinity : -Infinity;
       if (sortCol === "compositeZ") {
@@ -1156,7 +1216,7 @@ export default function Ranking() {
       }
       return sortDir === "asc" ? av - bv : bv - av;
     });
-  }, [compositeRows, sortCol, sortDir, search, classFilters, manualTickers, activeMetrics, rankMode, revisionMap, showRevisions, attributionMap, universeTickers, basketScope.members, geo.filterByGeo]);
+  }, [filteredRows, sortCol, sortDir, revisionMap, showRevisions, attributionMap]);
 
   const grouped = useMemo(() => {
     if (groupBy === "none") return null;
@@ -1968,6 +2028,7 @@ export default function Ranking() {
         </div>
       )}
 
+      <ColumnFilterBar cf={cf} shown={filteredRows.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border bg-card/60" />
       {/* Table */}
       <div className="flex-1 overflow-auto">
         {(rankMode === "pairs" ? pairClosesLoading : isLoading) ? (
@@ -1979,9 +2040,9 @@ export default function Ranking() {
             <thead className="sticky top-0 bg-card z-10">
               <tr className="border-b border-border">
                 <th className="text-left px-2 py-1.5 w-8 text-muted-foreground font-medium">#</th>
-                <th className="text-left px-2 py-1.5 w-14 text-muted-foreground font-medium">Ticker</th>
-                <th className="text-left px-2 py-1.5 text-muted-foreground font-medium max-w-[140px]">Name</th>
-                <th className="text-left px-2 py-1.5 w-32 text-muted-foreground font-medium">SubInd</th>
+                <th className="text-left px-2 py-1.5 w-14 text-muted-foreground font-medium"><span className="inline-flex items-center gap-1">Ticker<ColumnFilterButton cf={cf} columnKey="ticker" rows={baseRows} /></span></th>
+                <th className="text-left px-2 py-1.5 text-muted-foreground font-medium max-w-[140px]"><span className="inline-flex items-center gap-1">Name<ColumnFilterButton cf={cf} columnKey="name" rows={baseRows} /></span></th>
+                <th className="text-left px-2 py-1.5 w-32 text-muted-foreground font-medium"><span className="inline-flex items-center gap-1">SubInd<ColumnFilterButton cf={cf} columnKey="subindustry" rows={baseRows} /></span></th>
                 {activeMetrics.map((m) => (
                   <th key={m} colSpan={countVisibleCols(colVis)} className="text-center px-1 py-1 border-l border-border/30">
                     <button
@@ -2002,6 +2063,7 @@ export default function Ranking() {
                       Comp Z
                       <ArrowUpDown className="w-2.5 h-2.5" />
                     </button>
+                    <ColumnFilterButton cf={cf} columnKey="compositeZ" rows={baseRows} className="ml-0.5" />
                   </th>
                 )}
                 {showRevisions && (
@@ -2026,36 +2088,36 @@ export default function Ranking() {
                   <React.Fragment key={m + "-sub"}>
                     {colVis.value && (
                       <th className="px-1 py-0.5 text-right border-l border-border/20">
-                        <button className="hover:text-foreground" onClick={() => handleSort(`sub:val::${m}`)}>Value <ArrowUpDown className="w-2 h-2 inline" /></button>
+                        <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort(`sub:val::${m}`)}>Value <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey={`sub:val::${m}`} rows={baseRows} /></span>
                       </th>
                     )}
                     {colVis.zScore && (
                       <th className="px-1 py-0.5 text-right">
-                        <button className="hover:text-foreground" onClick={() => handleSort(`sub:z::${m}`)}>AllZ <ArrowUpDown className="w-2 h-2 inline" /></button>
+                        <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort(`sub:z::${m}`)}>AllZ <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey={`sub:z::${m}`} rows={baseRows} /></span>
                       </th>
                     )}
                     {CLASS_LEVELS.map((lv) => (
                       <React.Fragment key={lv.key}>
                         {colVis.groupPctile[lv.key] && (
                           <th className="px-1 py-0.5 text-right">
-                            <button className="hover:text-foreground" onClick={() => handleSort(`sub:gp:${lv.key}:${m}`)}>{lv.label}% <ArrowUpDown className="w-2 h-2 inline" /></button>
+                            <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort(`sub:gp:${lv.key}:${m}`)}>{lv.label}% <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey={`sub:gp:${lv.key}:${m}`} rows={baseRows} /></span>
                           </th>
                         )}
                         {colVis.groupZScore[lv.key] && (
                           <th className="px-1 py-0.5 text-right">
-                            <button className="hover:text-foreground" onClick={() => handleSort(`sub:gz:${lv.key}:${m}`)}>{lv.label}Z <ArrowUpDown className="w-2 h-2 inline" /></button>
+                            <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort(`sub:gz:${lv.key}:${m}`)}>{lv.label}Z <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey={`sub:gz:${lv.key}:${m}`} rows={baseRows} /></span>
                           </th>
                         )}
                       </React.Fragment>
                     ))}
                     {colVis.histPctile && (
                       <th className="px-1 py-0.5 text-right">
-                        <button className="hover:text-foreground" onClick={() => handleSort(`sub:hp::${m}`)}>Hist% <ArrowUpDown className="w-2 h-2 inline" /></button>
+                        <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort(`sub:hp::${m}`)}>Hist% <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey={`sub:hp::${m}`} rows={baseRows} /></span>
                       </th>
                     )}
                     {colVis.histZScore && (
                       <th className="px-1 py-0.5 text-right">
-                        <button className="hover:text-foreground" onClick={() => handleSort(`sub:hz::${m}`)}>HistZ <ArrowUpDown className="w-2 h-2 inline" /></button>
+                        <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort(`sub:hz::${m}`)}>HistZ <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey={`sub:hz::${m}`} rows={baseRows} /></span>
                       </th>
                     )}
                     {colVis.sparkline && <th className="px-1 py-0.5 text-center">Trail</th>}
@@ -2065,16 +2127,16 @@ export default function Ranking() {
                 {showRevisions && (
                   <React.Fragment>
                     <th className="px-1 py-0.5 text-right border-l border-border/20">
-                      <button className="hover:text-foreground" onClick={() => handleSort("rev30d")}>30d <ArrowUpDown className="w-2 h-2 inline" /></button>
+                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("rev30d")}>30d <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="rev30d" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <button className="hover:text-foreground" onClick={() => handleSort("rev60d")}>60d <ArrowUpDown className="w-2 h-2 inline" /></button>
+                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("rev60d")}>60d <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="rev60d" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <button className="hover:text-foreground" onClick={() => handleSort("rev90d")}>90d <ArrowUpDown className="w-2 h-2 inline" /></button>
+                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("rev90d")}>90d <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="rev90d" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <button className="hover:text-foreground" onClick={() => handleSort("revEst")}>Est <ArrowUpDown className="w-2 h-2 inline" /></button>
+                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("revEst")}>Est <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="revEst" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-center">Trail</th>
                   </React.Fragment>
@@ -2082,16 +2144,16 @@ export default function Ranking() {
                 {showAttribution && (
                   <React.Fragment>
                     <th className="px-1 py-0.5 text-right border-l border-border/20">
-                      <button className="hover:text-foreground" onClick={() => handleSort("attrTotal")} title="Total price return over the window">Tot <ArrowUpDown className="w-2 h-2 inline" /></button>
+                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("attrTotal")} title="Total price return over the window">Tot <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="attrTotal" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <button className="hover:text-foreground" onClick={() => handleSort("attrMult")} title="Δln(multiple) — re-rating contribution">Mult <ArrowUpDown className="w-2 h-2 inline" /></button>
+                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("attrMult")} title="Δln(multiple) — re-rating contribution">Mult <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="attrMult" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <button className="hover:text-foreground" onClick={() => handleSort("attrEst")} title="Δln(estimate) — earnings-revision contribution">Est <ArrowUpDown className="w-2 h-2 inline" /></button>
+                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("attrEst")} title="Δln(estimate) — earnings-revision contribution">Est <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="attrEst" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-right">
-                      <button className="hover:text-foreground" onClick={() => handleSort("attrShare")} title="Multiple share of |move|">M% <ArrowUpDown className="w-2 h-2 inline" /></button>
+                      <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort("attrShare")} title="Multiple share of |move|">M% <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey="attrShare" rows={baseRows} /></span>
                     </th>
                     <th className="px-1 py-0.5 text-center">Split</th>
                   </React.Fragment>

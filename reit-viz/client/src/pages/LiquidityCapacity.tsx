@@ -6,7 +6,7 @@
 // Yahoo daily close × volume, FX-converted to USD, 63 trading days ≈ 3 months.
 // The server cache refreshes daily, so the buckets re-rank every day on load.
 
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
@@ -30,6 +30,8 @@ import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { fmtUsdMM } from "@/lib/numericFilter";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import {
   emptyClassFilters,
   applyClassFilters,
@@ -220,10 +222,51 @@ export default function LiquidityCapacity() {
   );
   const [groupBy, setGroupBy] = usePersistedState<"bucket" | "sector" | "flat">("reit-viz:liquidity-capacity:group-v1", "bucket");
 
+  // ── Per-column filters (lib/columnFilters). Declared ahead of the workspace
+  // serializer so it can carry them; keys match the SortHeader keys.
+  // Bucket label for the "cat" filter — same naming as bucketName() below.
+  const filterBucketLabel = useMemo(() => {
+    const th = tierThresholds(cfg);
+    return (b: number): string | null => (b === -1 ? null : b === th.length ? "Below floor" : th[b]?.tier.label ?? null);
+  }, [cfg]);
+  const nameFilterColumns = useMemo<FilterColumn<Row>[]>(() => [
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.display },
+    { key: "name", type: "text", label: "Name", get: (r) => r.name },
+    ...(isGlobal ? [{ key: "nation", type: "cat", label: "Country", get: (r: Row) => r.nation || null } as FilterColumn<Row>] : []),
+    { key: "sector", type: "cat", label: "Sector", get: (r) => r.sector },
+    { key: "subsector", type: "cat", label: "Subsector", get: (r) => r.subsector },
+    ...(groupBy !== "bucket" ? [{ key: "bucket", type: "cat", label: "Bucket", get: (r: Row) => filterBucketLabel(r.bucket) } as FilterColumn<Row>] : []),
+    // $ columns are in $ millions → scale 1e6 so "500M" / "2B" work as shown.
+    { key: "medianMM", type: "num", label: "Median ADV", scale: 1e6, get: (r) => r.medianMM },
+    { key: "meanMM", type: "num", label: "Mean ADV", scale: 1e6, get: (r) => r.meanMM },
+    { key: "p25MM", type: "num", label: "P25 ADV", scale: 1e6, get: (r) => r.p25MM },
+    { key: "maxPosPct", type: "num", label: "Max pos %", get: (r) => r.maxPosPct },
+    { key: "maxPosMM", type: "num", label: "Max pos $", scale: 1e6, get: (r) => r.maxPosMM },
+    { key: "exitDays", type: "num", label: "Exit days", get: (r) => r.exitDays },
+  ], [isGlobal, groupBy, filterBucketLabel]);
+  const cf = useColumnFilters(nameFilterColumns, { persistKey: "liquidity-names" });
+  // Corr / spread z live in pairStats (computed further down) — read via ref.
+  const pairStatsRef = useRef<Map<string, { corr: number | null; z: number | null; asOf: string | null; stale: boolean }>>(new Map());
+  const pairFilterColumns = useMemo<FilterColumn<LiquidityPair>[]>(() => [
+    { key: "pair", type: "text", label: "Pair", get: (p) => `${p.a.display}/${p.b.display}` },
+    { key: "bucket", type: "cat", label: "Bucket", get: (p) => filterBucketLabel(Math.max(p.a.bucket, p.b.bucket)) },
+    { key: "advA", type: "num", label: "ADV A", scale: 1e6, get: (p) => p.a.effAdvMM },
+    { key: "advB", type: "num", label: "ADV B", scale: 1e6, get: (p) => p.b.effAdvMM },
+    // Stored 0–1, shown as a % → filter in the % shown.
+    { key: "advRatio", type: "num", label: "ADV ratio %", get: (p) => (p.advRatio == null ? null : p.advRatio * 100) },
+    { key: "corr", type: "num", label: `Corr ${ADV_WINDOW}d`, get: (p) => pairStatsRef.current.get(p.key)?.corr ?? null },
+    // Signed z, as displayed (the sort uses |z|) so "<-2" / ">2" both work.
+    { key: "spreadZ", type: "num", label: "Spread z", get: (p) => pairStatsRef.current.get(p.key)?.z ?? null },
+    { key: "pairMaxPosPct", type: "num", label: "Pair max %", get: (p) => p.pairMaxPosPct },
+    { key: "pairMaxPosMM", type: "num", label: "Pair max $", scale: 1e6, get: (p) => p.pairMaxPosMM },
+    { key: "pairExitDays", type: "num", label: "Exit days", get: (p) => p.pairExitDays },
+  ], [filterBucketLabel]);
+  const cfPairs = useColumnFilters(pairFilterColumns, { persistKey: "liquidity-pairs" });
+
   // ── Workspace + presets participation (config only; rows recompute live)
   const serializeState = useCallback(
-    () => ({ cfg, groupBy, source, classFiltersSer: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers] }),
-    [cfg, groupBy, source, classFilters, search, manualTickers],
+    () => ({ cfg, groupBy, source, classFiltersSer: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], colFilters: cf.filters, pairsColFilters: cfPairs.filters }),
+    [cfg, groupBy, source, classFilters, search, manualTickers, cf.filters, cfPairs.filters],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -233,7 +276,9 @@ export default function LiquidityCapacity() {
     if (state.classFiltersSer) setClassFilters(deserializeClassFilters(state.classFiltersSer));
     if (typeof state.search === "string") setSearch(state.search);
     if (Array.isArray(state.manualTickers)) setManualTickers(new Set(state.manualTickers.filter((t: any) => typeof t === "string")));
-  }, [setStoredCfg, setGroupBy, setSource]);
+    if (state.colFilters !== undefined) cf.setAll(state.colFilters);
+    if (state.pairsColFilters !== undefined) cfPairs.setAll(state.pairsColFilters);
+  }, [setStoredCfg, setGroupBy, setSource, cf.setAll, cfPairs.setAll]);
   useWorkspaceState("liquidity-capacity", serializeState, hydrateState);
 
   // ── ADV load (server-cached; auto-fires as the pool changes). In global mode
@@ -329,8 +374,13 @@ export default function LiquidityCapacity() {
     }
   }, []);
 
+  // Column filters run on the full scoped set BEFORE grouping + render caps.
+  const filteredRows = useMemo(() => cf.apply(rows), [cf.apply, rows]);
+  const filteredNoData = useMemo(() => filteredRows.filter((r) => r.bucket === -1).length, [filteredRows]);
+
   interface Group { key: string; label: string; sublabel?: string; rows: Row[] }
   const groups = useMemo<Group[]>(() => {
+    const rows = filteredRows;
     if (groupBy === "sector") {
       const bySector = new Map<string, Row[]>();
       for (const r of rows) {
@@ -355,9 +405,9 @@ export default function LiquidityCapacity() {
       });
     });
     out.push({ key: "floor", label: "Below floor", sublabel: "cannot support the smallest tier", rows: sort.apply(rows.filter((r) => r.bucket === thresholds.length), accessor) });
-    if (noData > 0) out.push({ key: "nodata", label: "No ADV data", rows: sort.apply(rows.filter((r) => r.bucket === -1), accessor) });
+    if (filteredNoData > 0) out.push({ key: "nodata", label: "No ADV data", rows: sort.apply(rows.filter((r) => r.bucket === -1), accessor) });
     return out;
-  }, [rows, groupBy, thresholds, cfg.aumMM, sort.sortKey, sort.sortDir, accessor, noData]);
+  }, [filteredRows, groupBy, thresholds, cfg.aumMM, sort.sortKey, sort.sortDir, accessor, filteredNoData]);
 
   const bucketName = useCallback((b: number): string => {
     if (b === -1) return "—";
@@ -482,6 +532,7 @@ export default function LiquidityCapacity() {
     }
     return m;
   }, [pairResult, closesData]);
+  pairStatsRef.current = pairStats;
 
   const pairSort = useTableSort<LiquidityPair>("pairMaxPosPct", "desc", "desc", "liqcap-pairs");
   const pairAccessor = useCallback((p: LiquidityPair, key: string) => {
@@ -501,16 +552,24 @@ export default function LiquidityCapacity() {
       default: return null;
     }
   }, [pairStats]);
+  // Column filters apply per group before sort + the per-group render cap; groups
+  // emptied by an active filter drop out. pairStats is a dep (corr/z filters read it).
+  const pairBaseRows = useMemo(() => (pairResult ? pairResult.groups.flatMap((g) => g.pairs) : []), [pairResult]);
+  const pairFilterActive = cfPairs.active.length > 0;
   const pairGroups = useMemo(() => {
     if (!pairResult) return [];
-    return pairResult.groups.map((g) => ({ label: g.label, pairs: pairSort.apply(g.pairs, pairAccessor) }));
-  }, [pairResult, pairSort.sortKey, pairSort.sortDir, pairAccessor]);
+    return pairResult.groups
+      .map((g) => ({ label: g.label, pairs: pairSort.apply(cfPairs.apply(g.pairs), pairAccessor) }))
+      .filter((g) => !pairFilterActive || g.pairs.length > 0);
+  }, [pairResult, pairSort.sortKey, pairSort.sortDir, pairAccessor, cfPairs.apply, pairFilterActive, pairStats]);
+  const pairFilteredCount = useMemo(() => pairGroups.reduce((n, g) => n + g.pairs.length, 0), [pairGroups]);
   const pairCollapse = useCollapsedGroups("reit-viz:liquidity-capacity:pairs-collapsed-v1");
 
   const exportPairsCsv = useCallback(() => {
     if (!pairResult || pairResult.totalPairs === 0) return;
     const headers = ["leg_a", "leg_b", "group", "bucket_a", "bucket_b", "adv_a_mm", "adv_b_mm", "adv_ratio", "corr_63d", "spread_z_63d", "stale_as_of", "pair_max_pos_pct", "pair_max_pos_mm", "pair_exit_days"];
-    const dataRows = pairResult.groups.flatMap((g) => g.pairs.map((p) => [
+    // Column-filtered + sorted view (pairGroups), uncapped.
+    const dataRows = pairGroups.flatMap((g) => g.pairs.map((p) => [
       p.a.display, p.b.display, `"${p.group.replace(/"/g, '""')}"`, bucketName(p.a.bucket), bucketName(p.b.bucket),
       p.a.effAdvMM?.toFixed(2) ?? "", p.b.effAdvMM?.toFixed(2) ?? "", p.advRatio.toFixed(3),
       pairStats.get(p.key)?.corr?.toFixed(3) ?? "", pairStats.get(p.key)?.z?.toFixed(2) ?? "",
@@ -525,7 +584,7 @@ export default function LiquidityCapacity() {
     a.download = `liquidity-pairs-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [pairResult, pairStats, bucketName]);
+  }, [pairResult, pairGroups, pairStats, bucketName]);
 
   // ── Tier editing
   const setTierPct = useCallback((idx: number, pct: number) => {
@@ -585,9 +644,11 @@ export default function LiquidityCapacity() {
           </div>
           <PagePresets
             storageKey="reit-viz:liquidity-capacity:presets"
-            capture={() => ({ cfg, groupBy, source, pageView, pairCfg })}
+            capture={() => ({ cfg, groupBy, source, pageView, pairCfg, colFilters: cf.filters, pairsColFilters: cfPairs.filters })}
             apply={(s: any) => {
               if (s?.cfg) setStoredCfg(sanitizeConfig(s.cfg));
+              if (s?.colFilters !== undefined) cf.setAll(s.colFilters);
+              if (s?.pairsColFilters !== undefined) cfPairs.setAll(s.pairsColFilters);
               if (s?.groupBy) setGroupBy(s.groupBy);
               if (s?.source === "workbook" || s?.source === "global") setSource(s.source);
               if (s?.pageView === "names" || s?.pageView === "pairs") setPageView(s.pageView);
@@ -852,6 +913,7 @@ export default function LiquidityCapacity() {
               CSV
             </button>
           </div>
+          <ColumnFilterBar cf={cf} shown={filteredRows.length} total={rows.length} className="px-2 py-1 border-b border-border bg-card/30" />
           {rows.length === 0 ? (
             <div className="p-3 text-[11px] text-muted-foreground">No tickers in scope — loosen the filters above.</div>
           ) : (
@@ -859,22 +921,22 @@ export default function LiquidityCapacity() {
               <table className="w-full text-[11px]">
                 <thead className="bg-card/40 sticky top-0">
                   <tr>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Ticker" columnKey="ticker" sort={sort} /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Name" columnKey="name" sort={sort} /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={rows} />} /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Name" columnKey="name" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="name" rows={rows} />} /></th>
                     {isGlobal && (
-                      <th className="text-left px-2 py-1 font-mono"><SortHeader label="Country" columnKey="nation" sort={sort} /></th>
+                      <th className="text-left px-2 py-1 font-mono"><SortHeader label="Country" columnKey="nation" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="nation" rows={rows} />} /></th>
                     )}
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Sector" columnKey="sector" sort={sort} /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Subsector" columnKey="subsector" sort={sort} /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Sector" columnKey="sector" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="sector" rows={rows} />} /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Subsector" columnKey="subsector" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="subsector" rows={rows} />} /></th>
                     {groupBy !== "bucket" && (
-                      <th className="text-left px-2 py-1 font-mono"><SortHeader label="Bucket" columnKey="bucket" sort={sort} /></th>
+                      <th className="text-left px-2 py-1 font-mono"><SortHeader label="Bucket" columnKey="bucket" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="bucket" rows={rows} />} /></th>
                     )}
-                    <th className="text-right px-2 py-1 font-mono" title="3-month median daily $ volume (spike-resistant). Blank = name still on snapshot fallback."><SortHeader label="Median ADV" columnKey="medianMM" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title={isGlobal ? "Mean daily $ volume — live nightly where available, else the snapshot figure" : "Mean daily $ volume"}><SortHeader label="Mean ADV" columnKey="meanMM" sort={sort} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="3-month median daily $ volume (spike-resistant). Blank = name still on snapshot fallback."><SortHeader label="Median ADV" columnKey="medianMM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="medianMM" rows={rows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title={isGlobal ? "Mean daily $ volume — live nightly where available, else the snapshot figure" : "Mean daily $ volume"}><SortHeader label="Mean ADV" columnKey="meanMM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="meanMM" rows={rows} />} align="right" /></th>
                     <th className="text-right px-2 py-1 font-mono" title="25th-percentile daily $ volume — quiet-tape liquidity"><SortHeader label="P25 ADV" columnKey="p25MM" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Largest position (% of AUM) this name's ADV supports at your build/exit settings"><SortHeader label="Max pos %" columnKey="maxPosPct" sort={sort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Max position in dollars">Max pos $</th>
-                    <th className="text-right px-2 py-1 font-mono" title="Trading days to fully exit a position at this name's bucketed tier size, at the exit participation rate"><SortHeader label="Exit days" columnKey="exitDays" sort={sort} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="Largest position (% of AUM) this name's ADV supports at your build/exit settings"><SortHeader label="Max pos %" columnKey="maxPosPct" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="maxPosPct" rows={rows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="Max position in dollars"><span className="inline-flex items-center gap-0.5 flex-row-reverse">Max pos $<ColumnFilterButton cf={cf} columnKey="maxPosMM" rows={rows} /></span></th>
+                    <th className="text-right px-2 py-1 font-mono" title="Trading days to fully exit a position at this name's bucketed tier size, at the exit participation rate"><SortHeader label="Exit days" columnKey="exitDays" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="exitDays" rows={rows} />} align="right" /></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -911,7 +973,8 @@ export default function LiquidityCapacity() {
               CSV
             </button>
           </div>
-          {pairGroups.length === 0 ? (
+          <ColumnFilterBar cf={cfPairs} shown={pairFilteredCount} total={pairBaseRows.length} className="px-2 py-1 border-b border-border bg-card/30" />
+          {(pairResult?.groups.length ?? 0) === 0 ? (
             <div className="p-3 text-[11px] text-muted-foreground">
               No pairs at these settings — loosen the ADV ratio floor, allow cross-bucket pairs, or widen the classification level.
             </div>
@@ -920,16 +983,16 @@ export default function LiquidityCapacity() {
               <table className="w-full text-[11px]">
                 <thead className="bg-card/40 sticky top-0">
                   <tr>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Pair" columnKey="pair" sort={pairSort} /></th>
-                    <th className="text-left px-2 py-1 font-mono" title="Worse leg's tier"><SortHeader label="Bucket" columnKey="bucket" sort={pairSort} /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Larger leg's basis ADV (after haircut)"><SortHeader label="ADV A" columnKey="advA" sort={pairSort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Smaller leg's basis ADV (after haircut)"><SortHeader label="ADV B" columnKey="advB" sort={pairSort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Smaller ÷ larger leg ADV — 100% = perfectly matched liquidity"><SortHeader label="ADV ratio" columnKey="advRatio" sort={pairSort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title={`Pearson correlation of daily returns over the last ${ADV_WINDOW} sessions (— = bars not cached server-side yet)`}><SortHeader label={`Corr ${ADV_WINDOW}d`} columnKey="corr" sort={pairSort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title={`Z-score of the current A/B price ratio vs its own last ${ADV_WINDOW} sessions. + = A rich vs B (fade: short A / long B), − = A cheap. Sorts by magnitude.`}><SortHeader label="Spread z" columnKey="spreadZ" sort={pairSort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Equal-sized legs: the smaller leg's max position binds the pair"><SortHeader label="Pair max %" columnKey="pairMaxPosPct" sort={pairSort} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono" title="Pair position per leg, in dollars">Pair max $</th>
-                    <th className="text-right px-2 py-1 font-mono" title="Days to unwind the pair — the slower leg"><SortHeader label="Exit days" columnKey="pairExitDays" sort={pairSort} align="right" /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Pair" columnKey="pair" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="pair" rows={pairBaseRows} />} /></th>
+                    <th className="text-left px-2 py-1 font-mono" title="Worse leg's tier"><SortHeader label="Bucket" columnKey="bucket" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="bucket" rows={pairBaseRows} />} /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="Larger leg's basis ADV (after haircut)"><SortHeader label="ADV A" columnKey="advA" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="advA" rows={pairBaseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="Smaller leg's basis ADV (after haircut)"><SortHeader label="ADV B" columnKey="advB" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="advB" rows={pairBaseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="Smaller ÷ larger leg ADV — 100% = perfectly matched liquidity"><SortHeader label="ADV ratio" columnKey="advRatio" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="advRatio" rows={pairBaseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title={`Pearson correlation of daily returns over the last ${ADV_WINDOW} sessions (— = bars not cached server-side yet)`}><SortHeader label={`Corr ${ADV_WINDOW}d`} columnKey="corr" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="corr" rows={pairBaseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title={`Z-score of the current A/B price ratio vs its own last ${ADV_WINDOW} sessions. + = A rich vs B (fade: short A / long B), − = A cheap. Sorts by magnitude.`}><SortHeader label="Spread z" columnKey="spreadZ" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="spreadZ" rows={pairBaseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="Equal-sized legs: the smaller leg's max position binds the pair"><SortHeader label="Pair max %" columnKey="pairMaxPosPct" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="pairMaxPosPct" rows={pairBaseRows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono" title="Pair position per leg, in dollars"><span className="inline-flex items-center gap-0.5 flex-row-reverse">Pair max $<ColumnFilterButton cf={cfPairs} columnKey="pairMaxPosMM" rows={pairBaseRows} /></span></th>
+                    <th className="text-right px-2 py-1 font-mono" title="Days to unwind the pair — the slower leg"><SortHeader label="Exit days" columnKey="pairExitDays" sort={pairSort} filter={<ColumnFilterButton cf={cfPairs} columnKey="pairExitDays" rows={pairBaseRows} />} align="right" /></th>
                   </tr>
                 </thead>
                 <tbody>

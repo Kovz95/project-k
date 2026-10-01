@@ -20,6 +20,8 @@ import { getDividendYieldMultiplier } from "@/lib/getDividendYieldMultiplier";
 import { fetchTickerData } from "@/lib/fetchTickerData";
 import { filterTickers } from "@/lib/classFilters";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 const TREASURY_OPTIONS = [
   { id: "DGS10", label: "10Y Treasury" },
@@ -432,6 +434,23 @@ function SpreadDetail({ row, treasuryLabel, spreadLabel, onBack, lookback, indic
   );
 }
 
+const SPREAD_COLUMNS: FilterColumn<SpreadRow>[] = [
+  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+  { key: "name", type: "text", label: "Name", get: (r) => r.name },
+  { key: "subindustry", type: "cat", label: "SubInd", get: (r) => r.subindustry || null },
+  { key: "divYield", type: "num", label: "Div Yld %", get: (r) => r.divYield },
+  { key: "treasuryRate", type: "num", label: "Treasury %", get: (r) => r.treasuryRate },
+  { key: "spread", type: "num", label: "Spread %", get: (r) => r.spread },
+  { key: "mean", type: "num", label: "Mean %", get: (r) => r.mean },
+  { key: "zScore", type: "num", label: "Z-Score", get: (r) => r.zScore },
+  { key: "histPctile", type: "num", label: "Hist%", get: (r) => r.histPctile },
+  // Same rule as the ⚡ cell: |z| > 2.
+  {
+    key: "flag", type: "cat", label: "Flag",
+    get: (r) => (r.zScore === null ? null : r.zScore > 2 ? "Wide (z > +2)" : r.zScore < -2 ? "Tight (z < −2)" : null),
+  },
+];
+
 export default function DividendSpread() {
   const { universeTickers } = useAppContext();
   const [mode, setMode] = useState<"treasury" | "pair">("treasury");
@@ -449,6 +468,7 @@ export default function DividendSpread() {
   // shared by treasury detail and pair mode — persisted in the workspace.
   const [detailIndicators, setDetailIndicators] = useState<Record<string, ActiveIndicators>>({});
   const basketScope = useBasketScope("reit-viz:basket-scope:spread");
+  const cf = useColumnFilters(SPREAD_COLUMNS, { persistKey: "div-spread" });
 
   const treasuryLabel = TREASURY_OPTIONS.find(t => t.id === treasuryId)?.label ?? treasuryId;
 
@@ -466,8 +486,9 @@ export default function DividendSpread() {
       manualTickers: [...manualTickers],
       selectedTicker,
       detailIndicators,
+      colFilters: cf.filters,
     }),
-    [mode, pairA, pairB, treasuryId, lookback, sortCol, sortDir, search, classFilters, manualTickers, selectedTicker, detailIndicators]
+    [mode, pairA, pairB, treasuryId, lookback, sortCol, sortDir, search, classFilters, manualTickers, selectedTicker, detailIndicators, cf.filters]
   );
 
   const setState = useCallback((s: any) => {
@@ -483,6 +504,7 @@ export default function DividendSpread() {
     if (s.manualTickers !== undefined) setManualTickers(new Set(s.manualTickers));
     if (s.selectedTicker !== undefined) setSelectedTicker(s.selectedTicker);
     if (s.detailIndicators !== undefined) setDetailIndicators(s.detailIndicators);
+    if (s.colFilters !== undefined) cf.setAll(s.colFilters);
   }, []);
 
   useWorkspaceState("dividendSpread", getState, setState);
@@ -536,7 +558,10 @@ export default function DividendSpread() {
 
   const geo = useGeoFilter(allRows, "spread-geo");
 
-  const sortedRows = useMemo(() => {
+  // baseRows = page-level filters (universe / basket / class / search / geo),
+  // already sorted; column filters on top preserve that order. Table, summary
+  // chips, CSV and counts all read sortedRows.
+  const baseRows = useMemo(() => {
     let rows = allRows.filter(r => r.spread !== null);
     if (universeTickers) rows = rows.filter(r => universeTickers.has(r.ticker));
     rows = rows.filter(r => basketScope.inScope(r.ticker));
@@ -571,6 +596,7 @@ export default function DividendSpread() {
     });
     return rows;
   }, [allRows, sortCol, sortDir, search, classFilters, manualTickers, universeTickers, basketScope.members, geo.filterByGeo]);
+  const sortedRows = useMemo(() => cf.apply(baseRows), [cf.apply, baseRows]);
 
   const summary = useMemo(() => {
     const withZ = sortedRows.filter(r => r.zScore !== null);
@@ -616,16 +642,21 @@ export default function DividendSpread() {
     URL.revokeObjectURL(url);
   };
 
+  // Plain render function (called, not mounted as <SortHeader/>) so the
+  // column-filter popover isn't remounted/closed on every page re-render.
   const SortHeader = ({ col, label, className = "" }: { col: string; label: string; className?: string }) => (
-    <th className={`px-2 py-1.5 text-muted-foreground font-medium ${className}`}>
-      <button
-        className="inline-flex items-center gap-0.5 hover:text-foreground"
-        onClick={() => handleSort(col)}
-        data-testid={`sort-${col}`}
-      >
-        {label}
-        <ArrowUpDown className="w-2.5 h-2.5" />
-      </button>
+    <th key={col} className={`px-2 py-1.5 text-muted-foreground font-medium ${className}`}>
+      <span className={`inline-flex items-center gap-1 ${className.includes("text-right") ? "flex-row-reverse" : ""}`}>
+        <button
+          className="inline-flex items-center gap-0.5 hover:text-foreground"
+          onClick={() => handleSort(col)}
+          data-testid={`sort-${col}`}
+        >
+          {label}
+          <ArrowUpDown className="w-2.5 h-2.5" />
+        </button>
+        <ColumnFilterButton cf={cf} columnKey={col} rows={baseRows} />
+      </span>
     </th>
   );
 
@@ -798,6 +829,7 @@ export default function DividendSpread() {
           extraFilters={geo.geoFilterUI}
         />
       </div>
+      <ColumnFilterBar cf={cf} shown={sortedRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border/50" />
       <div className="flex-1 overflow-auto">
         {isLoading ? (
           <div className="flex items-center justify-center h-64 text-muted-foreground text-sm">
@@ -808,17 +840,22 @@ export default function DividendSpread() {
             <thead className="sticky top-0 bg-card z-10">
               <tr className="border-b border-border">
                 <th className="text-center px-2 py-1.5 w-8 text-muted-foreground font-medium">#</th>
-                <SortHeader col="ticker" label="Ticker" className="text-left w-14" />
-                <SortHeader col="name" label="Name" className="text-left max-w-[140px]" />
-                <SortHeader col="subindustry" label="SubInd" className="text-left w-28" />
-                <SortHeader col="divYield" label="Div Yld" className="text-right" />
-                <SortHeader col="treasuryRate" label={treasuryLabel.replace(" Treasury", "")} className="text-right" />
-                <SortHeader col="spread" label="Spread" className="text-right" />
-                <SortHeader col="mean" label="Mean" className="text-right" />
-                <SortHeader col="zScore" label="Z-Score" className="text-right" />
-                <SortHeader col="histPctile" label="Hist%" className="text-right" />
+                {SortHeader({ col: "ticker", label: "Ticker", className: "text-left w-14" })}
+                {SortHeader({ col: "name", label: "Name", className: "text-left max-w-[140px]" })}
+                {SortHeader({ col: "subindustry", label: "SubInd", className: "text-left w-28" })}
+                {SortHeader({ col: "divYield", label: "Div Yld", className: "text-right" })}
+                {SortHeader({ col: "treasuryRate", label: treasuryLabel.replace(" Treasury", ""), className: "text-right" })}
+                {SortHeader({ col: "spread", label: "Spread", className: "text-right" })}
+                {SortHeader({ col: "mean", label: "Mean", className: "text-right" })}
+                {SortHeader({ col: "zScore", label: "Z-Score", className: "text-right" })}
+                {SortHeader({ col: "histPctile", label: "Hist%", className: "text-right" })}
                 <th className="text-center px-2 py-1.5 text-muted-foreground font-medium w-[140px]">Trail</th>
-                <th className="text-center px-2 py-1.5 text-muted-foreground font-medium w-10">Flag</th>
+                <th className="text-center px-2 py-1.5 text-muted-foreground font-medium w-10">
+                  <span className="inline-flex items-center gap-1">
+                    Flag
+                    <ColumnFilterButton cf={cf} columnKey="flag" rows={baseRows} />
+                  </span>
+                </th>
               </tr>
             </thead>
             <tbody>

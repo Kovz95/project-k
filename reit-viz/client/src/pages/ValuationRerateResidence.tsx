@@ -13,6 +13,8 @@ import { useUniverse } from "@/lib/universeContext";
 import { usePersistedState } from "@/lib/persistedState";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import {
   PAIR_RATIO_METRIC, ratioSeries, unorderedPairs, MAX_PAIR_LEGS, type PairBasis,
@@ -475,9 +477,15 @@ export default function ValuationRerateResidence() {
 
   const sortValue = (row: MultiRow, col: SortCol): number | string => {
     if (col === "ticker") return row.meta.ticker;
-    const c = row.byMetric[effSortMetric];
-    if (!c) return -Infinity;
-    const m = effMetrics[effMetricKeys.indexOf(effSortMetric)] ?? effMetrics[0];
+    return cellValue(row, col, effSortMetric) ?? -Infinity;
+  };
+
+  // Raw value of one (column, metric) cell — shared by the sort and the column
+  // filters (null = absent; the sort maps that to −Infinity).
+  const cellValue = (row: MultiRow, col: SortCol, metricKey: string): number | null => {
+    const c = row.byMetric[metricKey];
+    if (!c) return null;
+    const m = effMetrics[effMetricKeys.indexOf(metricKey)] ?? effMetrics[0];
     let v: number;
     switch (col) {
       case "m0": v = c.rr?.m0 ?? c.res?.m0 ?? NaN; break;
@@ -502,10 +510,42 @@ export default function ValuationRerateResidence() {
       }
       default: v = NaN;
     }
-    return Number.isFinite(v) ? v : -Infinity;
+    return Number.isFinite(v) ? v : null;
   };
 
-  const visible = useMemo(() => {
+  // Per-column filters. Keys mirror the sort: "ticker", else `${col}:${metricKey}`
+  // for every (column, metric) currently shown — filters on hidden columns
+  // (other mode / section / metric) are kept but ignored.
+  const filterColumns = useMemo<FilterColumn<MultiRow>[]>(() => {
+    const out: FilterColumn<MultiRow>[] = [{ key: "ticker", type: "text", label: pairMode ? "Pair" : "Ticker", get: (r) => r.meta.ticker }];
+    const anchorCols: [SortCol, string][] = indicatorMode
+      ? [["proForma", `@${indLabel}`], ["pfRich", "Rich% @ind"], ["seen", "→Mv"]]
+      : criticalMode
+        ? [["proForma", "↓Supp"], ["pfRich", "↑Res"], ["seen", "S↔R"]]
+        : [["proForma", `@${fmtMove(pctMove)}`], ["pfRich", "PF Rich%"], ["seen", "Seen%"]];
+    const cols: [SortCol, string][] = [
+      ["m0", "Now"], ["rich", "Rich%"], ["z", "z"], ...anchorCols,
+      ...(showRerate ? [["toMedian", "→Med"], ["toRich", "↑Rich"], ["toCheap", "↓Cheap"], ["rr", "R:R"]] as [SortCol, string][] : []),
+      ...(showResidence ? [["richPctTime", "≥90%"], ["cheapPctTime", "≤10%"], ["richCount", "Runs≥90"], ["cheapCount", "Runs≤10"],
+        ["fwdRich", "Fwd@90"], ["fwdCheap", "Fwd@10"], ["edge", "Edge"]] as [SortCol, string][] : []),
+    ];
+    for (const m of effMetrics) {
+      for (const [col, label] of cols) {
+        out.push({
+          key: `${col}:${m.key}`, type: "num",
+          label: effMetrics.length > 1 ? `${label} (${m.label})` : label,
+          get: (r) => cellValue(r, col, m.key),
+        });
+      }
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [metrics, pairRatioMetric, pairMode, levelMode, indLabel, pctMove, showRerate, showResidence, horizon, indBasis]);
+  const cf = useColumnFilters(filterColumns, { persistKey: "val-rerate-residence" });
+
+  // Page-level filters (class / geo / basket / search) → baseRows; column
+  // filters on top; then sort → visible; grouping runs on `visible`.
+  const baseRows = useMemo(() => {
     const q = search.trim().toUpperCase();
     let r = pairMode
       ? rows.slice()
@@ -515,7 +555,11 @@ export default function ValuationRerateResidence() {
           && geo.matchesGeo(x.meta.ticker)
           && basketScope.inScope(x.meta.ticker))];
     if (q) r = r.filter((x) => x.meta.ticker.includes(q) || x.meta.name.toUpperCase().includes(q));
-    r = [...r].sort((a, b) => {
+    return r;
+  }, [rows, customPairRows, search, classFilters, geo.matchesGeo, basketScope.members, pairMode]);
+
+  const visible = useMemo(() => {
+    const r = cf.apply(baseRows).slice().sort((a, b) => {
       if (FWD_COLS.has(sortCol)) {
         const ra = tailReliable(a.byMetric[effSortMetric], sortCol), rb = tailReliable(b.byMetric[effSortMetric], sortCol);
         if (ra !== rb) return ra ? -1 : 1;
@@ -526,7 +570,7 @@ export default function ValuationRerateResidence() {
       return sortDir === "asc" ? cmp : -cmp;
     });
     return r;
-  }, [rows, customPairRows, search, sortCol, effSortMetric, sortDir, horizon, classFilters, geo.matchesGeo, basketScope.members, pairMode]);
+  }, [baseRows, cf.apply, sortCol, effSortMetric, sortDir, horizon]);
 
   const grouped = useMemo(() => {
     if (groupBy === "none") return null;
@@ -550,7 +594,7 @@ export default function ValuationRerateResidence() {
   const Th = ({ col, label, title, metricKey, sep }: { col: SortCol; label: string; title?: string; metricKey: string; sep?: boolean }) => (
     <th className={`px-2 py-1 text-right whitespace-nowrap cursor-pointer hover:text-foreground select-none ${sep ? "border-l border-border/60" : ""}`}
       onClick={() => toggleSort(col, metricKey)} title={title}>
-      {label} <SortIcon col={col} metricKey={metricKey} />
+      <span className="inline-flex items-center gap-1">{label} <SortIcon col={col} metricKey={metricKey} /><ColumnFilterButton cf={cf} columnKey={`${col}:${metricKey}`} rows={baseRows} /></span>
     </th>
   );
 
@@ -561,47 +605,47 @@ export default function ValuationRerateResidence() {
   const metricHeaderCells = (m: RerateMetric) => (
     <>
       {/* Level + pro-forma (always) */}
-      <Th col="m0" label="Now" title="Current value" metricKey={m.key} sep />
-      <Th col="rich" label="Rich%" title="Richness percentile vs own history (100 = most expensive, 0 = cheapest; orientation-aware)" metricKey={m.key} />
-      <Th col="z" label="z" title="Current z-score vs history" metricKey={m.key} />
+      {Th({ col: "m0", label: "Now", title: "Current value", metricKey: m.key, sep: true })}
+      {Th({ col: "rich", label: "Rich%", title: "Richness percentile vs own history (100 = most expensive, 0 = cheapest; orientation-aware)", metricKey: m.key })}
+      {Th({ col: "z", label: "z", title: "Current z-score vs history", metricKey: m.key })}
       {indicatorMode ? (
         <>
-          <Th col="proForma" label={`@${indLabel}`} title={`Pro-forma value when ${indBasis === "price" ? "PRICE" : "the multiple"} reaches its ${indLabel}`} metricKey={m.key} />
-          <Th col="pfRich" label="Rich%" title={`Richness percentile at the ${indLabel} anchor`} metricKey={m.key} />
-          <Th col="seen" label="→Mv" title={`Implied % ${indBasis === "price" ? "price " : ""}move to reach the ${indLabel}`} metricKey={m.key} />
+          {Th({ col: "proForma", label: `@${indLabel}`, title: `Pro-forma value when ${indBasis === "price" ? "PRICE" : "the multiple"} reaches its ${indLabel}`, metricKey: m.key })}
+          {Th({ col: "pfRich", label: "Rich%", title: `Richness percentile at the ${indLabel} anchor`, metricKey: m.key })}
+          {Th({ col: "seen", label: "→Mv", title: `Implied % ${indBasis === "price" ? "price " : ""}move to reach the ${indLabel}`, metricKey: m.key })}
         </>
       ) : criticalMode ? (
         <>
-          <Th col="proForma" label="↓Supp" title="Implied % move to the nearest SUPPORT level (downside room) detected on this metric's own history" metricKey={m.key} />
-          <Th col="pfRich" label="↑Res" title="Implied % move to the nearest RESISTANCE level (upside room) detected on this metric's own history" metricKey={m.key} />
-          <Th col="seen" label="S↔R" title="Reward:risk to the nearest levels = upside room to resistance ÷ downside room to support" metricKey={m.key} />
+          {Th({ col: "proForma", label: "↓Supp", title: "Implied % move to the nearest SUPPORT level (downside room) detected on this metric's own history", metricKey: m.key })}
+          {Th({ col: "pfRich", label: "↑Res", title: "Implied % move to the nearest RESISTANCE level (upside room) detected on this metric's own history", metricKey: m.key })}
+          {Th({ col: "seen", label: "S↔R", title: "Reward:risk to the nearest levels = upside room to resistance ÷ downside room to support", metricKey: m.key })}
         </>
       ) : (
         <>
-          <Th col="proForma" label={`@${fmtMove(pctMove)}`} title={`Pro-forma value after a ${fmtMove(pctMove)} move (price move for valuation multiples)`} metricKey={m.key} />
-          <Th col="pfRich" label="Rich%" title="Pro-forma richness percentile (ATH = never been this rich)" metricKey={m.key} />
-          <Th col="seen" label="Seen%" title="% of history at least as rich as the pro-forma level (low = rare)" metricKey={m.key} />
+          {Th({ col: "proForma", label: `@${fmtMove(pctMove)}`, title: `Pro-forma value after a ${fmtMove(pctMove)} move (price move for valuation multiples)`, metricKey: m.key })}
+          {Th({ col: "pfRich", label: "Rich%", title: "Pro-forma richness percentile (ATH = never been this rich)", metricKey: m.key })}
+          {Th({ col: "seen", label: "Seen%", title: "% of history at least as rich as the pro-forma level (low = rare)", metricKey: m.key })}
         </>
       )}
       {/* Re-rate room */}
       {showRerate && (
         <>
-          <Th col="toMedian" label="→Med" title="Implied % move to re-rate to the historical median" metricKey={m.key} sep />
-          <Th col="toRich" label="↑Rich" title="Implied % move to the rich end of history (p90) — upside room" metricKey={m.key} />
-          <Th col="toCheap" label="↓Cheap" title="Implied % move to the cheap end of history (p10) — downside risk" metricKey={m.key} />
-          <Th col="rr" label="R:R" title="Reward/risk = upside ÷ |downside|" metricKey={m.key} />
+          {Th({ col: "toMedian", label: "→Med", title: "Implied % move to re-rate to the historical median", metricKey: m.key, sep: true })}
+          {Th({ col: "toRich", label: "↑Rich", title: "Implied % move to the rich end of history (p90) — upside room", metricKey: m.key })}
+          {Th({ col: "toCheap", label: "↓Cheap", title: "Implied % move to the cheap end of history (p10) — downside risk", metricKey: m.key })}
+          {Th({ col: "rr", label: "R:R", title: "Reward/risk = upside ÷ |downside|", metricKey: m.key })}
         </>
       )}
       {/* Residence */}
       {showResidence && (
         <>
-          <Th col="richPctTime" label="≥90%" title="% of history spent in the rich tail (≥90th richness)" metricKey={m.key} sep />
-          <Th col="cheapPctTime" label="≤10%" title="% of history spent in the cheap tail (≤10th richness)" metricKey={m.key} />
-          <Th col="richCount" label="Runs≥90" title="Distinct visits to the rich tail (median run length)" metricKey={m.key} />
-          <Th col="cheapCount" label="Runs≤10" title="Distinct visits to the cheap tail (median run length)" metricKey={m.key} />
-          <Th col="fwdRich" label={`Fwd@90`} title={`Median ${hLabel} forward return when rich (≥90)`} metricKey={m.key} />
-          <Th col="fwdCheap" label={`Fwd@10`} title={`Median ${hLabel} forward return when cheap (≤10)`} metricKey={m.key} />
-          <Th col="edge" label="Edge" title="Rich-tail forward return minus unconditional baseline" metricKey={m.key} />
+          {Th({ col: "richPctTime", label: "≥90%", title: "% of history spent in the rich tail (≥90th richness)", metricKey: m.key, sep: true })}
+          {Th({ col: "cheapPctTime", label: "≤10%", title: "% of history spent in the cheap tail (≤10th richness)", metricKey: m.key })}
+          {Th({ col: "richCount", label: "Runs≥90", title: "Distinct visits to the rich tail (median run length)", metricKey: m.key })}
+          {Th({ col: "cheapCount", label: "Runs≤10", title: "Distinct visits to the cheap tail (median run length)", metricKey: m.key })}
+          {Th({ col: "fwdRich", label: `Fwd@90`, title: `Median ${hLabel} forward return when rich (≥90)`, metricKey: m.key })}
+          {Th({ col: "fwdCheap", label: `Fwd@10`, title: `Median ${hLabel} forward return when cheap (≤10)`, metricKey: m.key })}
+          {Th({ col: "edge", label: "Edge", title: "Rich-tail forward return minus unconditional baseline", metricKey: m.key })}
           <th className="px-2 py-1 text-left" title="Time spent per richness band (green = cheap, red = rich)">Occ.</th>
         </>
       )}
@@ -940,13 +984,14 @@ export default function ValuationRerateResidence() {
       </div>
 
       {/* Table */}
+      <ColumnFilterBar cf={cf} shown={visible.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border" />
       <div className="flex-1 overflow-auto">
         <table className="min-w-full text-xs font-mono">
           <thead className="sticky top-0 bg-card z-10 text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border">
             <tr>
               <th className={`px-1 py-1 w-7 ${STICKY0} z-20`} title="Open in Charts" rowSpan={2} />
               <th className={`px-2 py-1 text-left cursor-pointer hover:text-foreground select-none ${STICKY1} z-20`} onClick={() => toggleSort("ticker", null)} rowSpan={2}>
-                {pairMode ? "Pair" : "Ticker"} <SortIcon col="ticker" metricKey={null} />
+                <span className="inline-flex items-center gap-1">{pairMode ? "Pair" : "Ticker"} <SortIcon col="ticker" metricKey={null} /><ColumnFilterButton cf={cf} columnKey="ticker" rows={baseRows} /></span>
               </th>
               {effMetrics.map((m, i) => (
                 <th key={m.key} colSpan={colsPerMetric} className={`px-2 py-1 text-center normal-case ${i > 0 ? "border-l border-border/60" : ""}`}>

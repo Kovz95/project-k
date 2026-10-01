@@ -36,6 +36,8 @@ import {
 import { excludeTicker, excludeTickersBulk, restoreExcludedTicker, restoreAllExcluded } from "@/lib/excludedTickers";
 import { fmtUsdMM, parseNumericFilter } from "@/lib/numericFilter";
 import { Undo2 } from "lucide-react";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 export default function Universe() {
   const {
@@ -258,8 +260,33 @@ export default function Universe() {
   const adv30Of = (ticker: string): number | null =>
     adv30Map.get(String(ticker).toUpperCase())?.advUsdMM ?? null;
 
+  // Per-column filters: a view filter on this table only (the master universe
+  // filters above still define what every other tab sees). Nation / Exchange /
+  // $ ADV live outside the row, so the column set is rebuilt with those maps.
+  const universeFilterColumns = useMemo<FilterColumn<any>[]>(() => {
+    const cls = (key: string, label: string): FilterColumn<any> => ({ key, type: "cat", label, get: (r: any) => r[key] || null });
+    return [
+      { key: "ticker", type: "text", label: "Ticker", get: (r: any) => r.ticker },
+      { key: "name", type: "text", label: "Name", get: (r: any) => r.name },
+      { key: "nation", type: "cat", label: "Nation", get: (r: any) => nationOf(r.ticker) || null },
+      { key: "exchange", type: "cat", label: "Exchange", get: (r: any) => exchangeOf(r.ticker) || null },
+      { key: "advUsd", type: "num", label: "$ ADV 90d", scale: 1e6, get: (r: any) => advMap.get(String(r.ticker).toUpperCase())?.dollarVolMM ?? null },
+      { key: "advUsd30", type: "num", label: "$ ADV 30d", scale: 1e6, get: (r: any) => adv30Map.get(String(r.ticker).toUpperCase())?.advUsdMM ?? null },
+      cls("economy", "Economy"),
+      cls("sector", "Sector"),
+      cls("subsector", "Subsector"),
+      cls("industryGroup", "Ind. Group"),
+      cls("industry", "Industry"),
+      cls("subindustry", "Subindustry"),
+    ];
+  }, [nationOf, exchangeOf, advMap, adv30Map]);
+  const cf = useColumnFilters(universeFilterColumns, { persistKey: "universe" });
+  // baseRows = master-universe-filtered list; column filters on top, then sort.
+  const baseRows = filteredTickersList as any[];
+  const colFilteredRows = useMemo(() => cf.apply(baseRows), [cf.apply, baseRows]);
+
   const sortedRows = useMemo(() => {
-    const rows = [...filteredTickersList];
+    const rows = [...colFilteredRows];
     if (sortCol === "advUsd" || sortCol === "advUsd30") {
       // Numeric sort; unknown ($ ADV missing) always sinks to the bottom.
       const valOf = sortCol === "advUsd30" ? adv30Of : advOf;
@@ -290,7 +317,7 @@ export default function Universe() {
       return sortDir === "asc" ? cmp : -cmp;
     });
     return rows;
-  }, [filteredTickersList, sortCol, sortDir, advMap, adv30Map, nationOf, exchangeOf]);
+  }, [colFilteredRows, sortCol, sortDir, advMap, adv30Map, nationOf, exchangeOf]);
 
   const filteredSet = useMemo(
     () => new Set(filteredTickersList.map((t: any) => t.ticker)),
@@ -306,6 +333,9 @@ export default function Universe() {
     { key: "subindustry", label: "Subindustry" },
   ];
 
+  // Called as a plain render function (not <SortableHeader/>): a component
+  // declared inside the page body remounts every render, which would close the
+  // column-filter popover on each keystroke.
   const SortableHeader = ({
     col,
     label,
@@ -316,17 +346,21 @@ export default function Universe() {
     className?: string;
   }) => (
     <th
+      key={col}
       className={`text-left py-1.5 px-2 font-medium cursor-pointer hover:text-foreground select-none ${className}`}
       onClick={() => handleSort(col)}
     >
-      <span className="inline-flex items-center gap-0.5">
-        {label}
-        {sortCol === col &&
-          (sortDir === "asc" ? (
-            <ChevronUp className="w-2.5 h-2.5" />
-          ) : (
-            <ChevronDown className="w-2.5 h-2.5" />
-          ))}
+      <span className="inline-flex items-center gap-1">
+        <span className="inline-flex items-center gap-0.5">
+          {label}
+          {sortCol === col &&
+            (sortDir === "asc" ? (
+              <ChevronUp className="w-2.5 h-2.5" />
+            ) : (
+              <ChevronDown className="w-2.5 h-2.5" />
+            ))}
+        </span>
+        <ColumnFilterButton cf={cf} columnKey={col} rows={baseRows} />
       </span>
     </th>
   );
@@ -701,28 +735,32 @@ export default function Universe() {
           <option key={t.ticker} value={t.ticker}>{t.name}</option>
         ))}
       </datalist>
+      <ColumnFilterBar cf={cf} shown={sortedRows.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border bg-card/60" />
       <div className="flex-1 overflow-auto">
         <table className="w-full text-[11px]">
           <thead className="sticky top-0 bg-card z-10 border-b border-border text-muted-foreground">
             <tr>
               <th className="w-8 py-1.5 px-2" />
-              <SortableHeader col="ticker" label="Ticker" className="w-20" />
-              <SortableHeader col="name" label="Name" />
-              <SortableHeader col="nation" label="Nation" className="w-24" />
-              <SortableHeader col="exchange" label="Exchange" className="w-24" />
+              {SortableHeader({ col: "ticker", label: "Ticker", className: "w-20" })}
+              {SortableHeader({ col: "name", label: "Name" })}
+              {SortableHeader({ col: "nation", label: "Nation", className: "w-24" })}
+              {SortableHeader({ col: "exchange", label: "Exchange", className: "w-24" })}
               <th
                 className="text-right py-1.5 px-2 font-medium cursor-pointer hover:text-foreground select-none w-24"
                 onClick={() => handleSort("advUsd")}
                 title="$ ADV — trailing 90-day average daily dollar volume (close × volume) from the Yahoo feed. Italic '~' values are the static global-dataset estimate (live figure still loading or unavailable). The liquidity filter targets this column when the 90d toggle is selected."
               >
-                <span className="inline-flex items-center gap-0.5">
-                  $ ADV (90d)
-                  {sortCol === "advUsd" &&
-                    (sortDir === "asc" ? (
-                      <ChevronUp className="w-2.5 h-2.5" />
-                    ) : (
-                      <ChevronDown className="w-2.5 h-2.5" />
-                    ))}
+                <span className="inline-flex items-center gap-1">
+                  <ColumnFilterButton cf={cf} columnKey="advUsd" rows={baseRows} />
+                  <span className="inline-flex items-center gap-0.5">
+                    $ ADV (90d)
+                    {sortCol === "advUsd" &&
+                      (sortDir === "asc" ? (
+                        <ChevronUp className="w-2.5 h-2.5" />
+                      ) : (
+                        <ChevronDown className="w-2.5 h-2.5" />
+                      ))}
+                  </span>
                 </span>
               </th>
               <th
@@ -730,18 +768,21 @@ export default function Universe() {
                 onClick={() => handleSort("advUsd30")}
                 title="$ ADV — trailing 30-day average daily dollar volume (close × volume) from the Yahoo feed. Real values only (no global-dataset fallback); '—' means no live data."
               >
-                <span className="inline-flex items-center gap-0.5">
-                  $ ADV (30d)
-                  {sortCol === "advUsd30" &&
-                    (sortDir === "asc" ? (
-                      <ChevronUp className="w-2.5 h-2.5" />
-                    ) : (
-                      <ChevronDown className="w-2.5 h-2.5" />
-                    ))}
+                <span className="inline-flex items-center gap-1">
+                  <ColumnFilterButton cf={cf} columnKey="advUsd30" rows={baseRows} />
+                  <span className="inline-flex items-center gap-0.5">
+                    $ ADV (30d)
+                    {sortCol === "advUsd30" &&
+                      (sortDir === "asc" ? (
+                        <ChevronUp className="w-2.5 h-2.5" />
+                      ) : (
+                        <ChevronDown className="w-2.5 h-2.5" />
+                      ))}
+                  </span>
                 </span>
               </th>
               {classColumns.map(({ key, label }) => (
-                <SortableHeader key={key} col={key} label={label} />
+                SortableHeader({ col: key, label })
               ))}
               <th className="w-8 py-1.5 px-2" />
             </tr>
