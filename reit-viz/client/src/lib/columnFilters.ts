@@ -1,0 +1,248 @@
+// Per-column table filters — shared across every data table in the app.
+//
+// A table declares its columns once ({ key, type, get }) and gets:
+//   • useColumnFilters(columns, { persistKey }) — filter state, apply(rows),
+//     categorical facets, and get/set of the whole state for page presets;
+//   • <ColumnFilterButton> (components/ColumnFilter.tsx) — the funnel popover
+//     that sits in a column header;
+//   • <ColumnFilterBar> — "Showing 42 of 77 · chips · Clear all".
+//
+// Filter expressions by column type:
+//   num   ">5"  ">=5"  "<0.5"  "=0"  "1-3" / "1..3"  "5" (= ≥5)  "blank"  "!blank"
+//   text  "office" (contains)  "office|retail" (OR)  "!office" (exclude)  "=O" (exact)  "blank" "!blank"
+//   date  ">2026-06-01"  "<=2026-09-30"  "2026-01-01..2026-03-31"  "last 30d"  "next 14d"  "blank" "!blank"
+//   bool  "yes" | "no"
+//   cat   string[] of selected values ("(blank)" selects empty cells)
+// Rows whose value is missing never satisfy a value filter (they do satisfy "blank").
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { parseNumericFilter } from "./numericFilter";
+
+export type ColumnType = "num" | "text" | "cat" | "date" | "bool";
+export interface FilterColumn<T> {
+  key: string;
+  type: ColumnType;
+  /** Cell value used for filtering (and facet labels for "cat"). */
+  get: (row: T) => unknown;
+  /** Human label for chips; defaults to the key. */
+  label?: string;
+}
+export type ColumnFilterValue = string | string[];
+export type ColumnFilterState = Record<string, ColumnFilterValue>;
+export const BLANK = "(blank)";
+
+const isBlank = (v: unknown) => v === null || v === undefined || v === "" || (typeof v === "number" && !Number.isFinite(v));
+const blankWord = (s: string): boolean | null => {
+  const t = s.trim().toLowerCase();
+  return t === "blank" || t === "empty" ? true : t === "!blank" || t === "!empty" || t === "notblank" ? false : null;
+};
+
+export function isActive(v: ColumnFilterValue | undefined): boolean {
+  return Array.isArray(v) ? v.length > 0 : typeof v === "string" && v.trim() !== "";
+}
+
+const toIsoDate = (v: unknown): string | null => {
+  if (isBlank(v)) return null;
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v.toISOString().slice(0, 10);
+  if (typeof v === "number") {
+    // epoch seconds or ms
+    const ms = v > 1e11 ? v : v * 1000;
+    const d = new Date(ms);
+    return isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+  }
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(v));
+  return m ? m[1] : null;
+};
+const isoOffset = (days: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+
+/** Compile one filter expression into a predicate over a cell value (null = no-op). */
+export function compileFilter(type: ColumnType, value: ColumnFilterValue | undefined): ((v: unknown) => boolean) | null {
+  if (!isActive(value)) return null;
+  if (type === "cat") {
+    const set = new Set(value as string[]);
+    return (v) => (isBlank(v) ? set.has(BLANK) : set.has(String(v)));
+  }
+  const raw = String(value).trim();
+  const bw = blankWord(raw);
+  if (bw !== null) return (v) => isBlank(v) === bw;
+
+  if (type === "bool") {
+    const want = /^(y|yes|true|1|on)$/i.test(raw) ? true : /^(n|no|false|0|off)$/i.test(raw) ? false : null;
+    if (want === null) return null;
+    return (v) => !isBlank(v) && Boolean(v) === want;
+  }
+
+  if (type === "num") {
+    const fn = parseNumericFilter(raw);
+    if (!fn) return null;
+    return (v) => fn(typeof v === "number" ? v : v == null || v === "" ? null : Number(v));
+  }
+
+  if (type === "date") {
+    const rel = /^(last|next)\s*(\d+)\s*d$/i.exec(raw) ?? /^(\d+)\s*d$/i.exec(raw);
+    if (rel) {
+      const n = parseInt(rel.length === 3 ? rel[2] : rel[1], 10);
+      const next = rel.length === 3 && rel[1].toLowerCase() === "next";
+      const lo = next ? isoOffset(0) : isoOffset(-n), hi = next ? isoOffset(n) : isoOffset(0);
+      return (v) => { const d = toIsoDate(v); return d != null && d >= lo && d <= hi; };
+    }
+    const range = /^(\d{4}-\d{2}-\d{2})\s*\.\.\s*(\d{4}-\d{2}-\d{2})$/.exec(raw);
+    if (range) return (v) => { const d = toIsoDate(v); return d != null && d >= range[1] && d <= range[2]; };
+    const cmp = /^(>=|<=|>|<|=)?\s*(\d{4}-\d{2}-\d{2})$/.exec(raw);
+    if (cmp) {
+      const [, op = "=", ref] = cmp;
+      return (v) => {
+        const d = toIsoDate(v);
+        if (d == null) return false;
+        return op === ">" ? d > ref : op === ">=" ? d >= ref : op === "<" ? d < ref : op === "<=" ? d <= ref : d === ref;
+      };
+    }
+    // Fall back to a text match on the date string ("2026-09" → that month).
+    return (v) => (toIsoDate(v) ?? String(v ?? "")).includes(raw);
+  }
+
+  // text
+  const tokens = raw.split("|").map((t) => t.trim()).filter(Boolean);
+  const excl = tokens.filter((t) => t.startsWith("!") && t.length > 1).map((t) => t.slice(1).toLowerCase());
+  const incl = tokens.filter((t) => !t.startsWith("!"));
+  if (!excl.length && !incl.length) return null;
+  return (v) => {
+    if (isBlank(v)) return false;
+    const s = String(v).toLowerCase();
+    if (excl.some((x) => s.includes(x))) return false;
+    if (!incl.length) return true;
+    return incl.some((t) => (t.startsWith("=") ? s === t.slice(1).toLowerCase() : s.includes(t.toLowerCase())));
+  };
+}
+
+/** Human-readable chip text for an active filter. */
+export function describeFilter(type: ColumnType, value: ColumnFilterValue): string {
+  if (Array.isArray(value)) return value.length <= 2 ? value.join(", ") : `${value.slice(0, 2).join(", ")} +${value.length - 2}`;
+  return type === "bool" ? (/^(y|yes|true|1|on)$/i.test(value) ? "Yes" : "No") : value.trim();
+}
+
+function loadPersisted(persistKey?: string): ColumnFilterState {
+  if (!persistKey) return {};
+  try {
+    const raw = sessionStorage.getItem("colfilt:" + persistKey);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export interface ColumnFilters<T> {
+  columns: FilterColumn<T>[];
+  filters: ColumnFilterState;
+  /** Set (or clear, with undefined/""/[]) one column's filter. */
+  setFilter: (key: string, value: ColumnFilterValue | undefined) => void;
+  /** Replace the whole state (page presets / workspace restore). */
+  setAll: (state: ColumnFilterState | undefined | null) => void;
+  clearAll: () => void;
+  /** Active filters whose column currently exists. */
+  active: { key: string; label: string; type: ColumnType; value: ColumnFilterValue }[];
+  isFiltered: (key: string) => boolean;
+  /** Rows passing every active column filter (optionally ignoring one column). */
+  apply: (rows: T[], exceptKey?: string) => T[];
+  /** Distinct values (with counts) of a column across `rows` filtered by every OTHER column. */
+  facets: (key: string, rows: T[]) => { value: string; count: number }[];
+  /** For numeric columns: min / max across `rows` (for popover hints). */
+  range: (key: string, rows: T[]) => { min: number; max: number } | null;
+  persistKey?: string;
+}
+
+export function useColumnFilters<T>(columns: FilterColumn<T>[], opts: { persistKey?: string } = {}): ColumnFilters<T> {
+  const { persistKey } = opts;
+  const [filters, setFilters] = useState<ColumnFilterState>(() => loadPersisted(persistKey));
+
+  useEffect(() => {
+    if (!persistKey) return;
+    try {
+      if (Object.keys(filters).length) sessionStorage.setItem("colfilt:" + persistKey, JSON.stringify(filters));
+      else sessionStorage.removeItem("colfilt:" + persistKey);
+    } catch { /* storage unavailable */ }
+  }, [filters, persistKey]);
+
+  const byKey = useMemo(() => new Map(columns.map((c) => [c.key, c])), [columns]);
+
+  const setFilter = useCallback((key: string, value: ColumnFilterValue | undefined) => {
+    setFilters((prev) => {
+      const next = { ...prev };
+      if (value === undefined || !isActive(value)) delete next[key];
+      else next[key] = value;
+      return next;
+    });
+  }, []);
+  const setAll = useCallback((state: ColumnFilterState | undefined | null) => {
+    const clean: ColumnFilterState = {};
+    if (state && typeof state === "object") {
+      for (const [k, v] of Object.entries(state)) {
+        if ((typeof v === "string" || (Array.isArray(v) && v.every((x) => typeof x === "string"))) && isActive(v)) clean[k] = v;
+      }
+    }
+    setFilters(clean);
+  }, []);
+  const clearAll = useCallback(() => setFilters({}), []);
+
+  // Filters for columns that are not currently shown (dynamic column sets) are
+  // kept in state but ignored — they come back if the column does.
+  const compiled = useMemo(() => {
+    const out: { key: string; get: (row: T) => unknown; test: (v: unknown) => boolean }[] = [];
+    for (const [key, value] of Object.entries(filters)) {
+      const col = byKey.get(key);
+      if (!col) continue;
+      const test = compileFilter(col.type, value);
+      if (test) out.push({ key, get: col.get, test });
+    }
+    return out;
+  }, [filters, byKey]);
+
+  const apply = useCallback((rows: T[], exceptKey?: string) => {
+    const fs = exceptKey ? compiled.filter((c) => c.key !== exceptKey) : compiled;
+    if (!fs.length) return rows;
+    return rows.filter((r) => fs.every((c) => c.test(c.get(r))));
+  }, [compiled]);
+
+  const facets = useCallback((key: string, rows: T[]) => {
+    const col = byKey.get(key);
+    if (!col) return [];
+    const counts = new Map<string, number>();
+    for (const r of apply(rows, key)) {
+      const v = col.get(r);
+      const k = isBlank(v) ? BLANK : String(v);
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .map(([value, count]) => ({ value, count }))
+      .sort((a, b) => (a.value === BLANK ? 1 : b.value === BLANK ? -1 : a.value.localeCompare(b.value, undefined, { numeric: true })));
+  }, [byKey, apply]);
+
+  const range = useCallback((key: string, rows: T[]) => {
+    const col = byKey.get(key);
+    if (!col) return null;
+    let min = Infinity, max = -Infinity;
+    for (const r of rows) {
+      const v = col.get(r);
+      if (typeof v === "number" && Number.isFinite(v)) { if (v < min) min = v; if (v > max) max = v; }
+    }
+    return Number.isFinite(min) ? { min, max } : null;
+  }, [byKey]);
+
+  const active = useMemo(
+    () => Object.entries(filters)
+      .filter(([k, v]) => byKey.has(k) && isActive(v))
+      .map(([key, value]) => ({ key, value, type: byKey.get(key)!.type, label: byKey.get(key)!.label ?? key })),
+    [filters, byKey],
+  );
+
+  return {
+    columns, filters, setFilter, setAll, clearAll, active,
+    isFiltered: (key) => isActive(filters[key]) && byKey.has(key),
+    apply, facets, range, persistKey,
+  };
+}

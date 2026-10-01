@@ -13,25 +13,11 @@ import {
 } from "@/lib/excludedTickers";
 import { Loader2, AlertCircle, EyeOff, Download, RotateCcw, Trash2, X, ChevronUp, ChevronDown } from "lucide-react";
 import { Undo2 } from "lucide-react";
-import { parseNumericFilter } from "@/lib/numericFilter";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useEarningsNow } from "@/lib/earningsNow";
 
 const PAGE_SIZE = 200;
-const TEXT_COLUMNS = [
-  "ticker",
-  "name",
-  "nation",
-  "exchange",
-  "economy",
-  "sector",
-  "subsector",
-  "industryGroup",
-  "industry",
-  "subindustry",
-  "nextEarnings",
-];
-const NUM_COLUMNS = ["price", "marketCapMM", "salesMM", "adv", "dollarVolMM", "peFy2", "earnDays"];
-
 interface GlobalRecord {
   ticker: string;
   fdsTicker?: string;
@@ -52,6 +38,23 @@ interface GlobalRecord {
   peFy2?: number | null;
   [key: string]: any;
 }
+
+// Per-column filters (header funnel popovers; lib/columnFilters.ts).
+const CAT = ["nation", "exchange", "economy", "sector", "subsector", "industryGroup", "industry", "subindustry"];
+const NUM = ["price", "marketCapMM", "salesMM", "adv", "dollarVolMM", "peFy2", "earnDays"];
+const LABELS: Record<string, string> = {
+  ticker: "Ticker", name: "Name", nation: "Nation", exchange: "Exch", economy: "Economy", sector: "Sector",
+  subsector: "Sub-Sector", industryGroup: "Industry Group", industry: "Industry", subindustry: "Sub-Industry",
+  price: "Px", marketCapMM: "Mkt Cap", salesMM: "Sales", adv: "ADV (sh)", dollarVolMM: "$ ADV", peFy2: "P/E Fy2",
+  nextEarnings: "Next Earn", earnDays: "Days",
+};
+const guCol = (key: string, type: FilterColumn<GlobalRecord>["type"]): FilterColumn<GlobalRecord> =>
+  ({ key, type, label: LABELS[key], get: (r) => r[key] });
+const GU_COLUMNS: FilterColumn<GlobalRecord>[] = [
+  guCol("ticker", "text"), guCol("name", "text"),
+  ...CAT.map((k) => guCol(k, "cat")), ...NUM.map((k) => guCol(k, "num")),
+  guCol("nextEarnings", "date"),
+];
 
 function fmtNum(val: number | null | undefined, decimals = 2): string {
   if (val == null || !Number.isFinite(val)) return "—";
@@ -100,18 +103,7 @@ export default function GlobalUniverseExplorer() {
     dir: "desc",
   });
   const [page, setPage] = useState(0);
-  const [colFilters, setColFilters] = useState<Record<string, string>>({});
-
-  const setColFilter = (col: string, val: string) => {
-    setColFilters((prev) => {
-      const next = { ...prev };
-      if (val === "") delete next[col];
-      else next[col] = val;
-      return next;
-    });
-  };
-  const clearColFilters = () => setColFilters({});
-  const hasColFilters = Object.keys(colFilters).length > 0;
+  const cf = useColumnFilters(GU_COLUMNS, { persistKey: "global-universe" });
 
   const pastedTickerSet = useMemo(() => {
     const set = new Set<string>();
@@ -121,32 +113,6 @@ export default function GlobalUniverseExplorer() {
     }
     return set;
   }, [pastedTickers]);
-
-  const activeColFilterFns = useMemo(() => {
-    const fns: Array<(row: GlobalRecord) => boolean> = [];
-    for (const col of TEXT_COLUMNS) {
-      const raw = colFilters[col]?.trim();
-      if (!raw) continue;
-      const parts = raw
-        .split(/[|,]/)
-        .map((p) => p.trim().toLowerCase())
-        .filter(Boolean);
-      if (parts.length === 0) continue;
-      fns.push((row) => {
-        const v = row[col];
-        if (v == null) return false;
-        const lower = String(v).toLowerCase();
-        return parts.some((p) => lower.includes(p));
-      });
-    }
-    for (const col of NUM_COLUMNS) {
-      const raw = colFilters[col];
-      if (!raw) continue;
-      const fn = parseNumericFilter(raw);
-      if (fn) fns.push((row) => fn(row[col]));
-    }
-    return fns;
-  }, [colFilters]);
 
   // Next earnings date (FMP forward calendar) + days-until, per row. Dates
   // further out are FMP projections rather than company-confirmed — noted in
@@ -161,14 +127,12 @@ export default function GlobalUniverseExplorer() {
     [records, earnings],
   );
 
-  const filteredRows = useMemo(() => {
-    if (loading || error) return [];
-    let rows = applyClassFilters(recordsWithEarnings, classFilters, search, pastedTickerSet);
-    if (activeColFilterFns.length > 0) {
-      rows = rows.filter((row) => activeColFilterFns.every((fn) => fn(row as GlobalRecord)));
-    }
-    return rows;
-  }, [recordsWithEarnings, loading, error, classFilters, search, pastedTickerSet, activeColFilterFns]);
+  // Page-level filters first; column filters on top (baseRows feed the popovers' value lists).
+  const baseRows = useMemo(() => {
+    if (loading || error) return [] as GlobalRecord[];
+    return applyClassFilters(recordsWithEarnings, classFilters, search, pastedTickerSet) as GlobalRecord[];
+  }, [recordsWithEarnings, loading, error, classFilters, search, pastedTickerSet]);
+  const filteredRows = useMemo(() => cf.apply(baseRows), [cf.apply, baseRows]);
 
   const sortedRows = useMemo(() => {
     const arr = filteredRows.slice();
@@ -188,7 +152,7 @@ export default function GlobalUniverseExplorer() {
 
   useEffect(() => {
     setPage(0);
-  }, [classFilters, search, pastedTickers, sort.key, sort.dir, colFilters]);
+  }, [classFilters, search, pastedTickers, sort.key, sort.dir, cf.filters]);
 
   const totalPages = Math.max(1, Math.ceil(sortedRows.length / PAGE_SIZE));
   const pageRows = useMemo(
@@ -253,7 +217,7 @@ export default function GlobalUniverseExplorer() {
     setClassFilters(emptyClassFilters());
     setSearch("");
     setPastedTickers("");
-    setColFilters({});
+    cf.clearAll();
   };
 
   const ColHeader = (key: string, label: string, align: "left" | "right" = "left") => (
@@ -262,46 +226,12 @@ export default function GlobalUniverseExplorer() {
       className={`px-2 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-muted-foreground border-b border-border bg-card sticky top-0 cursor-pointer select-none hover:text-foreground ${align === "right" ? "text-right" : "text-left"}`}
       data-testid={`global-universe-col-${key}`}
     >
-      {label}
-      {sortSuffix(key)}
+      <span className="inline-flex items-center gap-1">
+        <span>{label}{sortSuffix(key)}</span>
+        <ColumnFilterButton cf={cf} columnKey={key} rows={baseRows} />
+      </span>
     </th>
   );
-
-  const ColFilterCell = (key: string, type: "text" | "num") => {
-    const val = colFilters[key] ?? "";
-    const placeholder = type === "num" ? ">100, 100-500" : "filter…";
-    return (
-      <th
-        className="px-1 py-0.5 border-b border-border bg-card/80 sticky top-[26px] z-[1]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="relative">
-          <input
-            type="text"
-            value={val}
-            onChange={(e) => setColFilter(key, e.target.value)}
-            onClick={(e) => e.stopPropagation()}
-            placeholder={placeholder}
-            className={`w-full text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5 focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground/50 ${type === "num" ? "text-right" : ""}`}
-            data-testid={`global-universe-colfilter-${key}`}
-          />
-          {val && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setColFilter(key, "");
-              }}
-              className="absolute right-0.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-[10px] leading-none px-0.5"
-              title="Clear"
-            >
-              ×
-            </button>
-          )}
-        </div>
-      </th>
-    );
-  };
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -464,6 +394,7 @@ export default function GlobalUniverseExplorer() {
       </div>
 
       {/* Table */}
+      <ColumnFilterBar cf={cf} shown={sortedRows.length} total={baseRows.length} className="flex-shrink-0 px-4 py-1 border-b border-border bg-card/60" />
       <div className="flex-1 overflow-auto">
         {!loading && !error && (
           <table className="w-full border-collapse text-[11px] font-mono">
@@ -489,39 +420,6 @@ export default function GlobalUniverseExplorer() {
                 {ColHeader("earnDays", "Days", "right")}
                 <th className="px-2 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-muted-foreground border-b border-border bg-card sticky top-0 w-10">
                   {" "}
-                </th>
-              </tr>
-              <tr>
-                {ColFilterCell("ticker", "text")}
-                {ColFilterCell("name", "text")}
-                {ColFilterCell("nation", "text")}
-                {ColFilterCell("exchange", "text")}
-                {ColFilterCell("economy", "text")}
-                {ColFilterCell("sector", "text")}
-                {ColFilterCell("subsector", "text")}
-                {ColFilterCell("industryGroup", "text")}
-                {ColFilterCell("industry", "text")}
-                {ColFilterCell("subindustry", "text")}
-                {ColFilterCell("price", "num")}
-                {ColFilterCell("marketCapMM", "num")}
-                {ColFilterCell("salesMM", "num")}
-                {ColFilterCell("adv", "num")}
-                {ColFilterCell("dollarVolMM", "num")}
-                {ColFilterCell("peFy2", "num")}
-                {ColFilterCell("nextEarnings", "text")}
-                {ColFilterCell("earnDays", "num")}
-                <th className="px-1 py-0.5 border-b border-border bg-card/80 sticky top-[26px] z-[1]">
-                  {hasColFilters && (
-                    <button
-                      type="button"
-                      onClick={clearColFilters}
-                      title="Clear all column filters"
-                      className="text-muted-foreground hover:text-foreground text-[10px]"
-                      data-testid="global-universe-clear-colfilters"
-                    >
-                      ×
-                    </button>
-                  )}
                 </th>
               </tr>
             </thead>

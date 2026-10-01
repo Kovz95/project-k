@@ -134,6 +134,7 @@ export function SortHeader<T>({
   align = "left",
   className,
   title,
+  filter,
 }: {
   label: React.ReactNode;
   columnKey: string;
@@ -141,9 +142,11 @@ export function SortHeader<T>({
   align?: "left" | "right" | "center";
   className?: string;
   title?: string;
+  /** Optional column-filter control (e.g. <ColumnFilterButton/>) shown beside the label. */
+  filter?: React.ReactNode;
 }) {
   const active = sort.sortKey === columnKey;
-  return (
+  const button = (
     <button
       type="button"
       onClick={() => sort.onSort(columnKey)}
@@ -158,5 +161,12 @@ export function SortHeader<T>({
       <span>{label}</span>
       <SortIndicator active={active} dir={sort.sortDir} />
     </button>
+  );
+  if (!filter) return button;
+  return (
+    <span className={cn("inline-flex items-center gap-0.5", align === "right" && "flex-row-reverse")}>
+      {button}
+      {filter}
+    </span>
   );
 }
