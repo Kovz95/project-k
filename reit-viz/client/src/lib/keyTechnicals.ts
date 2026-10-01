@@ -14,7 +14,6 @@
 import { detectTrendlines, TrendlinesPanel, type TrendlineResult, type TrendlineConfig } from "@/components/Trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG, type SRLevel } from "@/lib/srLevels";
 import { detectChartPatterns, type DetectedPattern } from "@/lib/detectChartPatterns";
-import { detectCrossDirection } from "@/lib/lineCross";
 
 export const KEY_DEFAULTS = {
   /** Charts budget (approved): 3 diagonals, 2 support + 2 resistance, 2 patterns. */
@@ -29,6 +28,10 @@ export const KEY_DEFAULTS = {
   maxLevelDistPct: 0.15,
   /** Patterns must have formed within this many bars to still count. */
   patternMaxAgeBars: 120,
+  /** A break needs a close ≥ this fraction beyond the line; the side only flips
+   *  back after an equally clear close the other way (hysteresis), so price
+   *  wobbling around a line isn't a stream of "breaks". */
+  breakPct: 0.005,
 };
 
 export interface KeyBars {
@@ -91,22 +94,48 @@ export function trendlineValueAt(tl: Pick<TrendlineResult, "slope" | "i1" | "pri
 }
 
 /**
- * Most recent cross of `valueAt` by the closes within the last `lookback`
- * bars (cross bar t satisfies t−1 ≥ fromIdx). Returns null when none.
+ * Every confirmed break of `valueAt` by the closes over bars [from, to]:
+ * a close ≥ breakPct above the line puts price "above", ≥ breakPct below puts it
+ * "below", anything in between keeps the previous side; each side flip is a
+ * break at that bar. The side is established from `from`, so the first clear
+ * close only sets it (no event).
+ */
+export function bandCrosses(
+  closes: number[],
+  valueAt: (i: number) => number,
+  from: number,
+  to: number,
+  breakPct: number = KEY_DEFAULTS.breakPct,
+): { idx: number; direction: BreakDir }[] {
+  const out: { idx: number; direction: BreakDir }[] = [];
+  let side = 0;
+  for (let t = Math.max(0, from); t <= Math.min(to, closes.length - 1); t++) {
+    const c = closes[t], v = valueAt(t);
+    if (!Number.isFinite(c) || !Number.isFinite(v)) continue;
+    const band = Math.abs(v) * breakPct;
+    const s = c > v + band ? 1 : c < v - band ? -1 : 0;
+    if (s === 0) continue;
+    if (side !== 0 && s !== side) out.push({ idx: t, direction: s > 0 ? "up" : "down" });
+    side = s;
+  }
+  return out;
+}
+
+/**
+ * Most recent confirmed break (see bandCrosses) within the last `lookback` bars,
+ * scanning from `fromIdx` (e.g. a trendline's second anchor). Null when none.
  */
 export function lastCross(
   closes: number[],
   valueAt: (i: number) => number,
   fromIdx: number,
   lookback: number,
+  breakPct: number = KEY_DEFAULTS.breakPct,
 ): { idx: number; direction: BreakDir } | null {
   const last = closes.length - 1;
-  const stop = Math.max(fromIdx + 1, last - Math.max(1, Math.floor(lookback)) + 1, 1);
-  for (let t = last; t >= stop; t--) {
-    const d = detectCrossDirection(closes[t - 1], closes[t], valueAt(t - 1), valueAt(t));
-    if (d) return { idx: t, direction: d };
-  }
-  return null;
+  const ev = bandCrosses(closes, valueAt, fromIdx, last, breakPct);
+  const e = ev[ev.length - 1];
+  return e && e.idx >= last - Math.max(1, Math.floor(lookback)) + 1 ? e : null;
 }
 
 const clamp01 = (x: number) => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0);
@@ -150,17 +179,16 @@ export function selectKeyLevels(
  * pattern formed? Directional patterns breaking the wrong way are "failed";
  * neutral patterns (direction 0) trigger either way.
  */
-export function patternTrigger(p: DetectedPattern, closes: number[]): PatternTrigger {
+export function patternTrigger(p: DetectedPattern, closes: number[], breakPct: number = KEY_DEFAULTS.breakPct): PatternTrigger {
   const neck = p.neckline;
   if (neck == null || !Number.isFinite(neck)) return { status: "forming", idx: null, direction: null };
   const want: BreakDir | null = p.direction > 0 ? "up" : p.direction < 0 ? "down" : null;
-  for (let t = Math.max(1, p.endIdx); t < closes.length; t++) {
-    const d = detectCrossDirection(closes[t - 1], closes[t], neck, neck);
-    if (!d) continue;
-    if (want == null || d === want) return { status: "triggered", idx: t, direction: d };
-    return { status: "failed", idx: t, direction: d };
-  }
-  return { status: "forming", idx: null, direction: null };
+  // Side is established inside the pattern; the first confirmed flip at/after its
+  // end resolves it.
+  const first = bandCrosses(closes, () => neck, p.startIdx, closes.length - 1, breakPct).find((e) => e.idx >= p.endIdx);
+  if (!first) return { status: "forming", idx: null, direction: null };
+  if (want == null || first.direction === want) return { status: "triggered", idx: first.idx, direction: first.direction };
+  return { status: "failed", idx: first.idx, direction: first.direction };
 }
 
 /** Key patterns: recent (formed within patternMaxAgeBars), best confidence first. */
@@ -191,11 +219,12 @@ export function patternBreakouts(
   patterns: DetectedPattern[],
   closes: number[],
   lookbackBars: number = KEY_DEFAULTS.lookbackBars,
+  breakPct: number = KEY_DEFAULTS.breakPct,
 ): { pattern: DetectedPattern; trigger: PatternTrigger }[] {
   const last = closes.length - 1;
   const seen = new Map<string, { pattern: DetectedPattern; trigger: PatternTrigger }>();
   for (const pattern of patterns) {
-    const trigger = patternTrigger(pattern, closes);
+    const trigger = patternTrigger(pattern, closes, breakPct);
     if (trigger.status !== "triggered" || trigger.idx == null || trigger.idx < last - lookbackBars + 1) continue;
     const k = `${pattern.key}|${trigger.idx}`;
     const prev = seen.get(k);
@@ -235,19 +264,15 @@ export function walkForwardBreaks(
       if (kind === "trendline") {
         const all = detectTrendlines(sl, TrendlinesPanel);
         for (const tl of selectKeyDiagonals(all.filter((l) => !l.broken), lastLocal)) {
-          for (let t = t0 + 1; t <= tEnd; t++) {
-            const d = detectCrossDirection(closes[t - 1], closes[t], trendlineValueAt(tl, t - 1 - lo), trendlineValueAt(tl, t - lo));
-            if (d) { record(t, d); break; }
-          }
+          const e = bandCrosses(closes, (i) => trendlineValueAt(tl, i - lo), lo + tl.i2, tEnd).find((x) => x.idx > t0);
+          if (e) record(e.idx, e.direction);
         }
       } else if (kind === "level") {
         const all = detectSRLevels(sl, { ...DEFAULT_SR_CONFIG, enableMA: false, enableFib: false });
         const k = selectKeyLevels(all, closes[t0]);
         for (const lv of [...k.support, ...k.resistance]) {
-          for (let t = t0 + 1; t <= tEnd; t++) {
-            const d = detectCrossDirection(closes[t - 1], closes[t], lv.price, lv.price);
-            if (d) { record(t, d); break; }
-          }
+          const e = bandCrosses(closes, () => lv.price, lo, tEnd).find((x) => x.idx > t0);
+          if (e) record(e.idx, e.direction);
         }
       } else {
         const ohlc = sl.closes.map((c, i) => ({ time: sl.dates[i], open: opens[lo + i], high: sl.highs[i], low: sl.lows[i], close: c }));
@@ -258,12 +283,9 @@ export function walkForwardBreaks(
           const neck = p.neckline;
           if (neck == null || !Number.isFinite(neck)) continue;
           const want: BreakDir | null = p.direction > 0 ? "up" : p.direction < 0 ? "down" : null;
-          for (let t = t0 + 1; t <= tEnd; t++) {
-            const d = detectCrossDirection(closes[t - 1], closes[t], neck, neck);
-            if (!d) continue;
-            if (want == null || d === want) record(t, d);
-            break; // first cross resolves the pattern either way
-          }
+          // First confirmed flip after t0 resolves the pattern either way.
+          const e = bandCrosses(closes, () => neck, lo + p.startIdx, tEnd).find((x) => x.idx > t0);
+          if (e && (want == null || e.direction === want)) record(e.idx, e.direction);
         }
       }
     } catch { /* skip window */ }

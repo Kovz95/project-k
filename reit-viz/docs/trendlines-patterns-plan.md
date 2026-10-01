@@ -75,7 +75,7 @@ Input: OHLCV + timeframe. Output, per ticker:
   `pattern-breakout`, (`donchian-break`, `squeeze-break` kept) — each with bar index, date,
   direction, close-beyond %, **Vol×** (bar volume ÷ 20-bar avg), confirmed flag.
 
-**Event definition (shared, fixes D1/D3):** a cross happens at bar *t* when
+**Event definition (shared, fixes D1/D3; as built: close ≥ 0.5% beyond the line, hysteresis — see KEY_DEFAULTS.breakPct):** a cross happens at bar *t* when
 `sign(close[t−1] − line[t−1]) ≠ sign(close[t] − line[t])`, with **confirmation** = close
 beyond the line by ≥ `breakPct` (default 0.5–1 % or 0.25 ATR) and optionally holding K bars
 (default 1). Pattern breakout = confirmed cross of the pattern's neckline/boundary in the
@@ -191,4 +191,4 @@ Each phase: tsc, local browser checks (Vite :5199), commit, push, deploy, **prod
 | P2 | ☑ Charts "Main lines only" (default ON) + S/R side colours + break markers |
 | P3 | ☑ Levels screener: chart-pattern breakouts + top-3 default (4e300cb); Universal Screener: tech.trendline_break / tech.sr_break / tech.pattern_breakout, walk-forward (no lookahead, unit-tested); Charts "Scan all stocks for breaks" link |
 | P4 | deferred |
-| P5 | ☐ |
+| P5 | ☑ Breaks need a close ≥ 0.5% beyond the line with hysteresis (no whipsaw; Levels screener "Break ≥ %" setting); Chart Walls scan on the shared module (pattern breakouts/forming, key-trendline breaks, new S/R-break kind, 20-bar default) |

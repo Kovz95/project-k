@@ -42,9 +42,8 @@ import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { TrendingUp } from "lucide-react";
-import { detectCrossDirection } from "@/lib/lineCross";
 import { detectChartPatterns } from "@/lib/detectChartPatterns";
-import { patternBreakouts, KEY_DEFAULTS } from "@/lib/keyTechnicals";
+import { patternBreakouts, KEY_DEFAULTS, lastCross } from "@/lib/keyTechnicals";
 import {
   createChart,
   CandlestickSeries,
@@ -567,6 +566,9 @@ export default function LevelsAndTrendlines() {
   // in the detection audit); ~a month of bars is a useful first view. Saved
   // workspaces keep whatever value they persisted (see hydrateState).
   const [lookback, setLookback] = useState(20);
+  // A break needs a close at least this % beyond the line (and price must clear the
+  // line by the same margin before it can break back) — no whipsaw "breaks".
+  const [breakPctUi, setBreakPctUi] = useState(KEY_DEFAULTS.breakPct * 100);
   const [minScore, setMinScore] = useState(0);
   const [minVolX, setMinVolX] = useState(0);
   // Main lines only (approved budget: top 3 per kind) — minor lines flood the screener.
@@ -816,7 +818,7 @@ export default function LevelsAndTrendlines() {
         pcClassSearch, pcManualTickersSer: Array.from(pcManualTickers), pcSource,
         datePreset, dateRange, timeframe,
         scanHorizontal, scanMA, scanFib, scanTrendlines,
-        scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, minVolX,
+        scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, minVolX,
         lookback, minScore, topN, futureBars,
         srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList,
         tlMethod, tlTolerancePct, tlBreakTolerancePct, tlMinTouchCount, tlMinSpanBars, tlMaxAnchorGapBars, tlPivotLR, tlUseAtr, tlAtrMultiplier, tlRansacIters, tlRansacMinInliers, tlFilterBroken,
@@ -866,6 +868,7 @@ export default function LevelsAndTrendlines() {
     if (typeof state.squeezePctile === "number") setSqueezePctile(state.squeezePctile);
     if (typeof state.scanPatterns === "boolean") setScanPatterns(state.scanPatterns);
     if (typeof state.patternSens === "number") setPatternSens(state.patternSens);
+    if (typeof state.breakPctUi === "number") setBreakPctUi(state.breakPctUi);
     if (typeof state.minVolX === "number") setMinVolX(state.minVolX);
     if (typeof state.lookback === "number") setLookback(state.lookback);
     if (typeof state.minScore === "number") setMinScore(state.minScore);
@@ -1044,18 +1047,11 @@ export default function LevelsAndTrendlines() {
             const series = getLevelSeries(level, { closes, highs, lows });
             const currentVal = series[barCount - 1];
             if (currentVal == null || !Number.isFinite(currentVal)) continue;
-            for (let lb = 0; lb < effectiveLookback; lb++) {
-              const idxCurr = barCount - 1 - lb;
-              const idxPrev = idxCurr - 1;
-              if (idxPrev < 0) break;
-              const vc = series[idxCurr];
-              const vp = series[idxPrev];
-              if (vc == null || vp == null) continue;
-              const dir = detectCrossDirection(closes[idxPrev], closes[idxCurr], vp, vc);
-              if (dir) {
-                crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "level", subtype: getLevelLabel(level), direction: dir, candlesAgo: lb + 1, crossDate: dates[idxCurr], closeAtCross: closes[idxCurr], levelValueAtCross: vc, distancePct: (currentPrice - currentVal) / currentVal, score: level.compositeScore, volRatio: volumeRatioAt(volumes, idxCurr), level, pairA: item.pairA, pairB: item.pairB });
-                break;
-              }
+            const x = lastCross(closes, (i) => (series[i] == null ? NaN : (series[i] as number)), 0, effectiveLookback, breakPctUi / 100);
+            if (x) {
+              const idxCurr = x.idx;
+              const vc = series[idxCurr] as number;
+              crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "level", subtype: getLevelLabel(level), direction: x.direction, candlesAgo: barCount - idxCurr, crossDate: dates[idxCurr], closeAtCross: closes[idxCurr], levelValueAtCross: vc, distancePct: (currentPrice - currentVal) / currentVal, score: level.compositeScore, volRatio: volumeRatioAt(volumes, idxCurr), level, pairA: item.pairA, pairB: item.pairB });
             }
           }
         }
@@ -1068,18 +1064,12 @@ export default function LevelsAndTrendlines() {
             if (tl.compositeScore < minScore) continue;
             const currentTlVal = getTrendlineValue(tl, barCount - 1);
             if (!Number.isFinite(currentTlVal)) continue;
-            for (let lb = 0; lb < effectiveLookback; lb++) {
-              const idxCurr = barCount - 1 - lb;
-              const idxPrev = idxCurr - 1;
-              // Only after the line exists (its second anchor) — earlier bars are a backward projection.
-              if (idxPrev < 0 || idxPrev < (tl.i2 ?? tl.i1 ?? 0)) break;
+            // Only after the line exists (its second anchor) — earlier bars are a backward projection.
+            const x = lastCross(closes, (i) => getTrendlineValue(tl, i), tl.i2 ?? tl.i1 ?? 0, effectiveLookback, breakPctUi / 100);
+            if (x) {
+              const idxCurr = x.idx;
               const vc = getTrendlineValue(tl, idxCurr);
-              const vp = getTrendlineValue(tl, idxPrev);
-              const dir = detectCrossDirection(closes[idxPrev], closes[idxCurr], vp, vc);
-              if (dir) {
-                crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "trendline", subtype: `Trendline (${tl.kind})`, direction: dir, candlesAgo: lb + 1, crossDate: dates[idxCurr], closeAtCross: closes[idxCurr], levelValueAtCross: vc, distancePct: (currentPrice - currentTlVal) / currentTlVal, score: tl.compositeScore, volRatio: volumeRatioAt(volumes, idxCurr), trendline: tl, pairA: item.pairA, pairB: item.pairB });
-                break;
-              }
+              crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "trendline", subtype: `Trendline (${tl.kind})`, direction: x.direction, candlesAgo: barCount - idxCurr, crossDate: dates[idxCurr], closeAtCross: closes[idxCurr], levelValueAtCross: vc, distancePct: (currentPrice - currentTlVal) / currentTlVal, score: tl.compositeScore, volRatio: volumeRatioAt(volumes, idxCurr), trendline: tl, pairA: item.pairA, pairB: item.pairB });
             }
           }
         }
@@ -1153,7 +1143,7 @@ export default function LevelsAndTrendlines() {
         if (scanPatterns && barCount >= 40) {
           const ohlc = closes.map((c, t) => ({ time: dates[t], open: c, high: highs?.[t] ?? c, low: lows?.[t] ?? c, close: c }));
           const detected = detectChartPatterns(ohlc as any, { sensitivity: patternSens, lookbackBars: 0, maxPatterns: 0 });
-          for (const { pattern, trigger } of patternBreakouts(detected, closes, effectiveLookback)) {
+          for (const { pattern, trigger } of patternBreakouts(detected, closes, effectiveLookback, breakPctUi / 100)) {
             if (trigger.idx == null || trigger.direction == null || !Number.isFinite(pattern.neckline as number)) continue;
             const t = trigger.idx;
             const neck = pattern.neckline as number;
@@ -1179,7 +1169,7 @@ export default function LevelsAndTrendlines() {
     setSelectedLevelIdxs(Object.fromEntries(detRows.map((r) => [r.ticker, new Set([0])])));
     setSelectedLineIdxs(Object.fromEntries(detRows.map((r) => [r.ticker, new Set([0])])));
     setRunning(false);
-  }, [anyDetector, anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, tickerList, lookback, dateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source, baskets]);
+  }, [anyDetector, anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, tickerList, lookback, dateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source, baskets]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   const handleStop = useCallback(() => { cancelRef.current = true; }, []);
@@ -1401,6 +1391,10 @@ export default function LevelsAndTrendlines() {
           <div className="flex flex-col">
             <label className="text-[9px] uppercase text-muted-foreground tracking-wider" title="How many recent candles back to look for a cross. 1 = only the most recent candle vs the one before it. Larger = wider window, more results.">Lookback (candles)</label>
             <input type="number" min={1} step={1} value={lookback} onChange={(e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v >= 1) setLookback(v); }} className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 mt-0.5 w-20" data-testid="cs-lookback" />
+          </div>
+          <div className="flex flex-col">
+            <label className="text-[9px] uppercase text-muted-foreground tracking-wider" title="A break counts only when the close is at least this % beyond the line/level/pattern trigger; price must then clear it by the same margin before it can break back (filters whipsaws). 0 = any close across the line.">Break ≥ %</label>
+            <input type="number" min={0} max={10} step={0.25} value={breakPctUi} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v) && v >= 0 && v <= 10) setBreakPctUi(v); }} className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 mt-0.5 w-16" data-testid="cs-break-pct" />
           </div>
           <div className="flex flex-col">
             <label className="text-[9px] uppercase text-muted-foreground tracking-wider">Top-N per ticker</label>

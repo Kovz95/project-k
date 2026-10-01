@@ -1,19 +1,24 @@
 // Wall scan: find names on a Chart Wall that are sitting in a technical setup
-// RIGHT NOW — a chart pattern that completed recently, price hugging an
-// unbroken auto-trendline, or a fresh trendline break. Pure + worker-safe
-// (workers/wallScan.worker.ts runs it; the wall page falls back to it inline).
+// RIGHT NOW — a chart-pattern breakout (or a key pattern still forming), price
+// hugging a key trendline, or a fresh break of a key trendline / S/R level.
+// Pure + worker-safe (workers/wallScan.worker.ts runs it; the wall page falls
+// back to it inline).
 //
-// Same detectors the tiles draw (ChartPane's auto trendlines + Pattern
-// Recognition), fed the tile's plotted series with high = low = close, so a hit
-// here is what you see when you turn the overlays on.
-import { detectChartPatterns, rankRelevance, type PatternBar } from "@/lib/detectChartPatterns";
+// Same selection + break rule as Charts' "Main lines only" and the Levels
+// breakouts screener (lib/keyTechnicals), fed the tile's plotted series with
+// high = low = close, so a hit here is what you see on the tile.
+import { detectChartPatterns, type PatternBar } from "@/lib/detectChartPatterns";
 import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/components/Trendlines";
+import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
+import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, patternBreakouts, lastCross, trendlineValueAt } from "@/lib/keyTechnicals";
 
-export type WallScanKind = "pattern" | "tl-near" | "tl-break";
+export type WallScanKind = "pattern" | "tl-near" | "tl-break" | "sr-break";
 
 export interface WallScanOptions {
   patterns: boolean;
   trendlines: boolean;
+  /** Horizontal support/resistance level breaks. */
+  levels?: boolean;
   /** A pattern must END (or a line must BREAK) within this many bars of the last bar. */
   recentBars: number;
   /** Pattern sensitivity 0 (strict) .. 100 (loose), as in Pattern Recognition. */
@@ -27,8 +32,9 @@ export interface WallScanOptions {
 export const DEFAULT_WALL_SCAN: WallScanOptions = {
   patterns: true,
   trendlines: true,
-  recentBars: 10,
-  sensitivity: 50,
+  levels: true,
+  recentBars: KEY_DEFAULTS.lookbackBars,
+  sensitivity: KEY_DEFAULTS.patternSensitivity,
   nearPct: 1,
   historyBars: 756,
 };
@@ -58,47 +64,61 @@ export function scanSeries(ticker: string, pts: { time: string; value: number }[
   if (n < 40) return [];
   const last = tail[n - 1].value;
   const lastDate = tail[n - 1].time;
-  const recentFrom = n - 1 - Math.max(0, opts.recentBars);
+  const lb = Math.max(1, opts.recentBars);
+  const dates = tail.map((p) => p.time);
+  const closes = tail.map((p) => p.value);
   const hits: WallScanHit[] = [];
 
   if (opts.patterns) {
     const bars: PatternBar[] = tail.map((p) => ({ time: p.time, open: p.value, high: p.value, low: p.value, close: p.value }));
     let found: ReturnType<typeof detectChartPatterns> = [];
     try { found = detectChartPatterns(bars, { sensitivity: opts.sensitivity, maxPatterns: 0 }); } catch { found = []; }
-    // Only confident fits; one per ticker per direction keeps the list scannable.
-    const ranked = rankRelevance(found.filter((p) => p.endIdx >= recentFrom && p.confidence >= 0.6), bars, opts.recentBars);
-    for (const p of ranked.filter((x, i, a) => a.findIndex((y) => y.direction === x.direction) === i).slice(0, 2)) {
+    // Breakouts: close through the trigger within the window (one per direction).
+    const seenDir = new Set<number>();
+    for (const { pattern: p, trigger } of patternBreakouts(found, closes, lb)) {
+      const d = trigger.direction === "up" ? 1 : -1;
+      if (seenDir.has(d) || trigger.idx == null) continue;
+      seenDir.add(d);
       const bits = [`conf ${(p.confidence * 100).toFixed(0)}%`];
       if (p.neckline != null) bits.push(`trigger ${fmt(p.neckline)}`);
       if (p.target != null) bits.push(`target ${fmt(p.target)}`);
-      hits.push({ ticker, kind: "pattern", label: p.label, direction: p.direction, score: p.relevance ?? p.confidence, date: bars[p.endIdx].time, detail: bits.join(" · ") });
+      hits.push({ ticker, kind: "pattern", label: `${p.label} breakout`, direction: d, score: Math.min(1, 0.5 + p.confidence / 2), date: dates[trigger.idx], detail: bits.join(" · ") });
+    }
+    // Key pattern still forming (not yet through its trigger) — watch item.
+    if (seenDir.size === 0) {
+      const forming = selectKeyPatterns(found, closes, { max: 1, maxAgeBars: lb }).find((x) => x.trigger.status === "forming" && x.pattern.confidence >= 0.6);
+      if (forming) {
+        const p = forming.pattern;
+        const bits = [`conf ${(p.confidence * 100).toFixed(0)}%`];
+        if (p.neckline != null) bits.push(`trigger ${fmt(p.neckline)}`);
+        if (p.target != null) bits.push(`target ${fmt(p.target)}`);
+        hits.push({ ticker, kind: "pattern", label: `${p.label} (forming)`, direction: p.direction, score: p.confidence * 0.6, date: dates[p.endIdx], detail: bits.join(" · ") });
+      }
     }
   }
 
   if (opts.trendlines) {
-    const closes = tail.map((p) => p.value);
     let lines: ReturnType<typeof detectTrendlines> = [];
-    try { lines = detectTrendlines({ dates: tail.map((p) => p.time), closes, highs: closes, lows: closes }, TRENDLINE_CFG).slice(0, 8); } catch { lines = []; }
+    try { lines = selectKeyDiagonals(detectTrendlines({ dates, closes, highs: closes, lows: closes }, TRENDLINE_CFG), n - 1, { lookbackBars: lb }); } catch { lines = []; }
     let near = 0, broke = 0;
     for (const l of lines) {
       const line = l.kind === "support" ? "support" : "resistance";
-      if (l.broken && l.brokenAtIndex != null) {
-        if (l.brokenAtIndex < recentFrom || broke >= 1) continue;
+      const x = broke < 1 ? lastCross(closes, (i) => trendlineValueAt(l, i), l.i2, lb) : null;
+      if (x) {
         broke++;
-        const up = l.kind === "resistance";
+        const up = x.direction === "up";
         hits.push({
           ticker, kind: "tl-break",
-          label: up ? "Broke above resistance trendline" : "Broke below support trendline",
+          label: up ? `Broke above ${line} trendline` : `Broke below ${line} trendline`,
           direction: up ? 1 : -1,
           score: Math.min(1, 0.5 + 0.1 * l.touchCount),
-          date: l.brokenAtDate ?? lastDate,
+          date: dates[x.idx],
           detail: `${l.touchCount} touches since ${l.date1} · ${(l.slopePctPerYear * 100).toFixed(0)}%/yr`,
         });
         continue;
       }
-      // "At a line" only counts for the chart's strongest few live lines with
-      // real history — any price sits near SOME weak line.
-      if (l.broken || !(l.currentProjection > 0) || near >= 1 || l.touchCount < 4 || lines.indexOf(l) >= 3) continue;
+      // "At a line" only counts for live key lines with real history.
+      if (l.broken || !(l.currentProjection > 0) || near >= 1 || l.touchCount < 4) continue;
       const distPct = ((last - l.currentProjection) / l.currentProjection) * 100;
       if (Math.abs(distPct) > opts.nearPct) continue;
       near++;
@@ -112,6 +132,27 @@ export function scanSeries(ticker: string, pts: { time: string; value: number }[
         detail: `${distPct >= 0 ? "+" : ""}${distPct.toFixed(1)}% vs line ${fmt(l.currentProjection)} · ${l.touchCount} touches · ${(l.slopePctPerYear * 100).toFixed(0)}%/yr`,
       });
     }
+  }
+
+  if (opts.levels !== false) {
+    let k = { support: [] as any[], resistance: [] as any[] };
+    try { k = selectKeyLevels(detectSRLevels({ dates, closes, highs: closes, lows: closes }, { ...DEFAULT_SR_CONFIG, enableMA: false, enableFib: false }), last); } catch { /* none */ }
+    let best: WallScanHit | null = null;
+    for (const lv of [...k.support, ...k.resistance]) {
+      const x = lastCross(closes, () => lv.price, 0, lb);
+      if (!x) continue;
+      const up = x.direction === "up";
+      const hit: WallScanHit = {
+        ticker, kind: "sr-break",
+        label: up ? `Broke above resistance ${fmt(lv.price)}` : `Broke below support ${fmt(lv.price)}`,
+        direction: up ? 1 : -1,
+        score: Math.min(1, 0.4 + 0.6 * (lv.compositeScore ?? 0)),
+        date: dates[x.idx],
+        detail: `${lv.touchCount} touches · now ${(((last - lv.price) / lv.price) * 100).toFixed(1)}% from level`,
+      };
+      if (!best || hit.date > best.date) best = hit; // most recent level break
+    }
+    if (best) hits.push(best);
   }
   return hits;
 }
