@@ -77,6 +77,7 @@ import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/components
 import { d as detectSRLevels, D as DEFAULT_SR_CFG } from "@/components/SupportResistance";
 import { FIB_RETRACEMENTS, FIB_EXTENSIONS, computeFibSwing } from "@/lib/fibAnalysis";
 import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
+import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, lastCross, trendlineValueAt } from "@/lib/keyTechnicals";
 import { getPatternSettings } from "@/lib/patternSettings";
 import ExportMenu from "@/components/ExportMenu";
 
@@ -298,6 +299,9 @@ export interface ActiveIndicators {
   autoTrendlines?: boolean;
   /** Auto-detected horizontal support/resistance levels. */
   srLevels?: boolean;
+  /** Main lines only (default ON): 3 diagonals, 2 support + 2 resistance near price,
+   *  2 patterns, with ▲/▼ markers where price broke them recently. false = show all. */
+  keyLinesOnly?: boolean;
   /** Fibonacci retracement levels from the recent swing. */
   fibLevels?: boolean;
   indicatorOverlays?: IndicatorOverlay[];
@@ -1955,19 +1959,28 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     return { dates: pts.map((d) => d.time), closes, highs: closes, lows: closes };
   }, [ohlcData, paneSeries]);
 
-  // Diagonal support/resistance trendlines (top few by score).
+  // Main-lines mode (default ON) — selection shared with the Breakouts screener (lib/keyTechnicals).
+  const keyLinesOnly = activeIndicators.keyLinesOnly !== false;
+
+  // Diagonal support/resistance trendlines.
   const autoTrendlineResults = useMemo(() => {
     if (!activeIndicators.autoTrendlines || !detectorOhlc || detectorOhlc.closes.length < 40) return [];
-    try { return detectTrendlines(detectorOhlc, TRENDLINE_CFG).slice(0, 6); } catch { return []; }
-  }, [activeIndicators.autoTrendlines, detectorOhlc]);
+    try {
+      const all = detectTrendlines(detectorOhlc, TRENDLINE_CFG);
+      return keyLinesOnly ? selectKeyDiagonals(all, detectorOhlc.closes.length - 1) : all.slice(0, 6);
+    } catch { return []; }
+  }, [activeIndicators.autoTrendlines, detectorOhlc, keyLinesOnly]);
 
-  // Horizontal support/resistance levels (top few by composite score).
-  const srLevelResults = useMemo(() => {
+  // Horizontal support/resistance levels (side = relative to the last close).
+  const srLevelResults = useMemo((): any[] => {
     if (!activeIndicators.srLevels || !detectorOhlc) return [];
     try {
-      return detectSRLevels(detectorOhlc, { ...DEFAULT_SR_CFG, enableHorizontal: true, enableMA: false, enableFib: false }).slice(0, 6);
+      const all = detectSRLevels(detectorOhlc, { ...DEFAULT_SR_CFG, enableHorizontal: true, enableMA: false, enableFib: false });
+      if (!keyLinesOnly) return all.slice(0, 6);
+      const k = selectKeyLevels(all, detectorOhlc.closes[detectorOhlc.closes.length - 1]);
+      return [...k.support.map((l) => ({ ...l, side: "support" })), ...k.resistance.map((l) => ({ ...l, side: "resistance" }))];
     } catch { return []; }
-  }, [activeIndicators.srLevels, detectorOhlc]);
+  }, [activeIndicators.srLevels, detectorOhlc, keyLinesOnly]);
 
   // Fibonacci levels of the most recent swing (same swing logic as the
   // standalone S/R tool, but showing every ratio rather than only touched
@@ -2069,9 +2082,41 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           components: p.components ?? { confidence: 0, recency: 0, proximity: 0 },
         }))
       : [];
+    // Main-lines mode: only the 2 key patterns (recent, best first) are drawn.
+    if (keyLinesOnly) {
+      patterns = selectKeyPatterns(patterns, detectionBars.map((b) => b.close)).map((x) => x.pattern);
+    }
     return { patterns, relevant, bars: detectionBars };
     // patternNonce forces re-read of localStorage settings.
-  }, [patternBars, patternsKey, patternNonce]);
+  }, [patternBars, patternsKey, patternNonce, keyLinesOnly]);
+
+  // ▲/▼ markers where price closed through a drawn line / level / pattern trigger
+  // within the recent window (main-lines mode only).
+  const keyBreakMarkers = useMemo(() => {
+    const out: { time: string; value: number; up: boolean; text: string }[] = [];
+    if (!keyLinesOnly) return out;
+    const lb = KEY_DEFAULTS.lookbackBars;
+    if (detectorOhlc) {
+      const { closes, dates } = detectorOhlc;
+      for (const tl of autoTrendlineResults as any[]) {
+        const x = lastCross(closes, (i) => trendlineValueAt(tl, i), tl.i2, lb);
+        if (x) out.push({ time: dates[x.idx], value: closes[x.idx], up: x.direction === "up", text: `${tl.kind === "support" ? "S" : "R"} trendline break` });
+      }
+      for (const lv of srLevelResults as any[]) {
+        const x = lastCross(closes, () => lv.price, 0, lb);
+        if (x) out.push({ time: dates[x.idx], value: closes[x.idx], up: x.direction === "up", text: `${x.direction === "up" ? "R" : "S"} ${lv.price.toFixed(2)} break` });
+      }
+    }
+    const pb = patternResults.bars;
+    if (pb.length) {
+      const pc = pb.map((b) => b.close);
+      for (const { pattern, trigger } of selectKeyPatterns(patternResults.patterns, pc, { max: 99 })) {
+        if (trigger.status !== "triggered" || trigger.idx == null || trigger.idx < pc.length - lb) continue;
+        out.push({ time: pb[trigger.idx].time, value: pc[trigger.idx], up: trigger.direction === "up", text: `${pattern.label} breakout` });
+      }
+    }
+    return out.sort((a, b) => a.time.localeCompare(b.time));
+  }, [keyLinesOnly, detectorOhlc, autoTrendlineResults, srLevelResults, patternResults]);
 
   // Publish results to the PatternsPanel (badge count + most-relevant list).
   // Keyed by the SCOPED key so the panel (which uses the same scope) matches.
@@ -4073,6 +4118,13 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       for (const tl of autoTrendlineResults) {
         if (!(tl.date1 <= lastDate)) continue;
         const color = tl.kind === "resistance" ? "#ef5350" : "#26a69a";
+        // Main-lines mode: a broken line stops ~5 bars after its break instead of
+        // being projected to today.
+        const lastI = detectorOhlc.dates.length - 1;
+        const endIdx = keyLinesOnly && tl.broken && tl.brokenAtIndex != null ? Math.min(lastI, tl.brokenAtIndex + 5) : lastI;
+        const endDate = detectorOhlc.dates[endIdx];
+        const endVal = endIdx === lastI ? tl.currentProjection : trendlineValueAt(tl, endIdx);
+        if (!(tl.date1 < endDate)) continue;
         const s = chart.addSeries(LineSeries, {
           color,
           lineWidth: 2,
@@ -4085,7 +4137,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         });
         s.setData([
           { time: tl.date1 as Time, value: tl.price1 },
-          { time: lastDate as Time, value: tl.currentProjection },
+          { time: endDate as Time, value: endVal },
         ]);
         indicatorSeriesRef.current.push(s);
       }
@@ -4096,8 +4148,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       const firstDate = detectorOhlc.dates[0];
       const lastDate = detectorOhlc.dates[detectorOhlc.dates.length - 1];
       for (const lv of srLevelResults) {
+        // Main-lines mode colours by side of the last close: support green, resistance red.
         const s = chart.addSeries(LineSeries, {
-          color: "#60a5fa",
+          color: lv.side === "support" ? "#26a69a" : lv.side === "resistance" ? "#ef5350" : "#60a5fa",
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
           title: "",
@@ -4187,6 +4240,32 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           }
         }
       }
+    }
+
+    // ── Recent break markers (main-lines mode) ──
+    // One invisible carrier series holds every ▲/▼ marker at its break bar.
+    if (keyBreakMarkers.length) {
+      const firstByTime = new Map<string, number>();
+      for (const m of keyBreakMarkers) if (!firstByTime.has(m.time)) firstByTime.set(m.time, m.value);
+      const carrier = chart.addSeries(LineSeries, {
+        lineVisible: false,
+        title: "",
+        crosshairMarkerVisible: false,
+        lastValueVisible: false,
+        priceLineVisible: false,
+        autoscaleInfoProvider: () => null,
+      } as any);
+      carrier.setData([...firstByTime.entries()].map(([time, value]) => ({ time: time as Time, value })));
+      indicatorSeriesRef.current.push(carrier);
+      try {
+        createSeriesMarkers(carrier, keyBreakMarkers.map((m) => ({
+          time: m.time as Time,
+          position: m.up ? "belowBar" : "aboveBar",
+          color: m.up ? "#26a69a" : "#ef5350",
+          shape: m.up ? "arrowUp" : "arrowDown",
+          text: m.text,
+        })) as SeriesMarker<Time>[]);
+      } catch {}
     }
 
     // ── Clean up previous primitives (quarter shading + vertical lines) ──
@@ -4321,7 +4400,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
     // Notify parent about current series map for crosshair sync
     onSeriesMapUpdate?.(paneId, seriesMapRef.current);
-  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, chartConfig, activeIndicators, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, dataTransform, zScoreWindow, showQuarterShading, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, srLevelResults, fibLevelResults, patternResults, patternBars]);
+  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, chartConfig, activeIndicators, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, dataTransform, zScoreWindow, showQuarterShading, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
 
   // Toolbar "Labels" toggle: hide/show the right-axis last-value badges +
   // price lines on every series in this pane. Runs AFTER the render effect

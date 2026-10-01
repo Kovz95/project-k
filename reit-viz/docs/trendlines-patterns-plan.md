@@ -186,9 +186,9 @@ Each phase: tsc, local browser checks (Vite :5199), commit, push, deploy, **prod
 ## 8. Status
 | Phase | Status |
 |---|---|
-| P0 | ☐ not started |
-| P1 | ☐ |
-| P2 | ☐ |
-| P3 | ☐ |
+| P0 | ☑ shipped b44a30b (prod verified: 394/394 crosses on the right side, level rows present) |
+| P1 | ☑ lib/keyTechnicals.ts (14 unit tests) |
+| P2 | ☑ Charts "Main lines only" (default ON) + S/R side colours + break markers |
+| P3 | ◐ Levels screener: chart-pattern breakouts + top-3 default; Universal Screener signals pending |
 | P4 | deferred |
 | P5 | ☐ |

@@ -1850,7 +1850,22 @@ export default function IndicatorsPanel<Id extends number | string>({
             </>)}
           </div>
 
-          {/* Auto Trendlines (pivot-pair RANSAC detection) */}
+          {/* Main lines only — declutters auto trendlines / S/R / patterns (default ON) */}
+          <div className="flex items-center justify-between mt-3">
+            <div>
+              <Label className="text-xs font-medium">Main lines only</Label>
+              <p className="text-[10px] text-muted-foreground mt-0.5" title="Applies to Auto Trendlines, S/R Levels and Pattern Recognition. Off = show every detected line (up to 6 + 6) and patterns per the Pattern panel's max.">
+                3 trendlines · 2 <span className="text-green-400">S</span> + 2 <span className="text-red-400">R</span> near price · 2 patterns, with ▲/▼ at breaks in the last {20} bars
+              </p>
+            </div>
+            <Switch
+              checked={activeIndicators.keyLinesOnly !== false}
+              onCheckedChange={(on) => setActiveIndicators({ ...activeIndicators, keyLinesOnly: on ? undefined : false })}
+              data-testid="toggle-key-lines-only"
+            />
+          </div>
+
+          {/* Auto Trendlines (pivot-pair detection) */}
           <div className="flex items-center justify-between mt-3">
             <div>
               <Label className="text-xs font-medium">Auto Trendlines</Label>

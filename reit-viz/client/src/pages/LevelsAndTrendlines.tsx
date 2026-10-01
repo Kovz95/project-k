@@ -43,6 +43,8 @@ import { renderBandIndicators } from "@/lib/bandIndicators";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { TrendingUp } from "lucide-react";
 import { detectCrossDirection } from "@/lib/lineCross";
+import { detectChartPatterns } from "@/lib/detectChartPatterns";
+import { patternBreakouts, KEY_DEFAULTS } from "@/lib/keyTechnicals";
 import {
   createChart,
   CandlestickSeries,
@@ -71,7 +73,7 @@ interface CrossResult {
   ticker: string;
   name: string;
   currentPrice: number;
-  kind: "level" | "trendline" | "breakout";
+  kind: "level" | "trendline" | "breakout" | "pattern";
   subtype: string;
   direction: "up" | "down";
   candlesAgo: number;
@@ -84,6 +86,8 @@ interface CrossResult {
   volRatio?: number | null;
   /** How the score was computed (title tooltip on the Score cell). */
   scoreNote?: string;
+  /** Measured-move target (pattern rows). */
+  target?: number | null;
   level?: any;
   trendline?: any;
   pairA?: string;
@@ -549,8 +553,11 @@ export default function LevelsAndTrendlines() {
   const [donchianNs, setDonchianNs] = useState<number[]>([20, 55, 252]);
   const [scanSqueeze, setScanSqueeze] = useState(true);
   const [squeezePctile, setSqueezePctile] = useState(20);
+  // Chart-pattern breakouts: close through the pattern's trigger (neckline / boundary).
+  const [scanPatterns, setScanPatterns] = useState(true);
+  const [patternSens, setPatternSens] = useState(KEY_DEFAULTS.patternSensitivity);
   const anyLevelScan = scanHorizontal || scanMA || scanFib;
-  const anyBreakoutScan = (scanDonchian && donchianNs.length > 0) || scanSqueeze;
+  const anyBreakoutScan = (scanDonchian && donchianNs.length > 0) || scanSqueeze || scanPatterns;
   const anyDetector = anyLevelScan || scanTrendlines || anyBreakoutScan;
   const toggleDonchianN = (n: number) => setDonchianNs((prev) => (prev.includes(n) ? prev.filter((x) => x !== n) : [...prev, n].sort((a, b) => a - b)));
 
@@ -562,7 +569,8 @@ export default function LevelsAndTrendlines() {
   const [lookback, setLookback] = useState(20);
   const [minScore, setMinScore] = useState(0);
   const [minVolX, setMinVolX] = useState(0);
-  const [topN, setTopN] = useState(10);
+  // Main lines only (approved budget: top 3 per kind) — minor lines flood the screener.
+  const [topN, setTopN] = useState(KEY_DEFAULTS.maxDiagonals);
   const [futureBars, setFutureBars] = useState(60);
 
   // ── S/R detection knobs ──
@@ -808,7 +816,7 @@ export default function LevelsAndTrendlines() {
         pcClassSearch, pcManualTickersSer: Array.from(pcManualTickers), pcSource,
         datePreset, dateRange, timeframe,
         scanHorizontal, scanMA, scanFib, scanTrendlines,
-        scanDonchian, donchianNs, scanSqueeze, squeezePctile, minVolX,
+        scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, minVolX,
         lookback, minScore, topN, futureBars,
         srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList,
         tlMethod, tlTolerancePct, tlBreakTolerancePct, tlMinTouchCount, tlMinSpanBars, tlMaxAnchorGapBars, tlPivotLR, tlUseAtr, tlAtrMultiplier, tlRansacIters, tlRansacMinInliers, tlFilterBroken,
@@ -856,6 +864,8 @@ export default function LevelsAndTrendlines() {
     if (Array.isArray(state.donchianNs)) setDonchianNs(state.donchianNs.filter((n: any) => typeof n === "number"));
     if (typeof state.scanSqueeze === "boolean") setScanSqueeze(state.scanSqueeze);
     if (typeof state.squeezePctile === "number") setSqueezePctile(state.squeezePctile);
+    if (typeof state.scanPatterns === "boolean") setScanPatterns(state.scanPatterns);
+    if (typeof state.patternSens === "number") setPatternSens(state.patternSens);
     if (typeof state.minVolX === "number") setMinVolX(state.minVolX);
     if (typeof state.lookback === "number") setLookback(state.lookback);
     if (typeof state.minScore === "number") setMinScore(state.minScore);
@@ -1139,6 +1149,19 @@ export default function LevelsAndTrendlines() {
           }
         }
 
+        // Chart-pattern breakouts (all 18 patterns, Charts' detector + sensitivity)
+        if (scanPatterns && barCount >= 40) {
+          const ohlc = closes.map((c, t) => ({ time: dates[t], open: c, high: highs?.[t] ?? c, low: lows?.[t] ?? c, close: c }));
+          const detected = detectChartPatterns(ohlc as any, { sensitivity: patternSens, lookbackBars: 0, maxPatterns: 0 });
+          for (const { pattern, trigger } of patternBreakouts(detected, closes, effectiveLookback)) {
+            if (trigger.idx == null || trigger.direction == null || !Number.isFinite(pattern.neckline as number)) continue;
+            const t = trigger.idx;
+            const neck = pattern.neckline as number;
+            if (pattern.confidence < minScore) continue;
+            crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "pattern", subtype: pattern.label, direction: trigger.direction, candlesAgo: barCount - t, crossDate: dates[t], closeAtCross: closes[t], levelValueAtCross: neck, distancePct: (currentPrice - neck) / neck, score: pattern.confidence, volRatio: volumeRatioAt(volumes, t), target: pattern.target ?? null, scoreNote: `score = pattern confidence; level @ cross = trigger (neckline/boundary)${pattern.target != null ? `; measured-move target ${pattern.target.toFixed(2)}` : ""}`, pairA: item.pairA, pairB: item.pairB });
+          }
+        }
+
         detRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, bars: barsForDetector, srLevels, topLevels, totalLevels: srLevels.length, trendlines, topLines, totalLines: trendlines.length, pairA: item.pairA, pairB: item.pairB, metric });
       } catch (err: any) {
         resultSkipped.push({ ticker: item.ticker, reason: err?.message || "error" });
@@ -1156,7 +1179,7 @@ export default function LevelsAndTrendlines() {
     setSelectedLevelIdxs(Object.fromEntries(detRows.map((r) => [r.ticker, new Set([0])])));
     setSelectedLineIdxs(Object.fromEntries(detRows.map((r) => [r.ticker, new Set([0])])));
     setRunning(false);
-  }, [anyDetector, anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, tickerList, lookback, dateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source, baskets]);
+  }, [anyDetector, anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, tickerList, lookback, dateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source, baskets]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   const handleStop = useCallback(() => { cancelRef.current = true; }, []);
@@ -1234,7 +1257,7 @@ export default function LevelsAndTrendlines() {
       const det = detResults.find((d) => d.ticker === row.ticker);
       if (det) sendLinesToCharts(det, [row.trendline]);
       else sendLevelsToCharts(row.ticker, [], row.pairA, row.pairB); // fallback: nav only
-    } else if (row.kind === "breakout") {
+    } else if (row.kind === "breakout" || row.kind === "pattern") {
       // Send the broken level (prior N-bar extreme / Bollinger band) as a horizontal overlay.
       sendLevelsToCharts(row.ticker, [{ type: "horizontal", price: row.levelValueAtCross, touchCount: 0, bounceReverseRate: 0, holdRate: 0, compositeScore: row.score }], row.pairA, row.pairB);
     }
@@ -1429,8 +1452,14 @@ export default function LevelsAndTrendlines() {
                 pctile ≤ <input type="number" min={1} max={50} step={1} value={squeezePctile} onChange={(e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v >= 1 && v <= 50) setSqueezePctile(v); }} className="text-[10px] bg-background border border-border rounded px-1 py-0.5 w-12" data-testid="cs-squeeze-pctile" />
               </span>
             )}
+            <label className="flex items-center gap-1 text-[11px]" title="Chart patterns (all 18 — double/triple tops & bottoms, head & shoulders, triangles, wedges, rectangles, flags, cups…): flags the bar where the close crossed the pattern's trigger line (neckline / boundary) in the pattern's direction. Same detector + sensitivity scale as the Charts Pattern panel."><input type="checkbox" checked={scanPatterns} onChange={(e) => setScanPatterns(e.target.checked)} data-testid="cs-scan-patterns" />Chart patterns</label>
+            {scanPatterns && (
+              <span className="flex items-center gap-1 text-[10px] text-muted-foreground" title="Pattern sensitivity 0–100 (Charts default 60). Higher = more, looser patterns.">
+                sens <input type="number" min={0} max={100} step={5} value={patternSens} onChange={(e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v >= 0 && v <= 100) setPatternSens(v); }} className="text-[10px] bg-background border border-border rounded px-1 py-0.5 w-12" data-testid="cs-pattern-sens" />
+              </span>
+            )}
             <span className="text-[10px] text-muted-foreground ml-1" data-testid="cs-detect-summary">
-              {[scanHorizontal && "Horizontal", scanMA && "MA", scanFib && "Fib", scanTrendlines && "Trendlines", scanDonchian && donchianNs.length > 0 && `Donchian ${donchianNs.join("/")}`, scanSqueeze && "Squeeze"].filter(Boolean).join(" · ") || <span className="text-amber-400">none selected</span>}
+              {[scanHorizontal && "Horizontal", scanMA && "MA", scanFib && "Fib", scanTrendlines && "Trendlines", scanPatterns && "Patterns", scanDonchian && donchianNs.length > 0 && `Donchian ${donchianNs.join("/")}`, scanSqueeze && "Squeeze"].filter(Boolean).join(" · ") || <span className="text-amber-400">none selected</span>}
             </span>
           </div>
 
@@ -1821,11 +1850,12 @@ export default function LevelsAndTrendlines() {
               {(() => {
                 const categoryOf = (row: CrossResult): string =>
                   row.kind === "trendline" ? "Diagonal trendlines"
+                    : row.kind === "pattern" ? "Chart pattern breakouts"
                     : row.kind === "breakout" ? (row.subtype.startsWith("New") ? "Donchian breakouts" : "Squeeze breakouts")
                     : row.subtype.startsWith("MA") ? "Moving averages"
                     : row.subtype.startsWith("Fib") ? "Fibonacci"
                     : "Horizontal levels";
-                const ORDER = ["Horizontal levels", "Moving averages", "Fibonacci", "Diagonal trendlines", "Donchian breakouts", "Squeeze breakouts"];
+                const ORDER = ["Horizontal levels", "Moving averages", "Fibonacci", "Diagonal trendlines", "Chart pattern breakouts", "Donchian breakouts", "Squeeze breakouts"];
                 // Groups exist by the pre-column-filter rows so a fully filtered group
                 // keeps its header (and filter funnels) reachable.
                 const grouped = new Map<string, CrossResult[]>();
