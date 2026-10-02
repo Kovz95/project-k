@@ -1,5 +1,5 @@
 // Phase 1 of docs/screeners-optimizers-merge-plan.md — the /research hub.
-// R-1 hub renders: nav button, 27 toggles under 8 family groups, verb + family filters
+// R-1 hub renders: nav button, 28 toggles under 8 family groups, verb + family filters
 // R-2 mount two tools; collapse keeps the page MOUNTED (results survive); expand
 // R-3 persistence: pattern-screener run → collapse/expand → reload → Charts hand-off → Back to Research: rows unchanged
 // R-4 alias entrances: /screeners (verb screen), /optimizers (verb optimize), /pd-screener (P/D preselected)
@@ -18,7 +18,7 @@ const SCR = ['universal', 'scanner', 'stock', 'pair', 'pd', 'setups', 'pattern',
 const OPT = ['z', 'pairopt', 'momentum', 'rsi', 'combo', 'roc', 'macross', 'oscillators', 'range', 'harsi', 'slowstoch', 'dualma', 'tva', 'pca', 'levels', 'autotl'];
 const FAMILIES = ['ma', 'oscillators', 'statistical', 'pairs', 'geometry', 'fundamental', 'analogs', 'liquidity'];
 // From lib/researchRegistry: entries providing each verb.
-const SCREEN_N = 22, OPTIMIZE_N = 17, EVALUATE_N = 19;
+const SCREEN_N = 23, OPTIMIZE_N = 17, EVALUATE_N = 19;
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--ignore-certificate-errors'], acceptInsecureCerts: true });
 const page = await browser.newPage();
@@ -68,7 +68,7 @@ await section('R-1', async () => {
   check(!(await has('nav-screeners')) && !(await has('nav-optimizers')), 'R-1 old Screeners/Optimizers nav buttons gone');
   const ids = await toggleIds();
   const missing = [...SCR, ...OPT].filter((k) => !ids.includes(k));
-  check(ids.length === 27 && missing.length === 0, 'R-1 27 tool toggles (11 screeners + 16 optimizers, legacy testid prefixes kept)', missing.length ? 'missing ' + missing.join(',') : ids.length + ' toggles');
+  check(ids.length === 28 && missing.length === 0, 'R-1 28 tool toggles (12 screeners + 16 optimizers, legacy testid prefixes kept)', missing.length ? 'missing ' + missing.join(',') : ids.length + ' toggles');
   const groups = await page.$$eval('[data-testid^="research-group-"]', (els) => els.map((e) => e.getAttribute('data-testid').replace('research-group-', '')));
   check(FAMILIES.every((f) => groups.includes(f)) && groups.length === 8, 'R-1 8 family groups', groups.join(','));
   await click('research-verb-optimize'); await settle(300);
@@ -84,7 +84,7 @@ await section('R-1', async () => {
   const ma = await toggleIds();
   check(ma.length === 3 && ['macross', 'dualma', 'maslope'].every((k) => ma.includes(k)), 'R-1 family filter Moving Averages → MA Cross, DualMA, MA Slope', ma.join(','));
   await click('research-family-all'); await settle(300);
-  check((await toggleIds()).length === 27, 'R-1 family filter All → 27');
+  check((await toggleIds()).length === 28, 'R-1 family filter All → 28');
   check(errs.filter((e) => /\[R-1\]/.test(e)).length === 0, 'R-1 no page errors', errs.filter((e) => /\[R-1\]/.test(e)).slice(0, 2).join(' | '));
 });
 

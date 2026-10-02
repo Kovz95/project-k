@@ -135,6 +135,10 @@ export const RESEARCH_REGISTRY: ResearchEntry[] = [
     verbs: { optimize: "partial" },
     blurb: "Factors, clustering, residual mean-reversion, fundamentals PCA",
     Component: lazy(() => import("@/pages/PCA")) },
+  { key: "macrosens", label: "Macro Sensitivity", route: "/macro-sensitivity", family: "statistical", legacy: "scr",
+    verbs: { screen: "full" },
+    blurb: "Rank stocks by beta to any macro factor (10Y, 2s10s, real rates, oil, CPI, any ticker) with a market control, rolling-beta history and rising/falling regimes",
+    Component: lazy(() => import("@/pages/MacroSensitivity")) },
   // ── Pairs ──
   { key: "pair", label: "Pair Screener", route: "/pair-screener", family: "pairs", legacy: "scr",
     verbs: { screen: "full", evaluate: "full" },

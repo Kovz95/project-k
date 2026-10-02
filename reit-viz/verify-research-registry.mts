@@ -14,7 +14,7 @@ const app = readFileSync("client/src/App.tsx", "utf8");
 const keys = RESEARCH_REGISTRY.map((e) => e.key);
 const routes = RESEARCH_REGISTRY.map((e) => e.route);
 
-check(RESEARCH_REGISTRY.length === 27, "R0 registry has 27 entries (11 screeners + 16 optimizers)", `${RESEARCH_REGISTRY.length}`);
+check(RESEARCH_REGISTRY.length === 28, "R0 registry has 28 entries (12 screeners + 16 optimizers)", `${RESEARCH_REGISTRY.length}`);
 check(new Set(keys).size === keys.length, "R0 keys unique", keys.filter((k, i) => keys.indexOf(k) !== i).join(",") || "ok");
 check(new Set(routes).size === routes.length, "R0 routes unique");
 const missingRoutes = routes.filter((r) => !new RegExp(`<Route path="${r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`).test(app));
@@ -33,7 +33,7 @@ check(RESEARCH_REGISTRY.every((e) => famKeys.includes(e.family)), "R0 every entr
 check(RESEARCH_REGISTRY.every((e) => Object.keys(e.verbs).length >= 1), "R0 every entry provides ≥1 verb");
 check(RESEARCH_REGISTRY.every((e) => Object.entries(e.verbs).every(([v, lvl]) => RESEARCH_VERBS.some((x) => x.key === v) && (lvl === "full" || lvl === "partial"))), "R0 verb keys/levels valid");
 check(RESEARCH_REGISTRY.every((e) => typeof e.blurb === "string" && e.blurb.length > 10), "R0 every entry has a blurb");
-check(RESEARCH_REGISTRY.filter((e) => e.legacy === "scr").length === 11 && RESEARCH_REGISTRY.filter((e) => e.legacy === "opt").length === 16, "R0 legacy split 11 / 16");
+check(RESEARCH_REGISTRY.filter((e) => e.legacy === "scr").length === 12 && RESEARCH_REGISTRY.filter((e) => e.legacy === "opt").length === 16, "R0 legacy split 12 / 16");
 check(RESEARCH_REGISTRY.filter((e) => e.runAll).length === 16 && RESEARCH_REGISTRY.every((e) => !e.runAll || e.legacy === "opt"), "R0 all 16 optimizers (and only they) join Run selected");
 
 // Old hub keys must all migrate.
@@ -50,7 +50,7 @@ check(migrateLegacyKey("scr", "nope") === null, "R0 unknown legacy key → null"
 const src = readFileSync("client/src/lib/researchRegistry.ts", "utf8");
 const imports = [...src.matchAll(/import\("@\/pages\/([A-Za-z]+)"\)/g)].map((m) => m[1]);
 const missingPages = imports.filter((p) => !existsSync(`client/src/pages/${p}.tsx`));
-check(imports.length === 27 && missingPages.length === 0, "R0 27 lazy page imports all exist", missingPages.join(",") || "ok");
+check(imports.length === 28 && missingPages.length === 0, "R0 28 lazy page imports all exist", missingPages.join(",") || "ok");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

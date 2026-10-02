@@ -70,6 +70,7 @@ const Macro = lazy(() => import("@/pages/Macro"));
 const MacroRegime = lazy(() => import("@/pages/MacroRegime"));
 const RatesForward = lazy(() => import("@/pages/RatesForward"));
 const YieldCorrelation = lazy(() => import("@/pages/YieldCorrelation"));
+const MacroSensitivity = lazy(() => import("@/pages/MacroSensitivity"));
 const Correlation = lazy(() => import("@/pages/Correlation"));
 const Valuation = lazy(() => import("@/pages/Valuation"));
 const PremiumDiscount = lazy(() => import("@/pages/PremiumDiscount"));
@@ -301,6 +302,7 @@ function NavBar() {
         { path: "/macro", label: "Dashboard", icon: TrendingUp },
         { path: "/rates-forward", label: "Rates Forward", icon: TrendingUp },
         { path: "/yield-correlation", label: "Yield Corr", icon: Link2 },
+        { path: "/macro-sensitivity", label: "Sensitivity", icon: Gauge },
         { path: "/regime", label: "Regime", icon: Layers },
       ],
     },
@@ -657,6 +659,7 @@ const PAGES = [
   { path: "/setups-screener", label: "Setups Screener" },
   { path: "/rates-forward", label: "Rates Forward" },
   { path: "/yield-correlation", label: "Yield Corr" },
+  { path: "/macro-sensitivity", label: "Macro Sensitivity" },
   { path: "/baskets", label: "Baskets" },
   { path: "/data", label: "Data" },
 ];
@@ -742,6 +745,7 @@ function AppShell() {
               <Route path="/regime" component={MacroRegime} />
               <Route path="/rates-forward" component={RatesForward} />
               <Route path="/yield-correlation" component={YieldCorrelation} />
+              <Route path="/macro-sensitivity" component={MacroSensitivity} />
               <Route path="/correlation" component={Correlation} />
               <Route path="/valuation" component={Valuation} />
               <Route path="/premium-discount" component={PremiumDiscount} />

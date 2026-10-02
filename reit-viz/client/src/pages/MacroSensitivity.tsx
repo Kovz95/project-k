@@ -1,0 +1,775 @@
+// Macro → Sensitivity: ranks every stock in scope by its sensitivity (β) to one
+// macro factor — a FRED series from the macro catalog (10Y, 2s10s, real rates,
+// breakevens, oil, CPI…) or any ticker — with an optional market control so the
+// β is the factor's effect net of the equity market. Per-ticker regressions run
+// in workers/macroSensitivity.worker.ts (kernel: lib/macroSensitivity.ts).
+
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
+import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { fetchMacroCatalog, fetchMacroSeries, type MacroSeriesMeta } from "@/lib/macroStatic";
+import { navigateToTicker } from "@/lib/navigateToTicker";
+import { useWorkspaceState } from "@/lib/workspaceState";
+import { useUniverse } from "@/lib/universeContext";
+import { useGeoFilter } from "@/lib/useGeoFilter";
+import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { PagePresets } from "@/components/PagePresets";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { createSweepPool } from "@/lib/sweepPool";
+import {
+  FREQ_ORDER,
+  computeMacroSensitivity,
+  samplePeriods,
+  type FactorKind,
+  type PeriodSeries,
+  type SensConfig,
+  type SensFreq,
+  type SensRow,
+} from "@/lib/macroSensitivity";
+import ClassificationFilters, {
+  emptyClassFilters,
+  applyClassFilters,
+  serializeClassFilters,
+  deserializeClassFilters,
+  type ClassFilters,
+} from "@/components/ClassificationFilters";
+
+// ─── Types / constants ───────────────────────────────────────────────────────
+
+type FactorSource = "macro" | "ticker";
+type MarketCtrl = "none" | "SPY" | "VNQ" | "custom";
+type GroupField = "subindustry" | "industry" | "industryGroup" | "sector";
+
+interface Row extends SensRow {
+  name: string;
+  group: string;
+}
+
+interface RunMeta {
+  factorLabel: string;
+  factorKind: FactorKind;
+  freq: SensFreq;
+  market: string | null;
+  lag: number;
+  lookback: string;
+  rollWindow: number;
+  regimeWindow: number;
+  factorSpec: string;
+}
+
+interface SkippedEntry { ticker: string; reason: string }
+
+/** Correlation page pick-up key (read in Correlation.tsx). */
+export const CORR_HANDOFF_KEY = "reit-viz:corr-handoff";
+
+const FREQS: Array<{ key: SensFreq; label: string; short: string }> = [
+  { key: "daily", label: "Daily", short: "D" },
+  { key: "weekly", label: "Weekly", short: "W" },
+  { key: "monthly", label: "Monthly", short: "M" },
+  { key: "quarterly", label: "Quarterly", short: "Q" },
+];
+const NATIVE_FREQ: Record<string, SensFreq> = { D: "daily", W: "weekly", M: "monthly", Q: "quarterly" };
+const ROLL_DEFAULT: Record<SensFreq, number> = { daily: 252, weekly: 52, monthly: 36, quarterly: 12 };
+const REGIME_DEFAULT: Record<SensFreq, number> = { daily: 126, weekly: 26, monthly: 6, quarterly: 2 };
+const MIN_OBS: Record<SensFreq, number> = { daily: 120, weekly: 52, monthly: 24, quarterly: 12 };
+const LOOKBACKS: Array<{ key: string; label: string; years: number | null }> = [
+  { key: "1y", label: "1Y", years: 1 },
+  { key: "3y", label: "3Y", years: 3 },
+  { key: "5y", label: "5Y", years: 5 },
+  { key: "10y", label: "10Y", years: 10 },
+  { key: "all", label: "All", years: null },
+];
+const QUICK_FACTORS: Array<{ id: string; label: string }> = [
+  { id: "DGS10", label: "10Y" },
+  { id: "DGS2", label: "2Y" },
+  { id: "SPREAD_10Y_2Y", label: "2s10s" },
+  { id: "DFII10", label: "10Y real" },
+  { id: "T10YIE", label: "10Y BE" },
+  { id: "THREEFYTP10", label: "Term prem" },
+  { id: "MORTGAGE30US", label: "Mortgage" },
+  { id: "DCOILWTICO", label: "WTI" },
+  { id: "VIXCLS", label: "VIX" },
+];
+
+const fmtB = (v: number | null | undefined, d = 2) =>
+  v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}`;
+const fmtN = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
+const betaCls = (v: number | null, t?: number | null) => {
+  if (v == null || !Number.isFinite(v)) return "text-muted-foreground";
+  const strong = t != null && Math.abs(t) >= 2;
+  return `${v >= 0 ? "text-emerald-400" : "text-rose-400"}${strong ? " font-bold" : ""}`;
+};
+
+/** Factor transform for a catalog series: rate-like units difference (in bp), the rest log-change. */
+function factorTransform(unit: string | undefined): { kind: FactorKind; toBp: number } {
+  if (unit === "%") return { kind: "diff", toBp: 100 };
+  if (unit === "bps") return { kind: "diff", toBp: 1 };
+  return { kind: "pct", toBp: 1 };
+}
+
+function lookbackStart(key: string): string {
+  const lb = LOOKBACKS.find((l) => l.key === key);
+  if (!lb || lb.years == null) return "";
+  const d = new Date();
+  d.setUTCFullYear(d.getUTCFullYear() - lb.years);
+  return d.toISOString().slice(0, 10);
+}
+
+function Spark({ values, now }: { values: number[]; now: number | null }) {
+  if (values.length < 2) return <span className="text-muted-foreground">—</span>;
+  const W = 90, H = 20;
+  const lo = Math.min(0, ...values), hi = Math.max(0, ...values);
+  const span = hi - lo || 1;
+  const y = (v: number) => H - 1 - ((v - lo) / span) * (H - 2);
+  const pts = values.map((v, i) => `${((i / (values.length - 1)) * W).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  return (
+    <svg width={W} height={H} className="inline-block align-middle">
+      <line x1={0} x2={W} y1={y(0)} y2={y(0)} stroke="currentColor" strokeOpacity={0.25} strokeDasharray="2 2" />
+      <polyline points={pts} fill="none" stroke={now != null && now < 0 ? "rgb(251,113,133)" : "rgb(52,211,153)"} strokeWidth={1.2} />
+    </svg>
+  );
+}
+
+// Column filters — values in displayed units.
+const COLUMNS: FilterColumn<Row>[] = [
+  { key: "ticker", type: "text", label: "Sym", get: (r) => r.ticker },
+  { key: "group", type: "cat", label: "Group", get: (r) => r.group },
+  { key: "beta", type: "num", label: "β raw", get: (r) => r.beta },
+  { key: "t", type: "num", label: "t raw", get: (r) => r.t },
+  { key: "r2", type: "num", label: "R² raw %", get: (r) => r.r2 * 100 },
+  { key: "corr", type: "num", label: "Corr", get: (r) => r.corr },
+  { key: "betaCtrl", type: "num", label: "β ctrl", get: (r) => r.betaCtrl },
+  { key: "tCtrl", type: "num", label: "t ctrl", get: (r) => r.tCtrl },
+  { key: "betaMkt", type: "num", label: "β mkt", get: (r) => r.betaMkt },
+  { key: "r2Ctrl", type: "num", label: "R² ctrl %", get: (r) => (r.r2Ctrl == null ? null : r.r2Ctrl * 100) },
+  { key: "rollNow", type: "num", label: "Rolling β now", get: (r) => r.rollNow },
+  { key: "rollPctile", type: "num", label: "Pctile", get: (r) => r.rollPctile },
+  { key: "betaRising", type: "num", label: "β rising", get: (r) => r.betaRising },
+  { key: "betaFalling", type: "num", label: "β falling", get: (r) => r.betaFalling },
+  { key: "n", type: "num", label: "N", get: (r) => r.n },
+];
+
+// ─── Component ───────────────────────────────────────────────────────────────
+
+export default function MacroSensitivity() {
+  const { universeTickers } = useUniverse();
+  const [allTickers, setAllTickers] = useState<TickerMeta[]>([]);
+  useEffect(() => { fetchWorkbookTickers().then(setAllTickers).catch(() => {}); }, []);
+  const [catalog, setCatalog] = useState<MacroSeriesMeta[]>([]);
+  useEffect(() => { fetchMacroCatalog().then(setCatalog).catch(() => {}); }, []);
+
+  // ── Scope
+  const [classFilters, setClassFilters] = useState<ClassFilters>(emptyClassFilters);
+  const [search, setSearch] = useState("");
+  const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
+  const [extraSymbols, setExtraSymbols] = useState("");
+  const universeNarrowed = useMemo(
+    () => (universeTickers ? allTickers.filter((t) => universeTickers.has(t.ticker)) : allTickers),
+    [allTickers, universeTickers],
+  );
+  const geo = useGeoFilter(universeNarrowed, "msens-geo");
+  const basketScope = useBasketScope("reit-viz:basket-scope:macro-sens");
+  const filteredPool = useMemo(
+    () => geo.filterByGeo(applyClassFilters(universeNarrowed as any[], classFilters, search, manualTickers))
+      .filter((t: TickerMeta) => basketScope.inScope(t.ticker)),
+    [universeNarrowed, classFilters, search, manualTickers, geo.filterByGeo, basketScope.members],
+  );
+  const extraList = useMemo(
+    () => [...new Set(extraSymbols.split(/[\s,;]+/).map((s) => s.trim().toUpperCase()).filter(Boolean))],
+    [extraSymbols],
+  );
+  const metaByTicker = useMemo(() => new Map(allTickers.map((t) => [t.ticker, t])), [allTickers]);
+  const targets = useMemo(() => {
+    const out = filteredPool.map((t: TickerMeta) => t.ticker);
+    const have = new Set(out);
+    for (const s of extraList) if (!have.has(s)) { out.push(s); have.add(s); }
+    return out;
+  }, [filteredPool, extraList]);
+
+  // ── Config
+  const [factorSource, setFactorSource] = useState<FactorSource>("macro");
+  const [macroId, setMacroId] = useState("DGS10");
+  const [factorTicker, setFactorTicker] = useState("TLT");
+  const [freq, setFreq] = useState<SensFreq>("weekly");
+  const [lookback, setLookback] = useState("5y");
+  const [marketCtrl, setMarketCtrl] = useState<MarketCtrl>("SPY");
+  const [customMarket, setCustomMarket] = useState("RSP");
+  const [lag, setLag] = useState(0);
+  const [rollWindow, setRollWindow] = useState<number | null>(null);   // null = auto by freq
+  const [regimeWindow, setRegimeWindow] = useState<number | null>(null);
+  const [groupField, setGroupField] = useState<GroupField>("subindustry");
+
+  const factorMeta = useMemo(() => catalog.find((c) => c.id === macroId), [catalog, macroId]);
+  const nativeFreq: SensFreq = factorSource === "macro" ? (NATIVE_FREQ[factorMeta?.freq ?? "D"] ?? "daily") : "daily";
+  const effFreq: SensFreq = FREQ_ORDER[Math.max(FREQ_ORDER.indexOf(freq), FREQ_ORDER.indexOf(nativeFreq))];
+  const effRoll = rollWindow ?? ROLL_DEFAULT[effFreq];
+  const effRegime = regimeWindow ?? REGIME_DEFAULT[effFreq];
+  const marketSym = marketCtrl === "none" ? null : marketCtrl === "custom" ? customMarket.trim().toUpperCase() || null : marketCtrl;
+
+  const catalogGroups = useMemo(() => {
+    const m = new Map<string, MacroSeriesMeta[]>();
+    for (const c of catalog) {
+      const arr = m.get(c.category) ?? [];
+      arr.push(c);
+      m.set(c.category, arr);
+    }
+    return [...m.entries()];
+  }, [catalog]);
+
+  // ── Run state
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState({ current: 0, total: 0 });
+  const [results, setResults] = useState<Row[]>([]);
+  const [skipped, setSkipped] = useState<SkippedEntry[]>([]);
+  const [runMeta, setRunMeta] = useState<RunMeta | null>(null);
+  const [runError, setRunError] = useState<string | null>(null);
+  const cancelRef = useRef(false);
+
+  const cf = useColumnFilters(COLUMNS, { persistKey: "macro-sens" });
+
+  // ── Persistence
+  const serializeState = useCallback(
+    () => ({
+      classFiltersSer: serializeClassFilters(classFilters),
+      search,
+      manualTickers: [...manualTickers],
+      extraSymbols,
+      factorSource, macroId, factorTicker, freq, lookback, marketCtrl, customMarket,
+      lag, rollWindow, regimeWindow, groupField,
+      colFilters: cf.filters,
+      rows: results,
+      skipped,
+      runMeta,
+    }),
+    [classFilters, search, manualTickers, extraSymbols, factorSource, macroId, factorTicker, freq, lookback,
+     marketCtrl, customMarket, lag, rollWindow, regimeWindow, groupField, cf.filters, results, skipped, runMeta],
+  );
+  const hydrateState = useCallback((state: any) => {
+    if (!state || typeof state !== "object") return;
+    if (state.classFiltersSer) setClassFilters(deserializeClassFilters(state.classFiltersSer));
+    if (typeof state.search === "string") setSearch(state.search);
+    if (Array.isArray(state.manualTickers)) setManualTickers(new Set(state.manualTickers.filter((t: any) => typeof t === "string")));
+    if (typeof state.extraSymbols === "string") setExtraSymbols(state.extraSymbols);
+    if (state.factorSource === "macro" || state.factorSource === "ticker") setFactorSource(state.factorSource);
+    if (typeof state.macroId === "string" && state.macroId) setMacroId(state.macroId);
+    if (typeof state.factorTicker === "string") setFactorTicker(state.factorTicker);
+    if (FREQ_ORDER.includes(state.freq)) setFreq(state.freq);
+    if (LOOKBACKS.some((l) => l.key === state.lookback)) setLookback(state.lookback);
+    if (["none", "SPY", "VNQ", "custom"].includes(state.marketCtrl)) setMarketCtrl(state.marketCtrl);
+    if (typeof state.customMarket === "string") setCustomMarket(state.customMarket);
+    const num = (v: any) => typeof v === "number" && Number.isFinite(v);
+    if (num(state.lag) && state.lag >= 0) setLag(state.lag);
+    if (state.rollWindow === null || (num(state.rollWindow) && state.rollWindow >= 10)) setRollWindow(state.rollWindow);
+    if (state.regimeWindow === null || (num(state.regimeWindow) && state.regimeWindow >= 1)) setRegimeWindow(state.regimeWindow);
+    if (["subindustry", "industry", "industryGroup", "sector"].includes(state.groupField)) setGroupField(state.groupField);
+    if (Array.isArray(state.rows)) setResults(state.rows);
+    if (Array.isArray(state.skipped)) setSkipped(state.skipped);
+    if (state.runMeta && typeof state.runMeta === "object") setRunMeta(state.runMeta);
+    if (state.colFilters !== undefined) cf.setAll(state.colFilters);
+  }, [cf.setAll]);
+  useWorkspaceState("macro-sensitivity", serializeState, hydrateState);
+
+  // ── Run
+  const handleStop = useCallback(() => { cancelRef.current = true; }, []);
+  const handleRun = useCallback(async () => {
+    if (targets.length === 0) return;
+    cancelRef.current = false;
+    setRunError(null);
+    setRunning(true);
+    setResults([]);
+    setSkipped([]);
+    setProgress({ current: 0, total: targets.length });
+
+    // Factor series (loaded once)
+    let factorDates: string[] = [];
+    let factorValues: number[] = [];
+    let factorLabel = "";
+    let kind: FactorKind = "pct";
+    let toBp = 1;
+    let factorSpec = "";
+    try {
+      if (factorSource === "macro") {
+        const res = await fetchMacroSeries([macroId]);
+        const entry = res[macroId];
+        const pts = (entry?.data ?? []).filter((d) => d && d.time && Number.isFinite(d.value));
+        factorDates = pts.map((d) => String(d.time).slice(0, 10));
+        factorValues = pts.map((d) => d.value);
+        const meta = entry?.meta ?? factorMeta;
+        factorLabel = `${meta?.label ?? macroId} (${macroId})`;
+        ({ kind, toBp } = factorTransform(meta?.unit));
+        factorSpec = `MACRO:${macroId}`;
+      } else {
+        const sym = factorTicker.trim().toUpperCase();
+        const o = await fetchTickerOHLCV(sym);
+        factorDates = o.dates;
+        factorValues = o.adjCloses;
+        factorLabel = sym;
+        kind = "pct";
+        factorSpec = `${sym}:close`;
+      }
+    } catch (e: any) {
+      factorDates = [];
+      setRunError(`Factor load failed: ${e?.message ?? e}`);
+    }
+    if (factorDates.length < 30) {
+      setRunError((prev) => prev ?? "Factor series has no usable data.");
+      setRunning(false);
+      return;
+    }
+    const factor = samplePeriods(factorDates, factorValues, effFreq);
+
+    let market: PeriodSeries | null = null;
+    if (marketSym) {
+      try {
+        const o = await fetchTickerOHLCV(marketSym);
+        if (o.dates.length > 30) market = samplePeriods(o.dates, o.adjCloses, effFreq);
+      } catch { /* handled below */ }
+      if (!market) {
+        setRunError(`Market control ${marketSym} has no price data.`);
+        setRunning(false);
+        return;
+      }
+    }
+
+    const cfg: SensConfig = {
+      factorKind: kind,
+      factorToBp: toBp,
+      lag,
+      startDate: lookbackStart(lookback),
+      rollWindow: effRoll,
+      regimeWindow: effRegime,
+      minObs: MIN_OBS[effFreq],
+      sparkPoints: 60,
+    };
+    const meta: RunMeta = {
+      factorLabel, factorKind: kind, freq: effFreq, market: marketSym, lag,
+      lookback, rollWindow: effRoll, regimeWindow: effRegime, factorSpec,
+    };
+
+    const rows: Row[] = [];
+    const skip: SkippedEntry[] = [];
+    let completed = 0;
+    let lastFlush = 0;
+    const pool = createSweepPool(() =>
+      new Worker(new URL("../workers/macroSensitivity.worker.ts", import.meta.url), { type: "module" }));
+    const queue = [...targets];
+    const runItem = async (ticker: string) => {
+      try {
+        const o = await fetchTickerOHLCV(ticker);
+        if (!o || o.dates.length < 30) { skip.push({ ticker, reason: "no price data" }); return; }
+        const stock = samplePeriods(o.dates, o.adjCloses, effFreq);
+        const payload = { ticker, stock, factor, market, cfg };
+        const res = await pool.run<any>({ type: "run", payload }, async () => computeMacroSensitivity(payload));
+        if (!res) { skip.push({ ticker, reason: "no result" }); return; }
+        if ("skip" in res) { skip.push({ ticker, reason: res.skip }); return; }
+        const tm = metaByTicker.get(ticker);
+        rows.push({ ...(res as SensRow), name: tm?.name ?? ticker, group: (tm?.[groupField] as string) || (tm ? "—" : "Off-universe") });
+      } catch (e: any) {
+        skip.push({ ticker, reason: e?.message ?? "error" });
+      } finally {
+        completed++;
+        setProgress({ current: completed, total: targets.length });
+        const now = performance.now();
+        if (now - lastFlush > 400) { lastFlush = now; setResults([...rows]); }
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(pool.size, queue.length) }, async () => {
+        while (queue.length > 0 && !cancelRef.current) await runItem(queue.shift()!);
+      }),
+    );
+    pool.terminate();
+    setResults(rows);
+    setSkipped(skip);
+    setRunMeta(meta);
+    setRunning(false);
+  }, [targets, factorSource, macroId, factorTicker, factorMeta, effFreq, marketSym, lag, lookback, effRoll, effRegime, metaByTicker, groupField]);
+
+  // ── Table
+  const sort = useTableSort<Row>(runMeta?.market ? "betaCtrl" : "beta", "asc", "desc", "macro-sens");
+  const cfRows = useMemo(() => cf.apply(results), [cf.apply, results]);
+  const sortedRows = sort.apply(cfRows, (row, key) => (row as any)[key] ?? null);
+
+  // Group summary on the headline β (controlled when a market control was used).
+  const headline = (r: Row) => (runMeta?.market ? r.betaCtrl : r.beta);
+  const headlineT = (r: Row) => (runMeta?.market ? r.tCtrl : r.t);
+  const groups = useMemo(() => {
+    const m = new Map<string, Row[]>();
+    for (const r of cfRows) {
+      const arr = m.get(r.group) ?? [];
+      arr.push(r);
+      m.set(r.group, arr);
+    }
+    const out = [...m.entries()].map(([group, rs]) => {
+      const bs = rs.map(headline).filter((v): v is number => v != null && Number.isFinite(v)).sort((a, b) => a - b);
+      const mean = bs.length ? bs.reduce((s, v) => s + v, 0) / bs.length : null;
+      const med = bs.length ? bs[Math.floor(bs.length / 2)] : null;
+      const sig = rs.filter((r) => { const t = headlineT(r); return t != null && Math.abs(t) >= 2; }).length;
+      return { group, n: rs.length, mean, med, sig };
+    });
+    out.sort((a, b) => (a.mean ?? 0) - (b.mean ?? 0));
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cfRows, runMeta]);
+  const allMedian = useMemo(() => {
+    const bs = cfRows.map(headline).filter((v): v is number => v != null && Number.isFinite(v)).sort((a, b) => a - b);
+    return bs.length ? bs[Math.floor(bs.length / 2)] : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cfRows, runMeta]);
+
+  const openCorrelation = useCallback((ticker: string) => {
+    if (!runMeta) return;
+    try {
+      sessionStorage.setItem(CORR_HANDOFF_KEY, JSON.stringify({ specA: `${ticker}:close`, specB: runMeta.factorSpec }));
+    } catch {}
+    window.location.hash = "#/correlation";
+  }, [runMeta]);
+
+  const exportCsv = useCallback(() => {
+    if (sortedRows.length === 0 || !runMeta) return;
+    const headers = ["symbol", "name", "group", "n", "start", "end", "beta_raw", "t_raw", "r2_raw", "corr", "beta_ctrl", "t_ctrl", "beta_mkt", "r2_ctrl", "rolling_beta_now", "rolling_pctile", "rolling_min", "rolling_median", "rolling_max", "beta_rising", "n_rising", "beta_falling", "n_falling"];
+    const v = (x: number | null) => (x == null || !Number.isFinite(x) ? "" : x.toFixed(4));
+    const lines = sortedRows.map((r) => [
+      r.ticker, `"${r.name.replace(/"/g, '""')}"`, `"${r.group.replace(/"/g, '""')}"`, r.n, r.start, r.end,
+      v(r.beta), v(r.t), v(r.r2), v(r.corr), v(r.betaCtrl), v(r.tCtrl), v(r.betaMkt), v(r.r2Ctrl),
+      v(r.rollNow), v(r.rollPctile), v(r.rollMin), v(r.rollMed), v(r.rollMax),
+      v(r.betaRising), r.nRising, v(r.betaFalling), r.nFalling,
+    ].join(","));
+    const csv = [`# factor: ${runMeta.factorLabel}; freq: ${runMeta.freq}; beta unit: ${runMeta.factorKind === "diff" ? "% per +100bp" : "% per +1%"}; market control: ${runMeta.market ?? "none"}; lag: ${runMeta.lag}`, headers.join(","), ...lines].join("\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `macro-sensitivity-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [sortedRows, runMeta]);
+
+  const inputCls = "text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground";
+  const lblCls = "text-[9px] uppercase text-muted-foreground tracking-wider";
+  const segBtn = (on: boolean) => `px-2.5 py-1 text-[11px] ${on ? "bg-primary/20 text-foreground" : "text-muted-foreground hover:bg-muted/40"}`;
+  const unitLabel = runMeta ? (runMeta.factorKind === "diff" ? "% per +100bp" : "% per +1%") : "";
+  const hasCtrl = !!runMeta?.market;
+
+  return (
+    <div className="h-full overflow-y-auto" data-testid="macro-sens-page">
+      <div className="p-3 text-xs font-mono space-y-3">
+        {/* Title */}
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h1 className="text-base font-bold">Macro Sensitivity</h1>
+            <p className="text-[10px] text-muted-foreground max-w-4xl">
+              Regresses each stock's return on changes in one macro factor and ranks the scope by the slope (β).
+              Rate-type factors (yields, spreads, unemployment) use the change in bp, and β is the % return per +100bp.
+              Other factors (oil, VIX, CPI, any ticker) use the % change, and β is the % return per +1% factor move.
+              With a market control, the controlled β (β ctrl) is the factor's effect with the market's move held constant.
+            </p>
+          </div>
+          <PagePresets
+            storageKey="reit-viz:macro-sens:presets"
+            capture={() => { const { rows, skipped: sk, runMeta: rm, ...c } = serializeState() as any; return c; }}
+            apply={hydrateState}
+            testIdPrefix="msens-presets"
+          />
+        </div>
+
+        {/* Scope */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <ClassificationFilters
+            filters={classFilters}
+            onFiltersChange={setClassFilters}
+            search={search}
+            onSearchChange={setSearch}
+            manualTickers={manualTickers}
+            onManualTickersChange={setManualTickers}
+            filteredCount={filteredPool.length}
+            totalCount={universeNarrowed.length}
+            testIdPrefix="msens"
+            extraFilters={geo.geoFilterUI}
+          />
+          <BasketScopeSelect scope={basketScope} />
+          <input value={extraSymbols} onChange={(e) => setExtraSymbols(e.target.value)}
+            placeholder="+ any symbols (AAPL, XLU, …)"
+            title="Extra symbols outside the workbook universe (Yahoo prices), comma- or space-separated"
+            className={`${inputCls} w-56`} data-testid="msens-extra-symbols" />
+        </div>
+
+        {/* Factor + model config */}
+        <div className="flex flex-wrap items-end gap-3 border border-border rounded p-2 bg-card/40">
+          <div className="flex flex-col">
+            <label className={lblCls}>Factor</label>
+            <div className="flex items-center gap-1 mt-0.5">
+              <div className="flex rounded border border-border overflow-hidden">
+                <button onClick={() => setFactorSource("macro")} className={segBtn(factorSource === "macro")} data-testid="msens-src-macro">Macro</button>
+                <button onClick={() => setFactorSource("ticker")} className={segBtn(factorSource === "ticker")} data-testid="msens-src-ticker">Ticker</button>
+              </div>
+              {factorSource === "macro" ? (
+                <select value={macroId} onChange={(e) => setMacroId(e.target.value)} className={`${inputCls} max-w-[260px]`} data-testid="msens-factor">
+                  {catalog.length === 0 && <option value={macroId}>{macroId}</option>}
+                  {catalogGroups.map(([cat, items]) => (
+                    <optgroup key={cat} label={cat}>
+                      {items.map((c) => (<option key={c.id} value={c.id}>{c.label} ({c.id})</option>))}
+                    </optgroup>
+                  ))}
+                </select>
+              ) : (
+                <input value={factorTicker} onChange={(e) => setFactorTicker(e.target.value.toUpperCase())}
+                  className={`${inputCls} w-24`} placeholder="TLT" data-testid="msens-factor-ticker" />
+              )}
+            </div>
+          </div>
+          <div className="flex flex-col">
+            <label className={lblCls} title={nativeFreq !== "daily" ? `This factor is published ${nativeFreq}; finer frequencies run at ${nativeFreq}` : "Return frequency"}>
+              Frequency{effFreq !== freq ? ` → ${effFreq}` : ""}
+            </label>
+            <div className="flex rounded border border-border overflow-hidden mt-0.5">
+              {FREQS.map((f) => (
+                <button key={f.key} onClick={() => setFreq(f.key)} className={segBtn(freq === f.key)}
+                  disabled={FREQ_ORDER.indexOf(f.key) < FREQ_ORDER.indexOf(nativeFreq)}
+                  title={FREQ_ORDER.indexOf(f.key) < FREQ_ORDER.indexOf(nativeFreq) ? `Factor is ${nativeFreq}` : f.label}
+                  data-testid={`msens-freq-${f.key}`}>
+                  {f.short}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex flex-col">
+            <label className={lblCls}>Lookback</label>
+            <div className="flex rounded border border-border overflow-hidden mt-0.5">
+              {LOOKBACKS.map((l) => (
+                <button key={l.key} onClick={() => setLookback(l.key)} className={segBtn(lookback === l.key)} data-testid={`msens-lookback-${l.key}`}>{l.label}</button>
+              ))}
+            </div>
+          </div>
+          <div className="flex flex-col">
+            <label className={lblCls} title="Adds the market's return as a second regressor so β ctrl is net of equity-market moves">Market control</label>
+            <div className="flex items-center gap-1 mt-0.5">
+              <div className="flex rounded border border-border overflow-hidden">
+                {(["none", "SPY", "VNQ", "custom"] as const).map((m) => (
+                  <button key={m} onClick={() => setMarketCtrl(m)} className={segBtn(marketCtrl === m)} data-testid={`msens-mkt-${m}`}>
+                    {m === "none" ? "None" : m === "custom" ? "Other" : m}
+                  </button>
+                ))}
+              </div>
+              {marketCtrl === "custom" && (
+                <input value={customMarket} onChange={(e) => setCustomMarket(e.target.value.toUpperCase())}
+                  className={`${inputCls} w-20`} data-testid="msens-mkt-custom" />
+              )}
+            </div>
+          </div>
+          <div className="flex flex-col">
+            <label className={lblCls} title="Factor change leads the stock return by N periods (e.g. 1 for monthly data released after month end)">Lag</label>
+            <input type="number" min={0} max={24} step={1} value={lag}
+              onChange={(e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v >= 0 && v <= 24) setLag(v); }}
+              className={`${inputCls} mt-0.5 w-14`} data-testid="msens-lag" />
+          </div>
+          <details className="self-end">
+            <summary className="text-[10px] text-muted-foreground cursor-pointer select-none pb-1">Advanced</summary>
+            <div className="flex gap-3 mt-1">
+              <div className="flex flex-col">
+                <label className={lblCls} title="Periods per rolling-β window (blank = auto)">Rolling window</label>
+                <input type="number" min={10} step={1} value={rollWindow ?? ""} placeholder={String(ROLL_DEFAULT[effFreq])}
+                  onChange={(e) => { const v = parseInt(e.target.value, 10); setRollWindow(Number.isFinite(v) && v >= 10 ? v : null); }}
+                  className={`${inputCls} mt-0.5 w-20`} data-testid="msens-roll" />
+              </div>
+              <div className="flex flex-col">
+                <label className={lblCls} title="Factor is 'rising' when its change over this many trailing periods is positive (blank = auto)">Regime window</label>
+                <input type="number" min={1} step={1} value={regimeWindow ?? ""} placeholder={String(REGIME_DEFAULT[effFreq])}
+                  onChange={(e) => { const v = parseInt(e.target.value, 10); setRegimeWindow(Number.isFinite(v) && v >= 1 ? v : null); }}
+                  className={`${inputCls} mt-0.5 w-20`} data-testid="msens-regime" />
+              </div>
+            </div>
+          </details>
+          <div className="flex-1" />
+          {running ? (
+            <button onClick={handleStop} className="text-[11px] font-bold px-4 py-1 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40" data-testid="msens-stop">
+              Stop ({progress.current}/{progress.total})
+            </button>
+          ) : (
+            <button onClick={handleRun} disabled={targets.length === 0}
+              className="text-[11px] font-bold px-4 py-1 rounded bg-primary text-primary-foreground disabled:opacity-50"
+              data-testid="msens-run">
+              Run · {targets.length} symbols
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-1 items-center">
+          <span className="text-[10px] text-muted-foreground mr-1">Quick factors:</span>
+          {QUICK_FACTORS.map((q) => (
+            <button key={q.id} onClick={() => { setFactorSource("macro"); setMacroId(q.id); }}
+              className={`px-2 py-0.5 rounded border text-[10px] ${factorSource === "macro" && macroId === q.id ? "border-primary bg-primary/20 text-foreground" : "border-border text-muted-foreground hover:bg-muted/40"}`}
+              data-testid={`msens-quick-${q.id}`}>
+              {q.label}
+            </button>
+          ))}
+        </div>
+
+        {runError && <div className="text-[11px] text-rose-400" data-testid="msens-error">{runError}</div>}
+
+        {runMeta && results.length > 0 && (
+          <div className="text-[10px] text-muted-foreground" data-testid="msens-run-meta">
+            Factor <span className="text-foreground">{runMeta.factorLabel}</span> · {runMeta.freq} returns ·
+            {" "}β in <span className="text-foreground">{unitLabel}</span> · market control {runMeta.market ?? "none"}
+            {runMeta.lag ? ` · lag ${runMeta.lag}` : ""} · lookback {LOOKBACKS.find((l) => l.key === runMeta.lookback)?.label}
+            {" "}· rolling {runMeta.rollWindow} / regime {runMeta.regimeWindow} periods · median {hasCtrl ? "β ctrl" : "β"}{" "}
+            <span className={betaCls(allMedian)}>{fmtB(allMedian)}</span>
+          </div>
+        )}
+
+        {/* Group summary */}
+        {groups.length > 1 && (
+          <div className="border border-border rounded" data-testid="msens-groups">
+            <div className="flex items-center bg-card/50 border-b border-border px-2 py-1 gap-2">
+              <span className="text-[11px] font-bold flex-1">By group ({hasCtrl ? "β ctrl" : "β raw"}, {unitLabel})</span>
+              <select value={groupField} onChange={(e) => {
+                const f = e.target.value as GroupField;
+                setGroupField(f);
+                setResults((prev) => prev.map((r) => {
+                  const tm = metaByTicker.get(r.ticker);
+                  return { ...r, group: (tm?.[f] as string) || (tm ? "—" : "Off-universe") };
+                }));
+              }} className={`${inputCls} py-0.5`} data-testid="msens-group-field">
+                <option value="subindustry">Subindustry</option>
+                <option value="industry">Industry</option>
+                <option value="industryGroup">Industry group</option>
+                <option value="sector">Sector</option>
+              </select>
+            </div>
+            <div className="flex flex-wrap gap-1 p-2">
+              {groups.map((g) => (
+                <button key={g.group} onClick={() => cf.setAll({ ...cf.filters, group: [g.group] })}
+                  className="px-2 py-1 rounded border border-border text-left hover:bg-muted/40"
+                  title={`${g.n} names · median ${fmtB(g.med)} · ${g.sig} with |t| ≥ 2 — click to filter the table`}
+                  data-testid={`msens-group-${g.group}`}>
+                  <div className="text-[10px] text-muted-foreground truncate max-w-[180px]">{g.group}</div>
+                  <div className={`text-[11px] ${betaCls(g.mean)}`}>{fmtB(g.mean)} <span className="text-muted-foreground font-normal">n={g.n}</span></div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Results */}
+        <div className="border border-border rounded">
+          <div className="flex items-center bg-card/50 border-b border-border">
+            <span className="flex-1 px-2 py-1 text-[11px] font-bold">
+              {cfRows.length} symbol{cfRows.length === 1 ? "" : "s"}
+              {skipped.length > 0 && (<span className="ml-2 text-[10px] text-muted-foreground">({skipped.length} skipped)</span>)}
+              {running && <span className="ml-2 text-[10px] text-muted-foreground">running {progress.current}/{progress.total}…</span>}
+            </span>
+            <button onClick={exportCsv} disabled={sortedRows.length === 0}
+              className="mx-2 px-2 py-0.5 rounded text-[10px] border border-border text-muted-foreground hover:text-foreground hover:bg-card/80 disabled:opacity-40 disabled:cursor-not-allowed"
+              data-testid="msens-export-csv">
+              CSV
+            </button>
+          </div>
+          {results.length === 0 && !running ? (
+            <div className="p-3 text-[11px] text-muted-foreground">No results yet. Pick a factor and scope, then click Run.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <ColumnFilterBar cf={cf} shown={cfRows.length} total={results.length} className="px-2 py-1 border-b border-border" />
+              <table className="w-full text-[11px]" data-testid="msens-table">
+                <thead className="bg-card/40 sticky top-0">
+                  <tr>
+                    {([
+                      ["ticker", "Sym", "left", ""],
+                      ["group", "Group", "left", ""],
+                      ["beta", "β raw", "right", `Factor-only slope (${unitLabel})`],
+                      ["t", "t", "right", "OLS t-stat of β raw; |t| ≥ 2 shown bold"],
+                      ["r2", "R²", "right", "Share of return variance explained by the factor alone"],
+                      ["corr", "Corr", "right", "Correlation of returns with factor changes"],
+                      ...(hasCtrl ? [
+                        ["betaCtrl", "β ctrl", "right", `Factor slope with ${runMeta?.market} return held constant (${unitLabel})`],
+                        ["tCtrl", "t ctrl", "right", "OLS t-stat of β ctrl"],
+                        ["betaMkt", "β mkt", "right", `Market beta to ${runMeta?.market} in the same regression`],
+                        ["r2Ctrl", "R² ctrl", "right", "R² of the factor + market regression"],
+                      ] : []),
+                      ["rollNow", "Roll β now", "right", `Latest ${runMeta?.rollWindow ?? ""}-period rolling β (${hasCtrl ? "controlled" : "raw"})`],
+                      ["rollPctile", "Pctile", "right", "Where today's rolling β sits in its own full history (0 = most negative ever)"],
+                      ["spark", "Rolling β history", "left", ""],
+                      ["betaRising", "β rising", "right", `β over periods when the factor rose over the trailing ${runMeta?.regimeWindow ?? ""} periods`],
+                      ["betaFalling", "β falling", "right", "β over periods when the factor fell"],
+                      ["n", "N", "right", "Periods in the lookback regression"],
+                    ] as Array<[string, string, "left" | "right", string]>).map(([key, label, align, title]) => (
+                      <th key={key} className={`px-2 py-1 font-mono text-${align}`} title={title}>
+                        {key === "spark" ? label : (
+                          <SortHeader label={label} columnKey={key} sort={sort} align={align}
+                            filter={<ColumnFilterButton cf={cf} columnKey={key} rows={results} />} />
+                        )}
+                      </th>
+                    ))}
+                    <th className="px-2 py-1" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedRows.length === 0 && results.length > 0 && (
+                    <tr><td colSpan={20} className="px-2 py-2 text-muted-foreground">No rows match the column filters.</td></tr>
+                  )}
+                  {sortedRows.map((r) => (
+                    <tr key={r.ticker} className="border-t border-border hover:bg-card/40" data-testid={`msens-row-${r.ticker}`}>
+                      <td className="px-2 py-1 font-bold" title={r.name}>{r.ticker}</td>
+                      <td className="px-2 py-1 text-muted-foreground truncate max-w-[160px]" title={r.group}>{r.group}</td>
+                      <td className={`px-2 py-1 text-right ${betaCls(r.beta, r.t)}`}>{fmtB(r.beta)}</td>
+                      <td className="px-2 py-1 text-right">{fmtN(r.t, 1)}</td>
+                      <td className="px-2 py-1 text-right">{(r.r2 * 100).toFixed(0)}%</td>
+                      <td className="px-2 py-1 text-right">{fmtB(r.corr)}</td>
+                      {hasCtrl && (<>
+                        <td className={`px-2 py-1 text-right ${betaCls(r.betaCtrl, r.tCtrl)}`}>{fmtB(r.betaCtrl)}</td>
+                        <td className="px-2 py-1 text-right">{fmtN(r.tCtrl, 1)}</td>
+                        <td className="px-2 py-1 text-right">{fmtN(r.betaMkt)}</td>
+                        <td className="px-2 py-1 text-right">{r.r2Ctrl == null ? "—" : `${(r.r2Ctrl * 100).toFixed(0)}%`}</td>
+                      </>)}
+                      <td className={`px-2 py-1 text-right ${betaCls(r.rollNow)}`}>{fmtB(r.rollNow)}</td>
+                      <td className="px-2 py-1 text-right">{r.rollPctile == null ? "—" : `${r.rollPctile.toFixed(0)}`}</td>
+                      <td className="px-2 py-1" title={r.rollMin == null ? "" : `${r.sparkStart} → ${r.sparkEnd} · min ${fmtB(r.rollMin)} · median ${fmtB(r.rollMed)} · max ${fmtB(r.rollMax)}`}>
+                        <Spark values={r.spark} now={r.rollNow} />
+                      </td>
+                      <td className={`px-2 py-1 text-right ${betaCls(r.betaRising)}`} title={`${r.nRising} periods`}>{fmtB(r.betaRising)}</td>
+                      <td className={`px-2 py-1 text-right ${betaCls(r.betaFalling)}`} title={`${r.nFalling} periods`}>{fmtB(r.betaFalling)}</td>
+                      <td className="px-2 py-1 text-right text-muted-foreground" title={`${r.start} → ${r.end}`}>{r.n}</td>
+                      <td className="px-2 py-1 whitespace-nowrap">
+                        <button onClick={() => openCorrelation(r.ticker)}
+                          className="text-[10px] px-1.5 py-0.5 rounded border border-sky-500/40 text-sky-300 bg-sky-500/10 hover:bg-sky-500/25 mr-1"
+                          title="Open this stock vs the factor on the Correlation page (rolling beta, scatter, lead/lag)"
+                          data-testid={`msens-corr-${r.ticker}`}>
+                          Corr →
+                        </button>
+                        <button onClick={() => navigateToTicker(r.ticker)}
+                          className="text-[10px] px-1.5 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                          data-testid={`msens-chart-${r.ticker}`}>
+                          Chart →
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {skipped.length > 0 && (
+          <details className="text-[10px] text-muted-foreground">
+            <summary className="cursor-pointer">Skipped ({skipped.length})</summary>
+            <ul className="mt-1 pl-4 list-disc">
+              {skipped.map((s, idx) => (<li key={idx}>{s.ticker}: {s.reason}</li>))}
+            </ul>
+          </details>
+        )}
+
+        <details className="text-[10px] text-muted-foreground">
+          <summary className="cursor-pointer">How to read this</summary>
+          <div className="mt-1 space-y-1 max-w-4xl">
+            <p><b>β raw</b> answers "when the factor moved, how much did the stock move?" For REITs vs the 10Y, part of that is the equity market: yields and stocks often move together. <b>β ctrl</b> holds the market's return constant, so it isolates the rate effect. For REITs, a REIT ETF (VNQ) as the control isolates each name's rate sensitivity relative to the REIT group.</p>
+            <p><b>Example:</b> β ctrl −8 vs DGS10 means the stock has lagged by about 8% for each +100bp rise in the 10Y, beyond what its market beta explains.</p>
+            <p><b>Frequency:</b> weekly returns cut the noise from closing-time mismatches and stale daily marks without losing much history. Monthly and quarterly factors (CPI, payrolls, GDP) run at their own frequency; use Lag 1 for releases that come out after the period ends.</p>
+            <p><b>Rolling β history</b> uses all available data, not just the lookback. The percentile shows whether today's sensitivity is unusual for this name. <b>β rising / β falling</b> split the lookback by whether the factor rose or fell over the trailing regime window. A big gap between them means the sensitivity is asymmetric.</p>
+            <p>t-stats are plain OLS (no autocorrelation correction), so read |t| ≥ 2 as indicative, not definitive.</p>
+          </div>
+        </details>
+      </div>
+    </div>
+  );
+}

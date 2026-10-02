@@ -3493,6 +3493,38 @@ export default function Correlation() {
     setActiveTab("pairwise");
   }, []);
 
+  // Macro Sensitivity "Corr →" hand-off (key written by pages/MacroSensitivity):
+  // open the stock vs its factor on Pairwise with the rolling-beta pane up. The
+  // late workspace restore re-applies it so a saved spec pair can't clobber it;
+  // the key is consumed once that restore window has passed.
+  const applyCorrHandoff = useCallback((consume: boolean) => {
+    let raw: string | null = null;
+    try { raw = sessionStorage.getItem("reit-viz:corr-handoff"); } catch {}
+    if (!raw) return;
+    try {
+      const h = JSON.parse(raw);
+      if (typeof h?.specA === "string" && typeof h?.specB === "string") {
+        setSpecA(h.specA);
+        setSpecB(h.specB);
+        setVisibleCorrCharts(prev => {
+          const next = new Set(prev);
+          next.add("levels");
+          next.add("rolling");
+          next.add("rollingBeta");
+          next.add("scatter");
+          return next;
+        });
+        setActiveTab("pairwise");
+      }
+    } catch {}
+    if (consume) { try { sessionStorage.removeItem("reit-viz:corr-handoff"); } catch {} }
+  }, []);
+  useEffect(() => {
+    applyCorrHandoff(false);
+    const t = setTimeout(() => applyCorrHandoff(true), 8000);
+    return () => clearTimeout(t);
+  }, [applyCorrHandoff]);
+
   const restoreCorrelation = useCallback((state: any) => {
     if (state.activeTab !== undefined) {
       // Old Universe/Basket/Matrix tabs all merged into ONE Matrix tab with a
@@ -3551,7 +3583,8 @@ export default function Correlation() {
     if (Array.isArray(state.uniNations)) setUniNations(new Set(state.uniNations));
     if (Array.isArray(state.uniExchanges)) setUniExchanges(new Set(state.uniExchanges));
     if (state.corrBasketId !== undefined) setCorrBasketId(state.corrBasketId);
-  }, []);
+    applyCorrHandoff(false);
+  }, [applyCorrHandoff]);
 
   const universeSig = useUniverseSignature();
   useWorkspaceTab("correlation", serializeCorrelation, restoreCorrelation, {
