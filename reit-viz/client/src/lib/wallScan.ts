@@ -10,7 +10,7 @@
 import { detectChartPatterns, type PatternBar } from "@/lib/detectChartPatterns";
 import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/components/Trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
-import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, patternBreakouts, lastCross, trendlineValueAt } from "@/lib/keyTechnicals";
+import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, patternBreakouts, patternBounds, lastCross, trendlineValueAt } from "@/lib/keyTechnicals";
 
 export type WallScanKind = "pattern" | "tl-near" | "tl-break" | "sr-break" | "tl-intact" | "sr-intact";
 
@@ -53,11 +53,72 @@ export interface WallScanHit {
   /** Date the setup completed / the line was broken / the last bar. */
   date: string;
   detail: string;
+  /** What the detector found, in the scanned series' date/value space, so the
+   *  wall can draw this one hit on its tile (click a row in the scan list). */
+  geom?: WallScanGeom;
+  /** Series the hit was found on (tile metric or "close"); set by the panel. */
+  metric?: string;
+}
+
+export interface WallScanGeomLine {
+  pts: { time: string; value: number }[];
+  /** line = the trendline / level itself; bound = pattern boundary;
+   *  shape = the pattern's own outline; target = measured-move target. */
+  role: "line" | "bound" | "shape" | "target";
+}
+export interface WallScanGeom {
+  lines: WallScanGeomLine[];
+  /** Bar where the break happened (marker), if any. */
+  breakTime?: string;
+  breakDir?: "up" | "down";
+}
+
+/** Stable identity for one hit (toggle state of drawn hits). */
+export function wallScanHitKey(h: WallScanHit): string {
+  return `${h.ticker}|${h.kind}|${h.label}|${h.date}|${h.detail}`;
 }
 
 function fmt(v: number): string {
   const a = Math.abs(v);
   return a >= 1000 ? v.toFixed(0) : a >= 100 ? v.toFixed(1) : v.toFixed(2);
+}
+
+/** Sample `fn` on every bar from..to (inclusive) — the tile's time axis may
+ *  hold extra dates, so a 2-point segment would bend off the detector's line. */
+function sample(dates: string[], fn: (i: number) => number, from: number, to: number): { time: string; value: number }[] {
+  const out: { time: string; value: number }[] = [];
+  const a = Math.max(0, Math.floor(from)), b = Math.min(dates.length - 1, Math.ceil(to));
+  for (let i = a; i <= b; i++) { const v = fn(i); if (Number.isFinite(v)) out.push({ time: dates[i], value: v }); }
+  return out;
+}
+
+function patternGeom(p: any, dates: string[], closes: number[], trigIdx: number | null): WallScanGeom {
+  const n = closes.length;
+  const lines: WallScanGeomLine[] = [];
+  // Boundaries run from the pattern's start to a little past the break (or to
+  // today while it's still forming) — extended triangles diverge quickly.
+  const end = trigIdx != null ? Math.min(n - 1, Math.max(p.endIdx, trigIdx) + 5) : n - 1;
+  const { upper, lower } = patternBounds(p);
+  const seen = new Set<string>();
+  for (const fn of [upper, lower]) {
+    if (!fn) continue;
+    const pts = sample(dates, fn, p.startIdx, end);
+    const sig = pts.length ? `${pts[0].value.toFixed(6)}:${pts[pts.length - 1].value.toFixed(6)}` : "";
+    if (pts.length >= 2 && !seen.has(sig)) { seen.add(sig); lines.push({ pts, role: "bound" }); }
+  }
+  for (const pl of (p.lines ?? []) as { points: { idx: number; price: number }[] }[]) {
+    const pts = (pl.points ?? [])
+      .filter((q) => q && q.idx >= 0 && q.idx < n && Number.isFinite(q.price))
+      .sort((x, y) => x.idx - y.idx)
+      .filter((q, i, arr) => i === 0 || q.idx !== arr[i - 1].idx)
+      .map((q) => ({ time: dates[q.idx], value: q.price }));
+    if (pts.length >= 2) lines.push({ pts, role: "shape" });
+  }
+  if (p.target != null && Number.isFinite(p.target)) {
+    const t = p.target as number;
+    lines.push({ pts: sample(dates, () => t, Math.max(p.endIdx, trigIdx ?? p.endIdx), n - 1), role: "target" });
+  }
+  return { lines, ...(trigIdx != null ? { breakTime: dates[trigIdx], breakDir: closes[trigIdx] >= closes[Math.max(0, trigIdx - 1)] ? "up" as const : "down" as const } : {}) };
 }
 
 export function scanSeries(ticker: string, pts: { time: string; value: number }[], opts: WallScanOptions): WallScanHit[] {
@@ -85,7 +146,9 @@ export function scanSeries(ticker: string, pts: { time: string; value: number }[
       const bits = [`conf ${(p.confidence * 100).toFixed(0)}%`];
       if (p.neckline != null) bits.push(`trigger ${fmt(p.neckline)}`);
       if (p.target != null) bits.push(`target ${fmt(p.target)}`);
-      hits.push({ ticker, kind: "pattern", label: `${p.label} breakout`, direction: d, score: Math.min(1, 0.5 + p.confidence / 2), date: dates[trigger.idx], detail: bits.join(" · ") });
+      const geom = patternGeom(p, dates, closes, trigger.idx);
+      geom.breakDir = trigger.direction === "up" ? "up" : "down";
+      hits.push({ ticker, kind: "pattern", label: `${p.label} breakout`, direction: d, score: Math.min(1, 0.5 + p.confidence / 2), date: dates[trigger.idx], detail: bits.join(" · "), geom });
     }
     // Key pattern still forming (not yet through its trigger) — watch item.
     if (seenDir.size === 0) {
@@ -95,7 +158,7 @@ export function scanSeries(ticker: string, pts: { time: string; value: number }[
         const bits = [`conf ${(p.confidence * 100).toFixed(0)}%`];
         if (p.neckline != null) bits.push(`trigger ${fmt(p.neckline)}`);
         if (p.target != null) bits.push(`target ${fmt(p.target)}`);
-        hits.push({ ticker, kind: "pattern", label: `${p.label} (forming)`, direction: p.direction, score: p.confidence * 0.6, date: dates[p.endIdx], detail: bits.join(" · ") });
+        hits.push({ ticker, kind: "pattern", label: `${p.label} (forming)`, direction: p.direction, score: p.confidence * 0.6, date: dates[p.endIdx], detail: bits.join(" · "), geom: patternGeom(p, dates, closes, null) });
       }
     }
   }
@@ -107,6 +170,10 @@ export function scanSeries(ticker: string, pts: { time: string; value: number }[
     for (const l of lines) {
       const line = l.kind === "support" ? "support" : "resistance";
       const x = lastCross(closes, (i) => trendlineValueAt(l, i), l.i2, lb);
+      const tlGeom = (breakIdx?: number, dir?: "up" | "down"): WallScanGeom => ({
+        lines: [{ pts: sample(dates, (i) => trendlineValueAt(l, i), l.i1, n - 1), role: "line" }],
+        ...(breakIdx != null ? { breakTime: dates[breakIdx], breakDir: dir } : {}),
+      });
       if (x) {
         if (broke >= 1) continue; // one trendline break per ticker keeps the list scannable
         broke++;
@@ -118,6 +185,7 @@ export function scanSeries(ticker: string, pts: { time: string; value: number }[
           score: Math.min(1, 0.5 + 0.1 * l.touchCount),
           date: dates[x.idx],
           detail: `${l.touchCount} touches since ${l.date1} · ${(l.slopePctPerYear * 100).toFixed(0)}%/yr`,
+          geom: tlGeom(x.idx, x.direction),
         });
         continue;
       }
@@ -134,6 +202,7 @@ export function scanSeries(ticker: string, pts: { time: string; value: number }[
             score: Math.min(0.5, 0.05 * l.touchCount + 0.2 * Math.max(0, 1 - Math.abs(distPct) / 15)),
             date: lastDate,
             detail: `${distPct >= 0 ? "+" : ""}${distPct.toFixed(1)}% vs line ${fmt(l.currentProjection)} · ${l.touchCount} touches · ${(l.slopePctPerYear * 100).toFixed(0)}%/yr`,
+            geom: tlGeom(),
           });
         }
         continue;
@@ -147,6 +216,7 @@ export function scanSeries(ticker: string, pts: { time: string; value: number }[
         score: Math.max(0, 1 - Math.abs(distPct) / Math.max(0.01, opts.nearPct)) * 0.6 + Math.min(0.4, 0.08 * l.touchCount),
         date: lastDate,
         detail: `${distPct >= 0 ? "+" : ""}${distPct.toFixed(1)}% vs line ${fmt(l.currentProjection)} · ${l.touchCount} touches · ${(l.slopePctPerYear * 100).toFixed(0)}%/yr`,
+        geom: tlGeom(),
       });
     }
   }
@@ -157,6 +227,12 @@ export function scanSeries(ticker: string, pts: { time: string; value: number }[
     let best: WallScanHit | null = null;
     for (const lv of [...k.support, ...k.resistance]) {
       const x = lastCross(closes, () => lv.price, 0, lb);
+      // Level drawn from its first touch in the window (else the window start).
+      const t0 = Math.max(0, Math.min(...((lv.touches ?? []) as { index: number }[]).map((t) => t.index).filter(Number.isFinite), n - 60));
+      const lvGeom: WallScanGeom = {
+        lines: [{ pts: sample(dates, () => lv.price, t0, n - 1), role: "line" }],
+        ...(x ? { breakTime: dates[x.idx], breakDir: x.direction } : {}),
+      };
       if (!x) {
         if (opts.intact !== false) {
           const side = lv.price <= last ? "support" : "resistance";
@@ -168,6 +244,7 @@ export function scanSeries(ticker: string, pts: { time: string; value: number }[
             score: Math.min(0.5, 0.3 * (lv.compositeScore ?? 0) + 0.2 * Math.max(0, 1 - Math.abs(dist) / 15)),
             date: lastDate,
             detail: `${dist >= 0 ? "+" : ""}${dist.toFixed(1)}% from level · ${lv.touchCount} touches`,
+            geom: lvGeom,
           });
         }
         continue;
@@ -180,6 +257,7 @@ export function scanSeries(ticker: string, pts: { time: string; value: number }[
         score: Math.min(1, 0.4 + 0.6 * (lv.compositeScore ?? 0)),
         date: dates[x.idx],
         detail: `${lv.touchCount} touches · now ${(((last - lv.price) / lv.price) * 100).toFixed(1)}% from level`,
+        geom: lvGeom,
       };
       if (!best || hit.date > best.date) best = hit; // most recent level break
     }

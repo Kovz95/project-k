@@ -3,12 +3,12 @@
 // narrow the wall to the matches, and draw the detectors on the tiles.
 // Compute runs in workers/wallScan.worker.ts (inline fallback = same kernel).
 import { useEffect, useMemo, useRef, useState } from "react";
-import { X, ScanSearch, Filter, FilterX, ArrowUpRight, ArrowDownRight, Minus } from "lucide-react";
+import { X, ScanSearch, Filter, FilterX, ArrowUpRight, ArrowDownRight, Minus, Eye, EyeOff, Crosshair } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { loadWallSeries } from "@/lib/wallData";
 import { effectiveTileTemplate, type Wall } from "@/lib/walls";
-import { scanSeries, DEFAULT_WALL_SCAN, type WallScanHit, type WallScanKind, type WallScanOptions } from "@/lib/wallScan";
+import { scanSeries, wallScanHitKey, DEFAULT_WALL_SCAN, type WallScanHit, type WallScanKind, type WallScanOptions } from "@/lib/wallScan";
 
 const KIND_LABEL: Record<WallScanKind, string> = { pattern: "Pattern", "tl-near": "At trendline", "tl-break": "Trendline break", "sr-break": "S/R break", "tl-intact": "Intact trendline", "sr-intact": "Intact S/R" };
 const BATCH = 6;
@@ -23,6 +23,13 @@ export interface WallScanPanelProps {
   onHits: (hits: WallScanHit[] | null) => void;
   filterActive: boolean;
   onFilter: (tickers: string[] | null) => void;
+  /** Keys (wallScanHitKey) of hits currently drawn on their tiles. */
+  drawn: Set<string>;
+  /** Click a hit row: draw it on its tile / take it off again. */
+  onToggleDraw: (hit: WallScanHit) => void;
+  onClearDrawn: () => void;
+  /** False when the tile doesn't plot the series the hit was found on. */
+  drawable: (hit: WallScanHit) => boolean;
   overlays: { trendlines: boolean; levels: boolean; patterns: boolean };
   onOverlays: (next: { trendlines: boolean; levels: boolean; patterns: boolean }) => void;
   onClose: () => void;
@@ -55,8 +62,10 @@ export default function WallScanPanel(p: WallScanPanelProps) {
     const worker = async () => {
       while (next < batches.length && runRef.current === id) {
         const batch = batches[next++];
+        const metricOf = new Map<string, string>();
         const items = (await Promise.all(batch.map(async (tk) => {
           const metric = seriesMode === "close" ? "close" : effectiveTileTemplate(p.wall, tk).metrics[0];
+          metricOf.set(tk, metric);
           try { return { ticker: tk, pts: await loadWallSeries(tk, metric) }; } catch { return null; }
         }))).filter((x): x is { ticker: string; pts: { time: string; value: number }[] } => !!x);
         const res = await pool.run<WallScanHit[]>({ items, opts }, async () => {
@@ -65,7 +74,7 @@ export default function WallScanPanel(p: WallScanPanelProps) {
           return r;
         });
         if (runRef.current !== id) return;
-        if (res) out.push(...res);
+        if (res) for (const h of res) out.push({ ...h, metric: metricOf.get(h.ticker) });
         done += batch.length;
         setProgress({ done, total: list.length });
       }
@@ -175,6 +184,11 @@ export default function WallScanPanel(p: WallScanPanelProps) {
           </div>
           <div className="flex items-center gap-2 text-[11px]">
             <span className="text-muted-foreground" data-testid="wall-scan-summary">{shown.length} hits · {matchTickers.length} names</span>
+            {p.drawn.size > 0 && (
+              <button className="flex items-center gap-0.5 text-amber-300 hover:text-foreground" onClick={p.onClearDrawn} title="Take every drawn hit off the tiles" data-testid="wall-scan-clear-drawn">
+                <EyeOff className="w-3 h-3" />{p.drawn.size}
+              </button>
+            )}
             <span className="flex-1" />
             {p.filterActive ? (
               <Button size="sm" variant="secondary" className="h-6 text-[11px] gap-1" onClick={() => p.onFilter(null)} data-testid="wall-scan-unfilter"><FilterX className="w-3 h-3" /> Show all names</Button>
@@ -187,25 +201,43 @@ export default function WallScanPanel(p: WallScanPanelProps) {
 
       <div className="flex-1 min-h-0 overflow-y-auto" data-testid="wall-scan-results">
         {p.hits && shown.length === 0 && <div className="p-3 text-[11px] text-muted-foreground">No setups match. Try more recent bars, a looser sensitivity, or a wider near %.</div>}
+        {p.hits && shown.length > 0 && (
+          <div className="px-2 py-1 text-[10px] text-muted-foreground border-b border-border/20">Click a hit to draw it on its tile; click again to remove it.</div>
+        )}
         {shown.map((h, i) => {
           const pg = p.pageOf(h.ticker);
           const Icon = h.direction > 0 ? ArrowUpRight : h.direction < 0 ? ArrowDownRight : Minus;
+          const on = p.drawn.has(wallScanHitKey(h));
+          const canDraw = !!h.geom?.lines.length && p.drawable(h);
           return (
-            <button
+            <div
               key={`${h.ticker}:${h.kind}:${h.label}:${i}`}
-              className="w-full text-left px-2 py-1 border-b border-border/20 hover:bg-accent/40 block"
-              onClick={() => p.onJump(h.ticker)}
-              title="Go to this tile"
+              role="button"
+              tabIndex={0}
+              className={`w-full text-left px-2 py-1 border-b border-border/20 block cursor-pointer ${on ? "bg-amber-500/10 hover:bg-amber-500/20 border-l-2 border-l-amber-400" : "hover:bg-accent/40"}`}
+              onClick={() => (canDraw ? p.onToggleDraw(h) : p.onJump(h.ticker))}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); canDraw ? p.onToggleDraw(h) : p.onJump(h.ticker); } }}
+              title={canDraw ? (on ? "Drawn on the tile — click to remove" : "Draw on the tile (and go to it)") : "Go to this tile (the tile doesn't plot the scanned series, so it can't be drawn)"}
               data-testid={`wall-scan-hit-${i}`}
+              data-drawn={on ? "1" : "0"}
             >
               <div className="flex items-center gap-1.5">
                 <Icon className={`w-3 h-3 shrink-0 ${h.direction > 0 ? "text-emerald-400" : h.direction < 0 ? "text-rose-400" : "text-muted-foreground"}`} />
                 <span className="font-mono font-semibold">{h.ticker}</span>
                 <span className="truncate">{h.label}</span>
-                <span className="ml-auto text-[10px] text-muted-foreground font-mono shrink-0">{pg != null ? `p${pg + 1}` : "—"}</span>
+                <span className="ml-auto flex items-center gap-1 shrink-0">
+                  {canDraw && <Eye className={`w-3 h-3 ${on ? "text-amber-300" : "text-muted-foreground/30"}`} />}
+                  <button
+                    className="text-muted-foreground/60 hover:text-foreground"
+                    onClick={(e) => { e.stopPropagation(); p.onJump(h.ticker); }}
+                    title="Go to this tile"
+                    data-testid={`wall-scan-hit-jump-${i}`}
+                  ><Crosshair className="w-3 h-3" /></button>
+                  <span className="text-[10px] text-muted-foreground font-mono">{pg != null ? `p${pg + 1}` : "—"}</span>
+                </span>
               </div>
               <div className="pl-[18px] text-[10px] text-muted-foreground truncate">{h.date} · {h.detail}</div>
-            </button>
+            </div>
           );
         })}
       </div>

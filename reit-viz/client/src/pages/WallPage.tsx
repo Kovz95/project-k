@@ -8,7 +8,7 @@
 // chartConfig, no OHLC, no drawings. Data via lib/wallData (slim route).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
-import type { IChartApi, ISeriesApi } from "lightweight-charts";
+import { LineSeries, LineStyle, createSeriesMarkers, type IChartApi, type ISeriesApi } from "lightweight-charts";
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Sigma, TrendingUp, ScanSearch, Info } from "lucide-react";
 import ChartPane from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
@@ -24,7 +24,7 @@ import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
 import { isKiosk } from "@/lib/kiosk";
 import WallScanPanel from "@/components/wall/WallScanPanel";
 import WallInfoPopover, { wallSourceLabel } from "@/components/wall/WallInfoPopover";
-import type { WallScanHit } from "@/lib/wallScan";
+import { wallScanHitKey, type WallScanHit } from "@/lib/wallScan";
 import { usePatternSettings, setPatternSettings, notifyPatternsSettingsChanged } from "@/lib/patternSettings";
 import { onWall, postWall, currentGeom, WIN_ID } from "@/lib/wallChannel";
 import {
@@ -315,6 +315,11 @@ export default function WallPage() {
   const dbg = useMemo(() => new URLSearchParams(window.location.search), []);
   const sync = !dbg.get("nosync") && wall?.template.sync !== false;
   const chartsRef = useRef<Map<number, IChartApi>>(new Map());
+  // Scan hits drawn on tiles (click a row in the scan list): our own line
+  // series on the tile's chart, outside ChartPane's series map (so its
+  // re-renders leave them alone). Re-synced on every tile series update.
+  const scanDrawRef = useRef<Map<number, { chart: IChartApi; sig: string; series: ISeriesApi<any>[] }>>(new Map());
+  const syncScanDrawingsRef = useRef<() => void>(() => {});
   const syncingRef = useRef(false);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Mirrors ChartArea.scheduleCoordinatedSync: after tiles mount/load, align
@@ -447,9 +452,10 @@ export default function WallPage() {
     });
   }, [applyCrosshair, wallId]);
   subscribeCrosshairRef.current = subscribeCrosshair;
-  const onChartDestroyed = useCallback((paneId: number) => { chartsRef.current.delete(paneId); paneSeriesRef.current.delete(paneId); }, []);
+  const onChartDestroyed = useCallback((paneId: number) => { chartsRef.current.delete(paneId); paneSeriesRef.current.delete(paneId); scanDrawRef.current.delete(paneId); }, []);
   const onSeriesMapUpdate = useCallback((paneId: number, map: Map<string, ISeriesApi<any>>) => {
     paneSeriesRef.current.set(paneId, new Map(map));
+    syncScanDrawingsRef.current();
     (window as any).__wallSeries = paneSeriesRef.current; // probe hook
     if (sync) { applyPageWindowRef.current(); scheduleCoordinatedSync(); }
   }, [sync, scheduleCoordinatedSync]);
@@ -540,6 +546,73 @@ export default function WallPage() {
     if (hlTimer.current) clearTimeout(hlTimer.current);
     hlTimer.current = setTimeout(() => setHlTicker((cur) => (cur === tk ? null : cur)), 4000);
   };
+  // ── scan hits drawn on their tiles (toggle by clicking a hit row) ──
+  const [drawnHits, setDrawnHits] = useState<Map<string, WallScanHit>>(() => new Map());
+  useEffect(() => { setDrawnHits(new Map()); }, [wallId, scanHits]);
+  const drawableHit = useCallback((h: WallScanHit): boolean => {
+    if (!wall || !h.metric) return true;
+    const eff = effectiveTileTemplate(wall, h.ticker);
+    return eff.metrics.includes(h.metric) || (h.metric === "close" && !!eff.overlayClose);
+  }, [wall]);
+  const toggleDrawHit = (h: WallScanHit) => {
+    const k = wallScanHitKey(h);
+    const turningOn = !drawnHits.has(k);
+    setDrawnHits((cur) => { const m = new Map(cur); if (m.has(k)) m.delete(k); else m.set(k, h); return m; });
+    if (turningOn) jumpToTicker(h.ticker);
+  };
+  const syncScanDrawings = () => {
+    const live = new Set<number>();
+    chartsRef.current.forEach((chart, paneId) => {
+      live.add(paneId);
+      const tk = pageTickers[paneId - 1];
+      const smap = paneSeriesRef.current.get(paneId);
+      const hits = tk && smap ? [...drawnHits.values()].filter((h) => h.ticker === tk && h.geom?.lines.length) : [];
+      // Host = the tile series the hit was scanned on (its price scale + pane).
+      const plan = hits.map((h) => ({ h, host: smap?.get(`wall:${tk}:${h.metric}`) ?? (h.metric ? undefined : smap?.values().next().value) }))
+        .filter((x): x is { h: WallScanHit; host: ISeriesApi<any> } => !!x.host);
+      const sig = plan.map((x) => wallScanHitKey(x.h)).join(";");
+      const cur = scanDrawRef.current.get(paneId);
+      if (cur && cur.chart === chart && cur.sig === sig) return;
+      if (cur && cur.chart === chart) for (const sr of cur.series) { try { chart.removeSeries(sr); } catch {} }
+      const added: ISeriesApi<any>[] = [];
+      for (const { h, host } of plan) {
+        let scaleId = "right", paneIdx = 0;
+        try { scaleId = (host.options() as any).priceScaleId ?? "right"; } catch {}
+        try { paneIdx = (host as any).getPane?.().paneIndex() ?? 0; } catch {}
+        const bull = h.direction > 0, bear = h.direction < 0;
+        const tone = bull ? "#34d399" : bear ? "#fb7185" : "#f59e0b";
+        h.geom!.lines.forEach((ln, li) => {
+          if (ln.pts.length < 2 && ln.role !== "line") return;
+          try {
+            const sr = chart.addSeries(LineSeries, {
+              color: ln.role === "shape" ? "#c084fc" : ln.role === "target" ? tone : "#f59e0b",
+              lineWidth: (ln.role === "shape" || ln.role === "target" ? 1 : 3) as any,
+              lineStyle: ln.role === "target" ? LineStyle.Dashed : h.kind.endsWith("-intact") && ln.role === "line" ? LineStyle.Dotted : LineStyle.Solid,
+              priceScaleId: scaleId,
+              // Axis tag on the line itself (a level hidden under the price label stays findable).
+              lastValueVisible: ln.role === "line",
+              priceLineVisible: false,
+              crosshairMarkerVisible: false,
+              title: "",
+              // Don't let a long projection stretch the tile's y-axis.
+              autoscaleInfoProvider: () => null,
+            }, paneIdx);
+            sr.setData(ln.pts as any);
+            if (li === 0 && h.geom!.breakTime) {
+              const up = h.geom!.breakDir === "up";
+              try { createSeriesMarkers(sr, [{ time: h.geom!.breakTime as any, position: up ? "belowBar" : "aboveBar", color: up ? "#34d399" : "#fb7185", shape: up ? "arrowUp" : "arrowDown", text: "" }]); } catch {}
+            }
+            added.push(sr);
+          } catch {}
+        });
+      }
+      scanDrawRef.current.set(paneId, { chart, sig, series: added });
+    });
+    for (const id of [...scanDrawRef.current.keys()]) if (!live.has(id)) scanDrawRef.current.delete(id);
+  };
+  syncScanDrawingsRef.current = syncScanDrawings;
+  useEffect(() => { syncScanDrawings(); }); // cheap: no-op unless a tile's drawn set changed
+  (window as any).__wallScanDrawn = scanDrawRef.current; // probe hook
   const applyScanFilter = (list: string[] | null) => {
     setScanFilter(list);
     setLocation(`/wall/${encodeURIComponent(wallId)}/1`);
@@ -762,6 +835,10 @@ export default function WallPage() {
           onJump={jumpToTicker}
           hits={scanHits}
           onHits={setScanHits}
+          drawn={new Set(drawnHits.keys())}
+          onToggleDraw={toggleDrawHit}
+          onClearDrawn={() => setDrawnHits(new Map())}
+          drawable={drawableHit}
           filterActive={!!scanFilter}
           onFilter={applyScanFilter}
           overlays={overlays}
