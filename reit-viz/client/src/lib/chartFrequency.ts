@@ -26,7 +26,7 @@ type OhlcBar = { time: string; open: number; high: number; low: number; close: n
 
 // ── Period keys ──────────────────────────────────────────────────────────────
 
-function periodKey(date: string, freq: "weekly" | "monthly"): string {
+export function periodKey(date: string, freq: "weekly" | "monthly"): string {
   if (freq === "monthly") return date.slice(0, 7);
   // ISO week key
   const dt = new Date(date + "T00:00:00Z");

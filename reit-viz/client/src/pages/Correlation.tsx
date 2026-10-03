@@ -116,6 +116,8 @@ interface PairwiseResult {
     alpha: number;
     observations: number;
     mode: string;
+    /** "sensitivity" mode only: unit of β (e.g. "% per +100bp"). */
+    betaUnit?: string;
     autoCorrelationA: number;
     autoCorrelationB: number;
     effectiveN: number;
@@ -3419,7 +3421,7 @@ export default function Correlation() {
     setSpecB(applyLeg(specB, tpl.metricB, tpl.macroB));
     setCorrTransformA(sanitizeTransform(tpl.transformA));
     setCorrTransformB(sanitizeTransform(tpl.transformB));
-    if (["returns", "changes", "levels"].includes(tpl.corrMode)) setCorrMode(tpl.corrMode);
+    if (["returns", "changes", "levels", "sensitivity"].includes(tpl.corrMode)) setCorrMode(tpl.corrMode);
     if (["hourly", "daily", "weekly", "monthly"].includes(tpl.corrFreq)) setCorrFreq(tpl.corrFreq);
     if (typeof tpl.corrWindow === "string") setCorrWindow(tpl.corrWindow);
     if (typeof tpl.corrLag === "string") setCorrLag(tpl.corrLag);
@@ -3498,12 +3500,22 @@ export default function Correlation() {
   // key is consumed on mount (so it can never re-fire on a later visit) and
   // kept in a ref for a short window, during which the late workspace restore
   // re-applies it so a saved spec pair can't clobber it.
-  const corrHandoffRef = useRef<{ specA: string; specB: string; until: number } | null>(null);
+  const corrHandoffRef = useRef<{
+    specA: string; specB: string; until: number;
+    mode?: string; freq?: CorrFrequency; window?: number; timeRange?: string;
+  } | null>(null);
   const applyCorrHandoff = useCallback(() => {
     const h = corrHandoffRef.current;
     if (!h || Date.now() > h.until) return;
     setSpecA(h.specA);
     setSpecB(h.specB);
+    if (h.mode) setCorrMode(h.mode);
+    if (h.freq) setCorrFreq(h.freq);
+    if (h.window) setCorrWindow(String(h.window));
+    if (h.timeRange) setCorrTimeRange(h.timeRange);
+    setCorrLag("0");
+    setCorrTransformA(null);
+    setCorrTransformB(null);
     setVisibleCorrCharts(prev => {
       const next = new Set(prev);
       next.add("levels");
@@ -3524,7 +3536,13 @@ export default function Correlation() {
     try {
       const h = JSON.parse(raw);
       if (typeof h?.specA === "string" && typeof h?.specB === "string") {
-        corrHandoffRef.current = { specA: h.specA, specB: h.specB, until: Date.now() + 10000 };
+        corrHandoffRef.current = {
+          specA: h.specA, specB: h.specB, until: Date.now() + 10000,
+          mode: ["returns", "changes", "levels", "sensitivity"].includes(h.mode) ? h.mode : undefined,
+          freq: ["daily", "weekly", "monthly"].includes(h.freq) ? h.freq : undefined,
+          window: Number.isFinite(h.window) && h.window >= 5 && h.window <= 2520 ? Math.round(h.window) : undefined,
+          timeRange: ["1Y", "3Y", "5Y", "YTD", "all"].includes(h.timeRange) ? h.timeRange : undefined,
+        };
         applyCorrHandoff();
       }
     } catch {}
@@ -4009,8 +4027,16 @@ export default function Correlation() {
                   <SelectItem value="returns">Log Returns</SelectItem>
                   <SelectItem value="changes">Simple Changes</SelectItem>
                   <SelectItem value="levels">Levels</SelectItem>
+                  <SelectItem value="sensitivity">Sensitivity (β units)</SelectItem>
                 </SelectContent>
               </Select>
+              {corrMode === "sensitivity" && (
+                <div className="text-[9px] text-muted-foreground leading-snug" data-testid="corr-mode-sens-note">
+                  Same units as Macro Sensitivity: stocks as % returns, rate-type macro series
+                  (yields, spreads) as changes in percentage points, other macro series as % changes.
+                  β is then % per +100bp or % per +1%.
+                </div>
+              )}
             </div>
 
             {/* Lead/lag: correlate A(t) with B(t − lag) */}
@@ -5082,7 +5108,7 @@ function PairwiseView({
         return (
           <CorrLwcPane
             paneId={LWC_PANE_IDS.rollingBeta}
-            label={`Rolling Beta: ${labelA} ~ ${labelB}`}
+            label={`Rolling Beta: ${labelA} ~ ${labelB}${s.betaUnit ? ` (${s.betaUnit})` : ""}`}
             series={betaSeries}
             indicators={indicatorsMap[LWC_PANE_IDS.rollingBeta] || {}}
             intraday={isIntraday}
@@ -5203,7 +5229,7 @@ function PairwiseView({
           ...(lagBars !== 0 ? [{ label: "Lag", value: `${lagBars > 0 ? "+" : ""}${lagBars} bars`, color: "#e879f9", sub: lagBars > 0 ? "B leads A" : "A leads B" }] : []),
           { label: "Spearman ρₛ", value: (s.spearmanCorrelation ?? 0).toFixed(4), color: corrColor(s.spearmanCorrelation ?? 0) },
           { label: "R²", value: s.rSquared.toFixed(4), color: "#94a3b8" },
-          { label: "Beta (β)", value: s.beta.toFixed(4), color: "#94a3b8" },
+          { label: "Beta (β)", value: s.betaUnit ? s.beta.toFixed(2) : s.beta.toFixed(4), color: "#94a3b8", sub: s.betaUnit },
           { label: "Observations", value: String(s.observations), color: "#94a3b8" },
           { label: "Eff. N*", value: String(s.effectiveN), color: s.effectiveN < s.observations * 0.5 ? "#ef4444" : "#94a3b8" },
           { label: "t-Stat", value: s.tStat.toFixed(3), color: "#94a3b8" },
@@ -5712,7 +5738,7 @@ function UniverseMatrixView({
         <span>·</span>
         <span>{data.dateRange.from} to {data.dateRange.to}</span>
         <span>·</span>
-        <span>{data.mode === "returns" ? "Log Returns" : data.mode === "changes" ? "Simple Changes" : "Levels"}</span>
+        <span>{data.mode === "returns" ? "Log Returns" : data.mode === "changes" ? "Simple Changes" : data.mode === "sensitivity" ? "Sensitivity (β units)" : "Levels"}</span>
         {transform && (
           <span className="px-1.5 py-0.5 rounded text-[9px] font-bold" style={{ color: "#34d399", backgroundColor: "#34d39922" }}>
             {TRANSFORM_TAGS[transform.kind]}{transform.period} applied to all series

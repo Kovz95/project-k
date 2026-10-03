@@ -2,9 +2,9 @@
  * Client-side correlation engine for static mode.
  * Mirrors the server-side correlation routes and returns identical response shapes.
  */
-import { resolveSeriesDataStatic, isStaticMode, DataPoint } from "./macroStatic";
+import { resolveSeriesDataStatic, isStaticMode, fetchMacroCatalog, DataPoint } from "./macroStatic";
 import { apiRequest } from "./queryClient";
-import { downsampleSeries, dateOfTimestamp } from "./chartFrequency";
+import { downsampleSeries, dateOfTimestamp, periodKey } from "./chartFrequency";
 import { fetchIntradayBars } from "./fetchIntradayBars";
 // LegTransform + the shared correlation math now live in lib/corrMatrixMath.ts
 // (pure, worker-safe — workers/corrMath.worker.ts imports them) and are
@@ -91,13 +91,18 @@ function bartlettSE(n: number): number {
   return 1 / Math.sqrt(n);
 }
 
-function alignSeries(a: DataPoint[], b: DataPoint[]) {
-  const mapB = new Map(b.map(d => [d.time, d.value]));
+/** Inner-join two series on time. With `keyOf` (weekly/monthly bars) the join
+ *  is by PERIOD, not exact date: each downsampled bar keeps its last actual
+ *  date, so a stock's Friday close and a Thursday-dated weekly series (or a
+ *  1st-of-month CPI print vs a month-end close) would otherwise never match. */
+function alignSeries(a: DataPoint[], b: DataPoint[], keyOf?: (t: string) => string) {
+  const k = keyOf ?? ((t: string) => t);
+  const mapB = new Map(b.map(d => [k(d.time), d.value]));
   const dates: string[] = [];
   const valuesA: number[] = [];
   const valuesB: number[] = [];
   for (const pt of a) {
-    const bVal = mapB.get(pt.time);
+    const bVal = mapB.get(k(pt.time));
     if (bVal !== undefined) {
       dates.push(pt.time);
       valuesA.push(pt.value);
@@ -354,6 +359,8 @@ export interface PairwiseResult {
     alpha: number;
     observations: number;
     mode: string;
+    /** "sensitivity" mode only: unit of β (e.g. "% per +100bp"). */
+    betaUnit?: string;
     autoCorrelationA: number;
     autoCorrelationB: number;
     effectiveN: number;
@@ -476,7 +483,40 @@ function emptyPairwiseResult(mode: string, error: string, observations = 0): Pai
 
 type AlignedPair = { dates: string[]; valuesA: number[]; valuesB: number[] };
 
-function modeTransformPair(al: AlignedPair, mode: string): { a: number[]; b: number[]; dates: string[] } {
+// "Sensitivity" mode: each leg in its natural sensitivity unit, matching the
+// Macro Sensitivity table — rate-type macro series (unit "%" / "bps") as the
+// change in percentage points (1 = 100bp), everything else as log % change.
+// β of A on B is then "% per +100bp" or "% per +1%".
+type SensLeg = { kind: "pct" } | { kind: "diff"; perPoint: number };
+
+async function sensitivityLeg(spec: string): Promise<SensLeg> {
+  if (!spec.toUpperCase().startsWith("MACRO:")) return { kind: "pct" };
+  const id = spec.slice(spec.indexOf(":") + 1);
+  try {
+    const meta = (await fetchMacroCatalog()).find((c) => c.id === id);
+    if (meta?.unit === "%") return { kind: "diff", perPoint: 1 };
+    if (meta?.unit === "bps") return { kind: "diff", perPoint: 0.01 };
+  } catch { /* catalog unavailable → treat as a level series */ }
+  return { kind: "pct" };
+}
+
+function sensitivityChanges(values: number[], leg: SensLeg): number[] {
+  if (leg.kind === "pct") return logReturns(values).map((r) => r * 100);
+  const out: number[] = [];
+  for (let i = 1; i < values.length; i++) out.push((values[i] - values[i - 1]) * leg.perPoint);
+  return out;
+}
+
+export function sensitivityBetaUnit(legA: SensLeg, legB: SensLeg): string {
+  return `${legA.kind === "pct" ? "%" : "pp"} per +${legB.kind === "pct" ? "1%" : "100bp"}`;
+}
+
+function modeTransformPair(
+  al: AlignedPair, mode: string, legs?: { a: SensLeg; b: SensLeg } | null,
+): { a: number[]; b: number[]; dates: string[] } {
+  if (mode === "sensitivity" && legs) {
+    return { a: sensitivityChanges(al.valuesA, legs.a), b: sensitivityChanges(al.valuesB, legs.b), dates: al.dates.slice(1) };
+  }
   if (mode === "returns") return { a: logReturns(al.valuesA), b: logReturns(al.valuesB), dates: al.dates.slice(1) };
   if (mode === "changes") return { a: simpleChanges(al.valuesA), b: simpleChanges(al.valuesB), dates: al.dates.slice(1) };
   return { a: al.valuesA, b: al.valuesB, dates: al.dates };
@@ -495,14 +535,18 @@ async function computePairwiseStatic(
   // Per-leg technical transforms (RSI / SMA / … of the resolved series)
   dataA = applyLegTransform(fx.a, legTA);
   dataB = applyLegTransform(fx.b, legTB);
-  const alignedFull = alignSeries(dataA, dataB);
+  const alignedFull = alignSeries(dataA, dataB,
+    freq === "weekly" || freq === "monthly" ? (t) => periodKey(t, freq) : undefined);
+  const sensLegs = mode === "sensitivity"
+    ? { a: await sensitivityLeg(specA), b: await sensitivityLeg(specB) }
+    : null;
 
   if (alignedFull.dates.length < 10) {
     return emptyPairwiseResult(mode, "Insufficient overlapping data", alignedFull.dates.length);
   }
 
   // Unlagged mode-transformed pair — drives the correlation-vs-lag profile.
-  const ccPair = modeTransformPair(alignedFull, mode);
+  const ccPair = modeTransformPair(alignedFull, mode, sensLegs);
 
   // Apply the lag: correlate A(t) against B(t − lag); dates follow the A axis.
   const lag = Math.round(lagBars) || 0;
@@ -516,7 +560,7 @@ async function computePairwiseStatic(
       : { dates: alignedFull.dates.slice(0, n0 - k), valuesA: alignedFull.valuesA.slice(0, n0 - k), valuesB: alignedFull.valuesB.slice(k) };
   }
 
-  const mt = modeTransformPair(aligned, mode);
+  const mt = modeTransformPair(aligned, mode, sensLegs);
   const transformedA: number[] = mt.a;
   const transformedB: number[] = mt.b;
   const transformDates: string[] = mt.dates;
@@ -641,6 +685,7 @@ async function computePairwiseStatic(
       alpha: Math.round(alpha * 100000) / 100000,
       observations: n,
       mode,
+      ...(sensLegs ? { betaUnit: sensitivityBetaUnit(sensLegs.a, sensLegs.b) } : {}),
       autoCorrelationA: acfA[0]?.value || 0,
       autoCorrelationB: acfB[0]?.value || 0,
       effectiveN: adj.effectiveN,
