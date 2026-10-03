@@ -3177,14 +3177,48 @@ function rollingWindowLabel(w: number, freq: string): string {
   return `${w}${unit}${ann}`;
 }
 
+// Macro Sensitivity "Corr →" hand-off (key written by pages/MacroSensitivity).
+// Read BEFORE the first render so the page mounts straight onto the handed-off
+// pair / frequency / range: rendering the defaults first and swapping series
+// afterwards left the LWC panes on the old daily logical range, i.e. zoomed into
+// the last bar or two of the new (shorter) weekly series. The key is consumed
+// on read; the parsed value is memoised briefly so StrictMode's double-invoked
+// initializer sees the same hand-off.
+interface CorrHandoff {
+  specA: string; specB: string; until: number;
+  mode?: string; freq?: CorrFrequency; window?: number; timeRange?: string;
+}
+let _corrHandoffMemo: { at: number; value: CorrHandoff | null } | null = null;
+function takeCorrHandoff(): CorrHandoff | null {
+  if (_corrHandoffMemo && Date.now() - _corrHandoffMemo.at < 1000) return _corrHandoffMemo.value;
+  let value: CorrHandoff | null = null;
+  try {
+    const raw = sessionStorage.getItem("reit-viz:corr-handoff");
+    sessionStorage.removeItem("reit-viz:corr-handoff");
+    const h = raw ? JSON.parse(raw) : null;
+    if (typeof h?.specA === "string" && typeof h?.specB === "string") {
+      value = {
+        specA: h.specA, specB: h.specB, until: Date.now() + 10000,
+        mode: ["returns", "changes", "levels", "sensitivity"].includes(h.mode) ? h.mode : undefined,
+        freq: ["daily", "weekly", "monthly"].includes(h.freq) ? h.freq : undefined,
+        window: Number.isFinite(h.window) && h.window >= 5 && h.window <= 2520 ? Math.round(h.window) : undefined,
+        timeRange: ["1Y", "3Y", "5Y", "YTD", "all"].includes(h.timeRange) ? h.timeRange : undefined,
+      };
+    }
+  } catch { /* storage unavailable / bad JSON */ }
+  _corrHandoffMemo = { at: Date.now(), value };
+  return value;
+}
+
 export default function Correlation() {
+  const [initialHandoff] = useState(takeCorrHandoff);
   const [activeTab, setActiveTab] = useState<"pairwise" | "matrix" | "drivers" | "dislocations">("pairwise");
 
   // Pairwise state
-  const [specA, setSpecA] = useState("SPG:close");
-  const [specB, setSpecB] = useState("MACRO:DGS10");
-  const [corrMode, setCorrMode] = useState("returns");
-  const [corrWindow, setCorrWindow] = useState("60");
+  const [specA, setSpecA] = useState(initialHandoff?.specA ?? "SPG:close");
+  const [specB, setSpecB] = useState(initialHandoff?.specB ?? "MACRO:DGS10");
+  const [corrMode, setCorrMode] = useState(initialHandoff?.mode ?? "returns");
+  const [corrWindow, setCorrWindow] = useState(initialHandoff?.window ? String(initialHandoff.window) : "60");
   // Which rolling windows are visible (user can toggle)
   const [visibleWindows, setVisibleWindows] = useState<Set<number>>(new Set([60, 252]));
   // Which pairwise charts are visible (user can toggle)
@@ -3194,7 +3228,7 @@ export default function Correlation() {
   const [corrPanesVisible, setCorrPanesVisible] = useState<number | "all">(4);
   // Visible time window for the LWC panes (Charts parity): data stays loaded,
   // so anything tighter than Max leaves room to pan/scroll back through history.
-  const [corrTimeRange, setCorrTimeRange] = useState("1Y");
+  const [corrTimeRange, setCorrTimeRange] = useState(initialHandoff?.timeRange ?? "1Y");
 
   // ── Collapsible / drag-resizable sidebar ──
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -3231,7 +3265,7 @@ export default function Correlation() {
     window.addEventListener("pointerup", onUp);
   }, [sidebarWidth]);
   // Bar frequency for the pairwise analysis (hourly / daily / weekly)
-  const [corrFreq, setCorrFreq] = useState<CorrFrequency>("daily");
+  const [corrFreq, setCorrFreq] = useState<CorrFrequency>(initialHandoff?.freq ?? "daily");
   // Custom rolling window (bars) alongside the 30/60/120/252 presets
   const [customWindow, setCustomWindow] = useState("90");
   const [customWindowOn, setCustomWindowOn] = useState(false);
@@ -3495,15 +3529,9 @@ export default function Correlation() {
     setActiveTab("pairwise");
   }, []);
 
-  // Macro Sensitivity "Corr →" hand-off (key written by pages/MacroSensitivity):
-  // open the stock vs its factor on Pairwise with the rolling-beta pane up. The
-  // key is consumed on mount (so it can never re-fire on a later visit) and
-  // kept in a ref for a short window, during which the late workspace restore
-  // re-applies it so a saved spec pair can't clobber it.
-  const corrHandoffRef = useRef<{
-    specA: string; specB: string; until: number;
-    mode?: string; freq?: CorrFrequency; window?: number; timeRange?: string;
-  } | null>(null);
+  // Hand-off re-apply: the late workspace restore (restoreCorrelation) calls
+  // this so a saved spec pair can't clobber the hand-off read at mount.
+  const corrHandoffRef = useRef<CorrHandoff | null>(initialHandoff);
   const applyCorrHandoff = useCallback(() => {
     const h = corrHandoffRef.current;
     if (!h || Date.now() > h.until) return;
@@ -3526,27 +3554,6 @@ export default function Correlation() {
     });
     setActiveTab("pairwise");
   }, []);
-  useEffect(() => {
-    let raw: string | null = null;
-    try {
-      raw = sessionStorage.getItem("reit-viz:corr-handoff");
-      sessionStorage.removeItem("reit-viz:corr-handoff");
-    } catch {}
-    if (!raw) return;
-    try {
-      const h = JSON.parse(raw);
-      if (typeof h?.specA === "string" && typeof h?.specB === "string") {
-        corrHandoffRef.current = {
-          specA: h.specA, specB: h.specB, until: Date.now() + 10000,
-          mode: ["returns", "changes", "levels", "sensitivity"].includes(h.mode) ? h.mode : undefined,
-          freq: ["daily", "weekly", "monthly"].includes(h.freq) ? h.freq : undefined,
-          window: Number.isFinite(h.window) && h.window >= 5 && h.window <= 2520 ? Math.round(h.window) : undefined,
-          timeRange: ["1Y", "3Y", "5Y", "YTD", "all"].includes(h.timeRange) ? h.timeRange : undefined,
-        };
-        applyCorrHandoff();
-      }
-    } catch {}
-  }, [applyCorrHandoff]);
 
   const restoreCorrelation = useCallback((state: any) => {
     if (state.activeTab !== undefined) {
@@ -4792,10 +4799,16 @@ function PairwiseView({
   const handleLwcChartDestroyed = useCallback((paneId: number) => {
     lwcChartsRef.current.delete(paneId);
   }, []);
-  const hourlySpacerTimes = useMemo(
-    () => (isIntraday && data?.levelsA?.length ? data.levelsA.map((d) => Number(d.time)) : null),
-    [isIntraday, data]
-  );
+  // Non-daily panes get their own axis (Charts parity): hourly epoch seconds,
+  // or the weekly/monthly bar dates. On the default ~4.8k-day global axis a
+  // weekly/monthly series is sparse, so LWC's minimum bar spacing capped "Max"
+  // at roughly the last two years.
+  const hourlySpacerTimes = useMemo(() => {
+    if (!data?.levelsA?.length) return null;
+    if (isIntraday) return data.levelsA.map((d) => Number(d.time));
+    if (freq === "weekly" || freq === "monthly") return data.levelsA.map((d) => String(d.time));
+    return null;
+  }, [isIntraday, freq, data]);
 
   // ── PlottedSeries for the ChartPane-rendered panes ──
   const levelsSeries: PlottedSeries[] = useMemo(() => {

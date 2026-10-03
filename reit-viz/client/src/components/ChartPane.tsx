@@ -4955,9 +4955,15 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // has an empty chart: setVisibleRange throws ("Value is null"), the fallback
   // is a no-op, and without the re-apply the pane stays stuck on a stale window
   // with the range buttons dead until something else reloads the series.
+  // The spacer axis length is part of the key too: the global date axis loads
+  // async, and when it lands the logical index space changes under the pane
+  // (a weekly series' 864 own bars become positions on a ~4.8k-day axis). LWC
+  // keeps the old logical window, which then sits past the data's end — the
+  // pane shows a sliver or nothing until a range button is clicked.
   const rangeDataKey =
     paneSeries.map((s) => `${s.id}:${s.data.length}:${s.visible}`).join("|") +
-    `|ohlc:${ohlcData?.length ?? 0}`;
+    `|ohlc:${ohlcData?.length ?? 0}` +
+    `|axis:${spacerTimes?.length ? spacerTimes.length : fullDates.length}`;
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !chartReady) return;
