@@ -242,6 +242,9 @@ interface ChartAreaProps {
 // every render, and that identity sits in the dep array of the ChartPane
 // effect that tears down and recreates every sub-chart.
 const EMPTY_INDICATORS: ActiveIndicators = {};
+// Stable empty list for toggled-off vertical-line props (a literal `[]` is a
+// new dep for ChartPane's series-sync effect on every render).
+const NO_LINES: any = Object.freeze([]);
 
 // Carousel classification filter chips (broad → narrow). Chips with only one
 // unique value across the universe are auto-hidden to keep the popover tidy.
@@ -722,6 +725,8 @@ export default function ChartArea({
   // panes live inside their parent pane's wrapper, so hovering one still marks
   // the parent as master and cross-pane sync keeps working.)
   const hoveredPaneRef = useRef<number | null>(null);
+  // Last crosshair time fanned out to sibling panes (dedupes LWC re-emissions).
+  const lastSyncedCrosshairRef = useRef<{ paneId: number; time: unknown } | null>(null);
   // Store handler references so we can unsubscribe them (LWC v5 uses separate unsub methods)
   const syncHandlersRef = useRef<Map<number, { rangeHandler: (range: any) => void; crosshairHandler: (param: any) => void }>>(new Map());
   // Debounce timer for coordinated sync after data loads
@@ -729,6 +734,32 @@ export default function ChartArea({
 
   // Track series references per pane for crosshair sync
   const paneSeriesRefsMap = useRef<Map<number, Map<string, any>>>(new Map());
+  // Mirror one pane's crosshair time onto every other pane. Also called by
+  // ChartPane when a hover on one of its indicator sub-charts is mirrored onto
+  // its main chart: LWC 5.1 setCrosshairPosition does NOT fire crosshairMove,
+  // so that programmatic set never reaches the subscription-based cascade.
+  const fanOutCrosshair = useCallback((paneId: number, time: unknown) => {
+    const t = time ?? null;
+    // LWC re-emits crosshairMove for an unchanged position many times a
+    // second while a crosshair is shown — only fan out when the time moves.
+    const last = lastSyncedCrosshairRef.current;
+    if (last && last.paneId === paneId && last.time === t) return;
+    lastSyncedCrosshairRef.current = { paneId, time: t };
+    syncingRef.current = true;
+    chartsRef.current.forEach((otherChart, otherId) => {
+      if (otherId === paneId) return;
+      try {
+        if (t != null) {
+          const otherSeriesMap = paneSeriesRefsMap.current.get(otherId);
+          const firstSeries = otherSeriesMap?.values().next().value;
+          if (firstSeries) otherChart.setCrosshairPosition(NaN, t as any, firstSeries);
+        } else {
+          otherChart.clearCrosshairPosition();
+        }
+      } catch {}
+    });
+    syncingRef.current = false;
+  }, []);
 
   // Track ChartPane imperative handles for clearDrawings etc.
   const paneRefs = useRef<Map<number, ChartPaneHandle>>(new Map());
@@ -803,25 +834,9 @@ export default function ChartArea({
       // is genuinely under the pointer (hovering an indicator sub-chart mirrors
       // onto its parent programmatically and must still cascade to other panes).
       if (!param?.sourceEvent && hoveredPaneRef.current !== paneId) return;
-      syncingRef.current = true;
-      chartsRef.current.forEach((otherChart, otherId) => {
-        if (otherId !== paneId) {
-          try {
-            if (param.time) {
-              const otherSeriesMap = paneSeriesRefsMap.current.get(otherId);
-              if (otherSeriesMap && otherSeriesMap.size > 0) {
-                const firstSeries = otherSeriesMap.values().next().value;
-                if (firstSeries) {
-                  otherChart.setCrosshairPosition(NaN, param.time, firstSeries);
-                }
-              }
-            } else {
-              otherChart.clearCrosshairPosition();
-            }
-          } catch {}
-        }
-      });
-      syncingRef.current = false;
+      // LWC re-emits crosshairMove for an unchanged position many times a
+      // second while a crosshair is shown — only fan out when the time moves.
+      fanOutCrosshair(paneId, param?.time ?? null);
     };
     chart.subscribeCrosshairMove(crosshairHandler);
 
@@ -1227,6 +1242,41 @@ export default function ChartArea({
       },
     };
   }, [frequency, seriesByPane, ohlcCache, ohlcData, activeTicker, intradayCache]);
+
+  // Vertical-line props + per-pane OHLC, derived ONCE per input change. These
+  // are deps of ChartPane's series-sync effect, and ChartArea re-renders on
+  // every crosshair move (readout aggregation) — computing them inline in JSX
+  // handed every pane fresh arrays per move, so each pane re-set all its data
+  // and cleared its crosshair (D12 guard) on every frame: the hover line and
+  // time-axis label blinked, and W/M/1H re-ran every detector per move.
+  const paneEarningsDates = useMemo(
+    () => (showEarnings ? (freqView ? (freqView.earnings(earningsDates) as any) : earningsDates) : NO_LINES),
+    [showEarnings, freqView, earningsDates],
+  );
+  const paneFyBoundaryLines = useMemo(
+    () => (showFyBoundaries ? (freqView ? (freqView.lineEntries(fyBoundaryLines) as any) : fyBoundaryLines) : NO_LINES),
+    [showFyBoundaries, freqView, fyBoundaryLines],
+  );
+  const paneExDivDates = useMemo(
+    () => (showExDiv ? (freqView ? (freqView.earnings(exDivDates) as any) : exDivDates) : NO_LINES),
+    [showExDiv, freqView, exDivDates],
+  );
+  const paneMacroEventLines = useMemo(
+    () => (freqView ? (freqView.lineEntries(macroEventLines) as any) : macroEventLines),
+    [freqView, macroEventLines],
+  );
+  // Frequency-transformed OHLC per (daily array, ticker), reset whenever the
+  // view changes — keeps each pane's ohlcData referentially stable across renders.
+  const paneOhlcCache = useMemo(() => new Map<any, Map<string, any[]>>(), [freqView]);
+  const getPaneOhlc = (daily: any[] | null | undefined, ticker: string | null | undefined) => {
+    if (!freqView) return daily;
+    let byTicker = paneOhlcCache.get(daily ?? null);
+    if (!byTicker) { byTicker = new Map(); paneOhlcCache.set(daily ?? null, byTicker); }
+    const k = ticker ?? "";
+    let out = byTicker.get(k);
+    if (!out) { out = freqView.ohlcFor(daily as any[], ticker ?? undefined); byTicker.set(k, out); }
+    return out;
+  };
 
   // After a frequency/axis switch, force a coordinated fit across all panes —
   // the logical-range sync can otherwise echo a stale range (saved from the
@@ -2956,7 +3006,7 @@ export default function ChartArea({
             const paneOhlcDaily = paneTicker ? ohlcCache[paneTicker] : ohlcData;
             // Frequency view: transformed series/OHLC when not in daily mode
             const paneSeriesView = freqView ? (freqView.seriesByPane[pane.id] || []) : (seriesByPane[pane.id] || []);
-            const paneOhlc = freqView ? freqView.ohlcFor(paneOhlcDaily, paneTicker ?? undefined) : paneOhlcDaily;
+            const paneOhlc = getPaneOhlc(paneOhlcDaily, paneTicker);
             const isIntraday = !!freqView?.intraday;
             const isPaneMaximized = maximizedPaneId === pane.id;
             return (
@@ -3001,6 +3051,7 @@ export default function ChartArea({
                   measureAll={drawAll}
                   drawAll={drawAll}
                   onCrosshairMove={(data) => handleCrosshairMove(pane.id, data)}
+                  onSubCrosshairSync={fanOutCrosshair}
                   onDrawingAdded={bumpDrawingCount}
                   onDrawingDeleted={decrementDrawingCount}
                   onFractalAnchorPick={(date) => handleFractalAnchorPick(pane.id, date)}
@@ -3020,10 +3071,10 @@ export default function ChartArea({
                   onChartDestroyed={handleChartDestroyed}
                   onSeriesMapUpdate={handleSeriesMapUpdate}
                   showQuarterShading={showQuarterShading && !isIntraday}
-                  earningsDates={showEarnings ? (freqView ? (freqView.earnings(earningsDates) as any) : earningsDates) : []}
-                  fyBoundaryLines={showFyBoundaries ? (freqView ? (freqView.lineEntries(fyBoundaryLines) as any) : fyBoundaryLines) : []}
-                  exDivDates={showExDiv ? (freqView ? (freqView.earnings(exDivDates) as any) : exDivDates) : []}
-                  macroEventLines={freqView ? (freqView.lineEntries(macroEventLines) as any) : macroEventLines}
+                  earningsDates={paneEarningsDates}
+                  fyBoundaryLines={paneFyBoundaryLines}
+                  exDivDates={paneExDivDates}
+                  macroEventLines={paneMacroEventLines}
                   colorByData={colorByDataMap[pane.id]?.data ?? null}
                   colorByMetric={colorByMap[pane.id]}
                   colorByRange={colorByDataMap[pane.id]?.range ?? null}

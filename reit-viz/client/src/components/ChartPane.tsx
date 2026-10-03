@@ -474,6 +474,9 @@ interface ChartPaneProps {
    *  anchoring onto every pane at the same time/price spot. */
   drawAll?: boolean;
   onCrosshairMove?: (data: { time: string; values: Record<string, number> } | null) => void;
+  /** Host cascade for a sub-chart hover mirrored onto this pane's main chart
+   *  (programmatic setCrosshairPosition never fires crosshairMove in LWC 5.1). */
+  onSubCrosshairSync?: (paneId: number, time: unknown) => void;
   onDrawingAdded?: () => void;
   onDrawingDeleted?: () => void;
   /** Called when the user clicks a candle while the "fractal-anchor" tool is active. */
@@ -1352,6 +1355,10 @@ function SubIndicatorChart({
       });
     }
 
+    // Subscriptions on the PARENT chart outlive this sub-chart unless removed —
+    // every re-run of this effect (frequency switch, data change) stacked
+    // another set of handlers on the parent.
+    const parentUnsubs: (() => void)[] = [];
     // Sync time scale with parent
     if (parentChart) {
       const syncToSub = (range: any) => {
@@ -1368,6 +1375,7 @@ function SubIndicatorChart({
       };
 
       parentChart.timeScale().subscribeVisibleLogicalRangeChange(syncToSub);
+      parentUnsubs.push(() => parentChart.timeScale().unsubscribeVisibleLogicalRangeChange(syncToSub));
       chart.timeScale().subscribeVisibleLogicalRangeChange(syncToParent);
 
       // Sync price scale width so plot areas align vertically
@@ -1383,6 +1391,7 @@ function SubIndicatorChart({
       // Re-sync whenever the parent chart resizes (which may change price scale width)
       const parentSizeHandler = () => { requestAnimationFrame(syncPriceScaleWidth); };
       (parentChart as any).subscribeSizeChange?.(parentSizeHandler);
+      parentUnsubs.push(() => (parentChart as any).unsubscribeSizeChange?.(parentSizeHandler));
 
       // Initial sync
       try {
@@ -1419,6 +1428,9 @@ function SubIndicatorChart({
           return values;
         };
 
+        // LWC re-emits the parent's crosshairMove for an unchanged position many
+        // times a second — mirror (and re-dispatch the readout) only on change.
+        let lastMirroredTime: unknown = undefined;
         // Parent → sub: when the parent crosshair moves, mirror it on the sub-chart
         // and also dispatch sub-chart values upward for the crosshair readout
         const handleParentCrosshair = (param: any) => {
@@ -1427,6 +1439,9 @@ function SubIndicatorChart({
           // the mirrored setCrosshairPosition below doesn't echo a logical.
           lbPrim?.setHover(typeof param.logical === "number" ? param.logical : null);
           if (syncingRef.current) return;
+          const t = param.time ?? null;
+          if (t === lastMirroredTime) return;
+          lastMirroredTime = t;
           syncingRef.current = true;
           try {
             if (param.time && firstSubSeries) {
@@ -1454,6 +1469,7 @@ function SubIndicatorChart({
           syncingRef.current = false;
         };
         parentChart.subscribeCrosshairMove(handleParentCrosshair);
+        parentUnsubs.push(() => parentChart.unsubscribeCrosshairMove(handleParentCrosshair));
 
         // Sub → parent: when the sub-chart crosshair moves, mirror it on the parent.
         // This lets hovering over the ROC/RSI/etc. sub-chart sync the main chart's
@@ -1524,6 +1540,7 @@ function SubIndicatorChart({
     try { ((window as any).__subCharts ??= new Set()).add(chart); } catch {}
 
     return () => {
+      for (const u of parentUnsubs) { try { u(); } catch {} }
       try { (window as any).__subCharts?.delete(chart); } catch {}
       chartRef.current = null;
       try { chart.remove(); } catch {}
@@ -1666,6 +1683,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   measureAll = false,
   drawAll = false,
   onCrosshairMove,
+  onSubCrosshairSync,
   onDrawingAdded,
   onDrawingDeleted,
   onFractalAnchorPick,
@@ -1729,6 +1747,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // Keep a stable ref to onCrosshairMove so the subscription closure never goes stale
   const onCrosshairMoveRef = useRef(onCrosshairMove);
   onCrosshairMoveRef.current = onCrosshairMove;
+  const onSubCrosshairSyncRef = useRef(onSubCrosshairSync);
+  onSubCrosshairSyncRef.current = onSubCrosshairSync;
 
   // Per-pane hover readout (TradingView-style): each pane shows its own series
   // names + values at the crosshair time, rendered in this pane's legend.
@@ -2545,10 +2565,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         if (!firstSeries.done && firstSeries.value) {
           try { chart.setCrosshairPosition(NaN, time, firstSeries.value); } catch {}
         }
+        onSubCrosshairSyncRef.current?.(paneId, time);
       } else {
         // Clear sub-indicator values when crosshair leaves
         subIndicatorValuesRef.current = {};
         try { chart.clearCrosshairPosition(); } catch {}
+        onSubCrosshairSyncRef.current?.(paneId, null);
       }
     };
     wrapper.addEventListener("sub-crosshair-move", handleSubCrosshair);
