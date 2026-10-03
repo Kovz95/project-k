@@ -11,7 +11,10 @@ Date: 2026-09-28 · Status: **ALL PHASES DONE — deployed and prod-verified the
 commit after 13 instrumented runs), D6 measured = no fix. Suites:
 engines 43/43, charts 53/53 prod (2026-10-03: C-2/C-16 matched S/R by the old blue colour —
 keyTechnicals 347074f colours levels by side, so the suite now matches flat dashed 2-point
-lines + asserts the side colours), hand-offs 53/53 prod, pages 84/86 prod, parity 22/22 prod.
+lines + asserts the side colours), hand-offs 53/53 prod, pages 89/89 prod, parity 22/22 prod,
+newpatterns 25/25 prod, engines 101/101 (2026-10-03 re-run: X-2/X-3 same stale S/R colour; L-6 read
+"Candles ago" as the cross date after the Status column (8299441); L-8 single click hit an already-
+sorted column; N-2 label regex missed "Inverse Cup & Handle" — all suite-side, app unchanged).
 Inventory in §1 comes from a code audit (three parallel sweeps of `client/src`); §2 lists
 defects found by reading plus those the probes surfaced. Check IDs in §5 are what each
 phase ticks off; the status table in §8 is the scoreboard.

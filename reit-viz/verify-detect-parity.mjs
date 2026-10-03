@@ -70,6 +70,12 @@ const H = (page) => ({
   shot: async (name) => { if (SHOT) { try { await page.screenshot({ path: `${SHOT}/${name}.png` }); } catch {} } },
 });
 const lines = (fs) => fs.filter((s) => s.type === 'Line');
+// S/R levels: dashed horizontal 2-point lines. ChartPane hosts (Correlation, Wall
+// tiles) colour them by side since keyTechnicals (347074f) — support #26a69a /
+// resistance #ef5350, #60a5fa when unsided (Pairs/PairDetailCharts) — the same
+// palette as auto trendlines, so match on shape (flat + dashed), not colour alone.
+const SR_COLORS = new Set(['#26a69a', '#ef5350', '#60a5fa']);
+const srLines = (fs) => lines(fs).filter((s) => SR_COLORS.has(s.color) && s.n === 2 && s.lineStyle === 2 && s.first && s.last && Math.abs(s.first.value - s.last.value) < 1e-9);
 const TREND = ['toggle-fractal-lines', 'toggle-auto-trendlines', 'toggle-sr-levels', 'toggle-fib-levels'];
 async function ensure(page, h, t, on) { const st = await h.state(t); const isOn = st === 'checked' || st === 'true'; if (isOn !== on) { await page.click(sel(t)); await settle(900); } }
 async function withTimeout(p, ms, label) { let to; const t = new Promise((_, rej) => { to = setTimeout(() => rej(new Error(`timeout: ${label}`)), ms); }); try { return await Promise.race([p, t]); } finally { clearTimeout(to); } }
@@ -95,8 +101,8 @@ async function x1() {
     await ensure(page, h, 'toggle-auto-trendlines', false);
     await ensure(page, h, 'toggle-sr-levels', true); await settle(1500);
     fs = await h.series('__pairsCharts');
-    const sr = lines(fs).filter((s) => s.color === '#60a5fa' && s.n === 2);
-    check(sr.length >= 1 && sr.length <= 6 && sr.every((s) => s.lineStyle === 2), 'X-1 Pairs S/R: 1..6 dashed #60a5fa series', `${sr.length}`);
+    const sr = srLines(fs);
+    check(sr.length >= 1 && sr.length <= 6 && sr.every((s) => s.lineStyle === 2), 'X-1 Pairs S/R: 1..6 dashed horizontal series', `${sr.length}`);
     await ensure(page, h, 'toggle-sr-levels', false);
     await ensure(page, h, 'toggle-fib-levels', true); await settle(1500);
     fs = await h.series('__pairsCharts');
@@ -151,7 +157,7 @@ async function x2() {
     for (const t of TREND) { await h.openSection('Trend', t); if (await h.has(t)) await ensure(page, h, t, false); }
     await ensure(page, h, 'toggle-sr-levels', true); await settle(1800);
     let fs = await h.series('__corrCharts');
-    const sr = lines(fs).filter((s) => s.color === '#60a5fa' && s.n === 2);
+    const sr = srLines(fs);
     check(sr.length >= 1, 'X-2 Correlation ChartPane draws S/R levels', `${sr.length} across ${await page.evaluate(() => window.__corrCharts?.size)} charts`);
     await ensure(page, h, 'toggle-sr-levels', false);
     await ensure(page, h, 'toggle-auto-trendlines', true); await settle(1800);
@@ -197,7 +203,7 @@ async function x3() {
     for (const t of TREND) await h.openSection('Trend', t);
     await ensure(page, h, 'toggle-sr-levels', true); await settle(2000);
     fs = await h.series('__wallCharts');
-    const sr = lines(fs).filter((s) => s.color === '#60a5fa' && s.n === 2);
+    const sr = srLines(fs);
     check(sr.length >= 1, 'X-3 wall tile draws S/R levels (metric tile → close-only detector)', `${sr.length} level series over ${tiles} tiles`);
     await ensure(page, h, 'toggle-sr-levels', false);
     await ensure(page, h, 'toggle-auto-trendlines', true); await settle(2000);
@@ -225,7 +231,7 @@ async function x4() {
     for (const t of TREND) { await h.openSection('Trend', t); if (await h.has(t)) await ensure(page, h, t, false); }
     await ensure(page, h, 'toggle-sr-levels', true); await settle(1800);
     let fs = await h.series('__pairRatioCharts');
-    const sr = lines(fs).filter((s) => s.color === '#60a5fa' && s.n === 2);
+    const sr = srLines(fs);
     check(sr.length >= 1, 'X-4 PairDetailCharts draws S/R levels', `${sr.length}`);
     await ensure(page, h, 'toggle-sr-levels', false);
     await ensure(page, h, 'toggle-auto-trendlines', true); await settle(1800);

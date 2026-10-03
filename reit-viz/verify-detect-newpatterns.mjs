@@ -107,7 +107,8 @@ await section('N-2', async () => {
   if (!pick) return;
   const hitTicker = (pick.tds[0].match(/[A-Z.\-]{1,10}/) || [''])[0].toUpperCase();
   const label = pick.tds[2];
-  landedKey = /Inv Cup/.test(label) ? 'inv_cup_handle' : /Cup/.test(label) ? 'cup_handle' : /Bull Flag/.test(label) ? 'bull_flag' : /Bear Flag/.test(label) ? 'bear_flag' : /Bull Pennant/.test(label) ? 'bull_pennant' : 'bear_pennant';
+  // Rows carry the detector label "Inverse Cup & Handle"; the screener checkbox says "Inv Cup & Handle".
+  landedKey = /Inv(erse)? Cup/.test(label) ? 'inv_cup_handle' : /Cup/.test(label) ? 'cup_handle' : /Bull Flag/.test(label) ? 'bull_flag' : /Bear Flag/.test(label) ? 'bear_flag' : /Bull Pennant/.test(label) ? 'bull_pennant' : 'bear_pennant';
   log('N-2 hit row:', pick.tds.slice(0, 5).join(' | '));
   const btns = await page.$$(`xpath/.//tr//button[contains(normalize-space(.),"Chart")]`);
   const rowBtns = await page.evaluate(() => [...document.querySelectorAll('[data-testid="page-pattern-screener"] table tbody tr')].map((tr) => !![...tr.querySelectorAll('button')].find((b) => /Chart/.test(b.innerText))));

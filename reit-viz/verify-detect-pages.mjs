@@ -205,7 +205,11 @@ if (ONLY.includes('L')) {
   const kinds = new Set(crossRows.map((r) => r.tid.split('-').slice(2, -1).join('-')));
   check(crossRows.length > 0, 'L-6 crossing screener rows for Donchian/squeeze', `${crossRows.length} rows, groups ${[...kinds].join(',')}`);
   const scoreOf = (r) => Number(r.cells[r.cells.length - 2]);
-  check(crossRows.every((r) => r.cells[4] <= today && scoreOf(r) > 0 && scoreOf(r) <= 1), 'L-6 cross dates ≤ today and score ∈ (0,1]', crossRows.slice(0, 3).map((r) => `${r.cells[4]}:${scoreOf(r)}`).join(' '));
+  // Columns since the Status column (8299441): Ticker, Kind, Status, Direction, Candles ago, Cross date, …, Score, button.
+  // Intact / Forming rows (key levels, lines, patterns not broken yet) have no cross → "—".
+  const crossDateOf = (r) => r.cells[5];
+  const dateOk = (r) => /^\d{4}-\d{2}-\d{2}/.test(crossDateOf(r)) ? crossDateOf(r) <= today : crossDateOf(r) === '—' && /^(Intact|Forming)$/i.test(r.cells[2]);
+  check(crossRows.every((r) => dateOk(r) && scoreOf(r) > 0 && scoreOf(r) <= 1), 'L-6 cross dates ≤ today and score ∈ (0,1]', crossRows.slice(0, 3).map((r) => `${r.cells[2]} ${crossDateOf(r)}:${scoreOf(r)}`).join(' '));
   check(errs.length === 0 || errsSince(m0).length === 0, 'L-6 no page errors so far', errsSince(m0).slice(0, 2).join(' || '));
 
   phase = 'L-7';
@@ -237,10 +241,14 @@ if (ONLY.includes('L')) {
     let sortedOk = 0, sortTotal = 0;
     for (const k of ['touches', 'score', 'dist']) {
       sortTotal++;
+      // Two clicks: the first may pick the direction the rows are already in (e.g. touches 46/44/10
+      // already descending) — the header works if either click changes the order.
       const before = (await levelRows()).map((r) => r.tid).join(',');
       await click(`sr-sort-${k}-${groupKey}`); await settle(250);
-      const after = (await levelRows()).map((r) => r.tid).join(',');
-      if (before !== after || (await levelRows()).length < 2) sortedOk++;
+      const after1 = (await levelRows()).map((r) => r.tid).join(',');
+      await click(`sr-sort-${k}-${groupKey}`); await settle(250);
+      const after2 = (await levelRows()).map((r) => r.tid).join(',');
+      if (before !== after1 || after1 !== after2 || (await levelRows()).length < 2) sortedOk++;
     }
     check(sortedOk === sortTotal, 'L-8 touches/score/dist headers reorder rows', `${sortedOk}/${sortTotal}`);
   } else check(false, 'L-8 level sort headers present');
