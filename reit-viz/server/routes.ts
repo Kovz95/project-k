@@ -3,7 +3,7 @@ import type { Server } from "http";
 import express from "express";
 import fs from "fs";
 import path from "path";
-import { execSync, exec, spawn } from "child_process";
+import { execSync, exec, execFile, spawn } from "child_process";
 import { storage } from "./storage";
 import multer from "multer";
 import * as XLSX from "xlsx";
@@ -48,9 +48,26 @@ export async function registerRoutes(server: Server, app: Express) {
   // We prefer dist/public/data/macro (where prefetch-macro.cjs and the daily
   // cron write fresh data); fall back to DATA_DIR/macro for older deployments.
   const DIST_MACRO_DIR = path.join(process.cwd(), "dist", "public", "data", "macro");
-  if (fs.existsSync(DIST_MACRO_DIR)) {
-    app.use("/data/macro", express.static(DIST_MACRO_DIR));
-  }
+  // Serve whichever copy of a file is FRESHER, decided per request. A static
+  // mount bound at startup can't do that: deploys wipe the dist dir (so the
+  // cron's files weren't served until the next restart), and when the dist dir
+  // did exist its older cron copy shadowed the server cache refreshed below.
+  app.get("/data/macro/:file", (req, res, next) => {
+    const file = req.params.file;
+    if (!/^[A-Za-z0-9_.-]+\.json$/.test(file)) return next();
+    let best: string | null = null;
+    let bestMtime = -1;
+    for (const dir of [DIST_MACRO_DIR, path.join(DATA_DIR, "macro")]) {
+      try {
+        const fp = path.join(dir, file);
+        const m = fs.statSync(fp).mtimeMs;
+        if (m > bestMtime) { best = fp; bestMtime = m; }
+      } catch { /* not in this dir */ }
+    }
+    if (!best) return next();
+    res.setHeader("Cache-Control", "no-cache");
+    res.sendFile(best);
+  });
   app.use("/data/macro", express.static(path.join(DATA_DIR, "macro")));
 
   // Get all tickers metadata
@@ -1799,23 +1816,27 @@ export async function registerRoutes(server: Server, app: Express) {
   /** Fetch a single FRED series CSV and return parsed data */
   function fetchFredCSV(seriesId: string): Promise<{ time: string; value: number }[]> {
     return new Promise((resolve, reject) => {
-      try {
-        // Use curl which handles redirects and TLS properly in this environment
-        const url = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${seriesId}&cosd=2010-01-01`;
-        const body = execSync(`curl -sL --max-time 5 "${url}"`, { encoding: "utf-8", timeout: 6000 });
-        const lines = body.trim().split("\n");
-        const data: { time: string; value: number }[] = [];
-        for (let i = 1; i < lines.length; i++) {
-          const [date, val] = lines[i].split(",");
-          if (!date || !val || val === "." || val.trim() === "") continue;
-          const num = parseFloat(val);
-          if (!isFinite(num)) continue;
-          data.push({ time: date.trim(), value: num });
+      // curl (FRED blackholes node's own HTTP client) via async execFile: the
+      // old execSync blocked the whole server for up to 6s per series, which
+      // the scheduled refresh below would multiply by ~120 series.
+      const url = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${encodeURIComponent(seriesId)}&cosd=2010-01-01`;
+      execFile("curl", ["-sL", "--max-time", "5", url], { encoding: "utf-8", timeout: 6000, maxBuffer: 16 * 1024 * 1024 }, (err, body) => {
+        if (err) return reject(new Error(`Failed to fetch FRED CSV for ${seriesId}: ${err.message}`));
+        try {
+          const lines = String(body).trim().split("\n");
+          const data: { time: string; value: number }[] = [];
+          for (let i = 1; i < lines.length; i++) {
+            const [date, val] = lines[i].split(",");
+            if (!date || !val || val === "." || val.trim() === "") continue;
+            const num = parseFloat(val);
+            if (!isFinite(num)) continue;
+            data.push({ time: date.trim(), value: num });
+          }
+          resolve(data);
+        } catch (e: any) {
+          reject(new Error(`Failed to fetch FRED CSV for ${seriesId}: ${e.message}`));
         }
-        resolve(data);
-      } catch (e: any) {
-        reject(new Error(`Failed to fetch FRED CSV for ${seriesId}: ${e.message}`));
-      }
+      });
     });
   }
 
@@ -1982,6 +2003,39 @@ export async function registerRoutes(server: Server, app: Express) {
       res.status(500).json({ error: e.message || "Failed to refresh macro data" });
     }
   });
+
+  // ── Scheduled macro refresh ──
+  // The served /data/macro files only got fresher as a side effect of someone
+  // hitting /api/macro/series (12h gate) — the external cron writes into the
+  // dist dir, which every deploy wipes. Refresh in-process instead: every 3h,
+  // re-fetch daily/weekly series older than 6h and monthly/quarterly ones
+  // older than 24h, one at a time (async curl, never blocks requests).
+  // Production-gated like the ADV / Yield Corr jobs; MACRO_REFRESH=1 opts in.
+  let macroRefreshRunning = false;
+  async function refreshStaleMacro(): Promise<void> {
+    if (macroRefreshRunning) return;
+    macroRefreshRunning = true;
+    let refreshed = 0, failed = 0;
+    try {
+      for (const [id, meta] of Object.entries(FRED_SERIES)) {
+        const maxAge = meta.freq === "D" || meta.freq === "W" ? 6 : 24;
+        if (!isCacheStale(id, maxAge)) continue;
+        try {
+          const data = await fetchFredCSV(id);
+          if (data.length > 0) { writeMacroCache(id, data); refreshed++; } else failed++;
+        } catch { failed++; }
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    } finally {
+      macroRefreshRunning = false;
+    }
+    if (refreshed || failed) console.log(`[macro-refresh] refreshed ${refreshed}, failed ${failed}`);
+  }
+  if (process.env.NODE_ENV === "production" || process.env.MACRO_REFRESH === "1") {
+    setTimeout(() => { refreshStaleMacro().catch(() => {}); }, 2 * 60 * 1000);
+    setInterval(() => { refreshStaleMacro().catch(() => {}); }, 3 * 60 * 60 * 1000);
+    console.log("[macro-refresh] scheduled: catch-up in 2min, then every 3h");
+  }
 
   // ── Live quotes (Yahoo Finance proxy) ──
   // Uses Yahoo's free chart endpoint (no auth/key needed). Returns last price
