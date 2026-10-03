@@ -34,7 +34,7 @@ export interface SiStatus {
   n: number;
 }
 
-const VAL_METRIC_CANDIDATES = ["P/FFO FY2", "P/FFO FY1", "P/FFO (FY1)", "P/AFFO FY2", "P/AFFO FY1", "P/AFFO (FY1)"];
+const VAL_METRIC_CANDIDATES = ["P/FFO FY2", "P/FFO (FY1)", "P/AFFO FY2", "P/AFFO (FY1)"];
 const VAL_MIN_OBS = 60;
 const SI_MIN_OBS = 12;
 

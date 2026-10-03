@@ -12,7 +12,7 @@ import { getMetricSeries } from "@/lib/dataService";
 import { percentileRank } from "@/lib/valuationRerate";
 import { runWalkForward, RANKER_FEATURES, type RankerFeatureRow, type RankerResult } from "@/lib/ridgeRanker";
 
-const VAL_METRICS = ["P/FFO FY2", "P/FFO FY1", "P/FFO (FY1)"];
+const VAL_METRICS = ["P/FFO FY2", "P/FFO (FY1)"];
 
 interface TV { time: string; value: number }
 

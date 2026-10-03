@@ -56,9 +56,9 @@ export interface AttributionRow {
 // loadBasisAligned skips it. Missing stored multiples are derived close ÷
 // estimate, which keeps the identity exact.
 const MULTIPLE_NAMES: Record<BasisFamily, Record<BasisPeriod, string[]>> = {
-  FFO:  { FY0: ["P/FFO (FY0)"],  FY1: ["P/FFO (FY1)", "P/FFO FY1"],   FY2: ["P/FFO FY2"],  LTM: ["P/FFO LTM"],  ACT: [] },
-  AFFO: { FY0: ["P/AFFO (FY0)"], FY1: ["P/AFFO (FY1)", "P/AFFO FY1"], FY2: ["P/AFFO FY2"], LTM: ["P/AFFO LTM"], ACT: [] },
-  EPS:  { FY0: ["P/E (FY0)"],    FY1: ["P/E (FY1)", "P/E FY1"],       FY2: ["P/E FY2"],    LTM: ["P/E LTM"],    ACT: [] },
+  FFO:  { FY0: ["P/FFO (FY0)"],  FY1: ["P/FFO (FY1)"], FY2: ["P/FFO FY2"],  LTM: ["P/FFO LTM"],  ACT: [] },
+  AFFO: { FY0: ["P/AFFO (FY0)"], FY1: ["P/AFFO (FY1)"], FY2: ["P/AFFO FY2"], LTM: ["P/AFFO LTM"], ACT: [] },
+  EPS:  { FY0: ["P/E (FY0)"],    FY1: ["P/E (FY1)"], FY2: ["P/E FY2"],    LTM: ["P/E LTM"],    ACT: [] },
   EPRA: { FY0: [], FY1: [], FY2: [], LTM: [], ACT: [] },
   Default: { FY0: [], FY1: [], FY2: [], LTM: [], ACT: [] },
 };

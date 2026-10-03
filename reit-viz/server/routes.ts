@@ -36,6 +36,26 @@ function getDates(): string[] {
   return datesCache!;
 }
 
+// tickers.json upsert for an uploaded ticker that already exists. Workbooks
+// without a Tickerlist (e.g. Bloomberg BQL sheets) carry no classification —
+// the parser fills "" / "Other" / the bare symbol — so a field that says
+// nothing keeps the existing value instead of wiping the ticker's sector.
+// updateMode ("Update Dates") also unions the metric list.
+function mergeTickerMeta(prev: any, next: any, updateMode: boolean): any {
+  const says = (k: string, v: any) =>
+    v != null && v !== "" && v !== "Other" && !(k === "name" && v === next.ticker);
+  const merged: any = { ...prev };
+  for (const [k, v] of Object.entries(next)) {
+    if (k === "metrics" || k === "dates") continue;
+    if (says(k, v) || !says(k, prev[k])) merged[k] = v;
+  }
+  merged.metrics = updateMode
+    ? Array.from(new Set([...(prev.metrics || []), ...(next.metrics || [])]))
+    : next.metrics;
+  merged.dates = updateMode ? Math.max(prev.dates || 0, next.dates || 0) : next.dates;
+  return merged;
+}
+
 export async function registerRoutes(server: Server, app: Express) {
   // Chat assistant route
   registerChatRoute(app);
@@ -3785,18 +3805,7 @@ export async function registerRoutes(server: Server, app: Express) {
                   existingTickers.push(t);
                 } else {
                   const idx = existingTickers.findIndex((et: any) => et.ticker === t.ticker);
-                  if (idx >= 0) {
-                    const prev = existingTickers[idx];
-                    existingTickers[idx] = updateMode
-                      ? {
-                          ...prev,
-                          // Keep existing metadata where the workbook's Tickerlist is blank.
-                          ...Object.fromEntries(Object.entries(t).filter(([k, v]) => k !== "metrics" && k !== "dates" && v !== "" && v != null)),
-                          metrics: Array.from(new Set([...(prev.metrics || []), ...(t.metrics || [])])),
-                          dates: Math.max(prev.dates || 0, t.dates || 0),
-                        }
-                      : t;
-                  }
+                  if (idx >= 0) existingTickers[idx] = mergeTickerMeta(existingTickers[idx], t, updateMode);
                 }
               }
               existingTickers.sort((a: any, b: any) => a.ticker.localeCompare(b.ticker));
@@ -4036,7 +4045,7 @@ export async function registerRoutes(server: Server, app: Express) {
               existingTickers.push(t);
             } else {
               const idx = existingTickers.findIndex((et: any) => et.ticker === t.ticker);
-              if (idx >= 0) existingTickers[idx] = t;
+              if (idx >= 0) existingTickers[idx] = mergeTickerMeta(existingTickers[idx], t, false);
             }
           }
           existingTickers.sort((a: any, b: any) => a.ticker.localeCompare(b.ticker));
@@ -4241,7 +4250,7 @@ export async function registerRoutes(server: Server, app: Express) {
               existingTickers.push(t);
             } else {
               const idx = existingTickers.findIndex((et: any) => et.ticker === t.ticker);
-              if (idx >= 0) existingTickers[idx] = t;
+              if (idx >= 0) existingTickers[idx] = mergeTickerMeta(existingTickers[idx], t, false);
             }
           }
           existingTickers.sort((a: any, b: any) => a.ticker.localeCompare(b.ticker));
@@ -4511,7 +4520,7 @@ export async function registerRoutes(server: Server, app: Express) {
           added++;
         } else {
           const idx = existingTickers.findIndex((et: any) => et.ticker === t.ticker);
-          if (idx >= 0) existingTickers[idx] = t;
+          if (idx >= 0) existingTickers[idx] = mergeTickerMeta(existingTickers[idx], t, false);
           overwritten++;
         }
       }

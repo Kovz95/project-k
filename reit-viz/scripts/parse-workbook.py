@@ -297,6 +297,28 @@ def rle_decode(encoded, length):
     return out
 
 
+# The FactSet workbook's P/S rows have been price ÷ TOTAL sales ($m) instead of
+# price ÷ sales per share (WELL showed 0.0187 instead of ~13), and the workbook
+# carries no share count to repair them from. A P/S series with that signature
+# is dropped rather than shown; a corrected workbook row passes and is kept.
+_PS_SALES = {"P/S LTM": "Sales LTM", "P/S FY2": "Sales FY2"}
+
+
+def drop_broken_ps(data, metrics, length, ticker=""):
+    close = rle_decode(data["close"], length) if "close" in data else None
+    if close is None:
+        return metrics
+    for ps_name, sales_name in _PS_SALES.items():
+        if ps_name not in data or sales_name not in data:
+            continue
+        ps, sales = rle_decode(data[ps_name], length), rle_decode(data[sales_name], length)
+        pairs = [(p, c / s) for p, c, s in zip(ps, close, sales) if p and c and s]
+        if len(pairs) >= 20 and sum(1 for p, q in pairs if abs(p - q) <= 0.02 * abs(p)) >= 0.9 * len(pairs):
+            del data[ps_name]
+            print(f"  {ticker}: dropped {ps_name} (price / total sales, not per share)", file=sys.stderr)
+    return [m for m in metrics if m in data]
+
+
 # ─── Calamine parsing (xlsx/xlsm) — fast Rust-based engine ───
 
 def parse_mktdata_sheet_calamine(rows, ticker):
@@ -803,7 +825,8 @@ def parse_workbook(file_path, output_dir=None):
             continue
         
         dates, data, metrics = result
-        
+        metrics = drop_broken_ps(data, metrics, len(dates), ticker)
+
         tickers_map[ticker] = {"ticker": ticker, "dates": len(dates), "metrics": metrics}
         
         # Buffer for post-parse realignment (do NOT write per-ticker files yet)
@@ -836,6 +859,21 @@ def parse_workbook(file_path, output_dir=None):
         if ev:
             events.setdefault(ticker, {}).update(ev)
         print(f"  [bbg {idx+1}/{len(bbg_sheets)}] {ticker}: {len(dates)} dates, {len(metrics)} metrics, events {list(ev)}", file=sys.stderr)
+
+    # Bloomberg BQL layout (one sheet per ticker, "#date" header row) — its own
+    # parser in parse_bloomberg.py; xlsx/xlsm only.
+    if use_calamine:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import parse_bloomberg
+        factset_event_sheets = {"ex dividend dates", "earnings report dates"}
+        claimed = set(mktdata_sheets) | set(bbg_sheets) | {
+            s for s in sheet_names
+            if s == tickerlist_sheet or s.lower() in factset_event_sheets or s.lower() == "field map"
+        }
+        parse_bloomberg.parse_bql_workbook(
+            wb, sheet_names, sys.modules[__name__], claimed, update_progress,
+            pending_tickers, tickers_map, events,
+        )
 
     # Build global date axis as UNION of all tickers' dates (sorted ISO strings sort chronologically)
     date_set = set()

@@ -58,10 +58,10 @@ const WR_LISTS_KEY = "reit-viz:weekly-ranks:lists";
 
 const BASIS_OPTIONS: { value: string; label: string }[] = [
   { value: "close", label: "Price" },
-  { value: "P/FFO FY1", label: "P/FFO FY1" },
-  { value: "P/AFFO FY1", label: "P/AFFO FY1" },
-  { value: "P/E FY1", label: "P/E FY1" },
-  { value: "EV/EBITDA FY1", label: "EV/EBITDA FY1" },
+  { value: "P/FFO (FY1)", label: "P/FFO FY1" },
+  { value: "P/AFFO (FY1)", label: "P/AFFO FY1" },
+  { value: "P/E (FY1)", label: "P/E FY1" },
+  { value: "EV/EBITDA (FY1)", label: "EV/EBITDA FY1" },
 ];
 
 type GroupLevel = "none" | "economy" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
@@ -176,7 +176,7 @@ export default function PairRank() {
   const choosePreset = (id: string) => {
     const p = getPreset(id);
     if (!p) { patch({ presetId: "custom", customSpecs: activeSpecs.map((s) => ({ ...s, params: { ...(s.params ?? {}) } })) }); setShowJudgeEditor(true); return; }
-    patch({ presetId: id, tau: p.tau, confMin: p.confMin, basis: p.basis === "multiple" ? (cfg.basis === "close" ? "P/FFO FY1" : cfg.basis) : "close" });
+    patch({ presetId: id, tau: p.tau, confMin: p.confMin, basis: p.basis === "multiple" ? (cfg.basis === "close" ? "P/FFO (FY1)" : cfg.basis) : "close" });
   };
   const currentJudgeHash = judgeHash(activeSpecs, cfg.freq, cfg.basis, cfg.minBars);
   const currentScopeHash = scopeHash(legs);

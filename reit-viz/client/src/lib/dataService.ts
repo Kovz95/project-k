@@ -789,6 +789,7 @@ export async function getOhlcData(symbol: string): Promise<OhlcPoint[]> {
 
 /** Get time series for a specific metric of a ticker */
 export async function getMetricSeries(symbol: string, metric: string): Promise<TimeValue[]> {
+  metric = canonicalMetric(metric);
   // Default pseudo-metrics: resolve per ticker via the Universe-tab rules.
   if (isDefaultMetricName(metric)) {
     const metas = await getTickers();
@@ -797,8 +798,8 @@ export async function getMetricSeries(symbol: string, metric: string): Promise<T
   const rawData = await getTickerRaw(symbol);
   const dates = await getDates();
 
-  // Handle computed FY1 ratios (price ÷ fundamental), derived from two stored series.
-  const ratio = COMPUTED_RATIO_METRICS[metric];
+  // FY1 multiple not stored for this ticker → price ÷ fundamental.
+  const ratio = computedRatioFor(rawData, metric);
   if (ratio) {
     return computeRatioSeries(rawData, ratio, metricMultiplier(metric))
       .filter(([idx]) => idx < dates.length)
@@ -1627,23 +1628,43 @@ export async function getMultiMetricForAllTickers(
 }
 
 /** Get trailing N values of a metric for a ticker (for sparklines / historical percentile) */
-// Forward (FY1) valuation multiples are not stored in the source workbook — it
-// only carries FY2 and LTM. We derive FY1 the same way the workbook builds the
-// others: price ÷ per-share fundamental (or fundamental ÷ price for a yield),
-// aligned by date index. Values come out ~0.4% off the stored FY2 multiples
-// because the workbook uses a slightly different price stamp, but they're built
-// consistently against `close`, so cross-name comparisons hold.
-const COMPUTED_RATIO_METRICS: Record<string, { num: string; den: string }> = {
-  "P/FFO FY1":     { num: "close", den: "FFO FY1" },
-  "P/AFFO FY1":    { num: "close", den: "AFFO FY1" },
-  "P/E FY1":       { num: "close", den: "EPS FY1" },
-  "EV/EBITDA FY1": { num: "Enterprise Value", den: "EBITDA FY1" },
-  "FFO Yield FY1": { num: "FFO FY1", den: "close" }, // inverse: fundamental ÷ price
+// One name per valuation multiple. The FY1 multiples used to exist twice: the
+// workbook's stored "P/FFO (FY1)" and an on-the-fly "P/FFO FY1". The stored
+// name is the only one now; old saved charts / presets that still say
+// "P/FFO FY1" resolve to it.
+const LEGACY_METRIC_ALIASES: Record<string, string> = {
+  "P/FFO FY1": "P/FFO (FY1)",
+  "P/AFFO FY1": "P/AFFO (FY1)",
+  "P/E FY1": "P/E (FY1)",
+  "EV/EBITDA FY1": "EV/EBITDA (FY1)",
 };
 
-/** True for multiples we compute on the fly (FY1) rather than read from storage. */
+/** The one current name for a metric (maps retired duplicate names). */
+export function canonicalMetric(metric: string): string {
+  return LEGACY_METRIC_ALIASES[metric] ?? metric;
+}
+
+// Fallback for tickers whose workbook doesn't store the multiple (e.g. FactSet
+// has no EV/EBITDA FY1): price ÷ per-share fundamental (or fundamental ÷ price
+// for a yield), aligned by date index, under the SAME name as the stored one.
+// A stored series always wins.
+const COMPUTED_RATIO_METRICS: Record<string, { num: string; den: string }> = {
+  "P/FFO (FY1)":     { num: "close", den: "FFO FY1" },
+  "P/AFFO (FY1)":    { num: "close", den: "AFFO FY1" },
+  "P/E (FY1)":       { num: "close", den: "EPS FY1" },
+  "EV/EBITDA (FY1)": { num: "Enterprise Value", den: "EBITDA FY1" },
+  "FFO Yield FY1":   { num: "FFO FY1", den: "close" }, // inverse: fundamental ÷ price
+};
+
+/** True for multiples that may be computed per ticker when not stored. */
 export function isComputedRatioMetric(metric: string): boolean {
-  return metric in COMPUTED_RATIO_METRICS;
+  return canonicalMetric(metric) in COMPUTED_RATIO_METRICS;
+}
+
+/** The computed fallback for `metric`, only when the ticker doesn't store it. */
+function computedRatioFor(rawData: RawTickerData, metric: string) {
+  const ratio = COMPUTED_RATIO_METRICS[metric];
+  return ratio && !rawData[metric]?.length ? ratio : undefined;
 }
 
 /**
@@ -1676,6 +1697,7 @@ export async function getMetricTrailing(
   metric: string,
   trailingDays: number = 250
 ): Promise<number[]> {
+  metric = canonicalMetric(metric);
   if (isDefaultMetricName(metric)) {
     const metas = await getTickers();
     return getMetricTrailing(symbol, resolveDefaultMetricFor(metric, metas.find((t) => t.ticker === symbol)), trailingDays);
@@ -1683,8 +1705,8 @@ export async function getMetricTrailing(
   const rawData = await getTickerRaw(symbol);
   const dates = await getDates();
 
-  // Handle computed FY1 ratios (price ÷ fundamental), derived from two stored series.
-  const ratio = COMPUTED_RATIO_METRICS[metric];
+  // FY1 multiple not stored for this ticker → price ÷ fundamental.
+  const ratio = computedRatioFor(rawData, metric);
   if (ratio) {
     const pairs = computeRatioSeries(rawData, ratio, metricMultiplier(metric))
       .filter(([idx]) => idx < dates.length);

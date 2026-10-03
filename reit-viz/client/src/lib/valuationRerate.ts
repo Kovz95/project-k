@@ -8,6 +8,7 @@
 // surfaces relative return potential for long/short.
 
 import { detectSRLevels } from "@/lib/srLevels";
+import { canonicalMetric } from "@/lib/dataService";
 import type { SRLevel } from "@/lib/srLevels";
 
 export type MultipleDir = "direct" | "inverse";
@@ -24,22 +25,22 @@ export interface RerateMetric {
 }
 
 // Labels match the workbook's own naming (Price to FFO FY1/FY2/LTM, …). FY1
-// multiples aren't stored in the workbook — they're derived on the fly as
-// price ÷ FY1 fundamental (see COMPUTED_RATIO_METRICS in dataService).
+// multiples use the stored "(FY1)" series; tickers whose workbook lacks one get
+// price ÷ FY1 fundamental under the same name (COMPUTED_RATIO_METRICS in dataService).
 // EV/EBITDA is flagged approximate: an X% *equity* move doesn't move EV
 // proportionally when the company carries debt, so treating EV/EBITDA like a
 // price multiple overstates the re-rate for levered names.
 export const RERATE_METRICS: RerateMetric[] = [
-  { key: "P/FFO FY1",    label: "Price to FFO FY1",      dir: "direct",  lowIsCheap: true },
+  { key: "P/FFO (FY1)",  label: "Price to FFO FY1",      dir: "direct",  lowIsCheap: true },
   { key: "P/FFO FY2",    label: "Price to FFO FY2",      dir: "direct",  lowIsCheap: true },
   { key: "P/FFO LTM",    label: "Price to FFO LTM",      dir: "direct",  lowIsCheap: true },
-  { key: "P/AFFO FY1",   label: "Price to AFFO FY1",     dir: "direct",  lowIsCheap: true },
+  { key: "P/AFFO (FY1)", label: "Price to AFFO FY1",     dir: "direct",  lowIsCheap: true },
   { key: "P/AFFO FY2",   label: "Price to AFFO FY2",     dir: "direct",  lowIsCheap: true },
   { key: "P/AFFO LTM",   label: "Price to AFFO LTM",     dir: "direct",  lowIsCheap: true },
-  { key: "P/E FY1",      label: "Price to Earnings FY1", dir: "direct",  lowIsCheap: true },
+  { key: "P/E (FY1)",    label: "Price to Earnings FY1", dir: "direct",  lowIsCheap: true },
   { key: "P/E FY2",      label: "Price to Earnings FY2", dir: "direct",  lowIsCheap: true },
   { key: "P/E LTM",      label: "Price to Earnings LTM", dir: "direct",  lowIsCheap: true },
-  { key: "EV/EBITDA FY1",label: "EV/EBITDA FY1",         dir: "direct",  lowIsCheap: true, approx: true },
+  { key: "EV/EBITDA (FY1)", label: "EV/EBITDA FY1",         dir: "direct",  lowIsCheap: true, approx: true },
   { key: "EV/EBITDA FY2",label: "EV/EBITDA FY2",         dir: "direct",  lowIsCheap: true, approx: true },
   { key: "EV/EBITDA LTM",label: "EV/EBITDA LTM",         dir: "direct",  lowIsCheap: true, approx: true },
   { key: "FFO Yield FY1",  label: "FFO Yield FY1",  dir: "inverse", lowIsCheap: false },
@@ -83,7 +84,7 @@ export function inferRerateMetric(key: string, label?: string): RerateMetric {
 }
 
 export function getRerateMetric(key: string): RerateMetric {
-  return inferRerateMetric(key);
+  return inferRerateMetric(canonicalMetric(key));
 }
 
 /**
