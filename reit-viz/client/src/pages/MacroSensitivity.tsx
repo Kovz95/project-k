@@ -74,6 +74,19 @@ const NATIVE_FREQ: Record<string, SensFreq> = { D: "daily", W: "weekly", M: "mon
 const ROLL_DEFAULT: Record<SensFreq, number> = { daily: 252, weekly: 52, monthly: 36, quarterly: 12 };
 const REGIME_DEFAULT: Record<SensFreq, number> = { daily: 126, weekly: 26, monthly: 6, quarterly: 2 };
 const MIN_OBS: Record<SensFreq, number> = { daily: 120, weekly: 52, monthly: 24, quarterly: 12 };
+const PER_YEAR: Record<SensFreq, number> = { daily: 252, weekly: 52, monthly: 12, quarterly: 4 };
+const MIN_OBS_FLOOR = 8;
+
+/** Minimum regression periods: the per-frequency default, relaxed for short
+ *  lookbacks (≈70% of the periods the lookback can hold) so 1Y weekly/monthly
+ *  runs don't skip every name. null = the lookback can't hold enough periods. */
+function minObsFor(freq: SensFreq, lookbackKey: string): number | null {
+  const years = LOOKBACKS.find((l) => l.key === lookbackKey)?.years ?? null;
+  if (years == null) return MIN_OBS[freq];
+  const expected = years * PER_YEAR[freq];
+  if (expected < MIN_OBS_FLOOR + 2) return null;
+  return Math.max(MIN_OBS_FLOOR, Math.min(MIN_OBS[freq], Math.floor(expected * 0.7)));
+}
 const LOOKBACKS: Array<{ key: string; label: string; years: number | null }> = [
   { key: "1y", label: "1Y", years: 1 },
   { key: "3y", label: "3Y", years: 3 },
@@ -277,6 +290,15 @@ export default function MacroSensitivity() {
     if (targets.length === 0) return;
     cancelRef.current = false;
     setRunError(null);
+    const minObs = minObsFor(effFreq, lookback);
+    if (minObs == null) {
+      setRunError(`A ${LOOKBACKS.find((l) => l.key === lookback)?.label} lookback holds too few ${effFreq} periods for a regression. Choose a longer lookback.`);
+      return;
+    }
+    if (factorSource === "ticker" && marketSym && factorTicker.trim().toUpperCase() === marketSym) {
+      setRunError(`The factor (${marketSym}) is also the market control, so the controlled β is undefined. Pick a different control or None.`);
+      return;
+    }
     setRunning(true);
     setResults([]);
     setSkipped([]);
@@ -340,7 +362,7 @@ export default function MacroSensitivity() {
       startDate: lookbackStart(lookback),
       rollWindow: effRoll,
       regimeWindow: effRegime,
-      minObs: MIN_OBS[effFreq],
+      minObs,
       sparkPoints: 60,
     };
     const meta: RunMeta = {
@@ -418,6 +440,17 @@ export default function MacroSensitivity() {
     return bs.length ? bs[Math.floor(bs.length / 2)] : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cfRows, runMeta]);
+
+  // Rows whose data ends > 30 days before the freshest row are flagged: their
+  // "now" values are as of that older date (stale workbook / delisted name).
+  const staleCutoff = useMemo(() => {
+    let max = "";
+    for (const r of results) if (r.end > max) max = r.end;
+    if (!max) return "";
+    const d = new Date(`${max}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - 30);
+    return d.toISOString().slice(0, 10);
+  }, [results]);
 
   const openCorrelation = useCallback((ticker: string) => {
     if (!runMeta) return;
@@ -709,7 +742,16 @@ export default function MacroSensitivity() {
                   )}
                   {sortedRows.map((r) => (
                     <tr key={r.ticker} className="border-t border-border hover:bg-card/40" data-testid={`msens-row-${r.ticker}`}>
-                      <td className="px-2 py-1 font-bold" title={r.name}>{r.ticker}</td>
+                      <td className="px-2 py-1 font-bold whitespace-nowrap" title={r.name}>
+                        {r.ticker}
+                        {staleCutoff && r.end < staleCutoff && (
+                          <span className="ml-1 px-1 rounded text-[9px] font-normal bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                            title={`Price data ends ${r.end}; every value on this row (including "now") is as of that date`}
+                            data-testid={`msens-stale-${r.ticker}`}>
+                            to {r.end}
+                          </span>
+                        )}
+                      </td>
                       <td className="px-2 py-1 text-muted-foreground truncate max-w-[160px]" title={r.group}>{r.group}</td>
                       <td className={`px-2 py-1 text-right ${betaCls(r.beta, r.t)}`}>{fmtB(r.beta)}</td>
                       <td className="px-2 py-1 text-right">{fmtN(r.t, 1)}</td>
@@ -732,7 +774,7 @@ export default function MacroSensitivity() {
                       <td className="px-2 py-1 whitespace-nowrap">
                         <button onClick={() => openCorrelation(r.ticker)}
                           className="text-[10px] px-1.5 py-0.5 rounded border border-sky-500/40 text-sky-300 bg-sky-500/10 hover:bg-sky-500/25 mr-1"
-                          title="Open this stock vs the factor on the Correlation page (rolling beta, scatter, lead/lag)"
+                          title="Open this stock vs the factor on the Correlation page (scatter, lead/lag, rolling beta). Note: that page uses log returns for both legs, so its beta magnitudes differ from this table's bp-based β."
                           data-testid={`msens-corr-${r.ticker}`}>
                           Corr →
                         </button>

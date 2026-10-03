@@ -3495,34 +3495,39 @@ export default function Correlation() {
 
   // Macro Sensitivity "Corr →" hand-off (key written by pages/MacroSensitivity):
   // open the stock vs its factor on Pairwise with the rolling-beta pane up. The
-  // late workspace restore re-applies it so a saved spec pair can't clobber it;
-  // the key is consumed once that restore window has passed.
-  const applyCorrHandoff = useCallback((consume: boolean) => {
+  // key is consumed on mount (so it can never re-fire on a later visit) and
+  // kept in a ref for a short window, during which the late workspace restore
+  // re-applies it so a saved spec pair can't clobber it.
+  const corrHandoffRef = useRef<{ specA: string; specB: string; until: number } | null>(null);
+  const applyCorrHandoff = useCallback(() => {
+    const h = corrHandoffRef.current;
+    if (!h || Date.now() > h.until) return;
+    setSpecA(h.specA);
+    setSpecB(h.specB);
+    setVisibleCorrCharts(prev => {
+      const next = new Set(prev);
+      next.add("levels");
+      next.add("rolling");
+      next.add("rollingBeta");
+      next.add("scatter");
+      return next;
+    });
+    setActiveTab("pairwise");
+  }, []);
+  useEffect(() => {
     let raw: string | null = null;
-    try { raw = sessionStorage.getItem("reit-viz:corr-handoff"); } catch {}
+    try {
+      raw = sessionStorage.getItem("reit-viz:corr-handoff");
+      sessionStorage.removeItem("reit-viz:corr-handoff");
+    } catch {}
     if (!raw) return;
     try {
       const h = JSON.parse(raw);
       if (typeof h?.specA === "string" && typeof h?.specB === "string") {
-        setSpecA(h.specA);
-        setSpecB(h.specB);
-        setVisibleCorrCharts(prev => {
-          const next = new Set(prev);
-          next.add("levels");
-          next.add("rolling");
-          next.add("rollingBeta");
-          next.add("scatter");
-          return next;
-        });
-        setActiveTab("pairwise");
+        corrHandoffRef.current = { specA: h.specA, specB: h.specB, until: Date.now() + 10000 };
+        applyCorrHandoff();
       }
     } catch {}
-    if (consume) { try { sessionStorage.removeItem("reit-viz:corr-handoff"); } catch {} }
-  }, []);
-  useEffect(() => {
-    applyCorrHandoff(false);
-    const t = setTimeout(() => applyCorrHandoff(true), 8000);
-    return () => clearTimeout(t);
   }, [applyCorrHandoff]);
 
   const restoreCorrelation = useCallback((state: any) => {
@@ -3583,7 +3588,7 @@ export default function Correlation() {
     if (Array.isArray(state.uniNations)) setUniNations(new Set(state.uniNations));
     if (Array.isArray(state.uniExchanges)) setUniExchanges(new Set(state.uniExchanges));
     if (state.corrBasketId !== undefined) setCorrBasketId(state.corrBasketId);
-    applyCorrHandoff(false);
+    applyCorrHandoff();
   }, [applyCorrHandoff]);
 
   const universeSig = useUniverseSignature();
