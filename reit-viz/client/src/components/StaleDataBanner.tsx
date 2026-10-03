@@ -1,0 +1,108 @@
+// App-wide warning when the REIT workbook data is out of date. Workbook prices,
+// estimates and multiples only change when a new REITS.xlsm is uploaded (no
+// server job refreshes them), so a missed upload otherwise goes unnoticed —
+// every page keeps working on data that silently stops at the last upload.
+//
+// Reads /api/data/status through react-query: uploads call
+// queryClient.invalidateQueries(), so the banner clears itself after one.
+
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { AlertTriangle, X } from "lucide-react";
+
+/** Window event that opens the Data Management dialog (handled in DataManager). */
+export const OPEN_DATA_MANAGER_EVENT = "reit-viz:open-data-manager";
+
+/** Calendar days past the last data date before warning (covers a weekend + holiday). */
+const STALE_DAYS = 7;
+/** A dismissal lasts this long, per last-data-date. */
+const DISMISS_MS = 3 * 24 * 60 * 60 * 1000;
+const DISMISS_KEY = "reit-viz:stale-data-dismissed";
+
+interface DataStatus {
+  tickers: number;
+  dates: number;
+  lastDate: string | null;
+  lastUpdated: string;
+}
+
+function readDismissal(): { lastDate: string; at: number } | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(DISMISS_KEY) || "null");
+    return v && typeof v.lastDate === "string" && typeof v.at === "number" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function daysSince(date: string, now = new Date()): number {
+  const d = new Date(`${date.slice(0, 10)}T00:00:00`);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((today.getTime() - d.getTime()) / 86_400_000);
+}
+
+export default function StaleDataBanner() {
+  const { data } = useQuery<DataStatus | null>({
+    queryKey: ["/api/data/status", "stale-banner"],
+    queryFn: async () => {
+      const r = await fetch("/api/data/status");
+      if (!r.ok || !(r.headers.get("content-type") ?? "").includes("json")) return null;
+      const j = await r.json();
+      return j && typeof j.tickers === "number" ? j : null;
+    },
+    staleTime: 10 * 60 * 1000,
+    refetchInterval: 30 * 60 * 1000,
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+  const [dismissal, setDismissal] = useState(readDismissal);
+
+  const lastDate = data?.lastDate;
+  if (!lastDate) return null;
+  const age = daysSince(lastDate);
+  if (!(age > STALE_DAYS)) return null;
+  if (dismissal && dismissal.lastDate === lastDate && Date.now() - dismissal.at < DISMISS_MS) return null;
+
+  const uploaded = data?.lastUpdated ? new Date(data.lastUpdated) : null;
+  const uploadedLabel = uploaded && !Number.isNaN(uploaded.getTime())
+    ? uploaded.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
+    : null;
+
+  const dismiss = () => {
+    const v = { lastDate, at: Date.now() };
+    try { localStorage.setItem(DISMISS_KEY, JSON.stringify(v)); } catch { /* private mode */ }
+    setDismissal(v);
+  };
+
+  return (
+    <div
+      className="flex items-center gap-2 px-3 py-1 text-[11px] font-mono bg-amber-500/10 border-b border-amber-500/30 text-amber-200 flex-shrink-0"
+      role="status"
+      data-testid="stale-data-banner"
+    >
+      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+      <span className="truncate">
+        REIT workbook data ends <b>{lastDate}</b> — {age} days old
+        {uploadedLabel ? ` (last upload ${uploadedLabel})` : ""}. Prices, estimates and multiples for
+        workbook tickers stop there until a new REITS.xlsm is uploaded.
+      </span>
+      <div className="flex-1" />
+      <button
+        onClick={() => window.dispatchEvent(new Event(OPEN_DATA_MANAGER_EVENT))}
+        className="px-2 py-0.5 rounded border border-amber-500/50 bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 whitespace-nowrap"
+        data-testid="stale-data-upload"
+      >
+        Upload workbook…
+      </button>
+      <button
+        onClick={dismiss}
+        className="p-0.5 rounded hover:bg-amber-500/20 text-amber-300/80"
+        title="Hide for 3 days (it returns if the data is still stale)"
+        aria-label="Dismiss"
+        data-testid="stale-data-dismiss"
+      >
+        <X className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+}

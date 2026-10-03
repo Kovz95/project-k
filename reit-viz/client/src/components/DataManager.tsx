@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useMemo, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { OPEN_DATA_MANAGER_EVENT } from "@/components/StaleDataBanner";
 import { Button } from "@/components/ui/button";
 import { Database, Upload, CheckCircle2, AlertCircle, Loader2, GitMerge, Replace, RefreshCw, ArrowRight, Check, X, ChevronDown, ChevronRight, FileSpreadsheet, Search, Clock, Trash2 } from "lucide-react";
 import { apiRequest, API_BASE, queryClient } from "@/lib/queryClient";
@@ -597,6 +598,15 @@ export default function DataManager() {
       }
     }
   };
+
+  // The stale-data banner's "Upload workbook…" button opens this dialog.
+  const handleOpenRef = useRef(handleOpen);
+  handleOpenRef.current = handleOpen;
+  useEffect(() => {
+    const onOpen = () => handleOpenRef.current(true);
+    window.addEventListener(OPEN_DATA_MANAGER_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_DATA_MANAGER_EVENT, onOpen);
+  }, []);
 
   // Helper: inject parsed data directly into client caches (static mode fallback)
   const injectParsedIntoClientCache = useCallback((

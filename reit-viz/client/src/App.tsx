@@ -41,6 +41,7 @@ import {
   Trophy,
 } from "lucide-react";
 import DataManager from "@/components/DataManager";
+import StaleDataBanner from "@/components/StaleDataBanner";
 import AutoSaveManager from "@/components/AutoSaveManager";
 import { isKiosk } from "@/lib/kiosk";
 import AddToWallDialog from "@/components/AddToWallDialog";
@@ -720,6 +721,7 @@ function AppShell() {
     <>
       <div className="flex flex-col h-screen">
         {!isKiosk && <NavBar />}
+        {!isKiosk && <StaleDataBanner />}
         <div className="flex-1 overflow-hidden">
           <ErrorBoundary>
           <Suspense fallback={<div className="flex items-center justify-center h-full gap-2 text-xs text-muted-foreground"><Loader2 className="w-3.5 h-3.5 animate-spin" />Loading page…</div>}>
