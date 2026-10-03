@@ -977,11 +977,13 @@ def parse_workbook(file_path, output_dir=None):
             for t in tickers:
                 if not (t.get("name") or "").strip() and t["ticker"] in name_map:
                     t["name"] = name_map[t["ticker"]]
+                    t["nameSource"] = "lookup"
             print(f"  Yahoo name fallback filled {len(name_map)}/{len(missing_name_syms)} names", file=sys.stderr)
         # Final fallback: any still-blank names default to the ticker symbol
         for t in tickers:
             if not (t.get("name") or "").strip():
                 t["name"] = t["ticker"]
+                t["nameSource"] = "lookup"
     
     result = {
         "ok": True,

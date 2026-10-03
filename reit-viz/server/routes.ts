@@ -40,14 +40,22 @@ function getDates(): string[] {
 // without a Tickerlist (e.g. Bloomberg BQL sheets) carry no classification —
 // the parser fills "" / "Other" / the bare symbol — so a field that says
 // nothing keeps the existing value instead of wiping the ticker's sector.
-// updateMode ("Update Dates") also unions the metric list.
+// A name the parser only looked up online (nameSource "lookup") never replaces
+// an existing name. updateMode ("Update Dates") also unions the metric list.
 function mergeTickerMeta(prev: any, next: any, updateMode: boolean): any {
   const says = (k: string, v: any) =>
     v != null && v !== "" && v !== "Other" && !(k === "name" && v === next.ticker);
   const merged: any = { ...prev };
   for (const [k, v] of Object.entries(next)) {
-    if (k === "metrics" || k === "dates") continue;
-    if (says(k, v) || !says(k, prev[k])) merged[k] = v;
+    if (k === "metrics" || k === "dates" || k === "nameSource") continue;
+    if (k === "name" && next.nameSource === "lookup" && says(k, prev[k])) continue;
+    if (says(k, v) || !says(k, prev[k])) {
+      merged[k] = v;
+      if (k === "name") {
+        if (next.nameSource) merged.nameSource = next.nameSource;
+        else delete merged.nameSource;
+      }
+    }
   }
   merged.metrics = updateMode
     ? Array.from(new Set([...(prev.metrics || []), ...(next.metrics || [])]))
@@ -5187,6 +5195,30 @@ export async function registerRoutes(server: Server, app: Express) {
   });
 
   // ── Wipe a specific workbook's tickers ──
+  // Set display names for existing tickers — body: { names: { TICKER: "Name" } }.
+  // Restores names a workbook without a Tickerlist replaced with online look-ups.
+  app.post("/api/data/ticker-names", express.json(), (req, res) => {
+    try {
+      const names = req.body?.names;
+      if (!names || typeof names !== "object") return res.status(400).json({ error: "names required" });
+      const tickersFile = path.join(DATA_DIR, "tickers.json");
+      const tickers: any[] = readJSON(tickersFile);
+      const updated: string[] = [];
+      for (const t of tickers) {
+        const v = names[t.ticker];
+        if (typeof v === "string" && v.trim() !== "") {
+          t.name = v.trim();
+          delete t.nameSource;
+          updated.push(t.ticker);
+        }
+      }
+      fs.writeFileSync(tickersFile, JSON.stringify(tickers, null, 2));
+      res.json({ ok: true, updated, unknown: Object.keys(names).filter((k) => !updated.includes(k)) });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
   app.post("/api/data/wipe-workbook", (req, res) => {
     try {
       const { workbookName } = req.body;
