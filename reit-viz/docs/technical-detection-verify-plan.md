@@ -9,7 +9,9 @@ Date: 2026-09-28 · Status: **ALL PHASES DONE — deployed and prod-verified the
 (689bac5 → 5a0c3b0 → ad3c583; deploy run 36410042193). 14 defects found (§2), 13 fixed
 (D1 D2 D3 D4 D5 D7 D8 D9 D10 D11 D12 D13 D14 — D10/D12 root-caused and fixed in a follow-up
 commit after 13 instrumented runs), D6 measured = no fix. Suites:
-engines 43/43, charts 52/52 prod, hand-offs 53/53 prod, pages 84/86 prod, parity 22/22 prod.
+engines 43/43, charts 53/53 prod (2026-10-03: C-2/C-16 matched S/R by the old blue colour —
+keyTechnicals 347074f colours levels by side, so the suite now matches flat dashed 2-point
+lines + asserts the side colours), hand-offs 53/53 prod, pages 84/86 prod, parity 22/22 prod.
 Inventory in §1 comes from a code audit (three parallel sweeps of `client/src`); §2 lists
 defects found by reading plus those the probes surfaced. Check IDs in §5 are what each
 phase ticks off; the status table in §8 is the scoreboard.

@@ -109,6 +109,11 @@ const allSeries = async () => page.evaluate(() => {
   return out;
 });
 const lines = (fs) => fs.filter((s) => s.type === 'Line');
+// S/R levels: dashed horizontal 2-point lines. Since keyTechnicals (347074f) they are
+// coloured by side (support #26a69a / resistance #ef5350, #60a5fa when unsided) — the
+// same palette as auto trendlines, so match on shape (flat + dashed), not colour alone.
+const SR_COLORS = new Set(['#26a69a', '#ef5350', '#60a5fa']);
+const srLines = (fs) => lines(fs).filter((s) => SR_COLORS.has(s.color) && s.n === 2 && s.lineStyle === 2 && Math.abs(s.first.value - s.last.value) < 1e-9);
 const titled = (fs, re) => lines(fs).filter((s) => re.test(s.title));
 const hexToRgb = (h) => { const x = h.replace('#', ''); return [parseInt(x.slice(0, 2), 16), parseInt(x.slice(2, 4), 16), parseInt(x.slice(4, 6), 16)]; };
 // pixel count of a colour (±tol) on the first pane's canvases; alpha>200
@@ -203,8 +208,8 @@ phase = 'C-2';
 await ensureOn('toggle-sr-levels'); await settle(1500);
 fs = await firstSeries();
 const priceSeries = fs.find((s) => s.type === 'Candlestick' || s.type === 'Line' && s.n > 100);
-let sr = lines(fs).filter((s) => s.color === '#60a5fa' && s.n === 2);
-check(sr.length >= 1 && sr.length <= 6, 'C-2 S/R: 1..6 blue two-point series', `${sr.length}`);
+let sr = srLines(fs);
+check(sr.length >= 1 && sr.length <= 6, 'C-2 S/R: 1..6 dashed horizontal two-point series', `${sr.length}`);
 check(sr.every((s) => s.lineStyle === 2 && s.lastValueVisible !== false && Math.abs(s.first.value - s.last.value) < 1e-9), 'C-2 dashed, axis label on, horizontal (same price at both ends)');
 const srPrices = sr.map((s) => s.first.value);
 const priceRange = await page.evaluate(() => {
@@ -213,6 +218,12 @@ const priceRange = await page.evaluate(() => {
   return [lo, hi];
 });
 check(srPrices.every((p) => p >= priceRange[0] * 0.98 && p <= priceRange[1] * 1.02), 'C-2 level prices inside the OHLC range', `${srPrices.map((p) => p.toFixed(2)).join(' ')} in [${priceRange.map((x) => x?.toFixed?.(1)).join(',')}]`);
+const lastClose = await page.evaluate(() => {
+  const chart = window.__chartsPanes.values().next().value;
+  for (const pane of chart.panes()) for (const s of pane.getSeries()) { if (s.seriesType && s.seriesType() === 'Candlestick') { const d = s.data(); return d.length ? d[d.length - 1].close : null; } }
+  return null;
+});
+check(lastClose != null && sr.every((s) => s.color === (s.first.value < lastClose ? '#26a69a' : '#ef5350')), 'C-2 coloured by side of last close (support green below, resistance red above)', `close ${lastClose?.toFixed?.(2)}: ${sr.map((s) => `${s.first.value.toFixed(2)}=${s.color}`).join(' ')}`);
 await ensureOff('toggle-sr-levels'); await settle(900);
 
 phase = 'C-3';
@@ -483,17 +494,17 @@ phase = 'C-16';
 await openSection('Trend', 'toggle-auto-trendlines');
 await ensureOn('toggle-auto-trendlines'); await ensureOn('toggle-sr-levels'); await settle(1500);
 fs = await firstSeries();
-const srBefore = lines(fs).filter((s) => s.color === '#60a5fa' && s.n === 2).map((s) => s.first.value);
+const srBefore = srLines(fs).map((s) => s.first.value);
 await click('next-ticker'); await settle(3500);
 await waitUntil(chartReady, 60000, 'next ticker data');
 const t2 = await page.$eval(sel('current-ticker'), (el) => el.innerText.trim()).catch(() => '?');
 fs = await firstSeries();
-const srAfter = lines(fs).filter((s) => s.color === '#60a5fa' && s.n === 2).map((s) => s.first.value);
+const srAfter = srLines(fs).map((s) => s.first.value);
 check(t2 !== cur && srAfter.length >= 1 && JSON.stringify(srAfter) !== JSON.stringify(srBefore), 'C-16 overlays recompute for the next ticker', `${cur}→${t2}: ${srBefore.length}→${srAfter.length} levels`);
 if (await has('btn-freq-weekly')) {
   await click('btn-freq-weekly'); await settle(3000); await errStep('C-16 chart weekly');
   fs = await firstSeries();
-  const srW = lines(fs).filter((s) => s.color === '#60a5fa' && s.n === 2);
+  const srW = srLines(fs);
   check(srW.length >= 0 && !errs.some((e) => /PAGEERROR/.test(e)), 'C-16 weekly frequency recompute without page errors', `${srW.length} levels`);
   await click('btn-freq-daily'); await settle(2500);
 }
