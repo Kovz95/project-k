@@ -16,7 +16,9 @@ page.on('pageerror', (e) => errs.push('PAGEERROR: ' + String(e).slice(0, 200)));
 await page.setRequestInterception(true);
 page.on('request', (req) => {
   const u = req.url();
-  if (req.method() === 'POST' && (u.includes('/api/workspaces') || u.includes('/api/custom-charts') || u.includes('/api/prefs'))) return req.abort();
+  // Reads stay live (the suite tests against the server-restored workspace); every write to a
+  // shared store is aborted — any method, not just POST, and kv/overrides/baskets too.
+  if (req.method() !== 'GET' && /\/api\/(workspaces|custom-charts|prefs|kv|classification-overrides|baskets|exclusions)/.test(u)) return req.abort();
   req.continue();
 });
 const sel = (t) => `[data-testid="${t}"]`;
@@ -200,5 +202,8 @@ if (rsiMenu) {
 } else check(false, 'rsi chip menu missing');
 
 log(PASS ? 'RESULT: PASS ✅' : 'RESULT: FAIL ❌');
+// Let debounced autosaves fire (and get aborted) before the page goes away — a close can
+// release a paused intercepted request instead of aborting it.
+await new Promise((r) => setTimeout(r, 2500));
 await browser.close();
 process.exit(PASS ? 0 : 1);
