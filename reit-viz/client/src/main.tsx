@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
+import { installFreezeRecorder } from "./lib/freezeRecorder";
 
 // Auto-recover tabs left open across a deploy: each deploy replaces the
 // hashed asset chunks, so a stale tab's next lazy import 404s (and the SPA
@@ -54,5 +55,9 @@ window.addEventListener("unhandledrejection", (e) => {
 if (!window.location.hash) {
   window.location.hash = "#/";
 }
+
+// Records route/click breadcrumbs + long frames and runs a watchdog worker
+// that reports main-thread freezes to /api/stalls (docs/app-freeze-plan.md).
+installFreezeRecorder();
 
 createRoot(document.getElementById("root")!).render(<App />);

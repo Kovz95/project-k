@@ -356,3 +356,31 @@ export class DatabaseStorage implements IStorage {
 }
 
 export const storage = new DatabaseStorage();
+
+// ── Main-thread stall reports (client freeze flight recorder) ──
+// Append-only; the client's watchdog worker POSTs one when the page's main
+// thread stops answering (docs/app-freeze-plan.md). Capped to the newest 500.
+sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS stalls (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    payload    TEXT NOT NULL
+  );
+`);
+const STALLS_KEEP = 500;
+export function addStall(payload: string): number {
+  const id = Number(sqlite.prepare("INSERT INTO stalls (created_at, payload) VALUES (?, ?)").run(new Date().toISOString(), payload).lastInsertRowid);
+  sqlite.prepare("DELETE FROM stalls WHERE id <= ?").run(id - STALLS_KEEP);
+  return id;
+}
+export function listStalls(limit: number): { id: number; createdAt: string; report: unknown }[] {
+  const rows = sqlite.prepare("SELECT id, created_at, payload FROM stalls ORDER BY id DESC LIMIT ?").all(limit) as { id: number; created_at: string; payload: string }[];
+  return rows.map((r) => {
+    let report: unknown = r.payload;
+    try { report = JSON.parse(r.payload); } catch { /* keep raw */ }
+    return { id: r.id, createdAt: r.created_at, report };
+  });
+}
+export function clearStalls(): number {
+  return sqlite.prepare("DELETE FROM stalls").run().changes;
+}

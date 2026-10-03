@@ -4,7 +4,7 @@ import express from "express";
 import fs from "fs";
 import path from "path";
 import { execSync, exec, execFile, spawn } from "child_process";
-import { storage } from "./storage";
+import { storage, addStall, listStalls, clearStalls } from "./storage";
 import multer from "multer";
 import * as XLSX from "xlsx";
 import { registerChatRoute } from "./chatRoute";
@@ -2814,6 +2814,35 @@ export async function registerRoutes(server: Server, app: Express) {
   app.post(["/api/prefs/:key/delete", "/api/kv/:key/delete"], (req, res) => {
     try {
       res.json({ ok: storage.deletePref(String(req.params.key)) });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  // ── Main-thread stall reports (client freeze flight recorder) ─────────
+  // Neutral path on purpose: ad-blocker lists eat URLs that look like
+  // telemetry ("report", "log", "track") — see the /api/kv note above.
+  app.post("/api/stalls", (req, res) => {
+    try {
+      const body = req.body;
+      if (!body || typeof body !== "object") return res.status(400).json({ error: "JSON object body required" });
+      const payload = JSON.stringify({ ...body, ip: req.ip }).slice(0, 50_000);
+      res.json({ ok: true, id: addStall(payload) });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+  app.get("/api/stalls", (req, res) => {
+    try {
+      const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 500);
+      res.json({ stalls: listStalls(limit) });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+  app.post("/api/stalls/clear", (_req, res) => {
+    try {
+      res.json({ ok: true, deleted: clearStalls() });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
