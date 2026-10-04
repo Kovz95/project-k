@@ -36,8 +36,9 @@ export type SparsePair = [number, number];
 type CompactRaw = { dates: string[]; metrics: Record<string, Float64Array | any[]> };
 const _cache = new Map<string, CompactRaw | null>();
 const _inFlight = new Map<string, Promise<RawTicker | null>>();
-// ≈ 5 MB per ticker (off the JS heap); eviction just re-reads IDB / refetches.
-const _CACHE_CAP = 30;
+// ≈ 5 MB per ticker, outside the GC'd heap. Same cap as before the compact
+// change, so cache hits keep returning the same arrays (see viewOf).
+const _CACHE_CAP = 100;
 
 function compactMetric(arr: unknown): Float64Array | any[] {
   if (!Array.isArray(arr)) return arr as any[];
@@ -69,8 +70,14 @@ function isCompactRaw(x: unknown): x is CompactRaw {
     && Object.values((x as CompactRaw).metrics).every((v) => v instanceof Float64Array || Array.isArray(v));
 }
 
-/** Lazy RawTicker over a compact record (getters use `this`, so descriptor copies stay lazy). */
+/** Lazy RawTicker over a compact record — one per cache entry, metric arrays
+ *  memoised per entry (stable identity across reads, like the old cache; see
+ *  dataService's lazyRaw). Descriptor copies share the memo. */
+const views = new WeakMap<CompactRaw, RawTicker>();
 function viewOf(c: CompactRaw): RawTicker {
+  const existing = views.get(c);
+  if (existing) return existing;
+  const memo = new Map<string, any[]>();
   const metrics = {} as Record<string, any[]>;
   for (const m of Object.keys(c.metrics)) {
     const src = c.metrics[m];
@@ -78,10 +85,13 @@ function viewOf(c: CompactRaw): RawTicker {
     Object.defineProperty(metrics, m, {
       enumerable: true,
       configurable: true,
-      get(this: Record<string, any[]>) {
-        const out = new Array(src.length);
-        for (let i = 0; i < src.length; i++) { const v = src[i]; out[i] = v === v ? v : null; }
-        Object.defineProperty(this, m, { value: out, enumerable: true, configurable: true, writable: true });
+      get() {
+        let out = memo.get(m);
+        if (!out) {
+          out = new Array(src.length);
+          for (let i = 0; i < src.length; i++) { const v = src[i]; out[i] = v === v ? v : null; }
+          memo.set(m, out);
+        }
         return out;
       },
       set(this: Record<string, any[]>, val: any[]) {
@@ -89,7 +99,9 @@ function viewOf(c: CompactRaw): RawTicker {
       },
     });
   }
-  return { dates: c.dates, metrics };
+  const view = { dates: c.dates, metrics };
+  views.set(c, view);
+  return view;
 }
 
 /** Drop the in-memory per-ticker records so the next fetch re-reads IDB/API.

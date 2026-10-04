@@ -107,12 +107,15 @@ const pinnedTickerData = new Set<string>();
 // tickers retained >1 GB, and long GC pauses then froze the tab (heap-profiled
 // 2026-10-04: 161 of 179 MB retained after 8 Charts ticker switches came from
 // flatToTuples). Fetched tickers are stored as typed arrays (~12 B/point) and
-// handed out as lazy views: each metric's tuples are built on first access and
-// memoised on that view only, so they die with the caller's reference.
+// handed out as lazy views: a metric's tuples are built on first access and
+// memoised for the life of the cache entry (only the metrics actually used).
 type CompactMetric = { i: Int32Array; v: Float64Array };
 type CompactTicker = Record<string, CompactMetric>;
 const compactCache = new Map<string, CompactTicker>();
-const COMPACT_CACHE_CAP = 30; // ≈ 6.7 MB each → ≈ 200 MB worst case
+// Same cap as before the compact change: pages that read the whole universe
+// rely on cache hits returning the SAME arrays (see lazyRaw) — evicting
+// mid-cycle would hand out fresh ones. ≈ 6.7 MB each, outside the GC'd heap.
+const COMPACT_CACHE_CAP = 100;
 
 function compactToTuples(c: CompactMetric): RawMetricData {
   const n = c.i.length, out: RawMetricData = new Array(n);
@@ -136,18 +139,27 @@ function isCompactTicker(x: unknown): x is CompactTicker {
   return vals.length > 0 && vals.every((m: any) => m && m.i instanceof Int32Array && m.v instanceof Float64Array && m.i.length === m.v.length);
 }
 
-// Record view over a compact ticker. Getters use `this`, so a copy made with
-// Object.getOwnPropertyDescriptors (see getTickerRaw's aliases) stays lazy too;
-// assigning a metric replaces it with a plain value.
+// Record view over a compact ticker — ONE per cache entry, and each metric's
+// tuples are built once and memoised per entry. Callers get the same record
+// and the same arrays on every read, exactly as with the old tuple cache:
+// code that compares or stores them relies on that identity (fresh arrays per
+// read sent a fetch→setState cycle on Charts into an endless microtask loop
+// once every ticker was cached). Getters read the shared memo, so descriptor
+// copies (getTickerRaw's aliases) return the same arrays too; assigning a
+// metric replaces it on that object only.
+const lazyViews = new WeakMap<CompactTicker, RawTickerData>();
 function lazyRaw(c: CompactTicker): RawTickerData {
+  const existing = lazyViews.get(c);
+  if (existing) return existing;
+  const memo = new Map<string, RawMetricData>();
   const out = {} as RawTickerData;
   for (const m of Object.keys(c)) {
     Object.defineProperty(out, m, {
       enumerable: true,
       configurable: true,
-      get(this: RawTickerData) {
-        const t = compactToTuples(c[m]);
-        Object.defineProperty(this, m, { value: t, enumerable: true, configurable: true, writable: true });
+      get() {
+        let t = memo.get(m);
+        if (!t) { t = compactToTuples(c[m]); memo.set(m, t); }
         return t;
       },
       set(this: RawTickerData, val: RawMetricData) {
@@ -155,6 +167,7 @@ function lazyRaw(c: CompactTicker): RawTickerData {
       },
     });
   }
+  lazyViews.set(c, out);
   return out;
 }
 
