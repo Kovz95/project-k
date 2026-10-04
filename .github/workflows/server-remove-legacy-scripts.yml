@@ -1,0 +1,53 @@
+name: Server remove legacy upload scripts (reit-viz prod)
+
+# One-off: removes refresh-data.py and merge-workbook.py from the server's
+# scripts dir. Their repo copies were deleted in 517b026 (only the legacy
+# /api/data/upload* routes, removed in 75d571c, ran them), but the deploy
+# copies scripts/*.py without deleting old ones. Refuses if the running
+# server bundle still references either file. The files are MOVED to a dated
+# folder under /root (not deleted), so the removal is reversible.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type REMOVE to confirm'
+        type: string
+        required: true
+
+jobs:
+  remove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Guard
+        if: ${{ inputs.confirm != 'REMOVE' }}
+        run: |
+          echo "::error::confirm must be REMOVE"; exit 1
+
+      - name: Remove over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
+          timeout 300 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" 'bash -s' <<'REMOTE'
+            set -euo pipefail
+            D=/opt/reit-viz/scripts
+            FILES="refresh-data.py merge-workbook.py"
+            for f in $FILES; do
+              if grep -q "$f" /opt/reit-viz/dist/index.cjs; then
+                echo "::error::running server bundle still references $f — not removing"; exit 1
+              fi
+            done
+            DEST=/root/removed-scripts-$(date +%Y%m%d-%H%M%S)
+            mkdir -p "$DEST"
+            for f in $FILES; do
+              if [ -f "$D/$f" ]; then mv -v "$D/$f" "$DEST/"; else echo "$D/$f not present"; fi
+            done
+            echo "── backup: $DEST"; ls -la "$DEST"
+            echo "── $D now:"; ls -la "$D"
+          REMOTE
