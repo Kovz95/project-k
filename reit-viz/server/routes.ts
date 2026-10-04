@@ -3,7 +3,7 @@ import type { Server } from "http";
 import express from "express";
 import fs from "fs";
 import path from "path";
-import { execSync, exec, execFile, spawn } from "child_process";
+import { execFile, spawn } from "child_process";
 import { storage, addStall, listStalls, clearStalls } from "./storage";
 import multer from "multer";
 import * as XLSX from "xlsx";
@@ -5059,135 +5059,6 @@ export async function registerRoutes(server: Server, app: Express) {
     } finally {
       releaseWrite?.();
     }
-  });
-
-  // ── Upload main workbook to refresh all data ──
-  app.post("/api/data/upload", safeUploadSingle("workbook"), (req, res) => {
-    if (!req.file) {
-      return res.status(400).json({ error: "No file uploaded" });
-    }
-
-    const uploadedPath = req.file.path;
-    const scriptPath = path.join(process.cwd(), "scripts", "refresh-data.py");
-    const mode = req.query.mode === "full" ? "--full" : "";
-
-    // Run the Python parsing script against the uploaded file (incremental by default)
-    const cmd = `python3 "${scriptPath}" "${uploadedPath}" ${mode}`.trim();
-    exec(cmd, { timeout: 300000, maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
-      // Clean up uploaded file
-      try { fs.unlinkSync(uploadedPath); } catch (_) {}
-
-      if (error) {
-        console.error("Workbook processing error:", stderr || error.message);
-        return res.status(500).json({
-          error: "Failed to process workbook",
-          details: stderr || error.message,
-        });
-      }
-
-      // Invalidate in-memory caches
-      datesCache = null;
-
-      // Count what we got
-      try {
-        const tickers = readJSON(path.join(DATA_DIR, "tickers.json"));
-        const dates = readJSON(path.join(DATA_DIR, "dates.json"));
-        res.json({
-          ok: true,
-          tickers: tickers.length,
-          dates: dates.length,
-          log: stdout,
-        });
-      } catch (e: any) {
-        res.json({
-          ok: true,
-          log: stdout,
-          warning: "Data written but could not read summary: " + e.message,
-        });
-      }
-    });
-  });
-
-  // ── Upload & Merge (two-phase: preview then merge) ──
-
-  app.post("/api/data/upload-preview", safeUploadSingle("workbook"), (req, res) => {
-    if (!req.file) {
-      return res.status(400).json({ error: "No file uploaded" });
-    }
-
-    const uploadedPath = req.file.path;
-    const tempDir = path.join(process.cwd(), "uploads", `temp-${Date.now()}`);
-    fs.mkdirSync(tempDir, { recursive: true });
-
-    const scriptPath = path.join(process.cwd(), "scripts", "merge-workbook.py");
-    const cmd = `python3 "${scriptPath}" preview "${uploadedPath}" "${tempDir}"`;
-
-    exec(cmd, { timeout: 300000, maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
-      // Keep the uploaded file for now — we'll need it referenced via tempDir
-      // But we can delete the original upload since data is in tempDir
-      try { fs.unlinkSync(uploadedPath); } catch (_) {}
-
-      if (error) {
-        // Clean up temp dir on error
-        try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (_) {}
-        console.error("Preview error:", stderr || error.message);
-        return res.status(500).json({
-          error: "Failed to parse workbook",
-          details: stderr || error.message,
-        });
-      }
-
-      try {
-        const preview = JSON.parse(stdout.trim());
-        preview.tempDir = tempDir; // Client needs this to call merge
-        res.json(preview);
-      } catch (e: any) {
-        try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (_) {}
-        res.status(500).json({ error: "Failed to parse preview output", details: stdout });
-      }
-    });
-  });
-
-  app.post("/api/data/upload-merge", (req, res) => {
-    const { tempDir, resolutions } = req.body as { tempDir: string; resolutions: Record<string, string> };
-
-    if (!tempDir || !fs.existsSync(tempDir)) {
-      return res.status(400).json({ error: "Invalid or expired temp directory. Please re-upload." });
-    }
-
-    // Security: ensure tempDir is within our uploads directory
-    const uploadsDir = path.join(process.cwd(), "uploads");
-    const resolvedTemp = path.resolve(tempDir);
-    if (!resolvedTemp.startsWith(uploadsDir)) {
-      return res.status(400).json({ error: "Invalid temp directory path" });
-    }
-
-    const scriptPath = path.join(process.cwd(), "scripts", "merge-workbook.py");
-    const resolutionsJson = JSON.stringify(resolutions || {});
-    const cmd = `python3 "${scriptPath}" merge "${resolvedTemp}" '${resolutionsJson.replace(/'/g, "'\\''")}' `;
-
-    exec(cmd, { timeout: 120000, maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
-      // Clean up temp dir
-      try { fs.rmSync(resolvedTemp, { recursive: true, force: true }); } catch (_) {}
-
-      if (error) {
-        console.error("Merge error:", stderr || error.message);
-        return res.status(500).json({
-          error: "Failed to merge workbook",
-          details: stderr || error.message,
-        });
-      }
-
-      // Invalidate caches
-      datesCache = null;
-
-      try {
-        const result = JSON.parse(stdout.trim());
-        res.json({ ok: true, ...result });
-      } catch (e: any) {
-        res.json({ ok: true, log: stdout, warning: "Merge done but could not parse result" });
-      }
-    });
   });
 
   // ── Get data status (how many tickers, last update, etc.) ──
