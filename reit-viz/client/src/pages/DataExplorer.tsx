@@ -618,18 +618,23 @@ export default function DataExplorer() {
     type Row = { dateIdx: number; date: string; values: (number | null)[] };
     const empty = { tableRows: [] as Row[], unfilteredRowCount: 0 };
     if (dates.length === 0 || displayMetrics.length === 0) return empty;
+    // Per-metric lookups by date index as plain arrays (same `get` contract as
+    // the Map they replace): ~144 metrics × ~4.4k dates made Map building and
+    // a Set + sort of the date union the bulk of this page's load time.
     const metricMaps = displayMetrics.map((m) => {
-      const map = new Map<number, number>();
+      const arr: (number | undefined)[] = [];
       const pairs = rawData[m];
-      if (pairs) for (const [idx, val] of pairs) map.set(idx, val);
-      return map;
+      if (pairs) for (const [idx, val] of pairs) arr[idx] = val;
+      return { get: (i: number): number | undefined => arr[i] };
     });
-    const allDateIdxs = new Set<number>();
+    const seenIdx: number[] = [];
+    let maxIdx = -1;
     for (const m of displayMetrics) {
       const pairs = rawData[m];
-      if (pairs) for (const [idx] of pairs) allDateIdxs.add(idx);
+      if (pairs) for (const [idx] of pairs) { seenIdx[idx] = 1; if (idx > maxIdx) maxIdx = idx; }
     }
-    const allDateIdxArr = Array.from(allDateIdxs).sort((a, b) => a - b);
+    const allDateIdxArr: number[] = [];
+    for (let i = 0; i <= maxIdx; i++) if (seenIdx[i] === 1) allDateIdxArr.push(i); // ascending
     // Date-range filter on the raw (daily) rows, BEFORE sampling, so a
     // weekly/monthly row only aggregates values from inside the range.
     let dateIdxArr = rangeActive
