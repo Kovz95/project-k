@@ -809,12 +809,20 @@ export default function Dashboard() {
   // and re-applies via restoreCharts. restoreCharts never pushes, so undo can't
   // recurse. Capped at 25 levels.
   const layoutHistoryRef = useRef<any[]>([]);
+  // Read serializeCharts through a ref so pushLayoutHistory — and through it
+  // loadViewForTicker — keep a stable identity when series change. Otherwise
+  // every plottedSeries change re-created loadViewForTicker and re-fired every
+  // effect that depends on it (incl. the auto-load below), which on a restored
+  // chart with series still re-fetching fed an endless render loop (tab froze;
+  // reproduced on prod 2026-10-04, also with the pre-fix client).
+  const serializeChartsRef = useRef(serializeCharts);
+  serializeChartsRef.current = serializeCharts;
   const pushLayoutHistory = useCallback(() => {
     try {
-      layoutHistoryRef.current.push(serializeCharts());
+      layoutHistoryRef.current.push(serializeChartsRef.current());
       if (layoutHistoryRef.current.length > 25) layoutHistoryRef.current.shift();
     } catch {}
-  }, [serializeCharts]);
+  }, []);
   const undoLayout = useCallback(() => {
     const snap = layoutHistoryRef.current.pop();
     if (snap) restoreCharts(snap);
@@ -2093,9 +2101,16 @@ export default function Dashboard() {
     }
   }, [tickerList, loadPairRatio]);
 
-  // Auto-load first ticker (or URL-specified ticker) with default view
+  // Auto-load first ticker (or URL-specified ticker) with default view.
+  // At most one auto-load in flight: if its state updates haven't landed yet
+  // when this effect re-runs, starting another load each time is what turned
+  // the loop above into thousands of loads per second.
+  const autoLoadStartedRef = useRef(false);
   useEffect(() => {
-    if (tickerList.length > 0 && !activeTicker && !isLoadingView && !pendingRerateRef.current && !pendingPairRef.current) {
+    if (activeTicker) autoLoadStartedRef.current = false;
+  }, [activeTicker]);
+  useEffect(() => {
+    if (tickerList.length > 0 && !activeTicker && !isLoadingView && !pendingRerateRef.current && !pendingPairRef.current && !autoLoadStartedRef.current) {
       const pending = pendingTickerRef.current;
       // Wait for the exclusion list unless a specific ticker was requested, so the
       // default pick never lands on a retired (excluded) name.
@@ -2103,7 +2118,12 @@ export default function Dashboard() {
       const startTicker = pending && (isBasketTicker(pending) || tickerList.some((tk) => tk.ticker === pending))
         ? pending : (firstBrowseTicker ?? tickerList[0].ticker);
       pendingTickerRef.current = null;
-      loadViewForTicker(startTicker);
+      autoLoadStartedRef.current = true;
+      // Re-arm when the load settles without an active ticker, so a failed
+      // auto-load can still be retried by the next real state change.
+      void Promise.resolve(loadViewForTicker(startTicker)).finally(() => {
+        setTimeout(() => { autoLoadStartedRef.current = false; }, 0);
+      });
     }
   }, [tickerList, activeTicker, isLoadingView, loadViewForTicker, firstBrowseTicker, excludedLoaded]);
 
