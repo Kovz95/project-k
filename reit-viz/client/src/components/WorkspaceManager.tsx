@@ -118,7 +118,7 @@ export default function WorkspaceManager({
   };
   const onLoad = (state: any, ref?: { id?: number; name?: string }) => {
     if (onLoadProp) return onLoadProp(state);
-    if (!isDeployed && ref?.id) return requestWorkspaceLoad({ id: ref.id, name: ref.name });
+    if (!isDeployed && ref?.id) return requestWorkspaceLoad({ id: ref.id, name: ref.name, state });
     // Deployed (in-memory) mode can't reload into a server row: apply in place.
     const st = normalizeWorkspaceState(state);
     if (!st) return;
@@ -254,13 +254,14 @@ export default function WorkspaceManager({
         toast({ title: "Workspace loaded", description: `"${ws.name}" restored` });
       } else {
         onSetActiveWorkspaceId(ws.id);
+        // Fetch now, while the app is idle: the state is handed over the reload.
+        const data = await (await apiRequest("GET", `/api/workspaces/${ws.id}`)).json();
+        const state = typeof data.state === "string" ? JSON.parse(data.state) : data.state;
         if (onLoadProp) {
-          const data = await (await apiRequest("GET", `/api/workspaces/${ws.id}`)).json();
-          const state = typeof data.state === "string" ? JSON.parse(data.state) : data.state;
           onLoad(state);
           toast({ title: "Workspace loaded", description: `"${ws.name}" restored` });
         } else {
-          onLoad(null, { id: ws.id, name: ws.name }); // reloads into the workspace
+          onLoad(state, { id: ws.id, name: ws.name }); // reloads into the workspace
         }
       }
       setOpen(false);

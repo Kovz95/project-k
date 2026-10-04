@@ -52,17 +52,23 @@ export function normalizeWorkspaceState(raw: any): WorkspaceState | null {
 
 // ── pending load (survives the reload) ─────────────────────────────────────
 
-export type PendingLoad = { id: number; name?: string } | { state: any; name?: string };
+export type PendingLoad = { id?: number; name?: string; state?: any };
 
-/** Park a workspace load and reload the app so it is applied to a clean slate. */
+/** Park a workspace load and reload the app so it is applied to a clean slate.
+ *  The state itself is parked when it fits: at boot the server is busy with the
+ *  app's startup data requests and a re-fetch by id waited ~10 s on prod, which
+ *  showed the old state (and lost edits) meanwhile. The id is the fallback. */
 export function requestWorkspaceLoad(load: PendingLoad): void {
-  try {
-    sessionStorage.setItem(PENDING_LOAD_KEY, JSON.stringify(load));
-  } catch {
-    // Only an imported state (no server id) can exceed sessionStorage; the
-    // caller shows this message.
-    throw new Error("This workspace is too large to load in one step.");
+  const attempts: PendingLoad[] = [];
+  if (load.state != null) attempts.push(load);
+  if (load.id != null) attempts.push({ id: load.id, name: load.name });
+  let parked = false;
+  for (const a of attempts) {
+    try { sessionStorage.setItem(PENDING_LOAD_KEY, JSON.stringify(a)); parked = true; break; } catch { /* too big → next */ }
   }
+  // Only an imported state (no server id) can fail every attempt; the caller
+  // shows this message.
+  if (!parked) throw new Error("This workspace is too large to load in one step.");
   window.location.reload();
 }
 

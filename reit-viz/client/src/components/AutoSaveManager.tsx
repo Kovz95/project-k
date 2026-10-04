@@ -43,6 +43,32 @@ function isOwner(): boolean {
 
 const SIZE_WARN_BYTES = 5_000_000;
 
+// The boot fetch starts when this module is imported — before any page mounts
+// and queues its startup data requests. Started from the effect instead, the
+// tiny workspace GET waited behind those for ~10 s on prod, so the old state
+// showed (and edits made meanwhile were overwritten) until it arrived.
+async function fetchBootState() {
+  const res = await apiRequest("GET", "/api/workspaces");
+  const workspaces: { id: number; name: string }[] = await res.json();
+  // The list is newest-first; older duplicate rows (two tabs once created one
+  // each) are ignored.
+  const autosave = workspaces.find((w) => w.name === "__autosave__");
+  const pending = takePendingWorkspaceLoad();
+  let raw: any = null;
+  let loadedName = pending?.name;
+  const fetchState = async (id: number) => {
+    const d = await (await apiRequest("GET", `/api/workspaces/${id}`)).json();
+    loadedName = loadedName ?? d.name;
+    return typeof d.state === "string" ? JSON.parse(d.state) : d.state;
+  };
+  if (pending?.state != null) raw = pending.state; // named load hands its state over the reload
+  else if (pending?.id != null) raw = await fetchState(pending.id);
+  else if (autosave) raw = await fetchState(autosave.id);
+  return { autosaveId: autosave?.id ?? null, pending, raw, loadedName };
+}
+const bootLoad = isDeployed ? null : fetchBootState();
+bootLoad?.catch(() => { /* handled where it is awaited */ });
+
 export default function AutoSaveManager() {
   const { serializeAll, restoreAll, getCacheVersion } = useWorkspaceContext();
   const universe = useUniverse();
@@ -82,36 +108,13 @@ export default function AutoSaveManager() {
 
   // ── Boot: apply a pending named load, else the autosave row ─────────────
   useEffect(() => {
-    if (_autoloadAttempted || isDeployed) return;
+    if (_autoloadAttempted || !bootLoad) return;
     _autoloadAttempted = true;
 
     (async () => {
       try {
-        const res = await apiRequest("GET", "/api/workspaces");
-        const workspaces: { id: number; name: string }[] = await res.json();
-        // The list is newest-first; older duplicate rows (two tabs once created
-        // one each) are ignored.
-        const autosave = workspaces.find((w) => w.name === "__autosave__");
-        if (autosave) _autosaveId = autosave.id;
-
-        let raw: any = null;
-        let loadedName: string | undefined;
-        const pending = takePendingWorkspaceLoad();
-        if (pending) {
-          loadedName = pending.name;
-          if ("state" in pending) raw = pending.state;
-          else {
-            const r = await apiRequest("GET", `/api/workspaces/${pending.id}`);
-            const d = await r.json();
-            raw = typeof d.state === "string" ? JSON.parse(d.state) : d.state;
-            loadedName = loadedName ?? d.name;
-          }
-        } else if (autosave) {
-          const r = await apiRequest("GET", `/api/workspaces/${autosave.id}`);
-          const d = await r.json();
-          raw = typeof d.state === "string" ? JSON.parse(d.state) : d.state;
-        }
-
+        const { autosaveId, pending, raw, loadedName } = await bootLoad;
+        if (autosaveId != null) _autosaveId = autosaveId;
         const state = normalizeWorkspaceState(raw);
         if (state) {
           if (state.universe) universe.restore(state.universe);
