@@ -1,4 +1,4 @@
-import type { Express } from "express";
+import type { Express, Request, Response } from "express";
 import type { Server } from "http";
 import express from "express";
 import fs from "fs";
@@ -50,9 +50,16 @@ function tickerDataSignature(tickerDir: string, files: string[]): string {
   for (const f of files) {
     try { const m = fs.statSync(path.join(tickerDir, f)).mtimeMs; if (m > max) max = m; } catch { /* vanished */ }
   }
-  let datesM = 0;
-  try { datesM = fs.statSync(path.join(DATA_DIR, "dates.json")).mtimeMs; } catch { /* none */ }
-  return `${files.length}:${max}:${datesM}`;
+  // Top-level data files too (dates.json, tickers.json, events.json, overrides…).
+  let top = 0;
+  try {
+    for (const e of fs.readdirSync(DATA_DIR, { withFileTypes: true })) {
+      if (!e.isFile()) continue;
+      const m = fs.statSync(path.join(DATA_DIR, e.name)).mtimeMs;
+      if (m > top) top = m;
+    }
+  } catch { /* none */ }
+  return `${files.length}:${max}:${top}`;
 }
 
 const SCAN_CACHE_MAX = 24;
@@ -75,6 +82,38 @@ async function cachedScan<T>(key: string, sig: string, compute: () => Promise<T>
   }).finally(() => scanInflight.delete(flightKey));
   scanInflight.set(flightKey, p);
   return p;
+}
+
+/** Route wrapper for the other full-universe scans: caches the handler's JSON
+ *  response per (route, params) until the data files change, and makes
+ *  identical concurrent requests wait for the first one instead of rescanning.
+ *  The handlers themselves yield between ticker files. */
+function cachedScanRoute(name: string, handler: (req: Request, res: Response) => Promise<unknown>) {
+  return async (req: Request, res: Response) => {
+    const tickerDir = path.join(DATA_DIR, "tickers");
+    let sig = "none";
+    try { sig = tickerDataSignature(tickerDir, fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json"))); } catch { /* no data */ }
+    const key = `${name}:${JSON.stringify(req.method === "GET" ? req.query : req.body ?? null)}`;
+    const flightKey = `${key}|${sig}`;
+    const running = scanInflight.get(flightKey);
+    if (running) await running.catch(() => {});
+    const hit = scanCache.get(key);
+    if (hit && hit.sig === sig) {
+      scanCache.delete(key); scanCache.set(key, hit);
+      return res.json(hit.value);
+    }
+    let finish!: () => void;
+    scanInflight.set(flightKey, new Promise<void>((r) => { finish = r; }));
+    const sendJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        scanCache.set(key, { sig, value: body });
+        while (scanCache.size > SCAN_CACHE_MAX) scanCache.delete(scanCache.keys().next().value!);
+      }
+      return sendJson(body);
+    }) as typeof res.json;
+    try { await handler(req, res); } finally { scanInflight.delete(flightKey); finish(); }
+  };
 }
 
 // tickers.json upsert for an uploaded ticker that already exists. Workbooks
@@ -464,7 +503,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // ── Batch trailing values for all tickers (valuation overview, heatmap sparklines) ──
   // POST body: { metric: "P/FFO FY2", trailingDays?: 1260 }
   // Returns: { data: { ADC: { current: 15.2, values: [...], dates: [...] }, ... } }
-  app.post("/api/batch-trailing", (req, res) => {
+  app.post("/api/batch-trailing", cachedScanRoute("/api/batch-trailing", async (req, res) => {
     try {
       const { metric, trailingDays = 1260 } = req.body as {
         metric: string;
@@ -486,6 +525,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const result: Record<string, { current: number | null; values: number[]; dates: string[] }> = {};
 
       for (const file of files) {
+        await yieldToLoop();
         const ticker = file.replace(".json", "");
         try {
           const rawData = readJSON(path.join(tickerDir, file));
@@ -514,7 +554,7 @@ export async function registerRoutes(server: Server, app: Express) {
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
-  });
+  }));
 
   // ── Batch trailing for MULTIPLE metrics at once ──
   // POST body: { metrics: ["P/FFO FY2", "Dividend Yield", ...], trailingDays: 250 }
@@ -578,7 +618,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // ── Batch revision momentum for all tickers ──
   // POST body: { metric: "FFO FY2" }
   // Returns: { data: { ADC: { currentEstimate, rev30d, rev60d, rev90d, trailValues, trailDates }, ... } }
-  app.post("/api/batch-revision-momentum", (req, res) => {
+  app.post("/api/batch-revision-momentum", cachedScanRoute("/api/batch-revision-momentum", async (req, res) => {
     try {
       const { metric = "FFO FY2" } = req.body as { metric?: string };
 
@@ -596,6 +636,7 @@ export async function registerRoutes(server: Server, app: Express) {
       }> = {};
 
       for (const file of files) {
+        await yieldToLoop();
         const ticker = file.replace(".json", "");
         try {
           const rawData = readJSON(path.join(tickerDir, file));
@@ -642,12 +683,12 @@ export async function registerRoutes(server: Server, app: Express) {
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
-  });
+  }));
 
   // ── Batch performance returns for all tickers ──
   // POST body: { customStart?: "2025-01-01", customEnd?: "2025-12-31" }
   // Returns preset period returns (1W,1M,3M,6M,12M), custom range, quarterly seasonality
-  app.post("/api/batch-performance", (req, res) => {
+  app.post("/api/batch-performance", cachedScanRoute("/api/batch-performance", async (req, res) => {
     try {
       const { customStart, customEnd } = req.body as { customStart?: string; customEnd?: string };
 
@@ -733,6 +774,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const results: any[] = [];
 
       for (const file of files) {
+        await yieldToLoop();
         const ticker = file.replace(".json", "");
         const meta = tickerMetaMap.get(ticker);
         if (!meta) continue;
@@ -794,7 +836,7 @@ export async function registerRoutes(server: Server, app: Express) {
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
-  });
+  }));
 
   // Helper: decode an encoded metric into index->value map
   function decodeMetricToMap(encoded: (number | string | null)[]): Map<number, number> {
@@ -6161,7 +6203,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // { ticker, name, classification…, 1W,1M,3M,6M,12M, custom, Q1..Q4, lastClose }.
   // Same computation as POST /api/batch-performance, exposed as GET returning
   // the bare array (the client's fetchPerfData expects an array).
-  app.get("/api/performance", (req, res) => {
+  app.get("/api/performance", cachedScanRoute("/api/performance", async (req, res) => {
     try {
       const customStart = (req.query.start as string) || undefined;
       const customEnd = (req.query.end as string) || undefined;
@@ -6207,6 +6249,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const rows: any[] = [];
 
       for (const file of files) {
+        await yieldToLoop();
         const ticker = file.replace(".json", "");
         const meta = metaByTicker.get(ticker);
         if (!meta) continue;
@@ -6274,7 +6317,7 @@ export async function registerRoutes(server: Server, app: Express) {
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "performance failed" });
     }
-  });
+  }));
 
   // ── GET /api/performance/monthly-seasonality ──
   // Returns array of { ticker, name, Jan..Dec (avg monthly % return),
@@ -6284,7 +6327,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // the month TOUCHED ≥ `touch`% intra-month vs the prior month-end close —
   // answers "did it hit X% at some point?", not just where the month ended),
   // yearsOfData }. Query: touch? (%, default 3).
-  app.get("/api/performance/monthly-seasonality", (_req, res) => {
+  app.get("/api/performance/monthly-seasonality", cachedScanRoute("/api/performance/monthly-seasonality", async (_req, res) => {
     try {
       const touchPct = Number.isFinite(parseFloat(_req.query.touch as string)) ? parseFloat(_req.query.touch as string) : 3;
       const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -6307,6 +6350,7 @@ export async function registerRoutes(server: Server, app: Express) {
       // run-ups, keyed by "YYYY-MM".
       const perTicker = new Map<string, { ymRet: Map<string, number>; ymMaxRet: Map<string, number>; years: number }>();
       for (const file of files) {
+        await yieldToLoop();
         const ticker = file.replace(".json", "");
         try {
           const raw = readJSON(path.join(tickerDir, file));
@@ -6360,6 +6404,7 @@ export async function registerRoutes(server: Server, app: Express) {
       // Pass 3: aggregate absolute / win-rate / peer-relative stats per month.
       const rows: any[] = [];
       for (const file of files) {
+        await yieldToLoop();
         const ticker = file.replace(".json", "");
         const meta = metaByTicker.get(ticker);
         const row: any = { ticker, name: meta?.name || "", yearsOfData: 0 };
@@ -6404,14 +6449,14 @@ export async function registerRoutes(server: Server, app: Express) {
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "monthly-seasonality failed" });
     }
-  });
+  }));
 
   // ── GET /api/performance/event-returns — forward returns around events ──
   // Query: kind (e.g. earnings). Returns array of
   // { ticker, name, eventCount, avg: {window: %}, winRate: {window: %} }
   // where windows are calendar-day offsets (-5,-3,-1,1,3,5,10).
   // Uses DATA_DIR/events.json (per-ticker event dates) when present.
-  app.get("/api/performance/event-returns", (req, res) => {
+  app.get("/api/performance/event-returns", cachedScanRoute("/api/performance/event-returns", async (req, res) => {
     try {
       const PRE = [-5, -3, -1];
       const POST = [1, 3, 5, 10];
@@ -6467,6 +6512,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const files = fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json"));
       const rows: any[] = [];
       for (const file of files) {
+        await yieldToLoop();
         const ticker = file.replace(".json", "");
         const meta = metaByTicker.get(ticker);
         const evDates = eventsByTicker.get(ticker) || [];
@@ -6512,14 +6558,14 @@ export async function registerRoutes(server: Server, app: Express) {
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "event-returns failed" });
     }
-  });
+  }));
 
   // ── GET /api/performance/seasonal-patterns — recurring calendar windows ──
   // Query: minYears?, minDays?, maxDays?. Returns array of
   // { ticker, name, yearsOfData, bullish: Win[], bearish: Win[] } where
   // Win = { startLabel, endLabel, calendarDays, avgReturn, medianReturn,
   //         winRate, years, tStat, startMMDD, endMMDD }.
-  app.get("/api/performance/seasonal-patterns", (req, res) => {
+  app.get("/api/performance/seasonal-patterns", cachedScanRoute("/api/performance/seasonal-patterns", async (req, res) => {
     try {
       const minYears = parseInt(req.query.minYears as string) || 5;
       const minDays = parseInt(req.query.minDays as string) || 5;
@@ -6558,6 +6604,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const durations = [minDays, Math.round((minDays + maxDays) / 2), maxDays].filter((v, i, arr) => arr.indexOf(v) === i);
 
       for (const file of files) {
+        await yieldToLoop();
         const ticker = file.replace(".json", "");
         const meta = metaByTicker.get(ticker);
         const row: any = { ticker, name: meta?.name || "", yearsOfData: 0, bullish: [], bearish: [] };
@@ -6612,7 +6659,7 @@ export async function registerRoutes(server: Server, app: Express) {
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "seasonal-patterns failed" });
     }
-  });
+  }));
 
   // ── POST /api/basket/ohlc — equal-weighted basket OHLCV ──
   // Body: { basket: { tickers: string[], weights?: number[] }, dateRange? }
