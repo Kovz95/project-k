@@ -17,7 +17,7 @@
 // crashing. Results are cached per ticker (these loaders run in tight per-ticker
 // loops across hundreds of names).
 
-import { boundedSet } from "@/lib/boundedCache";
+import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
 
 export interface RawTicker {
   dates: string[];
@@ -36,9 +36,10 @@ export type SparsePair = [number, number];
 type CompactRaw = { dates: string[]; metrics: Record<string, Float64Array | any[]> };
 const _cache = new Map<string, CompactRaw | null>();
 const _inFlight = new Map<string, Promise<RawTicker | null>>();
-// ≈ 5 MB per ticker, outside the GC'd heap. Same cap as before the compact
-// change, so cache hits keep returning the same arrays (see viewOf).
-const _CACHE_CAP = 100;
+// ≈ 5 MB per ticker, outside the GC'd heap. Cache hits must keep returning the
+// same arrays (see viewOf), so entries in use are never evicted
+// (boundedSetIdle) — the cap only trims tickers that have gone idle.
+const _CACHE_CAP = 40;
 
 function compactMetric(arr: unknown): Float64Array | any[] {
   if (!Array.isArray(arr)) return arr as any[];
@@ -183,7 +184,7 @@ async function yahooTickerRaw(ticker: string): Promise<RawTicker | null> {
 async function fetchTickerRawBase(ticker: string): Promise<RawTicker | null> {
   if (_cache.has(ticker)) {
     const c = _cache.get(ticker)!;
-    if (c) boundedSet(_cache, ticker, c, _CACHE_CAP); // refresh recency
+    if (c) boundedSetIdle(_cache, ticker, c, _CACHE_CAP, TICKER_CACHE_IDLE_MS); // refresh recency
     return c ? viewOf(c) : null;
   }
   const existing = _inFlight.get(ticker);
@@ -196,7 +197,7 @@ async function fetchTickerRawBase(ticker: string): Promise<RawTicker | null> {
       const { idbGetFresh } = await import("@/lib/priceCacheIDB");
       const cached = await idbGetFresh(`tdc:${ticker}`);
       if (isCompactRaw(cached)) {
-        boundedSet(_cache, ticker, cached, _CACHE_CAP);
+        boundedSetIdle(_cache, ticker, cached, _CACHE_CAP, TICKER_CACHE_IDLE_MS);
         _inFlight.delete(ticker);
         return viewOf(cached);
       }
@@ -229,7 +230,7 @@ async function fetchTickerRawBase(ticker: string): Promise<RawTicker | null> {
       }
     }
 
-    boundedSet(_cache, ticker, result, _CACHE_CAP);
+    boundedSetIdle(_cache, ticker, result, _CACHE_CAP, TICKER_CACHE_IDLE_MS);
     _inFlight.delete(ticker);
     return result ? viewOf(result) : null;
   })();

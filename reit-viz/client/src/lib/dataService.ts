@@ -8,7 +8,7 @@
 
 import type { ClassificationField } from "@/lib/reclassificationOverrides";
 import { parseMultipleMetric } from "@/lib/tickerData";
-import { boundedSet } from "@/lib/boundedCache";
+import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
 
 // ---- Types ----
 export interface TickerMeta {
@@ -112,10 +112,11 @@ const pinnedTickerData = new Set<string>();
 type CompactMetric = { i: Int32Array; v: Float64Array };
 type CompactTicker = Record<string, CompactMetric>;
 const compactCache = new Map<string, CompactTicker>();
-// Same cap as before the compact change: pages that read the whole universe
-// rely on cache hits returning the SAME arrays (see lazyRaw) — evicting
-// mid-cycle would hand out fresh ones. ≈ 6.7 MB each, outside the GC'd heap.
-const COMPACT_CACHE_CAP = 100;
+// ≈ 6.7 MB each, outside the GC'd heap. Pages that read the whole universe
+// rely on cache hits returning the SAME arrays (see lazyRaw), so entries in
+// use are never evicted (boundedSetIdle) — the cap only trims idle tickers,
+// e.g. ones browsed past on Charts (100 → 40 saved ~400 MB in a long session).
+const COMPACT_CACHE_CAP = 40;
 
 function compactToTuples(c: CompactMetric): RawMetricData {
   const n = c.i.length, out: RawMetricData = new Array(n);
@@ -737,7 +738,7 @@ async function getTickerRawBase(key: string): Promise<RawTickerData> {
   if (tickerDataCache.has(key)) return tickerDataCache.get(key)!;
   const hit = compactCache.get(key);
   if (hit) {
-    boundedSet(compactCache, key, hit, COMPACT_CACHE_CAP); // refresh recency
+    boundedSetIdle(compactCache, key, hit, COMPACT_CACHE_CAP, TICKER_CACHE_IDLE_MS); // refresh recency
     return lazyRaw(hit);
   }
 
@@ -753,7 +754,7 @@ async function getTickerRawBase(key: string): Promise<RawTickerData> {
         const { idbGetFresh } = await import("@/lib/priceCacheIDB");
         const cached = await idbGetFresh(`dsc:${key}`);
         if (isCompactTicker(cached)) {
-          boundedSet(compactCache, key, cached, COMPACT_CACHE_CAP);
+          boundedSetIdle(compactCache, key, cached, COMPACT_CACHE_CAP, TICKER_CACHE_IDLE_MS);
           return lazyRaw(cached);
         }
       } catch { /* IDB unavailable — network path below */ }
@@ -793,7 +794,7 @@ async function getTickerRawBase(key: string): Promise<RawTickerData> {
       }
 
       if (Object.keys(compact).length > 0) {
-        boundedSet(compactCache, key, compact, COMPACT_CACHE_CAP);
+        boundedSetIdle(compactCache, key, compact, COMPACT_CACHE_CAP, TICKER_CACHE_IDLE_MS);
         void import("@/lib/priceCacheIDB").then(({ idbPut }) => idbPut(`dsc:${key}`, compact)).catch(() => {});
       }
       return lazyRaw(compact);

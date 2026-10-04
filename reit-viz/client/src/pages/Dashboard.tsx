@@ -10,7 +10,6 @@ import { useUpload } from "@/lib/uploadContext";
 import ChartArea from "@/components/ChartArea";
 import type { GridLayout } from "@/components/GridLayoutPicker";
 import DataTable from "@/components/DataTable";
-import WorkspaceManager from "@/components/WorkspaceManager";
 import type { DrawingSpec } from "@/components/ChartPane";
 import { getSeriesColor } from "@/lib/chartColors";
 import { useUniverse } from "@/lib/universeContext";
@@ -2433,10 +2432,6 @@ export default function Dashboard() {
           onIndicatorsMapChange={setIndicatorsMap}
           colorByMap={colorByMap}
           onColorByMapChange={setColorByMap}
-          toolbarRight={
-            // Self-contained: saves the whole app, loads as a full replace.
-            <WorkspaceManager />
-          }
           drawingsSnapshot={paneDrawings}
           drawingsNonce={drawingsNonce}
           onDrawingsChange={setPaneDrawings}
