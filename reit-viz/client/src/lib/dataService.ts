@@ -95,11 +95,73 @@ type RawTickerData = Record<string, RawMetricData>;
 let tickersCache: TickerMeta[] | null = null;
 let datesCache: string[] | null = null;
 let eventsCache: Record<string, any> | null = null;
+// Injected / uploaded records (pinned — they have no server source, eviction
+// would lose them). Plain tuple records, as callers built them.
 const tickerDataCache = new Map<string, RawTickerData>();
-// Fetch-path entries are evictable (a refetch restores them); injected/uploaded
-// entries are pinned — they have no server source, eviction would lose them.
 const TICKER_DATA_CACHE_CAP = 100;
 const pinnedTickerData = new Set<string>();
+
+// ---- Compact storage for fetched tickers ----
+// A ticker is ~144 metrics × ~4.4k dates ≈ 560k points. Held as [idx, value]
+// tuple arrays that is ~20 MB of live heap PER TICKER — browsing a few dozen
+// tickers retained >1 GB, and long GC pauses then froze the tab (heap-profiled
+// 2026-10-04: 161 of 179 MB retained after 8 Charts ticker switches came from
+// flatToTuples). Fetched tickers are stored as typed arrays (~12 B/point) and
+// handed out as lazy views: each metric's tuples are built on first access and
+// memoised on that view only, so they die with the caller's reference.
+type CompactMetric = { i: Int32Array; v: Float64Array };
+type CompactTicker = Record<string, CompactMetric>;
+const compactCache = new Map<string, CompactTicker>();
+const COMPACT_CACHE_CAP = 30; // ≈ 6.7 MB each → ≈ 200 MB worst case
+
+function compactToTuples(c: CompactMetric): RawMetricData {
+  const n = c.i.length, out: RawMetricData = new Array(n);
+  for (let k = 0; k < n; k++) out[k] = [c.i[k], c.v[k]];
+  return out;
+}
+
+function tuplesToCompact(raw: RawTickerData): CompactTicker {
+  const out: CompactTicker = {};
+  for (const [m, pairs] of Object.entries(raw)) {
+    const n = pairs.length, i = new Int32Array(n), v = new Float64Array(n);
+    for (let k = 0; k < n; k++) { i[k] = pairs[k][0]; v[k] = pairs[k][1]; }
+    out[m] = { i, v };
+  }
+  return out;
+}
+
+function isCompactTicker(x: unknown): x is CompactTicker {
+  if (!x || typeof x !== "object") return false;
+  const vals = Object.values(x as object);
+  return vals.length > 0 && vals.every((m: any) => m && m.i instanceof Int32Array && m.v instanceof Float64Array && m.i.length === m.v.length);
+}
+
+// Record view over a compact ticker. Getters use `this`, so a copy made with
+// Object.getOwnPropertyDescriptors (see getTickerRaw's aliases) stays lazy too;
+// assigning a metric replaces it with a plain value.
+function lazyRaw(c: CompactTicker): RawTickerData {
+  const out = {} as RawTickerData;
+  for (const m of Object.keys(c)) {
+    Object.defineProperty(out, m, {
+      enumerable: true,
+      configurable: true,
+      get(this: RawTickerData) {
+        const t = compactToTuples(c[m]);
+        Object.defineProperty(this, m, { value: t, enumerable: true, configurable: true, writable: true });
+        return t;
+      },
+      set(this: RawTickerData, val: RawMetricData) {
+        Object.defineProperty(this, m, { value: val, enumerable: true, configurable: true, writable: true });
+      },
+    });
+  }
+  return out;
+}
+
+/** Copy a record without invoking lazy getters (a spread would build every metric). */
+function copyRaw(raw: RawTickerData): RawTickerData {
+  return Object.defineProperties({}, Object.getOwnPropertyDescriptors(raw)) as RawTickerData;
+}
 
 // ---- Cache injection (for client-side parsed uploads) ----
 export function injectTickers(tickers: TickerMeta[], mode: "replace" | "merge" = "replace") {
@@ -146,6 +208,7 @@ export function injectTickerData(symbol: string, data: RawTickerData) {
 }
 export function clearTickerDataCache() {
   tickerDataCache.clear();
+  compactCache.clear();
   pinnedTickerData.clear();
   void import("@/lib/priceCacheIDB").then(({ idbClearPriceCache }) => idbClearPriceCache()).catch(() => {});
   // The parallel tickerData loader keeps its own in-memory records (dynamic
@@ -158,6 +221,7 @@ export function clearAllCaches() {
   datesCache = null;
   eventsCache = null;
   tickerDataCache.clear();
+  compactCache.clear();
   pinnedTickerData.clear();
   void import("@/lib/priceCacheIDB").then(({ idbClearPriceCache }) => idbClearPriceCache()).catch(() => {});
   void import("@/lib/tickerData").then(({ clearRawTickerCache }) => clearRawTickerCache()).catch(() => {});
@@ -258,6 +322,9 @@ export async function injectFundamentalSheets(
     let existing: RawTickerData = {};
     if (tickerDataCache.has(symbol)) {
       existing = { ...tickerDataCache.get(symbol)! };
+    } else if (compactCache.has(symbol)) {
+      // Fetched base data lives compactly — materialise it into the pinned record.
+      existing = { ...lazyRaw(compactCache.get(symbol)!) };
     }
 
     for (const metric of sheet.metrics) {
@@ -569,30 +636,26 @@ function releaseFetchSlot(): void {
 // share a single fetch promise instead of firing two requests
 const inFlightTickerFetches = new Map<string, Promise<RawTickerData>>();
 
-// Helper: convert flat/RLE arrays → [dateIndex, value][] tuples
-function flatToTuples(metrics: Record<string, (number | string | null)[]>): RawTickerData {
-  const tupleData: RawTickerData = {};
+// Decodes the flat API / static-file form (RLE "~N" → N nulls; nulls dropped) straight
+// into typed arrays — no per-point tuple allocation.
+function flatToCompact(metrics: Record<string, (number | string | null)[]>): CompactTicker {
+  const out: CompactTicker = {};
   for (const [metric, encoded] of Object.entries(metrics)) {
-    // Decode RLE nulls first: ~N means N consecutive nulls
-    const flat: (number | null)[] = [];
+    let n = 0, pos = 0;
     for (const item of encoded) {
-      if (typeof item === "string" && item.startsWith("~")) {
-        const count = parseInt(item.slice(1));
-        for (let i = 0; i < count; i++) flat.push(null);
-      } else {
-        flat.push(item as number | null);
-      }
+      if (typeof item === "string" && item.startsWith("~")) pos += parseInt(item.slice(1)) || 0;
+      else { if (item !== null && item !== undefined) n++; pos++; }
     }
-    // Convert to tuples (skip nulls)
-    const pairs: RawMetricData = [];
-    for (let i = 0; i < flat.length; i++) {
-      if (flat[i] !== null && flat[i] !== undefined) {
-        pairs.push([i, flat[i] as number]);
-      }
+    const i = new Int32Array(n), v = new Float64Array(n);
+    let k = 0; pos = 0;
+    for (const item of encoded) {
+      if (typeof item === "string" && item.startsWith("~")) { pos += parseInt(item.slice(1)) || 0; continue; }
+      if (item !== null && item !== undefined) { i[k] = pos; v[k] = item as number; k++; }
+      pos++;
     }
-    tupleData[metric] = pairs;
+    out[metric] = { i, v };
   }
-  return tupleData;
+  return out;
 }
 
 export async function getTickerRaw(symbol: string): Promise<RawTickerData> {
@@ -610,7 +673,7 @@ export async function getTickerRaw(symbol: string): Promise<RawTickerData> {
       const pseudo = DEFAULT_METRIC_SLOTS[slot].pseudo;
       const tuples = raw[resolveDefaultMetricFor(pseudo, meta)];
       if (tuples) {
-        out = out ?? { ...raw };
+        out = out ?? copyRaw(raw);
         out[pseudo] = tuples;
       }
     }
@@ -659,6 +722,11 @@ async function yahooRawForKey(key: string): Promise<RawTickerData> {
 
 async function getTickerRawBase(key: string): Promise<RawTickerData> {
   if (tickerDataCache.has(key)) return tickerDataCache.get(key)!;
+  const hit = compactCache.get(key);
+  if (hit) {
+    boundedSet(compactCache, key, hit, COMPACT_CACHE_CAP); // refresh recency
+    return lazyRaw(hit);
+  }
 
   // Dedup: if this ticker is already being fetched, wait for that promise
   const existing = inFlightTickerFetches.get(key);
@@ -670,14 +738,14 @@ async function getTickerRawBase(key: string): Promise<RawTickerData> {
       // Session-persistent cache: reuse a recent payload (TTL inside the module)
       try {
         const { idbGetFresh } = await import("@/lib/priceCacheIDB");
-        const cached = await idbGetFresh(`ds:${key}`);
-        if (cached && typeof cached === "object" && Object.keys(cached as object).length > 0) {
-          boundedSet(tickerDataCache, key, cached as RawTickerData, TICKER_DATA_CACHE_CAP, pinnedTickerData);
-          return cached as RawTickerData;
+        const cached = await idbGetFresh(`dsc:${key}`);
+        if (isCompactTicker(cached)) {
+          boundedSet(compactCache, key, cached, COMPACT_CACHE_CAP);
+          return lazyRaw(cached);
         }
       } catch { /* IDB unavailable — network path below */ }
 
-      let tupleData: RawTickerData = {};
+      let compact: CompactTicker = {};
 
       // Try API first (returns {dates, metrics} with decoded flat arrays)
       try {
@@ -685,7 +753,7 @@ async function getTickerRawBase(key: string): Promise<RawTickerData> {
         const resp = await fetch(`${API_BASE}/api/ticker/${key}`);
         if (resp.ok) {
           const apiData = await resp.json() as { dates: string[]; metrics: Record<string, (number | null)[]> };
-          tupleData = flatToTuples(apiData.metrics);
+          compact = flatToCompact(apiData.metrics);
         }
       } catch (_) {
         // API not available, fall back to static file
@@ -693,10 +761,10 @@ async function getTickerRawBase(key: string): Promise<RawTickerData> {
 
       // Static file: contains raw RLE-encoded metric data (NOT tuple format)
       // Format: { close: [v1, v2, "~3", v3, ...], open: [...], ... }
-      if (Object.keys(tupleData).length === 0) {
+      if (Object.keys(compact).length === 0) {
         try {
           const raw = await fetchJSON<Record<string, (number | string | null)[]>>(`tickers/${key}.json`);
-          tupleData = flatToTuples(raw);
+          compact = flatToCompact(raw);
         } catch {
           // Neither the API nor a static file has data for this symbol.
         }
@@ -707,15 +775,15 @@ async function getTickerRawBase(key: string): Promise<RawTickerData> {
       // a Charts / optimizer picker). Map Yahoo's daily OHLCV onto the global
       // trading-date axis so it lives in the same tuple model every consumer
       // expects. Returns {} (empty chart, not a throw) if Yahoo has nothing.
-      if (Object.keys(tupleData).length === 0) {
-        tupleData = await yahooRawForKey(key);
+      if (Object.keys(compact).length === 0) {
+        compact = tuplesToCompact(await yahooRawForKey(key));
       }
 
-      boundedSet(tickerDataCache, key, tupleData, TICKER_DATA_CACHE_CAP, pinnedTickerData);
-      if (Object.keys(tupleData).length > 0) {
-        void import("@/lib/priceCacheIDB").then(({ idbPut }) => idbPut(`ds:${key}`, tupleData)).catch(() => {});
+      if (Object.keys(compact).length > 0) {
+        boundedSet(compactCache, key, compact, COMPACT_CACHE_CAP);
+        void import("@/lib/priceCacheIDB").then(({ idbPut }) => idbPut(`dsc:${key}`, compact)).catch(() => {});
       }
-      return tupleData;
+      return lazyRaw(compact);
     } finally {
       releaseFetchSlot();
       inFlightTickerFetches.delete(key);

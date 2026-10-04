@@ -486,6 +486,10 @@ function TopSetupsList({ title, tone, rows, horizon, onOpen }: { title: string; 
 
 const CLASSIFICATION_DIMS = ["sector", "industry", "subindustry", "subsector", "supersector"];
 
+// Table rows rendered at once. A Global-universe run has ~9.4k rows × ~20 cells,
+// re-rendered after every batch — uncapped that froze the tab for the whole run.
+const RESULTS_RENDER_CAP = 500;
+
 export default function SetupsScreener() {
   const { baskets } = useBaskets();
   const [, navigate] = useLocation();
@@ -655,7 +659,8 @@ export default function SetupsScreener() {
 
     while (queue.length > 0 && !cancelRef.current) {
       const batch = queue.splice(0, BATCH);
-      setResults(prev => prev.map(r => batch.includes(r.ticker) ? { ...r, status: "running" } : r));
+      const inBatch = new Set(batch);
+      setResults(prev => prev.map(r => inBatch.has(r.ticker) ? { ...r, status: "running" } : r));
       const batchResults = await Promise.all(batch.map(ticker =>
         consensusMode
           ? analyzeConsensus({ ticker, benchDates, benchClosesArr: benchCloses, algo, algoParams, exclusion, presets: presetsMap })
@@ -665,7 +670,8 @@ export default function SetupsScreener() {
       setProgress({ done, total: universeTickers.length });
       setResults(prev => {
         const updated = prev.slice();
-        for (const r of batchResults) { const idx = updated.findIndex(x => x.ticker === r.ticker); if (idx >= 0) updated[idx] = r; }
+        const byTicker = new Map(batchResults.map((r) => [r.ticker, r]));
+        for (let k = 0; k < updated.length; k++) { const r = byTicker.get(updated[k].ticker); if (r) updated[k] = r; }
         return updated;
       });
     }
@@ -1020,7 +1026,7 @@ export default function SetupsScreener() {
               {sortedResults.length === 0 && (
                 <tr><td colSpan={20} className="py-4 text-center text-muted-foreground">No rows match the column filters.</td></tr>
               )}
-              {sortedResults.map(row => {
+              {sortedResults.slice(0, RESULTS_RENDER_CAP).map(row => {
                 const h = getHorizonStats(row, selectedHorizon);
                 const longEdge = (h.hL ?? NaN) - (h.bL ?? NaN);
                 const shortEdge = (h.hS ?? NaN) - (h.bS ?? NaN);
@@ -1074,6 +1080,9 @@ export default function SetupsScreener() {
                   </tr>
                 );
               })}
+              {sortedResults.length > RESULTS_RENDER_CAP && (
+                <tr data-testid="setups-render-cap"><td colSpan={20} className="py-2 text-center text-[10px] text-muted-foreground">Showing the top {RESULTS_RENDER_CAP.toLocaleString()} of {sortedResults.length.toLocaleString()} rows (current sort) — sort or filter columns to see others.</td></tr>
+              )}
             </tbody>
           </table>
           </>

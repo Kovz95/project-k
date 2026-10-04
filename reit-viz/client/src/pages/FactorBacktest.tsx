@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/FactorBacktest-DTdYrgz4.js on 2026-06-11
+import { yieldMain } from "@/lib/yieldMain";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { useUniverse } from "@/lib/universeContext";
 import { useTableSort, SortHeader, type TableSort } from "@/lib/useTableSort";
@@ -582,10 +583,15 @@ export default function FactorBacktest() {
       setProgress({ stage: "computing", done: 0, total: 1, message: "Computing buckets, IC and equity curve…" });
 
       // Build observations
+      // date → index, built once: getVal used tradingDates.indexOf (a ~6.5k
+      // scan) on every miss inside rebalances × tickers — tens of seconds of
+      // main-thread work on the Global universe.
+      const dateIndex = new Map<string, number>();
+      tradingDates.forEach((d, i) => dateIndex.set(d, i));
       const getVal = (map: Map<string, number> | undefined, date: string): number | null => {
         if (!map) return null;
         if (map.has(date)) return map.get(date)!;
-        const dateIdx = tradingDates.indexOf(date);
+        const dateIdx = dateIndex.get(date) ?? -1;
         if (dateIdx < 0) return null;
         for (let i = dateIdx; i >= Math.max(0, dateIdx - 60); i--) { const v = map.get(tradingDates[i]); if (v != null) return v; }
         return null;
@@ -596,6 +602,7 @@ export default function FactorBacktest() {
       const hasXSet = new Set<string>(), hasYSet = new Set<string>(), hasCloseSet = new Set<string>();
 
       for (const rebalIdx of rebalIdxs) {
+        await yieldMain(); // let the page paint / take input between rebalance dates
         const date = tradingDates[rebalIdx];
         for (const ticker of universeTickers) {
           const rawGrw = getVal(grwMaps.get(ticker), date);

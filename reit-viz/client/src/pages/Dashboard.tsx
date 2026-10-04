@@ -520,6 +520,20 @@ const SYNTHETIC_TICKERS = new Set([
   "SPREAD", "BETASPRD", "PCTRANK", "RELVAL", "PAIRS", "ATTR",
 ]);
 
+// Drop series data that a load/restore re-fetches (refetchSeriesData), keeping
+// it inline only for uploaded series and derived (synthetic / BASKET:) series,
+// which have no server source. Used by the workspace save AND the custom-chart
+// autosave so neither serialises ~6.5k-bar arrays per series.
+function stripRefetchableData(series: PlottedSeries[]): PlottedSeries[] {
+  return series.map((s) => {
+    const isUploaded = s.id.startsWith("uploaded:") || s.metric.startsWith("xl:");
+    const isDerived = SYNTHETIC_TICKERS.has(s.ticker) || isBasketTicker(s.ticker);
+    return (isUploaded || isDerived) ? s : { ...s, data: [] };
+  });
+}
+
+const OHLC_CACHE_MAX = 40;
+
 export default function Dashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [plottedSeries, setPlottedSeries] = useState<PlottedSeries[]>([]);
@@ -541,6 +555,25 @@ export default function Dashboard() {
   const [isLoadingView, setIsLoadingView] = useState(false);
   // Per-ticker OHLC cache
   const [ohlcCache, setOhlcCache] = useState<Record<string, any>>({});
+  // Bound the OHLC cache: it gained one ~6.5k-candle entry per ticker ever
+  // plotted (carousel browsing → hundreds of MB, long GC pauses). Keep every
+  // ticker still on screen plus the most recent others; insertion order = age.
+  useEffect(() => {
+    const keys = Object.keys(ohlcCache);
+    if (keys.length <= OHLC_CACHE_MAX) return;
+    const live = new Set<string>();
+    if (activeTicker) live.add(activeTicker);
+    for (const p of panes) if (p.ticker) live.add(p.ticker);
+    for (const s of plottedSeries) if (s.ticker) live.add(s.ticker);
+    const evictable = keys.filter((k) => !live.has(k));
+    const drop = new Set(evictable.slice(0, Math.max(0, keys.length - OHLC_CACHE_MAX)));
+    if (drop.size === 0) return;
+    setOhlcCache((prev) => {
+      const next: Record<string, any> = {};
+      for (const [k, v] of Object.entries(prev)) if (!drop.has(k)) next[k] = v;
+      return next;
+    });
+  }, [ohlcCache, activeTicker, panes, plottedSeries]);
   // Fundamental sheets from upload context
   const { fundamentalSheets, setFundamentalSheets } = useUpload();
   // Force-open sidebar section (for macro overlay quick access)
@@ -666,13 +699,8 @@ export default function Dashboard() {
     // BASKET: series are kept inline too — they are synthetic (computed from a
     // basket definition that lives in localStorage and may differ on reload),
     // mirroring how the bundle groups "BASKET:" with the synthetic-ticker set.
-    const lightSeries = plottedSeries.map(s => {
-      const isUploaded = s.id.startsWith("uploaded:") || s.metric.startsWith("xl:");
-      const isDerived = SYNTHETIC_TICKERS.has(s.ticker) || isBasketTicker(s.ticker);
-      return (isUploaded || isDerived) ? s : { ...s, data: [] };
-    });
     return {
-      plottedSeries: lightSeries,
+      plottedSeries: stripRefetchableData(plottedSeries),
       panes,
       activeTicker,
       chartConfig,
@@ -1697,8 +1725,20 @@ export default function Dashboard() {
       const res = await apiRequest("POST", `/api/custom-charts/${vars.id}/update`, body);
       return res.json();
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["/api/custom-charts"] });
+    onSuccess: (_res, vars) => {
+      // Patch the one row in the cached list instead of re-downloading the
+      // whole list (every row carries its full state) after each autosave.
+      qc.setQueryData(["/api/custom-charts"], (old: any) =>
+        Array.isArray(old)
+          ? old.map((c: any) => c?.id === vars.id
+            ? {
+                ...c,
+                ...(vars.name !== undefined ? { name: vars.name } : {}),
+                ...(vars.state !== undefined ? { state: typeof c.state === "string" ? JSON.stringify(vars.state) : vars.state } : {}),
+                updatedAt: new Date().toISOString(),
+              }
+            : c)
+          : old);
     },
   });
 
@@ -1732,9 +1772,11 @@ export default function Dashboard() {
     }
   }, []);
 
-  // Build the autosave snapshot from current refs
+  // Build the autosave snapshot from current refs. Series data that loading
+  // re-fetches is stripped (as in the workspace save): with full ~6.5k-bar
+  // arrays the snapshot was MBs, stringified twice every 2 s while editing.
   const buildCustomChartSnapshot = useCallback(() => ({
-    plottedSeries: plottedSeriesRef.current,
+    plottedSeries: stripRefetchableData(plottedSeriesRef.current),
     panes: panesRef.current,
     activeTicker: activeTickerRef.current,
     chartConfig: chartConfigRef.current,

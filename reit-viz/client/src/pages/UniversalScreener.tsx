@@ -169,6 +169,10 @@ function retColor(v: number | null | undefined): string {
   return v >= 0 ? "text-green-400" : "text-red-400";
 }
 
+// Rows rendered at once. Global-scope runs can qualify many thousands of
+// setups and the table re-rendered all of them after every subject.
+const ROWS_RENDER_CAP = 500;
+
 export default function UniversalScreener() {
   const { baskets } = useBaskets();
   const [, navigate] = useLocation();
@@ -1149,7 +1153,7 @@ export default function UniversalScreener() {
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map((r) => {
+              {visibleRows.slice(0, ROWS_RENDER_CAP).map((r) => {
                 const expanded = expandedKey === r.key;
                 return (
                   <Fragment key={r.key}>
@@ -1249,6 +1253,9 @@ export default function UniversalScreener() {
                   </Fragment>
                 );
               })}
+              {visibleRows.length > ROWS_RENDER_CAP && (
+                <tr data-testid="universal-render-cap"><td colSpan={20} className="py-2 text-center text-[10px] text-muted-foreground">Showing the top {ROWS_RENDER_CAP.toLocaleString()} of {visibleRows.length.toLocaleString()} rows (current sort) — sort or filter columns to see others.</td></tr>
+              )}
             </tbody>
           </table>
         )}

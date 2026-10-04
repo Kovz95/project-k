@@ -369,10 +369,11 @@ export async function runMtfScan(opts: {
         }
         combosEvaluated++;
       }
-      if (++done % 25 === 0) {
-        onProgress(pairs.length + done, pairs.length + seedPairs.length);
-        await new Promise((r) => setTimeout(r, 0));
-      }
+      // Yield after every seed (~360 third legs × evaluateCombo each): batches
+      // of 25 seeds were seconds-long uninterruptible tasks.
+      ++done;
+      onProgress(pairs.length + done, pairs.length + seedPairs.length);
+      await new Promise((r) => setTimeout(r, 0));
     }
   }
 

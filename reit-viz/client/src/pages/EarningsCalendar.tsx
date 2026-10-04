@@ -117,12 +117,16 @@ export default function EarningsCalendar() {
   // Calendar rows filtered to the classification pool, keyed by date.
   const byDate = useMemo(() => {
     const m = new Map<string, CalRow[]>();
+    const seen = new Set<string>(); // date|symbol — O(1) dedupe (arr.some was O(k²) on 1k-print days)
     for (const r of rows) {
       const base = r.symbol.toUpperCase().split(".")[0];
       if (!filteredTickerSet.has(r.symbol.toUpperCase()) && !filteredTickerSet.has(base)) continue;
-      const arr = m.get(r.date) ?? [];
       // dedupe (FMP has duplicate rows)
-      if (!arr.some((x) => x.symbol === r.symbol)) arr.push(r);
+      const k = `${r.date}|${r.symbol}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const arr = m.get(r.date) ?? [];
+      arr.push(r);
       m.set(r.date, arr);
     }
     for (const arr of m.values()) arr.sort((a, b) => a.symbol.localeCompare(b.symbol));

@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/PatternScreener-BVupFpw-.js on 2026-06-11
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { yieldMain } from "@/lib/yieldMain";
 import { splitPairSymbol } from "@/lib/pairSymbol";
 import { useLocation } from "wouter";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
@@ -489,6 +490,10 @@ export default function PatternScreener() {
         const i = idx++;
         if (i >= workItems.length) return;
         const item = workItems[i];
+        // Loaders resolve from the in-memory cache once warm, and a resolved
+        // await never leaves the task — without a real yield the whole run
+        // (detectors × every ticker) was one uninterruptible main-thread task.
+        await yieldMain();
 
         setRows((prev) => {
           const next = prev.slice();
@@ -505,7 +510,7 @@ export default function PatternScreener() {
               if (next[i]) next[i] = { ...next[i], status: "skipped", errorMsg: "Too few bars" };
               return next;
             });
-            return;
+            continue; // next item (a `return` here ended this lane early)
           }
 
           const hits: ScreenerHit[] = [];

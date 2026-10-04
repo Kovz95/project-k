@@ -26,11 +26,71 @@ export interface RawTicker {
 
 export type SparsePair = [number, number];
 
-const _cache = new Map<string, RawTicker | null>();
+// Cached payloads are stored COMPACT: each metric's (number | null | "~N")
+// array becomes one Float64Array (NaN = missing). Parsed JSON arrays of boxed
+// numbers cost ~230 MB of live heap for a 75-ticker page (heap-profiled
+// 2026-10-04: Correlation pairwise and a wall page each retained ~230 MB from
+// tryFetchJson) — long GC pauses that froze long sessions. Callers get a lazy
+// view whose metric arrays are rebuilt on first access (null for missing, RLE
+// already expanded — every consumer treats null / NaN / "~N" as missing).
+type CompactRaw = { dates: string[]; metrics: Record<string, Float64Array | any[]> };
+const _cache = new Map<string, CompactRaw | null>();
 const _inFlight = new Map<string, Promise<RawTicker | null>>();
-// Full {dates, metrics} payloads — bound the cache so long sessions over many
-// tickers don't accumulate hundreds of them (eviction just refetches later).
-const _CACHE_CAP = 100;
+// ≈ 5 MB per ticker (off the JS heap); eviction just re-reads IDB / refetches.
+const _CACHE_CAP = 30;
+
+function compactMetric(arr: unknown): Float64Array | any[] {
+  if (!Array.isArray(arr)) return arr as any[];
+  let n = 0;
+  for (const e of arr) {
+    if (typeof e === "number" || e === null) n++;
+    else if (typeof e === "string" && e.startsWith("~")) n += parseInt(e.slice(1)) || 0;
+    else return arr; // pairs or anything unexpected: keep as-is
+  }
+  const f = new Float64Array(n);
+  let k = 0;
+  for (const e of arr) {
+    if (typeof e === "number") f[k++] = e;
+    else if (e === null) f[k++] = NaN;
+    else { const c = parseInt((e as string).slice(1)) || 0; f.fill(NaN, k, k + c); k += c; }
+  }
+  return f;
+}
+
+function compactRaw(raw: RawTicker): CompactRaw {
+  const metrics: CompactRaw["metrics"] = {};
+  for (const [m, arr] of Object.entries(raw.metrics)) metrics[m] = compactMetric(arr);
+  return { dates: raw.dates, metrics };
+}
+
+function isCompactRaw(x: unknown): x is CompactRaw {
+  return !!x && typeof x === "object" && Array.isArray((x as CompactRaw).dates) && (x as CompactRaw).dates.length > 0
+    && !!(x as CompactRaw).metrics && typeof (x as CompactRaw).metrics === "object"
+    && Object.values((x as CompactRaw).metrics).every((v) => v instanceof Float64Array || Array.isArray(v));
+}
+
+/** Lazy RawTicker over a compact record (getters use `this`, so descriptor copies stay lazy). */
+function viewOf(c: CompactRaw): RawTicker {
+  const metrics = {} as Record<string, any[]>;
+  for (const m of Object.keys(c.metrics)) {
+    const src = c.metrics[m];
+    if (!(src instanceof Float64Array)) { metrics[m] = src; continue; }
+    Object.defineProperty(metrics, m, {
+      enumerable: true,
+      configurable: true,
+      get(this: Record<string, any[]>) {
+        const out = new Array(src.length);
+        for (let i = 0; i < src.length; i++) { const v = src[i]; out[i] = v === v ? v : null; }
+        Object.defineProperty(this, m, { value: out, enumerable: true, configurable: true, writable: true });
+        return out;
+      },
+      set(this: Record<string, any[]>, val: any[]) {
+        Object.defineProperty(this, m, { value: val, enumerable: true, configurable: true, writable: true });
+      },
+    });
+  }
+  return { dates: c.dates, metrics };
+}
 
 /** Drop the in-memory per-ticker records so the next fetch re-reads IDB/API.
  *  Called by dataService's cache clears (data uploads/wipes) — without this,
@@ -74,7 +134,8 @@ export async function fetchTickerRaw(ticker: string): Promise<RawTicker | null> 
       const pseudo = DEFAULT_METRIC_SLOTS[slot].pseudo;
       const arr = raw.metrics[resolveDefaultMetricFor(pseudo, meta)];
       if (arr) {
-        metrics = metrics ?? { ...raw.metrics };
+        // Descriptor copy, not a spread: a spread would build every lazy metric.
+        metrics = metrics ?? (Object.defineProperties({}, Object.getOwnPropertyDescriptors(raw.metrics)) as Record<string, any[]>);
         metrics[pseudo] = arr;
       }
     }
@@ -108,7 +169,11 @@ async function yahooTickerRaw(ticker: string): Promise<RawTicker | null> {
 }
 
 async function fetchTickerRawBase(ticker: string): Promise<RawTicker | null> {
-  if (_cache.has(ticker)) return _cache.get(ticker)!;
+  if (_cache.has(ticker)) {
+    const c = _cache.get(ticker)!;
+    if (c) boundedSet(_cache, ticker, c, _CACHE_CAP); // refresh recency
+    return c ? viewOf(c) : null;
+  }
   const existing = _inFlight.get(ticker);
   if (existing) return existing;
 
@@ -117,24 +182,25 @@ async function fetchTickerRawBase(ticker: string): Promise<RawTicker | null> {
     // Session-persistent cache first (TTL managed inside priceCacheIDB)
     try {
       const { idbGetFresh } = await import("@/lib/priceCacheIDB");
-      const cached = (await idbGetFresh(`td:${ticker}`)) as RawTicker | null;
-      if (cached && Array.isArray(cached.dates) && cached.dates.length > 0) {
+      const cached = await idbGetFresh(`tdc:${ticker}`);
+      if (isCompactRaw(cached)) {
         boundedSet(_cache, ticker, cached, _CACHE_CAP);
         _inFlight.delete(ticker);
-        return cached;
+        return viewOf(cached);
       }
     } catch { /* fall through to network */ }
     const data =
       (await tryFetchJson(`/data/tickers/${enc}.json`)) ??
       (await tryFetchJson(`/api/ticker/${enc}`));
-    let result: RawTicker | null = null;
+    let result: CompactRaw | null = null;
     if (data && typeof data === "object") {
-      result = {
+      const c = compactRaw({
         dates: Array.isArray(data.dates) ? data.dates : [],
         metrics: data.metrics && typeof data.metrics === "object" ? data.metrics : {},
-      };
-      if (result.dates.length > 0) {
-        void import("@/lib/priceCacheIDB").then(({ idbPut }) => idbPut(`td:${ticker}`, result)).catch(() => {});
+      });
+      result = c;
+      if (c.dates.length > 0) {
+        void import("@/lib/priceCacheIDB").then(({ idbPut }) => idbPut(`tdc:${ticker}`, c)).catch(() => {});
       }
     }
 
@@ -145,14 +211,15 @@ async function fetchTickerRawBase(ticker: string): Promise<RawTicker | null> {
     if (!result || result.dates.length === 0) {
       const y = await yahooTickerRaw(ticker);
       if (y) {
-        result = y;
-        void import("@/lib/priceCacheIDB").then(({ idbPut }) => idbPut(`td:${ticker}`, y)).catch(() => {});
+        const c = compactRaw(y);
+        result = c;
+        void import("@/lib/priceCacheIDB").then(({ idbPut }) => idbPut(`tdc:${ticker}`, c)).catch(() => {});
       }
     }
 
     boundedSet(_cache, ticker, result, _CACHE_CAP);
     _inFlight.delete(ticker);
-    return result;
+    return result ? viewOf(result) : null;
   })();
   _inFlight.set(ticker, p);
   return p;

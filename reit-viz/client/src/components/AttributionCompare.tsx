@@ -178,7 +178,10 @@ export default function AttributionCompare({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [symbols, windowDays, rollingDays, freq, cacheVer, displaySymbol, period]);
 
-  const ready = entries.filter(e => !e.loading && !e.failed && e.cum.length >= 2);
+  // Memoized: the overlay chart's effect depends on this list and rebuilds the
+  // whole chart (one series per symbol) whenever its identity changes — every
+  // progress tick re-rendered this component while symbols loaded.
+  const ready = useMemo(() => entries.filter(e => !e.loading && !e.failed && e.cum.length >= 2), [entries]);
 
   // ── Symbol management ──────────────────────────────────────────────────────
   const addSymbol = useCallback((sym: string) => {

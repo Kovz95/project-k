@@ -940,7 +940,7 @@ const HMM_REGIME: IndicatorDef = {
       for (let pass = 0, changed = true; changed && pass < 20; pass++) {
         changed = false;
         for (let i = 0; i < st.length; ) {
-          let j = i;
+          let j = i + 1; // ≥1 step even for a NaN state
           while (j < st.length && st[j] === st[i]) j++;
           const fill = i > 0 ? st[i - 1] : j < st.length ? st[j] : null;
           if (j - i < minRun && fill !== null && fill !== st[i]) {

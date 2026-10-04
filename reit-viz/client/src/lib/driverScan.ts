@@ -64,7 +64,7 @@ function ranks(values: number[]): number[] {
   const out = new Array<number>(values.length);
   let i = 0;
   while (i < indexed.length) {
-    let j = i;
+    let j = i + 1; // ≥1 step even if a NaN slips in (NaN !== NaN would stall the loop)
     while (j < indexed.length && indexed[j].v === indexed[i].v) j++;
     const avgRank = (i + j - 1) / 2 + 1;
     for (let k = i; k < j; k++) out[indexed[k].i] = avgRank;

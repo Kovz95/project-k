@@ -12,7 +12,7 @@
  * the cached snapshots (not live callbacks) so ALL tab state is captured
  * regardless of which tab is currently mounted.
  */
-import { createContext, useContext, useCallback, useRef, useEffect, useState } from "react";
+import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo } from "react";
 
 type SerializeFn = () => any;
 type RestoreFn = (state: any) => void;
@@ -28,8 +28,11 @@ interface WorkspaceCtx {
   restoreAll: (tabStates: Record<string, any>) => void;
   /** Restore-generation counter; tabs watch this to know when to re-restore */
   restoreGen: number;
-  /** Cache version counter — bumps on every pushState, useful for autosave deps */
-  cacheVersion: number;
+  /** Cache version counter — bumps on every pushState; read it when needed
+   *  (AutoSaveManager polls it). Deliberately NOT React state: a state bump on
+   *  every push re-rendered every context consumer (incl. the whole Charts
+   *  page) and, through them, rebuilt charts after each settings change. */
+  getCacheVersion: () => number;
 }
 
 const WorkspaceContext = createContext<WorkspaceCtx>({
@@ -38,7 +41,7 @@ const WorkspaceContext = createContext<WorkspaceCtx>({
   serializeAll: () => ({}),
   restoreAll: () => {},
   restoreGen: 0,
-  cacheVersion: 0,
+  getCacheVersion: () => 0,
 });
 
 export function WorkspaceTabProvider({ children }: { children: React.ReactNode }) {
@@ -46,13 +49,15 @@ export function WorkspaceTabProvider({ children }: { children: React.ReactNode }
   const cache = useRef<Record<string, any>>({});
   // Bumped when restoreAll is called so mounted tabs re-read their state
   const [restoreGen, setRestoreGen] = useState(0);
-  // Bumped on every pushState so Dashboard can watch for tab state changes
-  const [cacheVersion, setCacheVersion] = useState(0);
+  // Bumped on every pushState; polled by AutoSaveManager (no re-render).
+  const cacheVersion = useRef(0);
 
   const pushState = useCallback((key: string, state: any) => {
     cache.current[key] = state;
-    setCacheVersion((v) => v + 1);
+    cacheVersion.current++;
   }, []);
+
+  const getCacheVersion = useCallback(() => cacheVersion.current, []);
 
   const getCachedState = useCallback((key: string) => {
     return cache.current[key];
@@ -75,8 +80,14 @@ export function WorkspaceTabProvider({ children }: { children: React.ReactNode }
     setRestoreGen((g) => g + 1);
   }, []);
 
+  // Stable across pushes — only an actual workspace restore changes it.
+  const value = useMemo(
+    () => ({ pushState, getCachedState, serializeAll, restoreAll, restoreGen, getCacheVersion }),
+    [pushState, getCachedState, serializeAll, restoreAll, restoreGen, getCacheVersion],
+  );
+
   return (
-    <WorkspaceContext.Provider value={{ pushState, getCachedState, serializeAll, restoreAll, restoreGen, cacheVersion }}>
+    <WorkspaceContext.Provider value={value}>
       {children}
     </WorkspaceContext.Provider>
   );
@@ -101,9 +112,7 @@ export function useWorkspaceTab(key: string, serialize: SerializeFn, restore: Re
   // Once the window expires, a deferred push fires to capture the settled state.
   const suppressUntil = useRef(0);
   const deferredPushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Keep refs to avoid re-running effects when cacheVersion changes
-  // (cacheVersion is in the context value and changes on every pushState,
-  //  which would cause an infinite re-render loop if ctx is in deps).
+  // Refs keep the effects below independent of callback identities.
   const serializeRef = useRef(serialize);
   serializeRef.current = serialize;
   const ctxRef = useRef(ctx);
@@ -112,9 +121,8 @@ export function useWorkspaceTab(key: string, serialize: SerializeFn, restore: Re
   restoreRef.current = restore;
   // Last pushed payload (JSON) — used to skip pushes whose content is unchanged.
   // Several pages rebuild their serialize callback every render (unstable deps),
-  // which re-runs the push effect; pushState bumps the provider's cacheVersion
-  // state, re-rendering those pages and looping forever in dev ("Maximum update
-  // depth exceeded"). Comparing payloads breaks that cycle at the sink.
+  // which re-runs the push effect every render; comparing payloads keeps those
+  // from bumping the cache version (→ autosave) when nothing changed.
   const lastPushedJson = useRef<string | null>(null);
 
   const pushIfChanged = useCallback((payload: any) => {
@@ -147,8 +155,7 @@ export function useWorkspaceTab(key: string, serialize: SerializeFn, restore: Re
   }, []);
 
   // When restoreGen bumps (workspace loaded), re-restore.
-  // ONLY depend on restoreGen, not the whole ctx — avoids re-running
-  // on cacheVersion changes.
+  // ONLY depend on restoreGen, not the whole ctx.
   useEffect(() => {
     if (ctx.restoreGen > lastRestoreGen.current) {
       lastRestoreGen.current = ctx.restoreGen;
@@ -162,8 +169,7 @@ export function useWorkspaceTab(key: string, serialize: SerializeFn, restore: Re
   }, [ctx.restoreGen, key, scheduleRestoredPush]);
 
   // Push latest state into cache on every serialize change.
-  // Depend ONLY on serialize — use ref for ctx to avoid re-running on
-  // cacheVersion changes. pushIfChanged skips content-identical payloads.
+  // Depend ONLY on serialize. pushIfChanged skips content-identical payloads.
   useEffect(() => {
     if (Date.now() < suppressUntil.current) return;
     pushIfChanged(serialize());

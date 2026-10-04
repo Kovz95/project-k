@@ -123,11 +123,42 @@ Every fix ships with: the probe that showed the stall (before/after numbers),
 the relevant existing suites green (charts/detect/walls/QoL), deploy, prod
 re-run of the route + journey sweep at 4×, prod stores snapshot-identical.
 
-## 7 · Status
+## 7 · Status (2026-10-03/04)
 
-| Phase | Status | Notes |
+| Phase | Status | Result |
 |---|---|---|
-| 2.1 route sweep 1× | running | first 11 routes clean (max block 270 ms, `/data`) |
-| 2.1 route sweep 4× | queued | after 1× finishes |
-| 1 field capture | proposed | needs a small server endpoint (append-only) |
-| 2.2–2.4, 3, 4 | not started | |
+| 1 field capture | ✅ deployed 671dd02, prod-verified 11/11 | watchdog worker reports a 5 s block 4.4 s in (while frozen); recovered report names the blocking function; idle / 1 s blocks / hidden tab → no report. Reports: `GET /api/stalls` |
+| 2.1 route sweep 1× | ✅ 72 routes | worst 523 ms (`/val-residence` load) — no route blocks > 1 s on load + click |
+| 2.1 route sweep 4× | ✅ 67/72 | > 1 s: `/data` 1.6 s load, `/ratings` 1.3 s click, `/sigma-move` 1.1 s, `/val-rerate` 1.2 s click, `/pairs` 1.1 s load (all ≈ 0.3–0.4 s at 1×) |
+| 2.2 journeys 1× / 4× | ✅ | 1× worst 363 ms. 4× worst: Correlation Matrix tab 1.7 s, Charts daily w/ all overlays 1.3 s, ticker switches ~1.1 s, wall scan 1.0 s. Heap 131 → 528 MB over the Charts journey → soak |
+| 3 soak / memory | ✅ root cause found + fixed | soak: retained heap 95 → 906 MB after ONE cycle, then a forced GC ran > 10 min (tab effectively frozen). Prod step test: 57 → 1230 MB over 10 page visits, full-GC pause 0.4 → 3.7 s. Heap sampling: 161 of 179 MB after 8 Charts ticker switches = dataService tuple cache (`flatToTuples`), and ~230 MB per Correlation-pairwise / wall step = tickerData's parsed-JSON cache. Both now compact (typed arrays, lazy views): same journey 376 MB at 9 steps (dev build), full GC flat ~0.4 s |
+| 4 static audit | ✅ 3 parallel audits, ~25 findings, fixes below | |
+
+### Fixes
+
+**Memory (the likely field freeze — long sessions → GC thrash):**
+- dataService: fetched tickers stored as `{ i: Int32Array, v: Float64Array }` per metric (≈ 12 B/point vs ≈ 60 B as `[idx, value]` tuples; a ticker is ~560k points), cap 30; callers get lazy views (tuples built per metric on first access, memoised on the view only). Pinned/uploaded records unchanged. Exact vs `flatToTuples` on 5 real tickers + RLE.
+- tickerData: each metric one Float64Array (NaN = missing), cap 30, lazy views returning the same `number | null` arrays (RLE pre-expanded). Exact on 5 real tickers.
+- Both alias paths copy property descriptors instead of spreading (a spread would build all ~144 metrics).
+- IndexedDB rows now store the compact form (`dsc:` / `tdc:` keys; old rows ignored).
+
+**Certain freezes (infinite loops — "Wait" never helps):**
+- Relative Strength: a typed/saved rebalance ≤ 0 looped forever (persisted → froze every visit). Clamped at input, restore and loop.
+- Spearman `rankArray` (Correlation pairwise): a NaN never matched itself → `i` never advanced. Loop now always advances (same guard in driverScan, HMM min-run).
+
+**Main-thread work removed (measured where noted):**
+- Workspace context no longer re-renders every consumer on each state push (`getCacheVersion()` ref); indicator-colour provider memoised (its fresh objects were deps of every chart effect). On Charts this was measured neutral (ticker switch: 9 commits / 14 re-syncs before and after); it removes rebuilds on pages whose own pushes don't change chart data (Correlation, Pairs).
+- Custom-chart autosave no longer serialises full series data (stripped like the workspace save) and patches the list cache instead of re-downloading it.
+- Correlation: stable empty indicators for the three panes; sidebar + grid drags rAF-coalesced. Pairs: removed a per-frame hover state nobody read; stable `olsResidZ` fallback. Attribution Compare: memoised `ready`.
+- Pattern Screener: real yield per item (+ lane-killing `return` → `continue`). Factor Backtest: `indexOf` in rebalances × tickers → date-index map + yields. Relative Strength rolling z: O(W) per bar → O(1) Welford ring (exact vs old, 8.4 s → 0.09 s for 450 rows). Levels: yield per ticker. MTF deep scan: yield per seed. Universal sweep: time-sliced yields inside subjects.
+- Render caps (500 rows + note): Setups Screener (Global ≈ 190k cells re-rendered per batch), Universal Screener, Pairs Screener (also: results frozen out of the workspace snapshot during a run, table repaint ≤ 4/s).
+- `usePersistedState`: one write per change (was 2–3 + one on every mount), values > 2 MB not stored (PCA result could fill the 5 MB quota and silently break every other localStorage write).
+- Charts: OHLC cache bounded (40 + on-screen); data table `visibleSeries` memoised (rebuilt the whole date table per hovered date); rolling-percentile transform O(W) count, no sort (1.28 s → 0.02 s per series, identical output).
+- Heatmap: deferred As-of value for the pair-matrix memos. Earnings calendar: O(1) dedupe.
+- IndexedDB price cache: columnar codec (typed arrays / joined strings, exact round-trip) + idle-time writes. Profiling showed it as the top self-time on every route; the codec cuts total clone work (~3× for tuple payloads) — the 4× sweep A/B shows it was not producing single long blocks.
+
+### Not fixed / follow-ups
+- Universal sweep, Pattern Screener and Relative Strength still compute on the main thread (now yielding); moving them to workers would remove the work entirely.
+- `/data` (DataExplorer) and `/pairs` initial render ≈ 0.35 s at 1×.
+- Charts detectors re-run per pane on any series change; Trendlines `buildTouches` scans to the end instead of breaking.
+- Workspace autosave still carries `uploadedSheets` twice and optimizer serialisers depend on live results.

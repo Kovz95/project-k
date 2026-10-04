@@ -16,7 +16,104 @@ const TTL_MS = 4 * 60 * 60 * 1000; // 4h — same trading day reuse, overnight r
 interface CacheRow {
   key: string;
   savedAt: number;
+  /** Payload format: 2 = columnar-encoded (below). Older rows are treated as misses. */
+  v?: number;
   payload: unknown;
+}
+
+// ── Columnar codec ──────────────────────────────────────────────────────────
+// IndexedDB structured-clones every value synchronously on the MAIN thread, on
+// write (put) and on read (req.result). Payloads are millions of tiny
+// [index, value] tuples, the worst case for that clone: the price cache was
+// the top main-thread cost on every page (seconds per load at 4x CPU). Long
+// pair / number / string arrays are packed into typed arrays (cloned as one
+// memcpy) or a joined string, and unpacked on read; exact round-trip,
+// including null, NaN and -0. Anything else passes through unchanged.
+const FORMAT = 2;
+const MARK = "\u0000c"; // marker key — cannot collide with metric names
+const SEP = "\u0001";
+const MIN_PACK = 32;      // small arrays aren't worth packing
+
+function encode(v: unknown): unknown {
+  if (Array.isArray(v)) {
+    const n = v.length;
+    if (n >= MIN_PACK) {
+      let pairs = true, nums = true, strs = true, mixed = true;
+      for (let i = 0; i < n && (pairs || nums || strs || mixed); i++) {
+        const e = v[i];
+        if (pairs && !(Array.isArray(e) && e.length === 2 && typeof e[0] === "number" && typeof e[1] === "number")) pairs = false;
+        if (nums && !(e === null || typeof e === "number")) nums = false;
+        if (strs && !(typeof e === "string" && !e.includes(SEP))) strs = false;
+        if (mixed && !(e === null || typeof e === "number" || typeof e === "string")) mixed = false;
+      }
+      if (pairs) {
+        const f = new Float64Array(n * 2);
+        for (let i = 0; i < n; i++) { f[2 * i] = v[i][0]; f[2 * i + 1] = v[i][1]; }
+        return { [MARK]: "p", f };
+      }
+      if (nums) {
+        const f = new Float64Array(n);
+        let z: Uint8Array | null = null;
+        for (let i = 0; i < n; i++) {
+          const e = v[i];
+          if (e === null) { (z ??= new Uint8Array(n))[i] = 1; f[i] = 0; } else f[i] = e;
+        }
+        return z ? { [MARK]: "n", f, z } : { [MARK]: "n", f };
+      }
+      if (strs) return { [MARK]: "s", s: v.join(SEP), n };
+      // RLE metric arrays from the static ticker files: numbers + nulls + "~N" runs.
+      if (mixed) {
+        const f = new Float64Array(n), k = new Uint8Array(n), x: string[] = [];
+        for (let i = 0; i < n; i++) {
+          const e = v[i];
+          if (typeof e === "number") f[i] = e; else if (e === null) k[i] = 1; else { k[i] = 2; x.push(e); }
+        }
+        return { [MARK]: "m", f, k, x };
+      }
+    }
+    let changed = false;
+    const out = v.map((e) => { const x = encode(e); if (x !== e) changed = true; return x; });
+    return changed ? out : v;
+  }
+  if (v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(v)) out[k] = encode((v as Record<string, unknown>)[k]);
+    return out;
+  }
+  return v;
+}
+
+function decode(v: unknown): unknown {
+  if (Array.isArray(v)) {
+    let changed = false;
+    const out = v.map((e) => { const x = decode(e); if (x !== e) changed = true; return x; });
+    return changed ? out : v;
+  }
+  if (v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) {
+    const o = v as Record<string, any>;
+    const m = o[MARK];
+    if (m === "p") {
+      const f: Float64Array = o.f, n = f.length / 2, out = new Array(n);
+      for (let i = 0; i < n; i++) out[i] = [f[2 * i], f[2 * i + 1]];
+      return out;
+    }
+    if (m === "n") {
+      const f: Float64Array = o.f, z: Uint8Array | undefined = o.z, n = f.length, out = new Array(n);
+      for (let i = 0; i < n; i++) out[i] = z && z[i] ? null : f[i];
+      return out;
+    }
+    if (m === "s") return o.n === 0 ? [] : String(o.s).split(SEP);
+    if (m === "m") {
+      const f: Float64Array = o.f, k: Uint8Array = o.k, x: string[] = o.x, n = f.length, out = new Array(n);
+      let j = 0;
+      for (let i = 0; i < n; i++) out[i] = k[i] === 0 ? f[i] : k[i] === 1 ? null : x[j++];
+      return out;
+    }
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(o)) out[k] = decode(o[k]);
+    return out;
+  }
+  return v;
 }
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
@@ -51,8 +148,9 @@ export async function idbGetFresh(key: string): Promise<unknown | null> {
       const req = tx.objectStore(STORE).get(key);
       req.onsuccess = () => {
         const row = req.result as CacheRow | undefined;
-        if (row && Date.now() - row.savedAt < TTL_MS) resolve(row.payload);
-        else resolve(null);
+        if (row && row.v === FORMAT && Date.now() - row.savedAt < TTL_MS) {
+          try { resolve(decode(row.payload)); } catch { resolve(null); }
+        } else resolve(null);
       };
       req.onerror = () => resolve(null);
     } catch {
@@ -61,16 +159,25 @@ export async function idbGetFresh(key: string): Promise<unknown | null> {
   });
 }
 
+// Writes run in idle time: a cold page load fetches dozens of tickers and each
+// write (encode + clone) used to land in the middle of the user's interaction.
+const whenIdle: (fn: () => void) => void =
+  typeof (globalThis as any).requestIdleCallback === "function"
+    ? (fn) => (globalThis as any).requestIdleCallback(fn, { timeout: 5000 })
+    : (fn) => setTimeout(fn, 200);
+
 /** Fire-and-forget write. Never throws; never blocks the caller. */
 export function idbPut(key: string, payload: unknown): void {
   void openDb().then((db) => {
     if (!db) return;
-    try {
-      const tx = db.transaction(STORE, "readwrite");
-      tx.objectStore(STORE).put({ key, savedAt: Date.now(), payload } as CacheRow);
-    } catch {
-      /* quota / serialization failures are non-fatal */
-    }
+    whenIdle(() => {
+      try {
+        const tx = db.transaction(STORE, "readwrite");
+        tx.objectStore(STORE).put({ key, savedAt: Date.now(), v: FORMAT, payload: encode(payload) } as CacheRow);
+      } catch {
+        /* quota / serialization failures are non-fatal */
+      }
+    });
   });
 }
 

@@ -7,7 +7,7 @@
  * keys.  Both maps persist through the workspace autosave under their own keys.
  */
 
-import { createContext, useContext, useState, useCallback, useEffect, useRef } from "react";
+import { createContext, useContext, useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { INDICATOR_COLORS, INDICATOR_WIDTHS, INDICATOR_LINE_STYLES, type MaLineStyle } from "./chartColors";
 import { useWorkspaceContext } from "./workspaceContext";
 
@@ -98,7 +98,7 @@ export function IndicatorColorsProvider({ children }: { children: React.ReactNod
   const [gradientOverrides, setGradientOverrides] = useState<IndicatorGradientOverrides>({});
   const ws = useWorkspaceContext();
   // Keep a ref to ws to avoid depending on the context object in effects.
-  // ws changes identity every time cacheVersion bumps (i.e. on every pushState),
+  // ws used to change identity on every pushState (cacheVersion was state),
   // so putting ws in a dependency array causes infinite re-render loops.
   const wsRef = useRef(ws);
   wsRef.current = ws;
@@ -161,11 +161,15 @@ export function IndicatorColorsProvider({ children }: { children: React.ReactNod
     wsRef.current.pushState(GRADIENT_WORKSPACE_KEY, gradientOverrides);
   }, [gradientOverrides]);
 
-  const colors = { ...INDICATOR_COLORS, ...overrides } as typeof INDICATOR_COLORS;
-  const widths = { ...INDICATOR_WIDTHS, ...widthOverrides };
-  const styles = { ...INDICATOR_LINE_STYLES, ...styleOverrides };
-  const opacities = { ...opacityOverrides };
-  const gradients = { ...gradientOverrides };
+  // Memoized: these objects are effect deps of every chart host (ChartPane's
+  // series sync + sub-chart creation, Pairs). This provider re-renders on EVERY
+  // workspace pushState (it reads the workspace context), so fresh objects here
+  // tore down and rebuilt every chart on the page after each settings change.
+  const colors = useMemo(() => ({ ...INDICATOR_COLORS, ...overrides }) as typeof INDICATOR_COLORS, [overrides]);
+  const widths = useMemo(() => ({ ...INDICATOR_WIDTHS, ...widthOverrides }), [widthOverrides]);
+  const styles = useMemo(() => ({ ...INDICATOR_LINE_STYLES, ...styleOverrides }), [styleOverrides]);
+  const opacities = useMemo(() => ({ ...opacityOverrides }), [opacityOverrides]);
+  const gradients = useMemo(() => ({ ...gradientOverrides }), [gradientOverrides]);
 
   const setColor = useCallback((key: IndicatorColorKey, color: string) => {
     setOverrides((prev) => ({ ...prev, [key]: color }));
@@ -236,10 +240,13 @@ export function IndicatorColorsProvider({ children }: { children: React.ReactNod
     setGradientOverrides({});
   }, []);
 
+  const value = useMemo(
+    () => ({ colors, widths, styles, opacities, gradients, setColor, setWidth, setStyle, setOpacity, setGradient, resetColor, resetWidth, resetStyle, resetOpacity, resetAll, overrides, widthOverrides, styleOverrides, opacityOverrides, gradientOverrides }),
+    [colors, widths, styles, opacities, gradients, setColor, setWidth, setStyle, setOpacity, setGradient, resetColor, resetWidth, resetStyle, resetOpacity, resetAll, overrides, widthOverrides, styleOverrides, opacityOverrides, gradientOverrides],
+  );
+
   return (
-    <IndicatorColorsContext.Provider
-      value={{ colors, widths, styles, opacities, gradients, setColor, setWidth, setStyle, setOpacity, setGradient, resetColor, resetWidth, resetStyle, resetOpacity, resetAll, overrides, widthOverrides, styleOverrides, opacityOverrides, gradientOverrides }}
-    >
+    <IndicatorColorsContext.Provider value={value}>
       {children}
     </IndicatorColorsContext.Provider>
   );

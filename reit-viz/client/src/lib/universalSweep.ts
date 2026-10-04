@@ -11,6 +11,7 @@
 // series so hit rates are absolute-return based, matching the optimizers'
 // default semantics.
 
+import { createYielder } from "@/lib/yieldMain";
 import { buildBacktestResult, type HorizonRow } from "@/components/EvaluatorPanel";
 import { evaluateForwardStats, type MtfHorizon } from "@/lib/mtfEngine";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
@@ -343,7 +344,7 @@ function resampleBundle(b: SeriesBundle, mode: "weekly" | "monthly"): SeriesBund
 // Evaluation
 // ---------------------------------------------------------------------------
 
-function evaluateBundle(bundle: SeriesBundle, settings: SweepSettings): QualifiedSetup[] {
+async function evaluateBundle(bundle: SeriesBundle, settings: SweepSettings, yieldIfDue: () => Promise<void>): Promise<QualifiedSetup[]> {
   const families = new Set<SignalFamily>(settings.families);
   const ids = new Set(settings.enabledSignalIds);
   const signals = signalsForBundle(bundle, families, ids);
@@ -372,6 +373,9 @@ function evaluateBundle(bundle: SeriesBundle, settings: SweepSettings): Qualifie
   const lastBar = bundle.dates.length - 1;
 
   for (const sig of signals) {
+    // One subject can take seconds with the costly breakout signals on
+    // (walk-forward re-detection) — yield between signals when due.
+    await yieldIfDue();
     for (const preset of sig.paramPresets) {
       for (const dir of sig.directions) {
         let indices: number[];
@@ -506,6 +510,7 @@ export async function runUniversalSweep(opts: {
 
   const all: QualifiedSetup[] = [];
   let done = 0;
+  const yieldIfDue = createYielder(40);
   onProgress({ done, total: subjects.length });
 
   const queue = [...subjects];
@@ -524,7 +529,7 @@ export async function runUniversalSweep(opts: {
       const bundle0 = bundles[i];
       const bundle = bundle0 && settings.barMode && settings.barMode !== "daily" ? resampleBundle(bundle0, settings.barMode) : bundle0;
       if (bundle) {
-        const rows = evaluateBundle(bundle, settings);
+        const rows = await evaluateBundle(bundle, settings, yieldIfDue);
         if (rows.length > 0) {
           all.push(...rows);
           onRows(rows);

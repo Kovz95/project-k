@@ -3169,6 +3169,10 @@ function SeriesPicker({
 // ═══════════════════════════════════════════════════════════════
 // ── MAIN CORRELATION PAGE ──
 // ═══════════════════════════════════════════════════════════════
+// Stable empty indicator set for panes with none: a fresh `{}` per render is a
+// new dep for ChartPane's series-sync effect → every pane re-set all its data
+// on every page render (drags, hover, workspace pushes).
+const NO_INDICATORS: ActiveIndicators = Object.freeze({}) as ActiveIndicators;
 const ROLLING_WINDOWS = [30, 60, 120, 252] as const;
 /** Rolling-window preset label in the active bar frequency's units. */
 function rollingWindowLabel(w: number, freq: string): string {
@@ -3252,8 +3256,12 @@ export default function Correlation() {
     const startW = sidebarWidth;
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
+    // One state update per frame: each update re-renders the whole page.
+    let raf = 0, pendingX = startX;
     const onMove = (ev: PointerEvent) => {
-      setSidebarWidth(Math.max(200, Math.min(520, startW + (ev.clientX - startX))));
+      pendingX = ev.clientX;
+      if (raf) return;
+      raf = requestAnimationFrame(() => { raf = 0; setSidebarWidth(Math.max(200, Math.min(520, startW + (pendingX - startX)))); });
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
@@ -4977,18 +4985,24 @@ function PairwiseView({
     const sumFr = fracs.reduce((s, f) => s + f, 0);
     const MIN = 0.12 * sumFr; // don't let a track collapse below ~12%
 
+    // One state update per frame: each update re-renders every pane.
+    let raf = 0, pendingPos = startPos;
     const onMove = (ev: MouseEvent) => {
-      const cur = isRow ? ev.clientY : ev.clientX;
-      const deltaFr = ((cur - startPos) / total) * sumFr;
-      let a = a0 + deltaFr;
-      let b = b0 - deltaFr;
-      if (a < MIN) { b -= MIN - a; a = MIN; }
-      if (b < MIN) { a -= MIN - b; b = MIN; }
-      setFracs((prev) => {
-        const next = [...prev];
-        next[index] = a;
-        next[index + 1] = b;
-        return next;
+      pendingPos = isRow ? ev.clientY : ev.clientX;
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const deltaFr = ((pendingPos - startPos) / total) * sumFr;
+        let a = a0 + deltaFr;
+        let b = b0 - deltaFr;
+        if (a < MIN) { b -= MIN - a; a = MIN; }
+        if (b < MIN) { a -= MIN - b; b = MIN; }
+        setFracs((prev) => {
+          const next = [...prev];
+          next[index] = a;
+          next[index + 1] = b;
+          return next;
+        });
       });
     };
     const onUp = () => {
@@ -5089,7 +5103,7 @@ function PairwiseView({
             paneId={LWC_PANE_IDS.levels}
             label={`${labelA} vs ${labelB} (Levels)`}
             series={levelsSeries}
-            indicators={indicatorsMap[LWC_PANE_IDS.levels] || {}}
+            indicators={indicatorsMap[LWC_PANE_IDS.levels] || NO_INDICATORS}
             intraday={isIntraday}
             spacerTimes={hourlySpacerTimes}
             timeRange={timeRange}
@@ -5106,7 +5120,7 @@ function PairwiseView({
             paneId={LWC_PANE_IDS.rolling}
             label={`Rolling Correlation (${activeWindowsSorted.join(" / ")} bars)`}
             series={rollingSeries}
-            indicators={indicatorsMap[LWC_PANE_IDS.rolling] || {}}
+            indicators={indicatorsMap[LWC_PANE_IDS.rolling] || NO_INDICATORS}
             intraday={isIntraday}
             spacerTimes={hourlySpacerTimes}
             timeRange={timeRange}
@@ -5123,7 +5137,7 @@ function PairwiseView({
             paneId={LWC_PANE_IDS.rollingBeta}
             label={`Rolling Beta: ${labelA} ~ ${labelB}${s.betaUnit ? ` (${s.betaUnit})` : ""}`}
             series={betaSeries}
-            indicators={indicatorsMap[LWC_PANE_IDS.rollingBeta] || {}}
+            indicators={indicatorsMap[LWC_PANE_IDS.rollingBeta] || NO_INDICATORS}
             intraday={isIntraday}
             spacerTimes={hourlySpacerTimes}
             timeRange={timeRange}

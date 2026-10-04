@@ -264,6 +264,9 @@ function runBacktest(
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
+// Rows rendered at once (a workbook scan yields ~2.8k pairs).
+const ROWS_RENDER_CAP = 500;
+
 export default function PairsScreener() {
   const { filteredTickersList, isFiltered, totalCount, allTickers } = useUniverse();
   const [, navigateTo] = useLocation();
@@ -299,6 +302,13 @@ export default function PairsScreener() {
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const cf = useColumnFilters(PAIR_SCREENER_COLUMNS, { persistKey: "pairs-screener" });
 
+  // Results the workspace snapshot carries: frozen while a run is in progress.
+  // The live array changed every batch, and each change re-serialised (JSON)
+  // every accumulated result — quadratic main-thread work over a scan.
+  const savedResultsRef = useRef<PairResult[]>(allResults);
+  if (!running) savedResultsRef.current = allResults;
+  const resultsForSave = savedResultsRef.current;
+
   const getWorkspaceState = useCallback(() => ({
     model, scope,
     pcFiltersSer: {
@@ -314,8 +324,8 @@ export default function PairsScreener() {
     olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin,
     stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir,
     colFilters: cf.filters,
-    allResults,
-  }), [model, scope, classFilters, classSearch, manualTickers, olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir, cf.filters, allResults]);
+    allResults: resultsForSave,
+  }), [model, scope, classFilters, classSearch, manualTickers, olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir, cf.filters, resultsForSave]);
 
   const restoreWorkspaceState = useCallback((state: any) => {
     if (!state) return;
@@ -392,6 +402,7 @@ export default function PairsScreener() {
 
     setProgress({ current: 0, total: pairs.length });
     const results: PairResult[] = [];
+    let lastPaint = 0;
 
     for (let i = 0; i < pairs.length && !cancelRef.current; i += BATCH_SIZE) {
       const batch = pairs.slice(i, i + BATCH_SIZE);
@@ -459,9 +470,11 @@ export default function PairsScreener() {
       }));
       for (const r of batchResults) if (r) results.push(r);
       setProgress({ current: Math.min(i + batch.length, pairs.length), total: pairs.length });
-      setAllResults([...results]);
+      // Repaint the table at most ~4×/s, not after every batch of 8 pairs.
+      if (performance.now() - lastPaint > 250) { lastPaint = performance.now(); setAllResults([...results]); }
       await new Promise(r => setTimeout(r, 0));
     }
+    setAllResults([...results]);
     setRunning(false);
   }, [tickerList, betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, scope]);
 
@@ -779,7 +792,7 @@ export default function PairsScreener() {
                 <tr><td colSpan={9} className="px-3 py-8 text-center text-muted-foreground">
                   {running ? <span>Scanning… filters will populate once results arrive.</span> : baseResults.length > 0 ? <span>No pairs match the column filters.</span> : <span>No pairs pass the current composite filters. Try loosening p, half-life, or |Z| thresholds.</span>}
                 </td></tr>
-              ) : filteredResults.map(row => {
+              ) : filteredResults.slice(0, ROWS_RENDER_CAP).map(row => {
                 const key = `${row.tickerA}-${row.tickerB}`;
                 const stableFullOk = row.pValue <= pMax;
                 const stableRecentOk = Number.isFinite(row.pValueRecent) && row.pValueRecent <= pMax;
@@ -823,6 +836,9 @@ export default function PairsScreener() {
                   </tr>
                 );
               })}
+              {filteredResults.length > ROWS_RENDER_CAP && (
+                <tr data-testid="pairs-screener-render-cap"><td colSpan={9} className="px-3 py-2 text-center text-[10px] text-muted-foreground">Showing the top {ROWS_RENDER_CAP.toLocaleString()} of {filteredResults.length.toLocaleString()} pairs (current sort) — sort or filter columns to see others.</td></tr>
+              )}
             </tbody>
           </table>
           </>

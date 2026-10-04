@@ -1221,7 +1221,9 @@ export default function LevelsAndTrendlines() {
         resultSkipped.push({ ticker: item.ticker, reason: err?.message || "error" });
       }
       setProgress({ current: i + 1, total: tickerList.length });
-      if (i % 5 === 4) await new Promise((res) => setTimeout(res, 0));
+      // Yield after every ticker: one ticker's detection (more at Max range / pair
+      // combos) is already up to hundreds of ms; batches of 5 stalled for seconds.
+      await new Promise((res) => setTimeout(res, 0));
     }
 
     crossRows.sort((a, b) => {

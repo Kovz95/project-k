@@ -294,15 +294,41 @@ function computeTsZ(panel: MatrixPanel, opts: { window: "rolling" | "expanding";
         }
       }
     } else {
-      const windowSize = Math.max(minBars, opts.rollingBars);
-      const buf: number[] = [];
+      // Sliding-window Welford mean/variance over a ring buffer of the last
+      // `windowSize` finite values — O(1) amortised per bar. (Recomputing
+      // meanStd over the window plus Array.shift() per bar was O(W) per bar:
+      // ~8 s of main-thread work per Run at the default 504-bar window.)
+      // The window is re-summed exactly every `windowSize` inserts to cancel
+      // drift, and a near-zero std falls back to the exact two-pass meanStd so
+      // flat windows behave exactly as before (std 0 → no z-score).
+      const windowSize = Math.max(minBars, Math.floor(opts.rollingBars) || minBars, 1);
+      const ring = new Float64Array(windowSize);
+      let head = 0, n = 0, mean = 0, m2 = 0, sinceResync = 0;
+      const at = (k: number) => ring[(head - n + k + windowSize) % windowSize]; // k-th oldest
+      const exact = () => {
+        let s1 = 0; for (let k = 0; k < n; k++) s1 += at(k);
+        const mu = s1 / n;
+        let s2 = 0; for (let k = 0; k < n; k++) { const e = at(k) - mu; s2 += e * e; }
+        return { mu, s2 };
+      };
       for (let d = 0; d < nDates; d++) {
         const v = row[d];
-        if (buf.length >= minBars) {
-          const { mean, std } = meanStd(buf);
-          if (Number.isFinite(v) && Number.isFinite(std) && std > 0) out[d] = clampZ((v - mean) / std);
+        if (n >= minBars && n >= 2 && Number.isFinite(v)) {
+          let mu = mean, std = Math.sqrt(Math.max(0, m2) / (n - 1));
+          if (!(std > 1e-6 * Math.max(1, Math.abs(mean)))) { const e = exact(); mu = e.mu; std = Math.sqrt(e.s2 / (n - 1)); }
+          if (std > 0) out[d] = clampZ((v - mu) / std);
         }
-        if (Number.isFinite(v)) { buf.push(v); if (buf.length > windowSize) buf.shift(); }
+        if (Number.isFinite(v)) {
+          if (n === windowSize) {
+            const old = ring[head];
+            n--;
+            if (n === 0) { mean = 0; m2 = 0; } else { const dOld = old - mean; mean -= dOld / n; m2 -= dOld * (old - mean); }
+          }
+          ring[head] = v; head = (head + 1) % windowSize;
+          n++;
+          const dNew = v - mean; mean += dNew / n; m2 += dNew * (v - mean);
+          if (++sinceResync >= windowSize) { sinceResync = 0; const e = exact(); mean = e.mu; m2 = e.s2; }
+        }
       }
     }
   }
@@ -492,7 +518,9 @@ function runBacktest(compositePanel: MatrixPanel, pricePanel: MatrixPanel, opts:
   const rebalDates = new Set<string>();
   let nObs = 0;
 
-  for (let d = 0; d < nDates; d += rebalanceBars) {
+  // A typed/saved 0 or negative step would never advance (infinite loop → tab freeze).
+  const step = Number.isFinite(rebalanceBars) && rebalanceBars >= 1 ? Math.floor(rebalanceBars) : 21;
+  for (let d = 0; d < nDates; d += step) {
     const scores = new Float64Array(nTickers);
     for (let t = 0; t < nTickers; t++) scores[t] = NaN;
     for (let t = 0; t < nTickers; t++) scores[t] = compositePanel.matrix[t][d];
@@ -969,7 +997,7 @@ export default function RelativeStrength() {
       if (typeof saved.singleTicker === "string") setSingleTicker(saved.singleTicker);
       if (typeof saved.doBacktest === "boolean") setDoBacktest(saved.doBacktest);
       if (typeof saved.hitThreshold === "string") setHitThreshold(saved.hitThreshold);
-      if (typeof saved.rebalanceBars === "number") setRebalanceBars(saved.rebalanceBars);
+      if (typeof saved.rebalanceBars === "number" && saved.rebalanceBars >= 1) setRebalanceBars(saved.rebalanceBars);
       if (typeof saved.nBuckets === "number") setNBuckets(saved.nBuckets);
     }
   );
@@ -1238,7 +1266,7 @@ export default function RelativeStrength() {
               </div>
               <div className="flex items-center gap-1">
                 <span>Rebalance (bars):</span>
-                <Input type="number" min="5" value={rebalanceBars} onChange={e => setRebalanceBars(parseInt(e.target.value, 10) || 21)} className="w-16 h-6 text-xs" />
+                <Input type="number" min="5" value={rebalanceBars} onChange={e => setRebalanceBars(Math.max(1, parseInt(e.target.value, 10) || 21))} className="w-16 h-6 text-xs" />
               </div>
               <div className="flex items-center gap-1">
                 <span>Hit threshold %:</span>

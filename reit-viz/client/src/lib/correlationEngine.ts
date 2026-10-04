@@ -121,6 +121,9 @@ function rankArray(arr: number[]): number[] {
   let i = 0;
   while (i < indexed.length) {
     let j = i;
+    // Always advance at least one: NaN !== NaN, so a NaN value would otherwise
+    // never match itself and the outer loop would spin forever (tab freeze).
+    j++;
     while (j < indexed.length && indexed[j].v === indexed[i].v) j++;
     const avgRank = (i + j - 1) / 2 + 1; // 1-based average rank for ties
     for (let k = i; k < j; k++) ranks[indexed[k].i] = avgRank;

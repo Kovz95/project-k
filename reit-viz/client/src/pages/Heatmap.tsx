@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useDeferredValue } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -283,6 +283,9 @@ export default function Heatmap() {
   const [minZ, setMinZ] = useState(0);
   // As-of scrubber: replay the grid N trading days back (0 = today).
   const [asOfOffset, setAsOfOffset] = useState(0);
+  // The pair-matrix memos below join every pair's full history: feed them a
+  // deferred copy so dragging the As-of slider doesn't recompute per input event.
+  const matrixAsOf = useDeferredValue(asOfOffset);
   // Hide cross-calendar (mixed-market) pairs from the dislocations panel.
   const [hideXcal, setHideXcal] = useState(false);
   const [classFilters, setClassFilters] = useState<ClassFilters>(emptyClassFilters);
@@ -667,7 +670,7 @@ export default function Heatmap() {
             }
           }
         }
-        const asOfRatios = asOfOffset > 0 ? ratios.slice(0, Math.max(0, ratios.length - asOfOffset)) : ratios;
+        const asOfRatios = matrixAsOf > 0 ? ratios.slice(0, Math.max(0, ratios.length - matrixAsOf)) : ratios;
         const windowed = trailingDays > 0 ? asOfRatios.slice(-trailingDays) : asOfRatios;
         if (windowed.length < 20) {
           return {
@@ -712,7 +715,7 @@ export default function Heatmap() {
       .filter(e => { const k = [e.a, e.b].sort().join("/"); if (seen.has(k)) return false; seen.add(k); return true; })
       .slice(0, 40);
     return { tickers, rows, top };
-  }, [closeSeriesMap, matrixTickers, trailingDays, displayMode, asOfOffset]);
+  }, [closeSeriesMap, matrixTickers, trailingDays, displayMode, matrixAsOf]);
 
   // ── Pair Matrix detail: full joined ratio series + rolling z matching the
   // cell methodology EXACTLY (raw ratio, window = trailingDays INCLUDING the
@@ -736,7 +739,7 @@ export default function Heatmap() {
         if (Number.isFinite(r)) { times.push(sa.times[i]); ratios.push(r); }
       }
     }
-    const n = asOfOffset > 0 ? Math.max(0, ratios.length - asOfOffset) : ratios.length;
+    const n = matrixAsOf > 0 ? Math.max(0, ratios.length - matrixAsOf) : ratios.length;
     const t = times.slice(0, n);
     const r = ratios.slice(0, n);
     if (r.length < 20) return { a, b, ratioSeries: [], zSeries: [], lastZ: null as number | null, current: null as number | null };
@@ -762,7 +765,7 @@ export default function Heatmap() {
       if (zSeries[i].value != null) { lastZ = zSeries[i].value; break; }
     }
     return { a, b, ratioSeries, zSeries, lastZ, current: r[r.length - 1] };
-  }, [matrixPair, closeSeriesMap, trailingDays, asOfOffset]);
+  }, [matrixPair, closeSeriesMap, trailingDays, matrixAsOf]);
 
   const toggleSort = useCallback((key: string) => {
     if (sortCol === key) {

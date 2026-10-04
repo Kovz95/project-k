@@ -257,6 +257,7 @@ function expandingMeanStdBands(
 // (prices, z-score, percentile, correlation, OLS scatter, residence, signal
 // analyzer, …) stays available via the "Visible Charts" picker.
 const DEFAULT_VISIBLE_CHARTS = new Set(["ratio"]);
+const NO_POINTS: DataPoint[] = [];
 
 // All chart definitions with labels for the picker
 const CHART_DEFS: { id: string; label: string; group: string }[] = [
@@ -3366,7 +3367,9 @@ function ExtraOlsZChart({
       getPairsData(tickerA, tickerB, row.metricA, row.metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow),
     enabled: !!tickerA && !!tickerB,
   });
-  const olsResidZ = data?.olsResidZ || [];
+  // Stable empty fallback: a fresh [] while the query has no data re-ran the
+  // bands memo every render → new refBands → MiniChart rebuilt its chart.
+  const olsResidZ = data?.olsResidZ ?? NO_POINTS;
 
   const bands = useMemo(() => {
     if (bandsMode === "expanding") {
@@ -3566,12 +3569,10 @@ export default function Pairs() {
   const chartScrollRef = useRef<HTMLDivElement>(null);
 
   // ── Crosshair value aggregation ──
-  const [pairsCrosshairData, setPairsCrosshairData] = useState<{
-    time: string;
-    values: Record<string, number>;
-  } | null>(null);
+  // Latest crosshair values per chart. Kept in a ref only: an aggregated copy
+  // used to be set into state once per animation frame while hovering, which
+  // re-rendered this whole page every frame — and nothing ever read it.
   const pairsCrosshairValuesRef = useRef<Map<string, { time: string; values: Record<string, number> }>>(new Map());
-  const pairsCrosshairFlushRef = useRef<ReturnType<typeof requestAnimationFrame> | null>(null);
 
   const handlePairsCrosshairMove = useCallback((chartId: string, data: { time: string; values: Record<string, number> } | null) => {
     if (data) {
@@ -3579,23 +3580,6 @@ export default function Pairs() {
     } else {
       pairsCrosshairValuesRef.current.delete(chartId);
     }
-    if (pairsCrosshairFlushRef.current) cancelAnimationFrame(pairsCrosshairFlushRef.current);
-    pairsCrosshairFlushRef.current = requestAnimationFrame(() => {
-      const entries = Array.from(pairsCrosshairValuesRef.current.values());
-      if (entries.length === 0) {
-        setPairsCrosshairData(null);
-        return;
-      }
-      const merged: Record<string, number> = {};
-      let latestTime = entries[0].time;
-      for (const entry of entries) {
-        if (entry.time >= latestTime) latestTime = entry.time;
-        for (const [k, v] of Object.entries(entry.values)) {
-          merged[k] = v;
-        }
-      }
-      setPairsCrosshairData({ time: latestTime, values: merged });
-    });
   }, []);
 
   // ── Sync infrastructure ──

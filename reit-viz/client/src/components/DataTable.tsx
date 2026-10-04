@@ -30,7 +30,9 @@ export default function DataTable({ plottedSeries, crosshairTime, frequency, pan
   const scrollRef = useRef<HTMLDivElement>(null);
   const highlightRowRef = useRef<HTMLTableRowElement>(null);
 
-  const visibleSeries = plottedSeries.filter((s) => s.visible);
+  // Memoized: tableData below depends on it, and this table re-renders on every
+  // crosshair date change — a fresh array rebuilt the whole date table per hover.
+  const visibleSeries = useMemo(() => plottedSeries.filter((s) => s.visible), [plottedSeries]);
 
   // Rows follow the DISPLAYED bars: chart weekly/monthly collapses every
   // series; a coarser per-series or per-pane freq collapses that column.

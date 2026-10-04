@@ -27,7 +27,7 @@ let _autoloadAttempted = false;
 let _autosaveId: number | null = null;
 
 export default function AutoSaveManager() {
-  const { serializeAll, restoreAll, cacheVersion } = useWorkspaceContext();
+  const { serializeAll, restoreAll, getCacheVersion } = useWorkspaceContext();
   const universe = useUniverse();
   const { serializeFundamental, restoreFundamental } = useUpload();
 
@@ -36,8 +36,6 @@ export default function AutoSaveManager() {
   // Refs for the interval-based save — read inside callback, no effect deps needed
   const lastSavedVersionRef = useRef(-1);
   const savingRef = useRef(false);
-  const cacheVersionRef = useRef(cacheVersion);
-  cacheVersionRef.current = cacheVersion;
   const lastFundCountRef = useRef(-1);
   const serializeFundRef = useRef(serializeFundamental);
   serializeFundRef.current = serializeFundamental;
@@ -116,7 +114,7 @@ export default function AutoSaveManager() {
 
     const intervalId = setInterval(async () => {
       if (savingRef.current) return;
-      const currentVersion = cacheVersionRef.current;
+      const currentVersion = getCacheVersion();
       const currentFundCount = serializeFundRef.current().length;
       const fundChanged = currentFundCount !== lastFundCountRef.current;
       if (currentVersion === lastSavedVersionRef.current && !fundChanged) return;

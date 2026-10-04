@@ -118,21 +118,19 @@ export function toRollingPercentile(data: DataPoint[], window: number): DataPoin
   const result: DataPoint[] = [];
   const values = data.map(d => d.value);
 
+  // Percentile rank only needs a COUNT of window values ≤ the current one: one
+  // pass, no allocation. (slice + copy + sort per bar was ~1.3 s per series at
+  // a 5Y window, and the transform runs for every series in the pane.)
   for (let i = 0; i < data.length; i++) {
     const start = Math.max(0, i - window + 1);
-    const slice = values.slice(start, i + 1);
-    const n = slice.length;
+    const n = i + 1 - start;
     if (n < 2) {
       result.push({ time: data[i].time, value: 50 });
       continue;
     }
-    const sorted = slice.slice().sort((a, b) => a - b);
     const val = values[i];
     let countLE = 0;
-    for (let j = 0; j < sorted.length; j++) {
-      if (sorted[j] <= val) countLE++;
-      else break;
-    }
+    for (let j = start; j <= i; j++) if (values[j] <= val) countLE++;
     const pct = ((countLE - 1) / (n - 1)) * 100;
     result.push({ time: data[i].time, value: Math.round(pct * 100) / 100 });
   }
