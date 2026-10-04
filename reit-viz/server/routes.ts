@@ -36,6 +36,47 @@ function getDates(): string[] {
   return datesCache!;
 }
 
+// ── Full-universe ticker scans ──────────────────────────────────────────────
+// batch-metrics / batch-trailing-multi read and parse every multi-MB ticker
+// file (~10 s each on prod). Run synchronously they froze the whole server, so
+// every other request — workspace menu/load, page data — waited behind them.
+// They now yield to the event loop between files, cache their result per
+// request until any ticker file changes, and share one scan between identical
+// concurrent requests.
+const yieldToLoop = () => new Promise<void>((r) => setImmediate(r));
+
+function tickerDataSignature(tickerDir: string, files: string[]): string {
+  let max = 0;
+  for (const f of files) {
+    try { const m = fs.statSync(path.join(tickerDir, f)).mtimeMs; if (m > max) max = m; } catch { /* vanished */ }
+  }
+  let datesM = 0;
+  try { datesM = fs.statSync(path.join(DATA_DIR, "dates.json")).mtimeMs; } catch { /* none */ }
+  return `${files.length}:${max}:${datesM}`;
+}
+
+const SCAN_CACHE_MAX = 24;
+const scanCache = new Map<string, { sig: string; value: unknown }>();
+const scanInflight = new Map<string, Promise<unknown>>();
+
+async function cachedScan<T>(key: string, sig: string, compute: () => Promise<T>): Promise<T> {
+  const hit = scanCache.get(key);
+  if (hit && hit.sig === sig) {
+    scanCache.delete(key); scanCache.set(key, hit); // LRU touch
+    return hit.value as T;
+  }
+  const flightKey = `${key}|${sig}`;
+  const running = scanInflight.get(flightKey);
+  if (running) return running as Promise<T>;
+  const p = compute().then((value) => {
+    scanCache.set(key, { sig, value });
+    while (scanCache.size > SCAN_CACHE_MAX) scanCache.delete(scanCache.keys().next().value!);
+    return value;
+  }).finally(() => scanInflight.delete(flightKey));
+  scanInflight.set(flightKey, p);
+  return p;
+}
+
 // tickers.json upsert for an uploaded ticker that already exists. Workbooks
 // without a Tickerlist (e.g. Bloomberg BQL sheets) carry no classification —
 // the parser fills "" / "Other" / the bare symbol — so a field that says
@@ -239,7 +280,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // Instead of loading full ticker files client-side, extract just the needed values server-side.
   // POST body: { metrics: ["P/FFO FY2", "Dividend Yield"], dateIdx: 4096, avgDays?: 5 }
   // Returns: { data: { ADC: { "P/FFO FY2": 15.2, "Dividend Yield": 4.5 }, ... } }
-  app.post("/api/batch-metrics", (req, res) => {
+  app.post("/api/batch-metrics", async (req, res) => {
     try {
       const { metrics, dateIdx, avgDays } = req.body as {
         metrics: string[];
@@ -264,90 +305,95 @@ export async function registerRoutes(server: Server, app: Express) {
       };
 
       const files = fs.readdirSync(tickerDir).filter(f => f.endsWith(".json"));
-      const result: Record<string, Record<string, number | null>> = {};
+      const cacheKey = "batch-metrics:" + JSON.stringify({ metrics, dateIdx, avgDays });
+      const payload = await cachedScan(cacheKey, tickerDataSignature(tickerDir, files), async () => {
+        const result: Record<string, Record<string, number | null>> = {};
 
-      const avg = avgDays && avgDays > 1 ? avgDays : 0;
+        const avg = avgDays && avgDays > 1 ? avgDays : 0;
 
-      for (const file of files) {
-        const ticker = file.replace(".json", "");
-        try {
-          const rawData = readJSON(path.join(tickerDir, file));
-          const tickerValues: Record<string, number | null> = {};
+        for (const file of files) {
+          await yieldToLoop();
+          const ticker = file.replace(".json", "");
+          try {
+            const rawData = readJSON(path.join(tickerDir, file));
+            const tickerValues: Record<string, number | null> = {};
 
-          for (const metric of metrics) {
-            // Handle computed SI delta metrics
-            if (SI_DELTA_DEFS[metric] !== undefined) {
-              const siEncoded = rawData["Short Interest%"] as (number | string)[] | undefined;
-              if (!siEncoded) { tickerValues[metric] = null; continue; }
-              const siMap = decodeMetricToMap(siEncoded);
-              // Find value at dateIdx and at dateIdx - lookback
-              const lookback = SI_DELTA_DEFS[metric];
-              const currentVal = getValueAtDateIdx(siMap, dateIdx);
-              // For the past value, walk backward through the sorted indices
-              const sortedIdxs = [...siMap.keys()].sort((a, b) => a - b);
-              // Find the value lookback trading days ago (counting actual data points)
-              let pastVal: number | null = null;
-              const currentDataIdx = sortedIdxs.findIndex(i => i >= dateIdx);
-              const targetDataIdx = (currentDataIdx >= 0 ? currentDataIdx : sortedIdxs.length) - lookback;
-              if (targetDataIdx >= 0 && targetDataIdx < sortedIdxs.length) {
-                pastVal = siMap.get(sortedIdxs[targetDataIdx]) ?? null;
-              }
-              if (currentVal !== null && pastVal !== null) {
-                tickerValues[metric] = currentVal - pastVal; // Already in percentage points
-              } else {
-                tickerValues[metric] = null;
-              }
-              continue;
-            }
-
-            const encoded = rawData[metric] as (number | string)[] | undefined;
-            if (!encoded) {
-              tickerValues[metric] = null;
-              continue;
-            }
-
-            if (avg > 0) {
-              // Average over [dateIdx - avgDays + 1, dateIdx]
-              const decoded = decodeMetricToMap(encoded);
-              let sum = 0, count = 0;
-              for (let i = dateIdx - avg + 1; i <= dateIdx; i++) {
-                const v = decoded.get(i);
-                if (v !== undefined && v !== null) {
-                  sum += v;
-                  count++;
+            for (const metric of metrics) {
+              // Handle computed SI delta metrics
+              if (SI_DELTA_DEFS[metric] !== undefined) {
+                const siEncoded = rawData["Short Interest%"] as (number | string)[] | undefined;
+                if (!siEncoded) { tickerValues[metric] = null; continue; }
+                const siMap = decodeMetricToMap(siEncoded);
+                // Find value at dateIdx and at dateIdx - lookback
+                const lookback = SI_DELTA_DEFS[metric];
+                const currentVal = getValueAtDateIdx(siMap, dateIdx);
+                // For the past value, walk backward through the sorted indices
+                const sortedIdxs = [...siMap.keys()].sort((a, b) => a - b);
+                // Find the value lookback trading days ago (counting actual data points)
+                let pastVal: number | null = null;
+                const currentDataIdx = sortedIdxs.findIndex(i => i >= dateIdx);
+                const targetDataIdx = (currentDataIdx >= 0 ? currentDataIdx : sortedIdxs.length) - lookback;
+                if (targetDataIdx >= 0 && targetDataIdx < sortedIdxs.length) {
+                  pastVal = siMap.get(sortedIdxs[targetDataIdx]) ?? null;
                 }
-              }
-              tickerValues[metric] = count > 0 ? sum / count : null;
-            } else {
-              // Single value at or before dateIdx — RLE scan keeping last seen value
-              let idx = 0;
-              let lastValue: number | null = null;
-              for (const item of encoded) {
-                if (typeof item === "string" && item.startsWith("~")) {
-                  const skip = parseInt(item.slice(1));
-                  if (idx + skip > dateIdx) break; // past our target, lastValue holds answer
-                  idx += skip;
+                if (currentVal !== null && pastVal !== null) {
+                  tickerValues[metric] = currentVal - pastVal; // Already in percentage points
                 } else {
-                  if (idx <= dateIdx) lastValue = item as number;
-                  if (idx >= dateIdx) break; // found exact or past target
-                  idx++;
+                  tickerValues[metric] = null;
                 }
+                continue;
               }
-              tickerValues[metric] = lastValue;
+
+              const encoded = rawData[metric] as (number | string)[] | undefined;
+              if (!encoded) {
+                tickerValues[metric] = null;
+                continue;
+              }
+
+              if (avg > 0) {
+                // Average over [dateIdx - avgDays + 1, dateIdx]
+                const decoded = decodeMetricToMap(encoded);
+                let sum = 0, count = 0;
+                for (let i = dateIdx - avg + 1; i <= dateIdx; i++) {
+                  const v = decoded.get(i);
+                  if (v !== undefined && v !== null) {
+                    sum += v;
+                    count++;
+                  }
+                }
+                tickerValues[metric] = count > 0 ? sum / count : null;
+              } else {
+                // Single value at or before dateIdx — RLE scan keeping last seen value
+                let idx = 0;
+                let lastValue: number | null = null;
+                for (const item of encoded) {
+                  if (typeof item === "string" && item.startsWith("~")) {
+                    const skip = parseInt(item.slice(1));
+                    if (idx + skip > dateIdx) break; // past our target, lastValue holds answer
+                    idx += skip;
+                  } else {
+                    if (idx <= dateIdx) lastValue = item as number;
+                    if (idx >= dateIdx) break; // found exact or past target
+                    idx++;
+                  }
+                }
+                tickerValues[metric] = lastValue;
+              }
             }
-          }
 
-          // Only include tickers that have at least one non-null value
-          const hasValue = Object.values(tickerValues).some(v => v !== null);
-          if (hasValue) {
-            result[ticker] = tickerValues;
+            // Only include tickers that have at least one non-null value
+            const hasValue = Object.values(tickerValues).some(v => v !== null);
+            if (hasValue) {
+              result[ticker] = tickerValues;
+            }
+          } catch {
+            // Skip tickers with bad data
           }
-        } catch {
-          // Skip tickers with bad data
         }
-      }
 
-      res.json({ data: result });
+        return { data: result };
+      });
+      res.json(payload);
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -473,7 +519,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // ── Batch trailing for MULTIPLE metrics at once ──
   // POST body: { metrics: ["P/FFO FY2", "Dividend Yield", ...], trailingDays: 250 }
   // Returns: { data: { "P/FFO FY2": { ADC: { current, values }, ... }, ... } }
-  app.post("/api/batch-trailing-multi", (req, res) => {
+  app.post("/api/batch-trailing-multi", async (req, res) => {
     try {
       const { metrics, trailingDays = 1260 } = req.body as {
         metrics: string[];
@@ -490,35 +536,40 @@ export async function registerRoutes(server: Server, app: Express) {
       // metricMultiplier-scaled snapshot, so scaling must match metricDisplayMult.
 
       const files = fs.readdirSync(tickerDir).filter(f => f.endsWith(".json"));
-      // Result shape: { metricName: { ticker: { current, values } } }
-      const result: Record<string, Record<string, { current: number | null; values: number[] }>> = {};
-      for (const m of metrics) result[m] = {};
+      const cacheKey = "batch-trailing-multi:" + JSON.stringify({ metrics, trailingDays });
+      const payload = await cachedScan(cacheKey, tickerDataSignature(tickerDir, files), async () => {
+        // Result shape: { metricName: { ticker: { current, values } } }
+        const result: Record<string, Record<string, { current: number | null; values: number[] }>> = {};
+        for (const m of metrics) result[m] = {};
 
-      for (const file of files) {
-        const ticker = file.replace(".json", "");
-        try {
-          const rawData = readJSON(path.join(tickerDir, file));
-          for (const metric of metrics) {
-            const encoded = rawData[metric];
-            if (!encoded) continue;
-            const mult = metricDisplayMult(metric);
-            const decoded = decodeMetricToMap(encoded);
-            const pairs: [number, number][] = [];
-            for (const [idx, val] of decoded.entries()) {
-              pairs.push([idx, val]);
+        for (const file of files) {
+          await yieldToLoop();
+          const ticker = file.replace(".json", "");
+          try {
+            const rawData = readJSON(path.join(tickerDir, file));
+            for (const metric of metrics) {
+              const encoded = rawData[metric];
+              if (!encoded) continue;
+              const mult = metricDisplayMult(metric);
+              const decoded = decodeMetricToMap(encoded);
+              const pairs: [number, number][] = [];
+              for (const [idx, val] of decoded.entries()) {
+                pairs.push([idx, val]);
+              }
+              pairs.sort((a, b) => a[0] - b[0]);
+              const lastN = pairs.slice(-trailingDays);
+              if (lastN.length === 0) continue;
+              result[metric][ticker] = {
+                current: lastN[lastN.length - 1][1] * mult,
+                values: lastN.map(p => p[1] * mult),
+              };
             }
-            pairs.sort((a, b) => a[0] - b[0]);
-            const lastN = pairs.slice(-trailingDays);
-            if (lastN.length === 0) continue;
-            result[metric][ticker] = {
-              current: lastN[lastN.length - 1][1] * mult,
-              values: lastN.map(p => p[1] * mult),
-            };
-          }
-        } catch { /* skip */ }
-      }
+          } catch { /* skip */ }
+        }
 
-      res.json({ data: result });
+        return { data: result };
+      });
+      res.json(payload);
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }

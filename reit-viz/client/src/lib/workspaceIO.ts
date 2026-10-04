@@ -79,6 +79,10 @@ export function requestWorkspaceLoad(load: PendingLoad): void {
   // Only an imported state (no server id) can fail every attempt; the caller
   // shows this message.
   if (!parked) throw new Error("This workspace is too large to load in one step.");
+  // Cancel the page's in-flight requests first: prod serves HTTP/1.1 (6
+  // connections per host) and a page's slow data requests held them all, so
+  // the reload's own document request waited ~6 s for a free connection.
+  try { window.stop(); } catch { /* ignore */ }
   window.location.reload();
 }
 
