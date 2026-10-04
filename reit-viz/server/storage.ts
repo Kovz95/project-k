@@ -133,7 +133,7 @@ sqlite.exec(`
 `);
 
 export interface IStorage {
-  listWorkspaces(): Workspace[];
+  listWorkspaces(): Omit<Workspace, "state">[];
   getWorkspace(id: number): Workspace | undefined;
   createWorkspace(ws: InsertWorkspace): Workspace;
   updateWorkspace(id: number, ws: Partial<InsertWorkspace>): Workspace | undefined;
@@ -174,8 +174,13 @@ export interface IStorage {
 }
 
 export class DatabaseStorage implements IStorage {
-  listWorkspaces(): Workspace[] {
-    return db.select().from(workspaces).orderBy(desc(workspaces.updatedAt)).all();
+  listWorkspaces(): Omit<Workspace, "state">[] {
+    // Metadata only: state blobs run to several MB per row (old autosaves), and
+    // reading them for a listing blocked the event loop on every menu open.
+    return db.select({
+      id: workspaces.id, name: workspaces.name, folder: workspaces.folder,
+      createdAt: workspaces.createdAt, updatedAt: workspaces.updatedAt,
+    }).from(workspaces).orderBy(desc(workspaces.updatedAt)).all();
   }
 
   getWorkspace(id: number): Workspace | undefined {

@@ -21,7 +21,7 @@ import { apiRequest, API_BASE } from "@/lib/queryClient";
 import { toast } from "@/hooks/use-toast";
 import {
   WORKSPACE_VERSION, normalizeWorkspaceState, slimTabs, takePendingWorkspaceLoad,
-  setWallsOffer, wallsDiffer,
+  setWallsOffer, wallsDiffer, setCachedWorkspaceList, type WorkspaceListItem,
 } from "@/lib/workspaceIO";
 import { loadWalls } from "@/lib/walls";
 
@@ -49,7 +49,8 @@ const SIZE_WARN_BYTES = 5_000_000;
 // showed (and edits made meanwhile were overwritten) until it arrived.
 async function fetchBootState() {
   const res = await apiRequest("GET", "/api/workspaces");
-  const workspaces: { id: number; name: string }[] = await res.json();
+  const workspaces: WorkspaceListItem[] = await res.json();
+  setCachedWorkspaceList(workspaces); // the Workspace menu opens instantly from this
   // The list is newest-first; older duplicate rows (two tabs once created one
   // each) are ignored.
   const autosave = workspaces.find((w) => w.name === "__autosave__");

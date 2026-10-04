@@ -39,7 +39,7 @@ import { useWorkspaceContext } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
 import { useUpload } from "@/lib/uploadContext";
 import { loadWalls } from "@/lib/walls";
-import { WORKSPACE_VERSION, normalizeWorkspaceState, requestWorkspaceLoad, slimTabs } from "@/lib/workspaceIO";
+import { WORKSPACE_VERSION, normalizeWorkspaceState, requestWorkspaceLoad, slimTabs, getCachedWorkspaceList, setCachedWorkspaceList } from "@/lib/workspaceIO";
 
 /** True when running on the deployed static site (POST/PUT/DELETE blocked). */
 const isDeployed = API_BASE !== "";
@@ -126,7 +126,9 @@ export default function WorkspaceManager({
     restoreAll(st.tabs);
   };
   const [open, setOpen] = useState(false);
-  const [workspaces, setWorkspaces] = useState<WorkspaceMeta[]>([]);
+  const [workspaces, setWorkspaces] = useState<WorkspaceMeta[]>(
+    () => (getCachedWorkspaceList() ?? []).filter((w) => w.name !== "__autosave__"),
+  );
   const [newName, setNewName] = useState("");
   const [selectedFolder, setSelectedFolder] = useState("");
   const [loading, setLoading] = useState(false);
@@ -161,6 +163,7 @@ export default function WorkspaceManager({
     }
     try {
       const data = await (await apiRequest("GET", "/api/workspaces")).json();
+      setCachedWorkspaceList(data);
       setWorkspaces(data.filter((w: WorkspaceMeta) => w.name !== "__autosave__"));
     } catch {
       // ignore
@@ -254,13 +257,21 @@ export default function WorkspaceManager({
         toast({ title: "Workspace loaded", description: `"${ws.name}" restored` });
       } else {
         onSetActiveWorkspaceId(ws.id);
-        // Fetch now, while the app is idle: the state is handed over the reload.
-        const data = await (await apiRequest("GET", `/api/workspaces/${ws.id}`)).json();
-        const state = typeof data.state === "string" ? JSON.parse(data.state) : data.state;
+        const fetchState = async () => {
+          const data = await (await apiRequest("GET", `/api/workspaces/${ws.id}`)).json();
+          return typeof data.state === "string" ? JSON.parse(data.state) : data.state;
+        };
         if (onLoadProp) {
-          onLoad(state);
+          onLoad(await fetchState());
           toast({ title: "Workspace loaded", description: `"${ws.name}" restored` });
         } else {
+          // Hand the state over the reload when it arrives quickly. If the
+          // connections are busy with a page's data requests, reload with just
+          // the id: the reload cancels those, and the boot fetch goes first.
+          const state = await Promise.race([
+            fetchState().catch(() => null),
+            new Promise<null>((r) => setTimeout(() => r(null), 1000)),
+          ]);
           onLoad(state, { id: ws.id, name: ws.name }); // reloads into the workspace
         }
       }

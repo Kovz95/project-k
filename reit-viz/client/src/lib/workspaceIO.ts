@@ -50,6 +50,16 @@ export function normalizeWorkspaceState(raw: any): WorkspaceState | null {
   };
 }
 
+// ── workspace list cache ───────────────────────────────────────────────────
+// Prod serves HTTP/1.1 (6 connections per host): opening the menu while a page
+// is loading queued the list GET behind its data requests for ~7 s. The menu
+// shows this cached copy at once (warmed by the boot fetch) and refreshes it.
+
+export interface WorkspaceListItem { id: number; name: string; folder: string | null; createdAt: string; updatedAt: string }
+let listCache: WorkspaceListItem[] | null = null;
+export function getCachedWorkspaceList(): WorkspaceListItem[] | null { return listCache; }
+export function setCachedWorkspaceList(list: WorkspaceListItem[]): void { listCache = list; }
+
 // ── pending load (survives the reload) ─────────────────────────────────────
 
 export type PendingLoad = { id?: number; name?: string; state?: any };

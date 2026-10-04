@@ -2854,7 +2854,7 @@ export async function registerRoutes(server: Server, app: Express) {
   app.get("/api/workspaces", (_req, res) => {
     try {
       const all = storage.listWorkspaces();
-      // Strip state blob to keep listing lightweight
+      // listWorkspaces() never reads the state blobs
       res.json(all.map(w => ({ id: w.id, name: w.name, folder: w.folder ?? null, createdAt: w.createdAt, updatedAt: w.updatedAt })));
     } catch (e: any) {
       res.status(500).json({ error: e.message });
