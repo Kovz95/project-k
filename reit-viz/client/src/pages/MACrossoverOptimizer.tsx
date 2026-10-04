@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/MACrossoverOptimizer-BDlYyAhI.js
 
+import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { usePersistedState } from "@/lib/persistedState";
@@ -1592,9 +1593,8 @@ export default function MACrossoverOptimizer() {
       if (s.indicatorSource === "price" || s.indicatorSource === "roc" || s.indicatorSource === "rsi" || s.indicatorSource === "momentum") setIndicatorSource(s.indicatorSource);
       if (typeof s.indicatorSourcePeriod === "number" && s.indicatorSourcePeriod >= 1) setIndicatorSourcePeriod(s.indicatorSourcePeriod);
       if (s.inputSelection && typeof s.inputSelection === "object") {
-        const sel = s.inputSelection;
-        if (sel.kind === "close") setInputSelection({ kind: "close" } as InputSelection);
-        else if (sel.kind === "workbook" && typeof sel.metric === "string") setInputSelection({ kind: "workbook", metric: sel.metric } as InputSelection);
+        const sel = parseInputSelection(s.inputSelection); // all current + legacy shapes
+        if (sel) setInputSelection(sel);
       }
       if (s.colFilters !== undefined) cf.setAll(s.colFilters);
       if (s.colFiltersScreen !== undefined) cfScreen.setAll(s.colFiltersScreen);

@@ -10,6 +10,7 @@ import { LayoutGrid, Maximize2, Settings2, X, ExternalLink } from "lucide-react"
 import { useWalls, useWallTickers, wallPageTickers, wallPageUrl, effectiveTileTemplate, DEFAULT_WALL_METRIC, type Wall } from "@/lib/walls";
 import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
 import { isKiosk } from "@/lib/kiosk";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { onWall, postWall } from "@/lib/wallChannel";
 import type { TimeValue } from "@/lib/dataService";
 
@@ -75,6 +76,16 @@ export default function WallOverview() {
   useEffect(() => { try { localStorage.setItem(LS_LOOKBACK, lookback); } catch {} }, [lookback]);
   useEffect(() => { try { localStorage.setItem(LS_COLS, colsPref); } catch {} }, [colsPref]);
   const bars = LOOKBACKS.find((l) => l.key === lookback)?.bars ?? 252;
+
+  // ── Workspace save/restore: overview UI settings only. The wall itself comes
+  // from the route (wall id) and its definition lives in server prefs. ──
+  const serializeWallOverview = useCallback(() => ({ lookback, colsPref }), [lookback, colsPref]);
+  const restoreWallOverview = useCallback((state: any) => {
+    if (!state) return;
+    if (typeof state.lookback === "string" && LOOKBACKS.some((l) => l.key === state.lookback)) setLookback(state.lookback);
+    if (typeof state.colsPref === "string" && (state.colsPref === "auto" || /^\d+$/.test(state.colsPref))) setColsPref(state.colsPref);
+  }, []);
+  useWorkspaceTab("wall-overview", serializeWallOverview, restoreWallOverview);
 
   // ── data ──
   const [series, setSeries] = useState<Record<string, TimeValue[] | null>>({});

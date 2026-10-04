@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/RatesForward-CrzUd_CP.js on 2026-06-11
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import {
   createChart,
   ColorType,
@@ -276,6 +277,25 @@ export default function RatesForward() {
   const [indicatorsMap, setIndicatorsMap] = useState<Record<string, ActiveIndicators>>({});
   const [showIndicators, setShowIndicators] = useState(false);
   const [indicatorPaneId, setIndicatorPaneId] = useState("score");
+
+  // ── Workspace save/restore ──
+  const serializeRatesForward = useCallback(() => ({
+    scoreFreq,
+    indicatorsMap,
+    showIndicators,
+    indicatorPaneId,
+  }), [scoreFreq, indicatorsMap, showIndicators, indicatorPaneId]);
+  const restoreRatesForward = useCallback((state: any) => {
+    if (!state || typeof state !== "object") return;
+    if (state.scoreFreq === "daily" || state.scoreFreq === "weekly" || state.scoreFreq === "monthly") {
+      setScoreFreq(state.scoreFreq);
+      try { localStorage.setItem("reit-viz:rates-forward:score-freq", state.scoreFreq); } catch {}
+    }
+    if (state.indicatorsMap && typeof state.indicatorsMap === "object") setIndicatorsMap(state.indicatorsMap);
+    if (typeof state.showIndicators === "boolean") setShowIndicators(state.showIndicators);
+    if (typeof state.indicatorPaneId === "string") setIndicatorPaneId(state.indicatorPaneId);
+  }, []);
+  useWorkspaceTab("rates-forward", serializeRatesForward, restoreRatesForward);
 
   // Chart refs
   const scoreHistoryRef = useRef<HTMLDivElement>(null);

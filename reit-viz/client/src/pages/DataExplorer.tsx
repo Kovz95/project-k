@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback, memo } from "react";
 import { createLucideIcon } from "@/lib/createLucideIcon";
 import { usePageState } from "@/lib/pageState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { getTickers } from "@/lib/dataService";
 import { getDates } from "@/lib/dataService";
 import { getTickerRaw } from "@/lib/dataService";
@@ -448,6 +449,24 @@ export default function DataExplorer() {
   }, []);
 
   usePageState("data-explorer", getState, restoreState);
+
+  // ── Named-workspace save/restore: the session snapshot above plus the row
+  // frequency, metric filter text and basket scope. ──
+  const serializeDataExplorer = useCallback(() => ({
+    ...getState(),
+    rowFreq,
+    metricFilter,
+    basketId: basketScope.basketId,
+  }), [getState, rowFreq, metricFilter, basketScope.basketId]);
+  const { setBasketId: setDataBasketId } = basketScope;
+  const restoreDataExplorer = useCallback((saved: any) => {
+    if (!saved) return;
+    restoreState(saved);
+    if (saved.rowFreq === "daily" || saved.rowFreq === "weekly" || saved.rowFreq === "monthly") setRowFreq(saved.rowFreq);
+    if (typeof saved.metricFilter === "string") setMetricFilter(saved.metricFilter);
+    if (typeof saved.basketId === "string") setDataBasketId(saved.basketId);
+  }, [restoreState, setDataBasketId]);
+  useWorkspaceTab("data-explorer", serializeDataExplorer, restoreDataExplorer);
 
   useEffect(() => {
     let cancelled = false;

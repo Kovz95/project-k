@@ -6,6 +6,7 @@ import { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAppContext } from "@/lib/appContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { getDefaultFilters, serializeFilters, deserializeFilters } from "@/lib/filterHelpers";
 import { filterPerformanceData } from "@/lib/filterPerformanceData";
 import { fetchPerfData } from "@/lib/fetchPerfData";
@@ -375,6 +376,24 @@ function UpcomingWindowsPanel({ data }: { data: SeasonalPatternRow[] }) {
     { key: "t", type: "num", label: "t-stat", get: (r) => r.window.tStat },
   ], []);
   const cfUp = useColumnFilters(upcomingCols, { persistKey: "perf-upcoming" });
+
+  // Workspace save/restore for this panel's own controls (mounted only in the
+  // Seasonal Patterns view, so it registers its own key).
+  const serializeUpcoming = useCallback(() => ({
+    lookaheadDays, collapsed, tall, dirFilter, search, sortKey, sortAsc, colFilters: cfUp.filters,
+  }), [lookaheadDays, collapsed, tall, dirFilter, search, sortKey, sortAsc, cfUp.filters]);
+  const restoreUpcoming = useCallback((s: any) => {
+    if (!s) return;
+    if (typeof s.lookaheadDays === "number" && Number.isFinite(s.lookaheadDays)) setLookaheadDays(s.lookaheadDays);
+    if (typeof s.collapsed === "boolean") setCollapsed(s.collapsed);
+    if (typeof s.tall === "boolean") setTall(s.tall);
+    if (s.dirFilter === "all" || s.dirFilter === "bullish" || s.dirFilter === "bearish") setDirFilter(s.dirFilter);
+    if (typeof s.search === "string") setSearch(s.search);
+    if (typeof s.sortKey === "string") setSortKey(s.sortKey as UpcomingSortKey);
+    if (typeof s.sortAsc === "boolean") setSortAsc(s.sortAsc);
+    if (s.colFilters !== undefined) cfUp.setAll(s.colFilters);
+  }, [cfUp.setAll]);
+  useWorkspaceTab("event-lab:perf:upcoming", serializeUpcoming, restoreUpcoming);
 
   // Pre-column-filter pool (lookahead + direction + search applied).
   const baseWindows = useMemo(() => {
@@ -1003,6 +1022,31 @@ export default function PerfFamily() {
     return eventData || [];
   }, [perfData, monthlyData, seasonalData, eventData, viewMode]);
   const geo = useGeoFilter(geoBasePool, "perf-geo");
+
+  // ── Named-workspace save/restore: the session snapshot (serializeState) plus
+  // search text, geo and basket scope. ──
+  const serializePerfWs = useCallback(() => ({
+    ...serializeState(),
+    searchText,
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+    basketId: basketScope.basketId,
+  }), [serializeState, searchText, geo.state.nations, geo.state.exchanges, basketScope.basketId]);
+  const { setNations: setPerfGeoNations, setExchanges: setPerfGeoExchanges } = geo;
+  const { setBasketId: setPerfBasketId } = basketScope;
+  const restorePerfWs = useCallback((s: any) => {
+    if (!s) return;
+    const { viewMode: vm, monthlyStat: ms, periodStat: ps, ...rest } = s;
+    hydrateState(rest);
+    if (["periods", "seasonality", "monthly", "events", "seasonal-patterns"].includes(vm)) setViewMode(vm);
+    if (ms === "avg" || ms === "win" || ms === "rel" || ms === "hit") setMonthlyStat(ms);
+    if (ps === "end" || ps === "max" || ps === "min") setPeriodStat(ps);
+    if (typeof s.searchText === "string") setSearchText(s.searchText);
+    if (Array.isArray(s.geoNations)) setPerfGeoNations(new Set(s.geoNations));
+    if (Array.isArray(s.geoExchanges)) setPerfGeoExchanges(new Set(s.geoExchanges));
+    if (typeof s.basketId === "string") setPerfBasketId(s.basketId);
+  }, [hydrateState, setPerfGeoNations, setPerfGeoExchanges, setPerfBasketId]);
+  useWorkspaceTab("event-lab:perf", serializePerfWs, restorePerfWs);
 
   // Rows after page-level filters (universe / basket scope / classification /
   // geo / search) — the pool the column filters run on.

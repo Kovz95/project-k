@@ -16,6 +16,7 @@ import { unorderedPairs, MAX_PAIR_LEGS } from "@/lib/pairValuation";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { useWorkspaceState } from "@/lib/workspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
@@ -358,6 +359,29 @@ export default function FibScreener() {
   }, [results, levelKind, maxAbsDistPct, minTouchesFilter, onlyRecentBounces]);
 
   const sort = useTableSort<FibDisplayRow>("absDist", "asc", "asc", "fib");
+
+  // ── Saved workspace: settings only (scan rows/skipped are run results)
+  const serializeWorkspace = useCallback(() => {
+    const { rows: _r, skipped: _s, ...settings } = serializeState() as any;
+    return {
+      ...settings,
+      geoNations: [...geo.state.nations],
+      geoExchanges: [...geo.state.exchanges],
+      basketId: basketScope.basketId,
+      sortKey: sort.sortKey,
+      sortDir: sort.sortDir,
+    };
+  }, [serializeState, geo.state.nations, geo.state.exchanges, basketScope.basketId, sort.sortKey, sort.sortDir]);
+  const restoreWorkspace = useCallback((state: any) => {
+    if (!state || typeof state !== "object") return;
+    const { rows: _r, skipped: _s, ...settings } = state;
+    hydrateState(settings);
+    if (Array.isArray(state.geoNations)) geo.setNations(new Set(state.geoNations));
+    if (Array.isArray(state.geoExchanges)) geo.setExchanges(new Set(state.geoExchanges));
+    if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
+    if (typeof state.sortKey === "string") sort.setSort(state.sortKey, state.sortDir === "desc" ? "desc" : "asc");
+  }, [hydrateState, geo.setNations, geo.setExchanges, basketScope.setBasketId, sort.setSort]);
+  useWorkspaceTab("fib-screener", serializeWorkspace, restoreWorkspace);
   const cfRows = useMemo(() => cf.apply(displayRows), [cf.apply, displayRows]);
   const sortedRows = sort.apply(cfRows, (row, key) => {
     switch (key) {

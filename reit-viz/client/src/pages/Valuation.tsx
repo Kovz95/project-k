@@ -14,6 +14,7 @@ import {
 } from "@/lib/dataService";
 import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
 import { usePageState } from "@/lib/pageState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
 import { applyClassFilters } from "@/lib/classificationFilters";
 import { ClassificationFilters } from "@/lib/classificationFilters";
@@ -360,6 +361,26 @@ export default function Valuation() {
   }, [rawData]);
 
   const geo = useGeoFilter(enrichedRows, "val-geo");
+
+  // ── Workspace save/restore (legacy key "valuation") ──
+  const serializeWorkspace = useCallback(() => ({
+    ...getState(),
+    search,
+    expandedGroups: [...expandedGroups],
+    basketId: basketScope.basketId,
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+  }), [getState, search, expandedGroups, basketScope.basketId, geo.state.nations, geo.state.exchanges]);
+  const restoreWorkspace = useCallback((saved: any) => {
+    if (!saved || typeof saved !== "object") return;
+    restoreState(saved);
+    if (typeof saved.search === "string") setSearch(saved.search);
+    if (Array.isArray(saved.expandedGroups)) setExpandedGroups(new Set(saved.expandedGroups));
+    if (typeof saved.basketId === "string") basketScope.setBasketId(saved.basketId);
+    if (Array.isArray(saved.geoNations)) geo.setNations(new Set(saved.geoNations));
+    if (Array.isArray(saved.geoExchanges)) geo.setExchanges(new Set(saved.geoExchanges));
+  }, [restoreState, basketScope.setBasketId, geo.setNations, geo.setExchanges]);
+  useWorkspaceTab("valuation", serializeWorkspace, restoreWorkspace);
 
   // In-scope rows (universe / basket / classification / geo / search), before
   // the z band — the summary chips count these so they stay stable while a

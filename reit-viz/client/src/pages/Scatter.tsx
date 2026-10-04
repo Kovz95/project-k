@@ -3,6 +3,7 @@ import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { API_BASE } from "@/lib/queryClient";
 import { useAppContext } from "@/lib/appContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import {
@@ -445,6 +446,7 @@ export default function ScatterPage() {
     if (typeof saved?.nextId === "number") nextIdRef.current = saved.nextId;
   }, []);
   useWorkspaceState("scatter-panes", getPanesState, restorePanesState);
+  useWorkspaceTab("scatter-panes", getPanesState, restorePanesState);
 
   const addPane = useCallback(() => {
     setPaneIds((p) => [...p, nextIdRef.current++]);
@@ -698,6 +700,27 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
 
   // Country / Exchange geo filter (options derived from the full point pool).
   const geo = useGeoFilter(rawPoints, `${stateKey}-geo`);
+
+  // Saved-workspace snapshot for this pane (pane 1 = "scatter", others
+  // "scatter-<id>"; the pane list itself is the "scatter-panes" entry).
+  const serializeWorkspace = useCallback(() => ({
+    ...getState(),
+    searchText,
+    dateOverride,
+    basketId: basketScope.basketId,
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+  }), [getState, searchText, dateOverride, basketScope.basketId, geo.state.nations, geo.state.exchanges]);
+  const restoreWorkspace = useCallback((state: any) => {
+    if (!state || typeof state !== "object") return;
+    restoreState(state);
+    if (typeof state.searchText === "string") setSearchText(state.searchText);
+    if (typeof state.dateOverride === "string") setDateOverride(state.dateOverride);
+    if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
+    if (Array.isArray(state.geoNations)) geo.setNations(new Set(state.geoNations));
+    if (Array.isArray(state.geoExchanges)) geo.setExchanges(new Set(state.geoExchanges));
+  }, [restoreState, basketScope.setBasketId, geo.setNations, geo.setExchanges]);
+  useWorkspaceTab(stateKey, serializeWorkspace, restoreWorkspace);
 
   const categoryValues = useMemo(() => {
     const vals = new Set(rawPoints.map((p: any) => p[colorBy]).filter(Boolean));

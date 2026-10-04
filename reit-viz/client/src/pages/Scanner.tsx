@@ -2,6 +2,7 @@
 import { useState, useRef, useMemo, useEffect, useCallback } from "react";
 import { useBaskets } from "@/lib/basketsContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
 import { fetchWorkbookTickers } from "@/lib/queryClient";
 import { fetchOhlcSeries } from "@/lib/queryClient";
@@ -839,6 +840,29 @@ export default function Scanner() {
     }
   }, []);
   useWorkspaceState("scanner", serializeState, hydrateState, { resultFields: ["singleResults", "pairResults"] });
+
+  // Saved-workspace snapshot: settings only (scan results can be large).
+  const serializeWorkspace = useCallback(() => ({
+    universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort,
+    minN, filterQuery, hideSmall,
+    colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters,
+  }), [universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort, minN, filterQuery, hideSmall, singlesCf.filters, pairsCf.filters]);
+  const restoreWorkspace = useCallback((c: any) => {
+    if (!c || typeof c !== "object") return;
+    if (c.universeMode === "workbook" || c.universeMode === "basket" || c.universeMode === "classification") setUniverseMode(c.universeMode);
+    if (typeof c.selectedBasket === "string") setSelectedBasket(c.selectedBasket);
+    if (typeof c.classField === "string" && c.classField) setClassField(c.classField);
+    if (typeof c.classValue === "string") setClassValue(c.classValue);
+    if (c.scanMode === "singles" || c.scanMode === "pairs") setScanMode(c.scanMode);
+    if (c.singleSort && typeof c.singleSort.key === "string" && (c.singleSort.dir === 1 || c.singleSort.dir === -1)) setSingleSort(c.singleSort);
+    if (c.pairSort && typeof c.pairSort.key === "string" && (c.pairSort.dir === 1 || c.pairSort.dir === -1)) setPairSort(c.pairSort);
+    if (Number.isFinite(c.minN)) setMinN(c.minN);
+    if (typeof c.filterQuery === "string") setFilterQuery(c.filterQuery);
+    if (typeof c.hideSmall === "boolean") setHideSmall(c.hideSmall);
+    if (c.colFiltersSingles !== undefined) singlesCf.setAll(c.colFiltersSingles);
+    if (c.colFiltersPairs !== undefined) pairsCf.setAll(c.colFiltersPairs);
+  }, [singlesCf.setAll, pairsCf.setAll]);
+  useWorkspaceTab("scanner", serializeWorkspace, restoreWorkspace);
 
   // Classification options
   const classOptions = useMemo(() => {

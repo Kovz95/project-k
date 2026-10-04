@@ -1,8 +1,9 @@
 // Reconstructed from recovered-bundle/GlobalUniverseExplorer-Bnuulnji.js on 2026-06-11
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useExcludedTickers } from "@/lib/excludedTickers";
-import { emptyClassFilters, ClassFilters } from "@/lib/dataService";
+import { emptyClassFilters, ClassFilters, serializeClassFilters, deserializeClassFilters } from "@/lib/dataService";
 import { applyClassFilters } from "@/lib/classificationFilters";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { ClassificationFilters } from "@/lib/classificationFilters";
@@ -107,6 +108,29 @@ export default function GlobalUniverseExplorer() {
   });
   const [page, setPage] = useState(0);
   const cf = useColumnFilters(GU_COLUMNS, { persistKey: "global-universe" });
+
+  // ── Workspace save/restore. The page index is left out: it resets to 0 on
+  // every filter/sort change, so a restored value would be clobbered anyway. ──
+  const serializeGlobalUniverse = useCallback(() => ({
+    classFilters: serializeClassFilters(classFilters),
+    search,
+    pastedTickers,
+    sort,
+    showExcluded,
+    colFilters: cf.filters,
+  }), [classFilters, search, pastedTickers, sort, showExcluded, cf.filters]);
+  const restoreGlobalUniverse = useCallback((state: any) => {
+    if (!state) return;
+    if (state.classFilters !== undefined) setClassFilters(deserializeClassFilters(state.classFilters));
+    if (typeof state.search === "string") setSearch(state.search);
+    if (typeof state.pastedTickers === "string") setPastedTickers(state.pastedTickers);
+    if (state.sort && typeof state.sort.key === "string" && (state.sort.dir === "asc" || state.sort.dir === "desc")) {
+      setSort({ key: state.sort.key, dir: state.sort.dir });
+    }
+    if (typeof state.showExcluded === "boolean") setShowExcluded(state.showExcluded);
+    if (state.colFilters !== undefined) cf.setAll(state.colFilters);
+  }, [cf.setAll]);
+  useWorkspaceTab("global-universe", serializeGlobalUniverse, restoreGlobalUniverse);
 
   const pastedTickerSet = useMemo(() => {
     const set = new Set<string>();

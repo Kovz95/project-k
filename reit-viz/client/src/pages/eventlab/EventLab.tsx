@@ -7,7 +7,7 @@
 // Old routes become aliases passing initialFamily; that prop wins over the
 // workspace-restored family on mount only.
 import { lazy, Suspense, useCallback, useRef, useState } from "react";
-import { useWorkspaceTab } from "@/lib/workspaceContext";
+import { useWorkspaceTab, useWorkspaceContext } from "@/lib/workspaceContext";
 import { CalendarRange, FlaskConical, Activity } from "lucide-react";
 import type { StudyPreset } from "./StudyFamily";
 
@@ -51,7 +51,10 @@ export default function EventLab({ initialFamily }: { initialFamily?: EventLabFa
   // While alias-pinned (user hasn't clicked a family tab), don't overwrite the
   // workspace-saved family — visiting /performance shouldn't change what
   // /event-lab restores to.
-  const serialize = useCallback(() => (pinnedRef.current ? {} : { family }), [family]);
+  // Pinned: re-push the snapshot already cached for this key (a no-op after
+  // dedupe) — pushing {} wiped the saved family on every alias-route visit.
+  const { getCachedState } = useWorkspaceContext();
+  const serialize = useCallback(() => (pinnedRef.current ? (getCachedState("event-lab") ?? {}) : { family }), [family, getCachedState]);
   const restore = useCallback((s: any) => {
     if (!pinnedRef.current && s?.family && FAMILY_TABS.some((t) => t.id === s.family && t.ready)) {
       setFamily(s.family);

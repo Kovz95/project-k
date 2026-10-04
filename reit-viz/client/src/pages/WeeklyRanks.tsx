@@ -22,7 +22,8 @@ import { analyzeConviction, compareRankings, pairKey, type ConvictionState } fro
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { takeWeeklyRanksImport, WEEKLY_RANKS_IMPORT_EVENT, type WeeklyRanksImport } from "@/lib/pairRankHandoff";
+import { takeWeeklyRanksImport, weeklyRanksImportPending, WEEKLY_RANKS_IMPORT_EVENT, type WeeklyRanksImport } from "@/lib/pairRankHandoff";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 
 interface Snapshot { id: string; name: string; date: string; order: string[]; pins: Array<[string, string]>; ties?: Array<[string, string]>; }
 const SNAP_KEY = "reit-viz:weekly-ranks:snapshots"; // legacy single-list snapshots (migrated into a default list)
@@ -94,6 +95,9 @@ export default function WeeklyRanks() {
   const [listName, setListName] = useState("");
   const [listMenuOpen, setListMenuOpen] = useState(false);
   const hydratedRef = useRef(false);
+  // Workspace restore can land before the lists load from server prefs; the
+  // requested active list waits here and is applied at hydration.
+  const pendingActiveIdRef = useRef<string | null>(null);
 
   const loadListIntoWorking = useCallback((l: RankList) => {
     setOrder(l.order ?? []);
@@ -121,6 +125,9 @@ export default function WeeklyRanks() {
       if (!ls.length) {
         ls = [{ id: newListId(), name: "My Book", order: [], pins: [], ties: [], extras: [], removed: [], basketId: "", compareId: "", snapshots: Array.isArray(oldSnaps) ? oldSnaps : [] }];
       }
+      const pend = pendingActiveIdRef.current;
+      pendingActiveIdRef.current = null;
+      if (pend && ls.find((l) => l.id === pend)) aid = pend;
       if (!ls.find((l) => l.id === aid)) aid = ls[0].id;
       setLists(ls);
       setActiveId(aid);
@@ -310,6 +317,54 @@ export default function WeeklyRanks() {
 
   // Movers table sort — empty key keeps compareRankings' |Δ|-desc default.
   const moversSort = useTableSort<any>("", "desc", "desc", "wr-movers");
+
+  // ── Workspace save/restore. The lists themselves (order/calls/snapshots)
+  // live in server prefs — only WHICH list is active is captured here, plus
+  // the view settings. A pending Pair Rank import wins over the active list. ──
+  const listsRef = useRef(lists);
+  listsRef.current = lists;
+  const collapsedRef = useRef(grpCollapse.collapsed);
+  collapsedRef.current = grpCollapse.collapsed;
+  const serializeWeeklyRanks = useCallback(() => ({
+    activeId,
+    view,
+    groupBy,
+    collapsedGroups: [...grpCollapse.collapsed],
+    colFilters: cf.filters,
+    moverColFilters: cfMovers.filters,
+    moversSortKey: moversSort.sortKey,
+    moversSortDir: moversSort.sortDir,
+  }), [activeId, view, groupBy, grpCollapse.collapsed, cf.filters, cfMovers.filters, moversSort.sortKey, moversSort.sortDir]);
+  const { toggle: toggleGroupCollapse } = grpCollapse;
+  const { setSort: setMoversSort } = moversSort;
+  const restoreWeeklyRanks = useCallback((s: any) => {
+    if (!s) return;
+    if (typeof s.activeId === "string" && s.activeId && !weeklyRanksImportPending()) {
+      if (!hydratedRef.current) {
+        pendingActiveIdRef.current = s.activeId;
+      } else {
+        const target = listsRef.current.find((l) => l.id === s.activeId);
+        if (target) {
+          setActiveId(target.id);
+          loadListIntoWorking(target);
+        }
+      }
+    }
+    if (s.view === "rank" || s.view === "duel" || s.view === "changes") setView(s.view);
+    if (GROUP_LEVELS.some((g) => g.value === s.groupBy)) setGroupBy(s.groupBy);
+    if (Array.isArray(s.collapsedGroups)) {
+      const want = new Set<string>(s.collapsedGroups.filter((k: any) => typeof k === "string"));
+      const cur = collapsedRef.current;
+      for (const k of cur) if (!want.has(k)) toggleGroupCollapse(k);
+      for (const k of want) if (!cur.has(k)) toggleGroupCollapse(k);
+    }
+    if (s.colFilters !== undefined) cf.setAll(s.colFilters);
+    if (s.moverColFilters !== undefined) cfMovers.setAll(s.moverColFilters);
+    if (typeof s.moversSortKey === "string" && (s.moversSortDir === "asc" || s.moversSortDir === "desc")) {
+      setMoversSort(s.moversSortKey, s.moversSortDir);
+    }
+  }, [loadListIntoWorking, toggleGroupCollapse, cf.setAll, cfMovers.setAll, setMoversSort]);
+  useWorkspaceTab("weekly-ranks", serializeWeeklyRanks, restoreWeeklyRanks);
   const sortedMovers = useMemo(() => {
     const movers = filteredMovers;
     return moversSort.apply(movers, (m: any, key) => {

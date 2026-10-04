@@ -2,6 +2,7 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useAppContext } from "@/lib/appContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useRouterState } from "@/lib/navigateToPairs";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
@@ -694,6 +695,24 @@ export default function PairRatios() {
   );
 
   const basketScope = useBasketScope("reit-viz:basket-scope:pair-ratios");
+
+  // Saved-workspace snapshot: the page settings above + basket scope and
+  // header click-sort (selectedPair carries full series — left out).
+  const serializeWorkspace = useCallback(() => ({
+    ...getState(),
+    basketId: basketScope.basketId,
+    headerSortKey: headerSort.sortKey,
+    headerSortDir: headerSort.sortDir,
+  }), [getState, basketScope.basketId, headerSort.sortKey, headerSort.sortDir]);
+  const restoreWorkspace = useCallback((state: any) => {
+    if (!state || typeof state !== "object") return;
+    restoreState(state);
+    if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
+    if (typeof state.headerSortKey === "string") {
+      headerSort.setSort(state.headerSortKey, state.headerSortDir === "asc" ? "asc" : "desc");
+    }
+  }, [restoreState, basketScope.setBasketId, headerSort.setSort]);
+  useWorkspaceTab("pair-ratios", serializeWorkspace, restoreWorkspace);
   const tickerList = useMemo(
     () =>
       ((isFiltered ? filteredTickersList : allTickers) as { ticker: string }[])

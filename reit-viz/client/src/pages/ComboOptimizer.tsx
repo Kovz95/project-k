@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/ComboOptimizer-DeA6DroV.js on 2026-06-11
 
+import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { yieldMain } from "@/lib/yieldMain";
 import React, { useState, useRef, useMemo, useCallback, useEffect } from "react";
@@ -428,12 +429,8 @@ export default function ComboOptimizer() {
       setFrequency("weekly");
     }
     if (state.inputSelection && typeof state.inputSelection === "object") {
-      const sel = state.inputSelection;
-      if (sel.kind === "close") {
-        setInputSelection({ kind: "close" });
-      } else if (sel.kind === "workbook" && typeof sel.metric === "string") {
-        setInputSelection({ kind: "workbook", metric: sel.metric });
-      }
+      const sel = parseInputSelection(state.inputSelection); // all current + legacy shapes
+      if (sel) setInputSelection(sel as InputSelection); // local type predates the ohlcv shape (the default already uses it)
     }
     if (state.colFilters && typeof state.colFilters === "object") {
       if (state.colFilters.results !== undefined) cfResults.setAll(state.colFilters.results);

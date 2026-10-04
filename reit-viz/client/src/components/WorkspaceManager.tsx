@@ -35,6 +35,11 @@ import {
 } from "lucide-react";
 import { apiRequest, API_BASE } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useWorkspaceContext } from "@/lib/workspaceContext";
+import { useUniverse } from "@/lib/universeContext";
+import { useUpload } from "@/lib/uploadContext";
+import { loadWalls } from "@/lib/walls";
+import { WORKSPACE_VERSION, normalizeWorkspaceState, requestWorkspaceLoad, slimTabs } from "@/lib/workspaceIO";
 
 /** True when running on the deployed static site (POST/PUT/DELETE blocked). */
 const isDeployed = API_BASE !== "";
@@ -47,12 +52,23 @@ interface WorkspaceMeta {
   updatedAt: string;
 }
 
+// All props are optional: by default a save captures the WHOLE app (every
+// page's cached state, universe, uploaded sheets and a walls snapshot) and a
+// load is a full replace via a reload (lib/workspaceIO.ts). The active
+// workspace id lives in localStorage so it survives that reload.
 interface WorkspaceManagerProps {
-  onSave: () => any; // returns the state object to save
-  onLoad: (state: any) => void; // restores state from a loaded workspace
+  onSave?: () => any; // returns the state object to save
+  onLoad?: (state: any) => void; // restores state from a loaded workspace
   /** Current active workspace id (so UI can highlight it) */
-  activeWorkspaceId: number | null;
-  onSetActiveWorkspaceId: (id: number | null) => void;
+  activeWorkspaceId?: number | null;
+  onSetActiveWorkspaceId?: (id: number | null) => void;
+  /** Smaller trigger for the nav bar. */
+  compact?: boolean;
+}
+
+const ACTIVE_KEY = "reit-viz:active-workspace-id";
+function readActiveId(): number | null {
+  try { const v = Number(localStorage.getItem(ACTIVE_KEY)); return Number.isFinite(v) && v > 0 ? v : null; } catch { return null; }
 }
 
 // ── In-memory workspace store for deployed mode ──
@@ -69,11 +85,46 @@ let memoryWorkspaces: {
 let nextMemId = 1;
 
 export default function WorkspaceManager({
-  onSave,
-  onLoad,
-  activeWorkspaceId,
-  onSetActiveWorkspaceId,
+  onSave: onSaveProp,
+  onLoad: onLoadProp,
+  activeWorkspaceId: activeIdProp,
+  onSetActiveWorkspaceId: onSetActiveIdProp,
+  compact = false,
 }: WorkspaceManagerProps) {
+  const { serializeAll, restoreAll } = useWorkspaceContext();
+  const universe = useUniverse();
+  const { serializeFundamental } = useUpload();
+  const [activeIdLocal, setActiveIdLocal] = useState<number | null>(readActiveId);
+  const activeWorkspaceId = activeIdProp !== undefined ? activeIdProp : activeIdLocal;
+  const onSetActiveWorkspaceId = (id: number | null) => {
+    try { if (id) localStorage.setItem(ACTIVE_KEY, String(id)); else localStorage.removeItem(ACTIVE_KEY); } catch { /* ignore */ }
+    setActiveIdLocal(id);
+    onSetActiveIdProp?.(id);
+  };
+  // Whole-app snapshot (see props note). Walls are a copy: loading offers to
+  // restore them, it never replaces today's walls silently.
+  const onSave = async (): Promise<any> => {
+    if (onSaveProp) return onSaveProp();
+    const { tabs } = slimTabs(serializeAll());
+    const fundamentalSheets = serializeFundamental();
+    const walls = await loadWalls().catch(() => undefined);
+    return {
+      v: WORKSPACE_VERSION,
+      tabs,
+      universe: universe.serialize(),
+      ...(fundamentalSheets.length > 0 ? { fundamentalSheets } : {}),
+      ...(walls ? { walls } : {}),
+    };
+  };
+  const onLoad = (state: any, ref?: { id?: number; name?: string }) => {
+    if (onLoadProp) return onLoadProp(state);
+    if (!isDeployed && ref?.id) return requestWorkspaceLoad({ id: ref.id, name: ref.name });
+    // Deployed (in-memory) mode can't reload into a server row: apply in place.
+    const st = normalizeWorkspaceState(state);
+    if (!st) return;
+    if (st.universe) universe.restore(st.universe);
+    restoreAll(st.tabs);
+  };
   const [open, setOpen] = useState(false);
   const [workspaces, setWorkspaces] = useState<WorkspaceMeta[]>([]);
   const [newName, setNewName] = useState("");
@@ -126,7 +177,7 @@ export default function WorkspaceManager({
     if (!name) return;
     setLoading(true);
     try {
-      const state = onSave();
+      const state = await onSave();
       const folder = selectedFolder || null;
       if (isDeployed) {
         const now = new Date().toISOString();
@@ -166,7 +217,7 @@ export default function WorkspaceManager({
   const handleOverwrite = async (ws: WorkspaceMeta) => {
     setLoading(true);
     try {
-      const state = onSave();
+      const state = await onSave();
       if (isDeployed) {
         const entry = memoryWorkspaces.find((w) => w.id === ws.id);
         if (entry) {
@@ -202,11 +253,15 @@ export default function WorkspaceManager({
         onSetActiveWorkspaceId(ws.id);
         toast({ title: "Workspace loaded", description: `"${ws.name}" restored` });
       } else {
-        const data = await (await apiRequest("GET", `/api/workspaces/${ws.id}`)).json();
-        const state = typeof data.state === "string" ? JSON.parse(data.state) : data.state;
-        onLoad(state);
         onSetActiveWorkspaceId(ws.id);
-        toast({ title: "Workspace loaded", description: `"${ws.name}" restored` });
+        if (onLoadProp) {
+          const data = await (await apiRequest("GET", `/api/workspaces/${ws.id}`)).json();
+          const state = typeof data.state === "string" ? JSON.parse(data.state) : data.state;
+          onLoad(state);
+          toast({ title: "Workspace loaded", description: `"${ws.name}" restored` });
+        } else {
+          onLoad(null, { id: ws.id, name: ws.name }); // reloads into the workspace
+        }
       }
       setOpen(false);
     } catch (e: any) {
@@ -230,6 +285,24 @@ export default function WorkspaceManager({
       fetchWorkspaces();
     } catch (e: any) {
       toast({ title: "Delete failed", description: e.message, variant: "destructive" });
+    }
+  };
+
+  // ── Rename ──
+  const handleRename = async (ws: WorkspaceMeta) => {
+    const name = window.prompt("Rename workspace", ws.name)?.trim();
+    if (!name || name === ws.name) return;
+    try {
+      if (isDeployed) {
+        const entry = memoryWorkspaces.find((w) => w.id === ws.id);
+        if (entry) entry.name = name;
+      } else {
+        await apiRequest("POST", `/api/workspaces/${ws.id}/update`, { name });
+      }
+      toast({ title: "Renamed", description: `"${ws.name}" → "${name}"` });
+      fetchWorkspaces();
+    } catch (e: any) {
+      toast({ title: "Rename failed", description: e.message, variant: "destructive" });
     }
   };
 
@@ -388,8 +461,8 @@ export default function WorkspaceManager({
           })
         ).json();
         onSetActiveWorkspaceId(data.id);
-        onLoad(state);
         toast({ title: "Workspace imported", description: `"${name}" loaded` });
+        onLoad(state, { id: data.id, name });
       }
       fetchWorkspaces();
     } catch (err: any) {
@@ -499,6 +572,17 @@ export default function WorkspaceManager({
       <Button
         variant="ghost"
         size="sm"
+        className="h-6 px-1.5"
+        onClick={() => handleRename(ws)}
+        disabled={loading}
+        title="Rename"
+        data-testid={`workspace-rename-${ws.id}`}
+      >
+        <Pencil className="w-3 h-3" />
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
         className="h-6 px-1.5 text-destructive hover:text-destructive"
         onClick={() => handleDelete(ws)}
         disabled={loading}
@@ -517,8 +601,9 @@ export default function WorkspaceManager({
         <Button
           variant="ghost"
           size="sm"
-          className="h-7 px-2 text-xs gap-1.5"
-          data-testid="workspace-btn"
+          className={compact ? "h-7 px-2 text-xs gap-1" : "h-7 px-2 text-xs gap-1.5"}
+          data-testid={compact ? "workspace-btn-nav" : "workspace-btn"}
+          title="Save or load the whole app as a workspace"
         >
           <FolderOpen className="w-3.5 h-3.5" />
           Workspaces

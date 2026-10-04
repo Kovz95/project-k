@@ -10,7 +10,8 @@
 //
 // Math in lib/maSlope, data in lib/maSlopeData, kernels in lib/maSlopeSweep.
 
-import { useState, useEffect, useMemo, useRef, Fragment } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from "react";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import {
   ResponsiveContainer, LineChart, Line, BarChart, Bar,
   XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine,
@@ -840,6 +841,60 @@ export default function MaSlope() {
     ...SLOPE_HORIZONS[freq].map((h): FilterColumn<StudyEvent> => ({ key: `fwd${h.bars}`, type: "num", label: `${h.label} %`, get: (e) => e.fwd[h.bars] ?? null })),
   ], [freq]);
   const cfEvents = useColumnFilters(eventColumns, { persistKey: "ma-slope-events" });
+  // ── Workspace save/restore (same shape as a Template + view state) ──
+  const serializeWorkspace = useCallback(() => ({
+    settings, primaryH, tab, ddTicker,
+    combo: combo.serialize(),
+    classFilters: serializeClassFilters(classFilters),
+    geo: { nations: [...geo.state.nations], exchanges: [...geo.state.exchanges] },
+    basketId: scope.basketId,
+    colFiltersScan: cfScan.filters,
+    colFiltersConfigs: cfConfigs.filters,
+    colFiltersEvents: cfEvents.filters,
+    freshOnly,
+    scanSortKey: sort.sortKey,
+    scanSortDir: sort.sortDir,
+    ddSide,
+    ddSelectedKey,
+  }), [settings, primaryH, tab, ddTicker, combo.serialize, classFilters, geo.state.nations, geo.state.exchanges, scope.basketId,
+    cfScan.filters, cfConfigs.filters, cfEvents.filters, freshOnly, sort.sortKey, sort.sortDir, ddSide, ddSelectedKey]);
+  const restoreWorkspace = useCallback((c: any) => {
+    if (!c || typeof c !== "object") return;
+    if (c.settings && typeof c.settings === "object") {
+      const def = defaultSettings();
+      const p = c.settings;
+      setSettings({
+        ...def, ...p,
+        det: { ...def.det, ...(p.det ?? {}) },
+        autoTypes: Array.isArray(p.autoTypes) ? p.autoTypes.filter((t: any) => MA_TYPES.includes(t)) : def.autoTypes,
+        ddTypes: Array.isArray(p.ddTypes) ? p.ddTypes.filter((t: any) => MA_TYPES.includes(t)) : def.ddTypes,
+        autoPeriods: Array.isArray(p.autoPeriods) ? p.autoPeriods.filter((n: any) => Number.isFinite(n) && n >= 2) : def.autoPeriods,
+        ddPeriods: Array.isArray(p.ddPeriods) ? p.ddPeriods.filter((n: any) => Number.isFinite(n) && n >= 2) : def.ddPeriods,
+        scanScope: p.scanScope in SCOPE_LABEL ? p.scanScope : def.scanScope,
+      });
+    }
+    if (c.combo) combo.hydrate(c.combo);
+    if (c.classFilters) setClassFilters(deserializeClassFilters(c.classFilters));
+    if (c.geo) {
+      geo.setNations(new Set(Array.isArray(c.geo.nations) ? c.geo.nations : []));
+      geo.setExchanges(new Set(Array.isArray(c.geo.exchanges) ? c.geo.exchanges : []));
+    }
+    if (typeof c.basketId === "string") scope.setBasketId(c.basketId);
+    if (c.tab === "scan" || c.tab === "deep") setTab(c.tab);
+    if (typeof c.ddTicker === "string") setDdTicker(c.ddTicker);
+    if (c.colFiltersScan !== undefined) cfScan.setAll(c.colFiltersScan);
+    if (c.colFiltersConfigs !== undefined) cfConfigs.setAll(c.colFiltersConfigs);
+    if (c.colFiltersEvents !== undefined) cfEvents.setAll(c.colFiltersEvents);
+    if (typeof c.freshOnly === "boolean") setFreshOnly(c.freshOnly);
+    if (typeof c.scanSortKey === "string" && (c.scanSortDir === "asc" || c.scanSortDir === "desc")) sort.setSort(c.scanSortKey, c.scanSortDir);
+    if (c.ddSide === "up" || c.ddSide === "down" || c.ddSide === "curvUp" || c.ddSide === "curvDown") setDdSide(c.ddSide);
+    if (c.ddSelectedKey === null || typeof c.ddSelectedKey === "string") setDdSelectedKey(c.ddSelectedKey);
+    // Deferred so it lands after the freq-change effect resets primaryH to the
+    // frequency default (same as the Templates apply). No auto-run here.
+    setTimeout(() => { if (Number.isFinite(c.primaryH)) setPrimaryH(c.primaryH); }, 0);
+  }, [combo.hydrate, geo.setNations, geo.setExchanges, scope.setBasketId, setDdTicker, cfScan.setAll, cfConfigs.setAll, cfEvents.setAll, sort.setSort]);
+  useWorkspaceTab("ma-slope", serializeWorkspace, restoreWorkspace);
+
   const eventRowsAll = useMemo(() => (selectedStudy ? [...selectedStudy.events].reverse() : []), [selectedStudy]);
   const eventRowsShown = useMemo(() => cfEvents.apply(eventRowsAll), [cfEvents.apply, eventRowsAll]);
 

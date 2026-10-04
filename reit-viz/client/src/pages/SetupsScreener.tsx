@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useLocation } from "wouter";
 import { useWorkspaceState } from "@/lib/workspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useBaskets } from "@/lib/baskets";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import ClassificationFilters, {
@@ -685,6 +686,51 @@ export default function SetupsScreener() {
 
   const cfColumns = useMemo(() => setupsColumns(selectedHorizon, consensusMode), [selectedHorizon, consensusMode]);
   const cf = useColumnFilters(cfColumns, { persistKey: "setups-screener" });
+
+  // ── Saved workspace: settings only (screen results stay in useWorkspaceState).
+  const serializeWorkspace = useCallback(() => ({
+    universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal,
+    algo, dtwWindow, kernelH, regimeK, nNeighbors, exclusion,
+    enabledFeatures: [...enabledFeatures],
+    selectedHorizon, consensusMode,
+    consensusPresets: [...consensusPresets],
+    sortCol, sortDir,
+    classFilters: serializeClassFilters(classFilters),
+    classSearch,
+    manualTickers: [...manualTickers],
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+    colFilters: cf.filters,
+  }), [universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, algo, dtwWindow, kernelH, regimeK, nNeighbors, exclusion, enabledFeatures, selectedHorizon, consensusMode, consensusPresets, sortCol, sortDir, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
+  const restoreWorkspace = useCallback((s: any) => {
+    if (!s || typeof s !== "object") return;
+    const num = (v: any) => typeof v === "number" && Number.isFinite(v);
+    if (s.universeMode === "all" || s.universeMode === "classification" || s.universeMode === "basket" || s.universeMode === "global") setUniverseMode(s.universeMode);
+    if (typeof s.classifyDim === "string") setClassifyDim(s.classifyDim);
+    if (typeof s.classifyVal === "string") setClassifyVal(s.classifyVal);
+    if (typeof s.basketId === "string") setBasketId(s.basketId);
+    if (typeof s.globalDim === "string") setGlobalDim(s.globalDim);
+    if (typeof s.globalDimVal === "string") setGlobalDimVal(s.globalDimVal);
+    if (typeof s.algo === "string" && s.algo) setAlgo(s.algo);
+    if (num(s.dtwWindow)) setDtwWindow(s.dtwWindow);
+    if (num(s.kernelH)) setKernelH(s.kernelH);
+    if (num(s.regimeK)) setRegimeK(s.regimeK);
+    if (num(s.nNeighbors)) setNNeighbors(s.nNeighbors);
+    if (num(s.exclusion)) setExclusion(s.exclusion);
+    if (Array.isArray(s.enabledFeatures)) setEnabledFeatures(new Set(s.enabledFeatures));
+    if (s.selectedHorizon === "1M" || s.selectedHorizon === "3M" || s.selectedHorizon === "6M" || s.selectedHorizon === "1Y") setSelectedHorizon(s.selectedHorizon);
+    if (typeof s.consensusMode === "boolean") setConsensusMode(s.consensusMode);
+    if (Array.isArray(s.consensusPresets)) setConsensusPresets(new Set(s.consensusPresets));
+    if (typeof s.sortCol === "string") setSortCol(s.sortCol);
+    if (s.sortDir === "asc" || s.sortDir === "desc") setSortDir(s.sortDir);
+    if (s.classFilters !== undefined) setClassFilters(deserializeClassFilters(s.classFilters));
+    if (typeof s.classSearch === "string") setClassSearch(s.classSearch);
+    if (Array.isArray(s.manualTickers)) setManualTickers(new Set(s.manualTickers));
+    if (Array.isArray(s.geoNations)) geo.setNations(new Set(s.geoNations));
+    if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges));
+    if (s.colFilters !== undefined) cf.setAll(s.colFilters);
+  }, [geo.setNations, geo.setExchanges, cf.setAll]);
+  useWorkspaceTab("setups-screener", serializeWorkspace, restoreWorkspace);
   const filteredResults = useMemo(() => cf.apply(resultsWithComposite), [cf.apply, resultsWithComposite]);
 
   const sortedResults = useMemo(() => {

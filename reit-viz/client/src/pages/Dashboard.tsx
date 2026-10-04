@@ -11,11 +11,12 @@ import ChartArea from "@/components/ChartArea";
 import type { GridLayout } from "@/components/GridLayoutPicker";
 import DataTable from "@/components/DataTable";
 import WorkspaceManager from "@/components/WorkspaceManager";
+import type { DrawingSpec } from "@/components/ChartPane";
 import { getSeriesColor } from "@/lib/chartColors";
 import { useUniverse } from "@/lib/universeContext";
 import { useExcludedTickersState } from "@/lib/excludedTickers";
 import { apiRequest, API_BASE } from "@/lib/queryClient";
-import { useWorkspaceContext, useWorkspaceTab } from "@/lib/workspaceContext";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useBaskets } from "@/lib/useBaskets";
 import type { Basket } from "@/lib/useBaskets";
 import { isBasketTicker, extractBasketId } from "@/lib/basketUtils";
@@ -614,12 +615,15 @@ export default function Dashboard() {
   );
 
   // Workspace tracking (manual save/load only — autosave handled by AutoSaveManager)
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<number | null>(null);
   const [layoutMode, setLayoutMode] = useState<GridLayout>("1x1");
   // Per-pane indicator state (lifted here for workspace persistence)
   const [indicatorsMap, setIndicatorsMap] = useState<Record<number, any>>({});
   // Per-pane color-by-metric state (lifted here for workspace persistence)
   const [colorByMap, setColorByMap] = useState<Record<number, string>>({});
+  // Chart drawings per pane id (trendlines / h-lines / freehand), saved with the
+  // workspace; drawingsNonce tells the panes to re-create them after a restore.
+  const [paneDrawings, setPaneDrawings] = useState<Record<string, DrawingSpec[]>>({});
+  const [drawingsNonce, setDrawingsNonce] = useState(0);
 
   // Refs mirroring current state, for the custom-chart autosave snapshot
   const panesRef = useRef<PaneInfo[]>([]);
@@ -690,7 +694,6 @@ export default function Dashboard() {
 
 
 
-  const { serializeAll: serializeAllTabs, restoreAll: restoreAllTabs } = useWorkspaceContext();
 
   // ── Workspace serialization (for useWorkspaceTab + manual workspace save/load) ──
   const serializeCharts = useCallback(() => {
@@ -711,8 +714,10 @@ export default function Dashboard() {
       layoutMode,
       indicatorsMap,
       colorByMap,
+      // Only panes that still exist — a reused pane id must not inherit old drawings.
+      drawings: Object.fromEntries(Object.entries(paneDrawings).filter(([id]) => panes.some((p) => String(p.id) === id))),
     };
-  }, [plottedSeries, panes, activeTicker, chartConfig, activeView, fundamentalSheets, memChartViews, layoutMode, indicatorsMap, colorByMap]);
+  }, [plottedSeries, panes, activeTicker, chartConfig, activeView, fundamentalSheets, memChartViews, layoutMode, indicatorsMap, colorByMap, paneDrawings]);
 
   const refetchSeriesData = useCallback((stateSeries: PlottedSeries[]) => {
     // Per-call cache so a basket's OHLC is fetched once even if it backs both
@@ -779,6 +784,12 @@ export default function Dashboard() {
   // load, and the saved panes/activeTicker would put the previous ticker back.
   const navIntentRef = useRef<string | null>(null);
 
+  // Set when a saved Charts layout is restored. The mount-time restore and the
+  // auto-load-first-ticker effect run in the same pass and the auto-load still
+  // sees activeTicker === null, so without this it loaded the default view on
+  // top of the restored one (a workspace / autosave reopened on the first
+  // ticker instead of where the user left it).
+  const chartsRestoredRef = useRef(false);
   const restoreCharts = useCallback((state: any) => {
     if (!state) return;
     const navPending = navIntentRef.current !== null;
@@ -788,10 +799,15 @@ export default function Dashboard() {
       if (state.nextPaneId) nextPaneId = state.nextPaneId;
       if (state.panes) setPanes(state.panes);
       if (state.activeTicker) setActiveTicker(state.activeTicker);
+      if (state.activeTicker || state.panes?.length) chartsRestoredRef.current = true;
       if (state.activeView) setActiveView(state.activeView);
       if (state.plottedSeries) {
         setPlottedSeries(state.plottedSeries);
         refetchSeriesData(state.plottedSeries);
+      }
+      if (state.drawings && typeof state.drawings === "object") {
+        setPaneDrawings(state.drawings);
+        setDrawingsNonce((n) => n + 1);
       }
     }
     if (state.chartConfig) setChartConfig(state.chartConfig);
@@ -830,29 +846,6 @@ export default function Dashboard() {
 
   // Register with workspace tab system so charts state is auto-saved/loaded
   useWorkspaceTab("charts", serializeCharts, restoreCharts);
-
-  // Manual workspace save/load uses the full state (all tabs + universe)
-  const serializeState = useCallback(() => {
-    const s: Record<string, any> = {
-      ...serializeCharts(),
-      universe: universe.serialize(),
-      tabs: serializeAllTabs(),
-    };
-    if (fundamentalSheets.length > 0) {
-      s.fundamentalSheets = fundamentalSheets;
-    }
-    return s;
-  }, [serializeCharts, universe, serializeAllTabs, fundamentalSheets]);
-
-  const restoreState = useCallback((state: any) => {
-    if (!state) return;
-    if (state.universe) universe.restore(state.universe);
-    if (state.fundamentalSheets && Array.isArray(state.fundamentalSheets) && state.fundamentalSheets.length > 0) {
-      setFundamentalSheets(state.fundamentalSheets);
-    }
-    if (state.tabs) restoreAllTabs(state.tabs);
-    restoreCharts(state);
-  }, [universe, restoreAllTabs, restoreCharts, setFundamentalSheets]);
 
   const { data: tickers = [] } = useQuery<TickerMeta[]>({
     queryKey: ["tickers"],
@@ -2110,7 +2103,7 @@ export default function Dashboard() {
     if (activeTicker) autoLoadStartedRef.current = false;
   }, [activeTicker]);
   useEffect(() => {
-    if (tickerList.length > 0 && !activeTicker && !isLoadingView && !pendingRerateRef.current && !pendingPairRef.current && !autoLoadStartedRef.current) {
+    if (tickerList.length > 0 && !activeTicker && !isLoadingView && !pendingRerateRef.current && !pendingPairRef.current && !autoLoadStartedRef.current && !chartsRestoredRef.current) {
       const pending = pendingTickerRef.current;
       // Wait for the exclusion list unless a specific ticker was requested, so the
       // default pick never lands on a retired (excluded) name.
@@ -2441,13 +2434,12 @@ export default function Dashboard() {
           colorByMap={colorByMap}
           onColorByMapChange={setColorByMap}
           toolbarRight={
-            <WorkspaceManager
-              onSave={serializeState}
-              onLoad={restoreState}
-              activeWorkspaceId={activeWorkspaceId}
-              onSetActiveWorkspaceId={setActiveWorkspaceId}
-            />
+            // Self-contained: saves the whole app, loads as a full replace.
+            <WorkspaceManager />
           }
+          drawingsSnapshot={paneDrawings}
+          drawingsNonce={drawingsNonce}
+          onDrawingsChange={setPaneDrawings}
         />
         <DataTable plottedSeries={plottedSeries} crosshairTime={crosshairTime} frequency={chartConfig.frequency} panes={panes} />
       </div>

@@ -20,7 +20,7 @@ import type { PlottedSeries, ChartConfig, PaneInfo } from "@/pages/Dashboard";
 import { parsePairTicker } from "@/pages/Dashboard";
 import { useBaskets } from "@/lib/useBaskets";
 import type { TickerMeta } from "@shared/schema";
-import type { ActiveIndicators, ChartPaneHandle } from "./ChartPane";
+import type { ActiveIndicators, ChartPaneHandle, DrawingSpec } from "./ChartPane";
 import { parseSubChartKey, getInstances, setInstances, effGroup } from "@/lib/indicatorInstances";
 import type { IChartApi } from "lightweight-charts";
 import ChartPane, { gridColorFor } from "./ChartPane";
@@ -187,6 +187,11 @@ interface ChartAreaProps {
   onChangeSeriesMetric?: (seriesId: string, newMetric: string) => void;
   /** Optional slot rendered at the right side of the top toolbar */
   toolbarRight?: React.ReactNode;
+  /** Workspace drawings: per-pane specs to re-create when `drawingsNonce`
+   *  changes, and a callback with every pane's drawings after each change. */
+  drawingsSnapshot?: Record<string, DrawingSpec[]>;
+  drawingsNonce?: number;
+  onDrawingsChange?: (byPane: Record<string, DrawingSpec[]>) => void;
   /** Fires when crosshair time changes (for syncing data table) */
   onCrosshairTimeChange?: (time: string | null) => void;
   /** Pairs preset definitions */
@@ -296,6 +301,9 @@ export default function ChartArea({
   onReorderPanes,
   onChangeSeriesMetric,
   toolbarRight,
+  drawingsSnapshot,
+  drawingsNonce,
+  onDrawingsChange,
   onCrosshairTimeChange,
   pairsPresets,
   onLoadPairsPreset,
@@ -1522,6 +1530,24 @@ export default function ChartArea({
   }, []);
   const bumpDrawingCount = useCallback(() => setDrawingCount(c => c + 1), []);
   const decrementDrawingCount = useCallback(() => setDrawingCount(c => Math.max(0, c - 1)), []);
+
+  // Report every pane's drawings after each add / delete / clear, for the
+  // workspace. Silent until a drawing has existed this session: right after a
+  // restore the panes haven't re-created theirs yet, and an early empty report
+  // would overwrite the restored set.
+  const onDrawingsChangeRef = useRef(onDrawingsChange);
+  onDrawingsChangeRef.current = onDrawingsChange;
+  const everDrewRef = useRef(false);
+  useEffect(() => {
+    if (drawingCount > 0) everDrewRef.current = true;
+    if (!everDrewRef.current || !onDrawingsChangeRef.current) return;
+    const byPane: Record<string, DrawingSpec[]> = {};
+    for (const [id, h] of paneRefs.current) {
+      const list = h.exportDrawings?.() ?? [];
+      if (list.length) byPane[String(id)] = list;
+    }
+    onDrawingsChangeRef.current(byPane);
+  }, [drawingCount]);
 
   return (
     <div className={`flex-1 flex flex-col overflow-hidden ${isMaximized ? "fixed inset-0 z-50 bg-background" : ""}`}>
@@ -3054,6 +3080,8 @@ export default function ChartArea({
                   onSubCrosshairSync={fanOutCrosshair}
                   onDrawingAdded={bumpDrawingCount}
                   onDrawingDeleted={decrementDrawingCount}
+                  drawingsSnapshot={drawingsSnapshot?.[String(pane.id)]}
+                  drawingsNonce={drawingsNonce}
                   onFractalAnchorPick={(date) => handleFractalAnchorPick(pane.id, date)}
                   onDeleteFractal={() => handleDeleteFractal(pane.id)}
                   onDeleteFractalAll={handleDeleteFractalAll}

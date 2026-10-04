@@ -1,6 +1,7 @@
 // Reconstructed from recovered-bundle/Distributions-U9XjHz3w.js on 2026-06-11
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useBaskets } from "@/lib/useBaskets";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { PagePresets } from "@/components/PagePresets";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { fetchMetricSeries } from "@/lib/fetchMetricSeries";
@@ -1020,6 +1021,42 @@ export default function Distributions() {
   }, [universeMode, baskets, selectedBasket]);
 
   const geo = useGeoFilter(allTickers, "dist-geo");
+
+  // ── Workspace save/restore ──
+  const serializeDistributions = useCallback(() => ({
+    mode, selectedMetric, universeMode, selectedBasket, classKey, classValue,
+    windowKey, view, bins, basis, reference, peerGroup, sortKey, sortDir, pairs,
+    pairDetailIndicators,
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+  }), [mode, selectedMetric, universeMode, selectedBasket, classKey, classValue, windowKey, view, bins, basis,
+    reference, peerGroup, sortKey, sortDir, pairs, pairDetailIndicators, geo.state.nations, geo.state.exchanges]);
+  const restoreDistributions = useCallback((c: any) => {
+    if (!c || typeof c !== "object") return;
+    if (c.mode === "metric" || c.mode === "pair") setMode(c.mode);
+    if (typeof c.selectedMetric === "string" && c.selectedMetric) { metricLockedRef.current = true; setSelectedMetric(c.selectedMetric); }
+    if (typeof c.universeMode === "string" && c.universeMode) setUniverseMode(c.universeMode);
+    if (typeof c.selectedBasket === "string") setSelectedBasket(c.selectedBasket);
+    if (typeof c.classKey === "string" && c.classKey) setClassKey(c.classKey);
+    if (typeof c.classValue === "string") setClassValue(c.classValue);
+    if (typeof c.windowKey === "string" && c.windowKey in WINDOW_YEARS) setWindowKey(c.windowKey);
+    if (typeof c.view === "string" && c.view) setView(c.view);
+    if (Number.isFinite(c.bins)) setBins(c.bins);
+    if (c.basis === "level" || c.basis === "returns") setBasis(c.basis);
+    if (c.reference === "history" || c.reference === "peers") setReference(c.reference);
+    if (c.peerGroup === "all" || c.peerGroup === "subind") setPeerGroup(c.peerGroup);
+    if (typeof c.sortKey === "string" && c.sortKey) setSortKey(c.sortKey);
+    if (c.sortDir === "asc" || c.sortDir === "desc") setSortDir(c.sortDir);
+    if (Array.isArray(c.pairs)) {
+      const seen = new Set<string>();
+      for (const x of c.pairs) { const k = parsePairKey(x); if (k) seen.add(k); }
+      setPairs([...seen].slice(0, MAX_PAIRS));
+    }
+    if (c.pairDetailIndicators && typeof c.pairDetailIndicators === "object") setPairDetailIndicators(c.pairDetailIndicators);
+    if (Array.isArray(c.geoNations)) geo.setNations(new Set(c.geoNations));
+    if (Array.isArray(c.geoExchanges)) geo.setExchanges(new Set(c.geoExchanges));
+  }, [geo.setNations, geo.setExchanges]);
+  useWorkspaceTab("distributions", serializeDistributions, restoreDistributions);
 
   const universeTickers = useMemo(() => {
     let base: string[];

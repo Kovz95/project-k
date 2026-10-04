@@ -2,6 +2,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useBaskets } from "@/lib/useBaskets";
 import { useWorkspaceState } from "@/lib/workspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { availableDefaultPseudoMetrics } from "@/lib/defaultEarningsMetric";
 import { useUniverseDefaults } from "@/lib/universeDefaults";
@@ -169,6 +170,39 @@ export default function PremiumDiscountScreener() {
   const [classSearch, setClassSearch] = useState("");
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
   const geo = useGeoFilter(allTickers, "pdscreener-geo");
+
+  // ── Saved workspace: settings only (screen results stay in useWorkspaceState).
+  const serializeWorkspace = useCallback(() => ({
+    universeMode, selectedBasket, classKey, classValue, peerDimension,
+    valuationMetricSel, growthMetricSel, sigmaFactor, verdictFilter, searchText, sortState,
+    classFilters: serializeClassFilters(classFilters),
+    classSearch,
+    manualTickers: [...manualTickers],
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+    colFilters: cf.filters,
+  }), [universeMode, selectedBasket, classKey, classValue, peerDimension, valuationMetricSel, growthMetricSel, sigmaFactor, verdictFilter, searchText, sortState, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
+  const restoreWorkspace = useCallback((s: any) => {
+    if (!s || typeof s !== "object") return;
+    if (s.universeMode === "workbook" || s.universeMode === "basket" || s.universeMode === "classification") setUniverseMode(s.universeMode);
+    if (typeof s.selectedBasket === "string") setSelectedBasket(s.selectedBasket);
+    if (typeof s.classKey === "string") setClassKey(s.classKey);
+    if (typeof s.classValue === "string") setClassValue(s.classValue);
+    if (typeof s.peerDimension === "string") setPeerDimension(s.peerDimension);
+    if (typeof s.valuationMetricSel === "string") { valLockedRef.current = true; setValuationMetricSel(s.valuationMetricSel); }
+    if (typeof s.growthMetricSel === "string") { growthLockedRef.current = true; setGrowthMetricSel(s.growthMetricSel); }
+    if (typeof s.sigmaFactor === "number" && Number.isFinite(s.sigmaFactor)) setSigmaFactor(s.sigmaFactor);
+    if (typeof s.verdictFilter === "string") setVerdictFilter(s.verdictFilter);
+    if (typeof s.searchText === "string") setSearchText(s.searchText);
+    if (s.sortState && typeof s.sortState.key === "string" && (s.sortState.dir === 1 || s.sortState.dir === -1)) setSortState({ key: s.sortState.key, dir: s.sortState.dir });
+    if (s.classFilters !== undefined) setClassFilters(deserializeClassFilters(s.classFilters));
+    if (typeof s.classSearch === "string") setClassSearch(s.classSearch);
+    if (Array.isArray(s.manualTickers)) setManualTickers(new Set(s.manualTickers));
+    if (Array.isArray(s.geoNations)) geo.setNations(new Set(s.geoNations));
+    if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges));
+    if (s.colFilters !== undefined) cf.setAll(s.colFilters);
+  }, [geo.setNations, geo.setExchanges, cf.setAll]);
+  useWorkspaceTab("pd-screener", serializeWorkspace, restoreWorkspace);
 
   const clfActive = useMemo(
     () =>

@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/ROCOptimizer-BRhXmIfg.js on 2026-06-12
 
+import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import * as React from "react";
@@ -1647,10 +1648,8 @@ export default function ROCOptimizer() {
       )
         setGridSize(data.gridSize);
       if (data.inputSelection && typeof data.inputSelection === "object") {
-        const sel = data.inputSelection;
-        if (sel.kind === "close") setInputSelection({ kind: "close" });
-        else if (sel.kind === "workbook" && typeof sel.metric === "string")
-          setInputSelection({ kind: "workbook", metric: sel.metric });
+        const sel = parseInputSelection(data.inputSelection); // all current + legacy shapes
+        if (sel) setInputSelection(sel);
       }
       if (data.colFiltersMain !== undefined) cfMain.setAll(data.colFiltersMain);
       if (data.colFiltersGridLong !== undefined) cfGridLong.setAll(data.colFiltersGridLong);

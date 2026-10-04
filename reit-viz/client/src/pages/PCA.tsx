@@ -37,7 +37,8 @@ import { usePersistedState } from "@/lib/persistedState";
 import { useGridColor } from "@/lib/gridPref";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
-import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import {
   buildPriceMatrix,
@@ -430,19 +431,41 @@ function LoadingsHeatmap({
 // Residual table (mode 3)
 // ════════════════════════════════════════════════════════════════════════════
 
+// Column filters — keys match the sort keys; β columns follow numFactors.
+// Resid Z filters on the signed value shown (sort uses |z|); ∞ half-life counts as blank.
+// Built (and the sort/filter state held) by the page so a workspace can capture it.
+function residualFilterColumns(numFactors: number): FilterColumn<ResidualRow>[] {
+  return [
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
+    { key: "z", type: "num", label: "Resid Z", get: (r) => r.residualZ },
+    { key: "halfLife", type: "num", label: "Half-life", get: (r) => r.halfLife },
+    ...Array.from({ length: numFactors }, (_, c): FilterColumn<ResidualRow> => ({
+      key: `beta:${c}`, type: "num", label: `β${c + 1}`, get: (r) => r.betas[c],
+    })),
+  ];
+}
+
 function ResidualTable({
   residuals,
   numFactors,
   selected,
   onSelect,
+  sortKey,
+  setSortKey,
+  sortDir,
+  setSortDir,
+  cf,
 }: {
   residuals: ResidualRow[];
   numFactors: number;
   selected: string;
   onSelect: (t: string) => void;
+  sortKey: string;
+  setSortKey: (k: string) => void;
+  sortDir: "asc" | "desc";
+  setSortDir: (d: "asc" | "desc" | ((d: "asc" | "desc") => "asc" | "desc")) => void;
+  cf: ColumnFilters<ResidualRow>;
 }) {
-  const [sortKey, setSortKey] = useState<string>("z");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const handleSort = (key: string) => {
     if (key === sortKey) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     else {
@@ -451,17 +474,6 @@ function ResidualTable({
     }
   };
   const arrow = (key: string) => (sortKey === key ? (sortDir === "asc" ? " ▴" : " ▾") : "");
-  // Column filters — keys match the sort keys; β columns follow numFactors.
-  // Resid Z filters on the signed value shown (sort uses |z|); ∞ half-life counts as blank.
-  const filterColumns = useMemo<FilterColumn<ResidualRow>[]>(() => [
-    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-    { key: "z", type: "num", label: "Resid Z", get: (r) => r.residualZ },
-    { key: "halfLife", type: "num", label: "Half-life", get: (r) => r.halfLife },
-    ...Array.from({ length: numFactors }, (_, c): FilterColumn<ResidualRow> => ({
-      key: `beta:${c}`, type: "num", label: `β${c + 1}`, get: (r) => r.betas[c],
-    })),
-  ], [numFactors]);
-  const cf = useColumnFilters(filterColumns, { persistKey: "pca-residuals" });
   const filtered = useMemo(() => cf.apply(residuals), [cf.apply, residuals]);
   const sorted = useMemo(() => {
     const rows = [...filtered];
@@ -664,6 +676,42 @@ export default function PCA() {
   const [pcX, setPcX] = usePersistedState<number>("pca.pcX", 0);
   const [pcY, setPcY] = usePersistedState<number>("pca.pcY", 1);
   const cancelRef = useRef(false);
+  // Residual table sort + column filters (lifted out of ResidualTable).
+  const [residSortKey, setResidSortKey] = useState<string>("z");
+  const [residSortDir, setResidSortDir] = useState<"asc" | "desc">("desc");
+  const residNumFactors = result?.numComponents ?? 0;
+  const residFilterColumns = useMemo(() => residualFilterColumns(residNumFactors), [residNumFactors]);
+  const residCf = useColumnFilters(residFilterColumns, { persistKey: "pca-residuals" });
+
+  // ── Workspace save/restore: settings only — the run output (pca.result) is
+  // large and recomputable, so it stays out of the workspace. ──
+  const serializePca = useCallback(() => ({
+    mode, minObs, numComponents, standardizeMode, kClusters, selectedMetrics,
+    pcX, pcY, residualTicker, maximized,
+    residSortKey, residSortDir, residColFilters: residCf.filters,
+    basketId: basketScope.basketId,
+  }), [mode, minObs, numComponents, standardizeMode, kClusters, selectedMetrics, pcX, pcY, residualTicker, maximized,
+    residSortKey, residSortDir, residCf.filters, basketScope.basketId]);
+  const { setBasketId: setPcaBasketId } = basketScope;
+  const restorePca = useCallback((s: any) => {
+    if (!s) return;
+    if (MODES.some((m) => m.value === s.mode)) setMode(s.mode);
+    const num = (v: any) => typeof v === "number" && Number.isFinite(v);
+    if (num(s.minObs)) setMinObs(s.minObs);
+    if (num(s.numComponents)) setNumComponents(s.numComponents);
+    if (s.standardizeMode === "correlation" || s.standardizeMode === "covariance") setStandardizeMode(s.standardizeMode);
+    if (num(s.kClusters)) setKClusters(s.kClusters);
+    if (Array.isArray(s.selectedMetrics)) setSelectedMetrics(s.selectedMetrics.filter((m: any) => typeof m === "string"));
+    if (num(s.pcX)) setPcX(s.pcX);
+    if (num(s.pcY)) setPcY(s.pcY);
+    if (typeof s.residualTicker === "string") setResidualTicker(s.residualTicker);
+    if (s.maximized === null || typeof s.maximized === "string") setMaximized(s.maximized);
+    if (typeof s.residSortKey === "string") setResidSortKey(s.residSortKey);
+    if (s.residSortDir === "asc" || s.residSortDir === "desc") setResidSortDir(s.residSortDir);
+    if (s.residColFilters !== undefined) residCf.setAll(s.residColFilters);
+    if (typeof s.basketId === "string") setPcaBasketId(s.basketId);
+  }, [setMode, setMinObs, setNumComponents, setStandardizeMode, setKClusters, setSelectedMetrics, setPcX, setPcY, residCf.setAll, setPcaBasketId]);
+  useWorkspaceTab("pca", serializePca, restorePca);
 
   // Discover which candidate fundamentals the workbook actually carries.
   useEffect(() => {
@@ -1150,6 +1198,11 @@ export default function PCA() {
                       numFactors={result.numComponents}
                       selected={residualTicker}
                       onSelect={setResidualTicker}
+                      sortKey={residSortKey}
+                      setSortKey={setResidSortKey}
+                      sortDir={residSortDir}
+                      setSortDir={setResidSortDir}
+                      cf={residCf}
                     />
                   </Panel>
                 </div>

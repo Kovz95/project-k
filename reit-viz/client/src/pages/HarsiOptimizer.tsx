@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/HarsiOptimizer-BXuhMFq0.js on 2026-06-11
+import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import React from "react";
@@ -1652,10 +1653,8 @@ export default function HarsiOptimizer() {
       if (state.expandedTicker !== undefined) setExpandedTicker(state.expandedTicker);
       if (state.runSort && state.runSort.col && state.runSort.dir) setSortState(state.runSort);
       if (state.inputSelection && typeof state.inputSelection === "object") {
-        const sel = state.inputSelection;
-        if (sel.kind === "close") setInputSelection({ kind: "close" as any });
-        else if (sel.kind === "workbook" && typeof sel.metric === "string")
-          setInputSelection({ kind: "workbook", metric: sel.metric });
+        const sel = parseInputSelection(state.inputSelection); // all current + legacy shapes
+        if (sel) setInputSelection(sel);
       }
       if (state.colFilters !== undefined) cfResults.setAll(state.colFilters);
     },

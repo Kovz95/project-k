@@ -937,6 +937,21 @@ const DISLOC_PAIR_FILTER_COLUMNS: FilterColumn<DislocationRow>[] = [
   { key: "suggestion", type: "text", label: "Trade idea", get: (r) => r.suggestion },
 ];
 
+// DislocationScanPanel ↔ page sync of the in-page pair-detail indicator picks
+// (localStorage "reit-viz:disloc-indicators") for workspace save/restore.
+const DISLOC_INDICATORS_CHANGED_EVENT = "reit-viz-disloc-indicators-changed";
+const DISLOC_INDICATORS_APPLY_EVENT = "reit-viz-disloc-indicators-apply";
+function readDislocIndicators(): Record<string, ActiveIndicators> {
+  try {
+    const raw = localStorage.getItem("reit-viz:disloc-indicators");
+    if (raw) {
+      const v = JSON.parse(raw);
+      if (v && typeof v === "object" && !Array.isArray(v)) return v;
+    }
+  } catch {}
+  return {};
+}
+
 function DislocationScanPanel({
   universeMeta,
   allMeta,
@@ -984,7 +999,18 @@ function DislocationScanPanel({
   });
   useEffect(() => {
     try { localStorage.setItem("reit-viz:disloc-indicators", JSON.stringify(dislocIndicators)); } catch {}
+    // Page-level mirror for the workspace snapshot (this panel may be unmounted).
+    window.dispatchEvent(new CustomEvent(DISLOC_INDICATORS_CHANGED_EVENT, { detail: dislocIndicators }));
   }, [dislocIndicators]);
+  // Workspace restore pushes saved indicator picks in.
+  useEffect(() => {
+    const onApply = (e: Event) => {
+      const v = (e as CustomEvent).detail;
+      if (v && typeof v === "object" && !Array.isArray(v)) setDislocIndicators(v);
+    };
+    window.addEventListener(DISLOC_INDICATORS_APPLY_EVENT, onApply);
+    return () => window.removeEventListener(DISLOC_INDICATORS_APPLY_EVENT, onApply);
+  }, []);
 
   const { data: dislocDetailData } = useQuery({
     queryKey: ["disloc-detail", dislocDetail?.a, dislocDetail?.b],
@@ -3250,6 +3276,17 @@ export default function Correlation() {
   useEffect(() => {
     try { localStorage.setItem("reit-viz:corr-sidebar-width", String(sidebarWidth)); } catch {}
   }, [sidebarWidth]);
+  // Mirror of the Dislocation panel's indicator picks (owned by the panel +
+  // localStorage) so the workspace snapshot carries them.
+  const [dislocIndicatorsWs, setDislocIndicatorsWs] = useState<Record<string, ActiveIndicators>>(readDislocIndicators);
+  useEffect(() => {
+    const onChanged = (e: Event) => {
+      const v = (e as CustomEvent).detail;
+      if (v && typeof v === "object" && !Array.isArray(v)) setDislocIndicatorsWs(v);
+    };
+    window.addEventListener(DISLOC_INDICATORS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(DISLOC_INDICATORS_CHANGED_EVENT, onChanged);
+  }, []);
   const startSidebarDrag = useCallback((e: React.PointerEvent) => {
     e.preventDefault();
     const startX = e.clientX;
@@ -3398,7 +3435,10 @@ export default function Correlation() {
     uniNations: Array.from(uniNations),
     uniExchanges: Array.from(uniExchanges),
     corrBasketId,
-  }), [activeTab, specA, specB, corrMode, corrWindow, matrixSpecs, visibleWindows, visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, corrFreq, customWindow, customWindowOn, corrLag, corrTransformA, corrTransformB, indicatorsMap, uniMode, uniWindow, uniCustomWindow, uniMetric, uniScope, uniTransform, uniLag, uniClassFilters, uniNations, uniExchanges, corrBasketId]);
+    sidebarCollapsed,
+    sidebarWidth,
+    dislocIndicators: dislocIndicatorsWs,
+  }), [activeTab, specA, specB, corrMode, corrWindow, matrixSpecs, visibleWindows, visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, corrFreq, customWindow, customWindowOn, corrLag, corrTransformA, corrTransformB, indicatorsMap, uniMode, uniWindow, uniCustomWindow, uniMetric, uniScope, uniTransform, uniLag, uniClassFilters, uniNations, uniExchanges, corrBasketId, sidebarCollapsed, sidebarWidth, dislocIndicatorsWs]);
 
   const pinFromDriver = useCallback((a: string, b: string, window: number) => {
     setSpecA(a);
@@ -3621,6 +3661,17 @@ export default function Correlation() {
     if (Array.isArray(state.uniNations)) setUniNations(new Set(state.uniNations));
     if (Array.isArray(state.uniExchanges)) setUniExchanges(new Set(state.uniExchanges));
     if (state.corrBasketId !== undefined) setCorrBasketId(state.corrBasketId);
+    // Layout + Dislocation panel prefs (also localStorage-backed; their effects
+    // / the panel write the restored values back).
+    if (typeof state.sidebarCollapsed === "boolean") setSidebarCollapsed(state.sidebarCollapsed);
+    if (typeof state.sidebarWidth === "number" && Number.isFinite(state.sidebarWidth)) {
+      setSidebarWidth(Math.max(200, Math.min(520, Math.round(state.sidebarWidth))));
+    }
+    if (state.dislocIndicators && typeof state.dislocIndicators === "object" && !Array.isArray(state.dislocIndicators)) {
+      setDislocIndicatorsWs(state.dislocIndicators);
+      try { localStorage.setItem("reit-viz:disloc-indicators", JSON.stringify(state.dislocIndicators)); } catch {}
+      window.dispatchEvent(new CustomEvent(DISLOC_INDICATORS_APPLY_EVENT, { detail: state.dislocIndicators }));
+    }
     applyCorrHandoff();
   }, [applyCorrHandoff]);
 

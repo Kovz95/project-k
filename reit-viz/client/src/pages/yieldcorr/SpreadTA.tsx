@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { computeBollingerBands, computeMACD, computeRSI } from "@/lib/indicators";
 import { demaSeries, emaSeries, smaSeries, temaSeries, wmaSeries } from "@/lib/maEngine";
 import { ViewCard } from "./shared";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 
 const SPREADS = [
   { value: "10y2y", label: "10Y – 2Y (2s10s)" },
@@ -48,6 +49,18 @@ export default function SpreadTA() {
   const [showMacd, setShowMacd] = useState(true);
   const [showRsi, setShowRsi] = useState(true);
   const [showBb, setShowBb] = useState(false);
+  // Workspace save/restore (sub-key of the Yield Correlation page; this tab
+  // owns its own settings).
+  const serializeSpreadTA = useCallback(() => ({ spread, mas: [...mas], showMacd, showRsi, showBb }), [spread, mas, showMacd, showRsi, showBb]);
+  const restoreSpreadTA = useCallback((s: any) => {
+    if (!s || typeof s !== "object") return;
+    if (SPREADS.some((x) => x.value === s.spread)) setSpread(s.spread);
+    if (Array.isArray(s.mas)) setMas(new Set(s.mas.filter((k: any) => MA_DEFS.some((d) => d.key === k))));
+    if (typeof s.showMacd === "boolean") setShowMacd(s.showMacd);
+    if (typeof s.showRsi === "boolean") setShowRsi(s.showRsi);
+    if (typeof s.showBb === "boolean") setShowBb(s.showBb);
+  }, []);
+  useWorkspaceTab("yield-correlation:spread-ta", serializeSpreadTA, restoreSpreadTA);
   const { data, isLoading } = useQuery<{ data: Pt[] }>({
     queryKey: ["/api/yc/spread-ta", spread],
     queryFn: async () => (await fetch(`${API_BASE || ""}/api/yc/spread-ta?spread=${spread}`)).json(),

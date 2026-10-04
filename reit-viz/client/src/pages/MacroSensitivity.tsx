@@ -10,6 +10,7 @@ import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { fetchMacroCatalog, fetchMacroSeries, type MacroSeriesMeta } from "@/lib/macroStatic";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { useWorkspaceState } from "@/lib/workspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
@@ -283,6 +284,37 @@ export default function MacroSensitivity() {
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
   }, [cf.setAll]);
   useWorkspaceState("macro-sensitivity", serializeState, hydrateState);
+
+  // ── Saved-workspace snapshot (settings only — run results are too large and
+  //    stay in the session-scoped useWorkspaceState above).
+  const serializeWorkspace = useCallback(
+    () => ({
+      classFiltersSer: serializeClassFilters(classFilters),
+      search,
+      manualTickers: [...manualTickers],
+      extraSymbols,
+      factorSource, macroId, factorTicker, freq, lookback, marketCtrl, customMarket,
+      lag, rollWindow, regimeWindow, groupField,
+      colFilters: cf.filters,
+      basketId: basketScope.basketId,
+      geoNations: [...geo.state.nations],
+      geoExchanges: [...geo.state.exchanges],
+    }),
+    [classFilters, search, manualTickers, extraSymbols, factorSource, macroId, factorTicker, freq, lookback,
+     marketCtrl, customMarket, lag, rollWindow, regimeWindow, groupField, cf.filters, basketScope.basketId,
+     geo.state.nations, geo.state.exchanges],
+  );
+  const restoreWorkspace = useCallback((state: any) => {
+    if (!state || typeof state !== "object") return;
+    // Settings share the session hydrate's validation; drop result fields so a
+    // workspace load never clobbers the current run.
+    const { rows: _r, skipped: _s, runMeta: _m, ...settings } = state;
+    hydrateState(settings);
+    if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
+    if (Array.isArray(state.geoNations)) geo.setNations(new Set(state.geoNations.filter((x: any) => typeof x === "string")));
+    if (Array.isArray(state.geoExchanges)) geo.setExchanges(new Set(state.geoExchanges.filter((x: any) => typeof x === "string")));
+  }, [hydrateState, basketScope.setBasketId, geo.setNations, geo.setExchanges]);
+  useWorkspaceTab("macro-sensitivity", serializeWorkspace, restoreWorkspace);
 
   // ── Run
   const handleStop = useCallback(() => { cancelRef.current = true; }, []);

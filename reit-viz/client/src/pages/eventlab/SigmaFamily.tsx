@@ -34,6 +34,7 @@ import ClassificationFilters, {
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ---------------------------------------------------------------------------
@@ -1821,6 +1822,62 @@ export default function SigmaFamily({ onOpenStudy }: {
   const earningsCf = useColumnFilters<EarningsRow>(earningsFilterColumns, { persistKey: "sigma-earnings" });
   const liveCf = useColumnFilters<SigmaFilterRow>(SIGMA_LIVE_FILTER_COLUMNS, { persistKey: "sigma-live" });
   const periodCf = useColumnFilters<SigmaFilterRow>(SIGMA_PERIOD_FILTER_COLUMNS, { persistKey: "sigma-period" });
+
+  // ── Workspace save/restore: every setting, incl. the ones mirrored into the
+  // sigma-*-v1 localStorage keys (restored through their setters, so those
+  // keys follow). Live quotes / histories / earnings rows are fetched data. ──
+  const serializeSigma = React.useCallback(() => ({
+    mode, freq, lookbackDays, horizonN, periodWindow,
+    classFilters: serializeClassFilters(classFilters),
+    manualTickers: [...manualTickers],
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+    basketId: basketScope.basketId,
+    customTickers, customPairs,
+    selectedTicker, distLookback, showDistributions,
+    showIndices, activeIndexGroups,
+    earningsYears, liveSort, earningsSort,
+    tickerSearch,
+    liveColFilters: liveCf.filters,
+    periodColFilters: periodCf.filters,
+    earningsColFilters: earningsCf.filters,
+  }), [mode, freq, lookbackDays, horizonN, periodWindow, classFilters, manualTickers, geo.state.nations, geo.state.exchanges,
+    basketScope.basketId, customTickers, customPairs, selectedTicker, distLookback, showDistributions, showIndices,
+    activeIndexGroups, earningsYears, liveSort, earningsSort, tickerSearch, liveCf.filters, periodCf.filters, earningsCf.filters]);
+  const { setNations: setSigmaGeoNations, setExchanges: setSigmaGeoExchanges } = geo;
+  const { setBasketId: setSigmaBasketId } = basketScope;
+  const restoreSigma = React.useCallback((s: any) => {
+    if (!s) return;
+    const num = (v: any) => typeof v === "number" && Number.isFinite(v);
+    const strArr = (v: any): string[] | null => (Array.isArray(v) ? v.filter((x: any): x is string => typeof x === "string" && !!x) : null);
+    const isSort = (v: any) => v && typeof v.key === "string" && (v.dir === "asc" || v.dir === "desc");
+    if (s.mode === "live" || s.mode === "earnings" || s.mode === "period") setMode(s.mode);
+    if (s.freq === "daily" || s.freq === "weekly" || s.freq === "monthly") setFreq(s.freq);
+    if (num(s.lookbackDays) && LOOKBACK_OPTIONS.some((o) => o.days === s.lookbackDays)) setLookbackDays(s.lookbackDays);
+    if (num(s.horizonN) && HORIZON_OPTIONS.some((o) => o.n === s.horizonN)) setHorizonN(s.horizonN);
+    if (num(s.periodWindow) && s.periodWindow >= 1) setPeriodWindow(s.periodWindow);
+    if (s.classFilters !== undefined) setClassFilters(deserializeClassFilters(s.classFilters));
+    if (Array.isArray(s.manualTickers)) setManualTickers(new Set(s.manualTickers));
+    if (Array.isArray(s.geoNations)) setSigmaGeoNations(new Set(s.geoNations));
+    if (Array.isArray(s.geoExchanges)) setSigmaGeoExchanges(new Set(s.geoExchanges));
+    if (typeof s.basketId === "string") setSigmaBasketId(s.basketId);
+    const ct = strArr(s.customTickers); if (ct) setCustomTickers(ct);
+    const cp = strArr(s.customPairs); if (cp) setCustomPairs(cp);
+    if (s.selectedTicker === null || typeof s.selectedTicker === "string") setSelectedTicker(s.selectedTicker || null);
+    if (num(s.distLookback) && s.distLookback >= 20) setDistLookback(s.distLookback);
+    if (typeof s.showDistributions === "boolean") setShowDistributions(s.showDistributions);
+    if (typeof s.showIndices === "boolean") setShowIndices(s.showIndices);
+    const ig = strArr(s.activeIndexGroups);
+    if (ig) { const valid = ig.filter((g) => g in INDEX_GROUP_LABELS); if (valid.length) setActiveIndexGroups(valid); }
+    if (num(s.earningsYears)) setEarningsYears(s.earningsYears);
+    if (isSort(s.liveSort)) setLiveSort({ key: s.liveSort.key, dir: s.liveSort.dir });
+    if (isSort(s.earningsSort)) setEarningsSort({ key: s.earningsSort.key, dir: s.earningsSort.dir });
+    if (typeof s.tickerSearch === "string") setTickerSearch(s.tickerSearch);
+    if (s.liveColFilters !== undefined) liveCf.setAll(s.liveColFilters);
+    if (s.periodColFilters !== undefined) periodCf.setAll(s.periodColFilters);
+    if (s.earningsColFilters !== undefined) earningsCf.setAll(s.earningsColFilters);
+  }, [setSigmaGeoNations, setSigmaGeoExchanges, setSigmaBasketId, liveCf.setAll, periodCf.setAll, earningsCf.setAll]);
+  useWorkspaceTab("event-lab:sigma", serializeSigma, restoreSigma);
 
   const earningsBaseRows = React.useMemo(
     () => sortedEarningsRows.filter((r) => allowedTickers.has(r.ticker) && matchesSearch(r.ticker, r.name)),

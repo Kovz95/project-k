@@ -7,7 +7,7 @@
 //              grouped here for nav coherence)
 // Old routes alias here with the matching family pinned.
 import { lazy, Suspense, useCallback, useRef, useState } from "react";
-import { useWorkspaceTab } from "@/lib/workspaceContext";
+import { useWorkspaceTab, useWorkspaceContext } from "@/lib/workspaceContext";
 import { Sparkles, Filter, Layers } from "lucide-react";
 
 const SimilarSetups = lazy(() => import("@/pages/SimilarSetups"));
@@ -37,7 +37,10 @@ export default function Setups({ initialFamily }: { initialFamily?: SetupsFamily
     }
   }
 
-  const serialize = useCallback(() => (pinnedRef.current ? {} : { family }), [family]);
+  // Pinned: re-push the snapshot already cached for this key (a no-op after
+  // dedupe) — pushing {} wiped the saved family on every alias-route visit.
+  const { getCachedState } = useWorkspaceContext();
+  const serialize = useCallback(() => (pinnedRef.current ? (getCachedState("setups") ?? {}) : { family }), [family, getCachedState]);
   const restore = useCallback((s: any) => {
     if (!pinnedRef.current && s?.family && FAMILY_TABS.some((t) => t.id === s.family)) {
       setFamily(s.family);

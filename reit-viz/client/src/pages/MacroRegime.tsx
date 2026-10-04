@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/MacroRegime-DwnEMx4A.js on 2026-06-11
-import { useState, useEffect, useMemo, useRef, Fragment } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from "react";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { createChart, ColorType, CrosshairMode, AreaSeries, LineSeries } from "lightweight-charts";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { PANE_HANDLERS, PANE_TIME_SCALE } from "@/lib/chartView";
@@ -1140,6 +1141,32 @@ export default function MacroRegime() {
   }, [tickerStats]);
   const perTickerCf = useColumnFilters(PER_TICKER_FILTER_COLUMNS, { persistKey: "macro-regime" });
   const tickerFilteredRows = useMemo(() => perTickerCf.apply(tickerBaseRows), [perTickerCf.apply, tickerBaseRows]);
+
+  // ── Workspace save/restore ──
+  const serializeMacroRegime = useCallback(() => ({
+    confirmMonths,
+    shading,
+    sortColumn,
+    sortDir,
+    timelineIndicators,
+    showIndicators,
+    basketId: basketScope.basketId,
+    colFilters: perTickerCf.filters,
+  }), [confirmMonths, shading, sortColumn, sortDir, timelineIndicators, showIndicators, basketScope.basketId, perTickerCf.filters]);
+
+  const restoreMacroRegime = useCallback((state: any) => {
+    if (!state || typeof state !== "object") return;
+    if (typeof state.confirmMonths === "number") setConfirmMonths(state.confirmMonths);
+    if (state.shading === "coarse" || state.shading === "granular") setShading(state.shading);
+    if (typeof state.sortColumn === "string") setSortColumn(state.sortColumn);
+    if (state.sortDir === "asc" || state.sortDir === "desc") setSortDir(state.sortDir);
+    if (state.timelineIndicators && typeof state.timelineIndicators === "object") setTimelineIndicators(state.timelineIndicators);
+    if (typeof state.showIndicators === "boolean") setShowIndicators(state.showIndicators);
+    if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
+    if (state.colFilters !== undefined) perTickerCf.setAll(state.colFilters);
+  }, [basketScope.setBasketId, perTickerCf.setAll]);
+
+  useWorkspaceTab("macro-regime", serializeMacroRegime, restoreMacroRegime);
 
   const sortedRows = useMemo(() => {
     const rows = [...tickerFilteredRows];

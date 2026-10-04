@@ -1,7 +1,8 @@
 // Macro → Yield Corr views (Recharts). One component per tab of the former
 // standalone app, same series / colours / axes / notes; data from /api/yc/*.
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import {
   Area, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, LineChart,
   ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -288,6 +289,16 @@ export function CurveRanking({ rows, onPick }: { rows: YcRankingRow[] | undefine
   // different, finer sector list that matched almost nothing).
   const sectors = useMemo(() => [...new Set((rows ?? []).map((r) => r.sector))].sort(), [rows]);
   const cf = useColumnFilters(RANK_FILTER_COLUMNS, { persistKey: "yc-ranking" });
+  // Workspace save/restore (sub-key of the Yield Correlation page).
+  const serializeRanking = useCallback(() => ({ sortKey, asc, sector, colFilters: cf.filters }), [sortKey, asc, sector, cf.filters]);
+  const restoreRanking = useCallback((s: any) => {
+    if (!s || typeof s !== "object") return;
+    if (typeof s.sortKey === "string") setSortKey(s.sortKey as keyof YcRankingRow);
+    if (typeof s.asc === "boolean") setAsc(s.asc);
+    if (typeof s.sector === "string") setSector(s.sector);
+    if (s.colFilters !== undefined) cf.setAll(s.colFilters);
+  }, [cf.setAll]);
+  useWorkspaceTab("yield-correlation:ranking", serializeRanking, restoreRanking);
   // Sector Select first (page-level), then column filters, then sort.
   const baseRows = useMemo(() => {
     const r = rows ?? [];

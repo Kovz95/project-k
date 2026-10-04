@@ -22,6 +22,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { ChevronDown, ChevronRight, X, Play, FlaskConical, ExternalLink } from "lucide-react";
 import { useLocation } from "wouter";
 import { useWorkspaceState } from "@/lib/workspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { OptimizerRunProvider, useOptimizerRunTrigger } from "@/lib/optimizerRunSignal";
 import { clearResearchOrigin, markResearchOrigin, RESEARCH_ROUTE } from "@/lib/researchReturn";
 import {
@@ -165,6 +166,27 @@ export default function Research({ initialKeys, initialVerb, pageTestId }: Resea
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useWorkspaceState("research", serialize, hydrate);
+
+  // ── Named-workspace save/restore (the session-scoped useWorkspaceState above
+  // only survives this browser tab). Each mounted tool registers its own tab. ──
+  const serializeResearchWs = useCallback(
+    () => ({ selected, collapsed, verb, familyFilter }),
+    [selected, collapsed, verb, familyFilter],
+  );
+  const restoreResearchWs = useCallback((s: any) => {
+    if (!s) return;
+    if (Array.isArray(s.selected)) {
+      const restored = s.selected.filter((k: any) => typeof k === "string" && RESEARCH_BY_KEY.has(k));
+      // The alias route's own entries (e.g. /pd-screener → "pd") stay open.
+      const routeKeys = (lastInitialRef.current.initialKeys ?? []).filter((k) => RESEARCH_BY_KEY.has(k) && !restored.includes(k));
+      setSelected([...restored, ...routeKeys]);
+    }
+    if (s.collapsed && typeof s.collapsed === "object" && !Array.isArray(s.collapsed)) setCollapsed(s.collapsed);
+    // An alias route's preset verb (/screeners, /optimizers) wins over the snapshot.
+    if (lastInitialRef.current.initialVerb == null && (s.verb === "all" || RESEARCH_VERBS.some((v) => v.key === s.verb))) setVerb(s.verb);
+    if (s.familyFilter === "all" || RESEARCH_FAMILIES.some((f) => f.key === s.familyFilter)) setFamilyFilter(s.familyFilter);
+  }, []);
+  useWorkspaceTab("research", serializeResearchWs, restoreResearchWs);
 
   // First visit of this browser tab: inherit the retired hubs' open sets.
   useEffect(() => {

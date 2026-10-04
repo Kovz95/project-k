@@ -11,6 +11,24 @@ export interface InputSelection {
   metric?: string;
 }
 
+const OHLCV_SERIES = ["close", "hl2", "ohlc4", "heikin", "log"] as const;
+
+/** Validate a saved input selection (workspace / preset restore). Accepts the
+ *  shapes {kind:"ohlcv"|"close", series} and {kind:"workbook", metric}. Restores used to accept ONLY the legacy shapes,
+ *  so a saved HL/2 / OHLC4 / Heikin / Log choice was silently dropped. */
+export function parseInputSelection(raw: unknown): InputSelection | null {
+  if (!raw || typeof raw !== "object") return null;
+  const sel = raw as Partial<InputSelection>;
+  if (sel.kind === "ohlcv") {
+    const series = OHLCV_SERIES.includes(sel.series as any) ? sel.series : "close";
+    return { kind: "ohlcv", series };
+  }
+  if (sel.kind === "workbook" && typeof sel.metric === "string" && sel.metric) return { kind: "workbook", metric: sel.metric };
+  // Optimizers store price choices as {kind:"close", series} (series may be HL/2 etc.).
+  if (sel.kind === "close") return OHLCV_SERIES.includes(sel.series as any) ? { kind: "close", series: sel.series } : { kind: "close" };
+  return null;
+}
+
 export const DEFAULT_INPUT_SELECTION: InputSelection = {
   kind: "ohlcv",
   series: "close",

@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/TVAOptimizer-D4A65F3C.js on 2026-06-11
+import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import {
@@ -297,9 +298,8 @@ export default function TVAOptimizer() {
     if (typeof state.includeThreshold === "boolean") setIncludeThreshold(state.includeThreshold);
     if (typeof state.includeDivergence === "boolean") setIncludeDivergence(state.includeDivergence);
     if (state.inputSelection && typeof state.inputSelection === "object") {
-      const sel = state.inputSelection;
-      if (sel.kind === "close") setInputSelection({ kind: "close" });
-      else if (sel.kind === "workbook" && typeof sel.metric === "string") setInputSelection({ kind: "workbook", metric: sel.metric });
+      const sel = parseInputSelection(state.inputSelection); // all current + legacy shapes
+      if (sel) setInputSelection(sel);
     }
     if (typeof state.expandedTicker === "string" || state.expandedTicker === null) setExpandedTicker(state.expandedTicker);
     if (typeof state.sortBy === "string") setSortBy(state.sortBy);

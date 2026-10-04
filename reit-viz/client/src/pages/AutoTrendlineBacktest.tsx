@@ -1,10 +1,12 @@
 // Reconstructed from recovered-bundle/AutoTrendlineBacktest-BuiEwErn.js on 2026-06-11
+import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useAppContext } from "@/lib/appContext";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { usePersistedState } from "@/lib/persistedState";
 import { useWorkspaceState } from "@/lib/workspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
 import { fetchWorkbookSeriesForTicker } from "@/lib/fetchWorkbookSeriesForTicker";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
@@ -273,17 +275,17 @@ export default function AutoTrendlineBacktest() {
       if (typeof state?.sortDir === "string") setSortDir(state.sortDir);
       if (typeof state?.liveOnly === "boolean") setLiveOnly(state.liveOnly);
       if (typeof state?.liveMaxBars === "number") setLiveMaxBars(state.liveMaxBars);
-      if (state?.inputSelection && typeof state.inputSelection === "object") {
-        const sel = state.inputSelection;
-        if (sel.kind === "close" || (sel.kind === "workbook" && typeof sel.metric === "string")) {
-          setInputSelection(sel);
-        }
+      if (state.inputSelection && typeof state.inputSelection === "object") {
+        const sel = parseInputSelection(state.inputSelection); // all current + legacy shapes
+        if (sel) setInputSelection(sel);
       }
       if (state?.colFilters !== undefined) cf.setAll(state.colFilters);
     } catch {}
   }, [pairCombo, setInputSelection, cf.setAll]);
 
   useWorkspaceState("auto-trendline-backtest", serializeState, hydrateState);
+  // Saved workspaces: same settings snapshot (run rows stay in localStorage).
+  useWorkspaceTab("auto-trendline-backtest", serializeState, hydrateState);
 
   // ── Derived ticker list ──
   const tickerList = useMemo<TickerMeta[]>(() => {

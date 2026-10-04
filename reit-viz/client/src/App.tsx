@@ -44,6 +44,8 @@ import DataManager from "@/components/DataManager";
 import StaleDataBanner from "@/components/StaleDataBanner";
 import AutoSaveManager from "@/components/AutoSaveManager";
 import { isKiosk } from "@/lib/kiosk";
+import WorkspaceManager from "@/components/WorkspaceManager";
+import WorkspaceWallsPrompt from "@/components/WorkspaceWallsPrompt";
 import AddToWallDialog from "@/components/AddToWallDialog";
 import CommandPalette from "@/components/CommandPalette";
 import ShortcutsHelp from "@/components/ShortcutsHelp";
@@ -436,6 +438,8 @@ function NavBar() {
         </div>
       </div>
       <div className="flex items-center flex-shrink-0 pr-2">
+        {/* Save / load the whole app from any page (not just Charts). */}
+        <WorkspaceManager compact />
         <UploadStatus />
         <DataManager />
       </div>
@@ -827,6 +831,7 @@ function App() {
       <OptimizerPresetsProvider>
       <IndicatorColorsProvider>
       {!isKiosk && <AutoSaveManager />}
+      {!isKiosk && <WorkspaceWallsPrompt />}
       {!isKiosk && <AddToWallDialog />}
       <Router hook={useHashLocation}>
         <AppShell />

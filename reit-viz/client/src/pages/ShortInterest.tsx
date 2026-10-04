@@ -6,6 +6,7 @@ import { useUniverse } from "@/lib/universeContext";
 import SIBacktestModal from "@/components/SIBacktestModal";
 import { emptyClassFilters, serializeClassFilters, deserializeClassFilters } from "@/lib/dataService";
 import { usePageState } from "@/lib/pageState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
 import { applyClassFilters } from "@/lib/classificationFilters";
 import { ClassificationFilters } from "@/lib/classificationFilters";
@@ -330,6 +331,32 @@ export default function ShortInterest() {
   }, [siTickers, siMetrics, siHistory]);
 
   const geo = useGeoFilter(allRows, "si-geo");
+
+  // ── Named-workspace save/restore (legacy key "shortInterest"; field names match
+  // the session usePageState snapshot above so old workspaces still apply). ──
+  const serializeShortInterest = useCallback(() => ({
+    ...getState(),
+    search,
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+    basketId: basketScope.basketId,
+  }), [getState, search, geo.state.nations, geo.state.exchanges, basketScope.basketId]);
+  const { setNations: setSiGeoNations, setExchanges: setSiGeoExchanges } = geo;
+  const { setBasketId: setSiBasketId } = basketScope;
+  const restoreShortInterest = useCallback((saved: any) => {
+    if (!saved) return;
+    if (saved.viewMode === "table" || saved.viewMode === "movers") setViewMode(saved.viewMode);
+    if (saved.filters !== undefined) setClassFilters(deserializeClassFilters(saved.filters));
+    if (Array.isArray(saved.manualTickers)) setManualTickers(new Set(saved.manualTickers));
+    if (typeof saved.sortKey === "string") setSortKey(saved.sortKey);
+    if (typeof saved.sortAsc === "boolean") setSortAsc(saved.sortAsc);
+    if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
+    if (typeof saved.search === "string") setSearch(saved.search);
+    if (Array.isArray(saved.geoNations)) setSiGeoNations(new Set(saved.geoNations));
+    if (Array.isArray(saved.geoExchanges)) setSiGeoExchanges(new Set(saved.geoExchanges));
+    if (typeof saved.basketId === "string") setSiBasketId(saved.basketId);
+  }, [cf.setAll, setSiGeoNations, setSiGeoExchanges, setSiBasketId]);
+  useWorkspaceTab("shortInterest", serializeShortInterest, restoreShortInterest);
 
   // Page-level filters (universe, basket, classification, geo) → baseRows;
   // column filters (table view only) on top → filteredRows (sorted).

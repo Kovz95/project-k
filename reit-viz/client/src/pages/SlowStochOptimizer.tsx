@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/SlowStochOptimizer-BINIVNO0.js on 2026-06-11
+import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import {
@@ -407,9 +408,8 @@ export default function SlowStochOptimizer() {
     if (saved.expandedTicker !== undefined) setExpandedTicker(saved.expandedTicker);
     if (saved.runSort?.col && saved.runSort?.dir) setRunSort(saved.runSort);
     if (saved.inputSelection && typeof saved.inputSelection === "object") {
-      const sel = saved.inputSelection;
-      if (sel.kind === "close") setInputSelection({ kind: "close" as any });
-      else if (sel.kind === "workbook" && typeof sel.metric === "string") setInputSelection({ kind: "workbook", metric: sel.metric });
+      const sel = parseInputSelection(saved.inputSelection); // all current + legacy shapes
+      if (sel) setInputSelection(sel);
     }
     if (saved.basketMode === "stocks" || saved.basketMode === "combined") setBasketMode(saved.basketMode);
     if (saved.colFilters !== undefined) cfResults.setAll(saved.colFilters);

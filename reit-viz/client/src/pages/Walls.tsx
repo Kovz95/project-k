@@ -4,12 +4,13 @@
 // arranger: every page as a cols×rows slot grid with draggable ticker chips
 // (drag between slots or pages → explicit `slots` override; reset → arithmetic).
 // Phase 3 adds the positioned pop-out launcher.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Trash2, CopyPlus, Grid3X3, RotateCcw, X } from "lucide-react";
 import UnifiedTickerPicker from "@/components/UnifiedTickerPicker";
 import WallLauncher from "@/components/wall/WallLauncher";
 import { cloneIndicators, loadIndicatorSets, INDICATOR_SETS_KEY, type IndicatorSet } from "@/components/IndicatorsPanel";
 import { loadServerPref } from "@/lib/serverPrefs";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { Button } from "@/components/ui/button";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
 import { groupMetricsByCategory } from "@/lib/metricCategories";
@@ -34,6 +35,20 @@ export default function Walls() {
     return groupMetricsByCategory([...set].sort());
   }, [metas]);
   const userBaskets = useMemo(() => baskets.filter((b) => !isAutoBasketId(b.id)), [baskets]);
+
+  // Which wall cards have the drag-to-arrange grid open (lifted from WallCard so
+  // a workspace can capture it). Wall DEFINITIONS are not part of the workspace —
+  // they live in server prefs (walls:v1).
+  const [arrangeIds, setArrangeIds] = useState<string[]>([]);
+  const setArrangeFor = useCallback((id: string, on: boolean) => {
+    setArrangeIds((prev) => (on ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((x) => x !== id)));
+  }, []);
+  const serializeWallsIndex = useCallback(() => ({ arrangeIds }), [arrangeIds]);
+  const restoreWallsIndex = useCallback((state: any) => {
+    if (!state) return;
+    if (Array.isArray(state.arrangeIds)) setArrangeIds(state.arrangeIds.filter((x: any) => typeof x === "string"));
+  }, []);
+  useWorkspaceTab("walls-index", serializeWallsIndex, restoreWallsIndex);
 
   const addWall = () => {
     const now = Date.now();
@@ -63,7 +78,8 @@ export default function Walls() {
       {!ready && <div className="text-xs text-muted-foreground">Loading…</div>}
       {ready && walls.length === 0 && <div className="text-xs text-muted-foreground">No walls yet.</div>}
       {walls.map((w) => (
-        <WallCard key={w.id} wall={w} metas={metas} metricGroups={metricGroups} baskets={userBaskets} />
+        <WallCard key={w.id} wall={w} metas={metas} metricGroups={metricGroups} baskets={userBaskets}
+          arrange={arrangeIds.includes(w.id)} onArrangeChange={(on) => setArrangeFor(w.id, on)} />
       ))}
     </div>
   );
@@ -252,8 +268,9 @@ function WallListEditor({ wall, tickers, metas, baskets, nameOf, onChange }: {
   );
 }
 
-function WallCard({ wall, metas, baskets, metricGroups }: {
+function WallCard({ wall, metas, baskets, metricGroups, arrange, onArrangeChange }: {
   wall: Wall; metas: TickerMeta[]; baskets: { id: string; name: string; tickers: string[] }[]; metricGroups: { category: string; metrics: string[] }[];
+  arrange: boolean; onArrangeChange: (on: boolean) => void;
 }) {
   const { tickers, pages } = useWallTickers(wall);
   const nameOf = useMemo(() => new Map(metas.map((m) => [m.ticker.toUpperCase(), m.name])), [metas]);
@@ -284,7 +301,6 @@ function WallCard({ wall, metas, baskets, metricGroups }: {
   const metric = wall.template.metrics[0] ?? DEFAULT_WALL_METRIC;
   const { cols, rows } = parseGrid(wall.layout);
   const size = wallPageSize(wall);
-  const [arrange, setArrange] = useState(false);
 
   // ── drag & drop between slots (HTML5 DnD) ──
   // Source lives in a ref (state alone can miss a drop that lands before the
@@ -370,7 +386,7 @@ function WallCard({ wall, metas, baskets, metricGroups }: {
         </label>
         <span className="text-muted-foreground" data-testid={`wall-summary-${wall.id}`}>{tickers.length} names · {pages} page{pages === 1 ? "" : "s"}{hasSlots ? " · manual" : ""}</span>
         <span className="flex-1" />
-        <Button size="sm" variant={arrange ? "secondary" : "ghost"} className="h-7 text-xs gap-1" onClick={() => setArrange((a) => !a)} title="Arrange tickers on pages by dragging" data-testid={`wall-arrange-${wall.id}`}>
+        <Button size="sm" variant={arrange ? "secondary" : "ghost"} className="h-7 text-xs gap-1" onClick={() => onArrangeChange(!arrange)} title="Arrange tickers on pages by dragging" data-testid={`wall-arrange-${wall.id}`}>
           <Grid3X3 className="w-3 h-3" /> Arrange
         </Button>
         <Button size="sm" variant="ghost" className="h-7 text-xs gap-1" onClick={() => duplicateWall(wall.id)} title="Duplicate this wall" data-testid={`wall-duplicate-${wall.id}`}>

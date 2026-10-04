@@ -17,6 +17,7 @@ import { getDates } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
 import { useBaskets } from "@/lib/basketContext";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { isBasketTicker } from "@/lib/basketUtils";
 import { getTickerRaw } from "@/lib/dataService";
 import { emitChartSignals } from "@/lib/chartBridge";
@@ -822,9 +823,13 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
   // with a locally-built config (state updates are async — building the config
   // here avoids racing the setters).
   const appliedPresetNonce = useRef<number | null>(null);
+  // When a preset hand-off was just applied (e.g. on mount from a Sigma row),
+  // the workspace restore that follows must not clobber its builder fields.
+  const presetAppliedAtRef = useRef(0);
   useEffect(() => {
     if (!preset || preset.nonce === appliedPresetNonce.current) return;
     appliedPresetNonce.current = preset.nonce;
+    presetAppliedAtRef.current = Date.now();
     const cond: StudyCondition = {
       ...newStudyCondition("sigma"),
       sigma: preset.sigma,
@@ -899,6 +904,49 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
     ];
   }, [effRankHorizon, barUnit]);
   const cfCross = useColumnFilters(crossCols, { persistKey: "study-cross" });
+
+  // ── Workspace save/restore: builder + table settings. Run output (runConfig,
+  // cross results) is not captured. A preset hand-off applied moments before
+  // (or still pending) wins over the snapshot's builder fields. ──
+  const serializeStudy = useCallback(() => ({
+    mode, ticker, tickerB, conditions, combinator, barMode, rankHorizon, sortKey, sortDir, showAllSingleEvents,
+    customSymbols: [ticker, tickerB].filter((t) => t && customSymbolsRef.current.has(t)),
+    basketId: basketScope.basketId,
+    colFiltersSingleEvents: cfSingleEvents.filters,
+    colFiltersPairsEvents: cfPairsEvents.filters,
+    colFiltersCrossEvents: cfCrossEvents.filters,
+    colFiltersCross: cfCross.filters,
+  }), [mode, ticker, tickerB, conditions, combinator, barMode, rankHorizon, sortKey, sortDir, showAllSingleEvents,
+    basketScope.basketId, cfSingleEvents.filters, cfPairsEvents.filters, cfCrossEvents.filters, cfCross.filters]);
+  const { setBasketId: setStudyBasketId } = basketScope;
+  const restoreStudy = useCallback((s: any) => {
+    if (!s) return;
+    const presetPending = !!preset && preset.nonce !== appliedPresetNonce.current;
+    const presetJustApplied = Date.now() - presetAppliedAtRef.current < 2000;
+    if (!presetPending && !presetJustApplied) {
+      if (Array.isArray(s.customSymbols)) for (const sym of s.customSymbols) if (typeof sym === "string" && sym) customSymbolsRef.current.add(sym);
+      if (s.mode === "single" || s.mode === "cross" || s.mode === "pairs") setMode(s.mode);
+      if (typeof s.ticker === "string") setTicker(s.ticker);
+      if (Array.isArray(s.conditions) && s.conditions.length) {
+        setConditions(s.conditions
+          .filter((c: any) => c && typeof c === "object")
+          .map((c: any) => ({ ...newStudyCondition(c.type ?? "sigma"), ...c })));
+      }
+      if (s.barMode === "daily" || s.barMode === "weekly" || s.barMode === "monthly") setBarMode(s.barMode);
+    }
+    if (typeof s.tickerB === "string") setTickerB(s.tickerB);
+    if (s.combinator === "AND" || s.combinator === "OR") setCombinator(s.combinator);
+    if (typeof s.rankHorizon === "number" && Number.isFinite(s.rankHorizon)) setRankHorizon(s.rankHorizon);
+    if (typeof s.sortKey === "string") setSortKey(s.sortKey);
+    if (s.sortDir === "asc" || s.sortDir === "desc") setSortDir(s.sortDir);
+    if (typeof s.showAllSingleEvents === "boolean") setShowAllSingleEvents(s.showAllSingleEvents);
+    if (typeof s.basketId === "string") setStudyBasketId(s.basketId);
+    if (s.colFiltersSingleEvents !== undefined) cfSingleEvents.setAll(s.colFiltersSingleEvents);
+    if (s.colFiltersPairsEvents !== undefined) cfPairsEvents.setAll(s.colFiltersPairsEvents);
+    if (s.colFiltersCrossEvents !== undefined) cfCrossEvents.setAll(s.colFiltersCrossEvents);
+    if (s.colFiltersCross !== undefined) cfCross.setAll(s.colFiltersCross);
+  }, [preset, setStudyBasketId, cfSingleEvents.setAll, cfPairsEvents.setAll, cfCrossEvents.setAll, cfCross.setAll]);
+  useWorkspaceTab("event-lab:study", serializeStudy, restoreStudy);
   const filteredCrossResults = useMemo(() => (crossResults ? cfCross.apply(crossResults) : null), [crossResults, cfCross.apply]);
 
   // Pipeline: crossResults → column filters → sort.
@@ -1767,6 +1815,19 @@ function BiggestMoves({ tickers, sigmaWindow, sigmaBasis, dates }: {
     { key: "gapSigma", type: "num", label: "Gap σ (z)", get: (r) => r.gapSigma?.z },
   ], []);
   const cfMoves = useColumnFilters(moveFilterCols, { persistKey: "study-moves" });
+
+  // Workspace save/restore for this panel's own sort/filter controls.
+  const serializeMoves = useCallback(() => ({
+    sortMode, sortKey: moveSort.sortKey, sortDir: moveSort.sortDir, colFilters: cfMoves.filters,
+  }), [sortMode, moveSort.sortKey, moveSort.sortDir, cfMoves.filters]);
+  const { setSort: setMoveSort } = moveSort;
+  const restoreMoves = useCallback((s: any) => {
+    if (!s) return;
+    if (["absSigma", "sigma", "absPct", "pct"].includes(s.sortMode)) setSortMode(s.sortMode);
+    if (typeof s.sortKey === "string" && (s.sortDir === "asc" || s.sortDir === "desc")) setMoveSort(s.sortKey, s.sortDir);
+    if (s.colFilters !== undefined) cfMoves.setAll(s.colFilters);
+  }, [setMoveSort, cfMoves.setAll]);
+  useWorkspaceTab("event-lab:study:moves", serializeMoves, restoreMoves);
   const baseMoves = sorted ?? [];
   const displaySorted = sorted
     ? moveSort.apply(cfMoves.apply(sorted), (r, key) => {

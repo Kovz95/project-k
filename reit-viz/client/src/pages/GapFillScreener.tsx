@@ -15,6 +15,7 @@ import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { DATE_PRESETS, getDateRangeFromPreset, sliceDateRange } from "@/lib/datePresets";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { useWorkspaceState } from "@/lib/workspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
@@ -241,6 +242,29 @@ export default function GapFillScreener() {
 
   // ── Sortable results
   const sort = useTableSort<GapRow>("", "desc", "desc", "gapfill");
+
+  // ── Saved workspace: settings only (scan rows/skipped are run results)
+  const serializeWorkspace = useCallback(() => {
+    const { rows: _r, skipped: _s, ...settings } = serializeState() as any;
+    return {
+      ...settings,
+      geoNations: [...geo.state.nations],
+      geoExchanges: [...geo.state.exchanges],
+      basketId: basketScope.basketId,
+      sortKey: sort.sortKey,
+      sortDir: sort.sortDir,
+    };
+  }, [serializeState, geo.state.nations, geo.state.exchanges, basketScope.basketId, sort.sortKey, sort.sortDir]);
+  const restoreWorkspace = useCallback((state: any) => {
+    if (!state || typeof state !== "object") return;
+    const { rows: _r, skipped: _s, ...settings } = state;
+    hydrateState(settings);
+    if (Array.isArray(state.geoNations)) geo.setNations(new Set(state.geoNations));
+    if (Array.isArray(state.geoExchanges)) geo.setExchanges(new Set(state.geoExchanges));
+    if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
+    if (typeof state.sortKey === "string") sort.setSort(state.sortKey, state.sortDir === "asc" ? "asc" : "desc");
+  }, [hydrateState, geo.setNations, geo.setExchanges, basketScope.setBasketId, sort.setSort]);
+  useWorkspaceTab("gap-fill-screener", serializeWorkspace, restoreWorkspace);
   const cfResults = useMemo(() => cf.apply(results), [cf.apply, results]);
   const sortedResults = sort.apply(cfResults, (row, key) => {
     switch (key) {

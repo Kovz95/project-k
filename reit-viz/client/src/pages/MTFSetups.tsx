@@ -14,6 +14,7 @@ import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useWorkspaceState } from "@/lib/workspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { formatHitRate, hitRateColorClass } from "@/lib/signalUtils";
 import { splitPairSymbol } from "@/lib/pairSymbol";
 import { emitChartSignals } from "@/lib/chartBridge";
@@ -557,6 +558,31 @@ export default function MTFSetups() {
     if (s?.colFilters !== undefined) cf.setAll(s.colFilters);
   }, [combo.hydrate, cf.setAll]);
   useWorkspaceState("mtf-setups", serialize, hydrate);
+
+  // ── Saved workspace: same controls + geo/basket scope + table sort (scan
+  // results / custom-eval rows are run output and are not saved).
+  const comboSerialize = combo.serialize;
+  const serializeWorkspace = useCallback(() => ({
+    ticker, settings, customLegs, customDir, onlyActive, gridOpen,
+    scope, listTickers, pairA, pairB,
+    classFilters: serializeClassFilters(classFilters),
+    combo: comboSerialize(),
+    colFilters: cf.filters,
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+    basketId: basketScope.basketId,
+    sortKey: sort.sortKey,
+    sortDir: sort.sortDir,
+  }), [ticker, settings, customLegs, customDir, onlyActive, gridOpen, scope, listTickers, pairA, pairB, classFilters, comboSerialize, cf.filters, geo.state.nations, geo.state.exchanges, basketScope.basketId, sort.sortKey, sort.sortDir]);
+  const restoreWorkspace = useCallback((s: any) => {
+    if (!s || typeof s !== "object") return;
+    hydrate(s);
+    if (Array.isArray(s.geoNations)) geo.setNations(new Set(s.geoNations));
+    if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges));
+    if (typeof s.basketId === "string") basketScope.setBasketId(s.basketId);
+    if (typeof s.sortKey === "string") sort.setSort(s.sortKey, s.sortDir === "asc" ? "asc" : "desc");
+  }, [hydrate, geo.setNations, geo.setExchanges, basketScope.setBasketId, sort.setSort]);
+  useWorkspaceTab("mtf-setups", serializeWorkspace, restoreWorkspace);
 
   const horizonOptions = horizonsForBase(effectiveBase);
   const inputCls = "w-14 bg-background border border-border rounded px-1 py-0.5 text-[11px]";

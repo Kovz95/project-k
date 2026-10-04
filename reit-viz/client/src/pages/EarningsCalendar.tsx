@@ -3,14 +3,17 @@
 // Country/Exchange filters, so you can see e.g. only one subindustry's prints.
 // Near-term dates are effectively company-confirmed; further-out ones are
 // FMP's projection from past cadence (noted in tooltips).
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import ClassificationFilters, {
   emptyClassFilters,
   applyClassFilters,
+  serializeClassFilters,
+  deserializeClassFilters,
   type ClassFilters,
 } from "@/components/ClassificationFilters";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
@@ -86,6 +89,30 @@ export default function EarningsCalendar() {
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
   const geo = useGeoFilter(records as { ticker: string }[], "earncal-geo");
   const basketScope = useBasketScope("reit-viz:basket-scope:earnings-calendar");
+
+  // ── Workspace save/restore (filters + visible month; quick-find is transient) ──
+  const serializeEarningsCal = useCallback(() => ({
+    monthAnchor,
+    classFilters: serializeClassFilters(classFilters),
+    search,
+    manualTickers: [...manualTickers],
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+    basketId: basketScope.basketId,
+  }), [monthAnchor, classFilters, search, manualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId]);
+  const { setNations: setGeoNations, setExchanges: setGeoExchanges } = geo;
+  const { setBasketId: setCalBasketId } = basketScope;
+  const restoreEarningsCal = useCallback((state: any) => {
+    if (!state) return;
+    if (typeof state.monthAnchor === "string" && /^\d{4}-\d{2}$/.test(state.monthAnchor)) setMonthAnchor(state.monthAnchor);
+    if (state.classFilters !== undefined) setClassFilters(deserializeClassFilters(state.classFilters));
+    if (typeof state.search === "string") setSearch(state.search);
+    if (Array.isArray(state.manualTickers)) setManualTickers(new Set(state.manualTickers));
+    if (Array.isArray(state.geoNations)) setGeoNations(new Set(state.geoNations));
+    if (Array.isArray(state.geoExchanges)) setGeoExchanges(new Set(state.geoExchanges));
+    if (typeof state.basketId === "string") setCalBasketId(state.basketId);
+  }, [setGeoNations, setGeoExchanges, setCalBasketId]);
+  useWorkspaceTab("earnings-calendar", serializeEarningsCal, restoreEarningsCal);
 
   const filteredTickerSet = useMemo(() => {
     const pool = geo.filterByGeo(applyClassFilters(records as any[], classFilters, search, manualTickers))

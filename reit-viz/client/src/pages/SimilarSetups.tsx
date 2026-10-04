@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/SimilarSetups-B0jnj8dI.js on 2026-06-11
 import React from "react";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { Loader2, AlertCircle, Sparkles } from "lucide-react";
 import { useBaskets } from "@/lib/baskets";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
@@ -1929,6 +1930,84 @@ export default function SimilarSetups() {
 
   // Match sort
   const [matchSort, setMatchSort] = React.useState<SortConfig>({ key: "distance", dir: "asc" });
+
+  // ── Saved workspace: settings only (results are recomputed on load).
+  // A ?ticker= hand-off present at mount wins over the mount-time snapshot
+  // restore: the subject (mode / ticker / typed pair) is skipped that time.
+  const tickerHandoffAtMount = React.useRef(!!initialTicker);
+  const pairComboSerialize = pairComboCtx.serialize;
+  const pairComboHydrate = pairComboCtx.hydrate;
+  const serializeWorkspace = React.useCallback(() => ({
+    mode, singleTicker, typedPair, pairA, pairB, basketSymbol, classSource, industrySearch,
+    classFilters: Object.fromEntries(Object.entries(classFilters).map(([k, v]) => [k, [...v]])),
+    manualTickers: [...manualTickers],
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+    nNeighbors, exclusion, lookbackBars,
+    enabledFeatures: [...enabledFeatures],
+    algo, dtwWindow, kernelH, regimeK, consensusMode,
+    consensusPresets: [...consensusPresets],
+    perTickerMode,
+    pairCombo: pairComboSerialize(),
+    colFilters: { matches: matchCf.filters, perTicker: perTickerCf.filters, consensus: consensusCf.filters },
+    perTickerSort, matchSort,
+  }), [mode, singleTicker, typedPair, pairA, pairB, basketSymbol, classSource, industrySearch, classFilters, manualTickers, geo.state.nations, geo.state.exchanges, nNeighbors, exclusion, lookbackBars, enabledFeatures, algo, dtwWindow, kernelH, regimeK, consensusMode, consensusPresets, perTickerMode, pairComboSerialize, matchCf.filters, perTickerCf.filters, consensusCf.filters, perTickerSort, matchSort]);
+  const restoreWorkspace = React.useCallback((c: any) => {
+    if (!c || typeof c !== "object") return;
+    const skipSubject = tickerHandoffAtMount.current;
+    tickerHandoffAtMount.current = false;
+    if (!skipSubject) {
+      if (typeof c.mode === "string" && c.mode) setMode(c.mode);
+      if (typeof c.singleTicker === "string" && c.singleTicker) setSingleTicker(c.singleTicker);
+      if (typeof c.typedPair === "string") {
+        setTypedPair(c.typedPair);
+        setPairInputText(c.typedPair);
+        setPairInputError(null);
+      }
+    }
+    if (typeof c.pairA === "string") setPairA(c.pairA);
+    if (typeof c.pairB === "string") setPairB(c.pairB);
+    if (typeof c.basketSymbol === "string") setBasketSymbol(c.basketSymbol);
+    if (c.classSource === "workbook" || c.classSource === "global") setClassSource(c.classSource);
+    if (typeof c.industrySearch === "string") setIndustrySearch(c.industrySearch);
+    if (c.classFilters && typeof c.classFilters === "object") {
+      const arr = (v: any) => new Set<string>(Array.isArray(v) ? v.filter((x: any) => typeof x === "string") : []);
+      setClassFilters({
+        economy: arr(c.classFilters.economy),
+        sector: arr(c.classFilters.sector),
+        subsector: arr(c.classFilters.subsector),
+        industryGroup: arr(c.classFilters.industryGroup),
+        industry: arr(c.classFilters.industry),
+        subindustry: arr(c.classFilters.subindustry),
+      });
+    }
+    if (Array.isArray(c.manualTickers)) setManualTickers(new Set<string>(c.manualTickers.filter((t: any) => typeof t === "string")));
+    if (Array.isArray(c.geoNations)) geo.setNations(new Set(c.geoNations));
+    if (Array.isArray(c.geoExchanges)) geo.setExchanges(new Set(c.geoExchanges));
+    if (Number.isFinite(c.nNeighbors)) setNNeighbors(c.nNeighbors);
+    if (Number.isFinite(c.exclusion)) setExclusion(c.exclusion);
+    if (Number.isFinite(c.lookbackBars)) setLookbackBars(c.lookbackBars);
+    if (Array.isArray(c.enabledFeatures)) setEnabledFeatures(new Set<string>(c.enabledFeatures.filter((f: any) => typeof f === "string")));
+    if (typeof c.algo === "string" && c.algo) setAlgo(c.algo);
+    if (Number.isFinite(c.dtwWindow)) setDtwWindow(c.dtwWindow);
+    if (Number.isFinite(c.kernelH)) setKernelH(c.kernelH);
+    if (Number.isFinite(c.regimeK)) setRegimeK(c.regimeK);
+    if (typeof c.consensusMode === "boolean") setConsensusMode(c.consensusMode);
+    if (Array.isArray(c.consensusPresets)) setConsensusPresets(new Set<string>(c.consensusPresets.filter((p: any) => typeof p === "string")));
+    if (typeof c.perTickerMode === "boolean") setPerTickerMode(c.perTickerMode);
+    if (c.pairCombo) pairComboHydrate(c.pairCombo);
+    if (c.colFilters && typeof c.colFilters === "object") {
+      if (c.colFilters.matches !== undefined) matchCf.setAll(c.colFilters.matches);
+      if (c.colFilters.perTicker !== undefined) perTickerCf.setAll(c.colFilters.perTicker);
+      if (c.colFilters.consensus !== undefined) consensusCf.setAll(c.colFilters.consensus);
+    }
+    const okSort = (s: any) => s && typeof s.key === "string" && (s.dir === "asc" || s.dir === "desc");
+    if (okSort(c.perTickerSort)) setPerTickerSort({ key: c.perTickerSort.key, dir: c.perTickerSort.dir });
+    if (okSort(c.matchSort)) setMatchSort({ key: c.matchSort.key, dir: c.matchSort.dir });
+  }, [geo.setNations, geo.setExchanges, pairComboHydrate, matchCf.setAll, perTickerCf.setAll, consensusCf.setAll]);
+  useWorkspaceTab("similar-setups", serializeWorkspace, restoreWorkspace);
+  // Runs after the mount-time restore above: the hand-off skip only applies to it.
+  React.useEffect(() => { tickerHandoffAtMount.current = false; }, []);
   const sortedMatches = React.useMemo(() => {
     const filteredMatches = matchCf.apply(matchBaseRows);
     if (!filteredMatches.length) return filteredMatches;

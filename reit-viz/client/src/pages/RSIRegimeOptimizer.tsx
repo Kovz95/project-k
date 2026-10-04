@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/RSIRegimeOptimizer-DgnHrF3m.js on 2026-06-11
+import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { yieldMain } from "@/lib/yieldMain";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
@@ -1010,10 +1011,8 @@ export default function RSIRegimeOptimizer() {
         setFrequency(state.frequency);
       else if (state.timeframe === "weekly") setFrequency("weekly");
       if (state.inputSelection && typeof state.inputSelection === "object") {
-        const sel = state.inputSelection;
-        if (sel.kind === "close") setInputSelection({ kind: "close" as any });
-        else if (sel.kind === "workbook" && typeof sel.metric === "string")
-          setInputSelection({ kind: "workbook", metric: sel.metric });
+        const sel = parseInputSelection(state.inputSelection); // all current + legacy shapes
+        if (sel) setInputSelection(sel);
       }
       if (state.colFilters !== undefined) cfResults.setAll(state.colFilters);
     },

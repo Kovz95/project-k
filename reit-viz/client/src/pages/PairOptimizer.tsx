@@ -28,7 +28,8 @@ import { useFrequency, isValidFrequency } from "@/lib/useFrequency";
 import { ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
 import { PresetBar } from "@/components/PresetBar";
 import { useGeoFilter } from "@/lib/useGeoFilter";
-import { emptyClassFilters, applyClassFilters, type ClassFilters } from "@/lib/dataService";
+import { emptyClassFilters, applyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters } from "@/lib/dataService";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useBaskets } from "@/lib/useBaskets";
 import { isBasketTicker, extractBasketId, basketDisplayName } from "@/lib/basketUtils";
@@ -221,6 +222,33 @@ export default function PairOptimizer() {
   );
 
   useWorkspaceState("pair-optimizer", serializeState, hydrateState);
+
+  // Saved-workspace snapshot: settings only (run results are large and live in
+  // useRunResultsState) + scan-mode class/geo/basket filters.
+  const serializeWorkspace = useCallback(() => {
+    const { results: _r, expandedPair: _e, ...settings } = serializeState() as any;
+    return {
+      ...settings,
+      clfFilters: serializeClassFilters(clfFilters),
+      clfSearch,
+      clfManualTickers: [...clfManualTickers],
+      geoNations: [...geo.state.nations],
+      geoExchanges: [...geo.state.exchanges],
+      basketId: basketScope.basketId,
+    };
+  }, [serializeState, clfFilters, clfSearch, clfManualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId]);
+  const restoreWorkspace = useCallback((state: any) => {
+    if (!state || typeof state !== "object") return;
+    const { results: _r, expandedPair: _e, ...settings } = state;
+    hydrateState(settings);
+    if (state.clfFilters !== undefined) setClfFilters(deserializeClassFilters(state.clfFilters));
+    if (typeof state.clfSearch === "string") setClfSearch(state.clfSearch);
+    if (Array.isArray(state.clfManualTickers)) setClfManualTickers(new Set(state.clfManualTickers));
+    if (Array.isArray(state.geoNations)) geo.setNations(new Set(state.geoNations));
+    if (Array.isArray(state.geoExchanges)) geo.setExchanges(new Set(state.geoExchanges));
+    if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
+  }, [hydrateState, geo.setNations, geo.setExchanges, basketScope.setBasketId]);
+  useWorkspaceTab("pair-optimizer", serializeWorkspace, restoreWorkspace);
 
   // Presets capture settings only — not the pair legs, results, or view state.
   const captureForPreset = useCallback(() => {

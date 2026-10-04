@@ -3,7 +3,8 @@
 // who's more loved (Buy% gap). Gap series are built by inner-joining each
 // leg's series on date, so deltas/sparklines are computed on the aligned gap
 // itself (never on independently-sampled legs).
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
 import { getMetricSeries, TimeValue } from "@/lib/dataService";
 import { X, Plus, ChevronLeft, ExternalLink } from "lucide-react";
@@ -398,6 +399,20 @@ export default function SentimentPairs() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(pairs));
     } catch {}
   }, [pairs]);
+
+  // ── Workspace save/restore: the pinned pairs + detail-chart indicators. The
+  // open gap detail is left out — it carries series computed inside each card. ──
+  const serializeSentimentPairs = useCallback(() => ({ pairs, detailIndicators }), [pairs, detailIndicators]);
+  const restoreSentimentPairs = useCallback((state: any) => {
+    if (!state) return;
+    if (Array.isArray(state.pairs)) {
+      setPairs(state.pairs.filter((p: any): p is Pair => p && typeof p.a === "string" && typeof p.b === "string"));
+    }
+    if (state.detailIndicators && typeof state.detailIndicators === "object" && !Array.isArray(state.detailIndicators)) {
+      setDetailIndicators(state.detailIndicators);
+    }
+  }, []);
+  useWorkspaceTab("sentiment-pairs", serializeSentimentPairs, restoreSentimentPairs);
 
   const addPair = () => {
     const m = input.split("/").map((s) => s.trim().toUpperCase()).filter(Boolean);

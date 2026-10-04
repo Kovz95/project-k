@@ -22,6 +22,7 @@ import { useGridProminence, useChartChrome } from "@/lib/gridPref";
 import { useBaskets } from "@/lib/useBaskets";
 import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
 import { isKiosk } from "@/lib/kiosk";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import WallScanPanel from "@/components/wall/WallScanPanel";
 import WallInfoPopover, { wallSourceLabel } from "@/components/wall/WallInfoPopover";
 import { wallScanHitKey, type WallScanHit } from "@/lib/wallScan";
@@ -511,6 +512,24 @@ export default function WallPage() {
   const [showInfo, setShowInfo] = useState(false);
   const [scanHits, setScanHits] = useState<WallScanHit[] | null>(null);
   useEffect(() => { setScanHits(null); }, [wallId]);
+
+  // ── Workspace save/restore: UI-only state. The route (wall id + page) always
+  // wins — it is never restored — and the wall definition lives in server prefs
+  // (walls:v1). Pane-specific state (expanded tile, indicator pane) only
+  // re-applies when the snapshot was taken on this same wall page. ──
+  const serializeWallPage = useCallback(() => ({
+    wallId, page, showScan, showIndicators, indicatorPaneId, expandedPane,
+  }), [wallId, page, showScan, showIndicators, indicatorPaneId, expandedPane]);
+  const restoreWallPage = useCallback((state: any) => {
+    if (!state) return;
+    if (typeof state.showScan === "boolean") setShowScan(state.showScan);
+    if (typeof state.showIndicators === "boolean") setShowIndicators(state.showIndicators);
+    if (state.wallId === wallId && state.page === page) {
+      if (state.indicatorPaneId === null || typeof state.indicatorPaneId === "number") setIndicatorPaneId(state.indicatorPaneId);
+      if (state.expandedPane === null || typeof state.expandedPane === "number") setExpandedPane(state.expandedPane);
+    }
+  }, [wallId, page]);
+  useWorkspaceTab("wall-page", serializeWallPage, restoreWallPage);
   const basketName = wall?.source.kind === "basket" ? baskets.find((b) => b.id === (wall.source as { id: string }).id)?.name : undefined;
   // Per-ticker hits, actionable first (breaks / patterns / at-a-line); "intact"
   // listings trail and don't count as a setup on the scan button.

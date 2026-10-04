@@ -1,6 +1,7 @@
 // Reconstructed from recovered-bundle/Universe-s8lkGiqo.js on 2026-06-11
 
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect, useRef, useCallback } from "react";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
 import { useReclassificationOverrides } from "@/lib/reclassificationOverrides";
 import type { ClassificationField } from "@/lib/reclassificationOverrides";
@@ -281,6 +282,20 @@ export default function Universe() {
     ];
   }, [nationOf, exchangeOf, advMap, adv30Map]);
   const cf = useColumnFilters(universeFilterColumns, { persistKey: "universe" });
+
+  // ── Workspace save/restore: this page's OWN view state only. The master
+  // universe filters (class/search/manual/geo/basket/ADV) are saved globally. ──
+  const serializeUniversePage = useCallback(() => ({
+    sortCol, sortDir, showExcluded, colFilters: cf.filters,
+  }), [sortCol, sortDir, showExcluded, cf.filters]);
+  const restoreUniversePage = useCallback((state: any) => {
+    if (!state) return;
+    if (typeof state.sortCol === "string") setSortCol(state.sortCol);
+    if (state.sortDir === "asc" || state.sortDir === "desc") setSortDir(state.sortDir);
+    if (typeof state.showExcluded === "boolean") setShowExcluded(state.showExcluded);
+    if (state.colFilters !== undefined) cf.setAll(state.colFilters);
+  }, [cf.setAll]);
+  useWorkspaceTab("universe-page", serializeUniversePage, restoreUniversePage);
   // baseRows = master-universe-filtered list; column filters on top, then sort.
   const baseRows = filteredTickersList as any[];
   const colFilteredRows = useMemo(() => cf.apply(baseRows), [cf.apply, baseRows]);

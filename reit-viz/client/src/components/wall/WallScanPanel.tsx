@@ -2,7 +2,8 @@
 // across EVERY name of the wall (all pages), list the hits, jump to a tile,
 // narrow the wall to the matches, and draw the detectors on the tiles.
 // Compute runs in workers/wallScan.worker.ts (inline fallback = same kernel).
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { X, ScanSearch, Filter, FilterX, ArrowUpRight, ArrowDownRight, Minus, Eye, EyeOff, Crosshair } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
@@ -41,6 +42,16 @@ export default function WallScanPanel(p: WallScanPanelProps) {
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [kinds, setKinds] = useState<Record<WallScanKind, boolean>>({ pattern: true, "tl-near": true, "tl-break": true, "sr-break": true, "tl-intact": true, "sr-intact": true });
   const [dir, setDir] = useState<"all" | "bull" | "bear">("all");
+  // Scan settings are part of the workspace (results are not — re-run to refresh).
+  const serializeScan = useCallback(() => ({ opts, seriesMode, kinds, dir }), [opts, seriesMode, kinds, dir]);
+  const restoreScan = useCallback((s: any) => {
+    if (!s) return;
+    if (s.opts && typeof s.opts === "object") setOpts({ ...DEFAULT_WALL_SCAN, ...s.opts });
+    if (s.seriesMode === "tile" || s.seriesMode === "close") setSeriesMode(s.seriesMode);
+    if (s.kinds && typeof s.kinds === "object") setKinds((prev) => ({ ...prev, ...s.kinds }));
+    if (s.dir === "all" || s.dir === "bull" || s.dir === "bear") setDir(s.dir);
+  }, []);
+  useWorkspaceTab("wall-scan", serializeScan, restoreScan);
   const runRef = useRef(0);
   const poolRef = useRef<SweepPool | null>(null);
   useEffect(() => () => { runRef.current++; poolRef.current?.terminate(); }, []);

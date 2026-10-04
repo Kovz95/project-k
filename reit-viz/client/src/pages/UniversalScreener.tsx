@@ -22,6 +22,7 @@ import ClassificationFilters, {
   type ClassFilters,
 } from "@/components/ClassificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import { useSeasonalNow, SeasonalChip } from "@/lib/seasonalNow";
 import { useValuationNow, useCrowdingNow, ValuationChip, CrowdingChip } from "@/lib/rowChips";
@@ -664,6 +665,50 @@ export default function UniversalScreener() {
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [signalPickerOpen, setSignalPickerOpen] = useState(false);
   const sort = useTableSort<QualifiedSetup>("hitRate", "desc", "desc", "universal-screener");
+
+  // ── Saved workspace (settings + filters + view; run rows are not saved) ──
+  // A command-palette saved-screen hand-off pending at mount wins over the
+  // mount-time snapshot restore: skip the screen-config fields that time.
+  const skipScreenRestoreOnce = useRef<boolean>((() => {
+    try { return !!sessionStorage.getItem(PENDING_SCREEN_KEY); } catch { return false; }
+  })());
+  const serializeWorkspace = useCallback(() => ({
+    settings,
+    universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal,
+    classFilters: serializeClassFilters(classFilters),
+    classSearch,
+    manualTickers: Array.from(manualTickers),
+    geoNations: Array.from(geo.state.nations),
+    geoExchanges: Array.from(geo.state.exchanges),
+    colFilters: cf.filters,
+    view,
+    sortKey: sort.sortKey,
+    sortDir: sort.sortDir,
+  }), [settings, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters, view, sort.sortKey, sort.sortDir]);
+  const restoreWorkspace = useCallback((s: any) => {
+    if (!s || typeof s !== "object") return;
+    if (s.view === "firing" || s.view === "library") setView(s.view);
+    if (typeof s.sortKey === "string") sort.setSort(s.sortKey, s.sortDir === "asc" ? "asc" : "desc");
+    if (skipScreenRestoreOnce.current) { skipScreenRestoreOnce.current = false; return; }
+    if (s.settings && typeof s.settings === "object") {
+      setSettings(migrateBarModeKnobs({ ...DEFAULT_SWEEP_SETTINGS, ...s.settings }));
+    }
+    if (s.universeMode === "all" || s.universeMode === "classification" || s.universeMode === "basket" || s.universeMode === "global") setUniverseMode(s.universeMode);
+    if (typeof s.classifyDim === "string") setClassifyDim(s.classifyDim);
+    if (typeof s.classifyVal === "string") setClassifyVal(s.classifyVal);
+    if (typeof s.basketId === "string") setBasketId(s.basketId);
+    if (typeof s.globalDim === "string") setGlobalDim(s.globalDim);
+    if (typeof s.globalDimVal === "string") setGlobalDimVal(s.globalDimVal);
+    if (s.classFilters !== undefined) setClassFilters(deserializeClassFilters(s.classFilters));
+    if (typeof s.classSearch === "string") setClassSearch(s.classSearch);
+    if (Array.isArray(s.manualTickers)) setManualTickers(new Set(s.manualTickers));
+    if (Array.isArray(s.geoNations)) geo.setNations(new Set(s.geoNations));
+    if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges));
+    if (s.colFilters !== undefined) cf.setAll(s.colFilters);
+  }, [sort.setSort, geo.setNations, geo.setExchanges, cf.setAll]);
+  useWorkspaceTab("universal-screener", serializeWorkspace, restoreWorkspace);
+  // Runs after the mount-time restore above: the skip only ever applies to it.
+  useEffect(() => { skipScreenRestoreOnce.current = false; }, []);
 
   // Seasonal-window chips on result rows (lazy: only fetched once results exist).
   const seasonal = useSeasonalNow(rows.length > 0);

@@ -28,6 +28,7 @@ import { PagePresets } from "@/components/PagePresets";
 import { usePersistedState } from "@/lib/persistedState";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useWorkspaceState } from "@/lib/workspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { fmtUsdMM } from "@/lib/numericFilter";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -535,6 +536,35 @@ export default function LiquidityCapacity() {
   pairStatsRef.current = pairStats;
 
   const pairSort = useTableSort<LiquidityPair>("pairMaxPosPct", "desc", "desc", "liqcap-pairs");
+
+  // ── Saved-workspace snapshot: the session state above + view / pairs config /
+  //    basket / geo / table sorts.
+  const serializeWorkspace = useCallback(() => ({
+    ...serializeState(),
+    basketId: basketScope.basketId,
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+    pageView,
+    pairCfg,
+    sortKey: sort.sortKey,
+    sortDir: sort.sortDir,
+    pairSortKey: pairSort.sortKey,
+    pairSortDir: pairSort.sortDir,
+  }), [serializeState, basketScope.basketId, geo.state.nations, geo.state.exchanges, pageView, pairCfg,
+    sort.sortKey, sort.sortDir, pairSort.sortKey, pairSort.sortDir]);
+  const restoreWorkspace = useCallback((state: any) => {
+    if (!state || typeof state !== "object") return;
+    hydrateState(state);
+    if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
+    if (Array.isArray(state.geoNations)) geo.setNations(new Set(state.geoNations));
+    if (Array.isArray(state.geoExchanges)) geo.setExchanges(new Set(state.geoExchanges));
+    if (state.pageView === "names" || state.pageView === "pairs") setPageView(state.pageView);
+    if (state.pairCfg && typeof state.pairCfg === "object") setStoredPairCfg(sanitizePairCfg(state.pairCfg));
+    const dirOk = (d: any) => d === "asc" || d === "desc";
+    if (typeof state.sortKey === "string" && dirOk(state.sortDir)) sort.setSort(state.sortKey, state.sortDir);
+    if (typeof state.pairSortKey === "string" && dirOk(state.pairSortDir)) pairSort.setSort(state.pairSortKey, state.pairSortDir);
+  }, [hydrateState, basketScope.setBasketId, geo.setNations, geo.setExchanges, setPageView, setStoredPairCfg, sort.setSort, pairSort.setSort]);
+  useWorkspaceTab("liquidity-capacity", serializeWorkspace, restoreWorkspace);
   const pairAccessor = useCallback((p: LiquidityPair, key: string) => {
     switch (key) {
       case "pair": return p.a.display;

@@ -14,6 +14,7 @@ import { useBaskets } from "@/lib/baskets";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { getDateRangeFromPreset } from "@/lib/datePresets";
 import { useWorkspaceState } from "@/lib/workspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { sliceDateRange } from "@/lib/sliceDateRange";
@@ -844,7 +845,7 @@ export default function LevelsAndTrendlines() {
         colFiltersDet: cfDet.filters, colFiltersSr: cfSr.filters, colFiltersTl: cfTl.filters, colFiltersCross: cfCross.filters,
       };
     },
-    [source, basketId, singleTicker, pairTickerA, pairTickerB, pcFilters, pcClassSearch, pcManualTickers, pcSource, datePreset, dateRange, timeframe, scanHorizontal, scanMA, scanFib, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, minVolX, lookback, minScore, topN, futureBars, srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList, tlMethod, tlTolerancePct, tlBreakTolerancePct, tlMinTouchCount, tlMinSpanBars, tlMaxAnchorGapBars, tlPivotLR, tlUseAtr, tlAtrMultiplier, tlRansacIters, tlRansacMinInliers, tlFilterBroken, results, detResults, skipped, expandedTicker, detectorCollapsed, screenerCollapsed, selectedLevelIdxs, selectedLineIdxs, levelSort, lineSort, outerSort, indicatorsMap, showIndicators, cfDet.filters, cfSr.filters, cfTl.filters, cfCross.filters]
+    [source, basketId, singleTicker, pairTickerA, pairTickerB, pcFilters, pcClassSearch, pcManualTickers, pcSource, datePreset, dateRange, timeframe, scanHorizontal, scanMA, scanFib, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, minVolX, lookback, minScore, topN, futureBars, srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList, tlMethod, tlTolerancePct, tlBreakTolerancePct, tlMinTouchCount, tlMinSpanBars, tlMaxAnchorGapBars, tlPivotLR, tlUseAtr, tlAtrMultiplier, tlRansacIters, tlRansacMinInliers, tlFilterBroken, results, detResults, skipped, expandedTicker, detectorCollapsed, screenerCollapsed, selectedLevelIdxs, selectedLineIdxs, levelSort, lineSort, outerSort, indicatorsMap, showIndicators, cfDet.filters, cfSr.filters, cfTl.filters, cfCross.filters]
   );
 
   const hydrateState = useCallback((state: any) => {
@@ -930,6 +931,30 @@ export default function LevelsAndTrendlines() {
   }, [cfDet.setAll, cfSr.setAll, cfTl.setAll, cfCross.setAll]);
 
   useWorkspaceState("levels-trendlines", serializeState, hydrateState);
+
+  // ── Saved-workspace snapshot (legacy key "crossing-screener" — this page
+  //    absorbed the Crossing Screener and keeps its field names). Settings only:
+  //    run results (rows/detRows/skipped) and the result-index row selections
+  //    stay in the session-scoped useWorkspaceState above.
+  const serializeWorkspace = useCallback(() => {
+    const { rows: _r, detRows: _d, skipped: _s, selLevels: _sl, selLines: _sn, ...settings } = serializeState();
+    return {
+      ...settings,
+      crossSortKey: sort.sortKey,
+      crossSortDir: sort.sortDir,
+      pcGeoNations: [...pcGeo.state.nations],
+      pcGeoExchanges: [...pcGeo.state.exchanges],
+    };
+  }, [serializeState, sort.sortKey, sort.sortDir, pcGeo.state.nations, pcGeo.state.exchanges]);
+  const restoreWorkspace = useCallback((state: any) => {
+    if (!state || typeof state !== "object") return;
+    const { rows: _r, detRows: _d, skipped: _s, selLevels: _sl, selLines: _sn, ...settings } = state;
+    hydrateState(settings);
+    if (typeof state.crossSortKey === "string" && (state.crossSortDir === "asc" || state.crossSortDir === "desc")) sort.setSort(state.crossSortKey, state.crossSortDir);
+    if (Array.isArray(state.pcGeoNations)) pcGeo.setNations(new Set(state.pcGeoNations));
+    if (Array.isArray(state.pcGeoExchanges)) pcGeo.setExchanges(new Set(state.pcGeoExchanges));
+  }, [hydrateState, sort.setSort, pcGeo.setNations, pcGeo.setExchanges]);
+  useWorkspaceTab("crossing-screener", serializeWorkspace, restoreWorkspace);
 
   // ── Run: detector + screener in one pass ──
   const handleRun = useCallback(async () => {

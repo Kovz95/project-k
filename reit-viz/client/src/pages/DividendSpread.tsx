@@ -3,6 +3,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useAppContext } from "@/lib/useAppContext";
 import { makeDefaultFilters, serializeFilters, deserializeFilters } from "@/lib/classFilters";
 import { useWorkspaceState } from "@/lib/useWorkspaceState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, TrendingUp, TrendingDown, Download, ExternalLink, ArrowUpDown, Zap } from "lucide-react";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
@@ -557,6 +558,22 @@ export default function DividendSpread() {
   });
 
   const geo = useGeoFilter(allRows, "spread-geo");
+
+  // ── Saved-workspace snapshot (legacy key "dividendSpread") ──
+  const serializeWorkspace = useCallback(() => ({
+    ...getState(),
+    basketId: basketScope.basketId,
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+  }), [getState, basketScope.basketId, geo.state.nations, geo.state.exchanges]);
+  const restoreWorkspace = useCallback((s: any) => {
+    if (!s || typeof s !== "object") return;
+    setState(s);
+    if (typeof s.basketId === "string") basketScope.setBasketId(s.basketId);
+    if (Array.isArray(s.geoNations)) geo.setNations(new Set(s.geoNations));
+    if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges));
+  }, [setState, basketScope.setBasketId, geo.setNations, geo.setExchanges]);
+  useWorkspaceTab("dividendSpread", serializeWorkspace, restoreWorkspace);
 
   // baseRows = page-level filters (universe / basket / class / search / geo),
   // already sorted; column filters on top preserve that order. Table, summary

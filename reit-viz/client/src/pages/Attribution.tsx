@@ -945,6 +945,19 @@ interface SinglePanelProps {
 const CHART_HEIGHTS_KEY = "reit-viz:attr-chart-heights";
 const DEFAULT_CHART_HEIGHTS = [280, 260, 200];
 const MIN_CHART_HEIGHT = 120;
+// SinglePanel ↔ page sync of the chart heights for workspace save/restore.
+const ATTR_HEIGHTS_CHANGED_EVENT = "reit-viz-attr-heights-changed";
+const ATTR_HEIGHTS_APPLY_EVENT = "reit-viz-attr-heights-apply";
+function isValidChartHeights(s: unknown): s is number[] {
+  return Array.isArray(s) && s.length === 3 && s.every(n => Number.isFinite(n) && n >= MIN_CHART_HEIGHT);
+}
+function readChartHeights(): number[] {
+  try {
+    const s = JSON.parse(localStorage.getItem(CHART_HEIGHTS_KEY) || "");
+    if (isValidChartHeights(s)) return s;
+  } catch {}
+  return DEFAULT_CHART_HEIGHTS;
+}
 
 function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit, setActiveTicker, aligned, cumPath, rollingPath, summary, resolvedBasis, basisPeriod, windowDays, rollingDays, loadingSingle, earningsDates, showAxisLabels, indicatorsMap, fit = false, companyName, multCtx = null, multPath = [], showValuation = true }: SinglePanelProps) {
   const takeaway = useMemo(
@@ -981,9 +994,19 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
       setHeights(DEFAULT_CHART_HEIGHTS);
       setExpanded(null);
       try { localStorage.setItem(CHART_HEIGHTS_KEY, JSON.stringify(DEFAULT_CHART_HEIGHTS)); } catch {}
+      window.dispatchEvent(new CustomEvent(ATTR_HEIGHTS_CHANGED_EVENT, { detail: DEFAULT_CHART_HEIGHTS }));
     };
     window.addEventListener(ATTR_AUTOSIZE_EVENT, onAutosize);
     return () => window.removeEventListener(ATTR_AUTOSIZE_EVENT, onAutosize);
+  }, []);
+  // Workspace restore pushes saved heights in (the page owns the snapshot).
+  useEffect(() => {
+    const onApply = (e: Event) => {
+      const h = (e as CustomEvent).detail;
+      if (isValidChartHeights(h)) setHeights(h);
+    };
+    window.addEventListener(ATTR_HEIGHTS_APPLY_EVENT, onApply);
+    return () => window.removeEventListener(ATTR_HEIGHTS_APPLY_EVENT, onApply);
   }, []);
   const startDividerDrag = useCallback((idx: number, e: React.MouseEvent) => {
     e.preventDefault();
@@ -1001,6 +1024,9 @@ function SinglePanel({ tickerOptions, activeTicker, activeTickerLabel, freqUnit,
       document.removeEventListener("mouseup", onUp);
       document.body.style.cursor = "";
       setHeights(h => { try { localStorage.setItem(CHART_HEIGHTS_KEY, JSON.stringify(h)); } catch {} return h; });
+      // Tell the page (workspace snapshot owner) about the committed heights.
+      // Deferred out of the state updater so no foreign setState runs inside it.
+      setTimeout(() => window.dispatchEvent(new CustomEvent(ATTR_HEIGHTS_CHANGED_EVENT, { detail: heightsRef.current })), 0);
     };
     document.addEventListener("mousemove", onMove);
     document.addEventListener("mouseup", onUp);
@@ -1699,7 +1725,49 @@ export default function Attribution() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geo.setNations, geo.setExchanges, cf.setAll, cfRuns.setAll]);
 
-  useWorkspaceTab("attribution", captureState, applyState);
+  // Single-mode chart heights live in SinglePanel (+ localStorage); mirror them
+  // here so the workspace snapshot carries them even while the panel is unmounted.
+  const [chartHeights, setChartHeights] = useState<number[]>(readChartHeights);
+  useEffect(() => {
+    const onChanged = (e: Event) => {
+      const h = (e as CustomEvent).detail;
+      if (isValidChartHeights(h)) setChartHeights([...h]);
+    };
+    window.addEventListener(ATTR_HEIGHTS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(ATTR_HEIGHTS_CHANGED_EVENT, onChanged);
+  }, []);
+
+  // Workspace snapshot = the Templates config + page layout prefs (kept out of
+  // Templates so applying a template doesn't change layout).
+  const serializeWorkspace = useCallback(() => ({
+    ...captureState(),
+    chartHeights, fitCharts, showValuation, showAxisLabels, indicatorPaneId,
+  }), [captureState, chartHeights, fitCharts, showValuation, showAxisLabels, indicatorPaneId]);
+  const restoreWorkspace = useCallback((c: any) => {
+    applyState(c);
+    if (!c || typeof c !== "object") return;
+    if (isValidChartHeights(c.chartHeights)) {
+      const h = [...c.chartHeights];
+      setChartHeights(h);
+      try { localStorage.setItem(CHART_HEIGHTS_KEY, JSON.stringify(h)); } catch {}
+      window.dispatchEvent(new CustomEvent(ATTR_HEIGHTS_APPLY_EVENT, { detail: h }));
+    }
+    if (typeof c.fitCharts === "boolean") {
+      setFitCharts(c.fitCharts);
+      try { localStorage.setItem("reit-viz:attr-fit", c.fitCharts ? "1" : "0"); } catch {}
+    }
+    if (typeof c.showValuation === "boolean") {
+      setShowValuation(c.showValuation);
+      try { localStorage.setItem("reit-viz:attr-valuation", c.showValuation ? "1" : "0"); } catch {}
+    }
+    if (typeof c.showAxisLabels === "boolean") {
+      setShowAxisLabels(c.showAxisLabels);
+      try { localStorage.setItem("reit-viz:attr-axis-labels", c.showAxisLabels ? "1" : "0"); } catch {}
+    }
+    if (typeof c.indicatorPaneId === "string") setIndicatorPaneId(c.indicatorPaneId);
+  }, [applyState]);
+
+  useWorkspaceTab("attribution", serializeWorkspace, restoreWorkspace);
 
   useEffect(() => {
     if (!showEarnings || !activeTicker) {

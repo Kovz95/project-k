@@ -425,10 +425,22 @@ function drawingMatchesSpec(d: Drawing, spec: DeleteSpec): boolean {
   return true;
 }
 
+/** A drawing as plain data (no chart/series binding) — what workspaces save. */
+export type DrawingSpec = {
+  id: string;
+  groupId?: string;
+  type: "hline" | "trendline" | "freehand";
+  color: string;
+  price?: number;
+  points?: { time: string; price: number }[];
+};
+
 export interface ChartPaneHandle {
   getChart: () => IChartApi | null;
   fitContent: () => void;
   clearDrawings: () => void;
+  /** This pane's drawings as plain specs (workspace save). */
+  exportDrawings: () => DrawingSpec[];
 }
 
 interface ChartPaneProps {
@@ -479,6 +491,10 @@ interface ChartPaneProps {
   onSubCrosshairSync?: (paneId: number, time: unknown) => void;
   onDrawingAdded?: () => void;
   onDrawingDeleted?: () => void;
+  /** Drawings to re-create on this pane (workspace restore), applied when
+   *  `drawingsNonce` changes; retried until the pane's axis is ready. */
+  drawingsSnapshot?: DrawingSpec[];
+  drawingsNonce?: number;
   /** Called when the user clicks a candle while the "fractal-anchor" tool is active. */
   onFractalAnchorPick?: (date: string) => void;
   /** Called when the user right-click-deletes a fractal line — turns the indicator off. */
@@ -1686,6 +1702,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   onSubCrosshairSync,
   onDrawingAdded,
   onDrawingDeleted,
+  drawingsSnapshot,
+  drawingsNonce = 0,
   onFractalAnchorPick,
   onDeleteFractal,
   onDeleteFractalAll,
@@ -2262,6 +2280,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       // Clear All wipes the shared registry too, so a later-added pane starts clean.
       allPanesDrawings.clear();
     },
+    exportDrawings: () => drawingsRef.current.map((d) => ({
+      id: d.id, type: d.type, color: d.color,
+      ...(d.groupId ? { groupId: d.groupId } : {}),
+      ...(d.price != null ? { price: d.price } : {}),
+      ...(d.points ? { points: d.points.map((p) => ({ time: p.time, price: p.price })) } : {}),
+    })),
   }));
 
   // Create chart
@@ -2668,6 +2692,29 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     });
     return true;
   }, [paneSeries, fullDates]);
+
+  // Workspace restore: re-create the saved drawings. Specs that can't be drawn
+  // yet (chart/axis still loading) stay pending and are retried as data lands.
+  const pendingDrawingsRef = useRef<DrawingSpec[] | null>(null);
+  const appliedNonceRef = useRef(0);
+  useEffect(() => {
+    if (!drawingsNonce || drawingsNonce === appliedNonceRef.current) return;
+    appliedNonceRef.current = drawingsNonce;
+    pendingDrawingsRef.current = [...(drawingsSnapshot ?? [])];
+  }, [drawingsNonce, drawingsSnapshot]);
+  useEffect(() => {
+    const pending = pendingDrawingsRef.current;
+    if (!pending || !chartReady) return;
+    const left: DrawingSpec[] = [];
+    for (const spec of pending) {
+      if (drawingsRef.current.some((d) => d.id === spec.id)) continue; // already drawn
+      if (addDrawingFromSpec(spec)) {
+        if (spec.groupId) allPanesDrawings.set(spec.groupId, { groupId: spec.groupId, type: spec.type, color: spec.color, price: spec.price, points: spec.points });
+        onDrawingAdded?.();
+      } else left.push(spec);
+    }
+    pendingDrawingsRef.current = left.length ? left : null;
+  }, [chartReady, paneSeries, fullDates, drawingsNonce, addDrawingFromSpec, onDrawingAdded]);
 
   useEffect(() => {
     const chart = chartRef.current;

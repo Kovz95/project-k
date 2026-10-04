@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/DualMAOptimizer-Cbga92QD.js on 2026-06-11
+import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { getTickers, getDates } from "@/lib/dataService";
@@ -358,9 +359,8 @@ export default function DualMAOptimizer() {
       if (typeof saved.evalAllowShort === "boolean") setAllowShort(saved.evalAllowShort);
       if (saved.frequency === "daily" || saved.frequency === "weekly" || saved.frequency === "monthly" || saved.frequency === "weekly_on_daily" || saved.frequency === "monthly_on_daily") setFrequency(saved.frequency);
       if (saved.inputSelection && typeof saved.inputSelection === "object") {
-        const sel = saved.inputSelection;
-        if (sel.kind === "close") setInputSelection({ kind: "close" });
-        else if (sel.kind === "workbook" && typeof sel.metric === "string") setInputSelection({ kind: "workbook", metric: sel.metric });
+        const sel = parseInputSelection(saved.inputSelection); // all current + legacy shapes
+        if (sel) setInputSelection(sel);
       }
       if (saved.colFilters && typeof saved.colFilters === "object") {
         const cfs = saved.colFilters;

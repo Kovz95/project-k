@@ -14,7 +14,8 @@ import { useQuery } from "@tanstack/react-query";
 import { getTickers, getMetricSeries, type TickerMeta, type TimeValue } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
-import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
+import { useTickerClassFilter, ClassFilterRow, serializeClassFilters, deserializeClassFilters } from "@/components/ClassificationFilters";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { usePersistedState } from "@/lib/persistedState";
 import { useRunResultsState } from "@/lib/runResultsState";
 import { createSweepPool } from "@/lib/sweepPool";
@@ -546,6 +547,64 @@ export default function PairRank() {
   const cfCalls = useColumnFilters(CALLS_COLUMNS, { persistKey: "pair-rank-calls" });
   const moverBase = useMemo(() => (wrCompare ? wrCompare.movers.filter((m) => m.from !== null) : []), [wrCompare]);
   const moverRows = useMemo(() => cfCalls.apply(moverBase), [cfCalls.apply, moverBase]);
+
+  // ── Workspace save/restore. Settings only: the run result (runResultsState)
+  // is a large output, and overrides/snapshots/Weekly Ranks lists are server-pref
+  // libraries — only the selected comparison snapshot / list is captured. ──
+  const collapsedRef = useRef(grpCollapse.collapsed);
+  collapsedRef.current = grpCollapse.collapsed;
+  const serializePairRank = useCallback(() => ({
+    basketId: basketScope.basketId,
+    classFilters: serializeClassFilters(classFilters),
+    legEdits,
+    cfg,
+    showJudgeEditor,
+    compareId,
+    compareWr,
+    valYears,
+    valAll,
+    detailIndicators,
+    tab,
+    sortKey: sort.sortKey,
+    sortDir: sort.sortDir,
+    collapsedGroups: [...grpCollapse.collapsed],
+    colFilters: cf.filters,
+    callsColFilters: cfCalls.filters,
+    callMin,
+    callMax,
+  }), [basketScope.basketId, classFilters, legEdits, cfg, showJudgeEditor, compareId, compareWr, valYears, valAll,
+    detailIndicators, tab, sort.sortKey, sort.sortDir, grpCollapse.collapsed, cf.filters, cfCalls.filters, callMin, callMax]);
+  const { setBasketId: setPrBasketId } = basketScope;
+  const { setSort: setPrSort } = sort;
+  const { toggle: togglePrGroup } = grpCollapse;
+  const restorePairRank = useCallback((s: any) => {
+    if (!s) return;
+    if (typeof s.basketId === "string") setPrBasketId(s.basketId);
+    if (s.classFilters !== undefined) setClassFilters(deserializeClassFilters(s.classFilters));
+    if (s.legEdits && Array.isArray(s.legEdits.extras) && Array.isArray(s.legEdits.removed)) {
+      setLegEdits({ extras: s.legEdits.extras, removed: s.legEdits.removed });
+    }
+    if (s.cfg && typeof s.cfg === "object") setCfg({ ...DEFAULT_CFG, ...s.cfg });
+    if (typeof s.showJudgeEditor === "boolean") setShowJudgeEditor(s.showJudgeEditor);
+    if (typeof s.compareId === "string") setCompareId(s.compareId);
+    if (typeof s.compareWr === "string") setCompareWr(s.compareWr);
+    if (typeof s.valYears === "number" && Number.isFinite(s.valYears)) setValYears(s.valYears);
+    if (typeof s.valAll === "boolean") setValAll(s.valAll);
+    if (s.detailIndicators && typeof s.detailIndicators === "object" && !Array.isArray(s.detailIndicators)) setDetailIndicators(s.detailIndicators);
+    if (["rank", "matrix", "logic", "calls", "validate"].includes(s.tab)) setTab(s.tab);
+    if (typeof s.sortKey === "string" && (s.sortDir === "asc" || s.sortDir === "desc")) setPrSort(s.sortKey, s.sortDir);
+    if (Array.isArray(s.collapsedGroups)) {
+      const want = new Set<string>(s.collapsedGroups.filter((k: any) => typeof k === "string"));
+      const cur = collapsedRef.current;
+      for (const k of cur) if (!want.has(k)) togglePrGroup(k);
+      for (const k of want) if (!cur.has(k)) togglePrGroup(k);
+    }
+    if (s.colFilters !== undefined) cf.setAll(s.colFilters);
+    if (s.callsColFilters !== undefined) cfCalls.setAll(s.callsColFilters);
+    if (typeof s.callMin === "number" && Number.isFinite(s.callMin)) setCallMin(s.callMin);
+    if (typeof s.callMax === "number" && Number.isFinite(s.callMax)) setCallMax(s.callMax);
+  }, [setPrBasketId, setClassFilters, setLegEdits, setCfg, setValYears, setValAll, setDetailIndicators, setPrSort, togglePrGroup, cf.setAll, cfCalls.setAll]);
+  useWorkspaceTab("pair-rank", serializePairRank, restorePairRank);
 
   const exportCsv = () => {
     if (!result) return;

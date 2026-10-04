@@ -2,11 +2,12 @@
 // Builds a monthly feature panel from the universe client-side, fits ridge
 // each month on trailing history only, and reports out-of-sample Spearman
 // ICs. If the signal isn't there, the page says so — that's the point.
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Sigma, Play, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useUniverse } from "@/lib/universeContext";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { getMetricSeries } from "@/lib/dataService";
 import { percentileRank } from "@/lib/valuationRerate";
@@ -37,6 +38,19 @@ export default function RidgeRanker() {
   const [error, setError] = useState<string | null>(null);
   const cancelRef = useRef(false);
   const panelRef = useRef<Map<string, RankerFeatureRow[]> | null>(null);
+
+  // ── Workspace save/restore (settings only — the walk-forward result is a run output) ──
+  const serializeRanker = useCallback(() => ({
+    trainMonths, lambda, basketId: basketScope.basketId,
+  }), [trainMonths, lambda, basketScope.basketId]);
+  const { setBasketId: setRankerBasketId } = basketScope;
+  const restoreRanker = useCallback((state: any) => {
+    if (!state) return;
+    if (typeof state.trainMonths === "number" && isFinite(state.trainMonths)) setTrainMonths(state.trainMonths);
+    if (typeof state.lambda === "number" && isFinite(state.lambda)) setLambda(state.lambda);
+    if (typeof state.basketId === "string") setRankerBasketId(state.basketId);
+  }, [setRankerBasketId]);
+  useWorkspaceTab("ranker", serializeRanker, restoreRanker);
 
   const tickers: string[] = useMemo(
     () => (allTickers ?? [])

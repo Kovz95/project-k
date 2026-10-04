@@ -80,6 +80,12 @@ export function WorkspaceTabProvider({ children }: { children: React.ReactNode }
     setRestoreGen((g) => g + 1);
   }, []);
 
+  // Read-only debug hook for the workspace round-trip probes
+  // (docs/workspaces-verify-plan.md), like the app's other window.__ hooks.
+  useEffect(() => {
+    (window as any).__ws = { serializeAll, getCachedState, getCacheVersion };
+  }, [serializeAll, getCachedState, getCacheVersion]);
+
   // Stable across pushes — only an actual workspace restore changes it.
   const value = useMemo(
     () => ({ pushState, getCachedState, serializeAll, restoreAll, restoreGen, getCacheVersion }),

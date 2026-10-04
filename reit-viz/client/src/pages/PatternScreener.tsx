@@ -6,8 +6,9 @@ import { useLocation } from "wouter";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
-import { emptyClassFilters, applyClassFilters, type ClassFilters } from "@/lib/dataService";
+import { emptyClassFilters, applyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters } from "@/lib/dataService";
 import { useGeoFilter } from "@/lib/useGeoFilter";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -662,6 +663,42 @@ export default function PatternScreener() {
   const [sortColumn, setSortColumn] = useState("confidence");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const cf = useColumnFilters(HIT_COLUMNS, { persistKey: "pattern-screener" });
+
+  // ── Saved workspace: settings only (rows live in useRunResultsState) ──
+  const serializeWorkspace = useCallback(() => ({
+    scope, displayMode, config,
+    singleTicker, pairTickerA, pairTickerB, selectedBasketId,
+    pairCombo: pairComboHook.serialize(),
+    clfFilters: serializeClassFilters(clfFilters),
+    clfSearch,
+    clfManualTickers: [...clfManualTickers],
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+    basketScopeId: basketScope.basketId,
+    sortColumn, sortDir,
+    colFilters: cf.filters,
+  }), [scope, displayMode, config, singleTicker, pairTickerA, pairTickerB, selectedBasketId, pairComboHook.serialize, clfFilters, clfSearch, clfManualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId, sortColumn, sortDir, cf.filters]);
+  const restoreWorkspace = useCallback((s: any) => {
+    if (!s || typeof s !== "object") return;
+    if (["single", "universe", "pair", "pairCombo", "basket"].includes(s.scope)) setScope(s.scope);
+    if (s.displayMode === "latest" || s.displayMode === "all") setDisplayMode(s.displayMode);
+    if (s.config && typeof s.config === "object") setConfig((prev) => ({ ...prev, ...s.config }));
+    if (typeof s.singleTicker === "string") setSingleTicker(s.singleTicker);
+    if (typeof s.pairTickerA === "string") setPairTickerA(s.pairTickerA);
+    if (typeof s.pairTickerB === "string") setPairTickerB(s.pairTickerB);
+    if (typeof s.selectedBasketId === "string") setSelectedBasketId(s.selectedBasketId);
+    if (s.pairCombo) pairComboHook.hydrate(s.pairCombo);
+    if (s.clfFilters !== undefined) setClfFilters(deserializeClassFilters(s.clfFilters));
+    if (typeof s.clfSearch === "string") setClfSearch(s.clfSearch);
+    if (Array.isArray(s.clfManualTickers)) setClfManualTickers(new Set(s.clfManualTickers));
+    if (Array.isArray(s.geoNations)) geo.setNations(new Set(s.geoNations));
+    if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges));
+    if (typeof s.basketScopeId === "string") basketScope.setBasketId(s.basketScopeId);
+    if (typeof s.sortColumn === "string") setSortColumn(s.sortColumn);
+    if (s.sortDir === "asc" || s.sortDir === "desc") setSortDir(s.sortDir);
+    if (s.colFilters !== undefined) cf.setAll(s.colFilters);
+  }, [pairComboHook.hydrate, geo.setNations, geo.setExchanges, basketScope.setBasketId, cf.setAll]);
+  useWorkspaceTab("pattern-screener", serializeWorkspace, restoreWorkspace);
 
   const sortedHits = useMemo(() => {
     const list = cf.apply(filteredHits).slice();

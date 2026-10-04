@@ -5,7 +5,8 @@
 // much time it has actually LIVED at each level (occupancy bands, tail visits,
 // and the forward return that followed). Everything is oriented to "richness":
 // 100 = most expensive vs own history, 0 = cheapest, regardless of the metric.
-import { useState, useMemo, Fragment } from "react";
+import { useState, useMemo, useCallback, Fragment } from "react";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { getMetricSeries } from "@/lib/dataService";
@@ -542,6 +543,51 @@ export default function ValuationRerateResidence() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [metrics, pairRatioMetric, pairMode, levelMode, indLabel, pctMove, showRerate, showResidence, horizon, indBasis]);
   const cf = useColumnFilters(filterColumns, { persistKey: "val-rerate-residence" });
+
+  // ── Workspace save/restore ──
+  const serializeVrr = useCallback(() => ({
+    metricKeys, pctMove, levelMode, indMaType, indMaPeriod, indBasis, lookbackDays, basis, horizon,
+    showRerate, showResidence, groupBy, search, pairMode, pairBasis, customPairs, classFilters,
+    sortCol, sortMetric, sortDir, detailIndicators,
+    basketId: basketScope.basketId,
+    geoNations: [...geo.state.nations],
+    geoExchanges: [...geo.state.exchanges],
+    colFilters: cf.filters,
+  }), [metricKeys, pctMove, levelMode, indMaType, indMaPeriod, indBasis, lookbackDays, basis, horizon,
+    showRerate, showResidence, groupBy, search, pairMode, pairBasis, customPairs, classFilters,
+    sortCol, sortMetric, sortDir, detailIndicators, basketScope.basketId, geo.state.nations, geo.state.exchanges, cf.filters]);
+  const restoreVrr = useCallback((s: any) => {
+    if (!s || typeof s !== "object") return;
+    const num = (v: any) => typeof v === "number" && Number.isFinite(v);
+    if (Array.isArray(s.metricKeys) && s.metricKeys.length > 0) setMetricKeys(s.metricKeys.filter((k: any) => typeof k === "string"));
+    if (num(s.pctMove)) setPctMove(s.pctMove);
+    if (s.levelMode === "percent" || s.levelMode === "critical" || s.levelMode === "indicator") setLevelMode(s.levelMode);
+    if (typeof s.indMaType === "string") setIndMaType(s.indMaType);
+    if (num(s.indMaPeriod)) setIndMaPeriod(s.indMaPeriod);
+    if (s.indBasis === "price" || s.indBasis === "metric") setIndBasis(s.indBasis);
+    if (num(s.lookbackDays)) setLookbackDays(s.lookbackDays);
+    if (typeof s.basis === "string") setBasis(s.basis);
+    if (num(s.horizon)) setHorizon(s.horizon);
+    if (typeof s.showRerate === "boolean") setShowRerate(s.showRerate);
+    if (typeof s.showResidence === "boolean") setShowResidence(s.showResidence);
+    if (typeof s.groupBy === "string") setGroupBy(s.groupBy);
+    if (typeof s.search === "string") setSearch(s.search);
+    if (typeof s.pairMode === "boolean") setPairMode(s.pairMode);
+    if (typeof s.pairBasis === "string") setPairBasis(s.pairBasis);
+    if (Array.isArray(s.customPairs)) setCustomPairs(s.customPairs.filter((p: any) => typeof p === "string"));
+    if (s.classFilters && typeof s.classFilters === "object") setClassFilters({ ...DEFAULT_CLASS_FILTERS, ...s.classFilters });
+    if (typeof s.sortCol === "string") setSortCol(s.sortCol);
+    if (s.sortMetric === null || typeof s.sortMetric === "string") setSortMetric(s.sortMetric);
+    if (s.sortDir === "asc" || s.sortDir === "desc") setSortDir(s.sortDir);
+    if (s.detailIndicators && typeof s.detailIndicators === "object") setDetailIndicators(s.detailIndicators);
+    if (typeof s.basketId === "string") basketScope.setBasketId(s.basketId);
+    if (Array.isArray(s.geoNations)) geo.setNations(new Set(s.geoNations));
+    if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges));
+    if (s.colFilters !== undefined) cf.setAll(s.colFilters);
+  }, [setMetricKeys, setPctMove, setLevelMode, setIndMaType, setIndMaPeriod, setIndBasis, setLookbackDays, setBasis,
+    setHorizon, setShowRerate, setShowResidence, setGroupBy, setPairMode, setPairBasis, setCustomPairs, setClassFilters,
+    setDetailIndicators, basketScope.setBasketId, geo.setNations, geo.setExchanges, cf.setAll]);
+  useWorkspaceTab("val-rerate", serializeVrr, restoreVrr);
 
   // Page-level filters (class / geo / basket / search) → baseRows; column
   // filters on top; then sort → visible; grouping runs on `visible`.

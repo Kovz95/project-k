@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { API_BASE } from "@/lib/queryClient";
 import { usePageState } from "@/lib/pageState";
+import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -164,6 +165,7 @@ export default function YieldCorrelation() {
     if (ALL_TABS.includes(s?.tab)) setTab(s.tab);
   }, []);
   usePageState("yield-correlation", getState, restore);
+  useWorkspaceTab("yield-correlation", getState, restore);
 
   const dash = useQuery<YcDashboard>({ queryKey: ["/api/yc/dashboard", win, ticker], queryFn: () => getJson(`/api/yc/dashboard?window=${win}&ticker=${ticker}`), staleTime: 6 * 3600e3 });
   const heat = useQuery<{ sectors: YcSector[] }>({ queryKey: ["/api/yc/sector-heatmap"], queryFn: () => getJson("/api/yc/sector-heatmap"), staleTime: 24 * 3600e3 });
