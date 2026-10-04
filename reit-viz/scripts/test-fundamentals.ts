@@ -87,7 +87,7 @@ fs.writeFileSync(wbPath, XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
 
 // ── Ingest ──
 console.log("\nIngesting…");
-const stats = ingestFundamentalsWorkbook(wbPath, TMP_DATA, "test-fundamentals.xlsx", fs.statSync(wbPath).size);
+const stats = await ingestFundamentalsWorkbook(wbPath, TMP_DATA, "test-fundamentals.xlsx", fs.statSync(wbPath).size);
 console.log(JSON.stringify(stats, null, 2));
 
 check("2 tickers updated", stats.tickersUpdated === 2, `got ${stats.tickersUpdated}`);
@@ -194,7 +194,7 @@ check("tickers.json metrics updated", t1Meta.metrics.includes("Fund: FFO/sh (Q)"
 check("fundamentals-meta.json written", fs.existsSync(path.join(TMP_DATA, "fundamentals-meta.json")));
 
 // ── Idempotent re-upload (replace, not duplicate) ──
-const stats2 = ingestFundamentalsWorkbook(wbPath, TMP_DATA, "test-fundamentals.xlsx", fs.statSync(wbPath).size);
+const stats2 = await ingestFundamentalsWorkbook(wbPath, TMP_DATA, "test-fundamentals.xlsx", fs.statSync(wbPath).size);
 const metaAfter2: any[] = JSON.parse(fs.readFileSync(path.join(TMP_DATA, "tickers.json"), "utf-8"));
 const t1Meta2 = metaAfter2.find((t) => t.ticker === T1);
 check(
@@ -205,7 +205,7 @@ check("re-upload updates same tickers", stats2.tickersUpdated === 2);
 
 // ── Wipe ──
 console.log("\nWiping…");
-const wiped = wipeFundamentals(TMP_DATA);
+const wiped = await wipeFundamentals(TMP_DATA);
 console.log(JSON.stringify(wiped));
 const t1After = JSON.parse(fs.readFileSync(path.join(TMP_DATA, "tickers", `${T1}.json`), "utf-8"));
 check("wipe strips Fund: keys", !Object.keys(t1After).some((k) => k.startsWith("Fund: ")));

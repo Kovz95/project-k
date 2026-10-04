@@ -38,6 +38,7 @@ import fs from "fs";
 import path from "path";
 import * as XLSX from "xlsx";
 import { rleDecode, rleEncode } from "./realign";
+import { yieldToLoop } from "./dataWriteLock";
 
 export type Cadence = "Q" | "H" | "FY";
 
@@ -302,12 +303,15 @@ function firstIdxOnOrAfter(dates: string[], target: string): number {
   return lo < dates.length ? lo : -1;
 }
 
-export function ingestFundamentalsWorkbook(
+/** Async: yields to the event loop between tickers so the server keeps
+ *  answering other requests during a large ingest (the route holds the
+ *  data-write lock around it). */
+export async function ingestFundamentalsWorkbook(
   filePath: string,
   dataDir: string,
   workbookName: string,
   fileSize: number,
-): IngestStats {
+): Promise<IngestStats> {
   const dates: string[] = readJSON(path.join(dataDir, "dates.json"));
   const lastDate = dates[dates.length - 1];
   const firstDate = dates[0];
@@ -338,6 +342,7 @@ export function ingestFundamentalsWorkbook(
   };
 
   for (const sheet of parsed.sheets) {
+    await yieldToLoop();
     const tickerPath = path.join(tickersDir, `${sheet.ticker}.json`);
     if (!fs.existsSync(tickerPath)) {
       stats.unknownTickers.push(sheet.ticker);
@@ -559,7 +564,7 @@ export function ingestFundamentalsWorkbook(
   return stats;
 }
 
-export function wipeFundamentals(dataDir: string): { strippedFiles: number; totalChecked: number; metaUpdated: number } {
+export async function wipeFundamentals(dataDir: string): Promise<{ strippedFiles: number; totalChecked: number; metaUpdated: number }> {
   const tickersDir = path.join(dataDir, "tickers");
   const tickersFile = path.join(dataDir, "tickers.json");
   const metaFile = path.join(dataDir, "fundamentals-meta.json");
@@ -570,6 +575,7 @@ export function wipeFundamentals(dataDir: string): { strippedFiles: number; tota
     const files = fs.readdirSync(tickersDir).filter((f) => f.endsWith(".json"));
     totalChecked = files.length;
     for (const f of files) {
+      await yieldToLoop();
       const p = path.join(tickersDir, f);
       try {
         const data = readJSON(p);

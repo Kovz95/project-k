@@ -13,6 +13,7 @@
  */
 import fs from "fs";
 import path from "path";
+import { yieldToLoop } from "./dataWriteLock";
 
 export type RleArray = (number | string | null)[];
 
@@ -108,6 +109,38 @@ export function realignTickerFiles(
     const ticker = file.slice(0, -5);
     const from = axisOf(ticker);
     if (!from || sameAxis(from, mergedDates)) continue;
+    const full = path.join(tickerDir, file);
+    let data: Record<string, RleArray>;
+    try {
+      data = JSON.parse(fs.readFileSync(full, "utf8"));
+    } catch {
+      continue;
+    }
+    const re = realignTickerData(data, from, mergedIndex, mergedLen);
+    fs.writeFileSync(full, JSON.stringify(re));
+    count++;
+  }
+  return count;
+}
+
+/** realignTickerFiles, yielding to the event loop between files so the server
+ *  keeps answering other requests while a large dataset is rewritten. Use from
+ *  async write jobs (inside withDataWrite). */
+export async function realignTickerFilesAsync(
+  tickerDir: string,
+  mergedDates: string[],
+  axisOf: (ticker: string) => string[] | null,
+): Promise<number> {
+  const mergedIndex = new Map<string, number>(mergedDates.map((d, i) => [d, i]));
+  const mergedLen = mergedDates.length;
+  let count = 0;
+  if (!fs.existsSync(tickerDir)) return 0;
+  for (const file of fs.readdirSync(tickerDir)) {
+    if (!file.endsWith(".json")) continue;
+    const ticker = file.slice(0, -5);
+    const from = axisOf(ticker);
+    if (!from || sameAxis(from, mergedDates)) continue;
+    await yieldToLoop();
     const full = path.join(tickerDir, file);
     let data: Record<string, RleArray>;
     try {

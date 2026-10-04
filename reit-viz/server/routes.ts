@@ -11,7 +11,7 @@ import { registerChatRoute } from "./chatRoute";
 // Bundled into the server build (esbuild inlines JSON) — the deploy ships only
 // dist/, so macro dates must ride inside the bundle, not as a loose file.
 import macroEventsJson from "./macro-events.json";
-import { realignTickerFiles, mergeTickerDataByDate, rleDecode, rleEncode, type RleArray } from "./realign";
+import { realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, rleDecode, rleEncode, type RleArray } from "./realign";
 import { ingestFundamentalsWorkbook, wipeFundamentals } from "./fundamentals";
 import { computeRvVerdictBatch } from "./rvVerdict";
 import { fetchYahooPrices, clearCache } from "./yahooPrices";
@@ -20,6 +20,7 @@ import { getAdvBatch } from "./adv";
 import { engleGranger } from "./cointegration";
 import { parseRelMultOpts, parseMaStateOpts, relMultipleZ, maSlopeState } from "./pairsScreenExtras";
 import { registerYieldCorrRoutes } from "./yieldCorr";
+import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, withDataWrite } from "./dataWriteLock";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 
@@ -43,7 +44,6 @@ function getDates(): string[] {
 // They now yield to the event loop between files, cache their result per
 // request until any ticker file changes, and share one scan between identical
 // concurrent requests.
-const yieldToLoop = () => new Promise<void>((r) => setImmediate(r));
 
 function tickerDataSignature(tickerDir: string, files: string[]): string {
   let max = 0;
@@ -144,7 +144,52 @@ function mergeTickerMeta(prev: any, next: any, updateMode: boolean): any {
   return merged;
 }
 
+/** Replace-mode uploads: make a freshly parsed output dir (tickers/*.json +
+ *  dates/events/tickers.json, as parse-workbook.py writes them) the live
+ *  dataset. The parser used to write straight into data/ after the old files
+ *  were deleted, so readers saw a half-built dataset for minutes and a failed
+ *  parse left nothing; now it parses into a temp dir and this swaps it in.
+ *  Caller holds the data-write lock. */
+async function swapInParsedDataset(parsedDir: string, dataDir: string): Promise<void> {
+  const tickerDir = path.join(dataDir, "tickers");
+  if (!fs.existsSync(tickerDir)) fs.mkdirSync(tickerDir, { recursive: true });
+  for (const f of fs.readdirSync(tickerDir)) {
+    const fp = path.join(tickerDir, f);
+    if (fs.statSync(fp).isFile()) fs.unlinkSync(fp);
+    else fs.rmSync(fp, { recursive: true, force: true });
+  }
+  const parsedTickers = path.join(parsedDir, "tickers");
+  if (fs.existsSync(parsedTickers)) {
+    for (const f of fs.readdirSync(parsedTickers)) {
+      await yieldToLoop();
+      const from = path.join(parsedTickers, f), to = path.join(tickerDir, f);
+      try { fs.renameSync(from, to); } catch { fs.copyFileSync(from, to); } // EXDEV etc.
+    }
+  }
+  for (const f of ["dates.json", "events.json", "tickers.json"]) {
+    const from = path.join(parsedDir, f);
+    if (fs.existsSync(from)) fs.copyFileSync(from, path.join(dataDir, f));
+  }
+}
+
+// Endpoints that read ticker data (data/tickers, dates/tickers/events.json).
+// While an upload / ingest / wipe is writing, these wait for it to finish
+// (see dataWriteLock.ts); everything else — workspaces, prefs, presets, job
+// progress polling — keeps answering.
+const DATA_READ_ROUTE = /^\/api\/(ticker|tickers|dates|events|batch-[a-z-]+|performance|metric|ohlcv|pairs|pairs-screen|peer-relative|correlation|scatter|scatter-backtest|rv-verdict-batch|cohort-backtest|formula|basket|liquidity|workbook)(\/|$)/;
+
 export async function registerRoutes(server: Server, app: Express) {
+  app.use(async (req, res, next) => {
+    if (!DATA_READ_ROUTE.test(req.path)) return next();
+    if (isDataWriteActive()) console.log(`[data-write] ${req.method} ${req.path} waiting for the write to finish`);
+    await acquireDataRead();
+    let released = false;
+    const release = () => { if (!released) { released = true; releaseDataRead(); } };
+    res.on("finish", release);
+    res.on("close", release);
+    next();
+  });
+
   // Chat assistant route
   registerChatRoute(app);
   // Macro → Yield Corr (formerly the standalone :8091 app) — /api/yc/*
@@ -3869,11 +3914,11 @@ export async function registerRoutes(server: Server, app: Express) {
 
           try {
             if (effectiveMode === "replace" && isFirstFile) {
-              for (const f of fs.readdirSync(tickerDir)) {
-                fs.unlinkSync(path.join(tickerDir, f));
-              }
-              activeParseOutputDir = dataDir;
-              const result = await runPythonParser(scriptPath, file.path, dataDir);
+              // Parse into a temp dir; swap it in under the data-write lock.
+              const replaceDir = path.join(process.cwd(), "uploads", `parse-replace-${Date.now()}-${fi}`);
+              fs.mkdirSync(replaceDir, { recursive: true });
+              activeParseOutputDir = replaceDir;
+              const result = await runPythonParser(scriptPath, file.path, replaceDir);
 
               const sources: any = {};
               const ts = new Date().toISOString();
@@ -3886,7 +3931,15 @@ export async function registerRoutes(server: Server, app: Express) {
                   fileSize: file.size,
                 };
               }
-              fs.writeFileSync(path.join(dataDir, "sources.json"), JSON.stringify(sources, null, 2));
+              const releaseWrite = await beginDataWrite(`batch-job ${jobId} replace`);
+              try {
+                await swapInParsedDataset(replaceDir, dataDir);
+                fs.writeFileSync(path.join(dataDir, "sources.json"), JSON.stringify(sources, null, 2));
+                datesCache = null;
+              } finally {
+                releaseWrite();
+              }
+              try { fs.rmSync(replaceDir, { recursive: true, force: true }); } catch (_) {}
               totalTickersIngested = result.tickers.length;
               totalDates = result.dates.length;
               totalEvents = Object.keys(result.events).length;
@@ -3898,6 +3951,9 @@ export async function registerRoutes(server: Server, app: Express) {
               activeParseOutputDir = tempDir;
               const result = await runPythonParser(scriptPath, file.path, tempDir);
 
+              // Read-modify-write of the live dataset: hold the data-write lock.
+              const releaseWrite = await beginDataWrite(`batch-job ${jobId} merge`);
+              try {
               let existingTickers: any[] = [];
               let existingDates: string[] = [];
               let existingEvents: any = {};
@@ -3917,6 +3973,7 @@ export async function registerRoutes(server: Server, app: Express) {
               const dateMerged = new Set<string>();
               const tempTickerDir = path.join(tempDir, "tickers");
               for (const t of result.tickers) {
+                await yieldToLoop();
                 const src = path.join(tempTickerDir, `${t.ticker}.json`);
                 const dst = path.join(tickerDir, `${t.ticker}.json`);
                 if (!fs.existsSync(src)) continue;
@@ -3946,7 +4003,7 @@ export async function registerRoutes(server: Server, app: Express) {
               // and the pre-existing ones (aligned to existingDates) shift out of
               // alignment — dropping the newest values (e.g. the latest week).
               const workbookTickerSet = new Set(result.tickers.map((t: any) => t.ticker));
-              const realignedCount = realignTickerFiles(tickerDir, mergedDates, (ticker) => {
+              const realignedCount = await realignTickerFilesAsync(tickerDir, mergedDates, (ticker) => {
                 if (dateMerged.has(ticker)) return null; // already written on the merged axis
                 const from = workbookTickerSet.has(ticker) ? result.dates : existingDates;
                 return from.length ? from : null;
@@ -3984,6 +4041,10 @@ export async function registerRoutes(server: Server, app: Express) {
               totalDates = mergedDates.length;
               totalEvents = Object.keys(existingEvents).length;
               (job as any).batchResults.push({ workbookName: file.originalname, tickers: result.tickers.length, status: "ok" });
+              datesCache = null;
+              } finally {
+                releaseWrite();
+              }
             }
           } catch (fileErr: any) {
             console.error(`[batch-job ${jobId}] Error parsing ${file.originalname}:`, fileErr);
@@ -4069,14 +4130,12 @@ export async function registerRoutes(server: Server, app: Express) {
         if (!fs.existsSync(tickerDir)) fs.mkdirSync(tickerDir, { recursive: true });
 
         if (mergeOrReplace === "replace") {
-          // Wipe existing ticker files
-          for (const f of fs.readdirSync(tickerDir)) {
-            fs.unlinkSync(path.join(tickerDir, f));
-          }
-
-          // Python writes directly to data/
-          activeParseOutputDir = dataDir;
-          const result = await runPythonParser(scriptPath, uploadedPath, dataDir);
+          // Parse into a temp dir; swap it in under the data-write lock (the
+          // current data stays served — and intact if the parse fails).
+          const replaceDir = path.join(process.cwd(), "uploads", `parse-replace-${Date.now()}`);
+          fs.mkdirSync(replaceDir, { recursive: true });
+          activeParseOutputDir = replaceDir;
+          const result = await runPythonParser(scriptPath, uploadedPath, replaceDir);
 
           job.status = "writing";
 
@@ -4092,9 +4151,16 @@ export async function registerRoutes(server: Server, app: Express) {
               fileSize,
             };
           }
-          fs.writeFileSync(path.join(dataDir, "sources.json"), JSON.stringify(sources, null, 2));
+          const releaseWrite = await beginDataWrite(`async-job ${jobId} replace`);
+          try {
+            await swapInParsedDataset(replaceDir, dataDir);
+            fs.writeFileSync(path.join(dataDir, "sources.json"), JSON.stringify(sources, null, 2));
+            datesCache = null;
+          } finally {
+            releaseWrite();
+          }
+          try { fs.rmSync(replaceDir, { recursive: true, force: true }); } catch (_) {}
 
-          datesCache = null;
           job.status = "complete";
           job.result = {
             tickers: result.tickers.length,
@@ -4146,11 +4212,15 @@ export async function registerRoutes(server: Server, app: Express) {
 
           job.status = "writing";
 
+          // Read-modify-write of the live dataset: hold the data-write lock.
+          const releaseWrite = await beginDataWrite(`async-job ${jobId} merge`);
+          try {
           // Copy all ticker files from temp to data/tickers/ (merge = add all new).
           // These files are aligned to the incoming workbook's axis (result.dates).
           const tempTickerDir = path.join(tempDir, "tickers");
           const workbookTickerSet = new Set<string>();
           for (const t of result.tickers) {
+            await yieldToLoop();
             const src = path.join(tempTickerDir, `${t.ticker}.json`);
             const dst = path.join(tickerDir, `${t.ticker}.json`);
             if (fs.existsSync(src)) {
@@ -4187,7 +4257,7 @@ export async function registerRoutes(server: Server, app: Express) {
           // insert dates mid-array; without this, position-indexed values for both
           // the pre-existing tickers (aligned to existingDates) and the freshly
           // copied ones (aligned to result.dates) would shift out of alignment.
-          const realigned = realignTickerFiles(tickerDir, mergedDates, (ticker) => {
+          const realigned = await realignTickerFilesAsync(tickerDir, mergedDates, (ticker) => {
             const from = workbookTickerSet.has(ticker) ? result.dates : existingDates;
             return from.length ? from : null;
           });
@@ -4226,6 +4296,9 @@ export async function registerRoutes(server: Server, app: Express) {
             events: Object.keys(existingEvents).length,
             workbookName,
           };
+          } finally {
+            releaseWrite();
+          }
         }
       } catch (e: any) {
         console.error(`[async-job ${jobId}] Error:`, e);
@@ -4301,18 +4374,11 @@ export async function registerRoutes(server: Server, app: Express) {
         if (!fs.existsSync(tickerDir)) fs.mkdirSync(tickerDir, { recursive: true });
 
         if (mergeOrReplace === "replace") {
-          // Wipe existing ticker files before Python writes new ones
-          for (const f of fs.readdirSync(tickerDir)) {
-            const fp = path.join(tickerDir, f);
-            if (fs.statSync(fp).isFile()) {
-              fs.unlinkSync(fp);
-            } else {
-              fs.rmSync(fp, { recursive: true, force: true });
-            }
-          }
-          
-          // Python writes directly to data/ (ticker files + metadata)
-          const result = await runPythonParser(scriptPath, uploadedPath, dataDir);
+          // Parse into a temp dir; swap it in under the data-write lock (the
+          // current data stays served — and intact if the parse fails).
+          const replaceDir = path.join(process.cwd(), "uploads", `parse-replace-${Date.now()}`);
+          fs.mkdirSync(replaceDir, { recursive: true });
+          const result = await runPythonParser(scriptPath, uploadedPath, replaceDir);
           
           // Write sources.json
           const sources: any = {};
@@ -4326,9 +4392,15 @@ export async function registerRoutes(server: Server, app: Express) {
               fileSize,
             };
           }
-          fs.writeFileSync(path.join(dataDir, "sources.json"), JSON.stringify(sources, null, 2));
-          
-          datesCache = null;
+          const releaseWrite = await beginDataWrite("server-parse replace");
+          try {
+            await swapInParsedDataset(replaceDir, dataDir);
+            fs.writeFileSync(path.join(dataDir, "sources.json"), JSON.stringify(sources, null, 2));
+            datesCache = null;
+          } finally {
+            releaseWrite();
+          }
+          try { fs.rmSync(replaceDir, { recursive: true, force: true }); } catch (_) {}
           res.json({
             ok: true,
             tickers: result.tickers.length,
@@ -4354,9 +4426,13 @@ export async function registerRoutes(server: Server, app: Express) {
             tickersToWrite = result.tickers.filter((t: any) => !keepSet.has(t.ticker));
           }
           
+          // Read-modify-write of the live dataset: hold the data-write lock.
+          const releaseWrite = await beginDataWrite("server-parse merge");
+          try {
           // Copy selected ticker files from temp to data/tickers/
           const tempTickerDir = path.join(tempDir, "tickers");
           for (const t of tickersToWrite) {
+            await yieldToLoop();
             const src = path.join(tempTickerDir, `${t.ticker}.json`);
             const dst = path.join(tickerDir, `${t.ticker}.json`);
             if (fs.existsSync(src)) {
@@ -4424,6 +4500,9 @@ export async function registerRoutes(server: Server, app: Express) {
             overwritten: tickersToWrite.filter((t: any) => existingTickerSet.has(t.ticker)).length,
             workbookName,
           });
+          } finally {
+            releaseWrite();
+          }
         }
       } else if (ingestMode === "preview") {
         // ── PREVIEW MODE: parse to temp dir, return metadata for conflict detection ──
@@ -4576,7 +4655,8 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // Server-side merge apply: load previously-parsed data from temp DIRECTORY and ingest
   // tempPath is now a directory (not a JSON file) with tickers/, tickers.json, dates.json, events.json
-  app.post("/api/data/server-merge-apply", (req, res) => {
+  app.post("/api/data/server-merge-apply", async (req, res) => {
+    let releaseWrite: (() => void) | null = null;
     try {
       const { tempPath, mergeMode, resolutions: resJson, workbookName, fileSize } = req.body;
       if (!tempPath || !fs.existsSync(tempPath)) {
@@ -4619,10 +4699,13 @@ export async function registerRoutes(server: Server, app: Express) {
       // parsed file rather than leave the chart permanently blank.
       const tickerDir = path.join(dataDir, "tickers");
       if (!fs.existsSync(tickerDir)) fs.mkdirSync(tickerDir, { recursive: true });
+      // Read-modify-write of the live dataset: hold the data-write lock.
+      releaseWrite = await beginDataWrite("server-merge-apply");
       // Tickers whose on-disk file now comes from the incoming workbook (aligned
       // to parsedDates). "keep" tickers retain their existing file (existingDates).
       const workbookTickerSet = new Set<string>();
       for (const t of parsedTickers) {
+        await yieldToLoop();
         const dst = path.join(tickerDir, `${t.ticker}.json`);
         if (keepSet.has(t.ticker) && fs.existsSync(dst)) continue;
         const src = path.join(tempTickerDir, `${t.ticker}.json`);
@@ -4663,7 +4746,7 @@ export async function registerRoutes(server: Server, app: Express) {
       // insert dates mid-array; without this, position-indexed values for both
       // the untouched/"keep" tickers (aligned to existingDates) and the freshly
       // written ones (aligned to parsedDates) would shift out of alignment.
-      const realignedCount = realignTickerFiles(tickerDir, mergedDates, (ticker) => {
+      const realignedCount = await realignTickerFilesAsync(tickerDir, mergedDates, (ticker) => {
         const from = workbookTickerSet.has(ticker) ? parsedDates : existingDates;
         return from.length ? from : null;
       });
@@ -4696,6 +4779,7 @@ export async function registerRoutes(server: Server, app: Express) {
       try { fs.rmSync(tempPath, { recursive: true, force: true }); } catch (_) {}
 
       datesCache = null;
+      releaseWrite();
 
       const kept = Object.values(resolutionsMap).filter(v => v === "keep").length;
       res.json({
@@ -4711,6 +4795,8 @@ export async function registerRoutes(server: Server, app: Express) {
     } catch (e: any) {
       console.error("[server-merge-apply] Error:", e);
       res.status(500).json({ error: e.message });
+    } finally {
+      releaseWrite?.();
     }
   });
 
@@ -4728,6 +4814,8 @@ export async function registerRoutes(server: Server, app: Express) {
     dates: string[];
     events: Record<string, Record<string, string[]>>;
     tickerCount: number;
+    /** Chunks are staged here; the live dataset is only touched by /finish. */
+    stagingDir: string;
   } | null = null;
 
   app.post("/api/data/ingest/start", (req, res) => {
@@ -4739,15 +4827,13 @@ export async function registerRoutes(server: Server, app: Express) {
         events: Record<string, Record<string, string[]>>;
       };
 
-      const tickersDir = path.join(DATA_DIR, "tickers");
-      if (!fs.existsSync(tickersDir)) fs.mkdirSync(tickersDir, { recursive: true });
-
-      if (mode === "replace") {
-        // Wipe existing ticker JSONs
-        for (const f of fs.readdirSync(tickersDir)) {
-          fs.unlinkSync(path.join(tickersDir, f));
-        }
-      }
+      // Chunks go to a staging dir; /finish swaps them in under the data-write
+      // lock. (They used to land in data/tickers directly — and replace wiped it
+      // here — so readers saw a half-built dataset for the whole upload, and an
+      // abandoned upload left it that way.)
+      if (ingestSession?.stagingDir) { try { fs.rmSync(ingestSession.stagingDir, { recursive: true, force: true }); } catch (_) {} }
+      const stagingDir = path.join(process.cwd(), "uploads", `ingest-${Date.now()}`);
+      fs.mkdirSync(path.join(stagingDir, "tickers"), { recursive: true });
 
       ingestSession = {
         mode: mode || "replace",
@@ -4756,6 +4842,7 @@ export async function registerRoutes(server: Server, app: Express) {
         dates: dates || [],
         events: events || {},
         tickerCount: 0,
+        stagingDir,
       };
 
       console.log(`[ingest] Started ${mode} session for ${workbookName}`);
@@ -4781,9 +4868,9 @@ export async function registerRoutes(server: Server, app: Express) {
         return res.status(400).json({ error: "Missing tickers or tickerData" });
       }
 
-      const tickersDir = path.join(DATA_DIR, "tickers");
+      const tickersDir = path.join(ingestSession.stagingDir, "tickers");
 
-      // Write per-ticker JSON files
+      // Write per-ticker JSON files (staged)
       for (const [ticker, data] of Object.entries(tickerData)) {
         const tickerFile = path.join(tickersDir, `${ticker}.json`);
         fs.writeFileSync(tickerFile, JSON.stringify(data));
@@ -4800,14 +4887,29 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
-  app.post("/api/data/ingest/finish", (_req, res) => {
+  app.post("/api/data/ingest/finish", async (_req, res) => {
+    let releaseWrite: (() => void) | null = null;
     try {
       if (!ingestSession) {
         return res.status(400).json({ error: "No active ingest session." });
       }
 
-      const { mode, workbookName, tickers, dates, events } = ingestSession;
+      const { mode, workbookName, tickers, dates, events, stagingDir } = ingestSession;
       const tickersDir = path.join(DATA_DIR, "tickers");
+      if (!fs.existsSync(tickersDir)) fs.mkdirSync(tickersDir, { recursive: true });
+
+      // Swap the staged tickers in under the data-write lock.
+      releaseWrite = await beginDataWrite(`ingest/finish ${mode}`);
+      if (mode === "replace") {
+        await swapInParsedDataset(stagingDir, DATA_DIR);
+      } else {
+        const staged = path.join(stagingDir, "tickers");
+        for (const f of fs.readdirSync(staged)) {
+          await yieldToLoop();
+          const from = path.join(staged, f), to = path.join(tickersDir, f);
+          try { fs.renameSync(from, to); } catch { fs.copyFileSync(from, to); }
+        }
+      }
 
       // Build sources.json
       const uploadTs = new Date().toISOString().replace("Z", "").split(".")[0];
@@ -4873,7 +4975,7 @@ export async function registerRoutes(server: Server, app: Express) {
         const dateSet = new Set([...existingDates, ...dates]);
         finalDates = Array.from(dateSet).sort();
         const newTickerSet = new Set(tickers.map((t: any) => t.ticker));
-        const realigned = realignTickerFiles(tickersDir, finalDates, (ticker) => {
+        const realigned = await realignTickerFilesAsync(tickersDir, finalDates, (ticker) => {
           const from = newTickerSet.has(ticker) ? dates : existingDates;
           return from.length ? from : null;
         });
@@ -4888,6 +4990,8 @@ export async function registerRoutes(server: Server, app: Express) {
 
       // Invalidate caches
       datesCache = null;
+      releaseWrite();
+      try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch (_) {}
 
       const result = {
         ok: true,
@@ -4903,6 +5007,8 @@ export async function registerRoutes(server: Server, app: Express) {
       console.error("[ingest/finish] Error:", e);
       ingestSession = null;
       res.status(500).json({ error: e.message });
+    } finally {
+      releaseWrite?.();
     }
   });
 
@@ -4910,8 +5016,10 @@ export async function registerRoutes(server: Server, app: Express) {
   // Used to prune a stray/empty date (e.g. a market holiday that leaked into the
   // axis from a prior merge). Drops that position from dates.json and splices it
   // out of every ticker's RLE metric arrays so everything stays aligned.
-  app.post("/api/data/remove-date", (req, res) => {
+  app.post("/api/data/remove-date", async (req, res) => {
+    let releaseWrite: (() => void) | null = null;
     try {
+      releaseWrite = await beginDataWrite("remove-date");
       const { date } = req.body as { date?: string };
       if (!date) return res.status(400).json({ error: "Missing 'date'" });
       const datesFile = path.join(DATA_DIR, "dates.json");
@@ -4925,6 +5033,7 @@ export async function registerRoutes(server: Server, app: Express) {
       let changed = 0, nonNullDropped = 0;
       if (fs.existsSync(tickersDir)) {
         for (const f of fs.readdirSync(tickersDir)) {
+          await yieldToLoop();
           if (!f.endsWith(".json")) continue;
           const full = path.join(tickersDir, f);
           let data: Record<string, RleArray>;
@@ -4947,6 +5056,8 @@ export async function registerRoutes(server: Server, app: Express) {
     } catch (e: any) {
       console.error("[remove-date] Error:", e);
       res.status(500).json({ error: e.message });
+    } finally {
+      releaseWrite?.();
     }
   });
 
@@ -5169,10 +5280,13 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       console.log(`[caprate-upload] Parsing ${workbookName} (${(req.file.size / 1024 / 1024).toFixed(1)} MB)...`);
       const scriptPath = path.join(process.cwd(), "scripts", "parse-cap-rates.py");
-      const output = execSync(
-        `python3 "${scriptPath}" "${uploadedPath}" "${DATA_DIR}"`,
-        { maxBuffer: 50 * 1024 * 1024, timeout: 120000 }
-      ).toString();
+      // The script rewrites ticker files in data/ itself. Run it async — execSync
+      // froze the whole server for the run — under the data-write lock.
+      const output = await withDataWrite("caprate-upload", () => new Promise<string>((resolve, reject) => {
+        execFile("python3", [scriptPath, uploadedPath, DATA_DIR], { maxBuffer: 50 * 1024 * 1024, timeout: 120000 }, (err, stdout, stderr) => {
+          if (err) { (err as any).stderr = stderr; reject(err); } else resolve(String(stdout));
+        });
+      }));
       console.log(`[caprate-upload] Output:\n${output}`);
 
       // Parse the output for stats
@@ -5216,8 +5330,10 @@ export async function registerRoutes(server: Server, app: Express) {
   });
 
   // ── Wipe the implied cap rate data layer ──
-  app.post("/api/data/wipe-caprate", (_req, res) => {
+  app.post("/api/data/wipe-caprate", async (_req, res) => {
+    let releaseWrite: (() => void) | null = null;
     try {
+      releaseWrite = await beginDataWrite("wipe-caprate");
       const tickersDir = path.join(DATA_DIR, "tickers");
       const tickersFile = path.join(DATA_DIR, "tickers.json");
       const capMetaFile = path.join(DATA_DIR, "caprate-meta.json");
@@ -5228,6 +5344,7 @@ export async function registerRoutes(server: Server, app: Express) {
         const files = fs.readdirSync(tickersDir).filter((f) => f.endsWith(".json"));
         totalChecked = files.length;
         for (const f of files) {
+          await yieldToLoop();
           const p = path.join(tickersDir, f);
           try {
             const data = readJSON(p);
@@ -5265,6 +5382,8 @@ export async function registerRoutes(server: Server, app: Express) {
       res.json({ ok: true, strippedFiles, totalChecked, metaUpdated });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
+    } finally {
+      releaseWrite?.();
     }
   });
 
@@ -5284,7 +5403,7 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // ── Upload a historical-fundamentals workbook (one sheet per ticker,
   //    metrics in column A, Q/H/FY periods across the header row) ──
-  app.post("/api/data/fundamentals-upload", safeUploadSingle("workbook"), (req, res) => {
+  app.post("/api/data/fundamentals-upload", safeUploadSingle("workbook"), async (req, res) => {
     if (!req.file) {
       return res.status(400).json({ error: "No file uploaded" });
     }
@@ -5292,7 +5411,8 @@ export async function registerRoutes(server: Server, app: Express) {
     const workbookName = req.file.originalname;
     try {
       console.log(`[fundamentals-upload] Parsing ${workbookName} (${(req.file.size / 1024 / 1024).toFixed(1)} MB)...`);
-      const stats = ingestFundamentalsWorkbook(uploadedPath, DATA_DIR, workbookName, req.file.size);
+      const fileSize = req.file.size;
+      const stats = await withDataWrite("fundamentals-upload", () => ingestFundamentalsWorkbook(uploadedPath, DATA_DIR, workbookName, fileSize));
       console.log(
         `[fundamentals-upload] ${stats.tickersUpdated} tickers, ${stats.metricKeys} metric keys, ` +
         `${stats.totalPoints} points (${stats.reportStamped} report-dated, ${stats.fallbackStamped} fallback-lagged)`,
@@ -5307,9 +5427,9 @@ export async function registerRoutes(server: Server, app: Express) {
   });
 
   // ── Wipe the historical-fundamentals data layer (all "Fund: " keys) ──
-  app.post("/api/data/wipe-fundamentals", (_req, res) => {
+  app.post("/api/data/wipe-fundamentals", async (_req, res) => {
     try {
-      const result = wipeFundamentals(DATA_DIR);
+      const result = await withDataWrite("wipe-fundamentals", () => wipeFundamentals(DATA_DIR));
       res.json({ ok: true, ...result });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
@@ -5341,8 +5461,10 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
-  app.post("/api/data/wipe-workbook", (req, res) => {
+  app.post("/api/data/wipe-workbook", async (req, res) => {
+    let releaseWrite: (() => void) | null = null;
     try {
+      releaseWrite = await beginDataWrite("wipe-workbook");
       const { workbookName } = req.body;
       if (!workbookName) {
         return res.status(400).json({ error: "Missing workbookName" });
@@ -5413,12 +5535,16 @@ export async function registerRoutes(server: Server, app: Express) {
     } catch (e: any) {
       console.error("[wipe-workbook] Error:", e);
       res.status(500).json({ error: e.message });
+    } finally {
+      releaseWrite?.();
     }
   });
 
   // ── Wipe all ticker data ──
-  app.post("/api/data/wipe", (_req, res) => {
+  app.post("/api/data/wipe", async (_req, res) => {
+    let releaseWrite: (() => void) | null = null;
     try {
+      releaseWrite = await beginDataWrite("wipe");
       const tickersDir = path.join(DATA_DIR, "tickers");
 
       // Remove individual ticker JSON files (skip subdirectories)
@@ -5451,6 +5577,8 @@ export async function registerRoutes(server: Server, app: Express) {
       res.json({ success: true, message: "All ticker data has been wiped." });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
+    } finally {
+      releaseWrite?.();
     }
   });
 
