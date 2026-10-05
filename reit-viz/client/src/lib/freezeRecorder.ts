@@ -102,6 +102,11 @@ function post(body: Record<string, unknown>) {
 export function installFreezeRecorder() {
   if (installed || typeof window === "undefined") return;
   installed = true;
+  // Automated browsers (headless verify / soak / sweep probes) set
+  // navigator.webdriver. Their reports would mix test runs — often under 4x CPU
+  // throttling — into the real-user flight recorder, and the watchdog posts from
+  // a worker, which page-level request blocking in the probes doesn't cover.
+  if (navigator.webdriver) return;
 
   recordBreadcrumb("route", location.hash || "#/");
   window.addEventListener("hashchange", () => recordBreadcrumb("route", location.hash));
