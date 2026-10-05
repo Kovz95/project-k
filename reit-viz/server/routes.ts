@@ -5186,13 +5186,16 @@ export async function registerRoutes(server: Server, app: Express) {
       // date) before a series counts as overdue — includes publication lag
       // (e.g. Case-Shiller ~2 months, GDP observations dated the quarter start).
       const maxAge: Record<string, number> = { D: 10, W: 21, M: 125, Q: 230 };
+      // Daily series published with a lag: the NY Fed's ACM term-premium
+      // decomposition reaches FRED ~2 weeks after the observation date.
+      const maxAgeById: Record<string, number> = { THREEFY10: 21, THREEFYTP10: 21, THREEFF10: 21 };
       const macroOverdue: { id: string; label: string; lastObs: string | null; ageDays: number | null; freq: string }[] = [];
       let macroOk = 0;
       for (const [id, meta] of Object.entries(FRED_SERIES) as [string, any][]) {
         const data = readMacroCache(id) ?? [];
         const lastObs = data.length ? data[data.length - 1].time : null;
         const age = ageDays(lastObs);
-        if (age == null || age > (maxAge[meta.freq] ?? 125)) macroOverdue.push({ id, label: meta.label, lastObs, ageDays: age, freq: meta.freq });
+        if (age == null || age > (maxAgeById[id] ?? maxAge[meta.freq] ?? 125)) macroOverdue.push({ id, label: meta.label, lastObs, ageDays: age, freq: meta.freq });
         else macroOk++;
       }
       let adv: any = null;
@@ -5208,7 +5211,12 @@ export async function registerRoutes(server: Server, app: Express) {
         const rows = JSON.parse(fs.readFileSync(fp, "utf-8"));
         const arr: any[] = Array.isArray(rows) ? rows : rows?.rows ?? rows?.data ?? [];
         const today = new Date().toISOString().slice(0, 10);
-        earnings = { cacheAgeHours: Math.round((now - st.mtimeMs) / 36e5), upcoming: arr.filter((r) => r?.date >= today).length };
+        // The cache holds FMP's global feed — count only universe names (same
+        // base-symbol match the calendar route applies: BKG-GB ↔ BKG.L).
+        const bases = new Set<string>();
+        try { for (const m of readJSON(path.join(DATA_DIR, "tickers.json"))) { const tk = String(m.ticker || "").toUpperCase(); if (tk) { bases.add(tk); bases.add(tk.split("-")[0]); } } } catch { /* no tickers */ }
+        const inUniverse = (sym: string) => { const u = String(sym || "").toUpperCase(); return bases.has(u) || bases.has(u.split(".")[0]); };
+        earnings = { cacheAgeHours: Math.round((now - st.mtimeMs) / 36e5), upcoming: arr.filter((r) => r?.date >= today && inUniverse(r.symbol)).length };
       } catch { /* no cache yet */ }
       res.json({
         checkedAt: new Date().toISOString(),

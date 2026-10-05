@@ -169,14 +169,15 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                   </div>
                   {sources.adv && (
                     <div className="text-muted-foreground">
-                      ADV (Yahoo, nightly): {sources.adv.nightly.withAdv}/{sources.adv.nightly.total} names · through {sources.adv.newestAsOf ?? "—"}
+                      ADV (Yahoo, nightly): {sources.adv.entries - sources.adv.stale} names current · through {sources.adv.newestAsOf ?? "—"}
+                      {" "}· {sources.adv.nightly.finishedAt ? `last run ${sources.adv.nightly.finishedAt.slice(0, 16).replace("T", " ")} UTC` : "nightly job hasn't run since the last server restart"}
                       {sources.adv.stale > 0 && <span className="text-amber-400"> · {sources.adv.stale} stopped trading (hidden)</span>}
                       {sources.adv.nightly.lastError && <span className="text-red-400"> · {sources.adv.nightly.lastError}</span>}
                     </div>
                   )}
                   {sources.earnings && (
                     <div className={sources.earnings.cacheAgeHours > 36 ? "text-amber-400" : "text-muted-foreground"}>
-                      Earnings calendar (FMP): {sources.earnings.upcoming} upcoming · fetched {sources.earnings.cacheAgeHours}h ago
+                      Earnings calendar (FMP): {sources.earnings.upcoming} upcoming for your names · fetched {sources.earnings.cacheAgeHours}h ago
                     </div>
                   )}
                 </div>
