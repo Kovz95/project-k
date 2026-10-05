@@ -5,6 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import {
   getMultiMetricForAllTickers,
   getOhlcData,
+  formatMetricDisplay,
+  metricDecimals,
   type ClassifiedBase,
 } from "@/lib/dataService";
 import { navigateToPairs } from "@/lib/navigateToPairs";
@@ -44,6 +46,7 @@ import {
 } from "lucide-react";
 import { PairDetailCharts } from "@/pages/PairRatios";
 import type { ActiveIndicators } from "@/components/ChartPane";
+import { fixedNoNegZero } from "@/lib/dataService";
 
 // ── Column definitions ──
 
@@ -52,44 +55,42 @@ interface ColDef {
   label: string;
   short: string;
   metric: string;
-  format: "num" | "pct" | "x" | "pp";
-  decimals?: number;
   /** If true, lower values = cheaper = green. Default true for valuation. */
   lowerIsGreen?: boolean;
 }
 
 const ALL_COLUMNS: ColDef[] = [
-  { key: "pffo_fy2", label: "P/FFO FY2", short: "P/FFO", metric: "P/FFO FY2", format: "x", decimals: 1, lowerIsGreen: true },
-  { key: "paffo_fy2", label: "P/AFFO FY2", short: "P/AFFO", metric: "P/AFFO FY2", format: "x", decimals: 1, lowerIsGreen: true },
-  { key: "pe_fy2", label: "P/E FY2", short: "P/E", metric: "P/E FY2", format: "x", decimals: 1, lowerIsGreen: true },
-  { key: "eveb_fy2", label: "EV/EBITDA FY2", short: "EV/EB", metric: "EV/EBITDA FY2", format: "x", decimals: 1, lowerIsGreen: true },
-  { key: "ffo_yield", label: "FFO Yield FY2", short: "FFO Yld", metric: "FFO Yield FY2", format: "pct", decimals: 1, lowerIsGreen: false },
-  { key: "div_yield", label: "Dividend Yield", short: "Div Yld", metric: "Dividend Yield", format: "pct", decimals: 2, lowerIsGreen: false },
-  { key: "ffo_gr_fy1", label: "FY1 FFO Growth", short: "FFO Gr1", metric: "FY1 FFO Growth", format: "pct", decimals: 1, lowerIsGreen: false },
-  { key: "ffo_gr_fy2", label: "FY2 FFO Growth", short: "FFO Gr2", metric: "FY2 FFO Growth", format: "pct", decimals: 1, lowerIsGreen: false },
-  { key: "off_52h", label: "% off 52wk High", short: "vs 52H", metric: "% off 52wk High", format: "pct", decimals: 1, lowerIsGreen: false },
-  { key: "chg_1m", label: "1M Price Chg%", short: "1M Chg", metric: "1M Price Chg%", format: "pct", decimals: 1, lowerIsGreen: false },
-  { key: "short_int", label: "Short Interest%", short: "SI%", metric: "Short Interest%", format: "pct", decimals: 1, lowerIsGreen: true },
-  { key: "si_d1w", label: "SI Δ 1W", short: "SIΔ1W", metric: "SI Δ 1W", format: "pp", decimals: 2, lowerIsGreen: true },
-  { key: "si_d1m", label: "SI Δ 1M", short: "SIΔ1M", metric: "SI Δ 1M", format: "pp", decimals: 2, lowerIsGreen: true },
-  { key: "si_d3m", label: "SI Δ 3M", short: "SIΔ3M", metric: "SI Δ 3M", format: "pp", decimals: 2, lowerIsGreen: true },
-  { key: "buy_pct", label: "Buy%", short: "Buy%", metric: "Bull%", format: "pct", decimals: 0, lowerIsGreen: false },
+  { key: "pffo_fy2", label: "P/FFO FY2", short: "P/FFO", metric: "P/FFO FY2", lowerIsGreen: true },
+  { key: "paffo_fy2", label: "P/AFFO FY2", short: "P/AFFO", metric: "P/AFFO FY2", lowerIsGreen: true },
+  { key: "pe_fy2", label: "P/E FY2", short: "P/E", metric: "P/E FY2", lowerIsGreen: true },
+  { key: "eveb_fy2", label: "EV/EBITDA FY2", short: "EV/EB", metric: "EV/EBITDA FY2", lowerIsGreen: true },
+  { key: "ffo_yield", label: "FFO Yield FY2", short: "FFO Yld", metric: "FFO Yield FY2", lowerIsGreen: false },
+  { key: "div_yield", label: "Dividend Yield", short: "Div Yld", metric: "Dividend Yield", lowerIsGreen: false },
+  { key: "ffo_gr_fy1", label: "FY1 FFO Growth", short: "FFO Gr1", metric: "FY1 FFO Growth", lowerIsGreen: false },
+  { key: "ffo_gr_fy2", label: "FY2 FFO Growth", short: "FFO Gr2", metric: "FY2 FFO Growth", lowerIsGreen: false },
+  { key: "off_52h", label: "% off 52wk High", short: "vs 52H", metric: "% off 52wk High", lowerIsGreen: false },
+  { key: "chg_1m", label: "1M Price Chg%", short: "1M Chg", metric: "1M Price Chg%", lowerIsGreen: false },
+  { key: "short_int", label: "Short Interest%", short: "SI%", metric: "Short Interest%", lowerIsGreen: true },
+  { key: "si_d1w", label: "SI Δ 1W", short: "SIΔ1W", metric: "SI Δ 1W", lowerIsGreen: true },
+  { key: "si_d1m", label: "SI Δ 1M", short: "SIΔ1M", metric: "SI Δ 1M", lowerIsGreen: true },
+  { key: "si_d3m", label: "SI Δ 3M", short: "SIΔ3M", metric: "SI Δ 3M", lowerIsGreen: true },
+  { key: "buy_pct", label: "Buy%", short: "Buy%", metric: "Bull%", lowerIsGreen: false },
   // LTM variants
-  { key: "pffo_ltm", label: "P/FFO LTM", short: "P/FFO L", metric: "P/FFO LTM", format: "x", decimals: 1, lowerIsGreen: true },
-  { key: "paffo_ltm", label: "P/AFFO LTM", short: "P/AFFO L", metric: "P/AFFO LTM", format: "x", decimals: 1, lowerIsGreen: true },
-  { key: "pe_ltm", label: "P/E LTM", short: "P/E L", metric: "P/E LTM", format: "x", decimals: 1, lowerIsGreen: true },
-  { key: "eveb_ltm", label: "EV/EBITDA LTM", short: "EV/EB L", metric: "EV/EBITDA LTM", format: "x", decimals: 1, lowerIsGreen: true },
+  { key: "pffo_ltm", label: "P/FFO LTM", short: "P/FFO L", metric: "P/FFO LTM", lowerIsGreen: true },
+  { key: "paffo_ltm", label: "P/AFFO LTM", short: "P/AFFO L", metric: "P/AFFO LTM", lowerIsGreen: true },
+  { key: "pe_ltm", label: "P/E LTM", short: "P/E L", metric: "P/E LTM", lowerIsGreen: true },
+  { key: "eveb_ltm", label: "EV/EBITDA LTM", short: "EV/EB L", metric: "EV/EBITDA LTM", lowerIsGreen: true },
   // Additional Yields
-  { key: "affo_yield_fy2", label: "AFFO Yield FY2", short: "AFFO Yld", metric: "AFFO Yield FY2", format: "pct", decimals: 1, lowerIsGreen: false },
-  { key: "ffo_yield_ltm", label: "FFO Yield LTM", short: "FFO Y L", metric: "FFO Yield LTM", format: "pct", decimals: 1, lowerIsGreen: false },
-  { key: "affo_yield_ltm", label: "AFFO Yield LTM", short: "AFFO Y L", metric: "AFFO Yield LTM", format: "pct", decimals: 1, lowerIsGreen: false },
+  { key: "affo_yield_fy2", label: "AFFO Yield FY2", short: "AFFO Yld", metric: "AFFO Yield FY2", lowerIsGreen: false },
+  { key: "ffo_yield_ltm", label: "FFO Yield LTM", short: "FFO Y L", metric: "FFO Yield LTM", lowerIsGreen: false },
+  { key: "affo_yield_ltm", label: "AFFO Yield LTM", short: "AFFO Y L", metric: "AFFO Yield LTM", lowerIsGreen: false },
   // Growth
-  { key: "affo_gr_fy1", label: "FY1 AFFO Growth", short: "AFFO Gr1", metric: "FY1 AFFO Growth", format: "pct", decimals: 1, lowerIsGreen: false },
-  { key: "affo_gr_fy2", label: "FY2 AFFO Growth", short: "AFFO Gr2", metric: "FY2 AFFO Growth", format: "pct", decimals: 1, lowerIsGreen: false },
-  { key: "eps_gr_fy1", label: "FY1 EPS Growth", short: "EPS Gr1", metric: "FY1 EPS Growth", format: "pct", decimals: 1, lowerIsGreen: false },
-  { key: "eps_gr_fy2", label: "FY2 EPS Growth", short: "EPS Gr2", metric: "FY2 EPS Growth", format: "pct", decimals: 1, lowerIsGreen: false },
+  { key: "affo_gr_fy1", label: "FY1 AFFO Growth", short: "AFFO Gr1", metric: "FY1 AFFO Growth", lowerIsGreen: false },
+  { key: "affo_gr_fy2", label: "FY2 AFFO Growth", short: "AFFO Gr2", metric: "FY2 AFFO Growth", lowerIsGreen: false },
+  { key: "eps_gr_fy1", label: "FY1 EPS Growth", short: "EPS Gr1", metric: "FY1 EPS Growth", lowerIsGreen: false },
+  { key: "eps_gr_fy2", label: "FY2 EPS Growth", short: "EPS Gr2", metric: "FY2 EPS Growth", lowerIsGreen: false },
   // Implied Cap Rate
-  { key: "imp_cap_rate", label: "Implied Cap Rate", short: "Cap Rate", metric: "Implied Cap Rate", format: "pct", decimals: 2, lowerIsGreen: false },
+  { key: "imp_cap_rate", label: "Implied Cap Rate", short: "Cap Rate", metric: "Implied Cap Rate", lowerIsGreen: false },
 ];
 
 const ALL_METRICS = ALL_COLUMNS.map(c => c.metric);
@@ -203,14 +204,10 @@ function historicalZScore(current: number, trailing: number[]): number | null {
   return (current - mean) / std;
 }
 
-// ── Format value ──
-function fmtVal(v: number | null, col: ColDef): string {
-  if (v === null || isNaN(v)) return "—";
-  const d = col.decimals ?? 1;
-  if (col.format === "pct") return v.toFixed(d) + "%";
-  if (col.format === "x") return v.toFixed(d) + "x";
-  if (col.format === "pp") return (v >= 0 ? "+" : "") + v.toFixed(d) + "pp";
-  return v.toFixed(d);
+// ── Format value ── (row values come from getMultiMetricForAllTickers,
+// already in display units → shared display-unit formatter)
+function fmtVal(v: number | null | undefined, col: ColDef): string {
+  return formatMetricDisplay(v, col.metric) || "—";
 }
 
 // ── Subindustry short names ──
@@ -828,7 +825,8 @@ export default function Heatmap() {
           return p !== null && p !== undefined ? p.toFixed(1) : "";
         }
         const v = asOfOffset > 0 ? r.effValues[c.key] : r.values[c.metric];
-        return v !== null && v !== undefined ? v.toFixed(c.decimals ?? 1) : "";
+        // Plain fixed-decimals (no separators / "%") so the CSV stays numeric.
+        return v !== null && v !== undefined ? v.toFixed(metricDecimals(c.metric)) : "";
       });
       return [r.ticker, `"${r.name}"`, `"${groupVal}"`, r.conviction != null ? r.conviction.toFixed(2) : "", ...vals].join(",");
     });
@@ -870,7 +868,7 @@ export default function Heatmap() {
         style={{ backgroundColor: r.conviction != null ? zColor(r.conviction, false) : "transparent" }}
         title={`Conviction: mean cheap-z across valuation metrics (+ = cheap on everything, ${reference === "peers" ? (peerScope === "universe" ? "vs universe" : "vs group") : "vs history"})`}
       >
-        {r.conviction != null ? (r.conviction >= 0 ? "+" : "") + r.conviction.toFixed(2) : "—"}
+        {r.conviction != null ? (r.conviction >= 0 ? "+" : "") + fixedNoNegZero(r.conviction, 2) : "—"}
       </td>
       {COLUMNS.map(col => {
         const v = asOfOffset > 0 ? r.effValues[col.key] : r.values[col.metric];

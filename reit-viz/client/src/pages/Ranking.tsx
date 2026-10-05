@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getMultiMetricForAllTickers, getMetricTrailing, isPercentMetric, getRevisionMomentumAll, getCustomFundamentalMetrics, getTickersCacheSync, getTickers, getMetricSeries } from "@/lib/dataService";
+import { getMultiMetricForAllTickers, getMetricTrailing, formatMetricDisplay, formatMetricValue, metricDecimals, getRevisionMomentumAll, getCustomFundamentalMetrics, getTickersCacheSync, getTickers, getMetricSeries } from "@/lib/dataService";
 import { ratioSeries, unorderedPairs } from "@/lib/pairValuation";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import {
@@ -1307,7 +1307,8 @@ export default function Ranking() {
       const base = [i + 1, r.ticker, `"${r.name}"`, `"${r.subindustry}"`];
       const metricVals: (string | number)[] = [];
       for (const m of activeMetrics) {
-        if (colVis.value) metricVals.push(r.values[m]?.toFixed(2) ?? "");
+        // Plain fixed-decimals (no separators / "%") so the CSV stays numeric.
+        if (colVis.value) metricVals.push(r.values[m]?.toFixed(metricDecimals(m)) ?? "");
         if (colVis.zScore) metricVals.push(r.zScores[m]?.toFixed(2) ?? "");
         for (const lv of CLASS_LEVELS) {
           if (colVis.groupPctile[lv.key]) metricVals.push(r.groupPctile[m]?.[lv.key]?.toFixed(1) ?? "");
@@ -2206,7 +2207,7 @@ export default function Ranking() {
                       <React.Fragment key={m + "-data"}>
                         {colVis.value && (
                           <td className={`px-1 py-1 text-right font-mono tabular-nums border-l border-border/20 ${isNeg ? "text-red-400" : ""}`}>
-                            {val !== null ? `${val.toFixed(2)}${isPercentMetric(m) ? "%" : ""}` : "—"}
+                            {formatMetricDisplay(val, m) || "—"}
                           </td>
                         )}
                         {colVis.zScore && (
@@ -2280,9 +2281,7 @@ export default function Ranking() {
                             : "—"}
                         </td>
                         <td className="px-1 py-1 text-right font-mono tabular-nums text-muted-foreground">
-                          {rd?.currentEstimate !== null && rd?.currentEstimate !== undefined
-                            ? rd.currentEstimate.toFixed(2)
-                            : "—"}
+                          {formatMetricValue(rd?.currentEstimate, revMetric) || "—"}
                         </td>
                         <td className="px-1 py-1 text-center">
                           <RevisionSparkline

@@ -12,7 +12,7 @@ import { applyClassFilters } from "@/lib/classificationFilters";
 import { ClassificationFilters } from "@/lib/classificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { getTickers, getDates, getMetricSeries } from "@/lib/dataService";
-import { getLatestMetricForAllTickers } from "@/lib/dataService";
+import { getLatestMetricForAllTickers, formatMetricDisplay, metricDecimals } from "@/lib/dataService";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -27,6 +27,9 @@ import {
   ArrowUpDown,
   FlaskConical,
 } from "lucide-react";
+
+// SI levels are stored in percent points (multiplier 1), so stored == display units.
+const SI_METRIC = "Short Interest%";
 
 interface SICell {
   value: number | null;
@@ -44,13 +47,16 @@ function SIValue({ value, format }: { value: number | null; format: "pct" | "pp"
         ? "text-emerald-400"
         : "text-foreground"
       : "text-foreground";
-  const prefix = format === "pp" && value > 0 ? "+" : "";
-  const suffix = format === "pct" ? "%" : "pp";
+  // "pct" = an SI level (shared metric formatter); "pp" = an SI difference,
+  // kept signed + "pp" but at the metric's own decimals.
+  if (format === "pct")
+    return <span className={`font-mono text-xs tabular-nums ${colorClass}`}>{formatMetricDisplay(value, SI_METRIC)}</span>;
+  const prefix = value > 0 ? "+" : "";
   return (
     <span className={`font-mono text-xs tabular-nums ${colorClass}`}>
       {prefix}
-      {value.toFixed(2)}
-      {suffix}
+      {value.toFixed(metricDecimals(SI_METRIC))}
+      pp
     </span>
   );
 }
@@ -88,7 +94,7 @@ function SIBar({ value, max }: { value: number | null; max: number }) {
         <div className={`h-full rounded ${barClass}`} style={{ width: `${pct}%` }} />
       </div>
       <span className="font-mono text-xs tabular-nums text-foreground w-12 text-right">
-        {value.toFixed(2)}%
+        {formatMetricDisplay(value, SI_METRIC)}
       </span>
     </div>
   );
@@ -507,7 +513,7 @@ export default function ShortInterest() {
         <div className="flex items-center gap-2 ml-2 text-[10px]">
           <span className="text-muted-foreground">
             Avg SI:{" "}
-            <span className="text-foreground font-medium">{avgSI.toFixed(2)}%</span>
+            <span className="text-foreground font-medium">{formatMetricDisplay(avgSI, SI_METRIC)}</span>
           </span>
           <span className="text-muted-foreground">
             High (&gt;5%):{" "}
@@ -746,10 +752,10 @@ export default function ShortInterest() {
                     <span className="font-mono font-bold text-primary w-14">{row.ticker}</span>
                     <span className="text-muted-foreground text-xs truncate flex-1">{row.name}</span>
                     <span className="font-mono text-xs text-muted-foreground w-14 text-right">
-                      {row.siPct?.toFixed(2)}%
+                      {formatMetricDisplay(row.siPct, SI_METRIC) || "—"}
                     </span>
                     <span className="font-mono text-xs text-red-400 w-16 text-right font-medium">
-                      +{row.delta1M?.toFixed(2)}pp
+                      +{row.delta1M?.toFixed(metricDecimals(SI_METRIC))}pp
                     </span>
                     <Sparkline data={row.sparkline} width={60} height={18} />
                   </div>
@@ -776,10 +782,10 @@ export default function ShortInterest() {
                     <span className="font-mono font-bold text-primary w-14">{row.ticker}</span>
                     <span className="text-muted-foreground text-xs truncate flex-1">{row.name}</span>
                     <span className="font-mono text-xs text-muted-foreground w-14 text-right">
-                      {row.siPct?.toFixed(2)}%
+                      {formatMetricDisplay(row.siPct, SI_METRIC) || "—"}
                     </span>
                     <span className="font-mono text-xs text-emerald-400 w-16 text-right font-medium">
-                      {row.delta1M?.toFixed(2)}pp
+                      {row.delta1M?.toFixed(metricDecimals(SI_METRIC))}pp
                     </span>
                     <Sparkline data={row.sparkline} width={60} height={18} />
                   </div>

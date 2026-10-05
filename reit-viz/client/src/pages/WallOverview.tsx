@@ -12,7 +12,7 @@ import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
 import { isKiosk } from "@/lib/kiosk";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { onWall, postWall } from "@/lib/wallChannel";
-import type { TimeValue } from "@/lib/dataService";
+import { formatMetricDisplay, type TimeValue } from "@/lib/dataService";
 
 const LOOKBACKS: { key: string; label: string; bars: number }[] = [
   { key: "3m", label: "3M", bars: 63 },
@@ -25,11 +25,6 @@ const LS_LOOKBACK = "reit-viz:wall-overview:lookback";
 const LS_COLS = "reit-viz:wall-overview:cols";
 const MAX_POINTS = 300;
 
-function fmt(v: number | undefined | null): string {
-  if (v == null || !Number.isFinite(v)) return "";
-  const a = Math.abs(v);
-  return a >= 1000 ? v.toFixed(0) : a >= 100 ? v.toFixed(1) : v.toFixed(2);
-}
 function openCharts(ticker: string) {
   window.open(`${window.location.origin}${window.location.pathname}?ticker=${encodeURIComponent(ticker)}#/`, "reit-viz-charts");
 }
@@ -215,6 +210,7 @@ export default function WallOverview() {
             bars={bars}
             page={pageOf.get(tk)}
             metricBadge={(() => { const e = effectiveTileTemplate(wall, tk); return e.overridden ? e.metrics[0] : null; })()}
+            tileMetric={effectiveTileTemplate(wall, tk).metrics[0] ?? metric}
             hl={hl === tk}
             onHover={hoverTicker}
             onFocusPage={focusPage}
@@ -225,11 +221,13 @@ export default function WallOverview() {
   );
 }
 
-function Thumb({ tk, name, series, loading, bars, page, metricBadge, hl, onHover, onFocusPage }: {
-  tk: string; name: string; series: TimeValue[] | null | undefined; loading: boolean; bars: number; page: number | undefined; metricBadge: string | null; hl: boolean;
+function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric, hl, onHover, onFocusPage }: {
+  tk: string; name: string; series: TimeValue[] | null | undefined; loading: boolean; bars: number; page: number | undefined; metricBadge: string | null; tileMetric: string; hl: boolean;
   onHover: (tk: string | null) => void; onFocusPage: (p: number) => void;
 }) {
   const spark = useMemo(() => (series ? buildSpark(series, bars) : null), [series, bars]);
+  // Data-tab formatting; loadWallSeries returns display units (×multiplier).
+  const fmt = (v: number | undefined) => formatMetricDisplay(v, tileMetric);
   const chg = spark && spark.first ? spark.last / spark.first - 1 : null;
   const tone = chg == null ? "text-muted-foreground" : chg >= 0 ? "text-emerald-400" : "text-rose-400";
   const stroke = chg == null ? "#94a3b8" : chg >= 0 ? "#34d399" : "#fb7185";

@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getTickers, getMetricSeries, isPercentMetric, getCustomFundamentalMetrics, getTradingDates, getTickersCacheSync } from "@/lib/dataService";
+import { getTickers, getMetricSeries, formatMetricDisplay, getCustomFundamentalMetrics, getTradingDates, getTickersCacheSync } from "@/lib/dataService";
 import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
 import type { TickerMeta } from "@/lib/dataService";
 import {
@@ -658,11 +658,15 @@ function conditionLabel(cond: ScreenerCondition): string {
 // ─────────────────────────────────────────────
 // Format value for display
 // ─────────────────────────────────────────────
-function fmtValue(val: number | null, metric: string): string {
-  if (val === null || isNaN(val)) return "—";
-  const isPct = isPercentMetric(metric);
-  const decimals = isPct ? 1 : Math.abs(val) < 10 ? 2 : 1;
-  return val.toFixed(decimals) + (isPct ? "%" : "");
+// Left values come from getMetricSeries (already in display units). A plain
+// metric source uses the shared metric formatter; an indicator / correlation /
+// derived value isn't in the metric's units, so it gets a generic number.
+function fmtValue(val: number | null | undefined, cond: ScreenerCondition): string {
+  if (val === null || val === undefined || isNaN(val)) return "—";
+  if ((cond.sourceType ?? "metric") === "metric" && !cond.leftIndicator) {
+    return formatMetricDisplay(val, cond.leftMetric) || "—";
+  }
+  return val.toFixed(Math.abs(val) < 10 ? 2 : 1);
 }
 
 // ─────────────────────────────────────────────
@@ -2698,7 +2702,7 @@ export default function Screener() {
                                 const valKeys = Object.keys(row.values);
                                 if (ci < valKeys.length) val = row.values[valKeys[ci]];
                               }
-                              const display = fmtValue(val, cond.leftMetric);
+                              const display = fmtValue(val, cond);
                               const hasLookback = (cond.lookbackMode ?? "now") !== "now";
                               const matchDate = row.matchDates?.[cond.id];
                               return [

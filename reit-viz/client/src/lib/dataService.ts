@@ -479,8 +479,21 @@ export function metricDecimals(metric: string): number {
  *  thousands separators, "%" suffix for percent metrics. */
 export function formatMetricValue(val: number | null | undefined, metric: string): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return "";
+  return formatMetricDisplay(val * metricMultiplier(metric), metric);
+}
+
+/** toFixed for non-metric stats (z, scores, moves) that never prints a
+ *  negative zero: -0.001 → "0.00", not "-0.00". */
+export function fixedNoNegZero(v: number, d: number): string {
+  const s = v.toFixed(d);
+  return /^-0(\.0*)?$/.test(s) ? s.slice(1) : s;
+}
+
+/** Same as formatMetricValue for a value ALREADY in display units (already
+ *  ×metricMultiplier — e.g. batch-endpoint results, scaled table cells). */
+export function formatMetricDisplay(scaled: number | null | undefined, metric: string): string {
+  if (scaled === null || scaled === undefined || !Number.isFinite(scaled)) return "";
   const d = metricDecimals(metric);
-  const scaled = val * metricMultiplier(metric);
   // Values that round to zero print unsigned ("0.00%", not "-0.00%").
   const v = Math.abs(scaled) < 0.5 * 10 ** -d ? 0 : scaled;
   const s = v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });

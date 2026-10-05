@@ -4,6 +4,8 @@ import { useLocation } from "wouter";
 import {
   getMultiMetricForAllTickers,
   getMetricSeries,
+  formatMetricDisplay,
+  metricDecimals,
   type ClassifiedBase,
   CLASSIFICATION_KEYS,
 } from "@/lib/dataService";
@@ -527,8 +529,8 @@ export default function Ratings() {
         r.pctile2Y != null ? r.pctile2Y.toFixed(0) : "",
         r.exSub != null ? r.exSub.toFixed(1) : "",
         r.anD3M != null ? r.anD3M.toFixed(0) : "",
-        r.bullPct != null ? r.bullPct.toFixed(1) : "",
-        r.bearPct != null ? r.bearPct.toFixed(1) : "",
+        r.bullPct != null ? r.bullPct.toFixed(metricDecimals("Bull%")) : "",
+        r.bearPct != null ? r.bearPct.toFixed(metricDecimals("Bear%")) : "",
       ].join(",")
     );
     const blob = new Blob([header + "\n" + csvRows.join("\n")], {
@@ -887,10 +889,11 @@ export default function Ratings() {
                         <DeltaCell value={r.anD3M} dp={0} />
                       </td>
                       <td className="px-2 py-1 text-right font-mono tabular-nums text-emerald-400/80">
-                        {r.bullPct != null ? `${r.bullPct.toFixed(0)}` : "—"}
+                        {/* Bull%/Bear% arrive pre-scaled (batch path) → display-unit formatter */}
+                        {formatMetricDisplay(r.bullPct, "Bull%") || "—"}
                       </td>
                       <td className="px-2 py-1 text-right font-mono tabular-nums text-red-400/80">
-                        {r.bearPct != null ? `${r.bearPct.toFixed(0)}` : "—"}
+                        {formatMetricDisplay(r.bearPct, "Bear%") || "—"}
                       </td>
                       {/* Actions: open on Charts · backtest */}
                       <td className="px-1 py-1 text-center whitespace-nowrap">

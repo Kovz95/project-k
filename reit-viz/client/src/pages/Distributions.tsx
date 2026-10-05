@@ -5,7 +5,7 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { PagePresets } from "@/components/PagePresets";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { fetchMetricSeries } from "@/lib/fetchMetricSeries";
-import { metricMultiplier } from "@/lib/dataService";
+import { metricMultiplier, formatMetricDisplay } from "@/lib/dataService";
 import { CLASSIFICATION_KEYS } from "@/lib/classificationKeys";
 import { Loader2 } from "lucide-react";
 import { useUniverseDefaults } from "@/lib/universeDefaults";
@@ -400,7 +400,14 @@ function zClass(z: number): string {
   return z < -1 ? "text-emerald-400" : z > 1 ? "text-red-400" : "text-foreground/80";
 }
 
-function fmtVal(v: number): string {
+// Level values are in display units (×metricMultiplier at ingestion) → shared
+// metric formatter. Returns-basis values aren't in metric units → fmtNum.
+function fmtVal(v: number, metric: string, isReturn = false): string {
+  if (isReturn) return fmtNum(v);
+  return formatMetricDisplay(v, metric) || "—";
+}
+
+function fmtNum(v: number): string {
   if (!Number.isFinite(v)) return "—";
   const abs = Math.abs(v);
   if (abs >= 1000) return v.toFixed(0);
@@ -413,9 +420,9 @@ function fmtPct(v: number): string {
   return Number.isFinite(v) ? `${(v * 100).toFixed(0)}%` : "—";
 }
 
-interface SmallCardProps { r: DistResult; onOpen?: (t: string) => void; }
+interface SmallCardProps { r: DistResult; metric: string; onOpen?: (t: string) => void; }
 
-function SmallCard({ r, onOpen }: SmallCardProps) {
+function SmallCard({ r, metric, onOpen }: SmallCardProps) {
   const maxCount = Math.max(1, ...r.hist);
   const svgW = 212;
   const svgH = 92;
@@ -426,7 +433,7 @@ function SmallCard({ r, onOpen }: SmallCardProps) {
   const range = hiEdge - loEdge || 1;
   const currentX = 4 + Math.min(1, Math.max(0, (r.current - loEdge) / range)) * svgW;
   const isRet = r.isReturn;
-  const fmtC = isRet ? fmtRetPct : fmtVal;
+  const fmtC = isRet ? fmtRetPct : (v: number) => fmtVal(v, metric);
   const tail = r.tail;
   return (
     <div
@@ -459,7 +466,7 @@ function SmallCard({ r, onOpen }: SmallCardProps) {
       </svg>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-foreground/50">
         <span>μ={fmtC(r.mean)}</span>
-        <span>{isRet ? "Ann.σ" : "σ"}={isRet && tail ? fmtRetPct(tail.annVol) : fmtVal(r.stdev)}</span>
+        <span>{isRet ? "Ann.σ" : "σ"}={isRet && tail ? fmtRetPct(tail.annVol) : fmtVal(r.stdev, metric, isRet)}</span>
         <span className={zClass(r.z)}>z={r.z.toFixed(2)}</span>
         <span>pct={fmtPct(r.percentile)}</span>
       </div>
@@ -475,15 +482,15 @@ function SmallCard({ r, onOpen }: SmallCardProps) {
   );
 }
 
-interface SmallMultiplesViewProps { results: DistResult[]; onOpen?: (t: string) => void; }
+interface SmallMultiplesViewProps { results: DistResult[]; metric: string; onOpen?: (t: string) => void; }
 
-function SmallMultiplesView({ results, onOpen }: SmallMultiplesViewProps) {
+function SmallMultiplesView({ results, metric, onOpen }: SmallMultiplesViewProps) {
   return (
     <div
       className="grid gap-2 p-2"
       style={{ gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }}
     >
-      {results.map(r => <SmallCard key={r.ticker} r={r} onOpen={onOpen} />)}
+      {results.map(r => <SmallCard key={r.ticker} r={r} metric={metric} onOpen={onOpen} />)}
     </div>
   );
 }
@@ -560,7 +567,7 @@ function OverlayView({ results, hoverTicker, setHoverTicker, metric, lowIsCheap,
             <g key={i}>
               <line x1={toX(v)} x2={toX(v)} y1={topPad + plotH} y2={topPad + plotH + 4} stroke="rgba(255,255,255,0.3)" />
               <text x={toX(v)} y={topPad + plotH + 16} fontSize={10} textAnchor="middle" fill="rgba(255,255,255,0.5)" fontFamily="ui-monospace, monospace">
-                {fmtVal(v)}
+                {fmtVal(v, metric, isReturn)}
               </text>
             </g>
           ))}
@@ -604,6 +611,8 @@ interface BoxViewProps { results: DistResult[]; metric: string; }
 
 function BoxView({ results, metric }: BoxViewProps) {
   const [tooltip, setTooltip] = useState<{ r: DistResult; x: number; y: number } | null>(null);
+  const isRet = results[0]?.isReturn ?? false;
+  const fv = (v: number) => fmtVal(v, metric, isRet);
   const allValues = useMemo(() => {
     const vals: number[] = [];
     for (const r of results) vals.push(r.min, r.p25, r.median, r.p75, r.max, r.current);
@@ -636,7 +645,7 @@ function BoxView({ results, metric }: BoxViewProps) {
         {ticks.map((v, i) => (
           <g key={i}>
             <line x1={toX(v)} x2={toX(v)} y1={16} y2={20} stroke="rgba(255,255,255,0.3)" />
-            <text x={toX(v)} y={12} fontSize={10} textAnchor="middle" fill="rgba(255,255,255,0.5)" fontFamily="ui-monospace, monospace">{fmtVal(v)}</text>
+            <text x={toX(v)} y={12} fontSize={10} textAnchor="middle" fill="rgba(255,255,255,0.5)" fontFamily="ui-monospace, monospace">{fv(v)}</text>
           </g>
         ))}
         <text x={SVG_W - RIGHT_PAD + 4} y={12} fontSize={9} fill="rgba(255,255,255,0.4)" fontFamily="ui-monospace, monospace">{metric}</text>
@@ -683,11 +692,11 @@ function BoxView({ results, metric }: BoxViewProps) {
           <div className="font-bold text-foreground mb-0.5">{tooltip.r.ticker}</div>
           <div className="grid grid-cols-2 gap-x-3 gap-y-0 text-foreground/70">
             <span>n</span><span className="text-right text-foreground">{tooltip.r.n}</span>
-            <span>current</span><span className={`text-right ${zClass(tooltip.r.z)}`}>{fmtVal(tooltip.r.current)}</span>
-            <span>median</span><span className="text-right text-foreground">{fmtVal(tooltip.r.median)}</span>
-            <span>p25–p75</span><span className="text-right text-foreground">{fmtVal(tooltip.r.p25)} – {fmtVal(tooltip.r.p75)}</span>
-            <span>min/max</span><span className="text-right text-foreground">{fmtVal(tooltip.r.min)} – {fmtVal(tooltip.r.max)}</span>
-            <span>μ / σ</span><span className="text-right text-foreground">{fmtVal(tooltip.r.mean)} / {fmtVal(tooltip.r.stdev)}</span>
+            <span>current</span><span className={`text-right ${zClass(tooltip.r.z)}`}>{fv(tooltip.r.current)}</span>
+            <span>median</span><span className="text-right text-foreground">{fv(tooltip.r.median)}</span>
+            <span>p25–p75</span><span className="text-right text-foreground">{fv(tooltip.r.p25)} – {fv(tooltip.r.p75)}</span>
+            <span>min/max</span><span className="text-right text-foreground">{fv(tooltip.r.min)} – {fv(tooltip.r.max)}</span>
+            <span>μ / σ</span><span className="text-right text-foreground">{fv(tooltip.r.mean)} / {fv(tooltip.r.stdev)}</span>
             <span>z</span><span className={`text-right ${zClass(tooltip.r.z)}`}>{tooltip.r.z.toFixed(2)}</span>
             <span>pct</span><span className="text-right text-foreground">{fmtPct(tooltip.r.percentile)}</span>
           </div>
@@ -757,7 +766,7 @@ function PeerView({
   const barW = plotW / r.hist.length;
   const ticks: number[] = [];
   for (let i = 0; i <= 5; i++) ticks.push(lo + (i / 5) * range);
-  const fmtC = (v: number) => (peer.isReturn ? fmtRetPct(v) : fmtVal(v));
+  const fmtC = (v: number) => (peer.isReturn ? fmtRetPct(v) : fmtVal(v, metric));
   return (
     <div className="flex h-full">
       <div className="flex-1 overflow-auto p-2">
@@ -1591,7 +1600,7 @@ export default function Distributions() {
         {mode === "metric" && reference === "peers" && results.length > 0 && peerData && (
           <PeerView peer={peerData} metric={selectedMetric} hoverTicker={hoverTicker} setHoverTicker={setHoverTicker} onOpen={openInCharts} />
         )}
-        {mode === "metric" && reference === "history" && view === "small" && results.length > 0 && <SmallMultiplesView results={sortedResults} onOpen={openInCharts} />}
+        {mode === "metric" && reference === "history" && view === "small" && results.length > 0 && <SmallMultiplesView results={sortedResults} metric={selectedMetric} onOpen={openInCharts} />}
         {mode === "metric" && reference === "history" && view === "overlay" && results.length > 0 && (
           <OverlayView results={results} hoverTicker={hoverTicker} setHoverTicker={setHoverTicker} metric={selectedMetric} lowIsCheap={lowIsCheap} isReturn={results[0]?.isReturn ?? false} onOpen={openInCharts} />
         )}

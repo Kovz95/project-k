@@ -58,6 +58,7 @@ import {
   type AlignedData,
   type AttributionRow,
 } from "@/lib/attribution";
+import { fixedNoNegZero } from "@/lib/dataService";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -1451,7 +1452,7 @@ function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket,
                     return (
                       <>
                         <td className="pr-3 text-right" data-testid={`attr-runs-mult-${RUN_LETTERS[i]}`}>{c ? fmtX(c.now) : "—"}</td>
-                        <td className={`text-right ${rc?.cls ?? ""}`} title={c ? `avg ${fmtX(c.mean)} · z ${c.z.toFixed(2)} · ${rc!.label}` : ""}>{c ? `${ordinal(c.pct)} pct` : "—"}</td>
+                        <td className={`text-right ${rc?.cls ?? ""}`} title={c ? `avg ${fmtX(c.mean)} · z ${fixedNoNegZero(c.z, 2)} · ${rc!.label}` : ""}>{c ? `${ordinal(c.pct)} pct` : "—"}</td>
                       </>
                     );
                   })()}

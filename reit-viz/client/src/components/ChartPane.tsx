@@ -13,7 +13,8 @@ import {
 } from "lightweight-charts";
 import type { IChartApi, ISeriesApi, Time, SeriesMarker } from "lightweight-charts";
 import type { PlottedSeries, ChartConfig } from "@/pages/Dashboard";
-import { getDates } from "@/lib/dataService";
+import { getDates, canonicalMetric, formatMetricDisplay } from "@/lib/dataService";
+import { seriesUnitMetric, formatSeriesValue } from "@/components/DataTable";
 import { computeMaByType, type MaType } from "@/lib/maEngine";
 import {
   computeSMA,
@@ -1832,6 +1833,19 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   const [logScale, setLogScale] = useState(false);
   const [dataTransform, setDataTransform] = useState<DataTransform>("raw");
   const [zScoreWindow, setZScoreWindow] = useState<number>(0); // 0 = expanding, >0 = rolling
+  // Readout title → metric for series still in that metric's units (raw pane
+  // transform only), so hover values match the Data tab's decimals / "%".
+  // Indicator titles and transformed/synthetic series stay plain 2-dp.
+  const readoutMetricByTitle = useMemo(() => {
+    const m = new Map<string, string>();
+    if (dataTransform !== "raw") return m;
+    for (const s of paneSeries) {
+      const um = seriesUnitMetric(s);
+      if (um) m.set(s.label, um);
+      if (um === "close" && s.ticker === activeTicker) m.set("Price", um); // candlestick main series
+    }
+    return m;
+  }, [paneSeries, dataTransform, activeTicker]);
   // ── Per-pane display frequency ──────────────────────────────────────────────
   // Downsample THIS pane's series (and candles) to weekly/monthly period-end
   // points on the shared time axis — e.g. a monthly metric pane under a daily
@@ -5414,7 +5428,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           {hoverReadout.items.map((it, i) => (
             <span key={i} className="whitespace-nowrap">
               <span style={{ color: it.color }}>{it.label}</span>{" "}
-              <span className="text-foreground font-semibold">{it.value.toFixed(2)}</span>
+              <span className="text-foreground font-semibold">{formatSeriesValue(it.value, readoutMetricByTitle.get(it.label) ?? null)}</span>
             </span>
           ))}
         </div>
@@ -5423,7 +5437,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       {colorByMetric && colorByRange && (
         <div className="absolute top-6 left-2 z-10 flex items-center gap-1.5 bg-background/90 px-1.5 py-0.5 rounded">
           <span className="text-[10px] font-mono text-muted-foreground font-bold">
-            {colorByRange.min.toFixed(1)}
+            {/* getMetricSeries values → already in display units */}
+            {formatMetricDisplay(colorByRange.min, canonicalMetric(colorByMetric))}
           </span>
           <div
             className="h-4 rounded-sm flex-shrink-0 border border-white/20"
@@ -5433,7 +5448,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
             }}
           />
           <span className="text-[10px] font-mono text-muted-foreground font-bold">
-            {colorByRange.max.toFixed(1)}
+            {formatMetricDisplay(colorByRange.max, canonicalMetric(colorByMetric))}
           </span>
           <span className="text-[9px] font-mono text-muted-foreground ml-0.5">
             {colorByMetric}

@@ -32,9 +32,14 @@ import {
 } from "@/lib/attribution";
 import { TickerSearchSelect, type TickerOption } from "@/pages/Attribution";
 import {
-  multipleContext, multipleName, richCheap, ordinal, fmtX, lookbackLabel, MultipleRangeBar,
+  multipleContext, multipleName, richCheap, ordinal, lookbackLabel, MultipleRangeBar,
   type MultipleContext,
 } from "@/components/AttributionValuation";
+import { formatMetricValue } from "@/lib/dataService";
+import { fixedNoNegZero } from "@/lib/dataService";
+
+/** A multiple-context value (now / avg / at-start) in its metric's Data-tab format. */
+const fmtMult = (c: MultipleContext, v: number) => formatMetricValue(v, c.name) || "—";
 
 const PALETTE = [
   "#38bdf8", "#fbbf24", "#34d399", "#f472b6", "#a78bfa", "#fb923c",
@@ -495,9 +500,9 @@ function GridView({ entries, windowDays, onOpenSingle, remountKey }: {
             {e.val && (() => {
               const rc = richCheap(e.val.z);
               return (
-                <div className="flex items-center gap-1.5 mt-1 text-[9px] font-mono" title={`${e.val.name} vs its ${lookbackLabel(e.val)} avg ${fmtX(e.val.mean)} · z ${e.val.z.toFixed(2)}`} data-testid={`compare-grid-val-${e.sym}`}>
+                <div className="flex items-center gap-1.5 mt-1 text-[9px] font-mono" title={`${e.val.name} vs its ${lookbackLabel(e.val)} avg ${fmtMult(e.val, e.val.mean)} · z ${fixedNoNegZero(e.val.z, 2)}`} data-testid={`compare-grid-val-${e.sym}`}>
                   <span className="text-muted-foreground">{e.val.name}</span>
-                  <span className="text-foreground font-bold">{fmtX(e.val.now)}</span>
+                  <span className="text-foreground font-bold">{fmtMult(e.val, e.val.now)}</span>
                   <MultipleRangeBar c={e.val} width={70} />
                   <span className={rc.cls}>{ordinal(e.val.pct)} pct</span>
                 </div>
@@ -688,7 +693,7 @@ function ScatterView({ entries, windowDays, onOpenSingle }: {
             {hover === p.sym && (
               <text x={sx(p.x) + 8} y={sy(p.y) + 15} fill="#64748b" fontSize={9} fontFamily="monospace">
                 M {p.x >= 0 ? "+" : ""}{p.x.toFixed(1)} · E {p.y >= 0 ? "+" : ""}{p.y.toFixed(1)} · T {p.total >= 0 ? "+" : ""}{p.total.toFixed(1)}
-                {p.val ? ` · ${fmtX(p.val.now)} (${ordinal(p.val.pct)} pct)` : ""}
+                {p.val ? ` · ${fmtMult(p.val, p.val.now)} (${ordinal(p.val.pct)} pct)` : ""}
               </text>
             )}
           </g>
@@ -791,12 +796,12 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
                 <tr key={e.sym} className="hover:bg-muted/30 cursor-pointer" onClick={() => onOpenSingle(e.sym)} onMouseEnter={() => setHover(e.sym)} onMouseLeave={() => setHover(null)} title="Open in Single Ticker view" data-testid={`compare-val-row-${e.sym}`}>
                   <td className="pr-3 font-mono font-bold" style={{ color: e.color }}>{e.name}</td>
                   <td className="pr-3 text-muted-foreground">{v.name}</td>
-                  <td className="pr-3 text-right font-bold">{fmtX(v.now)}</td>
-                  <td className="pr-3 text-right text-muted-foreground">{fmtX(v.mean)}</td>
+                  <td className="pr-3 text-right font-bold">{fmtMult(v, v.now)}</td>
+                  <td className="pr-3 text-right text-muted-foreground">{fmtMult(v, v.mean)}</td>
                   <td className={`pr-3 text-right ${rc.cls}`}>{v.z >= 0 ? "+" : ""}{v.z.toFixed(2)}</td>
                   <td className={`pr-3 text-right ${rc.cls}`}>{ordinal(v.pct)}</td>
                   <td className="pr-3"><MultipleRangeBar c={v} width={110} /></td>
-                  <td className="pr-3 text-right text-muted-foreground">{fmtX(v.atStart)} → {fmtX(v.now)}</td>
+                  <td className="pr-3 text-right text-muted-foreground">{fmtMult(v, v.atStart)} → {fmtMult(v, v.now)}</td>
                   <td className={`pr-3 text-right ${(e.row?.multiplePct ?? 0) >= 0 ? "text-emerald-500" : "text-rose-500"}`}>{e.row ? `${e.row.multiplePct >= 0 ? "+" : ""}${e.row.multiplePct.toFixed(1)}%` : "—"}</td>
                   <td className={rc.cls}>{rc.label}{v.years < 4.95 ? <span className="text-muted-foreground"> ({lookbackLabel(v)})</span> : null}</td>
                 </tr>
@@ -835,7 +840,7 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
                 <text x={sx(p.x) + 8} y={sy(p.y) + 3} fill={hover === p.e.sym ? "#e2e8f0" : "#94a3b8"} fontSize={hover === p.e.sym ? 11 : 9} fontFamily="monospace">{p.e.name}</text>
                 {hover === p.e.sym && (
                   <text x={sx(p.x) + 8} y={sy(p.y) + 15} fill="#64748b" fontSize={9} fontFamily="monospace">
-                    {fmtX(p.e.val!.now)} vs avg {fmtX(p.e.val!.mean)} · {ordinal(p.e.val!.pct)} pct · M {p.x >= 0 ? "+" : ""}{p.x.toFixed(1)}%
+                    {fmtMult(p.e.val!, p.e.val!.now)} vs avg {fmtMult(p.e.val!, p.e.val!.mean)} · {ordinal(p.e.val!.pct)} pct · M {p.x >= 0 ? "+" : ""}{p.x.toFixed(1)}%
                   </text>
                 )}
               </g>

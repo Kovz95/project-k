@@ -5,6 +5,28 @@ import type { PlottedSeries, PaneInfo } from "@/pages/Dashboard";
 import { downsampleSeries } from "@/lib/chartFrequency";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { canonicalMetric, formatMetricDisplay } from "@/lib/dataService";
+
+// Pseudo-tickers whose series are derived (correlations, ratios, spreads,
+// attribution, macro…) — never in a workbook metric's own units.
+const SYNTHETIC_TICKERS = new Set(["CORR", "RATIO", "ZSCORE", "SPREAD", "PAIRS", "ATTR", "RELVAL", "MACRO", "ALL"]);
+
+/** The workbook metric a plotted series' values are expressed in (display
+ *  units — getMetricSeries already applied the ×100 multiplier), or null for
+ *  synthetic/basket/formula/pairs/uploaded-sheet series, which keep plain
+ *  2-dp formatting. Callers must also skip pane transforms (z/%ile…). */
+export function seriesUnitMetric(s: { ticker: string; metric: string }): string | null {
+  if (!s.metric || !s.ticker) return null;
+  if (SYNTHETIC_TICKERS.has(s.ticker) || s.ticker.startsWith("BASKET:") || s.ticker.startsWith("__")) return null;
+  if (/^(formula|pairs|xl):/.test(s.metric)) return null;
+  return canonicalMetric(s.metric);
+}
+
+/** Cell/readout text for a plotted value: shared metric formatter when the
+ *  series is in a metric's units, else the legacy 2-dp. */
+export function formatSeriesValue(v: number, unitMetric: string | null): string {
+  return unitMetric ? formatMetricDisplay(v, unitMetric) : v.toFixed(2);
+}
 
 interface DataTableProps {
   plottedSeries: PlottedSeries[];
@@ -33,6 +55,7 @@ export default function DataTable({ plottedSeries, crosshairTime, frequency, pan
   // Memoized: tableData below depends on it, and this table re-renders on every
   // crosshair date change — a fresh array rebuilt the whole date table per hover.
   const visibleSeries = useMemo(() => plottedSeries.filter((s) => s.visible), [plottedSeries]);
+  const unitMetrics = useMemo(() => visibleSeries.map(seriesUnitMetric), [visibleSeries]);
 
   // Rows follow the DISPLAYED bars: chart weekly/monthly collapses every
   // series; a coarser per-series or per-pane freq collapses that column.
@@ -71,7 +94,7 @@ export default function DataTable({ plottedSeries, crosshairTime, frequency, pan
   }, [visibleSeries, sortAsc, frequency, panes]);
 
   // Column filters: Date + one numeric column per visible series (keyed by
-  // series id, filtered on the raw value behind the 2-dp cell).
+  // series id, filtered on the raw value behind the formatted cell).
   const seriesSig = visibleSeries.map((s) => `${s.id}|${s.label}`).join("~");
   const filterColumns = useMemo<FilterColumn<DataRow>[]>(
     () => [
@@ -208,7 +231,7 @@ export default function DataTable({ plottedSeries, crosshairTime, frequency, pan
                         key={i}
                         className={`text-right px-2 py-0.5 font-mono tabular-nums ${isHighlighted ? "font-semibold" : ""}`}
                       >
-                        {val !== null && typeof val === "number" ? val.toFixed(2) : "—"}
+                        {val !== null && typeof val === "number" ? formatSeriesValue(val, unitMetrics[i]) || "—" : "—"}
                       </td>
                     ))}
                   </tr>

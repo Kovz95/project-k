@@ -8,7 +8,7 @@ import {
   type PairsHandoff,
 } from "@/lib/navigateToPairs";
 import { useQuery } from "@tanstack/react-query";
-import { getTickers, getPairsData, getCustomFundamentalMetrics, getTickersCacheSync } from "@/lib/dataService";
+import { getTickers, getPairsData, getCustomFundamentalMetrics, getTickersCacheSync, formatMetricValue } from "@/lib/dataService";
 import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
 import {
   createChart,
@@ -443,6 +443,8 @@ function SignalAnalyzerChart({
   priceB,
   tickerA,
   tickerB,
+  metricA,
+  metricB,
   isMaximized,
   onMaximize,
 }: {
@@ -450,9 +452,15 @@ function SignalAnalyzerChart({
   priceB: DataPoint[];
   tickerA: string;
   tickerB: string;
+  metricA: string;
+  metricB: string;
   isMaximized: boolean;
   onMaximize: (id: string | null) => void;
 }) {
+  // Leg levels are raw stored values of metricA/metricB (not always price) —
+  // shared formatter, "$" only when the leg really is a price.
+  const fmtLegA = (v: number) => (metricA === "close" ? "$" : "") + formatMetricValue(v, metricA);
+  const fmtLegB = (v: number) => (metricB === "close" ? "$" : "") + formatMetricValue(v, metricB);
   const [activeSignal, setActiveSignal] = useState("raw_z");
   // Analog matching granularity: daily bars (5/20/60d fwd) or month-end
   // sampling (distinct months, 1/3/6mo fwd) — see computeSignalAnalogsMonthly.
@@ -499,8 +507,8 @@ function SignalAnalyzerChart({
       <div className="flex-1 min-h-0 overflow-auto p-3 space-y-3 text-xs">
         <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-[11px]">
           <SignalStat label="Pair" value={`${tickerA}/${tickerB}`} />
-          <SignalStat label={`${tickerA}`} value={`$${analysis.currentA.toFixed(2)}`} />
-          <SignalStat label={`${tickerB}`} value={`$${analysis.currentB.toFixed(2)}`} />
+          <SignalStat label={`${tickerA}`} value={fmtLegA(analysis.currentA)} />
+          <SignalStat label={`${tickerB}`} value={fmtLegB(analysis.currentB)} />
           <SignalStat label="Ratio" value={analysis.currentRatio.toFixed(4)} />
           <SignalStat label="Half-life" value={analysis.halfLifeDays ? `${analysis.halfLifeDays.toFixed(1)}d` : "—"} />
         </div>
@@ -525,8 +533,8 @@ function SignalAnalyzerChart({
                 valueClass={best.expectedMove20dPct < 0 ? "text-rose-400" : "text-emerald-400"}
               />
               <SignalStat label="Ratio target" value={best.expectedRatio20d.toFixed(4)} />
-              <SignalStat label={`${tickerA} target (${tickerB} flat)`} value={`$${best.expectedAPrice20dIfBHolds.toFixed(2)}`} />
-              <SignalStat label={`${tickerB} target (${tickerA} flat)`} value={`$${best.expectedBPrice20dIfAHolds.toFixed(2)}`} />
+              <SignalStat label={`${tickerA} target (${tickerB} flat)`} value={fmtLegA(best.expectedAPrice20dIfBHolds)} />
+              <SignalStat label={`${tickerB} target (${tickerA} flat)`} value={fmtLegB(best.expectedBPrice20dIfAHolds)} />
             </div>
             <div className="text-[10px] text-muted-foreground/80 pt-1 border-t border-amber-500/10">
               {best.direction === "short_ratio"
@@ -575,10 +583,10 @@ function SignalAnalyzerChart({
                 ))}
                 <th className="text-right px-2 py-1.5">Ratio range</th>
                 <th className="text-right px-2 py-1.5" title={`${tickerA} price if ${tickerB} stays flat at current`}>
-                  {tickerA} $ tgt
+                  {tickerA} {metricA === "close" ? "$ " : ""}tgt
                 </th>
                 <th className="text-right px-2 py-1.5" title={`${tickerB} price if ${tickerA} stays flat at current`}>
-                  {tickerB} $ tgt
+                  {tickerB} {metricB === "close" ? "$ " : ""}tgt
                 </th>
                 <th
                   className="text-right px-2 py-1.5"
@@ -612,12 +620,12 @@ function SignalAnalyzerChart({
                     </td>
                     <td className="px-2 py-1 text-right text-foreground/85">
                       {b.ratioLevelLow != null && b.ratioLevelHigh != null && analysis.currentB > 0
-                        ? `$${(((b.ratioLevelLow + b.ratioLevelHigh) / 2) * analysis.currentB).toFixed(2)}`
+                        ? fmtLegA(((b.ratioLevelLow + b.ratioLevelHigh) / 2) * analysis.currentB)
                         : "—"}
                     </td>
                     <td className="px-2 py-1 text-right text-foreground/85">
                       {b.ratioLevelLow != null && b.ratioLevelHigh != null && analysis.currentA > 0
-                        ? `$${(analysis.currentA / ((b.ratioLevelLow + b.ratioLevelHigh) / 2)).toFixed(2)}`
+                        ? fmtLegB(analysis.currentA / ((b.ratioLevelLow + b.ratioLevelHigh) / 2))
                         : "—"}
                     </td>
                     <td
@@ -4408,6 +4416,8 @@ export default function Pairs() {
                       priceB={pairsData.priceB}
                       tickerA={dispA}
                       tickerB={dispB}
+                      metricA={isBasketTicker(tickerA) ? "close" : metricA}
+                      metricB={isBasketTicker(tickerB) ? "close" : metricB}
                       isMaximized={maximizedChart === "signalAnalyzer"}
                       onMaximize={setMaximizedChart}
                     />

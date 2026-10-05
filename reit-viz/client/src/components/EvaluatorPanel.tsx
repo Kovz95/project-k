@@ -14,6 +14,7 @@ import { tvaCompute } from "@/lib/tva";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { formatMetricDisplay, metricDecimals, isPercentMetric } from "@/lib/dataService";
 
 // ---------------------------------------------------------------------------
 // Column-filter persist keys. These panels mount on ~10 optimizer pages (and
@@ -68,8 +69,12 @@ export interface FeatureDef {
   label: string;
   description: string;
   category: string;
-  format: "pct" | "bp" | "z" | "ratio" | "num";
+  // pct = stored decimal (0.05 → 5%); pp = already in percent (FRED rates: 4.25 → 4.25%)
+  format: "pct" | "pp" | "bp" | "z" | "ratio" | "num";
   decimals: number;
+  /** Workbook metric whose value this feature IS (read via getMetricSeries, so
+   *  already in display units). Set → cells use the shared metric formatter. */
+  metric?: string;
   compute: (ctx: FeatureContext, idx: number) => number | null;
 }
 
@@ -125,6 +130,7 @@ export interface FeatureAnalysisRow {
     category: string;
     format: string;
     decimals: number;
+    metric?: string;
   };
   hitValues: number[];
   missValues: number[];
@@ -631,6 +637,7 @@ const FEATURES: FeatureDef[] = [
     category: "valuation",
     format: "ratio",
     decimals: 1,
+    metric: "P/FFO FY2",
     compute: (ctx, i) => lastFundamental(ctx.fundamentals["P/FFO FY2"], i),
   },
   {
@@ -640,6 +647,7 @@ const FEATURES: FeatureDef[] = [
     category: "valuation",
     format: "pct",
     decimals: 2,
+    metric: "FFO Yield FY2",
     compute: (ctx, i) => lastFundamental(ctx.fundamentals["FFO Yield FY2"], i),
   },
   {
@@ -649,6 +657,7 @@ const FEATURES: FeatureDef[] = [
     category: "valuation",
     format: "pct",
     decimals: 2,
+    metric: "Dividend Yield",
     compute: (ctx, i) => lastFundamental(ctx.fundamentals["Dividend Yield"], i),
   },
   {
@@ -658,6 +667,7 @@ const FEATURES: FeatureDef[] = [
     category: "valuation",
     format: "ratio",
     decimals: 1,
+    metric: "EV/EBITDA FY2",
     compute: (ctx, i) => lastFundamental(ctx.fundamentals["EV/EBITDA FY2"], i),
   },
   {
@@ -685,6 +695,7 @@ const FEATURES: FeatureDef[] = [
     category: "valuation",
     format: "pct",
     decimals: 1,
+    metric: "% off 52wk High",
     compute: (ctx, i) => lastFundamental(ctx.fundamentals["% off 52wk High"], i),
   },
   {
@@ -694,6 +705,7 @@ const FEATURES: FeatureDef[] = [
     category: "valuation",
     format: "pct",
     decimals: 1,
+    metric: "% off 52wk Low",
     compute: (ctx, i) => lastFundamental(ctx.fundamentals["% off 52wk Low"], i),
   },
   {
@@ -703,6 +715,7 @@ const FEATURES: FeatureDef[] = [
     category: "fundamentals",
     format: "pct",
     decimals: 1,
+    metric: "FY1 EPS Growth",
     compute: (ctx, i) => lastFundamental(ctx.fundamentals["FY1 EPS Growth"], i),
   },
   {
@@ -712,6 +725,7 @@ const FEATURES: FeatureDef[] = [
     category: "fundamentals",
     format: "pct",
     decimals: 1,
+    metric: "FY2 FFO Growth",
     compute: (ctx, i) => lastFundamental(ctx.fundamentals["FY2 FFO Growth"], i),
   },
   {
@@ -720,7 +734,7 @@ const FEATURES: FeatureDef[] = [
     description: "Change in FFO FY2 estimate over last 63 bars",
     category: "fundamentals",
     format: "num",
-    decimals: 3,
+    decimals: metricDecimals("FFO FY2"),
     compute: (ctx, i) => fundamentalChange(ctx.fundamentals["FFO FY2"], i, 63),
   },
   {
@@ -730,6 +744,7 @@ const FEATURES: FeatureDef[] = [
     category: "sentiment",
     format: "pct",
     decimals: 2,
+    metric: "Short Interest%",
     compute: (ctx, i) => lastFundamental(ctx.fundamentals["Short Interest%"], i),
   },
   {
@@ -752,6 +767,8 @@ const FEATURES: FeatureDef[] = [
     category: "sentiment",
     format: "pct",
     decimals: 1,
+    // Both legs share Bull%'s units (already display-scaled) — format as Bull%.
+    metric: "Bull%",
     compute: (ctx, i) => {
       const bull = lastFundamental(ctx.fundamentals["Bull%"], i);
       const bear = lastFundamental(ctx.fundamentals["Bear%"], i);
@@ -763,7 +780,7 @@ const FEATURES: FeatureDef[] = [
     label: "10Y Treasury",
     description: "Constant-maturity 10Y yield (FRED DGS10)",
     category: "macro",
-    format: "pct",
+    format: "pp",
     decimals: 2,
     compute: (ctx, i) => lastFundamental(ctx.macro["DGS10"] as (number | null)[], i),
   },
@@ -784,7 +801,7 @@ const FEATURES: FeatureDef[] = [
     label: "2s10s spread",
     description: "DGS10 − DGS2 (FRED computed)",
     category: "macro",
-    format: "pct",
+    format: "pp",
     decimals: 2,
     compute: (ctx, i) =>
       lastFundamental(ctx.macro["SPREAD_10Y_2Y"] as (number | null)[], i),
@@ -794,7 +811,7 @@ const FEATURES: FeatureDef[] = [
     label: "IG OAS",
     description: "BAML US IG corporate option-adjusted spread",
     category: "macro",
-    format: "pct",
+    format: "pp",
     decimals: 2,
     compute: (ctx, i) =>
       lastFundamental(ctx.macro["BAMLC0A0CM"] as (number | null)[], i),
@@ -804,7 +821,7 @@ const FEATURES: FeatureDef[] = [
     label: "HY OAS",
     description: "BAML US HY corporate option-adjusted spread",
     category: "macro",
-    format: "pct",
+    format: "pp",
     decimals: 2,
     compute: (ctx, i) =>
       lastFundamental(ctx.macro["BAMLH0A0HYM2"] as (number | null)[], i),
@@ -823,7 +840,7 @@ const FEATURES: FeatureDef[] = [
     label: "10Y real yield",
     description: "10Y TIPS yield (DFII10)",
     category: "macro",
-    format: "pct",
+    format: "pp",
     decimals: 2,
     compute: (ctx, i) => lastFundamental(ctx.macro["DFII10"] as (number | null)[], i),
   },
@@ -832,7 +849,7 @@ const FEATURES: FeatureDef[] = [
     label: "10Y breakeven",
     description: "10Y inflation breakeven (T10YIE)",
     category: "macro",
-    format: "pct",
+    format: "pp",
     decimals: 2,
     compute: (ctx, i) => lastFundamental(ctx.macro["T10YIE"] as (number | null)[], i),
   },
@@ -996,6 +1013,7 @@ function analyzeHitConditions(params: {
         category: feat.category,
         format: feat.format,
         decimals: feat.decimals,
+        metric: feat.metric,
       },
       hitValues: hitVals,
       missValues: missVals,
@@ -1103,6 +1121,8 @@ function formatValue(
   switch (format) {
     case "pct":
       return (val * 100).toFixed(decimals) + "%";
+    case "pp":
+      return val.toFixed(decimals) + "%";
     case "bp":
       return val.toFixed(decimals) + " bp";
     case "z":
@@ -1124,6 +1144,8 @@ function formatSpread(
   switch (format) {
     case "pct":
       return (v >= 0 ? "+" : "") + (v * 100).toFixed(decimals) + "pp";
+    case "pp":
+      return (v >= 0 ? "+" : "") + v.toFixed(decimals) + "pp";
     case "bp":
       return (v >= 0 ? "+" : "") + v.toFixed(decimals) + " bp";
     case "z":
@@ -1133,6 +1155,25 @@ function formatSpread(
     default:
       return (v >= 0 ? "+" : "") + v.toFixed(decimals);
   }
+}
+
+type FeatureFmt = { format: string; decimals: number; metric?: string };
+
+/** Feature value cell: workbook-metric features use the shared metric
+ *  formatter (values are already display-scaled), others their own format. */
+function formatFeatureValue(val: number | null | undefined, f: FeatureFmt): string {
+  if (f.metric) return formatMetricDisplay(val, f.metric) || "—";
+  return formatValue(val, f.format, f.decimals);
+}
+
+/** Hit−miss median spread: metric features keep the signed spread style in
+ *  the metric's own units/decimals ("pp" for percent metrics). */
+function formatFeatureSpread(val: number | null | undefined, f: FeatureFmt): string {
+  if (!f.metric) return formatSpread(val, f.format, f.decimals);
+  if (!Number.isFinite(val as number)) return "—";
+  const v = val as number;
+  const suffix = isPercentMetric(f.metric) ? "pp" : f.format === "ratio" ? "×" : "";
+  return (v >= 0 ? "+" : "") + v.toFixed(metricDecimals(f.metric)) + suffix;
 }
 
 function formatPVal(p: number): string {
@@ -1779,9 +1820,10 @@ interface HitConditionsTableProps {
   filterKey?: string;
 }
 
-/** Value as the Hit/Miss median cells show it (pct features render x100). */
+/** Value as the Hit/Miss median cells show it (pct features render x100;
+ *  workbook-metric features are already in display units). */
 const hcDisplay = (row: FeatureAnalysisRow, v: number) =>
-  Number.isFinite(v) ? (row.feature.format === "pct" ? v * 100 : v) : null;
+  Number.isFinite(v) ? (row.feature.format === "pct" && !row.feature.metric ? v * 100 : v) : null;
 
 function HitConditionsTable({
   signals,
@@ -2035,8 +2077,6 @@ function HitConditionsTable({
               </tr>
             )}
             {visibleRows.map((row) => {
-              const fmt = row.feature.format;
-              const dec = row.feature.decimals ?? 1;
               const qVal = analysis.qValues[row.feature.id];
               const range = rangeMap.get(row.feature.id);
               const lo = range ? range[0] : 0;
@@ -2064,13 +2104,13 @@ function HitConditionsTable({
                     </div>
                   </td>
                   <td className="text-center px-1 py-1 text-emerald-300">
-                    {formatValue(row.hitMedian, fmt, dec)}
+                    {formatFeatureValue(row.hitMedian, row.feature)}
                   </td>
                   <td className="text-center px-1 py-1 text-rose-300">
-                    {formatValue(row.missMedian, fmt, dec)}
+                    {formatFeatureValue(row.missMedian, row.feature)}
                   </td>
                   <td className="text-center px-1 py-1 text-foreground">
-                    {formatSpread(row.medianSpread, fmt, dec)}
+                    {formatFeatureSpread(row.medianSpread, row.feature)}
                   </td>
                   <td className={`text-center px-1 py-1 ${cohensColorClass(row.cohensD)}`}>
                     {Math.abs(row.cohensD).toFixed(2)}
@@ -2223,8 +2263,12 @@ function HitConditionsTable({
                   />
                   <span className="text-muted-foreground">
                     (
-                    {featDef.format === "pct"
+                    {featDef.metric && isPercentMetric(featDef.metric)
+                      ? "percent — 5 = 5%"
+                      : featDef.format === "pct"
                       ? "decimal — 0.05 = 5%"
+                      : featDef.format === "pp"
+                      ? "percent — 5 = 5%"
                       : featDef.format === "bp"
                       ? "bp"
                       : featDef.format === "z"
@@ -2237,13 +2281,9 @@ function HitConditionsTable({
                   {analysisRow && (
                     <span className="text-muted-foreground">
                       hit median{" "}
-                      {formatValue(analysisRow.hitMedian, featDef.format, featDef.decimals)}{" "}
+                      {formatFeatureValue(analysisRow.hitMedian, featDef)}{" "}
                       · miss median{" "}
-                      {formatValue(
-                        analysisRow.missMedian,
-                        featDef.format,
-                        featDef.decimals
-                      )}
+                      {formatFeatureValue(analysisRow.missMedian, featDef)}
                     </span>
                   )}
                   <button

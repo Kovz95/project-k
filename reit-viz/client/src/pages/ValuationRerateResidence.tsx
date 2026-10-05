@@ -9,7 +9,7 @@ import { useState, useMemo, useCallback, Fragment } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { getMetricSeries } from "@/lib/dataService";
+import { getMetricSeries, formatMetricDisplay } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
 import { usePersistedState } from "@/lib/persistedState";
 import { useGeoFilter } from "@/lib/useGeoFilter";
@@ -37,6 +37,7 @@ import { computeAllMAs } from "@/lib/maUtils";
 import {
   buildResidence, RESIDENCE_BAND_LABELS, type ResidenceResult, type PctBasis,
 } from "@/lib/percentileResidence";
+import { fixedNoNegZero } from "@/lib/dataService";
 
 const HORIZONS = [
   { days: 21, label: "1M" },
@@ -78,11 +79,19 @@ type Cell = { rr: RerateRow | null; res: ResidenceResult | null; trailing?: numb
 type MultiRow = { meta: TickerMetaLite; byMetric: Record<string, Cell> };
 
 // ── formatting / color helpers ─────────────────────────────────────────────
-const fmtVal = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(Math.abs(v) < 10 ? 2 : 1)) : "—");
-const fmtPct = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? v.toFixed(0) : "—");
-const fmtMove = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(0)}%` : "—");
+// Metric levels (getMetricSeries → display units) use the shared metric
+// formatter; pass metricKey=null for A/B ratio rows, which aren't metric units.
+const fmtVal = (v: number | undefined, metricKey: string | null) => {
+  if (v === undefined || !Number.isFinite(v)) return "—";
+  if (metricKey) return formatMetricDisplay(v, metricKey) || "—";
+  return Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(Math.abs(v) < 10 ? 2 : 1);
+};
+/** Metric key for level formatting — null on pair (A/B ratio) rows. */
+const valKey = (meta: TickerMetaLite, m: { key: string }): string | null => (meta.legA ? null : m.key);
+const fmtPct = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? fixedNoNegZero(v, 0) : "—");
+const fmtMove = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${fixedNoNegZero(v, 0)}%` : "—");
 const fmtZ = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(2)}` : "—");
-const fmtRet = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` : "—");
+const fmtRet = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${fixedNoNegZero(v, 1)}%` : "—");
 const fmtNum = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? v.toFixed(0) : "—");
 
 // richness: 100 = expensive/red, 0 = cheap/green — one convention everywhere
@@ -102,8 +111,8 @@ const critRatio = (rr: RerateRow | null): number => {
   const s = rr?.critical?.support?.move, r = rr?.critical?.resistance?.move;
   return s !== undefined && r !== undefined && Math.abs(s) > 1e-6 && Number.isFinite(r) ? Math.abs(r) / Math.abs(s) : NaN;
 };
-const critTitle = (lvl: CriticalLevel | null | undefined, side: string): string =>
-  lvl ? `${side}: ${lvl.label} @ ${fmtVal(lvl.price)} · ${fmtMove(lvl.move)} away · rich ${fmtPct(lvl.rich)}%` : `No ${side.toLowerCase()} level detected`;
+const critTitle = (lvl: CriticalLevel | null | undefined, side: string, metricKey: string | null): string =>
+  lvl ? `${side}: ${lvl.label} @ ${fmtVal(lvl.price, metricKey)} · ${fmtMove(lvl.move)} away · rich ${fmtPct(lvl.rich)}%` : `No ${side.toLowerCase()} level detected`;
 
 const MIN_TAIL_N = 60;
 const BAND_COLORS = ["#34d399", "#6ee7b7", "#fcd34d", "#fbbf24", "#f87171", "#ef4444"];
@@ -731,26 +740,27 @@ export default function ValuationRerateResidence() {
     const indOk = !!c.indAnchor && Number.isFinite(rr?.proForma);
     const onCell = () => setDetail({ meta, cell: c, metric: m });
     const cls = "px-2 py-1 text-right cursor-pointer";
+    const vk = valKey(meta, m);
     return (
       <>
-        <td onClick={onCell} className={`${cls} border-l border-border/60`}>{fmtVal(rr?.m0 ?? res?.m0)}</td>
+        <td onClick={onCell} className={`${cls} border-l border-border/60`}>{fmtVal(rr?.m0 ?? res?.m0, vk)}</td>
         <td onClick={onCell} className={`${cls} ${richColor(rich)}`}>{fmtPct(rich)}</td>
         <td onClick={onCell} className={`${cls} text-muted-foreground`}>{fmtZ(rr?.nowZ)}</td>
         {indicatorMode ? (
           <>
-            <td onClick={onCell} className={cls} title={indOk ? `${indLabel} @ ${fmtVal(c.indAnchor!.level)} · ${fmtMove(c.indAnchor!.move)} away (${indBasis} basis)` : c.indAnchor ? `${indLabel} reached, but the multiple is undefined on this scale (history touches zero)` : `no ${indLabel} (insufficient history)`}>{indOk ? fmtVal(rr?.proForma) : "—"}</td>
+            <td onClick={onCell} className={cls} title={indOk ? `${indLabel} @ ${fmtVal(c.indAnchor!.level, vk && (indBasis === "price" ? "close" : vk))} · ${fmtMove(c.indAnchor!.move)} away (${indBasis} basis)` : c.indAnchor ? `${indLabel} reached, but the multiple is undefined on this scale (history touches zero)` : `no ${indLabel} (insufficient history)`}>{indOk ? fmtVal(rr?.proForma, vk) : "—"}</td>
             <td onClick={onCell} className={`${cls} ${indOk ? richColor(pfRich) : ""}`}>{indOk ? fmtPct(pfRich) : "—"}</td>
             <td onClick={onCell} className={`${cls} ${indOk ? moveColor(c.indAnchor?.move) : ""}`}>{indOk ? fmtMove(c.indAnchor?.move) : "—"}</td>
           </>
         ) : criticalMode ? (
           <>
-            <td onClick={onCell} className={`${cls} ${moveColor(rr?.critical?.support?.move)}`} title={critTitle(rr?.critical?.support, "Support")}>{fmtMove(rr?.critical?.support?.move)}</td>
-            <td onClick={onCell} className={`${cls} ${moveColor(rr?.critical?.resistance?.move)}`} title={critTitle(rr?.critical?.resistance, "Resistance")}>{fmtMove(rr?.critical?.resistance?.move)}</td>
+            <td onClick={onCell} className={`${cls} ${moveColor(rr?.critical?.support?.move)}`} title={critTitle(rr?.critical?.support, "Support", vk)}>{fmtMove(rr?.critical?.support?.move)}</td>
+            <td onClick={onCell} className={`${cls} ${moveColor(rr?.critical?.resistance?.move)}`} title={critTitle(rr?.critical?.resistance, "Resistance", vk)}>{fmtMove(rr?.critical?.resistance?.move)}</td>
             <td onClick={onCell} className={`${cls} text-muted-foreground`}>{Number.isFinite(critRatio(rr)) ? critRatio(rr).toFixed(2) : "—"}</td>
           </>
         ) : (
           <>
-            <td onClick={onCell} className={cls}>{fmtVal(rr?.proForma)}</td>
+            <td onClick={onCell} className={cls}>{fmtVal(rr?.proForma, vk)}</td>
             <td onClick={onCell} className={`${cls} ${richColor(pfRich)}`}>
               {fmtPct(pfRich)}{res?.proFormaUnprecedented && <span className="ml-1 text-[9px] text-red-400 font-bold">ATH</span>}
             </td>
@@ -1079,6 +1089,7 @@ export default function ValuationRerateResidence() {
         const { rr, res } = detail.cell;
         const m = detail.metric;
         const rich = cellRich(detail.cell, m), pfRich = cellPfRich(detail.cell, m);
+        const vk = valKey(detail.meta, m);
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setDetail(null)}>
             <div className="bg-card border border-border rounded-lg shadow-xl max-w-2xl w-full max-h-[90vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
@@ -1116,7 +1127,7 @@ export default function ValuationRerateResidence() {
 
               {/* Level + pro-forma */}
               <div className="grid grid-cols-4 gap-2 px-4 py-3 text-xs">
-                <div><div className="text-[10px] uppercase text-muted-foreground">Now</div><div className="text-lg font-mono">{fmtVal(rr?.m0 ?? res?.m0)}</div></div>
+                <div><div className="text-[10px] uppercase text-muted-foreground">Now</div><div className="text-lg font-mono">{fmtVal(rr?.m0 ?? res?.m0, vk)}</div></div>
                 <div><div className="text-[10px] uppercase text-muted-foreground">Richness</div><div className={`text-lg font-mono ${richColor(rich)}`}>{fmtPct(rich)}</div></div>
                 <div><div className="text-[10px] uppercase text-muted-foreground">After {indicatorMode && detail.cell.indAnchor ? `@${detail.cell.indAnchor.label}` : fmtMove(pctMove)}</div><div className={`text-lg font-mono ${richColor(pfRich)}`}>{fmtPct(pfRich)}{res?.proFormaUnprecedented && <span className="ml-1 text-[10px] text-red-400 font-bold align-middle">ATH</span>}</div></div>
                 <div><div className="text-[10px] uppercase text-muted-foreground">Seen this rich</div><div className="text-lg font-mono text-muted-foreground">{res ? <>{fmtPct(res.proFormaFreqRicher)}%<span className="text-[10px]"> of history</span></> : "—"}</div></div>
@@ -1127,9 +1138,9 @@ export default function ValuationRerateResidence() {
                 <div className="px-4 pb-3">
                   <div className="text-[10px] uppercase text-muted-foreground mb-1">Re-rate room (implied % move to historical anchors)</div>
                   <div className="grid grid-cols-4 gap-2 text-xs">
-                    <div><div className="text-[10px] text-muted-foreground">→ Median ({fmtVal(rr.stats.median)})</div><div className={`font-mono text-sm ${moveColor(rr.toMedian)}`}>{fmtMove(rr.toMedian)}</div></div>
-                    <div><div className="text-[10px] text-muted-foreground">↑ Rich end ({fmtVal(m.lowIsCheap ? rr.stats.p90 : rr.stats.p10)})</div><div className={`font-mono text-sm ${moveColor(rr.toRich)}`}>{fmtMove(rr.toRich)}</div></div>
-                    <div><div className="text-[10px] text-muted-foreground">↓ Cheap end ({fmtVal(m.lowIsCheap ? rr.stats.p10 : rr.stats.p90)})</div><div className={`font-mono text-sm ${moveColor(rr.toCheap)}`}>{fmtMove(rr.toCheap)}</div></div>
+                    <div><div className="text-[10px] text-muted-foreground">→ Median ({fmtVal(rr.stats.median, vk)})</div><div className={`font-mono text-sm ${moveColor(rr.toMedian)}`}>{fmtMove(rr.toMedian)}</div></div>
+                    <div><div className="text-[10px] text-muted-foreground">↑ Rich end ({fmtVal(m.lowIsCheap ? rr.stats.p90 : rr.stats.p10, vk)})</div><div className={`font-mono text-sm ${moveColor(rr.toRich)}`}>{fmtMove(rr.toRich)}</div></div>
+                    <div><div className="text-[10px] text-muted-foreground">↓ Cheap end ({fmtVal(m.lowIsCheap ? rr.stats.p10 : rr.stats.p90, vk)})</div><div className={`font-mono text-sm ${moveColor(rr.toCheap)}`}>{fmtMove(rr.toCheap)}</div></div>
                     <div><div className="text-[10px] text-muted-foreground">Reward : Risk</div><div className="font-mono text-sm">{Number.isFinite(rrOf(rr)) ? rrOf(rr).toFixed(2) : "—"}</div></div>
                   </div>
                 </div>
@@ -1142,7 +1153,7 @@ export default function ValuationRerateResidence() {
                   <div className="grid grid-cols-3 gap-2 text-xs">
                     <div>
                       <div className="text-[10px] text-muted-foreground">{detail.cell.indAnchor.label} ({indBasis})</div>
-                      <div className="font-mono text-sm">{fmtVal(detail.cell.indAnchor.level)}</div>
+                      <div className="font-mono text-sm">{fmtVal(detail.cell.indAnchor.level, vk && (indBasis === "price" ? "close" : vk))}</div>
                     </div>
                     <div>
                       <div className="text-[10px] text-muted-foreground">Implied move to reach</div>
@@ -1150,7 +1161,7 @@ export default function ValuationRerateResidence() {
                     </div>
                     <div>
                       <div className="text-[10px] text-muted-foreground">Multiple there</div>
-                      <div className="font-mono text-sm">{fmtVal(rr?.proForma)}</div>
+                      <div className="font-mono text-sm">{fmtVal(rr?.proForma, vk)}</div>
                     </div>
                   </div>
                 </div>
@@ -1164,13 +1175,13 @@ export default function ValuationRerateResidence() {
                     <div>
                       <div className="text-[10px] text-muted-foreground">↓ Support{detailCritical?.support ? ` · ${detailCritical.support.label}` : ""}</div>
                       {detailCritical?.support
-                        ? <div className={`font-mono text-sm ${moveColor(detailCritical.support.move)}`}>{fmtMove(detailCritical.support.move)} <span className="text-[10px] text-muted-foreground">@ {fmtVal(detailCritical.support.price)} · rich {fmtPct(detailCritical.support.rich)}%</span></div>
+                        ? <div className={`font-mono text-sm ${moveColor(detailCritical.support.move)}`}>{fmtMove(detailCritical.support.move)} <span className="text-[10px] text-muted-foreground">@ {fmtVal(detailCritical.support.price, vk)} · rich {fmtPct(detailCritical.support.rich)}%</span></div>
                         : <div className="font-mono text-sm text-muted-foreground">none below</div>}
                     </div>
                     <div>
                       <div className="text-[10px] text-muted-foreground">↑ Resistance{detailCritical?.resistance ? ` · ${detailCritical.resistance.label}` : ""}</div>
                       {detailCritical?.resistance
-                        ? <div className={`font-mono text-sm ${moveColor(detailCritical.resistance.move)}`}>{fmtMove(detailCritical.resistance.move)} <span className="text-[10px] text-muted-foreground">@ {fmtVal(detailCritical.resistance.price)} · rich {fmtPct(detailCritical.resistance.rich)}%</span></div>
+                        ? <div className={`font-mono text-sm ${moveColor(detailCritical.resistance.move)}`}>{fmtMove(detailCritical.resistance.move)} <span className="text-[10px] text-muted-foreground">@ {fmtVal(detailCritical.resistance.price, vk)} · rich {fmtPct(detailCritical.resistance.rich)}%</span></div>
                         : <div className="font-mono text-sm text-muted-foreground">none above</div>}
                     </div>
                     <div>

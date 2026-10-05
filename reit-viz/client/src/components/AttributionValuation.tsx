@@ -3,6 +3,7 @@
 // two small presentational components, shared by pages/Attribution.tsx and
 // components/AttributionCompare.tsx.
 import type { AlignedData, BasisPeriod } from "@/lib/attribution";
+import { fixedNoNegZero } from "@/lib/dataService";
 
 export type AttrFreq = "daily" | "weekly" | "monthly";
 
@@ -76,7 +77,7 @@ export function MultipleRangeBar({ c, width = 150 }: { c: MultipleContext; width
 /** Compact "where does the multiple sit" block (Single header, run columns). */
 export function ValuationStrip({ c, compact = false, testId }: { c: MultipleContext; compact?: boolean; testId?: string }) {
   const rc = richCheap(c.z);
-  const title = `${c.name} now ${fmtX(c.now)} vs ${lookbackLabel(c)} average ${fmtX(c.mean)} (σ ${c.sd.toFixed(2)}x, range ${fmtX(c.min)}–${fmtX(c.max)}). z ${c.z >= 0 ? "+" : ""}${c.z.toFixed(2)}, ${ordinal(c.pct)} percentile. Window start ${fmtX(c.atStart)}.`;
+  const title = `${c.name} now ${fmtX(c.now)} vs ${lookbackLabel(c)} average ${fmtX(c.mean)} (σ ${c.sd.toFixed(2)}x, range ${fmtX(c.min)}–${fmtX(c.max)}). z ${c.z >= 0 ? "+" : ""}${fixedNoNegZero(c.z, 2)}, ${ordinal(c.pct)} percentile. Window start ${fmtX(c.atStart)}.`;
   if (compact) {
     return (
       <div className="flex items-center gap-2 text-[10px] flex-wrap" title={title} data-testid={testId}>
@@ -96,7 +97,7 @@ export function ValuationStrip({ c, compact = false, testId }: { c: MultipleCont
         <span className={`text-[10px] ${rc.cls}`}>{rc.label}</span>
       </div>
       <MultipleRangeBar c={c} />
-      <div className="text-[9px] text-muted-foreground">avg {fmtX(c.mean)} · z {c.z >= 0 ? "+" : ""}{c.z.toFixed(1)} · {ordinal(c.pct)} pct · window {fmtX(c.atStart)} → {fmtX(c.now)}</div>
+      <div className="text-[9px] text-muted-foreground">avg {fmtX(c.mean)} · z {c.z >= 0 ? "+" : ""}{fixedNoNegZero(c.z, 1)} · {ordinal(c.pct)} pct · window {fmtX(c.atStart)} → {fmtX(c.now)}</div>
     </div>
   );
 }

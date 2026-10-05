@@ -26,7 +26,7 @@ import DateInput from "@/components/DateInput";
 import { Button } from "@/components/ui/button";
 import { fetchMetricSeries } from "@/lib/fetchMetricSeries";
 import { computeBasketWeights } from "@/lib/basketWeights";
-import { getTickers, getTickersCacheSync } from "@/lib/dataService";
+import { getTickers, getTickersCacheSync, formatMetricValue, metricMultiplier } from "@/lib/dataService";
 import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -240,12 +240,12 @@ export function BasketMetricInspector({
     const excluded = (r: ConstituentRow) => !Number.isFinite(r.value) || (r.weight === 0 && aggregationKind !== "sum");
     return [
       { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-      { key: "value", type: "num", label: "Value", get: (r) => (Number.isFinite(r.value) ? r.value : null) },
+      { key: "value", type: "num", label: "Value", get: (r) => (Number.isFinite(r.value) ? r.value * metricMultiplier(metric) : null) },
       { key: "asOf", type: "date", label: "As of", get: (r) => r.asOf },
       { key: "weight", type: "num", label: "Weight %", get: (r) => (aggregationKind === "sum" || excluded(r) ? null : r.weight * 100) },
       { key: "contribution", type: "num", label: "Contribution", get: (r) => (excluded(r) ? null : r.contribution) },
     ];
-  }, [aggregationKind]);
+  }, [aggregationKind, metric]);
   const cf = useColumnFilters(filterColumns, { persistKey: "basket-metric-inspector" });
   const filteredRows = useMemo(() => cf.apply(rows), [cf.apply, rows]);
   const displayRows = sort.apply(filteredRows, (row, key) => {
@@ -657,7 +657,7 @@ export function BasketMetricInspector({
                       >
                         <td className="px-2 py-1 text-amber-300">{row.ticker}</td>
                         <td className="px-2 py-1 text-right tabular-nums">
-                          {noData ? "—" : formatNumber(row.value)}
+                          {noData ? "—" : formatMetricValue(row.value, metric) || "—"}
                         </td>
                         <td className="px-2 py-1 text-right text-muted-foreground text-[10px]">
                           {row.asOf ?? "—"}
@@ -715,7 +715,7 @@ export function BasketMetricInspector({
                 <div className="font-mono text-xs">
                   <span className="text-muted-foreground">sum =</span>{" "}
                   <span className="text-foreground">
-                    {formatNumber(aggregate.aggregate)}
+                    {formatMetricValue(aggregate.aggregate, metric) || "—"}
                   </span>
                 </div>
               )}
@@ -731,7 +731,7 @@ export function BasketMetricInspector({
                     aggregate = 1 / denom =
                   </span>{" "}
                   <span className="text-amber-400 font-medium">
-                    {formatNumber(aggregate.aggregate)}
+                    {formatMetricValue(aggregate.aggregate, metric) || "—"}
                   </span>
                 </div>
               )}
@@ -739,7 +739,7 @@ export function BasketMetricInspector({
                 <div className="font-mono text-xs">
                   <span className="text-muted-foreground">Σ w·value =</span>{" "}
                   <span className="text-amber-400 font-medium">
-                    {formatNumber(aggregate.aggregate)}
+                    {formatMetricValue(aggregate.aggregate, metric) || "—"}
                   </span>
                 </div>
               )}

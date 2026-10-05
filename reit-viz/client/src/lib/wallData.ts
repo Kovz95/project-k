@@ -6,7 +6,7 @@
 // not know — client-side computed FY1 ratios and "(Default)" pseudo-metrics —
 // fall back to the full path for that tile only.
 import { API_BASE } from "@/lib/queryClient";
-import { getMetricSeries, isComputedRatioMetric, type TimeValue } from "@/lib/dataService";
+import { getMetricSeries, isComputedRatioMetric, metricMultiplier, type TimeValue } from "@/lib/dataService";
 import { isDefaultMetricName } from "@/lib/defaultEarningsMetric";
 import { boundedSet } from "@/lib/boundedCache";
 
@@ -23,7 +23,11 @@ async function fetchSlim(ticker: string, metric: string): Promise<TimeValue[] | 
     if (!res.ok) return null;
     if (!(res.headers.get("content-type") || "").includes("application/json")) return null;
     const body = await res.json();
-    return Array.isArray(body) ? (body as TimeValue[]) : null;
+    if (!Array.isArray(body)) return null;
+    // The route serves RAW stored values; scale to display units so both paths
+    // match getMetricSeries (decimal percents ×100) — one unit system for tiles.
+    const mult = metricMultiplier(metric);
+    return mult === 1 ? (body as TimeValue[]) : (body as TimeValue[]).map((p) => ({ time: p.time, value: p.value * mult }));
   } catch {
     return null;
   }

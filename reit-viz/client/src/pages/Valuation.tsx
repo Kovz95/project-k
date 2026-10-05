@@ -11,6 +11,8 @@ import {
   getMetricTrailingAllTickers,
   getTickers,
   getTickersCacheSync,
+  formatMetricDisplay,
+  metricDecimals,
 } from "@/lib/dataService";
 import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
 import { usePageState } from "@/lib/pageState";
@@ -470,15 +472,17 @@ export default function Valuation() {
       "Rank", "Ticker", "Name", "Subindustry", `Current ${metric}`,
       "5Y Mean", "5Y Std Dev", "Z-Score", "Pctile", "Premium/Disc %",
     ];
+    // Metric decimals, but no thousands separators / "%" (CSV-safe numbers).
+    const md = metricDecimals(metric);
     const rows = filteredRows.map((r, i) =>
       [
         i + 1,
         r.ticker,
         `"${r.name}"`,
         `"${r.subindustry}"`,
-        r.current?.toFixed(2) ?? "",
-        r.mean5Y?.toFixed(2) ?? "",
-        r.std5Y?.toFixed(2) ?? "",
+        r.current?.toFixed(md) ?? "",
+        r.mean5Y?.toFixed(md) ?? "",
+        r.std5Y?.toFixed(md) ?? "",
         r.zScore?.toFixed(2) ?? "",
         r.histPctile?.toFixed(1) ?? "",
         r.premium?.toFixed(1) ?? "",
@@ -551,13 +555,13 @@ export default function Valuation() {
         {row.subindustry.replace(" Equity REITs", "")}
       </td>
       <td className="px-2 py-1 text-right font-mono tabular-nums">
-        {row.current?.toFixed(1) ?? "—"}
+        {formatMetricDisplay(row.current, metric) || "—"}
       </td>
       <td className="px-2 py-1 text-right font-mono tabular-nums text-muted-foreground">
-        {row.mean5Y?.toFixed(1) ?? "—"}
+        {formatMetricDisplay(row.mean5Y, metric) || "—"}
       </td>
       <td className="px-2 py-1 text-right font-mono tabular-nums text-muted-foreground/60">
-        {row.std5Y?.toFixed(2) ?? "—"}
+        {formatMetricDisplay(row.std5Y, metric) || "—"}
       </td>
       <td className={`px-2 py-1 text-right font-mono tabular-nums ${zScoreTextClass(row.zScore)}`}>
         {row.zScore !== null ? row.zScore.toFixed(2) : "—"}

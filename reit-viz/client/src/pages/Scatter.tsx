@@ -38,7 +38,7 @@ import {
 } from "lucide-react";
 import { navigateToTicker } from "@/lib/navigateToPairs";
 import { isPercentMetric } from "@/lib/metricHelpers";
-import { getTickers, getTickersCacheSync, getDates, metricMultiplier } from "@/lib/dataService";
+import { getTickers, getTickersCacheSync, getDates, metricMultiplier, formatMetricDisplay } from "@/lib/dataService";
 import { groupMetricsByCategory, DERIVED_METRICS, allMetricsAvailable } from "@/lib/metricCategories";
 import { filterScatterPoints } from "@/lib/filterHelpers";
 import { defaultClassFilters, serializeClassFilters, deserializeClassFilters } from "@/lib/filterHelpers";
@@ -1609,18 +1609,15 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
       if (p) {
         const px = tx(p.x);
         const py = ty(p.y);
-        const pctX = isPercentMetric(metricX) ? "%" : "";
-        const pctY = isPercentMetric(metricY) ? "%" : "";
+        // Points are already in display units (scaled at ingestion).
         const rawX = p._rawX !== undefined ? p._rawX : p.x;
         const rawY = p._rawY !== undefined ? p._rawY : p.y;
-        let label = `${p.ticker}: ${metricX}=${rawX.toFixed(2)}${pctX}, ${metricY}=${rawY.toFixed(2)}${pctY}`;
+        let label = `${p.ticker}: ${metricX}=${formatMetricDisplay(rawX, metricX)}, ${metricY}=${formatMetricDisplay(rawY, metricY)}`;
         if (metricZ !== "none" && p.z !== null) {
-          const pctZ = isPercentMetric(metricZ) ? "%" : "";
-          label += `, ${metricZ}=${p.z!.toFixed(2)}${pctZ}`;
+          label += `, ${metricZ}=${formatMetricDisplay(p.z, metricZ)}`;
         }
         if (colorMode === "metric" && p.colorVal !== null && p.colorVal !== undefined) {
-          const pctC = isPercentMetric(colorMetric) ? "%" : "";
-          label += `, ${colorMetric}=${p.colorVal.toFixed(2)}${pctC}`;
+          label += `, ${colorMetric}=${formatMetricDisplay(p.colorVal, colorMetric)}`;
         }
         if (activeFwdReturns && activeFwdReturns[p.ticker] !== undefined) {
           const r = activeFwdReturns[p.ticker];
@@ -1895,7 +1892,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
     const fwdCol = activeFwdReturns && fwdInfo ? `,Fwd ${FWD_HORIZONS.find((h) => h.key === fwdHorizon)?.label ?? fwdHorizon} %` : "";
     const header = `Ticker,Name,Subindustry,${metricX},${metricY}${metricZ !== "none" ? "," + metricZ : ""}${extraCol}${overallRegression ? ",Residual" : ""}${fwdCol}`;
     const rows = transformedPoints.map((p) => {
-      let row = `${p.ticker},"${p.name}","${p.subindustry}",${p.x},${p.y}${metricZ !== "none" ? "," + (p.z ?? "") : ""}`;
+      let row = `${p.ticker},"${p.name}","${p.subindustry}",${p._rawX ?? p.x},${p._rawY ?? p.y}${metricZ !== "none" ? "," + (p.z ?? "") : ""}`;
       if (colorMode === "metric") row += `,${p.colorVal ?? ""}`;
       if (overallRegression) {
         const resid = p.y - (overallRegression.slope * p.x + overallRegression.intercept);
@@ -2308,10 +2305,10 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
           <div className="flex items-center gap-2">
             <Palette className="w-3 h-3 text-muted-foreground" />
             <span className="text-[10px] text-muted-foreground font-mono">
-              {colorMetric}{isPercentMetric(colorMetric) ? "%" : ""}
+              {colorMetric}
             </span>
             <span className="text-[10px] text-muted-foreground font-mono">
-              {colorMetricRange.min.toFixed(1)}
+              {formatMetricDisplay(colorMetricRange.min, colorMetric)}
             </span>
             <div
               className="h-2.5 rounded-sm flex-shrink-0"
@@ -2321,7 +2318,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
               }}
             />
             <span className="text-[10px] text-muted-foreground font-mono">
-              {colorMetricRange.max.toFixed(1)}
+              {formatMetricDisplay(colorMetricRange.max, colorMetric)}
             </span>
           </div>
         ) : (

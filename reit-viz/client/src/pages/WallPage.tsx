@@ -16,7 +16,7 @@ import IndicatorsPanel, { cloneIndicators, type PanelPane } from "@/components/I
 import { deleteIndicatorBadge, getInstances, setInstances } from "@/lib/indicatorInstances";
 import type { PlottedSeries } from "@/pages/Dashboard";
 import { parseGrid } from "@/components/GridLayoutPicker";
-import { getDates, getMetricSeries, type TimeValue } from "@/lib/dataService";
+import { getDates, getMetricSeries, formatMetricDisplay, type TimeValue } from "@/lib/dataService";
 import { groupMetricsByCategory } from "@/lib/metricCategories";
 import { useGridProminence, useChartChrome } from "@/lib/gridPref";
 import { useBaskets } from "@/lib/useBaskets";
@@ -797,7 +797,7 @@ export default function WallPage() {
                       >{hs[0].label}{actionable > 1 ? ` +${actionable - 1}` : ""}{actionable < hs.length ? ` · ${hs.length - actionable} intact` : ""}</span>
                     );
                   })()}
-                  {t?.last != null && <span className="font-mono text-foreground/80 ml-auto">{fmt(t.last)}</span>}
+                  {t?.last != null && <span className="font-mono text-foreground/80 ml-auto">{t.metric ? formatMetricDisplay(t.last, t.metric) : fmt(t.last)}</span>}
                 </button>
                 <button
                   className="px-1 text-muted-foreground/60 hover:text-foreground"

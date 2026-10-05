@@ -12,6 +12,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { Settings, Loader2, Download, LineChart } from "lucide-react";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
+import { formatMetricValue } from "@/lib/dataService";
 import { PairSeriesDetailOverlay } from "@/pages/PairRatios";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -860,7 +861,8 @@ function SingleNamePanel({ row, sym }: { row: SnapshotRow | undefined; sym: stri
             {row.breakdown.map(br => (
               <tr key={br.metric} className="border-b">
                 <td className="p-1">{br.label}</td>
-                <td className="p-1 text-right">{fmtNum(br.raw)}</td>
+                {/* br.raw is the stored workbook value (fetchMetricSeries) → raw-value formatter */}
+                <td className="p-1 text-right">{formatMetricValue(br.raw, br.metric) || "—"}</td>
                 <td className="p-1 text-right">{fmtPct(br.xsPeer, 0)}</td>
                 <td className="p-1 text-right">{fmtPct(br.xsUniverse, 0)}</td>
                 <td className="p-1 text-right">{fmtNum(br.tsZ)}</td>
