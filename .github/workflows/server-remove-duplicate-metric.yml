@@ -1,0 +1,92 @@
+name: Server remove duplicate metric (reit-viz prod)
+
+# One-off data fix: removes a stray metric row that duplicates another series
+# on the same ticker (e.g. BNL "roe 1" = "Return on equity (LTM)") from the
+# ticker's data file and its tickers.json metric list. Uploads after 639df14
+# drop such rows automatically; this cleans up one already on the server.
+# Guarded: refuses unless every point of METRIC equals TWIN at the same date.
+# Both files are copied to a dated /root/removed-metric-* folder first, and
+# each is written via temp file + rename, so the change is reversible.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ticker:
+        description: 'Ticker (e.g. BNL)'
+        type: string
+        required: true
+      metric:
+        description: 'Stray metric to remove (e.g. roe 1)'
+        type: string
+        required: true
+      twin:
+        description: 'Series it duplicates (e.g. Return on equity (LTM))'
+        type: string
+        required: true
+      confirm:
+        description: 'Type REMOVE to confirm'
+        type: string
+        required: true
+
+jobs:
+  remove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Guard
+        if: ${{ inputs.confirm != 'REMOVE' }}
+        run: |
+          echo "::error::confirm must be REMOVE"; exit 1
+
+      - name: Remove over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+          TICKER: ${{ inputs.ticker }}
+          METRIC: ${{ inputs.metric }}
+          TWIN: ${{ inputs.twin }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
+          # Inputs travel base64-encoded so spaces/parens/quotes survive the shell hop.
+          B64T=$(printf '%s' "$TICKER" | base64 -w0); B64M=$(printf '%s' "$METRIC" | base64 -w0); B64W=$(printf '%s' "$TWIN" | base64 -w0)
+          timeout 300 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "B64T=$B64T B64M=$B64M B64W=$B64W bash -s" <<'REMOTE'
+            set -euo pipefail
+            DATA=/opt/reit-viz/data
+            TICKER=$(printf '%s' "$B64T" | base64 -d); METRIC=$(printf '%s' "$B64M" | base64 -d); TWIN=$(printf '%s' "$B64W" | base64 -d)
+            case "$TICKER" in *[!A-Za-z0-9._-]*|"") echo "::error::bad ticker '$TICKER'"; exit 1;; esac
+            TF="$DATA/tickers/$TICKER.json"
+            [ -f "$TF" ] || { echo "::error::$TF not found"; exit 1; }
+            DEST=/root/removed-metric-$(date +%Y%m%d-%H%M%S)
+            mkdir -p "$DEST"
+            cp -v "$TF" "$DEST/"; cp -v "$DATA/tickers.json" "$DEST/"
+            TICKER="$TICKER" METRIC="$METRIC" TWIN="$TWIN" TF="$TF" DATA="$DATA" node - <<'NODE'
+            const fs = require("fs");
+            const { TICKER, METRIC, TWIN, TF, DATA } = process.env;
+            const rec = JSON.parse(fs.readFileSync(TF, "utf8"));
+            const dec = (a) => { const o = []; for (const x of a) { if (typeof x === "string" && x.startsWith("~")) for (let i = 0; i < +x.slice(1); i++) o.push(null); else o.push(x); } return o; };
+            if (!(METRIC in rec)) { console.log(`'${METRIC}' not in ${TICKER} data — nothing to remove`); }
+            else {
+              if (!(TWIN in rec)) { console.error(`::error::twin '${TWIN}' not in ${TICKER} data — refusing`); process.exit(1); }
+              const a = dec(rec[METRIC]), b = dec(rec[TWIN]);
+              let pts = 0, mism = 0;
+              a.forEach((v, i) => { if (v != null) { pts++; if (v !== b[i]) mism++; } });
+              console.log(`'${METRIC}': ${pts} points, ${mism} differ from '${TWIN}'`);
+              if (pts === 0 || mism > 0) { console.error("::error::not a copy of the twin — refusing"); process.exit(1); }
+              delete rec[METRIC];
+              fs.writeFileSync(TF + ".tmp", JSON.stringify(rec)); fs.renameSync(TF + ".tmp", TF);
+              console.log(`removed '${METRIC}' from ${TF}`);
+            }
+            const tp = `${DATA}/tickers.json`;
+            const metas = JSON.parse(fs.readFileSync(tp, "utf8"));
+            const t = metas.find((m) => m.ticker === TICKER);
+            if (t && Array.isArray(t.metrics) && t.metrics.includes(METRIC)) {
+              t.metrics = t.metrics.filter((m) => m !== METRIC);
+              fs.writeFileSync(tp + ".tmp", JSON.stringify(metas, null, 2)); fs.renameSync(tp + ".tmp", tp);
+              console.log(`removed '${METRIC}' from tickers.json ${TICKER}.metrics (${t.metrics.length} left)`);
+            } else console.log(`tickers.json ${TICKER}.metrics has no '${METRIC}'`);
+          NODE
+            echo "── backup: $DEST"; ls -la "$DEST"
+          REMOTE
