@@ -7,7 +7,7 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { getTickers } from "@/lib/dataService";
 import { getDates } from "@/lib/dataService";
 import { getTickerRaw } from "@/lib/dataService";
-import { metricMultiplier, isPercentMetric } from "@/lib/dataService";
+import { metricMultiplier, formatMetricValue } from "@/lib/dataService";
 import { categorizeMetric, groupMetricsByCategory } from "@/lib/metricCategories";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
@@ -213,30 +213,43 @@ interface ColumnStat {
 
 // Formats a raw metric value for display (scaling + %/decimal rules). Pure and
 // module-level so the memoized row can call it without a component closure.
+// Shared app-wide rules (dataService.formatMetricValue): fixed decimals per
+// metric so every cell and stat in a column lines up.
 function formatValue(val: number | null, metric: string): string {
-  if (val === null) return "";
-  const multiplier = metricMultiplier(metric);
-  const scaled = val * multiplier;
-  if (isPercentMetric(metric)) return scaled.toFixed(2) + "%";
-  if (Math.abs(scaled) >= 1e3)
-    return scaled.toLocaleString(undefined, { maximumFractionDigits: 2 });
-  if (Math.abs(scaled) >= 1) return scaled.toFixed(2);
-  return scaled.toFixed(4);
+  return formatMetricValue(val, metric);
 }
 
 // Column sizing (px). Widths are computed per column so header text and the
-// widest formatted value both fit (see colWidths below); these bound the result
-// so degenerate names/values can't produce cramped or absurd columns. The
-// virtualizer works off prefix-sum offsets rather than a uniform width.
+// widest formatted value both fit (see colWidths below). Values always fit in
+// full; a header wider than MAX_HEADER_W wraps onto extra lines instead of
+// widening (or truncating) the column. The virtualizer works off prefix-sum
+// offsets rather than a uniform width.
 const MIN_COL_W = 90;
-const MAX_COL_W = 380;
+const MAX_HEADER_W = 240;
 const DATE_W = 128; // sticky Date / stat-label column
-// Estimated glyph widths for the two fonts in play — used to size columns
-// without measuring the DOM (the virtualizer needs widths before render).
-const HEADER_CHAR_W = 5.6; // 10px sans, font-medium
-const VALUE_CHAR_W = 6.8; // 11px mono, tabular-nums
+// Text is measured with a canvas in the page's real fonts (the virtualizer
+// needs widths before render; per-character estimates under-sized headers on
+// wider system fonts and cut them off).
 const HEADER_EXTRA = 34; // pin icon + gap + px-2 cell padding
-const VALUE_EXTRA = 18; // px-2 cell padding + slack
+const VALUE_EXTRA = 22; // px-2 cell padding + slack
+
+let measureCtx: CanvasRenderingContext2D | null = null;
+let fontsResolved: { header: string; value: string } | null = null;
+function textWidth(text: string, kind: "header" | "value"): number {
+  if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d");
+  if (!fontsResolved) {
+    const probe = document.createElement("span");
+    probe.className = "font-mono";
+    document.body.appendChild(probe);
+    const mono = getComputedStyle(probe).fontFamily;
+    probe.remove();
+    const sans = getComputedStyle(document.body).fontFamily;
+    fontsResolved = { header: `500 10px ${sans}`, value: `11px ${mono}` };
+  }
+  if (!measureCtx) return text.length * (kind === "header" ? 6.5 : 7.5);
+  measureCtx.font = fontsResolved[kind];
+  return measureCtx.measureText(text).width;
+}
 
 // The set of metric columns currently within the horizontal viewport (plus
 // overscan), and the spacer widths standing in for the off-screen columns on
@@ -878,7 +891,7 @@ export default function DataExplorer() {
     const widths: number[] = new Array(displayMetrics.length);
     for (let i = 0; i < displayMetrics.length; i++) {
       const m = displayMetrics[i];
-      const headerW = m.length * HEADER_CHAR_W + HEADER_EXTRA;
+      const headerW = Math.min(MAX_HEADER_W, textWidth(m, "header") + HEADER_EXTRA);
       let lo = 0;
       let hi = 0;
       const pairs = rawData[m];
@@ -888,9 +901,8 @@ export default function DataExplorer() {
           if (v > hi) hi = v;
         }
       }
-      const valueChars = Math.max(formatValue(lo, m).length, formatValue(hi, m).length);
-      const valueW = valueChars * VALUE_CHAR_W + VALUE_EXTRA;
-      widths[i] = Math.round(Math.min(MAX_COL_W, Math.max(MIN_COL_W, headerW, valueW)));
+      const valueW = Math.max(textWidth(formatValue(lo, m), "value"), textWidth(formatValue(hi, m), "value")) + VALUE_EXTRA;
+      widths[i] = Math.ceil(Math.max(MIN_COL_W, headerW, valueW));
     }
     const offsets: number[] = new Array(widths.length + 1);
     offsets[0] = 0;
@@ -951,10 +963,10 @@ export default function DataExplorer() {
             <th
               key={m}
               title={m}
-              className="text-right px-2 py-1.5 font-medium border-b border-border whitespace-nowrap group cursor-default bg-card overflow-hidden"
+              className="text-right align-bottom px-2 py-1.5 font-medium border-b border-border group cursor-default bg-card"
               style={{ width: w, maxWidth: w, backgroundImage: cellTint(pinnedMetrics.has(m) ? primaryTint(0.05) : null) }}
             >
-              <div className="flex items-center justify-end gap-1">
+              <div className="flex items-end justify-end gap-1">
                 <button
                   className="opacity-0 group-hover:opacity-70 hover:!opacity-100 transition-opacity flex-shrink-0"
                   onClick={() => togglePin(m)}
@@ -966,7 +978,7 @@ export default function DataExplorer() {
                     <Pin className="w-2.5 h-2.5" />
                   )}
                 </button>
-                <span className="text-[10px] truncate">{m}</span>
+                <span className="text-[10px] leading-tight whitespace-normal break-words min-w-0">{m}</span>
               </div>
             </th>
           ))}

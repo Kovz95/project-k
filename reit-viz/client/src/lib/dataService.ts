@@ -433,7 +433,8 @@ function isPercentStoredMetric(metric: string): boolean {
   if (metric.startsWith("Fund: ")) return metric.includes("%");
   return metric.includes("Chg%") || metric.includes("Interest%") || SI_DELTA_METRICS.has(metric)
     || metric.includes("@Issue vs Cons%") // guidance-at-issuance gap, already in pp
-    || isHVMetric(metric); // realized vol, computed in percent
+    || isHVMetric(metric) // realized vol, computed in percent
+    || /^Return on /i.test(metric); // ROA / ROE / ROTE rows are percent points (3.49 = 3.49%)
 }
 
 // Percentages stored as a DECIMAL/fraction (e.g. 0.072 = 7.2%): scaled ×100 for
@@ -454,7 +455,36 @@ function isDecimalPercentMetric(metric: string): boolean {
     || /%\s*off\b/i.test(metric)
     || /%\s*change/i.test(metric)
     || metric === "Bull%"
-    || metric === "Bear%";
+    || metric === "Bear%"
+    || /^FCF\/P\b/.test(metric) // FCF yield, stored decimal (0.042 = 4.2%)
+    || metric.startsWith("Guidance vs consensus - "); // guidance gap, stored decimal
+}
+
+/**
+ * Decimal places for a metric — fixed PER METRIC (never per value) so a whole
+ * column / stats block lines up: percents 2; share & dollar volumes, share
+ * counts, rating counts and $m balance-sheet totals 0; $m statement levels
+ * (sales, EBITDA, operating income, FCF, deposits/loans) 1; prices, per-share
+ * values, multiples and ratios 2.
+ */
+export function metricDecimals(metric: string): number {
+  if (isPercentMetric(metric)) return 2;
+  if (/volume|shares|\(\$\)|ratings\b|^Enterprise Value$|\$m\)/i.test(metric)) return 0;
+  if (!/per share|\/|^EPS|^FFO|^AFFO|^Dividend|^Book value|^NAV per|days to cover/i.test(metric)
+    && /^(Sales|EBITDA|Operating Income|Free cash flow|LTM Free Cash Flow \(levered\)|Total deposits|Total loans|Loan loss)/i.test(metric)) return 1;
+  return 2;
+}
+
+/** Display string for a raw stored value: unit scaling, fixed decimals,
+ *  thousands separators, "%" suffix for percent metrics. */
+export function formatMetricValue(val: number | null | undefined, metric: string): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return "";
+  const d = metricDecimals(metric);
+  const scaled = val * metricMultiplier(metric);
+  // Values that round to zero print unsigned ("0.00%", not "-0.00%").
+  const v = Math.abs(scaled) < 0.5 * 10 ** -d ? 0 : scaled;
+  const s = v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+  return isPercentMetric(metric) ? s + "%" : s;
 }
 
 /** Returns the multiplier for a metric (100 for decimals-that-are-percentages, 1 otherwise) */

@@ -544,6 +544,8 @@ export async function registerRoutes(server: Server, app: Express) {
       || metric === "Bull%"
       || metric === "Bear%"
       || metric === "Sales LTM YoY%"
+      || /^FCF\/P\b/.test(metric)
+      || metric.startsWith("Guidance vs consensus - ")
       ? 100 : 1;
   }
 
