@@ -10,7 +10,7 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { getMetricSeries, formatMetricDisplay, getDates } from "@/lib/dataService";
-import { isFreshTime } from "@/lib/freshness";
+import { isFreshTime, useFreshnessAxis, staleSince } from "@/lib/freshness";
 import { useUniverse } from "@/lib/universeContext";
 import { usePersistedState } from "@/lib/persistedState";
 import { useGeoFilter } from "@/lib/useGeoFilter";
@@ -199,6 +199,8 @@ export default function ValuationRerateResidence() {
   const detailKey = detail && detailCharts && detail.meta.legA && detail.meta.legB
     ? { a: detail.meta.legA, b: detail.meta.legB, k: pairMode && pairBasis === "price" ? "close" : detail.metric.key }
     : null;
+  // Stale pair ratio → the header shows when the data ends, not a "Now".
+  const freshAxis = useFreshnessAxis();
   const { data: detailChartData } = useQuery({
     queryKey: ["vrr-detail-charts", detailKey?.a, detailKey?.b, detailKey?.k, basis, lookbackDays],
     enabled: !!detailKey,
@@ -236,6 +238,10 @@ export default function ValuationRerateResidence() {
       return { ratio, z, lastZ };
     },
   });
+  const detailDataEnds = useMemo(
+    () => (detailKey ? staleSince(detailChartData?.ratio, detailKey.k, freshAxis) : null),
+    [detailChartData, detailKey?.k, freshAxis],
+  );
 
   // Critical levels for the open detail row — reuse the table's precomputed value in
   // Critical mode, else compute on demand so the modal shows them in % Move mode too.
@@ -1273,13 +1279,17 @@ export default function ValuationRerateResidence() {
               <LineChart className="w-3 h-3" /> Pairs
             </button>
             <div className="flex items-center gap-2 ml-auto font-mono text-[10px]">
-              {detailChartData?.ratio.length ? (
+              {detailDataEnds ? (
+                <span className="border border-amber-500/30 rounded px-2 py-1 text-amber-400" title="The pair's last joint data point is too old to count as current; the charts keep the history." data-testid="vrr-detail-stale">
+                  No current data · ends {detailDataEnds}
+                </span>
+              ) : detailChartData?.ratio.length ? (
                 <span className="border border-border/30 rounded px-2 py-1">
                   <span className="text-muted-foreground">Now </span>
                   <span className="font-bold">{detailChartData.ratio[detailChartData.ratio.length - 1].value.toFixed(4)}</span>
                 </span>
               ) : null}
-              {detailChartData?.lastZ != null && (
+              {detailChartData?.lastZ != null && !detailDataEnds && (
                 <span className="border border-border/30 rounded px-2 py-1">
                   <span className="text-muted-foreground">z </span>
                   <span className={`font-bold ${detailChartData.lastZ >= 0 ? "text-red-400" : "text-emerald-400"}`}>

@@ -113,6 +113,8 @@ import type { Basket } from "@/lib/useBaskets";
 import { isBasketTicker, extractBasketId, basketDisplayName } from "@/lib/basketUtils";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { alignSeries, computeRollingBetaAdjSpread } from "@/lib/pairMath";
+import { useFreshnessAxis, staleSince } from "@/lib/freshness";
+import { maxStaleLag } from "@shared/derivedMetrics";
 
 const LOOKBACK_OPTIONS = [
   { label: "20d", value: 20 },
@@ -3636,6 +3638,15 @@ export default function Pairs() {
     setTickerB(tickerA);
   }, [tickerA, tickerB]);
 
+  // A pair whose last joint print is stale (shared freshness rule, the
+  // stricter of the two legs' windows) has no CURRENT ratio/z/corr — the
+  // stats bar shows "—" and when the data ends instead of old values.
+  const freshAxis = useFreshnessAxis();
+  const pairDataEnds = useMemo(() => {
+    const m = maxStaleLag(metricA) <= maxStaleLag(metricB) ? metricA : metricB;
+    return staleSince(pairsData?.ratio, m, freshAxis);
+  }, [pairsData, metricA, metricB, freshAxis]);
+
   // Stats summary
   const stats = useMemo(() => {
     if (!pairsData) return null;
@@ -3661,6 +3672,15 @@ export default function Pairs() {
     const lastBeta = pairsData.rollingBeta.length > 0 ? pairsData.rollingBeta[pairsData.rollingBeta.length - 1]?.value : undefined;
     const lastR2 = pairsData.rollingR2.length > 0 ? pairsData.rollingR2[pairsData.rollingR2.length - 1]?.value : undefined;
 
+    if (pairDataEnds) {
+      return {
+        lastRatio: undefined, lastLogRatio: undefined, lastZScore: undefined, lastSpreadZ: undefined,
+        lastOlsResidZ: undefined, lastCorr: undefined, lastBeta: undefined, lastR2: undefined, lastPctRank: undefined,
+        ratioMean, ratioStd, ratioMin, ratioMax,
+        dataPoints: ratio.length,
+        cointStats: pairsData.cointStats,
+      };
+    }
     return {
       lastRatio, lastLogRatio, lastZScore, lastSpreadZ, lastOlsResidZ, lastCorr,
       lastBeta, lastR2, lastPctRank,
@@ -3668,7 +3688,7 @@ export default function Pairs() {
       dataPoints: ratio.length,
       cointStats: pairsData.cointStats,
     };
-  }, [pairsData]);
+  }, [pairsData, pairDataEnds]);
 
   // Export CSV
   const exportCSV = useCallback(() => {
@@ -4238,6 +4258,15 @@ export default function Pairs() {
       {/* Stats bar */}
       {stats && (
         <div className="flex items-center gap-4 px-4 py-1.5 border-b border-border/50 bg-card/30 flex-wrap">
+          {pairDataEnds && (
+            <span
+              className="text-[11px] font-mono text-amber-400"
+              title="The pair's last joint data point is too old to count as current — values below are blank; the charts keep the history."
+              data-testid="pairs-stale"
+            >
+              No current data · ends {pairDataEnds}
+            </span>
+          )}
           <StatChip label="Ratio" value={stats.lastRatio?.toFixed(4)} />
           <StatChip label="Log Ratio" value={stats.lastLogRatio?.toFixed(4)} />
           <StatChip

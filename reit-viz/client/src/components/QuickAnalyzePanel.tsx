@@ -26,6 +26,8 @@ import {
 import { applyTransform } from "@/lib/transforms";
 import type { DataTransform } from "@/lib/transforms";
 import type { PlottedSeries, PaneInfo } from "@/pages/Dashboard";
+import { useFreshnessAxis, staleSince } from "@/lib/freshness";
+import { maxStaleLag } from "@shared/derivedMetrics";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -273,12 +275,20 @@ export default function QuickAnalyzePanel({
     [seriesB, tfB, tfWinB],
   );
 
-  const conditional = useMemo<ConditionalStatsResult | null>(() => {
+  // "X is at …" conditions on the latest JOINT point; if that point is stale
+  // (shared freshness rule, stricter of the two series' metrics) there is no
+  // current X — say when the data ends instead of conditioning on old values.
+  const freshAxis = useFreshnessAxis();
+  const { conditional, dataEnds } = useMemo<{ conditional: ConditionalStatsResult | null; dataEnds: string | null }>(() => {
     if (!seriesA || !seriesB || !transformedA.length || !transformedB.length)
-      return null;
+      return { conditional: null, dataEnds: null };
     const aligned = alignSeries(transformedA, transformedB);
-    return aligned.length < 20 ? null : conditionalStats(aligned, bandHalf);
-  }, [seriesA, seriesB, transformedA, transformedB, bandHalf]);
+    const mA = seriesA.metric ?? "", mB = seriesB.metric ?? "";
+    const m = maxStaleLag(mA) <= maxStaleLag(mB) ? mA : mB;
+    const ends = staleSince(aligned.map((pt) => ({ time: pt.time, value: pt.a })), m, freshAxis);
+    if (ends) return { conditional: null, dataEnds: ends };
+    return { conditional: aligned.length < 20 ? null : conditionalStats(aligned, bandHalf), dataEnds: null };
+  }, [seriesA, seriesB, transformedA, transformedB, bandHalf, freshAxis]);
 
   const condHistogram = useMemo<HistogramBin[]>(
     () =>
@@ -476,6 +486,11 @@ export default function QuickAnalyzePanel({
             />
           </div>
 
+          {dataEnds && (
+            <div className="border border-amber-500/30 rounded p-2 text-[10px] text-amber-400" data-testid="quick-analyze-stale">
+              No current data · the two series' last shared point is {dataEnds}, too old to condition on.
+            </div>
+          )}
           {conditional && conditional.y && (
             <div className="border border-border rounded p-2 bg-background space-y-2">
               <div className="text-[10px] text-muted-foreground leading-tight">

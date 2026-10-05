@@ -35,6 +35,7 @@ import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { getInstances, setInstances } from "@/lib/indicatorInstances";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { TrendingUp } from "lucide-react";
+import { useFreshnessAxis, staleSince } from "@/lib/freshness";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -259,7 +260,7 @@ const Z_REF_LINES = [
 // expanding) and indicator picks persisted to localStorage. Lets pages whose
 // pair/derived series need the indicator suite (Oscillators, RS Engine) skip
 // the overlay plumbing entirely.
-export function PairSeriesDetailOverlay({ onBack, heading, subtitle, series, seriesTitle, zWindow = 252, zTitle = "Z-Score (rolling 1Y window)", refLines, storageKey, testid, fmt }: {
+export function PairSeriesDetailOverlay({ onBack, heading, subtitle, series, seriesTitle, zWindow = 252, zTitle = "Z-Score (rolling 1Y window)", refLines, storageKey, testid, fmt, metric = "" }: {
   onBack: () => void;
   heading: string;
   subtitle?: string;
@@ -272,6 +273,8 @@ export function PairSeriesDetailOverlay({ onBack, heading, subtitle, series, ser
   storageKey: string;
   testid: string;
   fmt?: (v: number) => string;
+  /** Metric behind the series — picks the freshness window ("" = daily). */
+  metric?: string;
 }) {
   const [indicators, setIndicators] = useState<Record<string, ActiveIndicators>>(() => {
     try {
@@ -310,7 +313,11 @@ export function PairSeriesDetailOverlay({ onBack, heading, subtitle, series, ser
     return { z, lastZ };
   }, [series, zWindow]);
 
-  const now = series?.length ? series[series.length - 1].value : null;
+  // A stale last point isn't "Now" (shared freshness rule): show when the
+  // data ends instead of an old value and its z.
+  const freshAxis = useFreshnessAxis();
+  const dataEnds = useMemo(() => staleSince(series, metric, freshAxis), [series, metric, freshAxis]);
+  const now = series?.length && !dataEnds ? series[series.length - 1].value : null;
   const fmtVal = fmt ?? ((v: number) => v.toFixed(4));
   return (
     <div className="fixed inset-0 z-[60] bg-background flex flex-col" data-testid={testid}>
@@ -325,13 +332,18 @@ export function PairSeriesDetailOverlay({ onBack, heading, subtitle, series, ser
         <div className="text-sm font-bold font-mono">{heading}</div>
         {subtitle && <span className="text-xs text-muted-foreground">{subtitle}</span>}
         <div className="flex items-center gap-2 ml-auto font-mono text-[10px]">
+          {dataEnds && (
+            <span className="border border-amber-500/30 rounded px-2 py-1 text-amber-400" title="The last data point is too old to count as current; the charts keep the history." data-testid={`${testid}-stale`}>
+              No current data · ends {dataEnds}
+            </span>
+          )}
           {now != null && (
             <span className="border border-border/30 rounded px-2 py-1">
               <span className="text-muted-foreground">Now </span>
               <span className="font-bold">{fmtVal(now)}</span>
             </span>
           )}
-          {zData.lastZ != null && (
+          {zData.lastZ != null && !dataEnds && (
             <span className="border border-border/30 rounded px-2 py-1">
               <span className="text-muted-foreground">z </span>
               <span className={`font-bold ${zData.lastZ >= 0 ? "text-red-400" : "text-emerald-400"}`}>
