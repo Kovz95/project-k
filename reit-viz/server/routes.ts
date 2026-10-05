@@ -20,6 +20,7 @@ import { getAdvBatch } from "./adv";
 import { engleGranger } from "./cointegration";
 import { parseRelMultOpts, parseMaStateOpts, relMultipleZ, maSlopeState } from "./pairsScreenExtras";
 import { registerYieldCorrRoutes } from "./yieldCorr";
+import { derivedPairs, isDerivedSeriesMetric } from "@shared/derivedMetrics";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, withDataWrite } from "./dataWriteLock";
 
 const DATA_DIR = path.join(process.cwd(), "data");
@@ -335,11 +336,11 @@ export async function registerRoutes(server: Server, app: Express) {
       const rawData = readJSON(filePath);
       const dates = getDates();
       
-      if (!rawData[metric]) {
+      const encoded = encodedMetric(rawData, metric);
+      if (!encoded) {
         return res.status(404).json({ error: `Metric ${metric} not found for ${symbol}` });
       }
-      
-      const encoded = rawData[metric] as (number | string)[];
+
       const data: { time: string; value: number }[] = [];
       let idx = 0;
       
@@ -428,7 +429,7 @@ export async function registerRoutes(server: Server, app: Express) {
                 continue;
               }
 
-              const encoded = rawData[metric] as (number | string)[] | undefined;
+              const encoded = encodedMetric(rawData, metric);
               if (!encoded) {
                 tickerValues[metric] = null;
                 continue;
@@ -574,7 +575,7 @@ export async function registerRoutes(server: Server, app: Express) {
         const ticker = file.replace(".json", "");
         try {
           const rawData = readJSON(path.join(tickerDir, file));
-          const encoded = rawData[metric];
+          const encoded = encodedMetric(rawData, metric);
           if (!encoded) continue;
 
           const decoded = decodeMetricToMap(encoded);
@@ -633,7 +634,7 @@ export async function registerRoutes(server: Server, app: Express) {
           try {
             const rawData = readJSON(path.join(tickerDir, file));
             for (const metric of metrics) {
-              const encoded = rawData[metric];
+              const encoded = encodedMetric(rawData, metric);
               if (!encoded) continue;
               const mult = metricDisplayMult(metric);
               const decoded = decodeMetricToMap(encoded);
@@ -904,6 +905,25 @@ export async function registerRoutes(server: Server, app: Express) {
     return map;
   }
 
+  // Stored series, or a derived picker metric (HV nD, Volume alias —
+  // shared/derivedMetrics.ts) re-encoded in the same RLE shape.
+  function encodedMetric(rawData: Record<string, any>, metric: string): (number | string)[] | undefined {
+    if (rawData[metric] || !isDerivedSeriesMetric(metric)) return rawData[metric];
+    const pairs = derivedPairs(metric, (s) => {
+      if (!rawData[s]) return undefined;
+      return [...decodeMetricToMap(rawData[s]).entries()].sort((a, b) => a[0] - b[0]);
+    });
+    if (!pairs) return undefined;
+    const enc: (number | string)[] = [];
+    let next = 0;
+    for (const [idx, v] of pairs) {
+      if (idx > next) enc.push(`~${idx - next}`);
+      enc.push(v);
+      next = idx + 1;
+    }
+    return enc;
+  }
+
   // Helper: get value at a specific date index, or last non-null before it
   function getValueAtDateIdx(metricMap: Map<number, number>, targetIdx: number): number | null {
     // Find the value at exactly targetIdx or the closest before
@@ -1140,8 +1160,8 @@ export async function registerRoutes(server: Server, app: Express) {
         const filePath = path.join(DATA_DIR, "tickers", `${ticker.toUpperCase()}.json`);
         if (!fs.existsSync(filePath)) throw new Error(`Ticker ${ticker} not found`);
         const rawData = readJSON(filePath);
-        if (!rawData[metric]) throw new Error(`Metric ${metric} not found for ${ticker}`);
-        const encoded = rawData[metric] as (number | string)[];
+        const encoded = encodedMetric(rawData, metric);
+        if (!encoded) throw new Error(`Metric ${metric} not found for ${ticker}`);
         const map = new Map<string, number>();
         let idx = 0;
         for (const item of encoded) {
@@ -2338,9 +2358,9 @@ export async function registerRoutes(server: Server, app: Express) {
       const filePath2 = path.join(DATA_DIR, "tickers", `${ticker}.json`);
       if (!fs.existsSync(filePath2)) throw new Error(`Ticker ${ticker} not found`);
       const rawData = readJSON(filePath2);
-      if (!rawData[metric]) throw new Error(`Metric ${metric} not found for ${ticker}`);
+      const encoded = encodedMetric(rawData, metric);
+      if (!encoded) throw new Error(`Metric ${metric} not found for ${ticker}`);
       const dates = getDates();
-      const encoded = rawData[metric] as (number | string)[];
       const data: { time: string; value: number }[] = [];
       let idx = 0;
       for (const item of encoded) {

@@ -9,6 +9,9 @@
 import type { ClassificationField } from "@/lib/reclassificationOverrides";
 import { parseMultipleMetric } from "@/lib/tickerData";
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
+import { derivedPairs, isHVMetric, HV_WINDOWS, METRIC_ALIASES } from "@shared/derivedMetrics";
+
+const DERIVED_SERIES_NAMES = [...Object.keys(HV_WINDOWS), ...Object.keys(METRIC_ALIASES)];
 
 // ---- Types ----
 export interface TickerMeta {
@@ -161,6 +164,25 @@ function lazyRaw(c: CompactTicker): RawTickerData {
       get() {
         let t = memo.get(m);
         if (!t) { t = compactToTuples(c[m]); memo.set(m, t); }
+        return t;
+      },
+      set(this: RawTickerData, val: RawMetricData) {
+        Object.defineProperty(this, m, { value: val, enumerable: true, configurable: true, writable: true });
+      },
+    });
+  }
+  // Derived picker metrics (HV nD, Volume alias — shared/derivedMetrics.ts):
+  // NON-enumerable so key listings and spreads don't build them; any
+  // `raw[metric]` read resolves them like a stored series.
+  for (const m of DERIVED_SERIES_NAMES) {
+    if (m in c) continue;
+    let built = false;
+    let t: RawMetricData | undefined;
+    Object.defineProperty(out, m, {
+      enumerable: false,
+      configurable: true,
+      get() {
+        if (!built) { t = derivedPairs(m, (s) => (s in c ? out[s] : undefined)); built = true; }
         return t;
       },
       set(this: RawTickerData, val: RawMetricData) {
@@ -411,7 +433,8 @@ function isPercentStoredMetric(metric: string): boolean {
   // carries a "%". They get the suffix but must NEVER be ×100-rescaled.
   if (metric.startsWith("Fund: ")) return metric.includes("%");
   return metric.includes("Chg%") || metric.includes("Interest%") || SI_DELTA_METRICS.has(metric)
-    || metric.includes("@Issue vs Cons%"); // guidance-at-issuance gap, already in pp
+    || metric.includes("@Issue vs Cons%") // guidance-at-issuance gap, already in pp
+    || isHVMetric(metric); // realized vol, computed in percent
 }
 
 // Percentages stored as a DECIMAL/fraction (e.g. 0.072 = 7.2%): scaled ×100 for
