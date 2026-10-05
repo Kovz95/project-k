@@ -143,7 +143,15 @@ const COMPUTED_SERIES = {
   "SPREAD_30Y_10Y": { label: "30Y-10Y Spread", category: "Rates", unit: "bps", seriesA: "DGS30", seriesB: "DGS10", op: "subtract" },
 };
 
+// Retired FRED IDs → current equivalents (mirrors routes.ts FRED_SOURCE_OVERRIDES).
+const FRED_SOURCE_OVERRIDES = {
+  LOSA106NA: "SMS06310800000000001",
+  BOST625NA: "SMS25144600000000001",
+  BOST625URN: "LAUMT251446000000003",
+};
+
 function fetchFredCSV(seriesId) {
+  seriesId = FRED_SOURCE_OVERRIDES[seriesId] || seriesId;
   // Uses the official FRED API at api.stlouisfed.org via the custom-cred proxy,
   // which auto-injects the api_key query param. The public fredgraph.csv endpoint
   // is permanently blocked by Akamai from this sandbox and from Vultr.

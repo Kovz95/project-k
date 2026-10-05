@@ -7,6 +7,7 @@ import fs from "fs";
 import path from "path";
 import { derivedSeriesSources, DERIVED_SERIES_NAMES, maxStaleLag } from "@shared/derivedMetrics";
 import { yieldToLoop } from "./dataWriteLock";
+import macroEvents from "./macro-events.json";
 
 /** Mirror of dataService SI_DELTA_DEFS / GUIDANCE_ISSUE_DEFS / FY1 ratio sources. */
 const CLIENT_DERIVED: Record<string, string[]> = {
@@ -26,6 +27,10 @@ export interface SeriesAudit {
   staleSeries: Record<string, { ticker: string; lastDate: string }[]>;
   /** derived picker metrics no loaded ticker can compute */
   derivedMissing: { metric: string; sources: string[] }[];
+  /** Macro event calendar (server/macro-events.json, hand-maintained from
+   *  official schedules): last scheduled date per type; needsUpdate when the
+   *  schedule runs out within 30 days — extend scripts/generate-macro-events.py. */
+  macroCalendar: { type: string; lastScheduled: string; needsUpdate: boolean }[];
   /** vs the previous audit (previous data version) */
   newSinceLast: {
     staleTickers: string[];
@@ -99,6 +104,12 @@ export async function computeSeriesAudit(dataDir: string): Promise<SeriesAudit> 
     };
   }
 
+  const soon = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+  const macroCalendar = Object.entries(macroEvents as Record<string, string[]>).map(([type, ds]) => {
+    const lastScheduled = [...ds].sort().pop() ?? "";
+    return { type, lastScheduled, needsUpdate: lastScheduled < soon };
+  });
+
   const audit: SeriesAudit = {
     generatedAt: new Date().toISOString(),
     lastDate: dates[globalLast] ?? "",
@@ -106,6 +117,7 @@ export async function computeSeriesAudit(dataDir: string): Promise<SeriesAudit> 
     staleTickers,
     staleSeries,
     derivedMissing,
+    macroCalendar,
     newSinceLast,
     previousGeneratedAt: sameData ? prev!.previousGeneratedAt : prev?.generatedAt ?? null,
   };

@@ -14,6 +14,7 @@ interface SeriesAudit {
   staleTickers: { ticker: string; lastDate: string }[];
   staleSeries: Record<string, { ticker: string; lastDate: string }[]>;
   derivedMissing: { metric: string; sources: string[] }[];
+  macroCalendar?: { type: string; lastScheduled: string; needsUpdate: boolean }[];
   newSinceLast: {
     staleTickers: string[];
     staleSeries: { ticker: string; metric: string; lastDate: string }[];
@@ -50,7 +51,8 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
   const staleSeriesRows = audit
     ? Object.entries(audit.staleSeries).sort((a, b) => b[1].length - a[1].length)
     : [];
-  const issues = audit ? audit.staleTickers.length + audit.derivedMissing.length : 0;
+  const calendarDue = audit?.macroCalendar?.filter((c) => c.needsUpdate) ?? [];
+  const issues = audit ? audit.staleTickers.length + audit.derivedMissing.length + calendarDue.length : 0;
 
   return (
     <div className="rounded-md border border-border" data-testid="series-health">
@@ -132,6 +134,16 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                   ))
                 )}
               </div>
+
+              {audit.macroCalendar && (
+                <div data-testid="series-health-calendar">
+                  <div className="font-medium">Macro event calendar</div>
+                  <div className={calendarDue.length ? "text-amber-400" : "text-muted-foreground"}>
+                    {audit.macroCalendar.map((c) => `${c.type} through ${c.lastScheduled}`).join(" · ")}
+                    {calendarDue.length > 0 && " — schedule running out: extend scripts/generate-macro-events.py"}
+                  </div>
+                </div>
+              )}
 
               <details>
                 <summary className="cursor-pointer font-medium">
