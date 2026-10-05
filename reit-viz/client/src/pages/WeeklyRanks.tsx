@@ -940,7 +940,7 @@ export default function WeeklyRanks() {
                       <th className="text-left p-1.5"><SortHeader label="Name" columnKey="name" sort={moversSort} filter={<ColumnFilterButton cf={cfMovers} columnKey="name" rows={moverBase} />} /></th>
                       <th className="text-right p-1.5"><SortHeader label="Last" columnKey="from" sort={moversSort} align="right" filter={<ColumnFilterButton cf={cfMovers} columnKey="from" rows={moverBase} />} /></th>
                       <th className="text-right p-1.5"><SortHeader label="Now" columnKey="to" sort={moversSort} align="right" filter={<ColumnFilterButton cf={cfMovers} columnKey="to" rows={moverBase} />} /></th>
-                      <th className="text-right p-1.5 pr-3"><SortHeader label="Δ" columnKey="delta" sort={moversSort} align="right" title="Default order: biggest |Δ| first; NEW entries sort last on Δ" filter={<ColumnFilterButton cf={cfMovers} columnKey="delta" rows={moverBase} />} /></th>
+                      <th className="text-right p-1.5 pr-3"><SortHeader label="Δ" columnKey="delta" sort={moversSort} align="right" title="Places moved among names ranked both times (adds/drops don't count as moves). Default order: biggest |Δ| first; NEW entries sort last on Δ" filter={<ColumnFilterButton cf={cfMovers} columnKey="delta" rows={moverBase} />} /></th>
                     </tr>
                   </thead>
                   <tbody>

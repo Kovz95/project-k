@@ -384,7 +384,7 @@ export interface RankMover {
   from: number | null;
   /** Rank now (1-based). */
   to: number;
-  /** from − to: positive = moved UP; null for new entries. */
+  /** Places moved among names ranked both times (adds/drops excluded): positive = UP; null for new entries. */
   delta: number | null;
 }
 export interface RankComparison {
@@ -392,7 +392,7 @@ export interface RankComparison {
   movers: RankMover[];
   entered: string[]; // in current, not in prior
   dropped: string[]; // in prior, not in current
-  /** Σ|delta| over names present in both. */
+  /** Σ|delta| over names present in both (re-ranked among themselves). */
   churn: number;
   /** Spearman rank correlation over the common names (re-ranked 1..k in each); null if < 2 common. */
   spearman: number | null;
@@ -403,14 +403,19 @@ export interface RankComparison {
 export function compareRankings(current: string[], prior: string[]): RankComparison {
   const priorRank = new Map<string, number>();
   prior.forEach((t, i) => priorRank.set(t, i + 1));
-  const curRank = new Map<string, number>();
-  current.forEach((t, i) => curRank.set(t, i + 1));
   const curSet = new Set(current);
+  // Moves are measured among the names in BOTH orderings (re-ranked 1..k in
+  // each), so a name entering or leaving the book doesn't count as everyone
+  // below it moving one place. from/to stay the raw ranks for display.
+  const curCommonRank = new Map<string, number>();
+  current.filter((t) => priorRank.has(t)).forEach((t, i) => curCommonRank.set(t, i + 1));
+  const priCommonRank = new Map<string, number>();
+  prior.filter((t) => curSet.has(t)).forEach((t, i) => priCommonRank.set(t, i + 1));
 
   const movers: RankMover[] = current.map((t, i) => {
     const from = priorRank.has(t) ? priorRank.get(t)! : null;
     const to = i + 1;
-    return { ticker: t, from, to, delta: from == null ? null : from - to };
+    return { ticker: t, from, to, delta: from == null ? null : priCommonRank.get(t)! - curCommonRank.get(t)! };
   });
   movers.sort((a, b) => {
     const ad = a.delta == null ? -1 : Math.abs(a.delta);
@@ -419,16 +424,12 @@ export function compareRankings(current: string[], prior: string[]): RankCompari
   });
 
   const common = current.filter((t) => priorRank.has(t));
-  const churn = common.reduce((s, t) => s + Math.abs(priorRank.get(t)! - curRank.get(t)!), 0);
+  const churn = common.reduce((s, t) => s + Math.abs(priCommonRank.get(t)! - curCommonRank.get(t)!), 0);
 
-  // Spearman over the common subset, re-ranked 1..k within each ordering.
+  // Spearman over the common subset (same re-ranked positions as the moves).
   let spearman: number | null = null;
   const k = common.length;
   if (k >= 2) {
-    const curCommonRank = new Map<string, number>();
-    current.filter((t) => priorRank.has(t)).forEach((t, i) => curCommonRank.set(t, i + 1));
-    const priCommonRank = new Map<string, number>();
-    prior.filter((t) => curSet.has(t)).forEach((t, i) => priCommonRank.set(t, i + 1));
     let d2 = 0;
     for (const t of common) { const d = curCommonRank.get(t)! - priCommonRank.get(t)!; d2 += d * d; }
     spearman = 1 - (6 * d2) / (k * (k * k - 1));
