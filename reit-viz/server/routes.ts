@@ -1009,6 +1009,7 @@ export async function registerRoutes(server: Server, app: Express) {
     const metricX = req.query.x as string;
     const metricY = req.query.y as string;
     const metricZ = req.query.z as string | undefined;
+    const colorMetric = req.query.colorMetric as string | undefined;
     const dateParam = req.query.date as string | undefined;
     const avgDays = parseInt(req.query.avgDays as string) || 0;
     if (!metricX || !metricY) {
@@ -1046,8 +1047,9 @@ export async function registerRoutes(server: Server, app: Express) {
         const rawData = readJSON(filePath);
 
         const getValue = (metricName: string): number | null => {
-          if (!rawData[metricName]) return null;
-          const metricMap = decodeMetricToMap(rawData[metricName]);
+          const encoded = encodedMetric(rawData, metricName);
+          if (!encoded) return null;
+          const metricMap = decodeMetricToMap(encoded);
           return avgDays > 1
             ? getAverageOverDays(metricMap, targetIdx, avgDays)
             : getValueAtDateIdx(metricMap, targetIdx);
@@ -1056,6 +1058,8 @@ export async function registerRoutes(server: Server, app: Express) {
         base.x = getValue(metricX);
         base.y = getValue(metricY);
         if (metricZ) base.z = getValue(metricZ);
+        // Scatter "Color: Metric" — the client sends colorMetric and reads colorVal.
+        if (colorMetric) base.colorVal = getValue(colorMetric);
         results.push(base);
       }
 

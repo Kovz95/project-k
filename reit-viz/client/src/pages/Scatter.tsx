@@ -807,7 +807,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
 
   const colorMetricRange = useMemo(() => {
     if (colorMode !== "metric") return null;
-    const vals = transformedPoints.map((p) => p.colorVal).filter((v) => v !== null) as number[];
+    const vals = transformedPoints.map((p) => p.colorVal).filter((v): v is number => v != null && Number.isFinite(v));
     if (vals.length === 0) return null;
     return { min: Math.min(...vals), max: Math.max(...vals) };
   }, [transformedPoints, colorMode]);
