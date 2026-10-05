@@ -14,7 +14,7 @@ import { tvaCompute } from "@/lib/tva";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { formatMetricDisplay, metricDecimals, isPercentMetric } from "@/lib/dataService";
+import { formatMetricDisplay, metricDecimals, isPercentMetric, fixedNoNegZero } from "@/lib/dataService";
 
 // ---------------------------------------------------------------------------
 // Column-filter persist keys. These panels mount on ~10 optimizer pages (and
@@ -1187,6 +1187,13 @@ function formatPct(val: number, decimals = 1): string {
   return Number.isFinite(val) ? `${(val * 100).toFixed(decimals)}%` : "—";
 }
 
+// Forward returns from the backtest kernel (signalUtils.buildSignalProfile)
+// are already PERCENT (4.5 = 4.5%) — unlike win/hit rates, which are
+// fractions and go through formatPct.
+function formatRetPct(val: number, decimals = 1): string {
+  return Number.isFinite(val) ? `${fixedNoNegZero(val, decimals)}%` : "—";
+}
+
 function formatFixed(val: number): string {
   return Number.isFinite(val) ? val.toFixed(2) : "—";
 }
@@ -1417,7 +1424,7 @@ function EquityCurveChart({ result }: EquityCurveChartProps) {
                 fill="rgb(161 161 170)"
                 fontFamily="ui-monospace,monospace"
               >
-                {formatPct(tick, 0)}
+                {formatRetPct(tick, 0)}
               </text>
             </g>
           );
@@ -1476,7 +1483,7 @@ function EquityCurveChart({ result }: EquityCurveChartProps) {
           fontFamily="ui-monospace,monospace"
           fontWeight={600}
         >
-          {`cum ${formatPct(lastReturn, 1)} · n=${curve.length}`}
+          {`cum ${formatRetPct(lastReturn, 1)} · n=${curve.length}`}
         </text>
       </svg>
     </div>
@@ -1551,23 +1558,23 @@ function SignalStatsTable({ rows }: SignalStatsTableProps) {
                   row.avgReturn >= 0 ? "text-emerald-300" : "text-red-300"
                 }`}
               >
-                {formatPct(row.avgReturn)}
+                {formatRetPct(row.avgReturn)}
               </td>
               <td
                 className={`text-right px-2 py-1 font-mono ${
                   row.medianReturn >= 0 ? "text-emerald-300/80" : "text-red-300/80"
                 }`}
               >
-                {formatPct(row.medianReturn)}
+                {formatRetPct(row.medianReturn)}
               </td>
               <td className="text-right px-2 py-1 font-mono text-muted-foreground">
-                {formatPct(row.stdReturn, 1)}
+                {formatRetPct(row.stdReturn, 1)}
               </td>
               <td className="text-right px-2 py-1 font-mono">
                 <TStatBadge value={row.tStat} />
               </td>
               <td className="text-right px-2 py-1 font-mono text-red-300/80">
-                {formatPct(row.avgTrough)}
+                {formatRetPct(row.avgTrough)}
               </td>
             </tr>
           ))}
@@ -1595,8 +1602,7 @@ const SIGNAL_LOG_FILTER_COLUMNS: FilterColumn<SignalDetailRow>[] = [
     type: "num",
     label: `${h.label} %`,
     get: (s) => {
-      const v = s.returns[h.label];
-      return v == null ? null : v * 100;
+      return s.returns[h.label] ?? null; // already percent
     },
   })),
 ];
@@ -1651,7 +1657,7 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
       const cells = [String(sig.num), sig.date, sig.entryPrice.toFixed(4)];
       for (const { label } of HORIZONS as { label: string }[]) {
         const v = sig.returns[label];
-        cells.push(v == null ? "" : (v * 100).toFixed(4));
+        cells.push(v == null ? "" : v.toFixed(4));
       }
       for (const { label } of HORIZONS as { label: string }[]) {
         cells.push(sig.hitTarget[label] ? "1" : "0");
@@ -1781,7 +1787,7 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
                       return (
                         <td key={h.label} className="text-right px-2 py-1">
                           <span className={retClass}>
-                            {(ret >= 0 ? "+" : "") + (ret * 100).toFixed(2) + "%"}
+                            {(ret >= 0 ? "+" : "") + fixedNoNegZero(ret, 2) + "%"}
                           </span>
                           {hit && (
                             <span

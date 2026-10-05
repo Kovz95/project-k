@@ -75,6 +75,7 @@ import {
 import { createSweepPool } from "@/lib/sweepPool";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { fixedNoNegZero } from "@/lib/dataService";
 
 // ── Constants ──
 
@@ -91,7 +92,7 @@ const MOM_SCREEN_COLUMNS: FilterColumn<ScreenRow>[] = [
   { key: "barsSince", type: "num", label: "Bars since", get: (r) => r.barsSince },
   { key: "count", type: "num", label: "Signals", get: (r) => r.count },
   { key: "hit", type: "num", label: "Hit 3M %", get: (r) => x100(r.hit) },
-  { key: "avg", type: "num", label: "Avg 3M %", get: (r) => x100(r.avg) },
+  { key: "avg", type: "num", label: "Avg 3M %", get: (r) => (typeof r.avg === "number" && Number.isFinite(r.avg) ? r.avg : null) }, // kernel avg is already percent
 ];
 
 
@@ -1473,7 +1474,7 @@ export default function MomentumOptimizer() {
                             <td className={`px-2 py-1 text-right ${row.barsSince === 0 ? "text-amber-300 font-bold" : ""}`}>{row.barsSince ?? "—"}</td>
                             <td className="px-2 py-1 text-right">{row.count}</td>
                             <td className={`px-2 py-1 text-right ${row.hit != null ? hitRateColor(row.hit) : ""}`}>{row.hit != null ? pct(row.hit) : "—"}</td>
-                            <td className={`px-2 py-1 text-right ${row.avg != null ? (row.avg >= 0 ? "text-green-400" : "text-red-400") : ""}`}>{row.avg != null ? pctSigned(row.avg) : "—"}</td>
+                            <td className={`px-2 py-1 text-right ${row.avg != null ? (row.avg >= 0 ? "text-green-400" : "text-red-400") : ""}`}>{row.avg != null ? (row.avg >= 0 ? "+" : "") + fixedNoNegZero(row.avg, 1) + "%" : "—"}</td>
                             <td className="px-2 py-1 text-right">
                               <button data-testid={`plot-on-charts-screen-${row.ticker}`} type="button" onClick={() => handlePlotScreenRow(row)} title={PLOT_TITLE} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground">
                                 <LineChart className="w-3 h-3" /> Plot

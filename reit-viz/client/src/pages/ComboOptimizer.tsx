@@ -64,6 +64,7 @@ import {
   type ComboSweepResult,
 } from "@/lib/comboSweep";
 import { createSweepPool } from "@/lib/sweepPool";
+import { fixedNoNegZero } from "@/lib/dataService";
 
 // ─── Cast helpers ────────────────────────────────────────────────────────────
 const buildBasketOhlc = buildBasketOhlcFn as any;
@@ -190,7 +191,7 @@ const SCREEN_FILTER_COLUMNS: FilterColumn<ScreenRow>[] = [
   { key: "barsSince", type: "num", label: "Bars since", get: (r) => r.barsSince },
   { key: "count", type: "num", label: "Signals", get: (r) => r.count },
   { key: "hit", type: "num", label: "Hit %", get: (r) => pct100(r.hit) },
-  { key: "avg", type: "num", label: "Avg %", get: (r) => pct100(r.avg) },
+  { key: "avg", type: "num", label: "Avg %", get: (r) => (r.avg == null || !Number.isFinite(r.avg) ? null : r.avg) }, // kernel avg is already percent
 ];
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -1891,7 +1892,7 @@ export default function ComboOptimizer() {
                             <td className={`px-2 py-1 text-right ${row.barsSince === 0 ? "text-amber-300 font-bold" : ""}`}>{row.barsSince ?? "—"}</td>
                             <td className="px-2 py-1 text-right">{row.count}</td>
                             <td className={`px-2 py-1 text-right ${row.hit != null ? hitRateColor(row.hit) : ""}`}>{row.hit != null ? pct(row.hit) : "—"}</td>
-                            <td className={`px-2 py-1 text-right ${row.avg != null ? (row.avg >= 0 ? "text-green-400" : "text-red-400") : ""}`}>{row.avg != null ? pctSigned(row.avg) : "—"}</td>
+                            <td className={`px-2 py-1 text-right ${row.avg != null ? (row.avg >= 0 ? "text-green-400" : "text-red-400") : ""}`}>{row.avg != null ? (row.avg >= 0 ? "+" : "") + fixedNoNegZero(row.avg, 1) + "%" : "—"}</td>
                             <td className="px-2 py-1 text-right">
                               <button data-testid={`plot-on-charts-screen-${row.ticker}`} type="button" onClick={() => handlePlotScreenRow(row)} title={PLOT_TITLE} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground">
                                 <LineChart className="w-3 h-3" /> Plot
