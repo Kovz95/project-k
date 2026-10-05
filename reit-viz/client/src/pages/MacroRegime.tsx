@@ -480,15 +480,30 @@ interface StatCardProps {
   value: string;
   delta?: number;
   deltaSuffix?: string;
+  /** The regime month this value belongs to (e.g. "Jul 2026"). */
+  asOf?: string;
+  /** Today's (newest available) reading, shown when newer than the regime month. */
+  latest?: { value: string; date: string } | null;
 }
 
-function StatCard({ label, value, delta, deltaSuffix }: StatCardProps) {
+/** "2026-07-01" → "Jul 2026"; with `day`, "Oct 1, 2026". */
+function fmtMonth(iso: string | undefined, day = false): string {
+  if (!iso) return "";
+  const d = new Date(`${iso.slice(0, 10).padEnd(10, "-01").slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString("en-US", day ? { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" } : { month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+function StatCard({ label, value, delta, deltaSuffix, asOf, latest }: StatCardProps) {
   const trend = delta == null || !Number.isFinite(delta) ? "flat" : delta > 0.05 ? "up" : delta < -0.05 ? "down" : "flat";
   const Icon = trend === "up" ? SortAsc : trend === "down" ? SortDesc : Minus;
   const colorClass = trend === "up" ? "text-emerald-400" : trend === "down" ? "text-red-400" : "text-muted-foreground";
   return (
     <div className="rounded-md p-3 border border-border bg-card">
-      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>
+      <div className="flex items-baseline justify-between gap-2">
+        <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>
+        {asOf && <div className="text-[10px] text-muted-foreground/70" data-testid={`readout-asof-${label.toLowerCase().replace(/\s+/g, "-")}`}>as of {asOf}</div>}
+      </div>
       <div className="text-lg font-bold font-mono mt-0.5" data-testid={`readout-${label.toLowerCase().replace(/\s+/g, "-")}`}>
         {value}
       </div>
@@ -497,6 +512,11 @@ function StatCard({ label, value, delta, deltaSuffix }: StatCardProps) {
           <Icon className="w-3 h-3" />
           {(delta >= 0 ? "+" : "") + delta.toFixed(2)}
           {deltaSuffix && <span className="text-muted-foreground ml-0.5">{deltaSuffix}</span>}
+        </div>
+      )}
+      {latest && (
+        <div className="text-[11px] font-mono mt-1 text-muted-foreground" data-testid={`readout-latest-${label.toLowerCase().replace(/\s+/g, "-")}`}>
+          Latest <span className="text-foreground">{latest.value}</span> · {latest.date}
         </div>
       )}
     </div>
@@ -1046,6 +1066,11 @@ export default function MacroRegime() {
   const [granularEpisodes, setGranularEpisodes] = useState<RegimeEpisode[]>([]);
   const [intensityCutoff, setIntensityCutoff] = useState(0);
   const [macroMeta, setMacroMeta] = useState<{ lastOfficialGDPDate?: string; nowcast?: NowcastInfo }>({});
+  // Newest observation of each card's series — the regime is monthly (dated by
+  // the latest growth reading), so the cards' regime-month values can trail
+  // today's by months; show both.
+  type LatestPt = { value: number; date: string } | null;
+  const [latestMacro, setLatestMacro] = useState<{ ust10y: LatestPt; fedFunds: LatestPt; hyOAS: LatestPt; igOAS: LatestPt; cpiYoY: LatestPt }>({ ust10y: null, fedFunds: null, hyOAS: null, igOAS: null, cpiYoY: null });
   const [shading, setShading] = useState<"coarse" | "granular">("granular");
   const [sortColumn, setSortColumn] = useState("GOLDILOCKS:annReturn");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
@@ -1077,6 +1102,22 @@ export default function MacroRegime() {
         setGranularEpisodes(result.granularEpisodes);
         setIntensityCutoff(result.intensityCutoff);
         setMacroMeta({ lastOfficialGDPDate: result.lastOfficialGDPDate, nowcast: result.nowcast });
+        const lastPt = (pts?: { time: string; value: number }[]): LatestPt => {
+          for (let i = (pts?.length ?? 0) - 1; i >= 0; i--) {
+            const pt = pts![i];
+            if (Number.isFinite(pt.value)) return { value: pt.value, date: pt.time.slice(0, 10) };
+          }
+          return null;
+        };
+        const cpiYoYAll = computeYoYMap(new Map((data.CPIAUCSL?.data ?? []).map((pt) => [`${pt.time.slice(0, 7)}-01`, pt.value] as [string, number])));
+        const cpiKey = [...cpiYoYAll.keys()].sort().pop();
+        setLatestMacro({
+          ust10y: lastPt(data.DGS10?.data),
+          fedFunds: lastPt(data.FEDFUNDS?.data),
+          hyOAS: lastPt(data.BAMLH0A0HYM2?.data),
+          igOAS: lastPt(data.BAMLC0A0CM?.data),
+          cpiYoY: cpiKey ? { value: cpiYoYAll.get(cpiKey)!, date: cpiKey } : null,
+        });
       } catch (err) {
         console.error("[MacroRegime] failed to load macro:", err);
       } finally {
@@ -1120,6 +1161,12 @@ export default function MacroRegime() {
   const aggregated = useMemo(() => aggregateByRegime(tickerStats), [tickerStats]);
 
   const lastClassification = classifications[classifications.length - 1];
+  const regimeMonthLabel = lastClassification ? fmtMonth(lastClassification.month) : undefined;
+  // "Latest" only when the newest reading is from a later month than the regime.
+  const latestCard = (pt: LatestPt, daily: boolean) =>
+    pt && lastClassification && pt.date.slice(0, 7) > lastClassification.month.slice(0, 7)
+      ? { value: `${pt.value.toFixed(2)}%`, date: fmtMonth(pt.date, daily) }
+      : null;
   const currentCoarse = lastClassification?.smoothedRegime;
   const currentGranular = lastClassification?.smoothedGranular;
   const coarseMeta = currentCoarse ? COARSE_META[currentCoarse] : null;
@@ -1290,12 +1337,12 @@ export default function MacroRegime() {
                 )}
               </div>
               <div className="col-span-12 lg:col-span-8 grid grid-cols-2 md:grid-cols-3 gap-2">
-                <StatCard label="GDP YoY" value={lastClassification ? `${lastClassification.growthYoY.toFixed(2)}%` : "—"} delta={lastClassification?.growthDelta} deltaSuffix="pp 6m" />
-                <StatCard label="CPI YoY" value={lastClassification ? `${lastClassification.inflationYoY.toFixed(2)}%` : "—"} delta={lastClassification?.inflationDelta} deltaSuffix="pp 6m" />
-                <StatCard label="10Y Treasury" value={lastClassification?.ust10y ? `${lastClassification.ust10y.toFixed(2)}%` : "—"} />
-                <StatCard label="Fed Funds" value={lastClassification?.fedFunds ? `${lastClassification.fedFunds.toFixed(2)}%` : "—"} />
-                <StatCard label="HY OAS" value={lastClassification?.hyOAS ? `${lastClassification.hyOAS.toFixed(2)}%` : "—"} />
-                <StatCard label="IG OAS" value={lastClassification?.igOAS ? `${lastClassification.igOAS.toFixed(2)}%` : "—"} />
+                <StatCard label="GDP YoY" asOf={regimeMonthLabel} value={lastClassification ? `${lastClassification.growthYoY.toFixed(2)}%` : "—"} delta={lastClassification?.growthDelta} deltaSuffix="pp 6m" />
+                <StatCard label="CPI YoY" asOf={regimeMonthLabel} latest={latestCard(latestMacro.cpiYoY, false)} value={lastClassification ? `${lastClassification.inflationYoY.toFixed(2)}%` : "—"} delta={lastClassification?.inflationDelta} deltaSuffix="pp 6m" />
+                <StatCard label="10Y Treasury" asOf={regimeMonthLabel} latest={latestCard(latestMacro.ust10y, true)} value={lastClassification?.ust10y ? `${lastClassification.ust10y.toFixed(2)}%` : "—"} />
+                <StatCard label="Fed Funds" asOf={regimeMonthLabel} latest={latestCard(latestMacro.fedFunds, false)} value={lastClassification?.fedFunds ? `${lastClassification.fedFunds.toFixed(2)}%` : "—"} />
+                <StatCard label="HY OAS" asOf={regimeMonthLabel} latest={latestCard(latestMacro.hyOAS, true)} value={lastClassification?.hyOAS ? `${lastClassification.hyOAS.toFixed(2)}%` : "—"} />
+                <StatCard label="IG OAS" asOf={regimeMonthLabel} latest={latestCard(latestMacro.igOAS, true)} value={lastClassification?.igOAS ? `${lastClassification.igOAS.toFixed(2)}%` : "—"} />
               </div>
             </div>
 
