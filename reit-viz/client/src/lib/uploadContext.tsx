@@ -17,6 +17,38 @@ export interface UploadJob {
   batchResults?: { workbookName: string; tickers: number; status: string }[] | null;
 }
 
+/** Plain-English reason for a failed upload response. nginx/Node error pages
+ *  (408, 413, 502…) are HTML, not JSON, so map the status when there's no
+ *  `error` field to show. */
+function httpUploadError(status: number, body: any, fileName?: string): string {
+  if (body && typeof body.error === "string" && body.error) return body.error;
+  const what = fileName ? `${fileName}: ` : "";
+  switch (status) {
+    case 408: return `${what}the server timed out receiving the file (HTTP 408). A slow connection on a large workbook can hit this — try again on a faster connection.`;
+    case 413: return `${what}the file is larger than the server accepts (500 MB limit, HTTP 413).`;
+    case 499: return `${what}the upload was cut off before the server received the whole file.`;
+    case 502: case 503: case 504:
+      return `${what}the server is unavailable (HTTP ${status}) — it may be restarting after a deploy. Try again in a minute.`;
+    default: return `${what}the server returned HTTP ${status}.`;
+  }
+}
+
+/** Reason for a fetch that threw (no HTTP response at all). */
+function networkUploadError(e: any, fileName?: string): string {
+  const what = fileName ? `${fileName}: ` : "";
+  const msg = String(e?.message || "");
+  if (e?.name === "AbortError") return `${what}the upload timed out.`;
+  if (/Failed to fetch|NetworkError|Load failed|network/i.test(msg)) {
+    return `${what}the connection to the server dropped during the upload (${msg || "network error"}). Check your connection, or whether a deploy restarted the server, and try again.`;
+  }
+  return what + (msg || "unknown error");
+}
+
+/** Read a JSON body without throwing on HTML error pages. */
+async function readJsonSafe(resp: Response): Promise<any> {
+  try { return await resp.json(); } catch { return null; }
+}
+
 export interface UploadedSheet {
   sheetName: string;
   metrics: { name: string; data: { time: string; value: number }[] }[];
@@ -192,12 +224,12 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           method: "POST",
           body: formData,
         });
-        const data = await resp.json();
+        const data = await readJsonSafe(resp);
 
-        if (!resp.ok || !data.ok) {
+        if (!resp.ok || !data?.ok) {
           setActiveJob((prev) =>
             prev
-              ? { ...prev, status: "error", error: data.error || "Upload failed" }
+              ? { ...prev, status: "error", error: httpUploadError(resp.status, data) }
               : null
           );
           return;
@@ -215,7 +247,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       } catch (e: any) {
         setActiveJob((prev) =>
           prev
-            ? { ...prev, status: "error", error: e.message || "Upload failed" }
+            ? { ...prev, status: "error", error: networkUploadError(e) }
             : null
         );
       }
@@ -249,9 +281,9 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ workbookNames: names, mergeMode, batchTotal: files.length }),
         });
-        const createData = await createResp.json();
-        if (!createResp.ok || !createData.ok) {
-          setActiveJob((prev) => prev ? { ...prev, status: "error", error: createData.error || "Failed to create batch job" } : null);
+        const createData = await readJsonSafe(createResp);
+        if (!createResp.ok || !createData?.ok) {
+          setActiveJob((prev) => prev ? { ...prev, status: "error", error: `Couldn't start the upload: ${httpUploadError(createResp.status, createData)}` } : null);
           return;
         }
 
@@ -269,28 +301,23 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           const formData = new FormData();
           formData.append("workbook", files[i]);
 
-          const fileResp = await fetch(`${baseUrl}/api/data/batch-job/${jobId}/file`, {
-            method: "POST",
-            body: formData,
-          });
-
-          let fileData: any;
+          let fileResp: Response;
           try {
-            fileData = await fileResp.json();
-          } catch (_) {
-            setActiveJob((prev) => prev ? {
-              ...prev,
-              status: "error",
-              error: `Failed to upload ${files[i].name} (server returned status ${fileResp.status})`,
-            } : null);
+            fileResp = await fetch(`${baseUrl}/api/data/batch-job/${jobId}/file`, {
+              method: "POST",
+              body: formData,
+            });
+          } catch (e: any) {
+            setActiveJob((prev) => prev ? { ...prev, status: "error", error: networkUploadError(e, files[i].name) } : null);
             return;
           }
 
-          if (!fileResp.ok || !fileData.ok) {
+          const fileData = await readJsonSafe(fileResp);
+          if (!fileResp.ok || !fileData?.ok) {
             setActiveJob((prev) => prev ? {
               ...prev,
               status: "error",
-              error: fileData.error || `Failed to upload ${files[i].name}`,
+              error: httpUploadError(fileResp.status, fileData, files[i].name),
             } : null);
             return;
           }
@@ -301,12 +328,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         setActiveJob((prev) => prev ? { ...prev, status: "parsing" } : null);
         startPolling(jobId);
       } catch (e: any) {
-        const msg = e.name === "AbortError"
-          ? "Upload timed out — try uploading fewer files at once."
-          : e.message?.includes("Failed to fetch") || e.message?.includes("NetworkError")
-            ? "Network error during upload. Check your connection and try again."
-            : e.message || "Batch upload failed";
-        setActiveJob((prev) => prev ? { ...prev, status: "error", error: msg } : null);
+        setActiveJob((prev) => prev ? { ...prev, status: "error", error: networkUploadError(e) } : null);
       }
     },
     [startPolling]

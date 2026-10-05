@@ -53,6 +53,7 @@ import { useUpload } from "@/lib/uploadContext";
 import { useUniverse } from "@/lib/universeContext";
 import { API_BASE } from "@/lib/queryClient";
 import { Loader2, CheckCircle2, AlertCircle, X } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 // ─── Lazy page imports ───────────────────────────────────────────────────────
 
@@ -160,11 +161,24 @@ function UploadStatus() {
   }
 
   if (status === "error") {
+    const reason = (error || "").trim() || "No details from the server.";
+    const firstLine = reason.split("\n")[0];
     return (
-      <div className="flex items-center gap-2 px-3 py-1 rounded bg-red-500/15 text-red-400 text-xs font-medium mr-2 animate-in fade-in">
-        <AlertCircle className="w-3.5 h-3.5" />
-        <span>Upload failed</span>
-        <button onClick={dismissJob} className="ml-1 hover:text-red-200" data-testid="dismiss-upload-error">
+      <div className="flex items-center gap-2 px-3 py-1 rounded bg-red-500/15 text-red-400 text-xs font-medium mr-2 animate-in fade-in min-w-0">
+        <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+        {/* Reason inline (first line, truncated); click for the full message. */}
+        <Popover>
+          <PopoverTrigger asChild>
+            <button className="truncate max-w-[480px] text-left hover:underline" title="Show full error" data-testid="upload-error-reason">
+              Upload failed: {firstLine}
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-[520px] text-xs" data-testid="upload-error-detail">
+            <div className="font-semibold mb-1">Upload failed{workbookName ? ` — ${workbookName}` : ""}</div>
+            <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-muted-foreground max-h-72 overflow-auto select-text">{reason}</pre>
+          </PopoverContent>
+        </Popover>
+        <button onClick={dismissJob} className="ml-1 hover:text-red-200 flex-shrink-0" data-testid="dismiss-upload-error">
           <X className="w-3 h-3" />
         </button>
       </div>
