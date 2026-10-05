@@ -186,8 +186,11 @@ def _readable(key):
 
 
 def bql_ticker(raw):
-    """'WELL US Equity' → 'WELL'; 'VNA GY Equity' → 'VNA-GY'."""
+    """'WELL US Equity' → 'WELL'; 'VNA GY Equity' → 'VNA-GY'; 'BRK/A US Equity'
+    → 'BRK-A' (Yahoo share-class style — a '/' would break the ticker's file
+    path and URLs)."""
     s = re.sub(r"\s+(equity|corp|index|comdty)\s*$", "", str(raw or "").strip(), flags=re.I)
+    s = s.replace("/", "-")
     parts = s.split()
     if not parts:
         return ""
