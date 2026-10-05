@@ -11,7 +11,7 @@ import { registerChatRoute } from "./chatRoute";
 // Bundled into the server build (esbuild inlines JSON) — the deploy ships only
 // dist/, so macro dates must ride inside the bundle, not as a loose file.
 import macroEventsJson from "./macro-events.json";
-import { realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, rleDecode, rleEncode, type RleArray } from "./realign";
+import { realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, dropStrayDuplicates, rleDecode, rleEncode, type RleArray } from "./realign";
 import { ingestFundamentalsWorkbook, wipeFundamentals } from "./fundamentals";
 import { computeRvVerdictBatch } from "./rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
@@ -4033,6 +4033,10 @@ export async function registerRoutes(server: Server, app: Express) {
               const updateMode = mergeOrReplace === "update";
               const dateMerged = new Set<string>();
               const tempTickerDir = path.join(tempDir, "tickers");
+              // Workbook-wide name frequency for the stray-duplicate check below.
+              const nameFreq = new Map<string, number>();
+              for (const t of [...existingTickers, ...result.tickers]) for (const m of t.metrics ?? []) nameFreq.set(m, (nameFreq.get(m) ?? 0) + 1);
+              const strayDropped = new Map<string, Set<string>>();
               for (const t of result.tickers) {
                 await yieldToLoop();
                 const src = path.join(tempTickerDir, `${t.ticker}.json`);
@@ -4040,6 +4044,11 @@ export async function registerRoutes(server: Server, app: Express) {
                 if (!fs.existsSync(src)) continue;
                 if (updateMode && fs.existsSync(dst)) {
                   const merged = mergeTickerDataByDate(readJSON(dst), existingDates, readJSON(src), result.dates, mergedDates);
+                  const dropped = dropStrayDuplicates(merged, nameFreq, existingTickers.length || result.tickers.length, mergedDates.length);
+                  if (dropped.length) {
+                    strayDropped.set(t.ticker, new Set(dropped));
+                    console.log(`[upload] ${t.ticker}: dropped stray duplicate row(s) ${dropped.join(", ")}`);
+                  }
                   fs.writeFileSync(dst, JSON.stringify(merged));
                   dateMerged.add(t.ticker);
                 } else {
@@ -4055,6 +4064,10 @@ export async function registerRoutes(server: Server, app: Express) {
                   const idx = existingTickers.findIndex((et: any) => et.ticker === t.ticker);
                   if (idx >= 0) existingTickers[idx] = mergeTickerMeta(existingTickers[idx], t, updateMode);
                 }
+              }
+              for (const et of existingTickers) {
+                const gone = strayDropped.get(et.ticker);
+                if (gone && Array.isArray(et.metrics)) et.metrics = et.metrics.filter((m: string) => !gone.has(m));
               }
               existingTickers.sort((a: any, b: any) => a.ticker.localeCompare(b.ticker));
 

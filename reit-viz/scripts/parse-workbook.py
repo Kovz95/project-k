@@ -319,6 +319,50 @@ def drop_broken_ps(data, metrics, length, ticker=""):
     return [m for m in metrics if m in data]
 
 
+def drop_stray_duplicates(pending_tickers, tickers_map, canonical_names):
+    """Drop a generically-captured row that is an exact copy of another series
+    on the same ticker AND whose name is rare across the workbook — a stray or
+    mislabeled row (e.g. BNL's "roe 1" duplicating "Return on equity (LTM)").
+    Canonical (METRIC_LABEL_RULES) names are never dropped, and a rare name is
+    only dropped in favour of a twin that is canonical or more widespread, so
+    two legitimately identical vendor rows both survive. Mirrored in
+    server/realign.ts dropStrayDuplicates for merge uploads."""
+    n = max(1, len(pending_tickers))
+    freq = {}
+    for _, _, data in pending_tickers:
+        for name in data:
+            freq[name] = freq.get(name, 0) + 1
+    rare = max(2, int(0.05 * n))
+    def pw_dense(values):
+        out = []
+        for item in values:
+            if isinstance(item, str) and item.startswith("~"):
+                out.extend([None] * int(item[1:]))
+            else:
+                out.append(item)
+        return out
+    def weight(name):
+        return (1 if name in canonical_names else 0, freq.get(name, 0))
+    for ticker, _, data in pending_tickers:
+        groups = {}
+        for name, values in data.items():
+            groups.setdefault(json.dumps(values), []).append(name)
+        for names in groups.values():
+            # Too few points to call it a copy rather than a coincidence.
+            if len(names) < 2 or sum(1 for v in pw_dense(data[names[0]]) if v is not None) < 20:
+                continue
+            keep = max(names, key=weight)
+            for name in names:
+                if name == keep or name in canonical_names or freq.get(name, 0) > rare:
+                    continue
+                if weight(name) >= weight(keep):
+                    continue
+                del data[name]
+                print(f"  {ticker}: dropped stray duplicate row '{name}' (same values as '{keep}')", file=sys.stderr)
+        if ticker in tickers_map:
+            tickers_map[ticker]["metrics"] = [m for m in tickers_map[ticker]["metrics"] if m in data]
+
+
 # ─── Calamine parsing (xlsx/xlsm) — fast Rust-based engine ───
 
 def parse_mktdata_sheet_calamine(rows, ticker):
@@ -874,6 +918,9 @@ def parse_workbook(file_path, output_dir=None):
             wb, sheet_names, sys.modules[__name__], claimed, update_progress,
             pending_tickers, tickers_map, events,
         )
+
+    # Stray duplicate rows (a mislabeled copy of another series) — see helper.
+    drop_stray_duplicates(pending_tickers, tickers_map, {m for m, _ in METRIC_LABEL_RULES})
 
     # Build global date axis as UNION of all tickers' dates (sorted ISO strings sort chronologically)
     date_set = set()

@@ -163,6 +163,46 @@ export async function realignTickerFilesAsync(
  * refreshes those dates without truncating older history. Metrics present on
  * only one side are kept.
  */
+/**
+ * Drop a stray row that's an exact copy of another series on the same ticker
+ * and whose name is rare across the workbook (a mislabeled row, e.g. BNL's
+ * "roe 1" = "Return on equity (LTM)"). A name is only dropped in favour of a
+ * more widespread twin, so two legitimately identical vendor rows survive.
+ * Twin of scripts/parse-workbook.py drop_stray_duplicates — this one runs on
+ * date-merge ("update") uploads, which union old and new metrics.
+ * "Copy" = every point the rare row has equals the twin at the same date —
+ * after a date merge the twin may extend further (the parser already dropped
+ * the stray from the new file, so only the old copy remains).
+ * `freq` = how many tickers carry each metric name; `len` = axis length.
+ * Returns the dropped names.
+ */
+export function dropStrayDuplicates(record: Record<string, RleArray>, freq: Map<string, number>, nTickers: number, len: number): string[] {
+  const rare = Math.max(2, Math.floor(0.05 * Math.max(1, nTickers)));
+  const names = Object.keys(record);
+  const dense = new Map<string, (number | null)[]>();
+  const get = (n: string) => {
+    let d = dense.get(n);
+    if (!d) { d = rleDecode(record[n], len); dense.set(n, d); }
+    return d;
+  };
+  const dropped: string[] = [];
+  for (const a of names) {
+    const fa = freq.get(a) ?? 0;
+    if (fa > rare) continue;
+    const da = get(a);
+    // Too few points to call it a copy rather than a coincidence.
+    if (da.reduce<number>((n, v) => (v != null ? n + 1 : n), 0) < 20) continue;
+    for (const b of names) {
+      if (b === a || !(a in record) || !(b in record) || (freq.get(b) ?? 0) <= fa) continue;
+      const db = get(b);
+      let copy = true;
+      for (let i = 0; i < len; i++) if (da[i] != null && da[i] !== db[i]) { copy = false; break; }
+      if (copy) { delete record[a]; dropped.push(a); break; }
+    }
+  }
+  return dropped;
+}
+
 export function mergeTickerDataByDate(
   existing: Record<string, RleArray>,
   existingDates: string[],
