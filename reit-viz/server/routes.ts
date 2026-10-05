@@ -543,6 +543,7 @@ export async function registerRoutes(server: Server, app: Express) {
       || /%\s*change/i.test(metric)
       || metric === "Bull%"
       || metric === "Bear%"
+      || metric === "Sales LTM YoY%"
       ? 100 : 1;
   }
 

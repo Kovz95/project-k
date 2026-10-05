@@ -9,9 +9,7 @@
 import type { ClassificationField } from "@/lib/reclassificationOverrides";
 import { parseMultipleMetric } from "@/lib/tickerData";
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
-import { derivedPairs, isHVMetric, HV_WINDOWS, METRIC_ALIASES } from "@shared/derivedMetrics";
-
-const DERIVED_SERIES_NAMES = [...Object.keys(HV_WINDOWS), ...Object.keys(METRIC_ALIASES)];
+import { derivedPairs, isHVMetric, DERIVED_SERIES_NAMES } from "@shared/derivedMetrics";
 
 // ---- Types ----
 export interface TickerMeta {
@@ -417,6 +415,7 @@ const DECIMAL_TO_PERCENT_METRICS = new Set([
   "FY1 EPS Growth", "FY2 EPS Growth",
   "FY1 FFO Growth", "FY2 FFO Growth",
   "FY1 AFFO Growth", "FY2 AFFO Growth",
+  "Sales LTM YoY%", // derived (shared/derivedMetrics.ts), stored decimal
   // Yields
   "Dividend Yield",
   "FFO Yield LTM", "FFO Yield FY2", "FFO Yield FY1",

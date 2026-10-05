@@ -84,8 +84,8 @@ const GROWTH_METRICS = [
   { id: "FY1 FFO Growth", label: "FY1 FFO Growth" },
   { id: "FY2 FFO Growth", label: "FY2 FFO Growth" },
   { id: "FY2 AFFO Growth", label: "FY2 AFFO Growth" },
-  { id: "EBITDA Fwd Growth%", label: "EBITDA Fwd Growth (FY1/LTM)" },
-  { id: "EBITDA FY2 Growth%", label: "EBITDA FY2 Growth (FY2/FY1)" },
+  { id: "FY1 EBITDA Growth", label: "FY1 EBITDA Growth" },
+  { id: "FY2 EBITDA Growth", label: "FY2 EBITDA Growth" },
   { id: "Sales LTM YoY%", label: "Sales LTM YoY %" },
 ];
 

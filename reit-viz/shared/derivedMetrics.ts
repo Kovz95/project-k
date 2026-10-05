@@ -19,13 +19,49 @@ export const METRIC_ALIASES: Record<string, string> = {
   "Volume": "Volume (shares)",
 };
 
+/** num ÷ den − 1 (growth) or num ÷ den (ratio), den forward-filled onto num's
+ *  dates; skipped where den ≤ 0. DECIMAL, like the stored growth/payout rows. */
+export const RATIO_METRICS: Record<string, { num: string; den: string; minus1: boolean }> = {
+  "Dividend / AFFO payout": { num: "Dividend", den: "AFFO FY1", minus1: false },
+};
+
+/** Trailing change of a stored series vs ~1 year (252 trading days) earlier, DECIMAL. */
+export const YOY_METRICS: Record<string, string> = {
+  "Sales LTM YoY%": "Sales LTM",
+};
+
 export function isHVMetric(metric: string): boolean {
   return metric in HV_WINDOWS;
 }
 
 /** True when `metric` is resolved by derivedPairs() rather than stored. */
 export function isDerivedSeriesMetric(metric: string): boolean {
-  return metric in HV_WINDOWS || metric in METRIC_ALIASES;
+  return metric in HV_WINDOWS || metric in METRIC_ALIASES || metric in RATIO_METRICS || metric in YOY_METRICS;
+}
+
+export const DERIVED_SERIES_NAMES = [
+  ...Object.keys(HV_WINDOWS), ...Object.keys(METRIC_ALIASES),
+  ...Object.keys(RATIO_METRICS), ...Object.keys(YOY_METRICS),
+];
+
+function ratioPairs(num: [number, number][], den: [number, number][], minus1: boolean): [number, number][] {
+  const out: [number, number][] = [];
+  let j = 0, d: number | null = null;
+  for (const [idx, n] of num) {
+    while (j < den.length && den[j][0] <= idx) d = den[j++][1];
+    if (d !== null && d > 0 && Number.isFinite(n)) out.push([idx, minus1 ? n / d - 1 : n / d]);
+  }
+  return out;
+}
+
+function yoyPairs(series: [number, number][], lag = 252): [number, number][] {
+  const out: [number, number][] = [];
+  let j = 0, past: number | null = null;
+  for (const [idx, v] of series) {
+    while (j < series.length && series[j][0] <= idx - lag) past = series[j++][1];
+    if (past !== null && past > 0 && Number.isFinite(v)) out.push([idx, v / past - 1]);
+  }
+  return out;
 }
 
 /**
@@ -76,6 +112,20 @@ export function derivedPairs(
     if (!closes?.length) return undefined;
     const hv = computeHVPairs(closes, window);
     return hv.length ? hv : undefined;
+  }
+  const ratio = RATIO_METRICS[metric];
+  if (ratio) {
+    const num = get(ratio.num), den = get(ratio.den);
+    if (!num?.length || !den?.length) return undefined;
+    const r = ratioPairs(num, den, ratio.minus1);
+    return r.length ? r : undefined;
+  }
+  const yoySrc = YOY_METRICS[metric];
+  if (yoySrc) {
+    const s = get(yoySrc);
+    if (!s?.length) return undefined;
+    const r = yoyPairs(s);
+    return r.length ? r : undefined;
   }
   return undefined;
 }

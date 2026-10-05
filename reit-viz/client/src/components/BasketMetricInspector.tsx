@@ -158,7 +158,7 @@ const METRIC_OPTIONS_BASE = [
   "FY1 AFFO Growth",
   "FY2 AFFO Growth",
   "FY2 EBITDA Growth",
-  "FY2 Sales Growth",
+  "Sales growth (FY2)",
   "1M Price Chg%",
   "3M Price Chg%",
   "6M Price Chg%",

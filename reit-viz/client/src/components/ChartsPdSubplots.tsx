@@ -37,7 +37,7 @@ import { categorizeMetric } from "@/lib/metricCategories";
 
 // ── Constants (jqe / Mqe / MT / K2 / nR / colors / thresholds) ───────────────
 // Curated base entries — kept verbatim (incl. computed-series ids like
-// "EBITDA Fwd Growth%" that aren't raw data metrics). The component unions these
+// "Sales LTM YoY%" that are derived, not stored). The component unions these
 // with any Valuation/Growth metrics present in the loaded data (see below).
 const VAL_METRICS_BASE = [
   { id: "P/FFO FY2", label: "P/FFO FY2" },
@@ -64,8 +64,8 @@ const GROWTH_METRICS_BASE = [
   { id: "FY1 FFO Growth", label: "FY1 FFO Growth" },
   { id: "FY2 FFO Growth", label: "FY2 FFO Growth" },
   { id: "FY2 AFFO Growth", label: "FY2 AFFO Growth" },
-  { id: "EBITDA Fwd Growth%", label: "EBITDA Fwd Growth (FY1/LTM)" },
-  { id: "EBITDA FY2 Growth%", label: "EBITDA FY2 Growth (FY2/FY1)" },
+  { id: "FY1 EBITDA Growth", label: "FY1 EBITDA Growth" },
+  { id: "FY2 EBITDA Growth", label: "FY2 EBITDA Growth" },
   { id: "Sales LTM YoY%", label: "Sales LTM YoY %" },
 ];
 

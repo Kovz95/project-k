@@ -2325,7 +2325,7 @@ export default function Screener() {
                       <SelectItem value="FY2 AFFO Growth">FY2 AFFO Growth</SelectItem>
                       <SelectItem value="FY1 EPS Growth">FY1 EPS Growth</SelectItem>
                       <SelectItem value="FY2 EPS Growth">FY2 EPS Growth</SelectItem>
-                      <SelectItem value="EBITDA FY2 Growth%">EBITDA FY2 Growth</SelectItem>
+                      <SelectItem value="FY2 EBITDA Growth">FY2 EBITDA Growth</SelectItem>
                       <SelectItem value="Sales LTM YoY%">Sales LTM YoY%</SelectItem>
                     </SelectContent>
                   </Select>
