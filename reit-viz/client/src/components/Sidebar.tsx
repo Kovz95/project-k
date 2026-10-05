@@ -10,6 +10,7 @@ import { IndicatorChipsRow } from "@/components/IndicatorChips";
 import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
 
 import { getMetricSeries, computeFormula, getSeriesCoverage, getDates } from "@/lib/dataService";
+import { isFreshAt } from "@shared/derivedMetrics";
 import { fetchCloseSeries } from "@/lib/fetchCloseSeries";
 import {
   alignSeries,
@@ -562,7 +563,7 @@ export default function Sidebar({
 
   // Per-ticker availability (docs/series-availability-plan.md): Pick Series
   // offers only metrics the selected ticker has data for. A series whose last
-  // point trails the ticker's OWN last close by more than STALE_DAYS is stale
+  // point trails the ticker's OWN last close by more than maxStaleLag (shared) is stale
   // and hidden behind a toggle (event series — guidance, quarterly
   // fundamentals — print rarely, so they get a longer window). Baskets keep
   // the universe list (their metrics aggregate across members).
@@ -596,8 +597,7 @@ export default function Sidebar({
   const isStaleSeries = useCallback((m: string): boolean => {
     const idx = coverage?.get(m);
     if (idx === undefined || closeLastIdx === undefined) return false;
-    const maxLag = /guidance|@Issue|^Fund: /i.test(m) ? 378 : 63;
-    return closeLastIdx - idx > maxLag;
+    return !isFreshAt(m, idx, closeLastIdx);
   }, [coverage, closeLastIdx]);
 
   const { seriesMetricCategories, staleSeriesCount } = useMemo(() => {

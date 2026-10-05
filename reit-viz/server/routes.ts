@@ -14,13 +14,14 @@ import macroEventsJson from "./macro-events.json";
 import { realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, rleDecode, rleEncode, type RleArray } from "./realign";
 import { ingestFundamentalsWorkbook, wipeFundamentals } from "./fundamentals";
 import { computeRvVerdictBatch } from "./rvVerdict";
+import { computeSeriesAudit } from "./seriesAudit";
 import { fetchYahooPrices, clearCache } from "./yahooPrices";
 import { fetchYahooIntraday } from "./intradayPrices";
 import { getAdvBatch } from "./adv";
 import { engleGranger } from "./cointegration";
 import { parseRelMultOpts, parseMaStateOpts, relMultipleZ, maSlopeState } from "./pairsScreenExtras";
 import { registerYieldCorrRoutes } from "./yieldCorr";
-import { derivedPairs, isDerivedSeriesMetric } from "@shared/derivedMetrics";
+import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, withDataWrite } from "./dataWriteLock";
 
 const DATA_DIR = path.join(process.cwd(), "data");
@@ -411,7 +412,7 @@ export async function registerRoutes(server: Server, app: Express) {
                 const siMap = decodeMetricToMap(siEncoded);
                 // Find value at dateIdx and at dateIdx - lookback
                 const lookback = SI_DELTA_DEFS[metric];
-                const currentVal = getValueAtDateIdx(siMap, dateIdx);
+                const currentVal = getValueAtDateIdx(siMap, dateIdx, "Short Interest%");
                 // For the past value, walk backward through the sorted indices
                 const sortedIdxs = [...siMap.keys()].sort((a, b) => a - b);
                 // Find the value lookback trading days ago (counting actual data points)
@@ -451,18 +452,20 @@ export async function registerRoutes(server: Server, app: Express) {
                 // Single value at or before dateIdx — RLE scan keeping last seen value
                 let idx = 0;
                 let lastValue: number | null = null;
+                let lastIdx = -1;
                 for (const item of encoded) {
                   if (typeof item === "string" && item.startsWith("~")) {
                     const skip = parseInt(item.slice(1));
                     if (idx + skip > dateIdx) break; // past our target, lastValue holds answer
                     idx += skip;
                   } else {
-                    if (idx <= dateIdx) lastValue = item as number;
+                    if (idx <= dateIdx && typeof item === "number" && Number.isFinite(item)) { lastValue = item; lastIdx = idx; }
                     if (idx >= dateIdx) break; // found exact or past target
                     idx++;
                   }
                 }
-                tickerValues[metric] = lastValue;
+                // Stale (last print older than the metric's freshness window) → null.
+                tickerValues[metric] = lastValue !== null && isFreshAt(metric, lastIdx, dateIdx) ? lastValue : null;
               }
             }
 
@@ -590,6 +593,8 @@ export async function registerRoutes(server: Server, app: Express) {
           pairs.sort((a, b) => a[0] - b[0]);
           const lastN = pairs.slice(-trailingDays);
           if (lastN.length === 0) continue;
+          // Series that stopped updating has no CURRENT value (shared freshness rule).
+          if (!isFreshAt(metric, lastN[lastN.length - 1][0], allDates.length - 1)) continue;
 
           result[ticker] = {
             current: lastN[lastN.length - 1][1] * mult,
@@ -630,6 +635,7 @@ export async function registerRoutes(server: Server, app: Express) {
         // Result shape: { metricName: { ticker: { current, values } } }
         const result: Record<string, Record<string, { current: number | null; values: number[] }>> = {};
         for (const m of metrics) result[m] = {};
+        const lastGlobalIdx = getDates().length - 1;
 
         for (const file of files) {
           await yieldToLoop();
@@ -648,6 +654,7 @@ export async function registerRoutes(server: Server, app: Express) {
               pairs.sort((a, b) => a[0] - b[0]);
               const lastN = pairs.slice(-trailingDays);
               if (lastN.length === 0) continue;
+              if (!isFreshAt(metric, lastN[lastN.length - 1][0], lastGlobalIdx)) continue;
               result[metric][ticker] = {
                 current: lastN[lastN.length - 1][1] * mult,
                 values: lastN.map(p => p[1] * mult),
@@ -911,6 +918,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // Stored series, or a derived picker metric (HV nD, Volume alias —
   // shared/derivedMetrics.ts) re-encoded in the same RLE shape.
   function encodedMetric(rawData: Record<string, any>, metric: string): (number | string)[] | undefined {
+    metric = RENAMED_METRICS[metric] ?? metric; // saved layouts using a retired name
     if (rawData[metric] || !isDerivedSeriesMetric(metric)) return rawData[metric];
     const pairs = derivedPairs(metric, (s) => {
       if (!rawData[s]) return undefined;
@@ -928,21 +936,27 @@ export async function registerRoutes(server: Server, app: Express) {
   }
 
   // Helper: get value at a specific date index, or last non-null before it
-  function getValueAtDateIdx(metricMap: Map<number, number>, targetIdx: number): number | null {
+  // With `metric`, a value older than its freshness window (shared
+  // maxStaleLag) is stale → null, so as-of lookups never pass a years-old
+  // print off as current.
+  function getValueAtDateIdx(metricMap: Map<number, number>, targetIdx: number, metric?: string): number | null {
     // Find the value at exactly targetIdx or the closest before
     if (metricMap.has(targetIdx)) return metricMap.get(targetIdx)!;
     let best: number | null = null;
+    let bestIdx = -1;
     for (const [idx, val] of metricMap.entries()) {
-      if (idx <= targetIdx) best = val;
+      if (idx <= targetIdx && idx > bestIdx) { best = val; bestIdx = idx; }
     }
+    if (best !== null && metric && !isFreshAt(metric, bestIdx, targetIdx)) return null;
     return best;
   }
 
   // Helper: get average of last N trading days ending at targetIdx
-  function getAverageOverDays(metricMap: Map<number, number>, targetIdx: number, avgDays: number): number | null {
-    // Collect up to avgDays values ending at or before targetIdx
+  function getAverageOverDays(metricMap: Map<number, number>, targetIdx: number, avgDays: number, metric?: string): number | null {
+    // Collect up to avgDays values ending at or before targetIdx (fresh only when metric given)
+    const oldest = metric ? targetIdx - maxStaleLag(metric) : -Infinity;
     const entries = Array.from(metricMap.entries())
-      .filter(([idx]) => idx <= targetIdx)
+      .filter(([idx]) => idx <= targetIdx && idx >= oldest)
       .sort((a, b) => b[0] - a[0])
       .slice(0, avgDays);
     if (entries.length === 0) return null;
@@ -988,12 +1002,13 @@ export async function registerRoutes(server: Server, app: Express) {
         const filePath = path.join(DATA_DIR, "tickers", `${t.ticker}.json`);
         if (!fs.existsSync(filePath)) { results.push(base); continue; }
         const rawData = readJSON(filePath);
-        if (!rawData[metric]) { results.push(base); continue; }
+        const encodedM = encodedMetric(rawData, metric);
+        if (!encodedM) { results.push(base); continue; }
 
-        const metricMap = decodeMetricToMap(rawData[metric]);
+        const metricMap = decodeMetricToMap(encodedM);
         base.value = avgDays > 1
-          ? getAverageOverDays(metricMap, targetIdx, avgDays)
-          : getValueAtDateIdx(metricMap, targetIdx);
+          ? getAverageOverDays(metricMap, targetIdx, avgDays, metric)
+          : getValueAtDateIdx(metricMap, targetIdx, metric);
         results.push(base);
       }
 
@@ -1051,8 +1066,8 @@ export async function registerRoutes(server: Server, app: Express) {
           if (!encoded) return null;
           const metricMap = decodeMetricToMap(encoded);
           return avgDays > 1
-            ? getAverageOverDays(metricMap, targetIdx, avgDays)
-            : getValueAtDateIdx(metricMap, targetIdx);
+            ? getAverageOverDays(metricMap, targetIdx, avgDays, metricName)
+            : getValueAtDateIdx(metricMap, targetIdx, metricName);
         };
 
         base.x = getValue(metricX);
@@ -5140,6 +5155,16 @@ export async function registerRoutes(server: Server, app: Express) {
   });
 
   // ── Cap rate metadata ──
+  // Series health audit (server/seriesAudit.ts): stale tickers, stale series,
+  // derived metrics without sources, and what became stale with the latest
+  // upload. Cached on the data signature → re-runs after every data change.
+  app.get("/api/series-audit", cachedScanRoute("/api/series-audit", async (_req, res) => {
+    try {
+      res.json(await computeSeriesAudit(DATA_DIR));
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message ?? "series audit failed" });
+    }
+  }));
   app.get("/api/data/caprate-meta", (req, res) => {
     const capMetaFile = path.join(DATA_DIR, "caprate-meta.json");
     if (!fs.existsSync(capMetaFile)) {

@@ -6,7 +6,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
-import { getMetricSeries, TimeValue } from "@/lib/dataService";
+import { getMetricSeries, getDates, TimeValue } from "@/lib/dataService";
+import { isFreshTime } from "@/lib/freshness";
 import { X, Plus, ChevronLeft, ExternalLink } from "lucide-react";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { PairDetailCharts } from "@/pages/PairRatios";
@@ -197,7 +198,7 @@ function GapSection({ title, hint, stats, missing, posIsBad, digits, legA, legB,
       {stats == null ? (
         <div className="text-xs text-muted-foreground/60">
           — {missing.length > 0
-            ? `no data for ${missing.join(", ")} (workbook tickers only)`
+            ? `no current data for ${missing.join(", ")} (workbook tickers only)`
             : "no overlapping history"}
         </div>
       ) : (
@@ -260,18 +261,23 @@ function PairCard({ pair, onRemove, onOpenDetail }: { pair: Pair; onRemove: () =
         safe(b, "Hold Ratings"),
         safe(b, "Sell Ratings"),
       ]);
+      // A leg whose series stopped printing has no CURRENT reading (shared
+      // freshness rule) — it counts as missing rather than feeding a stale gap.
+      const axis = await getDates().catch(() => [] as string[]);
+      const noCurrent = (s: TimeValue[], metric: string) =>
+        s.length === 0 || !isFreshTime(metric, s[s.length - 1].time, axis);
       const siAf = finiteOnly(siA);
       const siBf = finiteOnly(siB);
       const siMissing: string[] = [];
-      if (siAf.length === 0) siMissing.push(a);
-      if (siBf.length === 0) siMissing.push(b);
+      if (noCurrent(siAf, "Short Interest%")) siMissing.push(a);
+      if (noCurrent(siBf, "Short Interest%")) siMissing.push(b);
       const si = siMissing.length === 0 ? gapStats(joinGap(siAf, siBf), siAf, siBf) : null;
 
       const buyPctA = buyPctSeries(buyA, holdA, sellA);
       const buyPctB = buyPctSeries(buyB, holdB, sellB);
       const buyMissing: string[] = [];
-      if (buyPctA.length === 0) buyMissing.push(a);
-      if (buyPctB.length === 0) buyMissing.push(b);
+      if (noCurrent(buyPctA, "Buy Ratings")) buyMissing.push(a);
+      if (noCurrent(buyPctB, "Buy Ratings")) buyMissing.push(b);
       const buy = buyMissing.length === 0
         ? gapStats(joinGap(buyPctA, buyPctB), buyPctA, buyPctB)
         : null;

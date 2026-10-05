@@ -12,6 +12,7 @@ import { applyClassFilters } from "@/lib/classificationFilters";
 import { ClassificationFilters } from "@/lib/classificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { getTickers, getDates, getMetricSeries } from "@/lib/dataService";
+import { isFreshTime } from "@/lib/freshness";
 import { getLatestMetricForAllTickers, formatMetricDisplay, metricDecimals } from "@/lib/dataService";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -238,7 +239,7 @@ export default function ShortInterest() {
     queryFn: async ({ signal }) => {
       if (!siTickers) return {};
       const result: Record<string, { spark: number[]; pctile3Y: number | null; z3Y: number | null }> = {};
-      await getDates();
+      const axis = await getDates();
       for (let i = 0; i < (siTickers as any[]).length; i += 20) {
         // ~15 chunks x 20 series: without this, navigating away lets the loop
         // keep flooding the browser's per-host connection pool, and the next
@@ -260,7 +261,10 @@ export default function ShortInterest() {
               const all = series.map((p: any) => p.value).filter((v: any) => Number.isFinite(v)) as number[];
               const win = all.slice(Math.max(0, all.length - 756));
               let pctile3Y: number | null = null, z3Y: number | null = null;
-              if (win.length >= 60) {
+              // Stale SI (stopped reporting) has no current reading to rank —
+              // shared freshness rule; the sparkline keeps its history.
+              const fresh = isFreshTime("Short Interest%", series[series.length - 1].time, axis);
+              if (win.length >= 60 && fresh) {
                 const cur = win[win.length - 1];
                 // Midrank percentile: SI is step-held between exchange reports,
                 // so ties are pervasive — counting equals fully would read a

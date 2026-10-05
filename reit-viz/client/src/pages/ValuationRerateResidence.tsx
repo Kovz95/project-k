@@ -9,7 +9,8 @@ import { useState, useMemo, useCallback, Fragment } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { getMetricSeries, formatMetricDisplay } from "@/lib/dataService";
+import { getMetricSeries, formatMetricDisplay, getDates } from "@/lib/dataService";
+import { isFreshTime } from "@/lib/freshness";
 import { useUniverse } from "@/lib/universeContext";
 import { usePersistedState } from "@/lib/persistedState";
 import { useGeoFilter } from "@/lib/useGeoFilter";
@@ -295,7 +296,13 @@ export default function ValuationRerateResidence() {
     series: { time: string; value: number }[],
     close: { time: string; value: number }[],
     metric: RerateMetric,
+    axis: string[],
+    freshKey: string = metric.key,
   ): Cell | null => {
+    // Stopped printing → no "Now" (shared freshness rule); the name drops out
+    // rather than ranking a years-old level as current.
+    const last = series[series.length - 1];
+    if (last && !isFreshTime(freshKey, last.time, axis)) return null;
     const vals = series.map((p) => p.value);
     // Match the residence basis: expanding judges vs ALL history, trailing vs
     // the window — so Rich% and the re-rate stats share one reference frame.
@@ -348,6 +355,7 @@ export default function ValuationRerateResidence() {
     queryKey: ["vrr-single", metricsSig, basis, lookbackDays, pctMove, levelMode, indMaType, indMaPeriod, indBasis, tickerKey],
     queryFn: async () => {
       const out: MultiRow[] = [];
+      const axis = await getDates().catch(() => [] as string[]);
       const batchSize = 12;
       for (let b = 0; b < tickers.length; b += batchSize) {
         const batch = tickers.slice(b, b + batchSize);
@@ -357,7 +365,7 @@ export default function ValuationRerateResidence() {
           for (const mk of metricKeys) {
             const m = getRerateMetric(mk);
             const series = await getMetricSeries(t.ticker, mk).catch(() => []);
-            const cell = computeCell(t, series, close, m);
+            const cell = computeCell(t, series, close, m, axis);
             if (cell) byMetric[mk] = cell;
           }
           return Object.keys(byMetric).length ? { meta: t, byMetric } : null;
@@ -399,6 +407,7 @@ export default function ValuationRerateResidence() {
         }));
       }
       const out: MultiRow[] = [];
+      const axis = await getDates().catch(() => [] as string[]);
       const pairs = unorderedPairs(pairLegs);
       for (let i = 0; i < pairs.length; i++) {
         const [A, B] = pairs[i];
@@ -411,7 +420,7 @@ export default function ValuationRerateResidence() {
           legA: A.ticker, legB: B.ticker,
         };
         // Forward returns are the ratio's own (pass ratio as the "close").
-        const cell = computeCell(meta, ratio, ratio, PAIR_RATIO_METRIC);
+        const cell = computeCell(meta, ratio, ratio, PAIR_RATIO_METRIC, axis, seriesKey);
         if (cell) out.push({ meta, byMetric: { [PAIR_RATIO_METRIC.key]: cell } });
         if (i % 200 === 199) await new Promise((r) => setTimeout(r));
       }
@@ -428,6 +437,7 @@ export default function ValuationRerateResidence() {
     queryKey: ["vrr-custom-pairs", metricsSig, basis, lookbackDays, pctMove, levelMode, indMaType, indMaPeriod, indBasis, customPairsSig, tickerKey],
     queryFn: async () => {
       const out: MultiRow[] = [];
+      const axis = await getDates().catch(() => [] as string[]);
       for (const pairKey of customPairs) {
         const [a, b] = pairKey.split("/");
         const [closeA, closeB] = await Promise.all([
@@ -455,7 +465,7 @@ export default function ValuationRerateResidence() {
           if (mulRatio.length < 30) continue;
           // Same orientation as the underlying metric: for direct multiples a
           // LOW ratio = A cheap vs B; for yields the reading inverts with it.
-          const cell = computeCell(meta, mulRatio, priceRatio, m);
+          const cell = computeCell(meta, mulRatio, priceRatio, m, axis);
           if (cell) byMetric[mk] = cell;
         }
         if (Object.keys(byMetric).length) out.push({ meta, byMetric });

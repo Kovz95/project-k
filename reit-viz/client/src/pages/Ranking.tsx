@@ -219,6 +219,12 @@ type ClassLevelKey = typeof CLASS_LEVELS[number]["key"];
 // In "pairs" mode the ranked entities are A/B pairs; the composite scorer runs
 // over this fixed vocabulary of ratio-derived metrics instead of fundamentals.
 const PAIR_METRICS: string[] = ["Ratio Z", "Mom 3M", "Mom 6M", "Ratio %ile"];
+
+// Column-filter key → metric for the raw "Value" columns (the only ones in a
+// metric's display units; z / pctile columns are unitless). Lets saved filters
+// be rescaled when a metric's display units change (lib/unitMigrations).
+const rankFilterMetricOf = (key: string): string | null =>
+  key.startsWith("sub:val::") ? key.slice("sub:val::".length) : null;
 // Default composite signs for the pair metrics, per the Weights contract (− = "lower
 // z is better"): a cheap A-vs-B has a LOW ratio z / %ile, and rising ratio momentum
 // is good. Applied as defaults rather than seeded on click so a restored workspace
@@ -759,7 +765,7 @@ export default function Ranking() {
     }
     return cols;
   }, [rankMode, metrics, colVis, showRevisions, showAttribution]);
-  const cf = useColumnFilters(rankFilterColumns, { persistKey: "ranking" });
+  const cf = useColumnFilters(rankFilterColumns, { persistKey: "ranking", metricOf: rankFilterMetricOf });
 
   const serializeRanking = useCallback(() => ({
     rankMode,

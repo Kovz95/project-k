@@ -3,7 +3,7 @@
 // two small presentational components, shared by pages/Attribution.tsx and
 // components/AttributionCompare.tsx.
 import type { AlignedData, BasisPeriod } from "@/lib/attribution";
-import { fixedNoNegZero } from "@/lib/dataService";
+import { fixedNoNegZero, formatMetricValue, metricDecimals } from "@/lib/dataService";
 
 export type AttrFreq = "daily" | "weekly" | "monthly";
 
@@ -47,7 +47,11 @@ export function multipleContext(view: AlignedData | null, startIdx: number, freq
     since: view.dates[n - look], years: look / barsPerYear(freq),
   };
 }
-export const fmtX = (v: number) => `${v.toFixed(1)}x`;
+/** A multiple-context value (now / avg / at-start / min / max) in its metric's
+ *  Data-tab format — same as AttributionCompare (2dp, no "x" suffix). */
+export const fmtX = (c: MultipleContext, v: number) => formatMetricValue(v, c.name) || "—";
+/** σ of the multiple: the metric's decimals, no unit suffix. */
+export const fmtSd = (c: MultipleContext) => (Number.isFinite(c.sd) ? fixedNoNegZero(c.sd, metricDecimals(c.name)) : "—");
 export const ordinal = (n: number) => { const r = Math.round(n); const s = r % 100 >= 11 && r % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][r % 10] ?? "th"; return `${r}${s}`; };
 export function richCheap(z: number): { label: string; cls: string } {
   if (z >= 2) return { label: "very rich", cls: "text-rose-400" };
@@ -77,13 +81,13 @@ export function MultipleRangeBar({ c, width = 150 }: { c: MultipleContext; width
 /** Compact "where does the multiple sit" block (Single header, run columns). */
 export function ValuationStrip({ c, compact = false, testId }: { c: MultipleContext; compact?: boolean; testId?: string }) {
   const rc = richCheap(c.z);
-  const title = `${c.name} now ${fmtX(c.now)} vs ${lookbackLabel(c)} average ${fmtX(c.mean)} (σ ${c.sd.toFixed(2)}x, range ${fmtX(c.min)}–${fmtX(c.max)}). z ${c.z >= 0 ? "+" : ""}${fixedNoNegZero(c.z, 2)}, ${ordinal(c.pct)} percentile. Window start ${fmtX(c.atStart)}.`;
+  const title = `${c.name} now ${fmtX(c, c.now)} vs ${lookbackLabel(c)} average ${fmtX(c, c.mean)} (σ ${fmtSd(c)}, range ${fmtX(c, c.min)}–${fmtX(c, c.max)}). z ${c.z >= 0 ? "+" : ""}${fixedNoNegZero(c.z, 2)}, ${ordinal(c.pct)} percentile. Window start ${fmtX(c, c.atStart)}.`;
   if (compact) {
     return (
       <div className="flex items-center gap-2 text-[10px] flex-wrap" title={title} data-testid={testId}>
         <span className="text-muted-foreground">{c.name}</span>
-        <span className="font-bold text-foreground">{fmtX(c.now)}</span>
-        <span className="text-muted-foreground">vs {lookbackLabel(c)} avg {fmtX(c.mean)}</span>
+        <span className="font-bold text-foreground">{fmtX(c, c.now)}</span>
+        <span className="text-muted-foreground">vs {lookbackLabel(c)} avg {fmtX(c, c.mean)}</span>
         <MultipleRangeBar c={c} width={90} />
         <span className={rc.cls}>{ordinal(c.pct)} pct · {rc.label}</span>
       </div>
@@ -93,11 +97,11 @@ export function ValuationStrip({ c, compact = false, testId }: { c: MultipleCont
     <div title={title} data-testid={testId}>
       <div className="text-[9px] uppercase tracking-wide text-muted-foreground">{c.name} vs {lookbackLabel(c)}</div>
       <div className="flex items-baseline gap-2">
-        <span className="text-sm font-bold">{fmtX(c.now)}</span>
+        <span className="text-sm font-bold">{fmtX(c, c.now)}</span>
         <span className={`text-[10px] ${rc.cls}`}>{rc.label}</span>
       </div>
       <MultipleRangeBar c={c} />
-      <div className="text-[9px] text-muted-foreground">avg {fmtX(c.mean)} · z {c.z >= 0 ? "+" : ""}{fixedNoNegZero(c.z, 1)} · {ordinal(c.pct)} pct · window {fmtX(c.atStart)} → {fmtX(c.now)}</div>
+      <div className="text-[9px] text-muted-foreground">avg {fmtX(c, c.mean)} · z {c.z >= 0 ? "+" : ""}{fixedNoNegZero(c.z, 1)} · {ordinal(c.pct)} pct · window {fmtX(c, c.atStart)} → {fmtX(c, c.now)}</div>
     </div>
   );
 }

@@ -12,7 +12,8 @@ import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
 import { isKiosk } from "@/lib/kiosk";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { onWall, postWall } from "@/lib/wallChannel";
-import { formatMetricDisplay, type TimeValue } from "@/lib/dataService";
+import { formatMetricDisplay, getDates, type TimeValue } from "@/lib/dataService";
+import { isFreshTime } from "@/lib/freshness";
 
 const LOOKBACKS: { key: string; label: string; bars: number }[] = [
   { key: "3m", label: "3M", bars: 63 },
@@ -85,6 +86,9 @@ export default function WallOverview() {
   // ── data ──
   const [series, setSeries] = useState<Record<string, TimeValue[] | null>>({});
   const [dataKey, setDataKey] = useState(0);
+  // Global date axis for the freshness check on each thumb's header value.
+  const [axis, setAxis] = useState<string[]>([]);
+  useEffect(() => { getDates().then(setAxis).catch(() => {}); }, []);
   useEffect(() => {
     let alive = true;
     setSeries({});
@@ -211,6 +215,7 @@ export default function WallOverview() {
             page={pageOf.get(tk)}
             metricBadge={(() => { const e = effectiveTileTemplate(wall, tk); return e.overridden ? e.metrics[0] : null; })()}
             tileMetric={effectiveTileTemplate(wall, tk).metrics[0] ?? metric}
+            axis={axis}
             hl={hl === tk}
             onHover={hoverTicker}
             onFocusPage={focusPage}
@@ -221,14 +226,17 @@ export default function WallOverview() {
   );
 }
 
-function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric, hl, onHover, onFocusPage }: {
-  tk: string; name: string; series: TimeValue[] | null | undefined; loading: boolean; bars: number; page: number | undefined; metricBadge: string | null; tileMetric: string; hl: boolean;
+function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric, axis, hl, onHover, onFocusPage }: {
+  tk: string; name: string; series: TimeValue[] | null | undefined; loading: boolean; bars: number; page: number | undefined; metricBadge: string | null; tileMetric: string; axis: string[]; hl: boolean;
   onHover: (tk: string | null) => void; onFocusPage: (p: number) => void;
 }) {
   const spark = useMemo(() => (series ? buildSpark(series, bars) : null), [series, bars]);
   // Data-tab formatting; loadWallSeries returns display units (×multiplier).
   const fmt = (v: number | undefined) => formatMetricDisplay(v, tileMetric);
-  const chg = spark && spark.first ? spark.last / spark.first - 1 : null;
+  // A series that stopped printing has no current value/change (shared
+  // freshness rule) — the sparkline still draws its history.
+  const stale = !!series?.length && !isFreshTime(tileMetric, series[series.length - 1].time, axis);
+  const chg = !stale && spark && spark.first ? spark.last / spark.first - 1 : null;
   const tone = chg == null ? "text-muted-foreground" : chg >= 0 ? "text-emerald-400" : "text-rose-400";
   const stroke = chg == null ? "#94a3b8" : chg >= 0 ? "#34d399" : "#fb7185";
   return (
@@ -245,7 +253,7 @@ function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric,
         <span className="font-semibold shrink-0">{tk}</span>
         {metricBadge && <span className="px-1 rounded bg-amber-500/15 text-amber-300 shrink-0" title="Overrides the wall's metric" data-testid={`wall-thumb-metric-${tk}`}>{metricBadge}</span>}
         <span className="text-muted-foreground truncate min-w-0">{name}</span>
-        <span className="ml-auto font-mono text-foreground/80">{fmt(spark?.last)}</span>
+        <span className="ml-auto font-mono text-foreground/80" title={stale ? `Stale — last print ${series![series!.length - 1].time}` : undefined}>{stale ? "—" : fmt(spark?.last)}</span>
         {chg != null && <span className={`font-mono ${tone}`}>{chg >= 0 ? "+" : ""}{(chg * 100).toFixed(1)}%</span>}
         {page != null && (
           <button

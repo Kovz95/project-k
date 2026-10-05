@@ -16,7 +16,8 @@
 // per-ticker data fetch via dataService's ticker cache, and memoize per
 // session at module level.
 import { useEffect, useMemo, useState } from "react";
-import { getMetricSeries } from "@/lib/dataService";
+import { getMetricSeries, getDates } from "@/lib/dataService";
+import { isFreshTime } from "@/lib/freshness";
 import { inferRerateMetric, percentileRank } from "@/lib/valuationRerate";
 
 export interface ValStatus {
@@ -43,9 +44,13 @@ const siCache = new Map<string, SiStatus | null>();
 const inFlight = new Set<string>();
 
 async function computeVal(ticker: string): Promise<ValStatus | null> {
+  const axis = await getDates().catch(() => [] as string[]);
   for (const mk of VAL_METRIC_CANDIDATES) {
     try {
       const series = await getMetricSeries(ticker, mk);
+      // Stopped printing → no current multiple on this basis (shared freshness rule).
+      const lastPt = series[series.length - 1];
+      if (!lastPt || !isFreshTime(mk, lastPt.time, axis)) continue;
       const vals = series.map((p) => p.value).filter((v) => Number.isFinite(v) && v > 0);
       if (vals.length < VAL_MIN_OBS) continue;
       const latest = vals[vals.length - 1];
@@ -65,6 +70,8 @@ async function computeSi(ticker: string): Promise<SiStatus | null> {
     const vals = pts.map((p) => p.value);
     const latest = vals[vals.length - 1];
     const lastDate = pts[pts.length - 1].time;
+    // SI that stopped reporting has no current reading (shared freshness rule).
+    if (!isFreshTime("Short Interest%", lastDate, await getDates().catch(() => [] as string[]))) return null;
     const cutoff = new Date(new Date(lastDate + "T00:00:00Z").getTime() - 92 * 86400000).toISOString().slice(0, 10);
     let base: number | null = null;
     for (let i = pts.length - 1; i >= 0; i--) {

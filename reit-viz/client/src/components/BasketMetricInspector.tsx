@@ -26,7 +26,8 @@ import DateInput from "@/components/DateInput";
 import { Button } from "@/components/ui/button";
 import { fetchMetricSeries } from "@/lib/fetchMetricSeries";
 import { computeBasketWeights } from "@/lib/basketWeights";
-import { getTickers, getTickersCacheSync, formatMetricValue, metricMultiplier } from "@/lib/dataService";
+import { getTickers, getTickersCacheSync, formatMetricValue, metricMultiplier, getDates } from "@/lib/dataService";
+import { isFreshTime } from "@/lib/freshness";
 import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -350,6 +351,9 @@ export function BasketMetricInspector({
         }
 
         // Resolve each constituent's metric value as of the snapshot date.
+        // A print older than the metric's freshness window (shared rule) is
+        // stale → NaN (excluded from the aggregate); asOf still shows its date.
+        const axis = await getDates().catch(() => [] as string[]);
         const valueByTicker: Record<string, { value: number; asOf: string | null }> =
           {};
         for (const [ticker, series] of metricSeriesEntries) {
@@ -362,7 +366,8 @@ export function BasketMetricInspector({
               !(effectiveDate && series[i].time > effectiveDate) &&
               Number.isFinite(series[i].value)
             ) {
-              resolved = { value: series[i].value, asOf: series[i].time };
+              const fresh = isFreshTime(metric, series[i].time, axis, effectiveDate ?? undefined);
+              resolved = { value: fresh ? series[i].value : NaN, asOf: series[i].time };
               break;
             }
           }

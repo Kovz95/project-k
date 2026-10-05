@@ -5,7 +5,8 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { PagePresets } from "@/components/PagePresets";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { fetchMetricSeries } from "@/lib/fetchMetricSeries";
-import { metricMultiplier, formatMetricDisplay } from "@/lib/dataService";
+import { metricMultiplier, formatMetricDisplay, getDates } from "@/lib/dataService";
+import { isFreshTime } from "@/lib/freshness";
 import { CLASSIFICATION_KEYS } from "@/lib/classificationKeys";
 import { Loader2 } from "lucide-react";
 import { useUniverseDefaults } from "@/lib/universeDefaults";
@@ -1089,12 +1090,17 @@ export default function Distributions() {
     const years = WINDOW_YEARS[windowKey];
     const computed: DistResult[] = [];
     const missed: string[] = [];
+    const axis = await getDates().catch(() => [] as string[]);
     for (let i = 0; i < tickers.length; i++) {
       if (runIdRef.current !== runId) return;
       const ticker = tickers[i];
       setProgress({ done: i, total: tickers.length, current: ticker });
       try {
         const series = await fetchMetricSeries(ticker, selectedMetric);
+        // A series that stopped printing has no CURRENT value (shared
+        // freshness rule) — skip it rather than rank a years-old print.
+        const last = series[series.length - 1];
+        if (!last || !isFreshTime(selectedMetric, last.time, axis)) { missed.push(ticker); continue; }
         const sliced = sliceByYears(series, years);
         // fetchMetricSeries returns RAW values — scale decimal-stored percent
         // metrics once so yields/growth read 5.0 (percent) not 0.050.

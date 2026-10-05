@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTickers, getMetricSeries, formatMetricDisplay, getCustomFundamentalMetrics, getTradingDates, getTickersCacheSync } from "@/lib/dataService";
+import { isFreshTime } from "@/lib/freshness";
 import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
 import type { TickerMeta } from "@/lib/dataService";
 import {
@@ -220,6 +221,58 @@ interface ScreenerCondition {
   lookbackPresetDays?: number;        // for preset mode (e.g. 252 = 1Y)
   lookbackStartDate?: string;         // ISO date string for custom mode
   lookbackEndDate?: string;           // ISO date string for custom mode
+  // Display-units version the thresholds were entered in (see
+  // migrateConditionUnits). Absent = saved before units v2.
+  unitsV?: number;
+}
+
+// ─────────────────────────────────────────────
+// Saved-condition units migration
+// ─────────────────────────────────────────────
+// Units v2 (2026-10-05): "FCF/P…" and "Guidance vs consensus - …" display as
+// percent (×100: 0.042 → 4.2%) instead of raw decimals, so getMetricSeries now
+// returns them ×100. A numeric threshold saved before that was entered in the
+// old decimal units and must be ×100'd once. The stamp lives on each condition
+// (server presets store a bare condition array, so there is no state-level
+// slot), which makes the migration idempotent on every load path: workspace
+// restore, PagePresets templates (both via restore) and server presets.
+const CONDITION_UNITS_VERSION = 2;
+const isUnitsV2RescaledMetric = (m?: string) =>
+  !!m && (/^FCF\/P\b/.test(m) || m.startsWith("Guidance vs consensus - "));
+
+// Indicators whose output is a price LEVEL in the source metric's own units —
+// formatted with the metric's formatter (decimals + "%" for percent metrics).
+const LEVEL_INDICATORS = new Set<IndicatorType>(["SMA", "EMA", "HMA", "BB Upper", "BB Basis", "BB Lower"]);
+// Indicators linear in the source's scale (levels plus differences: MACD, ATR).
+// Rescaling the source rescales their output; RSI / ROC / Stoch don't change.
+const SCALE_LINEAR_INDICATORS = new Set<IndicatorType>([...LEVEL_INDICATORS, "MACD Line", "MACD Signal", "MACD Hist", "ATR"]);
+
+/** True when the condition's LEFT value moved ×100 with units v2 (a plain
+ *  single-metric source in the rescaled family, raw or via a scale-linear
+ *  indicator). */
+function leftRescaledInV2(c: any): boolean {
+  if ((c?.sourceType ?? "metric") !== "metric" || !isUnitsV2RescaledMetric(c?.leftMetric)) return false;
+  return !c.leftIndicator || SCALE_LINEAR_INDICATORS.has(c.leftIndicator.type);
+}
+
+/** Migrate saved conditions to the current units once (idempotent via the
+ *  per-condition unitsV stamp). Returns the stamped conditions plus the ids
+ *  whose left values were rescaled (to fix saved result values with them). */
+function migrateConditionUnits(conds: any[]): { conditions: any[]; rescaledIds: Set<string> } {
+  const rescaledIds = new Set<string>();
+  const conditions = conds.map((c) => {
+    if (!c || typeof c !== "object" || (c.unitsV ?? 1) >= CONDITION_UNITS_VERSION) return c;
+    const next = { ...c, unitsV: CONDITION_UNITS_VERSION };
+    if (leftRescaledInV2(c)) {
+      if (c.id) rescaledIds.add(c.id);
+      if (c.rightType === "value" && typeof c.rightValue === "number" && Number.isFinite(c.rightValue)) {
+        // Round off float noise (0.042 * 100 = 4.2000000000000002).
+        next.rightValue = Math.round(c.rightValue * 100 * 1e8) / 1e8;
+      }
+    }
+    return next;
+  });
+  return { conditions, rescaledIds };
 }
 
 interface RvVerdict {
@@ -252,6 +305,7 @@ function newCondition(): ScreenerCondition {
     rightType: "value",
     rightValue: 15,
     lookbackDays: 252,
+    unitsV: CONDITION_UNITS_VERSION,
   };
 }
 
@@ -504,22 +558,36 @@ async function evaluateCondition(
   const leftSeries = applyIndicator(leftRaw as DataPoint[], cond.leftIndicator);
   if (leftSeries.length === 0) return { leftVal: null, pass: false, matchDate: null };
 
+  // Freshness: a series whose last print trails the global date axis by more
+  // than the metric's stale window has NO current value — "—" and no match,
+  // not a years-old number (lib/freshness, same rule as the server). Pair /
+  // correlation sources must be current on both legs.
+  const dates = await getTradingDates().catch(() => [] as string[]);
+  const srcType = cond.sourceType ?? "metric";
+  const leftLastTime = String(leftSeries[leftSeries.length - 1].time);
+  const leftFresh = isFreshTime(cond.leftMetric, leftLastTime, dates)
+    && (srcType === "metric" || isFreshTime(cond.sourceMetric2 ?? "close", leftLastTime, dates));
+  const latestLeft: number | null = leftFresh ? leftSeries[leftSeries.length - 1].value : null;
+
   const isCross = cond.operator === "crosses_above" || cond.operator === "crosses_below";
   const mode = cond.lookbackMode ?? "now";
 
   // ── Resolve right side series (if needed) ──
   let rightSeries: DataPoint[] | null = null;
+  let rightFresh = true;
   if (cond.rightType === "metric") {
     const rightMetric = cond.rightMetric ?? DEFAULT_METRIC;
     const rightRaw = await getMetricSeries(symbol, rightMetric);
-    if (rightRaw.length === 0) return { leftVal: leftSeries[leftSeries.length - 1].value, pass: false, matchDate: null };
+    if (rightRaw.length === 0) return { leftVal: latestLeft, pass: false, matchDate: null };
     rightSeries = applyIndicator(rightRaw as DataPoint[], cond.rightIndicator);
-    if (rightSeries.length === 0) return { leftVal: leftSeries[leftSeries.length - 1].value, pass: false, matchDate: null };
+    if (rightSeries.length === 0) return { leftVal: latestLeft, pass: false, matchDate: null };
+    rightFresh = isFreshTime(rightMetric, String(rightSeries[rightSeries.length - 1].time), dates);
   }
 
   // ── "Now" mode — evaluate latest point only (original behavior) ──
   if (mode === "now") {
-    const leftLast = leftSeries[leftSeries.length - 1].value;
+    if (latestLeft === null || !rightFresh) return { leftVal: latestLeft, pass: false, matchDate: null };
+    const leftLast = latestLeft;
     const leftPrev = isCross && leftSeries.length >= 2 ? leftSeries[leftSeries.length - 2].value : null;
     let rightLast: number | null = null;
     let rightPrev: number | null = null;
@@ -551,7 +619,6 @@ async function evaluateCondition(
   if (!range) return { leftVal: null, pass: false, matchDate: null };
 
   const { startIdx, endIdx } = range;
-  const latestLeft = leftSeries[leftSeries.length - 1].value;
 
   // Build a date→index map for right series alignment
   let rightMap: Map<string, number> | null = null;
@@ -659,11 +726,13 @@ function conditionLabel(cond: ScreenerCondition): string {
 // Format value for display
 // ─────────────────────────────────────────────
 // Left values come from getMetricSeries (already in display units). A plain
-// metric source uses the shared metric formatter; an indicator / correlation /
-// derived value isn't in the metric's units, so it gets a generic number.
+// metric source — raw or through a LEVEL indicator (MA / Bollinger band, still
+// in the metric's units) — uses the shared metric formatter; oscillators,
+// differences and correlation / derived values aren't in the metric's units,
+// so they get a generic number (never the metric's "%" suffix).
 function fmtValue(val: number | null | undefined, cond: ScreenerCondition): string {
   if (val === null || val === undefined || isNaN(val)) return "—";
-  if ((cond.sourceType ?? "metric") === "metric" && !cond.leftIndicator) {
+  if ((cond.sourceType ?? "metric") === "metric" && (!cond.leftIndicator || LEVEL_INDICATORS.has(cond.leftIndicator.type))) {
     return formatMetricDisplay(val, cond.leftMetric) || "—";
   }
   return val.toFixed(Math.abs(val) < 10 ? 2 : 1);
@@ -1461,7 +1530,9 @@ export default function Screener() {
     try {
       const parsed = JSON.parse(preset.conditions);
       if (!Array.isArray(parsed)) return;
-      const withIds = parsed.map((c: any) => ({ ...c, id: Math.random().toString(36).slice(2) }));
+      // Server presets keep their original JSON; migrating on every load is
+      // safe because each load starts from that unstamped copy.
+      const withIds = migrateConditionUnits(parsed).conditions.map((c: any) => ({ ...c, id: Math.random().toString(36).slice(2) }));
       setConditions(withIds);
       setResults([]);
       setHasRun(false);
@@ -1588,8 +1659,17 @@ export default function Screener() {
 
   const restore = useCallback((saved: any) => {
     if (!saved) return;
-    const restoredConditions = Array.isArray(saved.conditions) ? saved.conditions : [];
+    // Units migration (workspace state + PagePresets templates both land here).
+    const { conditions: restoredConditions, rescaledIds } =
+      migrateConditionUnits(Array.isArray(saved.conditions) ? saved.conditions : []);
     if (restoredConditions.length > 0) setConditions(restoredConditions);
+    // Saved result values of a migrated condition were in the old units too.
+    const rescaleValues = (r: any) => {
+      if (rescaledIds.size === 0 || !r?.values) return r;
+      const values = { ...r.values };
+      for (const id of rescaledIds) if (typeof values[id] === "number") values[id] = values[id] * 100;
+      return { ...r, values };
+    };
 
     // Remap result values/matchDates if condition IDs in results don't match
     // restored condition IDs (can happen after code updates or preset loads)
@@ -1611,9 +1691,9 @@ export default function Screener() {
         }
         return { ...r, values: newValues, matchDates: newMatchDates };
       });
-      setResults(remapped);
+      setResults(remapped.map(rescaleValues));
     } else if (Array.isArray(saved.results)) {
-      setResults(saved.results);
+      setResults(saved.results.map(rescaleValues));
     }
 
     if (typeof saved.hasRun === "boolean") setHasRun(saved.hasRun);
@@ -1789,6 +1869,7 @@ export default function Screener() {
     const newConds = tpl.conditions.map((c) => ({
       ...c,
       id: Math.random().toString(36).slice(2),
+      unitsV: CONDITION_UNITS_VERSION, // built-in templates are in current units
     })) as ScreenerCondition[];
     setConditions(newConds);
     setResults([]);

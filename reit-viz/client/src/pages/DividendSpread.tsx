@@ -19,6 +19,7 @@ import { fetchGlobalDatesList } from "@/lib/fetchGlobalDatesList";
 import { fetchStaticSeries } from "@/lib/macroStatic";
 import { getDividendYieldMultiplier } from "@/lib/getDividendYieldMultiplier";
 import { fetchTickerData } from "@/lib/fetchTickerData";
+import { isFreshAt } from "@shared/derivedMetrics";
 import { filterTickers } from "@/lib/classFilters";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -141,11 +142,18 @@ async function loadSpreadData(treasuryId: string, lookback: number): Promise<Spr
           }
           if (spreadSeries.length === 0) return row;
           const sliced = (lookback >= spreadSeries.length ? spreadSeries : spreadSeries.slice(-lookback)).map(s => s.value);
+          const lastEntry = divYieldSeries[divYieldSeries.length - 1];
+          // A yield that stopped printing has no CURRENT spread (shared freshness
+          // rule): keep the history for the chart, leave the current columns "—".
+          if (!isFreshAt("Dividend Yield", lastEntry[0], datesList.length - 1)) {
+            row.spreadSeries = spreadSeries;
+            row.sparkValues = sliced.slice(-200);
+            return row;
+          }
           const { mean, std } = computeStats(sliced);
           const current = spreadSeries[spreadSeries.length - 1].value;
           const zScore = std > 0 ? (current - mean) / std : null;
           const histPctile = computeHistPctile(sliced, current);
-          const lastEntry = divYieldSeries[divYieldSeries.length - 1];
           const divYieldScaled = lastEntry[1] * multiplier;
           let treasuryRate: number | null = null;
           for (let c = lastEntry[0]; c >= Math.max(0, lastEntry[0] - 10); c--) {
@@ -194,6 +202,7 @@ async function loadPairSpreadData(tickerA: string, tickerB: string, lookback: nu
   const spreadSeries: { time: string; value: number }[] = [];
   let lastA: number | null = null;
   let lastB: number | null = null;
+  let lastIdx = -1;
   for (const [idx, val] of seriesA) {
     if (idx >= datesList.length) continue;
     if (!Number.isFinite(val)) continue;
@@ -202,14 +211,19 @@ async function loadPairSpreadData(tickerA: string, tickerB: string, lookback: nu
     const va = val * multiplier;
     lastA = va;
     lastB = vb;
+    lastIdx = idx;
     spreadSeries.push({ time: datesList[idx], value: +(va - vb).toFixed(4) });
   }
   if (spreadSeries.length === 0) return null;
   const sliced = (lookback >= spreadSeries.length ? spreadSeries : spreadSeries.slice(-lookback)).map(s => s.value);
   const { mean, std } = computeStats(sliced);
-  const current = spreadSeries[spreadSeries.length - 1].value;
-  const zScore = std > 0 ? (current - mean) / std : null;
-  const histPctile = computeHistPctile(sliced, current);
+  // Joined spread that stopped printing has no current reading (shared
+  // freshness rule) — the history still charts, the "now" fields read "—".
+  const fresh = isFreshAt("Dividend Yield", lastIdx, datesList.length - 1);
+  if (!fresh) { lastA = null; lastB = null; }
+  const current = fresh ? spreadSeries[spreadSeries.length - 1].value : null;
+  const zScore = current != null && std > 0 ? (current - mean) / std : null;
+  const histPctile = current != null ? computeHistPctile(sliced, current) : null;
   return {
     ticker: `${tickerA} − ${tickerB}`,
     name: "Dividend yield differential",
@@ -413,12 +427,12 @@ function SpreadDetail({ row, treasuryLabel, spreadLabel, onBack, lookback, indic
         <div className="flex items-center gap-3 text-[11px] font-mono">
           <span>
             Current:{" "}
-            <span className={zScoreClass(row.zScore)}>{row.spread?.toFixed(2)}%</span>
+            <span className={zScoreClass(row.zScore)}>{row.spread != null ? `${row.spread.toFixed(2)}%` : "—"}</span>
           </span>
           <span className="text-muted-foreground">Mean: {row.mean?.toFixed(2)}%</span>
           <span className="text-muted-foreground">σ: {row.std?.toFixed(2)}%</span>
-          <span className={zScoreClass(row.zScore)}>Z: {row.zScore?.toFixed(2)}</span>
-          <span className={pctileClass(row.histPctile)}>Pctile: {row.histPctile?.toFixed(0)}%</span>
+          <span className={zScoreClass(row.zScore)}>Z: {row.zScore?.toFixed(2) ?? "—"}</span>
+          <span className={pctileClass(row.histPctile)}>Pctile: {row.histPctile != null ? `${row.histPctile.toFixed(0)}%` : "—"}</span>
         </div>
         <GridProminenceToggle />
       </div>

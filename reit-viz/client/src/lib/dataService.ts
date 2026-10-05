@@ -9,7 +9,7 @@
 import type { ClassificationField } from "@/lib/reclassificationOverrides";
 import { parseMultipleMetric } from "@/lib/tickerData";
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
-import { derivedPairs, derivedSeriesSources, isHVMetric, DERIVED_SERIES_NAMES } from "@shared/derivedMetrics";
+import { derivedPairs, derivedSeriesSources, isHVMetric, DERIVED_SERIES_NAMES, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 
 // ---- Types ----
 export interface TickerMeta {
@@ -884,20 +884,24 @@ function toIndexMap(pairs: RawMetricData): Map<number, number> {
   return map;
 }
 
-/** Get value at a specific date index (or last non-null before it) */
-function getValueAtDateIdx(metricMap: Map<number, number>, targetIdx: number): number | null {
+/** Get value at a specific date index (or last non-null before it). A value
+ *  older than the metric's freshness window (shared maxStaleLag) is stale →
+ *  null, so as-of lookups never pass a years-old print off as current. */
+function getValueAtDateIdx(metricMap: Map<number, number>, targetIdx: number, metric: string): number | null {
   if (metricMap.has(targetIdx)) return metricMap.get(targetIdx)!;
   let best: number | null = null;
+  let bestIdx = -1;
   for (const [idx, val] of metricMap.entries()) {
-    if (idx <= targetIdx) best = val;
+    if (idx <= targetIdx && idx > bestIdx) { best = val; bestIdx = idx; }
   }
-  return best;
+  return best !== null && isFreshAt(metric, bestIdx, targetIdx) ? best : null;
 }
 
-/** Get average of last N trading days ending at targetIdx */
-function getAverageOverDays(metricMap: Map<number, number>, targetIdx: number, avgDays: number): number | null {
+/** Get average of last N trading days ending at targetIdx (fresh values only) */
+function getAverageOverDays(metricMap: Map<number, number>, targetIdx: number, avgDays: number, metric: string): number | null {
+  const oldest = targetIdx - maxStaleLag(metric);
   const entries = Array.from(metricMap.entries())
-    .filter(([idx]) => idx <= targetIdx)
+    .filter(([idx]) => idx <= targetIdx && idx >= oldest)
     .sort((a, b) => b[0] - a[0])
     .slice(0, avgDays);
   if (entries.length === 0) return null;
@@ -1094,8 +1098,8 @@ export async function getMetricForAllTickers(
           if (!rawData[metric]) return base;
           const metricMap = toIndexMap(rawData[metric]);
           const raw = (avgDays && avgDays > 1)
-            ? getAverageOverDays(metricMap, targetIdx, avgDays)
-            : getValueAtDateIdx(metricMap, targetIdx);
+            ? getAverageOverDays(metricMap, targetIdx, avgDays, metric)
+            : getValueAtDateIdx(metricMap, targetIdx, metric);
           base.value = raw !== null ? raw * mult : null;
         } catch { /* skip */ }
         return base;
@@ -1244,8 +1248,8 @@ export async function getScatterData(
             if (!rawData[metricName]) return null;
             const metricMap = toIndexMap(rawData[metricName]);
             const raw = (avgDays && avgDays > 1)
-              ? getAverageOverDays(metricMap, targetIdx, avgDays)
-              : getValueAtDateIdx(metricMap, targetIdx);
+              ? getAverageOverDays(metricMap, targetIdx, avgDays, metricName)
+              : getValueAtDateIdx(metricMap, targetIdx, metricName);
             return raw !== null ? raw * metricMultiplier(metricName) : null;
           };
           base.x = getValue(metricX);
@@ -1761,8 +1765,8 @@ export async function getMultiMetricForAllTickers(
             if (!rawData[metric]) { row.values[metric] = null; continue; }
             const metricMap = toIndexMap(rawData[metric]);
             const raw = (avgDays && avgDays > 1)
-              ? getAverageOverDays(metricMap, targetIdx, avgDays)
-              : getValueAtDateIdx(metricMap, targetIdx);
+              ? getAverageOverDays(metricMap, targetIdx, avgDays, metric)
+              : getValueAtDateIdx(metricMap, targetIdx, metric);
             row.values[metric] = raw !== null ? raw * metricMultiplier(metric) : null;
           }
         } catch { /* skip */ }
@@ -1784,6 +1788,8 @@ const LEGACY_METRIC_ALIASES: Record<string, string> = {
   "P/AFFO FY1": "P/AFFO (FY1)",
   "P/E FY1": "P/E (FY1)",
   "EV/EBITDA FY1": "EV/EBITDA (FY1)",
+  // Renamed/retired picker names (HVOL → HV, old EBITDA/Sales growth names)
+  ...RENAMED_METRICS,
 };
 
 /** The one current name for a metric (maps retired duplicate names). */

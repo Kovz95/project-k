@@ -4,11 +4,13 @@ import { useLocation } from "wouter";
 import {
   getMultiMetricForAllTickers,
   getMetricSeries,
+  getDates,
   formatMetricDisplay,
   metricDecimals,
   type ClassifiedBase,
   CLASSIFICATION_KEYS,
 } from "@/lib/dataService";
+import { isFreshTime } from "@/lib/freshness";
 import ClassificationFilters, {
   emptyClassFilters,
   applyClassFilters,
@@ -285,6 +287,7 @@ export default function Ratings() {
     queryFn: async ({ signal }) => {
       const out: Record<string, { spark: number[]; buyD1M: number | null; buyD3M: number | null; anD3M: number | null; pctile2Y: number | null }> = {};
       const list = (rawData ?? []).map((t) => t.ticker);
+      const axis = await getDates().catch(() => [] as string[]);
       for (let i = 0; i < list.length; i += 20) {
         // Stop flooding the connection pool once the page is left — otherwise
         // the next page's data queries queue behind ~900 stale series fetches.
@@ -300,6 +303,7 @@ export default function Ratings() {
               const hm = new Map(hold.map((p) => [p.time, p.value]));
               const sm = new Map(sell.map((p) => [p.time, p.value]));
               const buyPct: number[] = [], totals: number[] = [];
+              let lastTime = "";
               for (const p of buy) {
                 const hv = hm.get(p.time), sv = sm.get(p.time);
                 if (!Number.isFinite(p.value) || hv == null || sv == null || !Number.isFinite(hv) || !Number.isFinite(sv)) continue;
@@ -307,12 +311,19 @@ export default function Ratings() {
                 if (tot <= 0) continue;
                 buyPct.push((p.value / tot) * 100);
                 totals.push(tot);
+                lastTime = p.time;
               }
               if (buyPct.length < 2) return;
-              const last = buyPct.length - 1;
-              const delta = (arr: number[], lb: number) => (last - lb >= 0 ? arr[last] - arr[last - lb] : null);
               const spark: number[] = [];
               for (let j = Math.max(0, buyPct.length - 260); j < buyPct.length; j += 5) spark.push(buyPct[j]);
+              // Coverage that stopped updating has no current Δ / percentile
+              // (shared freshness rule) — the sparkline keeps its history.
+              if (!isFreshTime("Buy Ratings", lastTime, axis)) {
+                out[tk] = { spark, buyD1M: null, buyD3M: null, anD3M: null, pctile2Y: null };
+                return;
+              }
+              const last = buyPct.length - 1;
+              const delta = (arr: number[], lb: number) => (last - lb >= 0 ? arr[last] - arr[last - lb] : null);
               const win = buyPct.slice(Math.max(0, buyPct.length - 504));
               let pctile2Y: number | null = null;
               if (win.length >= 60) {

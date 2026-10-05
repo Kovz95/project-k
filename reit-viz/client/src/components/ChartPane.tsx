@@ -13,7 +13,7 @@ import {
 } from "lightweight-charts";
 import type { IChartApi, ISeriesApi, Time, SeriesMarker } from "lightweight-charts";
 import type { PlottedSeries, ChartConfig } from "@/pages/Dashboard";
-import { getDates, canonicalMetric, formatMetricDisplay } from "@/lib/dataService";
+import { getDates, canonicalMetric, formatMetricDisplay, metricDecimals } from "@/lib/dataService";
 import { seriesUnitMetric, formatSeriesValue } from "@/components/DataTable";
 import { computeMaByType, type MaType } from "@/lib/maEngine";
 import {
@@ -185,6 +185,32 @@ export function readSeriesTitle(s: any): string {
   } catch {
     return s?.__labelsOffTitle || "";
   }
+}
+
+// ── Price-axis formatting in a metric's own units ──
+// Series still in a workbook metric's display units (raw transform, see
+// seriesUnitMetric) format the price axis, last-value tag and price lines
+// with the Data tab's formatter ("4.50%", 0-dp volume…). Cached per metric so
+// every re-sync hands LWC the same object; everything else gets LWC's default.
+const DEFAULT_PRICE_FORMAT = { type: "price", precision: 2, minMove: 0.01 } as const;
+const metricPriceFormatCache = new Map<string, object>();
+function metricPriceFormat(metric: string): object {
+  let f = metricPriceFormatCache.get(metric);
+  if (!f) {
+    f = {
+      type: "custom",
+      formatter: (p: number) => formatMetricDisplay(p, metric),
+      minMove: 10 ** -metricDecimals(metric),
+    };
+    metricPriceFormatCache.set(metric, f);
+  }
+  return f;
+}
+/** priceFormat for a pane series: metric units only when the series is in
+ *  them (unitMetric non-null, raw transform) and the scale isn't in LWC's own
+ *  Percentage / IndexedTo100 mode, which print their own units. */
+function seriesPriceFormat(unitMetric: string | null, scaleRelative: boolean): any {
+  return unitMetric && !scaleRelative ? metricPriceFormat(unitMetric) : DEFAULT_PRICE_FORMAT;
 }
 
 /** An indicator computed ON another indicator, drawn on top of that
@@ -1750,6 +1776,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // different/sparser date ranges. Without it, lightweight-charts assigns
   // per-chart logical indices and the logical-range sync misaligns the panes.
   const spacerSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  // priceFormat mirrored onto the spacer (the right scale's label formatter).
+  const rightScaleFmtRef = useRef<any>(DEFAULT_PRICE_FORMAT);
   const [fullDates, setFullDates] = useState<string[]>([]);
   // Stores latest values from sub-indicator charts (RSI, MACD, etc.) for crosshair readout
   const subIndicatorValuesRef = useRef<Record<string, number>>({});
@@ -1846,6 +1874,28 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     }
     return m;
   }, [paneSeries, dataTransform, activeTicker]);
+  // Visible series with ZERO points (e.g. a saved layout's metric that isn't
+  // in the loaded data). Loads/swaps blank data while fetching, so the pane
+  // note only appears once a series has stayed empty for a grace period.
+  // A close series drawn from candles counts as having data.
+  const emptySeriesKey = useMemo(() => {
+    const hasCandles = Array.isArray(ohlcData) && ohlcData.length > 0;
+    return paneSeries
+      .filter((s) => s.visible && s.data.length === 0 && !(hasCandles && s.metric === "close" && s.ticker === activeTicker))
+      .map((s) => s.id)
+      .join("\u0001");
+  }, [paneSeries, ohlcData, activeTicker]);
+  const [noDataIds, setNoDataIds] = useState<string>("");
+  useEffect(() => {
+    if (!emptySeriesKey) { setNoDataIds(""); return; }
+    const t = setTimeout(() => setNoDataIds(emptySeriesKey), 4000);
+    return () => clearTimeout(t);
+  }, [emptySeriesKey]);
+  const noDataSeries = useMemo(() => {
+    if (!noDataIds) return [];
+    const ids = new Set(noDataIds.split("\u0001"));
+    return paneSeries.filter((s) => ids.has(s.id) && s.data.length === 0);
+  }, [noDataIds, paneSeries]);
   // ── Per-pane display frequency ──────────────────────────────────────────────
   // Downsample THIS pane's series (and candles) to weekly/monthly period-end
   // points on the shared time axis — e.g. a monthly metric pane under a daily
@@ -2478,6 +2528,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           crosshairMarkerVisible: false,
           // Never let the spacer influence the visible price scale.
           autoscaleInfoProvider: () => null,
+          // It IS the scale's label formatter, though (first series) — kept in
+          // sync with the right-scale primary by the series-sync effect.
+          priceFormat: rightScaleFmtRef.current,
         });
       } catch {}
     }
@@ -3443,6 +3496,16 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         }));
     const paneOhlcData = freqOhlcData;
 
+    // Axis formatting in metric units (raw transform only; never under LWC's
+    // relative Percentage / IndexedTo100 scale modes).
+    let scaleRelative = false;
+    try {
+      const mode = chart.priceScale("right").options().mode;
+      scaleRelative = mode === PriceScaleMode.Percentage || mode === PriceScaleMode.IndexedTo100;
+    } catch {}
+    const fmtFor = (s: { ticker: string; metric: string }) =>
+      seriesPriceFormat(dataTransform === "raw" ? seriesUnitMetric(s) : null, scaleRelative);
+
     // Determine if this pane has the active ticker's close/ohlc
     const hasClose = transformedPaneSeries.some(s => s.metric === "close" && s.ticker === activeTicker);
 
@@ -3501,11 +3564,16 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           borderDownColor: "#ef4444",
           wickUpColor: "#22c55e",
           wickDownColor: "#ef4444",
+          priceFormat: fmtFor({ ticker: activeTicker, metric: "close" }),
         });
         cs.setData(paneOhlcData);
         seriesMapRef.current.set(key, cs);
       } else {
-        try { seriesMapRef.current.get(key)!.setData(paneOhlcData); } catch {}
+        try {
+          const cs = seriesMapRef.current.get(key)!;
+          cs.applyOptions({ priceFormat: fmtFor({ ticker: activeTicker, metric: "close" }) });
+          cs.setData(paneOhlcData);
+        } catch {}
       }
     }
 
@@ -3582,6 +3650,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
             title: ps.label,
             crosshairMarkerVisible: true,
             crosshairMarkerRadius: 4,
+            priceFormat: fmtFor(ps),
             ...(isOverlay ? { priceScaleId: "left" } : {}),
           });
           as.setData(ps.data);
@@ -3609,6 +3678,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           // For line+scatter (and sparse step prints), show persistent markers
           pointMarkersVisible: isLineScatter || stepDots,
           pointMarkersRadius: isLineScatter ? 2.5 : stepDots ? 3 : undefined,
+          priceFormat: fmtFor(ps),
           ...(isOverlay ? { priceScaleId: "left" } : {}),
         });
         ls.setData(applyColorByToData(ps.data));
@@ -3624,9 +3694,13 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           });
         }
       } else if (ps.seriesType === "area") {
-        // Baseline-area series: only the data refreshes; line-style options
-        // don't apply to it.
-        try { seriesMapRef.current.get(ps.id)!.setData(ps.data as any); } catch {}
+        // Baseline-area series: only the data (and axis format, which follows
+        // the transform) refreshes; line-style options don't apply to it.
+        try {
+          const as = seriesMapRef.current.get(ps.id)!;
+          as.applyOptions({ priceFormat: fmtFor(ps) });
+          as.setData(ps.data as any);
+        } catch {}
         continue;
       } else {
         // Update existing series data and style. Include the point-marker opts
@@ -3647,6 +3721,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
             crosshairMarkerRadius: isLineScatter ? 3.5 : 4,
             pointMarkersVisible: isLineScatter || stepDotsUpd,
             pointMarkersRadius: isLineScatter ? 2.5 : stepDotsUpd ? 3 : undefined,
+            priceFormat: fmtFor(ps),
           });
           existing.setData(applyColorByToData(ps.data));
         } catch {}
@@ -3688,6 +3763,31 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     // Hide left scale if no overlays
     if (!useLeftScale) {
       chart.applyOptions({ leftPriceScale: { visible: false } });
+    }
+
+    // LWC labels a price scale with its FIRST series' formatter — on the
+    // right scale that's the invisible spacer (created before any data), so
+    // mirror the right-scale primary's format onto it (candles, else the
+    // first visible non-left series).
+    {
+      let rightFmt: any = null;
+      const candle = activeTicker ? seriesMapRef.current.get(`${activeTicker}:ohlc`) : undefined;
+      if (candle) rightFmt = fmtFor({ ticker: activeTicker!, metric: "close" });
+      else {
+        for (const ps of transformedPaneSeries) {
+          if (!ps.visible || ps.data.length === 0) continue;
+          const s = seriesMapRef.current.get(ps.id);
+          if (!s) continue;
+          try { if (s.options().priceScaleId === "left") continue; } catch {}
+          rightFmt = fmtFor(ps);
+          break;
+        }
+      }
+      rightFmt ??= DEFAULT_PRICE_FORMAT;
+      if (rightScaleFmtRef.current !== rightFmt) {
+        rightScaleFmtRef.current = rightFmt;
+        try { spacerSeriesRef.current?.applyOptions({ priceFormat: rightFmt }); } catch {}
+      }
     }
 
     // Indicators on every pane's primary visible series (not just the close pane)
@@ -5309,6 +5409,16 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
             {paneSeries.length} series
           </span>
         )}
+        {noDataSeries.map((s) => (
+          <span
+            key={s.id}
+            className="text-[10px] font-mono text-amber-500/80 bg-background/80 px-1.5 py-0.5 rounded max-w-[16rem] truncate"
+            title={`No data for ${s.ticker} · ${s.metric} — this series isn't in the loaded data`}
+            data-testid={`chart-pane-${paneId}-nodata`}
+          >
+            No data: {s.metric}
+          </span>
+        ))}
         <button
           className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded transition-colors ${
             logScale

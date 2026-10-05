@@ -13,6 +13,7 @@ import { useUpload, type UploadedSheet } from "@/lib/uploadContext";
 import { useTableSort, SortHeader, type TableSort } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import SeriesHealthPanel from "@/components/SeriesHealthPanel";
 
 interface DataStatus {
   tickers: number;
@@ -1159,6 +1160,9 @@ export default function DataManager() {
             <div className="text-xs text-muted-foreground">Loading...</div>
           )}
         </div>
+
+        {/* Series health — stale tickers/series, re-checked after each upload */}
+        <SeriesHealthPanel refreshKey={uploadResult} />
 
         {/* Data Sources audit panel */}
         <div className="rounded-md border border-border">

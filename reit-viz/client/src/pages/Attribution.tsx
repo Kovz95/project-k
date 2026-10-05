@@ -416,7 +416,7 @@ function MultipleLevelChart({ data, ctx, spacerTimes = [], sync, height = 200, f
       chartRef.current = chart;
       viewRef.current.markRecreated();
       spacerSeriesRef.current = chart.addSeries(LineSeries, { color: "transparent", priceScaleId: "attr-spacer", lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
-      seriesRef.current = chart.addSeries(LineSeries, { color: COLOR_MULT, lineWidth: 2, title: "Multiple", priceFormat: { type: "custom", formatter: (v: number) => `${v.toFixed(1)}x`, minMove: 0.01 }, lastValueVisible: true, priceLineVisible: false,
+      seriesRef.current = chart.addSeries(LineSeries, { color: COLOR_MULT, lineWidth: 2, title: "Multiple", priceFormat: { type: "custom", formatter: (v: number) => (ctxRef.current ? fmtX(ctxRef.current, v) : v.toFixed(2)), minMove: 0.01 }, lastValueVisible: true, priceLineVisible: false,
         autoscaleInfoProvider: (orig: () => any) => {
           const r = orig();
           const c = ctxRef.current;
@@ -908,7 +908,7 @@ export function attributionTakeaway(label: string, windowLbl: string, cumPath: C
   const b = best as { key: string; d: number } | null;
   const month = b && Math.abs(b.d) >= 0.5 ? `; largest monthly ${leg === "mult" ? "multiple" : "estimate"} swing: ${MONTHS[Number(b.key.slice(5, 7)) - 1]} ${b.key.slice(0, 4)} (${p(b.d)})` : "";
   const val = ctx
-    ? ` ${ctx.name} now ${ctx.now.toFixed(1)}x, ${Math.abs(ctx.z) < 1 ? "in line with" : `${richCheap(ctx.z).label} vs`} its ${lookbackLabel(ctx)} avg ${ctx.mean.toFixed(1)}x (${ordinal(ctx.pct)} pct).`
+    ? ` ${ctx.name} now ${fmtX(ctx, ctx.now)}, ${Math.abs(ctx.z) < 1 ? "in line with" : `${richCheap(ctx.z).label} vs`} its ${lookbackLabel(ctx)} avg ${fmtX(ctx, ctx.mean)} (${ordinal(ctx.pct)} pct).`
     : "";
   return `${head}: ${body}${month}.${val}`;
 }
@@ -1451,8 +1451,8 @@ function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket,
                     const rc = c ? richCheap(c.z) : null;
                     return (
                       <>
-                        <td className="pr-3 text-right" data-testid={`attr-runs-mult-${RUN_LETTERS[i]}`}>{c ? fmtX(c.now) : "—"}</td>
-                        <td className={`text-right ${rc?.cls ?? ""}`} title={c ? `avg ${fmtX(c.mean)} · z ${fixedNoNegZero(c.z, 2)} · ${rc!.label}` : ""}>{c ? `${ordinal(c.pct)} pct` : "—"}</td>
+                        <td className="pr-3 text-right" data-testid={`attr-runs-mult-${RUN_LETTERS[i]}`}>{c ? fmtX(c, c.now) : "—"}</td>
+                        <td className={`text-right ${rc?.cls ?? ""}`} title={c ? `avg ${fmtX(c, c.mean)} · z ${fixedNoNegZero(c.z, 2)} · ${rc!.label}` : ""}>{c ? `${ordinal(c.pct)} pct` : "—"}</td>
                       </>
                     );
                   })()}

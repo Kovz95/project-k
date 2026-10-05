@@ -19,6 +19,7 @@ import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { fetchOhlcSeries } from "@/lib/fetchOhlcSeries";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { getMetricSeries } from "@/lib/dataService";
+import { maxStaleLag } from "@shared/derivedMetrics";
 import { isFundPattern, resolveFundPattern, GUIDANCE_SLOT, fetchGuidanceIssuePts } from "@/lib/fundMetrics";
 import {
   signalsForBundle,
@@ -157,22 +158,27 @@ function subjectLabel(s: Subject): string {
 // Bundle building
 // ---------------------------------------------------------------------------
 
-/** Forward-fill a sparse {time,value}[] metric series onto the price dates. */
+/** Forward-fill a sparse {time,value}[] metric series onto the price dates,
+ *  at most `maxLag` bars past each print (shared maxStaleLag) — a series that
+ *  stopped printing goes null instead of carrying a years-old value into
+ *  "today", where signals would read it as current. */
 function alignMetricToDates(
   pts: { time: string; value: number }[],
   dates: string[],
+  maxLag = Infinity,
 ): (number | null)[] {
   const out: (number | null)[] = new Array(dates.length).fill(null);
   if (pts.length === 0) return out;
   const sorted = [...pts].sort((a, b) => (a.time < b.time ? -1 : 1));
   let p = 0;
   let last: number | null = null;
+  let lastIdx = -1;
   for (let i = 0; i < dates.length; i++) {
     while (p < sorted.length && sorted[p].time <= dates[i]) {
-      if (Number.isFinite(sorted[p].value)) last = sorted[p].value;
+      if (Number.isFinite(sorted[p].value)) { last = sorted[p].value; lastIdx = i; }
       p++;
     }
-    out[i] = last;
+    out[i] = i - lastIdx <= maxLag ? last : null;
   }
   return out;
 }
@@ -230,14 +236,16 @@ async function buildSingleBundle(
           // guidance family with data. Either way the series is stored under
           // the SLOT/PATTERN key so signals can look it up uniformly.
           let pts: { time: string; value: number }[] | null;
+          let lagKey = m;
           if (m === GUIDANCE_SLOT) {
             pts = await fetchGuidanceIssuePts(ticker);
           } else {
             const actual = isFundPattern(m) ? await resolveFundPattern(ticker, m) : m;
+            if (actual) lagKey = actual;
             pts = actual ? await getMetricSeries(ticker, actual) : null;
           }
           if (!pts) return [m, null] as const;
-          return [m, alignMetricToDates(pts, dates)] as const;
+          return [m, alignMetricToDates(pts, dates, maxStaleLag(lagKey))] as const;
         } catch {
           return [m, null] as const;
         }

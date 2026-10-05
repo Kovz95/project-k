@@ -4,6 +4,7 @@ import { API_BASE } from "@/lib/queryClient";
 import { useAppContext } from "@/lib/appContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
+import { UNITS_VERSION, needsUnitsMigration, migrateThresholdString } from "@/lib/unitMigrations";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import {
@@ -571,6 +572,8 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
       showQuadrants,
       refLineX,
       refLineY,
+      // Display-units version of refLineX/Y (lib/unitMigrations).
+      unitsV: UNITS_VERSION,
       logX,
       logY,
       regressionLevel,
@@ -600,8 +603,14 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
     if (saved.showRegression !== undefined) setShowRegression(saved.showRegression);
     if (saved.showOutliers !== undefined) setShowOutliers(saved.showOutliers);
     if (saved.showQuadrants !== undefined) setShowQuadrants(saved.showQuadrants);
-    if (saved.refLineX !== undefined) setRefLineX(saved.refLineX);
-    if (saved.refLineY !== undefined) setRefLineY(saved.refLineY);
+    // Reference lines are in the axis metric's display units (log10 on a log
+    // axis); a state saved before a unit change is rescaled once. Only when the
+    // saved state names its metric — otherwise there's nothing to key on.
+    const staleUnits = needsUnitsMigration(saved.unitsV);
+    const refLine = (v: any, metric: unknown, log: unknown) =>
+      staleUnits && typeof metric === "string" ? migrateThresholdString(v, metric, { log10: log === true }) : v;
+    if (saved.refLineX !== undefined) setRefLineX(refLine(saved.refLineX, saved.metricX, saved.logX));
+    if (saved.refLineY !== undefined) setRefLineY(refLine(saved.refLineY, saved.metricY, saved.logY));
     if (saved.logX !== undefined) setLogX(saved.logX);
     if (saved.logY !== undefined) setLogY(saved.logY);
     if (saved.regressionLevel !== undefined) setRegressionLevel(saved.regressionLevel);

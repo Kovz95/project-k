@@ -17,6 +17,7 @@ import { deleteIndicatorBadge, getInstances, setInstances } from "@/lib/indicato
 import type { PlottedSeries } from "@/pages/Dashboard";
 import { parseGrid } from "@/components/GridLayoutPicker";
 import { getDates, getMetricSeries, formatMetricDisplay, type TimeValue } from "@/lib/dataService";
+import { freshLast } from "@/lib/freshness";
 import { groupMetricsByCategory } from "@/lib/metricCategories";
 import { useGridProminence, useChartChrome } from "@/lib/gridPref";
 import { useBaskets } from "@/lib/useBaskets";
@@ -181,7 +182,7 @@ export default function WallPage() {
     // getMetricSeries awaits getDates() itself.
     void Promise.all(list.map(async (tk) => {
       const i = target.indexOf(tk);
-      await getDates();
+      const axis = await getDates();
       const out: PlottedSeries[] = [];
       let last: number | undefined;
       let error: string | undefined;
@@ -191,7 +192,9 @@ export default function WallPage() {
         try {
           const pts: TimeValue[] = dbg.get("full") ? await getMetricSeries(tk, metric) : await loadWallSeries(tk, metric);
           const isClose = metric === "close" && eff.overlayClose;
-          if (mi === 0 && pts.length) last = pts[pts.length - 1].value;
+          // Header value: only a CURRENT print (shared freshness rule) — a
+          // series that stopped years ago still charts but shows no "last".
+          if (mi === 0) last = freshLast(pts, metric, axis) ?? undefined;
           out.push({
             id: `wall:${tk}:${metric}`,
             ticker: tk,

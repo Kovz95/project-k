@@ -1,0 +1,114 @@
+// Series health audit — docs/series-availability-plan.md, Phase 4, server side.
+// Computed from the ticker files and cached on the data signature (routes.ts
+// GET /api/series-audit), so it re-runs automatically after every upload that
+// changes data. The previous result is kept in data/audit/series-audit.json so the
+// report can say what became stale with THIS upload.
+import fs from "fs";
+import path from "path";
+import { derivedSeriesSources, DERIVED_SERIES_NAMES, maxStaleLag } from "@shared/derivedMetrics";
+import { yieldToLoop } from "./dataWriteLock";
+
+/** Mirror of dataService SI_DELTA_DEFS / GUIDANCE_ISSUE_DEFS / FY1 ratio sources. */
+const CLIENT_DERIVED: Record<string, string[]> = {
+  "SI Δ 1W": ["Short Interest%"], "SI Δ 1M": ["Short Interest%"],
+  "SI Δ 3M": ["Short Interest%"], "SI Δ 6M": ["Short Interest%"],
+  ...Object.fromEntries(["FFO", "AFFO", "EBITDA", "EPS", "Sales"].map((f) => [
+    `${f} Guidance @Issue vs Cons%`, [`${f} (guidance FY1)`, `Guidance vs consensus - ${f}`],
+  ])),
+};
+
+export interface SeriesAudit {
+  generatedAt: string;
+  lastDate: string;
+  tickers: number;
+  staleTickers: { ticker: string; lastDate: string }[];
+  /** metric → tickers whose series stopped well before their own last close */
+  staleSeries: Record<string, { ticker: string; lastDate: string }[]>;
+  /** derived picker metrics no loaded ticker can compute */
+  derivedMissing: { metric: string; sources: string[] }[];
+  /** vs the previous audit (previous data version) */
+  newSinceLast: {
+    staleTickers: string[];
+    staleSeries: { ticker: string; metric: string; lastDate: string }[];
+  } | null;
+  previousGeneratedAt: string | null;
+}
+
+function lastIndex(encoded: (number | string | null)[]): number {
+  let idx = 0, last = -1;
+  for (const item of encoded) {
+    if (typeof item === "string" && item.startsWith("~")) idx += parseInt(item.slice(1));
+    else { if (typeof item === "number" && Number.isFinite(item)) last = idx; idx++; }
+  }
+  return last;
+}
+
+export async function computeSeriesAudit(dataDir: string): Promise<SeriesAudit> {
+  const read = (p: string) => JSON.parse(fs.readFileSync(p, "utf-8"));
+  const metas: { ticker: string; metrics?: string[] }[] = read(path.join(dataDir, "tickers.json"));
+  const dates: string[] = read(path.join(dataDir, "dates.json"));
+  const globalLast = dates.length - 1;
+
+  const staleTickers: SeriesAudit["staleTickers"] = [];
+  const staleSeries: SeriesAudit["staleSeries"] = {};
+  for (const t of metas) {
+    await yieldToLoop();
+    const file = path.join(dataDir, "tickers", `${t.ticker}.json`);
+    if (!fs.existsSync(file)) continue;
+    let raw: Record<string, (number | string | null)[]>;
+    try { raw = read(file); } catch { continue; }
+    const closeIdx = raw.close ? lastIndex(raw.close) : -1;
+    if (closeIdx < 0) continue;
+    if (globalLast - closeIdx > 5) staleTickers.push({ ticker: t.ticker, lastDate: dates[closeIdx] ?? "?" });
+    for (const [m, enc] of Object.entries(raw)) {
+      if (!Array.isArray(enc)) continue;
+      const li = lastIndex(enc);
+      if (li < 0 || closeIdx - li <= maxStaleLag(m)) continue;
+      (staleSeries[m] ??= []).push({ ticker: t.ticker, lastDate: dates[li] ?? "?" });
+    }
+  }
+
+  const sets = metas.map((t) => new Set(t.metrics ?? []));
+  const derivedMissing: SeriesAudit["derivedMissing"] = [];
+  for (const m of [...DERIVED_SERIES_NAMES, ...Object.keys(CLIENT_DERIVED)]) {
+    const src = CLIENT_DERIVED[m] ?? derivedSeriesSources(m);
+    if (!src || sets.some((s) => s.has(m))) continue;
+    if (!sets.some((s) => src.every((x) => s.has(x)))) derivedMissing.push({ metric: m, sources: src });
+  }
+
+  // Diff vs the previous data version's audit. Stored in a SUBFOLDER: the
+  // data signature (routes.ts tickerDataSignature) watches top-level files,
+  // so writing it there would invalidate its own cache on every read.
+  const storeDir = path.join(dataDir, "audit");
+  const store = path.join(storeDir, "series-audit.json");
+  try { fs.mkdirSync(storeDir, { recursive: true }); } catch { /* exists / read-only */ }
+  let prev: SeriesAudit | null = null;
+  try { prev = read(store); } catch { /* first run */ }
+  const sameData = prev && prev.lastDate === dates[globalLast] && prev.tickers === metas.length
+    && JSON.stringify(prev.staleTickers) === JSON.stringify(staleTickers)
+    && JSON.stringify(prev.staleSeries) === JSON.stringify(staleSeries);
+  const base = sameData ? null : prev; // unchanged data → keep the earlier diff
+  let newSinceLast: SeriesAudit["newSinceLast"] = sameData ? prev!.newSinceLast : null;
+  if (base) {
+    const prevT = new Set(base.staleTickers.map((x) => x.ticker));
+    const prevS = new Set(Object.entries(base.staleSeries).flatMap(([m, l]) => l.map((x) => `${x.ticker}|${m}`)));
+    newSinceLast = {
+      staleTickers: staleTickers.map((x) => x.ticker).filter((t) => !prevT.has(t)),
+      staleSeries: Object.entries(staleSeries).flatMap(([m, l]) =>
+        l.filter((x) => !prevS.has(`${x.ticker}|${m}`)).map((x) => ({ ticker: x.ticker, metric: m, lastDate: x.lastDate }))),
+    };
+  }
+
+  const audit: SeriesAudit = {
+    generatedAt: new Date().toISOString(),
+    lastDate: dates[globalLast] ?? "",
+    tickers: metas.length,
+    staleTickers,
+    staleSeries,
+    derivedMissing,
+    newSinceLast,
+    previousGeneratedAt: sameData ? prev!.previousGeneratedAt : prev?.generatedAt ?? null,
+  };
+  try { fs.writeFileSync(store, JSON.stringify(audit)); } catch { /* read-only data dir */ }
+  return audit;
+}

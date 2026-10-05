@@ -17,9 +17,16 @@
 //   bool  "yes" | "no"
 //   cat   string[] of selected values ("(blank)" selects empty cells)
 // Rows whose value is missing never satisfy a value filter (they do satisfy "blank").
+//
+// Display-units migration: every non-empty state carries a reserved
+// UNITS_STAMP_KEY entry (lib/unitMigrations UNITS_VERSION). A state restored
+// without it (sessionStorage, page preset, workspace) predates the latest
+// metric display-unit change; tables whose columns show a named metric pass
+// `metricOf(key)` so those numeric filters are rescaled once on load.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { parseNumericFilter } from "./numericFilter";
+import { UNITS_VERSION, needsUnitsMigration, migrateNumericExpr } from "./unitMigrations";
 
 export type ColumnType = "num" | "text" | "cat" | "date" | "bool";
 export interface FilterColumn<T> {
@@ -144,12 +151,35 @@ export function describeFilter(type: ColumnType, value: ColumnFilterValue): stri
   return type === "bool" ? (/^(y|yes|true|1|on)$/i.test(value) ? "Yes" : "No") : value.trim();
 }
 
-function loadPersisted(persistKey?: string): ColumnFilterState {
+/** Reserved state key holding the display-units version (never a column, so
+ *  apply / active / chips ignore it). */
+export const UNITS_STAMP_KEY = "__units";
+/** Column key → the metric whose value that column shows (null = not a metric value). */
+export type FilterMetricOf = (key: string) => string | null | undefined;
+
+/** Bring a saved state up to the current display units: an unstamped state's
+ *  numeric filters on unit-changed metrics are rescaled, then the result is
+ *  stamped. Stamped states pass through; an empty state stays {}. */
+export function migrateFilterStateUnits(state: ColumnFilterState, metricOf?: FilterMetricOf): ColumnFilterState {
+  const keys = Object.keys(state).filter((k) => k !== UNITS_STAMP_KEY);
+  if (!keys.length) return {};
+  if (!needsUnitsMigration(state[UNITS_STAMP_KEY])) return state;
+  const out: ColumnFilterState = {};
+  for (const k of keys) {
+    const v = state[k];
+    const metric = typeof v === "string" && metricOf ? metricOf(k) : null;
+    out[k] = metric ? migrateNumericExpr(v as string, metric) : v;
+  }
+  out[UNITS_STAMP_KEY] = String(UNITS_VERSION);
+  return out;
+}
+
+function loadPersisted(persistKey?: string, metricOf?: FilterMetricOf): ColumnFilterState {
   if (!persistKey) return {};
   try {
     const raw = sessionStorage.getItem("colfilt:" + persistKey);
     const parsed = raw ? JSON.parse(raw) : null;
-    return parsed && typeof parsed === "object" ? parsed : {};
+    return parsed && typeof parsed === "object" ? migrateFilterStateUnits(parsed, metricOf) : {};
   } catch {
     return {};
   }
@@ -160,7 +190,8 @@ export interface ColumnFilters<T> {
   filters: ColumnFilterState;
   /** Set (or clear, with undefined/""/[]) one column's filter. */
   setFilter: (key: string, value: ColumnFilterValue | undefined) => void;
-  /** Replace the whole state (page presets / workspace restore). */
+  /** Replace the whole state (page presets / workspace restore). The input is
+   *  treated as SAVED state: unstamped → display-units migrated (see top). */
   setAll: (state: ColumnFilterState | undefined | null) => void;
   clearAll: () => void;
   /** Active filters whose column currently exists. */
@@ -175,9 +206,15 @@ export interface ColumnFilters<T> {
   persistKey?: string;
 }
 
-export function useColumnFilters<T>(columns: FilterColumn<T>[], opts: { persistKey?: string } = {}): ColumnFilters<T> {
+export function useColumnFilters<T>(
+  columns: FilterColumn<T>[],
+  opts: { persistKey?: string; metricOf?: FilterMetricOf } = {},
+): ColumnFilters<T> {
   const { persistKey } = opts;
-  const [filters, setFilters] = useState<ColumnFilterState>(() => loadPersisted(persistKey));
+  // Ref so setAll keeps a stable identity (pages list it in effect deps).
+  const metricOfRef = useRef(opts.metricOf);
+  metricOfRef.current = opts.metricOf;
+  const [filters, setFilters] = useState<ColumnFilterState>(() => loadPersisted(persistKey, opts.metricOf));
 
   useEffect(() => {
     if (!persistKey) return;
@@ -194,6 +231,9 @@ export function useColumnFilters<T>(columns: FilterColumn<T>[], opts: { persistK
       const next = { ...prev };
       if (value === undefined || !isActive(value)) delete next[key];
       else next[key] = value;
+      // Anything entered now is in current display units.
+      if (!Object.keys(next).some((k) => k !== UNITS_STAMP_KEY)) return {};
+      if (needsUnitsMigration(next[UNITS_STAMP_KEY])) next[UNITS_STAMP_KEY] = String(UNITS_VERSION);
       return next;
     });
   }, []);
@@ -204,7 +244,7 @@ export function useColumnFilters<T>(columns: FilterColumn<T>[], opts: { persistK
         if ((typeof v === "string" || (Array.isArray(v) && v.every((x) => typeof x === "string"))) && isActive(v)) clean[k] = v;
       }
     }
-    setFilters(clean);
+    setFilters(migrateFilterStateUnits(clean, metricOfRef.current));
   }, []);
   const clearAll = useCallback(() => setFilters({}), []);
 

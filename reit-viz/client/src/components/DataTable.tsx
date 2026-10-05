@@ -13,11 +13,14 @@ const SYNTHETIC_TICKERS = new Set(["CORR", "RATIO", "ZSCORE", "SPREAD", "PAIRS",
 
 /** The workbook metric a plotted series' values are expressed in (display
  *  units — getMetricSeries already applied the ×100 multiplier), or null for
- *  synthetic/basket/formula/pairs/uploaded-sheet series, which keep plain
- *  2-dp formatting. Callers must also skip pane transforms (z/%ile…). */
+ *  synthetic/pair/formula/pairs/uploaded-sheet series, which keep plain
+ *  2-dp formatting. BASKET: series count as in-units (their fundamentals are
+ *  weighted averages in the metric's own display units); pair tickers
+ *  ("AKR/BXP" — a ratio/spread of two legs) don't. Callers must also skip
+ *  pane transforms (z/%ile…). */
 export function seriesUnitMetric(s: { ticker: string; metric: string }): string | null {
   if (!s.metric || !s.ticker) return null;
-  if (SYNTHETIC_TICKERS.has(s.ticker) || s.ticker.startsWith("BASKET:") || s.ticker.startsWith("__")) return null;
+  if (SYNTHETIC_TICKERS.has(s.ticker) || s.ticker.startsWith("__") || s.ticker.includes("/")) return null;
   if (/^(formula|pairs|xl):/.test(s.metric)) return null;
   return canonicalMetric(s.metric);
 }

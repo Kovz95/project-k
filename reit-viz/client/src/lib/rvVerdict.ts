@@ -11,6 +11,7 @@ import { fetchPeerRelative } from "@/lib/fetchPeerRelative";
 import { fetchGlobalDatesList } from "@/lib/fetchGlobalDatesList";
 import { computePeerDelta } from "@/lib/computePeerDelta";
 import { metricMultiplier } from "@/lib/dataService";
+import { isFreshTime } from "@/lib/freshness";
 
 export interface RvBandResult {
   n: number;
@@ -184,7 +185,13 @@ export async function computeRvVerdict(
       .map((v, i) => ({ time: dates[i], value: v * scale, ok: src.targetSeries?.[i] != null && src.groupSeries?.[i] != null }))
       .filter((pt) => pt.ok && pt.time && Number.isFinite(pt.value))
       .map(({ time, value }) => ({ time, value }));
-  const r = computePairDelta(toPoints(valDeltaArr, 100, valData), toPoints(growthDeltaArr, 1, growthData), sigmaFactor);
+  const premPts = toPoints(valDeltaArr, 100, valData);
+  const growthPts = toPoints(growthDeltaArr, 1, growthData);
+  // The verdict judges TODAY's premium/growth — a side whose last joint print
+  // is stale (shared freshness rule) has no current reading.
+  const stale = (pts: { time: string }[], m: string) => pts.length > 0 && !isFreshTime(m, pts[pts.length - 1].time, dates);
+  if (stale(premPts, valuationMetric) || stale(growthPts, growthMetric)) return nullRow("no current print (stale series)");
+  const r = computePairDelta(premPts, growthPts, sigmaFactor);
   const fin = (v: number) => (Number.isFinite(v) ? v : null);
   return {
     ticker,

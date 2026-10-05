@@ -39,6 +39,33 @@ export function isDerivedSeriesMetric(metric: string): boolean {
   return metric in HV_WINDOWS || metric in METRIC_ALIASES || metric in RATIO_METRICS || metric in YOY_METRICS;
 }
 
+// ── Freshness (docs/series-availability-plan.md) ──
+// A value counts as CURRENT at a date only if its last data point is at most
+// this many trading days earlier: ~3 months for daily series, ~18 months for
+// event series that print rarely (guidance, quarterly fundamentals). Older
+// values are stale — pickers hide them and as-of lookups return nothing
+// instead of passing a years-old number off as today's.
+export function maxStaleLag(metric: string): number {
+  return /guidance|@Issue|^Fund: /i.test(metric) ? 378 : 63;
+}
+
+/** True when a value stamped at `valueIdx` is still current at `targetIdx`. */
+export function isFreshAt(metric: string, valueIdx: number, targetIdx: number): boolean {
+  return targetIdx - valueIdx <= maxStaleLag(metric);
+}
+
+/** Retired metric names → their current equivalent (saved layouts, presets,
+ *  filters keep loading after a rename). */
+export const RENAMED_METRICS: Record<string, string> = {
+  "HVOL 30D": "HV 30D",
+  "HVOL 60D": "HV 60D",
+  "HVOL 90D": "HV 90D",
+  "HVOL 180D": "HV 180D",
+  "EBITDA FY2 Growth%": "FY2 EBITDA Growth",
+  "EBITDA Fwd Growth%": "FY1 EBITDA Growth",
+  "FY2 Sales Growth": "Sales growth (FY2)",
+};
+
 /** Stored series `metric` is computed from, or null when it isn't derived here. */
 export function derivedSeriesSources(metric: string): string[] | null {
   if (metric in HV_WINDOWS) return ["close"];

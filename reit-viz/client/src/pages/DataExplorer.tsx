@@ -9,6 +9,7 @@ import { getDates } from "@/lib/dataService";
 import { getTickerRaw } from "@/lib/dataService";
 import { metricMultiplier, formatMetricValue } from "@/lib/dataService";
 import { categorizeMetric, groupMetricsByCategory } from "@/lib/metricCategories";
+import { isFreshAt } from "@shared/derivedMetrics";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
@@ -354,7 +355,11 @@ export default function DataExplorer() {
   const [rangePreset, setRangePreset] = useState<string | null>("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [hideEmptyCols, setHideEmptyCols] = useState(false);
+  // Both column-hiding toggles default ON (a saved explicit choice still wins
+  // via restoreState): empty = no value in range; stale = last value trails
+  // the ticker's own last close by more than maxStaleLag (same rule as Pick Series).
+  const [hideEmptyCols, setHideEmptyCols] = useState(true);
+  const [hideStaleCols, setHideStaleCols] = useState(true);
   const [requireCol, setRequireCol] = useState("");
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -407,9 +412,10 @@ export default function DataExplorer() {
       dateFrom,
       dateTo,
       hideEmptyCols,
+      hideStaleCols,
       requireCol,
     }),
-    [activeTicker, sortAsc, pinnedMetrics, visibleMetrics, groupFilterByTicker, lastGroupFilter, showStats, statsExpanded, lookbackByTicker, lastLookback, previewStat, rangePreset, dateFrom, dateTo, hideEmptyCols, requireCol]
+    [activeTicker, sortAsc, pinnedMetrics, visibleMetrics, groupFilterByTicker, lastGroupFilter, showStats, statsExpanded, lookbackByTicker, lastLookback, previewStat, rangePreset, dateFrom, dateTo, hideEmptyCols, hideStaleCols, requireCol]
   );
 
   const restoreState = useCallback((saved: any) => {
@@ -457,7 +463,12 @@ export default function DataExplorer() {
     }
     if (typeof saved.dateFrom === "string" && (saved.dateFrom === "" || ISO_DATE_RE.test(saved.dateFrom))) setDateFrom(saved.dateFrom);
     if (typeof saved.dateTo === "string" && (saved.dateTo === "" || ISO_DATE_RE.test(saved.dateTo))) setDateTo(saved.dateTo);
-    if (typeof saved.hideEmptyCols === "boolean") setHideEmptyCols(saved.hideEmptyCols);
+    // Snapshots from before hideStaleCols existed saved hideEmptyCols=false as
+    // the old DEFAULT, not a choice — only honor a false written alongside
+    // hideStaleCols (i.e. by a build where ON is the default).
+    const savedV2 = typeof saved.hideStaleCols === "boolean";
+    if (typeof saved.hideEmptyCols === "boolean" && (savedV2 || saved.hideEmptyCols)) setHideEmptyCols(saved.hideEmptyCols);
+    if (savedV2) setHideStaleCols(saved.hideStaleCols);
     if (typeof saved.requireCol === "string") setRequireCol(saved.requireCol);
   }, []);
 
@@ -635,11 +646,38 @@ export default function DataExplorer() {
     return [...pinned, ...rest];
   }, [allMetrics, visibleMetrics, groupFilter, metricFilter, pinnedMetrics]);
 
+  // Stale columns for this ticker → their last data date. One pass per data
+  // load (not per toggle/scroll): a metric is stale when its last set value
+  // trails the ticker's OWN last close index by more than maxStaleLag (the
+  // shared Pick Series rule). No close → nothing is judged stale.
+  const staleCols = useMemo(() => {
+    const out = new Map<string, string>();
+    const lastIdxOf = (pairs: [number, number][] | undefined): number => {
+      let last = -1;
+      if (pairs) for (const [idx, val] of pairs) if (idx > last && isSet(val)) last = idx;
+      return last;
+    };
+    const closeLast = lastIdxOf(rawData.close);
+    if (closeLast < 0) return out;
+    for (const m in rawData) {
+      const last = lastIdxOf(rawData[m]);
+      if (last >= 0 && !isFreshAt(m, last, closeLast)) out.set(m, dates[last] ?? `idx:${last}`);
+    }
+    return out;
+  }, [rawData, dates]);
+
   // The columns the table (and virtualizer, stats, export) actually render.
-  const displayMetrics = useMemo(
-    () => (nonEmptyCols ? baseMetrics.filter((m) => nonEmptyCols.has(m)) : baseMetrics),
-    [baseMetrics, nonEmptyCols]
-  );
+  // Pinned columns are exempt from stale-hiding (shown dimmed instead).
+  const { displayMetrics, staleHiddenCount } = useMemo(() => {
+    let cols = nonEmptyCols ? baseMetrics.filter((m) => nonEmptyCols.has(m)) : baseMetrics;
+    let hidden = 0;
+    if (hideStaleCols && staleCols.size > 0) {
+      const before = cols.length;
+      cols = cols.filter((m) => !staleCols.has(m) || pinnedMetrics.has(m));
+      hidden = before - cols.length;
+    }
+    return { displayMetrics: cols, staleHiddenCount: hidden };
+  }, [baseMetrics, nonEmptyCols, hideStaleCols, staleCols, pinnedMetrics]);
 
   // "Only rows where [column] is set" — ignored when that column isn't shown.
   const requireIdx = requireCol ? displayMetrics.indexOf(requireCol) : -1;
@@ -850,12 +888,15 @@ export default function DataExplorer() {
     setDateTo(to);
   };
 
-  const filtersActive = rangeActive || hideEmptyCols || requireCol !== "";
+  // The hide toggles default ON, so they only count as an active filter when
+  // they actually removed a column.
+  const filtersActive = rangeActive || requireCol !== "" || displayMetrics.length < baseMetrics.length;
   const clearRowColFilters = () => {
     setRangePreset("all");
     setDateFrom("");
     setDateTo("");
     setHideEmptyCols(false);
+    setHideStaleCols(false);
     setRequireCol("");
   };
 
@@ -959,12 +1000,15 @@ export default function DataExplorer() {
             Date
           </th>
           {colWindow.leftPad > 0 && <td aria-hidden className="bg-card border-b border-border" style={{ width: colWindow.leftPad }} />}
-          {colWindow.cols.map(({ m, w }) => (
+          {colWindow.cols.map(({ m, w }) => {
+            const staleLast = staleCols.get(m);
+            return (
             <th
               key={m}
-              title={m}
+              title={staleLast ? `${m} — stale, last data ${staleLast}` : m}
               className="text-right align-bottom px-2 py-1.5 font-medium border-b border-border group cursor-default bg-card"
               style={{ width: w, maxWidth: w, backgroundImage: cellTint(pinnedMetrics.has(m) ? primaryTint(0.05) : null) }}
+              data-stale={staleLast ? "1" : undefined}
             >
               <div className="flex items-end justify-end gap-1">
                 <button
@@ -978,10 +1022,11 @@ export default function DataExplorer() {
                     <Pin className="w-2.5 h-2.5" />
                   )}
                 </button>
-                <span className="text-[10px] leading-tight whitespace-normal break-words min-w-0">{m}</span>
+                <span className={`text-[10px] leading-tight whitespace-normal break-words min-w-0 ${staleLast ? "opacity-50" : ""}`}>{m}</span>
               </div>
             </th>
-          ))}
+            );
+          })}
           {colWindow.rightPad > 0 && <td aria-hidden className="bg-card border-b border-border" style={{ width: colWindow.rightPad }} />}
         </tr>
         {showStats && (
@@ -1181,7 +1226,7 @@ export default function DataExplorer() {
         )}
       </thead>
     ),
-    [colWindow, pinnedMetrics, showStats, statsExpanded, lookbackLabel, previewStat, previewPickerOpen, columnStats]
+    [colWindow, pinnedMetrics, staleCols, showStats, statsExpanded, lookbackLabel, previewStat, previewPickerOpen, columnStats]
   );
 
   return (
@@ -1642,6 +1687,25 @@ export default function DataExplorer() {
             data-testid="dx-hide-empty-cols"
           />
           Hide empty columns
+        </label>
+
+        <label
+          className="flex items-center gap-1 cursor-pointer select-none text-muted-foreground hover:text-foreground"
+          title="Hide metric columns whose last value trails this ticker's last close by more than ~3 months (daily series) or ~18 months (guidance / quarterly fundamentals). Pinned columns stay visible."
+        >
+          <input
+            type="checkbox"
+            checked={hideStaleCols}
+            onChange={(e) => setHideStaleCols(e.target.checked)}
+            className="h-3 w-3 accent-primary"
+            data-testid="dx-hide-stale-cols"
+          />
+          Hide stale columns
+          {staleHiddenCount > 0 && (
+            <span className="tabular-nums text-[10px] text-muted-foreground/80" data-testid="dx-stale-hidden-count">
+              ({staleHiddenCount} stale hidden)
+            </span>
+          )}
         </label>
 
         <label className="flex items-center gap-1 text-muted-foreground" title="Keep only rows where this column has a value">

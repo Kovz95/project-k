@@ -10,7 +10,15 @@ import { useUniverseDefaults } from "@/lib/universeDefaults";
 import { fetchPeerRelative } from "@/lib/fetchPeerRelative";
 import { fetchGlobalDatesList } from "@/lib/fetchGlobalDatesList";
 import { computePeerDelta } from "@/lib/computePeerDelta";
-import { metricMultiplier } from "@/lib/dataService";
+import { metricMultiplier, metricDecimals, fixedNoNegZero } from "@/lib/dataService";
+
+/** Growth differential Δg / growth gap (percentage points after the ×gMult
+ *  scaling below): signed, the growth metric's decimals, "pp". */
+function fmtDeltaG(v: number, growthMetric: string): string {
+  if (!Number.isFinite(v)) return "—";
+  const s = fixedNoNegZero(v, metricDecimals(growthMetric));
+  return `${parseFloat(s) > 0 ? "+" : ""}${s}pp`;
+}
 import { computePairDelta } from "@/lib/rvVerdict";
 import { CLASSIFICATION_KEYS } from "@/lib/classificationKeys";
 import ClassificationFilters, {
@@ -29,6 +37,7 @@ import { P as PlayIcon } from "@/lib/play";
 import { PagePresets } from "@/components/PagePresets";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { isFreshTime } from "@/lib/freshness";
 
 const VALUATION_METRICS = [
   { id: "P/FFO FY2", label: "P/FFO FY2" },
@@ -313,11 +322,25 @@ export default function PremiumDiscountScreener() {
             .map((v, i) => ({ time: dates[i], value: v * scale, ok: src.targetSeries?.[i] != null && src.groupSeries?.[i] != null }))
             .filter((pt) => pt.ok && pt.time && Number.isFinite(pt.value))
             .map(({ time, value }) => ({ time, value }));
-        const result = computePairDelta(
-          toPoints(valDeltaArr, 100, valData),
-          toPoints(growthDeltaArr, 1, growthData),
-          sigmaFactor,
+        const valPts = toPoints(valDeltaArr, 100, valData);
+        const growthPts = toPoints(growthDeltaArr, 1, growthData);
+        // No CURRENT verdict from a series that stopped printing (shared
+        // freshness rule — same as lib/rvVerdict's "no current print").
+        const stale = [[valPts, valuationMetricSel], [growthPts, growthMetricSel]].some(
+          ([pts, m]) => !(pts as { time: string }[]).length
+            || !isFreshTime(m as string, (pts as { time: string }[])[(pts as { time: string }[]).length - 1].time, dates),
         );
+        if (stale) {
+          output.push({
+            ticker, name: meta?.name || ticker, peerClass, verdict: "—", score: 0,
+            lastP: NaN, lastG: NaN, premGap: NaN, growthGap: NaN,
+            premPctile: null, growthPctile: null, n: 0,
+            rationale: "no current print (stale series)",
+          });
+          setResults([...output]);
+          continue;
+        }
+        const result = computePairDelta(valPts, growthPts, sigmaFactor);
         const nP = result.premGivenGrowth?.n ?? 0;
         const nG = result.growthGivenPrem?.n ?? 0;
         output.push({
@@ -669,10 +692,10 @@ export default function PremiumDiscountScreener() {
                     {row.premPctile != null ? `${row.premPctile.toFixed(0)}%` : "—"}
                   </td>
                   <td className="px-2 py-1 text-right">
-                    {Number.isFinite(row.lastG) ? `${row.lastG > 0 ? "+" : ""}${row.lastG.toFixed(1)}pp` : "—"}
+                    {fmtDeltaG(row.lastG, growthMetricSel)}
                   </td>
                   <td className={`px-2 py-1 text-right ${row.growthGap > 0 ? "text-emerald-300/80" : row.growthGap < 0 ? "text-rose-300/80" : ""}`}>
-                    {Number.isFinite(row.growthGap) ? `${row.growthGap > 0 ? "+" : ""}${row.growthGap.toFixed(1)}` : "—"}
+                    {fmtDeltaG(row.growthGap, growthMetricSel)}
                   </td>
                   <td className={`px-2 py-1 text-right ${row.growthPctile != null && row.growthPctile >= 75 ? "text-emerald-300" : row.growthPctile != null && row.growthPctile <= 25 ? "text-rose-300" : ""}`}>
                     {row.growthPctile != null ? `${row.growthPctile.toFixed(0)}%` : "—"}

@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Download, Loader2, ExternalLink, Maximize2 } from "lucide-react";
 import { fetchWorkbookData } from "@/lib/fetchWorkbookData";
 import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
+import { isFreshAt } from "@shared/derivedMetrics";
 import { useUniverseSignature } from "@/lib/universeSignature";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -164,6 +165,9 @@ function computePairRatios(
       }
       sharedIndices.sort((a, b) => a - b);
       if (sharedIndices.length < 30) continue;
+      // Ratio whose last joint print is stale has no CURRENT level (shared
+      // freshness rule) — skip it rather than rank a years-old ratio/z.
+      if (!isFreshAt(metric, sharedIndices[sharedIndices.length - 1], dates.length - 1)) continue;
 
       let indices = sharedIndices;
       if (lookback !== "all") {

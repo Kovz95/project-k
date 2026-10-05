@@ -11,7 +11,7 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useBaskets } from "@/lib/useBaskets";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
-import { getTickers } from "@/lib/dataService";
+import { getTickers, fixedNoNegZero, metricDecimals } from "@/lib/dataService";
 import { getEarningsDates } from "@/lib/dataService";
 import { filterTickersByDimension } from "@/lib/dataService";
 import { getCapWeightedBasketSeries } from "@/lib/basketAggregation";
@@ -137,6 +137,14 @@ function formatPercent(val: number, decimals = 1): string {
 
 function formatFixed(val: number, decimals = 2): string {
   return Number.isFinite(val) ? val.toFixed(decimals) : "—";
+}
+
+/** Growth differential Δg (already in percentage points — getMetricSeries
+ *  scales decimal growth ×100): signed, the growth metric's decimals, "pp". */
+function formatDeltaG(val: number, growthMetric: string): string {
+  if (!Number.isFinite(val)) return "—";
+  const s = fixedNoNegZero(val, metricDecimals(growthMetric));
+  return `${parseFloat(s) > 0 ? "+" : ""}${s}pp`;
 }
 
 function toTimeValue(series: any[]) {
@@ -1318,7 +1326,7 @@ export default function PremiumDiscount() {
     const zeroRef = [{ value: 0, color: "rgba(148,163,184,0.4)", style: 2 }];
     const defs: Record<string, { title: string; series: { time: string; value: number }[]; refLines?: { value: number; color: string; style: number }[]; fmt: (v: number) => string }> = {
       premium: { title: `Premium / Discount (%) — ${valMetric}`, series: premiumSeries, refLines: zeroRef, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%` },
-      growth: { title: `Growth Differential (pp) — ${growthMetric}`, series: growthSeries, refLines: zeroRef, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}pp` },
+      growth: { title: `Growth Differential (pp) — ${growthMetric}`, series: growthSeries, refLines: zeroRef, fmt: (v) => formatDeltaG(v, growthMetric) },
       ratio: { title: "Premium ÷ Growth Diff (ratio)", series: ratioSeries, refLines: zeroRef, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}×` },
       relReturn: { title: "Relative Total Return (%)", series: relReturnSeries, refLines: zeroRef, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%` },
       relRatio: { title: "Relative Price Ratio", series: relRatioSeries, refLines: [{ value: 1, color: "rgba(148,163,184,0.4)", style: 2 }], fmt: (v) => v.toFixed(4) },
@@ -1999,7 +2007,7 @@ export default function PremiumDiscount() {
       ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = color; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2); ctx.stroke();
-      const label = `${pinDateMatch.t}  •  prem ${pinDateMatch.y.toFixed(1)}%  •  Δg ${pinDateMatch.x.toFixed(1)}pp`;
+      const label = `${pinDateMatch.t}  •  prem ${pinDateMatch.y.toFixed(1)}%  •  Δg ${formatDeltaG(pinDateMatch.x, growthMetric)}`;
       ctx.font = "10px ui-monospace, monospace";
       const labelW = ctx.measureText(label).width + 12;
       const labelH = 18;
@@ -2069,6 +2077,7 @@ export default function PremiumDiscount() {
       : "text-amber-300/90 border-amber-500/30 bg-amber-500/5";
   const fmtPP = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}pp`;
   const fmtPct2 = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+  const fmtDg = (v: number) => formatDeltaG(v, growthMetric);
 
   // Maximize: one chart takes over the whole grid; others (and the right
   // column) hide via display so chart instances stay alive and the shared
@@ -2426,7 +2435,7 @@ export default function PremiumDiscount() {
         <StatCard label="Z-score" value={formatFixed(summaryStats.z)} sub="vs own history" tone={summaryStats.z > 1.5 ? "rich" : summaryStats.z < -1.5 ? "cheap" : "neutral"} />
         <StatCard
           label="Growth differential"
-          value={formatPercent(summaryStats.lastG)}
+          value={formatDeltaG(summaryStats.lastG, growthMetric)}
           sub={compareMode === "peer" ? "pp vs peer median" : compareMode === "ticker" ? `pp vs ${peerTicker || "—"}` : compareMode === "basket" ? `pp vs basket ${basketLabel}` : `pp · ${groupALabel} vs ${groupBLabel}`}
           tone={summaryStats.lastG > 0 ? "cheap" : summaryStats.lastG < 0 ? "rich" : "neutral"}
         />
@@ -2488,7 +2497,7 @@ export default function PremiumDiscount() {
                 <div className="flex items-baseline justify-between gap-2 mb-1">
                   <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Premium given growth</span>
                   <span className="text-[10px] font-mono text-muted-foreground/70">
-                    when Δg ∈ [{fmtPct2(rv.premGivenGrowth?.bandLo ?? NaN)}, {fmtPct2(rv.premGivenGrowth?.bandHi ?? NaN)}]{rv.premGivenGrowth ? ` · n=${rv.premGivenGrowth.n}` : ""}
+                    when Δg ∈ [{fmtDg(rv.premGivenGrowth?.bandLo ?? NaN)}, {fmtDg(rv.premGivenGrowth?.bandHi ?? NaN)}]{rv.premGivenGrowth ? ` · n=${rv.premGivenGrowth.n}` : ""}
                   </span>
                 </div>
                 {rv.premGivenGrowth ? (
@@ -2525,17 +2534,17 @@ export default function PremiumDiscount() {
                 {rv.growthGivenPrem ? (
                   <>
                     <div className="flex items-baseline gap-3 mb-1.5 flex-wrap">
-                      <span className="text-[11px] font-mono"><span className="text-muted-foreground">today </span><span className="text-amber-300">{fmtPct2(summaryStats.lastG)}</span></span>
-                      <span className="text-[11px] font-mono"><span className="text-muted-foreground">implied </span><span className="text-cyan-300">{fmtPct2(rv.impliedGrowth)}</span></span>
+                      <span className="text-[11px] font-mono"><span className="text-muted-foreground">today </span><span className="text-amber-300">{fmtDg(summaryStats.lastG)}</span></span>
+                      <span className="text-[11px] font-mono"><span className="text-muted-foreground">implied </span><span className="text-cyan-300">{fmtDg(rv.impliedGrowth)}</span></span>
                       <span className={`text-[11px] font-mono ${rv.growthGap > 0 ? "text-emerald-300" : rv.growthGap < 0 ? "text-rose-300" : "text-muted-foreground"}`} data-testid="rv-growth-gap">
-                        gap {fmtPP(rv.growthGap)} {rv.growthGap > 0 ? "→ excess growth" : rv.growthGap < 0 ? "→ weak growth" : ""}
+                        gap {fmtDg(rv.growthGap)} {rv.growthGap > 0 ? "→ excess growth" : rv.growthGap < 0 ? "→ weak growth" : ""}
                       </span>
                     </div>
-                    <IQRBar p25={rv.growthGivenPrem.p25} p50={rv.growthGivenPrem.median} p75={rv.growthGivenPrem.p75} today={summaryStats.lastG} fmt={fmtPct2} />
+                    <IQRBar p25={rv.growthGivenPrem.p25} p50={rv.growthGivenPrem.median} p75={rv.growthGivenPrem.p75} today={summaryStats.lastG} fmt={fmtDg} />
                     <div className="flex justify-between text-[9px] font-mono text-muted-foreground/70 mt-1">
-                      <span>p25 {fmtPct2(rv.growthGivenPrem.p25)}</span>
-                      <span>median {fmtPct2(rv.growthGivenPrem.median)}</span>
-                      <span>p75 {fmtPct2(rv.growthGivenPrem.p75)}</span>
+                      <span>p25 {fmtDg(rv.growthGivenPrem.p25)}</span>
+                      <span>median {fmtDg(rv.growthGivenPrem.median)}</span>
+                      <span>p75 {fmtDg(rv.growthGivenPrem.p75)}</span>
                     </div>
                     <div className="text-[9px] font-mono text-muted-foreground/70 mt-0.5">
                       today is at <span className="text-amber-300">{rv.growthGivenPrem.todayPctile.toFixed(0)}th pctile</span> of conditional sample
@@ -2676,7 +2685,7 @@ export default function PremiumDiscount() {
             <div className="px-3 py-1.5 border-b border-border flex items-center justify-between gap-2">
               <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider whitespace-nowrap">Growth Differential (pp)</span>
               <div className="flex items-center gap-2 text-[10px] font-mono">
-                <HoverValue hoverTime={crosshairTime} value={crosshairTime != null ? growthMap2.get(crosshairTime) : undefined} format={(v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}pp`} color="text-sky-300" testId="hover-growth" />
+                <HoverValue hoverTime={crosshairTime} value={crosshairTime != null ? growthMap2.get(crosshairTime) : undefined} format={(v) => formatDeltaG(v, growthMetric)} color="text-sky-300" testId="hover-growth" />
                 <span className="text-foreground">{growthMetric}</span>
                 {detailBtn("growth")}{maxBtn("growth")}
               </div>
