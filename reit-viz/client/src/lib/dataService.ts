@@ -1016,11 +1016,14 @@ function extendStaleMultiplePairs(
   for (const [i, v] of estPairs) {
     if (i <= lastIdx && i > lastEstIdx && Number.isFinite(v) && v !== 0) { lastEstIdx = i; lastEst = v; }
   }
+  // Multiples are only defined for a POSITIVE estimate (vendors stop P/E once
+  // earnings turn negative) — a non-positive one ends the extension.
+  if (lastEst != null && lastEst <= 0) lastEst = null;
   const estByIdx = new Map<number, number>(estPairs.filter(([i]) => i > lastIdx) as [number, number][]);
   const closeByIdx = new Map<number, number>(closePairs.filter(([i]) => i > lastIdx) as [number, number][]);
   for (let i = lastIdx + 1; i < dates.length; i++) {
     const e = estByIdx.get(i);
-    if (e != null && Number.isFinite(e) && e !== 0) lastEst = e;
+    if (e != null && Number.isFinite(e) && e !== 0) lastEst = e > 0 ? e : null;
     const c = closeByIdx.get(i);
     if (lastEst != null && c != null && Number.isFinite(c) && c > 0) {
       data.push({ time: dates[i], value: (c / lastEst) * mult });

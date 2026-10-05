@@ -391,15 +391,18 @@ function extendStaleMultiple(
   while (tailStart > 0 && dates[tailStart - 1] > lastTime) tailStart--;
   const est = expandRLE(estRaw);
   const close = expandRLE(closeRaw);
-  // Last known estimate at/before the tail (estimates are stepwise).
+  // Last known estimate at/before the tail (estimates are stepwise). A
+  // multiple is only defined for a POSITIVE estimate — vendors stop printing
+  // P/E once earnings turn negative, so a non-positive estimate ends the
+  // extension instead of inventing negative multiples.
   let lastEst: number | null = null;
   for (let i = Math.min(tailStart, est.length) - 1; i >= 0; i--) {
     const e = est[i];
-    if (typeof e === "number" && Number.isFinite(e) && e !== 0) { lastEst = e; break; }
+    if (typeof e === "number" && Number.isFinite(e) && e !== 0) { lastEst = e > 0 ? e : null; break; }
   }
   for (let i = tailStart; i < dates.length; i++) {
     const e = est[i];
-    if (typeof e === "number" && Number.isFinite(e) && e !== 0) lastEst = e;
+    if (typeof e === "number" && Number.isFinite(e) && e !== 0) lastEst = e > 0 ? e : null;
     const c = close[i];
     if (lastEst != null && typeof c === "number" && Number.isFinite(c) && c > 0) {
       out.push({ time: dates[i], value: c / lastEst });
