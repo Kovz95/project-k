@@ -25,6 +25,9 @@ try {
 
 const app = express();
 const httpServer = createServer(app);
+// Node's default 5-min request timeout (408) cut off large workbook uploads
+// (~450 MB at ~1 MB/s upstream). Match nginx's 1800s proxy timeouts.
+httpServer.requestTimeout = 30 * 60 * 1000;
 
 // Prevent unhandled errors from crashing the process
 process.on("unhandledRejection", (reason: any) => {
