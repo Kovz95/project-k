@@ -305,7 +305,9 @@ export default function LiquidityCapacity() {
       const key = String(t.ticker).toUpperCase();
       const entry = advMap.get(key) ?? (isGlobal ? bulkMap.get(key) : undefined);
       const g = t as GlobalRecord;
-      const snapshotMM = isGlobal && Number.isFinite(g.dollarVolMM as number) ? (g.dollarVolMM as number) : null;
+      // A name that stopped trading (server-flagged stale ADV) has no current
+      // liquidity — don't fall back to the old baked snapshot either.
+      const snapshotMM = !entry?.stale && isGlobal && Number.isFinite(g.dollarVolMM as number) ? (g.dollarVolMM as number) : null;
       const basisMM = entry ? basisValue(entry, effBasis) ?? snapshotMM : snapshotMM;
       const eff = effectiveAdvMM(cfg, basisMM);
       const bucket = bucketIndex(thresholds, eff);

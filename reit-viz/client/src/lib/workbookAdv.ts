@@ -24,6 +24,8 @@ export interface AdvEntry {
   window: number;
   /** Yahoo reports the symbol as not found / delisted (vs a transient failure). */
   delisted?: boolean;
+  /** Server: last bar is >14 days behind the freshest — stopped trading; values blanked. */
+  stale?: boolean;
 }
 
 export type AdvMap = Map<string, AdvEntry>;

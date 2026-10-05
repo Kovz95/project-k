@@ -55,6 +55,12 @@ const FRED_SERIES = {
   MORTGAGE30US: { id: "MORTGAGE30US", label: "30-Year Mortgage Rate", category: "Rates", unit: "%", freq: "W" },
   DCOILWTICO:   { id: "DCOILWTICO",   label: "WTI Crude Oil",        category: "Commodities", unit: "$/bbl", freq: "D" },
   VIXCLS:       { id: "VIXCLS",       label: "VIX",                  category: "Markets", unit: "Idx", freq: "D" },
+  // Requested by Macro Regime + the Evaluator's macro features but missing from
+  // the catalog until 2026-10-05 → those inputs were silently empty.
+  FEDFUNDS:     { id: "FEDFUNDS",     label: "Fed Funds (Effective, monthly)", category: "Rates",   unit: "%",   freq: "M" },
+  GDPNOW:       { id: "GDPNOW",       label: "GDPNow (Atlanta Fed nowcast)",  category: "Economy", unit: "%",   freq: "Q" },
+  BAMLH0A0HYM2: { id: "BAMLH0A0HYM2", label: "HY OAS (ICE BofA)",             category: "Markets", unit: "%",   freq: "D" },
+  BAMLC0A0CM:   { id: "BAMLC0A0CM",   label: "IG OAS (ICE BofA)",             category: "Markets", unit: "%",   freq: "D" },
   CSUSHPISA: { id: "CSUSHPISA", label: "CS National HPI",    category: "Home Prices", unit: "Idx", freq: "M" },
   SPCS20RSA: { id: "SPCS20RSA", label: "CS 20-City Composite", category: "Home Prices", unit: "Idx", freq: "M" },
   PHXRSA:    { id: "PHXRSA",    label: "CS Phoenix",          category: "Home Prices", unit: "Idx", freq: "M" },

@@ -461,7 +461,11 @@ function cached<T>(key: string, build: () => T): T {
 
 // ---------- Data build (FRED yields + adjusted closes) ----------
 let building: Promise<void> | null = null;
-let lastBuild: { at: string; ok: boolean; message: string } | null = null;
+let lastBuild: { at: string; ok: boolean; message: string; providers?: { fmp: number; yahoo: number } } | null = null;
+// Which source actually supplied each ticker's closes in the current build —
+// FMP's legacy v3 endpoint can stop answering and the Yahoo fallback is
+// silent, so the counts make that visible in /api/yc/health.
+let providerCounts = { fmp: 0, yahoo: 0 };
 
 function httpsGet(url: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -481,9 +485,10 @@ async function fetchCloses(ticker: string, fmpKey: string): Promise<Map<string, 
     try {
       const raw = JSON.parse(await httpsGet(`https://financialmodelingprep.com/api/v3/historical-price-full/${encodeURIComponent(ticker)}?from=${START_DATE}&apikey=${fmpKey}`));
       for (const h of raw?.historical ?? []) if (h?.date && Number.isFinite(h.adjClose)) m.set(h.date, h.adjClose);
-      if (m.size > 0) return m;
+      if (m.size > 0) { providerCounts.fmp++; return m; }
     } catch { /* fall through to Yahoo */ }
   }
+  providerCounts.yahoo++;
   const y = await fetchYahooPrices(ticker, true);
   y.dates.forEach((d, i) => { if (d >= START_DATE && Number.isFinite(y.adjCloses[i])) m.set(d, y.adjCloses[i]); });
   return m;
@@ -497,6 +502,7 @@ export function buildYieldCorrData(): Promise<void> {
   building = (async () => {
     const t0 = Date.now();
     const fmpKey = process.env.FMP_API_KEY || "";
+    providerCounts = { fmp: 0, yahoo: 0 };
     try {
       // FRED blackholes node's HTTPS client but serves curl fine — shell out.
       const csv = execFileSync("curl", ["-s", "--max-time", "90", "--fail",
@@ -546,7 +552,7 @@ export function buildYieldCorrData(): Promise<void> {
       if (fs.existsSync(DATA_PATH)) fs.copyFileSync(DATA_PATH, DATA_PATH + ".bak");
       fs.writeFileSync(DATA_PATH + ".tmp", JSON.stringify(next));
       fs.renameSync(DATA_PATH + ".tmp", DATA_PATH);
-      lastBuild = { at: new Date().toISOString(), ok: true, message: `${timeSeries.length} rows → ${next.endDate} via ${fmpKey ? "FMP" : "Yahoo"} in ${Math.round((Date.now() - t0) / 1000)}s` };
+      lastBuild = { at: new Date().toISOString(), ok: true, message: `${timeSeries.length} rows → ${next.endDate} — closes via FMP ${providerCounts.fmp}, Yahoo fallback ${providerCounts.yahoo} — in ${Math.round((Date.now() - t0) / 1000)}s`, providers: { ...providerCounts } };
       console.log(`[yc] data rebuilt: ${lastBuild.message}`);
     } catch (e: any) {
       lastBuild = { at: new Date().toISOString(), ok: false, message: e.message };
@@ -585,6 +591,12 @@ export function scheduleYieldCorrNightly(): void {
 }
 
 // ---------- Routes ----------
+/** Snapshot for the source-health endpoint (routes.ts /api/source-health). */
+export function yieldCorrStatus() {
+  const ds = dataset();
+  return { endDate: ds?.endDate ?? null, lastUpdated: ds?.lastUpdated ?? null, tickers: ds?.tickers.length ?? 0, lastBuild };
+}
+
 export function registerYieldCorrRoutes(app: Express): void {
   const withData = (res: any): Dataset | null => {
     const ds = dataset();

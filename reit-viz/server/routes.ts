@@ -20,7 +20,7 @@ import { fetchYahooIntraday } from "./intradayPrices";
 import { getAdvBatch } from "./adv";
 import { engleGranger } from "./cointegration";
 import { parseRelMultOpts, parseMaStateOpts, relMultipleZ, maSlopeState } from "./pairsScreenExtras";
-import { registerYieldCorrRoutes } from "./yieldCorr";
+import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, withDataWrite } from "./dataWriteLock";
 
@@ -1919,6 +1919,12 @@ export async function registerRoutes(server: Server, app: Express) {
     MORTGAGE30US: { id: "MORTGAGE30US", label: "30-Year Mortgage Rate", category: "Rates", unit: "%", freq: "W" },
     DCOILWTICO:   { id: "DCOILWTICO",   label: "WTI Crude Oil",        category: "Commodities", unit: "$/bbl", freq: "D" },
     VIXCLS:       { id: "VIXCLS",       label: "VIX",                  category: "Markets", unit: "Idx", freq: "D" },
+    // Requested by Macro Regime + the Evaluator's macro features but missing from
+    // the catalog until 2026-10-05 → those inputs were silently empty.
+    FEDFUNDS:     { id: "FEDFUNDS",     label: "Fed Funds (Effective, monthly)", category: "Rates",   unit: "%",   freq: "M" },
+    GDPNOW:       { id: "GDPNOW",       label: "GDPNow (Atlanta Fed nowcast)",  category: "Economy", unit: "%",   freq: "Q" },
+    BAMLH0A0HYM2: { id: "BAMLH0A0HYM2", label: "HY OAS (ICE BofA)",             category: "Markets", unit: "%",   freq: "D" },
+    BAMLC0A0CM:   { id: "BAMLC0A0CM",   label: "IG OAS (ICE BofA)",             category: "Markets", unit: "%",   freq: "D" },
 
     // ── S&P Case-Shiller Home Price Indices ──
     CSUSHPISA: { id: "CSUSHPISA", label: "CS National HPI",    category: "Home Prices", unit: "Idx", freq: "M" },
@@ -5168,6 +5174,54 @@ export async function registerRoutes(server: Server, app: Express) {
   });
 
   // ── Cap rate metadata ──
+  // Outside data sources health (docs/external-data-sources-plan.md). Reads
+  // only local caches — no outside calls — so it's cheap and uncached:
+  // FRED macro series overdue for their cadence, yield-corr build provider
+  // split, nightly ADV run + stale names, earnings-calendar cache age.
+  app.get("/api/source-health", async (_req, res) => {
+    try {
+      const now = Date.now();
+      const ageDays = (iso: string | null | undefined) => (iso ? Math.round((now - Date.parse(iso)) / 864e5) : null);
+      // Allowed age of the LAST OBSERVATION (observation date, not release
+      // date) before a series counts as overdue — includes publication lag
+      // (e.g. Case-Shiller ~2 months, GDP observations dated the quarter start).
+      const maxAge: Record<string, number> = { D: 10, W: 21, M: 125, Q: 230 };
+      const macroOverdue: { id: string; label: string; lastObs: string | null; ageDays: number | null; freq: string }[] = [];
+      let macroOk = 0;
+      for (const [id, meta] of Object.entries(FRED_SERIES) as [string, any][]) {
+        const data = readMacroCache(id) ?? [];
+        const lastObs = data.length ? data[data.length - 1].time : null;
+        const age = ageDays(lastObs);
+        if (age == null || age > (maxAge[meta.freq] ?? 125)) macroOverdue.push({ id, label: meta.label, lastObs, ageDays: age, freq: meta.freq });
+        else macroOk++;
+      }
+      let adv: any = null;
+      try {
+        const { nightlyStatus, getGlobalAdvBulk } = await import("./advNightly");
+        const bulk = Object.values(getGlobalAdvBulk()) as any[];
+        adv = { nightly: nightlyStatus(), entries: bulk.length, stale: bulk.filter((e) => e.stale).length, newestAsOf: bulk.reduce((m: string, e: any) => (e.asOf && e.asOf > m ? e.asOf : m), "") || null };
+      } catch { /* ADV module unavailable */ }
+      let earnings: any = null;
+      try {
+        const fp = path.join(DATA_DIR, "earnings-calendar.json");
+        const st = fs.statSync(fp);
+        const rows = JSON.parse(fs.readFileSync(fp, "utf-8"));
+        const arr: any[] = Array.isArray(rows) ? rows : rows?.rows ?? rows?.data ?? [];
+        const today = new Date().toISOString().slice(0, 10);
+        earnings = { cacheAgeHours: Math.round((now - st.mtimeMs) / 36e5), upcoming: arr.filter((r) => r?.date >= today).length };
+      } catch { /* no cache yet */ }
+      res.json({
+        checkedAt: new Date().toISOString(),
+        fred: { series: Object.keys(FRED_SERIES).length, ok: macroOk, overdue: macroOverdue },
+        yieldCorr: yieldCorrStatus(),
+        adv,
+        earnings,
+      });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message ?? "source health failed" });
+    }
+  });
+
   // Series health audit (server/seriesAudit.ts): stale tickers, stale series,
   // derived metrics without sources, and what became stale with the latest
   // upload. Cached on the data signature → re-runs after every data change.

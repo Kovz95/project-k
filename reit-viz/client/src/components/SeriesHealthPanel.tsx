@@ -22,11 +22,21 @@ interface SeriesAudit {
   previousGeneratedAt: string | null;
 }
 
+/** GET /api/source-health — outside (non-workbook) data sources. */
+interface SourceHealth {
+  checkedAt: string;
+  fred: { series: number; ok: number; overdue: { id: string; label: string; lastObs: string | null; ageDays: number | null; freq: string }[] };
+  yieldCorr: { endDate: string | null; lastUpdated: string | null; tickers: number; lastBuild: { at: string; ok: boolean; message: string; providers?: { fmp: number; yahoo: number } } | null };
+  adv: { nightly: { finishedAt: string | null; withAdv: number; total: number; lastError: string | null }; entries: number; stale: number; newestAsOf: string | null } | null;
+  earnings: { cacheAgeHours: number; upcoming: number } | null;
+}
+
 export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown }) {
   const [open, setOpen] = useState(false);
   const [audit, setAudit] = useState<SeriesAudit | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sources, setSources] = useState<SourceHealth | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -36,6 +46,10 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
       const json = await resp.json();
       if (json?.error) throw new Error(json.error);
       setAudit(json as SeriesAudit);
+      try {
+        const sh = await (await apiRequest("GET", "/api/source-health")).json();
+        if (!sh?.error) setSources(sh as SourceHealth);
+      } catch { /* older server — outside-source section just stays hidden */ }
     } catch (e: any) {
       setError(e?.message ?? "Series audit failed");
     } finally {
@@ -134,6 +148,39 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                   ))
                 )}
               </div>
+
+              {sources && (
+                <div data-testid="series-health-sources">
+                  <div className="font-medium">Outside data sources</div>
+                  <div className={sources.fred.overdue.length ? "text-amber-400" : "text-muted-foreground"} data-testid="series-health-fred">
+                    FRED macro: {sources.fred.ok}/{sources.fred.series} current
+                    {sources.fred.overdue.length > 0 && (
+                      <> — overdue: {sources.fred.overdue.slice(0, 6).map((o) => `${o.label} (${o.lastObs ?? "no data"})`).join(", ")}{sources.fred.overdue.length > 6 ? ` +${sources.fred.overdue.length - 6}` : ""}</>
+                    )}
+                  </div>
+                  <div className="text-muted-foreground">
+                    Yield-curve build: data through {sources.yieldCorr.endDate ?? "—"}
+                    {sources.yieldCorr.lastBuild?.providers && (
+                      <span className={sources.yieldCorr.lastBuild.providers.yahoo > 0 ? "text-amber-400" : ""}>
+                        {" "}· prices FMP {sources.yieldCorr.lastBuild.providers.fmp} / Yahoo fallback {sources.yieldCorr.lastBuild.providers.yahoo}
+                      </span>
+                    )}
+                    {sources.yieldCorr.lastBuild && !sources.yieldCorr.lastBuild.ok && <span className="text-red-400"> · last build failed: {sources.yieldCorr.lastBuild.message}</span>}
+                  </div>
+                  {sources.adv && (
+                    <div className="text-muted-foreground">
+                      ADV (Yahoo, nightly): {sources.adv.nightly.withAdv}/{sources.adv.nightly.total} names · through {sources.adv.newestAsOf ?? "—"}
+                      {sources.adv.stale > 0 && <span className="text-amber-400"> · {sources.adv.stale} stopped trading (hidden)</span>}
+                      {sources.adv.nightly.lastError && <span className="text-red-400"> · {sources.adv.nightly.lastError}</span>}
+                    </div>
+                  )}
+                  {sources.earnings && (
+                    <div className={sources.earnings.cacheAgeHours > 36 ? "text-amber-400" : "text-muted-foreground"}>
+                      Earnings calendar (FMP): {sources.earnings.upcoming} upcoming · fetched {sources.earnings.cacheAgeHours}h ago
+                    </div>
+                  )}
+                </div>
+              )}
 
               {audit.macroCalendar && (
                 <div data-testid="series-health-calendar">

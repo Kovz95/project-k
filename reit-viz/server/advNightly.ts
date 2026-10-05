@@ -155,7 +155,9 @@ export function getGlobalAdvBulk(window = GLOBAL_ADV_WINDOW): Record<string, Adv
   const out: Record<string, AdvEntry> = {};
   for (const [primary, sym] of fetchMap) {
     const e = cached[sym];
-    if (e && e.advUsdMM != null) out[primary] = e;
+    // Stale entries go out too (values blanked) so the client shows "no
+    // current ADV" instead of falling back to the old baked snapshot.
+    if (e && (e.advUsdMM != null || e.stale)) out[primary] = e;
   }
   return out;
 }

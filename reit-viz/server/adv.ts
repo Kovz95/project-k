@@ -43,6 +43,27 @@ export interface AdvEntry {
   /** True when Yahoo reports the symbol as not found / delisted (vs a transient
    *  failure) — lets the UI distinguish a delisted name from "still loading". */
   delisted?: boolean;
+  /** True when the last bar trails the newest bar in the cache by more than
+   *  STALE_ADV_DAYS — the name stopped trading (delisted / suspended), so its
+   *  old volume isn't current liquidity. Values are blanked; asOf is kept. */
+  stale?: boolean;
+}
+
+const STALE_ADV_DAYS = 14;
+
+/** Blank the liquidity figures of an entry whose last bar is long past the
+ *  freshest bar seen (the shared "no stale value shown as current" rule). */
+function withStaleFlag(entry: AdvEntry | undefined, newestAsOf: string | null): AdvEntry | undefined {
+  if (!entry?.asOf || !newestAsOf) return entry;
+  const lagDays = (Date.parse(newestAsOf) - Date.parse(entry.asOf)) / 864e5;
+  if (!(lagDays > STALE_ADV_DAYS)) return entry;
+  return { ...entry, advUsdMM: null, medianUsdMM: null, p25UsdMM: null, advShares: null, stale: true };
+}
+
+function newestAsOfIn(entries: Iterable<AdvEntry | undefined>): string | null {
+  let newest: string | null = null;
+  for (const e of entries) if (e?.asOf && (!newest || e.asOf > newest)) newest = e.asOf;
+  return newest;
 }
 
 type AdvCache = Record<string, AdvEntry>; // keyed by UPPER ticker
@@ -183,6 +204,8 @@ export function getCachedAdvEntries(window: number): Record<string, AdvEntry> {
   for (const [key, entry] of Object.entries(cache)) {
     if (key.endsWith(suffix)) out[key.slice(0, -suffix.length)] = entry;
   }
+  const newest = newestAsOfIn(Object.values(out));
+  for (const k of Object.keys(out)) out[k] = withStaleFlag(out[k], newest)!;
   return out;
 }
 
@@ -240,6 +263,7 @@ export async function getAdvBatch(
   }
 
   const results: Record<string, AdvEntry> = {};
-  for (const t of wanted) results[t] = cache[ck(t)];
+  const newest = newestAsOfIn(Object.entries(cache).filter(([k]) => k.endsWith(`@${window}`)).map(([, e]) => e));
+  for (const t of wanted) results[t] = withStaleFlag(cache[ck(t)], newest)!;
   return results;
 }
