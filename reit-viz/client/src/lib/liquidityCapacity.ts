@@ -80,7 +80,9 @@ export function maxPositionPct(cfg: CapacityConfig, effAdvMM: number | null): nu
     const exit = effAdvMM * cfg.exitDays * (cfg.exitParticipationPct / 100);
     capMM = Math.min(entry, exit);
   }
-  return (capMM / cfg.aumMM) * 100;
+  // A single position can't exceed the whole book: liquidity beyond 100% of
+  // AUM (MU/NVDA-scale ADV) caps at 100% (and Max pos $ at AUM).
+  return Math.min(100, (capMM / cfg.aumMM) * 100);
 }
 
 export interface TierThreshold {
