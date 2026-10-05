@@ -117,6 +117,24 @@ export function applyClassFilters<T extends ClassifiedBase>(
   return result;
 }
 
+/** Append manually added symbols that aren't in `universe` (off-universe Yahoo
+ *  names, from an `allowUnknownTickers` add box) to an already-filtered pool.
+ *  They bypass the class/geo/basket filters — the user asked for them by name.
+ *  Pages must load them through a Yahoo-aware path (e.g. fetchTickerOHLCV). */
+export function appendOffUniverseManual<T extends { ticker: string; name: string }>(
+  pool: T[],
+  manualTickers: Set<string>,
+  universe: { ticker: string }[],
+): T[] {
+  if (manualTickers.size === 0) return pool;
+  const known = new Set(universe.map((t) => t.ticker.toUpperCase()));
+  const extras = [...manualTickers]
+    .map((t) => t.toUpperCase())
+    .filter((t) => !known.has(t))
+    .map((t) => ({ ticker: t, name: t }) as T);
+  return extras.length ? [...pool, ...extras] : pool;
+}
+
 // ---- Multi-select dropdown with search ----
 // Exported so other filter bars (e.g. the Universe tab's Nation / Exchange
 // filters) can reuse the exact same multi-select idiom.

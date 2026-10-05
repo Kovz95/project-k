@@ -24,6 +24,7 @@ import { PagePresets } from "@/components/PagePresets";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import ClassificationFilters, {
+  appendOffUniverseManual,
   emptyClassFilters,
   applyClassFilters,
   serializeClassFilters,
@@ -100,6 +101,11 @@ export default function GapFillScreener() {
       .filter((t: TickerMeta) => basketScope.inScope(t.ticker)),
     [universeNarrowed, classFilters, search, manualTickers, geo.filterByGeo, basketScope.members],
   );
+  // Manually added off-universe symbols (Yahoo prices via fetchTickerOHLCV).
+  const scanPool = useMemo(
+    () => appendOffUniverseManual(filteredPool, manualTickers, allTickers),
+    [filteredPool, manualTickers, allTickers],
+  );
 
   // ── Scan config
   const [datePreset, setDatePreset] = useState("1y");
@@ -150,19 +156,19 @@ export default function GapFillScreener() {
   // ── Run
   const handleStop = useCallback(() => { cancelRef.current = true; }, []);
   const handleRun = useCallback(async () => {
-    if (filteredPool.length === 0) return;
+    if (scanPool.length === 0) return;
     cancelRef.current = false;
     setRunning(true);
     setResults([]);
     setSkipped([]);
-    setProgress({ current: 0, total: filteredPool.length });
+    setProgress({ current: 0, total: scanPool.length });
     const dateRange = getDateRangeFromPreset(datePreset);
     const rows: GapRow[] = [];
     const resultSkipped: SkippedEntry[] = [];
 
-    for (let i = 0; i < filteredPool.length; i++) {
+    for (let i = 0; i < scanPool.length; i++) {
       if (cancelRef.current) break;
-      const item = filteredPool[i];
+      const item = scanPool[i];
       try {
         const ohlcv = await fetchTickerOHLCV(item.ticker);
         if (!ohlcv.dates.length) { resultSkipped.push({ ticker: item.ticker, reason: "no data" }); continue; }
@@ -229,7 +235,7 @@ export default function GapFillScreener() {
       } catch (err: any) {
         resultSkipped.push({ ticker: item.ticker, reason: err?.message || "error" });
       }
-      setProgress({ current: i + 1, total: filteredPool.length });
+      setProgress({ current: i + 1, total: scanPool.length });
       if (i % 5 === 4) await new Promise((r) => setTimeout(r, 0));
     }
 
@@ -238,7 +244,7 @@ export default function GapFillScreener() {
     setResults(rows);
     setSkipped(resultSkipped);
     setRunning(false);
-  }, [filteredPool, datePreset, minGapPct, dirFilter, includeFilled]);
+  }, [scanPool, datePreset, minGapPct, dirFilter, includeFilled]);
 
   // ── Sortable results
   const sort = useTableSort<GapRow>("", "desc", "desc", "gapfill");
@@ -388,9 +394,10 @@ export default function GapFillScreener() {
             onSearchChange={setSearch}
             manualTickers={manualTickers}
             onManualTickersChange={setManualTickers}
-            filteredCount={filteredPool.length}
+            filteredCount={scanPool.length}
             totalCount={universeNarrowed.length}
             testIdPrefix="gapfill"
+            allowUnknownTickers
             extraFilters={geo.geoFilterUI}
           />
           <BasketScopeSelect scope={basketScope} />
@@ -430,10 +437,10 @@ export default function GapFillScreener() {
           {running ? (
             <button onClick={handleStop} className="text-[11px] font-bold px-4 py-1 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40" data-testid="gapfill-stop">Stop</button>
           ) : (
-            <button onClick={handleRun} disabled={filteredPool.length === 0}
+            <button onClick={handleRun} disabled={scanPool.length === 0}
               className="text-[11px] font-bold px-4 py-1 rounded bg-primary text-primary-foreground disabled:opacity-50"
               data-testid="gapfill-run">
-              Run · {filteredPool.length} tickers
+              Run · {scanPool.length} tickers
             </button>
           )}
         </div>

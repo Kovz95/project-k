@@ -27,6 +27,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { PairSeriesDetailOverlay } from "@/pages/PairRatios";
 import { computeFibAnalysis, type FibConfig } from "@/lib/fibAnalysis";
 import ClassificationFilters, {
+  appendOffUniverseManual,
   emptyClassFilters,
   applyClassFilters,
   serializeClassFilters,
@@ -128,6 +129,11 @@ export default function FibScreener() {
       .filter((t: TickerMeta) => basketScope.inScope(t.ticker)),
     [universeNarrowed, classFilters, search, manualTickers, geo.filterByGeo, basketScope.members],
   );
+  // Manually added off-universe symbols (Yahoo prices via fetchTickerOHLCV).
+  const scanPool = useMemo(
+    () => appendOffUniverseManual(filteredPool, manualTickers, allTickers),
+    [filteredPool, manualTickers, allTickers],
+  );
 
   // ── Scan config
   const [mode, setMode] = useState<ScanMode>("tickers");
@@ -156,17 +162,17 @@ export default function FibScreener() {
   // ── Scan targets
   const pairLegInfo = useMemo(() => {
     if (mode !== "pairs") return { legs: [] as string[], total: 0 };
-    const legs = [...new Set(filteredPool.map((t: TickerMeta) => t.ticker))].sort();
+    const legs = [...new Set(scanPool.map((t: TickerMeta) => t.ticker))].sort();
     return { legs: legs.slice(0, MAX_PAIR_LEGS), total: legs.length };
-  }, [mode, filteredPool]);
+  }, [mode, scanPool]);
   const targets = useMemo<ScanTarget[]>(() => {
     if (mode === "tickers") {
-      return filteredPool.map((t: TickerMeta) => ({ key: t.ticker, ticker: t.ticker, name: t.name || t.ticker }));
+      return scanPool.map((t: TickerMeta) => ({ key: t.ticker, ticker: t.ticker, name: t.name || t.ticker }));
     }
     return unorderedPairs(pairLegInfo.legs).map(([a, b]) => ({
       key: `${a}/${b}`, ticker: `${a}/${b}`, name: `${a}/${b}`, pairA: a, pairB: b,
     }));
-  }, [mode, filteredPool, pairLegInfo.legs]);
+  }, [mode, scanPool, pairLegInfo.legs]);
 
   const cf = useColumnFilters(FIB_COLUMNS, { persistKey: "fib-screener" });
 
@@ -575,9 +581,10 @@ export default function FibScreener() {
             onSearchChange={setSearch}
             manualTickers={manualTickers}
             onManualTickersChange={setManualTickers}
-            filteredCount={filteredPool.length}
+            filteredCount={scanPool.length}
             totalCount={universeNarrowed.length}
             testIdPrefix="fib"
+            allowUnknownTickers
             extraFilters={geo.geoFilterUI}
           />
           <BasketScopeSelect scope={basketScope} />

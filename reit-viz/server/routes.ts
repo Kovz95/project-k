@@ -1336,6 +1336,29 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
+  /** Price-only metric maps (close/open/high/low/volume, keyed by global date
+   *  index) for a symbol with no workbook file, from Yahoo. Raw closes, not
+   *  adjusted, to match the client fallback; Yahoo dates off the workbook axis
+   *  are dropped. Null when Yahoo has nothing for the symbol. */
+  async function yahooPriceMaps(sym: string, dates: string[]): Promise<Map<string, Map<number, number>> | null> {
+    let y;
+    try { y = await fetchYahooPrices(sym); } catch { return null; }
+    if (!y?.dates?.length) return null;
+    const idxOf = new Map<string, number>();
+    for (let i = 0; i < dates.length; i++) idxOf.set(dates[i], i);
+    const cols: [string, number[]][] = [["close", y.closes], ["open", y.opens], ["high", y.highs], ["low", y.lows], ["volume", y.volumes]];
+    const out = new Map<string, Map<number, number>>();
+    for (const [key, vals] of cols) {
+      const m = new Map<number, number>();
+      for (let i = 0; i < y.dates.length; i++) {
+        const gi = idxOf.get(y.dates[i]);
+        if (gi !== undefined && Number.isFinite(vals?.[i])) m.set(gi, vals[i]);
+      }
+      if (m.size) out.set(key, m);
+    }
+    return out.has("close") ? out : null;
+  }
+
   // ── Pairs screening: compute quick pair stats for many pairs at once ──
   // POST /api/pairs-screen { tickers, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow,
   //   relMult?: { metric, lookback, orient }, maState?: { source, maType, period, slopeLookback } }
@@ -1372,7 +1395,16 @@ export async function registerRoutes(server: Server, app: Express) {
           await new Promise<void>((resolve) => setImmediate(resolve));
         }
         const filePath = path.join(DATA_DIR, "tickers", `${ticker.toUpperCase()}.json`);
-        if (!fs.existsSync(filePath)) continue;
+        if (!fs.existsSync(filePath)) {
+          // Off-universe leg (e.g. AAPL typed into a pair combo): Yahoo prices,
+          // mapped onto the workbook date axis like the client fallback.
+          const y = await yahooPriceMaps(ticker.toUpperCase(), dates);
+          if (!y || !y.has(metricA) || !y.has(metricB)) continue;
+          tickerDataA.set(ticker.toUpperCase(), y.get(metricA)!);
+          tickerDataB.set(ticker.toUpperCase(), y.get(metricB)!);
+          if (relMult && y.has(relMult.metric)) relData.set(ticker.toUpperCase(), y.get(relMult.metric)!);
+          continue;
+        }
         const raw = readJSON(filePath);
         if (!raw[metricA] || !raw[metricB]) continue;
         tickerDataA.set(ticker.toUpperCase(), decodeMetricToMap(raw[metricA]));
