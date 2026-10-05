@@ -14,7 +14,7 @@ import {
   type BasisMode,
   type BasisPeriod,
 } from "@/lib/attribution";
-import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
+import { groupMetricsByCategory, DERIVED_METRICS, isMetricUnavailable } from "@/lib/metricCategories";
 import type { RevisionData, ClassifiedBase, TimeValue } from "@/lib/dataService";
 import ClassificationFilters, {
   emptyClassFilters,
@@ -1385,7 +1385,7 @@ export default function Ranking() {
                 key={t.label}
                 className="text-[11px] cursor-pointer"
                 onClick={() => {
-                  setMetrics(t.metrics);
+                  setMetrics(t.metrics.filter((m) => !isMetricUnavailable(m)));
                   if (t.showRevisions !== undefined) setShowRevisions(t.showRevisions);
                   else setShowRevisions(false);
                   if (t.revMetric) setRevMetric(t.revMetric);

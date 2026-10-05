@@ -9,7 +9,7 @@ import { type BadgeDel } from "@/lib/indicatorInstances";
 import { IndicatorChipsRow } from "@/components/IndicatorChips";
 import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
 
-import { getMetricSeries, computeFormula } from "@/lib/dataService";
+import { getMetricSeries, computeFormula, getSeriesCoverage, getDates } from "@/lib/dataService";
 import { fetchCloseSeries } from "@/lib/fetchCloseSeries";
 import {
   alignSeries,
@@ -560,21 +560,81 @@ export default function Sidebar({
   // Grouped by category for the categorized picker.
   const metricCategories = useMemo(() => groupMetricsRecord(availableMetrics), [availableMetrics]);
 
+  // Per-ticker availability (docs/series-availability-plan.md): Pick Series
+  // offers only metrics the selected ticker has data for. A series whose last
+  // point trails the ticker's OWN last close by more than STALE_DAYS is stale
+  // and hidden behind a toggle (event series — guidance, quarterly
+  // fundamentals — print rarely, so they get a longer window). Baskets keep
+  // the universe list (their metrics aggregate across members).
+  const [seriesCoverage, setSeriesCoverage] = useState<{ ticker: string; last: Map<string, number> } | null>(null);
+  const [showStaleSeries, setShowStaleSeries] = useState(false);
+  const [axisDates, setAxisDates] = useState<string[]>([]);
+  useEffect(() => { getDates().then(setAxisDates).catch(() => {}); }, []);
+  useEffect(() => {
+    const tk = seriesTicker;
+    if (!tk || tk.includes("BASKET:")) { setSeriesCoverage(null); return; }
+    let cancelled = false;
+    const legs = tk.split("/").map((s) => s.trim()).filter(Boolean);
+    Promise.all(legs.map((l) => getSeriesCoverage(l, availableMetrics)))
+      .then((maps) => {
+        if (cancelled) return;
+        // Pair "A/B": a metric needs both legs; its last point is the earlier one.
+        const last = new Map<string, number>();
+        for (const [m, idx] of maps[0]) {
+          const others = maps.slice(1).map((mp) => mp.get(m));
+          if (others.some((o) => o === undefined)) continue;
+          last.set(m, Math.min(idx, ...(others as number[])));
+        }
+        setSeriesCoverage({ ticker: tk, last });
+      })
+      .catch(() => { if (!cancelled) setSeriesCoverage(null); });
+    return () => { cancelled = true; };
+  }, [seriesTicker, availableMetrics]);
+
+  const coverage = seriesCoverage?.ticker === seriesTicker ? seriesCoverage.last : null;
+  const closeLastIdx = coverage?.get("close");
+  const isStaleSeries = useCallback((m: string): boolean => {
+    const idx = coverage?.get(m);
+    if (idx === undefined || closeLastIdx === undefined) return false;
+    const maxLag = /guidance|@Issue|^Fund: /i.test(m) ? 378 : 63;
+    return closeLastIdx - idx > maxLag;
+  }, [coverage, closeLastIdx]);
+
+  const { seriesMetricCategories, staleSeriesCount } = useMemo(() => {
+    if (!coverage) return { seriesMetricCategories: metricCategories, staleSeriesCount: 0 };
+    const out: Record<string, string[]> = {};
+    let stale = 0;
+    for (const [cat, ms] of Object.entries(metricCategories)) {
+      const keep = ms.filter((m) => {
+        if (!coverage.has(m)) return false;
+        if (!isStaleSeries(m)) return true;
+        stale++;
+        return showStaleSeries;
+      });
+      if (keep.length) out[cat] = keep;
+    }
+    return { seriesMetricCategories: out, staleSeriesCount: stale };
+  }, [metricCategories, coverage, isStaleSeries, showStaleSeries]);
+
+  // Whole ticker stale (workbook rows stopped updating): flag, don't hide.
+  const tickerDataEnds = closeLastIdx !== undefined && axisDates.length - 1 - closeLastIdx > 5
+    ? axisDates[closeLastIdx] : null;
+
   const filteredMetrics = useMemo(() => {
     if (!metricSearch) {
       // Special-purpose period-end fundamentals twins stay out of the browse
       // list (they'd double the fundamentals rows) — searchable only.
-      const { "Fundamentals (Period-End)": _pe, ...rest } = metricCategories;
+      const { "Fundamentals (Period-End)": _pe, ...rest } = seriesMetricCategories;
       return rest;
     }
     const q = metricSearch.toLowerCase();
     const result: Record<string, string[]> = {};
-    for (const [cat, metrics] of Object.entries(metricCategories)) {
+    for (const [cat, metrics] of Object.entries(seriesMetricCategories)) {
       const filtered = metrics.filter((m) => m.toLowerCase().includes(q));
       if (filtered.length > 0) result[cat] = filtered;
     }
     return result;
-  }, [metricSearch, metricCategories]);
+  }, [metricSearch, seriesMetricCategories]);
 
   // Collapsible category headers for the Pick Series list (persisted). While
   // a search is active every match shows regardless of collapse state.
@@ -1228,6 +1288,20 @@ export default function Sidebar({
                   <div className="text-[10px] text-muted-foreground">
                     Click to add/remove series for <span className="font-mono font-semibold text-primary">{tickerDisplayName(seriesTicker)}</span>
                   </div>
+                  {tickerDataEnds && (
+                    <div className="text-[10px] text-amber-500" data-testid="series-ticker-stale">
+                      Data for {tickerDisplayName(seriesTicker)} ends {tickerDataEnds}
+                    </div>
+                  )}
+                  {staleSeriesCount > 0 && (
+                    <button
+                      className="text-[10px] text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
+                      onClick={() => setShowStaleSeries((v) => !v)}
+                      data-testid="toggle-stale-series"
+                    >
+                      {showStaleSeries ? "Hide" : "Show"} {staleSeriesCount} stale series
+                    </button>
+                  )}
                   <div className="space-y-1 max-h-[400px] overflow-y-auto">
                     {Object.entries(filteredMetrics).map(([cat, metrics]) => {
                       const catCollapsed = collapsedMetricCats.has(cat) && !metricSearch;
@@ -1251,6 +1325,8 @@ export default function Sidebar({
                             (s) =>
                               s.ticker === seriesTicker && s.metric === m
                           );
+                          const stale = isStaleSeries(m);
+                          const lastIdx = coverage?.get(m);
                           return (
                             <button
                               key={m}
@@ -1258,13 +1334,14 @@ export default function Sidebar({
                                 plottedCount > 0
                                   ? "bg-primary/10 text-primary"
                                   : "hover:bg-accent"
-                              }`}
+                              } ${stale ? "opacity-50" : ""}`}
                               disabled={loading}
                               onClick={() => {
                                 addMetricForTicker(seriesTicker, m);
                               }}
                               data-testid={`metric-${m}`}
-                              title={m}
+                              data-stale={stale ? "1" : undefined}
+                              title={stale && lastIdx !== undefined ? `${m} — stale, last data ${axisDates[lastIdx] ?? "?"}` : m}
                             >
                               {plottedCount > 0 ? (
                                 <span

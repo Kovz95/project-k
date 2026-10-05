@@ -33,7 +33,7 @@ import {
   computePremiumDiffAbs,
 } from "@/lib/premiumDiscount";
 import { getCapWeightedBasketSeries } from "@/lib/basketAggregation";
-import { categorizeMetric } from "@/lib/metricCategories";
+import { categorizeMetric, isMetricUnavailable } from "@/lib/metricCategories";
 
 // ── Constants (jqe / Mqe / MT / K2 / nR / colors / thresholds) ───────────────
 // Curated base entries — kept verbatim (incl. computed-series ids like
@@ -81,7 +81,7 @@ function unionMetricOptions(
     .filter((m) => !seen.has(m) && categories.includes(categorizeMetric(m)))
     .sort((a, b) => a.localeCompare(b))
     .map((m) => ({ id: m, label: m }));
-  return [...base, ...extra];
+  return [...base.filter((b) => !isMetricUnavailable(b.id)), ...extra];
 }
 
 const DIMENSION_KEYS = CLASSIFICATION_DIMENSIONS;

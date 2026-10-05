@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useCallback, useDeferredValue } from "react";
+import { isMetricUnavailable } from "@/lib/metricCategories";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -57,7 +58,7 @@ interface ColDef {
   lowerIsGreen?: boolean;
 }
 
-const COLUMNS: ColDef[] = [
+const ALL_COLUMNS: ColDef[] = [
   { key: "pffo_fy2", label: "P/FFO FY2", short: "P/FFO", metric: "P/FFO FY2", format: "x", decimals: 1, lowerIsGreen: true },
   { key: "paffo_fy2", label: "P/AFFO FY2", short: "P/AFFO", metric: "P/AFFO FY2", format: "x", decimals: 1, lowerIsGreen: true },
   { key: "pe_fy2", label: "P/E FY2", short: "P/E", metric: "P/E FY2", format: "x", decimals: 1, lowerIsGreen: true },
@@ -91,7 +92,7 @@ const COLUMNS: ColDef[] = [
   { key: "imp_cap_rate", label: "Implied Cap Rate", short: "Cap Rate", metric: "Implied Cap Rate", format: "pct", decimals: 2, lowerIsGreen: false },
 ];
 
-const ALL_METRICS = COLUMNS.map(c => c.metric);
+const ALL_METRICS = ALL_COLUMNS.map(c => c.metric);
 
 // Columns that fold into the "Conviction" composite — the valuation lenses where
 // cheap = attractive. Each name's conviction = mean attractiveness z across these
@@ -103,7 +104,7 @@ const COMPUTED_METRICS = new Set(["SI Δ 1W", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M"
 
 // Metrics we can fetch trailing history for (exclude computed delta metrics)
 const TRAILING_METRICS = [...new Set(
-  COLUMNS.filter(c => !COMPUTED_METRICS.has(c.metric)).map(c => c.metric)
+  ALL_COLUMNS.filter(c => !COMPUTED_METRICS.has(c.metric)).map(c => c.metric)
 )];
 
 // ── View mode: current metrics table vs pairwise ratio-dislocation matrix ──
@@ -268,6 +269,9 @@ const LOOKBACK_PRESETS = [
 
 export default function Heatmap() {
   const { universeTickers } = useUniverse();
+  // Columns whose metric no loaded ticker backs (e.g. Implied Cap Rate before
+  // a cap-rate upload) are dropped — shadows the module list for the page body.
+  const COLUMNS = useMemo(() => ALL_COLUMNS.filter((c) => !isMetricUnavailable(c.metric)), [universeTickers]);
   const basketScope = useBasketScope("reit-viz:basket-scope:heatmap");
   const [viewMode, setViewMode] = useState<ViewMode>("metrics");
   const [search, setSearch] = useState("");
@@ -314,7 +318,7 @@ export default function Heatmap() {
         : displayMode === "percentile" ? r.percentiles[col.key]
         : (asOfOffset > 0 ? r.effValues[col.key] : r.values[col.metric]),
     })),
-  ], [groupBy, displayMode, asOfOffset]);
+  ], [COLUMNS, groupBy, displayMode, asOfOffset]);
   const cf = useColumnFilters(filterColumns, { persistKey: "heatmap" });
 
   const serializeHeatmap = useCallback(() => ({

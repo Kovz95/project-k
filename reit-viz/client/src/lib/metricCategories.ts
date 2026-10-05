@@ -9,6 +9,8 @@
  * names into ordered, labeled groups for rendering.
  */
 
+import { isMetricBackedInUniverse } from "@/lib/dataService";
+
 // Display order of categories. Anything a rule emits that isn't here (shouldn't
 // happen) is appended after, before "Other".
 export const CATEGORY_ORDER = [
@@ -50,6 +52,18 @@ export const DERIVED_METRICS = [
   "EBITDA Guidance @Issue vs Cons%", "EPS Guidance @Issue vs Cons%",
   "Sales Guidance @Issue vs Cons%",
 ];
+
+// A metric no loaded ticker backs (no stored rows, no derivable sources — e.g.
+// Implied Cap Rate before a cap-rate upload) is hidden from pickers, presets
+// and columns instead of plotting blank. See docs/series-availability-plan.md.
+export function isMetricUnavailable(metric: string): boolean {
+  return !isMetricBackedInUniverse(metric);
+}
+
+/** True when every metric in `metrics` is available (for multi-metric presets). */
+export function allMetricsAvailable(metrics: string[]): boolean {
+  return !metrics.some(isMetricUnavailable);
+}
 
 // Ordered match rules — FIRST match wins, so order encodes precedence
 // (e.g. "growth" before valuation; price multiples before their metric family).
@@ -107,6 +121,7 @@ export function groupMetricsByCategory(
 ): Array<{ category: string; metrics: string[] }> {
   const map = new Map<string, string[]>();
   for (const m of metrics) {
+    if (isMetricUnavailable(m)) continue;
     const c = categorizeMetric(m);
     if (!map.has(c)) map.set(c, []);
     map.get(c)!.push(m);

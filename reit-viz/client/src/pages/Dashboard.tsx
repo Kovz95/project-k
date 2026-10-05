@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { allMetricsAvailable } from "@/lib/metricCategories";
 import { getTickers, getOhlcData, getMetricSeries, getPairsData } from "@/lib/dataService";
 import type { PairsData } from "@/lib/dataService";
 import { emptyClassFilters, applyClassFilters, type ClassFilters } from "@/components/ClassificationFilters";
@@ -2379,14 +2380,14 @@ export default function Dashboard() {
           onNavigateTicker={navigateTicker}
           onSelectTicker={(ticker: string) => remapLayoutToTicker(ticker)}
           activeView={activeView}
-          presetViews={Object.keys(PRESET_VIEWS)}
+          presetViews={Object.keys(PRESET_VIEWS).filter((k) => allMetricsAvailable(PRESET_VIEWS[k]))}
           viewGroups={[
             { label: "Preset Views", views: PRESET_VIEWS },
             { label: "Fundamentals", views: FUNDAMENTAL_VIEWS },
             { label: "Interview Prep", views: INTERVIEW_VIEWS },
-          ].map((g) => ({ label: g.label, items: Object.keys(g.views) }))}
-          fundamentalViews={Object.keys(FUNDAMENTAL_VIEWS)}
-          interviewViews={Object.keys(INTERVIEW_VIEWS)}
+          ].map((g) => ({ label: g.label, items: Object.keys(g.views).filter((k) => allMetricsAvailable(g.views[k])) }))}
+          fundamentalViews={Object.keys(FUNDAMENTAL_VIEWS).filter((k) => allMetricsAvailable(FUNDAMENTAL_VIEWS[k]))}
+          interviewViews={Object.keys(INTERVIEW_VIEWS).filter((k) => allMetricsAvailable(INTERVIEW_VIEWS[k]))}
           customChartViews={customChartViews}
           onChangeView={changeView}
           onSaveCustomView={(label, metrics) => saveChartViewMut.mutate({ label, metrics })}

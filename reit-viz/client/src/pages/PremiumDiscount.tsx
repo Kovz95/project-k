@@ -1,6 +1,7 @@
 // Reconstructed from recovered-bundle/PremiumDiscount-CTjk2iA0.js on 2026-06-12
 import { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } from "react";
 import * as React from "react";
+import { isMetricUnavailable } from "@/lib/metricCategories";
 import { createLucideIcon } from "@/lib/createLucideIcon";
 import { createChart, ColorType, CrosshairMode, AreaSeries, LineSeries, HistogramSeries, BarSeries } from "lightweight-charts";
 import { usePersistedState } from "@/lib/persistedState";
@@ -2292,7 +2293,7 @@ export default function PremiumDiscount() {
           <div className="flex flex-col gap-0.5">
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Valuation</label>
             <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[170px]" value={valMetric} onChange={(e) => { valMetricOverrideRef.current = true; setValMetric(e.target.value); }} data-testid="select-val-metric">
-              {VALUATION_METRICS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+              {VALUATION_METRICS.filter((m) => !isMetricUnavailable(m.id)).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
               {fundMetricOptions.length > 0 && (
                 <optgroup label="Fundamentals">
                   {fundMetricOptions.map((m) => <option key={m} value={m}>{m}</option>)}
@@ -2306,10 +2307,10 @@ export default function PremiumDiscount() {
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Growth</label>
             <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[230px]" value={growthMetric} onChange={(e) => { growthMetricOverrideRef.current = true; setGrowthMetric(e.target.value); }} data-testid="select-growth-metric">
               <optgroup label="Default">
-                {GROWTH_METRICS.filter((m) => /\(Default\)$/.test(m.id)).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                {GROWTH_METRICS.filter((m) => /\(Default\)$/.test(m.id) && !isMetricUnavailable(m.id)).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
               </optgroup>
               <optgroup label="Growth">
-                {GROWTH_METRICS.filter((m) => !/\(Default\)$/.test(m.id)).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                {GROWTH_METRICS.filter((m) => !/\(Default\)$/.test(m.id) && !isMetricUnavailable(m.id)).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
               </optgroup>
               {fundMetricOptions.length > 0 && (
                 <optgroup label="Fundamentals">

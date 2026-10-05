@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/ZScoreOptimizer-Dl9PXr46.js on 2026-06-16
+import { isMetricUnavailable } from "@/lib/metricCategories";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { yieldMain } from "@/lib/yieldMain";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
@@ -1380,7 +1381,7 @@ export default function ZScoreOptimizer() {
                     </optgroup>
                   )}
                   <optgroup label="Metrics">
-                    {METRICS.map((e) => <option key={e} value={e}>{e}</option>)}
+                    {METRICS.filter((e) => !isMetricUnavailable(e)).map((e) => <option key={e} value={e}>{e}</option>)}
                   </optgroup>
                 </select>
               </div>

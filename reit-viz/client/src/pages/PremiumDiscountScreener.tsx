@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/PremiumDiscountScreener-D60ZbT1-.js on 2026-06-11
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { isMetricUnavailable } from "@/lib/metricCategories";
 import { useBaskets } from "@/lib/useBaskets";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -480,7 +481,7 @@ export default function PremiumDiscountScreener() {
           <Select value={valuationMetricSel} onValueChange={v => { valLockedRef.current = true; setValuationMetricSel(v); }}>
             <SelectTrigger className="h-7 w-auto min-w-[165px] text-[11px]"><SelectValue /></SelectTrigger>
             <SelectContent>
-              {VALUATION_METRICS.map(m => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}
+              {VALUATION_METRICS.filter(m => !isMetricUnavailable(m.id)).map(m => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}
             </SelectContent>
           </Select>
           <span className="text-muted-foreground">Growth</span>
@@ -495,7 +496,7 @@ export default function PremiumDiscountScreener() {
               )}
               <SelectGroup>
                 <SelectLabel className="text-[10px]">Growth</SelectLabel>
-                {GROWTH_METRICS.map(m => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}
+                {GROWTH_METRICS.filter(m => !isMetricUnavailable(m.id)).map(m => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}
               </SelectGroup>
             </SelectContent>
           </Select>

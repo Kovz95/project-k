@@ -9,7 +9,7 @@
 import type { ClassificationField } from "@/lib/reclassificationOverrides";
 import { parseMultipleMetric } from "@/lib/tickerData";
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
-import { derivedPairs, isHVMetric, DERIVED_SERIES_NAMES } from "@shared/derivedMetrics";
+import { derivedPairs, derivedSeriesSources, isHVMetric, DERIVED_SERIES_NAMES } from "@shared/derivedMetrics";
 
 // ---- Types ----
 export interface TickerMeta {
@@ -1769,6 +1769,91 @@ export function isComputedRatioMetric(metric: string): boolean {
 function computedRatioFor(rawData: RawTickerData, metric: string) {
   const ratio = COMPUTED_RATIO_METRICS[metric];
   return ratio && !rawData[metric]?.length ? ratio : undefined;
+}
+
+// ---- Series availability (docs/series-availability-plan.md) ----
+// A picker metric is offered only when it's backed: stored for the ticker, or
+// derived from series the ticker stores. Synthetic namespaces (attribution
+// series, uploaded sheets) have no ticker rows and are always allowed.
+const SYNTHETIC_METRIC_PREFIXES = ["Attr: ", "xl:", "__"];
+
+/** Stored series a derived metric needs for one ticker; null when not derived. */
+export function derivedSources(metric: string, meta?: TickerMeta): string[] | null {
+  metric = canonicalMetric(metric);
+  if (isDefaultMetricName(metric)) return [resolveDefaultMetricFor(metric, meta)];
+  if (SI_DELTA_DEFS[metric]) return ["Short Interest%"];
+  const g = GUIDANCE_ISSUE_DEFS[metric];
+  if (g) return [g.guidance, g.vsCons];
+  const r = COMPUTED_RATIO_METRICS[metric];
+  if (r) return [r.num, r.den];
+  return derivedSeriesSources(metric);
+}
+
+let backedMemo: { src: TickerMeta[]; sets: Set<string>[]; res: Map<string, boolean> } | null = null;
+
+function metricSets(): Set<string>[] | null {
+  if (!tickersCache?.length) return null;
+  if (backedMemo?.src !== tickersCache) {
+    backedMemo = { src: tickersCache, sets: tickersCache.map((t) => new Set(t.metrics || [])), res: new Map() };
+  }
+  return backedMemo.sets;
+}
+
+function isBackedIn(set: Set<string>, meta: TickerMeta, metric: string): boolean {
+  if (set.has(canonicalMetric(metric))) return true;
+  const src = derivedSources(metric, meta);
+  return !!src && src.every((s) => set.has(s));
+}
+
+/** True when this ticker stores `metric` or every series it derives from. */
+export function isMetricBackedFor(meta: TickerMeta, metric: string): boolean {
+  return isBackedIn(new Set(meta.metrics || []), meta, metric);
+}
+
+/** True when SOME loaded ticker backs `metric`. Before the ticker list loads
+ *  nothing is hidden (pickers re-render once it arrives). */
+export function isMetricBackedInUniverse(metric: string): boolean {
+  if (SYNTHETIC_METRIC_PREFIXES.some((p) => metric.startsWith(p))) return true;
+  const sets = metricSets();
+  if (!sets) return true;
+  const res = backedMemo!.res;
+  let ok = res.get(metric);
+  if (ok === undefined) {
+    ok = tickersCache!.some((t, i) => isBackedIn(sets[i], t, metric));
+    res.set(metric, ok);
+  }
+  return ok;
+}
+
+/**
+ * Last data index (global date axis) of each candidate metric `symbol` can
+ * plot; candidates with no data are absent. Stored series read the compact
+ * cache (no tuple builds); derived ones go through getMetricSeries.
+ */
+export async function getSeriesCoverage(symbol: string, candidates: string[]): Promise<Map<string, number>> {
+  const key = symbol.toUpperCase();
+  const raw = await getTickerRaw(key);
+  const compact = compactCache.get(key);
+  const dates = await getDates();
+  const dateIdx = new Map(dates.map((d, i) => [d, i]));
+  const out = new Map<string, number>();
+  for (const m of candidates) {
+    const c = compact?.[m];
+    if (c) { if (c.i.length) out.set(m, c.i[c.i.length - 1]); continue; }
+    if (Object.prototype.propertyIsEnumerable.call(raw, m)) {
+      const t = raw[m];
+      if (t?.length) out.set(m, t[t.length - 1][0]);
+      continue;
+    }
+    if (SYNTHETIC_METRIC_PREFIXES.some((p) => m.startsWith(p))) continue;
+    if (!derivedSources(m)) continue;
+    try {
+      const s = await getMetricSeries(key, m);
+      const last = s.length ? dateIdx.get(s[s.length - 1].time) : undefined;
+      if (last !== undefined) out.set(m, last);
+    } catch { /* no data */ }
+  }
+  return out;
 }
 
 /**

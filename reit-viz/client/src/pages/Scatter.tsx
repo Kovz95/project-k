@@ -39,7 +39,7 @@ import {
 import { navigateToTicker } from "@/lib/navigateToPairs";
 import { isPercentMetric } from "@/lib/metricHelpers";
 import { getTickers, getTickersCacheSync, getDates, metricMultiplier } from "@/lib/dataService";
-import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
+import { groupMetricsByCategory, DERIVED_METRICS, allMetricsAvailable } from "@/lib/metricCategories";
 import { filterScatterPoints } from "@/lib/filterHelpers";
 import { defaultClassFilters, serializeClassFilters, deserializeClassFilters } from "@/lib/filterHelpers";
 import { ClassificationFiltersWithSource } from "@/lib/filterHelpers";
@@ -1962,7 +1962,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
             )}
             <DropdownMenuSeparator />
             <DropdownMenuLabel className="text-[10px]">Preset Views</DropdownMenuLabel>
-            {PRESET_VIEWS.map((preset) => (
+            {PRESET_VIEWS.filter((p) => allMetricsAvailable([p.x, p.y, ...(p.z ? [p.z] : [])])).map((preset) => (
               <DropdownMenuItem
                 key={preset.label}
                 className="text-[11px] cursor-pointer"

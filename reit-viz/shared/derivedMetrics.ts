@@ -39,6 +39,16 @@ export function isDerivedSeriesMetric(metric: string): boolean {
   return metric in HV_WINDOWS || metric in METRIC_ALIASES || metric in RATIO_METRICS || metric in YOY_METRICS;
 }
 
+/** Stored series `metric` is computed from, or null when it isn't derived here. */
+export function derivedSeriesSources(metric: string): string[] | null {
+  if (metric in HV_WINDOWS) return ["close"];
+  if (metric in METRIC_ALIASES) return [METRIC_ALIASES[metric]];
+  const r = RATIO_METRICS[metric];
+  if (r) return [r.num, r.den];
+  if (metric in YOY_METRICS) return [YOY_METRICS[metric]];
+  return null;
+}
+
 export const DERIVED_SERIES_NAMES = [
   ...Object.keys(HV_WINDOWS), ...Object.keys(METRIC_ALIASES),
   ...Object.keys(RATIO_METRICS), ...Object.keys(YOY_METRICS),
