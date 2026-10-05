@@ -89,8 +89,9 @@ const RULES: Array<[string, (m: string) => boolean]> = [
   ["Guidance", (m) => /guidance/i.test(m)],
   // Price/EV/FCF multiples (incl. P / NAV, P / EPRA, P / Tangible book) — keep all
   // "multiples" together under Valuation regardless of the underlying family.
+  // Enterprise Value itself (the EV level behind the EV/ multiples) lives here too.
   ["Valuation", (m) =>
-    /^p\s*\/|^ev\s*\/|^fcf\s*\/|\/ev\b|^p\/(b|fcf|ffo|affo|e|s)\b|peg|implied cap/i.test(m)],
+    /^p\s*\/|^ev\s*\/|^fcf\s*\/|\/ev\b|^p\/(b|fcf|ffo|affo|e|s)\b|peg|implied cap|^enterprise value$/i.test(m)],
   ["Yields", (m) => /yield/i.test(m)],
   ["Dividends", (m) => /dividend/i.test(m)],
   ["Insurance", (m) => /combined ratio|loss ratio|expense ratio|premium|embedded value|solvency/i.test(m)],
