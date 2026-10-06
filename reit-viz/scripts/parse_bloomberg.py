@@ -210,9 +210,10 @@ BICS_LEVELS = {
     "bics l3 industry": ("industry",),
     "bics l4 sub-industry": ("subindustry",),
 }
-# "#fy1_end.period_end_date" etc.: dates, not numbers — FY1's change marks the
-# fiscal-year roll (stored as the "fy_roll" event, not as a metric).
-PERIOD_END_SUFFIX = ".period_end_date"
+# "#fy1_end" / "#fy1_end.period_end_date" (Bloomberg writes either, depending
+# on the refresh): dates, not numbers — FY1's change marks the fiscal-year roll
+# (stored as the "fy_roll" event, not as a metric).
+PERIOD_END_RE = re.compile(r"^(fy\d+_end)(\.period_end_date)?$")
 MULT_CAP = 200.0
 # A column whose median |value| exceeds this is in raw dollars (a $m figure
 # would mean a >$10tn company); smaller ones were already ÷1m in the query.
@@ -308,8 +309,9 @@ def parse_bql_sheet(rows, core, sheet_name=""):
             continue
         k = _key(raw)
         if raw.startswith("#"):
-            if k.endswith(PERIOD_END_SUFFIX):
-                period_cols.setdefault(k[: -len(PERIOD_END_SUFFIX)], c)
+            pm = PERIOD_END_RE.match(k)
+            if pm:
+                period_cols.setdefault(pm.group(1), c)
             elif k not in cols:
                 cols[k] = c
         elif k in FORMULA_SKIP:
