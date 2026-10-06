@@ -2264,12 +2264,13 @@ export default function ChartArea({
 
         {/* Time ranges */}
         <div className="flex gap-0.5">
-          {["1Y", "3Y", "5Y", "YTD", "Max"].map((range) => (
+          {/* ChartPane resolves each label (counted back from the pane's last data date). */}
+          {["1M", "3M", "6M", "YTD", "1Y", "2Y", "3Y", "5Y", "10Y", "Max"].map((range) => (
             <Button
               key={range}
               variant={timeRange === range ? "default" : "ghost"}
               size="sm"
-              className="h-6 px-2 text-[11px]"
+              className="h-6 px-1.5 text-[11px]"
               onClick={() => setTimeRange(range)}
               data-testid={`range-${range}`}
             >
