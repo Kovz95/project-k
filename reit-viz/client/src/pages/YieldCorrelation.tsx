@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  KpiCard, PE, SECTOR_GROUPS, fullDate, sectorGroupOf,
+  KpiCard, PE, fullDate, sectorGroupOf, setYcSectors, ycGroupNames,
   type YcDashboard, type YcFreshness, type YcRankingRow, type YcSector,
 } from "./yieldcorr/shared";
 import {
@@ -50,7 +50,7 @@ function TickerPicker({ value, onChange, tickers }: { value: string; onChange: (
     const hit = tickers.filter((t) => t.toLowerCase().includes(s) || sectorGroupOf(t).toLowerCase().includes(s));
     const out: [string, string[]][] = [];
     const seen = new Set<string>();
-    for (const g of Object.keys(SECTOR_GROUPS)) {
+    for (const g of ycGroupNames(tickers)) {
       const list = hit.filter((t) => sectorGroupOf(t) === g);
       if (list.length) { out.push([g, list]); list.forEach((t) => seen.add(t)); }
     }
@@ -172,6 +172,8 @@ export default function YieldCorrelation() {
   const rank = useQuery<{ rankings: YcRankingRow[] }>({ queryKey: ["/api/yc/curve-ranking"], queryFn: () => getJson("/api/yc/curve-ranking"), staleTime: 24 * 3600e3 });
   const fresh = useQuery<YcFreshness>({ queryKey: ["/api/yc/data-freshness"], queryFn: () => getJson("/api/yc/data-freshness"), staleTime: 300e3, refetchInterval: 300e3 });
   const d = dash.data;
+  // Ticker groups come with the data (the app's sub-industries); set before render.
+  setYcSectors((d as any)?.sectors);
   const tickers = d?.tickers ?? [];
   const common = d ? { dash: d, ticker, window: win } : null;
   const m = d?.correlationMatrix;

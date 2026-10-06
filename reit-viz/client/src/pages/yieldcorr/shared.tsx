@@ -74,7 +74,19 @@ export const SECTOR_GROUPS: Record<string, string[]> = {
   "Self-Storage": ["CUBE", "EXR", "NSA", "PSA", "SMA"], Specialty: ["IRM", "LAMR", "OUT"], Towers: ["AMT", "CCI", "SBAC"],
   "Broad REIT ETF": ["VNQ"],
 };
+// Groups sent by the server (each name's sub-industry from the app's
+// workbook classification); SECTOR_GROUPS is the fallback for older data.
+let serverSectors: Record<string, string> | null = null;
+export function setYcSectors(map: Record<string, string> | null | undefined): void {
+  serverSectors = map && Object.keys(map).length ? map : null;
+}
+export function ycGroupNames(tickers: string[]): string[] {
+  if (!serverSectors) return Object.keys(SECTOR_GROUPS);
+  const names = [...new Set(tickers.map((t) => serverSectors![t] ?? "Other"))];
+  return names.sort((a, b) => (a === "Index" ? 1 : b === "Index" ? -1 : a.localeCompare(b)));
+}
 export function sectorGroupOf(t: string): string {
+  if (serverSectors) return serverSectors[t] ?? "Other";
   for (const [g, list] of Object.entries(SECTOR_GROUPS)) if (list.includes(t)) return g;
   return "Other";
 }

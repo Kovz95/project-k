@@ -64,7 +64,38 @@ const SECTOR_MAP: Record<string, string> = {
 
 type Num = number | null;
 type Row = { date: string; yield2y: Num; yield5y: Num; yield10y: Num; realYield10y: Num; breakeven10y: Num; [t: string]: any };
-interface Dataset { tickers: string[]; timeSeries: Row[]; startDate: string; endDate: string; dataPoints: number; lastUpdated: string }
+interface Dataset { tickers: string[]; sectors?: Record<string, string>; timeSeries: Row[]; startDate: string; endDate: string; dataPoints: number; lastUpdated: string }
+
+// ---------- Universe: the app's workbook names ----------
+// The tracked names follow the app: every workbook ticker except the ones the
+// user hid (excluded-tickers.json, "workbook"), plus VNQ as the REIT
+// benchmark/anchor. Groups are each name's classification sub-industry (BICS
+// L4 for Bloomberg uploads). YC_TICKERS / SECTOR_MAP above are only the
+// fallback when the workbook list can't be read.
+const APP_DATA_DIR = path.join(process.cwd(), "data");
+function ycUniverse(): { tickers: string[]; sectors: Record<string, string> } {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(APP_DATA_DIR, "tickers.json"), "utf8"));
+    const list: any[] = Array.isArray(raw) ? raw : raw?.tickers ?? [];
+    let hidden: string[] = [];
+    try {
+      hidden = JSON.parse(fs.readFileSync(path.join(APP_DATA_DIR, "excluded-tickers.json"), "utf8"))?.workbook ?? [];
+    } catch { /* no exclusions file */ }
+    const ex = new Set(hidden.map((s) => String(s).toUpperCase()));
+    const sectors: Record<string, string> = { VNQ: "Index" };
+    const tickers: string[] = [];
+    for (const t of list) {
+      const sym = String(t?.ticker ?? "").toUpperCase();
+      if (!sym || sym === "VNQ" || ex.has(sym)) continue;
+      tickers.push(sym);
+      const sub = String(t?.subindustry ?? "").trim();
+      sectors[sym] = sub && sub !== "Other" ? sub : SECTOR_MAP[sym] ?? "Other";
+    }
+    if (tickers.length >= 10) return { tickers: [...tickers.sort(), "VNQ"], sectors };
+  } catch { /* fall back */ }
+  return { tickers: YC_TICKERS, sectors: SECTOR_MAP };
+}
+const sectorOf = (ds: Dataset, t: string) => ds.sectors?.[t] ?? SECTOR_MAP[t] ?? "Other";
 
 // ---------- Math helpers ----------
 function pearson(x: number[], y: number[]): Num {
@@ -336,6 +367,7 @@ function buildDashboard(ds: Dataset, ticker: string, win: number) {
   return {
     metadata: { startDate: ds.startDate, endDate: ds.endDate, dataPoints: ds.dataPoints, lastUpdated: ds.lastUpdated, window: win, ticker },
     tickers: ds.tickers,
+    sectors: ds.sectors ?? null,
     timeSeries, correlationMatrix, autocorrelationAdjusted, rollingCorrelations, adjustedRollingCorrelations,
     rollingCurveCorr, rollingBeta, spreadSensitivity, realRateSensitivity, earningsYieldSpread, regimeCorrelations,
   };
@@ -351,7 +383,7 @@ function pairedCorr(ret: Num[], other: Num[]): Num {
 function buildSectorHeatmap(ds: Dataset) {
   const bySector: Record<string, { tickers: string[]; r_vs_2y: number[]; r_vs_5y: number[]; r_vs_10y: number[]; r_vs_spread: number[] }> = {};
   for (const t of ds.tickers) {
-    const sector = SECTOR_MAP[t] || "Other";
+    const sector = sectorOf(ds, t);
     const a = buildAligned(ds, t);
     if (a.dates.length < 252) continue;
     const dSpread = a.dates.map((_, i) => (a.dy10[i] != null && a.dy2[i] != null ? a.dy10[i]! - a.dy2[i]! : null));
@@ -403,7 +435,7 @@ function buildCurveRanking(ds: Dataset) {
       if (a.dates[i] >= iso3) { ret3.push(a.ret[i]!); sp3.push(dSpread[i]!); }
     }
     rankings.push({
-      ticker: t, sector: SECTOR_MAP[t] || "Other", n_obs: ret.length,
+      ticker: t, sector: sectorOf(ds, t), n_obs: ret.length,
       corr_vs_2y: pearson(ret, y2x), corr_vs_5y: pearson(ret, y5x), corr_vs_10y: pearson(ret, y10x), corr_vs_spread,
       r_vs_spread: corr_vs_spread, beta_vs_spread, r2_spread, annualized_vol,
       corr_spread_1y: ret1.length >= 60 ? pearson(ret1, sp1) : null,
@@ -515,14 +547,16 @@ export function buildYieldCorrData(): Promise<void> {
       }
       if (fred.size < 1000) throw new Error(`FRED returned ${fred.size} rows`);
 
+      const uni = ycUniverse();
+      const TICKERS = uni.tickers;
       const px = new Map<string, Map<string, number>>();
-      for (const t of YC_TICKERS) {
+      for (const t of TICKERS) {
         try { px.set(t, await fetchCloses(t, fmpKey)); } catch (e: any) { console.error(`[yc] ${t} failed: ${e.message}`); px.set(t, new Map()); }
         await new Promise((r) => setTimeout(r, fmpKey ? 250 : 400));
       }
 
       // Rows = VNQ trading days (the anchor series); yields forward-filled.
-      const anchor = px.get("VNQ")?.size ? px.get("VNQ")! : px.get(YC_TICKERS[0])!;
+      const anchor = px.get("VNQ")?.size ? px.get("VNQ")! : px.get(TICKERS[0])!;
       const dates = [...anchor.keys()].filter((d) => d >= START_DATE).sort();
       let lastY: any = null;
       const timeSeries: Row[] = [];
@@ -531,7 +565,7 @@ export function buildYieldCorrData(): Promise<void> {
         if (y && y.yield10y != null) lastY = y;
         if (!lastY) continue;
         const row: Row = { date: d, ...lastY };
-        for (const t of YC_TICKERS) {
+        for (const t of TICKERS) {
           const v = px.get(t)?.get(d);
           if (v != null) row[t] = Math.round(v * 100) / 100;
         }
@@ -541,11 +575,11 @@ export function buildYieldCorrData(): Promise<void> {
       const old = dataset();
       if (old && timeSeries.length < old.dataPoints - 50) throw new Error(`rebuilt ${timeSeries.length} rows < existing ${old.dataPoints} − 50`);
       const lastRow = timeSeries[timeSeries.length - 1];
-      const covered = YC_TICKERS.filter((t) => lastRow?.[t] != null).length;
-      if (!lastRow || covered < YC_TICKERS.length * 0.7) throw new Error(`only ${covered}/${YC_TICKERS.length} tickers priced on ${lastRow?.date}`);
+      const covered = TICKERS.filter((t) => lastRow?.[t] != null).length;
+      if (!lastRow || covered < TICKERS.length * 0.7) throw new Error(`only ${covered}/${TICKERS.length} tickers priced on ${lastRow?.date}`);
 
       const next: Dataset = {
-        tickers: YC_TICKERS, timeSeries, startDate: timeSeries[0].date, endDate: lastRow.date,
+        tickers: TICKERS, sectors: uni.sectors, timeSeries, startDate: timeSeries[0].date, endDate: lastRow.date,
         dataPoints: timeSeries.length, lastUpdated: new Date().toISOString().slice(0, 19).replace("T", " "),
       };
       fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -574,7 +608,8 @@ export function scheduleYieldCorrNightly(): void {
   if (!stale) {
     try {
       const built: string[] = JSON.parse(fs.readFileSync(DATA_PATH, "utf8"))?.tickers ?? [];
-      stale = built.length !== YC_TICKERS.length || YC_TICKERS.some((t) => !built.includes(t));
+      const want = ycUniverse().tickers;
+      stale = built.length !== want.length || want.some((t) => !built.includes(t));
       if (stale) console.log("[yc] ticker list changed since last build — rebuilding on boot");
     } catch { stale = true; }
   }
