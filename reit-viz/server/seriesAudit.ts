@@ -13,9 +13,12 @@ import macroEvents from "./macro-events.json";
 const CLIENT_DERIVED: Record<string, string[]> = {
   "SI Δ 1W": ["Short Interest%"], "SI Δ 1M": ["Short Interest%"],
   "SI Δ 3M": ["Short Interest%"], "SI Δ 6M": ["Short Interest%"],
-  ...Object.fromEntries(["FFO", "AFFO", "EBITDA", "EPS", "Sales"].map((f) => [
+  ...Object.fromEntries(["FFO", "AFFO", "EPS"].map((f) => [
     `${f} Guidance @Issue vs Cons%`, [`${f} (guidance FY1)`, `Guidance vs consensus - ${f}`],
   ])),
+  // Sales / EBITDA: FY1 guidance ÷ FY1 consensus (the stored vs-consensus rows are next-quarter)
+  "EBITDA Guidance @Issue vs Cons%": ["EBITDA (guidance FY1)", "EBITDA FY1"],
+  "Sales Guidance @Issue vs Cons%": ["Sales (guidance FY1)", "Sales FY1"],
 };
 
 export interface SeriesAudit {

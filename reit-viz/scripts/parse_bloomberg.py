@@ -34,9 +34,10 @@ from datetime import datetime
 # ─── BQL item → app metric ───
 # kind:
 #   raw   stored as-is
-#   usd   company-level $ total → $ millions. Auto-detected per column: values
-#         already divided by 1m in the query (e.g. #sales_fy1) are left alone,
-#         raw-dollar ones (e.g. #sales_ltm, #ev) are divided by 1e6.
+#   usd   company-level $ total → $ millions. Items whose query expression
+#         already divides by 1m (e.g. #sales_fy1) are left alone, raw-dollar
+#         ones (e.g. #sales_ltm, #ev) are divided by 1e6 — read from the query
+#         text in B1; a size heuristic only when the query isn't in the sheet.
 #   pct   BQL percent → fraction (÷100), for names the app shows ×100
 #   mult  valuation multiple on a fundamental that can be ≤0 / ~0 (FFO, AFFO,
 #         FCF): kept only when 0 < value ≤ MULT_CAP, else not meaningful
@@ -215,6 +216,10 @@ BICS_LEVELS = {
 # (stored as the "fy_roll" event, not as a metric).
 PERIOD_END_RE = re.compile(r"^(fy\d+_end)(\.period_end_date)?$")
 MULT_CAP = 200.0
+# Bank balance-sheet items that mean nothing for a REIT (Bloomberg returns a
+# constant or mis-scaled figure for most); skipped when the sheet's BICS
+# industry is REIT. Kept for banks / insurers.
+REIT_SKIP = {"tot_loans", "tot_deposits", "llp"}
 # A column whose median |value| exceeds this is in raw dollars (a $m figure
 # would mean a >$10tn company); smaller ones were already ÷1m in the query.
 RAW_DOLLAR_THRESHOLD = 1e7
@@ -222,6 +227,20 @@ RAW_DOLLAR_THRESHOLD = 1e7
 
 def _key(header):
     return str(header or "").strip().lstrip("#").strip().lower()
+
+
+def query_scales(rows):
+    """Units of the $ items as written in the sheet's BQL query (B1 holds the
+    let(...) text): {item: True when the expression already divides by 1m}.
+    Empty when no query text is found (the size heuristic is used instead)."""
+    text = next((v for row in rows[:5] for v in row
+                 if isinstance(v, str) and "let(" in v and "get(" in v), None)
+    if not text:
+        return {}
+    out = {}
+    for item, expr in re.findall(r"#(\w+)\s*=\s*(.*?);", text, re.S):
+        out[item.lower()] = bool(re.search(r"/\s*1m\b", expr, re.I))
+    return out
 
 
 def _readable(key):
@@ -344,6 +363,8 @@ def parse_bql_sheet(rows, core, sheet_name=""):
     dates = [d for d, _ in keep]
     n = len(dates)
 
+    in_millions = query_scales(rows)
+    is_reit = (read_bics(rows, hr).get("industry", "") or "").strip().upper() == "REIT"
     S = {}
     # Formula columns first: where one restates a rebuilt/windowed BQL item
     # (daily guidance change) the formula series is the real one.
@@ -352,11 +373,16 @@ def parse_bql_sheet(rows, core, sheet_name=""):
     for k, c, (name, kind) in items:
         if name in S:  # an alias (e.g. op_inc_fy0) of an item already read
             continue
+        if is_reit and k in REIT_SKIP:
+            continue
         vals = [core.clean_numeric(row[c]) if c < len(row) else None for _, row in keep]
         nz = sorted(abs(v) for v in vals if v)
         if not nz:
             continue
-        if kind == "usd" and nz[len(nz) // 2] > RAW_DOLLAR_THRESHOLD:
+        # $ totals: the query says which items are already ÷1m; without the
+        # query text, a median above $10m (as $m) means raw dollars.
+        raw_dollars = (not in_millions[k]) if k in in_millions else nz[len(nz) // 2] > RAW_DOLLAR_THRESHOLD
+        if kind == "usd" and raw_dollars:
             vals = [v / 1e6 if v is not None else None for v in vals]
         elif kind == "pct":
             vals = [v / 100 if v is not None else None for v in vals]

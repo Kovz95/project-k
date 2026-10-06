@@ -262,6 +262,15 @@ def clean_numeric(v):
     except (ValueError, TypeError):
         return None
 
+def _round_store(v):
+    """Stored precision: 4 decimals, or 6 significant figures for small
+    magnitudes (a 1.5% yield stored as 0.0151 kept only 3 digits)."""
+    if v == 0 or v != v or v in (float("inf"), float("-inf")):
+        return v
+    import math
+    return round(v, max(4, 5 - int(math.floor(math.log10(abs(v))))))
+
+
 def rle(values):
     """Run-length encode null values."""
     encoded = []
@@ -273,7 +282,7 @@ def rle(values):
             if null_count > 0:
                 encoded.append(f"~{null_count}")
                 null_count = 0
-            encoded.append(round(v, 4) if isinstance(v, float) else v)
+            encoded.append(_round_store(v) if isinstance(v, float) else v)
     if null_count > 0:
         encoded.append(f"~{null_count}")
     return encoded

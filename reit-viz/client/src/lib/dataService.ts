@@ -559,31 +559,50 @@ function computeSIDeltaSeries(siPairs: RawMetricData, lookback: number): RawMetr
 // gap that drifts as consensus moves. These derived metrics freeze that gap at
 // each guidance PRINT (issuance or revision) — "where was guidance vs
 // consensus the day they gave it" — as a sparse event series in percent.
-const GUIDANCE_ISSUE_DEFS: Record<string, { guidance: string; vsCons: string }> = {
+// Sales / EBITDA: the stored "Guidance vs consensus" rows are NEXT-QUARTER
+// gaps in Bloomberg data, so the FY1 gap is computed from FY1 guidance ÷ FY1
+// consensus (latest consensus on or before the print) instead.
+type GuidanceIssueDef = { guidance: string; vsCons?: string; cons?: string };
+const GUIDANCE_ISSUE_DEFS: Record<string, GuidanceIssueDef> = {
   "FFO Guidance @Issue vs Cons%":    { guidance: "FFO (guidance FY1)",    vsCons: "Guidance vs consensus - FFO" },
   "AFFO Guidance @Issue vs Cons%":   { guidance: "AFFO (guidance FY1)",   vsCons: "Guidance vs consensus - AFFO" },
-  "EBITDA Guidance @Issue vs Cons%": { guidance: "EBITDA (guidance FY1)", vsCons: "Guidance vs consensus - EBITDA" },
+  "EBITDA Guidance @Issue vs Cons%": { guidance: "EBITDA (guidance FY1)", cons: "EBITDA FY1" },
   "EPS Guidance @Issue vs Cons%":    { guidance: "EPS (guidance FY1)",    vsCons: "Guidance vs consensus - EPS" },
-  "Sales Guidance @Issue vs Cons%":  { guidance: "Sales (guidance FY1)",  vsCons: "Guidance vs consensus - Sales" },
+  "Sales Guidance @Issue vs Cons%":  { guidance: "Sales (guidance FY1)",  cons: "Sales FY1" },
 };
 export const GUIDANCE_ISSUE_METRIC_NAMES = Object.keys(GUIDANCE_ISSUE_DEFS);
 
 /** Sparse [dateIdx, gap%] at each guidance print (first value or a change). */
 function computeGuidanceIssueSeries(
   rawData: RawTickerData,
-  def: { guidance: string; vsCons: string },
+  def: GuidanceIssueDef,
 ): RawMetricData {
   const g = rawData[def.guidance];
-  const v = rawData[def.vsCons];
-  if (!g || !v) return [];
-  const vMap = new Map<number, number>();
-  for (const [idx, val] of v) vMap.set(idx, val);
+  if (!g) return [];
+  let gapAt: (idx: number, guidance: number) => number | undefined;
+  if (def.vsCons) {
+    const v = rawData[def.vsCons];
+    if (!v) return [];
+    const vMap = new Map<number, number>();
+    for (const [idx, val] of v) vMap.set(idx, val);
+    gapAt = (idx) => vMap.get(idx);
+  } else {
+    const c = rawData[def.cons!];
+    if (!c) return [];
+    const cs = [...c].sort((a, b) => a[0] - b[0]);
+    gapAt = (idx, guidance) => {
+      let lo = 0, hi = cs.length - 1, at = -1;
+      while (lo <= hi) { const mid = (lo + hi) >> 1; if (cs[mid][0] <= idx) { at = mid; lo = mid + 1; } else hi = mid - 1; }
+      const cons = at >= 0 ? cs[at][1] : undefined;
+      return cons !== undefined && cons > 0 ? guidance / cons - 1 : undefined;
+    };
+  }
   const sorted = [...g].sort((a, b) => a[0] - b[0]);
   const out: RawMetricData = [];
   let prev: number | undefined;
   for (const [idx, val] of sorted) {
     if (prev === undefined || Math.abs(val - prev) > 1e-12) {
-      const gap = vMap.get(idx);
+      const gap = gapAt(idx, val);
       // Stored as a decimal (−0.0016 = −0.16%) — surface percent points.
       if (gap !== undefined && Number.isFinite(gap)) out.push([idx, gap * 100]);
     }
@@ -1835,7 +1854,7 @@ export function derivedSources(metric: string, meta?: TickerMeta): string[] | nu
   if (isDefaultMetricName(metric)) return [resolveDefaultMetricFor(metric, meta)];
   if (SI_DELTA_DEFS[metric]) return ["Short Interest%"];
   const g = GUIDANCE_ISSUE_DEFS[metric];
-  if (g) return [g.guidance, g.vsCons];
+  if (g) return [g.guidance, (g.vsCons ?? g.cons)!];
   const r = COMPUTED_RATIO_METRICS[metric];
   if (r) return [r.num, r.den];
   return derivedSeriesSources(metric);
