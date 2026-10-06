@@ -75,6 +75,7 @@ const MacroRegime = lazy(() => import("@/pages/MacroRegime"));
 const RatesForward = lazy(() => import("@/pages/RatesForward"));
 const YieldCorrelation = lazy(() => import("@/pages/YieldCorrelation"));
 const MacroSensitivity = lazy(() => import("@/pages/MacroSensitivity"));
+const AttributionScreener = lazy(() => import("@/pages/AttributionScreener"));
 const Correlation = lazy(() => import("@/pages/Correlation"));
 const Valuation = lazy(() => import("@/pages/Valuation"));
 const PremiumDiscount = lazy(() => import("@/pages/PremiumDiscount"));
@@ -334,6 +335,7 @@ function NavBar() {
         { path: "/distributions", label: "Distributions", icon: BarChart3 },
         { path: "/val-rerate", label: "Re-Rate + Residence", icon: Percent },
         { path: "/attribution", label: "Attribution", icon: Activity },
+        { path: "/attribution-screener", label: "Attribution Screener", icon: Activity },
         { path: "/spread", label: "Div Spread", icon: Percent },
       ],
     },
@@ -666,6 +668,7 @@ const PAGES = [
   { path: "/price-action", label: "Price Action" },
   { path: "/sigma-move", label: "Sigma Snapshot" },
   { path: "/attribution", label: "Attribution" },
+  { path: "/attribution-screener", label: "Attribution Screener" },
   { path: "/premium-discount", label: "Premium / Discount" },
   { path: "/pd-screener", label: "P/D Screener" },
   { path: "/pattern-screener", label: "Pattern Screener" },
@@ -816,6 +819,7 @@ function AppShell() {
               <Route path="/price-action">{() => <EventLab initialFamily="study" />}</Route>
               <Route path="/sigma-move">{() => <EventLab initialFamily="sigma" />}</Route>
               <Route path="/attribution" component={Attribution} />
+              <Route path="/attribution-screener" component={AttributionScreener} />
               <Route path="/setups">{() => <Setups />}</Route>
               <Route path="/similar-setups">{() => <Setups initialFamily="similar" />}</Route>
               <Route path="/mtf-setups">{() => <Setups initialFamily="mtf" />}</Route>

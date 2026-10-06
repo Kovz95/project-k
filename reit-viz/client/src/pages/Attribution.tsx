@@ -1770,6 +1770,29 @@ export default function Attribution() {
 
   useWorkspaceTab("attribution", serializeWorkspace, restoreWorkspace);
 
+  // Hand-off from the Attribution Screener ("Attr →"): open that name in Single
+  // mode with the screener's basis and its window as the rolling span. Declared
+  // after the workspace restore so its setters win the same batch; the ref
+  // stops the default-ticker auto-select (same commit, stale "") overriding it.
+  const handoffRef = useRef(false);
+  useEffect(() => {
+    let raw: string | null = null;
+    try { raw = sessionStorage.getItem("reit-viz:attr-handoff"); sessionStorage.removeItem("reit-viz:attr-handoff"); } catch { /* blocked */ }
+    if (!raw) return;
+    try {
+      const h = JSON.parse(raw);
+      if (typeof h?.ticker !== "string" || !h.ticker) return;
+      handoffRef.current = true;
+      setActiveTicker(h.ticker);
+      if (h.basisMode === "auto" || BASIS_FAMILIES.includes(h.basisMode)) setBasisMode(h.basisMode);
+      if (BASIS_PERIODS.includes(h.basisPeriod)) setBasisPeriod(h.basisPeriod);
+      if (Number.isFinite(h.rollingDays) && h.rollingDays >= 2) setRollingDays(h.rollingDays);
+      if (Number.isFinite(h.windowDays) && h.windowDays >= 0) setWindowDays(h.windowDays);
+      setAttrFreq("daily");
+      setModeRaw("single");
+    } catch { /* malformed */ }
+  }, []);
+
   useEffect(() => {
     if (!showEarnings || !activeTicker) {
       setEarningsDates([]);
@@ -1797,7 +1820,7 @@ export default function Attribution() {
 
   // Auto-select first default ticker
   useEffect(() => {
-    if (!activeTicker && tickers.length > 0) {
+    if (!activeTicker && tickers.length > 0 && !handoffRef.current) {
       const preferred = ["O", "SPG", "PLD", "AMT", "EQIX", "VICI", "WELL"].find(t => tickers.includes(t)) ?? tickers[0];
       setActiveTicker(preferred);
     }

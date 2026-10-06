@@ -182,6 +182,10 @@ export const RESEARCH_REGISTRY: ResearchEntry[] = [
     verbs: { screen: "full" },
     blurb: "Peer-relative premium/discount adjusted for growth",
     Component: lazy(() => import("@/pages/PremiumDiscountScreener")) },
+  { key: "attrscreen", label: "Attribution Screener", route: "/attribution-screener", family: "fundamental", legacy: "scr",
+    verbs: { screen: "full", evaluate: "full" },
+    blurb: "Screen by re-rating vs estimate revisions (own-history + peer-relative), and event-study what happened after any attribution setup",
+    Component: lazy(() => import("@/pages/AttributionScreener")) },
   // ── Analogs ──
   { key: "setups", label: "Setups Screener", route: "/setups-screener", family: "analogs", legacy: "scr",
     verbs: { screen: "full", optimize: "partial", evaluate: "full" },
