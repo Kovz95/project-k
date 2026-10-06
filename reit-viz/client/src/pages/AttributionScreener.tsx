@@ -27,6 +27,7 @@ import {
   type ScreenRow, type StudyParams, type StudyResult, type FwdStats, type BreakdownRow,
 } from "@/lib/attributionScreen";
 import { AttrEngineClient } from "@/lib/attributionScreenClient";
+import { useRollAdjust, ROLL_ADJUST_HELP } from "@/lib/useRollAdjust";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { emitChartSignals } from "@/lib/chartBridge";
 import { useWorkspaceState } from "@/lib/workspaceState";
@@ -240,6 +241,7 @@ export default function AttributionScreener() {
   // ── Config
   const [basisMode, setBasisMode] = useState<BasisMode>("auto");
   const [basisPeriod, setBasisPeriod] = useState<BasisPeriod>("FY2");
+  const [rollAdj, setRollAdj] = useRollAdjust();
   const [windowDays, setWindowDays] = useState(63);
   const [threshold, setThreshold] = useState(0.6);
   const [horizon, setHorizon] = useState(63);
@@ -274,7 +276,7 @@ export default function AttributionScreener() {
   const [error, setError] = useState<string | null>(null);
   const cancelRef = useRef(false);
 
-  const dataSig = `${basisMode}|${basisPeriod}|${targets.join(",")}`;
+  const dataSig = `${basisMode}|${basisPeriod}|${rollAdj ? "roll" : "raw"}|${targets.join(",")}`;
   const dataReady = loadedSig === dataSig && alignedRef.current.size > 0;
   const startDate = useMemo(() => lookbackStart(lookback), [lookback]);
 
@@ -590,6 +592,10 @@ export default function AttributionScreener() {
               <select value={basisPeriod} onChange={(e) => setBasisPeriod(e.target.value as BasisPeriod)} className={inputCls} data-testid="ascr-period">
                 {PERIODS.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
+              <label className="flex items-center gap-1 text-[10px] text-muted-foreground" title={ROLL_ADJUST_HELP}>
+                <input type="checkbox" checked={rollAdj} onChange={(e) => setRollAdj(e.target.checked)} data-testid="ascr-roll-adjust" />
+                FY roll adj
+              </label>
             </div>
           </div>
           <div className="flex flex-col">
@@ -1291,7 +1297,7 @@ function StudyPanel(props: StudyPanelProps) {
               <p>Each name is checked on every day of the history window. A day counts as an event when the condition is met{edgeOnly ? " for the first time after not being met" : ""}, and the same name can't trigger again for {cooldown} trading days. All conditions use only data up to that day.</p>
               <p><b>vs Peers</b> subtracts an equal-weight index of the other names in the same peer group over the same days; <b>vs Scope</b> uses every other name in the scope; <b>vs own drift</b> subtracts the name's average daily return × days (from its full history, so it's slightly in-sample). REITs drift upward, so <b>Absolute</b> returns make most setups look bullish; judge a setup by its edge over the baseline.</p>
               <p><b>Baseline</b> = the same measure from every 10th day of every name (no condition). <b>Edge</b> = event mean − baseline mean. The <b>t (clustered)</b> groups events by calendar month before testing, because names that trigger in the same week move together; plain t-stats on overlapping events overstate significance. Treat |t| ≥ 2 as the bar and check the By year breakdown for consistency.</p>
-              <p><b>Caveat, the fiscal-year roll:</b> FY1 / FY2 estimates jump forward a year when Q4 results are reported (mostly February), and that jump looks like an upward revision. Windows and events around February overstate Est; check the By year / event dates, or compare with the LTM basis.</p>
+              <p><b>Fiscal-year roll:</b> FY1 / FY2 estimates step forward a year when Q4 results are reported (mostly February). With <b>FY roll adj</b> on (default) that step is removed from Est and booked to the multiple, so only genuine revisions count; turn it off to see the raw series.</p>
             </div>
           </details>
         </>

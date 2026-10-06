@@ -59,6 +59,7 @@ import {
   type AttributionRow,
 } from "@/lib/attribution";
 import { fixedNoNegZero } from "@/lib/dataService";
+import { useRollAdjust, ROLL_ADJUST_HELP } from "@/lib/useRollAdjust";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -1243,6 +1244,7 @@ const RUN_TABLE_COLUMNS: FilterColumn<RunTableRow>[] = [
 ];
 
 function useRun(cfg: AttrRunConfig, resolveBasket: (id: string) => any): RunResult {
+  const [rollAdj] = useRollAdjust();
   const [aligned, setAligned] = useState<AlignedData | null>(null);
   const [resolvedBasis, setResolvedBasis] = useState<BasisFamily>("FFO");
   const [loading, setLoading] = useState(false);
@@ -1257,7 +1259,7 @@ function useRun(cfg: AttrRunConfig, resolveBasket: (id: string) => any): RunResu
       .catch(() => { if (alive) setAligned(null); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [cfg.ticker, cfg.basisMode, cfg.basisPeriod]);
+  }, [cfg.ticker, cfg.basisMode, cfg.basisPeriod, rollAdj]);
   const view = useMemo(() => deriveAttributionView(aligned, cfg.freq, cfg.windowDays, cfg.rollingDays), [aligned, cfg.freq, cfg.windowDays, cfg.rollingDays]);
   return { loading, resolvedBasis, view };
 }
@@ -1600,6 +1602,7 @@ export default function Attribution() {
   const tickers = useMemo(() => filteredTickersList.map(t => t.ticker), [filteredTickersList]);
 
   const [mode, setModeRaw] = useState<"single" | "compare" | "runs" | "basket" | "table">("single");
+  const [rollAdj, setRollAdj] = useRollAdjust();
   // Side-by-Side columns (each its own symbol/basis/period/window/freq/rolling).
   const [runs, setRuns] = useState<AttrRunConfig[]>([]);
   const [basisMode, setBasisMode] = useState<BasisMode>("auto");
@@ -1843,7 +1846,7 @@ export default function Attribution() {
     } finally {
       setLoadingSingle(false);
     }
-  }, [activeTicker, basisMode, basisPeriod, baskets]);
+  }, [activeTicker, basisMode, basisPeriod, baskets, rollAdj]);
 
   useEffect(() => { loadSingle(); }, [loadSingle]);
 
@@ -1884,7 +1887,7 @@ export default function Attribution() {
     }
     await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
     if (!token.cancelled) { setTableRows(results); setLoadingTable(false); setTableProgress(null); }
-  }, [windowDays, basisMode, basisPeriod]);
+  }, [windowDays, basisMode, basisPeriod, rollAdj]);
 
   // Basket mode: recompute automatically whenever the basket or settings change.
   useEffect(() => {
@@ -2048,6 +2051,11 @@ export default function Attribution() {
                 </button>
               ))}
             </div>
+            <button onClick={() => setRollAdj(!rollAdj)}
+              className={`px-1.5 py-0.5 text-[10px] border rounded ${rollAdj ? "border-primary/60 text-foreground bg-primary/15" : "border-border text-muted-foreground hover:bg-muted"}`}
+              title={ROLL_ADJUST_HELP} data-testid="attr-roll-adjust">
+              FY roll adj {rollAdj ? "on" : "off"}
+            </button>
           </div>}
           {/* Window */}
           {mode !== "runs" && <div className="flex items-center gap-1">

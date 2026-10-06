@@ -14,6 +14,7 @@ import {
   type BasisMode,
   type BasisPeriod,
 } from "@/lib/attribution";
+import { useRollAdjust } from "@/lib/useRollAdjust";
 import { groupMetricsByCategory, DERIVED_METRICS, isMetricUnavailable } from "@/lib/metricCategories";
 import type { RevisionData, ClassifiedBase, TimeValue } from "@/lib/dataService";
 import ClassificationFilters, {
@@ -678,6 +679,7 @@ export default function Ranking() {
   const [showRevisions, setShowRevisions] = useState(false);
   const [revMetric, setRevMetric] = useState("FFO FY2");
   const [showAttribution, setShowAttribution] = useState(false);
+  const [rollAdj] = useRollAdjust();
   const [attrWindow, setAttrWindow] = useState(252); // trading days; 0 = YTD
   const [attrCustomWindow, setAttrCustomWindow] = useState(false);
   const [attrBasis, setAttrBasis] = useState<BasisMode>("auto");
@@ -883,7 +885,7 @@ export default function Ranking() {
     [rawRows],
   );
   const { data: attributionMap = {} } = useQuery({
-    queryKey: ["ranking-attribution", attrTickerSig, attrWindow, attrBasis, attrPeriod, dateInput],
+    queryKey: ["ranking-attribution", attrTickerSig, attrWindow, attrBasis, attrPeriod, dateInput, rollAdj],
     queryFn: async () => {
       const tickers = attrTickerSig ? attrTickerSig.split(",") : [];
       const end = dateInput || undefined; // trim series to the as-of date when set

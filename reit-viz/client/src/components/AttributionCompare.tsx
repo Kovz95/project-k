@@ -22,6 +22,7 @@ import { X, RefreshCw, Users, Grid as GridIcon, Rows3, ScatterChart as ScatterIc
 import { Button } from "@/components/ui/button";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { useGridColor } from "@/lib/gridPref";
+import { useRollAdjust } from "@/lib/useRollAdjust";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import {
@@ -126,6 +127,7 @@ export default function AttributionCompare({
 
   // ── Data loading (cached per symbol; cache flushes on basis/period change) ──
   const cacheRef = useRef(new Map<string, { basis: BasisFamily; aligned: AlignedData } | null>());
+  const [rollAdj] = useRollAdjust();
   const [cacheVer, setCacheVer] = useState(0);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const runRef = useRef({ cancelled: false });
@@ -133,7 +135,7 @@ export default function AttributionCompare({
   useEffect(() => {
     cacheRef.current.clear();
     setCacheVer(v => v + 1);
-  }, [basisMode, period]);
+  }, [basisMode, period, rollAdj]);
 
   useEffect(() => {
     const missing = symbols.filter(s => !cacheRef.current.has(s));
