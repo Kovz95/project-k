@@ -9,6 +9,7 @@
 import { fetchMetricSeries, type MetricSeriesPoint } from "./fetchMetricSeries";
 import { computeBasketWeights } from "./basketWeights";
 import { resolveFundActualsKey, forwardFillOnDates } from "./fundMetrics";
+import { getTickerEvents } from "./dataService";
 
 export type BasisFamily = "FFO" | "AFFO" | "EPS" | "EPRA" | "Default";
 // "ACT" = uploaded historical actuals (TTM, report-date stamped) instead of a
@@ -171,7 +172,9 @@ async function loadActualsAligned(
 // together) explains the day; rolls are also kept to the name's yearly roll
 // season (see detectFyRolls). The genuine revision
 // that day is ln(FY1[t] / FY2[t-1]) — that year re-estimated; the rest is the
-// roll:
+// roll. Bloomberg uploads record the exact roll days ("fy_roll" events, from
+// the FY1 period-end date); older data falls back to detection.
+// Roll artifact:
 //   FY1 basis artifact = FY2[t-1] / FY1[t-1]   (old spread)
 //   FY2 basis artifact = FY2[t] / FY1[t]       (new spread)
 // The adjustment chain-links the estimate across each roll (history rescaled,
@@ -199,18 +202,62 @@ export interface RollInfo {
 
 /** Detect roll days from a family's FY1 + FY2 series and build the
  *  chain-link factors for `period` (FY1 or FY2). Pure — exported for tests. */
+type FyRow = { time: string; f1: number; f2: number };
+
+function fyRows(fy1: MetricSeriesPoint[], fy2: MetricSeriesPoint[]): FyRow[] {
+  const m2 = new Map<string, number>();
+  for (const p of fy2) if (Number.isFinite(p.value) && p.value > 0) m2.set(p.time, p.value);
+  const rows: FyRow[] = [];
+  for (const p of fy1) {
+    const f2 = m2.get(p.time);
+    if (f2 !== undefined && Number.isFinite(p.value) && p.value > 0) rows.push({ time: p.time, f1: p.value, f2 });
+  }
+  return rows;
+}
+
+/** Roll artifact on row i (see the section comment). */
+function rollFactor(rows: FyRow[], i: number, period: "FY1" | "FY2"): number {
+  return period === "FY1" ? rows[i - 1].f2 / rows[i - 1].f1 : rows[i].f2 / rows[i].f1;
+}
+
+function buildRollInfo(rows: FyRow[], rollAt: Map<number, number>): RollInfo {
+  const factor = new Map<string, number>();
+  let cum = 1;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    factor.set(rows[i].time, cum);
+    const k = rollAt.get(i);
+    if (k !== undefined) cum *= k; // dates before the roll get the new vintage's scale
+  }
+  return { dates: [...rollAt.keys()].sort((a, b) => a - b).map((i) => rows[i].time), factor };
+}
+
+/** Roll factors at KNOWN roll dates (Bloomberg workbooks record the day FY1's
+ *  fiscal-year end changes as the "fy_roll" event). Each date maps to the
+ *  first FY row on or after it. */
+export function fyRollsFromDates(
+  fy1: MetricSeriesPoint[],
+  fy2: MetricSeriesPoint[],
+  period: "FY1" | "FY2",
+  rollDates: string[],
+): RollInfo {
+  const rows = fyRows(fy1, fy2);
+  const rollAt = new Map<number, number>();
+  let i = 1;
+  for (const d of [...rollDates].sort()) {
+    while (i < rows.length && rows[i].time < d) i++;
+    if (i >= rows.length) break;
+    const k = rollFactor(rows, i, period);
+    if (Number.isFinite(k) && Math.abs(Math.log(k)) <= 0.5) rollAt.set(i, k);
+  }
+  return buildRollInfo(rows, rollAt);
+}
+
 export function detectFyRolls(
   fy1: MetricSeriesPoint[],
   fy2: MetricSeriesPoint[],
   period: "FY1" | "FY2",
 ): RollInfo {
-  const m2 = new Map<string, number>();
-  for (const p of fy2) if (Number.isFinite(p.value) && p.value > 0) m2.set(p.time, p.value);
-  const rows: { time: string; f1: number; f2: number }[] = [];
-  for (const p of fy1) {
-    const f2 = m2.get(p.time);
-    if (f2 !== undefined && Number.isFinite(p.value) && p.value > 0) rows.push({ time: p.time, f1: p.value, f2 });
-  }
+  const rows = fyRows(fy1, fy2);
   // Roll residual = |ln(FY1[t] / FY2[t-1])| (the new FY1 is the old FY2 re-labelled).
   // A candidate is a day that residual is small next to FY1's own move or next
   // to the parallel-revision residual |j2 − j1| (strength = the margin).
@@ -233,8 +280,7 @@ export function detectFyRolls(
     // day better than a parallel revision (narrow old spread, FY2 jumping alone).
     const strength = Math.max(Math.abs(j1) - Math.abs(cross) / 0.6, Math.abs(j2 - j1) - Math.abs(cross));
     if (strength <= 0.002) continue;
-    const k = period === "FY1" ? Math.exp(oldSpread) : Math.exp(newSpread);
-    cands.push({ i, strength, k, doy: doyOf(b.time), year: b.time.slice(0, 4) });
+    cands.push({ i, strength, k: rollFactor(rows, i, period), doy: doyOf(b.time), year: b.time.slice(0, 4) });
   }
   // Rolls recur once a year at about the same calendar date (the Q4 report).
   // Learn the name's roll season from its clearest yearly candidates and keep
@@ -273,15 +319,7 @@ export function detectFyRolls(
     }
     picked.push(c);
   }
-  const rollAt = new Map(picked.map((c) => [c.i, c.k]));
-  const factor = new Map<string, number>();
-  let cum = 1;
-  for (let i = rows.length - 1; i >= 0; i--) {
-    factor.set(rows[i].time, cum);
-    const k = rollAt.get(i);
-    if (k !== undefined) cum *= k; // dates before the roll get the new vintage's scale
-  }
-  return { dates: picked.map((c) => rows[c.i].time), factor };
+  return buildRollInfo(rows, new Map(picked.map((c) => [c.i, c.k])));
 }
 
 /** Roll info for a ticker's family/period, or null when not applicable. */
@@ -291,7 +329,11 @@ async function fyRollInfo(ticker: string, family: BasisFamily, period: BasisPeri
   if (!n1 || !n2) return null;
   const [s1, s2] = await Promise.all([fetchMetricSeries(ticker, n1, opts), fetchMetricSeries(ticker, n2, opts)]);
   if (s1.length < 2 || s2.length < 2) return null;
-  const info = detectFyRolls(s1, s2, period);
+  // Exact roll days when the workbook recorded them; detection otherwise
+  // (FactSet-era data, names not yet re-uploaded).
+  const ev = await getTickerEvents(ticker).catch(() => ({} as Record<string, any>));
+  const known: string[] = Array.isArray(ev?.fy_roll) ? ev.fy_roll.filter((d: any) => typeof d === "string") : [];
+  const info = known.length ? fyRollsFromDates(s1, s2, period, known) : detectFyRolls(s1, s2, period);
   return info.dates.length ? info : null;
 }
 

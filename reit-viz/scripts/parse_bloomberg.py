@@ -10,7 +10,12 @@ Layout (one sheet per ticker, built from a BQL.QUERY in B14 over a let()/get()
 query held in B1):
 
     B9  "Ticker"   C9 "WELL US Equity"
-    row 14         "#date" | "#close" | "#eps_fy1" | ...   (BQL item names)
+    E9:F12         BICS classification, label | value: "BICS L1 Sector",
+                   "BICS L2 Industry Group", "BICS L3 Industry",
+                   "BICS L4 Sub-Industry" (found by label, not fixed cells)
+    row 14         "#date" | "#close" | "#eps_fy1" | ...   (BQL item names),
+                   then optional Excel formula columns with plain-text
+                   headers (FORMULA_COLUMNS) to the right of the BQL block
     row 15+        one row per CALENDAR day (fill=Prev carries Friday into the
                    weekend), oldest first
 
@@ -85,6 +90,8 @@ BQL_MAP = {
     "net_debt": ("Net Debt ($m)", "usd"),
     # dividends
     "dvd_yld_curr_ann": ("Dividend Yield", "pct"), "dvd_curr_ann": ("Dividend Yield", "pct"),
+    "dvd_yld_ltm": ("Dividend Yield (LTM)", "pct"), "dvd_yld_fy0": ("Dividend Yield (FY0)", "pct"),
+    "dvd_yld_fy1": ("Dividend Yield (FY1)", "pct"), "dvd_yld_fy2": ("Dividend Yield (FY2)", "pct"),
     "dps_headline_fy1": ("Dividend per share (consensus FY1)", "raw"),
     "dps_headline_fy2": ("Dividend per share (consensus FY2)", "raw"),
     # company guidance
@@ -92,12 +99,16 @@ BQL_MAP = {
     "sales_guid_nq": ("Sales (guidance NQ)", "usd"), "sales_guid_fy1": ("Sales (guidance FY1)", "usd"),
     "ebitda_guid_nq": ("EBITDA (guidance NQ)", "usd"), "ebitda_guid_fy1": ("EBITDA (guidance FY1)", "usd"),
     "affo_guid_nq": ("AFFO (guidance NQ)", "raw"), "affo_guid_fy1": ("AFFO (guidance FY1)", "raw"),
-    "chg_eps_guidance": ("% change in EPS guidance", "pct"),
-    "chg_sales_guidance": ("% change in Sales guidance", "pct"),
-    "chg_ebitda_guidance": ("% change in EBITDA guidance", "pct"),
-    "guid_vs_cons_eps": ("Guidance vs consensus - EPS", "raw"),
+    "ffo_guid_fy1": ("FFO (guidance FY1)", "raw"),
+    # Guidance ÷ consensus − 1 (fraction). The plain FactSet EPS name is FY1
+    # (dataService pairs "Guidance vs consensus - EPS" with "EPS (guidance FY1)"),
+    # so the next-quarter EPS item carries "(NQ)". Sales / EBITDA have only the
+    # next-quarter item and keep their plain names (saved charts use them).
+    "guid_vs_cons_eps": ("Guidance vs consensus - EPS (NQ)", "raw"),
     "guid_vs_cons_sales": ("Guidance vs consensus - Sales", "raw"),
     "guid_vs_cons_ebitda": ("Guidance vs consensus - EBITDA", "raw"),
+    "guid_vs_cons_eps_fy1": ("Guidance vs consensus - EPS", "raw"),
+    "guid_vs_cons_ffo_fy1": ("Guidance vs consensus - FFO", "raw"),
     # valuation multiples — LTM / FY0 / FY1 / FY2
     "pe_ltm": ("P/E LTM", "raw"), "pe_fy0": ("P/E (FY0)", "raw"),
     "pe_fy1": ("P/E (FY1)", "raw"), "pe_fy2": ("P/E FY2", "raw"),
@@ -169,7 +180,39 @@ BQL_REBUILT = {
     "eps_gth_fy1", "eps_gth_fy2", "sales_gth_fy1", "sales_gth_fy2", "ebitda_gth_fy1", "ebitda_gth_fy2",
     "opinc_gth_fy1", "opinc_gth_fy2", "book_gth_fy1", "book_gth_fy2", "nii_growth_fy1", "nii_growth_fy2",
     "bull_pct", "bear_pct",
+    # dates=range(-3m, 0d) window → evaluated once as of today; the daily
+    # change is rebuilt from the guidance series (or the formula columns).
+    "chg_eps_guidance", "chg_sales_guidance", "chg_ebitda_guidance",
 }
+
+# Excel formula columns to the right of the BQL block (plain-text headers,
+# lower-cased) → app metric. Daily change in FY1 guidance, as a fraction; the
+# cells read "FY roll" on the day FY1 moves to a new fiscal year (→ no value).
+FORMULA_COLUMNS = {
+    "eps guid fy1 daily chg %": ("% change in EPS guidance", "raw"),
+    "sales guid fy1 daily chg %": ("% change in Sales guidance", "raw"),
+    "ebitda guid fy1 daily chg %": ("% change in EBITDA guidance", "raw"),
+    "ffo/sh guid fy1 daily chg %": ("% change in FFO guidance", "raw"),
+    "affo/sh guid fy1 daily chg %": ("% change in AFFO guidance", "raw"),
+}
+# Formula columns that only restate a BQL item (guidance vs consensus) — skipped
+# so the same series doesn't appear twice under two names.
+FORMULA_SKIP = {
+    "eps guid nq vs cons %", "sales guid nq vs cons %", "ebitda guid nq vs cons %",
+    "eps guid fy1 vs cons %", "ffo/sh guid fy1 vs cons %",
+}
+# BICS label (lower-case) → app classification fields. The app keeps six
+# levels; BICS has four, so each BICS level fills the pair of app levels it
+# corresponds to (filters on either level then agree).
+BICS_LEVELS = {
+    "bics l1 sector": ("economy", "sector"),
+    "bics l2 industry group": ("subsector", "industryGroup"),
+    "bics l3 industry": ("industry",),
+    "bics l4 sub-industry": ("subindustry",),
+}
+# "#fy1_end.period_end_date" etc.: dates, not numbers — FY1's change marks the
+# fiscal-year roll (stored as the "fy_roll" event, not as a metric).
+PERIOD_END_SUFFIX = ".period_end_date"
 MULT_CAP = 200.0
 # A column whose median |value| exceeds this is in raw dollars (a $m figure
 # would mean a >$10tn company); smaller ones were already ÷1m in the query.
@@ -216,6 +259,24 @@ def find_layout(rows):
     return ticker_raw, header[0], header[1]
 
 
+def read_bics(rows, header_row):
+    """BICS classification cells above the BQL header: a 'BICS L… ' label with
+    its value in the next non-empty cell of the same row. Returns the app's
+    classification fields ({} when the sheet has none)."""
+    out = {}
+    for row in rows[:header_row]:
+        for c, v in enumerate(row):
+            fields = BICS_LEVELS.get(str(v).strip().lower()) if isinstance(v, str) else None
+            if not fields:
+                continue
+            val = next((str(x).strip() for x in row[c + 1:] if x not in (None, "") and str(x).strip()), "")
+            if val and val.lower() not in ("#n/a", "n/a", "#n/a n/a"):
+                for f in fields:
+                    out[f] = val
+            break
+    return out
+
+
 def is_bql_sheet(rows):
     return find_layout(rows) is not None
 
@@ -239,11 +300,22 @@ def parse_bql_sheet(rows, core, sheet_name=""):
         return None
     header = rows[hr]
     # First occurrence of each item wins (duplicated get() items are identical).
-    cols = {}
+    # Formula columns (plain-text headers) go in their own map.
+    cols, fcols, period_cols = {}, {}, {}
     for c in range(dc + 1, len(header)):
-        k = _key(header[c])
-        if k and k not in cols:
-            cols[k] = c
+        raw = str(header[c] or "").strip()
+        if not raw:
+            continue
+        k = _key(raw)
+        if raw.startswith("#"):
+            if k.endswith(PERIOD_END_SUFFIX):
+                period_cols.setdefault(k[: -len(PERIOD_END_SUFFIX)], c)
+            elif k not in cols:
+                cols[k] = c
+        elif k in FORMULA_SKIP:
+            continue
+        elif k not in fcols:
+            fcols[k] = c
 
     def num(row, k):
         c = cols.get(k)
@@ -271,10 +343,11 @@ def parse_bql_sheet(rows, core, sheet_name=""):
     n = len(dates)
 
     S = {}
-    for k, c in cols.items():
-        if k in BQL_REBUILT:
-            continue
-        name, kind = BQL_MAP.get(k, (_readable(k), "raw"))
+    # Formula columns first: where one restates a rebuilt/windowed BQL item
+    # (daily guidance change) the formula series is the real one.
+    items = [(k, c, FORMULA_COLUMNS.get(k, (_readable(k), "raw"))) for k, c in fcols.items()]
+    items += [(k, c, BQL_MAP.get(k, (_readable(k), "raw"))) for k, c in cols.items() if k not in BQL_REBUILT]
+    for k, c, (name, kind) in items:
         if name in S:  # an alias (e.g. op_inc_fy0) of an item already read
             continue
         vals = [core.clean_numeric(row[c]) if c < len(row) else None for _, row in keep]
@@ -289,7 +362,20 @@ def parse_bql_sheet(rows, core, sheet_name=""):
             vals = [v if v is not None and 0 < v <= MULT_CAP else None for v in vals]
         S[name] = vals
 
-    _derive_bloomberg(S, n)
+    # Fiscal-year roll days: FY1's period-end date changes.
+    fy_roll = []
+    pc = period_cols.get("fy1_end")
+    if pc is not None:
+        prev_end = None
+        for d, row in keep:
+            v = row[pc] if pc < len(row) else None
+            end = core.parse_date(v) if v not in (None, "") else None
+            if end:
+                if prev_end and end != prev_end:
+                    fy_roll.append(d)
+                prev_end = end
+
+    _derive_bloomberg(S, n, set(fy_roll), dates)
     core.derive_bbg_metrics(S, dates)
 
     data, metrics = {}, []
@@ -297,10 +383,11 @@ def parse_bql_sheet(rows, core, sheet_name=""):
         if any(v is not None for v in vals):
             data[name] = core.rle(vals)
             metrics.append(name)
-    return ticker, dates, data, metrics
+    extras = {"classification": read_bics(rows, hr), "fy_roll": fy_roll}
+    return ticker, dates, data, metrics, extras
 
 
-def _derive_bloomberg(S, n):
+def _derive_bloomberg(S, n, roll_days=frozenset(), dates=()):
     """Bloomberg-specific derivations, run before the shared derive_bbg_metrics
     (which only fills names still missing)."""
 
@@ -342,6 +429,22 @@ def _derive_bloomberg(S, n):
     y, c = S.get("Dividend Yield"), S.get("close")
     if y and c:
         put("Dividend", [a * p if a is not None and p is not None else None for a, p in zip(y, c)])
+
+    # Daily change in FY1 guidance (fraction; FactSet's "% change in … guidance"),
+    # for workbooks without the formula columns. No value on a fiscal-year roll
+    # day (the new FY1 is a different year) or where guidance is missing.
+    for fam in ("EPS", "Sales", "EBITDA", "FFO", "AFFO"):
+        g = S.get(f"{fam} (guidance FY1)")
+        if not g:
+            continue
+        chg, last = [None] * n, None
+        for i, v in enumerate(g):
+            if v is None:
+                continue
+            if last is not None and last != 0 and not (dates and dates[i] in roll_days):
+                chg[i] = v / last - 1
+            last = v
+        put(f"% change in {fam} guidance", chg)
 
     put("Net Debt / EBITDA", ratio("Net Debt ($m)", "EBITDA LTM"))
     # P / NAV on reported NAV, else Bloomberg's headline NAV.
@@ -400,10 +503,15 @@ def parse_bql_workbook(wb, sheet_names, core, claimed, update_progress, pending_
         if res is None:
             print(f"  [bql {idx+1}/{len(ticker_sheets)}] Skipped {s} (no data)", file=sys.stderr)
             continue
-        ticker, dates, data, metrics = res
+        ticker, dates, data, metrics, extras = res
         tickers_map[ticker] = {"ticker": ticker, "dates": len(dates), "metrics": metrics, "source": "bloomberg"}
+        if extras["classification"]:
+            tickers_map[ticker]["classification"] = extras["classification"]
+        if extras["fy_roll"]:
+            events.setdefault(ticker, {})["fy_roll"] = extras["fy_roll"]
         pending_tickers.append((ticker, dates, data))
-        print(f"  [bql {idx+1}/{len(ticker_sheets)}] {ticker}: {len(dates)} dates, {len(metrics)} metrics", file=sys.stderr)
+        cls = extras["classification"].get("subindustry", "unclassified")
+        print(f"  [bql {idx+1}/{len(ticker_sheets)}] {ticker}: {len(dates)} dates, {len(metrics)} metrics, {cls}, {len(extras['fy_roll'])} FY rolls", file=sys.stderr)
     for s in candidates:
         key = event_key_for_sheet(s)
         if key and s in sheets and s not in ticker_sheets:

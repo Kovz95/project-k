@@ -1001,6 +1001,10 @@ def parse_workbook(file_path, output_dir=None):
             "economy": "", "sector": "", "subsector": "",
             "industryGroup": "", "industry": "Other", "subindustry": "Other",
         })
+        # Bloomberg sheets carry their own BICS classification; a Tickerlist row
+        # (FactSet) for the same ticker still wins.
+        if t_info.get("classification") and t_info["ticker"] not in ticker_meta:
+            meta = {**meta, **t_info["classification"], "classSource": "bloomberg-bics"}
         if not (meta.get("name") or "").strip():
             missing_name_syms.append(t_info["ticker"])
         tickers.append({
