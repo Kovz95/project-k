@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/PremiumDiscount-CTjk2iA0.js on 2026-06-12
+import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
 import { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } from "react";
 import * as React from "react";
 import { isMetricUnavailable } from "@/lib/metricCategories";
@@ -90,14 +91,14 @@ const GROWTH_METRICS = [
   { id: "Sales LTM YoY%", label: "Sales LTM YoY %" },
 ];
 
-const DIMENSION_LABELS: Record<string, string> = {
+const DIMENSION_LABELS: Record<string, string> = taxonomyLabelMap({
   economy: "Economy",
   sector: "Sector",
   subsector: "Subsector",
   industryGroup: "Industry Group",
   industry: "Industry",
   subindustry: "Subindustry",
-};
+});
 
 const CHART_IDS = ["premium", "growth", "ratio", "rollCorr", "relReturn", "relRatio", "rawRatio", "rvVerdictTs", "similar"];
 
@@ -2205,7 +2206,7 @@ export default function PremiumDiscount() {
               <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Peer Group</label>
               <div className="flex gap-1">
                 <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[110px]" value={dimension} onChange={(e) => { setDimension(e.target.value); setPeerValueOverride(""); }} data-testid="select-dimension" title="Classification dimension for the peer group">
-                  {CLASSIFICATION_DIMENSIONS.map((d: string) => <option key={d} value={d}>{DIMENSION_LABELS[d]}</option>)}
+                  {CLASSIFICATION_DIMENSIONS.filter((d: string) => getClassTaxonomy().isVisible(d)).map((d: string) => <option key={d} value={d}>{DIMENSION_LABELS[d]}</option>)}
                 </select>
                 <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[170px]" value={peerValueOverride || peerLabel || ""} onChange={(e) => setPeerValueOverride(e.target.value)} data-testid="select-peer-value" title="Classification value: defaults to the target ticker's own group">
                   {peerLabel && peerLabel !== ALL_REITS_KEY && <option value={peerLabel}>{peerLabel}{peerValueOverride ? "" : " (auto)"}</option>}
@@ -2236,7 +2237,7 @@ export default function PremiumDiscount() {
                 {groupAKind === "classification" ? (
                   <div className="flex gap-1">
                     <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[110px]" value={groupADim} onChange={(e) => { setGroupADim(e.target.value); setGroupAValue(""); }} data-testid="select-group-a-dim">
-                      {CLASSIFICATION_DIMENSIONS.map((d: string) => <option key={d} value={d}>{DIMENSION_LABELS[d]}</option>)}
+                      {CLASSIFICATION_DIMENSIONS.filter((d: string) => getClassTaxonomy().isVisible(d)).map((d: string) => <option key={d} value={d}>{DIMENSION_LABELS[d]}</option>)}
                     </select>
                     <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[170px]" value={groupAValue} onChange={(e) => setGroupAValue(e.target.value)} data-testid="select-group-a-value">
                       {groupAValue === "" && <option value="">— select —</option>}
@@ -2272,7 +2273,7 @@ export default function PremiumDiscount() {
                 {groupBKind === "classification" ? (
                   <div className="flex gap-1">
                     <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[110px]" value={groupBDim} onChange={(e) => { setGroupBDim(e.target.value); setGroupBValue(ALL_REITS_KEY); }} data-testid="select-group-b-dim">
-                      {CLASSIFICATION_DIMENSIONS.map((d: string) => <option key={d} value={d}>{DIMENSION_LABELS[d]}</option>)}
+                      {CLASSIFICATION_DIMENSIONS.filter((d: string) => getClassTaxonomy().isVisible(d)).map((d: string) => <option key={d} value={d}>{DIMENSION_LABELS[d]}</option>)}
                     </select>
                     <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[170px]" value={groupBValue} onChange={(e) => setGroupBValue(e.target.value)} data-testid="select-group-b-value" title="Classification value for Group B (or All REITs for entire universe)">
                       <option value={ALL_REITS_KEY}>All REITs</option>

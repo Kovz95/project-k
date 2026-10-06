@@ -27,6 +27,8 @@ import {
   Plus,
 } from "lucide-react";
 
+import { computeClassTaxonomy, useClassTaxonomy } from "@/lib/classLevels";
+
 // ---- Constants ----
 const CLASSIFICATION_FIELDS = [
   { key: "economy" as const, label: "Economy" },
@@ -307,7 +309,12 @@ export function ClassFilterRow({
   options: Record<string, string[]>;
   testIdPrefix: string;
 }) {
-  const shown = CLASSIFICATION_FIELDS.filter((f) => (options[f.key]?.length ?? 0) > 1);
+  // Levels that only repeat another level (Bloomberg BICS fills six fields from
+  // four levels) are hidden unless a filter on them is active.
+  const tax = useClassTaxonomy();
+  const shown = CLASSIFICATION_FIELDS
+    .filter((f) => (options[f.key]?.length ?? 0) > 1 && (tax.isVisible(f.key) || (filters[f.key]?.size ?? 0) > 0))
+    .map((f) => ({ ...f, label: tax.label(f.key) }));
   if (shown.length === 0) return null;
   const anyActive = Object.values(filters).some((s) => s.size > 0);
   return (
@@ -544,6 +551,11 @@ export default function ClassificationFilters({
     [optionPool]
   );
 
+  // Levels this pool actually distinguishes (4 for Bloomberg BICS, 6 for the
+  // FactSet global universe); a level with an active filter always shows.
+  const tax = useMemo(() => computeClassTaxonomy((optionPool || []) as any[]), [optionPool]);
+  const shownFields = CLASSIFICATION_FIELDS.filter((f) => tax.isVisible(f.key) || (filters[f.key]?.size ?? 0) > 0);
+
   const updateFilter = useCallback(
     (key: ClassKey, next: Set<string>) => {
       onFiltersChange({ ...filters, [key]: next });
@@ -565,10 +577,10 @@ export default function ClassificationFilters({
   return (
     <div className="flex items-center gap-1.5 flex-wrap">
       {/* Classification dropdowns */}
-      {CLASSIFICATION_FIELDS.map(({ key, label }) => (
+      {shownFields.map(({ key }) => (
         <FilterDropdown
           key={key}
-          label={label}
+          label={tax.label(key)}
           options={filterOptions[key] || []}
           selected={filters[key]}
           onChange={(next) => updateFilter(key, next)}

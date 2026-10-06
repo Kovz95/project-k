@@ -1,3 +1,4 @@
+import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
@@ -1515,7 +1516,7 @@ function DislocationScanPanel({
       {/* Scope filters — the same 8 dropdowns used across the app */}
       {scope === "universe" && (
         <div className="flex-shrink-0 border-b border-border/40 px-3 py-1.5 bg-card/20 flex flex-wrap items-center gap-1" data-testid="disloc-filters">
-          {CLASS_FIELDS.map((f) => (
+          {visibleLevelsOf(CLASS_FIELDS).map((f) => (
             <FilterDropdown
               key={f.key}
               label={f.label}
@@ -2733,7 +2734,7 @@ function TickerClassSelect({
       <PopoverContent className="w-auto min-w-[340px] max-w-[560px] p-0" align="start">
         {/* Classification chips — same carousel filters as the Charts-tab ticker selector */}
         {(() => {
-          const shownFields = CLASS_FIELDS.filter((f) => (classOptions[f.key]?.length ?? 0) > 1);
+          const shownFields = visibleLevelsOf(CLASS_FIELDS).filter((f) => (classOptions[f.key]?.length ?? 0) > 1);
           if (shownFields.length === 0) return null;
           return (
             <div className="flex flex-wrap items-center gap-1 p-1.5 border-b border-border">
@@ -4491,7 +4492,7 @@ export default function Correlation() {
                 )}
               </div>
               <div className="flex flex-wrap gap-1">
-                {CLASS_FIELDS.map(f => (
+                {visibleLevelsOf(CLASS_FIELDS).map(f => (
                   <FilterDropdown
                     key={f.key}
                     label={f.label}

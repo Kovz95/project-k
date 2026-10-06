@@ -1,3 +1,4 @@
+import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import React, { useState, useMemo, useCallback, useDeferredValue } from "react";
 import { isMetricUnavailable } from "@/lib/metricCategories";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -305,7 +306,7 @@ export default function Heatmap() {
     { key: "name", type: "text", label: "Name", get: r => r.name ?? "" },
     {
       key: "group", type: "cat",
-      label: groupBy !== "none" ? GROUP_LEVELS.find(g => g.value === groupBy)?.label || "Group" : "Subindustry",
+      label: groupBy !== "none" ? visibleLevelsOf(GROUP_LEVELS, "value", () => true).find(g => g.value === groupBy)?.label || "Group" : "Subindustry",
       get: r => (groupBy === "none" ? r.subindustry : (r as any)[groupBy]) ?? "",
     },
     { key: "conviction", type: "num", label: "Conv", get: r => r.conviction },
@@ -810,7 +811,7 @@ export default function Heatmap() {
       dl([header, ...lines].join("\n"), `relval_matrix_${displayMode}_${today}.csv`);
       return;
     }
-    const groupLabel = groupBy !== "none" ? GROUP_LEVELS.find(g => g.value === groupBy)?.label || "Group" : "Subindustry";
+    const groupLabel = groupBy !== "none" ? visibleLevelsOf(GROUP_LEVELS, "value", () => true).find(g => g.value === groupBy)?.label || "Group" : "Subindustry";
     const refLabel = reference === "peers" ? "Peers" : `${trailingDays}d Hist`;
     const modeLabel = displayMode === "zscore" ? ` (Z vs ${refLabel})` : displayMode === "percentile" ? ` (Pctile vs ${refLabel})` : "";
     const header = ["Ticker", "Name", groupLabel, "Conviction", ...COLUMNS.map(c => c.label + modeLabel)].join(",");
@@ -947,7 +948,7 @@ export default function Heatmap() {
 
   // Build legend text
   const refLabel = reference === "peers"
-    ? (groupBy !== "none" ? GROUP_LEVELS.find(g => g.value === groupBy)?.label : "Subindustry") + " Peers"
+    ? (groupBy !== "none" ? visibleLevelsOf(GROUP_LEVELS, "value", () => true).find(g => g.value === groupBy)?.label : "Subindustry") + " Peers"
     : `Own ${trailingDays}d History`;
   const displayLabel = displayMode === "zscore" ? "Z-Score" : displayMode === "percentile" ? "Percentile" : displayMode === "raw" ? "Raw (colored by Z-Score)" : "";
 
@@ -1115,7 +1116,7 @@ export default function Heatmap() {
             <SelectValue placeholder="Group by" />
           </SelectTrigger>
           <SelectContent>
-            {GROUP_LEVELS.map(g => (
+            {visibleLevelsOf(GROUP_LEVELS, "value").map(g => (
               <SelectItem key={g.value} value={g.value}>{g.label}</SelectItem>
             ))}
           </SelectContent>
@@ -1376,7 +1377,7 @@ export default function Heatmap() {
                 </th>
                 <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground sticky left-[200px] bg-card z-30 w-[100px] cursor-pointer hover:text-foreground select-none"
                   onClick={() => toggleSort("group")} data-testid="heatmap-sort-group">
-                  <span className="inline-flex items-center gap-1">{groupBy !== "none" ? GROUP_LEVELS.find(g => g.value === groupBy)?.label || "Group" : "Subindustry"}<SortIcon colKey="group" /><ColumnFilterButton cf={cf} columnKey="group" rows={baseRows} /></span>
+                  <span className="inline-flex items-center gap-1">{groupBy !== "none" ? visibleLevelsOf(GROUP_LEVELS, "value", () => true).find(g => g.value === groupBy)?.label || "Group" : "Subindustry"}<SortIcon colKey="group" /><ColumnFilterButton cf={cf} columnKey="group" rows={baseRows} /></span>
                 </th>
                 <th
                   className="px-2 py-1.5 text-right text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none whitespace-nowrap sticky left-[300px] bg-card z-30 border-r border-border/40"

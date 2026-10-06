@@ -1,3 +1,4 @@
+import { getClassTaxonomy } from "@/lib/classTaxonomy";
 import React, { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -675,12 +676,12 @@ export default function Ratings() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="none">None</SelectItem>
-              <SelectItem value="economy">Economy</SelectItem>
-              <SelectItem value="sector">Sector</SelectItem>
-              <SelectItem value="subsector">Subsector</SelectItem>
-              <SelectItem value="industryGroup">Industry Group</SelectItem>
-              <SelectItem value="industry">Industry</SelectItem>
-              <SelectItem value="subindustry">Sub-Industry</SelectItem>
+              {getClassTaxonomy().isVisible("economy") && <SelectItem value="economy">{getClassTaxonomy().label("economy")}</SelectItem>}
+              {getClassTaxonomy().isVisible("sector") && <SelectItem value="sector">{getClassTaxonomy().label("sector")}</SelectItem>}
+              {getClassTaxonomy().isVisible("subsector") && <SelectItem value="subsector">{getClassTaxonomy().label("subsector")}</SelectItem>}
+              {getClassTaxonomy().isVisible("industryGroup") && <SelectItem value="industryGroup">{getClassTaxonomy().label("industryGroup")}</SelectItem>}
+              {getClassTaxonomy().isVisible("industry") && <SelectItem value="industry">{getClassTaxonomy().label("industry")}</SelectItem>}
+              {getClassTaxonomy().isVisible("subindustry") && <SelectItem value="subindustry">{getClassTaxonomy().label("subindustry")}</SelectItem>}
             </SelectContent>
           </Select>
         </div>

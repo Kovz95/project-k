@@ -1,3 +1,5 @@
+import { visibleLevelsOf } from "@/lib/classTaxonomy";
+import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -679,6 +681,7 @@ export default function Ranking() {
   const [showRevisions, setShowRevisions] = useState(false);
   const [revMetric, setRevMetric] = useState("FFO FY2");
   const [showAttribution, setShowAttribution] = useState(false);
+  const basisFamilies = useBasisFamilies();
   const [rollAdj] = useRollAdjust();
   const [attrWindow, setAttrWindow] = useState(252); // trading days; 0 = YTD
   const [attrCustomWindow, setAttrCustomWindow] = useState(false);
@@ -1794,7 +1797,7 @@ export default function Ranking() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="auto">Auto</SelectItem>
-                {BASIS_FAMILIES.map((f) => (
+                {basisFamilies.map((f) => (
                   <SelectItem key={f} value={f}>{f}</SelectItem>
                 ))}
               </SelectContent>
@@ -1899,7 +1902,7 @@ export default function Ranking() {
             ))}
             <DropdownMenuSeparator />
             <DropdownMenuLabel className="text-[10px]">Group Percentiles</DropdownMenuLabel>
-            {CLASS_LEVELS.map((lv) => (
+            {visibleLevelsOf(CLASS_LEVELS).map((lv) => (
               <DropdownMenuItem key={`gp-${lv.key}`} className="text-[11px] cursor-pointer gap-2" onClick={(e) => { e.preventDefault(); toggleColVis(`groupPctile.${lv.key}`); }}>
                 <span className={`w-3.5 h-3.5 rounded border flex items-center justify-center ${colVis.groupPctile[lv.key] ? "bg-primary border-primary" : "border-muted-foreground/40"}`}>
                   {colVis.groupPctile[lv.key] && <Check className="w-2.5 h-2.5 text-primary-foreground" />}
@@ -1909,7 +1912,7 @@ export default function Ranking() {
             ))}
             <DropdownMenuSeparator />
             <DropdownMenuLabel className="text-[10px]">Group Z-Scores</DropdownMenuLabel>
-            {CLASS_LEVELS.map((lv) => (
+            {visibleLevelsOf(CLASS_LEVELS).map((lv) => (
               <DropdownMenuItem key={`gz-${lv.key}`} className="text-[11px] cursor-pointer gap-2" onClick={(e) => { e.preventDefault(); toggleColVis(`groupZScore.${lv.key}`); }}>
                 <span className={`w-3.5 h-3.5 rounded border flex items-center justify-center ${colVis.groupZScore[lv.key] ? "bg-primary border-primary" : "border-muted-foreground/40"}`}>
                   {colVis.groupZScore[lv.key] && <Check className="w-2.5 h-2.5 text-primary-foreground" />}
@@ -1967,7 +1970,7 @@ export default function Ranking() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="none" className="text-[11px]">No Grouping</SelectItem>
-              {CLASS_LEVELS.map((lv) => (
+              {visibleLevelsOf(CLASS_LEVELS).map((lv) => (
                 <SelectItem key={lv.key} value={lv.key} className="text-[11px]">{lv.fullLabel}</SelectItem>
               ))}
             </SelectContent>
@@ -2105,7 +2108,7 @@ export default function Ranking() {
                         <span className="inline-flex items-center gap-0.5"><button className="hover:text-foreground" onClick={() => handleSort(`sub:z::${m}`)}>AllZ <ArrowUpDown className="w-2 h-2 inline" /></button><ColumnFilterButton cf={cf} columnKey={`sub:z::${m}`} rows={baseRows} /></span>
                       </th>
                     )}
-                    {CLASS_LEVELS.map((lv) => (
+                    {visibleLevelsOf(CLASS_LEVELS).map((lv) => (
                       <React.Fragment key={lv.key}>
                         {colVis.groupPctile[lv.key] && (
                           <th className="px-1 py-0.5 text-right">
@@ -2223,7 +2226,7 @@ export default function Ranking() {
                             {z !== null ? z.toFixed(2) : "—"}
                           </td>
                         )}
-                        {CLASS_LEVELS.map((lv) => {
+                        {visibleLevelsOf(CLASS_LEVELS).map((lv) => {
                           const gp = row.groupPctile[m]?.[lv.key];
                           const gz = row.groupZScore[m]?.[lv.key];
                           return (

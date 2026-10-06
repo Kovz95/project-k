@@ -4,6 +4,7 @@
 //
 // The ranking is YOUR judgment; the app keeps it internally consistent. See
 // docs/conviction-ranking-plan.md and lib/convictionGraph.ts (the pure engine).
+import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { createWallFromTickers } from "@/lib/walls";
 import { LayoutGrid as WallIcon } from "lucide-react";
 import { useState, useMemo, useEffect, useCallback, useRef, Fragment } from "react";
@@ -725,7 +726,7 @@ export default function WeeklyRanks() {
         <span className="text-muted-foreground">group by</span>
         <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupLevel)} data-testid="wr-groupby"
           className="h-6 bg-background border border-border rounded px-1 text-[11px]" title="Cluster the ranking by classification to see how you rank within subcategories">
-          {GROUP_LEVELS.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
+          {visibleLevelsOf(GROUP_LEVELS, "value").map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
         </select>
         {view === "rank" && groups && groups.length > 0 && (
           <button onClick={() => grpCollapse.toggleAll(groups.map((g) => g.label))}

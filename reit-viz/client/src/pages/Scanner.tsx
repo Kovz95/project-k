@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/Scanner-d2v1M_Z9.js on 2026-06-11
+import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
 import { useState, useRef, useMemo, useEffect, useCallback } from "react";
 import { useBaskets } from "@/lib/basketsContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
@@ -607,10 +608,10 @@ function PairSignalAnalyzer({ tickerA, tickerB, onClose }: { tickerA: string; ti
 
 // ── Classification labels ─────────────────────────────────────────────────────
 
-const CLASS_LABELS: Record<string, string> = {
+const CLASS_LABELS: Record<string, string> = taxonomyLabelMap({
   economy: "Economy", sector: "Sector", subsector: "Subsector",
   industryGroup: "Industry Group", industry: "Industry", subindustry: "Subindustry",
-};
+});
 
 // ── Sort header helpers (shared shape) ────────────────────────────────────────
 
@@ -1061,7 +1062,7 @@ export default function Scanner() {
               <Select value={classField} onValueChange={v => { setClassField(v); setClassValue(""); }}>
                 <SelectTrigger className="h-7 w-32 text-[11px]"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {Object.keys(CLASS_LABELS).map(k => <SelectItem key={k} value={k} className="text-[11px]">{CLASS_LABELS[k]}</SelectItem>)}
+                  {Object.keys(CLASS_LABELS).filter(k => getClassTaxonomy().isVisible(k)).map(k => <SelectItem key={k} value={k} className="text-[11px]">{CLASS_LABELS[k]}</SelectItem>)}
                 </SelectContent>
               </Select>
               <Select value={classValue} onValueChange={setClassValue}>

@@ -9,6 +9,7 @@
 // (workers/pairRank.worker.ts, kernel lib/pairRank.ts); aggregation and the
 // triangle census run on the main thread (µs at N=60).
 // See docs/pair-rank-plan.md.
+import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useMemo, useEffect, useRef, useCallback, Fragment } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getTickers, getMetricSeries, type TickerMeta, type TimeValue } from "@/lib/dataService";
@@ -777,7 +778,7 @@ export default function PairRank() {
           <div className="ml-auto flex items-center gap-2 text-[11px] text-muted-foreground">
             group by
             <select value={cfg.groupBy} onChange={(e) => patch({ groupBy: e.target.value as GroupLevel })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-groupby">
-              {GROUP_LEVELS.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
+              {visibleLevelsOf(GROUP_LEVELS, "value").map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
             </select>
             {groups && groups.length > 0 && (
               <button onClick={() => grpCollapse.toggleAll(groups.map((g) => g.label))} className="h-6 px-2 rounded border border-border hover:text-foreground" data-testid="prk-collapse-all">

@@ -6,6 +6,7 @@
  * correlate a ticker's rolling multiple-share % against its own price rate
  * (Attr: Total Δ) or any stored metric.
  */
+import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import { useState, useMemo, useCallback } from "react";
 
 import { ResizableSidebar } from "@/components/ResizableSidebar";
@@ -72,6 +73,7 @@ export default function CorrelationPickerPanel({
 }: CorrelationPickerPanelProps) {
   const [tickerA, setTickerA] = useState("");
   const [metricA, setMetricA] = useState("close");
+  const basisFamilies = useBasisFamilies();
   const [tickerB, setTickerB] = useState("");
   const [metricB, setMetricB] = useState("close");
   const [win, setWin] = useState(63);
@@ -231,7 +233,7 @@ export default function CorrelationPickerPanel({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="auto" className="text-xs">Auto</SelectItem>
-                  {BASIS_FAMILIES.map((f) => (
+                  {basisFamilies.map((f) => (
                     <SelectItem key={f} value={f} className="text-xs">{f}</SelectItem>
                   ))}
                 </SelectContent>

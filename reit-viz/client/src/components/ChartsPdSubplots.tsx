@@ -7,6 +7,7 @@
 //   - Prem↔Growth Corr (rolling correlation, two overlaid series)
 // Each subplot has an expand button that maximizes it within the panel.
 
+import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createChart,
@@ -85,14 +86,14 @@ function unionMetricOptions(
 }
 
 const DIMENSION_KEYS = CLASSIFICATION_DIMENSIONS;
-const DIMENSION_LABELS: Record<string, string> = {
+const DIMENSION_LABELS: Record<string, string> = taxonomyLabelMap({
   economy: "Economy",
   sector: "Sector",
   subsector: "Subsector",
   industryGroup: "Industry Group",
   industry: "Industry",
   subindustry: "Subindustry",
-};
+});
 
 const ALL_REITS_KEY = "__ALL__";
 
@@ -1009,7 +1010,7 @@ export default function ChartsPdSubplots({
                 onChange={(e) => patchState({ dimension: e.target.value, peerValueOverride: "" })}
                 className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5 text-foreground"
               >
-                {DIMENSION_KEYS.map((d) => (
+                {DIMENSION_KEYS.filter((d) => getClassTaxonomy().isVisible(d)).map((d) => (
                   <option key={d} value={d}>
                     {DIMENSION_LABELS[d]}
                   </option>
@@ -1138,7 +1139,7 @@ export default function ChartsPdSubplots({
                 onChange={(e) => patchState({ groupADim: e.target.value })}
                 className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5 text-foreground"
               >
-                {DIMENSION_KEYS.map((d) => (
+                {DIMENSION_KEYS.filter((d) => getClassTaxonomy().isVisible(d)).map((d) => (
                   <option key={d} value={d}>
                     {DIMENSION_LABELS[d]}
                   </option>
@@ -1167,7 +1168,7 @@ export default function ChartsPdSubplots({
                 onChange={(e) => patchState({ groupBDim: e.target.value })}
                 className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5 text-foreground"
               >
-                {DIMENSION_KEYS.map((d) => (
+                {DIMENSION_KEYS.filter((d) => getClassTaxonomy().isVisible(d)).map((d) => (
                   <option key={d} value={d}>
                     {DIMENSION_LABELS[d]}
                   </option>

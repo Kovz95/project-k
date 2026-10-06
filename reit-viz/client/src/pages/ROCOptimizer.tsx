@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/ROCOptimizer-BRhXmIfg.js on 2026-06-12
 
+import { getClassTaxonomy } from "@/lib/classTaxonomy";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
@@ -2464,12 +2465,12 @@ export default function ROCOptimizer() {
                     onChange={(e) => setPeerLevel(e.target.value)}
                     disabled={running}
                   >
-                    <option value="economy">Economy</option>
-                    <option value="sector">Sector</option>
-                    <option value="subsector">Subsector</option>
-                    <option value="industryGroup">Ind. Group</option>
-                    <option value="industry">Industry</option>
-                    <option value="subindustry">Subindustry</option>
+                    {getClassTaxonomy().isVisible("economy") && <option value="economy">{getClassTaxonomy().label("economy")}</option>}
+                    {getClassTaxonomy().isVisible("sector") && <option value="sector">{getClassTaxonomy().label("sector")}</option>}
+                    {getClassTaxonomy().isVisible("subsector") && <option value="subsector">{getClassTaxonomy().label("subsector")}</option>}
+                    {getClassTaxonomy().isVisible("industryGroup") && <option value="industryGroup">{getClassTaxonomy().label("industryGroup")}</option>}
+                    {getClassTaxonomy().isVisible("industry") && <option value="industry">{getClassTaxonomy().label("industry")}</option>}
+                    {getClassTaxonomy().isVisible("subindustry") && <option value="subindustry">{getClassTaxonomy().label("subindustry")}</option>}
                   </select>
                 </div>
               )}

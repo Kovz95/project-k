@@ -13,6 +13,7 @@
 // math runs in workers/attributionScreen.worker.ts (kernel:
 // lib/attributionScreen.ts).
 
+import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   ResponsiveContainer, ComposedChart, Area, Line, XAxis, YAxis, Tooltip, ReferenceLine, BarChart, Bar,
@@ -241,6 +242,7 @@ export default function AttributionScreener() {
   // ── Config
   const [basisMode, setBasisMode] = useState<BasisMode>("auto");
   const [basisPeriod, setBasisPeriod] = useState<BasisPeriod>("FY2");
+  const basisFamilies = useBasisFamilies();
   const [rollAdj, setRollAdj] = useRollAdjust();
   const [windowDays, setWindowDays] = useState(63);
   const [threshold, setThreshold] = useState(0.6);
@@ -587,7 +589,7 @@ export default function AttributionScreener() {
             <div className="flex gap-1 mt-0.5">
               <select value={basisMode} onChange={(e) => setBasisMode(e.target.value as BasisMode)} className={inputCls} data-testid="ascr-basis">
                 <option value="auto">Auto</option>
-                {BASIS_FAMILIES.map((f) => <option key={f} value={f}>{f}</option>)}
+                {basisFamilies.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
               <select value={basisPeriod} onChange={(e) => setBasisPeriod(e.target.value as BasisPeriod)} className={inputCls} data-testid="ascr-period">
                 {PERIODS.map((p) => <option key={p} value={p}>{p}</option>)}

@@ -5,6 +5,7 @@
 // much time it has actually LIVED at each level (occupancy bands, tail visits,
 // and the forward return that followed). Everything is oriented to "richness":
 // 100 = most expensive vs own history, 0 = cheapest, regardless of the metric.
+import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useMemo, useCallback, Fragment } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useLocation } from "wouter";
@@ -997,11 +998,11 @@ export default function ValuationRerateResidence() {
           <Select value={groupBy} onValueChange={(v) => setGroupBy(v as GroupLevel)}>
             <SelectTrigger className="h-7 w-36 text-xs"><SelectValue /></SelectTrigger>
             <SelectContent>
-              {GROUP_LEVELS.map((g) => <SelectItem key={g.value} value={g.value} className="text-xs">{g.label}</SelectItem>)}
+              {visibleLevelsOf(GROUP_LEVELS, "value").map((g) => <SelectItem key={g.value} value={g.value} className="text-xs">{g.label}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
-        {CLASS_FILTER_DEFS.map((d) => (
+        {visibleLevelsOf(CLASS_FILTER_DEFS, "key", (k) => (classFilters as any)[k] !== "all").map((d) => (
           <div key={d.key}>
             <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-0.5">{d.label}</div>
             <Select value={classFilters[d.key]} onValueChange={(v) => setClassFilter(d.key, v)}>

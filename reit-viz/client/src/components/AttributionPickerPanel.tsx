@@ -4,6 +4,7 @@
  * the trailing-N-day move split into estimate-change vs multiple-change
  * contributions, in log-% so the two components sum exactly to the total.
  */
+import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import { useState, useCallback } from "react";
 
 import { ResizableSidebar } from "@/components/ResizableSidebar";
@@ -53,6 +54,7 @@ export default function AttributionPickerPanel({
     activeTicker && tickerList.some((t) => t.ticker === activeTicker) ? activeTicker : ""
   );
   const [basisMode, setBasisMode] = useState<BasisMode>("auto");
+  const basisFamilies = useBasisFamilies();
   // FY2 = the /attribution page's default, so both views agree out of the box.
   const [period, setPeriod] = useState<BasisPeriod>("FY2");
   const [win, setWin] = useState(63);
@@ -279,7 +281,7 @@ export default function AttributionPickerPanel({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="auto" className="text-xs">Auto (FFO → EPRA → EPS)</SelectItem>
-                {BASIS_FAMILIES.map((f) => (
+                {basisFamilies.map((f) => (
                   <SelectItem key={f} value={f} className="text-xs">{f}</SelectItem>
                 ))}
               </SelectContent>

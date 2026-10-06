@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/MACrossoverOptimizer-BDlYyAhI.js
 
+import { getClassTaxonomy } from "@/lib/classTaxonomy";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
@@ -2333,12 +2334,12 @@ export default function MACrossoverOptimizer() {
                 <div className="flex flex-col gap-0.5" title="Each ticker is compared to the median forward return of all tickers sharing its value at this classification level.">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Peer Level</label>
                   <select data-testid="peer-level" className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-1" value={peerLevel} onChange={(e) => setPeerLevel(e.target.value)} disabled={running}>
-                    <option value="economy">Economy</option>
-                    <option value="sector">Sector</option>
-                    <option value="subsector">Subsector</option>
-                    <option value="industryGroup">Ind. Group</option>
-                    <option value="industry">Industry</option>
-                    <option value="subindustry">Subindustry</option>
+                    {getClassTaxonomy().isVisible("economy") && <option value="economy">{getClassTaxonomy().label("economy")}</option>}
+                    {getClassTaxonomy().isVisible("sector") && <option value="sector">{getClassTaxonomy().label("sector")}</option>}
+                    {getClassTaxonomy().isVisible("subsector") && <option value="subsector">{getClassTaxonomy().label("subsector")}</option>}
+                    {getClassTaxonomy().isVisible("industryGroup") && <option value="industryGroup">{getClassTaxonomy().label("industryGroup")}</option>}
+                    {getClassTaxonomy().isVisible("industry") && <option value="industry">{getClassTaxonomy().label("industry")}</option>}
+                    {getClassTaxonomy().isVisible("subindustry") && <option value="subindustry">{getClassTaxonomy().label("subindustry")}</option>}
                   </select>
                 </div>
               )}

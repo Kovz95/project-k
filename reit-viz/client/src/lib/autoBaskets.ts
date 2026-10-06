@@ -12,6 +12,7 @@
 // update/delete are no-ops, and the Baskets tab renders them in their own
 // section without editing controls.
 
+import { getClassTaxonomy } from "@/lib/classTaxonomy";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { loadGlobalRecords } from "@/lib/globalUniverse";
 import {
@@ -54,11 +55,18 @@ export const AUTO_BASKET_GROUP_LABELS: Record<string, string> = {
   "Auto Exch": "Exchange",
 };
 
+// Groups of a level that only repeats another (Bloomberg BICS fills economy =
+// sector, subsector = industry group). Their baskets are still built, so saved
+// references resolve, but the lists skip the duplicate groups.
+const TWIN_GROUP: Record<string, string> = { "Auto Econ": "economy", "Auto Subsect": "subsector" };
+
 /** Group auto baskets by kind, in drill-down order. */
 export function groupAutoBaskets(autos: Basket[]): [string, Basket[]][] {
   const groups = new Map<string, Basket[]>();
+  const tax = getClassTaxonomy();
   for (const b of autos) {
     const key = b.name.split(":")[0];
+    if (TWIN_GROUP[key] && !tax.isVisible(TWIN_GROUP[key])) continue;
     const arr = groups.get(key);
     if (arr) arr.push(b);
     else groups.set(key, [b]);

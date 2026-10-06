@@ -9,6 +9,7 @@
 // lib/mtfEngine, conditions in lib/mtfConditions, data + no-lookahead
 // alignment in lib/mtfData.
 
+import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useEffect, useRef, useMemo, useCallback, Fragment } from "react";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
@@ -705,7 +706,7 @@ export default function MTFSetups() {
         </div>
         {scope === "universe" && (
           <div className="flex items-center gap-2 flex-wrap text-[11px]" data-testid="mtf-universe-filters">
-            {CLASS_FIELDS.map((f) => (
+            {visibleLevelsOf(CLASS_FIELDS).map((f) => (
               <FilterDropdown
                 key={f.key}
                 label={f.label}

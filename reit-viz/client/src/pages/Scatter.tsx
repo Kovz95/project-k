@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/Scatter-BxBV76dr.js on 2026-06-11
+import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { API_BASE } from "@/lib/queryClient";
 import { useAppContext } from "@/lib/appContext";
@@ -2030,7 +2031,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {COLOR_BY_OPTIONS.map((o) => (
+              {visibleLevelsOf(COLOR_BY_OPTIONS, "field").map((o) => (
                 <SelectItem key={o.field} value={o.field}>{o.label}</SelectItem>
               ))}
             </SelectContent>
@@ -2095,7 +2096,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {REGRESSION_LEVEL_OPTIONS.map((o) => (
+              {visibleLevelsOf(REGRESSION_LEVEL_OPTIONS).map((o) => (
                 <SelectItem key={o.key} value={o.key}>{o.label}</SelectItem>
               ))}
             </SelectContent>

@@ -6,6 +6,7 @@
 // Yahoo daily close × volume, FX-converted to USD, 63 trading days ≈ 3 months.
 // The server cache refreshes daily, so the buckets re-rank every day on load.
 
+import { getClassTaxonomy, visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -235,7 +236,7 @@ export default function LiquidityCapacity() {
     { key: "name", type: "text", label: "Name", get: (r) => r.name },
     ...(isGlobal ? [{ key: "nation", type: "cat", label: "Country", get: (r: Row) => r.nation || null } as FilterColumn<Row>] : []),
     { key: "sector", type: "cat", label: "Sector", get: (r) => r.sector },
-    { key: "subsector", type: "cat", label: "Subsector", get: (r) => r.subsector },
+    { key: "subsector", type: "cat", label: getClassTaxonomy().isVisible("subsector") ? "Subsector" : getClassTaxonomy().label("subindustry"), get: (r) => r.subsector },
     ...(groupBy !== "bucket" ? [{ key: "bucket", type: "cat", label: "Bucket", get: (r: Row) => filterBucketLabel(r.bucket) } as FilterColumn<Row>] : []),
     // $ columns are in $ millions → scale 1e6 so "500M" / "2B" work as shown.
     { key: "medianMM", type: "num", label: "Median ADV", scale: 1e6, get: (r) => r.medianMM },
@@ -321,7 +322,8 @@ export default function LiquidityCapacity() {
         nation: t.nation || "",
         economy: t.economy || "—",
         sector: t.sector || "—",
-        subsector: t.subsector || "—",
+        // Bloomberg BICS: subsector only repeats the industry group — show the sub-industry.
+        subsector: (getClassTaxonomy().isVisible("subsector") ? t.subsector : t.subindustry) || "—",
         industryGroup: t.industryGroup || "—",
         subindustry: t.subindustry || "—",
         medianMM: entry?.medianUsdMM ?? null,
@@ -856,7 +858,7 @@ export default function LiquidityCapacity() {
               <label className={labelCls} title="Pairs only form between names sharing this classification value">Pair within</label>
               <select value={pairCfg.level} onChange={(e) => patchPairCfg({ level: e.target.value as PairLevel })}
                 className={`${inputCls} mt-0.5`} data-testid="liqcap-pair-level">
-                {PAIR_LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
+                {visibleLevelsOf(PAIR_LEVELS, "value").map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
               </select>
             </div>
             <label className="flex items-center gap-1.5 pb-1 cursor-pointer" title="Both legs must have cleared the same sizing tier">
@@ -881,7 +883,7 @@ export default function LiquidityCapacity() {
               </select>
             </div>
             <div className="text-[10px] text-muted-foreground pb-1">
-              Legs pair within a {PAIR_LEVELS.find((l) => l.value === pairCfg.level)?.label.toLowerCase()}; pair size = the smaller leg's capacity, exit = the slower leg.
+              Legs pair within a {visibleLevelsOf(PAIR_LEVELS, "value", () => true).find((l) => l.value === pairCfg.level)?.label.toLowerCase()}; pair size = the smaller leg's capacity, exit = the slower leg.
               {(pairResult?.cappedNames ?? 0) > 0 && <span className="text-amber-400"> Pool capped at {PAIR_POOL_PER_GROUP} names/group by ADV ({pairResult!.cappedNames} skipped).</span>}
               {(pairResult?.cappedGroups ?? 0) > 0 && <span className="text-amber-400" data-testid="liqcap-pairs-group-cap"> Showing top {PAIR_MAX_GROUPS} groups by pool ADV ({pairResult!.cappedGroups} more hidden — narrow filters or group coarser).</span>}
             </div>
@@ -959,7 +961,7 @@ export default function LiquidityCapacity() {
                       <th className="text-left px-2 py-1 font-mono"><SortHeader label="Country" columnKey="nation" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="nation" rows={rows} />} /></th>
                     )}
                     <th className="text-left px-2 py-1 font-mono"><SortHeader label="Sector" columnKey="sector" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="sector" rows={rows} />} /></th>
-                    <th className="text-left px-2 py-1 font-mono"><SortHeader label="Subsector" columnKey="subsector" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="subsector" rows={rows} />} /></th>
+                    <th className="text-left px-2 py-1 font-mono"><SortHeader label={getClassTaxonomy().isVisible("subsector") ? "Subsector" : getClassTaxonomy().label("subindustry")} columnKey="subsector" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="subsector" rows={rows} />} /></th>
                     {groupBy !== "bucket" && (
                       <th className="text-left px-2 py-1 font-mono"><SortHeader label="Bucket" columnKey="bucket" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="bucket" rows={rows} />} /></th>
                     )}

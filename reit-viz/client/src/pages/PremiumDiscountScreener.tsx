@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/PremiumDiscountScreener-D60ZbT1-.js on 2026-06-11
+import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { isMetricUnavailable } from "@/lib/metricCategories";
 import { useBaskets } from "@/lib/useBaskets";
@@ -65,14 +66,14 @@ const GROWTH_METRICS = [
   { id: "Sales LTM YoY%", label: "Sales LTM YoY %" },
 ];
 
-const CLASSIFICATION_LABELS: Record<string, string> = {
+const CLASSIFICATION_LABELS: Record<string, string> = taxonomyLabelMap({
   economy: "Economy",
   sector: "Sector",
   subsector: "Subsector",
   industryGroup: "Industry Group",
   industry: "Industry",
   subindustry: "Subindustry",
-};
+});
 
 // Result rows carry NaN in these slots when a ticker had no peer class or the
 // computation failed; JSON round-trips NaN as null, so put NaN back on restore
@@ -488,7 +489,7 @@ export default function PremiumDiscountScreener() {
               <Select value={classKey} onValueChange={k => { setClassKey(k); setClassValue(""); }}>
                 <SelectTrigger className="h-7 w-auto min-w-[165px] text-[11px]"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {CLASSIFICATION_KEYS.map((k: string) => <SelectItem key={k} value={k}>{CLASSIFICATION_LABELS[k]}</SelectItem>)}
+                  {CLASSIFICATION_KEYS.filter((k: string) => getClassTaxonomy().isVisible(k)).map((k: string) => <SelectItem key={k} value={k}>{CLASSIFICATION_LABELS[k]}</SelectItem>)}
                 </SelectContent>
               </Select>
               <Select value={classValue} onValueChange={setClassValue}>
@@ -527,7 +528,7 @@ export default function PremiumDiscountScreener() {
           <Select value={peerDimension} onValueChange={setPeerDimension}>
             <SelectTrigger className="h-7 w-auto min-w-[165px] text-[11px]"><SelectValue /></SelectTrigger>
             <SelectContent>
-              {CLASSIFICATION_KEYS.map((k: string) => <SelectItem key={k} value={k}>{CLASSIFICATION_LABELS[k]}</SelectItem>)}
+              {CLASSIFICATION_KEYS.filter((k: string) => getClassTaxonomy().isVisible(k)).map((k: string) => <SelectItem key={k} value={k}>{CLASSIFICATION_LABELS[k]}</SelectItem>)}
             </SelectContent>
           </Select>
           <span className="text-muted-foreground">σ band</span>

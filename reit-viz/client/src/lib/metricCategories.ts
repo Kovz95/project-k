@@ -28,7 +28,8 @@ export const CATEGORY_ORDER = [
   "Fundamentals (TTM & Multiples)",
   "Fundamentals (Period-End)",
   "Reported (LTM / FY0)",
-  "REIT / EPRA",
+  "REIT / NAV & Leverage",
+  "Returns & Book Value",
   "Banks",
   "Insurance",
   "Dividends",
@@ -95,9 +96,12 @@ const RULES: Array<[string, (m: string) => boolean]> = [
   ["Yields", (m) => /yield/i.test(m)],
   ["Dividends", (m) => /dividend/i.test(m)],
   ["Insurance", (m) => /combined ratio|loss ratio|expense ratio|premium|embedded value|solvency/i.test(m)],
+  // Profitability and book value apply to every company, not just banks.
+  ["Returns & Book Value", (m) => /tangible book|return on (equity|assets|tangible)|\brot(c)?e\b/i.test(m)],
   ["Banks", (m) =>
-    /tangible book|net interest|\bcet1\b|\bnpl\b|\bloan|\bdeposit|efficiency ratio|return on (equity|assets|tangible)|\brot(c)?e\b|loan loss/i.test(m)],
-  ["REIT / EPRA", (m) => /epra|\bnav\b|\bnoi\b|net operating income|net debt|gross asset|implied cap/i.test(m)],
+    /net interest|\bcet1\b|\bnpl\b|\bloan|\bdeposit|efficiency ratio|loan loss/i.test(m)],
+  // NAV, leverage and (European names) EPRA measures.
+  ["REIT / NAV & Leverage", (m) => /epra|\bnav\b|\bnoi\b|net operating income|net debt|gross asset|implied cap/i.test(m)],
   ["Estimates (Next Qtr)", (m) => /consensus nq|\(nq\)|\bnq\b/i.test(m)],
   ["Estimates (FY1/FY2)", (m) => /consensus fy[12]|\bfy[12]\b|\(fy[12]\)/i.test(m)],
   ["Reported (LTM / FY0)", (m) => /\bltm\b|\bfy0\b|\(fy0\)/i.test(m)],

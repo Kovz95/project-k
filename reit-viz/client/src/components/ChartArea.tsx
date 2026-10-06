@@ -1,3 +1,4 @@
+import { useClassTaxonomy } from "@/lib/classLevels";
 import { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { pairAnchor } from "@/lib/pairSymbol";
 import { getTickerEvents, getMacroEventDates, MACRO_EVENT_TYPES, getMetricSeries } from "@/lib/dataService";
@@ -885,6 +886,7 @@ export default function ChartArea({
     () => Object.values(carouselClassFilters).some((s) => s.size > 0),
     [carouselClassFilters]
   );
+  const classTax = useClassTaxonomy();
 
   // Fetch events when the active ticker changes
   useEffect(() => {
@@ -1603,7 +1605,8 @@ export default function ChartArea({
             {(() => {
               const shownFields = CAROUSEL_CLASS_FIELDS.filter(
                 (f) => (carouselClassOptions[f.key]?.length ?? 0) > 1
-              );
+                  && (classTax.isVisible(f.key) || (carouselClassFilters[f.key]?.size ?? 0) > 0)
+              ).map((f) => ({ ...f, label: classTax.label(f.key) }));
               if (shownFields.length === 0) return null;
               return (
                 <div className="flex flex-wrap items-center gap-1 p-1.5 border-b border-border">

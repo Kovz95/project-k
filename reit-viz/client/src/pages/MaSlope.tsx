@@ -10,6 +10,7 @@
 //
 // Math in lib/maSlope, data in lib/maSlopeData, kernels in lib/maSlopeSweep.
 
+import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import {
@@ -1160,7 +1161,7 @@ export default function MaSlope() {
         </div>
         {tab === "scan" && scanScope === "universe" && (
           <div className="flex items-center gap-2 flex-wrap text-[11px]" data-testid="ma-slope-universe-filters">
-            {CLASS_FIELDS.map((f) => (
+            {visibleLevelsOf(CLASS_FIELDS).map((f) => (
               <FilterDropdown
                 key={f.key}
                 label={f.label}

@@ -6,6 +6,7 @@
  * Example: "close": [[0, 23.29], [1, 23.73], ...]
  */
 
+import { setClassTaxonomyFrom } from "./classTaxonomy";
 import type { ClassificationField } from "@/lib/reclassificationOverrides";
 import { parseMultipleMetric } from "@/lib/tickerData";
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
@@ -207,6 +208,7 @@ export function injectTickers(tickers: TickerMeta[], mode: "replace" | "merge" =
   } else {
     tickersCache = tickers;
   }
+  setClassTaxonomyFrom(tickersCache);
 }
 export function injectDates(dates: string[], mode: "replace" | "merge" = "replace") {
   if (mode === "merge" && datesCache) {
@@ -679,6 +681,7 @@ export async function getTickers(): Promise<TickerMeta[]> {
   tickersInFlight = (async () => {
     try {
       tickersCache = await fetchWithApiFallback<TickerMeta[]>("/api/tickers", "tickers.json");
+      setClassTaxonomyFrom(tickersCache as any[]);
       return tickersCache;
     } finally {
       tickersInFlight = null;

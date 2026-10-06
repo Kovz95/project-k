@@ -1,3 +1,4 @@
+import { useClassTaxonomy, useVisibleLevels } from "@/lib/classLevels";
 import { useState, useMemo, useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -277,6 +278,9 @@ export default function Sidebar({
 
   const [tickerSearch, setTickerSearch] = useState("");
   const [tickerGroupBy, setTickerGroupBy] = useState<ClassificationKey>("subindustry");
+  // Group-by buttons for the levels the data distinguishes (4 for Bloomberg BICS).
+  const classTax = useClassTaxonomy();
+  const groupingOptions = useVisibleLevels(GROUPING_OPTIONS);
   const [metricSearch, setMetricSearch] = useState("");
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
@@ -942,12 +946,13 @@ export default function Sidebar({
               <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
                 <span className="whitespace-nowrap">Group by:</span>
                 <div className="flex flex-wrap gap-0.5">
-                  {GROUPING_OPTIONS.map(({ key, label }) => (
+                  {groupingOptions.map(({ key, label }) => (
                     <button
                       key={key}
                       onClick={() => { setTickerGroupBy(key); setExpandedGroups(new Set()); }}
                       className={`px-1.5 py-0.5 rounded text-[10px] transition-colors ${
                         tickerGroupBy === key
+                          || (!classTax.isVisible(tickerGroupBy) && ({ economy: "sector", subsector: "industryGroup" } as Record<string, string>)[tickerGroupBy] === key)
                           ? "bg-primary/20 text-primary font-medium"
                           : "hover:bg-accent text-muted-foreground"
                       }`}

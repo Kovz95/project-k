@@ -7,6 +7,7 @@
 // tickers (uppercased, already excluding `selectedSet`) — the caller decides
 // how to merge them (updateBasket vs editor selection).
 
+import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useMemo, useCallback } from "react";
 import { ChevronDown, ChevronRight, Layers, Plus, X } from "lucide-react";
 import {
@@ -148,7 +149,7 @@ export default function BulkAddByGroup({
       {groupOpen && (
         <div className="mt-1.5 flex flex-col gap-2 rounded border border-border/60 bg-background/40 p-2">
           <div className="flex flex-wrap items-center gap-1">
-            {CLASS_LEVELS.filter(
+            {visibleLevelsOf(CLASS_LEVELS, "key", (k) => ((classFilters as any)[k]?.size ?? 0) > 0).filter(
               ({ key }) => classOptions[key].length > 1 || classFilters[key].size > 0,
             ).map(({ key, label }) => (
               <FilterDropdown

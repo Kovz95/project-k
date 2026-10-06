@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/Attribution-DFOfL3Ra.js on 2026-06-11
+import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import { ctrlWheelZoom } from "@/lib/ctrlWheelZoom";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useAppContext } from "@/lib/appContext";
@@ -1273,6 +1274,7 @@ function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, ca
   fit: boolean; stickyTop: number; nameOf: (sym: string) => string | undefined;
 }) {
   const run = useRun(cfg, resolveBasket);
+  const basisFamilies = useBasisFamilies();
   useEffect(() => { onResult(cfg.id, run); }, [run.loading, run.resolvedBasis, run.view]); // eslint-disable-line react-hooks/exhaustive-deps
   const syncRef = useRef<ChartSyncGroup | null>(null);
   if (!syncRef.current) syncRef.current = createChartSyncGroup();
@@ -1310,7 +1312,7 @@ function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, ca
         </div>
         <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
           <select className={selCls} value={cfg.basisMode} onChange={e => set({ basisMode: e.target.value as BasisMode })} title="Basis" data-testid={`attr-run-${letter}-basis`}>
-            {(["auto", ...BASIS_FAMILIES] as BasisMode[]).map(b => <option key={b} value={b}>{b === "auto" ? "Auto basis" : b}</option>)}
+            {(["auto", ...basisFamilies] as BasisMode[]).map(b => <option key={b} value={b}>{b === "auto" ? "Auto basis" : b}</option>)}
           </select>
           <select className={selCls} value={cfg.basisPeriod} onChange={e => set({ basisPeriod: e.target.value as BasisPeriod })} title="Estimate period" data-testid={`attr-run-${letter}-period`}>
             {BASIS_PERIODS.map(p => <option key={p} value={p}>{p}</option>)}
@@ -1613,6 +1615,7 @@ export default function Attribution() {
   // week / calendar month and make the Rolling number mean bars of that
   // frequency instead of trading days.
   const [attrFreq, setAttrFreq] = useState<"daily" | "weekly" | "monthly">("daily");
+  const basisFamilies = useBasisFamilies();
   const [aligned, setAligned] = useState<AlignedData | null>(null);
   // Universe-table filters (classification + country/exchange)
   const [classFilters, setClassFilters] = useState(emptyClassFilters());
@@ -2034,7 +2037,7 @@ export default function Attribution() {
           {mode !== "runs" && <div className="flex items-center gap-1">
             <span className="text-[10px] text-muted-foreground">Basis:</span>
             <div className="flex items-center gap-0.5 border border-border rounded">
-              {(["auto", ...BASIS_FAMILIES] as BasisMode[]).map(b => (
+              {(["auto", ...basisFamilies] as BasisMode[]).map(b => (
                 <button key={b} onClick={() => setBasisMode(b)} className={`px-1.5 py-0.5 text-[10px] ${basisMode === b ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>
                   {b === "auto" ? "Auto" : b}
                 </button>
