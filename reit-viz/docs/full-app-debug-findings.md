@@ -92,3 +92,17 @@ hover-only (readout), new-tab (wall Overview), thin overlays (Px line). Numbers 
 | F-22 | S2 | Chart Walls | "Universe" wall source used the unfiltered ticker list — excluded names (AVB, NSA, FRMI) on walls. | **Fixed** 9985070 — Coverage wall 76 → 74 names, overview has no excluded tiles |
 | F-23 | S3 | Universe / Global Universe | A failed exclusion save reverts silently (optimistic hide, then server re-read) — no error message. | Note |
 | F-10 | S3 | Charts sidebar, page presets | Hover-only eye / remove / delete-preset icons had no tooltip. | **Fixed** — titles + aria-labels |
+
+## Phase 3.2 — Valuation (Valuation, P/D, P/D Screener, Distributions, Re-Rate, Residence, Attribution, Attribution Screener, Div Spread) — 2026-10-07
+
+Control sweep: 0 errors on all 9 pages; "inert" checked by hand (Attribution window / basis buttons all work —
+probe had switched mode first; Attribution Screener settings apply on Run; P/D Heatmap already selected).
+Numbers: Div Spread PLD 3.32% − 10Y 5.31% (FRED 2026-10-05) = −1.99%; Valuation "Current" = stored P/FFO FY2
+(PLD 19.21, O 11.89, WELL 30.26); ⚡ flags on exactly the 8 names with |z| > 2; Attribution FFO basis
+residual 0.00%; P/D AMT rel return 342% vs peer median 312% = +29.8pp.
+
+| # | Sev | Where | Finding | Status |
+|---|---|---|---|---|
+| F-24 | S1 | Premium / Discount, Charts P/D subplots | Charts synced by bar index while their series start on different dates — panels years apart; Rel Return chart stopped ~2025 and read −10.82 vs the header's +29.8pp. | **Fixed** 269a227 — `syncChartsByTime` (date window); verified chart ends at 29.77 |
+| F-25 | S2 | Attribution (+ Attribution Screener) EPS basis | Bloomberg P/E (adjusted EPS) × the is_eps series don't multiply to price: O 1Y residual −1.97% (FY2), −16.1% (LTM), −20.8% (LTM 5Y). FFO / AFFO bases are exact. | **Decision for user** — build the EPS-basis multiple as price ÷ EPS inside Attribution only? |
+| F-26 | — | many pages | Other bar-index chart syncs (Attribution, Macro, Pairs, Correlation, Walls, Charts): safe where charts share a date axis (Charts / Walls spacer) — check the rest in their groups. | Phase 3.3–3.5 |
