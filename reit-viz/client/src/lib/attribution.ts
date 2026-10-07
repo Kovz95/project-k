@@ -61,7 +61,12 @@ export interface AttributionRow {
 const MULTIPLE_NAMES: Record<BasisFamily, Record<BasisPeriod, string[]>> = {
   FFO:  { FY0: ["P/FFO (FY0)"],  FY1: ["P/FFO (FY1)"], FY2: ["P/FFO FY2"],  LTM: ["P/FFO LTM"],  ACT: [] },
   AFFO: { FY0: ["P/AFFO (FY0)"], FY1: ["P/AFFO (FY1)"], FY2: ["P/AFFO FY2"], LTM: ["P/AFFO LTM"], ACT: [] },
-  EPS:  { FY0: ["P/E (FY0)"],    FY1: ["P/E (FY1)"], FY2: ["P/E FY2"],    LTM: ["P/E LTM"],    ACT: [] },
+  // EPS: deliberately NO stored multiple. The stored P/E series are Bloomberg's
+  // pe_ratio() (Bloomberg-ADJUSTED EPS), which is not price ÷ the "EPS …"
+  // (is_eps) series used as the estimate leg — the split left an unexplained
+  // residual (O 1Y: −16% on LTM). Deriving close ÷ EPS keeps it exact; the P/E
+  // series stay Bloomberg's everywhere else (user decision, 2026-10-07).
+  EPS:  { FY0: [], FY1: [], FY2: [], LTM: [], ACT: [] },
   EPRA: { FY0: [], FY1: [], FY2: [], LTM: [], ACT: [] },
   Default: { FY0: [], FY1: [], FY2: [], LTM: [], ACT: [] },
 };
