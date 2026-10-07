@@ -23,6 +23,7 @@ import { engleGranger } from "./cointegration";
 import { parseRelMultOpts, parseMaStateOpts, relMultipleZ, maSlopeState } from "./pairsScreenExtras";
 import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
+import { periodStartDate } from "@shared/periodStart";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, withDataWrite, onDataWritten } from "./dataWriteLock";
 
 const DATA_DIR = path.join(process.cwd(), "data");
@@ -100,7 +101,8 @@ function cachedScanRoute(name: string, handler: (req: Request, res: Response) =>
     const tickerDir = path.join(DATA_DIR, "tickers");
     let sig = "none";
     try { sig = tickerDataSignature(tickerDir, fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json"))); } catch { /* no data */ }
-    const key = `${name}:${JSON.stringify(req.method === "GET" ? req.query : req.body ?? null)}`;
+    // Path params too (e.g. /api/metric/:metric/latest) — otherwise every metric shares one entry.
+    const key = `${name}:${JSON.stringify(req.params ?? {})}:${JSON.stringify(req.method === "GET" ? req.query : req.body ?? null)}`;
     const flightKey = `${key}|${sig}`;
     const running = scanInflight.get(flightKey);
     if (running) await running.catch(() => {});
@@ -194,7 +196,7 @@ export async function registerRoutes(server: Server, app: Express) {
     "/api/batch-metrics", "/api/batch-trailing", "/api/batch-trailing-multi", "/api/batch-series",
     "/api/batch-revision-momentum", "/api/batch-performance", "/api/performance",
     "/api/performance/monthly-seasonality", "/api/performance/event-returns", "/api/performance/seasonal-patterns",
-    "/api/series-audit",
+    "/api/series-audit", "/api/scatter", "/api/scatter-backtest",
   ], lastDateIdx));
   {
     const prewarmOpts = {
@@ -839,11 +841,6 @@ export async function registerRoutes(server: Server, app: Express) {
         return best;
       }
 
-      function subtractDays(dateStr: string, days: number): string {
-        const d = new Date(dateStr + "T00:00:00Z");
-        d.setUTCDate(d.getUTCDate() - days);
-        return d.toISOString().slice(0, 10);
-      }
 
       // Find closest value at or before toIdx, searching wider for sparse data
       function findCloseAt(closeMap: Map<number, number>, targetIdx: number, maxSearchBack: number = 20): number | null {
@@ -871,8 +868,8 @@ export async function registerRoutes(server: Server, app: Express) {
       // We use the dates array last date for period offset calculations
       const periodOffsets: Record<string, number> = { "1W": 7, "1M": 30, "3M": 91, "6M": 182, "12M": 365 };
       const periodStartIdx: Record<string, number> = {};
-      for (const [key, days] of Object.entries(periodOffsets)) {
-        periodStartIdx[key] = Math.max(0, findDateIdx(subtractDays(lastDate, days)));
+      for (const key of Object.keys(periodOffsets)) {
+        periodStartIdx[key] = Math.max(0, findDateIdx(periodStartDate(lastDate, key)));
       }
 
       let customFromIdx = -1, customToIdx = -1;
@@ -928,8 +925,8 @@ export async function registerRoutes(server: Server, app: Express) {
           const tickerLastDate = tickerLastIdx < dates.length ? dates[tickerLastIdx] : lastDate;
 
           // Compute period starts relative to this ticker's last close date
-          for (const [key, days] of Object.entries(periodOffsets)) {
-            const startDate = subtractDays(tickerLastDate, days);
+          for (const key of Object.keys(periodOffsets)) {
+            const startDate = periodStartDate(tickerLastDate, key);
             const startIdx = Math.max(0, findDateIdx(startDate));
             row[key] = priceReturn(closeMap, startIdx, tickerLastIdx);
           }
@@ -1033,8 +1030,8 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // Get value of a metric for ALL tickers — supports date selection and N-day averaging
   // Query params: ?date=YYYY-MM-DD  &avgDays=N
-  app.get("/api/metric/:metric/latest", (req, res) => {
-    const metric = req.params.metric;
+  app.get("/api/metric/:metric/latest", cachedScanRoute("/api/metric/:metric/latest", async (req, res) => {
+    const metric = String(req.params.metric);
     const dateParam = req.query.date as string | undefined;
     const avgDays = parseInt(req.query.avgDays as string) || 0;
     try {
@@ -1056,6 +1053,7 @@ export async function registerRoutes(server: Server, app: Express) {
 
       const results: any[] = [];
       for (const t of tickersMeta) {
+        await yieldToLoop();
         const base: any = {
           ticker: t.ticker, name: t.name,
           subindustry: t.subindustry || "",
@@ -1083,11 +1081,11 @@ export async function registerRoutes(server: Server, app: Express) {
     } catch (e) {
       res.status(500).json({ error: "Failed to load metric data" });
     }
-  });
+  }));
 
   // Enhanced scatter: supports date selection, 3rd variable (z), N-day averaging, and all classifications
   // Query params: x, y, z (optional), date (optional), avgDays (optional)
-  app.get("/api/scatter", (req, res) => {
+  app.get("/api/scatter", cachedScanRoute("/api/scatter", async (req, res) => {
     const metricX = req.query.x as string;
     const metricY = req.query.y as string;
     const metricZ = req.query.z as string | undefined;
@@ -1114,6 +1112,7 @@ export async function registerRoutes(server: Server, app: Express) {
 
       const results: any[] = [];
       for (const t of tickersMeta) {
+        await yieldToLoop();
         const base: any = {
           ticker: t.ticker, name: t.name,
           subindustry: t.subindustry || "",
@@ -1150,14 +1149,14 @@ export async function registerRoutes(server: Server, app: Express) {
     } catch (e) {
       res.status(500).json({ error: "Failed to load scatter data" });
     }
-  });
+  }));
 
   // Scatter backtest sampling: X/Y/close for every ticker at each rebalance date
   // (every `step` trading days, `periods` holding intervals, ending at `end`).
   // One pass per ticker file; the client computes quintiles/IC/curves so signal
   // and bucket changes never refetch. step=1 supports daily rebalancing.
   // Query params: x, y, step (default 21), periods (default 36, max 1300), end (optional)
-  app.get("/api/scatter-backtest", (req, res) => {
+  app.get("/api/scatter-backtest", cachedScanRoute("/api/scatter-backtest", async (req, res) => {
     const metricX = req.query.x as string;
     const metricY = req.query.y as string;
     const step = Math.max(1, parseInt(req.query.step as string) || 21);
@@ -1212,6 +1211,7 @@ export async function registerRoutes(server: Server, app: Express) {
 
       const tickers: any[] = [];
       for (const t of tickersMeta) {
+        await yieldToLoop();
         const filePath = path.join(DATA_DIR, "tickers", `${t.ticker}.json`);
         if (!fs.existsSync(filePath)) continue;
         const rawData = readJSON(filePath);
@@ -1228,7 +1228,7 @@ export async function registerRoutes(server: Server, app: Express) {
     } catch (e) {
       res.status(500).json({ error: "Failed to compute backtest data" });
     }
-  });
+  }));
 
   // Compute a formula series: seriesA op seriesB (or seriesA op constant)
   app.post("/api/formula", (req, res) => {
@@ -2992,7 +2992,9 @@ export async function registerRoutes(server: Server, app: Express) {
           typeof cached.from === "string" &&
           cached.from <= fromWanted &&
           // Caches fetched via the legacy v3 endpoint miss the current day.
-          cached.source === "stable"
+          cached.source === "stable" &&
+          // v2: rebuilt without the old reschedule carry-forward (duplicate prints).
+          cached.v === 2
         ) {
           return res.json(skipFilter ? cached.rows : filterToUniverse(cached.rows));
         }
@@ -3045,20 +3047,24 @@ export async function registerRoutes(server: Server, app: Express) {
           return true;
         });
       // FMP drops "past" days by ITS clock even inside the requested window —
-      // an evening refresh would lose the current ET day's reporters. Keep any
-      // previously-cached rows dated >= from that the new fetch no longer has.
+      // an evening refresh would lose the current ET day's reporters. Keep a
+      // previously-cached row the new fetch no longer has ONLY when it is for
+      // yesterday / today (ET) and the symbol has no other date in the new
+      // fetch. Carrying every missing row forward resurrected the OLD date
+      // whenever a company rescheduled, so moved prints showed twice.
       try {
         const prev = JSON.parse(fs.readFileSync(cacheFile, "utf-8"));
         if (Array.isArray(prev?.rows)) {
-          const have = new Set(rows.map((r: any) => `${r.symbol}|${r.date}`));
+          const todayEt = etIso();
+          const haveSym = new Set(rows.map((r: any) => r.symbol));
           for (const r of prev.rows) {
-            if (r?.symbol && typeof r?.date === "string" && r.date >= from && !have.has(`${r.symbol}|${r.date}`)) {
+            if (r?.symbol && typeof r?.date === "string" && r.date >= from && r.date <= todayEt && !haveSym.has(r.symbol)) {
               rows.push(r);
             }
           }
         }
       } catch { /* no previous cache */ }
-      try { fs.writeFileSync(cacheFile, JSON.stringify({ fetchedAt: Date.now(), from, source: "stable", rows })); } catch {}
+      try { fs.writeFileSync(cacheFile, JSON.stringify({ fetchedAt: Date.now(), from, source: "stable", v: 2, rows })); } catch {}
       res.json(skipFilter ? rows : filterToUniverse(rows));
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "earnings-calendar failed" });
@@ -6525,8 +6531,8 @@ export async function registerRoutes(server: Server, app: Express) {
             }
             return max === -Infinity ? null : { max, min };
           };
-          for (const [key, days] of Object.entries(periodOffsets)) {
-            const startIdx = Math.max(0, perfFindDateIdx(dates, perfSubtractDays(tickerLastDate, days)));
+          for (const key of Object.keys(periodOffsets)) {
+            const startIdx = Math.max(0, perfFindDateIdx(dates, periodStartDate(tickerLastDate, key)));
             row[key] = perfReturn(closeMap, startIdx, lastIdx);
             const exc = excursion(startIdx, lastIdx);
             row[`${key}Max`] = exc ? exc.max : null;

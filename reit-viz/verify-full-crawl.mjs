@@ -24,6 +24,7 @@ const args = process.argv.slice(2);
 const OUT = path.resolve(args.find((a) => !a.startsWith("--")) || "full-crawl-out");
 const ONLY = (args.find((a) => a.startsWith("--only=")) || "").slice(7).split(",").filter(Boolean);
 const COLD = args.includes("--cold");
+const LOG_API = args.includes("--log-api"); // record every /api request (method, url, body, status, ms) per page
 const SETTLE_MAX_MS = 75_000;
 const QUIET_MS = 2_500;
 const SLOW_MS = 3_000;
@@ -133,7 +134,7 @@ async function fetchJson(p) {
 for (const route of routes) {
   if (COLD) browser = await launch(path.join(profileRoot, route.replace(/\W+/g, "_") || "root"));
   const page = await browser.newPage();
-  const rec = { route, errors: [], console: [], failed: [], slow: [], htmlApi: [], blocked: [], stallReports: [], requests: 0, bytes: 0 };
+  const rec = { route, api: [], errors: [], console: [], failed: [], slow: [], htmlApi: [], blocked: [], stallReports: [], requests: 0, bytes: 0 };
   const starts = new Map();
   let inflight = 0, lastActivity = Date.now();
   await page.setRequestInterception(true);
@@ -160,6 +161,7 @@ for (const route of routes) {
     if (resp && resp.status() >= 400) rec.failed.push(`${resp.status()} ${req.method()} ${u}`);
     if (ms > SLOW_MS) rec.slow.push(`${(ms / 1000).toFixed(1)}s ${req.method()} ${u.slice(0, 120)}`);
     if (u.startsWith("/api/") && /text\/html/.test(resp?.headers()["content-type"] || "")) rec.htmlApi.push(u);
+    if (LOG_API && u.startsWith("/api/")) rec.api.push({ method: req.method(), url: u, body: req.postData() || null, status: resp?.status() ?? 0, ms });
   });
   page.on("requestfailed", (req) => {
     done(req);

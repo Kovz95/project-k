@@ -6,6 +6,7 @@
  * Example: "close": [[0, 23.29], [1, 23.73], ...]
  */
 
+import { periodStartDate } from "@shared/periodStart";
 import { setClassTaxonomyFrom } from "./classTaxonomy";
 import type { ClassificationField } from "@/lib/reclassificationOverrides";
 import { parseMultipleMetric } from "@/lib/tickerData";
@@ -2290,13 +2291,6 @@ function findDateIdx(dates: string[], target: string): number {
   return best;
 }
 
-/** Subtract calendar days from a date string (YYYY-MM-DD) */
-function subtractDays(dateStr: string, days: number): string {
-  const d = new Date(dateStr + "T00:00:00Z");
-  d.setUTCDate(d.getUTCDate() - days);
-  return d.toISOString().slice(0, 10);
-}
-
 /** Compute price return between two date indices */
 function priceReturn(closeMap: Map<number, number>, fromIdx: number, toIdx: number): number | null {
   // Find closest available values
@@ -2354,14 +2348,10 @@ export async function getPerformanceData(
   const lastIdx = dates.length - 1;
   const lastDate = dates[lastIdx];
 
-  // Compute period start indices (calendar day offsets: 1W=7d, 1M=30d, 3M=91d, 6M=182d, 12M=365d)
-  const periodOffsets: Record<string, number> = {
-    "1W": 7, "1M": 30, "3M": 91, "6M": 182, "12M": 365,
-  };
+  // Period start indices: 1W = 7 days, months = calendar months (shared with the server).
   const periodStartIdx: Record<string, number> = {};
-  for (const [key, days] of Object.entries(periodOffsets)) {
-    const startDate = subtractDays(lastDate, days);
-    periodStartIdx[key] = Math.max(0, findDateIdx(dates, startDate));
+  for (const key of ["1W", "1M", "3M", "6M", "12M"]) {
+    periodStartIdx[key] = Math.max(0, findDateIdx(dates, periodStartDate(lastDate, key)));
   }
 
   // Custom range indices
@@ -2418,7 +2408,7 @@ export async function getPerformanceData(
           }
 
           // Preset period returns
-          for (const key of Object.keys(periodOffsets)) {
+          for (const key of Object.keys(periodStartIdx)) {
             (row as any)[key] = priceReturn(closeMap, periodStartIdx[key], lastIdx);
           }
 

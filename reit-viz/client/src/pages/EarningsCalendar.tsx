@@ -18,6 +18,7 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { API_BASE } from "@/lib/queryClient";
+import { useExcludedTickers } from "@/lib/excludedTickers";
 
 interface CalRow { symbol: string; date: string; time: string; epsEstimated: number | null }
 
@@ -26,6 +27,8 @@ const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 export default function EarningsCalendar() {
   const { records } = useGlobalUniverse();
+  // The feed is the workbook universe; hide names excluded there (stale / merged), as other pages do.
+  const excluded = useExcludedTickers("workbook");
   const [rows, setRows] = useState<CalRow[]>([]);
   const [loading, setLoading] = useState(true);
   // "Today" in US/Eastern (the market calendar's day) — a UTC date rolls to
@@ -116,7 +119,7 @@ export default function EarningsCalendar() {
 
   const filteredTickerSet = useMemo(() => {
     const pool = geo.filterByGeo(applyClassFilters(records as any[], classFilters, search, manualTickers))
-      .filter((r: any) => basketScope.inScope(String(r.ticker)));
+      .filter((r: any) => basketScope.inScope(String(r.ticker)) && !excluded.has(String(r.ticker).toUpperCase()));
     const s = new Set<string>();
     for (const r of pool) {
       const tk = String(r.ticker).toUpperCase();
@@ -129,7 +132,7 @@ export default function EarningsCalendar() {
       s.add(highlight.split("-")[0]);
     }
     return s;
-  }, [records, classFilters, search, manualTickers, geo.filterByGeo, highlight, basketScope.members, basketScope.inScope]);
+  }, [records, classFilters, search, manualTickers, geo.filterByGeo, highlight, basketScope.members, basketScope.inScope, excluded]);
 
   const metaByBase = useMemo(() => {
     const m = new Map<string, any>();

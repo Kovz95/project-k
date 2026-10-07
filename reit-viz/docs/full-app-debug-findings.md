@@ -34,7 +34,7 @@ headless Chrome and held Charts / Universe / Scatter "unsettled").
 | F-6 | S2 | Ranking | 26 s warm load. | Phase 3.3 (profile) |
 | F-7 | S2 | Scatter | `/api/scatter` 8.6 s; `POST /api/liquidity/adv` fired twice. | Phase 3.3 |
 | F-8 | S3 | Sigma Snapshot | `/api/dates` requested 6× on load. | Phase 3.7 |
-| F-9 | S2 | Earnings Calendar | ARE appears twice (Mon 26 confirmed + Wed 28 grey); AVB (stale, excluded elsewhere) shown. | Phase 3.1 |
+| F-9 | S1 | Earnings Calendar (+ Global Universe "Next Earn") | 28 names listed twice: the refresh carried every cached row the new FMP fetch lacked forward, so a rescheduled print kept its OLD date too. AVB / NSA / FRMI (excluded) shown. | **Fixed** Phase 1 (carry-forward only today/yesterday + symbol absent; cache v2 forces refetch; calendar honours workbook exclusions) |
 | F-10 | S3 | Scatter, Charts, Pattern Screener, Factor Backtest, Relative Strength, P/D Screener, Ratings | Icon-only buttons without a label/tooltip (1–4 per page). | Phase 3 per page |
 | F-11 | — | Regime | Duplicate "Ann Ret / Hit % / Sharpe" headers — two-row grouped header (per regime); not a bug. | Dismissed |
 | F-12 | — | Scanner, MA Slope | Empty tables before a run; Scanner explains ("No scan run yet…"). MA Slope shows headers only. | Phase 3.8 (MA Slope empty-state text) |
@@ -44,3 +44,20 @@ covers their initial state; their run paths are exercised in Phase 3.8–3.9 (ex
 `verify-research-*`, `verify-op-*`, `verify-screeners-*` suites).
 
 Re-run: `NODE_TLS_REJECT_UNAUTHORIZED=0 node verify-full-crawl.mjs <outDir> [--only=/a,/b] [--cold]`
+
+## Phase 1 — data layer (2026-10-07)
+
+| Step | Result |
+|---|---|
+| 1. Workbook → server (`scripts/audit-series.ts`, `/api/series-audit`) | Unchanged since the 2026-10-06 audit (no upload since): 2 dead names (hidden), 2 stale tickers (AVB, NSA — excluded), 67 early-stopping series (negative-FCF multiples, discontinued guidance — real; per-name pickers hide them). |
+| 2. Endpoint contract (`verify-api-contract.mjs`, 208 requests: every crawl request + 52 hand-written) | 0 HTTP errors from app-made requests, 0 error payloads, 0 "NaN"/"Infinity" strings, metric arrays aligned, OHLC ordered, dates ascending trading days. 11 one-day >40% close moves — all real events (Mar-2020, EQIX 2010-10-06, FRMI listing, CTRE 2014 special distribution). |
+| 3. External sources (`/api/source-health`) | FRED 122/122 current; Yield Corr through 2026-10-06 (75 names); nightly ADV 8,981/9,414; earnings cache 8 h. |
+| 4. Independent recompute (25 identities × 74 names, last 250 days) | 19/25 exact on every name: P/FFO, P/AFFO (FY1/FY2/LTM), FFO/AFFO yields, dividend yields (3), EV/EBITDA LTM, P/NAV, Net Debt/EBITDA, FFO growth, % off 52wk high, $ volume, Bull%. Performance 1M/12M = Bloomberg exactly. |
+
+| # | Sev | Where | Finding | Status |
+|---|---|---|---|---|
+| F-13 | S2 | Performance / every 3M & 6M return column | 3M/6M used 91/182 calendar days; Bloomberg (and users) mean calendar months — start 1–2 trading days early, up to ~4pp off (LXP 6M 28.1% vs 32.3%). | **Fixed** — `shared/periodStart.ts` (calendar months) on server + client fallback |
+| F-14 | S2 | server `/api/scatter`, `/api/scatter-backtest`, `/api/metric/:m/latest` | Synchronous full scans (~8 s) — blocked the whole server per call; uncached. | **Fixed** — cachedScanRoute (+ path params in the cache key), yield between files, prewarmed |
+| F-15 | S2 | data definition (Bloomberg query) | P/E (FY1/FY2/LTM) = Bloomberg `pe_ratio()` (Bloomberg-adjusted EPS) but the EPS series = `is_eps()` — they don't reconcile (PLD P/E FY1 implies EPS 4.40 vs EPS FY1 3.49; ARE P/E LTM 745 with EPS LTM −6.06). Forward EV/EBITDA + EV/S use Bloomberg's own EV, not the stored Enterprise Value (SLG ×1.32). P/FFO is built in the query as px_last / cf_ffo_per_sh, so it matches. | **Decision for user**: keep Bloomberg's (label it) or rebuild P/E as price / EPS like P/FFO |
+| F-16 | S1 (next upload) | workbook | JAN sheet's BQL query currently fails in the saved REIT comp workbook ("Unable to retrieve data for #ev_ebitda_fy0"); the parser skips no-data sheets, so the next upload would carry no JAN data. | **User**: re-run JAN's query before uploading; Phase 5 checks what Replace does with a skipped sheet |
+| F-17 | S3 | server `/api/correlation/*` | Unused by the app (the page computes in the browser, with a real Spearman); the server copy returns a placeholder Spearman 0. | Note — remove or compute in a cleanup pass |
