@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/PremiumDiscount-CTjk2iA0.js on 2026-06-12
+import { syncChartsByTime } from "@/lib/chartView";
 import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
 import { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } from "react";
 import * as React from "react";
@@ -1639,25 +1640,7 @@ export default function PremiumDiscount() {
       { chart: rvVerdictChartRef.current, hasData: rvVerdictSeries.length > 0 },
     ].filter((c) => c.chart && c.hasData).map((c) => c.chart);
     if (charts.length < 2) return;
-    let syncing = false;
-    const sync = (range: any, source: any) => {
-      if (syncing || !range) return;
-      try {
-        syncing = true;
-        for (const ch of charts) if (ch !== source) ch.timeScale().setVisibleLogicalRange(range);
-      } catch {} finally { syncing = false; }
-    };
-    const subs: Array<{ chart: any; fn: any }> = [];
-    for (const ch of charts) {
-      const fn = (range: any) => sync(range, ch);
-      ch.timeScale().subscribeVisibleLogicalRangeChange(fn);
-      subs.push({ chart: ch, fn });
-    }
-    return () => {
-      for (const { chart, fn } of subs) {
-        try { chart.timeScale().unsubscribeVisibleLogicalRangeChange(fn); } catch {}
-      }
-    };
+    return syncChartsByTime(charts);
   }, [premiumSeries.length === 0, growthSeries.length === 0, ratioSeries.length === 0, rollCorrSeries.length === 0,
     relReturnSeries.length === 0, relRatioSeries.length === 0, rawRatioSeries.length === 0, rvVerdictSeries.length === 0, visibleCharts]);
 

@@ -139,3 +139,32 @@ export function seriesFingerprint(
     })
     .join("|");
 }
+
+/** Keep several charts on the same DATE window as the user pans / zooms any of
+ *  them. Syncing by logical range (bar index) is only right when every chart
+ *  has the same bars; series that start on different dates (a premium series
+ *  from 2012 next to a return series from 2009) drifted years apart and the
+ *  later charts never reached today. Returns the unsubscribe. */
+export function syncChartsByTime(charts: any[]): () => void {
+  let syncing = false;
+  const subs: { chart: any; fn: (r: any) => void }[] = [];
+  for (const source of charts) {
+    const fn = (range: any) => {
+      if (syncing || !range || range.from == null || range.to == null) return;
+      syncing = true;
+      for (const ch of charts) {
+        if (ch === source) continue;
+        try { ch.timeScale().setVisibleRange(range); } catch { /* range outside this chart's data */ }
+      }
+      // LWC re-emits the follower charts' changes asynchronously — hold the lock a frame.
+      requestAnimationFrame(() => { syncing = false; });
+    };
+    try { source.timeScale().subscribeVisibleTimeRangeChange(fn); subs.push({ chart: source, fn }); } catch { /* disposed */ }
+  }
+  // Start aligned: every chart on the first chart's window (each had fitted its own data).
+  try {
+    const r = charts[0]?.timeScale().getVisibleRange();
+    if (r) { syncing = true; for (const ch of charts.slice(1)) { try { ch.timeScale().setVisibleRange(r); } catch { /* outside data */ } } requestAnimationFrame(() => { syncing = false; }); }
+  } catch { /* not ready */ }
+  return () => { for (const { chart, fn } of subs) { try { chart.timeScale().unsubscribeVisibleTimeRangeChange(fn); } catch { /* disposed */ } } };
+}

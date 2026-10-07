@@ -7,6 +7,7 @@
 //   - Prem↔Growth Corr (rolling correlation, two overlaid series)
 // Each subplot has an expand button that maximizes it within the panel.
 
+import { syncChartsByTime } from "@/lib/chartView";
 import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -888,33 +889,7 @@ export default function ChartsPdSubplots({
     if (pdRatioChartRef.current && ratioSeries.length > 0) charts.push(pdRatioChartRef.current);
     if (corrChartRef.current && rollCorrSeries.length > 0) charts.push(corrChartRef.current);
     if (charts.length < 2) return;
-    let syncing = false;
-    const sync = (range: any, source: any) => {
-      if (syncing || !range) return;
-      try {
-        syncing = true;
-        for (const chart of charts) if (chart !== source) chart.timeScale().setVisibleLogicalRange(range);
-      } catch {
-        /* ignore */
-      } finally {
-        syncing = false;
-      }
-    };
-    const subs: { chart: any; fn: (range: any) => void }[] = [];
-    for (const chart of charts) {
-      const fn = (range: any) => sync(range, chart);
-      chart.timeScale().subscribeVisibleLogicalRangeChange(fn);
-      subs.push({ chart, fn });
-    }
-    return () => {
-      for (const { chart, fn } of subs) {
-        try {
-          chart.timeScale().unsubscribeVisibleLogicalRangeChange(fn);
-        } catch {
-          /* ignore */
-        }
-      }
-    };
+    return syncChartsByTime(charts);
   }, [ratioSeries.length === 0, rollCorrSeries.length === 0]);
 
   // ── Classification option lists ──────────────────────────────────────────────
