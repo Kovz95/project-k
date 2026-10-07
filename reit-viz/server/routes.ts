@@ -196,9 +196,35 @@ export async function carryOverFailedSheets(parsedDir: string, dataDir: string):
   return kept;
 }
 
+/**
+ * A Replace deletes every ticker file before copying the parsed ones in. When
+ * Bloomberg's queries failed (e.g. "BQL Compute Capacity, request is blocked")
+ * the parse has few or no names and an EMPTY date axis — carrying the failed
+ * names over would realign their history onto zero dates, wiping the dataset.
+ * Refuse before anything is touched: nothing parsed, no dates, or more sheets
+ * failed than parsed.
+ */
+export function assertReplaceIsUsable(parsedDir: string): void {
+  const read = (f: string): any => { try { return JSON.parse(fs.readFileSync(path.join(parsedDir, f), "utf-8")); } catch { return undefined; } };
+  const tickers = read("tickers.json"), dates = read("dates.json"), failed = read("failed-sheets.json");
+  const nParsed = Array.isArray(tickers) ? tickers.length : null;
+  const nDates = Array.isArray(dates) ? dates.length : null;
+  const nFailed = Array.isArray(failed) ? failed.length : 0;
+  const why = nFailed
+    ? ` Bloomberg query failed for ${nFailed} sheet${nFailed === 1 ? "" : "s"} (${String(failed[0]?.error || "").slice(0, 100)}) — re-run the queries in Bloomberg, save, and upload again.`
+    : "";
+  if (nParsed === 0 || nDates === 0) {
+    throw new Error(`Replace refused: the workbook produced ${nParsed ?? 0} names and ${nDates ?? 0} dates.${why} Your existing data was left unchanged.`);
+  }
+  if (nParsed != null && nFailed > nParsed) {
+    throw new Error(`Replace refused: only ${nParsed} names parsed and ${nFailed} failed.${why} Your existing data was left unchanged.`);
+  }
+}
+
 async function swapInParsedDataset(parsedDir: string, dataDir: string): Promise<void> {
   const tickerDir = path.join(dataDir, "tickers");
   if (!fs.existsSync(tickerDir)) fs.mkdirSync(tickerDir, { recursive: true });
+  assertReplaceIsUsable(parsedDir);
   await carryOverFailedSheets(parsedDir, dataDir);
   for (const f of fs.readdirSync(tickerDir)) {
     const fp = path.join(tickerDir, f);
