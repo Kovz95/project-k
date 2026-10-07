@@ -767,7 +767,7 @@ function SubIndicatorChart({
         barSpacing: 3,
         // Match the parent pane: hourly axes need sub-pixel bar spacing or the
         // logical-range sync clamps this sub-chart short of the parent's window.
-        minBarSpacing: frequency === "hourly" ? 0.05 : 1,
+        minBarSpacing: 0.05,
       },
       handleScroll: { mouseWheel: false, pressedMouseMove: true },
       handleScale: { mouseWheel: true, pinch: true },
@@ -1708,7 +1708,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   paneId,
   paneLabel,
   patternsScope,
-  minBarSpacing: dailyMinBarSpacing = 1,
+  // 1 px/bar capped the visible window at ~chart-width bars (~5Y of daily
+  // data), so 10Y / Max silently showed 5Y. Walls use the same 0.05.
+  minBarSpacing: dailyMinBarSpacing = 0.05,
   paneFreqProp,
   onPaneFreqChange,
   series: paneSeries,

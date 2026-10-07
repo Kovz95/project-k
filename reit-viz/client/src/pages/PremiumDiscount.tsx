@@ -1377,7 +1377,7 @@ export default function PremiumDiscount() {
       layout: { background: { type: ColorType.Solid, color: TRANSPARENT_COLOR }, textColor: TEXT_COLOR, fontSize: 11 },
       grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
       rightPriceScale: { borderColor: GRID_LINE_COLOR },
-      timeScale: { borderColor: GRID_LINE_COLOR, timeVisible: false },
+      timeScale: { borderColor: GRID_LINE_COLOR, timeVisible: false, minBarSpacing: 0.05 },
       crosshair: { mode: CrosshairMode.Normal },
       handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
       handleScale: false,

@@ -98,7 +98,7 @@ const CHART_OPTIONS = {
   },
   crosshair: { mode: CrosshairMode.Normal },
   rightPriceScale: { borderColor: "rgba(255,255,255,0.1)", minimumWidth: 70 },
-  timeScale: { borderColor: "rgba(255,255,255,0.1)", timeVisible: false },
+  timeScale: { borderColor: "rgba(255,255,255,0.1)", timeVisible: false, minBarSpacing: 0.05 },
   handleScale: false as const,
   handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
 };

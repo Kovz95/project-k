@@ -680,7 +680,7 @@ export default function ChartsPdSubplots({
       horzLines: { color: effectiveGridColor },
     },
     rightPriceScale: { borderColor: GRID_LINE_COLOR },
-    timeScale: { borderColor: GRID_LINE_COLOR, timeVisible: false },
+    timeScale: { borderColor: GRID_LINE_COLOR, timeVisible: false, minBarSpacing: 0.05 },
     crosshair: { mode: CrosshairMode.Normal },
     handleScroll: {
       mouseWheel: false,

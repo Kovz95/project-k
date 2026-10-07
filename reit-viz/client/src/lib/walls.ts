@@ -11,6 +11,7 @@ import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import { parseGrid, type GridLayout } from "@/components/GridLayoutPicker";
 import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
+import { useExcludedTickers } from "@/lib/excludedTickers";
 import { fetchLatestValues } from "@/lib/wallData";
 import { postWall, onWall } from "@/lib/wallChannel";
 import type { ActiveIndicators } from "@/components/ChartPane";
@@ -154,15 +155,18 @@ export function wallPageSize(wall: Wall): number {
   return cols * rows;
 }
 
-/** Resolve the wall's ticker list from its source (unsorted). `metas` = getTickers(). */
-export function resolveWallTickers(wall: Wall, baskets: Basket[], metas: TickerMeta[]): string[] {
+/** Resolve the wall's ticker list from its source (unsorted). `metas` = getTickers()
+ *  (the FULL list) — so a "universe" source must drop the workbook exclusions
+ *  (`excluded`), as every other universe view does. Hand-picked lists and
+ *  baskets are the user's own choice and are kept as they are. */
+export function resolveWallTickers(wall: Wall, baskets: Basket[], metas: TickerMeta[], excluded?: Set<string>): string[] {
   const src = wall.source;
   let out: string[];
   if (src.kind === "list") out = src.tickers;
   else if (src.kind === "basket") out = baskets.find((b) => b.id === src.id)?.tickers ?? [];
   else {
     const m0 = wall.template.metrics[0];
-    out = metas.filter((m) => !m0 || m.metrics?.includes(m0)).map((m) => m.ticker);
+    out = metas.filter((m) => (!m0 || m.metrics?.includes(m0)) && !excluded?.has(m.ticker.toUpperCase())).map((m) => m.ticker);
   }
   const seen = new Set<string>();
   return out.map((t) => t.toUpperCase()).filter((t) => t && !seen.has(t) && seen.add(t));
@@ -356,6 +360,7 @@ let metasCache: TickerMeta[] | null = null;
  *  sorting by metric). Shared by the index/arranger and the wall page. */
 export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pages: number; metas: TickerMeta[] } {
   const { baskets } = useBaskets();
+  const excluded = useExcludedTickers("workbook");
   const [metas, setMetas] = useState<TickerMeta[]>(metasCache ?? []);
   useEffect(() => {
     if (metasCache) return;
@@ -371,10 +376,10 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
   }, [sortMetric]);
   const tickers = useMemo(() => {
     if (!wall) return [];
-    const raw = resolveWallTickers(wall, baskets, metas);
+    const raw = resolveWallTickers(wall, baskets, metas, excluded);
     const map = sortMetric && latest?.metric === sortMetric ? latest.map : undefined;
     return orderWallTickers(wall, raw, map);
-  }, [wall, baskets, metas, sortMetric, latest]);
+  }, [wall, baskets, metas, sortMetric, latest, excluded]);
   const pages = wall ? wallPageCount(wall, tickers) : 1;
   return { tickers, pages, metas };
 }

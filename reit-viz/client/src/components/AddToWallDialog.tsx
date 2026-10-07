@@ -3,6 +3,7 @@
 // { detail: { ticker } }))` — the Charts pane context menu does. Mounted once
 // in App (never in kiosk windows).
 import { useEffect, useMemo, useState } from "react";
+import { useExcludedTickers } from "@/lib/excludedTickers";
 import { LayoutGrid, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
@@ -18,6 +19,7 @@ export default function AddToWallDialog() {
   const [done, setDone] = useState<string | null>(null);
   const { walls } = useWalls();
   const { baskets, updateBasket } = useBaskets();
+  const excluded = useExcludedTickers("workbook");
   const [metas, setMetas] = useState<TickerMeta[]>([]);
   const [newName, setNewName] = useState("");
 
@@ -36,9 +38,9 @@ export default function AddToWallDialog() {
   const membership = useMemo(() => {
     const m = new Map<string, boolean>();
     if (!ticker) return m;
-    walls.forEach((w) => m.set(w.id, resolveWallTickers(w, baskets, metas).includes(ticker)));
+    walls.forEach((w) => m.set(w.id, resolveWallTickers(w, baskets, metas, excluded).includes(ticker)));
     return m;
-  }, [walls, baskets, metas, ticker]);
+  }, [walls, baskets, metas, ticker, excluded]);
 
   if (!ticker) return null;
 
@@ -49,7 +51,7 @@ export default function AddToWallDialog() {
       if (!basket) return;
       if (!basket.tickers.includes(ticker)) updateBasket(basket.id, { tickers: [...basket.tickers, ticker] });
     } else {
-      upsertWall(addTickerToWall(w, ticker, resolveWallTickers(w, baskets, metas)));
+      upsertWall(addTickerToWall(w, ticker, resolveWallTickers(w, baskets, metas, excluded)));
     }
     setDone(w.name);
     setTimeout(() => setTicker(null), 1200);

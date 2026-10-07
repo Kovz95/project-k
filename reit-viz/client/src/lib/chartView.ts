@@ -18,7 +18,9 @@ export const PANE_HANDLERS = {
 
 // Time-scale feel to match ChartPane (a little right padding, sane default/min bar
 // spacing so wheel-zoom has a floor). Merge into a pane's own timeScale block.
-export const PANE_TIME_SCALE = { rightOffset: 5, barSpacing: 3, minBarSpacing: 1 } as const;
+// minBarSpacing 0.05 (not 1): 1 px/bar capped every zoom-out / "Max" at ~chart-width
+// bars — a few years of daily data — so long histories could never be shown whole.
+export const PANE_TIME_SCALE = { rightOffset: 5, barSpacing: 3, minBarSpacing: 0.05 } as const;
 
 type LogicalRange = ReturnType<ReturnType<IChartApi["timeScale"]>["getVisibleLogicalRange"]>;
 

@@ -325,7 +325,7 @@ function CombinedChart({ bars, levels, lines, ticker, height = 480, futureBars =
       grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
       crosshair: { mode: CrosshairMode.Normal },
       rightPriceScale: { borderColor: "rgba(75,85,99,0.3)" },
-      timeScale: { borderColor: "rgba(75,85,99,0.3)", timeVisible: false, secondsVisible: false },
+      timeScale: { borderColor: "rgba(75,85,99,0.3)", timeVisible: false, secondsVisible: false, minBarSpacing: 0.05 },
     });
     chartRef.current = chart;
     const cs = chart.addSeries(CandlestickSeries, { upColor: "#22c55e", downColor: "#ef4444", borderVisible: false, wickUpColor: "#22c55e", wickDownColor: "#ef4444", priceFormat: { type: "price", precision: 2, minMove: 0.01 } } as any);
