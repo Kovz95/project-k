@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/GlobalUniverseExplorer-Bnuulnji.js on 2026-06-11
 
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { Fragment, useState, useMemo, useEffect, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useExcludedTickers } from "@/lib/excludedTickers";
 import { emptyClassFilters, ClassFilters, serializeClassFilters, deserializeClassFilters } from "@/lib/dataService";
@@ -17,6 +17,11 @@ import { Undo2 } from "lucide-react";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useEarningsNow } from "@/lib/earningsNow";
+import { computeClassTaxonomy, ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
+
+// Classification cell colours, broad → narrow (by position among the visible levels).
+const CLASS_CELL_CLASS = ["text-cyan-400 max-w-[140px]", "text-cyan-300 max-w-[160px]", "text-cyan-200 max-w-[180px]",
+  "text-muted-foreground max-w-[180px]", "text-muted-foreground max-w-[180px]", "text-muted-foreground max-w-[200px]"];
 
 const PAGE_SIZE = 200;
 interface GlobalRecord {
@@ -83,6 +88,13 @@ function compareValues(a: any, b: any): number {
 
 export default function GlobalUniverseExplorer() {
   const { records, loading, error } = useGlobalUniverse();
+  // Levels this dataset actually distinguishes: Bloomberg BICS has four (its
+  // Economy = Sector and Sub-Sector = Industry Group columns repeat), FactSet six.
+  const classTax = useMemo(() => {
+    const t0 = computeClassTaxonomy(records as any[]);
+    const bics = (records as any[]).length > 0 && !t0.isVisible("economy") && !t0.isVisible("subsector");
+    return bics ? computeClassTaxonomy((records as any[]).map((r) => ({ ...r, classSource: "bloomberg-bics" }))) : t0;
+  }, [records]);
   const excludedGlobal = useExcludedTickers("global");
   const [showExcluded, setShowExcluded] = useState(false);
   const [excludeInput, setExcludeInput] = useState("");
@@ -225,9 +237,10 @@ export default function GlobalUniverseExplorer() {
       const s = String(v);
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
-    const lines = [cols.join(",")];
+    const csvCols = cols.filter((c) => !ALL_CLASS_KEYS.includes(c as any) || classTax.isVisible(c));
+    const lines = [csvCols.join(",")];
     for (const row of sortedRows as GlobalRecord[]) {
-      lines.push(cols.map((c) => escape(row[c])).join(","));
+      lines.push(csvCols.map((c) => escape(row[c])).join(","));
     }
     const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -269,7 +282,7 @@ export default function GlobalUniverseExplorer() {
             Global Universe Explorer
           </h2>
           <span className="text-[10px] text-muted-foreground">
-            FactSet / RBICS classifications for every ticker available in optimizer "Global" mode
+            {classTax.isBics ? "Bloomberg BICS" : "FactSet / RBICS"} classifications for every ticker available in optimizer "Global" mode
           </span>
           {!loading && !error && (
             <span className="ml-auto text-[10px] font-mono text-muted-foreground">
@@ -431,12 +444,7 @@ export default function GlobalUniverseExplorer() {
                 {ColHeader("name", "Name")}
                 {ColHeader("nation", "Nation")}
                 {ColHeader("exchange", "Exch")}
-                {ColHeader("economy", "Economy")}
-                {ColHeader("sector", "Sector")}
-                {ColHeader("subsector", "Sub-Sector")}
-                {ColHeader("industryGroup", "Industry Group")}
-                {ColHeader("industry", "Industry")}
-                {ColHeader("subindustry", "Sub-Industry")}
+                {classTax.keys.map((k) => <Fragment key={k}>{ColHeader(k, classTax.isBics ? classTax.label(k) : LABELS[k])}</Fragment>)}
                 {ColHeader("price", "Px", "right")}
                 {ColHeader("marketCapMM", "Mkt Cap", "right")}
                 {ColHeader("salesMM", "Sales", "right")}
@@ -465,42 +473,11 @@ export default function GlobalUniverseExplorer() {
                   </td>
                   <td className="px-2 py-1 text-muted-foreground">{row.nation ?? "—"}</td>
                   <td className="px-2 py-1 text-muted-foreground">{row.exchange ?? "—"}</td>
-                  <td
-                    className="px-2 py-1 text-cyan-400 truncate max-w-[140px]"
-                    title={row.economy ?? ""}
-                  >
-                    {row.economy ?? "—"}
-                  </td>
-                  <td
-                    className="px-2 py-1 text-cyan-300 truncate max-w-[160px]"
-                    title={row.sector ?? ""}
-                  >
-                    {row.sector ?? "—"}
-                  </td>
-                  <td
-                    className="px-2 py-1 text-cyan-200 truncate max-w-[180px]"
-                    title={row.subsector ?? ""}
-                  >
-                    {row.subsector ?? "—"}
-                  </td>
-                  <td
-                    className="px-2 py-1 text-muted-foreground truncate max-w-[180px]"
-                    title={row.industryGroup ?? ""}
-                  >
-                    {row.industryGroup ?? "—"}
-                  </td>
-                  <td
-                    className="px-2 py-1 text-muted-foreground truncate max-w-[180px]"
-                    title={row.industry ?? ""}
-                  >
-                    {row.industry ?? "—"}
-                  </td>
-                  <td
-                    className="px-2 py-1 text-muted-foreground truncate max-w-[200px]"
-                    title={row.subindustry ?? ""}
-                  >
-                    {row.subindustry ?? "—"}
-                  </td>
+                  {classTax.keys.map((k, i) => (
+                    <td key={k} className={`px-2 py-1 truncate ${CLASS_CELL_CLASS[i] ?? CLASS_CELL_CLASS[5]}`} title={row[k] ?? ""}>
+                      {row[k] || "—"}
+                    </td>
+                  ))}
                   <td className="px-2 py-1 text-right">
                     {row.price != null && Number.isFinite(row.price)
                       ? row.price.toFixed(2)
