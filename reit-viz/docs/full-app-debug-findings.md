@@ -28,8 +28,8 @@ headless Chrome and held Charts / Universe / Scatter "unsettled").
 |---|---|---|---|---|
 | F-1 | S2 | server (Heatmap, Ranking, every scan) | Scan cache signature included every top-level `data/` file — 3-hourly earnings refresh, ADV cache and basket saves wiped every warm scan (Heatmap back to ~30 s). | **Fixed** f885f27 (signature = files scans read); `/api/prewarm-status` added |
 | F-2 | S3 | Re-Rate + Residence | Two columns both headed "Rich%" (current and pro-forma). | **Fixed** — "PF Rich%" / "Rich% @ind" |
-| F-3 | S3 | Regime, Correlation, Premium/Discount, Attribution | Negative zero shown ("-0.00", "Residual -0.00%"). | Phase 2 (number formatting) |
-| F-4 | S3 | Weekly Ranks, Pair Rank | Opening the page re-POSTs the just-loaded prefs (echo write; hydration-gated, same data, no loss). | Phase 2 (skip unchanged writes in serverPrefs) |
+| F-3 | S3 | Regime, Correlation, Premium/Discount, Attribution | Negative zero shown ("-0.00", "Residual -0.00%"). | **Fixed** 15af373 — `lib/noNegativeZero.ts` (app-wide, only rewrites a negative-zero result) |
+| F-4 | S3 | Weekly Ranks, Pair Rank | Opening the page re-POSTs the just-loaded prefs (echo write; hydration-gated, same data, no loss). | **Fixed** 15af373 — serverPrefs skips a POST identical to the server's value |
 | F-5 | S2 | Pair Ratios | Downloads all 73 full ticker records (`/api/ticker/*`, 3–6 s each) on load; 26 s. | Phase 3.4 (batch-series) |
 | F-6 | S2 | Ranking | 26 s warm load. | Phase 3.3 (profile) |
 | F-7 | S2 | Scatter | `/api/scatter` 8.6 s; `POST /api/liquidity/adv` fired twice. | Phase 3.3 |
@@ -61,3 +61,19 @@ Re-run: `NODE_TLS_REJECT_UNAUTHORIZED=0 node verify-full-crawl.mjs <outDir> [--o
 | F-15 | S2 | data definition (Bloomberg query) | P/E (FY1/FY2/LTM) = Bloomberg `pe_ratio()` (Bloomberg-adjusted EPS) but the EPS series = `is_eps()` — they don't reconcile (PLD P/E FY1 implies EPS 4.40 vs EPS FY1 3.49; ARE P/E LTM 745 with EPS LTM −6.06). Forward EV/EBITDA + EV/S use Bloomberg's own EV, not the stored Enterprise Value (SLG ×1.32). P/FFO is built in the query as px_last / cf_ffo_per_sh, so it matches. | **Resolved** (user: keep Bloomberg's, label them) — briefly rebuilt as price ÷ EPS (d1efebb), then restored from the pre-rebuild deploy backup (migration `2026-10-07-restore-bloomberg-multiples`); the 10 multiples now sit under the picker heading **"Valuation (Bloomberg adj. EPS / EV)"** |
 | F-16 | S1 (next upload) | workbook | JAN sheet's BQL query currently fails in the saved REIT comp workbook ("Unable to retrieve data for #ev_ebitda_fy0"); the parser skips no-data sheets, so the next upload would carry no JAN data. | **Fixed** — parser reports errored query sheets (`failed-sheets.json`, warning in the job log); Replace keeps those names' existing data realigned to the new date axis (`carryOverFailedSheets`). JAN's query still needs re-running in Bloomberg to get NEW data |
 | F-17 | S3 | server `/api/correlation/*` | Unused by the app (the page computes in the browser, with a real Spearman); the server copy returns a placeholder Spearman 0. | Note — remove or compute in a cleanup pass |
+
+## Phase 2 — shared building blocks (2026-10-07)
+
+Regression: all 17 prod-capable suites (verify-detect-*, verify-op-*, verify-pairs-*, verify-screeners-*,
+verify-research-*, verify-wall-expand, verify-charts-qol-prod, verify-multi-instance-prod) — **all PASS**
+(~700 checks) after the fixes below and test-data upkeep (AVB / EQR → IRT / INVH; research counts +Attribution
+Screener). New `verify-tables.mjs`: header sort both directions + blanks last and header-funnel numeric filter
+on 17 table pages — filters 0 violations everywhere; sorts pass where the probe can drive them (Heatmap judged
+per group; Ranking upper-row headers / Data covered by the 2026-08 sort sweep). Workspaces: every page except
+Baskets (management page) registers state; round-trip verified 2026-10-04, unchanged since.
+
+| # | Sev | Where | Finding | Status |
+|---|---|---|---|---|
+| F-18 | S2 | Charts Pattern Recognition | "Main lines only" mode: badge counted only drawn patterns — "0 detected" above a most-relevant list of 5. | **Fixed** 6ef2e3a — "N detected · M drawn (main lines)" |
+| F-19 | S2 | every ticker / metric picker with the classification chip row (Pairs & Formula legs, Correlation, Compare …) | Opening the picker focused a chip, not the search box — typing a ticker + Enter did nothing. | **Fixed** 224b91a — PopoverContent focuses its cmdk search box on open |
+| F-20 | S1 | workspaces (test hygiene) | The suite run left 3 stray `__autosave__` rows (newest one would load on the next real visit): with no known autosave id AutoSaveManager CREATES a row, and store-blocking can miss. | **Fixed** fbf7ef4 — automated browsers (navigator.webdriver) never write the server autosave; stray rows 71–73 deleted, user's row 25 untouched |
