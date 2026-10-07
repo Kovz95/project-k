@@ -71,6 +71,14 @@ const MULTIPLE_NAMES: Record<BasisFamily, Record<BasisPeriod, string[]>> = {
   Default: { FY0: [], FY1: [], FY2: [], LTM: [], ACT: [] },
 };
 
+/** Stored workbook series behind a basis (for the Charts research view):
+ *  the multiple (when one is stored) and the estimate leg. */
+export function attributionChartMetrics(family: BasisFamily, period: BasisPeriod): { multiple?: string; estimate?: string } {
+  const multiple = MULTIPLE_NAMES[family]?.[period]?.[0];
+  const estimate = ESTIMATE_NAMES[family]?.[period];
+  return { ...(multiple ? { multiple } : {}), ...(estimate ? { estimate } : {}) };
+}
+
 const ESTIMATE_NAMES: Record<BasisFamily, Record<BasisPeriod, string>> = {
   FFO:  { FY0: "FFO FY0",  FY1: "FFO FY1",  FY2: "FFO FY2",  LTM: "FFO LTM",  ACT: "" },
   AFFO: { FY0: "AFFO FY0", FY1: "AFFO FY1", FY2: "AFFO FY2", LTM: "AFFO LTM", ACT: "" },

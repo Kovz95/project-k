@@ -52,7 +52,7 @@ import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
 import DateInput from "@/components/DateInput";
 import { Download, LineChart, Filter } from "lucide-react";
-import { sendConfigToCharts, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
+import { sendConfigToCharts, type HandoffIndicator, type HandoffFreq, type HandoffSeries } from "@/lib/chartIndicatorHandoff";
 import * as React from "react";
 import "@/lib/harsi";
 import "@/lib/tva";
@@ -119,7 +119,17 @@ function momHandoffFreq(frequency: string): HandoffFreq | undefined {
   return undefined;
 }
 
-/** Momentum / percentile configs are a lookback ROC on price → Charts ROC; revision configs have no chart indicator. */
+/** What a config ran on, for the Charts research view: momentum / percentile
+ *  configs are a lookback ROC on price; revision configs are the % change of
+ *  the estimate metric over the revision lookback → that metric's pane + ROC. */
+function momHandoff(signalMode: string, lookbackDays: number, frequency: string, revMetric: string, revLookback: number): { series?: HandoffSeries; indicators: HandoffIndicator[] } {
+  if (signalMode === "revision") {
+    return { series: { kind: "metric", metric: revMetric }, indicators: [{ kind: "builtin", key: "roc", params: { period: Math.max(1, revLookback) } }] };
+  }
+  return { indicators: momHandoffIndicators(signalMode, lookbackDays, frequency) };
+}
+
+/** Momentum / percentile configs are a lookback ROC on price → Charts ROC. */
 function momHandoffIndicators(signalMode: string, lookbackDays: number, frequency: string): HandoffIndicator[] {
   if (signalMode === "revision") return [];
   const freq = momHandoffFreq(frequency);
@@ -724,6 +734,8 @@ export default function MomentumOptimizer() {
       label: `Mom ${best.config.lookbackLabel} × Rev ${best.config.revisionLookback}d (${best.config.revisionMetric}) — ${catLabel}`,
       source: "research:momentum",
       indicators: momHandoffIndicators("momentum", best.config.lookback, frequency),
+      // The category conditions on BOTH legs: show the revision metric under price.
+      extraSeries: best.config.revisionMetric ? [{ kind: "metric", metric: best.config.revisionMetric }] : undefined,
     });
   }, [frequency]);
 
@@ -769,10 +781,10 @@ export default function MomentumOptimizer() {
       ticker: evalTicker,
       label,
       source: "research:momentum",
-      indicators: momHandoffIndicators(signalMode, momentumLookback, frequency),
+      ...momHandoff(signalMode, momentumLookback, frequency, evalRevMetric, evalRevLookback),
       signals: ((evalResult.signals ?? []) as any[]).filter((s) => s?.date).map((s) => ({ date: s.date, direction: dir, label })),
     });
-  }, [evalTicker, evalResult, evalPlotStale, momConfigLabel, currentEvalCfg, evalSide, signalMode, momentumLookback, frequency]);
+  }, [evalTicker, evalResult, evalPlotStale, momConfigLabel, currentEvalCfg, evalSide, signalMode, momentumLookback, frequency, evalRevMetric, evalRevLookback]);
 
   const handlePlotScreenRow = useCallback((row: ScreenRow) => {
     if (!screenMeta) return;
@@ -782,7 +794,7 @@ export default function MomentumOptimizer() {
       ticker: row.ticker,
       label: screenMeta.label,
       source: "research:momentum",
-      indicators: momHandoffIndicators(cfg.signalMode, cfg.lookback, screenMeta.frequency),
+      ...momHandoff(cfg.signalMode, cfg.lookback, screenMeta.frequency, cfg.revMetric, cfg.revLookback),
       signals: row.signals.map((s) => ({ date: s.date, direction: dir, label: screenMeta.label })),
     });
   }, [screenMeta]);

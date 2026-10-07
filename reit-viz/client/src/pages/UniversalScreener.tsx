@@ -54,7 +54,8 @@ import {
   loadLibrary,
   type SweepLibrary,
 } from "@/lib/universalScreenerCache";
-import { emitChartSignals } from "@/lib/chartBridge";
+import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
+import { universalChartConfig } from "@/lib/universalChartHandoff";
 import { Play, Loader2, Flame, LineChart, ExternalLink, ChevronDown, ChevronRight, Bookmark } from "lucide-react";
 
 type UniverseMode = "all" | "classification" | "basket" | "global";
@@ -747,38 +748,25 @@ export default function UniversalScreener() {
   const crowding = useCrowdingNow(rows.length > 0, chipTickers);
   const earnings = useEarningsNow(rows.length > 0);
 
+  // Research view on Charts: the series the setup fired on (price / the
+  // valuation metric / the A/B ratio) + the matching indicator + its entries.
   const openOnChart = (r: QualifiedSetup) => {
+    let subject = r.subject;
     if (r.mode === "pair") {
-      // Same dual-write as MTF Setups / Event Lab: Dashboard drains
-      // reit-viz:pair-to-charts on mount and builds ONE A/B RELVAL pane;
-      // the signal markers are keyed to leg A (the pane anchor).
       const legs = splitPairSymbol(r.subject);
       if (!legs) return;
-      const [a, b] = legs;
-      const payload = {
-        ticker: a,
-        label: `Pair ${a}/${b} · ${r.signalLabel} ${r.paramsLabel} (${r.direction})`,
-        signals: r.recentSignalDates.map((date) => ({ ticker: a, date, direction: r.direction === "long" ? "up" : "down", label: r.signalLabel })),
-      };
-      try {
-        sessionStorage.setItem("reit-viz:pair-to-charts", JSON.stringify({ tickerA: a, tickerB: b, metric: "close" }));
-        sessionStorage.setItem(`reit-viz:chart-signals:${a.toUpperCase()}`, JSON.stringify(payload));
-      } catch {}
-      window.location.hash = "#/";
-      return;
+      subject = `${legs[0]}/${legs[1]}`;
     }
-    if (r.mode === "single") {
-      emitChartSignals({
-        ticker: r.subject,
-        label: `${r.signalLabel} ${r.paramsLabel} (${r.direction})`,
-        signals: r.recentSignalDates.map((date) => ({
-          ticker: r.subject,
-          date,
-          direction: r.direction === "long" ? "up" : "down",
-          label: r.signalLabel,
-        })),
-      });
-    }
+    const cfg = universalChartConfig(r.signalId, r.presetId, subject, r.mode);
+    const label = `${r.mode === "pair" ? `Pair ${subject} · ` : ""}${r.signalLabel} ${r.paramsLabel} (${r.direction})`;
+    sendConfigToCharts({
+      ticker: subject,
+      series: cfg.series,
+      label,
+      source: "research:universal",
+      indicators: cfg.indicators,
+      signals: r.recentSignalDates.map((date) => ({ date, direction: r.direction === "long" ? "up" : "down", label: r.signalLabel })),
+    });
   };
 
   const busy = isRunning || isRefreshing;

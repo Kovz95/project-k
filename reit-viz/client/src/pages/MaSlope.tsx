@@ -30,7 +30,6 @@ import { useRunResultsState } from "@/lib/runResultsState";
 import { usePersistedState } from "@/lib/persistedState";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { splitPairSymbol } from "@/lib/pairSymbol";
-import { emitChartSignals } from "@/lib/chartBridge";
 import { sendConfigToCharts, toChartMaType, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 import { PagePresets } from "@/components/PagePresets";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -590,33 +589,22 @@ export default function MaSlope() {
   }, [baseScanRows, cfScan.apply, sort, primaryH]);
 
   const sendToCharts = (symbol: string, cfg: ConfigEval, kinds: Array<"slope" | "curvature">) => {
-    // Pair symbols route through the Pair Ratios → Charts hand-off: Dashboard
-    // drains reit-viz:pair-to-charts on mount and builds the A/B RELVAL ratio
-    // pane; markers piggyback on the chartBridge sessionStorage slot keyed by
-    // leg A (the pane's anchor ticker) — same recipe as MTF Setups.
+    // Research view: the symbol's price, or a pair's A/B ratio (its pane
+    // anchors on leg A, where the markers are keyed).
     const legs = splitPairSymbol(symbol);
-    const isPair = !!legs;
     const anchor = legs ? legs[0] : symbol;
     const signals = cfg.events
       .map((e, i) => ({ e, date: cfg.eventDates[i] }))
       .filter(({ e, date }) => kinds.includes(e.kind) && !!date)
       .map(({ e, date }) => ({ ticker: anchor, date, direction: e.direction, type: e.kind, label: `${e.direction === "up" ? "▲" : "▼"} ${e.kind}` }));
     if (!signals.length) return;
-    const payload = {
-      ticker: anchor,
+    sendConfigToCharts({
+      ticker: legs ? `${legs[0]}/${legs[1]}` : symbol,
       label: `MA Slope ${symbol} ${configLabel(cfg.params)} ${freq} · ${signals.length} inflections`,
+      source: "research:maslope",
+      indicators: [],
       signals,
-    };
-    if (isPair && legs) {
-      const [a, b] = legs;
-      try {
-        sessionStorage.setItem("reit-viz:pair-to-charts", JSON.stringify({ tickerA: a, tickerB: b, metric: "close" }));
-        sessionStorage.setItem(`reit-viz:chart-signals:${anchor}`, JSON.stringify(payload));
-      } catch {}
-      window.location.hash = "#/";
-      return;
-    }
-    emitChartSignals(payload);
+    });
   };
 
   // "Plot": indicator hand-off (MA line + MA-Slope pane) plus the config's

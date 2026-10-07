@@ -13,7 +13,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { DATE_PRESETS, getDateRangeFromPreset, sliceDateRange } from "@/lib/datePresets";
-import { navigateToTicker } from "@/lib/navigateToTicker";
+import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
@@ -339,7 +339,7 @@ export default function GapFillScreener() {
       toast.className = "fixed top-4 right-4 z-50 px-3 py-2 rounded bg-cyan-500/20 text-cyan-300 text-xs font-mono border border-cyan-500/40 shadow-lg";
       document.body.appendChild(toast);
       setTimeout(() => toast.remove(), 2500);
-      navigateToTicker(primary);
+      sendConfigToCharts({ ticker: primary, label: rowsToSend.length === 1 ? "Gap zone" : `${rowsToSend.length} gap zones`, source: "research:gapfill", indicators: [] });
     } catch (err) { console.error("[GapFillScreener] send failed", err); }
   }, []);
 

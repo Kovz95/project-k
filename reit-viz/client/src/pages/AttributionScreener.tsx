@@ -20,7 +20,7 @@ import {
 } from "recharts";
 import { CartesianGrid } from "recharts";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
-import { loadBasisAligned, BASIS_FAMILIES, BASIS_PERIODS, type AlignedData, type BasisMode, type BasisPeriod } from "@/lib/attribution";
+import { loadBasisAligned, attributionChartMetrics, BASIS_FAMILIES, BASIS_PERIODS, type AlignedData, type BasisMode, type BasisPeriod } from "@/lib/attribution";
 import { ATTR_STATES, ATTR_STATE_LABELS, type AttrState } from "@/lib/attributionBacktest";
 import {
   ATTR_FIELDS, ATTR_MEASURES, ATTR_PRESETS, describeCondition,
@@ -30,7 +30,7 @@ import {
 import { AttrEngineClient } from "@/lib/attributionScreenClient";
 import { useRollAdjust, ROLL_ADJUST_HELP } from "@/lib/useRollAdjust";
 import { navigateToTicker } from "@/lib/navigateToTicker";
-import { emitChartSignals } from "@/lib/chartBridge";
+import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
@@ -480,13 +480,21 @@ export default function AttributionScreener() {
     try {
       const dates = dataReady ? await getClient().triggers(ticker, studyParams)
         : (study?.events ?? []).filter((e) => e.ticker === ticker).map((e) => e.date);
-      emitChartSignals({
+      // Research view: price (where the triggers are) + the basis multiple and
+      // estimate it was decomposed into, each in its own pane.
+      const basis = await loadBasisAligned(ticker, basisMode, basisPeriod).catch(() => null);
+      const legs = basis ? attributionChartMetrics(basis.basis, basisPeriod) : {};
+      const extraSeries = [legs.multiple, legs.estimate].filter((m): m is string => !!m).map((metric) => ({ kind: "metric" as const, metric }));
+      sendConfigToCharts({
         ticker,
         label: `Attribution · ${studyLabel || "custom"} · ${winLabel(studyParams.window)} · ${dates.length} triggers`,
+        source: "research:attrscreen",
+        indicators: [],
+        extraSeries,
         signals: dates.map((d) => ({ date: d, direction: "up", label: studyLabel || "Attribution trigger" })),
       });
     } catch { navigateToTicker(ticker); }
-  }, [studyParams, dataReady, study, studyLabel]);
+  }, [studyParams, dataReady, study, studyLabel, basisMode, basisPeriod]);
 
   const openInAttribution = useCallback((ticker: string) => {
     try {

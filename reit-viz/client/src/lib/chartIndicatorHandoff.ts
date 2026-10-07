@@ -40,6 +40,9 @@ export interface ChartIndicatorHandoff {
   ticker: string;
   /** Researched series; omitted = the ticker's price (an "A/B" ticker = its price ratio). */
   series?: HandoffSeries;
+  /** Further series the config ALSO conditions on (e.g. Momentum's revision
+   *  leg), each shown as its own pane under the main one. Metrics only. */
+  extraSeries?: HandoffSeries[];
   /** Human label of the config, e.g. "EMA 20 × SMA 50 crossover". */
   label: string;
   /** "research:<page-key>" — see lib/researchRegistry keys. */
@@ -59,6 +62,7 @@ export interface ResearchViewRequest {
   /** Pane anchor ticker (leg A for a ratio) — the indicator/signal slots are keyed by it. */
   ticker: string;
   series: HandoffSeries;
+  extraSeries?: HandoffSeries[];
   label: string;
   source: string;
   createdAt: number;
@@ -167,7 +171,8 @@ export function sendConfigToCharts(payload: Omit<ChartIndicatorHandoff, "created
   writeIndicatorHandoff({ ...payload, ticker: anchor, series: normSeries });
   const signals = (payload.signals ?? []).filter((s) => s && typeof s.date === "string" && s.date.length > 0);
   if (signals.length) stashChartSignals({ ticker: anchor, label: payload.label, signals: signals.map((s) => ({ ...s, ticker: anchor })) });
-  const req: ResearchViewRequest = { ticker: anchor, series: normSeries, label: payload.label, source: payload.source, createdAt: Date.now() };
+  const extraSeries = (payload.extraSeries ?? []).filter((x) => x.kind === "metric");
+  const req: ResearchViewRequest = { ticker: anchor, series: normSeries, ...(extraSeries.length ? { extraSeries } : {}), label: payload.label, source: payload.source, createdAt: Date.now() };
   try { sessionStorage.setItem(RESEARCH_VIEW_KEY, JSON.stringify(req)); } catch {}
   // Charts shows "← Back to Research" and returns to the page (or hub) the Plot came from.
   markResearchOrigin();

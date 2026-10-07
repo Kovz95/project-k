@@ -2,7 +2,7 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { yieldMain } from "@/lib/yieldMain";
 import { splitPairSymbol } from "@/lib/pairSymbol";
-import { useLocation } from "wouter";
+import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
@@ -318,7 +318,6 @@ const HIT_COLUMNS: FilterColumn<ScreenerHit>[] = [
 // Main PatternScreener page
 // ---------------------------------------------------------------------------
 export default function PatternScreener() {
-  const [, navigate] = useLocation();
   const [allTickers, setAllTickers] = useState<{ ticker: string }[]>([]);
   const [scope, setScope] = useState("universe");
   const [displayMode, setDisplayMode] = useState("latest");
@@ -752,27 +751,28 @@ export default function PatternScreener() {
   }, [rows, filteredHits]);
 
   const handleChartNavigate = (ticker: string, hit?: ScreenerHit) => {
-    // Pair rows anchor on leg A (shared splitter keeps basket ids intact);
-    // BASKET:<id> singles hand off through pending-symbol like any ticker
-    // (Dashboard resolves basket symbols itself).
+    // Pair rows plot the A/B ratio (research view); its pane anchors on leg A,
+    // so seeds key on leg A with metric "ratio" (shared splitter keeps basket
+    // ids intact).
     const legs = ticker.includes("/") ? splitPairSymbol(ticker) : null;
-    let sym = legs ? legs[0] : ticker;
     // Basket work items are keyed BASKET:<name> (display); Dashboard resolves
     // baskets by ID, so hand off the id token.
-    if (/^BASKET:/i.test(sym)) {
-      const token = sym.slice("BASKET:".length);
+    const basketId = (t: string) => {
+      if (!/^BASKET:/i.test(t)) return t;
+      const token = t.slice("BASKET:".length);
       const b = baskets.find((x: any) => x.id === token) ?? baskets.find((x: any) => x.name === token);
-      if (b) sym = `BASKET:${b.id}`;
-    }
+      return b ? `BASKET:${b.id}` : t;
+    };
+    const sym = basketId(legs ? legs[0] : ticker);
     // Seed the hit's own geometry through the shared trendline seed protocol
     // (same keys /levels uses) so Charts draws exactly what the screener found;
     // ChartPane derives the per-bar slope from the two anchor points.
-    if (hit?.geom?.length && !ticker.includes("/")) {
+    if (hit?.geom?.length) {
       try {
         const key = sym.toUpperCase();
         const seeds = hit.geom.map((g) => ({
           kind: g.kind, date1: g.date1, price1: g.price1, date2: g.date2, price2: g.price2,
-          broken: !!g.dashed, futureBars: 1, metric: "close", hidden: false,
+          broken: !!g.dashed, futureBars: 1, metric: legs ? "ratio" : "close", hidden: false,
           createdAt: Date.now(), source: `pattern-screener:${hit.type}`, label: hit.label,
         }));
         for (const store of ["reit-viz-trendline-seeds-v1", "reit-viz-trendline-persistent-v1"]) {
@@ -786,13 +786,13 @@ export default function PatternScreener() {
         }
       } catch {}
     }
-    try {
-      window.dispatchEvent(new CustomEvent("reit-viz:goto-symbol", { detail: { symbol: sym } }));
-    } catch {}
-    try {
-      localStorage.setItem("reit-viz.dashboard.pending-symbol", sym);
-    } catch {}
-    navigate("/");
+    // Research view: ONE pane — the ticker's price, or the pair's A/B ratio.
+    sendConfigToCharts({
+      ticker: legs ? `${sym}/${basketId(legs[1])}` : sym,
+      label: hit ? `${hit.label}` : "Pattern screen",
+      source: "research:pattern",
+      indicators: [],
+    });
   };
 
   return (

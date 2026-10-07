@@ -1758,26 +1758,33 @@ export default function Dashboard() {
           basketCache.set(ticker, res ?? null);
           if (res && paneGeneration === myGeneration) setOhlcCache((prev) => ({ ...prev, [ticker]: basketOhlcToCandles(res) }));
         }
-        let data: { time: string; value: number }[] = [];
-        try { data = await getMetricSeriesResolved(ticker, metric, resolveBasket, basketCache); } catch { data = []; }
+        const extraMetrics = (req.extraSeries ?? []).flatMap((x) => (x.kind === "metric" && x.metric !== metric ? [x.metric] : []));
+        const fetchOne = (m: string) => getMetricSeriesResolved(ticker, m, resolveBasket, basketCache).catch(() => [] as { time: string; value: number }[]);
+        const [data, ...extraData] = await Promise.all([fetchOne(metric), ...extraMetrics.map(fetchOne)]);
         if (paneGeneration !== myGeneration) { setIsLoadingView(false); return; }
         const tName = tickerDisplayName(ticker);
         if (!data.length) {
           toast({ title: `No ${seriesLabel} data for ${tName}`, description: "The research view has nothing to plot for this series.", variant: "destructive" });
         }
         nextPaneId = 1;
-        const paneId = nextPaneId++;
-        setPanes([{ id: paneId, label: `${tName} \u2014 ${metric === "close" ? "Price" : metric}`, ticker }]);
-        setPlottedSeries([{
-          id: `${ticker}:${metric}:${nextSeriesSeq++}`,
-          ticker,
-          metric,
-          color: getSeriesColor(0),
-          paneIndex: paneId,
-          data,
-          visible: true,
-          label: `${tName} - ${metric}`,
-        }]);
+        const newPanes: PaneInfo[] = [];
+        const newSeries: PlottedSeries[] = [];
+        [metric, ...extraMetrics].forEach((m, i) => {
+          const paneId = nextPaneId++;
+          newPanes.push({ id: paneId, label: `${tName} \u2014 ${m === "close" ? "Price" : m}`, ticker });
+          newSeries.push({
+            id: `${ticker}:${m}:${nextSeriesSeq++}`,
+            ticker,
+            metric: m,
+            color: getSeriesColor(i),
+            paneIndex: paneId,
+            data: i === 0 ? data : extraData[i - 1],
+            visible: true,
+            label: `${tName} - ${m}`,
+          });
+        });
+        setPanes(newPanes);
+        setPlottedSeries(newSeries);
       } catch (e) {
         console.error("Failed to load research view", e);
       }

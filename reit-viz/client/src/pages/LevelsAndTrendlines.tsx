@@ -21,8 +21,7 @@ import { sliceDateRange } from "@/lib/sliceDateRange";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { isBasketTicker, extractBasketId, basketDisplayName } from "@/lib/basketUtils";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
-import { navigateToPairs } from "@/lib/navigateToPairs";
-import { navigateToTicker } from "@/lib/navigateToTicker";
+import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { DATE_PRESETS } from "@/lib/datePresets";
 import { computeMa } from "@/lib/computeMa";
 import { D as DEFAULT_SR_CONFIG, d as detectSRLevels } from "@/components/SupportResistance";
@@ -1271,6 +1270,18 @@ export default function LevelsAndTrendlines() {
 
   const handleStop = useCallback(() => { cancelRef.current = true; }, []);
 
+  // Research view on Charts: the ticker's price, or the pair's A/B ratio (its
+  // pane anchors on leg A, which is where the seeds above are keyed).
+  const openLevelsView = (primary: string, pairA?: string, pairB?: string, label = "Levels & Trendlines") => {
+    const isPair = !!(pairA && pairB);
+    sendConfigToCharts({
+      ticker: isPair ? `${pairA!.toUpperCase()}/${pairB!.toUpperCase()}` : primary,
+      label,
+      source: "research:levels",
+      indicators: [],
+    });
+  };
+
   // ── Send levels to Charts (price direct; SR seed keys) ──
   const sendLevelsToCharts = useCallback((ticker: string, levels: any[], pairA?: string, pairB?: string) => {
     if (!levels || levels.length === 0) return;
@@ -1292,7 +1303,7 @@ export default function LevelsAndTrendlines() {
       toast.className = "fixed top-4 right-4 z-50 px-3 py-2 rounded bg-cyan-500/20 text-cyan-300 text-xs font-mono border border-cyan-500/40 shadow-lg";
       document.body.appendChild(toast);
       setTimeout(() => toast.remove(), 2500);
-      if (isPair && pairA && pairB) navigateToPairs(pairA.toUpperCase(), pairB.toUpperCase()); else navigateToTicker(primary);
+      openLevelsView(primary, pairA, pairB, `${levels.length} S/R level${levels.length === 1 ? "" : "s"}`);
     } catch (err) { console.error("[LevelsAndTrendlines] send levels failed", err); }
   }, [futureBars]);
 
@@ -1333,7 +1344,7 @@ export default function LevelsAndTrendlines() {
       toast.className = "fixed top-4 right-4 z-50 px-3 py-2 rounded bg-cyan-500/20 text-cyan-300 text-xs font-mono border border-cyan-500/40 shadow-lg";
       document.body.appendChild(toast);
       setTimeout(() => toast.remove(), 2500);
-      if (isPair && det.pairA && det.pairB) navigateToPairs(det.pairA.toUpperCase(), det.pairB.toUpperCase()); else navigateToTicker(primary);
+      openLevelsView(primary, det.pairA, det.pairB, "Levels & Trendlines");
     } catch (err) { console.error("[LevelsAndTrendlines] send lines failed", err); }
   }, [futureBars]);
 
@@ -1371,7 +1382,7 @@ export default function LevelsAndTrendlines() {
       toast.className = "fixed top-4 right-4 z-50 px-3 py-2 rounded bg-cyan-500/20 text-cyan-300 text-xs font-mono border border-cyan-500/40 shadow-lg";
       document.body.appendChild(toast);
       setTimeout(() => toast.remove(), 2500);
-      if (isPair && det.pairA && det.pairB) navigateToPairs(det.pairA.toUpperCase(), det.pairB.toUpperCase()); else navigateToTicker(primary);
+      openLevelsView(primary, det.pairA, det.pairB, "Levels & Trendlines");
     } catch (err) { console.error("[LevelsAndTrendlines] send pattern failed", err); }
   }, [futureBars]);
 

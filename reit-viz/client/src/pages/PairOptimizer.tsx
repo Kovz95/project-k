@@ -21,7 +21,8 @@ import { useWorkspaceStateEx } from "@/lib/workspaceState";
 import { TARGET_RETURN_OPTIONS, BAND_OPTIONS } from "@/lib/optimizerConstants";
 import { FORWARD_HORIZONS } from "@/lib/forwardHorizons";
 import { Button } from "@/components/ui/button";
-import { Download } from "lucide-react";
+import { Download, LineChart } from "lucide-react";
+import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { hitRateClass, formatPct, pfClass, pfTextColor, scoreTextColor, scoreBackgroundColor } from "@/lib/formattingHelpers";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { useFrequency, isValidFrequency } from "@/lib/useFrequency";
@@ -839,6 +840,20 @@ export default function PairOptimizer() {
                   )}
                   {displayResults.map((row) => {
                     const pairKey = `${row.tickerA}/${row.tickerB}`;
+                    // Research view: the A/B ratio of the optimized metric + the best z window.
+                    // (A−B spreads have no chart series — the ratio pane is shown instead.)
+                    const plotPair = (e: React.MouseEvent) => {
+                      e.stopPropagation();
+                      const metric = row.metric || selectedMetric;
+                      const freq = frequency.startsWith("weekly") ? "weekly" as const : frequency.startsWith("monthly") ? "monthly" as const : undefined;
+                      sendConfigToCharts({
+                        ticker: pairKey,
+                        series: { kind: "ratio", a: row.tickerA, b: row.tickerB, metric },
+                        label: `Pair ${dispTicker(row.tickerA)}/${dispTicker(row.tickerB)} ${metric} z ${row.bestWindow}d ±${Math.abs(sellThreshold)}σ${spreadMethod === "ratio" ? "" : " (optimized on A−B; Charts shows A/B)"}`,
+                        source: "research:pairopt",
+                        indicators: [{ kind: "registry", id: "zscore", params: { window: row.bestWindow }, ...(freq ? { freq } : {}) }],
+                      });
+                    };
                     const isExpanded = expandedPair === pairKey;
                     const buy = row.buySummary;
                     const sell = row.sellSummary;
@@ -849,7 +864,18 @@ export default function PairOptimizer() {
                         onClick={() => setExpandedPair(isExpanded ? null : pairKey)}
                       >
                         <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border whitespace-nowrap">
-                          {dispTicker(row.tickerA)} / {dispTicker(row.tickerB)}
+                          <span className="inline-flex items-center gap-1.5">
+                            {dispTicker(row.tickerA)} / {dispTicker(row.tickerB)}
+                            <button
+                              type="button"
+                              onClick={plotPair}
+                              data-testid={`plot-on-charts-row-${pairKey}`}
+                              title="Plot this pair's ratio + z-score window on Charts (temporary research view)"
+                              className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground"
+                            >
+                              <LineChart className="w-3 h-3" /> Plot
+                            </button>
+                          </span>
                         </td>
                         <td className={`text-center px-2 py-1 ${row.halfLife < 30 ? "text-emerald-400 font-bold" : row.halfLife < 63 ? "text-green-400" : row.halfLife < 126 ? "text-yellow-300" : "text-muted-foreground"}`}>
                           {row.halfLife === Infinity ? "∞" : `${row.halfLife}d`}

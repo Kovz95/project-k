@@ -8,7 +8,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { fetchMacroCatalog, fetchMacroSeries, type MacroSeriesMeta } from "@/lib/macroStatic";
-import { navigateToTicker } from "@/lib/navigateToTicker";
+import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
@@ -832,7 +832,7 @@ export default function MacroSensitivity() {
                           data-testid={`msens-corr-${r.ticker}`}>
                           Corr →
                         </button>
-                        <button onClick={() => navigateToTicker(r.ticker)}
+                        <button onClick={() => sendConfigToCharts({ ticker: r.ticker, label: "Macro sensitivity", source: "research:macrosens", indicators: [] })}
                           className="text-[10px] px-1.5 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground hover:bg-muted/40"
                           data-testid={`msens-chart-${r.ticker}`}>
                           Chart →

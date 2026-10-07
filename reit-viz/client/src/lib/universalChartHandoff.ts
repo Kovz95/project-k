@@ -1,0 +1,77 @@
+// Universal Hit-Rate → Charts research view: the series a qualified setup was
+// detected on (price, a valuation metric, or the A/B ratio) plus the chart
+// indicator that matches its detector, so Plot shows exactly what fired.
+// Signals without a chart renderer (DeMark, events, patterns, fundamentals'
+// per-ticker resolved series…) still get a clean price/ratio pane + markers.
+
+import { getCatalogSignal } from "@/lib/universalSignalCatalog";
+import { registryMaTypeParam, type HandoffIndicator, type HandoffSeries } from "@/lib/chartIndicatorHandoff";
+
+export interface UniversalChartConfig {
+  series?: HandoffSeries;
+  indicators: HandoffIndicator[];
+}
+
+const num = (v: unknown, d: number) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : d;
+};
+
+export function universalChartConfig(signalId: string, presetId: string, subject: string, mode: "single" | "pair"): UniversalChartConfig {
+  const sig = getCatalogSignal(signalId);
+  const p: Record<string, number | string> = sig?.paramPresets.find((x) => x.id === presetId)?.params ?? {};
+  const legs = mode === "pair" ? subject.split("/") : null;
+  const ratio: HandoffSeries | undefined = legs && legs.length === 2 ? { kind: "ratio", a: legs[0], b: legs[1], metric: "close" } : undefined;
+  const zscore = (w: number): HandoffIndicator => ({ kind: "registry", id: "zscore", params: { window: w } });
+
+  switch (signalId) {
+    // ── Valuation: the multiple / yield itself + its rolling z ──
+    case "val.pffo_z":
+    case "val.ev_ebitda_z":
+    case "val.ffo_yield_z": {
+      const metric = sig?.requires.valuation?.[0];
+      return metric ? { series: { kind: "metric", metric }, indicators: [zscore(num(p.window, 252))] } : { indicators: [] };
+    }
+    case "val.div_yield_pctile":
+      return { series: { kind: "metric", metric: "Dividend Yield" }, indicators: [] };
+
+    // ── Price technicals ──
+    case "tech.zscore_revert":
+      return { indicators: [zscore(num(p.window, 63))] };
+    case "tech.fracdiff_zscore":
+      return { indicators: [{ kind: "registry", id: "fracdiff", params: { d: num(p.d, 0.4) } }, zscore(num(p.window, 126))] };
+    case "tech.robustz_revert":
+      return { indicators: [{ kind: "registry", id: "robustz", params: { window: num(p.window, 63) } }] };
+    case "tech.pctile_extreme":
+      return { indicators: [{ kind: "registry", id: "pctrank", params: { window: num(p.window, 252) } }] };
+    case "tech.rsi_extreme":
+      return { indicators: [{ kind: "builtin", key: "rsi", params: { period: num(p.period, 14) } }] };
+    case "tech.ma_cross": {
+      const t = String(p.type || "sma").toLowerCase();
+      return { indicators: [{ kind: "ma", maType: t, period: num(p.fast, 20) }, { kind: "ma", maType: t, period: num(p.slow, 50) }] };
+    }
+    case "tech.dist_200ma":
+      return { indicators: [{ kind: "ma", maType: "sma", period: num(p.period, 200) }, { kind: "registry", id: "madist", params: { period: num(p.period, 200), ...registryMaTypeParam("SMA") } }] };
+    case "tech.momentum_thresh":
+      return { indicators: [{ kind: "builtin", key: "roc", params: { period: num(p.lookback, 63) } }] };
+    case "tech.roc_pctile":
+      return { indicators: [{ kind: "builtin", key: "roc", params: { period: num(p.period, 21) } }] };
+    case "tech.slow_stoch":
+      return { indicators: [{ kind: "registry", id: "slowstoch", params: { kPeriod: num(p.k, 14), dPeriod: num(p.d, 3), slowing: num(p.slowing, 3) } }] };
+    case "tech.bollinger_touch":
+      return { indicators: [{ kind: "builtin", key: "bollinger", params: { period: num(p.period, 20), mult: num(p.mult, 2) } }] };
+    case "tech.macd_cross":
+      return { indicators: [{ kind: "builtin", key: "macd", params: { fast: num(p.fast, 12), slow: num(p.slow, 26), signal: num(p.signal, 9) } }] };
+    case "tech.williams_r":
+      return { indicators: [{ kind: "registry", id: "williamsr", params: { period: num(p.period, 14) } }] };
+
+    // ── Pair ratio signals ──
+    case "pair.ratio_z":
+      return { series: ratio, indicators: [zscore(num(p.window, 126))] };
+    case "pair.ratio_rsi":
+      return { series: ratio, indicators: [{ kind: "builtin", key: "rsi", params: { period: num(p.period, 14) } }] };
+    case "pair.ratio_dist200":
+      return { series: ratio, indicators: [{ kind: "ma", maType: "sma", period: 200 }, { kind: "registry", id: "madist", params: { period: 200, ...registryMaTypeParam("SMA") } }] };
+  }
+  return { series: ratio, indicators: [] };
+}

@@ -82,6 +82,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { apiRequest } from "@/lib/queryClient";
 import { computeRvVerdictBatch } from "@/lib/rvVerdict";
 import { navigateToTicker, navigateToPairs } from "@/lib/navigateToPairs";
+import { sendConfigToCharts, type HandoffIndicator, type HandoffSeries } from "@/lib/chartIndicatorHandoff";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import type { ScreenerPreset } from "@shared/schema";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -429,6 +430,40 @@ function applyIndicator(series: DataPoint[], ind?: IndicatorConfig): DataPoint[]
     case "OBV": return computeOBV(series);
     default: return series;
   }
+}
+
+// ─────────────────────────────────────────────
+// Charts research view for a screened ticker: the first condition's left
+// series (+ its indicator) as the main pane, every other condition's left
+// metric as its own pane — exactly the series the screen tested.
+// ─────────────────────────────────────────────
+function screenerIndicatorHandoff(ind?: IndicatorConfig): HandoffIndicator[] {
+  if (!ind) return [];
+  const p = ind.period;
+  if ((ENGINE_MA_TYPES as string[]).includes(ind.type)) return [{ kind: "ma", maType: ind.type.toLowerCase(), period: p }];
+  switch (ind.type) {
+    case "RSI": return [{ kind: "builtin", key: "rsi", params: { period: p } }];
+    case "ROC": return [{ kind: "builtin", key: "roc", params: { period: p } }];
+    case "MACD Line": case "MACD Signal": case "MACD Hist": return [{ kind: "builtin", key: "macd", params: { fast: 12, slow: 26, signal: 9 } }];
+    case "BB Upper": case "BB Basis": case "BB Lower": return [{ kind: "builtin", key: "bollinger", params: { period: p, mult: 2 } }];
+    case "ATR": return [{ kind: "builtin", key: "atr", params: { period: p } }];
+    case "Stoch %K": case "Stoch %D": return [{ kind: "builtin", key: "stochastic", params: { kPeriod: p, dPeriod: 3 } }];
+    case "OBV": return [{ kind: "builtin", key: "obv", params: {} }];
+    default: return [];
+  }
+}
+
+function screenerChartConfig(conds: ScreenerCondition[]): { series?: HandoffSeries; extraSeries: HandoffSeries[]; indicators: HandoffIndicator[] } {
+  const metricConds = conds.filter((c) => (c.sourceType ?? "metric") === "metric" && c.leftMetric);
+  const asSeries = (m: string): HandoffSeries => (m === "close" ? { kind: "price" } : { kind: "metric", metric: m });
+  const main = metricConds[0];
+  if (!main) return { extraSeries: [], indicators: [] };
+  const extras = [...new Set(metricConds.slice(1).map((c) => c.leftMetric))].filter((m) => m !== main.leftMetric && m !== "close");
+  return {
+    series: asSeries(main.leftMetric),
+    extraSeries: extras.map((metric) => ({ kind: "metric" as const, metric })),
+    indicators: screenerIndicatorHandoff(main.leftIndicator),
+  };
 }
 
 // ─────────────────────────────────────────────
@@ -2762,8 +2797,20 @@ export default function Screener() {
                                 role="link"
                                 className="font-mono font-semibold text-primary hover:underline cursor-pointer"
                                 data-testid={`link-ticker-${row.ticker}`}
-                                title="Open in Charts"
-                                onClick={(e) => { e.stopPropagation(); navigateToTicker(row.ticker); }}
+                                title="Open in Charts — research view of the screened series"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const cfg = screenerChartConfig(conditions);
+                                  if (!cfg.series) { navigateToTicker(row.ticker); return; }
+                                  sendConfigToCharts({
+                                    ticker: row.ticker,
+                                    series: cfg.series,
+                                    extraSeries: cfg.extraSeries,
+                                    label: `Screen · ${conditions.length} condition${conditions.length === 1 ? "" : "s"}`,
+                                    source: "research:stock",
+                                    indicators: cfg.indicators,
+                                  });
+                                }}
                               >
                                 {row.ticker}
                               </span>
@@ -3327,7 +3374,7 @@ export default function Screener() {
                               }`}
                               data-testid={`row-pair-${row.tickerA}-${row.tickerB}`}
                               title="Open in Pairs"
-                              onClick={() => navigateToPairs(String(row.tickerA).toUpperCase(), String(row.tickerB).toUpperCase())}
+                              onClick={() => navigateToPairs(String(row.tickerA).toUpperCase(), String(row.tickerB).toUpperCase(), pairsMetricA === pairsMetricB ? pairsMetricA : undefined)}
                             >
                               <td className="px-1.5 py-1.5 whitespace-nowrap">
                                 <span className="font-mono font-semibold text-primary">{row.tickerA}</span>

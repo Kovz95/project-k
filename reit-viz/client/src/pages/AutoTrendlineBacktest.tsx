@@ -15,6 +15,7 @@ import { computeAutoTrendlines } from "@/lib/computeAutoTrendlines";
 import { TRENDLINE_DIRECTION_MAP } from "@/lib/trendlineDirectionMap";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { sendAutoTrendlineToCharts } from "@/lib/sendAutoTrendlineToCharts";
+import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { Button } from "@/components/ui/button";
 import { Download } from "lucide-react";
@@ -568,11 +569,11 @@ export default function AutoTrendlineBacktest() {
         navigateToPairs(row.pairA.toUpperCase(), row.pairB.toUpperCase());
         return;
       }
+      const metric =
+        scopeMode === "single" && inputSelection.kind === "workbook" && inputSelection.metric
+          ? inputSelection.metric
+          : "close";
       try {
-        const metric =
-          scopeMode === "single" && inputSelection.kind === "workbook" && inputSelection.metric
-            ? inputSelection.metric
-            : "close";
         const result = await sendAutoTrendlineToCharts({
           ticker: row.ticker,
           n: row.n,
@@ -586,7 +587,13 @@ export default function AutoTrendlineBacktest() {
       } catch (err) {
         console.error("[AutoTrendlineBacktest] sendRowToCharts failed", err);
       }
-      navigateToTicker(row.ticker);
+      sendConfigToCharts({
+        ticker: row.ticker,
+        series: metric === "close" ? undefined : { kind: "metric", metric },
+        label: `Auto trendlines n=${row.n}`,
+        source: "research:autotl",
+        indicators: [],
+      });
     },
     [lastRunTimeframe, scopeMode, inputSelection]
   );
