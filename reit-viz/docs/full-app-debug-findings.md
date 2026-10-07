@@ -188,3 +188,18 @@ All 71 routes swept (9 groups); 0 page errors outside the Macro COMPU crash (fix
 (see each group). Whole-universe pages that downloaded every ticker's full record now use one batch request
 (Heatmap, Div Spread, Ranking, Pair Ratios, Short Interest, Ratings, Sigma); Universal runs on workers; one
 /api/ticker download per name app-wide.
+
+## Phase 4 — cross-page consistency (2026-10-07)
+
+Same names (PLD, O, WELL, SPG, EQIX, ESS) read from 14 pages and compared with each other and stored data:
+P/FFO FY2 identical on Ranking / Valuation / Re-Rate (PLD 19.21, O 11.89); Dividend Yield Div Spread = stored
+(3.32%); returns = Bloomberg (Phase 1); SI identical on Short Interest / Sentiment; classification identical on
+Universe / Liquidity / Global Universe; sub-industry counts identical on Ranking, Valuation, Universe, Heatmap
+(13 groups, 74 names). Regime "as of 2026-07-01" is correct (bound by GDPC1, latest Q2-2026 print = FRED).
+
+| # | Sev | Where | Finding | Status |
+|---|---|---|---|---|
+| F-38 | S2 | Heatmap | Shows 5-trading-day AVERAGES of every metric (getMultiMetricForAllTickers(…, 5)) with no label — disagrees with every other page (PLD P/FFO 19.20 vs 19.21; 1M chg −6.90% vs −6.19%; O Buy% 27.14% vs 26.92%). | **Decision for user** — show latest values (consistent) or keep 5d average and label it |
+| F-39 | S2 | Ratings | AHR, JAN, OUT, VICI have no Sell Ratings series (no Sell analysts) → Sell% / Bull% / Bear% "—" and all history columns blank. | **Fixed** 4d30089 — absent Sell series = 0 (page + parser) |
+| F-40 | S3 | Global Universe | "ADV (sh)" = millions of shares at 0 decimals (PLD 2.63M → "3"). | **Fixed** 4d30089 — "ADV (M sh)", 2 dp |
+| F-41 | S3 | most pages | No as-of / data date shown (only Liquidity Capacity). | Suggestion |
