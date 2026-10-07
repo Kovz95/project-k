@@ -171,3 +171,20 @@ screeners-handoffs 28, research-hub / bridge / persistence / debug) still pass.
 |---|---|---|---|---|
 | F-35 | S2 | Universal Hit-Rate Screener | Sweep ran serially on the main thread — 213 s for 74 names. | **Fixed** cd0b77a — worker pool (`workers/universalSweep.worker.ts`, inline fallback); 45–95 s, same 386 setups |
 | F-36 | S2 | app-wide (pages using both raw-ticker loaders) | dataService + tickerData each fetched `/api/ticker/<sym>` with separate caches → every name downloaded twice (Universal 147 for 74); tickerData also tried the absent static file first (SPA-page answer per ticker). | **Fixed** cd0b77a — `lib/tickerApiFetch` shares the request; API first; 74 downloads |
+
+## Phase 3.9 — Optimizers (Z, Pair, Momentum, MA Crossover, RSI Regime, Combo, ROC, Oscillators, Range, HARSI, Slow Stoch, Dual MA, TVA) — 2026-10-07
+
+Control sweep: 0 errors on all 13 ("inert" = settings for the next Run). All 13 already sweep on Web Workers.
+verify-op-pages (53, all pass) runs evaluate + optimize on 9 of them; research-bridge / research-debug cover
+Plot / Screen hand-offs on all 13.
+
+| # | Sev | Where | Finding | Status |
+|---|---|---|---|---|
+| F-37 | S2 | TVA optimizer + every consumer of the OHLCV loaders (Universal / Scanner / Setups / Similar Setups volume signals) | The Bloomberg workbook stores daily volume as "Volume (shares)"; `toDenseOHLCV` read only volume / Volume and `fetchOhlcSeries` hard-wired volumes to 0 → TVA "no daily volume" (Yahoo fallback), volume signals gated off. | **Fixed** 9bdec27 — both loaders read the stored series; TVA optimizes off workbook volume (no Yahoo calls). Universal's default library unchanged (386 — volume signals not in its default set) |
+
+## Phase 3 summary
+
+All 71 routes swept (9 groups); 0 page errors outside the Macro COMPU crash (fixed). Fixed in Phase 3: F-21 … F-37
+(see each group). Whole-universe pages that downloaded every ticker's full record now use one batch request
+(Heatmap, Div Spread, Ranking, Pair Ratios, Short Interest, Ratings, Sigma); Universal runs on workers; one
+/api/ticker download per name app-wide.
