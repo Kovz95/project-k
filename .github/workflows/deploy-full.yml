@@ -115,8 +115,10 @@ jobs:
             # filled the disk to 100% (2026-07-21), which made nginx truncate
             # large proxied responses (blank pages).
             # Code-only fallbacks don't count toward the 5 (they'd push out real data backups).
-            ls -t "$VDIR/backups/"*.tar.gz 2>/dev/null | grep -v -- '-codeonly' | tail -n +6 | xargs -r rm -f
-            ls -t "$VDIR/backups/"*-codeonly.tar.gz 2>/dev/null | tail -n +3 | xargs -r rm -f
+            # (|| true: with pipefail, ls / grep exit non-zero when nothing matches.)
+            { ls -t "$VDIR/backups/"*.tar.gz 2>/dev/null | grep -v -- '-codeonly' | tail -n +6 | xargs -r rm -f; } || true
+            { ls -t "$VDIR/backups/"*-codeonly.tar.gz 2>/dev/null | tail -n +3 | xargs -r rm -f; } || true
+            echo "Backups kept: $(ls "$VDIR/backups/"*.tar.gz 2>/dev/null | wc -l)"
             # 2) Swap in the new dist (replace server bundle + client assets; data/ and data.db untouched).
             rm -rf "$VDIR/dist.new" && mkdir -p "$VDIR/dist.new"
             tar -xzf /tmp/reit-viz-full.tar.gz -C "$VDIR/dist.new"
