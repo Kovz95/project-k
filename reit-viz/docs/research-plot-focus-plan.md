@@ -1,0 +1,150 @@
+# Research tab debug + "Plot on Charts" focus plan (2026-10-07)
+
+User asks (verbatim intent):
+1. Go through the Research tab and make sure nothing is missing.
+2. **Plot** must open **one** chart showing **exactly what was researched**: the
+   same series (price, P/FFO or another multiple, a pair ratio, an estimate
+   metric) with only that config's indicators and signals. Today it opens a
+   pile of charts that is hard to read.
+
+## 1. Root cause of the "ton of charts"
+
+`sendConfigToCharts` (lib/chartIndicatorHandoff.ts:104) stores
+`{ticker, label, source, indicators, signals}` and does a full reload to
+Charts via `navigateToTicker`. On arrival:
+
+- Dashboard's `loadViewForTicker` (pages/Dashboard.tsx:1137) builds the
+  **current preset view**: price plus the multiple panes, plus every extra
+  metric the user added. The research config is not considered.
+- ChartArea (components/ChartArea.tsx:1121) then **adds** the indicators to
+  the ticker's **close pane**, merged with whatever indicators that pane
+  already had. The handoff has **no series field**, so it cannot target
+  anything else.
+
+Net effect: Plot shows the user's whole layout plus the research indicators on
+price. That is wrong for metric research (Z on P/FFO, Momentum revision,
+Universal valuation families, Pair Opt). It is noisy even for price research.
+
+## 2. Target behaviour: the "Research view"
+
+When Plot is clicked, Charts opens a temporary **Research view**:
+
+- **Main pane:** exactly the researched series.
+  - price: close, or the HL2/OHLC4/Heikin/Log input variant
+  - metric: a P/FFO LTM pane, an FFO FY2 pane, …
+  - ratio: A/B on close or on a metric
+- **Indicators:** only the config's indicators, computed on that series.
+  Oscillator-type indicators get their usual sub-pane under it.
+- **Signals:** the config's entry markers on that same pane.
+- **Header chip:** "Research view: <label>", with **← Back to Research** and
+  **Restore my layout**.
+- **Saved layout:** never silently lost. Before the research view replaces the
+  layout, the current layout is pushed to layout history, which is already
+  undoable via `pushLayoutHistory`. "Restore my layout" pops it.
+  - Decision for the user: whether the research view should also be written to
+    the autosave. Recommended: **no**. Restoring brings back the pre-plot
+    layout even after a reload.
+
+## 3. Protocol change (one helper, all pages)
+
+Extend `ChartIndicatorHandoff` with a required **`series`** field:
+
+```ts
+series:
+  | { kind: "price"; variant?: "close" | "hl2" | "ohlc4" | "heikin" | "log" }
+  | { kind: "metric"; metric: string }                 // workbook/derived metric key
+  | { kind: "ratio"; a: string; b: string; metric?: string } // metric defaults to close
+focus: true   // = build the Research view instead of merging into the layout
+```
+
+- `sendConfigToCharts` stops refusing pairs/baskets. A ratio routes through the
+  existing `reit-viz:pair-to-charts` loader (Dashboard.tsx:1968 →
+  `loadPairRatio(A, B, metric)`, which already supports metric ratios).
+  Baskets go through the basket ticker path.
+- Dashboard gets one `loadResearchView(handoff)`. It builds one pane for
+  `series`, using the existing `getMetricSeries` and `loadPairRatio` paths and
+  the `rerate-to-charts` metric-pane path. It then lets ChartArea apply the
+  indicators to **that pane** (target = pane whose series matches, not "the
+  close pane").
+- Old payloads without `series` default to `{kind:"price"}` + focus.
+- **Check early:** that every indicator kind the handoff can send (MA lines,
+  built-ins, registry zscore/slowstoch/maslope/madist/…) computes on a
+  **metric** pane, not just on close. Any that only work on close are fixed in
+  the renderer, not worked around per page.
+
+## 4. Per-page fixes (from the 29-entry inventory)
+
+| # | Page | Today | Fix |
+|---|---|---|---|
+| P-1 | **Z Optimizer** | Runs on `selectedMetric` (default P/FFO LTM) but plots zscore on close ("(Charts: on close)") | `series:{metric}`; zscore/fracdiff on the metric pane |
+| P-2 | **Momentum**, revision mode | Sends `indicators: []`; the revision metric is never sent; the row plot sends ROC on price | `series:{metric: revMetric}`, plus the ROC/revision indicator on it |
+| P-3 | **Universal**, valuation families (P/FFO FY2, EV/EBITDA FY2, FFO yield, Div yield z) | Signals drawn on price | `series:{metric}` + zscore indicator matching the family's window |
+| P-4 | **Pair Optimizer** | No Plot button at all | Add Plot: `series:{ratio, metric}` + spread z + entries |
+| P-5 | **Attribution Screener** | Trigger dates on price | Multiple pane (`series:{metric: basis multiple}`) + triggers |
+| P-6 | **Stock Screener** | Ticker only; pairs go to /pairs on close | Plot the condition's metric (first condition's left series) + its indicator; pairs → ratio on `pairsMetricA/B` |
+| P-7 | **Pattern Screener**, pair hits | Opens leg A's price chart, no geometry | Ratio Research view + geometry seeds keyed on the pair |
+| P-8 | **Levels & Trendlines**, pairs | "→ Charts" actually goes to /pairs; seeds keyed under leg A; levels lack `metric` | Ratio Research view (Fib already does this right) |
+| P-9 | **All price optimizers** with the Input Series picker (MA Cross, Dual MA, RSI, SlowStoch, HARSI, TVA, ROC, Combo, Range, AutoTL) | HL2/OHLC4/Heikin/Log runs plot on Close | `series:{price, variant}` |
+| P-10 | **MA Cross**, indicator×MA mode | MA-of-indicator not sent; "momentum" source sends nothing | Send the source indicator and its MA (registry MA-of-indicator) |
+| P-11 | **MA Cross / Dual MA / RSI / Osc / others**, pair & basket rows | Plot silently does nothing (`sendConfigToCharts` refuses "/" and BASKET:) | Ratio / basket series |
+| P-12 | **Macro Sensitivity** "Chart →" | Ticker only | Price pane + factor overlay (or relabel the button "Price chart") |
+| P-13 | **Pairs page** "Open in Charts", Correlation | Plain "A/B" string; metric lost | Carry metricA/metricB |
+| P-14 | **HARSI / TVA / EWO** | Signals only (no chart renderer) | Keep signals-only, but in the focused view (single price pane); note it in the toast |
+
+Already correct, only needs the focus behaviour: MA Slope (incl. its pair
+"Chart" path), Fib Screener, Gap Fill, Range (single), Combo, SlowStoch, ROC.
+
+## 5. "Nothing missing" sweep of the Research tab
+
+Run per registry entry (29), as a checklist recorded in the findings doc:
+
+1. **Loads:** no console errors; the default run completes on PLD (and a pair
+   where supported).
+2. **Option completeness:**
+   - MA pickers list all 12 maEngine types (done in 9ef7818; re-verify).
+   - Metric pickers offer every metric the app has. The Z Optimizer's 12-item
+     `METRICS` list and Pair Opt's metric list are checked against
+     `metricCategories` / `DERIVED_METRICS`.
+   - Frequency pickers offer D/W/M wherever the engine supports them.
+   - Input Series picker is present on every price optimizer.
+3. **Engine sanity:** no all-null features (the class of bug found in Range
+   Optimizer `window.__computeAllMAs` and the Dual MA 6-type stub). Grep for
+   `(window as any).__` shims and hand-written stubs left over from the
+   reconstruction.
+4. **Buttons:**
+   - Plot present on every row/eval surface where a chart makes sense. Add it
+     to Pair Opt and P/D.
+   - Screen-this-config works.
+   - Back to Research returns with results intact.
+5. **Persistence:** results survive a tab switch, a reload and the Charts round
+   trip (existing `verify-research-persistence.mjs`).
+6. **Labels:** row labels say which series was used (e.g. "Z 63 on P/FFO LTM").
+
+## 6. Verification
+
+- New `verify-research-plot.mjs`: for each Plot-capable page, run a small
+  config, click Plot, then assert on Charts:
+  - exactly **one** main pane, whose series matches the researched series (the
+    pane metric is read from the DOM / `__chartsPanes`)
+  - only the expected indicator instances
+  - signal markers present
+  - Back to Research works
+  - Restore my layout brings back the previous pane count
+- Existing suites: verify-research-hub / -bridge / -debug / -persistence (do
+  NOT add `?kiosk=1` to those; see the memory notes).
+- Prod: run after deploy with `Network.setBlockedURLs` on the store endpoints,
+  plus a before/after snapshot of `/api/workspaces`. Delete any leaked
+  `__autosave__` row immediately.
+
+## 7. Order of work
+
+1. Protocol + Research view on Charts (§3). Prove it on MA Cross (price) and
+   Z Optimizer (metric).
+2. P-1…P-8 metric/ratio pages.
+3. P-9…P-14.
+4. §5 sweep; findings ledger appended below as F-n.
+5. Verify (§6), deploy, prod verify.
+
+## Findings ledger
+
+(empty, filled during the sweep)
