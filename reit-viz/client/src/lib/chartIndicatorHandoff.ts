@@ -19,8 +19,7 @@
 // bollinger) and registry ids (slowstoch, zscore, madist, maslope, williamsr…).
 // HARSI / TVA / EWO have no chart renderer; their pages hand off signals only.
 
-import { emitChartSignals, type ChartSignal } from "@/lib/chartBridge";
-import { navigateToTicker } from "@/lib/navigateToTicker";
+import { stashChartSignals, type ChartSignal } from "@/lib/chartBridge";
 import { markResearchOrigin } from "@/lib/researchReturn";
 import { MA_TYPES as REGISTRY_MA_TYPES } from "@/lib/maEngine";
 
@@ -31,8 +30,16 @@ export type HandoffIndicator =
   | { kind: "builtin"; key: "rsi" | "macd" | "atr" | "roc" | "stochastic" | "obv" | "bollinger"; params: Record<string, number>; freq?: HandoffFreq }
   | { kind: "registry"; id: string; params: Record<string, number>; freq?: HandoffFreq };
 
+/** The series the research ran on — Charts plots exactly this, alone. */
+export type HandoffSeries =
+  | { kind: "price" }
+  | { kind: "metric"; metric: string }
+  | { kind: "ratio"; a: string; b: string; metric?: string };
+
 export interface ChartIndicatorHandoff {
   ticker: string;
+  /** Researched series; omitted = the ticker's price (an "A/B" ticker = its price ratio). */
+  series?: HandoffSeries;
   /** Human label of the config, e.g. "EMA 20 × SMA 50 crossover". */
   label: string;
   /** "research:<page-key>" — see lib/researchRegistry keys. */
@@ -44,6 +51,18 @@ export interface ChartIndicatorHandoff {
 }
 
 const PREFIX = "reit-viz:chart-indicators:";
+const RESEARCH_VIEW_KEY = "reit-viz:research-view";
+
+/** Charts-side request to build the temporary Research view (one pane = the
+ *  researched series). Drained once by Dashboard on mount. */
+export interface ResearchViewRequest {
+  /** Pane anchor ticker (leg A for a ratio) — the indicator/signal slots are keyed by it. */
+  ticker: string;
+  series: HandoffSeries;
+  label: string;
+  source: string;
+  createdAt: number;
+}
 const MAX_AGE_MS = 60 * 60 * 1000;
 
 export const MA_TYPE_KEYS = ["sma", "ema", "hma", "wma", "dema", "tema", "kama", "frama", "t3", "alma", "lsma", "slsma"] as const;
@@ -89,24 +108,73 @@ export function consumeIndicatorHandoff(ticker: string): ChartIndicatorHandoff |
   }
 }
 
+/** Read the pending Research-view request without clearing it (Dashboard reads
+ *  it in a state initializer — StrictMode may run that twice — and clears it
+ *  with clearResearchView() in a mount effect). */
+export function peekResearchView(): ResearchViewRequest | null {
+  try {
+    const raw = sessionStorage.getItem(RESEARCH_VIEW_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as ResearchViewRequest;
+    if (!p || !p.ticker || !p.series) return null;
+    if (typeof p.createdAt === "number" && Date.now() - p.createdAt > MAX_AGE_MS) return null;
+    return p;
+  } catch {
+    return null;
+  }
+}
+
+export function clearResearchView(): void {
+  try { sessionStorage.removeItem(RESEARCH_VIEW_KEY); } catch {}
+}
+
+/** Default series for a hand-off ticker: "A/B" → its price ratio, else price. */
+export function resolveHandoffSeries(ticker: string, series?: HandoffSeries): HandoffSeries {
+  if (series) return series;
+  const i = ticker.indexOf("/");
+  if (i > 0 && i < ticker.length - 1) return { kind: "ratio", a: ticker.slice(0, i), b: ticker.slice(i + 1), metric: "close" };
+  return { kind: "price" };
+}
+
+/** Human label for a series ("Price", "P/FFO LTM", "PLD / O ratio"). */
+export function handoffSeriesLabel(series: HandoffSeries): string {
+  if (series.kind === "price") return "Price";
+  if (series.kind === "metric") return series.metric;
+  const m = series.metric && series.metric !== "close" ? ` ${series.metric}` : "";
+  return `${series.a} / ${series.b}${m} ratio`;
+}
+
 /** Peek without clearing (probes / diagnostics). */
 export function peekIndicatorHandoff(ticker: string): ChartIndicatorHandoff | null {
   try { const raw = sessionStorage.getItem(slot(ticker)); return raw ? (JSON.parse(raw) as ChartIndicatorHandoff) : null; } catch { return null; }
 }
 
 /**
- * Store the config for `ticker` and jump to Charts. With signals the jump goes
- * through chartBridge (which also draws the entries); without, plain
- * navigateToTicker. Both are full reloads — research results survive them
- * (docs §8.1) and Charts offers "← Back to Research".
+ * Store the config and jump to Charts, which opens a temporary Research view:
+ * ONE pane showing exactly the researched series (price, a metric such as
+ * P/FFO LTM, or an A/B ratio) with only this config's indicators and signals.
+ * The user's own layout is not touched (Charts keeps autosaving it and offers
+ * "Restore my layout"); Charts also offers "← Back to Research".
  */
 export function sendConfigToCharts(payload: Omit<ChartIndicatorHandoff, "createdAt">): void {
-  const ticker = payload.ticker.toUpperCase();
-  if (!ticker || ticker.includes("/") || ticker.startsWith("BASKET:")) return;
-  writeIndicatorHandoff({ ...payload, ticker });
+  const raw = (payload.ticker || "").trim();
+  if (!raw) return;
+  const series = resolveHandoffSeries(raw, payload.series);
+  // Basket ids are case-sensitive; plain symbols upper-case.
+  const norm = (t: string) => (t.startsWith("BASKET:") ? t : t.toUpperCase());
+  const anchor = norm(series.kind === "ratio" ? series.a : raw);
+  const normSeries: HandoffSeries = series.kind === "ratio" ? { ...series, a: norm(series.a), b: norm(series.b) } : series;
+  writeIndicatorHandoff({ ...payload, ticker: anchor, series: normSeries });
+  const signals = (payload.signals ?? []).filter((s) => s && typeof s.date === "string" && s.date.length > 0);
+  if (signals.length) stashChartSignals({ ticker: anchor, label: payload.label, signals: signals.map((s) => ({ ...s, ticker: anchor })) });
+  const req: ResearchViewRequest = { ticker: anchor, series: normSeries, label: payload.label, source: payload.source, createdAt: Date.now() };
+  try { sessionStorage.setItem(RESEARCH_VIEW_KEY, JSON.stringify(req)); } catch {}
   // Charts shows "← Back to Research" and returns to the page (or hub) the Plot came from.
   markResearchOrigin();
-  const signals = (payload.signals ?? []).filter((s) => s && typeof s.date === "string" && s.date.length > 0);
-  if (signals.length) emitChartSignals({ ticker, label: payload.label, signals: signals.map((s) => ({ ...s, ticker })) });
-  else navigateToTicker(ticker);
+  if (typeof window !== "undefined") {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("ticker");
+    url.hash = "#/";
+    window.location.href = url.toString();
+  }
 }

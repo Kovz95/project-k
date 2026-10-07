@@ -136,6 +136,10 @@ interface Annotation {
 interface ChartAreaProps {
   plottedSeries: PlottedSeries[];
   panes: PaneInfo[];
+  /** Temporary research view (a research "Plot on Charts") — shows a banner
+   *  with "Restore my layout". null/undefined = normal Charts. */
+  researchView?: { label: string; seriesLabel: string; ticker: string } | null;
+  onExitResearchView?: () => void;
   /** Persist a pane's C/W/M display-frequency chip into pane state. */
   onPaneFreqChange?: (paneId: number, f: "chart" | "weekly" | "monthly") => void;
   activeTicker: string | null;
@@ -266,6 +270,8 @@ const CAROUSEL_CLASS_FIELDS = [
 export default function ChartArea({
   plottedSeries,
   panes,
+  researchView,
+  onExitResearchView,
   onPaneFreqChange,
   activeTicker,
   activeTickerLabel,
@@ -1115,9 +1121,10 @@ export default function ChartArea({
 
   // ── Research → Charts indicator hand-off (lib/chartIndicatorHandoff) ──
   // An optimizer/screener row stored its indicator config under the ticker;
-  // apply it to the ticker's price pane through the per-instance API so it
-  // renders exactly like a hand-added indicator. Runs again when panes/series
-  // settle (the slot is written back until a close pane exists).
+  // apply it to the pane of the researched series (price / metric / ratio)
+  // through the per-instance API so it renders exactly like a hand-added
+  // indicator. Runs again when panes/series settle (the slot is written back
+  // until the target pane exists).
   useEffect(() => {
     if (!activeTicker || activeTicker.includes("/")) return;
     const handoff = consumeIndicatorHandoff(activeTicker);
@@ -1125,9 +1132,16 @@ export default function ChartArea({
     const upper = activeTicker.toUpperCase();
     const closeTicker = (p: PaneInfo) => (p.ticker || (seriesByPane[p.id] || []).find((s) => s.metric === "close")?.ticker || "").toUpperCase();
     const hasClose = (p: PaneInfo) => (seriesByPane[p.id] || []).some((s) => s.metric === "close");
-    // Only THIS ticker's close pane — never another ticker's pane that happens
-    // to have loaded first. Wait (bounded) for it to appear.
-    const target = panes.find((p) => closeTicker(p) === upper && hasClose(p));
+    // Only THIS ticker's pane for the researched series — never another
+    // ticker's pane that happens to have loaded first. Price research targets
+    // the close pane; a metric (P/FFO…) targets that metric's pane; a ratio
+    // targets the A/B ratio pane. Wait (bounded) for it to appear.
+    const hs = handoff.series;
+    const target = hs?.kind === "metric"
+      ? panes.find((p) => (p.ticker || "").toUpperCase() === upper && (seriesByPane[p.id] || []).some((s) => s.metric === hs.metric))
+      : hs?.kind === "ratio"
+      ? panes.find((p) => (seriesByPane[p.id] || []).some((s) => s.metric === "ratio"))
+      : panes.find((p) => closeTicker(p) === upper && hasClose(p));
     if (!target) {
       const retries = Number((handoff as any)._retries ?? 0);
       if (retries < 40) writeIndicatorHandoff({ ...(handoff as any), _retries: retries + 1 });
@@ -2865,6 +2879,29 @@ export default function ChartArea({
 
         {/* Seeded overlays manager (S/R levels & auto-trendlines) */}
         <SeededOverlaysManager activeTicker={activeTicker ?? ""} />
+
+        {/* Temporary research view (research Plot): what is shown + way back to the user's layout */}
+        {researchView && (
+          <div
+            className="flex items-center gap-1.5 h-7 pl-2 pr-1 rounded border border-amber-500/40 bg-amber-500/10 text-[11px] text-amber-200 max-w-[520px]"
+            data-testid="research-view-banner"
+            title="Temporary research view: only the researched series and this config's indicators. Your own layout is kept and is not overwritten."
+          >
+            <span className="font-semibold shrink-0">Research view</span>
+            <span className="truncate" data-testid="research-view-label">{researchView.label} · {researchView.seriesLabel}</span>
+            {onExitResearchView && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-5 px-1.5 text-[10px] text-amber-100 hover:bg-amber-500/20 shrink-0"
+                onClick={onExitResearchView}
+                data-testid="research-view-exit"
+              >
+                Restore my layout
+              </Button>
+            )}
+          </div>
+        )}
 
         {/* Round trip back to the Research hub after a screener/optimizer hand-off */}
         {fromResearch && (

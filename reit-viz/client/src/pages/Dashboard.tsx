@@ -17,6 +17,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { useExcludedTickersState } from "@/lib/excludedTickers";
 import { apiRequest, API_BASE } from "@/lib/queryClient";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
+import { peekResearchView, clearResearchView, handoffSeriesLabel, type ResearchViewRequest } from "@/lib/chartIndicatorHandoff";
 import { useBaskets } from "@/lib/useBaskets";
 import type { Basket } from "@/lib/useBaskets";
 import { isBasketTicker, extractBasketId } from "@/lib/basketUtils";
@@ -785,6 +786,21 @@ export default function Dashboard() {
   // load, and the saved panes/activeTicker would put the previous ticker back.
   const navIntentRef = useRef<string | null>(null);
 
+  // ── Research view (research "Plot on Charts", lib/chartIndicatorHandoff) ──
+  // A research Plot opens a TEMPORARY one-pane view of exactly the researched
+  // series (price / a metric / an A/B ratio) with only that config's
+  // indicators. While it is up the workspace keeps the user's OWN layout: a
+  // workspace restore is parked in researchSavedLayoutRef instead of applied,
+  // and the workspace serializer returns that parked layout, so autosave never
+  // writes the research view. "Restore my layout" re-applies it.
+  const [researchRequest] = useState<ResearchViewRequest | null>(() => peekResearchView());
+  useEffect(() => { clearResearchView(); }, []);
+  const researchPendingRef = useRef<ResearchViewRequest | null>(researchRequest);
+  type ResearchViewState = { label: string; seriesLabel: string; ticker: string; activatedAt: number };
+  const [researchView, setResearchView] = useState<ResearchViewState | null>(null);
+  const researchViewRef = useRef<ResearchViewState | null>(null);
+  const researchSavedLayoutRef = useRef<any>(null);
+
   // Set when a saved Charts layout is restored. The mount-time restore and the
   // auto-load-first-ticker effect run in the same pass and the auto-load still
   // sees activeTicker === null, so without this it loaded the default view on
@@ -845,8 +861,36 @@ export default function Dashboard() {
     if (snap) restoreCharts(snap);
   }, [restoreCharts]);
 
+  // Workspace-facing restore/serialize: while a research view is pending or up,
+  // park the user's layout instead of applying it (only the non-layout parts —
+  // chart prefs, uploaded sheets, custom view templates — apply), and save the
+  // parked layout instead of the research view. A restore that arrives well
+  // after the research view opened is a deliberate workspace load: leave the
+  // research view and apply it.
+  const restoreChartsFromWorkspace = useCallback((state: any) => {
+    const rv = researchViewRef.current;
+    if (researchPendingRef.current || (rv && Date.now() - rv.activatedAt < 8000)) {
+      if (!state) return;
+      researchSavedLayoutRef.current = state;
+      if (state.chartConfig) setChartConfig(state.chartConfig);
+      if (state.uploadedSheets) setFundamentalSheets(state.uploadedSheets);
+      if (state.customChartViews) setMemChartViews(state.customChartViews);
+      return;
+    }
+    if (rv) {
+      researchViewRef.current = null;
+      researchSavedLayoutRef.current = null;
+      setResearchView(null);
+    }
+    restoreCharts(state);
+  }, [restoreCharts, setFundamentalSheets]);
+  const serializeChartsForWorkspace = useCallback(() => {
+    if (researchView || researchPendingRef.current) return researchSavedLayoutRef.current;
+    return serializeCharts();
+  }, [serializeCharts, researchView]);
+
   // Register with workspace tab system so charts state is auto-saved/loaded
-  useWorkspaceTab("charts", serializeCharts, restoreCharts);
+  useWorkspaceTab("charts", serializeChartsForWorkspace, restoreChartsFromWorkspace);
 
   const { data: tickers = [] } = useQuery<TickerMeta[]>({
     queryKey: ["tickers"],
@@ -1681,6 +1725,85 @@ export default function Dashboard() {
     [yahooCloseSeries, baskets, getBasket]
   );
 
+  // Build the temporary Research view: ONE pane of the researched series. The
+  // research indicators/signals are applied by ChartArea from their slots
+  // (keyed by req.ticker), onto this pane only.
+  const loadResearchView = useCallback(
+    async (req: ResearchViewRequest) => {
+      const seriesLabel = handoffSeriesLabel(req.series);
+      const rv = { label: req.label, seriesLabel, ticker: req.ticker, activatedAt: Date.now() };
+      researchViewRef.current = rv;
+      setResearchView(rv);
+      researchPendingRef.current = null;
+      // Fresh canvas: nothing carried over onto the reused pane ids.
+      setIndicatorsMap({});
+      setColorByMap({});
+      setPaneDrawings({});
+      setLayoutMode("1x1");
+      if (req.series.kind === "ratio") {
+        await loadPairRatio(req.series.a, req.series.b, req.series.metric || "close");
+        return;
+      }
+      const ticker = req.ticker;
+      const metric = req.series.kind === "metric" ? req.series.metric : "close";
+      paneGeneration++;
+      const myGeneration = paneGeneration;
+      setIsLoadingView(true);
+      setActiveTicker(ticker);
+      setActiveView("");
+      try {
+        const basketCache = new Map<string, BasketOhlcResult | null>();
+        if (isBasketTicker(ticker)) {
+          const res = await fetchBasketOhlc(ticker, resolveBasket);
+          basketCache.set(ticker, res ?? null);
+          if (res && paneGeneration === myGeneration) setOhlcCache((prev) => ({ ...prev, [ticker]: basketOhlcToCandles(res) }));
+        }
+        let data: { time: string; value: number }[] = [];
+        try { data = await getMetricSeriesResolved(ticker, metric, resolveBasket, basketCache); } catch { data = []; }
+        if (paneGeneration !== myGeneration) { setIsLoadingView(false); return; }
+        const tName = tickerDisplayName(ticker);
+        if (!data.length) {
+          toast({ title: `No ${seriesLabel} data for ${tName}`, description: "The research view has nothing to plot for this series.", variant: "destructive" });
+        }
+        nextPaneId = 1;
+        const paneId = nextPaneId++;
+        setPanes([{ id: paneId, label: `${tName} \u2014 ${metric === "close" ? "Price" : metric}`, ticker }]);
+        setPlottedSeries([{
+          id: `${ticker}:${metric}:${nextSeriesSeq++}`,
+          ticker,
+          metric,
+          color: getSeriesColor(0),
+          paneIndex: paneId,
+          data,
+          visible: true,
+          label: `${tName} - ${metric}`,
+        }]);
+      } catch (e) {
+        console.error("Failed to load research view", e);
+      }
+      setIsLoadingView(false);
+    },
+    [loadPairRatio, resolveBasket, tickerDisplayName, toast]
+  );
+
+  // Drain the research Plot request once the ticker list is ready.
+  useEffect(() => {
+    const req = researchPendingRef.current;
+    if (req && tickerList.length > 0) void loadResearchView(req);
+  }, [tickerList, loadResearchView]);
+
+  // Leave the research view: re-apply the user's parked layout (or, with none,
+  // the default preset for the ticker).
+  const exitResearchView = useCallback(() => {
+    const saved = researchSavedLayoutRef.current;
+    const t = researchViewRef.current?.ticker;
+    researchSavedLayoutRef.current = null;
+    researchViewRef.current = null;
+    setResearchView(null);
+    if (saved && (saved.panes?.length || saved.activeTicker)) restoreCharts(saved);
+    else if (t) loadViewForTicker(t, DEFAULT_VIEW);
+  }, [restoreCharts, loadViewForTicker]);
+
   // ── Server-backed Custom Charts (persistent blank canvases) ──
   const [activeCustomChartId, setActiveCustomChartId] = useState<number | null>(null);
   const activeCustomChartIdRef = useRef<number | null>(null);
@@ -1789,6 +1912,8 @@ export default function Dashboard() {
   // Debounced autosave: writes 2s after edits while a custom chart is active
   const scheduleCustomChartAutosave = useCallback(() => {
     if (!activeCustomChartIdRef.current || !autoSaveEnabledRef.current) return;
+    // A research view is temporary — never write it into the open custom chart.
+    if (researchViewRef.current || researchPendingRef.current) return;
     if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
     autosaveTimerRef.current = setTimeout(() => {
       const id = activeCustomChartIdRef.current;
@@ -2104,7 +2229,7 @@ export default function Dashboard() {
     if (activeTicker) autoLoadStartedRef.current = false;
   }, [activeTicker]);
   useEffect(() => {
-    if (tickerList.length > 0 && !activeTicker && !isLoadingView && !pendingRerateRef.current && !pendingPairRef.current && !autoLoadStartedRef.current && !chartsRestoredRef.current) {
+    if (tickerList.length > 0 && !activeTicker && !isLoadingView && !pendingRerateRef.current && !pendingPairRef.current && !researchPendingRef.current && !researchViewRef.current && !autoLoadStartedRef.current && !chartsRestoredRef.current) {
       const pending = pendingTickerRef.current;
       // Wait for the exclusion list unless a specific ticker was requested, so the
       // default pick never lands on a retired (excluded) name.
@@ -2363,6 +2488,8 @@ export default function Dashboard() {
         <ChartArea
           plottedSeries={plottedSeries}
           panes={panes}
+          researchView={researchView}
+          onExitResearchView={exitResearchView}
           onPaneFreqChange={(paneId: number, f: "chart" | "weekly" | "monthly") =>
             setPanes((prev) => prev.map((p) => (p.id === paneId ? { ...p, freq: f === "chart" ? undefined : f } : p)))
           }

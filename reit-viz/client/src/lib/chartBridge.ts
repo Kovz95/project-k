@@ -60,12 +60,20 @@ export function emitChartSignals(input: ChartSignalPayload | ChartSignal[]): voi
   }
   if (!payload || !Array.isArray(payload.signals)) return;
 
+  stashChartSignals(payload);
+  navigateToTicker(payload.ticker);
+}
+
+/** Cache + persist signals for a ticker WITHOUT navigating (the research-view
+ *  hand-off does its own navigation). */
+export function stashChartSignals(input: ChartSignalPayload): void {
+  if (!input?.ticker || !Array.isArray(input.signals)) return;
+  const payload = { ...input, ticker: input.ticker.toUpperCase() };
   cache.set(payload.ticker, payload);
   persist(payload);
   for (const l of listeners) {
     try { l(payload); } catch {}
   }
-  navigateToTicker(payload.ticker);
 }
 
 /** Subscribe to chart signals. Returns an unsubscribe callback. */

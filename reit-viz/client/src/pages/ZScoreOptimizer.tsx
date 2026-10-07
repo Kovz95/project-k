@@ -49,7 +49,7 @@ import { Button } from "@/components/ui/button";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Download, LineChart, Filter } from "lucide-react";
-import { sendConfigToCharts, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
+import { sendConfigToCharts, type HandoffIndicator, type HandoffFreq, type HandoffSeries } from "@/lib/chartIndicatorHandoff";
 import "@/lib/globalUniverse";
 import "@/components/ClassificationFiltersWithSource";
 import "@/lib/harsi";
@@ -781,7 +781,7 @@ export default function ZScoreOptimizer() {
   }, [mode, basketMode, basketTickers, selectedTicker, filteredTickers]);
 
   const zConfigLabel = useCallback((window: number, d: number | undefined, threshold: number, sigType: string, side: string) =>
-    `${TRANSFORM_LABELS[transform] ?? transform} ${windowLabelFor(window, frequency)}${d != null ? ` d=${d}` : ""} ${sigType} ±${Math.abs(threshold).toFixed(1)}σ [${side}] on ${selectedMetric}${selectedMetric !== "close" ? " (Charts: on close)" : ""}`,
+    `${TRANSFORM_LABELS[transform] ?? transform} ${windowLabelFor(window, frequency)}${d != null ? ` d=${d}` : ""} ${sigType} ±${Math.abs(threshold).toFixed(1)}σ [${side}] on ${selectedMetric}`,
     [transform, frequency, selectedMetric]);
 
   /** Same series/aligning/frequency/crossing path as handleEvaluate, for ONE ticker + explicit config. */
@@ -896,14 +896,21 @@ export default function ZScoreOptimizer() {
 
   const currentEvalCfg = useMemo((): ScreenCfg => ({ window: evalWindow, threshold: evalThreshold, signalType: evalSignalType, side: evalSide, transform, fracDiffD: evalFracDiffD }), [evalWindow, evalThreshold, evalSignalType, evalSide, transform, evalFracDiffD]);
 
+  /** The series the z-score ran on: the selected metric for a single ticker;
+   *  pair rows (A/B) run on the price ratio and combined baskets on price, which
+   *  sendConfigToCharts infers from the ticker. */
+  const zSeries = (ticker: string, metric: string): HandoffSeries | undefined =>
+    ticker.includes("/") || ticker.startsWith("BASKET:") || metric === "close" ? undefined : { kind: "metric", metric };
+
   const handlePlotRow = useCallback((e: { ticker: string; bestWindow: number; bestD?: number }) => {
     sendConfigToCharts({
       ticker: e.ticker,
+      series: zSeries(e.ticker, selectedMetric),
       label: zConfigLabel(e.bestWindow, e.bestD, Math.abs(buyThreshold), signalType, "buy/sell"),
       source: "research:z",
       indicators: zHandoffIndicators(transform, e.bestWindow, e.bestD, frequency),
     });
-  }, [zConfigLabel, buyThreshold, signalType, transform, frequency]);
+  }, [zConfigLabel, buyThreshold, signalType, transform, frequency, selectedMetric]);
 
   /** Copy the row's best config into Evaluate, switch to that tab, screen the current scope. */
   const handleScreenRow = useCallback((e: { ticker: string; bestWindow: number; bestD?: number; results: WindowResult[] }) => {
@@ -933,12 +940,13 @@ export default function ZScoreOptimizer() {
     const dir = evalSide === "long" ? "up" : "down";
     sendConfigToCharts({
       ticker: evalTicker,
+      series: zSeries(evalTicker, selectedMetric),
       label,
       source: "research:z",
       indicators: zHandoffIndicators(transform, evalWindow, transform === "fracdiff" ? evalFracDiffD : undefined, frequency),
       signals: ((evalResult.signals ?? []) as any[]).filter((s) => s?.date).map((s) => ({ date: s.date, direction: dir, label })),
     });
-  }, [evalTicker, evalResult, evalPlotStale, zConfigLabel, evalWindow, transform, evalFracDiffD, evalThreshold, evalSignalType, evalSide, frequency]);
+  }, [evalTicker, evalResult, evalPlotStale, zConfigLabel, evalWindow, transform, evalFracDiffD, evalThreshold, evalSignalType, evalSide, frequency, selectedMetric]);
 
   const handlePlotScreenRow = useCallback((row: ScreenRow) => {
     if (!screenMeta) return;
@@ -946,6 +954,7 @@ export default function ZScoreOptimizer() {
     const dir = cfg.side === "long" ? "up" : "down";
     sendConfigToCharts({
       ticker: row.ticker,
+      series: zSeries(row.ticker, screenMeta.metric),
       label: screenMeta.label,
       source: "research:z",
       indicators: zHandoffIndicators(cfg.transform, cfg.window, cfg.transform === "fracdiff" ? cfg.fracDiffD : undefined, screenMeta.frequency),
@@ -1671,9 +1680,10 @@ export default function ZScoreOptimizer() {
                 {sortedResults.map((e) => {
                   const isExpanded = mode === "single" || expandedTicker === e.ticker;
                   const plottable = !e.ticker.includes("/") && !e.ticker.startsWith("BASKET:");
+                  const plotOk = !e.ticker.startsWith("BASKET:");
                   const rowActions = (
                     <span className="flex items-center gap-1 flex-shrink-0">
-                      <button data-testid={`plot-on-charts-row-${e.ticker}`} type="button" onClick={() => handlePlotRow(e)} disabled={!plottable} title={plottable ? PLOT_TITLE : "Charts plots single tickers only (no pairs / combined baskets)"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
+                      <button data-testid={`plot-on-charts-row-${e.ticker}`} type="button" onClick={() => handlePlotRow(e)} disabled={!plotOk} title={plotOk ? PLOT_TITLE : "A combined basket has no chartable series"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">
                         <LineChart className="w-3 h-3" /> Plot
                       </button>
                       <button data-testid={`screen-config-row-${e.ticker}`} type="button" onClick={() => handleScreenRow(e)} disabled={!plottable || !screenScope || screening} title={!plottable ? "Screen needs a single-ticker config" : screenScope ? `${SCREEN_TITLE} — scope: ${screenScope.label}` : "Screen needs a single-ticker scope (Universe, Basket stock-by-stock or Single)"} className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40">

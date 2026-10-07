@@ -5,6 +5,8 @@
 // B-3 RSI Regime row "Plot" → RSI pane on Charts
 // B-4 Slow Stoch row "Plot" → slowstoch pane on Charts
 // B-5 MA Slope deep-dive "Plot" → MA line + signals
+// Research view (docs/research-plot-focus-plan.md): every Plot lands on ONE main pane showing exactly the
+// researched series (price, or the Z Optimizer's P/FFO LTM metric) + the "Research view" banner.
 // Read-only against the backend (prefs/kv/workspaces/custom-charts/classification-overrides blocked at the NETWORK level).
 //   QOL_BASE=http://localhost:5199 node verify-research-bridge.mjs        ONLY=B-1,B-2 to subset
 //   QOL_BASE=https://45.63.20.126 NODE_TLS_REJECT_UNAUTHORIZED=0 node verify-research-bridge.mjs
@@ -43,6 +45,16 @@ const seriesTitles = () => page.evaluate(() => { const out = []; const m = windo
 const subPaneKeys = () => page.$$eval('[data-testid^="subchart-"],[data-testid^="sub-pane-"],[data-testid^="indicator-pane-"]', (els) => els.map((e) => e.getAttribute('data-testid')));
 async function landOnCharts(tk, ms = 90000) { await waitUntil(async () => (await curTicker()).toUpperCase().startsWith(tk) && (await chartReady()), ms, `Charts on ${tk}`); await settle(2500); }
 const bodyText = () => page.evaluate(() => document.body.innerText);
+const mainPaneCount = () => page.evaluate(() => [...document.querySelectorAll('[data-testid]')].filter((e) => /^chart-pane-\d+$/.test(e.dataset.testid)).length);
+// Research view: exactly one main pane, its series = the researched one, banner shown.
+async function researchViewCheck(id, tk, seriesLabel) {
+  await waitUntil(async () => (await has('research-view-banner')) && (await mainPaneCount()) >= 1, 30000, 'research view').catch(() => {});
+  const n = await mainPaneCount();
+  const banner = await page.$eval(sel('research-view-banner'), (el) => el.innerText).catch(() => '');
+  const paneLabel = `${tk} \u2014 ${seriesLabel}`;
+  const txt = await bodyText();
+  check(n === 1 && banner.includes(seriesLabel) && txt.includes(paneLabel), `${id} Research view: one pane of ${seriesLabel}`, `panes=${n} banner="${banner.replace(/\s+/g, ' ').slice(0, 80)}" paneLabel=${txt.includes(paneLabel)}`);
+}
 
 await section('B-1', async () => {
   await goto('#/research');
@@ -122,6 +134,7 @@ await section('B-2', async () => {
   const titles = await seriesTitles();
   const maTitles = titles.filter((t) => /^(SMA|EMA|HMA|WMA|DEMA|TEMA|KAMA|FRAMA|T3|ALMA|LSMA|SLSMA) \d/.test(t));
   check(/Applied [1-9]/.test(appliedNote('B-2')) && maTitles.length >= 1, 'B-2 Charts shows the row config MA line(s)', `${appliedNote('B-2').slice(0, 120)} | ${maTitles.join(', ')}`);
+  await researchViewCheck('B-2', TK, 'Price');
   check(await has('back-to-research'), 'B-2 Back to Research chip shown after a direct-route Plot');
   // The chip returns to the page the Plot came from (results persisted → page restores them)
   await click('back-to-research').catch(() => {});
@@ -137,7 +150,7 @@ await section('B-2', async () => {
 });
 
 // Single-ticker optimizer run → row Plot → expected pane/series on Charts.
-async function rowPlotCase(id, route, runLabel, expect) {
+async function rowPlotCase(id, route, runLabel, expect, seriesLabel = 'Price') {
   await goto(route);
   if (await has('optimizer-mode-single')) await click('optimizer-mode-single');
   else { const b = (await page.$$(`xpath/.//button[contains(normalize-space(.),"Single")]`))[0]; if (b) await b.click(); }
@@ -155,12 +168,13 @@ async function rowPlotCase(id, route, runLabel, expect) {
   const titles = await seriesTitles();
   const ok = expect.test(txt) || titles.some((t) => expect.test(t));
   check(/Applied [1-9]/.test(appliedNote(id)) && ok, `${id} Charts shows ${expect}`, `${appliedNote(id).slice(0, 140)}`);
+  await researchViewCheck(id, TK, seriesLabel);
   check(await has('back-to-research'), `${id} Back to Research chip shown`);
   check(errs.filter((e) => e.startsWith(`[${id}]`)).length === 0, `${id} no page errors`, errs.filter((e) => e.startsWith(`[${id}]`)).slice(0, 2).join(' | '));
 }
 await section('B-3', () => rowPlotCase('B-3', '#/rsi-regime', 'Run Optimizer', /RSI \d/));
 await section('B-4', () => rowPlotCase('B-4', '#/slow-stoch-optimizer', 'Run Optimizer', /Slow Stoch/i));
-await section('B-6', () => rowPlotCase('B-6', '#/z-optimizer', 'Run Optimizer', /Z-?Score|zscore|Robust|Pct|Winsor|IQR|Frac|Detrend|Min-?Max/i));
+await section('B-6', () => rowPlotCase('B-6', '#/z-optimizer', 'Run Optimizer', /Z-?Score|zscore|Robust|Pct|Winsor|IQR|Frac|Detrend|Min-?Max/i, 'P/FFO LTM'));
 
 await section('B-5', async () => {
   await goto('#/ma-slope');
@@ -179,6 +193,7 @@ await section('B-5', async () => {
   const ma = titles.filter((t) => /^(SMA|EMA|HMA|WMA|DEMA|TEMA|KAMA|FRAMA|T3|ALMA|LSMA|SLSMA) \d/.test(t));
   check(/Applied [1-9]/.test(appliedNote('B-5')) && ma.length >= 1, 'B-5 Charts shows the deep-dive MA line', `${appliedNote('B-5').slice(0, 140)} | ${ma.join(', ')}`);
   check(/MA Slope|maslope/i.test(await bodyText()), 'B-5 MA Slope registry pane present');
+  await researchViewCheck('B-5', 'PLD', 'Price');
   const sigCount = await page.evaluate(() => { try { const raw = sessionStorage.getItem('reit-viz:chart-signals:PLD'); return raw ? (JSON.parse(raw).signals || []).length : 0; } catch { return 0; } });
   check(sigCount > 0, 'B-5 signal dates travelled with the config (chartBridge slot)', `${sigCount} signals`);
   check(errs.filter((e) => /\[B-5\]/.test(e)).length === 0, 'B-5 no page errors', errs.filter((e) => /\[B-5\]/.test(e)).slice(0, 2).join(' | '));
