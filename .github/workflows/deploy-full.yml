@@ -101,14 +101,22 @@ jobs:
             # files with the nightly global ADV job — tarring it made backups take
             # minutes (and dropped the SSH session), and it has zero restore value.
             mkdir -p "$VDIR/backups"
-            tar -czf "$VDIR/backups/reit-viz-$TS.tar.gz" \
-              --exclude='./backups' --exclude='data/yahoo-cache' dist scripts package.json package-lock.json data.db* data 2>/dev/null || \
-            tar -czf "$VDIR/backups/reit-viz-$TS.tar.gz" --exclude='./backups' dist scripts package.json package-lock.json 2>/dev/null || true
-            echo "Backed up to $VDIR/backups/reit-viz-$TS.tar.gz"
+            if tar -czf "$VDIR/backups/reit-viz-$TS.tar.gz" \
+              --exclude='./backups' --exclude='data/yahoo-cache' dist scripts package.json package-lock.json data.db* data 2>/dev/null; then
+              echo "Backed up to $VDIR/backups/reit-viz-$TS.tar.gz ($(du -h "$VDIR/backups/reit-viz-$TS.tar.gz" | cut -f1), code + data)"
+            else
+              # Code-only fallback: the data is NOT in this backup — say so loudly
+              # (it used to print the same "Backed up" line as a full backup).
+              tar -czf "$VDIR/backups/reit-viz-$TS-codeonly.tar.gz" --exclude='./backups' dist scripts package.json package-lock.json 2>/dev/null || true
+              rm -f "$VDIR/backups/reit-viz-$TS.tar.gz"
+              echo "::warning::Full backup (with data) FAILED — only a code backup was made: $VDIR/backups/reit-viz-$TS-codeonly.tar.gz"
+            fi
             # Retention: keep only the newest 5 backups — unbounded backups
             # filled the disk to 100% (2026-07-21), which made nginx truncate
             # large proxied responses (blank pages).
-            ls -t "$VDIR/backups/"*.tar.gz 2>/dev/null | tail -n +6 | xargs -r rm -f
+            # Code-only fallbacks don't count toward the 5 (they'd push out real data backups).
+            ls -t "$VDIR/backups/"*.tar.gz 2>/dev/null | grep -v -- '-codeonly' | tail -n +6 | xargs -r rm -f
+            ls -t "$VDIR/backups/"*-codeonly.tar.gz 2>/dev/null | tail -n +3 | xargs -r rm -f
             # 2) Swap in the new dist (replace server bundle + client assets; data/ and data.db untouched).
             rm -rf "$VDIR/dist.new" && mkdir -p "$VDIR/dist.new"
             tar -xzf /tmp/reit-viz-full.tar.gz -C "$VDIR/dist.new"
