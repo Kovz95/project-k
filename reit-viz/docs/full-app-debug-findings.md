@@ -30,7 +30,7 @@ headless Chrome and held Charts / Universe / Scatter "unsettled").
 | F-2 | S3 | Re-Rate + Residence | Two columns both headed "Rich%" (current and pro-forma). | **Fixed** — "PF Rich%" / "Rich% @ind" |
 | F-3 | S3 | Regime, Correlation, Premium/Discount, Attribution | Negative zero shown ("-0.00", "Residual -0.00%"). | **Fixed** 15af373 — `lib/noNegativeZero.ts` (app-wide, only rewrites a negative-zero result) |
 | F-4 | S3 | Weekly Ranks, Pair Rank | Opening the page re-POSTs the just-loaded prefs (echo write; hydration-gated, same data, no loss). | **Fixed** 15af373 — serverPrefs skips a POST identical to the server's value |
-| F-5 | S2 | Pair Ratios | Downloads all 73 full ticker records (`/api/ticker/*`, 3–6 s each) on load; 26 s. | Phase 3.4 (batch-series) |
+| F-5 | S2 | Pair Ratios | Downloads all 73 full ticker records (`/api/ticker/*`, 3–6 s each) on load; 26 s. | **Fixed** e61fca2 — one /api/batch-series request; 0 ticker downloads, 26 s → 2.3 s warm |
 | F-6 | S2 | Ranking | 26 s warm load: sparklines downloaded every ticker's full record (74 × ~0.8 MB). | **Fixed** 32ea448 — `getMetricTrailingForTickers` (one batch request); 0 ticker downloads, 26.7 s → 10 s (batch then prewarmed) |
 | F-7 | S2 | Scatter | `/api/scatter` 8.6 s; `POST /api/liquidity/adv` fired twice. | **Fixed** (F-14 cache) — 9.5 s → 1.4 s; the two ADV posts are the 90d + 30d windows (legit) |
 | F-8 | S3 | Sigma Snapshot | `/api/dates` requested 6× on load. | Phase 3.7 |
@@ -115,3 +115,14 @@ dates and stay aligned when panned (safe). Heatmap min-Z works (87 → 35 rows).
 | # | Sev | Where | Finding | Status |
 |---|---|---|---|---|
 | F-27 | S3 | Heatmap | 6M / 1Y / 3Y / 5Y / custom lookback only affects "vs History" and the pair matrix — clickable but inert under "vs Peers". | **Fixed** 32ea448 — disabled + tooltip there |
+
+## Phase 3.4 — Pairs (Compare, Pair Ratios, Pair Screener, Pair Rank) — 2026-10-07
+
+Control sweep: 0 errors on all 4 pages. Compare opens with no legs (band / EG mode buttons have nothing to redraw;
+exercised with legs by verify-pairs-* — 85 checks pass). Compare's bar-index chart sync is safe: every MiniChart
+is padded to one shared axis (null warm-up bars). Pair Screener Run returns rows. Pair Ratios EXR/WY recomputed:
+ratio 7.240, log-z 3.41 = table.
+
+| # | Sev | Where | Finding | Status |
+|---|---|---|---|---|
+| F-28 | S3 | Pair Ratios | "Z-Score" is the z of ln(ratio) but Mean / Std beside it are the plain ratio's — (7.240 − 5.918) / 0.357 = 3.70 ≠ the shown 3.41, unexplained. | **Fixed** — column "Z (log)" + tooltips, CSV headers say which |

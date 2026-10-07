@@ -46,7 +46,7 @@ import { useFreshnessAxis, staleSince } from "@/lib/freshness";
 const RATIO_FILTER_COLUMNS: FilterColumn<RatioPair>[] = [
   { key: "pair", type: "text", label: "Pair", get: (p) => `${p.tickerA}/${p.tickerB}` },
   { key: "ratio", type: "num", label: "Ratio", get: (p) => p.currentRatio },
-  { key: "zscore", type: "num", label: "Z-Score", get: (p) => p.zScore },
+  { key: "zscore", type: "num", label: "Z (log)", get: (p) => p.zScore },
   { key: "mean", type: "num", label: "Mean", get: (p) => p.mean },
   { key: "std", type: "num", label: "Std", get: (p) => p.std },
   { key: "chg30", type: "num", label: "30d Chg", get: (p) => p.pctChange30d },
@@ -902,7 +902,7 @@ export default function PairRatios() {
   }, []);
 
   const handleExportCsv = useCallback(() => {
-    const header = "Pair,Current Ratio,Z-Score,Mean,Std Dev,30d Chg%,90d Chg%";
+    const header = "Pair,Current Ratio,Z-Score (log ratio),Mean (ratio),Std Dev (ratio),30d Chg%,90d Chg%";
     const rows = cf.apply(filteredPairs).map(
       (p) =>
         `${p.tickerA}/${p.tickerB},${p.currentRatio.toFixed(4)},${p.zScore.toFixed(3)},${p.mean.toFixed(4)},${p.std.toFixed(4)},${p.pctChange30d.toFixed(2)},${p.pctChange90d.toFixed(2)}`
@@ -1324,9 +1324,9 @@ export default function PairRatios() {
                   <tr>
                     <th className="text-left px-3 py-2 font-semibold text-muted-foreground w-[140px]"><SortHeader label="Pair (A/B)" columnKey="pair" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={searchFilteredPairs} />} /></th>
                     <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[90px]"><SortHeader label="Ratio" columnKey="ratio" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="ratio" rows={searchFilteredPairs} />} /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[70px]"><SortHeader label="Z-Score" columnKey="zscore" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="zscore" rows={searchFilteredPairs} />} /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[60px]"><SortHeader label="Mean" columnKey="mean" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="mean" rows={searchFilteredPairs} />} /></th>
-                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[60px]"><SortHeader label="Std" columnKey="std" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="std" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[70px]" title="Z of ln(ratio) over the lookback: (ln ratio − mean of ln ratio) ÷ σ of ln ratio. Mean / Std columns are the plain ratio's, so they won't reproduce this Z exactly."><SortHeader label="Z (log)" columnKey="zscore" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="zscore" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[60px]" title="Mean of the ratio (A ÷ B) over the lookback"><SortHeader label="Mean" columnKey="mean" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="mean" rows={searchFilteredPairs} />} /></th>
+                    <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[60px]" title="Standard deviation of the ratio (A ÷ B) over the lookback"><SortHeader label="Std" columnKey="std" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="std" rows={searchFilteredPairs} />} /></th>
                     <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[65px]"><SortHeader label="30d Chg" columnKey="chg30" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="chg30" rows={searchFilteredPairs} />} /></th>
                     <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[65px]"><SortHeader label="90d Chg" columnKey="chg90" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="chg90" rows={searchFilteredPairs} />} /></th>
                     <th className="px-2 py-2 font-semibold text-muted-foreground w-[180px] min-w-[180px] max-w-[180px]">Ratio Z-Score Chart</th>
