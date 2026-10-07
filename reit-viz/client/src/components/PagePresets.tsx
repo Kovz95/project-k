@@ -111,6 +111,8 @@ export function PagePresets({
                 <button
                   className="opacity-0 group-hover:opacity-100 p-0.5 text-destructive"
                   onClick={() => remove(p.id)}
+                  title={`Delete preset "${p.name}"`}
+                  aria-label={`Delete preset "${p.name}"`}
                   data-testid={`${testIdPrefix}-delete-${p.name}`}
                 >
                   <X className="w-3 h-3" />

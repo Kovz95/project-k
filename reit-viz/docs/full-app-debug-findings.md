@@ -77,3 +77,18 @@ Baskets (management page) registers state; round-trip verified 2026-10-04, uncha
 | F-18 | S2 | Charts Pattern Recognition | "Main lines only" mode: badge counted only drawn patterns — "0 detected" above a most-relevant list of 5. | **Fixed** 6ef2e3a — "N detected · M drawn (main lines)" |
 | F-19 | S2 | every ticker / metric picker with the classification chip row (Pairs & Formula legs, Correlation, Compare …) | Opening the picker focused a chip, not the search box — typing a ticker + Enter did nothing. | **Fixed** 224b91a — PopoverContent focuses its cmdk search box on open |
 | F-20 | S1 | workspaces (test hygiene) | The suite run left 3 stray `__autosave__` rows (newest one would load on the next real visit): with no known autosave id AutoSaveManager CREATES a row, and store-blocking can miss. | **Fixed** fbf7ef4 — automated browsers (navigator.webdriver) never write the server autosave; stray rows 71–73 deleted, user's row 25 untouched |
+
+## Phase 3.1 — Core (Charts, Walls, Universe, Global Universe, Baskets, Earnings Calendar, Data) — 2026-10-07
+
+Control sweep (`verify-controls.mjs`, every visible control clicked, destructive / persisting ones skipped,
+store writes aborted — exclusions / baskets / workspaces diffed unchanged afterwards): 0 errors on all 7 pages.
+"Inert" results checked by hand: already-selected states (Today, raw transform, chart freq, workbook source),
+hover-only (readout), new-tab (wall Overview), thin overlays (Px line). Numbers spot-checked: Data ESS
+% off 52wk high −9.60% = 274.24 / 303.35 − 1, 1M −1.57% vs 2026-09-04, weekly 888 / monthly 205 rows.
+
+| # | Sev | Where | Finding | Status |
+|---|---|---|---|---|
+| F-21 | S1 | Charts (+ Macro, Regime, Rates Forward, P/D, Levels, PCA charts) | 10Y and Max showed only the last ~5 years: daily minBarSpacing 1 px/bar capped the window at ~chart-width bars. | **Fixed** 9985070 — 0.05 (as walls); verified 10Y → 2016-10, Max → 2009-10 |
+| F-22 | S2 | Chart Walls | "Universe" wall source used the unfiltered ticker list — excluded names (AVB, NSA, FRMI) on walls. | **Fixed** 9985070 — Coverage wall 76 → 74 names, overview has no excluded tiles |
+| F-23 | S3 | Universe / Global Universe | A failed exclusion save reverts silently (optimistic hide, then server re-read) — no error message. | Note |
+| F-10 | S3 | Charts sidebar, page presets | Hover-only eye / remove / delete-preset icons had no tooltip. | **Fixed** — titles + aria-labels |

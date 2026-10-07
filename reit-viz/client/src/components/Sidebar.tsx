@@ -1814,6 +1814,8 @@ export default function Sidebar({
                           <button
                             className="opacity-0 group-hover:opacity-100 p-0.5"
                             onClick={() => onToggleVisibility(s.id)}
+                            title={s.visible ? "Hide series" : "Show series"}
+                            aria-label={s.visible ? "Hide series" : "Show series"}
                           >
                             {s.visible ? (
                               <Eye className="w-3 h-3" />
@@ -1824,6 +1826,8 @@ export default function Sidebar({
                           <button
                             className="opacity-0 group-hover:opacity-100 p-0.5 text-destructive"
                             onClick={() => onRemoveSeries(s.id)}
+                            title="Remove series"
+                            aria-label="Remove series"
                           >
                             <X className="w-3 h-3" />
                           </button>
