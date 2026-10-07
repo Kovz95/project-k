@@ -202,9 +202,12 @@ async function fetchTickerRawBase(ticker: string): Promise<RawTicker | null> {
         return viewOf(cached);
       }
     } catch { /* fall through to network */ }
+    // API first (shared with dataService's loader — one download per ticker);
+    // the static file only exists in static builds — on prod it was a wasted
+    // request answered with the SPA page for every ticker.
     const data =
-      (await tryFetchJson(`/data/tickers/${enc}.json`)) ??
-      (await tryFetchJson(`/api/ticker/${enc}`));
+      (await import("@/lib/tickerApiFetch").then(({ fetchTickerApiJson }) => fetchTickerApiJson(ticker)).catch(() => null)) ??
+      (await tryFetchJson(`/data/tickers/${enc}.json`));
     let result: CompactRaw | null = null;
     if (data && typeof data === "object") {
       const c = compactRaw({

@@ -11,6 +11,7 @@
 // series so hit rates are absolute-return based, matching the optimizers'
 // default semantics.
 
+import { createSweepPool } from "@/lib/sweepPool";
 import { createYielder } from "@/lib/yieldMain";
 import { buildBacktestResult, type HorizonRow } from "@/components/EvaluatorPanel";
 import { evaluateForwardStats, type MtfHorizon } from "@/lib/mtfEngine";
@@ -352,7 +353,7 @@ function resampleBundle(b: SeriesBundle, mode: "weekly" | "monthly"): SeriesBund
 // Evaluation
 // ---------------------------------------------------------------------------
 
-async function evaluateBundle(bundle: SeriesBundle, settings: SweepSettings, yieldIfDue: () => Promise<void>): Promise<QualifiedSetup[]> {
+export async function evaluateBundle(bundle: SeriesBundle, settings: SweepSettings, yieldIfDue: () => Promise<void>): Promise<QualifiedSetup[]> {
   const families = new Set<SignalFamily>(settings.families);
   const ids = new Set(settings.enabledSignalIds);
   const signals = signalsForBundle(bundle, families, ids);
@@ -521,33 +522,40 @@ export async function runUniversalSweep(opts: {
   const yieldIfDue = createYielder(40);
   onProgress({ done, total: subjects.length });
 
+  // Detection runs on a Web Worker pool (it ran serially on the main thread:
+  // ~3.5 min for 74 names). Bundles are fetched here (shared caches), then each
+  // subject is evaluated on a worker; the pool falls back to the same kernel
+  // inline if a worker can't start. Rows stream in completion order.
+  const pool = createSweepPool(() =>
+    new Worker(new URL("../workers/universalSweep.worker.ts", import.meta.url), { type: "module" }));
   const queue = [...subjects];
-  while (queue.length > 0 && !cancelRef.current) {
-    const batch = queue.splice(0, BATCH);
-    const bundles = await Promise.all(
-      batch.map((s) =>
-        s.kind === "single"
-          ? buildSingleBundle(s.ticker, minBars, valMetrics)
-          : buildPairBundle(s.a, s.b, minBars),
-      ),
-    );
-
-    for (let i = 0; i < batch.length; i++) {
-      if (cancelRef.current) break;
-      const bundle0 = bundles[i];
-      const bundle = bundle0 && settings.barMode && settings.barMode !== "daily" ? resampleBundle(bundle0, settings.barMode) : bundle0;
-      if (bundle) {
-        const rows = await evaluateBundle(bundle, settings, yieldIfDue);
-        if (rows.length > 0) {
-          all.push(...rows);
-          onRows(rows);
-        }
+  const evalOne = async (s: (typeof subjects)[number]) => {
+    const bundle0 = s.kind === "single"
+      ? await buildSingleBundle(s.ticker, minBars, valMetrics)
+      : await buildPairBundle(s.a, s.b, minBars);
+    if (cancelRef.current) return;
+    const bundle = bundle0 && settings.barMode && settings.barMode !== "daily" ? resampleBundle(bundle0, settings.barMode) : bundle0;
+    if (bundle) {
+      const rows = (await pool.run<QualifiedSetup[]>(
+        { type: "run", payload: { bundle, settings } },
+        () => evaluateBundle(bundle, settings, yieldIfDue),
+      )) ?? [];
+      if (rows.length > 0 && !cancelRef.current) {
+        all.push(...rows);
+        onRows(rows);
       }
-      done++;
-      onProgress({ done, total: subjects.length, subject: subjectLabel(batch[i]) });
-      // Yield to the event loop so the UI stays responsive between subjects.
-      await new Promise((r) => setTimeout(r, 0));
     }
+    done++;
+    onProgress({ done, total: subjects.length, subject: subjectLabel(s) });
+  };
+  try {
+    await Promise.all(
+      Array.from({ length: Math.min(Math.max(pool.size, BATCH), queue.length) }, async () => {
+        while (queue.length > 0 && !cancelRef.current) await evalOne(queue.shift()!);
+      }),
+    );
+  } finally {
+    pool.terminate(); // only after the dispatch loop drained (see sweepPool)
   }
 
   return all;

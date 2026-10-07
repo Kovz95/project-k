@@ -858,12 +858,10 @@ async function getTickerRawBase(key: string): Promise<RawTickerData> {
 
       // Try API first (returns {dates, metrics} with decoded flat arrays)
       try {
-        const { API_BASE } = await import("@/lib/queryClient");
-        const resp = await fetch(`${API_BASE}/api/ticker/${key}`);
-        if (resp.ok) {
-          const apiData = await resp.json() as { dates: string[]; metrics: Record<string, (number | null)[]> };
-          compact = flatToCompact(apiData.metrics);
-        }
+        // Shared with tickerData's loader (lib/tickerApiFetch) — one download per ticker.
+        const { fetchTickerApiJson } = await import("@/lib/tickerApiFetch");
+        const apiData = await fetchTickerApiJson(key);
+        if (apiData) compact = flatToCompact(apiData.metrics);
       } catch (_) {
         // API not available, fall back to static file
       }
