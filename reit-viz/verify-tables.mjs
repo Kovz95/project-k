@@ -44,7 +44,10 @@ const HELPERS = `
     return ts.sort((a, b) => b.querySelectorAll("tbody tr").length - a.querySelectorAll("tbody tr").length)[0] || null;
   };
   window.__headers = (t) => { const rows = t.querySelectorAll("thead tr"); const last = rows[rows.length - 1]; return last ? [...last.children] : []; };
-  window.__col = (t, i, nHead) => [...t.querySelectorAll("tbody tr")].filter((r) => r.children.length === nHead).map((r) => r.children[i]?.textContent.trim() ?? "");
+  // Two-row headers with leading rowSpan columns (Regime, Re-Rate): the last
+  // header row has fewer cells than a body row — offset by the difference.
+  window.__bodyWidth = (t) => { const c = {}; for (const r of t.querySelectorAll("tbody tr")) c[r.children.length] = (c[r.children.length] || 0) + 1; return +Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0] || 0; };
+  window.__col = (t, i, nHead) => { const w = __bodyWidth(t); const off = w > nHead ? w - nHead : 0; return [...t.querySelectorAll("tbody tr")].filter((r) => r.children.length === w).map((r) => r.children[i + off]?.textContent.trim() ?? ""); };
 `;
 
 const results = [];
@@ -74,7 +77,7 @@ for (const route of PAGES) {
       const before = await page.evaluate((i, n) => __col(__mainTable(), i, n).join("|"), i, nHead);
       const clicked = await page.evaluate((i) => {
         const th = __headers(__mainTable())[i]; if (!th) return false;
-        const target = th.querySelector("button:not([data-testid^='colfilter']), [role=button], span") || th;
+        const target = th.querySelector("[data-testid^='sort-']") || [...th.querySelectorAll("button, [role=button]")].find((b) => !(b.getAttribute("data-testid") || "").startsWith("colfilter")) || th;
         target.dispatchEvent(new MouseEvent("click", { bubbles: true })); return true;
       }, i);
       if (!clicked) continue;
@@ -97,7 +100,7 @@ for (const route of PAGES) {
       }, i, nHead);
       const a = await judge();
       if (a.cells === before) continue; // header not sortable (or already in this order)
-      await page.evaluate((i) => { const th = __headers(__mainTable())[i]; const t = th.querySelector("button:not([data-testid^='colfilter']), [role=button], span") || th; t.dispatchEvent(new MouseEvent("click", { bubbles: true })); }, i);
+      await page.evaluate((i) => { const th = __headers(__mainTable())[i]; const t = th.querySelector("[data-testid^='sort-']") || [...th.querySelectorAll("button, [role=button]")].find((b) => !(b.getAttribute("data-testid") || "").startsWith("colfilter")) || th; t.dispatchEvent(new MouseEvent("click", { bubbles: true })); }, i);
       await sleep(500);
       const b = await judge();
       rec.sortable++;

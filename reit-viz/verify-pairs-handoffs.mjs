@@ -74,17 +74,22 @@ async function pickTicker(inputHandle, sym) {
 }
 async function pickerInput(testid) { const root = await page.$(sel(testid)); if (!root) return null; const tag = await root.evaluate((el) => el.tagName); return tag === 'INPUT' ? root : (await root.$('input')) ?? root; }
 async function radixSelect(triggerTid, optionText) {
+  // Close any popover left open (a cmdk leg picker's items are role="option" too).
+  if (await page.$('[cmdk-input]')) { await page.keyboard.press('Escape'); await settle(300); }
   await click(triggerTid); await settle(500);
   let opt = await page.$$(`xpath/.//*[@role="option" and normalize-space(.)="${optionText}"]`);
   if (!opt.length) opt = await page.$$(`xpath/.//*[@role="option" and contains(normalize-space(.),"${optionText}")]`);
-  if (!opt.length) { await page.keyboard.press('Escape'); return false; }
+  if (!opt.length) { log(`radixSelect ${optionText}: no option found`); await page.keyboard.press('Escape'); return false; }
   // Long lists: the option may sit outside the viewport (Radix's own viewport does not follow scrollIntoView
   // reliably in headless). Use Radix's keyboard path: typeahead jumps to the option, Enter selects it.
-  await page.keyboard.type(optionText, { delay: 40 }); await settle(300);
-  const active = await page.evaluate(() => { const a = document.activeElement; return a && a.getAttribute('role') === 'option' ? a.textContent.trim() : null; });
-  if (active && active.toUpperCase().startsWith(optionText.toUpperCase())) { await page.keyboard.press('Enter'); await settle(500); return true; }
+  // Typeahead only for plain-ASCII labels — "A−B" (U+2212 minus) can't be typed as a key.
+  if (/^[ -~]+$/.test(optionText)) {
+    await page.keyboard.type(optionText, { delay: 40 }); await settle(300);
+    const active = await page.evaluate(() => { const a = document.activeElement; return a && a.getAttribute('role') === 'option' ? a.textContent.trim() : null; });
+    if (active && active.toUpperCase().startsWith(optionText.toUpperCase())) { await page.keyboard.press('Enter'); await settle(500); return true; }
+  }
   await opt[0].evaluate((el) => el.scrollIntoView({ block: 'center' })); await settle(200);
-  const r = await opt[0].boundingBox(); if (!r || r.y < 0 || r.y > 990) { await page.keyboard.press('Escape'); return false; }
+  const r = await opt[0].boundingBox(); if (!r || r.y < 0 || r.y > 990) { log(`radixSelect ${optionText}: option box ${JSON.stringify(r)} (${opt.length} matches)`); await page.keyboard.press('Escape'); return false; }
   await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2); await settle(500); return true;
 }
 async function gotoRoute(route) {

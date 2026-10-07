@@ -317,7 +317,7 @@ if (await has('patterns-master-switch')) {
   const mainLinesNone = /·\s*0 drawn \(main lines\)/.test(countTxt);
   if (mainLinesNone) log(`C-6 note: main-lines mode, no recent key pattern to draw ("${countTxt}") — drawing checks skipped`);
   check(polys.length > 0 || mainLinesNone, 'C-6 pattern polylines are Line series with point markers', `${polys.length} polylines`);
-  check(polys.some((s) => s.lineStyle === 2) || count === 0, 'C-6 at least one dashed neckline drawn', polys.map((s) => s.lineStyle).join(','));
+  check(polys.some((s) => s.lineStyle === 2) || count === 0 || mainLinesNone, 'C-6 at least one dashed neckline drawn', polys.map((s) => s.lineStyle).join(','));
   const inkAfter = await totalInk();
   check(inkAfter > inkBefore || mainLinesNone, 'C-6 canvas ink increased (markers/labels)', `${inkBefore} → ${inkAfter}`);
   await ensureOn('patterns-mostrelevant-switch'); await settle(800);
