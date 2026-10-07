@@ -1037,9 +1037,11 @@ export async function getMetricSeriesForTickers(
   for (const t of tickers) {
     out[t] = {};
     for (const m of canon) {
-      if (batch && !derived(m)) {
+      // batch[t] absent = not a workbook ticker (off-universe / Yahoo symbol) —
+      // per-ticker getMetricSeries handles those.
+      if (batch && !derived(m) && batch[t]) {
         const mult = metricMultiplier(m);
-        const pairs = batch[t]?.[m] ?? [];
+        const pairs = batch[t][m] ?? [];
         out[t][m] = pairs.filter(([idx]) => idx < dates.length).map(([idx, v]) => ({ time: dates[idx], value: v * mult }));
       } else {
         out[t][m] = await getMetricSeries(t, m).catch(() => [] as TimeValue[]);

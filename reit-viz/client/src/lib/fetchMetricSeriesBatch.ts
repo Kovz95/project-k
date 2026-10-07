@@ -11,11 +11,12 @@
  * 2. **Batch mode** — `fetchMetricSeriesBatch(tickers[], metricKeys[], options?)`
  *    Fetches every (ticker, metricKey) pair and returns a flat array of rows.
  *
- * Both modes use Promise.all for concurrency and return the same row shape.
+ * Both modes load through getMetricSeriesForTickers (one /api/batch-series call
+ * for workbook tickers) and return the same row shape.
  * Name/sector/subindustry metadata comes from getTickers().
  */
 
-import { getTickers, getMetricSeries } from "@/lib/dataService";
+import { getTickers, getMetricSeriesForTickers } from "@/lib/dataService";
 
 export interface MetricSeriesBatchResult {
   ticker: string;
@@ -57,26 +58,21 @@ export default async function fetchMetricSeriesBatch(
     const metricKey = tickersOrMetric;
     const minBars = typeof metricKeysOrMinBars === "number" ? metricKeysOrMinBars : 0;
 
-    const rows = await Promise.all(
-      tickersMeta.map(async (meta): Promise<MetricSeriesBatchResult | null> => {
-        try {
-          const series = await getMetricSeries(meta.ticker, metricKey);
-          if (series.length < minBars) return null;
-
-          return {
-            ticker: meta.ticker,
-            name: meta.name,
-            sector: meta.sector ?? "",
-            subindustry: meta.subindustry ?? "",
-            metricKey,
-            dates: series.map((p) => p.time),
-            values: series.map((p) => p.value),
-          };
-        } catch {
-          return null;
-        }
-      })
-    );
+    // One batch request for every ticker (was one full-record download each).
+    const all = await getMetricSeriesForTickers(tickersMeta.map((t) => t.ticker), [metricKey]);
+    const rows = tickersMeta.map((meta): MetricSeriesBatchResult | null => {
+      const series = all[meta.ticker]?.[metricKey] ?? [];
+      if (series.length < minBars) return null;
+      return {
+        ticker: meta.ticker,
+        name: meta.name,
+        sector: meta.sector ?? "",
+        subindustry: meta.subindustry ?? "",
+        metricKey,
+        dates: series.map((p) => p.time),
+        values: series.map((p) => p.value),
+      };
+    });
 
     return rows.filter((r): r is MetricSeriesBatchResult => r !== null);
   }
@@ -92,25 +88,20 @@ export default async function fetchMetricSeriesBatch(
     }
   }
 
-  const rows = await Promise.all(
-    pairs.map(async ({ ticker, metricKey }): Promise<MetricSeriesBatchResult | null> => {
-      try {
-        const meta = metaByTicker.get(ticker);
-        const series = await getMetricSeries(ticker, metricKey);
-        return {
-          ticker,
-          name: meta?.name ?? ticker,
-          sector: meta?.sector ?? "",
-          subindustry: meta?.subindustry ?? "",
-          metricKey,
-          dates: series.map((p) => p.time),
-          values: series.map((p) => p.value),
-        };
-      } catch {
-        return null;
-      }
-    })
-  );
+  const all = await getMetricSeriesForTickers([...new Set(pairs.map((p) => p.ticker))], metricKeys);
+  const rows = pairs.map(({ ticker, metricKey }): MetricSeriesBatchResult | null => {
+    const meta = metaByTicker.get(ticker);
+    const series = all[ticker]?.[metricKey] ?? [];
+    return {
+      ticker,
+      name: meta?.name ?? ticker,
+      sector: meta?.sector ?? "",
+      subindustry: meta?.subindustry ?? "",
+      metricKey,
+      dates: series.map((p) => p.time),
+      values: series.map((p) => p.value),
+    };
+  });
 
   return rows.filter((r): r is MetricSeriesBatchResult => r !== null);
 }
