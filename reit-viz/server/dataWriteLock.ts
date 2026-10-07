@@ -14,6 +14,11 @@
 // writers run one at a time.
 
 export const yieldToLoop = () => new Promise<void>((r) => setImmediate(r));
+// Listeners told when a write finishes (e.g. the scan-cache prewarm).
+const writtenListeners: Array<(label: string) => void> = [];
+export function onDataWritten(cb: (label: string) => void): void {
+  writtenListeners.push(cb);
+}
 
 let readers = 0;
 let writing = false;
@@ -69,6 +74,7 @@ export async function beginDataWrite(label: string): Promise<() => void> {
     writing = false;
     console.log(`[data-write] ${label}: done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     notify();
+    for (const cb of writtenListeners) setImmediate(() => { try { cb(label); } catch { /* listener error */ } });
   };
 }
 

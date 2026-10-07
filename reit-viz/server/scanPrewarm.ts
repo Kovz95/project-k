@@ -1,0 +1,128 @@
+// Background prewarm of the full-universe scan caches.
+//
+// The batch endpoints (Heatmap, Div Spread, Ranking, Performance …) parse every
+// ticker file on their first call after the data changes — ~8 s per pass on
+// prod, ~20 s when two run at once. Results are cached until the next upload,
+// so only that first visit is slow. This module remembers the scan requests the
+// app actually makes (path + body/query, the 20 most recent within 14 days,
+// persisted in data/audit/ — NOT top-level data/, whose mtimes are part of the
+// cache signature) and replays them in the background after a server start and
+// after each data write, so the first visit after an upload is already warm.
+// Replays are ordinary HTTP requests to this server, so they take the same data
+// read lock and fill the same cache as a user request.
+import fs from "fs";
+import path from "path";
+
+interface Entry {
+  method: "GET" | "POST";
+  path: string;
+  body?: unknown;
+  query?: string;
+  /** Last date index when recorded: a body dateIdx equal to it means "latest". */
+  lastIdx: number | null;
+  usedAt: number;
+}
+
+const MAX_ENTRIES = 20;
+const MAX_AGE_MS = 14 * 24 * 3600 * 1000;
+const PREWARM_HEADER = "x-prewarm";
+
+let file = "";
+let entries = new Map<string, Entry>();
+let persistTimer: NodeJS.Timeout | null = null;
+let warmTimer: NodeJS.Timeout | null = null;
+let running = false;
+let lastWarmSig = "";
+
+export function initScanPrewarm(dataDir: string): void {
+  file = path.join(dataDir, "audit", "scan-warm.json");
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (Array.isArray(raw)) for (const e of raw as Entry[]) if (e?.path) entries.set(keyOf(e), e);
+  } catch { /* first run */ }
+}
+
+function keyOf(e: Pick<Entry, "method" | "path" | "body" | "query">): string {
+  return `${e.method} ${e.path} ${e.query ?? ""} ${JSON.stringify(e.body ?? null)}`;
+}
+
+function persistSoon(): void {
+  if (persistTimer || !file) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify([...entries.values()], null, 1));
+    } catch (e: any) {
+      console.warn(`[prewarm] could not save ${file}: ${e.message}`);
+    }
+  }, 5000);
+}
+
+/** Express middleware for the scan routes: remember the request (not replays). */
+export function recordScanRequests(paths: string[], lastIdx: () => number | null) {
+  const set = new Set(paths);
+  return (req: any, _res: any, next: () => void) => {
+    if (set.has(req.path) && !req.headers[PREWARM_HEADER] && (req.method === "GET" || req.method === "POST")) {
+      const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
+      const e: Entry = {
+        method: req.method,
+        path: req.path,
+        body: req.method === "POST" ? req.body ?? null : undefined,
+        query: qs || undefined,
+        lastIdx: lastIdx(),
+        usedAt: Date.now(),
+      };
+      entries.delete(keyOf(e));
+      entries.set(keyOf(e), e);
+      while (entries.size > MAX_ENTRIES) entries.delete(entries.keys().next().value!);
+      persistSoon();
+    }
+    next();
+  };
+}
+
+/** Replay the remembered scans in the background after `delayMs` (debounced). */
+export function schedulePrewarm(reason: string, delayMs: number, opts: { port: number; signature: () => string; lastIdx: () => number | null }): void {
+  if (warmTimer) clearTimeout(warmTimer);
+  warmTimer = setTimeout(() => { warmTimer = null; void runPrewarm(reason, opts); }, delayMs);
+}
+
+async function runPrewarm(reason: string, opts: { port: number; signature: () => string; lastIdx: () => number | null }): Promise<void> {
+  if (running) { schedulePrewarm(reason, 30_000, opts); return; }
+  const sig = opts.signature();
+  if (sig === lastWarmSig) return; // data unchanged since the last warm-up
+  running = true;
+  const t0 = Date.now();
+  const now = Date.now();
+  const list = [...entries.values()].filter((e) => now - e.usedAt <= MAX_AGE_MS).sort((a, b) => b.usedAt - a.usedAt);
+  const latest = opts.lastIdx();
+  let ok = 0;
+  try {
+    for (const e of list) {
+      let body = e.body;
+      // A request for "the latest date" was recorded with that day's index;
+      // replay it against today's latest index (what the page will ask for).
+      if (body && typeof body === "object" && latest != null && e.lastIdx != null && (body as any).dateIdx === e.lastIdx) {
+        body = { ...(body as object), dateIdx: latest };
+      }
+      try {
+        const t = Date.now();
+        const resp = await fetch(`http://127.0.0.1:${opts.port}${e.path}${e.query ?? ""}`, {
+          method: e.method,
+          headers: { "content-type": "application/json", [PREWARM_HEADER]: "1" },
+          body: e.method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+        });
+        await resp.arrayBuffer();
+        if (resp.ok) ok++;
+        console.log(`[prewarm] ${e.method} ${e.path} → ${resp.status} in ${((Date.now() - t) / 1000).toFixed(1)}s`);
+      } catch (err: any) {
+        console.warn(`[prewarm] ${e.path} failed: ${err.message}`);
+      }
+    }
+    lastWarmSig = sig;
+    if (list.length) console.log(`[prewarm] ${reason}: warmed ${ok}/${list.length} scans in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  } finally {
+    running = false;
+  }
+}

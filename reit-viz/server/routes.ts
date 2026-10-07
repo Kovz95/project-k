@@ -1,3 +1,4 @@
+import { initScanPrewarm, recordScanRequests, schedulePrewarm } from "./scanPrewarm";
 import type { Express, Request, Response } from "express";
 import type { Server } from "http";
 import express from "express";
@@ -22,7 +23,7 @@ import { engleGranger } from "./cointegration";
 import { parseRelMultOpts, parseMaStateOpts, relMultipleZ, maSlopeState } from "./pairsScreenExtras";
 import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
-import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, withDataWrite } from "./dataWriteLock";
+import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, withDataWrite, onDataWritten } from "./dataWriteLock";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 
@@ -181,6 +182,28 @@ async function swapInParsedDataset(parsedDir: string, dataDir: string): Promise<
 const DATA_READ_ROUTE = /^\/api\/(ticker|tickers|dates|events|batch-[a-z-]+|performance|metric|ohlcv|pairs|pairs-screen|peer-relative|correlation|scatter|scatter-backtest|rv-verdict-batch|cohort-backtest|formula|basket|liquidity|workbook)(\/|$)/;
 
 export async function registerRoutes(server: Server, app: Express) {
+  // Remember the full-universe scan requests the app makes and replay them in
+  // the background after a restart / data write (server/scanPrewarm.ts).
+  initScanPrewarm(DATA_DIR);
+  const lastDateIdx = () => { try { const n = getDates().length; return n ? n - 1 : null; } catch { return null; } };
+  app.use(recordScanRequests([
+    "/api/batch-metrics", "/api/batch-trailing", "/api/batch-trailing-multi", "/api/batch-series",
+    "/api/batch-revision-momentum", "/api/batch-performance", "/api/performance",
+    "/api/performance/monthly-seasonality", "/api/performance/event-returns", "/api/performance/seasonal-patterns",
+    "/api/series-audit",
+  ], lastDateIdx));
+  {
+    const prewarmOpts = {
+      port: parseInt(process.env.PORT || "5000", 10),
+      lastIdx: lastDateIdx,
+      signature: () => {
+        const tickerDir = path.join(DATA_DIR, "tickers");
+        try { return tickerDataSignature(tickerDir, fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json"))); } catch { return "none"; }
+      },
+    };
+    schedulePrewarm("server start", 90_000, prewarmOpts);
+    onDataWritten((label) => schedulePrewarm(`after ${label}`, 30_000, prewarmOpts));
+  }
   app.use(async (req, res, next) => {
     if (!DATA_READ_ROUTE.test(req.path)) return next();
     if (isDataWriteActive()) console.log(`[data-write] ${req.method} ${req.path} waiting for the write to finish`);
