@@ -25,6 +25,15 @@ import {
 } from "@/lib/workspaceIO";
 import { loadWalls } from "@/lib/walls";
 
+const AUTOMATED_NO_AUTOSAVE: boolean = (() => {
+  try {
+    return typeof navigator !== "undefined" && navigator.webdriver === true &&
+      localStorage.getItem("reit-viz:allow-automated-autosave") !== "1";
+  } catch {
+    return false;
+  }
+})();
+
 const isDeployed = API_BASE !== "";
 
 // Module-level flags survive HMR / component re-mounts within the same page session
@@ -159,6 +168,14 @@ export default function AutoSaveManager() {
         universeJson === lastUniverseRef.current &&
         fundSheets === lastFundRef.current
       ) return;
+
+      // Automated browsers (headless test suites: navigator.webdriver) never
+      // write the shared __autosave__ row. Their store-blocking can miss the
+      // boot lookup, and with no known autosave id this path CREATES a new
+      // __autosave__ row — the newest such row is what the next real visit
+      // loads. Opt in deliberately with localStorage
+      // "reit-viz:allow-automated-autosave" = "1".
+      if (AUTOMATED_NO_AUTOSAVE) return;
 
       savingRef.current = true;
       try {

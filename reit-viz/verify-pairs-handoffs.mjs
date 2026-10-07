@@ -419,16 +419,17 @@ await section('H-7', async () => {
   if (!(await has('pf-mode-pair'))) { check(false, 'H-7 Pairs & Formula section reachable'); return; }
   await click('pf-mode-pair'); await settle(400);
   // cmdk leg pickers: open popover, type, click the [cmdk-item] by bounding box
+  // Pickers focus their own search box on open (popover.tsx) — type + Enter like a user.
+  // (Querying the first [cmdk-input] on the page hit another picker's box.)
   const pickLeg = async (tid, sym) => {
-    await click(tid); await settle(500);
-    const inp = await page.$('[cmdk-input]'); if (inp) { await inp.click(); await page.keyboard.type(sym, { delay: 20 }); await settle(500); }
-    const items = await page.$$('[cmdk-item]');
-    for (const it of items) { const t = (await it.evaluate((e) => e.innerText)).trim().toUpperCase(); if (t === sym || t.startsWith(sym + ' ') || t.startsWith(sym + '\n')) { const r = await it.boundingBox(); await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2); await settle(500); return true; } }
-    if (items.length) { const r = await items[0].boundingBox(); await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2); await settle(500); return true; }
-    await page.keyboard.press('Escape'); return false;
+    await click(tid); await settle(600);
+    await page.keyboard.type(sym, { delay: 30 }); await settle(600);
+    await page.keyboard.press('Enter'); await settle(700);
+    return (await page.$eval(sel(tid), (e) => e.textContent.trim())) === sym;
   };
   const okA = await pickLeg('pf-leg-a', A), okB = await pickLeg('pf-leg-b', B);
-  check(okA && okB, 'H-7 both legs picked in Pairs & Formula', `${okA}/${okB}`);
+  const legTxt = await page.evaluate(() => ['pf-leg-a', 'pf-leg-b'].map((t) => document.querySelector(`[data-testid="${t}"]`)?.textContent.trim()));
+  check(okA && okB && legTxt[0] === A && legTxt[1] === B, 'H-7 both legs picked in Pairs & Formula', `${okA}/${okB} → ${legTxt.join(' / ')}`);
   const before = (await allSeries()).length;
   const pickOut = async (label) => radixSelect('pf-output', label);
   check(await pickOut('A−B'), 'H-7 output = A−B (spread) selectable');
