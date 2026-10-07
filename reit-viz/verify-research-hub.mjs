@@ -18,7 +18,7 @@ const SCR = ['universal', 'scanner', 'stock', 'pair', 'pd', 'setups', 'pattern',
 const OPT = ['z', 'pairopt', 'momentum', 'rsi', 'combo', 'roc', 'macross', 'oscillators', 'range', 'harsi', 'slowstoch', 'dualma', 'tva', 'pca', 'levels', 'autotl'];
 const FAMILIES = ['ma', 'oscillators', 'statistical', 'pairs', 'geometry', 'fundamental', 'analogs', 'liquidity'];
 // From lib/researchRegistry: entries providing each verb.
-const SCREEN_N = 23, OPTIMIZE_N = 17, EVALUATE_N = 19;
+const SCREEN_N = 24, OPTIMIZE_N = 17, EVALUATE_N = 20; // +Attribution Screener (screen + evaluate)
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--ignore-certificate-errors'], acceptInsecureCerts: true });
 const page = await browser.newPage();

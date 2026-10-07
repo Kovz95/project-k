@@ -21,7 +21,7 @@ const ONLY = (process.env.ONLY || 'HUB,STOCK,UNI,SCAN,SETUPS,PD,RANKER').split('
 const SHOT = process.env.QOL_SHOT || '';
 const BASKET_ID = 'probe-scr-pages';
 const BASKET_NAME = 'Probe scr pages';
-const BASKET_TICKERS = ['UDR', 'AVB', 'EQR', 'ESS', 'MAA', 'CPT', 'PLD', 'REXR', 'EGP', 'FR', 'O', 'NNN', 'ADC', 'WELL', 'VTR'];
+const BASKET_TICKERS = ['UDR', 'IRT', 'INVH', 'ESS', 'MAA', 'CPT', 'PLD', 'REXR', 'EGP', 'FR', 'O', 'NNN', 'ADC', 'WELL', 'VTR'];
 
 let lastStep = 'boot';
 const step = (label) => { lastStep = label; console.log('[scr-pages]   · ' + label); };
@@ -162,7 +162,7 @@ async function apiJson(path, method = 'GET', body) {
   const r = await fetch(`${API}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   const t = await r.text(); try { return { status: r.status, json: JSON.parse(t) }; } catch { return { status: r.status, text: t.slice(0, 120) }; }
 }
-const SMALL_ID = 'probe-scr-pages-3', SMALL_NAME = 'Probe scr pages 3', SMALL_TICKERS = ['UDR', 'AVB', 'EQR'];
+const SMALL_ID = 'probe-scr-pages-3', SMALL_NAME = 'Probe scr pages 3', SMALL_TICKERS = ['UDR', 'IRT', 'INVH'];
 async function ensureBasket() {
   const r = await apiJson('/api/baskets', 'POST', { id: BASKET_ID, name: BASKET_NAME, tickers: BASKET_TICKERS, weights: {}, weighting: 'equal', createdAt: Date.now() }); log('basket upsert', r.status);
   const r2 = await apiJson('/api/baskets', 'POST', { id: SMALL_ID, name: SMALL_NAME, tickers: SMALL_TICKERS, weights: {}, weighting: 'equal', createdAt: Date.now() }); log('small basket upsert', r2.status);
@@ -286,7 +286,7 @@ try {
     check(await has('screener-paircombo'), 'SP-5 Pair Combo mode renders its leg picker (S16: no blank body)');
     check((await has('btn-run-pairs-screen')) && (await has('input-pairs-min-corr')), 'SP-5 Pair Combo shows the pairs controls');
     check(await has('input-ticker-unified'), 'SP-5 pair-combo add-leg picker present');
-    for (const t of ['UDR', 'AVB', 'EQR']) { await pickUnified(t, 0); await settle(400); }
+    for (const t of ['UDR', 'IRT', 'INVH']) { await pickUnified(t, 0); await settle(400); }
     const nLegs = await page.$$eval('[data-testid^="reit-viz:screener:paircombo-leg-"]:not([data-testid*="leg-remove-"])', (els) => els.length);
     check(nLegs === 3, 'SP-5 three legs added', `${nLegs}`);
     check(/3 pairs/.test(await text('screener-paircombo')), 'SP-5 3 legs → 3 pairs', (await text('screener-paircombo')).slice(0, 80));
@@ -295,7 +295,7 @@ try {
     const nCombo = await count('row-pair-');
     check(nCombo > 0 && nCombo <= 3, 'SP-5 Pair Combo run returns only the leg-set pairs', `${nCombo} rows · ${await text('text-pairs-count')}`);
     const ids = await page.$$eval('[data-testid^="row-pair-"]', (els) => els.map((e) => e.getAttribute('data-testid').replace('row-pair-', '')));
-    check(ids.every((id) => id.split('-').every((l) => ['UDR', 'AVB', 'EQR'].includes(l))), 'SP-5 combo rows are drawn from the leg set', ids.join(','));
+    check(ids.every((id) => id.split('-').every((l) => ['UDR', 'IRT', 'INVH'].includes(l))), 'SP-5 combo rows are drawn from the leg set', ids.join(','));
     check(errsSince(m5).length === 0, 'SP-5 no page errors', errsSince(m5).join(' || '));
   });
 

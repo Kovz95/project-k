@@ -18,7 +18,7 @@ const BASE = process.env.QOL_BASE || 'http://localhost:5199';
 const IS_DEV = /localhost|127\.0\.0\.1/.test(BASE);
 const API = process.env.QOL_API || BASE;
 const A = process.env.QOL_TICKER || 'UDR';
-const B = process.env.QOL_PAIR_B || 'AVB';
+const B = process.env.QOL_PAIR_B || 'IRT';
 const SHOT = process.env.QOL_SHOT || '';
 const BASKET_ID = 'verify-scr-handoffs';
 const ONLY = (process.env.ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -135,7 +135,7 @@ async function section(id, fn) {
   log(`${id} took ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 }
 // Throwaway basket (server write; deleted in the finally below).
-const BASKET_TICKERS = [A, B, 'EQR', 'ESS', 'CPT', 'MAA'];
+const BASKET_TICKERS = [A, B, 'INVH', 'ESS', 'CPT', 'MAA'];
 let basketMade = false;
 async function ensureBasket() {
   if (basketMade) return true;

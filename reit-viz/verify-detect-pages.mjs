@@ -14,7 +14,7 @@ const API = process.env.QOL_API || BASE; // /api is proxied by the verify server
 const ONLY = (process.env.ONLY || 'L,P,M').split(',').map((s) => s.trim().toUpperCase());
 const SHOT = process.env.QOL_SHOT || '';
 const BASKET_ID = 'probe-detect-pages';
-const BASKET_TICKERS = ['UDR', 'PLD', 'AVB', 'EQR'];
+const BASKET_TICKERS = ['UDR', 'PLD', 'ESS', 'MAA']; // live universe names (AVB / EQR are excluded, no data)
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--ignore-certificate-errors'], acceptInsecureCerts: true });
 const sel = (t) => `[data-testid="${t}"]`;

@@ -15,7 +15,7 @@ const BASE = process.env.QOL_BASE || 'http://localhost:5199';
 const IS_DEV = /localhost|127\.0\.0\.1/.test(BASE); // source-level proofs (dynamic /src imports) only exist on the Vite dev server
 const API = process.env.QOL_API || BASE;
 const A = process.env.QOL_TICKER || 'UDR';
-const B = process.env.QOL_PAIR_B || 'AVB';
+const B = process.env.QOL_PAIR_B || 'IRT';
 const SHOT = process.env.QOL_SHOT || '';
 const BASKET_ID = 'verify-pairs-h4';
 const ONLY = (process.env.ONLY || '').split(',').filter(Boolean);
@@ -315,7 +315,7 @@ await section('H-3e', async () => {
   await gotoRoute('/pair-rank');
   await page.waitForSelector(sel('prk-run'), { timeout: 30000 });
   // shrink the scope: add just a few names so the scan is quick
-  for (const t of [A, B, 'PLD', 'EQR']) { if (await has('prk-add-input')) { await typeEnter('prk-add-input', t); } }
+  for (const t of [A, B, 'PLD', 'INVH']) { if (await has('prk-add-input')) { await typeEnter('prk-add-input', t); } }
   await click('prk-run');
   const got = await tryWait(async () => (await page.$$('[data-testid^="prk-row-"]')).filter(Boolean).length > 0 && !(await has('prk-cancel')), 240000, 'pair-rank rows');
   check(got, 'H-3e Pair Rank run produced ranked rows');
@@ -337,17 +337,17 @@ await section('H-3e', async () => {
 
 // ═══ H-4 basket legs survive the pair-to-charts writer (P5) ═══
 await section('H-4', async () => {
-  const mk = await fetch(`${API}/api/baskets`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: BASKET_ID, name: BASKET_ID, tickers: [B, 'EQR', 'ESS'], createdAt: Date.now() }) }).then((r) => r.status).catch((e) => String(e));
+  const mk = await fetch(`${API}/api/baskets`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: BASKET_ID, name: BASKET_ID, tickers: [B, 'INVH', 'ESS'], createdAt: Date.now() }) }).then((r) => r.status).catch((e) => String(e));
   check(mk === 200, 'H-4 throwaway basket created', `status ${mk}`);
   // unit-level: the shared splitter used by MTF/MaSlope keeps BASKET:<id> legs intact
   const r = await page.evaluate(async (id) => {
     try {
       const mod = await import('/src/lib/pairSymbol.ts');
-      return { plain: mod.splitPairSymbol('UDR/AVB'), basket: mod.splitPairSymbol(`UDR/BASKET:${id}`), auto: mod.splitPairSymbol('WELL/BASKET:auto:subindustry:Health Care REITs'), bad: mod.splitPairSymbol('UDR'), anchor: mod.pairAnchor(`UDR/BASKET:${id}`) };
+      return { plain: mod.splitPairSymbol('UDR/IRT'), basket: mod.splitPairSymbol(`UDR/BASKET:${id}`), auto: mod.splitPairSymbol('WELL/BASKET:auto:subindustry:Health Care REITs'), bad: mod.splitPairSymbol('UDR'), anchor: mod.pairAnchor(`UDR/BASKET:${id}`) };
     } catch (e) { return { error: String(e) }; }
   }, BASKET_ID);
   if (!IS_DEV) log('SKIP: H-4/P5 splitPairSymbol keeps basket legs (colons + spaces) intact — source-level proof, dev server only'); else
-  check(!r.error && r.plain?.[1] === 'AVB' && r.basket?.[1] === `BASKET:${BASKET_ID}` && r.auto?.[1] === 'BASKET:auto:subindustry:Health Care REITs' && r.bad === null && r.anchor === 'UDR', 'H-4/P5 splitPairSymbol keeps basket legs (colons + spaces) intact', JSON.stringify(r).slice(0, 200));
+  check(!r.error && r.plain?.[1] === 'IRT' && r.basket?.[1] === `BASKET:${BASKET_ID}` && r.auto?.[1] === 'BASKET:auto:subindustry:Health Care REITs' && r.bad === null && r.anchor === 'UDR', 'H-4/P5 splitPairSymbol keeps basket legs (colons + spaces) intact', JSON.stringify(r).slice(0, 200));
   // the two writers import it (source-level proof through the dev server)
   const uses = await page.evaluate(async () => { const out = {}; for (const f of ['/src/pages/MTFSetups.tsx', '/src/pages/MaSlope.tsx', '/src/pages/eventlab/StudyFamily.tsx', '/src/components/ChartArea.tsx']) { try { const t = await (await fetch(f)).text(); out[f] = /splitPairSymbol|pairAnchor/.test(t); } catch { out[f] = 'fetch-failed'; } } return out; });
   if (!IS_DEV) log('SKIP: H-4/P5 MTF + MaSlope writers and ChartArea use the shared pair-symbol helper — source-level proof, dev server only'); else

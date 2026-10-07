@@ -60,13 +60,17 @@ export default function PatternsPanel({ paneId }: PatternsPanelProps) {
   const [settings, update] = usePatternSettings(paneId);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [detectedCount, setDetectedCount] = useState(0);
+  // Drawn < detected in Charts' "Main lines only" mode (only the key patterns are drawn).
+  const [drawnCount, setDrawnCount] = useState(0);
   const [relevant, setRelevant] = useState<RelevantPattern[]>([]);
 
   useEffect(() => {
     const handler = (event: Event) => {
       const e = event as CustomEvent;
       if (e.detail?.paneId === paneId) {
-        setDetectedCount(e.detail.patterns?.length ?? 0);
+        const drawn = e.detail.patterns?.length ?? 0;
+        setDrawnCount(drawn);
+        setDetectedCount(typeof e.detail.detected === "number" ? e.detail.detected : drawn);
       }
     };
     window.addEventListener("reit-viz:patterns-detected", handler);
@@ -125,7 +129,7 @@ export default function PatternsPanel({ paneId }: PatternsPanelProps) {
               className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground"
               data-testid="patterns-detected-count"
             >
-              {detectedCount} detected
+              {detectedCount} detected{drawnCount < detectedCount ? ` · ${drawnCount} drawn (main lines)` : ""}
             </span>
           )}
         </div>

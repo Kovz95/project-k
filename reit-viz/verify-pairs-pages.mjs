@@ -12,7 +12,7 @@ const BASE = process.env.QOL_BASE || 'http://localhost:5199';
 const ONLY = (process.env.ONLY || 'PAIRS,RATIOS,SCREENER,OPT,RANK,SENT').split(',').map((s) => s.trim().toUpperCase());
 const SHOT = process.env.QOL_SHOT || '';
 const LEG_A = process.env.QOL_LEG_A || 'UDR';
-const LEG_B = process.env.QOL_LEG_B || 'AVB';
+const LEG_B = process.env.QOL_LEG_B || 'IRT';
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--ignore-certificate-errors'], acceptInsecureCerts: true });
 const sel = (t) => `[data-testid="${t}"]`;
@@ -259,7 +259,7 @@ if (ONLY.includes('SCREENER')) {
   let legsOk = false;
   // pair-combo legs: the classification filter's manual-ticker input (testid manual-ticker-input, Enter adds)
   if (await has('manual-ticker-input')) {
-    for (const t of [LEG_A, LEG_B, 'EQR', 'ESS']) { await page.click(sel('manual-ticker-input')); await page.keyboard.type(t, { delay: 20 }); await page.keyboard.press('Enter'); await settle(400); }
+    for (const t of [LEG_A, LEG_B, 'INVH', 'ESS']) { await page.click(sel('manual-ticker-input')); await page.keyboard.type(t, { delay: 20 }); await page.keyboard.press('Enter'); await settle(400); }
     await settle(800);
     const body = await bodyText();
     const m = body.match(/(\d+)\s+legs\s*→/) || body.match(/(\d+)\s+tickers\s*·\s*(\d+)\s+pairs/);
@@ -320,7 +320,7 @@ if (ONLY.includes('RANK')) {
   await fresh('pair-rank');
   await page.waitForSelector(sel('prk-root'), { timeout: 30000 });
   const m12 = errs.length;
-  const legs = ['UDR', 'AVB', 'EQR', 'ESS', 'MAA', 'CPT'];
+  const legs = ['UDR', 'IRT', 'INVH', 'ESS', 'MAA', 'CPT'];
   for (const t of legs) { await page.click(sel('prk-add-input')); await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control'); await page.keyboard.type(t, { delay: 20 }); await page.keyboard.press('Enter'); await settle(300); }
   const scopeTxt = await text('prk-scope-count');
   note(`R-12 scope: "${scopeTxt.replace(/\s+/g, ' ').slice(0, 60)}"`);

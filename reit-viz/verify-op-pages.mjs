@@ -15,7 +15,7 @@ const ONLY = (process.env.ONLY || 'OSC,OPT,SIG').split(',').map((s) => s.trim().
 const SHOT = process.env.QOL_SHOT || '';
 const TICKER = process.env.QOL_TICKER || 'UDR';
 const BASKET_ID = 'probe-op-pages';
-const BASKET_TICKERS = ['UDR', 'PLD', 'AVB', 'EQR', 'ESS', 'MAA'];
+const BASKET_TICKERS = ['UDR', 'PLD', 'IRT', 'INVH', 'ESS', 'MAA'];
 
 // Watchdog: a hung driver call must not stall the whole suite silently.
 let lastStep = 'boot';
@@ -180,7 +180,7 @@ if (ONLY.includes('OSC')) {
   let pairOk = false;
   if (await has('optimizer-mode-pair')) {
     step('O-4 mode pair'); await click('optimizer-mode-pair'); await settle(500);
-    step('O-4 pick A'); await pickUnified('UDR', 0); step('O-4 pick B'); await pickUnified('AVB', 1);
+    step('O-4 pick A'); await pickUnified('UDR', 0); step('O-4 pick B'); await pickUnified('IRT', 1);
     const btn = (await has('osc-pair-chart-alt')) ? 'osc-pair-chart-alt' : (await has('osc-pair-chart')) ? 'osc-pair-chart' : null;
     if (btn) {
       step('O-4 click ' + btn); await click(btn);

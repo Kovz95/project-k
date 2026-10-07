@@ -2147,7 +2147,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
   const patternResults = useMemo(() => {
     const s = getPatternSettings(patternsKey);
-    const empty = { patterns: [] as ReturnType<typeof detectChartPatterns>, relevant: [] as any[], bars: patternBars };
+    const empty = { patterns: [] as ReturnType<typeof detectChartPatterns>, relevant: [] as any[], bars: patternBars, detected: 0 };
     if (!s.enabled) return empty;
     // Resample to the selected timeframe before detection. The downsampled bars
     // keep real daily dates (each bucket's last trading day), so pattern lines
@@ -2189,10 +2189,13 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         }))
       : [];
     // Main-lines mode: only the 2 key patterns (recent, best first) are drawn.
+    // `detected` keeps the full count so the panel badge doesn't read
+    // "0 detected" above a most-relevant list of patterns that were found.
+    const detected = patterns.length;
     if (keyLinesOnly) {
       patterns = selectKeyPatterns(patterns, detectionBars.map((b) => b.close), { lookbackBars: keyLb }).map((x) => x.pattern);
     }
-    return { patterns, relevant, bars: detectionBars };
+    return { patterns, relevant, bars: detectionBars, detected };
     // patternNonce forces re-read of localStorage settings.
   }, [patternBars, patternsKey, patternNonce, keyLinesOnly, keyLb]);
 
@@ -2227,7 +2230,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // Publish results to the PatternsPanel (badge count + most-relevant list).
   // Keyed by the SCOPED key so the panel (which uses the same scope) matches.
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent("reit-viz:patterns-detected", { detail: { paneId: patternsKey, patterns: patternResults.patterns } }));
+    window.dispatchEvent(new CustomEvent("reit-viz:patterns-detected", { detail: { paneId: patternsKey, patterns: patternResults.patterns, detected: patternResults.detected } }));
     window.dispatchEvent(new CustomEvent("reit-viz:patterns-most-relevant", { detail: { paneId: patternsKey, relevant: patternResults.relevant } }));
   }, [patternResults, patternsKey]);
 

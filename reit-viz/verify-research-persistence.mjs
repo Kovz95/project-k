@@ -17,7 +17,7 @@ const BASE = process.env.QOL_BASE || 'http://localhost:5199';
 const API = process.env.QOL_API || BASE;
 const ONLY = (process.env.ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
 const BASKET_ID = 'probe-research-persist';
-const BASKET_TICKERS = ['UDR', 'AVB', 'EQR'];
+const BASKET_TICKERS = ['UDR', 'IRT', 'INVH'];
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--ignore-certificate-errors'], acceptInsecureCerts: true });
 const page = await browser.newPage();
@@ -110,7 +110,7 @@ await section('PS-3', async () => {
   await clickText('Run'); await settle(2000);
   await waitUntil(async () => {
     const txt = await page.$eval(sel('setups-screener-page'), (el) => el.innerText);
-    return (await rowCount('[data-testid="setups-screener-page"]')) >= BASKET_TICKERS.length && !/running|pending/i.test(txt.split('\n').filter((l) => /^(UDR|AVB|EQR)\b/.test(l)).join(' ')) && (await noBusy());
+    return (await rowCount('[data-testid="setups-screener-page"]')) >= BASKET_TICKERS.length && !/running|pending/i.test(txt.split('\n').filter((l) => /^(UDR|IRT|INVH)\b/.test(l)).join(' ')) && (await noBusy());
   }, 300000, 'setups rows ok');
   await settle(800);
   const n0 = await rowCount('[data-testid="setups-screener-page"]');

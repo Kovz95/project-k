@@ -14,7 +14,7 @@ const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const BASE = process.env.QOL_BASE || 'http://localhost:5199';
 const API = process.env.QOL_API || BASE; // where /api/baskets lives (5199 proxies to 5001)
 const TICKER = process.env.QOL_TICKER || 'UDR';
-const PAIR_B = process.env.QOL_PAIR_B || 'AVB';
+const PAIR_B = process.env.QOL_PAIR_B || 'IRT';
 const SHOT = process.env.QOL_SHOT || '';
 const BASKET_ID = 'verify-detect-h7';
 
@@ -309,7 +309,7 @@ await section('H-6', async () => {
 
 // ═══ H-7 /pattern-screener row → Charts (D7) ═══
 await section('H-7', async () => {
-  const mk = await fetch(`${API}/api/baskets`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: BASKET_ID, name: BASKET_ID, tickers: [TICKER, 'AVB', 'EQR', 'ESS', 'PLD', 'FRT'], createdAt: Date.now() }) }).then((r) => r.status).catch((e) => String(e));
+  const mk = await fetch(`${API}/api/baskets`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: BASKET_ID, name: BASKET_ID, tickers: [TICKER, 'IRT', 'INVH', 'ESS', 'PLD', 'FRT'], createdAt: Date.now() }) }).then((r) => r.status).catch((e) => String(e));
   check(mk === 200, 'H-7 throwaway basket created', `status ${mk}`);
   await gotoRoute('/pattern-screener');
   // Universe scope narrowed by the classification search box (ps-clf-search).

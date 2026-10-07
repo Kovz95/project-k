@@ -207,7 +207,7 @@ await section('P-2', async () => {
 
 // ── seeded sections (a fresh profile has nothing to restore, so each one runs first) ──
 const BASKET_ID = 'probe-research-debug';
-const BASKET_TICKERS = ['UDR', 'AVB', 'EQR', 'ESS', 'MAA', 'CPT', 'PLD', 'O'];
+const BASKET_TICKERS = ['UDR', 'IRT', 'INVH', 'ESS', 'MAA', 'CPT', 'PLD', 'O'];
 const rowCount = (scope = '') => page.$$eval(`${scope} table tbody tr`.trim(), (els) => els.filter((e) => e.querySelectorAll('td').length >= 3).length);
 const tableRows = (testid) => page.$$eval(`[data-testid="${testid}"] tbody tr`, (els) => els.filter((e) => e.querySelectorAll('td').length >= 3).length);
 const noBusy = async () => !(await page.evaluate(() => [...document.querySelectorAll('button')].some((b) => /^(Cancel|Stop|Running|Scanning)/i.test(b.innerText.trim()) && !b.disabled)));
@@ -274,20 +274,20 @@ await section('B-8', async () => {
   const handles = await page.evaluateHandle(() => { const btn = document.querySelector('[data-testid="optimizer-mode-pair"]'); let c = btn; while (c && c.querySelectorAll('[data-testid="input-ticker-unified"]').length < 2) c = c.parentElement; return c ? [...c.querySelectorAll('[data-testid="input-ticker-unified"]')] : []; });
   const a = await handles.evaluateHandle((l) => l[0]); const b = await handles.evaluateHandle((l) => l[1]);
   check(legs.length >= 2, 'B-8 pair leg pickers found');
-  await typePick(a.asElement(), 'UDR'); await typePick(b.asElement(), 'AVB');
+  await typePick(a.asElement(), 'UDR'); await typePick(b.asElement(), 'IRT');
   await clickText('Run Optimizer').catch(async () => { await clickText('Run'); });
   await settle(2000);
-  await waitUntil(async () => (await has('plot-on-charts-row-UDR/AVB')) && (await noBusy()), 400000, 'pair row');
-  const st = await page.$eval(sel('plot-on-charts-row-UDR/AVB'), (el) => ({ dis: el.disabled, title: el.title }));
+  await waitUntil(async () => (await has('plot-on-charts-row-UDR/IRT')) && (await noBusy()), 400000, 'pair row');
+  const st = await page.$eval(sel('plot-on-charts-row-UDR/IRT'), (el) => ({ dis: el.disabled, title: el.title }));
   check(st.dis && st.title.length > 0, 'B-8 Plot disabled on a pair row, with a title', st.title);
   // MA Cross "Screen" filters the CURRENT result rows by firing (no universe run, no hand-off),
   // so on a pair row it is legitimate — it must just stay local: no slot, no navigation, no error.
-  if (await has('screen-config-row-UDR/AVB')) {
-    await page.evaluate(() => document.querySelector('[data-testid="screen-config-row-UDR/AVB"]').click()); await settle(800);
+  if (await has('screen-config-row-UDR/IRT')) {
+    await page.evaluate(() => document.querySelector('[data-testid="screen-config-row-UDR/IRT"]').click()); await settle(800);
     const s2 = await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('reit-viz:chart-indicators:')));
     check(s2.length === 0 && /#\/ma-crossover/.test(await hash()) && errsIn('B-8').length === 0, 'B-8 Screen on a pair row stays local (no hand-off, no navigation, no error)', s2.join(',') || 'none');
   }
-  await page.evaluate(() => document.querySelector('[data-testid="plot-on-charts-row-UDR/AVB"]').click()); await settle(800);
+  await page.evaluate(() => document.querySelector('[data-testid="plot-on-charts-row-UDR/IRT"]').click()); await settle(800);
   const slots = await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('reit-viz:chart-indicators:')));
   check(slots.length === 0 && /#\/ma-crossover/.test(await hash()), 'B-8 clicking the disabled Plot writes nothing and stays put', slots.join(',') || 'none');
 });
@@ -358,7 +358,7 @@ await section('P-4', async () => {
   check(rows > 5, 'P-4 deep dive restored', `${rows} rows`);
   check(await has('dd-send-to-charts') && await has('plot-on-charts-eval'), 'P-4 restored deep dive shows the selected-config detail (row 0 kept full)');
   // Stale guard: typing another ticker disables Send/Plot (they would pair the new ticker with PLD's events); restoring re-enables.
-  await setInput('dd-ticker-input', 'AVB'); await settle(400);
+  await setInput('dd-ticker-input', 'IRT'); await settle(400);
   const staleDis = await page.$eval(sel('dd-send-to-charts'), (el) => el.disabled && el.getAttribute('title')?.length > 0);
   await setInput('dd-ticker-input', 'PLD'); await settle(400);
   const freshDis = await page.$eval(sel('dd-send-to-charts'), (el) => el.disabled);

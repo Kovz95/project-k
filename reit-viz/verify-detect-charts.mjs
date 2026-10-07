@@ -313,10 +313,13 @@ if (await has('patterns-master-switch')) {
   fs = await firstSeries();
   const polys = lines(fs).filter((s) => s.pointMarkersVisible && /^#(26a69a|ef5350|3b82f6)$/i.test(s.color));
   check(count > 0, 'C-6 patterns detected count > 0 after rescan', `"${countTxt}"`);
-  check(polys.length > 0, 'C-6 pattern polylines are Line series with point markers', `${polys.length} polylines`);
+  // "Main lines only" mode draws just the recent key patterns — "N detected · 0 drawn (main lines)" is legit.
+  const mainLinesNone = /·\s*0 drawn \(main lines\)/.test(countTxt);
+  if (mainLinesNone) log(`C-6 note: main-lines mode, no recent key pattern to draw ("${countTxt}") — drawing checks skipped`);
+  check(polys.length > 0 || mainLinesNone, 'C-6 pattern polylines are Line series with point markers', `${polys.length} polylines`);
   check(polys.some((s) => s.lineStyle === 2) || count === 0, 'C-6 at least one dashed neckline drawn', polys.map((s) => s.lineStyle).join(','));
   const inkAfter = await totalInk();
-  check(inkAfter > inkBefore, 'C-6 canvas ink increased (markers/labels)', `${inkBefore} → ${inkAfter}`);
+  check(inkAfter > inkBefore || mainLinesNone, 'C-6 canvas ink increased (markers/labels)', `${inkBefore} → ${inkAfter}`);
   await ensureOn('patterns-mostrelevant-switch'); await settle(800);
   const mrItems = await page.$$eval('[data-testid^="patterns-mostrelevant-item-"]', (els) => els.map((e) => e.innerText.trim()));
   check(mrItems.length > 0 && mrItems.length <= 12, 'C-6 most-relevant list populated (≤ maxPatterns)', `${mrItems.length}: ${mrItems.slice(0, 3).join(' | ')}`);
