@@ -2,45 +2,43 @@
 // Generate the static global-universe.json the client serves at /data/global-universe.json
 // (globalUniverse.ts tries this static file first, then falls back to /api/global-universe).
 //
-// Source: scripts/GLOBAL-UNIVERSE.xlsx (FactSet Universal Screen export). The sheet's
-// real column headers live in the first data row, so we read raw and map by position.
-//
-// Usage: node scripts/build-global-universe.cjs
 
 const path = require("path");
 const fs = require("fs");
 const XLSX = require("xlsx");
 
-const SRC = path.join(__dirname, "GLOBAL-UNIVERSE.xlsx");
+// Source: the Bloomberg global-universe workbook (default scripts/GLOBAL-UNIVERSE-BBG.xlsx,
+// or pass a path). Its "Company Overview (BBG)" sheet holds BDP formulas per name:
+// price / market cap / sales / ADV / $ volume / P/E FY2 and BICS L1–L4 come from
+// there. Exchange + nation come from the static FactSet "Company Overview" sheet in
+// the same workbook (listing facts that don't go stale; Bloomberg's exchange codes —
+// "New York", "NASDAQ GS", "EN Paris" — don't match the names the app looks up).
+// Bloomberg #N/A → null (never a stale FactSet number). Refuses to write when most
+// rows have no Bloomberg values (workbook saved before the refresh finished) unless
+// --allow-partial.
+//
+// Usage: node scripts/build-global-universe.cjs [workbook.xlsx] [--allow-partial]
+
+const args = process.argv.slice(2);
+const ALLOW_PARTIAL = args.includes("--allow-partial");
+const SRC = path.resolve(args.find((a) => !a.startsWith("--")) || path.join(__dirname, "GLOBAL-UNIVERSE-BBG.xlsx"));
 const OUT = path.join(__dirname, "..", "client", "public", "data", "global-universe.json");
+const BBG_SHEET = "Company Overview (BBG)";
+const FDS_SHEET = "Company Overview";
+const MIN_COVERAGE = 0.95;
 
-// xlsx column key (after sheet_to_json) -> output field. Numeric fields are coerced.
-const COLS = {
-  "FactSet Universal Screen": { key: "ticker" },
-  __EMPTY: { key: "name" },
-  __EMPTY_1: { key: "fdsTicker" },
-  __EMPTY_3: { key: "exchange" },
-  __EMPTY_4: { key: "nation" },
-  __EMPTY_5: { key: "price", num: true },
-  __EMPTY_6: { key: "marketCapMM", num: true },
-  __EMPTY_7: { key: "salesMM", num: true },
-  __EMPTY_9: { key: "adv", num: true },
-  __EMPTY_10: { key: "dollarVolMM", num: true },
-  __EMPTY_11: { key: "economy" },
-  __EMPTY_12: { key: "sector" },
-  __EMPTY_13: { key: "subsector" },
-  __EMPTY_14: { key: "industryGroup" },
-  __EMPTY_15: { key: "industry" },
-  __EMPTY_16: { key: "subindustry" },
-  __EMPTY_18: { key: "peFy2", num: true },
-};
+// Column letters on the BBG sheet (header row 5, data from row 7).
+const BBG = { ticker: "A", name: "B", fdsTicker: "C", price: "G", marketCapMM: "H", salesMM: "I",
+  adv: "K", dollarVolMM: "L", peFy2: "T", bics1: "V", bics2: "W", bics3: "X", bics4: "Y" };
+// FactSet sheet: listing info by FDS ticker (col C).
+const FDS = { fdsTicker: "C", exchange: "E", nation: "F" };
 
-// Names that belong in the served universe but aren't in the FactSet export
-// (e.g. small/newer listings a workbook references). Appended after the xlsx
-// rows so a fresh FactSet re-export never drops them. Keyed for the geo/ADV
-// join by `fdsTicker` (see globalUniverse.ts). Financials left null — we only
-// carry the metadata needed for nation/exchange/classification, not fabricated
-// price/liquidity figures.
+// Names that belong in the served universe but aren't in the export (e.g. small/newer
+// listings a workbook references). Appended after the xlsx rows so a re-export never
+// drops them. Financials left null — only the metadata needed for nation/exchange/
+// classification, not fabricated price/liquidity figures. Classification is BICS,
+// matching the rest of the file (BICS L1 → economy+sector, L2 → subsector+industryGroup,
+// L3 → industry, L4 → subindustry, as the Bloomberg workbook parser maps it).
 const MANUAL_ADDITIONS = [
   {
     ticker: "LABS-GB",
@@ -53,38 +51,78 @@ const MANUAL_ADDITIONS = [
     salesMM: null,
     adv: null,
     dollarVolMM: null,
-    economy: "Finance",
+    economy: "Real Estate",
     sector: "Real Estate",
-    subsector: "Real Estate Investment Trusts (REITs)",
-    industryGroup: "Equity REITs",
-    industry: "Equity REITs",
-    subindustry: "Healthcare and Life Sciences Equity REITs",
+    subsector: "Real Estate",
+    industryGroup: "Real Estate",
+    industry: "REIT",
+    subindustry: "Health Care REIT", // as Bloomberg files ARE (lab REIT)
     peFy2: null,
   },
 ];
 
+const isNA = (v) => v == null || v === "" || (typeof v === "string" && v.trim().startsWith("#"));
 function toNum(v) {
-  if (v == null || v === "") return null;
+  if (isNA(v)) return null;
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   const n = parseFloat(String(v).replace(/,/g, ""));
   return Number.isFinite(n) ? n : null;
 }
+const toStr = (v) => (isNA(v) ? "" : String(v).trim());
 
-const wb = XLSX.readFile(SRC);
-const ws = wb.Sheets[wb.SheetNames[0]];
-const rows = XLSX.utils.sheet_to_json(ws, { defval: null });
+function sheetRows(wb, name) {
+  const ws = wb.Sheets[name];
+  if (!ws) throw new Error(`sheet "${name}" not found in ${SRC}`);
+  // header: "A" → objects keyed by column letter; rows from row 7 (index 6).
+  return XLSX.utils.sheet_to_json(ws, { header: "A", defval: null, raw: true, range: 6 });
+}
+
+const wb = XLSX.readFile(SRC, { cellFormula: false });
+const listing = new Map();
+for (const r of sheetRows(wb, FDS_SHEET)) {
+  const k = toStr(r[FDS.fdsTicker]).toUpperCase();
+  if (k) listing.set(k, { exchange: toStr(r[FDS.exchange]), nation: toStr(r[FDS.nation]) });
+}
 
 const records = [];
-for (const row of rows) {
-  const sym = row["FactSet Universal Screen"];
-  // Skip the header row ("Symbol") and any blank/labelless rows.
-  if (!sym || sym === "Symbol" || typeof sym !== "string") continue;
-  const rec = {};
-  for (const [col, def] of Object.entries(COLS)) {
-    const raw = row[col];
-    rec[def.key] = def.num ? toNum(raw) : raw == null ? "" : raw;
-  }
-  records.push(rec);
+let withBbg = 0;
+for (const r of sheetRows(wb, BBG_SHEET)) {
+  const ticker = toStr(r[BBG.ticker]);
+  if (!ticker || ticker === "Symbol") continue;
+  const fdsTicker = toStr(r[BBG.fdsTicker]);
+  const geo = listing.get(fdsTicker.toUpperCase()) || { exchange: "", nation: "" };
+  const l1 = toStr(r[BBG.bics1]), l2 = toStr(r[BBG.bics2]), l3 = toStr(r[BBG.bics3]), l4 = toStr(r[BBG.bics4]);
+  if (l1) withBbg++;
+  records.push({
+    ticker,
+    name: toStr(r[BBG.name]),
+    fdsTicker,
+    exchange: geo.exchange,
+    nation: geo.nation,
+    price: toNum(r[BBG.price]),
+    marketCapMM: toNum(r[BBG.marketCapMM]),
+    salesMM: toNum(r[BBG.salesMM]),
+    adv: toNum(r[BBG.adv]),
+    dollarVolMM: toNum(r[BBG.dollarVolMM]),
+    economy: l1,
+    sector: l1,
+    subsector: l2,
+    industryGroup: l2,
+    industry: l3,
+    subindustry: l4,
+    peFy2: toNum(r[BBG.peFy2]),
+  });
+}
+
+const coverage = records.length ? withBbg / records.length : 0;
+console.log(`${records.length} names; Bloomberg BICS filled for ${withBbg} (${(coverage * 100).toFixed(1)}%)`);
+if (coverage < MIN_COVERAGE && !ALLOW_PARTIAL) {
+  console.error(
+    `Refusing to write: only ${(coverage * 100).toFixed(1)}% of rows have Bloomberg values ` +
+      `(need ${MIN_COVERAGE * 100}%). Refresh the workbook in Excel (Bloomberg → Refresh Workbook), ` +
+      `wait until no cell shows "Requesting Data...", save, and re-run. --allow-partial overrides.`,
+  );
+  process.exit(1);
 }
 
 // Append manual additions, skipping any FactSet already provides (match on
@@ -105,7 +143,8 @@ const out = {
   schemaVersion: 1,
   builtAt: new Date().toISOString(),
   count: records.length,
-  sourceFile: "GLOBAL-UNIVERSE.xlsx",
+  sourceFile: path.basename(SRC),
+  source: "bloomberg",
   records,
 };
 
