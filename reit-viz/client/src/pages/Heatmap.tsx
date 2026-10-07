@@ -359,10 +359,12 @@ export default function Heatmap() {
 
   useWorkspaceTab("heatmap", serializeHeatmap, restoreHeatmap);
 
-  // Fetch current snapshot (raw latest values for all metrics)
+  // Fetch current snapshot (raw latest values for all metrics). It used to ask
+  // for 5-day AVERAGES (avgDays 5) with no label, so every Heatmap value
+  // disagreed with the rest of the app (PLD 1M chg −6.90% vs −6.19%).
   const { data: snapshot, isLoading: loadingSnapshot } = useQuery({
-    queryKey: ["heatmap-snapshot", ALL_METRICS],
-    queryFn: () => getMultiMetricForAllTickers(ALL_METRICS, undefined, 5),
+    queryKey: ["heatmap-snapshot-latest", ALL_METRICS],
+    queryFn: () => getMultiMetricForAllTickers(ALL_METRICS),
     staleTime: 5 * 60_000,
   });
 
