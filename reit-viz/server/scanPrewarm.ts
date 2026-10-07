@@ -33,6 +33,15 @@ let persistTimer: NodeJS.Timeout | null = null;
 let warmTimer: NodeJS.Timeout | null = null;
 let running = false;
 let lastWarmSig = "";
+let lastRun: { reason: string; at: string; ms: number; ok: number; total: number; items: { path: string; status: number; ms: number }[] } | null = null;
+
+/** For GET /api/prewarm-status: what is remembered and how the last warm-up went. */
+export function getPrewarmStatus() {
+  return {
+    remembered: [...entries.values()].map((e) => ({ method: e.method, path: e.path, usedAt: new Date(e.usedAt).toISOString() })),
+    pending: !!warmTimer, running, lastRun,
+  };
+}
 
 export function initScanPrewarm(dataDir: string): void {
   file = path.join(dataDir, "audit", "scan-warm.json");
@@ -98,6 +107,7 @@ async function runPrewarm(reason: string, opts: { port: number; signature: () =>
   const list = [...entries.values()].filter((e) => now - e.usedAt <= MAX_AGE_MS).sort((a, b) => b.usedAt - a.usedAt);
   const latest = opts.lastIdx();
   let ok = 0;
+  const items: { path: string; status: number; ms: number }[] = [];
   try {
     for (const e of list) {
       let body = e.body;
@@ -115,12 +125,14 @@ async function runPrewarm(reason: string, opts: { port: number; signature: () =>
         });
         await resp.arrayBuffer();
         if (resp.ok) ok++;
+        items.push({ path: e.path, status: resp.status, ms: Date.now() - t });
         console.log(`[prewarm] ${e.method} ${e.path} → ${resp.status} in ${((Date.now() - t) / 1000).toFixed(1)}s`);
       } catch (err: any) {
         console.warn(`[prewarm] ${e.path} failed: ${err.message}`);
       }
     }
     lastWarmSig = sig;
+    lastRun = { reason, at: new Date().toISOString(), ms: Date.now() - t0, ok, total: list.length, items };
     if (list.length) console.log(`[prewarm] ${reason}: warmed ${ok}/${list.length} scans in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
   } finally {
     running = false;

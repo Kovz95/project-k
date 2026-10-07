@@ -1,4 +1,4 @@
-import { initScanPrewarm, recordScanRequests, schedulePrewarm } from "./scanPrewarm";
+import { initScanPrewarm, recordScanRequests, schedulePrewarm, getPrewarmStatus } from "./scanPrewarm";
 import type { Express, Request, Response } from "express";
 import type { Server } from "http";
 import express from "express";
@@ -48,20 +48,24 @@ function getDates(): string[] {
 // request until any ticker file changes, and share one scan between identical
 // concurrent requests.
 
+const SCAN_SIG_FILES = [
+  "dates.json", "tickers.json", "events.json", "sources.json", "data.json",
+  "classification-overrides.json", "excluded-tickers.json", "fundamentals-meta.json", "caprate-meta.json",
+];
+
 function tickerDataSignature(tickerDir: string, files: string[]): string {
   let max = 0;
   for (const f of files) {
     try { const m = fs.statSync(path.join(tickerDir, f)).mtimeMs; if (m > max) max = m; } catch { /* vanished */ }
   }
-  // Top-level data files too (dates.json, tickers.json, events.json, overrides…).
+  // Top-level data files the scans read (dates, tickers, events, overrides…).
+  // Only these: background caches in data/ (earnings-calendar.json every 3 h,
+  // adv-cache.json, baskets.json …) used to change the signature and throw
+  // away every warm scan without any ticker data changing.
   let top = 0;
-  try {
-    for (const e of fs.readdirSync(DATA_DIR, { withFileTypes: true })) {
-      if (!e.isFile()) continue;
-      const m = fs.statSync(path.join(DATA_DIR, e.name)).mtimeMs;
-      if (m > top) top = m;
-    }
-  } catch { /* none */ }
+  for (const name of SCAN_SIG_FILES) {
+    try { const m = fs.statSync(path.join(DATA_DIR, name)).mtimeMs; if (m > top) top = m; } catch { /* absent */ }
+  }
   return `${files.length}:${max}:${top}`;
 }
 
@@ -202,6 +206,7 @@ export async function registerRoutes(server: Server, app: Express) {
       },
     };
     schedulePrewarm("server start", 90_000, prewarmOpts);
+    app.get("/api/prewarm-status", (_req, res) => res.json(getPrewarmStatus()));
     onDataWritten((label) => schedulePrewarm(`after ${label}`, 30_000, prewarmOpts));
   }
   app.use(async (req, res, next) => {
