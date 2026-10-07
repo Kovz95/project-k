@@ -144,7 +144,9 @@ for (const route of routes) {
       else rec.blocked.push(`${req.method()} ${u.replace(/^https?:\/\/[^/]+/, "")}`);
       return req.abort();
     }
-    starts.set(req, Date.now()); inflight++; lastActivity = Date.now();
+    // Settle tracks this site's requests only (web fonts etc. from other hosts
+    // can stay pending in headless Chrome and would hold every page open).
+    if (u.startsWith(BASE)) { starts.set(req, Date.now()); inflight++; lastActivity = Date.now(); }
     req.continue();
   });
   const done = (req) => { if (starts.has(req)) { inflight--; lastActivity = Date.now(); } };

@@ -683,7 +683,7 @@ export default function ValuationRerateResidence() {
       {indicatorMode ? (
         <>
           {Th({ col: "proForma", label: `@${indLabel}`, title: `Pro-forma value when ${indBasis === "price" ? "PRICE" : "the multiple"} reaches its ${indLabel}`, metricKey: m.key })}
-          {Th({ col: "pfRich", label: "Rich%", title: `Richness percentile at the ${indLabel} anchor`, metricKey: m.key })}
+          {Th({ col: "pfRich", label: "Rich% @ind", title: `Richness percentile at the ${indLabel} anchor`, metricKey: m.key })}
           {Th({ col: "seen", label: "→Mv", title: `Implied % ${indBasis === "price" ? "price " : ""}move to reach the ${indLabel}`, metricKey: m.key })}
         </>
       ) : criticalMode ? (
@@ -695,7 +695,7 @@ export default function ValuationRerateResidence() {
       ) : (
         <>
           {Th({ col: "proForma", label: `@${fmtMove(pctMove)}`, title: `Pro-forma value after a ${fmtMove(pctMove)} move (price move for valuation multiples)`, metricKey: m.key })}
-          {Th({ col: "pfRich", label: "Rich%", title: "Pro-forma richness percentile (ATH = never been this rich)", metricKey: m.key })}
+          {Th({ col: "pfRich", label: "PF Rich%", title: "Pro-forma richness percentile (ATH = never been this rich)", metricKey: m.key })}
           {Th({ col: "seen", label: "Seen%", title: "% of history at least as rich as the pro-forma level (low = rare)", metricKey: m.key })}
         </>
       )}
