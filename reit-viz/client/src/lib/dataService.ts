@@ -691,10 +691,17 @@ export async function getTickers(): Promise<TickerMeta[]> {
   return tickersInFlight;
 }
 
+let datesInFlight: Promise<string[]> | null = null;
 export async function getDates(): Promise<string[]> {
   if (datesCache) return datesCache;
-  datesCache = await fetchWithApiFallback<string[]>("/api/dates", "dates.json");
-  return datesCache;
+  // Share one request between concurrent callers (Sigma Snapshot fired 30
+  // /api/dates requests on load — every caller before the first resolved).
+  if (!datesInFlight) {
+    datesInFlight = fetchWithApiFallback<string[]>("/api/dates", "dates.json")
+      .then((d) => { datesCache = d; return d; })
+      .finally(() => { datesInFlight = null; });
+  }
+  return datesInFlight;
 }
 
 /** Alias for getDates() — the global trading-date axis (bundle's `js` helper).
