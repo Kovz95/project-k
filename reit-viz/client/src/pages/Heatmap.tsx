@@ -1073,14 +1073,20 @@ export default function Heatmap() {
 
         <div className="mx-1 w-px h-4 bg-border" />
 
-        {/* Lookback presets + custom input */}
-        <div className="flex items-center gap-0.5">
+        {/* Lookback presets + custom input — the window only feeds the "vs History"
+            reference and the pair matrix; with "vs Peers" on the metrics view it does
+            nothing, so it's greyed out (clickable buttons that changed nothing). */}
+        <div
+          className={`flex items-center gap-0.5 ${reference === "peers" && viewMode === "metrics" ? "opacity-40" : ""}`}
+          title={reference === "peers" && viewMode === "metrics" ? "Lookback applies to the \"vs History\" reference and the pair matrix — not to vs Peers" : undefined}
+        >
           {LOOKBACK_PRESETS.map(p => (
             <Button
               key={p.days}
               variant={trailingDays === p.days ? "default" : "outline"}
               size="sm"
               className="h-6 px-2 text-[10px]"
+              disabled={reference === "peers" && viewMode === "metrics"}
               onClick={() => setTrailingDays(p.days)}
             >
               {p.label}
@@ -1096,6 +1102,7 @@ export default function Heatmap() {
               className="h-6 w-[60px] text-[10px] px-1.5"
               min={5}
               max={5000}
+              disabled={reference === "peers" && viewMode === "metrics"}
             />
             {customDaysInput && (
               <Button variant="outline" size="sm" className="h-6 px-1.5 text-[10px]" onClick={applyCustomDays}>

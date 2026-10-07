@@ -3,7 +3,7 @@ import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getMultiMetricForAllTickers, getMetricTrailing, formatMetricDisplay, formatMetricValue, metricDecimals, getRevisionMomentumAll, getCustomFundamentalMetrics, getTickersCacheSync, getTickers, getMetricSeries } from "@/lib/dataService";
+import { getMultiMetricForAllTickers, getMetricTrailing, getMetricTrailingForTickers, formatMetricDisplay, formatMetricValue, metricDecimals, getRevisionMomentumAll, getCustomFundamentalMetrics, getTickersCacheSync, getTickers, getMetricSeries } from "@/lib/dataService";
 import { ratioSeries, unorderedPairs } from "@/lib/pairValuation";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import {
@@ -856,20 +856,12 @@ export default function Ranking() {
       const map: Record<string, Record<string, number[]>> = {};
       // Only fetch for tickers that have data
       const tickers = rawRows.filter(r => Object.values(r.values).some(v => v !== null)).map(r => r.ticker);
+      // One batch request per metric (not every ticker's full history).
       for (const metric of metrics) {
-        const batchSize = 15;
-        for (let b = 0; b < tickers.length; b += batchSize) {
-          const batch = tickers.slice(b, b + batchSize);
-          const results = await Promise.all(
-            batch.map(async (ticker) => {
-              const vals = await getMetricTrailing(ticker, metric, sparklineLookback);
-              return { ticker, vals };
-            })
-          );
-          for (const r of results) {
-            if (!map[r.ticker]) map[r.ticker] = {};
-            map[r.ticker][metric] = r.vals;
-          }
+        const byTicker = await getMetricTrailingForTickers(tickers, metric, sparklineLookback);
+        for (const [ticker, vals] of Object.entries(byTicker)) {
+          if (!map[ticker]) map[ticker] = {};
+          map[ticker][metric] = vals;
         }
       }
       return map;

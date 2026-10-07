@@ -2048,6 +2048,40 @@ export async function getMetricTrailing(
   return lastN.map(([, val]: [number, number]) => val * mult);
 }
 
+/** Trailing values of one metric for many tickers (e.g. table sparklines) —
+ *  ONE /api/batch-trailing request for stored metrics instead of each
+ *  ticker's full record (Ranking downloaded all ~74 full histories, ~60 MB,
+ *  for its sparklines). Derived metrics the batch can't build (SI Δ,
+ *  guidance @issue, (Default) pseudo-metrics, price ÷ estimate for tickers
+ *  without the stored multiple) fall back to per-ticker getMetricTrailing.
+ *  The batch leaves out stale series (shared freshness rule) → no sparkline. */
+export async function getMetricTrailingForTickers(
+  tickers: string[],
+  metric: string,
+  trailingDays: number = 250,
+): Promise<Record<string, number[]>> {
+  metric = canonicalMetric(metric);
+  const out: Record<string, number[]> = {};
+  const perTicker = async (list: string[]) => {
+    for (let b = 0; b < list.length; b += 15) {
+      const res = await Promise.all(list.slice(b, b + 15).map(async (t) => [t, await getMetricTrailing(t, metric, trailingDays).catch(() => [] as number[])] as const));
+      for (const [t, v] of res) out[t] = v;
+    }
+  };
+  if (isDefaultMetricName(metric) || SI_DELTA_DEFS[metric] || GUIDANCE_ISSUE_DEFS[metric]) { await perTicker(tickers); return out; }
+  const rows = await getMetricTrailingAllTickers(metric, trailingDays);
+  const byTicker = new Map(rows.map((r) => [r.ticker, r.values]));
+  const missing: string[] = [];
+  for (const t of tickers) {
+    const v = byTicker.get(t);
+    if (v && v.length) out[t] = v;
+    else if (COMPUTED_RATIO_METRICS[metric]) missing.push(t); // price ÷ estimate where the multiple isn't stored
+    else out[t] = [];
+  }
+  if (missing.length) await perTicker(missing);
+  return out;
+}
+
 /** Get full trailing time series for a metric for ALL tickers (for valuation overview stats) */
 export async function getMetricTrailingAllTickers(
   metric: string,
