@@ -31,8 +31,8 @@ headless Chrome and held Charts / Universe / Scatter "unsettled").
 | F-3 | S3 | Regime, Correlation, Premium/Discount, Attribution | Negative zero shown ("-0.00", "Residual -0.00%"). | **Fixed** 15af373 — `lib/noNegativeZero.ts` (app-wide, only rewrites a negative-zero result) |
 | F-4 | S3 | Weekly Ranks, Pair Rank | Opening the page re-POSTs the just-loaded prefs (echo write; hydration-gated, same data, no loss). | **Fixed** 15af373 — serverPrefs skips a POST identical to the server's value |
 | F-5 | S2 | Pair Ratios | Downloads all 73 full ticker records (`/api/ticker/*`, 3–6 s each) on load; 26 s. | Phase 3.4 (batch-series) |
-| F-6 | S2 | Ranking | 26 s warm load. | Phase 3.3 (profile) |
-| F-7 | S2 | Scatter | `/api/scatter` 8.6 s; `POST /api/liquidity/adv` fired twice. | Phase 3.3 |
+| F-6 | S2 | Ranking | 26 s warm load: sparklines downloaded every ticker's full record (74 × ~0.8 MB). | **Fixed** 32ea448 — `getMetricTrailingForTickers` (one batch request); 0 ticker downloads, 26.7 s → 10 s (batch then prewarmed) |
+| F-7 | S2 | Scatter | `/api/scatter` 8.6 s; `POST /api/liquidity/adv` fired twice. | **Fixed** (F-14 cache) — 9.5 s → 1.4 s; the two ADV posts are the 90d + 30d windows (legit) |
 | F-8 | S3 | Sigma Snapshot | `/api/dates` requested 6× on load. | Phase 3.7 |
 | F-9 | S1 | Earnings Calendar (+ Global Universe "Next Earn") | 28 names listed twice: the refresh carried every cached row the new FMP fetch lacked forward, so a rescheduled print kept its OLD date too. AVB / NSA / FRMI (excluded) shown. | **Fixed** Phase 1 (carry-forward only today/yesterday + symbol absent; cache v2 forces refetch; calendar honours workbook exclusions) |
 | F-10 | S3 | Scatter, Charts, Pattern Screener, Factor Backtest, Relative Strength, P/D Screener, Ratings | Icon-only buttons without a label/tooltip (1–4 per page). | Phase 3 per page |
@@ -104,5 +104,14 @@ residual 0.00%; P/D AMT rel return 342% vs peer median 312% = +29.8pp.
 | # | Sev | Where | Finding | Status |
 |---|---|---|---|---|
 | F-24 | S1 | Premium / Discount, Charts P/D subplots | Charts synced by bar index while their series start on different dates — panels years apart; Rel Return chart stopped ~2025 and read −10.82 vs the header's +29.8pp. | **Fixed** 269a227 — `syncChartsByTime` (date window); verified chart ends at 29.77 |
-| F-25 | S2 | Attribution (+ Attribution Screener) EPS basis | Bloomberg P/E (adjusted EPS) × the is_eps series don't multiply to price: O 1Y residual −1.97% (FY2), −16.1% (LTM), −20.8% (LTM 5Y). FFO / AFFO bases are exact. | **Decision for user** — build the EPS-basis multiple as price ÷ EPS inside Attribution only? |
+| F-25 | S2 | Attribution (+ Attribution Screener) EPS basis | Bloomberg P/E (adjusted EPS) × the is_eps series don't multiply to price: O 1Y residual −1.97% (FY2), −16.1% (LTM), −20.8% (LTM 5Y). FFO / AFFO bases are exact. | **Fixed** 3de8493 (user: yes) — EPS-basis multiple derived close ÷ EPS inside Attribution only; residual 0.00% on FY1 / FY2 / LTM, 1Y and 5Y |
 | F-26 | — | many pages | Other bar-index chart syncs (Attribution, Macro, Pairs, Correlation, Walls, Charts): safe where charts share a date axis (Charts / Walls spacer) — check the rest in their groups. | Phase 3.3–3.5 |
+
+## Phase 3.3 — Cross-section (Ranking, Weekly Ranks, Heatmap, Scatter, Correlation, PCA, Ridge Ranker, Factor Backtest, Relative Strength) — 2026-10-07
+
+Control sweep: 0 errors on all 9 pages. Correlation's bar-index pane sync checked on prod — all three panes share
+dates and stay aligned when panned (safe). Heatmap min-Z works (87 → 35 rows).
+
+| # | Sev | Where | Finding | Status |
+|---|---|---|---|---|
+| F-27 | S3 | Heatmap | 6M / 1Y / 3Y / 5Y / custom lookback only affects "vs History" and the pair matrix — clickable but inert under "vs Peers". | **Fixed** 32ea448 — disabled + tooltip there |
