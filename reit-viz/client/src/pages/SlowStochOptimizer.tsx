@@ -24,6 +24,7 @@ import { TARGET_RETURN_OPTIONS } from "@/lib/optimizerConstants";
 import { filterByDateRange, resampleWeekly, createDateRange, defaultInputSelection, isBasketTicker } from "@/lib/optimizerInputSeries";
 import { getTickers, getDates, getTickerRaw, refreshTickerData } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { withPriceVariant, priceVariantOf, type PriceVariant } from "@/lib/priceVariant";
 import type { TickerMeta } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -159,10 +160,11 @@ async function fetchTickerSeries(
   ticker: string,
   frequency: string,
   globalDates: string[],
-  dateRange: any
+  dateRange: any,
+  variant: PriceVariant | null = null
 ): Promise<SeriesData | null> {
   try {
-    const raw = await fetchTickerOHLCV(ticker);
+    const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), variant);
     const filtered = filterByDateRange(raw, dateRange ?? null);
     const n = filtered.adjCloses.length;
     const adjFactor = filtered.closes.map((c: number, i: number) => {
@@ -499,7 +501,7 @@ export default function SlowStochOptimizer() {
             globalIndices: ohlc.priceDates.map((d: string) => dmap.get(d) ?? -1),
           };
         } else if (frequency.endsWith("_on_daily") && mode !== "pair" && mode !== "pairCombo") {
-          const daily = await fetchTickerSeries(item.ticker, "daily", globalDates, dateRange);
+          const daily = await fetchTickerSeries(item.ticker, "daily", globalDates, dateRange, priceVariantOf(inputSelection));
           if (!daily) return;
           // weeklyDownsamplePrices, NOT weeklyDownsample: (values, dates) ->
           // { prices, weekIndex }. The OHLCV downsampler returned a different
@@ -535,7 +537,7 @@ export default function SlowStochOptimizer() {
         } else if (mode === "pairCombo") {
           series = await fetchPairSeries(item.pairA ?? "", item.pairB ?? "", globalDates, dateRange);
         } else {
-          series = await fetchTickerSeries(item.ticker, freqKey, globalDates, dateRange);
+          series = await fetchTickerSeries(item.ticker, freqKey, globalDates, dateRange, priceVariantOf(inputSelection));
         }
         if (!series || cancelRef.current) return;
 
@@ -601,7 +603,7 @@ export default function SlowStochOptimizer() {
     if (screen) setScreenFiring(new Map(firingMap));
     setRunningConfig(null);
     setRunning(false);
-  }, [mode, frequency, selectedTicker, pairTickerA, pairTickerB, filteredTickers, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, dateRange, basketTickers, basketMode, baskets, pairComboPicker.pairs, classFilter.filteredTickers, combosCount]);
+  }, [inputSelection, mode, frequency, selectedTicker, pairTickerA, pairTickerB, filteredTickers, signalKind, gridSize, returnMode, targetReturn, bandMin, bandMax, minHold, dateRange, basketTickers, basketMode, baskets, pairComboPicker.pairs, classFilter.filteredTickers, combosCount]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   // ── Research → Charts / Screen hand-offs ──
@@ -615,13 +617,14 @@ export default function SlowStochOptimizer() {
   const plotRowOnCharts = useCallback((tr: TickerStochResult, cfg: StochConfigResult) => {
     if (!canPlotTicker(tr.ticker)) return;
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: tr.ticker,
       label: `Slow Stoch ${cfg.configLabel} · ${SIGNAL_KIND_LABELS[cfg.kind]}`,
       source: "research:slowstoch",
       indicators: [stochIndicator(cfg.params)],
       signals: screenFiring.get(tr.ticker)?.signals,
     });
-  }, [stochIndicator, screenFiring]);
+  }, [inputSelection, stochIndicator, screenFiring]);
 
   /** Copy a row's best config into the Evaluate inputs and re-run the sweep on the current scope with that ONE config. */
   const screenConfig = useCallback((cfg: StochConfigResult) => {
@@ -653,13 +656,14 @@ export default function SlowStochOptimizer() {
       .filter((s) => typeof s.date === "string" && s.date)
       .map((s) => ({ date: s.date as string, direction: dir }));
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: evalPlotTicker,
       label: `Slow Stoch ${SIGNAL_KIND_LABELS[evalSignalKind]} (${evalKLength},${evalSmoothK},${evalSmoothD}) OB${evalOBThr}/OS${evalOSThr}`,
       source: "research:slowstoch",
       indicators: [stochIndicator({ kLength: evalKLength, smoothK: evalSmoothK, smoothD: evalSmoothD })],
       signals,
     });
-  }, [evalResult, evalPlotTicker, evalPlotStale, evalSide, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, stochIndicator]);
+  }, [inputSelection, evalResult, evalPlotTicker, evalPlotStale, evalSide, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, stochIndicator]);
 
   const handleCancel = () => { cancelRef.current = true; setRunning(false); setRunningConfig(null); };
 
@@ -693,10 +697,10 @@ export default function SlowStochOptimizer() {
             globalIndices: ohlc.priceDates.map((d: string) => dmap.get(d) ?? -1),
           };
         } else {
-          series = await fetchTickerSeries(basketTickers[0], freqKey, globalDates, dateRange);
+          series = await fetchTickerSeries(basketTickers[0], freqKey, globalDates, dateRange, priceVariantOf(inputSelection));
         }
       } else {
-        series = await fetchTickerSeries(evalTickerStr, freqKey, globalDates, dateRange);
+        series = await fetchTickerSeries(evalTickerStr, freqKey, globalDates, dateRange, priceVariantOf(inputSelection));
       }
       if (!series) { setEvaluating(false); return; }
 
@@ -726,7 +730,7 @@ export default function SlowStochOptimizer() {
         pairLegB: mode === "pair" ? pairTickerB : undefined,
       });
     } finally { setEvaluating(false); }
-  }, [mode, freqKey, selectedTicker, pairTickerA, pairTickerB, filteredTickers, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, evalSide, targetReturn, minHold, dateRange, basketTickers, basketMode, baskets]);
+  }, [inputSelection, mode, freqKey, selectedTicker, pairTickerA, pairTickerB, filteredTickers, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, evalSide, targetReturn, minHold, dateRange, basketTickers, basketMode, baskets]);
 
   // ── Eval label ──
   const evalLabel = useMemo(() => {

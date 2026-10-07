@@ -27,6 +27,7 @@ import { getTickers, getDates, getTickerRaw, refreshTickerData } from "@/lib/dat
 import { groupMetricsByCategory } from "@/lib/metricCategories";
 import { availableDefaultPseudoMetrics } from "@/lib/defaultEarningsMetric";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import type { TickerMeta } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -336,7 +337,7 @@ export default function MomentumOptimizer() {
       }
       if (globalIndices.length < 252) return null;
     } else {
-      const raw = await fetchTickerOHLCV(ticker);
+      const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
       if (!raw || (raw as any).adjCloses.length < 252) return null;
       const filtered = (filterByDateRange as any)(raw, dateRange);
       const dates = filtered.dates.slice(0, filtered.adjCloses.length);
@@ -579,7 +580,7 @@ export default function MomentumOptimizer() {
       }
       if (globalIndices.length < 252) return null;
     } else {
-      const raw = await fetchTickerOHLCV(ticker);
+      const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
       if (!raw || (raw as any).adjCloses.length < 252) return null;
       const filtered = (filterByDateRange as any)(raw, dateRange);
       const dates = filtered.dates.slice(0, filtered.adjCloses.length);
@@ -730,6 +731,7 @@ export default function MomentumOptimizer() {
     if (!best) return;
     const catLabel = SIGNAL_CATEGORY_META[best.bestCategory]?.label ?? best.bestCategory;
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: r.ticker,
       label: `Mom ${best.config.lookbackLabel} × Rev ${best.config.revisionLookback}d (${best.config.revisionMetric}) — ${catLabel}`,
       source: "research:momentum",
@@ -737,7 +739,7 @@ export default function MomentumOptimizer() {
       // The category conditions on BOTH legs: show the revision metric under price.
       extraSeries: best.config.revisionMetric ? [{ kind: "metric", metric: best.config.revisionMetric }] : undefined,
     });
-  }, [frequency]);
+  }, [inputSelection, frequency]);
 
   /** Copy the row's best config into Evaluate (percentile mode = the momentum leg of the category), switch tab, screen the scope. */
   const handleScreenRow = useCallback((r: MomentumTickerResult) => {
@@ -778,26 +780,28 @@ export default function MomentumOptimizer() {
     const label = momConfigLabel(currentEvalCfg);
     const dir = evalSide === "long" ? "up" : "down";
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: evalTicker,
       label,
       source: "research:momentum",
       ...momHandoff(signalMode, momentumLookback, frequency, evalRevMetric, evalRevLookback),
       signals: ((evalResult.signals ?? []) as any[]).filter((s) => s?.date).map((s) => ({ date: s.date, direction: dir, label })),
     });
-  }, [evalTicker, evalResult, evalPlotStale, momConfigLabel, currentEvalCfg, evalSide, signalMode, momentumLookback, frequency, evalRevMetric, evalRevLookback]);
+  }, [inputSelection, evalTicker, evalResult, evalPlotStale, momConfigLabel, currentEvalCfg, evalSide, signalMode, momentumLookback, frequency, evalRevMetric, evalRevLookback]);
 
   const handlePlotScreenRow = useCallback((row: ScreenRow) => {
     if (!screenMeta) return;
     const { cfg } = screenMeta;
     const dir = cfg.side === "long" ? "up" : "down";
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: row.ticker,
       label: screenMeta.label,
       source: "research:momentum",
       ...momHandoff(cfg.signalMode, cfg.lookback, screenMeta.frequency, cfg.revMetric, cfg.revLookback),
       signals: row.signals.map((s) => ({ date: s.date, direction: dir, label: screenMeta.label })),
     });
-  }, [screenMeta]);
+  }, [inputSelection, screenMeta]);
 
   const evalBarsSince = useMemo(() => {
     if (!evalResult?.lastSignalDate || !evalPriceContext?.dates) return null;
@@ -920,7 +924,7 @@ export default function MomentumOptimizer() {
               if (idx != null && idx >= 0) { globalIndices.push(idx); closes.push(wb.closes[i]); }
             }
           } else {
-            const raw = await fetchTickerOHLCV(entry.ticker);
+            const raw = withPriceVariant(await (fetchTickerOHLCV as any)(entry.ticker), priceVariantOf(inputSelection));
             if (!raw || (raw as any).adjCloses.length < 252) return;
             const filtered = (filterByDateRange as any)(raw, dateRange);
             const dates = filtered.dates.slice(0, filtered.adjCloses.length);

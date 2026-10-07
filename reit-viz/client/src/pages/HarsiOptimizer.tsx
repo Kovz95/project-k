@@ -22,6 +22,7 @@ import { TARGET_RETURN_OPTIONS } from "@/lib/optimizerConstants";
 import { filterByDateRange, createDateRange, defaultInputSelection, resampleWeekly } from "@/lib/optimizerInputSeries";
 import { getTickers, getDates, getTickerRaw, refreshTickerData } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import type { TickerMeta } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -879,7 +880,7 @@ export default function HarsiOptimizer() {
     globalIndices: number[];
   } | null> {
     try {
-      const raw = await fetchTickerOHLCV(ticker);
+      const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
       const filtered: any = (filterByDateRange as any)(raw, dr ?? null);
       const adjCloses: number[] = filtered.adjCloses;
       const closes: number[] = filtered.closes;
@@ -1261,7 +1262,7 @@ export default function HarsiOptimizer() {
     workerPoolRef.current = null;
     setWorkerProgress(null);
     setRunning(false);
-  }, [
+  }, [inputSelection, 
     runMode,
     frequency,
     selectedTicker,
@@ -1293,13 +1294,14 @@ export default function HarsiOptimizer() {
     const info = screenFiring.get(ticker);
     if (!cfg || !canPlotTicker(ticker) || !info || info.signals.length === 0) return;
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker,
       label: `HARSI ${cfg.configLabel} · ${SIGNAL_KIND_LABELS[cfg.kind] ?? cfg.kind}`,
       source: "research:harsi",
       indicators: [],
       signals: info.signals,
     });
-  }, [screenFiring]);
+  }, [inputSelection, screenFiring]);
 
   /** Copy a row's best config into the Evaluate inputs and re-run the sweep on the current scope with that ONE config. */
   const screenConfig = useCallback((cfg: HarsiConfig | undefined) => {
@@ -1336,13 +1338,14 @@ export default function HarsiOptimizer() {
       .map((s) => ({ date: s.date as string, direction: dir }));
     if (signals.length === 0) return;
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: evalPlotTicker,
       label: `HARSI ${SIGNAL_KIND_LABELS[evalSignalKind]} CL${evalCandleLen} RSI${evalRsiLen} OB${evalObThreshold}/OS${evalOsThreshold}`,
       source: "research:harsi",
       indicators: [],
       signals,
     });
-  }, [evalResult, evalPlotTicker, evalPlotStale, evalSide, evalSignalKind, evalCandleLen, evalRsiLen, evalObThreshold, evalOsThreshold]);
+  }, [inputSelection, evalResult, evalPlotTicker, evalPlotStale, evalSide, evalSignalKind, evalCandleLen, evalRsiLen, evalObThreshold, evalOsThreshold]);
 
   const handleCancel = () => {
     cancelRef.current = true;

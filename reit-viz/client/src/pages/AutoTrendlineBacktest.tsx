@@ -10,6 +10,7 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
 import { fetchWorkbookSeriesForTicker } from "@/lib/fetchWorkbookSeriesForTicker";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { computeAutoTrendlines } from "@/lib/computeAutoTrendlines";
 import { TRENDLINE_DIRECTION_MAP } from "@/lib/trendlineDirectionMap";
@@ -429,7 +430,7 @@ export default function AutoTrendlineBacktest() {
               highs = wbData.highs;
               lows = wbData.lows;
             } else {
-              const ohlcv = await fetchTickerOHLCV(row.ticker);
+              const ohlcv = withPriceVariant(await (fetchTickerOHLCV as any)(row.ticker), priceVariantOf(inputSelection));
               if (!ohlcv || !ohlcv.closes || ohlcv.closes.length < minBars) {
                 resultSkipped.push({
                   ticker: row.ticker,

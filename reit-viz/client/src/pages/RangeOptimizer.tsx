@@ -5,6 +5,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { getTickers } from "@/lib/dataService";
 import { getDates } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { usePersistedState } from "@/lib/persistedState";
 import { useBaskets } from "@/lib/basketContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -1925,6 +1926,7 @@ export default function RangeOptimizer() {
     }
     const label = `${side === "long" ? "Long" : "Short"} band: ${band.parts.map((p) => p.display).join(" & ")}`;
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: meta.ticker,
       label,
       source: "research:range",
@@ -1932,7 +1934,7 @@ export default function RangeOptimizer() {
       // Bands carry only their last hit date — that is the one dated entry we have.
       signals: band.lastDate ? [{ date: band.lastDate, direction: side === "long" ? "up" : "down", label: `${label} — last hit` }] : undefined,
     });
-  }, [runMeta]);
+  }, [runMeta, inputSelection]);
 
   // Worker
   const workerRef = useRef<Worker | null>(null);
@@ -2171,7 +2173,7 @@ export default function RangeOptimizer() {
       setErrorMsg("Select a ticker.");
       return;
     }
-    const raw = await fetchTickerOHLCV(selectedTicker);
+    const raw = withPriceVariant(await (fetchTickerOHLCV as any)(selectedTicker), priceVariantOf(inputSelection));
     if (!raw) throw new Error(`No Yahoo data for ${selectedTicker}.`);
 
     const n = raw.adjCloses.length;
@@ -2361,7 +2363,7 @@ export default function RangeOptimizer() {
 
     const processTicker = async (ticker: string) => {
       try {
-        const raw = await fetchTickerOHLCV(ticker);
+        const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
         if (!raw) return;
         const n = raw.adjCloses.length;
         const adjHighs = new Array(n);
@@ -2487,7 +2489,7 @@ export default function RangeOptimizer() {
 
     const processTicker = async (ticker: string) => {
       try {
-        const raw = await fetchTickerOHLCV(ticker);
+        const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
         if (!raw) return;
         const n = raw.adjCloses.length;
         const adjHighs = new Array(n);

@@ -1746,8 +1746,9 @@ export default function Dashboard() {
       }
       const ticker = req.ticker;
       const derived = req.series.kind === "derived" ? req.series : null;
-      // Pane series name; a derived series is computed from the close below.
-      const metric = req.series.kind === "metric" ? req.series.metric : derived ? derivedSeriesName(derived) : "close";
+      const variant = req.series.kind === "price" && req.series.variant && req.series.variant !== "close" ? req.series.variant : null;
+      // Pane series name; derived / price-variant series are computed below.
+      const metric = req.series.kind === "metric" ? req.series.metric : derived ? derivedSeriesName(derived) : variant ? handoffSeriesLabel(req.series) : "close";
       paneGeneration++;
       const myGeneration = paneGeneration;
       setIsLoadingView(true);
@@ -1765,7 +1766,14 @@ export default function Dashboard() {
           return m && m !== metric ? [m] : [];
         });
         const fetchOne = (m: string) => getMetricSeriesResolved(ticker, m, resolveBasket, basketCache).catch(() => [] as { time: string; value: number }[]);
-        let [data, ...extraData] = await Promise.all([fetchOne(derived ? "close" : metric), ...extraMetrics.map(fetchOne)]);
+        let [data, ...extraData] = await Promise.all([fetchOne(derived || variant ? "close" : metric), ...extraMetrics.map(fetchOne)]);
+        if (variant) {
+          // Same adjusted-OHLC variant the optimizers ran on (lib/priceVariant).
+          const [{ fetchTickerOHLCV }, { withPriceVariant }] = await Promise.all([import("@/lib/fetchTickerOHLCV"), import("@/lib/priceVariant")]);
+          const r = await fetchTickerOHLCV(ticker).catch(() => null);
+          const v = r ? withPriceVariant(r, variant) : null;
+          if (v) data = v.dates.flatMap((t, i) => (Number.isFinite(v.closes[i]) ? [{ time: t, value: v.closes[i] }] : []));
+        }
         if (derived) {
           const { applyIndicator } = await import("@/lib/maSweep");
           const vals = applyIndicator(data.map((d) => d.value), { kind: derived.of, period: derived.period });

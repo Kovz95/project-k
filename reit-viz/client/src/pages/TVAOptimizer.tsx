@@ -21,6 +21,7 @@ import {
 } from "@/lib/forwardReturns";
 import { createDateRange, filterByDateRange } from "@/lib/optimizerInputSeries";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { usePersistedState } from "@/lib/persistedState";
@@ -350,7 +351,7 @@ export default function TVAOptimizer() {
       if (runMode === "pair") {
         const ratio = await getYahooPairsRatio(pairTickerA, pairTickerB, globalDates);
         if (!ratio || ratio.indices.length < MIN_HISTORY_DAILY) { setEvaluating(false); return; }
-        const rawA = await (fetchTickerOHLCV as any)(pairTickerA);
+        const rawA = withPriceVariant(await (fetchTickerOHLCV as any)(pairTickerA), priceVariantOf(inputSelection));
         if (!rawA) { setEvaluating(false); return; }
         const filteredA = (filterByDateRange as any)(rawA, dateRange);
         const volMap = new Map<string, number>();
@@ -374,7 +375,7 @@ export default function TVAOptimizer() {
           for (let i = 0; i < globalDates.length; i++) idxMap.set(globalDates[i], i);
           globalIndices = dates.map((d: string) => idxMap.get(d) ?? -1);
         } else {
-          const raw = await (fetchTickerOHLCV as any)(basketTickers[0]);
+          const raw = withPriceVariant(await (fetchTickerOHLCV as any)(basketTickers[0]), priceVariantOf(inputSelection));
           if (!raw) { setEvaluating(false); return; }
           const filtered = (filterByDateRange as any)(raw, dateRange);
           if (filtered.adjCloses.length < MIN_HISTORY_DAILY) { setEvaluating(false); return; }
@@ -395,7 +396,7 @@ export default function TVAOptimizer() {
       } else {
         const ticker = runMode === "single" ? selectedTicker : (filteredAllTickers[0]?.ticker ?? "");
         if (!ticker) { setEvalNote("Pick a ticker first."); setEvaluating(false); return; }
-        const raw = await (fetchTickerOHLCV as any)(ticker);
+        const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
         if (!raw) { setEvalNote(`No price history for ${ticker}.`); setEvaluating(false); return; }
         const filtered = (filterByDateRange as any)(raw, dateRange);
         if (filtered.adjCloses.length < MIN_HISTORY_DAILY) { setEvalNote(`${ticker}: fewer than ${MIN_HISTORY_DAILY} daily bars in the selected range.`); setEvaluating(false); return; }
@@ -447,7 +448,7 @@ export default function TVAOptimizer() {
     } finally {
       setEvaluating(false);
     }
-  }, [evaluating, runMode, selectedTicker, pairTickerA, pairTickerB, filteredAllTickers, basketTickers, basketMode, baskets, dateRange, length, smo, mult, threshold, signalType, evalSide, targetReturn, minHold]);
+  }, [inputSelection, evaluating, runMode, selectedTicker, pairTickerA, pairTickerB, filteredAllTickers, basketTickers, basketMode, baskets, dateRange, length, smo, mult, threshold, signalType, evalSide, targetReturn, minHold]);
 
   // ── Run optimization ───────────────────────────────────────────────────────
 
@@ -533,7 +534,7 @@ export default function TVAOptimizer() {
             allSkipped.push({ ticker: entry.ticker, reason: "insufficient pair history" });
             return;
           }
-          const rawA = await (fetchTickerOHLCV as any)(legA);
+          const rawA = withPriceVariant(await (fetchTickerOHLCV as any)(legA), priceVariantOf(inputSelection));
           if (!rawA) {
             allSkipped.push({ ticker: entry.ticker, reason: `no leg A data (${legA})` });
             return;
@@ -561,7 +562,7 @@ export default function TVAOptimizer() {
           workPrices = data.closes; workVolumes = data.volumes; dailyPrices = data.closes;
           rawVolumes2 = data.volumes; workDates = data.priceDates; workGlobalIndices = [];
         } else {
-          const raw = await (fetchTickerOHLCV as any)(entry.ticker);
+          const raw = withPriceVariant(await (fetchTickerOHLCV as any)(entry.ticker), priceVariantOf(inputSelection));
           if (!raw) {
             allSkipped.push({ ticker: entry.ticker, reason: "insufficient history" });
             return;
@@ -657,7 +658,7 @@ export default function TVAOptimizer() {
           try {
             const gDates = globalDates.length > 0 ? globalDates : await (getDates as any)();
             if (globalDates.length === 0) globalDates.push(...gDates);
-            const raw2 = await (fetchTickerOHLCV as any)(entry.ticker);
+            const raw2 = withPriceVariant(await (fetchTickerOHLCV as any)(entry.ticker), priceVariantOf(inputSelection));
             finalDates = raw2 ? raw2.dates : workDates;
             const gMap = new Map<string, number>();
             for (let i = 0; i < gDates.length; i++) gMap.set(gDates[i], i);
@@ -726,7 +727,7 @@ export default function TVAOptimizer() {
     if (!screen) persistResults(slots.filter(Boolean) as any);
     if (screen) setScreenFiring(new Map(firingMap));
     setRunning(false);
-  }, [running, runMode, filteredAllTickers, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, baskets, filteredTickers, enabledSignalTypes, targetReturn, frequency, resampleMode, dateRange, pairComboPicker.pairs]);
+  }, [inputSelection, running, runMode, filteredAllTickers, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, baskets, filteredTickers, enabledSignalTypes, targetReturn, frequency, resampleMode, dateRange, pairComboPicker.pairs]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   // ── Research → Charts / Screen hand-offs ──
@@ -739,13 +740,14 @@ export default function TVAOptimizer() {
     const info = screenFiring.get(ticker);
     if (!canPlotTicker(ticker) || !info || info.signals.length === 0) return;
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker,
       label: `TVA ${cfg?.configLabel ?? screenLabel ?? ""}`.trim(),
       source: "research:tva",
       indicators: [],
       signals: info.signals,
     });
-  }, [screenFiring, screenLabel]);
+  }, [inputSelection, screenFiring, screenLabel]);
 
   /** Copy a row's best config into the Evaluate inputs and re-run the sweep on the current scope for that signal type + exact-config firing. */
   const screenConfig = useCallback((cfg: any) => {
@@ -776,13 +778,14 @@ export default function TVAOptimizer() {
       .map((s) => ({ date: s.date as string, direction: dir }));
     if (signals.length === 0) return;
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: evalPlotTicker,
       label: `TVA ${SIGNAL_TYPES.find((s) => s.key === signalType)?.label ?? signalType} L=${length} smo=${smo} m=${mult}${signalType === "threshold_cross" ? ` k=${threshold}` : ""}`,
       source: "research:tva",
       indicators: [],
       signals,
     });
-  }, [evalResult, evalPlotTicker, evalPlotStale, evalSide, signalType, length, smo, mult, threshold]);
+  }, [inputSelection, evalResult, evalPlotTicker, evalPlotStale, evalSide, signalType, length, smo, mult, threshold]);
 
   // ── Sorted/filtered results ────────────────────────────────────────────────
 

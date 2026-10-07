@@ -48,6 +48,7 @@ import { getTickers, getDates, getGroupMedianByIndex } from "@/lib/dataService";
 import { filterByDateRange, fetchInputSeries } from "@/lib/optimizerInputSeries";
 import { getTickerRaw } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { defaultInputSelection } from "@/lib/optimizerInputSeries";
 import { DATE_PRESETS, createDateRangeFromPreset } from "@/lib/forwardReturns";
 import { downsampleWeekly, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
@@ -532,7 +533,7 @@ async function fetchTickerPriceData(
       : null;
   }
   try {
-    const raw = await fetchTickerOHLCV(ticker);
+    const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(sel));
     const filtered = filterByDateRange(raw, dateRange ?? null);
     if (filtered.adjCloses.length > 0) {
       const n = filtered.adjCloses.length;
@@ -1417,26 +1418,28 @@ export default function ROCOptimizer() {
     if (!best || !canPlotTicker(tr.ticker)) return;
     const info = rowFiring(tr, best.cat);
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: tr.ticker,
       label: `${best.cfg.configLabel} · ${best.cat.label}`,
       source: "research:roc",
       indicators: rocConfigIndicators(best.cfg.config, handoffFreq(frequency as string)),
       signals: info?.signals,
     });
-  }, [rowFiring, frequency]);
+  }, [inputSelection, rowFiring, frequency]);
 
   /** Plot a Screen (grid-of-one) row: the screened config + its bull/bear dates. */
   const plotGridRowOnCharts = useCallback((gr: GridTickerResult) => {
     const combo = gr.topCombos[0];
     if (!combo || !canPlotTicker(gr.ticker)) return;
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: gr.ticker,
       label: combo.configLabel,
       source: "research:roc",
       indicators: rocConfigIndicators(combo.config, handoffFreq(frequency as string)),
       signals: screenFiring.get(gr.ticker)?.signals,
     });
-  }, [frequency, screenFiring]);
+  }, [inputSelection, frequency, screenFiring]);
 
   /** Copy a row's best config into the Evaluate inputs and grid-search the current scope with that ONE config. */
   const screenConfig = useCallback((cfg: ConfigResult | undefined) => {
@@ -1470,13 +1473,14 @@ export default function ROCOptimizer() {
       .map((s) => ({ date: s.date as string, direction: dir }));
     const cfg: RocConfig = { signalType, period, slowPeriod, threshold, slopeLookback };
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: evalPlotTicker,
       label: buildConfigLabel(cfg),
       source: "research:roc",
       indicators: rocConfigIndicators(cfg, handoffFreq(frequency as string)),
       signals,
     });
-  }, [evalResult, evalPlotTicker, evalPlotStale, evalSide, signalType, period, slowPeriod, threshold, slopeLookback, frequency]);
+  }, [inputSelection, evalResult, evalPlotTicker, evalPlotStale, evalSide, signalType, period, slowPeriod, threshold, slopeLookback, frequency]);
 
   // ── Column filters (header popovers) ────────────────────────────────────────
   const mainColumns = useMemo<FilterColumn<RocMainRow>[]>(() => {

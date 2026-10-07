@@ -31,6 +31,7 @@ import {
 } from "@/lib/optimizerInputSeries";
 import { getTickers, getDates } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import type { TickerMeta } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -444,7 +445,7 @@ export default function RSIRegimeOptimizer() {
               }
             }
           } else {
-            const raw = await fetchTickerOHLCV(ticker.ticker);
+            const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker.ticker), priceVariantOf(inputSelection));
             if (!raw || (raw as any).adjCloses.length < 252) return;
             const filtered = (filterByDateRange as any)(raw, dateRange);
             if (!filtered || filtered.adjCloses.length < 252) return;
@@ -613,13 +614,14 @@ export default function RSIRegimeOptimizer() {
     if (!cfg || !canPlotTicker(ticker)) return;
     const catLabel = RSI_CATEGORIES[cfg.bestCategory as keyof typeof RSI_CATEGORIES]?.label ?? cfg.bestCategory;
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker,
       label: `${cfg.configLabel} · ${catLabel}`,
       source: "research:rsi",
       indicators: [rsiIndicator(cfg.config.rsiPeriod)],
       signals: screenFiring.get(ticker)?.signals,
     });
-  }, [rsiIndicator, screenFiring]);
+  }, [inputSelection, rsiIndicator, screenFiring]);
 
   /** Copy a row's best config into the Evaluate inputs and re-run the sweep on the current scope in its signal mode + exact-config firing. */
   const screenConfig = useCallback((cfg: RsiConfig | undefined) => {
@@ -652,13 +654,14 @@ export default function RSIRegimeOptimizer() {
       .map((s) => ({ date: s.date as string, direction: dir }));
     const label = RSI_CATEGORIES[evalSignalMode as keyof typeof RSI_CATEGORIES]?.label ?? evalSignalMode;
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: evalPlotTicker,
       label: `RSI(${evalRsiPeriod}) ${evalOsLevel}/${evalObLevel} · ${label}`,
       source: "research:rsi",
       indicators: [rsiIndicator(evalRsiPeriod)],
       signals,
     });
-  }, [evalResult, evalPlotTicker, evalPlotStale, evalSide, evalSignalMode, evalRsiPeriod, evalOsLevel, evalObLevel, rsiIndicator]);
+  }, [inputSelection, evalResult, evalPlotTicker, evalPlotStale, evalSide, evalSignalMode, evalRsiPeriod, evalOsLevel, evalObLevel, rsiIndicator]);
 
   const handleEvaluate = useCallback(async () => {
     setEvaluating(true);
@@ -737,7 +740,7 @@ export default function RSIRegimeOptimizer() {
               }
             }
           } else {
-            const raw = await fetchTickerOHLCV(t0);
+            const raw = withPriceVariant(await (fetchTickerOHLCV as any)(t0), priceVariantOf(inputSelection));
             if (!raw || (raw as any).adjCloses.length < 252) {
               setEvaluating(false);
               return;
@@ -782,7 +785,7 @@ export default function RSIRegimeOptimizer() {
             }
           }
         } else {
-          const raw = await fetchTickerOHLCV(tickerSym);
+          const raw = withPriceVariant(await (fetchTickerOHLCV as any)(tickerSym), priceVariantOf(inputSelection));
           if (!raw || (raw as any).adjCloses.length < 252) return;
           const filtered = (filterByDateRange as any)(raw, dateRange);
           if (!filtered || filtered.adjCloses.length < 252) return;

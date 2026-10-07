@@ -17,6 +17,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { getTickers, getDates } from "@/lib/dataService";
 import { getTickerRaw } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { refreshTickerData } from "@/lib/dataService";
 import { isBasketTicker, defaultInputSelection } from "@/lib/optimizerInputSeries";
 import { weeklyDownsample as weeklyDownsampleFn, weeklyDownsamplePrices as weeklyDownsamplePricesFn } from "@/lib/weeklyDownsample";
@@ -250,7 +251,7 @@ async function loadTickerData(
     };
   }
   try {
-    const raw = await fetchTickerOHLCV(ticker) as any;
+    const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(sel)) as any;
     if (raw.adjCloses.length > 0) {
       const n = raw.adjCloses.length;
       const rawHighs = raw.highs ?? raw.adjCloses;
@@ -991,13 +992,14 @@ export default function ComboOptimizer() {
       ? combo.signalIndices.map((i) => dates[i]).filter((d): d is string => typeof d === "string" && d.length > 0).map((date) => ({ date, direction: dir, label }))
       : undefined;
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: tickerResult.ticker,
       label,
       source: "research:combo",
       indicators: comboHandoffIndicators(trigger, filters, frequency as string),
       signals: signals && signals.length ? signals : undefined,
     });
-  }, [allTriggers, allFilters, frequency]);
+  }, [inputSelection, allTriggers, allFilters, frequency]);
 
   /** Copy the combo's trigger + filters + direction into Evaluate, switch view, screen the scope. */
   const handleScreenRow = useCallback((combo: ComboEntry) => {
@@ -1019,26 +1021,28 @@ export default function ComboOptimizer() {
     const label = comboConfigLabel(currentEvalCfg);
     const dir = evalDirection === "long" ? "up" : "down";
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: evalTicker,
       label,
       source: "research:combo",
       indicators: comboHandoffIndicators(allTriggers.find(t => t.label === evalTriggerKey), allFilters.filter(f => evalFilterKeys.includes(f.label)), frequency as string),
       signals: ((evalResult.signals ?? []) as any[]).filter((s) => s?.date).map((s) => ({ date: s.date, direction: dir, label })),
     });
-  }, [evalTicker, evalResult, evalPlotStale, currentEvalCfg, evalDirection, allTriggers, allFilters, evalTriggerKey, evalFilterKeys, frequency]);
+  }, [inputSelection, evalTicker, evalResult, evalPlotStale, currentEvalCfg, evalDirection, allTriggers, allFilters, evalTriggerKey, evalFilterKeys, frequency]);
 
   const handlePlotScreenRow = useCallback((row: ScreenRow) => {
     if (!screenMeta) return;
     const { cfg } = screenMeta;
     const dir = cfg.direction === "long" ? "up" : "down";
     sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection),
       ticker: row.ticker,
       label: screenMeta.label,
       source: "research:combo",
       indicators: comboHandoffIndicators(allTriggers.find(t => t.label === cfg.triggerKey), allFilters.filter(f => cfg.filterKeys.includes(f.label)), screenMeta.frequency),
       signals: row.signals.map((s) => ({ date: s.date, direction: dir, label: screenMeta.label })),
     });
-  }, [screenMeta, allTriggers, allFilters]);
+  }, [inputSelection, screenMeta, allTriggers, allFilters]);
 
   const evalBarsSince = useMemo(() => {
     if (!evalResult?.lastSignalDate || !evalPriceCtx?.dates) return null;

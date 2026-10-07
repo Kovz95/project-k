@@ -1137,7 +1137,8 @@ export default function ChartArea({
     // the close pane; a metric (P/FFO…) targets that metric's pane; a ratio
     // targets the A/B ratio pane. Wait (bounded) for it to appear.
     const hs = handoff.series;
-    const derivedName = hs?.kind === "derived" ? handoffSeriesLabel(hs) : null;
+    // Derived (RSI of price…) and price-variant (HL/2, Log…) panes are named series.
+    const derivedName = hs?.kind === "derived" || (hs?.kind === "price" && hs.variant && hs.variant !== "close") ? handoffSeriesLabel(hs) : null;
     const target = hs?.kind === "metric" || derivedName
       ? panes.find((p) => (p.ticker || "").toUpperCase() === upper && (seriesByPane[p.id] || []).some((s) => s.metric === (derivedName ?? (hs as { metric: string }).metric)))
       : hs?.kind === "ratio"

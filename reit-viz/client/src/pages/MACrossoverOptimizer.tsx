@@ -39,6 +39,7 @@ import {
   CLASSIFICATION_DIMENSION_KEYS,
 } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import {
   fetchInputSeries,
   filterByDateRange,
@@ -438,7 +439,7 @@ async function fetchTickerPriceData(
       : null;
   }
   try {
-    const raw = await fetchTickerOHLCV(ticker);
+    const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(sel));
     const c = filterByDateRange(raw, dateRange ?? null);
     if (c.adjCloses.length > 0) {
       const n = c.adjCloses.length;
@@ -1844,7 +1845,8 @@ export default function MACrossoverOptimizer() {
     if (!plotOkTicker(ticker)) return;
     const { indicators, label, series, extraSeries } = maCrossHandoff(config, handoffCtx);
     if (!indicators.length) return;
-    sendConfigToCharts({ ticker, series, extraSeries, label, source: "research:macross", indicators, signals: signals && signals.length ? signals : undefined });
+    sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection), ticker, series, extraSeries, label, source: "research:macross", indicators, signals: signals && signals.length ? signals : undefined });
   };
   const rowPlotTitle = (ticker: string, config: any) =>
     !plotOkTicker(ticker) ? NOT_PLOTTABLE_TITLE

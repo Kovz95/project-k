@@ -22,6 +22,7 @@
 import { stashChartSignals, type ChartSignal } from "@/lib/chartBridge";
 import { markResearchOrigin } from "@/lib/researchReturn";
 import { MA_TYPES as REGISTRY_MA_TYPES } from "@/lib/maEngine";
+import { PRICE_VARIANT_LABELS, type PriceVariant } from "@/lib/priceVariant";
 
 export type HandoffFreq = "chart" | "weekly" | "monthly";
 
@@ -32,7 +33,7 @@ export type HandoffIndicator =
 
 /** The series the research ran on — Charts plots exactly this, alone. */
 export type HandoffSeries =
-  | { kind: "price" }
+  | { kind: "price"; /** Input Series picker variant the run used (HL/2, OHLC/4, Heikin, Log). */ variant?: PriceVariant }
   | { kind: "metric"; metric: string }
   | { kind: "ratio"; a: string; b: string; metric?: string }
   /** An indicator OF price as the pane's own series (e.g. MA Cross
@@ -46,6 +47,8 @@ export interface ChartIndicatorHandoff {
   /** Further series the config ALSO conditions on (e.g. Momentum's revision
    *  leg), each shown as its own pane under the main one. Metrics only. */
   extraSeries?: HandoffSeries[];
+  /** The optimizer's Input Series variant — applied when the series is price. */
+  priceVariant?: PriceVariant | null;
   /** Human label of the config, e.g. "EMA 20 × SMA 50 crossover". */
   label: string;
   /** "research:<page-key>" — see lib/researchRegistry keys. */
@@ -145,7 +148,7 @@ export function resolveHandoffSeries(ticker: string, series?: HandoffSeries): Ha
 
 /** Human label for a series ("Price", "P/FFO LTM", "PLD / O ratio"). */
 export function handoffSeriesLabel(series: HandoffSeries): string {
-  if (series.kind === "price") return "Price";
+  if (series.kind === "price") return series.variant && series.variant !== "close" ? PRICE_VARIANT_LABELS[series.variant] : "Price";
   if (series.kind === "metric") return series.metric;
   if (series.kind === "derived") return derivedSeriesName(series);
   const m = series.metric && series.metric !== "close" ? ` ${series.metric}` : "";
@@ -173,7 +176,8 @@ export function peekIndicatorHandoff(ticker: string): ChartIndicatorHandoff | nu
 export function sendConfigToCharts(payload: Omit<ChartIndicatorHandoff, "createdAt">): void {
   const raw = (payload.ticker || "").trim();
   if (!raw) return;
-  const series = resolveHandoffSeries(raw, payload.series);
+  let series = resolveHandoffSeries(raw, payload.series);
+  if (series.kind === "price" && payload.priceVariant && payload.priceVariant !== "close") series = { kind: "price", variant: payload.priceVariant };
   // Basket ids are case-sensitive; plain symbols upper-case.
   const norm = (t: string) => (t.startsWith("BASKET:") ? t : t.toUpperCase());
   const anchor = norm(series.kind === "ratio" ? series.a : raw);

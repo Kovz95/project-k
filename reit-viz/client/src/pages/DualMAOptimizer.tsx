@@ -5,6 +5,7 @@ import { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { getTickers, getDates } from "@/lib/dataService";
 import type { TickerMeta } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { usePersistedState } from "@/lib/persistedState";
@@ -452,7 +453,7 @@ export default function DualMAOptimizer() {
           prices = ws.closes;
           priceDates = ws.dates;
         } else {
-          const raw = await fetchTickerOHLCV(item.ticker);
+          const raw = withPriceVariant(await (fetchTickerOHLCV as any)(item.ticker), priceVariantOf(inputSelection));
           if (!raw || raw.adjCloses.length < 50) return;
           const filtered = filterByDateRange(raw, dateRange);
           prices = filtered.adjCloses;
@@ -526,7 +527,7 @@ export default function DualMAOptimizer() {
         } else {
           const first = basketTickers[0];
           usedTicker = first;
-          const raw = await fetchTickerOHLCV(first);
+          const raw = withPriceVariant(await (fetchTickerOHLCV as any)(first), priceVariantOf(inputSelection));
           if (!raw || raw.adjCloses.length < 50) { setEvaluating(false); return; }
           const filtered = filterByDateRange(raw, dateRange);
           prices = filtered.adjCloses;
@@ -542,7 +543,7 @@ export default function DualMAOptimizer() {
           prices = ws.closes;
           priceDates = ws.dates;
         } else {
-          const raw = await fetchTickerOHLCV(ticker);
+          const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
           if (!raw || raw.adjCloses.length < 50) { setEvaluating(false); return; }
           const filtered = filterByDateRange(raw, dateRange);
           prices = filtered.adjCloses;
@@ -607,7 +608,7 @@ export default function DualMAOptimizer() {
       prices = ws.closes;
       priceDates = ws.dates;
     } else {
-      const raw = await fetchTickerOHLCV(ticker);
+      const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
       if (!raw || raw.adjCloses.length < 50) return null;
       const filtered = filterByDateRange(raw, dateRange);
       prices = filtered.adjCloses;
@@ -699,8 +700,9 @@ export default function DualMAOptimizer() {
     if (!plotOk(ticker)) return;
     const { indicators, label } = dualMaHandoff(p, frequency);
     if (!indicators.length) return;
-    sendConfigToCharts({ ticker, label, source: "research:dualma", indicators, signals: signals && signals.length ? signals : undefined });
-  }, [frequency]);
+    sendConfigToCharts({
+      priceVariant: priceVariantOf(inputSelection), ticker, label, source: "research:dualma", indicators, signals: signals && signals.length ? signals : undefined });
+  }, [inputSelection, frequency]);
 
   // Evaluate "Plot": the evaluated ticker + its entry dates (when the run recorded them).
   const evalPlotTicker = evalEntries?.ticker || (mode === "basket" ? (basketMode === "stocks" ? basketTickers[0] ?? "" : "") : evalTicker || selectedTicker);

@@ -7,6 +7,7 @@
 // daily close is used. See lib/tickerData.ts.
 
 import { fetchTickerRaw, toDenseOHLCV, getDenseSeries } from "@/lib/tickerData";
+import { applyPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 
 export interface WorkbookSeriesResult {
   closes: number[];
@@ -46,10 +47,12 @@ export async function fetchWorkbookSeriesForTicker(
 
   const d = toDenseOHLCV(raw);
   if (d.closes.length === 0) return null;
+  // Price variant from the Input Series picker (HL/2, OHLC/4, Heikin, Log).
+  const v = applyPriceVariant({ opens: d.opens, highs: d.highs, lows: d.lows, closes: d.closes }, priceVariantOf(selection));
   return {
-    closes: d.closes,
-    highs: d.highs,
-    lows: d.lows,
+    closes: v.closes,
+    highs: v.highs,
+    lows: v.lows,
     opens: d.opens,
     priceDates: d.dates,
     metric: "close",
