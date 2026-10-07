@@ -3,6 +3,7 @@
 // Analyzer math: fqe + Ah/Wie + indicator helpers (WWe/e5/XW/qWe/HWe/YWe/JW/GWe/KWe/XWe)
 // + bucket tables (lqe) + trigger detection (cqe) + firing (uqe) + bucket ranges (aqe).
 
+import { useMetricCoverage } from "@/lib/useMetricCoverage";
 import {
   useCallback,
   useEffect,
@@ -1178,6 +1179,13 @@ export default function SignalEngineAnalyzer({
     null
   );
   const [availableWbMetrics, setAvailableWbMetrics] = useState<string[]>([]);
+  // Same freshness rule as Pick Series: drop series that stopped updating
+  // (the selected one stays so the control never shows blank).
+  const wbCov = useMetricCoverage([ticker], availableWbMetrics);
+  const freshWbMetrics = useMemo(
+    () => availableWbMetrics.filter((m) => m === workbookMetric || wbCov.has(m)),
+    [availableWbMetrics, wbCov, workbookMetric],
+  );
   const [workbookSeries, setWorkbookSeries] = useState<MetricSeries | null>(null);
   const [enabledOnChart, setEnabledOnChart] = usePersistentState<string[]>(
     `signal-engine:${ticker}:enabled-on-chart`,
@@ -1396,7 +1404,7 @@ export default function SignalEngineAnalyzer({
             setExpanded={setExpanded}
             workbookMetric={workbookMetric}
             setWorkbookMetric={setWorkbookMetric}
-            availableWbMetrics={availableWbMetrics}
+            availableWbMetrics={freshWbMetrics}
           />
         )}
       </div>

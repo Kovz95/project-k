@@ -671,6 +671,45 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
+  // ── Batch full series for a few metrics across all tickers ──
+  // POST body: { metrics: ["Dividend Yield"] }
+  // Returns: { data: { ticker: { metric: { i: number[], v: number[] } } } } — the
+  // stored (unscaled) values with their global date indices. Pages that need one
+  // or two series for every name (Div Spread, the Heatmap SI Δ columns) use this
+  // instead of downloading each ticker's full record (~0.8 MB per name).
+  app.post("/api/batch-series", async (req, res) => {
+    try {
+      const metrics = (req.body?.metrics as string[] | undefined)?.filter((m) => typeof m === "string") ?? [];
+      if (!metrics.length || metrics.length > 12) return res.status(400).json({ error: "1-12 metrics required" });
+      const tickerDir = path.join(DATA_DIR, "tickers");
+      if (!fs.existsSync(tickerDir)) return res.json({ data: {} });
+      const files = fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json"));
+      const cacheKey = "batch-series:" + JSON.stringify([...metrics].sort());
+      const payload = await cachedScan(cacheKey, tickerDataSignature(tickerDir, files), async () => {
+        const data: Record<string, Record<string, { i: number[]; v: number[] }>> = {};
+        for (const file of files) {
+          await yieldToLoop();
+          const ticker = file.replace(".json", "");
+          try {
+            const rawData = readJSON(path.join(tickerDir, file));
+            for (const metric of metrics) {
+              const encoded = encodedMetric(rawData, metric);
+              if (!encoded) continue;
+              const decoded = decodeMetricToMap(encoded);
+              const pairs = [...decoded.entries()].sort((a, b) => a[0] - b[0]);
+              if (!pairs.length) continue;
+              (data[ticker] ??= {})[metric] = { i: pairs.map((p) => p[0]), v: pairs.map((p) => p[1]) };
+            }
+          } catch { /* skip unreadable ticker */ }
+        }
+        return { data };
+      });
+      res.json(payload);
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
   // ── Batch revision momentum for all tickers ──
   // POST body: { metric: "FFO FY2" }
   // Returns: { data: { ADC: { currentEstimate, rev30d, rev60d, rev90d, trailValues, trailDates }, ... } }

@@ -1,3 +1,4 @@
+import { useMetricCoverage, filterGroupsByCoverage } from "@/lib/useMetricCoverage";
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -2809,17 +2810,23 @@ function TickerClassSelect({
 function MetricSelect({
   value,
   onChange,
-  metricGroups,
+  metricGroups: allGroups,
   testId,
   triggerClass = "h-7",
+  symbols,
 }: {
   value: string;
   onChange: (m: string) => void;
   metricGroups: { category: string; metrics: string[] }[];
   testId: string;
   triggerClass?: string;
+  /** Ticker(s) the metric is for: offer only metrics they have current data for. */
+  symbols?: (string | null | undefined)[];
 }) {
   const [open, setOpen] = useState(false);
+  const allNames = useMemo(() => allGroups.flatMap((g) => g.metrics), [allGroups]);
+  const cov = useMetricCoverage(symbols ?? [], allNames);
+  const metricGroups = useMemo(() => filterGroupsByCoverage(allGroups, cov, value), [allGroups, cov, value]);
   const customMetrics = getCustomFundamentalMetrics();
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -3101,6 +3108,7 @@ function SeriesPicker({
                 onChange={setMetric}
                 metricGroups={metricGroups}
                 testId={`${testId}-metric`}
+                symbols={[ticker]}
               />
             </>
           ) : sourceType === "basket" ? (

@@ -6,6 +6,7 @@
  * correlate a ticker's rolling multiple-share % against its own price rate
  * (Attr: Total Δ) or any stored metric.
  */
+import { useMetricCoverage, filterGroupsByCoverage } from "@/lib/useMetricCoverage";
 import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import { useState, useMemo, useCallback } from "react";
 
@@ -97,6 +98,12 @@ export default function CorrelationPickerPanel({
   const anyAttr = isAttrMetric(metricA) || isAttrMetric(metricB);
   // Same ticker is fine as long as the two series differ (e.g. WELL multiple
   // share % vs WELL price rate).
+  // Each leg offers only metrics its own ticker has current data for.
+  const allMetricNames = useMemo(() => metricGroups.flatMap((g) => g.metrics), [metricGroups]);
+  const covA = useMetricCoverage([tickerA], allMetricNames);
+  const covB = useMetricCoverage([tickerB], allMetricNames);
+  const groupsA = useMemo(() => filterGroupsByCoverage(metricGroups, covA, metricA), [metricGroups, covA, metricA]);
+  const groupsB = useMemo(() => filterGroupsByCoverage(metricGroups, covB, metricB), [metricGroups, covB, metricB]);
   const canPlot = tickerA && tickerB && (tickerA !== tickerB || metricA !== metricB);
 
   const loadLeg = useCallback(async (ticker: string, metric: string): Promise<Array<{ time: string; value: number }> | null> => {
@@ -194,7 +201,7 @@ export default function CorrelationPickerPanel({
               onOpenChange={setPopA}
               testId="corrpick-ticker-a"
             />
-            <MetricPicker value={metricA} onChange={setMetricA} groups={metricGroups} />
+            <MetricPicker value={metricA} onChange={setMetricA} groups={groupsA} />
           </div>
         </div>
 
@@ -210,7 +217,7 @@ export default function CorrelationPickerPanel({
               onOpenChange={setPopB}
               testId="corrpick-ticker-b"
             />
-            <MetricPicker value={metricB} onChange={setMetricB} groups={metricGroups} />
+            <MetricPicker value={metricB} onChange={setMetricB} groups={groupsB} />
           </div>
         </div>
 

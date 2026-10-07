@@ -3,6 +3,7 @@
  * Compare sidebar panel — pick 2+ tickers + a metric, choose an anchor mode,
  * then overlay each series on the chart normalized to index-100 at the anchor date.
  */
+import { useMetricCoverage } from "@/lib/useMetricCoverage";
 import { useState, useMemo, useCallback } from "react";
 import { Check, ChevronsUpDown, X } from "lucide-react";
 import { groupMetricsRecord, DERIVED_METRICS } from "@/lib/metricCategories";
@@ -64,11 +65,23 @@ export default function ChartsComparePanel({
 
   // Available metrics = whatever the loaded universe exposes + client-derived ones,
   // grouped by the shared categorizer (so new workbook metrics appear automatically).
-  const metricGroups = useMemo(() => {
+  const allMetricGroups = useMemo(() => {
     const s = new Set<string>(DERIVED_METRICS);
     for (const t of tickers) for (const m of t.metrics || []) s.add(m);
     return groupMetricsRecord([...s]);
   }, [tickers]);
+  // Offer metrics at least one compared name has current data for.
+  const allMetricNames = useMemo(() => Object.values(allMetricGroups).flat(), [allMetricGroups]);
+  const cov = useMetricCoverage(selectedTickers, allMetricNames, "any");
+  const metricGroups = useMemo(() => {
+    if (!cov.ready) return allMetricGroups;
+    const out: Record<string, string[]> = {};
+    for (const [g, ms] of Object.entries(allMetricGroups)) {
+      const keep = ms.filter(cov.has);
+      if (keep.length) out[g] = keep;
+    }
+    return out;
+  }, [allMetricGroups, cov]);
 
   const filteredMetrics = useMemo(() => {
     const query = metricSearch.trim().toLowerCase();

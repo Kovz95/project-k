@@ -1,3 +1,4 @@
+import { useMetricCoverage, filterGroupsByCoverage } from "@/lib/useMetricCoverage";
 import { useState, useEffect, useRef, useMemo, useCallback, type MouseEvent as ReactMouseEvent } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import {
@@ -3945,10 +3946,10 @@ export default function Pairs() {
         <div className="h-5 w-px bg-border mx-0.5" />
 
         <span className="text-xs font-semibold text-muted-foreground">Metric A</span>
-        <MetricPicker value={metricA} onChange={setMetricA} testId="pairs-metric-a" />
+        <MetricPicker value={metricA} onChange={setMetricA} testId="pairs-metric-a" symbol={tickerA} />
 
         <span className="text-xs font-semibold text-muted-foreground">Metric B</span>
-        <MetricPicker value={metricB} onChange={setMetricB} testId="pairs-metric-b" />
+        <MetricPicker value={metricB} onChange={setMetricB} testId="pairs-metric-b" symbol={tickerB} />
 
         <div className="h-5 w-px bg-border mx-1" />
 
@@ -4105,6 +4106,7 @@ export default function Pairs() {
                           setExtraOlsZPlots((prev) => prev.map((p) => (p.id === row.id ? { ...p, metricA: v } : p)))
                         }
                         testId={`pairs-extra-olsz-${u}-a`}
+                        symbol={tickerA}
                       />
                       <span className="text-[9px] text-muted-foreground">/</span>
                       <MetricPicker
@@ -4113,6 +4115,7 @@ export default function Pairs() {
                           setExtraOlsZPlots((prev) => prev.map((p) => (p.id === row.id ? { ...p, metricB: v } : p)))
                         }
                         testId={`pairs-extra-olsz-${u}-b`}
+                        symbol={tickerB}
                       />
                       <Button
                         variant="ghost"
@@ -4776,20 +4779,26 @@ function MetricPicker({
   value,
   onChange,
   testId,
+  symbol,
 }: {
   value: string;
   onChange: (v: string) => void;
   testId: string;
+  /** The leg's ticker: offer only metrics it has current data for. */
+  symbol?: string;
 }) {
   const customMetrics = getCustomFundamentalMetrics();
   // Warm the tickers cache so the list below recomputes once it resolves.
   const { data: tickersMetaAll } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers });
   // Union curated metrics + the loaded universe's metrics + derived, grouped.
-  const metricGroups = useMemo(() => {
+  const allGroups = useMemo(() => {
     const s = new Set<string>([...Object.values(METRIC_OPTIONS).flat(), ...DERIVED_METRICS]);
     for (const t of tickersMetaAll || getTickersCacheSync() || []) for (const m of t.metrics || []) s.add(m);
     return groupMetricsByCategory([...s]);
   }, [tickersMetaAll]);
+  const allNames = useMemo(() => allGroups.flatMap((g) => g.metrics), [allGroups]);
+  const cov = useMetricCoverage([symbol], allNames);
+  const metricGroups = useMemo(() => filterGroupsByCoverage(allGroups, cov, value), [allGroups, cov, value]);
   return (
     <Select value={value} onValueChange={onChange}>
       <SelectTrigger className="h-7 text-xs w-auto min-w-[180px]" data-testid={testId}>

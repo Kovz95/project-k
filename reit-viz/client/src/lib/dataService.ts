@@ -1157,6 +1157,38 @@ async function batchGetMetricValues(
   }
 }
 
+/** Full stored series of a few metrics for every ticker in one request
+ *  (POST /api/batch-series): { ticker: { metric: [dateIdx, value][] } }, raw
+ *  stored units. null when the endpoint isn't available (callers fall back to
+ *  per-ticker loading). Memoized per metric set for the session. */
+const batchSeriesMemo = new Map<string, Promise<Record<string, Record<string, RawMetricData>> | null>>();
+export function batchGetMetricSeries(metrics: string[]): Promise<Record<string, Record<string, RawMetricData>> | null> {
+  const key = JSON.stringify([...metrics].sort());
+  const hit = batchSeriesMemo.get(key);
+  if (hit) return hit;
+  const p = (async () => {
+    try {
+      const { apiRequest } = await import("@/lib/queryClient");
+      const resp = await apiRequest("POST", "/api/batch-series", { metrics });
+      if (!resp.ok) return null;
+      const json = await resp.json();
+      const data = json?.data;
+      if (!data || typeof data !== "object") return null;
+      const out: Record<string, Record<string, RawMetricData>> = {};
+      for (const [ticker, ms] of Object.entries(data as Record<string, Record<string, { i: number[]; v: number[] }>>)) {
+        out[ticker] = {};
+        for (const [m, sv] of Object.entries(ms)) out[ticker][m] = sv.i.map((idx, k) => [idx, sv.v[k]] as [number, number]);
+      }
+      return out;
+    } catch {
+      return null;
+    }
+  })();
+  batchSeriesMemo.set(key, p);
+  p.then((r) => { if (!r) batchSeriesMemo.delete(key); });
+  return p;
+}
+
 export async function getScatterData(
   metricX: string,
   metricY: string,
@@ -1746,12 +1778,21 @@ export async function getMultiMetricForAllTickers(
     ? await batchGetMetricValues(uniqueFetchMetrics, targetIdx, avgDays)
     : null;
 
-  if (batchData && siDeltaMetrics.length === 0) {
-    // Fast path: all metrics are direct (no SI delta)
+  // SI Δ metrics are computed client-side from the Short Interest% history —
+  // fetched for every ticker in ONE batch request (not each ticker's full record).
+  const siSeries = batchData && siDeltaMetrics.length > 0 ? await batchGetMetricSeries(["Short Interest%"]) : null;
+
+  if (batchData && (siDeltaMetrics.length === 0 || siSeries)) {
+    // Fast path: server batch values (+ SI Δ from the batch Short Interest% series)
     return tickersMeta.map(t => {
       const values: Record<string, number | null> = {};
       const tickerData = batchData[t.ticker];
       for (const metric of metrics) {
+        if (SI_DELTA_DEFS[metric]) {
+          const siPairs = siSeries?.[t.ticker]?.["Short Interest%"];
+          values[metric] = siPairs ? getSIDeltaAtIdx(siPairs, targetIdx, SI_DELTA_DEFS[metric].lookback) : null;
+          continue;
+        }
         const raw = tickerData ? (tickerData[metric] ?? null) : null;
         values[metric] = raw !== null ? raw * metricMultiplier(metric) : null;
       }

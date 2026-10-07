@@ -19,6 +19,7 @@ import { fetchGlobalDatesList } from "@/lib/fetchGlobalDatesList";
 import { fetchStaticSeries } from "@/lib/macroStatic";
 import { getDividendYieldMultiplier } from "@/lib/getDividendYieldMultiplier";
 import { fetchTickerData } from "@/lib/fetchTickerData";
+import { batchGetMetricSeries } from "@/lib/dataService";
 import { isFreshAt } from "@shared/derivedMetrics";
 import { filterTickers } from "@/lib/classFilters";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
@@ -103,6 +104,9 @@ async function loadSpreadData(treasuryId: string, lookback: number): Promise<Spr
   }
   const multiplier = getDividendYieldMultiplier("Dividend Yield");
   const results: SpreadRow[] = [];
+  // Dividend Yield for every name in one request; per-ticker loading only if
+  // the batch endpoint is unavailable.
+  const batchSeries = await batchGetMetricSeries(["Dividend Yield"]);
   const BATCH = 20;
   for (let i = 0; i < workbookTickers.length; i += BATCH) {
     const batch = workbookTickers.slice(i, i + BATCH);
@@ -128,9 +132,10 @@ async function loadSpreadData(treasuryId: string, lookback: number): Promise<Spr
           sparkValues: [],
         };
         try {
-          const data = await fetchTickerData(ticker.ticker);
-          if (!data["Dividend Yield"]) return row;
-          const divYieldSeries = data["Dividend Yield"];
+          const divYieldSeries = batchSeries
+            ? batchSeries[ticker.ticker]?.["Dividend Yield"]
+            : (await fetchTickerData(ticker.ticker))["Dividend Yield"];
+          if (!divYieldSeries || !divYieldSeries.length) return row;
           const spreadSeries: { time: string; value: number }[] = [];
           for (const [idx, val] of divYieldSeries) {
             if (idx >= datesList.length) continue;
