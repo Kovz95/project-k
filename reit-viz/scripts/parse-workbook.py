@@ -1060,6 +1060,12 @@ def parse_workbook(file_path, output_dir=None):
             json.dump(events, f, indent=2)
         with open(os.path.join(output_dir, "tickers.json"), "w") as f:
             json.dump(tickers, f, indent=2)
+        # Bloomberg sheets whose query errored (no data parsed) — the server
+        # keeps those names' existing data on a Replace (swapInParsedDataset).
+        failed = getattr(sys.modules.get("parse_bloomberg"), "FAILED_SHEETS", None) or []
+        failed = [f for f in failed if f["ticker"] not in {t.get("ticker") for t in tickers}] if isinstance(tickers, list) else failed
+        with open(os.path.join(output_dir, "failed-sheets.json"), "w") as f:
+            json.dump(failed, f, indent=2)
     else:
         result["tickerData"] = ticker_data_legacy
     

@@ -12,7 +12,7 @@ import { registerChatRoute } from "./chatRoute";
 // Bundled into the server build (esbuild inlines JSON) — the deploy ships only
 // dist/, so macro dates must ride inside the bundle, not as a loose file.
 import macroEventsJson from "./macro-events.json";
-import { realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, dropStrayDuplicates, rleDecode, rleEncode, type RleArray } from "./realign";
+import { realignTickerData, realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, dropStrayDuplicates, rleDecode, rleEncode, type RleArray } from "./realign";
 import { ingestFundamentalsWorkbook, wipeFundamentals } from "./fundamentals";
 import { computeRvVerdictBatch } from "./rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
@@ -159,9 +159,47 @@ function mergeTickerMeta(prev: any, next: any, updateMode: boolean): any {
  *  were deleted, so readers saw a half-built dataset for minutes and a failed
  *  parse left nothing; now it parses into a temp dir and this swaps it in.
  *  Caller holds the data-write lock. */
+// A Bloomberg sheet whose BQL query errored parses to nothing (one bad item
+// fails the whole query). On a Replace that used to DROP the name; keep its
+// current data instead, realigned onto the new date axis, with its tickers.json
+// entry and events. parse-workbook.py lists them in failed-sheets.json.
+export async function carryOverFailedSheets(parsedDir: string, dataDir: string): Promise<string[]> {
+  let failed: { ticker: string; error?: string }[] = [];
+  try { failed = JSON.parse(fs.readFileSync(path.join(parsedDir, "failed-sheets.json"), "utf-8")); } catch { return []; }
+  if (!Array.isArray(failed) || !failed.length) return [];
+  let oldDates: string[] = [], newDates: string[] = [], newTickers: any[] = [], oldTickers: any[] = [];
+  let newEvents: Record<string, any> = {}, oldEvents: Record<string, any> = {};
+  try { oldDates = readJSON(path.join(dataDir, "dates.json")); newDates = readJSON(path.join(parsedDir, "dates.json")); } catch { return []; }
+  try { newTickers = readJSON(path.join(parsedDir, "tickers.json")); } catch { /* none */ }
+  try { oldTickers = readJSON(path.join(dataDir, "tickers.json")); } catch { /* none */ }
+  try { newEvents = readJSON(path.join(parsedDir, "events.json")); } catch { /* none */ }
+  try { oldEvents = readJSON(path.join(dataDir, "events.json")); } catch { /* none */ }
+  const idxByDate = new Map(newDates.map((d, i) => [d, i] as [string, number]));
+  const kept: string[] = [];
+  for (const f of failed) {
+    const t = String(f?.ticker || "").toUpperCase();
+    const src = path.join(dataDir, "tickers", `${t}.json`), dst = path.join(parsedDir, "tickers", `${t}.json`);
+    if (!t || !fs.existsSync(src) || fs.existsSync(dst)) continue;
+    await yieldToLoop();
+    const re = realignTickerData(readJSON(src), oldDates, idxByDate, newDates.length);
+    fs.writeFileSync(dst, JSON.stringify(re));
+    const meta = oldTickers.find((x: any) => x?.ticker === t);
+    if (meta && !newTickers.some((x: any) => x?.ticker === t)) newTickers.push(meta);
+    if (oldEvents[t] && !newEvents[t]) newEvents[t] = oldEvents[t];
+    kept.push(t);
+  }
+  if (kept.length) {
+    fs.writeFileSync(path.join(parsedDir, "tickers.json"), JSON.stringify(newTickers, null, 2));
+    fs.writeFileSync(path.join(parsedDir, "events.json"), JSON.stringify(newEvents, null, 2));
+    console.warn(`[replace] Bloomberg query failed for ${kept.join(", ")} — kept their existing data (${failed.map((f) => `${f.ticker}: ${String(f.error || "").slice(0, 80)}`).join("; ")})`);
+  }
+  return kept;
+}
+
 async function swapInParsedDataset(parsedDir: string, dataDir: string): Promise<void> {
   const tickerDir = path.join(dataDir, "tickers");
   if (!fs.existsSync(tickerDir)) fs.mkdirSync(tickerDir, { recursive: true });
+  await carryOverFailedSheets(parsedDir, dataDir);
   for (const f of fs.readdirSync(tickerDir)) {
     const fp = path.join(tickerDir, f);
     if (fs.statSync(fp).isFile()) fs.unlinkSync(fp);
@@ -209,6 +247,7 @@ export async function registerRoutes(server: Server, app: Express) {
     };
     schedulePrewarm("server start", 90_000, prewarmOpts);
     app.get("/api/prewarm-status", (_req, res) => res.json(getPrewarmStatus()));
+    app.get("/api/data/migrations", async (_req, res) => res.json((await import("./dataMigrations")).migrationStatus(DATA_DIR)));
     onDataWritten((label) => schedulePrewarm(`after ${label}`, 30_000, prewarmOpts));
   }
   app.use(async (req, res, next) => {

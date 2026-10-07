@@ -301,6 +301,31 @@ def is_bql_sheet(rows):
     return find_layout(rows) is not None
 
 
+# Ticker sheets whose BQL query returned an error instead of data (e.g.
+# "#N/A N/A: Unable to retrieve data for #ev_ebitda_fy0" — one bad item fails
+# the whole query). Filled by parse_bql_workbook: [{ticker, sheet, error}].
+# parse-workbook.py writes it to <output_dir>/failed-sheets.json; a Replace
+# upload keeps those names' existing data instead of dropping them.
+FAILED_SHEETS = []
+
+
+def failed_query(rows):
+    """(ticker, error) when the sheet is a BQL ticker sheet whose query errored."""
+    ticker_raw, err = None, None
+    for row in rows[:60]:
+        for c, v in enumerate(row):
+            sv = str(v).strip() if v is not None else ""
+            if sv.lower() == "ticker" and ticker_raw is None:
+                nxt = next((x for x in row[c + 1:] if x not in (None, "")), None)
+                if nxt is not None:
+                    ticker_raw = str(nxt)
+            elif err is None and sv.startswith("#N/A") and ("retrieve" in sv.lower() or "invalid" in sv.lower() or "error" in sv.lower()):
+                err = sv
+    if ticker_raw and err:
+        return bql_ticker(ticker_raw), err
+    return None
+
+
 def _is_filled_copy(row_vals, prev_vals):
     """A weekday row that is an exact copy of the previous one (fill=Prev on a
     market holiday): identical OHLC + volume."""
@@ -415,6 +440,21 @@ def parse_bql_sheet(rows, core, sheet_name=""):
     return ticker, dates, data, metrics, extras
 
 
+# See shared/priceMultiples.ts (same list, applied to stored data on the server).
+REBUILT_MULTIPLES = {
+    "P/E (FY0)": ("close", "EPS FY0"),
+    "P/E (FY1)": ("close", "EPS FY1"),
+    "P/E FY2": ("close", "EPS FY2"),
+    "P/E LTM": ("close", "EPS LTM"),
+    "EV/EBITDA (FY0)": ("Enterprise Value", "EBITDA (FY0)"),
+    "EV/EBITDA (FY1)": ("Enterprise Value", "EBITDA FY1"),
+    "EV/EBITDA FY2": ("Enterprise Value", "EBITDA FY2"),
+    "EV/S (FY0)": ("Enterprise Value", "Sales (FY0)"),
+    "EV/S (FY1)": ("Enterprise Value", "Sales FY1"),
+    "EV/S (FY2)": ("Enterprise Value", "Sales FY2"),
+}
+
+
 def _derive_bloomberg(S, n, roll_days=frozenset(), dates=()):
     """Bloomberg-specific derivations, run before the shared derive_bbg_metrics
     (which only fills names still missing)."""
@@ -474,6 +514,18 @@ def _derive_bloomberg(S, n, roll_days=frozenset(), dates=()):
             last = v
         put(f"% change in {fam} guidance", chg)
 
+    # Price / EV multiples rebuilt from the series the app shows, so they
+    # reconcile with them (the query already builds P/FFO as px_last / FFO).
+    # Bloomberg's pe_ratio() uses its adjusted EPS, not the is_eps() series
+    # stored as "EPS …", and the forward / FY0 ev_to_ebitda() / ev_to_sales()
+    # use Bloomberg's own EV. OVERRIDES the query column (unlike put()); kept
+    # in sync with shared/priceMultiples.ts (server migration). Skipped when
+    # the inputs give nothing, so a missing input never wipes the series.
+    for name, (num, den) in REBUILT_MULTIPLES.items():
+        r = ratio(num, den)
+        if any(v is not None for v in r):
+            S[name] = r
+
     put("Net Debt / EBITDA", ratio("Net Debt ($m)", "EBITDA LTM"))
     # P / NAV on reported NAV, else Bloomberg's headline NAV.
     nav = "NAV per share (reported)" if "NAV per share (reported)" in S else "NAV per share (headline)"
@@ -522,6 +574,12 @@ def parse_bql_workbook(wb, sheet_names, core, claimed, update_progress, pending_
         except Exception as e:  # unreadable sheet — not ours
             print(f"  [bql] could not read sheet {s!r}: {e}", file=sys.stderr)
     ticker_sheets = [s for s in candidates if s in sheets and is_bql_sheet(sheets[s])]
+    for s in candidates:
+        if s in sheets and s not in ticker_sheets:
+            f = failed_query(sheets[s])
+            if f:
+                FAILED_SHEETS.append({"ticker": f[0], "sheet": s, "error": f[1][:300]})
+                print(f"  [bql] WARNING: {s}: query failed — {f[1][:160]}", file=sys.stderr)
     if not ticker_sheets:
         return 0
     print(f"  Bloomberg BQL layout: {len(ticker_sheets)} ticker sheets", file=sys.stderr)

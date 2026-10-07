@@ -144,6 +144,10 @@ app.use((req, res, next) => {
   const { scheduleNightlyAdv } = await import("./advNightly");
   scheduleNightlyAdv();
 
+  // One-time stored-data migrations (server/dataMigrations.ts), shortly after boot.
+  const { scheduleDataMigrations } = await import("./dataMigrations");
+  scheduleDataMigrations(path.join(process.cwd(), "data"));
+
   // Daily yield-correlation dataset rebuild (FRED + FMP/Yahoo) at 23:30 UTC.
   const { scheduleYieldCorrNightly } = await import("./yieldCorr");
   scheduleYieldCorrNightly();
