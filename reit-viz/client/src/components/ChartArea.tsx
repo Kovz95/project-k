@@ -84,7 +84,7 @@ import {
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { consumeResearchOrigin, goBackToResearch } from "@/lib/researchReturn";
-import { consumeIndicatorHandoff, writeIndicatorHandoff } from "@/lib/chartIndicatorHandoff";
+import { consumeIndicatorHandoff, writeIndicatorHandoff, handoffSeriesLabel } from "@/lib/chartIndicatorHandoff";
 import { getMaLines, setMaLines, MA_KEYS, type MaKey } from "./ChartPane";
 import { nextIid } from "@/lib/indicatorInstances";
 import { Input } from "@/components/ui/input";
@@ -1137,8 +1137,9 @@ export default function ChartArea({
     // the close pane; a metric (P/FFO…) targets that metric's pane; a ratio
     // targets the A/B ratio pane. Wait (bounded) for it to appear.
     const hs = handoff.series;
-    const target = hs?.kind === "metric"
-      ? panes.find((p) => (p.ticker || "").toUpperCase() === upper && (seriesByPane[p.id] || []).some((s) => s.metric === hs.metric))
+    const derivedName = hs?.kind === "derived" ? handoffSeriesLabel(hs) : null;
+    const target = hs?.kind === "metric" || derivedName
+      ? panes.find((p) => (p.ticker || "").toUpperCase() === upper && (seriesByPane[p.id] || []).some((s) => s.metric === (derivedName ?? (hs as { metric: string }).metric)))
       : hs?.kind === "ratio"
       ? panes.find((p) => (seriesByPane[p.id] || []).some((s) => s.metric === "ratio"))
       : panes.find((p) => closeTicker(p) === upper && hasClose(p));

@@ -86,7 +86,9 @@ function handoffFreq(f: string): "weekly" | "monthly" | undefined {
 const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
 const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
-const canPlotTicker = (t: string) => !!t && !t.includes("/") && !t.startsWith("BASKET:");
+// Plot opens the Charts research view: a single ticker's price or a pair's
+// A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
+const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
 
 // ── Types ──
 // Sweep kernel + its types now live in lib/slowStochSweep.ts so the worker
@@ -1014,7 +1016,7 @@ export default function SlowStochOptimizer() {
                   data-testid="plot-on-charts-eval"
                   disabled={!evalPlotTicker || evalPlotStale}
                   onClick={plotEvalOnCharts}
-                  title={!evalPlotTicker ? "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)" : evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE}
+                  title={!evalPlotTicker ? "Combined baskets have no chartable series" : evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE}
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
                   <LineChart className="w-3 h-3" /> Plot on Charts
@@ -1312,7 +1314,7 @@ export default function SlowStochOptimizer() {
                           data-testid={`plot-on-charts-row-${e.tr.ticker}`}
                           disabled={!plottable}
                           onClick={() => plotRowOnCharts(e.tr, best.cfg)}
-                          title={plottable ? PLOT_TITLE : "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)"}
+                          title={plottable ? PLOT_TITLE : "Combined baskets have no chartable series"}
                           className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                         ><LineChart className="w-3 h-3" /> Plot</button>
                         <button

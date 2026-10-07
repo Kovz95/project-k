@@ -83,7 +83,9 @@ const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts 
 const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
 const NO_RENDERER_TITLE = "TVA has no Charts renderer — run Screen this config (or Evaluate) first to plot its dated entries";
-const canPlotTicker = (t: string) => !!t && !t.includes("/") && !t.startsWith("BASKET:");
+// Plot opens the Charts research view: a single ticker's price or a pair's
+// A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
+const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
 import { buildBacktestResult as buildEvalResult, EvaluatorPanelResult, EvaluatorPanelLoader as HitConditionsPanel } from "@/components/EvaluatorPanel";
 const EvalResultPanel = EvaluatorPanelResult;
 
@@ -1033,7 +1035,7 @@ export default function TVAOptimizer() {
                   data-testid="plot-on-charts-eval"
                   disabled={!evalPlotTicker || !(evalResult.signals?.length > 0) || evalPlotStale}
                   onClick={plotEvalOnCharts}
-                  title={!evalPlotTicker ? "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)" : evalPlotStale ? EVAL_STALE_TITLE : !(evalResult.signals?.length > 0) ? NO_RENDERER_TITLE : PLOT_TITLE}
+                  title={!evalPlotTicker ? "Combined baskets have no chartable series" : evalPlotStale ? EVAL_STALE_TITLE : !(evalResult.signals?.length > 0) ? NO_RENDERER_TITLE : PLOT_TITLE}
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
                   <LineChart className="w-3 h-3" /> Plot entries on Charts
@@ -1316,7 +1318,7 @@ export default function TVAOptimizer() {
                       data-testid={`plot-on-charts-row-${e.ticker}`}
                       disabled={!canPlotRow}
                       onClick={() => plotRowOnCharts(e.ticker, topCfg)}
-                      title={!plottable ? "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)" : !canPlotRow ? NO_RENDERER_TITLE : PLOT_TITLE}
+                      title={!plottable ? "Combined baskets have no chartable series" : !canPlotRow ? NO_RENDERER_TITLE : PLOT_TITLE}
                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                     ><LineChart className="w-3 h-3" /> Plot</button>
                     <button

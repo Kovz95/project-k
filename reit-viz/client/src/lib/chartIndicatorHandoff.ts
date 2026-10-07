@@ -34,7 +34,10 @@ export type HandoffIndicator =
 export type HandoffSeries =
   | { kind: "price" }
   | { kind: "metric"; metric: string }
-  | { kind: "ratio"; a: string; b: string; metric?: string };
+  | { kind: "ratio"; a: string; b: string; metric?: string }
+  /** An indicator OF price as the pane's own series (e.g. MA Cross
+   *  "RSI × MA": the MA line then computes on the RSI itself). */
+  | { kind: "derived"; of: "rsi" | "roc" | "momentum"; period: number };
 
 export interface ChartIndicatorHandoff {
   ticker: string;
@@ -144,8 +147,15 @@ export function resolveHandoffSeries(ticker: string, series?: HandoffSeries): Ha
 export function handoffSeriesLabel(series: HandoffSeries): string {
   if (series.kind === "price") return "Price";
   if (series.kind === "metric") return series.metric;
+  if (series.kind === "derived") return derivedSeriesName(series);
   const m = series.metric && series.metric !== "close" ? ` ${series.metric}` : "";
   return `${series.a} / ${series.b}${m} ratio`;
+}
+
+/** Pane/series name of a derived series ("RSI(14)", "ROC(21)", "Momentum(63)"). */
+export function derivedSeriesName(series: { of: string; period: number }): string {
+  const name = series.of === "rsi" ? "RSI" : series.of === "roc" ? "ROC" : "Momentum";
+  return `${name}(${series.period})`;
 }
 
 /** Peek without clearing (probes / diagnostics). */
@@ -171,7 +181,7 @@ export function sendConfigToCharts(payload: Omit<ChartIndicatorHandoff, "created
   writeIndicatorHandoff({ ...payload, ticker: anchor, series: normSeries });
   const signals = (payload.signals ?? []).filter((s) => s && typeof s.date === "string" && s.date.length > 0);
   if (signals.length) stashChartSignals({ ticker: anchor, label: payload.label, signals: signals.map((s) => ({ ...s, ticker: anchor })) });
-  const extraSeries = (payload.extraSeries ?? []).filter((x) => x.kind === "metric");
+  const extraSeries = (payload.extraSeries ?? []).filter((x) => x.kind === "metric" || x.kind === "price");
   const req: ResearchViewRequest = { ticker: anchor, series: normSeries, ...(extraSeries.length ? { extraSeries } : {}), label: payload.label, source: payload.source, createdAt: Date.now() };
   try { sessionStorage.setItem(RESEARCH_VIEW_KEY, JSON.stringify(req)); } catch {}
   // Charts shows "← Back to Research" and returns to the page (or hub) the Plot came from.

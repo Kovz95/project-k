@@ -17,7 +17,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { useExcludedTickersState } from "@/lib/excludedTickers";
 import { apiRequest, API_BASE } from "@/lib/queryClient";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
-import { peekResearchView, clearResearchView, handoffSeriesLabel, type ResearchViewRequest } from "@/lib/chartIndicatorHandoff";
+import { peekResearchView, clearResearchView, handoffSeriesLabel, derivedSeriesName, type ResearchViewRequest } from "@/lib/chartIndicatorHandoff";
 import { useBaskets } from "@/lib/useBaskets";
 import type { Basket } from "@/lib/useBaskets";
 import { isBasketTicker, extractBasketId } from "@/lib/basketUtils";
@@ -1745,7 +1745,9 @@ export default function Dashboard() {
         return;
       }
       const ticker = req.ticker;
-      const metric = req.series.kind === "metric" ? req.series.metric : "close";
+      const derived = req.series.kind === "derived" ? req.series : null;
+      // Pane series name; a derived series is computed from the close below.
+      const metric = req.series.kind === "metric" ? req.series.metric : derived ? derivedSeriesName(derived) : "close";
       paneGeneration++;
       const myGeneration = paneGeneration;
       setIsLoadingView(true);
@@ -1758,9 +1760,17 @@ export default function Dashboard() {
           basketCache.set(ticker, res ?? null);
           if (res && paneGeneration === myGeneration) setOhlcCache((prev) => ({ ...prev, [ticker]: basketOhlcToCandles(res) }));
         }
-        const extraMetrics = (req.extraSeries ?? []).flatMap((x) => (x.kind === "metric" && x.metric !== metric ? [x.metric] : []));
+        const extraMetrics = (req.extraSeries ?? []).flatMap((x) => {
+          const m = x.kind === "metric" ? x.metric : x.kind === "price" ? "close" : null;
+          return m && m !== metric ? [m] : [];
+        });
         const fetchOne = (m: string) => getMetricSeriesResolved(ticker, m, resolveBasket, basketCache).catch(() => [] as { time: string; value: number }[]);
-        const [data, ...extraData] = await Promise.all([fetchOne(metric), ...extraMetrics.map(fetchOne)]);
+        let [data, ...extraData] = await Promise.all([fetchOne(derived ? "close" : metric), ...extraMetrics.map(fetchOne)]);
+        if (derived) {
+          const { applyIndicator } = await import("@/lib/maSweep");
+          const vals = applyIndicator(data.map((d) => d.value), { kind: derived.of, period: derived.period });
+          data = data.flatMap((d, i) => (Number.isFinite(vals[i]) ? [{ time: d.time, value: vals[i] }] : []));
+        }
         if (paneGeneration !== myGeneration) { setIsLoadingView(false); return; }
         const tName = tickerDisplayName(ticker);
         if (!data.length) {

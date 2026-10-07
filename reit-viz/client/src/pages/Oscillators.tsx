@@ -120,7 +120,9 @@ const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts 
 const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
 const EWO_NO_RENDERER_TITLE = "EWO has no Charts renderer — run Screen this config (or Evaluate) first to plot its dated entries";
-const canPlotTicker = (t: string) => !!t && !t.includes("/") && !t.startsWith("BASKET:");
+// Plot opens the Charts research view: a single ticker's price or a pair's
+// A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
+const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
 
 // Re-alias bundle names to real names
 const at = stochOscillator as any;
@@ -2201,7 +2203,7 @@ export default function Oscillators() {
                                       data-testid={`plot-on-charts-row-${e.ticker}`}
                                       disabled={!canPlotRow}
                                       onClick={() => plotRowOnCharts(e.ticker, bestCfg)}
-                                      title={!plottable ? "Plot needs a single ticker (pairs / combined baskets have no Charts hand-off)" : isEwo && !canPlotRow ? EWO_NO_RENDERER_TITLE : PLOT_TITLE}
+                                      title={!plottable ? "Combined baskets have no chartable series" : isEwo && !canPlotRow ? EWO_NO_RENDERER_TITLE : PLOT_TITLE}
                                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                                     ><LineChart className="w-3 h-3" /> Plot</button>
                                     <button

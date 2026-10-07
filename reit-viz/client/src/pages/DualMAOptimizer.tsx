@@ -95,6 +95,8 @@ const handoffFreqOf = (f: string): HandoffFreq =>
 
 /** Only plain symbols reach Charts with indicators — no A/B pairs, no BASKET: synthetics. */
 const plottable = (t: string | undefined | null): t is string => !!t && !t.includes("/") && !isBasketTicker(t);
+/** Plot opens the Charts research view — a ticker's price or a pair's A/B ratio; combined baskets have no chartable series. */
+const plotOk = (t: string | undefined | null): t is string => !!t && !/BASKET:/i.test(t);
 
 /** Bias MA + trigger MA lines — the two series the DualMA rule is read off. */
 function dualMaHandoff(p: DualMAParams, frequency: string): { indicators: HandoffIndicator[]; label: string } {
@@ -694,7 +696,7 @@ export default function DualMAOptimizer() {
   }, [baseFiringRows, cfScreen.apply]);
 
   const plotRow = useCallback((ticker: string, p: DualMAParams, signals?: { date: string; direction: "up" | "down"; label?: string }[]) => {
-    if (!plottable(ticker)) return;
+    if (!plotOk(ticker)) return;
     const { indicators, label } = dualMaHandoff(p, frequency);
     if (!indicators.length) return;
     sendConfigToCharts({ ticker, label, source: "research:dualma", indicators, signals: signals && signals.length ? signals : undefined });
@@ -1074,8 +1076,8 @@ export default function DualMAOptimizer() {
                                   type="button"
                                   className={`${miniBtnCls} mr-1`}
                                   data-testid={`plot-on-charts-row-${r.ticker}`}
-                                  disabled={!plottable(r.ticker)}
-                                  title={plottable(r.ticker) ? PLOT_TITLE : "Only single symbols can carry indicators to Charts (not pairs or combined baskets)"}
+                                  disabled={!plotOk(r.ticker)}
+                                  title={plotOk(r.ticker) ? PLOT_TITLE : "Combined baskets have no chartable series"}
                                   onClick={() => plotRow(r.ticker, top.params)}
                                 >
                                   <LineChartIcon className="w-3 h-3" /> Plot

@@ -28,7 +28,7 @@ import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
 import { Download } from "@/lib/icons";
 import { LineChart as LineChartIcon, Filter } from "lucide-react";
-import { sendConfigToCharts, toChartMaType, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
+import { sendConfigToCharts, toChartMaType, type HandoffIndicator, type HandoffFreq, type HandoffSeries } from "@/lib/chartIndicatorHandoff";
 import { MA_TYPES as CHART_MA_TYPES } from "@/lib/maEngine";
 import {
   getTickers,
@@ -153,6 +153,8 @@ const handoffFreqOf = (f: string): HandoffFreq =>
   f === "weekly" || f === "weekly_on_daily" ? "weekly" : f === "monthly" || f === "monthly_on_daily" ? "monthly" : "chart";
 
 const plottableTicker = (t: string | undefined | null): t is string => !!t && !t.includes("/") && !isBasketTicker(t);
+/** Plot opens the Charts research view — a ticker's price or a pair's A/B ratio; combined baskets have no chartable series. */
+const plotOkTicker = (t: string | undefined | null): t is string => !!t && !/BASKET:/i.test(t);
 
 /** Page settings a sweep config does not carry itself (they were fixed for the whole run). */
 interface MaCrossHandoffCtx {
@@ -169,7 +171,7 @@ interface MaCrossHandoffCtx {
  * indicator pane (RSI/ROC built-ins) — the MA there rides on the indicator,
  * which Charts has no renderer for, so nothing is put on price.
  */
-function maCrossHandoff(config: any, ctx: MaCrossHandoffCtx): { indicators: HandoffIndicator[]; label: string } {
+function maCrossHandoff(config: any, ctx: MaCrossHandoffCtx): { indicators: HandoffIndicator[]; label: string; series?: HandoffSeries; extraSeries?: HandoffSeries[] } {
   const freq = handoffFreqOf(ctx.frequency);
   const indicators: HandoffIndicator[] = [];
   const pushMa = (type: string | undefined, period: number | undefined) => {
@@ -205,9 +207,15 @@ function maCrossHandoff(config: any, ctx: MaCrossHandoffCtx): { indicators: Hand
       });
     label = `${config.maType}(${config.fastPeriod}) ${FAMILY_LABELS[ctx.signalFamily] ?? ctx.signalFamily}`;
   } else if (st === "indicator_cross") {
-    if (ctx.indicatorSource === "rsi" || ctx.indicatorSource === "roc")
-      indicators.push({ kind: "builtin", key: ctx.indicatorSource, params: { period: ctx.indicatorSourcePeriod }, freq });
     label = `${indicatorLabel({ kind: ctx.indicatorSource, period: ctx.indicatorSourcePeriod })} × ${config.maType}${config.fastPeriod} ${FAMILY_LABELS[ctx.signalFamily] ?? ""}`.trim();
+    const src = ctx.indicatorSource;
+    if (src === "rsi" || src === "roc" || src === "momentum") {
+      // The research view plots the indicator itself as the pane series, so the
+      // MA line computes ON the indicator — exactly the swept "indicator × MA".
+      pushMa(config.maType, config.fastPeriod);
+      return { indicators, label, series: { kind: "derived", of: src, period: ctx.indicatorSourcePeriod }, extraSeries: [{ kind: "price" }] };
+    }
+    pushMa(config.maType, config.fastPeriod); // "price" source = price × MA
   }
   return { indicators, label };
 }
@@ -1833,13 +1841,13 @@ export default function MACrossoverOptimizer() {
   // ── Plot on Charts / Screen this config (Phase 2b) ──
   const handoffCtx: MaCrossHandoffCtx = { signalFamily, slopeLookback, indicatorSource, indicatorSourcePeriod, frequency: frequency as string };
   const plotConfig = (ticker: string, config: any, signals?: { date: string; direction: "up" | "down"; label?: string }[]) => {
-    if (!plottableTicker(ticker)) return;
-    const { indicators, label } = maCrossHandoff(config, handoffCtx);
+    if (!plotOkTicker(ticker)) return;
+    const { indicators, label, series, extraSeries } = maCrossHandoff(config, handoffCtx);
     if (!indicators.length) return;
-    sendConfigToCharts({ ticker, label, source: "research:macross", indicators, signals: signals && signals.length ? signals : undefined });
+    sendConfigToCharts({ ticker, series, extraSeries, label, source: "research:macross", indicators, signals: signals && signals.length ? signals : undefined });
   };
   const rowPlotTitle = (ticker: string, config: any) =>
-    !plottableTicker(ticker) ? NOT_PLOTTABLE_TITLE
+    !plotOkTicker(ticker) ? NOT_PLOTTABLE_TITLE
       : maCrossHandoff(config, handoffCtx).indicators.length === 0 ? "Charts has no renderer for this config's series (MA of a non-built-in indicator)"
       : PLOT_TITLE;
 
@@ -2934,7 +2942,7 @@ export default function MACrossoverOptimizer() {
                                       type="button"
                                       className={miniBtnCls}
                                       data-testid={`plot-on-charts-screen-${r.tr.ticker}`}
-                                      disabled={!plottableTicker(r.tr.ticker) || maCrossHandoff(screenCfg.config, handoffCtx).indicators.length === 0}
+                                      disabled={!plotOkTicker(r.tr.ticker) || maCrossHandoff(screenCfg.config, handoffCtx).indicators.length === 0}
                                       title={rowPlotTitle(r.tr.ticker, screenCfg.config)}
                                       onClick={() => plotConfig(r.tr.ticker, screenCfg.config)}
                                     >
@@ -3104,7 +3112,7 @@ export default function MACrossoverOptimizer() {
                                       type="button"
                                       className={`${miniBtnCls} mr-1`}
                                       data-testid={`plot-on-charts-row-${tr.ticker}${key === "long" ? "" : "-short"}`}
-                                      disabled={!plottableTicker(tr.ticker) || maCrossHandoff(data.cfg.config, handoffCtx).indicators.length === 0}
+                                      disabled={!plotOkTicker(tr.ticker) || maCrossHandoff(data.cfg.config, handoffCtx).indicators.length === 0}
                                       title={rowPlotTitle(tr.ticker, data.cfg.config)}
                                       onClick={() => plotConfig(tr.ticker, data.cfg.config)}
                                     >
