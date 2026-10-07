@@ -459,6 +459,10 @@ def _derive_bloomberg(S, n, roll_days=frozenset(), dates=()):
     # Ratings → FactSet-style split. Bloomberg's counts are already normalised:
     # Overweight/Outperform roll into Buy, Underweight/Underperform into Sell.
     b, h, s = S.get("Buy Ratings"), S.get("Hold Ratings"), S.get("Sell Ratings")
+    # No Sell column at all (Bloomberg returns nothing when no analyst rates the
+    # name Sell — AHR, JAN, OUT, VICI): count it as 0 so Total / Bull% / Bear% exist.
+    if b and h and not s:
+        s = [0 if (x is not None and y is not None) else None for x, y in zip(b, h)]
     if b and h and s:
         tot = [x + y + z if None not in (x, y, z) else None for x, y, z in zip(b, h, s)]
         put("Total ratings", tot)

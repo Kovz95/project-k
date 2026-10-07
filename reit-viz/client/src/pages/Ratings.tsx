@@ -303,10 +303,14 @@ export default function Ratings() {
               const sell = allSeries[tk]?.["Sell Ratings"] ?? [];
               const hm = new Map(hold.map((p) => [p.time, p.value]));
               const sm = new Map(sell.map((p) => [p.time, p.value]));
+              // No Sell series at all (AHR, JAN, OUT, VICI): Bloomberg returns
+              // nothing when no analyst rates it Sell — count it as 0, as the
+              // current-row Buy% already does (else the history stayed blank).
+              const noSellSeries = sell.length === 0 && buy.length > 0 && hold.length > 0;
               const buyPct: number[] = [], totals: number[] = [];
               let lastTime = "";
               for (const p of buy) {
-                const hv = hm.get(p.time), sv = sm.get(p.time);
+                const hv = hm.get(p.time), sv = noSellSeries ? 0 : sm.get(p.time);
                 if (!Number.isFinite(p.value) || hv == null || sv == null || !Number.isFinite(hv) || !Number.isFinite(sv)) continue;
                 const tot = p.value + hv + sv;
                 if (tot <= 0) continue;
@@ -386,7 +390,8 @@ export default function Ratings() {
       .map((t) => {
         const buy = t.values["Buy Ratings"];
         const hold = t.values["Hold Ratings"];
-        const sell = t.values["Sell Ratings"];
+        // No Sell series (no analyst rates it Sell) → 0, so Sell% / Bull% / Bear% fill in.
+        const sell = t.values["Sell Ratings"] ?? (buy != null && hold != null ? 0 : null);
         const total =
           (buy ?? 0) + (hold ?? 0) + (sell ?? 0);
         const buyPct = total > 0 && buy != null ? (buy / total) * 100 : null;
@@ -415,8 +420,10 @@ export default function Ratings() {
           buyPct,
           holdPct,
           sellPct,
-          bullPct: bullRaw ?? null,
-          bearPct: bearRaw ?? null,
+          // Stored Bull% / Bear% (0-100 here) are buy ÷ total and (hold + sell) ÷ total;
+          // names without a stored series get the same split from the counts.
+          bullPct: bullRaw ?? (buyPct ?? null),
+          bearPct: bearRaw ?? (total > 0 && hold != null && sell != null ? ((hold + sell) / total) * 100 : null),
           buyD1M: hist?.buyD1M ?? null,
           buyD3M: hist?.buyD3M ?? null,
           anD3M: hist?.anD3M ?? null,

@@ -51,7 +51,7 @@ const NUM = ["price", "marketCapMM", "salesMM", "adv", "dollarVolMM", "peFy2", "
 const LABELS: Record<string, string> = {
   ticker: "Ticker", name: "Name", nation: "Nation", exchange: "Exch", economy: "Economy", sector: "Sector",
   subsector: "Sub-Sector", industryGroup: "Industry Group", industry: "Industry", subindustry: "Sub-Industry",
-  price: "Px", marketCapMM: "Mkt Cap", salesMM: "Sales", adv: "ADV (sh)", dollarVolMM: "$ ADV", peFy2: "P/E Fy2",
+  price: "Px", marketCapMM: "Mkt Cap", salesMM: "Sales", adv: "ADV (M sh)", dollarVolMM: "$ ADV", peFy2: "P/E Fy2",
   nextEarnings: "Next Earn", earnDays: "Days",
 };
 // Mkt Cap / Sales / $ ADV are stored in $ millions (shown as …M / …B) → scale 1e6
@@ -448,7 +448,7 @@ export default function GlobalUniverseExplorer() {
                 {ColHeader("price", "Px", "right")}
                 {ColHeader("marketCapMM", "Mkt Cap", "right")}
                 {ColHeader("salesMM", "Sales", "right")}
-                {ColHeader("adv", "ADV (sh)", "right")}
+                {ColHeader("adv", "ADV (M sh)", "right")}
                 {ColHeader("dollarVolMM", "$ ADV", "right")}
                 {ColHeader("peFy2", "P/E Fy2", "right")}
                 {ColHeader("nextEarnings", "Next Earn")}
@@ -485,7 +485,7 @@ export default function GlobalUniverseExplorer() {
                   </td>
                   <td className="px-2 py-1 text-right">{fmtMM(row.marketCapMM)}</td>
                   <td className="px-2 py-1 text-right">{fmtMM(row.salesMM)}</td>
-                  <td className="px-2 py-1 text-right">{fmtNum(row.adv, 0)}</td>
+                  <td className="px-2 py-1 text-right" title="Average daily volume, millions of shares">{fmtNum(row.adv, 2)}</td>
                   <td className="px-2 py-1 text-right">{fmtMM(row.dollarVolMM)}</td>
                   <td className="px-2 py-1 text-right">
                     {row.peFy2 != null && Number.isFinite(row.peFy2)
