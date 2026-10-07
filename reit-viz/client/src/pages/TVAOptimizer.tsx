@@ -397,7 +397,7 @@ export default function TVAOptimizer() {
         if (!raw) { setEvalNote(`No price history for ${ticker}.`); setEvaluating(false); return; }
         const filtered = (filterByDateRange as any)(raw, dateRange);
         if (filtered.adjCloses.length < MIN_HISTORY_DAILY) { setEvalNote(`${ticker}: fewer than ${MIN_HISTORY_DAILY} daily bars in the selected range.`); setEvaluating(false); return; }
-        // The workbook OHLCV carries no daily Volume series — fall back to Yahoo
+        // Workbook OHLCV volume = "Volume (shares)" (Bloomberg); names without it fall back to Yahoo
         // volumes by date (the scan path already does), and say so instead of
         // returning silently when neither source has any.
         const sumVol = (arr: number[]) => arr.reduce((a: number, v: number) => a + (Number.isFinite(v) ? v : 0), 0);

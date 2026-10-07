@@ -318,7 +318,10 @@ export function toDenseOHLCV(raw: RawTicker): DenseOHLCV {
   const open = expandRLE(raw.metrics.open ?? raw.metrics.Open ?? []);
   const high = expandRLE(raw.metrics.high ?? raw.metrics.High ?? []);
   const low = expandRLE(raw.metrics.low ?? raw.metrics.Low ?? []);
-  const vol = expandRLE(raw.metrics.volume ?? raw.metrics.Volume ?? []);
+  // The Bloomberg workbook stores daily volume as "Volume (shares)" — reading only
+  // volume / Volume left every workbook ticker with no volume here (TVA reported
+  // "no daily volume", volume signals were gated off), forcing Yahoo fallbacks.
+  const vol = expandRLE(raw.metrics.volume ?? raw.metrics.Volume ?? raw.metrics["Volume (shares)"] ?? []);
 
   const out: DenseOHLCV = { dates: [], opens: [], highs: [], lows: [], closes: [], volumes: [] };
   const n = Math.min(dates.length, close.length);

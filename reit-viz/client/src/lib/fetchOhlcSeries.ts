@@ -4,10 +4,10 @@
  * Transposes the OhlcPoint[] array-of-objects returned by dataService into
  * the columnar OhlcSeries shape { dates[], opens[], highs[], lows[], closes[], volumes[] }.
  * Applies optional start/end date filtering before transposing.
- * Volume is not available in OhlcPoint, so volumes[] is filled with 0.
+ * volumes[] comes from the stored "Volume (shares)" series (0 where a name has none).
  */
 
-import { getOhlcData } from "@/lib/dataService";
+import { getOhlcData, getMetricSeries } from "@/lib/dataService";
 
 export interface OhlcSeries {
   dates: string[];
@@ -46,13 +46,24 @@ export async function fetchOhlcSeries(
     const closes: number[] = [];
     const volumes: number[] = [];
 
+    // Daily volume from the stored "Volume (shares)" series (same cached raw
+    // record — no extra download). Was hard-wired to 0, so every volume-based
+    // signal in Universal / Scanner / Setups / Similar Setups was gated off.
+    // Names without stored volume keep 0 (callers check hasVolume).
+    const volByDate = new Map<string, number>();
+    try {
+      for (const p of await getMetricSeries(ticker, "Volume (shares)")) {
+        if (Number.isFinite(p.value)) volByDate.set(String(p.time), p.value);
+      }
+    } catch { /* no volume series */ }
+
     for (const { time, open, high, low, close } of ohlc) {
       dates.push(time);
       opens.push(open);
       highs.push(high);
       lows.push(low);
       closes.push(close);
-      volumes.push(0); // volume not stored in OhlcPoint; callers check hasVolume
+      volumes.push(volByDate.get(String(time)) ?? 0);
     }
 
     return { dates, opens, highs, lows, closes, volumes };
