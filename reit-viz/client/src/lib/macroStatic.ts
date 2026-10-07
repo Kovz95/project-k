@@ -96,7 +96,7 @@ export async function fetchStaticSeries(id: string): Promise<DataPoint[]> {
     const resp = await fetch(`data/macro/${id}.json`);
     if (resp.ok && (resp.headers.get("content-type") ?? "").includes("json")) {
       const j = await resp.json();
-      if (Array.isArray(j)) staticData = j;
+      if (Array.isArray(j)) staticData = validMacroRows(j);
     }
   } catch { /* fall through to the API */ }
   const freshEnough =
@@ -107,7 +107,7 @@ export async function fetchStaticSeries(id: string): Promise<DataPoint[]> {
     const resp = await fetch(`api/macro/series?ids=${encodeURIComponent(id)}`);
     if (resp.ok && (resp.headers.get("content-type") ?? "").includes("json")) {
       const j = await resp.json();
-      const d = j?.[id]?.data;
+      const d = Array.isArray(j?.[id]?.data) ? validMacroRows(j[id].data) : null;
       // Prefer whichever copy runs later (monthly/quarterly series are
       // legitimately "stale" by the 7-day test — keep the longer tail).
       if (Array.isArray(d) && d.length > 0) {
@@ -117,6 +117,14 @@ export async function fetchStaticSeries(id: string): Promise<DataPoint[]> {
     }
   } catch { /* server unreachable */ }
   return staticData;
+}
+
+/** Only well-formed { time: "YYYY-MM-DD", value: finite } rows. A cache built
+ *  from FRED's HTML error page held CSS / cookie text as "dates" — the chart
+ *  threw "Invalid date string", and that text also sorted after every real date
+ *  in the newer-copy comparison above. */
+export function validMacroRows(rows: any[]): DataPoint[] {
+  return rows.filter((r) => r && typeof r.time === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.time) && Number.isFinite(r.value));
 }
 
 /** Compute spread between two series */

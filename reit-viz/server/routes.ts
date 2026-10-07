@@ -2176,6 +2176,12 @@ export async function registerRoutes(server: Server, app: Express) {
     LOSA106NA: "SMS06310800000000001",   // LA–Long Beach–Anaheim MSA, total nonfarm, SA
     BOST625NA: "SMS25144600000000001",   // Boston–Cambridge–Newton MSA, total nonfarm, SA
     BOST625URN: "LAUMT251446000000003",  // Boston–Cambridge–Newton MSA, unemployment rate, NSA
+    // "COMPU" was never a FRED ID (FRED answered with its HTML error page, which
+    // got stored as two garbage rows and crashed the Macro "Starts vs Completions"
+    // view). Total completions is COMPUTSA; the app's "COMPUTSA" entry is labelled
+    // single-family, which is COMPU1USA. Keys kept so saved references still work.
+    COMPU: "COMPUTSA",                   // Housing completions, total (SAAR)
+    COMPUTSA: "COMPU1USA",               // Housing completions, single-family (SAAR)
   };
 
   /** Fetch a single FRED series CSV and return parsed data */
@@ -2190,9 +2196,13 @@ export async function registerRoutes(server: Server, app: Express) {
         try {
           const lines = String(body).trim().split("\n");
           const data: { time: string; value: number }[] = [];
+          // FRED answers an unknown / blocked id with an HTML page — never parse
+          // that as data (its CSS lines split on "," into fake rows).
+          if (!/^(observation_date|DATE),/i.test(lines[0] ?? "")) return resolve([]);
           for (let i = 1; i < lines.length; i++) {
             const [date, val] = lines[i].split(",");
             if (!date || !val || val === "." || val.trim() === "") continue;
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) continue;
             const num = parseFloat(val);
             if (!isFinite(num)) continue;
             data.push({ time: date.trim(), value: num });
@@ -2225,7 +2235,11 @@ export async function registerRoutes(server: Server, app: Express) {
       } catch {}
     }
     try {
-      return JSON.parse(fs.readFileSync(chosen, "utf-8"));
+      // Only well-formed rows (a cache written from an HTML error page held CSS text as "dates").
+      const rows = JSON.parse(fs.readFileSync(chosen, "utf-8"));
+      if (!Array.isArray(rows)) return null;
+      const ok = rows.filter((r: any) => r && typeof r.time === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.time) && Number.isFinite(r.value));
+      return ok.length ? ok : null;
     } catch { return null; }
   }
 

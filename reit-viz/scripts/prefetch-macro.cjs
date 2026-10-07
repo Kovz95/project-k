@@ -154,6 +154,8 @@ const FRED_SOURCE_OVERRIDES = {
   LOSA106NA: "SMS06310800000000001",
   BOST625NA: "SMS25144600000000001",
   BOST625URN: "LAUMT251446000000003",
+  COMPU: "COMPUTSA",     // "COMPU" is not a FRED id — total completions
+  COMPUTSA: "COMPU1USA", // the app's "COMPUTSA" entry = single-family completions
 };
 
 function fetchFredCSV(seriesId) {

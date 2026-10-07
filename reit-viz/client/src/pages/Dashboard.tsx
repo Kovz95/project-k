@@ -754,13 +754,14 @@ export default function Dashboard() {
     for (const s of seriesToFetch) {
       if (s.id.startsWith("macro:")) {
         const macroId = s.id.replace("macro:", "");
-        fetch(`data/macro/${macroId}.json`)
-          .then(r => r.json())
-          .then(json => {
-            const points = (json.observations || []).map((o: any) => ({
-              time: o.date,
-              value: parseFloat(o.value),
-            })).filter((p: any) => !isNaN(p.value));
+        // The static files are [{ time, value }] (not FRED's { observations }) —
+        // the old parse always produced no points, so restored macro series
+        // stayed blank. fetchMacroSeries also builds computed spreads, falls back
+        // to the server and drops malformed rows.
+        import("@/lib/macroStatic")
+          .then(({ fetchMacroSeries }) => fetchMacroSeries([macroId])) // FRED ids + computed spreads
+          .then((res) => res[macroId]?.data ?? [])
+          .then(points => {
             setPlottedSeries(prev => prev.map(ps =>
               ps.id === s.id ? { ...ps, data: points } : ps
             ));

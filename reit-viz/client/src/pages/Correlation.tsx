@@ -4444,7 +4444,7 @@ export default function Correlation() {
               <div className="flex flex-wrap gap-1">
                 {[
                   { label: "REITs + Rates", specs: ["SPG:close", "O:close", "PLD:close", "PSA:close", "MACRO:DGS10", "MACRO:DGS2", "MACRO:MORTGAGE30US"] },
-                  { label: "REITs + Housing", specs: ["EQR:close", "AVB:close", "MAA:close", "CPT:close", "MACRO:HOUST5F", "MACRO:PERMIT5", "MACRO:COMPU"] },
+                  { label: "REITs + Housing", specs: ["UDR:close", "ESS:close", "MAA:close", "CPT:close", "MACRO:HOUST5F", "MACRO:PERMIT5", "MACRO:COMPU"] }, // EQR / AVB excluded (merged into VMRK)
                   { label: "REITs + Macro", specs: ["SPG:close", "O:close", "PLD:close", "MACRO:DGS10", "MACRO:VIXCLS", "MACRO:CPIAUCSL", "MACRO:UNRATE"] },
                   { label: "Net Lease", specs: ["O:close", "NNN:close", "EPRT:close", "ADC:close", "MACRO:DGS10"] },
                 ].map(p => (
