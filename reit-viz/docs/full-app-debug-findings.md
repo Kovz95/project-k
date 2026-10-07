@@ -199,7 +199,20 @@ Universe / Liquidity / Global Universe; sub-industry counts identical on Ranking
 
 | # | Sev | Where | Finding | Status |
 |---|---|---|---|---|
-| F-38 | S2 | Heatmap | Shows 5-trading-day AVERAGES of every metric (getMultiMetricForAllTickers(…, 5)) with no label — disagrees with every other page (PLD P/FFO 19.20 vs 19.21; 1M chg −6.90% vs −6.19%; O Buy% 27.14% vs 26.92%). | **Decision for user** — show latest values (consistent) or keep 5d average and label it |
+| F-38 | S2 | Heatmap | Showed 5-trading-day AVERAGES of every metric with no label — disagreed with every other page (PLD 1M chg −6.90% vs −6.19%). | **Fixed** 8c95f8b (user: latest values) — verified PLD 19.21 / −6.19%, O Buy% 26.92% |
 | F-39 | S2 | Ratings | AHR, JAN, OUT, VICI have no Sell Ratings series (no Sell analysts) → Sell% / Bull% / Bear% "—" and all history columns blank. | **Fixed** 4d30089 — absent Sell series = 0 (page + parser) |
 | F-40 | S3 | Global Universe | "ADV (sh)" = millions of shares at 0 decimals (PLD 2.63M → "3"). | **Fixed** 4d30089 — "ADV (M sh)", 2 dp |
 | F-41 | S3 | most pages | No as-of / data date shown (only Liquidity Capacity). | Suggestion |
+
+## Phase 5 — uploads, background jobs, server health (2026-10-07)
+
+Merge-preview upload (read-only) of "REIT comp sheet - bloomberg - 77 names (needs refresh).xlsx" on prod; server-diag x2; prewarm / migrations / source-health / macro / stalls endpoints; deploy backup step.
+Healthy: FRED 122/122 current, Yield Corr to 2026-10-06, ADV 9,055 names (nightly 8,976/9,400), earnings cache 2h, no OOM, prewarm 20/20 scans in 153 s after restart, migrations recorded, pm2 restarts = deploys. Error log = internet scanners (SQLi / path traversal → 400s), harmless.
+
+| # | Sev | Where | Finding | Status |
+|---|---|---|---|---|
+| F-42 | **S1** | Replace upload | A workbook whose Bloomberg queries failed ("BQL Compute Capacity, request is blocked" ×63) parses to 0 names / 0 dates; the failed-sheet carry-over would realign every name's history onto an empty axis and the swap deletes the old files → whole dataset wiped. | **Fixed** 1c1bdff — `assertReplaceIsUsable` refuses (0 names, 0 dates, or failed > parsed) before anything is touched |
+| F-43 | S2 | Uploads | Failed Bloomberg sheets only reached the server log. | **Fixed** 9a96bff — job.result.failedSheets + warning toast naming the tickers; verified (63 reported) |
+| F-44 | S2 | deploy-full.yml | If the full backup tar failed, a code-only tar was made silently with the same "Backed up" line, and counted toward the newest-5 retention (pushing out data backups). | **Fixed** bedda04/e22cfa7 — size logged, `-codeonly` name + ::warning::, pruned separately; verified 535M backup, 5 kept |
+| F-45 | S3 | deploy-full.yml | Retention = newest 5 regardless of age: 6 deploys in a day leave no restore point older than that day. | **Decision for user** (e.g. also keep one per day for 7 days; disk has 65 GB free, backup = 535 MB) |
+| F-46 | S3 | Data | The "(needs refresh)" REIT comp workbook in the repo folder is the capacity-blocked save — uploading it would now be refused. | User: re-run in Bloomberg before using it |
