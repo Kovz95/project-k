@@ -159,3 +159,15 @@ Levels / Auto Trendline per-ticker loads are legitimate (each name's full OHLC f
 | # | Sev | Where | Finding | Status |
 |---|---|---|---|---|
 | F-34 | S2 | Sigma Snapshot (shared `fetchMetricSeriesBatch`) | "Batch" helper fetched every ticker's full record for closes — 31 s cold / 6.5 s warm. | **Fixed** 1038ae5 — getMetricSeriesForTickers (off-universe names still per-ticker); 3.9 s, 0 ticker downloads |
+
+## Phase 3.8 — Research screeners (Hub, Universal, Scanner, Gap Fill, Fib, Liquidity Capacity, Screener, Setups Screener, Pattern Screener, MA Slope) — 2026-10-07
+
+Control sweep: 0 errors on all 10 ("inert" = already-selected modes / filters for results that need a Run).
+Every screener's Run executed on prod: Scanner 73 rows, Gap Fill 35, Fib 66, Screener 51, Setups Screener 94,
+Pattern Screener 27, MA Slope 74 — each < 5 s; Universal 386 setups. Suites from Phase 2 (screeners-pages 87,
+screeners-handoffs 28, research-hub / bridge / persistence / debug) still pass.
+
+| # | Sev | Where | Finding | Status |
+|---|---|---|---|---|
+| F-35 | S2 | Universal Hit-Rate Screener | Sweep ran serially on the main thread — 213 s for 74 names. | **Fixed** cd0b77a — worker pool (`workers/universalSweep.worker.ts`, inline fallback); 45–95 s, same 386 setups |
+| F-36 | S2 | app-wide (pages using both raw-ticker loaders) | dataService + tickerData each fetched `/api/ticker/<sym>` with separate caches → every name downloaded twice (Universal 147 for 74); tickerData also tried the absent static file first (SPA-page answer per ticker). | **Fixed** cd0b77a — `lib/tickerApiFetch` shares the request; API first; 74 downloads |
