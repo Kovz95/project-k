@@ -61,11 +61,21 @@ async function prefRequest(suffix: string, init?: RequestInit): Promise<any | un
   return undefined;
 }
 
+// Last value known to be on the server per key (loaded or successfully
+// posted). Pages re-save their state right after hydrating from it; skipping
+// a POST of the identical value avoids an echo write on every page open.
+const lastSynced = new Map<string, string>();
+const keyOf = (value: any): string | null => { try { return JSON.stringify(value) ?? null; } catch { return null; } };
+
 function postPref(key: string, value: any): Promise<any | undefined> {
+  const json = keyOf(value);
   return prefRequest(`/${encodeURIComponent(key)}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ value }),
+  }).then((r) => {
+    if (r !== undefined && json !== null) lastSynced.set(key, json);
+    return r;
   });
 }
 
@@ -80,6 +90,8 @@ export async function loadServerPref<T>(key: string): Promise<T | null> {
   if (body === undefined) return local; // server unreachable / route absent
   if (body.value !== null && body.value !== undefined) {
     lsSet(key, body.value);
+    const json = keyOf(body.value);
+    if (json !== null) lastSynced.set(key, json);
     return body.value as T;
   }
   if (local !== null) {
@@ -101,11 +113,13 @@ export function saveServerPref(key: string, value: any, debounceMs = 400): void 
   if (prev) clearTimeout(prev);
   saveTimers.set(key, setTimeout(() => {
     saveTimers.delete(key);
+    if (lastSynced.get(key) === keyOf(value)) return; // server already has exactly this
     void postPref(key, value);
   }, debounceMs));
 }
 
 export function deleteServerPref(key: string): void {
   try { localStorage.removeItem(key); } catch {}
+  lastSynced.delete(key);
   void prefRequest(`/${encodeURIComponent(key)}/delete`, { method: "POST" });
 }

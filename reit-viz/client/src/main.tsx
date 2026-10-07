@@ -1,3 +1,4 @@
+import "./lib/noNegativeZero"; // first: no "-0.00" anywhere (see file)
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
