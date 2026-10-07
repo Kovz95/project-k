@@ -138,3 +138,14 @@ post-restart load). Macro panes' bar-index sync is safe (shared union spacer axi
 | F-30 | S2 | Charts restore of a saved macro series | Parsed the static file as FRED `{observations}` → always no points (blank series after a workspace load). | **Fixed** 1ba7316 — fetchMacroSeries (incl. computed spreads) |
 | F-31 | S3 | Correlation "REITs + Housing" preset | Included EQR / AVB (excluded, no data → "Ticker EQR not found"). | **Fixed** — UDR / ESS |
 | F-32 | S3 | Macro Sensitivity | Settings apply on Run; after changing one, the old table stayed with no hint. | **Fixed** — "Settings changed since this run … Press Run" note |
+
+## Phase 3.6 — Events + sentiment (Event Lab, Performance, Sentiment, Short Interest, Ratings) — 2026-10-07
+
+Control sweep: 0 errors on all 5; every Event Lab family (Performance / Study / Sigma) and Sentiment family
+(SI / Ratings / Pair Gaps) opens without errors (Pair Gaps = deliberate "add a pair" empty state). Data check:
+SI history 2009-2026 (408 distinct prints per name), ratings history complete; Ratings Bull% = Buy ÷ Total
+matches the stored series (WELL 86.96%); Performance 1M–12M = Bloomberg price change (Phase 1).
+
+| # | Sev | Where | Finding | Status |
+|---|---|---|---|---|
+| F-33 | S2 | Short Interest, Ratings | History columns (SI %ile 3Y / z 3Y / trend; Ratings Δ1M / Δ3M / %ile 2Y / ΔAn 3M / trend) stayed blank for a minute+: each ticker's full record downloaded one by one for 1–3 series. | **Fixed** 366c6a3 — `getMetricSeriesForTickers` (one batch request): filled in 1.2–1.9 s warm, 0 ticker downloads |
