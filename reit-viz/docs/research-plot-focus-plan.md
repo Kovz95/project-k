@@ -145,6 +145,66 @@ Run per registry entry (29), as a checklist recorded in the findings doc:
 4. §5 sweep; findings ledger appended below as F-n.
 5. Verify (§6), deploy, prod verify.
 
+## Status (2026-10-08)
+
+User decision: the Research view is **temporary** (never written over the
+user's layout).
+
+| Step | Commit | Notes |
+|---|---|---|
+| §3 protocol + Research view, Z Optimizer | 555eaf2 | serializer returns the parked layout while the view is up; custom-chart autosave skipped |
+| P-2…P-8 + MA Slope "Chart", Fib, Gap Fill, AutoTL, Macro | d3613c9 | `extraSeries` panes; lib/universalChartHandoff |
+| P-10, P-11 | e44bc93 | `derived` series kind (RSI/ROC/Momentum of price as the pane series) |
+| P-9 (+ F-1) | 54544c2 | lib/priceVariant |
+
+Verified locally (5199 → 5001 container): planted metric / ratio / derived /
+extra-pane views; one pane + right series for MA Cross (Price) and Z (P/FFO
+LTM) through `verify-research-bridge.mjs` (`researchViewCheck`); autosave
+during a research view keeps the user's layout (opt-in automated autosave on
+the local sandbox); Restore my layout returns the 2-pane layout; MA Cross
+Close vs HL/2 Evaluate results differ and Plot opens the HL/2 pane.
+
 ## Findings ledger
 
-(empty, filled during the sweep)
+- **F-1 (fixed 54544c2)** — the Input Series picker on 11 optimizers was
+  cosmetic: no loader read `series`, so HL/2 / OHLC/4 / Heikin / Log runs
+  were plain-close runs.
+- **F-2 (fixed 555eaf2)** — Plot loaded the full preset layout and piled the
+  indicators onto price, even for metric research (Z on P/FFO plotted on close,
+  label said "(Charts: on close)").
+- **F-3 (fixed e44bc93)** — Plot was disabled or silently refused for pair rows
+  on 10 optimizers (`sendConfigToCharts` dropped "/" tickers).
+- **F-4 (fixed e44bc93)** — MA Cross "Indicator × MA" Plot dropped the MA (and
+  sent nothing for the Momentum source).
+- **F-5 (fixed d3613c9)** — Pair Optimizer had no Plot at all.
+- **F-6 (fixed d3613c9)** — Pattern / Levels pair hits opened leg A's price
+  chart or the Pairs page instead of the ratio.
+- **F-7 (known, not fixed)** — Z-score of a yield metric: the optimizer inverts
+  yields (cheap = low z), the Charts z-score of the raw yield is not inverted.
+  Entry dates are the same; only the z sign on the pane is flipped.
+- **F-8 (known, not fixed)** — Universal `fund.*` signals run on per-ticker
+  resolved fundamental series (pattern keys); the research view shows price +
+  the entry markers for them.
+- **F-9 (known)** — derived research panes (RSI/ROC/Momentum of price) are
+  computed from the chart's close series; the MA Cross engine uses
+  dividend-adjusted closes, so values near ex-dividend dates can differ
+  slightly. (Price-variant panes use the same adjusted basis as the engines.)
+
+### §5 sweep — static audit findings (2026-10-08, open)
+
+- **F-10** Pattern Screener basket scope throws on every basket
+  (`computeBasketSeries` returns an object; `filterFiniteValues` calls `.filter`).
+- **F-11** Premium/Discount default growth metric is "FFO FY1" (an estimate
+  level, not a growth series; lib/universeDefaults stub) → meaningless growth gap.
+- **F-12** Premium/Discount growth "Sales LTM YoY%" is a computed-on-read metric;
+  /api/peer-relative reads raw[metric] → always empty.
+- **F-13** Range Optimizer W/D and M/D silently run daily; Plot sends W/M to Charts.
+- **F-14** Pair/pairCombo modes force daily on Dual MA, RSI Regime, Z, Momentum,
+  ROC, Slow Stoch (W/D), HARSI (W/D) while the frequency picker stays visible
+  (TVA / Combo / Osc / MA Cross / Range hide it).
+- **F-15** Metric pickers narrower than the data: Z (no FY1 multiples, estimates,
+  growth), Pair Opt (same; availability judged from the FIRST ticker only),
+  P/D (no P/AFFO LTM, yields, FY1, cap rate; no FY1 AFFO Growth), PCA (FY2 only).
+  FY1 multiples are computed only in getMetricSeries — the raw-tuple loaders
+  these pages use need that too.
+- **F-16** Pattern Screener has no timeframe picker (always daily).

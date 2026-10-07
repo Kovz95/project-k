@@ -3,7 +3,7 @@
 //      H-4 collapsed section keeps running, H-3 Run selected fans out, H-5 scroll restore after a Charts round trip.
 // Persistence: P-1 Pattern re-run replaces + Stop persists, P-2 Scanner no "null" cells, P-3 Universal restore + scope mismatch + rerun replaces,
 //      P-4 MA Slope restored deep dive detail + Send to Charts, P-5 Oscillators restored rows expand, P-6 P/D revived rows sort identically.
-// Bridge: B-7 Plot twice → no duplicate, B-8 pair row Plot/Screen disabled, B-9 expired slot, B-10 late pane applies once,
+// Bridge: B-7 Plot twice → no duplicate, B-8 pair row Plot → A/B ratio research view (Screen stays local), B-9 expired slot, B-10 late pane applies once,
 //      B-11 Plot from a hidden hub section, B-12 firing filter fresh ⊆ state ⊆ all + second Screen replaces, B-13 Back returns to the alias.
 // P-3/P-4/P-5/P-6/B-12 seed their own runs (a fresh profile restores nothing); throwaway basket probe-research-debug is created + deleted.
 // Read-only against the backend (prefs/kv/workspaces/custom-charts/classification-overrides blocked at the NETWORK level).
@@ -263,7 +263,7 @@ await section('B-12', async () => {
 });
 
 await section('B-8', async () => {
-  // Pair row: Plot + Screen disabled with a title; clicking writes no hand-off slot.
+  // Pair row: Plot opens the temporary Research view of the A/B ratio (docs/research-plot-focus-plan.md P-11).
   await goto('#/ma-crossover');
   await click('optimizer-mode-pair'); await settle(600);
   const legs = await page.evaluate(() => {
@@ -279,7 +279,7 @@ await section('B-8', async () => {
   await settle(2000);
   await waitUntil(async () => (await has('plot-on-charts-row-UDR/IRT')) && (await noBusy()), 400000, 'pair row');
   const st = await page.$eval(sel('plot-on-charts-row-UDR/IRT'), (el) => ({ dis: el.disabled, title: el.title }));
-  check(st.dis && st.title.length > 0, 'B-8 Plot disabled on a pair row, with a title', st.title);
+  check(!st.dis, 'B-8 Plot enabled on a pair row', st.title);
   // MA Cross "Screen" filters the CURRENT result rows by firing (no universe run, no hand-off),
   // so on a pair row it is legitimate — it must just stay local: no slot, no navigation, no error.
   if (await has('screen-config-row-UDR/IRT')) {
@@ -287,9 +287,14 @@ await section('B-8', async () => {
     const s2 = await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('reit-viz:chart-indicators:')));
     check(s2.length === 0 && /#\/ma-crossover/.test(await hash()) && errsIn('B-8').length === 0, 'B-8 Screen on a pair row stays local (no hand-off, no navigation, no error)', s2.join(',') || 'none');
   }
-  await page.evaluate(() => document.querySelector('[data-testid="plot-on-charts-row-UDR/IRT"]').click()); await settle(800);
-  const slots = await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('reit-viz:chart-indicators:')));
-  check(slots.length === 0 && /#\/ma-crossover/.test(await hash()), 'B-8 clicking the disabled Plot writes nothing and stays put', slots.join(',') || 'none');
+  await page.evaluate(() => document.querySelector('[data-testid="plot-on-charts-row-UDR/IRT"]').click());
+  await waitUntil(async () => !!(await page.$('[data-testid="research-view-banner"]')), 60000, 'research view').catch(() => {});
+  await settle(2500);
+  const rv = await page.evaluate(() => ({
+    banner: document.querySelector('[data-testid="research-view-banner"]')?.innerText.replace(/\s+/g, ' ') ?? '',
+    panes: [...document.querySelectorAll('[data-testid]')].filter((e) => /^chart-pane-\d+$/.test(e.dataset.testid)).length,
+  }));
+  check(/UDR \/ IRT ratio/.test(rv.banner) && rv.panes === 1 && errsIn('B-8').length === 0, 'B-8 pair Plot opens ONE A/B ratio research pane', `${rv.banner} | panes=${rv.panes}`);
 });
 
 await section('B-10', async () => {
