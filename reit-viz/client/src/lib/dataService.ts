@@ -1012,6 +1012,36 @@ export async function getMetricSeries(symbol: string, metric: string): Promise<T
   return extendStaleMultiplePairs(rawData, metric, dates, data, mult);
 }
 
+/** getMetricSeries for MANY tickers × a few stored metrics in one request
+ *  (POST /api/batch-series) — same { time, value } output (×metricMultiplier).
+ *  Short Interest / Ratings pulled every ticker's full record one by one
+ *  (~75 × 0.8 MB) just for 1–3 series, so their history columns stayed blank
+ *  for a minute or more. Per-ticker getMetricSeries only if the batch fails,
+ *  or for derived metrics the batch doesn't build. */
+export async function getMetricSeriesForTickers(
+  tickers: string[],
+  metrics: string[],
+): Promise<Record<string, Record<string, TimeValue[]>>> {
+  const canon = metrics.map(canonicalMetric);
+  const derived = (m: string) => isDefaultMetricName(m) || !!SI_DELTA_DEFS[m] || !!GUIDANCE_ISSUE_DEFS[m];
+  const out: Record<string, Record<string, TimeValue[]>> = {};
+  const stored = canon.filter((m) => !derived(m));
+  const [batch, dates] = await Promise.all([stored.length ? batchGetMetricSeries(stored) : Promise.resolve(null), getDates()]);
+  for (const t of tickers) {
+    out[t] = {};
+    for (const m of canon) {
+      if (batch && !derived(m)) {
+        const mult = metricMultiplier(m);
+        const pairs = batch[t]?.[m] ?? [];
+        out[t][m] = pairs.filter(([idx]) => idx < dates.length).map(([idx, v]) => ({ time: dates[idx], value: v * mult }));
+      } else {
+        out[t][m] = await getMetricSeries(t, m).catch(() => [] as TimeValue[]);
+      }
+    }
+  }
+  return out;
+}
+
 /** Sparse-pairs twin of tickerData's extendStaleMultiple: stored price
  *  multiples (P/FFO FY2, …) sometimes freeze days before close/estimates do
  *  (vendor lag). The stored columns equal close ÷ estimate exactly, so append

@@ -11,7 +11,7 @@ import { useQuery } from "@tanstack/react-query";
 import { applyClassFilters } from "@/lib/classificationFilters";
 import { ClassificationFilters } from "@/lib/classificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
-import { getTickers, getDates, getMetricSeries } from "@/lib/dataService";
+import { getTickers, getDates, getMetricSeries, getMetricSeriesForTickers } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
 import { getLatestMetricForAllTickers, formatMetricDisplay, metricDecimals } from "@/lib/dataService";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
@@ -240,16 +240,16 @@ export default function ShortInterest() {
       if (!siTickers) return {};
       const result: Record<string, { spark: number[]; pctile3Y: number | null; z3Y: number | null }> = {};
       const axis = await getDates();
-      for (let i = 0; i < (siTickers as any[]).length; i += 20) {
-        // ~15 chunks x 20 series: without this, navigating away lets the loop
-        // keep flooding the browser's per-host connection pool, and the next
-        // page's queries queue behind it for minutes on a cold cache.
-        if (signal?.aborted) break;
-        const chunk = (siTickers as any[]).slice(i, i + 20);
+      // One batch request for every ticker's SI history (was a full-record
+      // download per ticker — the history columns took minutes to fill).
+      const siAll = await getMetricSeriesForTickers((siTickers as any[]).map((t: any) => t.ticker), ["Short Interest%"]);
+      if (signal?.aborted) return result;
+      {
+        const chunk = siTickers as any[];
         await Promise.all(
           chunk.map(async (t: any) => {
             try {
-              const series = await getMetricSeries(t.ticker, "Short Interest%");
+              const series = siAll[t.ticker]?.["Short Interest%"] ?? [];
               if (!series || series.length === 0) return;
               const spark: number[] = [];
               const sparkStart = Math.max(0, series.length - 260);

@@ -5,6 +5,7 @@ import { useLocation } from "wouter";
 import {
   getMultiMetricForAllTickers,
   getMetricSeries,
+  getMetricSeriesForTickers,
   getDates,
   formatMetricDisplay,
   metricDecimals,
@@ -289,18 +290,17 @@ export default function Ratings() {
       const out: Record<string, { spark: number[]; buyD1M: number | null; buyD3M: number | null; anD3M: number | null; pctile2Y: number | null }> = {};
       const list = (rawData ?? []).map((t) => t.ticker);
       const axis = await getDates().catch(() => [] as string[]);
-      for (let i = 0; i < list.length; i += 20) {
-        // Stop flooding the connection pool once the page is left — otherwise
-        // the next page's data queries queue behind ~900 stale series fetches.
-        if (signal?.aborted) break;
+      // One batch request for all three ratings series of every ticker (was a
+      // full-record download per ticker — Δ1M / Δ3M / %ile took minutes).
+      const allSeries = await getMetricSeriesForTickers(list, ["Buy Ratings", "Hold Ratings", "Sell Ratings"]);
+      if (signal?.aborted) return out;
+      {
         await Promise.all(
-          list.slice(i, i + 20).map(async (tk) => {
+          list.map(async (tk) => {
             try {
-              const [buy, hold, sell] = await Promise.all([
-                getMetricSeries(tk, "Buy Ratings"),
-                getMetricSeries(tk, "Hold Ratings"),
-                getMetricSeries(tk, "Sell Ratings"),
-              ]);
+              const buy = allSeries[tk]?.["Buy Ratings"] ?? [];
+              const hold = allSeries[tk]?.["Hold Ratings"] ?? [];
+              const sell = allSeries[tk]?.["Sell Ratings"] ?? [];
               const hm = new Map(hold.map((p) => [p.time, p.value]));
               const sm = new Map(sell.map((p) => [p.time, p.value]));
               const buyPct: number[] = [], totals: number[] = [];
