@@ -440,21 +440,6 @@ def parse_bql_sheet(rows, core, sheet_name=""):
     return ticker, dates, data, metrics, extras
 
 
-# See shared/priceMultiples.ts (same list, applied to stored data on the server).
-REBUILT_MULTIPLES = {
-    "P/E (FY0)": ("close", "EPS FY0"),
-    "P/E (FY1)": ("close", "EPS FY1"),
-    "P/E FY2": ("close", "EPS FY2"),
-    "P/E LTM": ("close", "EPS LTM"),
-    "EV/EBITDA (FY0)": ("Enterprise Value", "EBITDA (FY0)"),
-    "EV/EBITDA (FY1)": ("Enterprise Value", "EBITDA FY1"),
-    "EV/EBITDA FY2": ("Enterprise Value", "EBITDA FY2"),
-    "EV/S (FY0)": ("Enterprise Value", "Sales (FY0)"),
-    "EV/S (FY1)": ("Enterprise Value", "Sales FY1"),
-    "EV/S (FY2)": ("Enterprise Value", "Sales FY2"),
-}
-
-
 def _derive_bloomberg(S, n, roll_days=frozenset(), dates=()):
     """Bloomberg-specific derivations, run before the shared derive_bbg_metrics
     (which only fills names still missing)."""
@@ -513,18 +498,6 @@ def _derive_bloomberg(S, n, roll_days=frozenset(), dates=()):
                 chg[i] = v / last - 1
             last = v
         put(f"% change in {fam} guidance", chg)
-
-    # Price / EV multiples rebuilt from the series the app shows, so they
-    # reconcile with them (the query already builds P/FFO as px_last / FFO).
-    # Bloomberg's pe_ratio() uses its adjusted EPS, not the is_eps() series
-    # stored as "EPS …", and the forward / FY0 ev_to_ebitda() / ev_to_sales()
-    # use Bloomberg's own EV. OVERRIDES the query column (unlike put()); kept
-    # in sync with shared/priceMultiples.ts (server migration). Skipped when
-    # the inputs give nothing, so a missing input never wipes the series.
-    for name, (num, den) in REBUILT_MULTIPLES.items():
-        r = ratio(num, den)
-        if any(v is not None for v in r):
-            S[name] = r
 
     put("Net Debt / EBITDA", ratio("Net Debt ($m)", "EBITDA LTM"))
     # P / NAV on reported NAV, else Bloomberg's headline NAV.

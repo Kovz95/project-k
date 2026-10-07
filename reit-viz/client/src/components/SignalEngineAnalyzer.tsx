@@ -329,7 +329,7 @@ function workbookMetricCandidates(): string[] {
   for (const t of getTickersCacheSync() || []) {
     for (const m of t.metrics || []) {
       const c = categorizeMetric(m);
-      if (c === "Valuation" || c === "Yields") s.add(m);
+      if (c === "Valuation" || c === "Valuation (Bloomberg adj. EPS / EV)" || c === "Yields") s.add(m);
     }
   }
   return [...s];

@@ -5,71 +5,74 @@
 import fs from "fs";
 import path from "path";
 import { withDataWrite, yieldToLoop } from "./dataWriteLock";
-import { REBUILT_MULTIPLES, rebuildMultiple } from "@shared/priceMultiples";
+import { execFile } from "child_process";
+import { promisify } from "util";
+import { realignTickerData } from "./realign";
 
-type Encoded = (number | string | null)[];
+// Bloomberg-calculated multiples (pe_ratio() on Bloomberg-adjusted EPS;
+// ev_to_ebitda() / ev_to_sales() on Bloomberg's own EV). They were briefly
+// rebuilt as price ÷ the stored EPS (migration 2026-10-07-rebuild-price-multiples,
+// d1efebb); the user chose to keep Bloomberg's values, so the next migration
+// copies them back from the newest deploy backup taken before that rebuild.
+// The client labels them under "Valuation (Bloomberg adj. EPS / EV)".
+const BLOOMBERG_MULTIPLES = [
+  "P/E (FY0)", "P/E (FY1)", "P/E FY2", "P/E LTM",
+  "EV/EBITDA (FY0)", "EV/EBITDA (FY1)", "EV/EBITDA FY2",
+  "EV/S (FY0)", "EV/S (FY1)", "EV/S (FY2)",
+];
 
-function decodeDense(enc: Encoded | undefined, n: number): (number | null)[] {
-  const out: (number | null)[] = new Array(n).fill(null);
-  if (!Array.isArray(enc)) return out;
-  let i = 0;
-  for (const item of enc) {
-    if (typeof item === "string" && item.startsWith("~")) { i += parseInt(item.slice(1), 10) || 0; continue; }
-    if (i < n && typeof item === "number" && Number.isFinite(item)) out[i] = item;
-    i++;
-  }
-  return out;
-}
+const execFileP = promisify(execFile);
 
-function encodeRle(vals: (number | null)[]): Encoded {
-  const out: Encoded = [];
-  let gap = 0;
-  for (const v of vals) {
-    if (v == null) { gap++; continue; }
-    if (gap) { out.push(`~${gap}`); gap = 0; }
-    out.push(v);
-  }
-  if (gap) out.push(`~${gap}`);
-  return out;
-}
-
-/** Rebuild the price / EV multiples in one ticker record (shared/priceMultiples.ts).
- *  Returns the names changed. Leaves a multiple alone when its inputs give
- *  nothing (never wipes a series it can't rebuild). */
-export function rebuildTickerMultiples(raw: Record<string, any>, n: number): string[] {
-  const changed: string[] = [];
-  for (const [name, [num, den]] of Object.entries(REBUILT_MULTIPLES)) {
-    if (!raw[num] || !raw[den]) continue;
-    const vals = rebuildMultiple(decodeDense(raw[num], n), decodeDense(raw[den], n));
-    if (!vals.some((v) => v != null)) continue;
-    const enc = encodeRle(vals);
-    if (JSON.stringify(enc) !== JSON.stringify(raw[name])) { raw[name] = enc; changed.push(name); }
-  }
-  return changed;
-}
-
-const MIGRATIONS: { id: string; run: (dataDir: string) => Promise<string> }[] = [
+const MIGRATIONS: { id: string; run: (dataDir: string, done: Record<string, { at: string }>) => Promise<string> }[] = [
   {
-    id: "2026-10-07-rebuild-price-multiples",
-    run: async (dataDir) => {
-      const tickerDir = path.join(dataDir, "tickers");
-      if (!fs.existsSync(tickerDir)) return "no tickers";
-      let n = 0;
-      try { n = JSON.parse(fs.readFileSync(path.join(dataDir, "dates.json"), "utf8")).length; } catch { return "no dates"; }
-      let files = 0, series = 0;
-      for (const f of fs.readdirSync(tickerDir).filter((x) => x.endsWith(".json"))) {
-        await yieldToLoop();
-        const p = path.join(tickerDir, f);
-        let raw: Record<string, any>;
-        try { raw = JSON.parse(fs.readFileSync(p, "utf8")); } catch { continue; }
-        const changed = rebuildTickerMultiples(raw, n);
-        if (!changed.length) continue;
-        const tmp = p + ".tmp";
-        fs.writeFileSync(tmp, JSON.stringify(raw));
-        fs.renameSync(tmp, p);
-        files++; series += changed.length;
+    id: "2026-10-07-restore-bloomberg-multiples",
+    run: async (dataDir, done) => {
+      const rebuiltAt = done["2026-10-07-rebuild-price-multiples"]?.at;
+      if (!rebuiltAt) return "nothing to restore (rebuild never ran here)";
+      // Deploy backups: <app dir>/backups/reit-viz-*.tar.gz, containing data/
+      // relative to the app dir. Picked by file mtime (true UTC), not the name
+      // (server-local clock), so a backup taken after the rebuild never wins.
+      const backupDir = path.join(path.dirname(dataDir), "backups");
+      const cutoff = Date.parse(rebuiltAt);
+      const mtime = (f: string) => { try { return fs.statSync(path.join(backupDir, f)).mtimeMs; } catch { return NaN; } };
+      const candidates = (fs.existsSync(backupDir) ? fs.readdirSync(backupDir) : [])
+        .filter((f) => /^reit-viz-.*\.tar\.gz$/.test(f) && mtime(f) < cutoff)
+        .sort((a, b) => mtime(b) - mtime(a));
+      if (!candidates.length) throw new Error(`no backup older than ${rebuiltAt} in ${backupDir}`);
+      const backup = path.join(backupDir, candidates[0]);
+      const tmp = fs.mkdtempSync(path.join(path.dirname(dataDir), "restore-"));
+      try {
+        await execFileP("tar", ["-xzf", backup, "-C", tmp, "data/tickers", "data/dates.json"], { maxBuffer: 64 * 1024 * 1024 });
+        const oldDates: string[] = JSON.parse(fs.readFileSync(path.join(tmp, "data", "dates.json"), "utf8"));
+        const curDates: string[] = JSON.parse(fs.readFileSync(path.join(dataDir, "dates.json"), "utf8"));
+        const same = oldDates.length === curDates.length && oldDates.every((d, i) => d === curDates[i]);
+        const idxByDate = new Map(curDates.map((d, i) => [d, i] as [string, number]));
+        const tickerDir = path.join(dataDir, "tickers");
+        let files = 0, series = 0;
+        for (const f of fs.readdirSync(tickerDir).filter((x) => x.endsWith(".json"))) {
+          await yieldToLoop();
+          const src = path.join(tmp, "data", "tickers", f);
+          if (!fs.existsSync(src)) continue;
+          const old = JSON.parse(fs.readFileSync(src, "utf8"));
+          const picked: Record<string, any> = {};
+          for (const k of BLOOMBERG_MULTIPLES) if (old[k]) picked[k] = old[k];
+          if (!Object.keys(picked).length) continue;
+          const vals = same ? picked : realignTickerData(picked, oldDates, idxByDate, curDates.length);
+          const p = path.join(tickerDir, f);
+          const cur = JSON.parse(fs.readFileSync(p, "utf8"));
+          let changed = 0;
+          for (const k of BLOOMBERG_MULTIPLES) {
+            if (vals[k] && JSON.stringify(cur[k]) !== JSON.stringify(vals[k])) { cur[k] = vals[k]; changed++; }
+          }
+          if (!changed) continue;
+          fs.writeFileSync(p + ".tmp", JSON.stringify(cur));
+          fs.renameSync(p + ".tmp", p);
+          files++; series += changed;
+        }
+        return `${series} series restored in ${files} ticker files from ${candidates[0]}${same ? "" : " (realigned)"}`;
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
       }
-      return `${series} series rebuilt in ${files} ticker files`;
     },
   },
 ];
@@ -82,7 +85,7 @@ export function scheduleDataMigrations(dataDir: string, delayMs = 20_000): void 
     for (const m of MIGRATIONS) {
       if (done[m.id]) continue;
       try {
-        const result = await withDataWrite(`migration ${m.id}`, () => m.run(dataDir));
+        const result = await withDataWrite(`migration ${m.id}`, () => m.run(dataDir, done));
         done[m.id] = { at: new Date().toISOString(), result };
         fs.mkdirSync(path.dirname(markerFile), { recursive: true });
         fs.writeFileSync(markerFile, JSON.stringify(done, null, 1));

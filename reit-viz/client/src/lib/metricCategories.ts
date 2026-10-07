@@ -18,6 +18,7 @@ export const CATEGORY_ORDER = [
   "Price",
   "Volume & Liquidity",
   "Valuation",
+  "Valuation (Bloomberg adj. EPS / EV)",
   "Yields",
   "Growth",
   "Estimates (FY1/FY2)",
@@ -88,6 +89,13 @@ const RULES: Array<[string, (m: string) => boolean]> = [
   ["Price Performance", (m) => /price chg|off 52wk|52wk (high|low)/i.test(m)],
   ["Growth", (m) => /growth/i.test(m)],
   ["Guidance", (m) => /guidance/i.test(m)],
+  // Bloomberg-calculated multiples on Bloomberg's OWN inputs — pe_ratio() on its
+  // adjusted EPS, ev_to_ebitda() / ev_to_sales() on its own EV — so they don't
+  // equal price ÷ the "EPS …" series (is_eps) or Enterprise Value ÷ EBITDA shown
+  // here (PLD P/E FY1 29.3 vs 128.84 ÷ EPS FY1 3.49). Labelled so nobody expects
+  // them to tie. (EV/EBITDA LTM and EV/S LTM do tie and stay under Valuation.)
+  ["Valuation (Bloomberg adj. EPS / EV)", (m) =>
+    /^p\/e (\(fy[012]\)|fy[12]|ltm)$/i.test(m) || /^ev\/(ebitda|s) (\(fy[012]\)|fy[12])$/i.test(m)],
   // Price/EV/FCF multiples (incl. P / NAV, P / EPRA, P / Tangible book) — keep all
   // "multiples" together under Valuation regardless of the underlying family.
   // Enterprise Value itself (the EV level behind the EV/ multiples) lives here too.
