@@ -21,6 +21,7 @@ import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories"
 import { SlidersHorizontal, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Download, Loader2, ExternalLink, Maximize2 } from "lucide-react";
+import { batchGetMetricSeries } from "@/lib/dataService";
 import { fetchWorkbookData } from "@/lib/fetchWorkbookData";
 import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
 import { isFreshAt } from "@shared/derivedMetrics";
@@ -744,9 +745,19 @@ export default function PairRatios() {
     queryFn: fetchGlobalDates,
   });
 
+  // Only the selected metric is read (computePairRatios / detail chart use
+  // data[metric]) — one /api/batch-series request for every ticker instead of
+  // each ticker's full record (73 downloads, ~26 s). Per-ticker only if the
+  // batch endpoint is unavailable.
   const { data: workbookData, isLoading: isLoadingWorkbook } = useQuery<Map<string, any>>({
-    queryKey: ["pair-ratio-data", tickerList.join(",")],
+    queryKey: ["pair-ratio-data", tickerList.join(","), metric],
     queryFn: async () => {
+      const batch = await batchGetMetricSeries([metric]);
+      if (batch) {
+        const m = new Map<string, any>();
+        for (const t of tickerList) { const pairs = batch[t]?.[metric]; if (pairs?.length) m.set(t, { [metric]: pairs }); }
+        return m;
+      }
       const map = new Map<string, any>();
       const batchSize = 20;
       for (let i = 0; i < tickerList.length; i += batchSize) {
