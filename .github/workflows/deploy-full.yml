@@ -111,13 +111,22 @@ jobs:
               rm -f "$VDIR/backups/reit-viz-$TS.tar.gz"
               echo "::warning::Full backup (with data) FAILED — only a code backup was made: $VDIR/backups/reit-viz-$TS-codeonly.tar.gz"
             fi
-            # Retention: keep only the newest 5 backups — unbounded backups
-            # filled the disk to 100% (2026-07-21), which made nginx truncate
-            # large proxied responses (blank pages).
-            # Code-only fallbacks don't count toward the 5 (they'd push out real data backups).
-            # (|| true: with pipefail, ls / grep exit non-zero when nothing matches.)
-            { ls -t "$VDIR/backups/"*.tar.gz 2>/dev/null | grep -v -- '-codeonly' | tail -n +6 | xargs -r rm -f; } || true
-            { ls -t "$VDIR/backups/"*-codeonly.tar.gz 2>/dev/null | tail -n +3 | xargs -r rm -f; } || true
+            # Retention — unbounded backups filled the disk to 100% (2026-07-21), which
+            # made nginx truncate large proxied responses (blank pages).
+            # Keep: the newest 5 full backups + the newest full backup of each of the
+            # last 7 days (so a busy deploy day can't push out every older restore point;
+            # ~535 MB each, at most ~12 kept). Code-only fallbacks: newest 2.
+            set +e
+            cd "$VDIR/backups"
+            KEEP="$( { ls -t reit-viz-*.tar.gz 2>/dev/null | grep -v -- '-codeonly' | head -n 5
+              for d in 0 1 2 3 4 5 6; do day=$(date -d "-$d day" +%Y%m%d)
+                ls -t reit-viz-$day-*.tar.gz 2>/dev/null | grep -v -- '-codeonly' | head -n 1; done; } | sort -u )"
+            for f in $(ls reit-viz-*.tar.gz 2>/dev/null | grep -v -- '-codeonly'); do
+              echo "$KEEP" | grep -qxF "$f" || rm -fv "$f"
+            done
+            ls -t reit-viz-*-codeonly.tar.gz 2>/dev/null | tail -n +3 | xargs -r rm -fv
+            cd - >/dev/null
+            set -e
             echo "Backups kept: $(ls "$VDIR/backups/"*.tar.gz 2>/dev/null | wc -l)"
             # 2) Swap in the new dist (replace server bundle + client assets; data/ and data.db untouched).
             rm -rf "$VDIR/dist.new" && mkdir -p "$VDIR/dist.new"

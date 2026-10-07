@@ -2,7 +2,7 @@ name: Server cleanup (reit-viz prod disk)
 
 # The Vultr box hit 100% disk, which makes nginx truncate large proxied
 # responses (blank pages). This workflow shows the usage breakdown, prunes
-# reit-viz deploy backups to the newest 5, vacuums journald to 300M, flushes
+# reit-viz deploy backups to the newest 5 + one per day for 7 days, vacuums journald to 300M, flushes
 # pm2 logs, and prints df before/after. It does NOT touch other apps' data.
 
 on:
@@ -48,8 +48,21 @@ jobs:
             ls -lht /opt/reit-viz/backups/ 2>/dev/null | head -20
             N=$(ls /opt/reit-viz/backups/*.tar.gz 2>/dev/null | wc -l)
             echo "backup count: $N"
-            echo; echo "════ prune backups to newest 5 ════"
-            ls -t /opt/reit-viz/backups/*.tar.gz 2>/dev/null | tail -n +6 | xargs -r rm -v
+            echo; echo "════ prune backups (newest 5 + one per day for 7 days) ════"
+            # Keep: the newest 5 full backups + the newest full backup of each of the
+            # last 7 days (so a busy deploy day can't push out every older restore point;
+            # ~535 MB each, at most ~12 kept). Code-only fallbacks: newest 2.
+            set +e
+            cd "/opt/reit-viz/backups"
+            KEEP="$( { ls -t reit-viz-*.tar.gz 2>/dev/null | grep -v -- '-codeonly' | head -n 5
+              for d in 0 1 2 3 4 5 6; do day=$(date -d "-$d day" +%Y%m%d)
+                ls -t reit-viz-$day-*.tar.gz 2>/dev/null | grep -v -- '-codeonly' | head -n 1; done; } | sort -u )"
+            for f in $(ls reit-viz-*.tar.gz 2>/dev/null | grep -v -- '-codeonly'); do
+              echo "$KEEP" | grep -qxF "$f" || rm -fv "$f"
+            done
+            ls -t reit-viz-*-codeonly.tar.gz 2>/dev/null | tail -n +3 | xargs -r rm -fv
+            cd - >/dev/null
+            echo "Backups kept: $(ls "/opt/reit-viz/backups/"*.tar.gz 2>/dev/null | wc -l)"
             echo; echo "════ journald vacuum to 300M ════"
             journalctl --vacuum-size=300M 2>&1 | tail -3
             echo; echo "════ pm2 flush (truncate pm2 logs) ════"
