@@ -1050,6 +1050,10 @@ def parse_workbook(file_path, output_dir=None):
         "tickers": tickers,
         "dates": all_dates,
         "events": events,
+        # Bloomberg sheets whose BQL query errored (no data) — shown to the user
+        # after the upload; a Replace keeps their previous data.
+        "failedSheets": [f for f in (getattr(sys.modules.get("parse_bloomberg"), "FAILED_SHEETS", None) or [])
+                         if f["ticker"] not in {t.get("ticker") for t in tickers}],
     }
     
     if output_dir:

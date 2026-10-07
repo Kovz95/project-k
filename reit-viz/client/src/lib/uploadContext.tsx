@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useCallback, useRef, useEffect } from "react";
+import { toast } from "@/hooks/use-toast";
 import { API_BASE, queryClient } from "@/lib/queryClient";
 import { clearAllCaches, injectFundamentalSheets } from "@/lib/dataService";
 import * as XLSX from "xlsx";
@@ -174,6 +175,18 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         if (data.status === "complete" || data.status === "error") {
           if (pollingRef.current) clearInterval(pollingRef.current);
           pollingRef.current = null;
+
+          // Bloomberg sheets whose BQL query errored parse to nothing — say so
+          // (a Replace keeps those names' previous data; nothing new was read).
+          const failed: { ticker: string; error?: string }[] = data.status === "complete" ? (data.result?.failedSheets ?? []) : [];
+          if (failed.length) {
+            toast({
+              title: `Bloomberg query failed for ${failed.map((f) => f.ticker).join(", ")}`,
+              description: `No new data was read for ${failed.length === 1 ? "this name" : "these names"} — their existing data was kept. Re-run the query in Bloomberg (re-enter cell B14 on the sheet) and upload again. ${failed[0].error ? `Bloomberg said: ${String(failed[0].error).slice(0, 140)}` : ""}`,
+              variant: "destructive",
+              duration: 30000,
+            });
+          }
 
           // If complete, check for merge preview data
           if (data.status === "complete" && data.mergePreview) {

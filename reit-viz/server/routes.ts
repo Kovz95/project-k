@@ -3954,7 +3954,7 @@ export async function registerRoutes(server: Server, app: Express) {
     id: string;
     status: "uploading" | "parsing" | "writing" | "complete" | "error";
     progress: { current: number; total: number; ticker: string } | null;
-    result: { tickers: number; dates: number; events: number; workbookName: string } | null;
+    result: { tickers: number; dates: number; events: number; workbookName: string; failedSheets?: { ticker: string; sheet?: string; error?: string }[] } | null;
     /** For merge-preview jobs: preview data with conflicts */
     mergePreview?: {
       newTickers: string[];
@@ -4395,6 +4395,7 @@ export async function registerRoutes(server: Server, app: Express) {
 
           job.status = "complete";
           job.result = {
+            failedSheets: result.failedSheets ?? [],
             tickers: result.tickers.length,
             dates: result.dates.length,
             events: Object.keys(result.events).length,
@@ -4429,6 +4430,7 @@ export async function registerRoutes(server: Server, app: Express) {
 
           job.status = "complete";
           job.result = {
+            failedSheets: result.failedSheets ?? [],
             tickers: result.tickers.length,
             dates: result.dates.length,
             events: Object.keys(result.events).length,
@@ -4523,6 +4525,7 @@ export async function registerRoutes(server: Server, app: Express) {
           datesCache = null;
           job.status = "complete";
           job.result = {
+            failedSheets: result.failedSheets ?? [],
             tickers: existingTickers.length,
             dates: mergedDates.length,
             events: Object.keys(existingEvents).length,
@@ -4826,7 +4829,7 @@ export async function registerRoutes(server: Server, app: Express) {
     scriptPath: string,
     filePath: string,
     outputDir: string
-  ): Promise<{ tickers: any[]; dates: string[]; events: any }> {
+  ): Promise<{ tickers: any[]; dates: string[]; events: any; failedSheets?: { ticker: string; sheet?: string; error?: string }[] }> {
     activeParseOutputDir = outputDir;
     return new Promise((resolve, reject) => {
       const proc = spawn("python3", [scriptPath, filePath, outputDir], {
