@@ -10,7 +10,7 @@ import { useBaskets } from "@/lib/basketContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { InputSeriesSelector } from "@/lib/inputSeriesSelector";
 import { DEFAULT_INPUT_SELECTION } from "@/lib/inputSeriesSelector";
-import { MA_TYPES } from "@/lib/movingAverages";
+import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
@@ -52,18 +52,13 @@ const harsiIndicatorLabel = (field: string, opts: any): string => {
   return `HARSI ${field}${bits.length ? ` (${bits.join(", ")})` : ""}`;
 };
 
-// ─── cast computeAllMAs as any (from maUtils, path best-guess) ────────────────
+// ─── MA compute: the shared 12-type engine (same series Charts plots) ─────────
 const computeAllMAs = (closes: number[], period: number, maType: string, opts: any): (number | null)[] => {
-  try {
-    return (window as any).__computeAllMAs?.(closes, period, maType, opts) ?? [];
-  } catch {
-    return new Array(closes.length).fill(null);
-  }
+  const t = (MA_TYPES as string[]).includes(maType) ? (maType as MaType) : "SMA";
+  return computeMaByType(closes, period, t, opts);
 };
 
-// ─── cast getMaLabel as any ───────────────────────────────────────────────────
-const getMaLabel = (maType: string, period: number, opts?: any): string =>
-  (window as any).__getMaLabel?.(maType, period, opts) ?? `${maType}(${period})`;
+const getMaLabel = (maType: string, period: number, _opts?: any): string => `${maType}(${period})`;
 
 // ─── weeklyDownsample cast ────────────────────────────────────────────────────
 const weeklyDownsampleObj = weeklyDownsample as any;

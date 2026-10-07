@@ -36,6 +36,7 @@ import {
   type RerateRow, type RerateMetric, type CriticalLevel, type CriticalLevels,
 } from "@/lib/valuationRerate";
 import { computeAllMAs } from "@/lib/maUtils";
+import { MA_TYPES } from "@/lib/maEngine";
 import {
   buildResidence, RESIDENCE_BAND_LABELS, type ResidenceResult, type PctBasis,
 } from "@/lib/percentileResidence";
@@ -936,7 +937,7 @@ export default function ValuationRerateResidence() {
               <Select value={indMaType} onValueChange={setIndMaType}>
                 <SelectTrigger className="h-7 w-24 text-xs" data-testid="vrr-ind-matype"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {["SMA", "EMA", "WMA", "HMA", "KAMA", "FRAMA", "T3", "ALMA", "LSMA", "SLSMA"].map((t) => (
+                  {MA_TYPES.map((t) => (
                     <SelectItem key={t} value={t} className="text-xs">{t}</SelectItem>
                   ))}
                 </SelectContent>

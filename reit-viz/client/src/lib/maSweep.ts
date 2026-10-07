@@ -5,6 +5,7 @@ import { computeForwardProfile, summarizeSignals, computeCompositeScore } from "
 import type { ForwardReturnProfile, ReturnBand } from "@/lib/forwardReturns";
 import { mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { yieldMain } from "@/lib/yieldMain";
+import { demaSeries, temaSeries } from "@/lib/maEngine";
 
 // ── Slope/Curvature signal families ──
 
@@ -270,7 +271,7 @@ export function indicatorBurn(spec: IndicatorSpec): number {
 
 // ── MA types & metadata ──
 
-export const MA_TYPES = ["SMA", "EMA", "HMA", "WMA", "KAMA", "FRAMA", "T3", "ALMA", "LSMA", "SLSMA"] as const;
+export const MA_TYPES = ["SMA", "EMA", "HMA", "WMA", "DEMA", "TEMA", "KAMA", "FRAMA", "T3", "ALMA", "LSMA", "SLSMA"] as const;
 
 export const FAMILY_LABELS: Record<string, string> = {
   price_cross: "Price Cross",
@@ -588,6 +589,8 @@ export function computeMA(prices: number[], period: number, type: string, opts?:
   if (type === "EMA") return computeEMA(prices, period);
   if (type === "HMA") return computeHMA(prices, period);
   if (type === "WMA") return computeWMA(prices, period);
+  if (type === "DEMA") return demaSeries(prices, period);
+  if (type === "TEMA") return temaSeries(prices, period);
   if (type === "KAMA") return computeKAMA(prices, period);
   if (type === "T3") return computeT3(prices, period, opts?.t3VolumeFactor ?? 0.7);
   if (type === "ALMA") return computeALMA(prices, period, opts?.almaOffset ?? 0.85, opts?.almaSigma ?? 6);

@@ -26,6 +26,7 @@ import { navigateToTicker } from "@/lib/navigateToTicker";
 import { DATE_PRESETS } from "@/lib/datePresets";
 import { computeMa } from "@/lib/computeMa";
 import { D as DEFAULT_SR_CONFIG, d as detectSRLevels } from "@/components/SupportResistance";
+import { MA_TYPES } from "@/lib/maEngine";
 import { d as detectTrendlines, D as DEFAULT_TRENDLINE_CONFIG } from "@/components/Trendlines";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { C as ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
@@ -57,7 +58,7 @@ import {
 // ─── Constants ───────────────────────────────────────────────────────────────
 
 const MIN_BARS = 100;
-const ALL_MA_TYPES = ["SMA", "EMA", "WMA", "HMA", "KAMA", "FRAMA", "T3", "ALMA", "LSMA", "SLSMA"];
+const ALL_MA_TYPES: string[] = [...MA_TYPES];
 const ALL_MA_PERIODS = [10, 20, 50, 100, 150, 200];
 
 // ─── Types ───────────────────────────────────────────────────────────────────

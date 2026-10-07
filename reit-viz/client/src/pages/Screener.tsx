@@ -28,7 +28,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { PagePresets } from "@/components/PagePresets";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
-import { MA_TYPES, type MaType } from "@/lib/maEngine";
+import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
 import {
   Select,
   SelectContent,
@@ -127,20 +127,23 @@ const ALL_METRICS = Object.values(METRIC_OPTIONS).flat();
 const DEFAULT_METRIC = "P/FFO FY2";
 
 const INDICATOR_TYPES = [
-  "None", "SMA", "EMA", "HMA", "RSI", "ROC",
+  "None", "SMA", "EMA", "HMA", "WMA", "DEMA", "TEMA", "KAMA", "FRAMA", "T3", "ALMA", "LSMA", "SLSMA", "RSI", "ROC",
   "MACD Line", "MACD Signal", "MACD Hist",
   "BB Upper", "BB Basis", "BB Lower",
   "ATR", "Stoch %K", "Stoch %D", "OBV",
 ] as const;
 type IndicatorType =
-  | "SMA" | "EMA" | "HMA" | "RSI" | "ROC"
+  | "SMA" | "EMA" | "HMA" | "WMA" | "DEMA" | "TEMA" | "KAMA" | "FRAMA" | "T3" | "ALMA" | "LSMA" | "SLSMA" | "RSI" | "ROC"
   | "MACD Line" | "MACD Signal" | "MACD Hist"
   | "BB Upper" | "BB Basis" | "BB Lower"
   | "ATR" | "Stoch %K" | "Stoch %D" | "OBV";
 
+// Every maEngine MA type, in the picker's "Moving Averages" group.
+const ENGINE_MA_TYPES = MA_TYPES as IndicatorType[];
+
 // Default periods per indicator type
 const INDICATOR_DEFAULTS: Partial<Record<IndicatorType, number>> = {
-  SMA: 20, EMA: 20, HMA: 20, RSI: 14, ROC: 12,
+  SMA: 20, EMA: 20, HMA: 20, WMA: 20, DEMA: 20, TEMA: 20, KAMA: 20, FRAMA: 20, T3: 20, ALMA: 20, LSMA: 20, SLSMA: 20, RSI: 14, ROC: 12,
   "MACD Line": 26, "MACD Signal": 26, "MACD Hist": 26,
   "BB Upper": 20, "BB Basis": 20, "BB Lower": 20,
   ATR: 14, "Stoch %K": 14, "Stoch %D": 14, OBV: 1,
@@ -242,7 +245,7 @@ const isUnitsV2RescaledMetric = (m?: string) =>
 
 // Indicators whose output is a price LEVEL in the source metric's own units —
 // formatted with the metric's formatter (decimals + "%" for percent metrics).
-const LEVEL_INDICATORS = new Set<IndicatorType>(["SMA", "EMA", "HMA", "BB Upper", "BB Basis", "BB Lower"]);
+const LEVEL_INDICATORS = new Set<IndicatorType>([...ENGINE_MA_TYPES, "BB Upper", "BB Basis", "BB Lower"]);
 // Indicators linear in the source's scale (levels plus differences: MACD, ATR).
 // Rescaling the source rescales their output; RSI / ROC / Stoch don't change.
 const SCALE_LINEAR_INDICATORS = new Set<IndicatorType>([...LEVEL_INDICATORS, "MACD Line", "MACD Signal", "MACD Hist", "ATR"]);
@@ -404,6 +407,14 @@ function applyIndicator(series: DataPoint[], ind?: IndicatorConfig): DataPoint[]
     case "SMA": return computeSMA(series, ind.period);
     case "EMA": return computeEMA(series, ind.period);
     case "HMA": return computeHMA(series, ind.period);
+    case "WMA": case "DEMA": case "TEMA": case "KAMA": case "FRAMA":
+    case "T3": case "ALMA": case "LSMA": case "SLSMA": {
+      // Close-only series here, so FRAMA's high/low inputs fall back to the values.
+      const ma = computeMaByType(series.map((d) => d.value), ind.period, ind.type);
+      const out: DataPoint[] = [];
+      for (let i = 0; i < series.length; i++) { const v = ma[i]; if (v != null && Number.isFinite(v)) out.push({ time: series[i].time, value: v }); }
+      return out;
+    }
     case "RSI": return computeRSI(series, ind.period);
     case "ROC": return computeROC(series, ind.period);
     case "MACD Line": { const m = computeMACD(series, 12, 26, 9); return m.macdLine; }
@@ -742,7 +753,7 @@ function fmtValue(val: number | null | undefined, cond: ScreenerCondition): stri
 // Sub-component: IndicatorPicker
 // ─────────────────────────────────────────────
 const INDICATOR_GROUPS: { label: string; types: (typeof INDICATOR_TYPES[number])[] }[] = [
-  { label: "Moving Averages", types: ["SMA", "EMA", "HMA"] },
+  { label: "Moving Averages", types: [...ENGINE_MA_TYPES] },
   { label: "Oscillators", types: ["RSI", "ROC", "Stoch %K", "Stoch %D"] },
   { label: "MACD", types: ["MACD Line", "MACD Signal", "MACD Hist"] },
   { label: "Bollinger", types: ["BB Upper", "BB Basis", "BB Lower"] },
