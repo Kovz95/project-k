@@ -126,3 +126,15 @@ ratio 7.240, log-z 3.41 = table.
 | # | Sev | Where | Finding | Status |
 |---|---|---|---|---|
 | F-28 | S3 | Pair Ratios | "Z-Score" is the z of ln(ratio) but Mean / Std beside it are the plain ratio's — (7.240 − 5.918) / 0.357 = 3.70 ≠ the shown 3.41, unexplained. | **Fixed** — column "Z (log)" + tooltips, CSV headers say which |
+
+## Phase 3.5 — Macro (Dashboard, Rates Forward, Yield Corr, Macro Sensitivity, Regime) — 2026-10-07
+
+Control sweep: errors only on the Dashboard (F-29). Regime loads in 1.8 s warm (the Phase 0 "74 slow" was a
+post-restart load). Macro panes' bar-index sync is safe (shared union spacer axis).
+
+| # | Sev | Where | Finding | Status |
+|---|---|---|---|---|
+| F-29 | S1 | Macro Dashboard "Starts vs Completions" (+ any COMPU use) | "COMPU" is not a FRED id: FRED's HTML error page was parsed as CSV → 2 rows dated "background-color: rgb(225" → view crashed (ErrorBoundary); source-health counted it OK. The "COMPUTSA" entry ("single-family") actually fetched TOTAL completions. | **Fixed** 1ba7316 — overrides COMPU→COMPUTSA (total), COMPUTSA→COMPU1USA (single-family); FRED CSV + cache + client loader accept only well-formed rows; view verified |
+| F-30 | S2 | Charts restore of a saved macro series | Parsed the static file as FRED `{observations}` → always no points (blank series after a workspace load). | **Fixed** 1ba7316 — fetchMacroSeries (incl. computed spreads) |
+| F-31 | S3 | Correlation "REITs + Housing" preset | Included EQR / AVB (excluded, no data → "Ticker EQR not found"). | **Fixed** — UDR / ESS |
+| F-32 | S3 | Macro Sensitivity | Settings apply on Run; after changing one, the old table stayed with no hint. | **Fixed** — "Settings changed since this run … Press Run" note |

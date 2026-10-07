@@ -683,6 +683,18 @@ export default function MacroSensitivity() {
 
         {runError && <div className="text-[11px] text-rose-400" data-testid="msens-error">{runError}</div>}
 
+        {/* Settings apply on Run — say so when the table no longer matches them. */}
+        {runMeta && results.length > 0 && !running && (() => {
+          const spec = factorSource === "macro" ? `MACRO:${macroId}` : `${factorTicker.trim().toUpperCase()}:close`;
+          const changed = runMeta.factorSpec !== spec || runMeta.freq !== effFreq || (runMeta.market ?? null) !== (marketSym ?? null) ||
+            runMeta.lag !== lag || runMeta.lookback !== lookback || runMeta.rollWindow !== effRoll || runMeta.regimeWindow !== effRegime;
+          return changed ? (
+            <div className="text-[11px] text-amber-300" data-testid="msens-settings-changed">
+              Settings changed since this run — the table below still shows the previous settings. Press Run to update.
+            </div>
+          ) : null;
+        })()}
+
         {runMeta && results.length > 0 && (
           <div className="text-[10px] text-muted-foreground" data-testid="msens-run-meta">
             Factor <span className="text-foreground">{runMeta.factorLabel}</span> · {runMeta.freq} returns ·
