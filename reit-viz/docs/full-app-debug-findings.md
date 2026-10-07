@@ -33,7 +33,7 @@ headless Chrome and held Charts / Universe / Scatter "unsettled").
 | F-5 | S2 | Pair Ratios | Downloads all 73 full ticker records (`/api/ticker/*`, 3–6 s each) on load; 26 s. | **Fixed** e61fca2 — one /api/batch-series request; 0 ticker downloads, 26 s → 2.3 s warm |
 | F-6 | S2 | Ranking | 26 s warm load: sparklines downloaded every ticker's full record (74 × ~0.8 MB). | **Fixed** 32ea448 — `getMetricTrailingForTickers` (one batch request); 0 ticker downloads, 26.7 s → 10 s (batch then prewarmed) |
 | F-7 | S2 | Scatter | `/api/scatter` 8.6 s; `POST /api/liquidity/adv` fired twice. | **Fixed** (F-14 cache) — 9.5 s → 1.4 s; the two ADV posts are the 90d + 30d windows (legit) |
-| F-8 | S3 | Sigma Snapshot | `/api/dates` requested 6× on load. | Phase 3.7 |
+| F-8 | S3 | Sigma Snapshot | `/api/dates` requested 6× on load (30× in the --log-api crawl). | **Fixed** c2e996d — getDates shares one in-flight request; fetchGlobalDates delegates (1 request per page) |
 | F-9 | S1 | Earnings Calendar (+ Global Universe "Next Earn") | 28 names listed twice: the refresh carried every cached row the new FMP fetch lacked forward, so a rescheduled print kept its OLD date too. AVB / NSA / FRMI (excluded) shown. | **Fixed** Phase 1 (carry-forward only today/yesterday + symbol absent; cache v2 forces refetch; calendar honours workbook exclusions) |
 | F-10 | S3 | Scatter, Charts, Pattern Screener, Factor Backtest, Relative Strength, P/D Screener, Ratings | Icon-only buttons without a label/tooltip (1–4 per page). | Phase 3 per page |
 | F-11 | — | Regime | Duplicate "Ann Ret / Hit % / Sharpe" headers — two-row grouped header (per regime); not a bug. | Dismissed |
@@ -149,3 +149,13 @@ matches the stored series (WELL 86.96%); Performance 1M–12M = Bloomberg price 
 | # | Sev | Where | Finding | Status |
 |---|---|---|---|---|
 | F-33 | S2 | Short Interest, Ratings | History columns (SI %ile 3Y / z 3Y / trend; Ratings Δ1M / Δ3M / %ile 2Y / ΔAn 3M / trend) stayed blank for a minute+: each ticker's full record downloaded one by one for 1–3 series. | **Fixed** 366c6a3 — `getMetricSeriesForTickers` (one batch request): filled in 1.2–1.9 s warm, 0 ticker downloads |
+
+## Phase 3.7 — Setups + technicals (Setups, Similar Setups, MTF Setups, Levels, Auto Trendline Backtest, Price Action, Sigma) — 2026-10-07
+
+Control sweep: 0 errors on all 7. "Inert" checked: Levels MA type / period buttons are multi-select settings
+for the next Run (highlight toggles; nothing runs until Run); MTF / Auto Trendline settings likewise.
+Levels / Auto Trendline per-ticker loads are legitimate (each name's full OHLC feeds line detection).
+
+| # | Sev | Where | Finding | Status |
+|---|---|---|---|---|
+| F-34 | S2 | Sigma Snapshot (shared `fetchMetricSeriesBatch`) | "Batch" helper fetched every ticker's full record for closes — 31 s cold / 6.5 s warm. | **Fixed** 1038ae5 — getMetricSeriesForTickers (off-universe names still per-ticker); 3.9 s, 0 ticker downloads |
