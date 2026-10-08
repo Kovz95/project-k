@@ -197,8 +197,9 @@ export default defineConfig({
     port: 5210,
     strictPort: true,
     proxy: {
-      "/api": "http://localhost:5001",
-      "/data": "http://localhost:5001",
+      // VERIFY_API=http://localhost:5310 → a locally started server build.
+      "/api": process.env.VERIFY_API || "http://localhost:5001",
+      "/data": process.env.VERIFY_API || "http://localhost:5001",
     },
   },
 });

@@ -29,7 +29,7 @@ interface CacheRow {
 // pair / number / string arrays are packed into typed arrays (cloned as one
 // memcpy) or a joined string, and unpacked on read; exact round-trip,
 // including null, NaN and -0. Anything else passes through unchanged.
-const FORMAT = 2;
+const FORMAT = 3; // 3: axis can extend past the workbook (server price extension)
 const MARK = "\u0000c"; // marker key — cannot collide with metric names
 const SEP = "\u0001";
 const MIN_PACK = 32;      // small arrays aren't worth packing

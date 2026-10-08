@@ -1,0 +1,355 @@
+// Price extension: keep every workbook ticker's daily prices — and the
+// multiples / yields built on price — current between REITS.xlsm uploads,
+// from Yahoo daily bars.
+//
+// Persisted, append-only, reversible:
+//   - Only trading days AFTER the workbook's last date are added (to
+//     dates.json and the tail of each ticker file). Nothing on or before the
+//     workbook's last date is ever changed.
+//   - The extension is stripped (a plain truncation back to the workbook axis)
+//     before ANY other data write — uploads, merges, wipes, migrations — via the
+//     write lock's before-write hook, so those always work on pure workbook
+//     data. It is re-applied after the write finishes.
+//   - State lives in DATA_DIR/price-extension.json.
+//
+// What is extended, per ticker:
+//   - open/high/low/close: Yahoo bar × k, where k = workbook close ÷ Yahoo
+//     close over the last ~20 shared days. The ratio must be steady (≤ 1.5 %
+//     spread), so a wrong symbol, a pence/pound unit gap or a dividend-adjusted
+//     series is caught and the ticker is skipped rather than extended badly.
+//   - price-numerator multiples ("P/…": P/FFO, P/AFFO, P/E, P/S …):
+//     last value × close_t / close_then (the estimate is held constant — the
+//     same as recomputing with the last estimate, and consistent with the
+//     Bloomberg-calculated values the workbook carries).
+//   - price-denominator yields (Dividend / FFO / AFFO / Earnings yields):
+//     last value × close_then / close_t.
+//   - 1M/3M/6M/1Y price change, 52-week high/low, % off 52-week high/low:
+//     rebuilt from the extended bars with the workbook's conventions.
+//   - EV-based multiples, Enterprise Value, PEG, volumes, implied cap rate:
+//     left empty on the new days (they need more than price).
+//   - everything else that is a DAILY series at the workbook's end (estimates,
+//     guidance, ratings, short interest …): carried at its last workbook value,
+//     "as of the workbook". Without this the shared freshness rule (63 trading
+//     days) would blank every estimate once prices run 3 months past an upload.
+//     Sparse/event series are left alone.
+import fs from "fs";
+import path from "path";
+import { rleDecode, rleEncode, type RleArray } from "./realign";
+import { onBeforeDataWrite, onDataWritten, withDataWrite, yieldToLoop } from "./dataWriteLock";
+import { fetchYahooPrices, type YahooPriceData } from "./yahooPrices";
+
+const LABEL = "price-extension";
+const OHLC = ["open", "high", "low", "close"] as const;
+// "P/FFO FY2", "P/E (FY1)", "P / NAV", "P / EPRA Earnings (FY1)", "P / Tangible book value …"
+const PRICE_NUMERATOR = (m: string) => /^P\s*\//.test(m);
+// "Dividend Yield (FY1)", "FFO Yield FY2", "FCF/P (LTM)" …
+const PRICE_DENOMINATOR = (m: string) => /^(Dividend Yield|FFO Yield|AFFO Yield|FFO\/AFFO Yield|Earnings Yield|FCF Yield|FCF\/P)\b/i.test(m);
+// Price- or volume-dependent series this job can't rebuild exactly: left empty on new days.
+const PRICE_DEPENDENT = (m: string) =>
+  /^(EV\/|FCF\/EV|Enterprise Value|PEG|\d+M Avg Daily|Dollar Volume|Volume|Implied cap rate|HV )/i.test(m);
+// Price statistics rebuilt from the extended bars with the workbook's own
+// conventions (checked against it: exact): N-month change = close vs the last
+// close on/before the same calendar day N months back, in percent; 52-week
+// high/low = max high / min low over 252 bars; % off = close ÷ that − 1 (fraction).
+const PRICE_CHG = /^(\d+)([MY]) Price Chg%$/;
+const PRICE_STATS = new Set(["52wk High", "52wk Low", "% off 52wk High", "% off 52wk Low"]);
+/** A carried series must be daily near the end: at least this many of the last 20 workbook bars set. */
+const CARRY_MIN_DENSITY = 15;
+/** A multiple whose last value is older than this (bars before the last close) is not extended. */
+const MAX_METRIC_LAG = 10;
+const ANCHOR_DAYS = 20;
+const MAX_K_SPREAD = 0.015;
+const CONCURRENCY = 6;
+
+export interface ExtensionState {
+  state: "clean" | "extended";
+  /** dates.json length / last date of the pure workbook axis. */
+  workbookLen?: number;
+  workbookLastDate?: string;
+  /** Total dates.json length / last date with the extension in place. */
+  totalLen?: number;
+  extendedThrough?: string;
+  appliedAt?: string;
+  extended?: number;
+  skipped?: Record<string, string>;
+  lastRun?: { at: string; ok: boolean; message: string };
+}
+
+export interface PriceExtensionOpts {
+  dataDir: string;
+  /** Called after dates.json changes (routes.ts datesCache = null). */
+  invalidate: () => void;
+}
+
+let opts: PriceExtensionOpts | null = null;
+let running: Promise<string> | null = null;
+let rerunTimer: ReturnType<typeof setTimeout> | null = null;
+
+const stateFile = () => path.join(opts!.dataDir, "price-extension.json");
+const datesFile = () => path.join(opts!.dataDir, "dates.json");
+const tickersDir = () => path.join(opts!.dataDir, "tickers");
+
+export function readExtensionState(dataDir = opts?.dataDir): ExtensionState {
+  if (!dataDir) return { state: "clean" };
+  try { return JSON.parse(fs.readFileSync(path.join(dataDir, "price-extension.json"), "utf8")); } catch { return { state: "clean" }; }
+}
+function writeState(s: ExtensionState): void {
+  writeAtomic(stateFile(), JSON.stringify(s, null, 1));
+}
+function writeAtomic(file: string, body: string): void {
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, body);
+  fs.renameSync(tmp, file);
+}
+const readJson = (f: string) => JSON.parse(fs.readFileSync(f, "utf8"));
+
+/** Truncate dates.json and every ticker file back to the workbook axis.
+ *  Caller holds the write lock. Returns false when the files don't look like
+ *  our extension (then nothing is touched and the state is reset). */
+async function stripInPlace(): Promise<boolean> {
+  const st = readExtensionState();
+  if (st.state !== "extended" || !st.workbookLen) return true;
+  const dates: string[] = readJson(datesFile());
+  if (dates.length !== st.totalLen || dates[st.workbookLen - 1] !== st.workbookLastDate) {
+    console.warn(`[price-extension] dates.json doesn't match the recorded extension (len ${dates.length} vs ${st.totalLen}); leaving files as they are`);
+    writeState({ ...st, state: "clean", lastRun: { at: new Date().toISOString(), ok: false, message: "extension state mismatch — reset without stripping" } });
+    return false;
+  }
+  const n = st.workbookLen;
+  // dates first: readers decode every array to dates.length, so longer
+  // ticker arrays during the next step are harmless.
+  writeAtomic(datesFile(), JSON.stringify(dates.slice(0, n)));
+  opts!.invalidate();
+  for (const f of fs.readdirSync(tickersDir())) {
+    if (!f.endsWith(".json")) continue;
+    const fp = path.join(tickersDir(), f);
+    let raw: Record<string, RleArray>;
+    try { raw = readJson(fp); } catch { continue; }
+    const out: Record<string, RleArray> = {};
+    for (const [m, arr] of Object.entries(raw)) out[m] = Array.isArray(arr) ? rleEncode(rleDecode(arr, n)) : arr;
+    writeAtomic(fp, JSON.stringify(out));
+    await yieldToLoop();
+  }
+  writeState({ ...st, state: "clean" });
+  return true;
+}
+
+/** Workbook close ÷ Yahoo close over the last shared days; null when unsteady. */
+function anchorK(wbDates: string[], wbClose: (number | null)[], lastIdx: number, y: YahooPriceData): { k: number; at: number } | { error: string } {
+  const yIdx = new Map(y.dates.map((d, i) => [d, i]));
+  const ks: number[] = [];
+  let at = -1;
+  for (let i = lastIdx; i >= 0 && ks.length < ANCHOR_DAYS; i--) {
+    const c = wbClose[i];
+    const yi = yIdx.get(wbDates[i]);
+    if (c == null || yi == null || !(y.closes[yi] > 0)) continue;
+    ks.push(c / y.closes[yi]);
+    if (at < 0) at = i;
+  }
+  if (ks.length < 5) return { error: "too few shared days with Yahoo" };
+  const lo = Math.min(...ks), hi = Math.max(...ks);
+  if (hi / lo - 1 > MAX_K_SPREAD) return { error: `workbook vs Yahoo price ratio not steady (${lo.toFixed(4)}–${hi.toFixed(4)})` };
+  return { k: ks[0], at };
+}
+
+async function mapLimit<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i]); }
+  }));
+  return out;
+}
+
+/** Fetch Yahoo (no lock), then under the lock: strip, extend, write. */
+async function runOnce(force: boolean): Promise<string> {
+  const files = fs.readdirSync(tickersDir()).filter((f) => f.endsWith(".json"));
+  const tickers = files.map((f) => f.slice(0, -5));
+  const yahoo = new Map<string, YahooPriceData | string>();
+  await mapLimit(tickers, CONCURRENCY, async (t) => {
+    try { yahoo.set(t, await fetchYahooPrices(t, force)); } catch (e: any) { yahoo.set(t, e?.message ?? String(e)); }
+  });
+
+  return withDataWrite(`${LABEL}:extend`, async () => {
+    await stripInPlace();
+    const wbDates: string[] = readJson(datesFile());
+    const n = wbDates.length;
+    const wbLast = wbDates[n - 1];
+    const today = new Date().toISOString().slice(0, 10);
+    const skipped: Record<string, string> = {};
+    type Plan = { ticker: string; file: string; raw: Record<string, RleArray>; k: number; lastIdx: number; bars: Map<string, number> };
+    const plans: Plan[] = [];
+    const dateCount = new Map<string, number>();
+
+    for (const t of tickers) {
+      const y = yahoo.get(t);
+      if (!y || typeof y === "string") { skipped[t] = `Yahoo: ${y ?? "no data"}`; continue; }
+      const fp = path.join(tickersDir(), `${t}.json`);
+      let raw: Record<string, RleArray>;
+      try { raw = readJson(fp); } catch { skipped[t] = "unreadable ticker file"; continue; }
+      if (!Array.isArray(raw.close)) { skipped[t] = "no close series"; continue; }
+      const close = rleDecode(raw.close, n);
+      let lastIdx = n - 1;
+      while (lastIdx >= 0 && close[lastIdx] == null) lastIdx--;
+      if (lastIdx < 0) { skipped[t] = "no workbook closes"; continue; }
+      if (lastIdx < n - 1 - MAX_METRIC_LAG) { skipped[t] = `workbook closes stop at ${wbDates[lastIdx]}`; continue; }
+      const a = anchorK(wbDates, close, lastIdx, y);
+      if ("error" in a) { skipped[t] = a.error; continue; }
+      // Tail bars strictly after the workbook's last date, up to today; a
+      // zero-volume LAST bar is Yahoo's phantom "today" row.
+      const bars = new Map<string, number>();
+      let end = y.dates.length;
+      if (end > 0 && y.volumes[end - 1] === 0) end--;
+      for (let i = 0; i < end; i++) {
+        const d = y.dates[i];
+        if (d > wbLast && d <= today) { bars.set(d, i); dateCount.set(d, (dateCount.get(d) ?? 0) + 1); }
+      }
+      if (!bars.size) { skipped[t] = "no Yahoo bars after the workbook date"; continue; }
+      plans.push({ ticker: t, file: fp, raw, k: a.k, lastIdx, bars });
+    }
+
+    // New axis days: those at least a quarter of the extended names traded
+    // (drops a lone foreign holiday bar / stray row).
+    const minCount = Math.max(1, Math.ceil(plans.length * 0.25));
+    const ext = [...dateCount.entries()].filter(([, c]) => c >= minCount).map(([d]) => d).sort();
+    if (!ext.length || !plans.length) {
+      writeState({ state: "clean", workbookLen: n, workbookLastDate: wbLast, skipped, lastRun: { at: new Date().toISOString(), ok: true, message: `nothing to extend past ${wbLast}` } });
+      return `nothing to extend past ${wbLast}`;
+    }
+
+    for (const p of plans) {
+      const y = yahoo.get(p.ticker) as YahooPriceData;
+      const closeWb = rleDecode(p.raw.close, n);
+      const closeExt = ext.map((d) => { const i = p.bars.get(d); return i == null ? null : y.closes[i] * p.k; });
+      const yAt = (src: number[]) => ext.map((d) => { const i = p.bars.get(d); return i == null || !Number.isFinite(src[i]) ? null : src[i] * p.k; });
+      // Whole-axis price series (workbook + new days) for the rebuilt price stats.
+      const allDates = [...wbDates, ...ext];
+      const closeAll = [...closeWb, ...closeExt];
+      const highAll = [...(Array.isArray(p.raw.high) ? rleDecode(p.raw.high, n) : closeWb), ...yAt(y.highs)];
+      const lowAll = [...(Array.isArray(p.raw.low) ? rleDecode(p.raw.low, n) : closeWb), ...yAt(y.lows)];
+      // 52-week window by calendar (the axis carries some non-US holiday rows,
+      // so 252 bars is a little short of a year).
+      const windowExtreme = (a: (number | null)[], i: number, max: boolean) => {
+        const d = new Date(`${allDates[i]}T00:00:00Z`);
+        d.setUTCFullYear(d.getUTCFullYear() - 1);
+        const from = d.toISOString().slice(0, 10);
+        let best: number | null = null;
+        for (let j = i; j >= 0 && allDates[j] > from; j--) { const v = a[j]; if (v != null && (best == null || (max ? v > best : v < best))) best = v; }
+        return best;
+      };
+      const priceStat = (m: string, i: number): number | null => {
+        const c = closeAll[i];
+        if (c == null) return null;
+        const chg = PRICE_CHG.exec(m);
+        if (chg) {
+          const d = new Date(`${allDates[i]}T00:00:00Z`);
+          d.setUTCMonth(d.getUTCMonth() - (chg[2] === "Y" ? 12 : 1) * +chg[1]);
+          const target = d.toISOString().slice(0, 10);
+          let j = i;
+          while (j > 0 && allDates[j] > target) j--;
+          while (j > 0 && closeAll[j] == null) j--;
+          const c0 = closeAll[j];
+          return c0 && c0 > 0 ? (c / c0 - 1) * 100 : null;
+        }
+        if (m === "52wk High") return windowExtreme(highAll, i, true);
+        if (m === "52wk Low") return windowExtreme(lowAll, i, false);
+        const ref = windowExtreme(m === "% off 52wk High" ? highAll : lowAll, i, m === "% off 52wk High");
+        return ref && ref > 0 ? c / ref - 1 : null;
+      };
+      const out: Record<string, RleArray> = {};
+      for (const [m, arr] of Object.entries(p.raw)) {
+        if (!Array.isArray(arr)) { out[m] = arr; continue; }
+        const dense = rleDecode(arr, n);
+        let tail: (number | null)[];
+        if ((OHLC as readonly string[]).includes(m)) {
+          tail = yAt(m === "open" ? y.opens : m === "high" ? y.highs : m === "low" ? y.lows : y.closes);
+        } else if (PRICE_CHG.test(m) || PRICE_STATS.has(m)) {
+          let mi = n - 1;
+          while (mi >= 0 && dense[mi] == null) mi--;
+          tail = mi >= p.lastIdx - MAX_METRIC_LAG ? ext.map((_, k) => priceStat(m, n + k)) : ext.map(() => null);
+        } else if (PRICE_NUMERATOR(m) || PRICE_DENOMINATOR(m)) {
+          let mi = n - 1;
+          while (mi >= 0 && dense[mi] == null) mi--;
+          const v0 = mi >= 0 ? dense[mi] : null, c0 = mi >= 0 ? closeWb[mi] : null;
+          if (v0 == null || c0 == null || !(c0 > 0) || mi < p.lastIdx - MAX_METRIC_LAG) tail = ext.map(() => null);
+          else {
+            const inv = PRICE_DENOMINATOR(m);
+            tail = closeExt.map((c) => (c == null || !(c > 0) ? null : inv ? v0 * (c0 / c) : v0 * (c / c0)));
+          }
+        } else if (!PRICE_DEPENDENT(m)) {
+          let mi = n - 1;
+          while (mi >= 0 && dense[mi] == null) mi--;
+          let set = 0;
+          for (let i = Math.max(0, n - 20); i < n; i++) if (dense[i] != null) set++;
+          const v0 = mi >= 0 ? dense[mi] : null;
+          tail = v0 != null && mi >= p.lastIdx - MAX_METRIC_LAG && set >= CARRY_MIN_DENSITY ? ext.map(() => v0) : ext.map(() => null);
+        } else {
+          tail = ext.map(() => null);
+        }
+        out[m] = rleEncode([...dense, ...tail.map((v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 1e6) / 1e6))]);
+      }
+      writeAtomic(p.file, JSON.stringify(out));
+      await yieldToLoop();
+    }
+    const total = [...wbDates, ...ext];
+    writeAtomic(datesFile(), JSON.stringify(total));
+    opts!.invalidate();
+    const msg = `extended ${plans.length} tickers ${ext[0]} → ${ext[ext.length - 1]} (${ext.length} days); skipped ${Object.keys(skipped).length}`;
+    writeState({
+      state: "extended", workbookLen: n, workbookLastDate: wbLast, totalLen: total.length, extendedThrough: ext[ext.length - 1],
+      appliedAt: new Date().toISOString(), extended: plans.length, skipped, lastRun: { at: new Date().toISOString(), ok: true, message: msg },
+    });
+    console.log(`[price-extension] ${msg}`);
+    return msg;
+  });
+}
+
+/** Run now (one at a time; a call while running joins the in-flight run). */
+export function runPriceExtension(force = false): Promise<string> {
+  if (!opts) return Promise.reject(new Error("price extension not initialised"));
+  if (running) return running;
+  running = runOnce(force)
+    .catch((e: any) => {
+      const st = readExtensionState();
+      writeState({ ...st, lastRun: { at: new Date().toISOString(), ok: false, message: e?.message ?? String(e) } });
+      console.error(`[price-extension] failed: ${e?.message ?? e}`);
+      throw e;
+    })
+    .finally(() => { running = null; });
+  return running;
+}
+
+/** Strip the extension (manual "turn off"). */
+export async function stripPriceExtension(): Promise<void> {
+  await withDataWrite(`${LABEL}:strip`, async () => { await stripInPlace(); });
+}
+
+const msUntil = (hourUtc: number, minute: number) => {
+  const now = new Date();
+  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hourUtc, minute));
+  if (next.getTime() <= now.getTime() + 60_000) next.setUTCDate(next.getUTCDate() + 1);
+  return next.getTime() - now.getTime();
+};
+
+/** Wire into the write lock and (when `schedule`) run after boot and nightly
+ *  after the US close (22:15 UTC) plus a morning catch-up (06:30 UTC). */
+export function initPriceExtension(o: PriceExtensionOpts, schedule: boolean): void {
+  opts = o;
+  // Every other data write sees the pure workbook axis.
+  onBeforeDataWrite(async (label) => {
+    if (label.startsWith(LABEL)) return;
+    await stripInPlace();
+  });
+  if (!schedule) return;
+  // …and gets the extension back once it is done (debounced: an upload is
+  // often several writes in a row).
+  onDataWritten((label) => {
+    if (label.startsWith(LABEL)) return;
+    if (rerunTimer) clearTimeout(rerunTimer);
+    rerunTimer = setTimeout(() => { rerunTimer = null; runPriceExtension().catch(() => {}); }, 45_000);
+  });
+  setTimeout(() => runPriceExtension().catch(() => {}), 3 * 60_000);
+  const loop = (h: number, m: number) => setTimeout(async () => { await runPriceExtension(true).catch(() => {}); loop(h, m); }, msUntil(h, m));
+  loop(22, 15);
+  loop(6, 30);
+}

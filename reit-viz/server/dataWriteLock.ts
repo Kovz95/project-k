@@ -20,6 +20,13 @@ export function onDataWritten(cb: (label: string) => void): void {
   writtenListeners.push(cb);
 }
 
+// Hooks run as the writer, before the write's own work (e.g. the price
+// extension strips its appended days so uploads see pure workbook data).
+const beforeWriteHooks: Array<(label: string) => Promise<void>> = [];
+export function onBeforeDataWrite(cb: (label: string) => Promise<void>): void {
+  beforeWriteHooks.push(cb);
+}
+
 let readers = 0;
 let writing = false;
 let writersWaiting = 0;
@@ -65,6 +72,9 @@ export async function beginDataWrite(label: string): Promise<() => void> {
     writing = true;
   } finally {
     writersWaiting--;
+  }
+  for (const hook of beforeWriteHooks) {
+    try { await hook(label); } catch (e: any) { console.warn(`[data-write] ${label}: before-write hook failed: ${e?.message ?? e}`); }
   }
   const t0 = Date.now();
   let released = false;

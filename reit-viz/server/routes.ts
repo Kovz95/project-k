@@ -28,6 +28,10 @@ import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, begin
 
 const DATA_DIR = path.join(process.cwd(), "data");
 
+function readExtensionStateSync(): { state?: string; workbookLastDate?: string; extendedThrough?: string } {
+  try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, "price-extension.json"), "utf-8")); } catch { return {}; }
+}
+
 function readJSON(filePath: string) {
   return JSON.parse(fs.readFileSync(filePath, "utf-8"));
 }
@@ -275,6 +279,32 @@ export async function registerRoutes(server: Server, app: Express) {
     app.get("/api/prewarm-status", (_req, res) => res.json(getPrewarmStatus()));
     app.get("/api/data/migrations", async (_req, res) => res.json((await import("./dataMigrations")).migrationStatus(DATA_DIR)));
     onDataWritten((label) => schedulePrewarm(`after ${label}`, 30_000, prewarmOpts));
+  }
+
+  // ── Price extension: Yahoo daily bars past the workbook's last date ──
+  // (server/priceExtension.ts). The before-write hook is always installed —
+  // an extended dataset must be stripped before any other write even when the
+  // scheduler is off; runs are scheduled in production or with PRICE_EXTEND=1.
+  {
+    const pe = await import("./priceExtension");
+    pe.initPriceExtension(
+      { dataDir: DATA_DIR, invalidate: () => { datesCache = null; } },
+      process.env.NODE_ENV === "production" || process.env.PRICE_EXTEND === "1",
+    );
+    app.get("/api/price-extension", (_req, res) => res.json(pe.readExtensionState(DATA_DIR)));
+    app.post("/api/price-extension/run", async (req, res) => {
+      try { res.json({ message: await pe.runPriceExtension(!!req.body?.force), state: pe.readExtensionState(DATA_DIR) }); }
+      catch (e: any) { res.status(500).json({ error: e?.message ?? String(e) }); }
+    });
+    app.post("/api/price-extension/strip", async (_req, res) => {
+      try { await pe.stripPriceExtension(); res.json({ state: pe.readExtensionState(DATA_DIR) }); }
+      catch (e: any) { res.status(500).json({ error: e?.message ?? String(e) }); }
+    });
+    const { registerTickerRenameRoutes } = await import("./tickerRenames");
+    registerTickerRenameRoutes(app, {
+      dataDir: DATA_DIR,
+      currentTickers: () => { try { return (readJSON(path.join(DATA_DIR, "tickers.json")) as any[]).map((t) => String(t.ticker)); } catch { return []; } },
+    });
   }
   app.use(async (req, res, next) => {
     if (!DATA_READ_ROUTE.test(req.path)) return next();
@@ -5330,10 +5360,16 @@ export async function registerRoutes(server: Server, app: Express) {
       const tickers = readJSON(tickersFile);
       const dates = readJSON(datesFile);
       const stat = fs.statSync(tickersFile);
+      // With the price extension in place, dates run past the workbook:
+      // workbookLastDate is what the estimates are "as of".
+      const ext = readExtensionStateSync();
+      const extended = ext.state === "extended" && ext.workbookLastDate;
       res.json({
         tickers: tickers.length,
         dates: dates.length,
         lastDate: dates[dates.length - 1] || null,
+        workbookLastDate: extended ? ext.workbookLastDate : dates[dates.length - 1] || null,
+        pricesExtendedThrough: extended ? ext.extendedThrough : null,
         lastUpdated: stat.mtime.toISOString(),
       });
     } catch (e: any) {

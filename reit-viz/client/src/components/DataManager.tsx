@@ -14,6 +14,7 @@ import { useTableSort, SortHeader, type TableSort } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import SeriesHealthPanel from "@/components/SeriesHealthPanel";
+import TickerRenamesPanel from "@/components/TickerRenamesPanel";
 
 interface DataStatus {
   tickers: number;
@@ -1163,6 +1164,9 @@ export default function DataManager() {
 
         {/* Series health — stale tickers/series, re-checked after each upload */}
         <SeriesHealthPanel refreshKey={uploadResult} />
+
+        {/* Ticker renames — carry a symbol change through every saved item */}
+        <TickerRenamesPanel refreshKey={uploadResult} />
 
         {/* Data Sources audit panel */}
         <div className="rounded-md border border-border">

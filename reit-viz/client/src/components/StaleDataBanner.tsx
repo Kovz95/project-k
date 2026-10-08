@@ -23,6 +23,10 @@ interface DataStatus {
   tickers: number;
   dates: number;
   lastDate: string | null;
+  /** Last date of the workbook itself (lastDate runs past it when prices are extended). */
+  workbookLastDate?: string | null;
+  /** Last Yahoo-extended price date, or null when prices end with the workbook. */
+  pricesExtendedThrough?: string | null;
   lastUpdated: string;
 }
 
@@ -57,7 +61,10 @@ export default function StaleDataBanner() {
   });
   const [dismissal, setDismissal] = useState(readDismissal);
 
-  const lastDate = data?.lastDate;
+  // With the Yahoo price extension, estimates are "as of" the workbook date
+  // while prices run on — age the banner off the workbook date.
+  const lastDate = data?.workbookLastDate ?? data?.lastDate;
+  const pricesThrough = data?.pricesExtendedThrough ?? null;
   if (!lastDate) return null;
   const age = daysSince(lastDate);
   if (!(age > STALE_DAYS)) return null;
@@ -83,8 +90,12 @@ export default function StaleDataBanner() {
       <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
       <span className="truncate">
         REIT workbook data ends <b>{lastDate}</b> — {age} days old
-        {uploadedLabel ? ` (last upload ${uploadedLabel})` : ""}. Prices, estimates and multiples for
-        workbook tickers stop there until a new REITS.xlsm is uploaded.
+        {uploadedLabel ? ` (last upload ${uploadedLabel})` : ""}.{" "}
+        {pricesThrough ? (
+          <>Prices, P/x multiples and yields are extended from Yahoo through <b>{pricesThrough}</b>; estimates stay as of the workbook until a new REITS.xlsm is uploaded.</>
+        ) : (
+          <>Prices, estimates and multiples for workbook tickers stop there until a new REITS.xlsm is uploaded.</>
+        )}
       </span>
       <div className="flex-1" />
       <button
