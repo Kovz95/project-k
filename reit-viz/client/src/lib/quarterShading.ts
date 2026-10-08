@@ -1,62 +1,73 @@
 /**
  * Quarter Shading Plugin for TradingView Lightweight Charts v5
  *
- * Draws color-coded vertical bands per calendar quarter using the
- * ISeriesPrimitive canvas API — so the shading is drawn directly
- * on the chart canvas, behind series data.
+ * Draws one color band per calendar quarter using the ISeriesPrimitive canvas
+ * API — directly on the chart canvas, behind series data.
  *
- * Colors: Q1=Green, Q2=Yellow, Q3=Red, Q4=Blue
+ * Colors: Q1 = Red, Q2 = Yellow, Q3 = Green, Q4 = Blue.
+ *
+ * Band edges snap to the chart's own trading-day axis (the times the pane's
+ * invisible spacer series is built from): a quarter runs from the half-bar before its first trading
+ * day to the half-bar after its last, so adjacent quarters tile exactly — no
+ * overlap, no gaps. (Edges used to be looked up with timeToCoordinate on the
+ * calendar dates YYYY-01-01 / YYYY-03-31 …; those are often weekends or
+ * holidays, the lookup returned null, and the band was stretched to the pane
+ * edge — every quarter washed over the whole chart.)
  */
 import type { IChartApi, ISeriesApi, Time } from "lightweight-charts";
 
 /* ── Quarter color config ───────────────────────────────────────── */
 
 const QUARTER_COLORS: Record<number, { bg: string; border: string; label: string }> = {
-  1: { // Q1 — Green
-    bg: "rgba(34, 197, 94, 0.10)",
-    border: "rgba(34, 197, 94, 0.28)",
-    label: "rgba(34, 197, 94, 0.50)",
-  },
-  2: { // Q2 — Yellow
-    bg: "rgba(234, 179, 8, 0.10)",
-    border: "rgba(234, 179, 8, 0.28)",
-    label: "rgba(234, 179, 8, 0.50)",
-  },
-  3: { // Q3 — Red
-    bg: "rgba(239, 68, 68, 0.10)",
-    border: "rgba(239, 68, 68, 0.28)",
-    label: "rgba(239, 68, 68, 0.50)",
-  },
-  4: { // Q4 — Blue
-    bg: "rgba(59, 130, 246, 0.10)",
-    border: "rgba(59, 130, 246, 0.28)",
-    label: "rgba(59, 130, 246, 0.50)",
-  },
+  1: { bg: "rgba(239, 68, 68, 0.13)", border: "rgba(239, 68, 68, 0.45)", label: "rgba(248, 113, 113, 0.85)" },  // Q1 — Red
+  2: { bg: "rgba(234, 179, 8, 0.13)", border: "rgba(234, 179, 8, 0.45)", label: "rgba(250, 204, 21, 0.85)" },   // Q2 — Yellow
+  3: { bg: "rgba(34, 197, 94, 0.13)", border: "rgba(34, 197, 94, 0.45)", label: "rgba(74, 222, 128, 0.85)" },   // Q3 — Green
+  4: { bg: "rgba(59, 130, 246, 0.13)", border: "rgba(59, 130, 246, 0.45)", label: "rgba(96, 165, 250, 0.85)" }, // Q4 — Blue
 };
 
-/* ── Quarter boundary helper ─────────────────────────────────────── */
+/* ── Axis helpers ────────────────────────────────────────────────── */
 
-function getQuarterBoundaries(startYear: number, endYear: number) {
-  const quarters: { start: string; end: string; q: number; year: number }[] = [];
-  for (let y = startYear; y <= endYear; y++) {
-    quarters.push(
-      { start: `${y}-01-01`, end: `${y}-03-31`, q: 1, year: y },
-      { start: `${y}-04-01`, end: `${y}-06-30`, q: 2, year: y },
-      { start: `${y}-07-01`, end: `${y}-09-30`, q: 3, year: y },
-      { start: `${y}-10-01`, end: `${y}-12-31`, q: 4, year: y },
-    );
+/** "YYYY-MM-DD" of a chart time (string, BusinessDay or epoch seconds). */
+function timeKey(t: any): string | null {
+  if (typeof t === "string") return t.slice(0, 10);
+  if (typeof t === "number") return new Date(t * 1000).toISOString().slice(0, 10);
+  if (t && typeof t === "object" && "year" in t) return `${t.year}-${String(t.month).padStart(2, "0")}-${String(t.day).padStart(2, "0")}`;
+  return null;
+}
+
+/** First index with keys[i] >= k. */
+function lowerBound(keys: string[], k: string): number {
+  let lo = 0, hi = keys.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (keys[mid] < k) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
+/** "YYYY-MM-01" of the first month of quarter index qi (= year·4 + quarter-1). */
+function quarterStartKey(qi: number): string {
+  return `${Math.floor(qi / 4)}-${String((qi % 4) * 3 + 1).padStart(2, "0")}-01`;
+}
+
+export type AxisTimes = readonly (string | number)[];
+
+/** Sorted axis (raw times + date keys), rebuilt only when the source array changes. */
+class AxisCache {
+  private _src: AxisTimes | null = null;
+  times: any[] = [];
+  keys: string[] = [];
+  read(src: AxisTimes): void {
+    if (src === this._src) return;
+    this._src = src;
+    const times: any[] = [], keys: string[] = [];
+    for (const t of src) { const k = timeKey(t); if (k) { times.push(t); keys.push(k); } }
+    this.times = times;
+    this.keys = keys;
   }
-  return quarters;
 }
 
 /* ── Renderer ─────────────────────────────────────────────────────── */
 
 class QuarterShadingRenderer {
-  private _chart: IChartApi;
-
-  constructor(chart: IChartApi) {
-    this._chart = chart;
-  }
+  constructor(private _chart: IChartApi, private _axis: AxisCache) {}
 
   draw(target: any): void {
     target.useMediaCoordinateSpace((scope: any) => {
@@ -64,64 +75,53 @@ class QuarterShadingRenderer {
       const w = scope.mediaSize.width;
       const h = scope.mediaSize.height;
       const ts = this._chart.timeScale();
+      const { times, keys } = this._axis;
+      const n = keys.length;
+      if (n < 2) return;
+      const vr = ts.getVisibleRange();
+      if (!vr) return;
+      const fromK = timeKey(vr.from), toK = timeKey(vr.to);
+      if (!fromK || !toK) return;
+      const half = Math.max(0.5, (ts.options().barSpacing ?? 6) / 2);
+      const x = (i: number): number | null => ts.timeToCoordinate(times[i] as Time);
 
-      const visibleRange = ts.getVisibleRange();
-      if (!visibleRange) return;
-
-      const startStr = String(visibleRange.from);
-      const endStr = String(visibleRange.to);
-      const startYear = parseInt(startStr.substring(0, 4)) || 2009;
-      const endYear = (parseInt(endStr.substring(0, 4)) || 2027) + 1;
-
-      const quarters = getQuarterBoundaries(startYear - 1, endYear);
-
-      // Track label positions to avoid overlaps
+      // Quarters overlapping the visible window (+1 each side for the clipped ends).
+      const qFrom = +fromK.slice(0, 4) * 4 + Math.floor((+fromK.slice(5, 7) - 1) / 3) - 1;
+      const qTo = +toK.slice(0, 4) * 4 + Math.floor((+toK.slice(5, 7) - 1) / 3) + 1;
       const placedLabels: { x: number; width: number }[] = [];
-
-      for (const q of quarters) {
-        const leftCoord = ts.timeToCoordinate(q.start as unknown as Time);
-        const rightCoord = ts.timeToCoordinate(q.end as unknown as Time);
-
-        if (leftCoord === null && rightCoord === null) continue;
-
-        const left = leftCoord !== null ? Math.max(0, leftCoord) : 0;
-        const right = rightCoord !== null ? Math.min(w, rightCoord) : w;
-
-        if (right <= left + 1) continue;
-
-        const bandWidth = right - left;
-        const colors = QUARTER_COLORS[q.q];
-
-        // Draw background band
+      for (let qi = qFrom; qi <= qTo; qi++) {
+        const year = Math.floor(qi / 4), q = (qi % 4) + 1;
+        const a = lowerBound(keys, quarterStartKey(qi));       // first bar of the quarter
+        const b = lowerBound(keys, quarterStartKey(qi + 1)) - 1; // last bar of the quarter
+        if (a >= n || b < a) continue;
+        const xa = x(a), xb = x(b);
+        if (xa === null || xb === null) continue;
+        const left = Math.max(0, xa - half);
+        const right = Math.min(w, xb + half);
+        if (right <= left + 0.5) continue;
+        const colors = QUARTER_COLORS[q];
         ctx.fillStyle = colors.bg;
-        ctx.fillRect(left, 0, bandWidth, h);
+        ctx.fillRect(left, 0, right - left, h);
 
-        // Draw left border line
-        if (leftCoord !== null && leftCoord >= 0 && leftCoord <= w) {
+        // Boundary line at the quarter's start (not at a clipped pane edge);
+        // skipped when zoomed far out, where it would just stripe the pane.
+        if (a > 0 && xb - xa >= 24 && xa - half >= 0 && xa - half <= w) {
           ctx.strokeStyle = colors.border;
           ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.moveTo(Math.round(leftCoord) + 0.5, 0);
-          ctx.lineTo(Math.round(leftCoord) + 0.5, h);
+          ctx.moveTo(Math.round(xa - half) + 0.5, 0);
+          ctx.lineTo(Math.round(xa - half) + 0.5, h);
           ctx.stroke();
         }
 
-        // Draw label only if band is wide enough (>50px)
+        const bandWidth = right - left;
         if (bandWidth > 50) {
-          const labelText = `Q${q.q} ${q.year}`;
-          const fontSize = bandWidth > 90 ? 10 : 9;
-          ctx.font = `600 ${fontSize}px 'JetBrains Mono', 'SF Mono', monospace`;
-          const textMetrics = ctx.measureText(labelText);
-          const textWidth = textMetrics.width;
+          const labelText = `Q${q} ${year}`;
+          ctx.font = `600 ${bandWidth > 90 ? 10 : 9}px 'JetBrains Mono', 'SF Mono', monospace`;
+          const textWidth = ctx.measureText(labelText).width;
           const labelX = left + bandWidth / 2;
-
-          // Check for overlap with previously placed labels (12px min gap)
-          const wouldOverlap = placedLabels.some(prev => {
-            const gap = Math.abs(labelX - prev.x) - (textWidth / 2 + prev.width / 2);
-            return gap < 12;
-          });
-
-          if (!wouldOverlap && textWidth < bandWidth - 8) {
+          const overlap = placedLabels.some((prev) => Math.abs(labelX - prev.x) - (textWidth / 2 + prev.width / 2) < 12);
+          if (!overlap && textWidth < bandWidth - 8) {
             ctx.fillStyle = colors.label;
             ctx.textAlign = "center";
             ctx.textBaseline = "bottom";
@@ -137,18 +137,15 @@ class QuarterShadingRenderer {
 /* ── PaneView wrapper ─────────────────────────────────────────────── */
 
 class QuarterShadingPaneView {
-  private _chart: IChartApi;
-
-  constructor(chart: IChartApi) {
-    this._chart = chart;
-  }
+  constructor(private _chart: IChartApi, private _getAxis: () => AxisTimes, private _axis: AxisCache) {}
 
   zOrder(): string {
     return "bottom"; // draw behind series data
   }
 
   renderer(): QuarterShadingRenderer {
-    return new QuarterShadingRenderer(this._chart);
+    this._axis.read(this._getAxis());
+    return new QuarterShadingRenderer(this._chart, this._axis);
   }
 }
 
@@ -162,11 +159,20 @@ interface AttachedParams {
 
 export class QuarterShadingPrimitive {
   private _chart: IChartApi | null = null;
+  private _series: ISeriesApi<any> | null = null;
   private _requestUpdate: (() => void) | null = null;
   private _unsubscribers: (() => void)[] = [];
+  private _axis = new AxisCache();
+
+  /** @param _axisTimes the trading-day axis (what the pane's spacer is built
+   *  from); defaults to the bar times of the series it is attached to. A
+   *  whitespace-only spacer can't be read back — series.data() skips
+   *  value-less points — so the times are passed in. */
+  constructor(private _axisTimes?: (() => AxisTimes) | null) {}
 
   attached(param: AttachedParams): void {
     this._chart = param.chart;
+    this._series = param.series;
     this._requestUpdate = param.requestUpdate;
 
     // Subscribe to time scale changes to trigger redraws
@@ -184,12 +190,15 @@ export class QuarterShadingPrimitive {
     for (const unsub of this._unsubscribers) unsub();
     this._unsubscribers = [];
     this._chart = null;
+    this._series = null;
     this._requestUpdate = null;
   }
 
   paneViews(): any[] {
-    if (!this._chart) return [];
-    return [new QuarterShadingPaneView(this._chart)];
+    const series = this._series;
+    if (!this._chart || !series) return [];
+    const getAxis = this._axisTimes ?? (() => { try { return series.data().map((d: any) => d.time); } catch { return []; } });
+    return [new QuarterShadingPaneView(this._chart, getAxis, this._axis)];
   }
 }
 
@@ -202,15 +211,17 @@ export class QuarterShadingPrimitive {
  * @param chart - The LWC chart instance
  * @param container - The chart container (unused in canvas approach, kept for API compat)
  * @param firstSeries - A series to attach the primitive to
+ * @param axisTimes - Getter for the pane's full trading-day axis (spacer times)
  */
 export function attachQuarterShading(
   chart: IChartApi,
   container: HTMLDivElement,
   firstSeries?: ISeriesApi<any>,
+  axisTimes?: (() => AxisTimes) | null,
 ): () => void {
   if (!firstSeries) return () => {};
 
-  const primitive = new QuarterShadingPrimitive();
+  const primitive = new QuarterShadingPrimitive(axisTimes);
   try {
     firstSeries.attachPrimitive(primitive);
   } catch (e) {

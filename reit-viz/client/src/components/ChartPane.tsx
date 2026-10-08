@@ -1778,6 +1778,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // different/sparser date ranges. Without it, lightweight-charts assigns
   // per-chart logical indices and the logical-range sync misaligns the panes.
   const spacerSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  // The times the spacer was built from (series.data() drops its value-less points).
+  const spacerAxisRef = useRef<(string | number)[]>([]);
   // priceFormat mirrored onto the spacer (the right scale's label formatter).
   const rightScaleFmtRef = useRef<any>(DEFAULT_PRICE_FORMAT);
   const [fullDates, setFullDates] = useState<string[]>([]);
@@ -2524,6 +2526,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     // dates or hourly epoch seconds) so logical indexes still match the data.
     const axisTimes: (string | number)[] = spacerTimes?.length ? spacerTimes : fullDates;
     if (axisTimes.length === 0) return;
+    spacerAxisRef.current = axisTimes;
     if (!spacerSeriesRef.current) {
       try {
         spacerSeriesRef.current = chart.addSeries(LineSeries, {
@@ -4492,6 +4495,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         chart,
         containerRef.current,
         firstSeries,
+        () => spacerAxisRef.current,
       );
     }
 
