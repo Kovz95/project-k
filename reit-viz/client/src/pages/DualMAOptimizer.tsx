@@ -280,7 +280,9 @@ export default function DualMAOptimizer() {
   );
   const classFilter = useOptimizerClassFilter(filteredTickers, mode === "universe", "dualma-clf");
   const pairComboPicker = usePairComboPicker(filteredTickers.map(t => t.ticker), mode === "pairCombo", "dualma-pc");
-  const { frequency, setFrequency, frequencyUI } = useFrequency("dualma", "daily", running);
+  const { frequency, setFrequency, frequencyUI } = useFrequency("dualma", "daily", running,
+    // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
+    mode === "pair" || mode === "pairCombo" ? ["daily"] : undefined);
 
   useEffect(() => {
     getTickers().then(t => {

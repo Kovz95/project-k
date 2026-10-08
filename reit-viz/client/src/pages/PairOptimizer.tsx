@@ -10,6 +10,7 @@ import { useWorkspaceState } from "@/lib/workspaceState";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { availableDefaultPseudoMetrics } from "@/lib/defaultEarningsMetric";
 import { fetchWorkbookData } from "@/lib/fetchWorkbookData";
+import { isMetricBacked } from "@shared/derivedMetrics";
 import { getMetricScalar, getMetricInverseFlag } from "@/lib/metricHelpers";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
@@ -67,8 +68,9 @@ function pairProfitFactor(row: PairResult, label: string): number | null {
 
 const DEFAULT_METRICS = [
   "P/E LTM", "P/E FY2", "P/S LTM", "P/S FY2", "EV/EBITDA LTM", "EV/EBITDA FY2",
+  "P/E (FY1)", "P/FFO (FY1)", "P/AFFO (FY1)",
   "P/FFO LTM", "P/FFO FY2", "P/AFFO LTM", "P/AFFO FY2",
-  "FFO Yield LTM", "FFO Yield FY2", "AFFO Yield LTM", "AFFO Yield FY2",
+  "FFO Yield LTM", "FFO Yield FY1", "FFO Yield FY2", "AFFO Yield LTM", "AFFO Yield FY1", "AFFO Yield FY2",
   "Dividend Yield", "Implied Cap Rate",
 ];
 
@@ -159,9 +161,12 @@ export default function PairOptimizer() {
         setTickerA(tickers[0].ticker);
         setTickerB(tickers.length > 1 ? tickers[1].ticker : tickers[0].ticker);
       }
-      if (tickers.length > 0 && tickers[0].metrics) {
-        const metricNames = tickers[0].metrics.map((m: any) => typeof m === "string" ? m : m.name || m);
-        const filtered = DEFAULT_METRICS.filter((m) => metricNames.includes(m));
+      if (tickers.length > 0) {
+        // Offered when ANY ticker stores it (or its derived sources) — judging
+        // by the first ticker alone hid e.g. P/AFFO for the whole universe.
+        const stored = new Set<string>();
+        for (const t of tickers) for (const m of t.metrics ?? []) stored.add(typeof m === "string" ? m : m.name || m);
+        const filtered = DEFAULT_METRICS.filter((m) => isMetricBacked(m, (s) => stored.has(s)));
         // Default pseudo-metrics lead the list — the raw-tuple loaders alias
         // them per ticker; availability-probed so a default that resolves to
         // data-less metrics everywhere isn't offered (silent empty run).

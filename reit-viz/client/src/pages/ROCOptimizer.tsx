@@ -644,7 +644,9 @@ export default function ROCOptimizer() {
     "roc-pc"
   );
   const classFilteredTickers = classFilterState.filteredTickers;
-  const { frequency, setFrequency, frequencyUI } = useFrequency("roc", "daily", running);
+  const { frequency, setFrequency, frequencyUI } = useFrequency("roc", "daily", running,
+    // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
+    mode === "pair" || mode === "pairCombo" ? ["daily"] : undefined);
   const timeframeMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
 
   useEffect(() => {

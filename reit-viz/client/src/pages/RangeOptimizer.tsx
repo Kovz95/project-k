@@ -1868,7 +1868,10 @@ export default function RangeOptimizer() {
 
   // Frequency
   const [isRunning, setIsRunning] = useState(false);
-  const { frequency, setFrequency, frequencyUI } = useFrequency("range", "daily", isRunning);
+  const { frequency, setFrequency, frequencyUI } = useFrequency("range", "daily", isRunning,
+    // The range search has no W/D or M/D path (it builds features on the bars
+    // it searches) — offer only D/W/M so a run matches the picker.
+    ["daily", "weekly", "monthly"]);
   const freqMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
 
   // Progress

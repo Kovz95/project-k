@@ -35,7 +35,7 @@ import { isBasketSymbol } from "@/lib/basketSymbol";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useBaskets } from "@/lib/baskets";
-import { computeBasketSeries } from "@/lib/fetchWorkbookData";
+import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { fetchWorkbookSeriesForTicker } from "@/lib/fetchWorkbookSeriesForTicker";
 import { detectPatterns, getDefaultPatternOptions } from "@/lib/computeAutoTrendlines";
 import { detectChannels, getDefaultChannelOptions } from "@/lib/computeAutoTrendlines";
@@ -59,6 +59,8 @@ interface ChannelTypeDef {
 }
 
 interface ScreenerConfig {
+  /** Bars the detectors run on (Charts' pattern panel offers the same). */
+  timeframe: "daily" | "weekly" | "monthly";
   patternsEnabled: boolean;
   patternPivotLookback: number;
   patternMinR2: number;
@@ -162,6 +164,7 @@ const CHANNEL_TYPES: ChannelTypeDef[] = [
 const CONFIG_STORAGE_KEY = "reit-viz.patternScreener.config.v1";
 
 const DEFAULT_CONFIG: ScreenerConfig = {
+  timeframe: "daily",
   patternsEnabled: true,
   patternPivotLookback: 5,
   patternMinR2: 0.6,
@@ -264,6 +267,35 @@ function ohlcToCloseSeries(bars: OHLCBar[]) {
 
 function ohlcToBars(bars: OHLCBar[]) {
   return bars.map((b) => ({ time: b.time, value: b.close, high: b.high, low: b.low }));
+}
+
+/** Weekly / monthly bars from daily {time,value[,high,low]} points: last value,
+ *  max high, min low per period, stamped with the period's last date. */
+function resampleBars<T extends { time: string; value: number; high?: number; low?: number }>(pts: T[], tf: "weekly" | "monthly"): T[] {
+  const out: T[] = [];
+  let key = "";
+  for (const p of pts) {
+    const k = tf === "monthly" ? p.time.slice(0, 7) : weekKey(p.time);
+    if (k === key && out.length) {
+      const a = out[out.length - 1];
+      out[out.length - 1] = {
+        ...p,
+        ...(p.high !== undefined || a.high !== undefined ? { high: Math.max(a.high ?? a.value, p.high ?? p.value) } : {}),
+        ...(p.low !== undefined || a.low !== undefined ? { low: Math.min(a.low ?? a.value, p.low ?? p.value) } : {}),
+      };
+    } else {
+      out.push({ ...p });
+      key = k;
+    }
+  }
+  return out;
+}
+
+function weekKey(date: string): string {
+  const dt = new Date(date + "T00:00:00Z");
+  dt.setUTCDate(dt.getUTCDate() + 4 - (dt.getUTCDay() || 7));
+  const y0 = Date.UTC(dt.getUTCFullYear(), 0, 1);
+  return `${dt.getUTCFullYear()}-W${Math.ceil(((dt.getTime() - y0) / 86400000 + 1) / 7)}`;
 }
 
 function filterFiniteValues(series: { time: string; value: number }[]) {
@@ -449,12 +481,17 @@ export default function PatternScreener() {
           key: `BASKET:${basket.name}`,
           label: `Basket: ${basket.name}`,
           loader: async () => {
-            const series = await computeBasketSeries(basket, fetchWorkbookSeriesForTicker);
-            return {
-              ohlcLike: null,
-              series: filterFiniteValues(series),
-              bars: filterFiniteValues(series),
-            };
+            // Weighted basket aggregate (same path as Levels): closes + highs/lows when available.
+            const agg = basket.tickers?.length
+              ? await getBasketOhlc(buildBasketOhlc(basket.tickers, basket, { weighting: basket.weighting, rebalance: basket.rebalance })).catch(() => null)
+              : null;
+            if (!agg || !agg.dates?.length) throw new Error("no basket data");
+            const n = agg.closes.length;
+            const hi = Array.isArray(agg.highs) && agg.highs.length === n ? agg.highs : agg.closes;
+            const lo = Array.isArray(agg.lows) && agg.lows.length === n ? agg.lows : agg.closes;
+            const series = filterFiniteValues(agg.dates.map((t: string, i: number) => ({ time: t, value: agg.closes[i] })));
+            const bars = agg.dates.flatMap((t: string, i: number) => (Number.isFinite(agg.closes[i]) ? [{ time: t, value: agg.closes[i], high: hi[i], low: lo[i] }] : []));
+            return { ohlcLike: null, series, bars };
           },
         },
       ];
@@ -502,7 +539,10 @@ export default function PatternScreener() {
         });
 
         try {
-          const { series, bars } = await item.loader();
+          const loaded = await item.loader();
+          const tf = config.timeframe ?? "daily";
+          const series = tf === "daily" ? loaded.series : resampleBars(loaded.series, tf);
+          const bars = tf === "daily" ? loaded.bars : resampleBars(loaded.bars as any[], tf);
           const minBars = Math.max(patternOpts.minBars ?? 0, channelOpts.minBars ?? 0);
           if (series.length < minBars) {
             setRows((prev) => {
@@ -1096,6 +1136,20 @@ export default function PatternScreener() {
                     min={0} max={1} step={0.05}
                     onValueChange={([v]) => setConfig((c) => ({ ...c, minConfidence: v }))}
                   />
+                </div>
+                <div className="grid grid-cols-2 gap-2 items-center">
+                  <Label className="text-[10px]">Timeframe</Label>
+                  <select
+                    data-testid="pattern-timeframe"
+                    className="h-7 text-xs bg-background border border-border rounded px-1"
+                    value={config.timeframe ?? "daily"}
+                    onChange={(e) => setConfig((c) => ({ ...c, timeframe: e.target.value as ScreenerConfig["timeframe"] }))}
+                    title="Bars the pattern / channel detectors run on (ages are in these bars)"
+                  >
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="monthly">Monthly</option>
+                  </select>
                 </div>
                 <div className="grid grid-cols-2 gap-2 items-center">
                   <Label className="text-[10px]">Max age (bars)</Label>

@@ -269,7 +269,9 @@ export default function SlowStochOptimizer() {
   const [bandMax, setBandMax] = useState(0.07);
   const [minHold, setMinHold] = useState(1);
   const [running, setRunning] = useState(false);
-  const { frequency, setFrequency, frequencyUI } = useFrequency("slowstoch", "daily", running);
+  const { frequency, setFrequency, frequencyUI } = useFrequency("slowstoch", "daily", running,
+    // Pair modes run on daily bars (the engine forces it) — offer only what runs.
+    mode === "pair" || mode === "pairCombo" ? ["daily", "weekly", "monthly"] : undefined);
   const freqKey = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [runningConfig, setRunningConfig] = useState<{ ticker: string; done: number; total: number } | null>(null);

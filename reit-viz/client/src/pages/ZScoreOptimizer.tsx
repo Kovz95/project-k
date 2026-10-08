@@ -82,18 +82,23 @@ function windowLabelFor(w: number, frequency: string): string {
 const METRICS = [
   "close",
   "P/E LTM",
+  "P/E (FY1)",
   "P/E FY2",
   "P/FFO LTM",
+  "P/FFO (FY1)",
   "P/FFO FY2",
   "P/AFFO LTM",
+  "P/AFFO (FY1)",
   "P/AFFO FY2",
   "P/S LTM",
   "P/S FY2",
   "EV/EBITDA LTM",
   "EV/EBITDA FY2",
   "FFO Yield LTM",
+  "FFO Yield FY1",
   "FFO Yield FY2",
   "AFFO Yield LTM",
+  "AFFO Yield FY1",
   "AFFO Yield FY2",
   "Dividend Yield",
   "Implied Cap Rate",
@@ -104,7 +109,7 @@ const METRICS = [
 
 /** Sign multiplier: yield-type metrics are inverted so that "cheap" maps to a low z-score. */
 const YIELD_METRICS = new Set([
-  "FFO Yield LTM", "FFO Yield FY2", "AFFO Yield LTM", "AFFO Yield FY2",
+  "FFO Yield LTM", "FFO Yield FY1", "FFO Yield FY2", "AFFO Yield LTM", "AFFO Yield FY1", "AFFO Yield FY2",
   "Dividend Yield", "Implied Cap Rate", "Short Interest%",
 ]);
 function metricSign(metric: string): number {
@@ -370,7 +375,9 @@ export default function ZScoreOptimizer() {
   const classFilter = useOptimizerClassFilter(tickers, mode === "universe", "zs-clf");
   const filteredTickers = classFilter.filteredTickers;
   const pairComboPicker = usePairComboPicker(allTickers, mode === "pairCombo", "zs-pc");
-  const { frequency, setFrequency, frequencyUI } = useFrequency("zs", "daily", running);
+  const { frequency, setFrequency, frequencyUI } = useFrequency("zs", "daily", running,
+    // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
+    mode === "pair" || mode === "pairCombo" ? ["daily"] : undefined);
   const freqKey = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
 
   // Default pseudo-metrics on top of the metric picker — availability-probed

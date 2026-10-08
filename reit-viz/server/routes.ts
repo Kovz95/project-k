@@ -6432,8 +6432,11 @@ export async function registerRoutes(server: Server, app: Express) {
 
       // Target ticker series (full-length).
       const targetRaw = readTickerRaw(ticker);
-      const targetSeries: (number | null)[] = targetRaw && targetRaw[metric]
-        ? metricToFullArray(targetRaw[metric], n)
+      // encodedMetric: stored series OR a computed-on-read one (Sales LTM YoY%,
+      // HV nD… — shared/derivedMetrics), so derived growth/valuation picks load.
+      const targetEnc = targetRaw ? encodedMetric(targetRaw, metric) : undefined;
+      const targetSeries: (number | null)[] = targetEnc
+        ? metricToFullArray(targetEnc, n)
         : new Array(n).fill(null);
 
       // Peer aggregate per date index.
@@ -6441,8 +6444,9 @@ export async function registerRoutes(server: Server, app: Express) {
       for (const peer of peers) {
         if (peer === ticker) continue;
         const raw = readTickerRaw(peer);
-        if (!raw || !raw[metric]) continue;
-        const map = decodeMetricToMap(raw[metric]);
+        const enc = raw ? encodedMetric(raw, metric) : undefined;
+        if (!enc) continue;
+        const map = decodeMetricToMap(enc);
         for (const [idx, val] of map.entries()) {
           if (idx < 0 || idx >= n) continue;
           (perIdx[idx] ||= []).push(val);

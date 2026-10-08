@@ -28,7 +28,9 @@ export function useUniverseDefaults(): UniverseDefaults {
       return {
         available: metricSet,
         valuationMetric: "P/FFO FY2",
-        growthMetric:    "FFO FY1",
+        // A growth series (the P/D growth gap compares growth rates, not
+        // estimate levels — "FFO FY1" here made the default verdicts meaningless).
+        growthMetric:    "FY2 FFO Growth",
       };
     },
     [allTickers]

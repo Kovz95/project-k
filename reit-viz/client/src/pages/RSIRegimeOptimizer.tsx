@@ -286,7 +286,9 @@ export default function RSIRegimeOptimizer() {
   );
   const pairComboPicker = usePairComboPicker(allTickers, runMode === "pairCombo", "rsi-pc");
   const universeTicks = classFilter.filteredTickers;
-  const { frequency, setFrequency, frequencyUI } = useFrequency("rsiregime", "daily", running);
+  const { frequency, setFrequency, frequencyUI } = useFrequency("rsiregime", "daily", running,
+    // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
+    runMode === "pair" || runMode === "pairCombo" ? ["daily"] : undefined);
   const resampleMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
 
   useEffect(() => {

@@ -736,7 +736,9 @@ export default function HarsiOptimizer() {
   const [bandMax, setBandMax] = useState(0.07);
   const [minHold, setMinHold] = useState(1);
   const [running, setRunning] = useState(false);
-  const { frequency, setFrequency, frequencyUI } = useFrequency("harsi", "daily", running);
+  const { frequency, setFrequency, frequencyUI } = useFrequency("harsi", "daily", running,
+    // Pair modes run on daily bars (the engine forces it) — offer only what runs.
+    runMode === "pair" || runMode === "pairCombo" ? ["daily", "weekly", "monthly"] : undefined);
   const resampleMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [workerProgress, setWorkerProgress] = useState<{

@@ -12,6 +12,7 @@
 // lightweight-charts factor pane, CSS-table loadings heatmap (à la
 // Correlation.HeatmapMatrix).
 
+import { isMetricBacked } from "@shared/derivedMetrics";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { createChart, ColorType, CrosshairMode, LineSeries } from "lightweight-charts";
@@ -77,6 +78,18 @@ const DEFAULT_FUNDAMENTAL_METRICS = [
   "Implied Cap Rate",
   "1Y Price Chg%",
   "% off 52wk High",
+  // Beyond the first six defaults: more multiples, growth and positioning.
+  "P/E LTM",
+  "P/FFO LTM",
+  "P/AFFO LTM",
+  "EV/EBITDA LTM",
+  "P/FFO (FY1)",
+  "P/AFFO (FY1)",
+  "P/S FY2",
+  "FY2 FFO Growth",
+  "FY2 AFFO Growth",
+  "FY2 EPS Growth",
+  "Short Interest%",
 ];
 
 const PALETTE = [
@@ -721,7 +734,8 @@ export default function PCA() {
         const ms = (t as any).metrics as (string | { name: string })[] | undefined;
         if (ms) for (const m of ms) metricSet.add(typeof m === "string" ? m : m.name);
       }
-      const present = DEFAULT_FUNDAMENTAL_METRICS.filter((m) => metricSet.has(m));
+      // Stored OR derived from stored series (earnings yields, cap-rate alias).
+      const present = DEFAULT_FUNDAMENTAL_METRICS.filter((m) => isMetricBacked(m, (s) => metricSet.has(s)));
       if (present.length > 0) {
         setAvailableMetrics(present);
         setSelectedMetrics((prev) => {

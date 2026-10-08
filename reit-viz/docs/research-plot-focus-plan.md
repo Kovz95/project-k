@@ -190,7 +190,25 @@ Close vs HL/2 Evaluate results differ and Plot opens the HL/2 pane.
   dividend-adjusted closes, so values near ex-dividend dates can differ
   slightly. (Price-variant panes use the same adjusted basis as the engines.)
 
-### §5 sweep — static audit findings (2026-10-08, open)
+### §5 sweep — static audit findings (2026-10-08) — all fixed in the sweep commit
+
+Fix notes:
+- F-10: basket loader → buildBasketOhlc/getBasketOhlc (same path as Levels).
+- F-11: lib/universeDefaults growthMetric → "FY2 FFO Growth".
+- F-12: /api/peer-relative reads through `encodedMetric` (stored OR derived).
+- F-13/F-14: `useFrequency(..., allowed)` — Range D/W/M only; pair modes offer
+  only what the engine runs (daily; D/W/M on Slow Stoch / HARSI) and snap to it.
+- F-15: lists extended (FY1 multiples, LTM / FY1 yields, cap rate, growth);
+  Pair Opt / PCA availability = stored in ANY ticker or derivable
+  (`isMetricBacked`); fetchWorkbookData resolves derived metrics lazily.
+- F-16: Pattern Screener timeframe picker (daily / weekly / monthly bars).
+- **F-17 (new, fixed)** — "FFO/AFFO Yield LTM/FY2" were never stored for ANY
+  ticker and "Implied Cap Rate" doesn't exist (the row is "Implied cap rate"):
+  Z / Pair Opt / P/D / PCA / Universal "FFO yield cheap" silently loaded
+  nothing. Now derived in shared/derivedMetrics (estimate ÷ price on price
+  dates; alias for the cap rate), so every loader resolves them.
+
+Original findings:
 
 - **F-10** Pattern Screener basket scope throws on every basket
   (`computeBasketSeries` returns an object; `filterFiniteValues` calls `.filter`).

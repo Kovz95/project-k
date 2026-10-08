@@ -17,12 +17,24 @@ export const HV_WINDOWS: Record<string, number> = {
 /** Picker names that read another stored series verbatim. */
 export const METRIC_ALIASES: Record<string, string> = {
   "Volume": "Volume (shares)",
+  // Optimizer / screener lists use the capitalized name; the workbook row is
+  // "Implied cap rate" (the capitalized name loaded nothing before).
+  "Implied Cap Rate": "Implied cap rate",
 };
 
 /** num ÷ den − 1 (growth) or num ÷ den (ratio), den forward-filled onto num's
- *  dates; skipped where den ≤ 0. DECIMAL, like the stored growth/payout rows. */
-export const RATIO_METRICS: Record<string, { num: string; den: string; minus1: boolean }> = {
+ *  dates; skipped where den ≤ 0. DECIMAL, like the stored growth/payout rows.
+ *  `invert` emits den ÷ num instead — used for earnings yields, which iterate
+ *  on PRICE dates (num = close) with the per-share estimate forward-filled. */
+export const RATIO_METRICS: Record<string, { num: string; den: string; minus1: boolean; invert?: boolean }> = {
   "Dividend / AFFO payout": { num: "Dividend", den: "AFFO FY1", minus1: false },
+  // Earnings yields (no workbook row exists for any ticker): estimate ÷ price.
+  "FFO Yield FY1":  { num: "close", den: "FFO FY1",  minus1: false, invert: true },
+  "AFFO Yield FY1": { num: "close", den: "AFFO FY1", minus1: false, invert: true },
+  "FFO Yield LTM":  { num: "close", den: "FFO LTM",  minus1: false, invert: true },
+  "FFO Yield FY2":  { num: "close", den: "FFO FY2",  minus1: false, invert: true },
+  "AFFO Yield LTM": { num: "close", den: "AFFO LTM", minus1: false, invert: true },
+  "AFFO Yield FY2": { num: "close", den: "AFFO FY2", minus1: false, invert: true },
 };
 
 /** Trailing change of a stored series vs ~1 year (252 trading days) earlier, DECIMAL. */
@@ -76,17 +88,28 @@ export function derivedSeriesSources(metric: string): string[] | null {
   return null;
 }
 
+/** True when `metric` is backed: stored (per `has`) or derived from series that
+ *  are all stored. For availability checks over a set of stored metric names. */
+export function isMetricBacked(metric: string, has: (stored: string) => boolean): boolean {
+  if (has(metric)) return true;
+  const src = derivedSeriesSources(metric);
+  return !!src && src.every(has);
+}
+
 export const DERIVED_SERIES_NAMES = [
   ...Object.keys(HV_WINDOWS), ...Object.keys(METRIC_ALIASES),
   ...Object.keys(RATIO_METRICS), ...Object.keys(YOY_METRICS),
 ];
 
-function ratioPairs(num: [number, number][], den: [number, number][], minus1: boolean): [number, number][] {
+function ratioPairs(num: [number, number][], den: [number, number][], minus1: boolean, invert = false): [number, number][] {
   const out: [number, number][] = [];
   let j = 0, d: number | null = null;
   for (const [idx, n] of num) {
     while (j < den.length && den[j][0] <= idx) d = den[j++][1];
-    if (d !== null && d > 0 && Number.isFinite(n)) out.push([idx, minus1 ? n / d - 1 : n / d]);
+    if (invert) {
+      // den ÷ num (e.g. FFO ÷ price); a negative estimate gives a negative yield.
+      if (d !== null && Number.isFinite(d) && n > 0) out.push([idx, d / n]);
+    } else if (d !== null && d > 0 && Number.isFinite(n)) out.push([idx, minus1 ? n / d - 1 : n / d]);
   }
   return out;
 }
@@ -154,7 +177,7 @@ export function derivedPairs(
   if (ratio) {
     const num = get(ratio.num), den = get(ratio.den);
     if (!num?.length || !den?.length) return undefined;
-    const r = ratioPairs(num, den, ratio.minus1);
+    const r = ratioPairs(num, den, ratio.minus1, ratio.invert);
     return r.length ? r : undefined;
   }
   const yoySrc = YOY_METRICS[metric];

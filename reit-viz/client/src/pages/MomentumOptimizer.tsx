@@ -259,7 +259,9 @@ export default function MomentumOptimizer() {
   const classFilter = useOptimizerClassFilter(filteredByUniverse, runMode === "universe", "mom-clf");
   const pairComboPicker = usePairComboPicker(filteredByUniverse, runMode === "pairCombo", "mom-pc");
   const filteredTickers = classFilter.filteredTickers;
-  const { frequency, setFrequency, frequencyUI } = useFrequency("mom", "daily", running);
+  const { frequency, setFrequency, frequencyUI } = useFrequency("mom", "daily", running,
+    // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
+    runMode === "pair" || runMode === "pairCombo" ? ["daily"] : undefined);
   const [inputSelection, setInputSelection] = usePersistedState<any>("momentum-input-selection", { kind: "ohlcv", series: "close" });
   const freqKey = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
   const [availableRevMetrics, setAvailableRevMetrics] = useState<string[]>(DEFAULT_REVISION_METRICS);

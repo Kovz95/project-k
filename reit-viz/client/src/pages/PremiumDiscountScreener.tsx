@@ -44,6 +44,7 @@ const VALUATION_METRICS = [
   { id: "P/FFO FY2", label: "P/FFO FY2" },
   { id: "P/FFO LTM", label: "P/FFO LTM" },
   { id: "P/AFFO FY2", label: "P/AFFO FY2" },
+  { id: "P/AFFO LTM", label: "P/AFFO LTM" },
   { id: "EV/EBITDA FY2", label: "EV/EBITDA FY2" },
   { id: "EV/EBITDA LTM", label: "EV/EBITDA LTM" },
   { id: "P/E FY2", label: "P/E FY2" },
@@ -52,7 +53,10 @@ const VALUATION_METRICS = [
   { id: "P/S LTM", label: "P/S LTM" },
   { id: "Dividend Yield", label: "Dividend Yield" },
   { id: "FFO Yield FY2", label: "FFO Yield FY2" },
+  { id: "FFO Yield LTM", label: "FFO Yield LTM" },
   { id: "AFFO Yield FY2", label: "AFFO Yield FY2" },
+  { id: "AFFO Yield LTM", label: "AFFO Yield LTM" },
+  { id: "Implied Cap Rate", label: "Implied Cap Rate" },
 ];
 
 const GROWTH_METRICS = [
@@ -60,6 +64,7 @@ const GROWTH_METRICS = [
   { id: "FY2 EPS Growth", label: "FY2 EPS Growth" },
   { id: "FY1 FFO Growth", label: "FY1 FFO Growth" },
   { id: "FY2 FFO Growth", label: "FY2 FFO Growth" },
+  { id: "FY1 AFFO Growth", label: "FY1 AFFO Growth" },
   { id: "FY2 AFFO Growth", label: "FY2 AFFO Growth" },
   { id: "FY1 EBITDA Growth", label: "FY1 EBITDA Growth" },
   { id: "FY2 EBITDA Growth", label: "FY2 EBITDA Growth" },

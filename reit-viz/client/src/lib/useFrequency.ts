@@ -2,7 +2,7 @@
 // useFrequency: manages a "daily" | "weekly" | "monthly" frequency toggle
 // with a rendered UI element.
 
-import { useState, useMemo, createElement } from "react";
+import { useState, useMemo, useEffect, createElement } from "react";
 
 export type Frequency = "daily" | "weekly" | "monthly" | "weekly_on_daily" | "monthly_on_daily";
 
@@ -29,13 +29,26 @@ const FREQ_OPTIONS: Array<{ value: Frequency; label: string; title?: string }> =
  * @param namespace   Unique namespace (unused in this stub but matches call sites).
  * @param initial     Initial frequency value.
  * @param disabled    When true, the UI buttons are disabled.
+ * @param allowed     Frequencies the page's engine actually supports in its
+ *                    current mode (default: all). Others aren't offered, and a
+ *                    current/restored value outside the set falls back to daily
+ *                    — so a run never silently differs from what the picker shows.
  */
 export function useFrequency(
   namespace: string,
   initial: Frequency = "daily",
-  disabled = false
+  disabled = false,
+  allowed?: Frequency[]
 ): UseFrequencyResult {
   const [frequency, setFrequency] = useState<Frequency>(initial);
+  const allowedKey = allowed ? allowed.join(",") : "";
+  const options = useMemo(
+    () => (allowedKey ? FREQ_OPTIONS.filter((o) => allowedKey.split(",").includes(o.value)) : FREQ_OPTIONS),
+    [allowedKey],
+  );
+  useEffect(() => {
+    if (allowedKey && !allowedKey.split(",").includes(frequency)) setFrequency("daily");
+  }, [allowedKey, frequency]);
 
   const frequencyUI = useMemo(
     () =>
@@ -50,7 +63,7 @@ export function useFrequency(
         createElement(
           "div",
           { className: "flex gap-px" },
-          ...FREQ_OPTIONS.map((opt) =>
+          ...options.map((opt) =>
             createElement(
               "button",
               {
@@ -74,7 +87,7 @@ export function useFrequency(
           )
         )
       ),
-    [frequency, disabled]
+    [frequency, disabled, options]
   );
 
   return { frequency, setFrequency, frequencyUI };

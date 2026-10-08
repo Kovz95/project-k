@@ -8,6 +8,7 @@
 // GET /api/ticker/<sym> via toSparseMetrics (gL). See lib/tickerData.ts.
 
 import { fetchTickerRaw, toSparseMetrics, type SparsePair } from "@/lib/tickerData";
+import { derivedPairs, DERIVED_SERIES_NAMES } from "@shared/derivedMetrics";
 import { isDefaultMetricName } from "@/lib/defaultEarningsMetric";
 
 export interface WorkbookDataResult {
@@ -54,6 +55,22 @@ export async function fetchWorkbookData(
   const sparse = toSparseMetrics(raw.metrics) as Record<string, SparsePair[]> & WorkbookDataResult;
   sparse.ticker = ticker;
   sparse.dates = raw.dates;
+  // Derived picker metrics (earnings yields, "Implied Cap Rate" alias, HV nD…,
+  // shared/derivedMetrics): lazy, non-enumerable — a data[metric] read resolves
+  // them like a stored series (was: silently empty).
+  for (const m of DERIVED_SERIES_NAMES) {
+    if (m in sparse) continue;
+    let built = false;
+    let v: SparsePair[] | undefined;
+    Object.defineProperty(sparse, m, {
+      enumerable: false,
+      configurable: true,
+      get() {
+        if (!built) { v = derivedPairs(m, (s) => (Array.isArray((sparse as any)[s]) && (sparse as any)[s].length ? (sparse as any)[s] : undefined)) as SparsePair[] | undefined; built = true; }
+        return v;
+      },
+    });
+  }
   return sparse;
 }
 
