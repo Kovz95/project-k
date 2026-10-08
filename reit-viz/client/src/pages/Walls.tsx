@@ -5,7 +5,7 @@
 // (drag between slots or pages → explicit `slots` override; reset → arithmetic).
 // Phase 3 adds the positioned pop-out launcher.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Trash2, CopyPlus, Grid3X3, RotateCcw, X } from "lucide-react";
+import { Plus, Trash2, CopyPlus, Grid3X3, RotateCcw, X, BookmarkPlus } from "lucide-react";
 import UnifiedTickerPicker from "@/components/UnifiedTickerPicker";
 import WallLauncher from "@/components/wall/WallLauncher";
 import { cloneIndicators, loadIndicatorSets, INDICATOR_SETS_KEY, type IndicatorSet } from "@/components/IndicatorsPanel";
@@ -22,6 +22,9 @@ import {
   wallPageTickers, swapSlots, setTileOverride, summarizeIndicators, DEFAULT_WALL_METRIC, type Wall, type WallSource, type WallSort,
 } from "@/lib/walls";
 import { MAX_PAIR_LEGS } from "@/lib/wallPairs";
+import {
+  useWallTemplates, saveWallAsTemplate, deleteWallTemplate, applyWallTemplate, createWallFromTemplate, describeWallTemplate, type WallTemplate,
+} from "@/lib/wallTemplates";
 
 const LAYOUTS: GridLayout[] = ["4x2", "2x4", "2x2", "3x2", "2x3", "3x3", "4x4", "2x1", "1x2", "1x1"];
 
@@ -36,6 +39,7 @@ export default function Walls() {
     return groupMetricsByCategory([...set].sort());
   }, [metas]);
   const userBaskets = useMemo(() => baskets.filter((b) => !isAutoBasketId(b.id)), [baskets]);
+  const templates = useWallTemplates();
 
   // Which wall cards have the drag-to-arrange grid open (lifted from WallCard so
   // a workspace can capture it). Wall DEFINITIONS are not part of the workspace —
@@ -76,12 +80,42 @@ export default function Walls() {
           <Plus className="w-3 h-3" /> New wall
         </Button>
       </div>
+      <TemplatesBar templates={templates} wallCount={walls.length} />
       {!ready && <div className="text-xs text-muted-foreground">Loading…</div>}
       {ready && walls.length === 0 && <div className="text-xs text-muted-foreground">No walls yet.</div>}
       {walls.map((w) => (
-        <WallCard key={w.id} wall={w} metas={metas} metricGroups={metricGroups} baskets={userBaskets}
+        <WallCard key={w.id} wall={w} metas={metas} metricGroups={metricGroups} baskets={userBaskets} templates={templates}
           arrange={arrangeIds.includes(w.id)} onArrangeChange={(on) => setArrangeFor(w.id, on)} />
       ))}
+    </div>
+  );
+}
+
+// Saved wall templates (a wall's look without its names): one chip each
+// (hover = what it holds, × = delete) + "new wall from template".
+function TemplatesBar({ templates, wallCount }: { templates: WallTemplate[]; wallCount: number }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-[11px]" data-testid="wall-templates">
+      <span className="text-muted-foreground">templates{templates.length ? "" : " — none yet (save one from a wall's look with the bookmark button)"}</span>
+      {templates.map((t) => (
+        <span key={t.id} className="inline-flex items-center gap-1 pl-1.5 pr-0.5 h-6 rounded border border-border bg-muted/30" title={describeWallTemplate(t)} data-testid={`wall-template-${t.id}`}>
+          <span className="font-medium">{t.name}</span>
+          <span className="text-muted-foreground max-w-[16rem] truncate">{describeWallTemplate(t)}</span>
+          <button className="px-0.5 text-muted-foreground hover:text-destructive" onClick={() => { if (window.confirm(`Delete template "${t.name}"? (walls made from it are not affected)`)) void deleteWallTemplate(t.id); }} title="Delete this template" data-testid={`wall-template-delete-${t.id}`}><X className="w-3 h-3" /></button>
+        </span>
+      ))}
+      {templates.length > 0 && (
+        <select
+          className="h-6 px-1 bg-background border border-border rounded text-[11px]"
+          value=""
+          onChange={(e) => { const t = templates.find((x) => x.id === e.target.value); if (t) createWallFromTemplate(t, `${t.name} · wall ${wallCount + 1}`); }}
+          title="Create a new wall with this template's look (source: universe — change it on the new card)"
+          data-testid="wall-template-new"
+        >
+          <option value="">+ new wall from template…</option>
+          {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
+      )}
     </div>
   );
 }
@@ -291,8 +325,8 @@ function PairsSourceNote({ wall, pairCount, onRestore }: { wall: Wall; pairCount
   );
 }
 
-function WallCard({ wall, metas, baskets, metricGroups, arrange, onArrangeChange }: {
-  wall: Wall; metas: TickerMeta[]; baskets: { id: string; name: string; tickers: string[] }[]; metricGroups: { category: string; metrics: string[] }[];
+function WallCard({ wall, metas, baskets, metricGroups, templates, arrange, onArrangeChange }: {
+  wall: Wall; metas: TickerMeta[]; templates: WallTemplate[]; baskets: { id: string; name: string; tickers: string[] }[]; metricGroups: { category: string; metrics: string[] }[];
   arrange: boolean; onArrangeChange: (on: boolean) => void;
 }) {
   const { tickers, pages } = useWallTickers(wall);
@@ -420,6 +454,31 @@ function WallCard({ wall, metas, baskets, metricGroups, arrange, onArrangeChange
         <span className="flex-1" />
         <Button size="sm" variant={arrange ? "secondary" : "ghost"} className="h-7 text-xs gap-1" onClick={() => onArrangeChange(!arrange)} title="Arrange tickers on pages by dragging" data-testid={`wall-arrange-${wall.id}`}>
           <Grid3X3 className="w-3 h-3" /> Arrange
+        </Button>
+        {templates.length > 0 && (
+          <select
+            className="h-7 px-1 bg-background border border-border rounded text-xs max-w-[9rem]"
+            value=""
+            onChange={(e) => { const t = templates.find((x) => x.id === e.target.value); if (t && confirmReflow(`Applying "${t.name}"`)) upsertWall(applyWallTemplate(wall, t)); }}
+            title="Give this wall a saved template's look (layout, metric, indicators, sort). Its names and per-tile overrides stay."
+            data-testid={`wall-template-apply-${wall.id}`}
+          >
+            <option value="">apply template…</option>
+            {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        )}
+        <Button
+          size="sm" variant="ghost" className="h-7 text-xs gap-1"
+          onClick={() => {
+            const name = window.prompt("Save this wall's look as a template (layout, metric, + close, indicators, sort — not its names). Name:", wall.name)?.trim();
+            if (!name) return;
+            if (templates.some((t) => t.name.toLowerCase() === name.toLowerCase()) && !window.confirm(`Overwrite template "${name}"?`)) return;
+            void saveWallAsTemplate(wall, name);
+          }}
+          title="Save this wall's look as a template"
+          data-testid={`wall-template-save-${wall.id}`}
+        >
+          <BookmarkPlus className="w-3 h-3" />
         </Button>
         <Button size="sm" variant="ghost" className="h-7 text-xs gap-1" onClick={() => duplicateWall(wall.id)} title="Duplicate this wall" data-testid={`wall-duplicate-${wall.id}`}>
           <CopyPlus className="w-3 h-3" />
