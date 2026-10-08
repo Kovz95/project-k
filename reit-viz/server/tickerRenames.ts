@@ -60,15 +60,17 @@ const isSelfPair = (s: string) => { const i = s.indexOf("/"); return i > 0 && s.
 
 /** Walk a JSON value; collect paths that reference `from`, and (when `to` is
  *  given) return the rewritten value. Arrays of tickers that end up holding
- *  the new ticker twice (AVB and EQR both → VMRK) are de-duplicated. */
-function walk(v: any, from: string, to: string | null, path: string, hits: string[]): any {
+ *  the new ticker twice (AVB and EQR both → VMRK) are de-duplicated. Any
+ *  "…snapshot…" section (e.g. Weekly Ranks lists[i].snapshots) is history:
+ *  its references go to `hist` and are never rewritten. */
+function walk(v: any, from: string, to: string | null, path: string, hits: string[], hist: string[] = hits): any {
   if (typeof v === "string") {
     if (!tokenMatches(v, from)) return v;
     hits.push(path || "(value)");
     return to ? renameToken(v, from, to) : v;
   }
   if (Array.isArray(v)) {
-    let out = v.map((x, i) => walk(x, from, to, `${path}[${i}]`, hits));
+    let out = v.map((x, i) => walk(x, from, to, `${path}[${i}]`, hits, hist));
     if (to) out = out.filter((x, i) => !(x !== v[i] && typeof x === "string" && isSelfPair(x)));
     if (to && out.some((x, i) => x !== v[i]) && out.every((x) => typeof x === "string")) {
       const seen = new Set<string>();
@@ -80,8 +82,9 @@ function walk(v: any, from: string, to: string | null, path: string, hits: strin
     const out: any = {};
     for (const [k, x] of Object.entries(v)) {
       let key = k;
+      if (/snapshot/i.test(k)) { walk(x, from, null, `${path}.${k}`, hist, hist); out[k] = x; continue; }
       if (tokenMatches(k, from)) { hits.push(`${path}.${k} (key)`); if (to) key = renameToken(k, from, to); }
-      const nx = walk(x, from, to, `${path}.${k}`, hits);
+      const nx = walk(x, from, to, `${path}.${k}`, hits, hist);
       if (key !== k && isSelfPair(key)) continue;
       // A renamed key colliding with an existing one keeps the existing entry.
       if (key !== k && key in v) out[k] = nx; else out[key] = nx;
@@ -126,12 +129,17 @@ export function registerTickerRenameRoutes(app: Express, opts: { dataDir: string
       if (raw == null) continue;
       const val = parse(raw);
       if (val === undefined) continue;
-      const paths: string[] = [];
-      const history = /snapshot/i.test(key);
-      const next = walk(val, from, history ? null : to, "", paths);
+      const paths: string[] = [], hist: string[] = [];
+      if (/snapshot/i.test(key)) {
+        walk(val, from, null, "", hist, hist);
+        if (hist.length) hits.push({ store: `prefs:${key}`, label: key, paths: hist, kind: "history" });
+        continue;
+      }
+      const next = walk(val, from, to, "", paths, hist);
+      if (hist.length) hits.push({ store: `prefs:${key}#snapshots`, label: `${key} (snapshots)`, paths: hist, kind: "history" });
       if (!paths.length) continue;
-      hits.push({ store: `prefs:${key}`, label: key, paths, kind: history ? "history" : "live" });
-      if (to && !history) { backup.prefs.push({ key, value: raw }); storage.setPref(key, JSON.stringify(next)); changed += paths.length; }
+      hits.push({ store: `prefs:${key}`, label: key, paths, kind: "live" });
+      if (to) { backup.prefs.push({ key, value: raw }); storage.setPref(key, JSON.stringify(next)); changed += paths.length; }
     }
 
     const baskets = readFileJson(basketsFile);
@@ -271,7 +279,7 @@ export function registerTickerRenameRoutes(app: Express, opts: { dataDir: string
     const scan = (v: any, where: string, inTickerField = false) => {
       if (typeof v === "string") { if (inTickerField) note(v.toUpperCase(), where); return; }
       if (Array.isArray(v)) return v.forEach((x) => scan(x, where, inTickerField));
-      if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) scan(x, where, TICKER_KEYS.test(k));
+      if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { if (!/snapshot/i.test(k)) scan(x, where, TICKER_KEYS.test(k)); }
     };
     for (const { key } of storage.listPrefs()) {
       if (/snapshot/i.test(key)) continue;
