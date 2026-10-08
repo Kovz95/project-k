@@ -8,6 +8,7 @@ import { summarizeIndicators } from "@/lib/walls";
 export function wallSourceLabel(wall: Wall, basketName?: string): string {
   if (wall.source.kind === "universe") return "Universe";
   if (wall.source.kind === "basket") return `Basket · ${basketName ?? wall.source.id}`;
+  if (wall.source.kind === "pairs") return wall.source.basketId ? `Pairs · basket ${basketName ?? wall.source.basketId}` : "Pairs · hand-picked names";
   return "Frozen list";
 }
 
@@ -38,7 +39,7 @@ export default function WallInfoPopover({ wall, tickers, basketName, onClose }: 
 
       <section className="space-y-1" data-testid="wall-info-source">
         <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Source · where the names come from</div>
-        <div><span className="font-medium">{wallSourceLabel(wall, basketName)}</span> · {tickers.length} names</div>
+        <div><span className="font-medium">{wallSourceLabel(wall, basketName)}</span> · {tickers.length} {src.kind === "pairs" ? "pairs" : "names"}</div>
         {src.kind === "universe" && (
           <p className="text-muted-foreground leading-snug">
             Every ticker in the app's workbook (the <span className="font-mono">/api/tickers</span> list — the same names the <b>Universe</b> tab
@@ -48,6 +49,12 @@ export default function WallInfoPopover({ wall, tickers, basketName, onClose }: 
         )}
         {src.kind === "basket" && (
           <p className="text-muted-foreground leading-snug">Live: follows the basket's membership. Add/remove names on the Baskets page and the wall re-flows.</p>
+        )}
+        {src.kind === "pairs" && (
+          <p className="text-muted-foreground leading-snug">
+            Every A/B combination of {src.basketId ? "the basket's members (live)" : "the names picked on the Walls page"}. Each tile plots
+            A's series ÷ B's series of the tile metric, matched by date. Removing a tile drops that pair only; restore it on the Walls page.
+          </p>
         )}
         {src.kind === "list" && (
           <p className="text-muted-foreground leading-snug">A fixed list typed or saved on the Walls page (a universe wall becomes a list once you remove a name from it).</p>

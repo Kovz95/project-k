@@ -197,3 +197,15 @@ export function sendConfigToCharts(payload: Omit<ChartIndicatorHandoff, "created
     window.location.href = url.toString();
   }
 }
+
+/** Open the Research view of an A/B ratio (of `metric`) in a NEW window,
+ *  leaving this one alone (wall windows). The request rides in sessionStorage,
+ *  which window.open copies into the new tab; this tab's copy is then dropped
+ *  so a later Charts load here doesn't replay it. */
+export function openRatioInChartsWindow(a: string, b: string, metric: string, source = "Chart Wall"): void {
+  const series: HandoffSeries = { kind: "ratio", a: a.toUpperCase(), b: b.toUpperCase(), metric };
+  const req: ResearchViewRequest = { ticker: series.a, series, label: `${series.a}/${series.b}`, source, createdAt: Date.now() };
+  try { sessionStorage.setItem(RESEARCH_VIEW_KEY, JSON.stringify(req)); } catch {}
+  window.open(`${window.location.origin}${window.location.pathname}#/`, "_blank");
+  clearResearchView();
+}

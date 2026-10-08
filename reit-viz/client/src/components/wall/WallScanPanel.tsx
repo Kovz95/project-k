@@ -8,7 +8,8 @@ import { X, ScanSearch, Filter, FilterX, ArrowUpRight, ArrowDownRight, Minus, Ey
 import { Button } from "@/components/ui/button";
 import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { loadWallSeries } from "@/lib/wallData";
-import { effectiveTileTemplate, type Wall } from "@/lib/walls";
+import { effectiveTileTemplate, wallPairOpt, type Wall } from "@/lib/walls";
+import { useBaskets } from "@/lib/useBaskets";
 import { scanSeries, wallScanHitKey, DEFAULT_WALL_SCAN, type WallScanHit, type WallScanKind, type WallScanOptions } from "@/lib/wallScan";
 
 const KIND_LABEL: Record<WallScanKind, string> = { pattern: "Pattern", "tl-near": "At trendline", "tl-break": "Trendline break", "sr-break": "S/R break", "tl-intact": "Intact trendline", "sr-intact": "Intact S/R" };
@@ -52,6 +53,8 @@ export default function WallScanPanel(p: WallScanPanelProps) {
     if (s.dir === "all" || s.dir === "bull" || s.dir === "bear") setDir(s.dir);
   }, []);
   useWorkspaceTab("wall-scan", serializeScan, restoreScan);
+  const { baskets } = useBaskets();
+  const pairOpt = useMemo(() => wallPairOpt(p.wall, baskets), [p.wall, baskets]);
   const runRef = useRef(0);
   const poolRef = useRef<SweepPool | null>(null);
   useEffect(() => () => { runRef.current++; poolRef.current?.terminate(); }, []);
@@ -77,7 +80,7 @@ export default function WallScanPanel(p: WallScanPanelProps) {
         const items = (await Promise.all(batch.map(async (tk) => {
           const metric = seriesMode === "close" ? "close" : effectiveTileTemplate(p.wall, tk).metrics[0];
           metricOf.set(tk, metric);
-          try { return { ticker: tk, pts: await loadWallSeries(tk, metric) }; } catch { return null; }
+          try { return { ticker: tk, pts: await loadWallSeries(tk, metric, pairOpt) }; } catch { return null; }
         }))).filter((x): x is { ticker: string; pts: { time: string; value: number }[] } => !!x);
         const res = await pool.run<WallScanHit[]>({ items, opts }, async () => {
           const r: WallScanHit[] = [];

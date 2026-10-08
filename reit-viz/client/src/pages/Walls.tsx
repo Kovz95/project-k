@@ -21,6 +21,7 @@ import {
   useWalls, useWallTickers, upsertWall, deleteWall, duplicateWall, newWallId, wallPageSize,
   wallPageTickers, swapSlots, setTileOverride, summarizeIndicators, DEFAULT_WALL_METRIC, type Wall, type WallSource, type WallSort,
 } from "@/lib/walls";
+import { MAX_PAIR_LEGS } from "@/lib/wallPairs";
 
 const LAYOUTS: GridLayout[] = ["4x2", "2x4", "2x2", "3x2", "2x3", "3x3", "4x4", "2x1", "1x2", "1x1"];
 
@@ -268,6 +269,28 @@ function WallListEditor({ wall, tickers, metas, baskets, nameOf, onChange }: {
   );
 }
 
+// Pairs source footnote: what the tiles are, the leg cap, and the pairs removed
+// from the wall (× on a tile) with a restore chip each.
+function PairsSourceNote({ wall, pairCount, onRestore }: { wall: Wall; pairCount: number; onRestore: (key: string) => void }) {
+  if (wall.source.kind !== "pairs") return null;
+  const excluded = wall.source.excluded ?? [];
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground" data-testid={`wall-pairs-note-${wall.id}`}>
+      <span>
+        {pairCount} pair{pairCount === 1 ? "" : "s"} · each tile plots A ÷ B of the tile metric
+        {wall.source.basketId ? " · follows the basket's membership" : ""} · first {MAX_PAIR_LEGS} names form pairs.
+        Sort by metric ranks by the latest ratio.
+      </span>
+      {excluded.length > 0 && <span>removed:</span>}
+      {excluded.map((k) => (
+        <button key={k} className="inline-flex items-center gap-1 px-1.5 h-5 rounded border border-border bg-muted/30 font-mono hover:text-foreground" onClick={() => onRestore(k)} title={`Put ${k} back on the wall`} data-testid={`wall-pairs-restore-${wall.id}-${k}`}>
+          {k} <RotateCcw className="w-2.5 h-2.5" />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function WallCard({ wall, metas, baskets, metricGroups, arrange, onArrangeChange }: {
   wall: Wall; metas: TickerMeta[]; baskets: { id: string; name: string; tickers: string[] }[]; metricGroups: { category: string; metrics: string[] }[];
   arrange: boolean; onArrangeChange: (on: boolean) => void;
@@ -279,12 +302,17 @@ function WallCard({ wall, metas, baskets, metricGroups, arrange, onArrangeChange
   const hasSlots = !!wall.slots && Object.keys(wall.slots).length > 0;
   const confirmReflow = (what: string) => !hasSlots || window.confirm(`${what} re-flows every page and clears your manual slot arrangement. Continue?`);
 
-  const sourceValue = wall.source.kind === "basket" ? `basket:${wall.source.id}` : wall.source.kind;
+  const src = wall.source;
+  const sourceValue = src.kind === "basket" ? `basket:${src.id}` : src.kind === "pairs" ? (src.basketId ? `pairs-basket:${src.basketId}` : "pairs") : src.kind;
   const setSource = (v: string) => {
     if (!confirmReflow("Changing the source")) return;
     let source: WallSource;
     if (v === "universe") source = { kind: "universe" };
-    else if (v === "list") source = { kind: "list", tickers: tickers.slice() };
+    else if (v === "list") source = { kind: "list", tickers: src.kind === "pairs" ? src.legs.slice() : tickers.slice() };
+    // Hand-picked pairs start from the names already on the wall (a list's
+    // names, or the basket's when switching off basket pairs).
+    else if (v === "pairs") source = { kind: "pairs", legs: src.kind === "pairs" ? (src.basketId ? (baskets.find((b) => b.id === src.basketId)?.tickers ?? []).map((t) => t.toUpperCase()) : src.legs) : src.kind === "list" ? src.tickers.slice() : [] };
+    else if (v.startsWith("pairs-basket:")) source = { kind: "pairs", legs: src.kind === "pairs" ? src.legs : [], basketId: v.slice("pairs-basket:".length) };
     else source = { kind: "basket", id: v.slice("basket:".length) };
     patch({ source, slots: undefined });
   };
@@ -330,6 +358,10 @@ function WallCard({ wall, metas, baskets, metricGroups, arrange, onArrangeChange
             <option value="universe">Universe (names with the metric)</option>
             {baskets.map((b) => <option key={b.id} value={`basket:${b.id}`}>Basket · {b.name} ({b.tickers.length})</option>)}
             <option value="list">Hand-picked list</option>
+            <optgroup label="Pairs — every A/B of a set of names (tile = A ÷ B of the tile metric)">
+              <option value="pairs">Pairs · hand-picked names</option>
+              {baskets.map((b) => <option key={b.id} value={`pairs-basket:${b.id}`}>Pairs · {b.name} ({b.tickers.length} → {Math.min(b.tickers.length, MAX_PAIR_LEGS) * (Math.min(b.tickers.length, MAX_PAIR_LEGS) - 1) / 2} pairs)</option>)}
+            </optgroup>
           </select>
         </label>
         <label className="flex items-center gap-1 text-muted-foreground">
@@ -384,7 +416,7 @@ function WallCard({ wall, metas, baskets, metricGroups, arrange, onArrangeChange
             />
           )}
         </label>
-        <span className="text-muted-foreground" data-testid={`wall-summary-${wall.id}`}>{tickers.length} names · {pages} page{pages === 1 ? "" : "s"}{hasSlots ? " · manual" : ""}</span>
+        <span className="text-muted-foreground" data-testid={`wall-summary-${wall.id}`}>{tickers.length} {src.kind === "pairs" ? "pairs" : "names"} · {pages} page{pages === 1 ? "" : "s"}{hasSlots ? " · manual" : ""}</span>
         <span className="flex-1" />
         <Button size="sm" variant={arrange ? "secondary" : "ghost"} className="h-7 text-xs gap-1" onClick={() => onArrangeChange(!arrange)} title="Arrange tickers on pages by dragging" data-testid={`wall-arrange-${wall.id}`}>
           <Grid3X3 className="w-3 h-3" /> Arrange
@@ -399,6 +431,10 @@ function WallCard({ wall, metas, baskets, metricGroups, arrange, onArrangeChange
       {wall.source.kind === "list" && (
         <WallListEditor wall={wall} tickers={wall.source.tickers} metas={metas} baskets={baskets} nameOf={nameOf} onChange={(t) => patch({ source: { kind: "list", tickers: t }, slots: undefined })} />
       )}
+      {src.kind === "pairs" && !src.basketId && (
+        <WallListEditor wall={wall} tickers={src.legs} metas={metas} baskets={baskets} nameOf={nameOf} onChange={(t) => patch({ source: { ...src, legs: t }, slots: undefined })} />
+      )}
+      {src.kind === "pairs" && <PairsSourceNote wall={wall} pairCount={tickers.length} onRestore={(k) => patch({ source: { ...src, excluded: (src.excluded ?? []).filter((x) => x !== k) }, slots: undefined })} />}
       <WallLauncher wall={wall} pages={pages} />
       <IndicatorsRow wall={wall} />
       <TileOverridesRow wall={wall} tickers={tickers} metricGroups={metricGroups} />

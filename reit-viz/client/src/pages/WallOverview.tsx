@@ -7,7 +7,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "wouter";
 import { LayoutGrid, Maximize2, Settings2, X, ExternalLink } from "lucide-react";
-import { useWalls, useWallTickers, wallPageTickers, wallPageUrl, effectiveTileTemplate, DEFAULT_WALL_METRIC, type Wall } from "@/lib/walls";
+import { useWalls, useWallTickers, wallPageTickers, wallPageUrl, effectiveTileTemplate, wallPairOpt, DEFAULT_WALL_METRIC, type Wall } from "@/lib/walls";
+import { useBaskets } from "@/lib/useBaskets";
+import { splitPairKey } from "@/lib/wallPairs";
+import { openRatioInChartsWindow } from "@/lib/chartIndicatorHandoff";
 import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
 import { isKiosk } from "@/lib/kiosk";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -56,7 +59,22 @@ export default function WallOverview() {
   const { walls, ready } = useWalls();
   const wall: Wall | undefined = walls.find((w) => w.id === wallId);
   const { tickers, pages, metas } = useWallTickers(wall);
-  const nameOf = useMemo(() => new Map(metas.map((m) => [m.ticker.toUpperCase(), m.name])), [metas]);
+  // Pairs wall: thumbs are "A/B" ratios of the tile metric.
+  const { baskets } = useBaskets();
+  const pairOpt = useMemo(() => wallPairOpt(wall, baskets), [wall, baskets]);
+  const nameOf = useMemo(() => {
+    const m = new Map(metas.map((x) => [x.ticker.toUpperCase(), x.name]));
+    if (pairOpt) for (const k of tickers) {
+      const ab = splitPairKey(k, pairOpt.legs);
+      if (ab) m.set(k, `${m.get(ab[0]) ?? ab[0]} / ${m.get(ab[1]) ?? ab[1]}`);
+    }
+    return m;
+  }, [metas, pairOpt, tickers]);
+  const openThumb = useCallback((tk: string) => {
+    const ab = pairOpt ? splitPairKey(tk, pairOpt.legs) : null;
+    if (ab && wall) openRatioInChartsWindow(ab[0], ab[1], effectiveTileTemplate(wall, tk).metrics[0]);
+    else openCharts(tk);
+  }, [pairOpt, wall]);
   const metric = wall?.template.metrics[0] ?? DEFAULT_WALL_METRIC;
 
   // page badge per ticker (honors manual slots)
@@ -101,7 +119,7 @@ export default function WallOverview() {
         const tk = list[i++];
         try {
           const m = wallNow ? effectiveTileTemplate(wallNow, tk).metrics[0] : metric;
-          const pts = await loadWallSeries(tk, m);
+          const pts = await loadWallSeries(tk, m, pairOpt);
           if (!alive) return;
           setSeries((prev) => ({ ...prev, [tk]: pts }));
         } catch {
@@ -113,7 +131,7 @@ export default function WallOverview() {
     Array.from({ length: 6 }, next);
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tickers.join(","), metric, dataKey, JSON.stringify(wall?.tileOverrides ?? null)]);
+  }, [tickers.join(","), metric, dataKey, JSON.stringify(wall?.tileOverrides ?? null), pairOpt ? [...pairOpt.legs].join(",") : ""]);
 
   // ── grid: fit N thumbs to the container (thumb aspect ≈ 1.6) ──
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -215,6 +233,8 @@ export default function WallOverview() {
             page={pageOf.get(tk)}
             metricBadge={(() => { const e = effectiveTileTemplate(wall, tk); return e.overridden ? e.metrics[0] : null; })()}
             tileMetric={effectiveTileTemplate(wall, tk).metrics[0] ?? metric}
+            isRatio={!!pairOpt}
+            onOpen={openThumb}
             axis={axis}
             hl={hl === tk}
             onHover={hoverTicker}
@@ -226,13 +246,14 @@ export default function WallOverview() {
   );
 }
 
-function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric, axis, hl, onHover, onFocusPage }: {
-  tk: string; name: string; series: TimeValue[] | null | undefined; loading: boolean; bars: number; page: number | undefined; metricBadge: string | null; tileMetric: string; axis: string[]; hl: boolean;
+function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric, isRatio, onOpen, axis, hl, onHover, onFocusPage }: {
+  tk: string; name: string; series: TimeValue[] | null | undefined; loading: boolean; bars: number; page: number | undefined; metricBadge: string | null; tileMetric: string; isRatio: boolean; onOpen: (tk: string) => void; axis: string[]; hl: boolean;
   onHover: (tk: string | null) => void; onFocusPage: (p: number) => void;
 }) {
   const spark = useMemo(() => (series ? buildSpark(series, bars) : null), [series, bars]);
   // Data-tab formatting; loadWallSeries returns display units (×multiplier).
-  const fmt = (v: number | undefined) => formatMetricDisplay(v, tileMetric);
+  // A pair thumb is a plain A ÷ B ratio (no % / unit suffix).
+  const fmt = (v: number | undefined) => (isRatio ? (v == null || !Number.isFinite(v) ? "" : v.toFixed(3)) : formatMetricDisplay(v, tileMetric));
   // A series that stopped printing has no current value/change (shared
   // freshness rule) — the sparkline still draws its history.
   const stale = !!series?.length && !isFreshTime(tileMetric, series[series.length - 1].time, axis);
@@ -244,7 +265,7 @@ function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric,
       className={`relative min-w-0 min-h-0 flex flex-col rounded border bg-card/40 cursor-pointer ${hl ? "border-amber-400 ring-1 ring-amber-400/60" : "border-border/40 hover:border-border"}`}
       onMouseEnter={() => onHover(tk)}
       onMouseLeave={() => onHover(null)}
-      onClick={() => openCharts(tk)}
+      onClick={() => onOpen(tk)}
       title={`${name} — click: open in Charts`}
       data-testid={`wall-thumb-${tk}`}
       data-highlight={hl ? "1" : "0"}

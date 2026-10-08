@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
 import { useBaskets } from "@/lib/useBaskets";
 import {
-  useWalls, upsertWall, createWallFromTickers, resolveWallTickers, addTickerToWall, type Wall,
+  useWalls, upsertWall, createWallFromTickers, resolveWallTickers, addTickerToWall, wallPairLegs, type Wall,
 } from "@/lib/walls";
 
 export const ADD_TO_WALL_EVENT = "reit-viz:add-to-wall";
@@ -38,15 +38,16 @@ export default function AddToWallDialog() {
   const membership = useMemo(() => {
     const m = new Map<string, boolean>();
     if (!ticker) return m;
-    walls.forEach((w) => m.set(w.id, resolveWallTickers(w, baskets, metas, excluded).includes(ticker)));
+    walls.forEach((w) => m.set(w.id, (w.source.kind === "pairs" ? wallPairLegs(w, baskets) : resolveWallTickers(w, baskets, metas, excluded)).includes(ticker)));
     return m;
   }, [walls, baskets, metas, ticker, excluded]);
 
   if (!ticker) return null;
 
   const addTo = (w: Wall) => {
-    if (w.source.kind === "basket") {
-      const basketId = w.source.id;
+    if (w.source.kind === "basket" || (w.source.kind === "pairs" && w.source.basketId)) {
+      // A basket-backed wall (names or pairs) grows through its basket.
+      const basketId = w.source.kind === "basket" ? w.source.id : w.source.basketId!;
       const basket = baskets.find((x) => x.id === basketId);
       if (!basket) return;
       if (!basket.tickers.includes(ticker)) updateBasket(basket.id, { tickers: [...basket.tickers, ticker] });

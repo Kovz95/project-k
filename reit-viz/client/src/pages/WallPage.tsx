@@ -22,6 +22,8 @@ import { groupMetricsByCategory } from "@/lib/metricCategories";
 import { useGridProminence, useChartChrome } from "@/lib/gridPref";
 import { useBaskets } from "@/lib/useBaskets";
 import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
+import { splitPairKey } from "@/lib/wallPairs";
+import { openRatioInChartsWindow } from "@/lib/chartIndicatorHandoff";
 import { isKiosk } from "@/lib/kiosk";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import WallScanPanel from "@/components/wall/WallScanPanel";
@@ -31,7 +33,7 @@ import { usePatternSettings, setPatternSettings, notifyPatternsSettingsChanged }
 import { onWall, postWall, currentGeom, WIN_ID } from "@/lib/wallChannel";
 import {
   useWalls, useWallTickers, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots, wallOverviewUrl,
-  effectiveTileTemplate, setTileOverride,
+  effectiveTileTemplate, setTileOverride, wallPairOpt,
   type Wall, type TileOverride as TileOverrideT,
 } from "@/lib/walls";
 
@@ -68,7 +70,22 @@ export default function WallPage() {
 
   // Source → sort (latest values when sorting by metric) → ordered tickers.
   const { tickers: allTickers, pages: wallPages, metas } = useWallTickers(wall);
-  const nameOf = useMemo(() => new Map(metas.map((m) => [m.ticker.toUpperCase(), m.name])), [metas]);
+  // Pairs wall: tile keys are "A/B" (A ÷ B of the tile metric).
+  const pairOpt = useMemo(() => wallPairOpt(wall, baskets), [wall, baskets]);
+  const nameOf = useMemo(() => {
+    const m = new Map(metas.map((x) => [x.ticker.toUpperCase(), x.name]));
+    if (pairOpt) for (const k of allTickers) {
+      const ab = splitPairKey(k, pairOpt.legs);
+      if (ab) m.set(k, `${m.get(ab[0]) ?? ab[0]} / ${m.get(ab[1]) ?? ab[1]}`);
+    }
+    return m;
+  }, [metas, pairOpt, allTickers]);
+  // A pair tile opens Charts' Research view of that ratio (new window).
+  const openTile = (tk: string) => {
+    const ab = pairOpt ? splitPairKey(tk, pairOpt.legs) : null;
+    if (ab && wall) openRatioInChartsWindow(ab[0], ab[1], effectiveTileTemplate(wall, tk).metrics[0]);
+    else openCharts(tk);
+  };
   // Scan "matches only" view: a temporary ticker list paged arithmetically
   // (the wall definition — source, sort, slots — is untouched).
   const [scanFilter, setScanFilter] = useState<string[] | null>(null);
@@ -108,7 +125,7 @@ export default function WallPage() {
       updateBasket(b.id, { tickers: b.tickers.filter((t) => t.toUpperCase() !== tk) });
       return;
     }
-    const note = wall.source.kind === "universe" ? " (the wall becomes a frozen list)" : "";
+    const note = wall.source.kind === "universe" ? " (the wall becomes a frozen list)" : wall.source.kind === "pairs" ? " (its legs stay; Walls page → restore)" : "";
     if (!window.confirm(`Remove ${tk} from "${wall.name}"?${note}`)) return;
     upsertWall(removeTickerFromWall(wall, tk, allTickers));
   };
@@ -190,7 +207,7 @@ export default function WallPage() {
       const wanted = eff.overlayClose ? [...eff.metrics, "close"] : eff.metrics;
       await Promise.all(wanted.map(async (metric, mi) => {
         try {
-          const pts: TimeValue[] = dbg.get("full") ? await getMetricSeries(tk, metric) : await loadWallSeries(tk, metric);
+          const pts: TimeValue[] = dbg.get("full") && !pairOpt ? await getMetricSeries(tk, metric) : await loadWallSeries(tk, metric, pairOpt);
           const isClose = metric === "close" && eff.overlayClose;
           // Header value: only a CURRENT print (shared freshness rule) — a
           // series that stopped years ago still charts but shows no "last".
@@ -214,7 +231,7 @@ export default function WallPage() {
     })).then(() => { if (alive) setShown({ tickers: target, tiles: next }); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetTickers.join(","), metricsKey, dataKey]);
+  }, [targetTickers.join(","), metricsKey, dataKey, pairOpt ? [...pairOpt.legs].join(",") : ""]);
 
   // ── indicators: the canonical IndicatorsPanel, scoped to this page's tiles ──
   // Single-pane edits become that ticker's override; "apply to all" becomes
@@ -533,7 +550,8 @@ export default function WallPage() {
     }
   }, [wallId, page]);
   useWorkspaceTab("wall-page", serializeWallPage, restoreWallPage);
-  const basketName = wall?.source.kind === "basket" ? baskets.find((b) => b.id === (wall.source as { id: string }).id)?.name : undefined;
+  const basketName = wall?.source.kind === "basket" ? baskets.find((b) => b.id === (wall.source as { id: string }).id)?.name
+    : wall?.source.kind === "pairs" && wall.source.basketId ? baskets.find((b) => b.id === (wall.source as { basketId: string }).basketId)?.name : undefined;
   // Per-ticker hits, actionable first (breaks / patterns / at-a-line); "intact"
   // listings trail and don't count as a setup on the scan button.
   const isIntact = (h: WallScanHit) => h.kind === "tl-intact" || h.kind === "sr-intact";
@@ -775,7 +793,7 @@ export default function WallPage() {
               <div className="h-[18px] shrink-0 flex items-stretch">
                 <button
                   className="flex-1 min-w-0 flex items-baseline gap-1.5 px-2 text-[11px] leading-none text-left hover:bg-accent/40"
-                  onClick={() => openCharts(tk)}
+                  onClick={() => openTile(tk)}
                   onContextMenu={(e) => { e.preventDefault(); setTileMenu({ paneId, ticker: tk, x: e.clientX, y: e.clientY }); }}
                   title={`${nameOf.get(tk) ?? ""} — open in Charts (right-click: menu)`}
                   data-testid={`wall-tile-label-${paneId}`}
@@ -800,7 +818,7 @@ export default function WallPage() {
                       >{hs[0].label}{actionable > 1 ? ` +${actionable - 1}` : ""}{actionable < hs.length ? ` · ${hs.length - actionable} intact` : ""}</span>
                     );
                   })()}
-                  {t?.last != null && <span className="font-mono text-foreground/80 ml-auto">{t.metric ? formatMetricDisplay(t.last, t.metric) : fmt(t.last)}</span>}
+                  {t?.last != null && <span className="font-mono text-foreground/80 ml-auto">{t.metric && !pairOpt ? formatMetricDisplay(t.last, t.metric) : fmt(t.last)}</span>}
                 </button>
                 <button
                   className="px-1 text-muted-foreground/60 hover:text-foreground"
@@ -894,7 +912,7 @@ export default function WallPage() {
           data-testid={`wall-tile-menu-panel-${tileMenu.paneId}`}
         >
           <div className="px-3 py-1.5 text-[10px] text-muted-foreground border-b border-border/60 font-mono">{tileMenu.ticker}</div>
-          <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left" onClick={() => { openCharts(tileMenu.ticker); setTileMenu(null); }} data-testid="wall-tile-menu-charts">
+          <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left" onClick={() => { openTile(tileMenu.ticker); setTileMenu(null); }} data-testid="wall-tile-menu-charts">
             <ExternalLink className="w-3 h-3" /> Open in Charts
           </button>
           <button type="button" className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left" onClick={() => { setMetricPicker({ ticker: tileMenu.ticker, x: tileMenu.x, y: tileMenu.y }); setTileMenu(null); }} data-testid="wall-tile-menu-metric">

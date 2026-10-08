@@ -14,12 +14,17 @@ import { getTickers, type TickerMeta } from "@/lib/dataService";
 import { useExcludedTickers } from "@/lib/excludedTickers";
 import { fetchLatestValues } from "@/lib/wallData";
 import { postWall, onWall } from "@/lib/wallChannel";
+import { normalizeLegs, pairKeysFromLegs, splitPairKey } from "@/lib/wallPairs";
 import type { ActiveIndicators } from "@/components/ChartPane";
 
 export type WallSource =
   | { kind: "universe" }                 // every workbook ticker that carries the tile metric
   | { kind: "basket"; id: string }       // live — follows basket membership
-  | { kind: "list"; tickers: string[] }; // frozen
+  | { kind: "list"; tickers: string[] }  // frozen
+  // Every A/B pair of a leg set — hand-picked `legs`, or (with `basketId`)
+  // the basket's live membership. Tiles plot A ÷ B of the tile metric.
+  // `excluded` = pair keys removed from the wall (the legs stay).
+  | { kind: "pairs"; legs: string[]; basketId?: string; excluded?: string[] };
 
 export interface WallTileTemplate {
   /** Series plotted in each tile (one pane, overlaid). Default ["P/FFO FY2"]. */
@@ -163,13 +168,42 @@ export function resolveWallTickers(wall: Wall, baskets: Basket[], metas: TickerM
   const src = wall.source;
   let out: string[];
   if (src.kind === "list") out = src.tickers;
-  else if (src.kind === "basket") out = baskets.find((b) => b.id === src.id)?.tickers ?? [];
+  else if (src.kind === "pairs") {
+    const drop = new Set((src.excluded ?? []).map((k) => k.toUpperCase()));
+    out = pairKeysFromLegs(wallPairLegs(wall, baskets)).filter((k) => !drop.has(k));
+  } else if (src.kind === "basket") out = baskets.find((b) => b.id === src.id)?.tickers ?? [];
   else {
     const m0 = wall.template.metrics[0];
     out = metas.filter((m) => (!m0 || m.metrics?.includes(m0)) && !excluded?.has(m.ticker.toUpperCase())).map((m) => m.ticker);
   }
   const seen = new Set<string>();
   return out.map((t) => t.toUpperCase()).filter((t) => t && !seen.has(t) && seen.add(t));
+}
+
+/** The leg set of a pairs wall (basket members when it follows a basket;
+ *  deduped, capped); [] for any other wall. */
+export function wallPairLegs(wall: Wall, baskets: Basket[]): string[] {
+  const src = wall.source;
+  if (src.kind !== "pairs") return [];
+  const raw = src.basketId ? baskets.find((b) => b.id === src.basketId)?.tickers ?? [] : src.legs;
+  return normalizeLegs(raw);
+}
+
+/** loadWallSeries' pair option for a wall: its legs when it is a pairs wall. */
+export function wallPairOpt(wall: Wall | undefined, baskets: Basket[]): { legs: ReadonlySet<string> } | undefined {
+  return wall?.source.kind === "pairs" ? { legs: new Set(wallPairLegs(wall, baskets)) } : undefined;
+}
+
+/** Latest value of each pair = latest(A) ÷ latest(B) (sort-by-metric on a pairs wall). */
+function withPairLatest(keys: string[], legs: ReadonlySet<string>, latest: Map<string, number | null>): Map<string, number | null> {
+  const out = new Map(latest);
+  for (const k of keys) {
+    const ab = splitPairKey(k, legs);
+    if (!ab) continue;
+    const a = latest.get(ab[0]), b = latest.get(ab[1]);
+    out.set(k, a != null && b != null && Number.isFinite(a) && Number.isFinite(b) && b !== 0 ? a / b : null);
+  }
+  return out;
 }
 
 /** Apply the wall's sort. `latest` = ticker → latest value of the sort metric. */
@@ -236,6 +270,11 @@ export function removeTickerFromWall(wall: Wall, ticker: string, currentTickers:
   const tk = ticker.toUpperCase();
   const rest = currentTickers.filter((t) => t !== tk);
   if (wall.source.kind === "basket") return wall; // basket membership is edited on the basket
+  if (wall.source.kind === "pairs") {
+    // Drop the pair, keep its legs (the other pairs they form stay).
+    const excluded = [...new Set([...(wall.source.excluded ?? []), tk])];
+    return { ...wall, source: { ...wall.source, excluded }, slots: undefined };
+  }
   return { ...wall, source: { kind: "list", tickers: rest }, slots: undefined };
 }
 
@@ -243,6 +282,13 @@ export function removeTickerFromWall(wall: Wall, ticker: string, currentTickers:
 export function addTickerToWall(wall: Wall, ticker: string, currentTickers: string[]): Wall {
   const tk = ticker.toUpperCase();
   if (wall.source.kind === "basket") return wall;
+  if (wall.source.kind === "pairs") {
+    // A removed pair comes back; a plain ticker joins the leg set (hand-picked legs only).
+    const src = wall.source;
+    if (src.excluded?.includes(tk)) return { ...wall, source: { ...src, excluded: src.excluded.filter((k) => k !== tk) }, slots: undefined };
+    if (src.basketId || src.legs.includes(tk)) return wall;
+    return { ...wall, source: { ...src, legs: [...src.legs, tk] }, slots: undefined };
+  }
   if (currentTickers.includes(tk)) return wall;
   return { ...wall, source: { kind: "list", tickers: [...currentTickers, tk] }, slots: undefined };
 }
@@ -377,7 +423,8 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
   const tickers = useMemo(() => {
     if (!wall) return [];
     const raw = resolveWallTickers(wall, baskets, metas, excluded);
-    const map = sortMetric && latest?.metric === sortMetric ? latest.map : undefined;
+    let map = sortMetric && latest?.metric === sortMetric ? latest.map : undefined;
+    if (map && wall.source.kind === "pairs") map = withPairLatest(raw, new Set(wallPairLegs(wall, baskets)), map);
     return orderWallTickers(wall, raw, map);
   }, [wall, baskets, metas, sortMetric, latest, excluded]);
   const pages = wall ? wallPageCount(wall, tickers) : 1;

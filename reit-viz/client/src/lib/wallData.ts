@@ -9,6 +9,8 @@ import { API_BASE } from "@/lib/queryClient";
 import { getMetricSeries, isComputedRatioMetric, metricMultiplier, type TimeValue } from "@/lib/dataService";
 import { isDefaultMetricName } from "@/lib/defaultEarningsMetric";
 import { boundedSet } from "@/lib/boundedCache";
+import { ratioSeries } from "@/lib/pairValuation";
+import { splitPairKey } from "@/lib/wallPairs";
 
 const cache = new Map<string, Promise<TimeValue[]>>();
 const CACHE_CAP = 400; // 8 windows × 8 tiles × a few metrics, per realm
@@ -34,8 +36,21 @@ async function fetchSlim(ticker: string, metric: string): Promise<TimeValue[] | 
 }
 
 /** One (ticker, metric) series, slim first, full loader as fallback. Sorted,
- *  finite values only. */
-export function loadWallSeries(ticker: string, metric: string): Promise<TimeValue[]> {
+ *  finite values only. With `pair` (a pairs wall: its legs), a pair key
+ *  "A/B" loads both legs and returns the date-aligned ratio A ÷ B. */
+export function loadWallSeries(ticker: string, metric: string, pair?: { legs: ReadonlySet<string> }): Promise<TimeValue[]> {
+  if (pair) {
+    const ab = splitPairKey(ticker.toUpperCase(), pair.legs);
+    if (ab) {
+      const key = `${ab[0]}÷${ab[1]}|${metric}`;
+      const hit = cache.get(key);
+      if (hit) return hit;
+      const p = Promise.all([loadWallSeries(ab[0], metric), loadWallSeries(ab[1], metric)]).then(([a, b]) => ratioSeries(a, b));
+      boundedSet(cache, key, p, CACHE_CAP);
+      p.catch(() => cache.delete(key));
+      return p;
+    }
+  }
   const key = `${ticker.toUpperCase()}|${metric}`;
   const hit = cache.get(key);
   if (hit) return hit;
