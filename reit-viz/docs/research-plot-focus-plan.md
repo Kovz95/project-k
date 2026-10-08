@@ -208,6 +208,10 @@ Fix notes:
   nothing. Now derived in shared/derivedMetrics (estimate ÷ price on price
   dates; alias for the cap rate), so every loader resolves them.
 
+- **F-18 (fixed)** — Universal pair sweep paired only within a subindustry even
+  for a hand-picked basket (UDR/IRT/INVH → 1 pair; verify-screeners SP-6p).
+  A basket universe now pairs all members; new "all (no cohort)" option.
+
 Original findings:
 
 - **F-10** Pattern Screener basket scope throws on every basket

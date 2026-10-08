@@ -321,10 +321,13 @@ export default function UniversalScreener() {
       const k = String(m.ticker).toUpperCase();
       if (!metaBy.has(k)) metaBy.set(k, m);
     }
+    // A hand-picked basket IS the peer group: pair every member (a 3-name
+    // basket used to yield 1 pair when one name sat in another subindustry).
+    const dim = universeMode === "basket" ? "none" : settings.pairCohortDim;
     const byCohort = new Map<string, string[]>();
     for (const t of universeTickers) {
       const m = metaBy.get(String(t).toUpperCase());
-      const cohort = String(m?.[settings.pairCohortDim] ?? "");
+      const cohort = dim === "none" ? "all" : String(m?.[dim] ?? "");
       if (!cohort) continue;
       const list = byCohort.get(cohort) ?? [];
       list.push(t);
@@ -332,13 +335,14 @@ export default function UniversalScreener() {
     }
     const pairs: [string, string][] = [];
     for (const members of byCohort.values()) {
-      const capped = members.slice(0, 12); // cap per cohort — C(12,2)=66 pairs max
+      // cap per cohort — C(12,2)=66 pairs; no-cohort mode C(30,2)=435 (then maxPairs)
+      const capped = members.slice(0, dim === "none" ? 30 : 12);
       for (let i = 0; i < capped.length; i++) {
         for (let j = i + 1; j < capped.length; j++) pairs.push([capped[i], capped[j]]);
       }
     }
     return pairs.slice(0, settings.maxPairs);
-  }, [settings.mode, settings.families, settings.pairCohortDim, settings.pairSource, settings.maxPairs, universeTickers, workbookTickers, globalMetas]);
+  }, [settings.mode, settings.families, settings.pairCohortDim, settings.pairSource, settings.maxPairs, universeTickers, workbookTickers, globalMetas, universeMode]);
 
   /** Resolve the pair list from the server cointegration screen (Run time). */
   const resolveCointegratedPairs = useCallback(async (): Promise<[string, string][]> => {
@@ -1011,15 +1015,19 @@ export default function UniversalScreener() {
                   <option value="cointegration">Cointegrated</option>
                 </select>
               </label>
-              {settings.pairSource === "cohort" && (
-                <label className="flex items-center gap-1 text-muted-foreground">
+              {settings.pairSource === "cohort" && (universeMode === "basket" ? (
+                <span className="text-muted-foreground" title="A basket is its own peer group: every pair of its members is swept" data-testid="uhs-pair-cohort-basket">
+                  Pair cohort: all basket pairs
+                </span>
+              ) : (
+                <label className="flex items-center gap-1 text-muted-foreground" title="Pairs are formed only between tickers sharing this classification; 'all' pairs every ticker (capped at 30 names, then Max pairs)">
                   Pair cohort
                   <select value={settings.pairCohortDim} onChange={(e) => set("pairCohortDim", e.target.value as SweepSettings["pairCohortDim"])}
-                    className="bg-background border border-border rounded px-1 py-0.5 text-[11px]">
-                    {["subindustry", "industry", "sector"].map((d) => <option key={d} value={d}>{d}</option>)}
+                    className="bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-pair-cohort">
+                    {(["subindustry", "industry", "sector", "none"] as const).map((d) => <option key={d} value={d}>{d === "none" ? "all (no cohort)" : d}</option>)}
                   </select>
                 </label>
-              )}
+              ))}
             </>
           )}
 
