@@ -13,6 +13,7 @@
 // Correlation.HeatmapMatrix).
 
 import { isMetricBacked } from "@shared/derivedMetrics";
+import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { createChart, ColorType, CrosshairMode, LineSeries } from "lightweight-charts";
@@ -629,7 +630,7 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
           <div>
             <div className="text-foreground font-semibold uppercase tracking-wider text-[10px] mb-1">Reading the panels</div>
             <ul className="space-y-0.5">
-              <li><b className="text-foreground">PC1/PC2 scatter</b> — each dot is a ticker; close together = co-move. x = market exposure, y = the PC2 style split. Colored by sector (or cluster).</li>
+              <li><b className="text-foreground">PC1/PC2 scatter</b> — each dot is a ticker; close together = co-move. x = market exposure, y = the PC2 style split. Colored by the chosen classification level (or cluster).</li>
               <li><b className="text-foreground">Scree</b> — variance per PC + cumulative line. A big PC1 bar = strong common factor; the elbow shows how many factors matter.</li>
               <li><b className="text-foreground">Factor time series</b> — cumulative path of each PC's score (PC1 ≈ the market's move).</li>
               <li><b className="text-foreground">Loadings heatmap</b> — each row is a ticker's exposure to PC1–PC3 (green +, red −); similar rows behave similarly.</li>
@@ -754,11 +755,16 @@ export default function PCA() {
         .map((t) => t.ticker),
     [filteredTickersList, basketScope.members],
   );
+  // Point colors: a classification level (all 77 REITs share one Sector, so
+  // the default is Sub-Industry); clustering mode colors by cluster instead.
+  const classTax = useClassTaxonomy();
+  const [colorLevel, setColorLevel] = usePersistedState<string>("reit-viz:pca:color-level", "subindustry");
+  const colorLevelKey = visibleClassKey(colorLevel, classTax);
   const sectorByTicker = useMemo(() => {
     const m: Record<string, string> = {};
-    for (const t of filteredTickersList) m[t.ticker] = (t as any).sector || "—";
+    for (const t of filteredTickersList) m[t.ticker] = (t as any)[colorLevelKey] || "—";
     return m;
-  }, [filteredTickersList]);
+  }, [filteredTickersList, colorLevelKey]);
 
   const run = useCallback(async () => {
     setRunning(true);
@@ -785,7 +791,7 @@ export default function PCA() {
           obsDates: [],
           pointLabels: fm.rowLabels,
           scatterSource: pca.scores,
-          colorKey: fm.rowLabels.map((t) => fm.sectorByTicker[t] || "—"),
+          colorKey: fm.rowLabels.map((t) => sectorByTicker[t] || "—"),
           numComponents,
           dropped: fm.dropped,
         });
@@ -856,8 +862,13 @@ export default function PCA() {
   ]);
   useOptimizerRunAll(run); // unified /optimizers "Run selected" fan-out
 
+  // Recolor without a re-run when the level changes (cluster colors stay).
+  const colorKeys = useMemo(
+    () => (!result ? [] : result.mode === "clustering" ? result.colorKey : result.pointLabels.map((t) => sectorByTicker[t] || "—")),
+    [result, sectorByTicker],
+  );
   const colorMap = useMemo(
-    () => (result ? buildColorMap(result.colorKey) : {}),
+    () => (result ? buildColorMap(colorKeys) : {}),
     [result],
   );
 
@@ -979,6 +990,15 @@ export default function PCA() {
               className="h-6 w-14 text-[10px] font-mono"
             />
           </label>
+          {mode !== "clustering" && (
+            <label className="flex items-center gap-1 text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
+              Color by
+              <select value={colorLevelKey} onChange={(e) => setColorLevel(e.target.value)}
+                className="h-6 bg-background border border-border rounded px-1 text-[10px] font-mono normal-case" data-testid="pca-color-level">
+                {[...classTax.keys].reverse().map((k) => <option key={k} value={k}>{classTax.label(k)}</option>)}
+              </select>
+            </label>
+          )}
           {mode === "clustering" && (
             <label className="flex items-center gap-1 text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
               Clusters
@@ -1139,7 +1159,7 @@ export default function PCA() {
                     labels={result.pointLabels}
                     xs={scatterXY.xs}
                     ys={scatterXY.ys}
-                    colorKeys={result.colorKey}
+                    colorKeys={colorKeys}
                     colorMap={colorMap}
                     xLabel={`PC${scatterXY.cx + 1} (${(result.pca.varianceExplained[scatterXY.cx] * 100).toFixed(1)}%)`}
                     yLabel={`PC${scatterXY.cy + 1} (${(result.pca.varianceExplained[scatterXY.cy] * 100).toFixed(1)}%)`}

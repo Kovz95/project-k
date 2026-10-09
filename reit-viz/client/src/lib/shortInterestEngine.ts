@@ -1,5 +1,5 @@
 // Short Interest — the table's rows (latest SI + deltas, trailing-3Y
-// percentile / z, peer-relative vs subsector), moved verbatim out of
+// percentile / z, peer-relative vs sub-industry), moved verbatim out of
 // pages/ShortInterest.tsx so the page and its nightly alert
 // (server/alerts/adapters.ts) build the same rows.
 import { getDates, getMetricSeriesForTickers, getLatestMetricForAllTickers } from "@/lib/dataService";
@@ -22,7 +22,7 @@ export interface SIRow {
   pctile3Y: number | null;
   /** Z-score of current SI vs the trailing 3Y mean/std. */
   z3Y: number | null;
-  /** SI minus the subsector median SI (pp) — peer-relative crowding. */
+  /** SI minus the sub-industry median SI (pp) — peer-relative crowding. */
   exSub: number | null;
   delta1W: number | null;
   delta1M: number | null;
@@ -117,14 +117,15 @@ export async function fetchSiHistory(siTickers: any[], signal?: AbortSignal): Pr
 
 /** Table rows over the FULL roster (peer medians use every name). */
 export function buildSiRows(siTickers: any[], siMetrics: SiMetrics, siHistory?: SiHistory | null): SIRow[] {
-  // Subsector SI values across the FULL roster (so the peer-relative column
+  // Sub-industry SI values across the FULL roster (BICS subsector only repeats
+  // the industry group) (so the peer-relative column
   // doesn't shift as filters change). Each row compares against the median
   // of its peers EXCLUDING itself (self-inclusion compresses small groups
   // toward zero — same lesson as the premium/discount peer aggregate).
   const bySub = new Map<string, number[]>();
   for (const t of siTickers as any[]) {
     const v = siMetrics.siPct[t.ticker];
-    const sub = t.subsector || "";
+    const sub = t.subindustry || t.subsector || "";
     if (!sub || v == null || !Number.isFinite(v)) continue;
     const arr = bySub.get(sub) ?? [];
     arr.push(v);
@@ -143,7 +144,7 @@ export function buildSiRows(siTickers: any[], siMetrics: SiMetrics, siHistory?: 
   };
   return (siTickers as any[]).map((t: any) => {
     const siPct = siMetrics.siPct[t.ticker] ?? null;
-    const med = siPct != null ? peerMedian(t.subsector || "", siPct) : undefined;
+    const med = siPct != null ? peerMedian(t.subindustry || t.subsector || "", siPct) : undefined;
     const hist = siHistory?.[t.ticker];
     return {
       ticker: t.ticker,

@@ -1,5 +1,5 @@
 // Ratings — the table's rows (Buy/Hold/Sell mix, Bull/Bear, Δ1M/Δ3M, 2Y
-// percentile, peer-relative vs subsector) and its filter columns, moved
+// percentile, peer-relative vs sub-industry) and its filter columns, moved
 // verbatim out of pages/Ratings.tsx so the page and its nightly alert
 // (server/alerts/adapters.ts) build the same rows.
 import { getMultiMetricForAllTickers, getMetricSeriesForTickers, getDates, type ClassifiedBase } from "@/lib/dataService";
@@ -28,7 +28,7 @@ export interface RatingsRow extends ClassifiedBase {
   anD3M: number | null;
   /** Midrank percentile of current Buy% within trailing 2Y own history. */
   pctile2Y: number | null;
-  /** Buy% minus subsector peer-median Buy% (pp, self excluded). */
+  /** Buy% minus sub-industry peer-median Buy% (pp, self excluded). */
   exSub: number | null;
   spark: number[];
 }
@@ -113,12 +113,14 @@ export function buildRatingsRows(rawData: RatingsRaw, scoped: RatingsRaw, rating
     const total = (buy ?? 0) + (hold ?? 0) + (sell ?? 0);
     return total > 0 && buy != null ? (buy / total) * 100 : null;
   };
-  // Subsector Buy% values over the FULL roster (stable as filters change);
+  // Sub-industry Buy% values over the FULL roster (stable as filters change);
+  // under Bloomberg BICS subsector only repeats the industry group (one REIT-wide
+  // group), so peers are the narrowest level.
   // each row compares against the median of its peers EXCLUDING itself.
   const bySub = new Map<string, number[]>();
   for (const t of rawData) {
     const v = buyPctOf(t);
-    const sub = t.subsector || "";
+    const sub = t.subindustry || t.subsector || "";
     if (!sub || v == null) continue;
     const arr = bySub.get(sub) ?? [];
     arr.push(v);
@@ -151,7 +153,7 @@ export function buildRatingsRows(rawData: RatingsRaw, scoped: RatingsRaw, rating
         total > 0 && sell != null ? (sell / total) * 100 : null;
       const bullRaw = t.values["Bull%"];
       const bearRaw = t.values["Bear%"];
-      const med = buyPct != null ? peerMedian(t.subsector || "", buyPct) : undefined;
+      const med = buyPct != null ? peerMedian(t.subindustry || t.subsector || "", buyPct) : undefined;
       const hist = ratingsHistory?.[t.ticker];
 
       return {

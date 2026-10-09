@@ -84,7 +84,7 @@ function buyColor(pct: number): string {
 }
 
 /** Buy% cell color, PEER-relative when possible: colored by the excess over
- *  the subsector median (REIT subsectors have very different baseline
+ *  the sub-industry median (REIT sub-industries have very different baseline
  *  optimism, so absolute thresholds mislead). Falls back to the absolute
  *  scale when no peer group exists. */
 function buyCellClass(buyPct: number | null, exSub: number | null): string {
@@ -351,7 +351,7 @@ export default function Ratings() {
       "Buy% D1M",
       "Buy% D3M",
       "Buy% %ile 2Y",
-      "Buy% vs Subsector (pp)",
+      "Buy% vs Sub-Industry (pp)",
       "DAnalysts 3M",
       "Bull%",
       "Bear%",
@@ -719,7 +719,7 @@ export default function Ratings() {
                       {/* Numeric columns */}
                       <td
                         className={`px-2 py-1 text-right font-mono tabular-nums ${buyCellClass(r.buyPct, r.exSub)}`}
-                        title={r.exSub != null ? `colored vs subsector median (${r.exSub >= 0 ? "+" : ""}${r.exSub.toFixed(1)}pp)` : undefined}
+                        title={r.exSub != null ? `colored vs sub-industry median (${r.exSub >= 0 ? "+" : ""}${r.exSub.toFixed(1)}pp)` : undefined}
                       >
                         {r.buyPct != null ? `${r.buyPct.toFixed(0)}` : "—"}
                       </td>

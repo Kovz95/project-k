@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/FactorBacktest-DTdYrgz4.js on 2026-06-11
 import { yieldMain } from "@/lib/yieldMain";
+import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { useUniverse } from "@/lib/universeContext";
 import { useTableSort, SortHeader, type TableSort } from "@/lib/useTableSort";
@@ -408,8 +409,8 @@ function bucketFilterColumns(statsMap: Map<string, BucketStat>, thresholdPct: st
   ];
   // SR columns exist only when shown (filters on hidden columns are ignored).
   if (sectorRelative) cols.push(
-    { key: "meanSR", type: "num", label: "Mean (SR) %", get: (r) => pctOf(st(r)?.meanReturnSR) },
-    { key: "hitSR", type: "num", label: "Hit (SR) %", get: (r) => pctOf(st(r)?.hitRateSR) },
+    { key: "meanSR", type: "num", label: "Mean (Rel) %", get: (r) => pctOf(st(r)?.meanReturnSR) },
+    { key: "hitSR", type: "num", label: "Hit (Rel) %", get: (r) => pctOf(st(r)?.hitRateSR) },
   );
   return cols;
 }
@@ -422,6 +423,9 @@ export default function FactorBacktest() {
   const [rebalanceDays, setRebalanceDays] = useState(21);
   const [thresholdPct, setThresholdPct] = useState("5");
   const [sectorRelative, setSectorRelative] = useState(false);
+  // Peer level for the relative returns (all 77 REITs share one Sector).
+  const [relLevel, setRelLevel] = useState<string>("subindustry");
+  const classTax = useClassTaxonomy();
   const [rankingMode, setRankingMode] = useState<"peg" | "zscore">("peg");
   const [runMode, setRunMode] = useState<RunMode>("universe");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
@@ -440,7 +444,7 @@ export default function FactorBacktest() {
   const cfQuintile = useColumnFilters(quintileColumns, { persistKey: "fb-quintile" });
   const cfQuad = useColumnFilters(quadColumns, { persistKey: "fb-quadrant" });
 
-  const getWorkspaceState = useCallback(() => ({ metricY, metricX, startDate, endDate, rebalanceDays, thresholdPct, sectorRelative, rankingMode, runMode, basketTickers, colFiltersQuintile: cfQuintile.filters, colFiltersQuadrant: cfQuad.filters }), [metricY, metricX, startDate, endDate, rebalanceDays, thresholdPct, sectorRelative, rankingMode, runMode, basketTickers, cfQuintile.filters, cfQuad.filters]);
+  const getWorkspaceState = useCallback(() => ({ metricY, metricX, startDate, endDate, rebalanceDays, thresholdPct, sectorRelative, relLevel, rankingMode, runMode, basketTickers, colFiltersQuintile: cfQuintile.filters, colFiltersQuadrant: cfQuad.filters }), [metricY, metricX, startDate, endDate, rebalanceDays, thresholdPct, sectorRelative, relLevel, rankingMode, runMode, basketTickers, cfQuintile.filters, cfQuad.filters]);
   const restoreWorkspaceState = useCallback((saved: Record<string, unknown>) => {
     if (!saved || typeof saved !== "object") return;
     if (typeof saved.metricY === "string") setMetricY(saved.metricY);
@@ -450,6 +454,7 @@ export default function FactorBacktest() {
     if (typeof saved.rebalanceDays === "number" && Number.isFinite(saved.rebalanceDays)) setRebalanceDays(saved.rebalanceDays);
     if (typeof saved.thresholdPct === "string") setThresholdPct(saved.thresholdPct);
     if (typeof saved.sectorRelative === "boolean") setSectorRelative(saved.sectorRelative);
+    if (typeof saved.relLevel === "string") setRelLevel(visibleClassKey(saved.relLevel));
     if (saved.rankingMode === "peg" || saved.rankingMode === "zscore") setRankingMode(saved.rankingMode);
     if (saved.runMode === "universe" || saved.runMode === "basket") setRunMode(saved.runMode);
     if (Array.isArray(saved.basketTickers)) setBasketTickers((saved.basketTickers as unknown[]).filter((t): t is string => typeof t === "string"));
@@ -519,13 +524,14 @@ export default function FactorBacktest() {
 
   const sectorMap = useMemo(() => {
     const m = new Map<string, string>();
-    for (const t of allTickersMeta) m.set(t.ticker, t.sector || "Unknown");
-    // Include global-universe metas so sector-relative works when the source is Global.
-    for (const t of (classFilter.filteredTickers as { ticker?: string; sector?: string }[])) {
-      if (t?.ticker && !m.has(t.ticker)) m.set(t.ticker, t.sector || "Unknown");
+    const groupOf = (t: any) => (t?.[relLevel] as string) || "Unknown";
+    for (const t of allTickersMeta) m.set(t.ticker, groupOf(t));
+    // Include global-universe metas so peer-relative works when the source is Global.
+    for (const t of (classFilter.filteredTickers as { ticker?: string }[])) {
+      if (t?.ticker && !m.has(t.ticker)) m.set(t.ticker, groupOf(t));
     }
     return m;
-  }, [allTickersMeta, classFilter.filteredTickers]);
+  }, [allTickersMeta, classFilter.filteredTickers, relLevel]);
 
   const handleRun = useCallback(async () => {
     setErrorMsg(null); setResult(null); setIsRunning(true);
@@ -726,7 +732,7 @@ export default function FactorBacktest() {
             <th className="text-right px-2 py-1.5 font-medium"><SortHeader label="Median" columnKey="median" sort={sort} align="right" filter={fb("median")} /></th>
             <th className="text-right px-2 py-1.5 font-medium"><SortHeader label="Stdev" columnKey="stdev" sort={sort} align="right" filter={fb("stdev")} /></th>
             <th className="text-right px-2 py-1.5 font-medium"><SortHeader label={`Hit ≥${thresholdPct}%`} columnKey="hit" sort={sort} align="right" filter={fb("hit")} /></th>
-            {sectorRelative && <><th className="text-right px-2 py-1.5 font-medium text-amber-400"><SortHeader label="Mean (SR)" columnKey="meanSR" sort={sort} align="right" filter={fb("meanSR")} /></th><th className="text-right px-2 py-1.5 font-medium text-amber-400"><SortHeader label="Hit (SR)" columnKey="hitSR" sort={sort} align="right" filter={fb("hitSR")} /></th></>}
+            {sectorRelative && <><th className="text-right px-2 py-1.5 font-medium text-amber-400"><SortHeader label="Mean (Rel)" columnKey="meanSR" sort={sort} align="right" filter={fb("meanSR")} /></th><th className="text-right px-2 py-1.5 font-medium text-amber-400"><SortHeader label="Hit (Rel)" columnKey="hitSR" sort={sort} align="right" filter={fb("hitSR")} /></th></>}
           </tr></thead>
           <tbody>
             {shown.length === 0 && rows.length > 0 && (
@@ -812,7 +818,13 @@ export default function FactorBacktest() {
         </div>
         <div className="flex items-center gap-1">
           <Checkbox checked={sectorRelative} onCheckedChange={v => setSectorRelative(!!v)} />
-          <span className="text-muted-foreground">Sector-relative</span>
+          <span className="text-muted-foreground">Relative to</span>
+          <Select value={visibleClassKey(relLevel, classTax)} onValueChange={setRelLevel}>
+            <SelectTrigger className="h-7 w-auto min-w-[120px] text-xs" data-testid="fb-rel-level"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {[...classTax.keys].reverse().map((k) => <SelectItem key={k} value={k} className="text-xs">{classTax.label(k)}</SelectItem>)}
+            </SelectContent>
+          </Select>
         </div>
         <div className="flex items-center gap-1">
           <span className="text-muted-foreground">Rank:</span>
@@ -890,7 +902,7 @@ export default function FactorBacktest() {
             <Info className="w-4 h-4 flex-shrink-0 mt-0.5" />
             <div>
               <div className="font-semibold mb-1">Cheap-Growth / PEG Factor Backtest</div>
-              <div>Tests whether stocks in the <span className="font-mono">bottom-right quadrant</span> (low Y multiple + high X growth) generate higher forward returns. <span className="font-mono">Q1</span> = cheapest PEG (mult ÷ growth) ⇒ expected outperformer. <span className="font-mono">BR</span> quadrant uses cross-sectional medians on each date. IC = Spearman rank correlation between -PEG and forward return per date. Sector-relative mode subtracts each ticker's sector mean return at the same date+horizon.</div>
+              <div>Tests whether stocks in the <span className="font-mono">bottom-right quadrant</span> (low Y multiple + high X growth) generate higher forward returns. <span className="font-mono">Q1</span> = cheapest PEG (mult ÷ growth) ⇒ expected outperformer. <span className="font-mono">BR</span> quadrant uses cross-sectional medians on each date. IC = Spearman rank correlation between -PEG and forward return per date. Relative mode subtracts the mean return of the ticker's peer group (the chosen classification level) at the same date+horizon.</div>
               <div className="mt-2 text-muted-foreground/70">Defaults: P/FFO FY2 vs FY2 FFO Growth, monthly rebalance, +5% hit-rate. Set the active universe via the Universe tab to scope the run.</div>
             </div>
           </div>
@@ -903,7 +915,7 @@ export default function FactorBacktest() {
               <div><span className="text-foreground font-semibold">{result.nDates}</span> rebalance dates</div>
               <div><span className="text-foreground font-semibold">{result.nObservations.toLocaleString()}</span> observations</div>
               <div>Threshold: <span className="text-foreground">{thresholdPct}%</span></div>
-              <div>Mode: <span className="text-foreground">{sectorRelative ? "Sector-relative" : "Absolute"}</span></div>
+              <div>Mode: <span className="text-foreground">{sectorRelative ? `Relative to ${classTax.label(visibleClassKey(relLevel, classTax))}` : "Absolute"}</span></div>
               <div>Rank: <span className="text-foreground">{(result.rankingMode ?? "peg") === "zscore" ? "Z-score" : "PEG"}</span></div>
               <div>Y: <span className="text-foreground font-mono">{metricY}</span></div>
               <div>X: <span className="text-foreground font-mono">{metricX}</span></div>

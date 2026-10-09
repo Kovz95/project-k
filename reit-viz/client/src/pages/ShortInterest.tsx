@@ -496,7 +496,7 @@ export default function ShortInterest() {
                   <button
                     className="inline-flex items-center justify-end text-muted-foreground font-medium hover:text-foreground"
                     onClick={() => handleSort("exSub")}
-                    title="SI minus the subsector median SI (pp) — peer-relative crowding"
+                    title="SI minus the sub-industry median SI (pp) — peer-relative crowding"
                   >
                     vs Sub <SortIcon col="exSub" />
                   </button>
