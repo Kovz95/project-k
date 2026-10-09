@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { X, ScanSearch, Filter, FilterX, ArrowUpRight, ArrowDownRight, Minus, Eye, EyeOff, Crosshair } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { AlertMeButton } from "@/components/AlertMeButton";
 import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { loadWallSeries } from "@/lib/wallData";
 import { effectiveTileTemplate, wallPairOpt, type Wall } from "@/lib/walls";
@@ -169,9 +170,23 @@ export default function WallScanPanel(p: WallScanPanelProps) {
               <Button size="sm" variant="ghost" className="h-6 text-[11px]" onClick={cancel}>Cancel</Button>
             </>
           ) : (
-            <Button size="sm" className="h-6 text-[11px] gap-1 flex-1" disabled={!opts.patterns && !opts.trendlines} onClick={run} data-testid="wall-scan-run">
-              <ScanSearch className="w-3 h-3" /> Scan {p.tickers.length} names
-            </Button>
+            <>
+              <Button size="sm" className="h-6 text-[11px] gap-1 flex-1" disabled={!opts.patterns && !opts.trendlines} onClick={run} data-testid="wall-scan-run">
+                <ScanSearch className="w-3 h-3" /> Scan {p.tickers.length} names
+              </Button>
+              <AlertMeButton
+                screenId="wall-scan"
+                route={`/wall/${encodeURIComponent(p.wall.id)}/1`}
+                defaultName={`${p.wall.name} · wall scan`}
+                getSpec={() => (!opts.patterns && !opts.trendlines && opts.levels === false)
+                  ? { error: "Turn on patterns, trendlines or S/R levels first." }
+                  : {
+                      spec: { wallId: p.wall.id, opts, seriesMode, kinds, dir },
+                      summary: `Every night: scan this wall's names (as the wall is then — it follows edits) for new pattern breakouts, trendline touches/breaks and S/R breaks within ${opts.recentBars} bars${dir === "all" ? "" : `, ${dir === "bull" ? "bullish" : "bearish"} only`}.`,
+                    }}
+                testIdPrefix="wall-scan-alert"
+              />
+            </>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-border/30 text-[11px]">

@@ -38,6 +38,7 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { PagePresets } from "@/components/PagePresets";
+import { AlertMeButton } from "@/components/AlertMeButton";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import ClassificationFilters, {
@@ -570,6 +571,28 @@ export default function AttributionScreener() {
             capture={configState}
             apply={hydrateConfig}
             testIdPrefix="ascr-presets"
+          />
+          <AlertMeButton
+            screenId="attribution-screener"
+            route="/attribution-screener"
+            presetKey="reit-viz:attr-screener:presets"
+            defaultName={`Attribution · ${condLabel || "state entries"}`}
+            getSpec={() => {
+              if (!targets.length) return { error: "No names in scope." };
+              // A plain basket scope follows the basket; any narrowing keeps today's names.
+              const live = !!basketScope.basketId && !!basketScope.members && targets.length === basketScope.members.size;
+              return {
+                spec: {
+                  targets, universe: live ? { kind: "basket", id: basketScope.basketId } : { kind: "list" },
+                  groupField, basisMode, basisPeriod, windowDays, threshold, horizon, measure,
+                  lookbackYears: LOOKBACKS.find((l) => l.key === lookback)?.years ?? null,
+                  cond, enterDays: 5,
+                },
+                summary: `Every night: screen these ${targets.length} names and report the ones that ENTERED ${cond.states.length ? cond.states.map((s) => ATTR_STATE_LABELS[s]?.label ?? s).join(" / ") : "any state"}${cond.clauses.length ? " (matching the condition's clauses)" : ""} in the last 5 days.`,
+              };
+            }}
+            getConfig={configState}
+            testIdPrefix="ascr-alert"
           />
         </div>
 
