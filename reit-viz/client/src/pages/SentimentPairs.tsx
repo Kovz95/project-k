@@ -8,6 +8,9 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
 import { getMetricSeries, getDates, TimeValue } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
+import { finiteOnly, joinGap, buyPctSeries, gapStats, loadPairGaps, type GapStats, type PairData } from "@/lib/sentimentPairsEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
+import { useAlertApply } from "@/lib/alerts";
 import { X, Plus, ChevronLeft, ExternalLink } from "lucide-react";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { PairDetailCharts } from "@/pages/PairRatios";
@@ -40,73 +43,6 @@ const TICKER_RE = /^[A-Za-z][A-Za-z0-9.\-]{0,9}$/;
 // Series helpers
 // ---------------------------------------------------------------------------
 
-function finiteOnly(s: TimeValue[]): TimeValue[] {
-  return s.filter((p) => p && Number.isFinite(p.value));
-}
-
-/** Inner join by date: gap = A − B on dates where BOTH legs have a value. */
-function joinGap(a: TimeValue[], b: TimeValue[]): TimeValue[] {
-  const bm = new Map(finiteOnly(b).map((p) => [p.time, p.value]));
-  const out: TimeValue[] = [];
-  for (const p of finiteOnly(a)) {
-    const bv = bm.get(p.time);
-    if (bv == null) continue;
-    out.push({ time: p.time, value: p.value - bv });
-  }
-  return out;
-}
-
-/** Buy% = buy/(buy+hold+sell)*100, inner-joined across the three count series. */
-function buyPctSeries(buy: TimeValue[], hold: TimeValue[], sell: TimeValue[]): TimeValue[] {
-  const hm = new Map(finiteOnly(hold).map((p) => [p.time, p.value]));
-  const sm = new Map(finiteOnly(sell).map((p) => [p.time, p.value]));
-  const out: TimeValue[] = [];
-  for (const p of finiteOnly(buy)) {
-    const hv = hm.get(p.time);
-    const sv = sm.get(p.time);
-    if (hv == null || sv == null) continue;
-    const tot = p.value + hv + sv;
-    if (tot > 0) out.push({ time: p.time, value: (p.value / tot) * 100 });
-  }
-  return out;
-}
-
-interface GapStats {
-  cur: number;
-  d1m: number | null;
-  d3m: number | null;
-  spark: number[];
-  curA: number | null;
-  curB: number | null;
-  /** Full dated gap series — feeds the in-page detail charts. */
-  series: TimeValue[];
-}
-
-/** Current / Δ1M(21 obs) / Δ3M(63 obs) / ~1Y sparkline from the gap series. */
-function gapStats(gap: TimeValue[], legA: TimeValue[], legB: TimeValue[]): GapStats | null {
-  if (gap.length === 0) return null;
-  const cur = gap[gap.length - 1].value;
-  const at = (n: number): number | null =>
-    gap.length > n ? gap[gap.length - 1 - n].value : null;
-  const v1m = at(21);
-  const v3m = at(63);
-  const spark: number[] = [];
-  const start = Math.max(0, gap.length - 252);
-  for (let i = start; i < gap.length; i += 5) spark.push(gap[i].value);
-  const last = (s: TimeValue[]): number | null => {
-    const f = finiteOnly(s);
-    return f.length ? f[f.length - 1].value : null;
-  };
-  return {
-    cur,
-    d1m: v1m != null ? cur - v1m : null,
-    d3m: v3m != null ? cur - v3m : null,
-    spark,
-    curA: last(legA),
-    curB: last(legB),
-    series: gap,
-  };
-}
 
 // ---------------------------------------------------------------------------
 // Presentational bits
@@ -170,12 +106,6 @@ function GapValue({ value, posIsBad, digits = 2, className = "" }: {
 // Per-pair card
 // ---------------------------------------------------------------------------
 
-interface PairData {
-  si: GapStats | null;
-  buy: GapStats | null;
-  siMissing: string[]; // legs with no SI data
-  buyMissing: string[]; // legs with no ratings data
-}
 
 function GapSection({ title, hint, stats, missing, posIsBad, digits, legA, legB, unit, onOpen }: {
   title: string;
@@ -221,6 +151,15 @@ function GapSection({ title, hint, stats, missing, posIsBad, digits, legA, legB,
             <span className="text-muted-foreground">
               Δ3M <GapValue value={stats.d3m} posIsBad={posIsBad} digits={digits} />
             </span>
+            {stats.pctile3Y != null && (
+              <span
+                className={`text-muted-foreground ${stats.pctile3Y >= 90 || stats.pctile3Y <= 10 ? "font-bold text-amber-400" : ""}`}
+                title="Where today's gap sits in its own trailing ~3Y history (0 = lowest)"
+                data-testid={`sentpair-pctile-${legA}-${legB}-${title.startsWith("SI") ? "si" : "buy"}`}
+              >
+                %ile 3Y {stats.pctile3Y.toFixed(0)}
+              </span>
+            )}
           </div>
           <div className="mt-1 text-[10px] text-muted-foreground/70 font-mono tabular-nums">
             {legA} {stats.curA != null ? `${stats.curA.toFixed(digits)}${unit}` : "—"}
@@ -248,42 +187,7 @@ function PairCard({ pair, onRemove, onOpenDetail }: { pair: Pair; onRemove: () =
   const { a, b } = pair;
   const { data, isLoading } = useQuery<PairData>({
     queryKey: ["/sentiment-pair-gaps", a, b],
-    queryFn: async () => {
-      const safe = (t: string, m: string) =>
-        getMetricSeries(t, m).catch(() => [] as TimeValue[]);
-      const [siA, siB, buyA, holdA, sellA, buyB, holdB, sellB] = await Promise.all([
-        safe(a, "Short Interest%"),
-        safe(b, "Short Interest%"),
-        safe(a, "Buy Ratings"),
-        safe(a, "Hold Ratings"),
-        safe(a, "Sell Ratings"),
-        safe(b, "Buy Ratings"),
-        safe(b, "Hold Ratings"),
-        safe(b, "Sell Ratings"),
-      ]);
-      // A leg whose series stopped printing has no CURRENT reading (shared
-      // freshness rule) — it counts as missing rather than feeding a stale gap.
-      const axis = await getDates().catch(() => [] as string[]);
-      const noCurrent = (s: TimeValue[], metric: string) =>
-        s.length === 0 || !isFreshTime(metric, s[s.length - 1].time, axis);
-      const siAf = finiteOnly(siA);
-      const siBf = finiteOnly(siB);
-      const siMissing: string[] = [];
-      if (noCurrent(siAf, "Short Interest%")) siMissing.push(a);
-      if (noCurrent(siBf, "Short Interest%")) siMissing.push(b);
-      const si = siMissing.length === 0 ? gapStats(joinGap(siAf, siBf), siAf, siBf) : null;
-
-      const buyPctA = buyPctSeries(buyA, holdA, sellA);
-      const buyPctB = buyPctSeries(buyB, holdB, sellB);
-      const buyMissing: string[] = [];
-      if (noCurrent(buyPctA, "Buy Ratings")) buyMissing.push(a);
-      if (noCurrent(buyPctB, "Buy Ratings")) buyMissing.push(b);
-      const buy = buyMissing.length === 0
-        ? gapStats(joinGap(buyPctA, buyPctB), buyPctA, buyPctB)
-        : null;
-
-      return { si, buy, siMissing, buyMissing };
-    },
+    queryFn: () => loadPairGaps(a, b),
     staleTime: 5 * 60 * 1000,
   });
 
@@ -360,6 +264,7 @@ function PairCard({ pair, onRemove, onOpenDetail }: { pair: Pair; onRemove: () =
 
 export default function SentimentPairs() {
   const [pairs, setPairs] = useState<Pair[]>(loadPairs);
+  useAlertApply("page:sentiment-pairs", () => { /* landing on this family is the point */ });
   const [input, setInput] = useState("");
   const [inputError, setInputError] = useState<string | null>(null);
   // In-page gap detail (sparkline click) + its indicator selections
@@ -463,6 +368,20 @@ export default function SentimentPairs() {
             <Plus className="w-3.5 h-3.5" />
           </button>
           {inputError && <span className="text-[10px] text-red-400">{inputError}</span>}
+          {pairs.length > 0 && (
+            <AlertMeButton
+              screenId="sentiment-pairs"
+              route="/sentiment"
+              defaultName={`Sentiment Pairs · ${pairs.length} pair${pairs.length === 1 ? "" : "s"}`}
+              getSpec={() => ({
+                spec: { pairs, hiPctile: 90, loPctile: 10 },
+                summary: `Every night: check the SI and Buy% gaps of ${pairs.length} pair${pairs.length === 1 ? "" : "s"} and report gaps that reach the top or bottom 10% of their own ~3Y history.`,
+              })}
+              presetKey="page:sentiment-pairs"
+              getConfig={() => ({})}
+              testIdPrefix="sentpair-alert"
+            />
+          )}
         </div>
         <div className="flex items-center gap-1 flex-wrap">
           {pairs.map((p, i) => (

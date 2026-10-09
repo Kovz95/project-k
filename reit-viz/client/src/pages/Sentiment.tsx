@@ -6,6 +6,7 @@
 import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { useWorkspaceTab, useWorkspaceContext } from "@/lib/workspaceContext";
 import { Target, Star, ArrowLeftRight } from "lucide-react";
+import { peekAlertApply } from "@/lib/alerts";
 
 const ShortInterest = lazy(() => import("@/pages/ShortInterest"));
 const Ratings = lazy(() => import("@/pages/Ratings"));
@@ -20,7 +21,9 @@ const FAMILY_TABS: Array<{ id: SentimentFamily; label: string; icon: typeof Targ
 ];
 
 export default function Sentiment({ initialFamily }: { initialFamily?: SentimentFamily }) {
-  const [family, setFamily] = useState<SentimentFamily>(initialFamily ?? "si");
+  // Opened from a Sentiment Pairs alert → the Pair Gaps family.
+  const fromAlertRef = useRef(peekAlertApply("page:sentiment-pairs"));
+  const [family, setFamily] = useState<SentimentFamily>(initialFamily ?? (fromAlertRef.current ? "pairs" : "si"));
   const pinnedRef = useRef(initialFamily != null);
 
   // Alias-route navigation (/short-interest -> /ratings) re-renders this SAME
@@ -42,7 +45,7 @@ export default function Sentiment({ initialFamily }: { initialFamily?: Sentiment
   const { getCachedState } = useWorkspaceContext();
   const serialize = useCallback(() => (pinnedRef.current ? (getCachedState("sentiment") ?? {}) : { family }), [family, getCachedState]);
   const restore = useCallback((s: any) => {
-    if (!pinnedRef.current && s?.family && FAMILY_TABS.some((t) => t.id === s.family)) {
+    if (!pinnedRef.current && !fromAlertRef.current && s?.family && FAMILY_TABS.some((t) => t.id === s.family)) {
       setFamily(s.family);
     }
   }, []);

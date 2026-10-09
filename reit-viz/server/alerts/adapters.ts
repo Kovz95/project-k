@@ -1018,7 +1018,37 @@ const autoTrendline: Adapter = async (spec) => {
   });
 };
 
+// ── Sentiment Pairs (/sentiment, Pairs family) — lib/sentimentPairsEngine: the
+// cards' SI% and Buy% gaps (A − B). Fires when a gap's trailing-3Y percentile
+// reaches the top / bottom band; key = pair + metric + band.
+const sentimentPairs: Adapter = async (spec) => {
+  const eng = await import("@/lib/sentimentPairsEngine");
+  const hits: AlertHit[] = [];
+  for (const { a, b } of spec.pairs as { a: string; b: string }[]) {
+    let d: any;
+    try { d = await eng.loadPairGaps(a, b); } catch { continue; }
+    for (const [metric, st, unit] of [["SI", d.si, "pp"], ["Buy%", d.buy, "pp"]] as const) {
+      const p = st?.pctile3Y;
+      if (p == null) continue;
+      const band = p >= spec.hiPctile ? "hi" : p <= spec.loPctile ? "lo" : null;
+      if (!band) continue;
+      // SI gap > 0 = A more shorted; Buy% gap > 0 = A more loved.
+      const who = metric === "SI" ? (band === "hi" ? `${a} unusually shorted vs ${b}` : `${b} unusually shorted vs ${a}`) : (band === "hi" ? `${a} unusually loved vs ${b}` : `${b} unusually loved vs ${a}`);
+      hits.push({
+        key: `${a}/${b}|${metric}|${band}`,
+        subject: `${a}/${b}`,
+        label: `${metric} gap at a 3Y ${band === "hi" ? "high" : "low"} (${fmt(p, 0)}th pctile) · ${who}`,
+        direction: 0,
+        date: st.series[st.series.length - 1]?.time,
+        detail: `gap ${fmt(st.cur)}${unit} · Δ1M ${fmt(st.d1m)} · Δ3M ${fmt(st.d3m)} · ${a} ${fmt(st.curA)} / ${b} ${fmt(st.curB)}`,
+      });
+    }
+  }
+  return hits;
+};
+
 export const ADAPTERS: Record<string, Adapter> = {
+  "sentiment-pairs": sentimentPairs,
   "auto-trendline": autoTrendline,
   "range-bands": rangeBands,
   "universal-screener": universalScreener,
