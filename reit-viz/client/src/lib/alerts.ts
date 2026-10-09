@@ -38,15 +38,20 @@ export async function updateAlert(id: number, patch: Partial<Pick<AlertDefinitio
 }
 export async function deleteAlert(id: number) { await call("POST", `/api/alerts/${id}/delete`); notifyChanged(); }
 export const runAlertsNow = (ids?: number[]) => call<{ started: boolean; run: AlertRunState }>("POST", "/api/alerts/run", ids ? { ids } : {});
-export const listHits = (q: { alertId?: number; unread?: boolean; limit?: number } = {}) => {
+/** Inbox filter, applied server-side (listing AND "mark these read"). */
+export interface HitFilter { alertId?: number; unread?: boolean; screenId?: string; dir?: "long" | "short"; q?: string }
+export const listHits = (q: HitFilter & { limit?: number } = {}) => {
   const p = new URLSearchParams();
   if (q.alertId) p.set("alertId", String(q.alertId));
   if (q.unread) p.set("unread", "1");
+  if (q.screenId) p.set("screenId", q.screenId);
+  if (q.dir) p.set("dir", q.dir);
+  if (q.q?.trim()) p.set("q", q.q.trim());
   if (q.limit) p.set("limit", String(q.limit));
-  return call<{ hits: AlertInboxHit[] }>("GET", `/api/alerts/hits?${p}`);
+  return call<{ hits: AlertInboxHit[]; total?: number }>("GET", `/api/alerts/hits?${p}`);
 };
 export const listRuns = (id: number) => call<{ runs: { id: number; ran_at: string; data_date: string | null; hit_count: number; new_count: number; ms: number; error: string | null }[] }>("GET", `/api/alerts/runs/${id}`);
-export async function markRead(q: { ids?: number[]; all?: boolean; alertId?: number }) { await call("POST", "/api/alerts/hits/read", q); notifyChanged(); }
+export async function markRead(q: { ids?: number[]; all?: boolean; alertId?: number; filter?: HitFilter }) { await call("POST", "/api/alerts/hits/read", q); notifyChanged(); }
 
 /** Unread hit count for the nav bell: polled every 5 min, on focus, and on local changes. */
 export function useUnreadAlerts(): { unread: number; latest: string | null } {

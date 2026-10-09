@@ -1,12 +1,12 @@
 // Alerts inbox (docs/screen-alerts-plan.md): the nightly runs' NEW hits by
 // day, plus every alert's settings (on/off, mode, cooldown), last-run status
 // and Run now. Clicking a hit opens its screen with the alert's settings.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
-import { Bell, BarChart3, CheckCheck, Loader2, Play, Trash2 } from "lucide-react";
+import { Bell, BarChart3, CheckCheck, History, Loader2, Pencil, Play, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
-  listAlerts, listHits, markRead, runAlertsNow, updateAlert, deleteAlert, stashAlertApply, ALERTS_CHANGED_EVENT,
+  listAlerts, listHits, listRuns, markRead, runAlertsNow, updateAlert, deleteAlert, stashAlertApply, ALERTS_CHANGED_EVENT,
   type AlertWithUnread, type AlertInboxHit, type AlertRunState,
 } from "@/lib/alerts";
 import { openRatioInChartsWindow } from "@/lib/chartIndicatorHandoff";
@@ -69,18 +69,40 @@ export default function Alerts() {
   const [screenSel, setScreenSel] = useState<string>("all");
   const [dirSel, setDirSel] = useState<"all" | "long" | "short">("all");
   const [q, setQ] = useState("");
+  // The ticker box is typed into: query the server once typing pauses.
+  const [qDebounced, setQDebounced] = useState("");
+  useEffect(() => { const t = setTimeout(() => setQDebounced(q), 300); return () => clearTimeout(t); }, [q]);
+  const [total, setTotal] = useState(0);
+  const narrowed = screenSel !== "all" || dirSel !== "all" || !!qDebounced.trim();
+  const hitFilter = useMemo(() => ({
+    alertId: filter.alertId ?? undefined, unread: filter.unread,
+    screenId: screenSel !== "all" ? screenSel : undefined,
+    dir: dirSel !== "all" ? dirSel : undefined,
+    q: qDebounced.trim() || undefined,
+  }), [filter, screenSel, dirSel, qDebounced]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const GROUP_CAP = 25;
+  const [renaming, setRenaming] = useState<number | null>(null);
+  const [historyFor, setHistoryFor] = useState<number | null>(null);
+  const [runs, setRuns] = useState<Awaited<ReturnType<typeof listRuns>>["runs"]>([]);
+  useEffect(() => {
+    if (historyFor == null) return;
+    let live = true;
+    setRuns([]);
+    listRuns(historyFor).then((r) => { if (live) setRuns(r.runs); }).catch(() => {});
+    return () => { live = false; };
+  }, [historyFor, run?.lastFinishedAt]);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [a, h] = await Promise.all([listAlerts(), listHits({ alertId: filter.alertId ?? undefined, unread: filter.unread })]);
+      const [a, h] = await Promise.all([listAlerts(), listHits(hitFilter)]);
+      setTotal(h.total ?? h.hits.length);
       setAlerts(a.alerts); setRun(a.run); setHits(h.hits); setError(null);
     } catch (e: any) { setError(e?.message ?? String(e)); }
     finally { setLoaded(true); }
-  }, [filter]);
+  }, [hitFilter]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     const on = () => void load();
@@ -95,14 +117,8 @@ export default function Alerts() {
   }, [run?.running, load]);
 
   const byId = useMemo(() => new Map(alerts.map((a) => [a.id, a])), [alerts]);
-  const screensPresent = useMemo(() => [...new Set(hits.map((h) => h.screenId))].sort((a, b) => (SCREEN_LABEL[a] ?? a).localeCompare(SCREEN_LABEL[b] ?? b)), [hits]);
-  const shownHits = useMemo(() => {
-    const qq = q.trim().toUpperCase();
-    return hits.filter((h) =>
-      (screenSel === "all" || h.screenId === screenSel)
-      && (dirSel === "all" || (dirSel === "long" ? h.direction === 1 : h.direction === -1))
-      && (!qq || h.subject.toUpperCase().includes(qq)));
-  }, [hits, screenSel, dirSel, q]);
+  const screensPresent = useMemo(() => [...new Set(alerts.map((a) => a.screenId))].sort((a, b) => (SCREEN_LABEL[a] ?? a).localeCompare(SCREEN_LABEL[b] ?? b)), [alerts]);
+  const shownHits = hits; // filtered server-side (hitFilter)
   const groups = useMemo(() => {
     const out: { day: string; alerts: { alertId: number; name: string; hits: AlertInboxHit[] }[] }[] = [];
     for (const h of shownHits) {
@@ -158,9 +174,17 @@ export default function Alerts() {
         <div className="px-3 py-1.5 text-[10px] uppercase tracking-wide text-muted-foreground border-b border-border/60">Your alerts ({alerts.length})</div>
         {loaded && alerts.length === 0 && <div className="px-3 py-3 text-xs text-muted-foreground">No alerts yet. Open a screen (e.g. MA Slope), set it up, and press <b>Alert me</b>.</div>}
         {alerts.map((a) => (
-          <div key={a.id} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[11px] border-b border-border/30 last:border-0" data-testid={`alert-row-${a.id}`}>
+          <Fragment key={a.id}>
+          <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[11px] border-b border-border/30 last:border-0" data-testid={`alert-row-${a.id}`}>
             <input type="checkbox" checked={a.enabled} onChange={(e) => void updateAlert(a.id, { enabled: e.target.checked })} title="Run nightly" data-testid={`alert-enabled-${a.id}`} />
-            <button className={`font-medium hover:underline ${a.enabled ? "" : "text-muted-foreground line-through"}`} onClick={() => setFilter((f) => ({ ...f, alertId: f.alertId === a.id ? null : a.id }))} title="Show only this alert's hits">{a.name}</button>
+            {renaming === a.id ? (
+              <input autoFocus onFocus={(e) => e.target.select()} className="h-6 w-56 px-1 bg-background border border-primary/50 rounded" defaultValue={a.name} data-testid={`alert-name-input-${a.id}`}
+                onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setRenaming(null); }}
+                onBlur={(e) => { const v = e.target.value.trim(); setRenaming(null); if (v && v !== a.name) void updateAlert(a.id, { name: v }); }} />
+            ) : (
+              <button className={`font-medium hover:underline ${a.enabled ? "" : "text-muted-foreground line-through"}`} onClick={() => setFilter((f) => ({ ...f, alertId: f.alertId === a.id ? null : a.id }))} title="Show only this alert's hits">{a.name}</button>
+            )}
+            <button className="text-muted-foreground hover:text-foreground" onClick={() => setRenaming(a.id)} title="Rename" data-testid={`alert-rename-${a.id}`}><Pencil className="w-3 h-3" /></button>
             <span className="text-muted-foreground">{SCREEN_LABEL[a.screenId] ?? a.screenId}</span>
             {a.unread > 0 && <span className="px-1.5 rounded bg-primary/15 text-primary font-mono" data-testid={`alert-unread-${a.id}`}>{a.unread} new</span>}
             <span className="flex-1" />
@@ -176,10 +200,33 @@ export default function Alerts() {
               <input type="number" min={0} max={60} className="h-6 w-12 px-1 bg-background border border-border rounded" defaultValue={a.cooldownDays}
                 onBlur={(e) => { const n = parseInt(e.target.value, 10); if (Number.isFinite(n) && n !== a.cooldownDays) void updateAlert(a.id, { cooldownDays: n }); }} />d
             </label>
+            <button className={historyFor === a.id ? "text-foreground" : "text-muted-foreground hover:text-foreground"} onClick={() => setHistoryFor((h) => (h === a.id ? null : a.id))} title="Run history" data-testid={`alert-history-${a.id}`}><History className="w-3 h-3" /></button>
             <button className="text-muted-foreground hover:text-foreground" onClick={() => { stashAlertApply(a.presetKey, a.config); setLocation(a.route); }} title="Open the screen with these settings" data-testid={`alert-open-${a.id}`}>open</button>
             <button className="text-muted-foreground hover:text-foreground disabled:opacity-40" disabled={!!run?.running} onClick={() => void runNow([a.id])} title="Run this alert now" data-testid={`alert-run-${a.id}`}><Play className="w-3 h-3" /></button>
             <button className="text-muted-foreground hover:text-destructive" onClick={() => { if (window.confirm(`Delete alert "${a.name}" and its history?`)) void deleteAlert(a.id); }} title="Delete" data-testid={`alert-delete-${a.id}`}><Trash2 className="w-3 h-3" /></button>
           </div>
+          {historyFor === a.id && (
+            <div className="px-6 py-1.5 border-b border-border/30 bg-muted/20 text-[10px] font-mono" data-testid={`alert-history-panel-${a.id}`}>
+              {runs.length === 0 ? <span className="text-muted-foreground">No runs yet.</span> : (
+                <table className="w-full max-w-2xl">
+                  <thead><tr className="text-muted-foreground text-left"><th className="font-normal pr-3">ran</th><th className="font-normal pr-3">data to</th><th className="font-normal pr-3 text-right">hits</th><th className="font-normal pr-3 text-right">new</th><th className="font-normal pr-3 text-right">time</th><th className="font-normal">result</th></tr></thead>
+                  <tbody>
+                    {runs.slice(0, 15).map((r) => (
+                      <tr key={r.id} data-testid="alert-history-row">
+                        <td className="pr-3">{new Date(r.ran_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</td>
+                        <td className="pr-3">{r.data_date ?? "–"}</td>
+                        <td className="pr-3 text-right">{r.error ? "–" : r.hit_count}</td>
+                        <td className="pr-3 text-right">{r.error ? "–" : r.new_count}</td>
+                        <td className="pr-3 text-right">{r.ms != null ? `${(r.ms / 1000).toFixed(1)}s` : "–"}</td>
+                        <td className={r.error ? "text-destructive truncate max-w-[24rem]" : "text-muted-foreground"} title={r.error ?? ""}>{r.error ?? "ok"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+          </Fragment>
         ))}
       </section>
 
@@ -202,7 +249,13 @@ export default function Alerts() {
             <option value="short">short / bearish</option>
           </select>
           <input className="h-6 w-28 px-1.5 bg-background border border-border rounded font-mono" placeholder="ticker…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="alerts-filter-q" />
-          {shownHits.length !== hits.length && <span className="text-muted-foreground">{shownHits.length} of {hits.length}</span>}
+          {total > hits.length && <span className="text-muted-foreground" data-testid="alerts-shown-count">showing {hits.length} of {total.toLocaleString()}</span>}
+          {narrowed && total > 0 && (
+            <button className="px-1.5 rounded border border-border text-muted-foreground hover:text-foreground" data-testid="alerts-read-shown"
+              onClick={() => void markRead({ filter: hitFilter })} title="Mark every hit matching these filters as read (not just the ones listed)">
+              mark these read
+            </button>
+          )}
           <span className="text-muted-foreground">kept 90 days</span>
         </div>
         {loaded && hits.length === 0 && <div className="text-xs text-muted-foreground">Nothing yet{filter.unread ? " unread" : ""}.</div>}

@@ -185,12 +185,14 @@ function dataDate(): string | null {
   } catch { return null; }
 }
 
+const secs = (ms: number) => (ms >= 60_000 ? `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s` : `${(ms / 1000).toFixed(1)}s`);
+
 /** Store one alert's run: diff against screen_alert_seen, post new hits. Returns the new count. */
 function storeResult(a: AlertDefinition, r: JobResult, ranAt: string, dd: string | null): number {
   return sqlite.transaction(() => {
     if (!r.ok) {
       sqlite.prepare("INSERT INTO screen_alert_runs (alert_id, ran_at, data_date, ms, error) VALUES (?,?,?,?,?)").run(a.id, ranAt, dd, r.ms, r.error ?? "failed");
-      sqlite.prepare("UPDATE screen_alerts SET last_run_at = ?, last_status = ? WHERE id = ?").run(ranAt, `error: ${r.error ?? "failed"}`, a.id);
+      sqlite.prepare("UPDATE screen_alerts SET last_run_at = ?, last_status = ? WHERE id = ?").run(ranAt, `error: ${r.error ?? "failed"}${r.ms ? ` · ${secs(r.ms)}` : ""}`, a.id);
       return 0;
     }
     // One hit per key (an engine can emit duplicates).
@@ -213,7 +215,7 @@ function storeResult(a: AlertDefinition, r: JobResult, ranAt: string, dd: string
     for (const h of fresh) ins.run(a.id, run.lastInsertRowid, h.key, h.subject, h.label, h.direction ?? null, h.date ?? null, h.detail ?? null, ranAt);
     const up = sqlite.prepare("INSERT INTO screen_alert_seen (alert_id, key, last_seen_at) VALUES (?,?,?) ON CONFLICT(alert_id, key) DO UPDATE SET last_seen_at = excluded.last_seen_at");
     for (const h of hits) up.run(a.id, h.key, ranAt);
-    const status = baseline ? `ok · baseline: ${hits.length} current hit${hits.length === 1 ? "" : "s"} recorded — only new ones from now on` : `ok · ${hits.length} hits, ${fresh.length} new`;
+    const status = (baseline ? `ok · baseline: ${hits.length} current hit${hits.length === 1 ? "" : "s"} recorded — only new ones from now on` : `ok · ${hits.length} hits, ${fresh.length} new`) + ` · ${secs(r.ms)}`;
     sqlite.prepare("UPDATE screen_alerts SET last_run_at = ?, last_status = ?, last_hit_count = ? WHERE id = ?").run(ranAt, status, hits.length, a.id);
     return fresh.length;
   })();
@@ -347,18 +349,31 @@ export function registerAlertRoutes(app: Express, schedule: boolean): void {
     res.json({ runs: sqlite.prepare("SELECT * FROM screen_alert_runs WHERE alert_id = ? ORDER BY ran_at DESC LIMIT 60").all(Number(req.params.id)) });
   });
 
+  // Inbox filter, shared by the listing and "mark these read" (so a filter
+  // covers every matching hit, not just the loaded page of them).
+  const hitWhere = (f: any) => {
+    const where: string[] = [], args: unknown[] = [];
+    if (f?.alertId) { where.push("h.alert_id = ?"); args.push(Number(f.alertId)); }
+    if (f?.unread === "1" || f?.unread === true) where.push("h.read_at IS NULL");
+    if (typeof f?.screenId === "string" && f.screenId) { where.push("a.screen_id = ?"); args.push(f.screenId); }
+    if (f?.dir === "long") where.push("h.direction = 1");
+    else if (f?.dir === "short") where.push("h.direction = -1");
+    if (typeof f?.q === "string" && f.q.trim()) { where.push("UPPER(h.subject) LIKE ?"); args.push(`%${f.q.trim().toUpperCase().slice(0, 40)}%`); }
+    return { sql: where.length ? `WHERE ${where.join(" AND ")}` : "", args };
+  };
+
   app.get("/api/alerts/hits", (req, res) => {
     const limit = Math.max(1, Math.min(2000, Number(req.query.limit) || 500));
-    const where: string[] = [], args: unknown[] = [];
-    if (req.query.alertId) { where.push("h.alert_id = ?"); args.push(Number(req.query.alertId)); }
-    if (req.query.unread === "1") where.push("h.read_at IS NULL");
-    const rows = sqlite.prepare(`SELECT h.*, a.name AS alert_name, a.screen_id, a.route FROM screen_alert_hits h JOIN screen_alerts a ON a.id = h.alert_id
-      ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY h.run_at DESC, h.id ASC LIMIT ?`).all(...args, limit) as any[];
+    const w = hitWhere(req.query);
+    const from = "FROM screen_alert_hits h JOIN screen_alerts a ON a.id = h.alert_id";
+    const total = (sqlite.prepare(`SELECT COUNT(*) n ${from} ${w.sql}`).get(...w.args) as { n: number }).n;
+    const rows = sqlite.prepare(`SELECT h.*, a.name AS alert_name, a.screen_id, a.route ${from}
+      ${w.sql} ORDER BY h.run_at DESC, h.id ASC LIMIT ?`).all(...w.args, limit) as any[];
     const hits: AlertInboxHit[] = rows.map((r) => ({
       id: r.id, alertId: r.alert_id, alertName: r.alert_name, screenId: r.screen_id, route: r.route, runAt: r.run_at, readAt: r.read_at,
       key: r.key, subject: r.subject, label: r.label, direction: r.direction ?? undefined, date: r.date ?? undefined, detail: r.detail ?? undefined,
     }));
-    res.json({ hits });
+    res.json({ hits, total });
   });
 
   app.get("/api/alerts/unread-count", (_req, res) => {
@@ -366,10 +381,13 @@ export function registerAlertRoutes(app: Express, schedule: boolean): void {
     res.json({ unread: r.n, latest: r.latest });
   });
 
-  // Mark read: { ids } or { all: true } (optionally { alertId }).
+  // Mark read: { ids }, { filter } (the inbox filter) or { all: true } (optionally { alertId }).
   app.post("/api/alerts/hits/read", (req, res) => {
     const now = new Date().toISOString(), b = req.body ?? {};
-    if (Array.isArray(b.ids)) {
+    if (b.filter && typeof b.filter === "object") {
+      const w = hitWhere({ ...b.filter, unread: true });
+      sqlite.prepare(`UPDATE screen_alert_hits SET read_at = ? WHERE id IN (SELECT h.id FROM screen_alert_hits h JOIN screen_alerts a ON a.id = h.alert_id ${w.sql})`).run(now, ...w.args);
+    } else if (Array.isArray(b.ids)) {
       const st = sqlite.prepare("UPDATE screen_alert_hits SET read_at = ? WHERE id = ? AND read_at IS NULL");
       sqlite.transaction(() => { for (const id of b.ids) st.run(now, Number(id)); })();
     } else if (b.all) {
