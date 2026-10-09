@@ -33,6 +33,8 @@ import ClassificationFilters, {
   deserializeClassFilters,
   type ClassFilters,
 } from "@/components/ClassificationFilters";
+import { BacktestInUniversalButton } from "@/components/BacktestInUniversalButton";
+import { GAP_FILL_SIGNALS } from "@/lib/universalHandoff";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -305,6 +307,8 @@ export default function GapFillScreener() {
             need a decline to fill (negative %); gap-downs below price need a rally (positive %).
           </p>
           </div>
+          <BacktestInUniversalButton signalIds={GAP_FILL_SIGNALS} from="Gap Fill" testId="gapfill-backtest-universal"
+            title="Backtest gap fills in the Universal Hit-Rate screener (its 'Price gap (fill trade)' event uses this page's gap definition: long the fill of a gap down, short the fill of a gap up)" />
           <PagePresets
             storageKey="reit-viz:gap-fill:presets"
             capture={() => { const { rows, skipped: sk, ...cfg } = serializeState() as any; return cfg; }}

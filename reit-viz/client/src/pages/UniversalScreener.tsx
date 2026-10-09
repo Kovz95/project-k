@@ -58,6 +58,8 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { universalChartConfig } from "@/lib/universalChartHandoff";
 import { Play, Loader2, Flame, LineChart, ExternalLink, ChevronDown, ChevronRight, Bookmark } from "lucide-react";
+import { useAlertApply } from "@/lib/alerts";
+import { UNIVERSAL_SIGNALS_HANDOFF, type UniversalSignalsHandoff } from "@/lib/universalHandoff";
 
 type UniverseMode = "all" | "classification" | "basket" | "global";
 
@@ -469,6 +471,19 @@ export default function UniversalScreener() {
     }),
     [settings],
   );
+  // "Backtest in Universal" from Gap Fill / Levels / Pattern Screener: select
+  // just those events (their families switched on), keep the universe, don't
+  // auto-run. The chip names the source and can undo the selection.
+  const [signalHandoff, setSignalHandoff] = useState<{ from: string; labels: string[]; prev: { ids: string[]; families: SweepSettings["families"] } } | null>(null);
+  useAlertApply(UNIVERSAL_SIGNALS_HANDOFF, (c: UniversalSignalsHandoff) => {
+    const defs = (c?.signalIds ?? []).map((id) => UNIVERSAL_SIGNAL_CATALOG.find((d) => d.id === id)).filter(Boolean) as typeof UNIVERSAL_SIGNAL_CATALOG;
+    if (!defs.length) return;
+    setSettings((prev) => {
+      setSignalHandoff({ from: String(c.from ?? "another page"), labels: defs.map((d) => d.label), prev: { ids: prev.enabledSignalIds, families: prev.families } });
+      return { ...prev, enabledSignalIds: defs.map((d) => d.id), families: [...new Set([...prev.families, ...defs.map((d) => d.family)])] };
+    });
+  });
+
   // In cointegration mode the pair list is resolved server-side at Run time,
   // so it stays out of the hash — pairSource + tickers + settings determine it.
   const scopeHash = useMemo(
@@ -953,6 +968,17 @@ export default function UniversalScreener() {
               onChange={(e) => set("firingLookbackBars", Math.max(1, Math.round(parseFloat(e.target.value) || 1)))}
               className="w-12 bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-lookback" />
           </label>
+          {signalHandoff && (
+            <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded border border-primary/40 bg-primary/10 text-primary" data-testid="uhs-handoff-chip"
+              title={`Signals set from ${signalHandoff.from}: ${signalHandoff.labels.join(", ")}. Run to backtest them over this page's universe.`}>
+              from {signalHandoff.from}: {signalHandoff.labels.length === 1 ? signalHandoff.labels[0] : `${signalHandoff.labels.length} signals`}
+              <button type="button" className="underline hover:text-foreground" data-testid="uhs-handoff-undo"
+                onClick={() => { const prev = signalHandoff.prev; setSettings((s) => ({ ...s, enabledSignalIds: prev.ids, families: prev.families })); setSignalHandoff(null); }}>
+                undo
+              </button>
+              <button type="button" className="hover:text-foreground" onClick={() => setSignalHandoff(null)} aria-label="Dismiss">×</button>
+            </span>
+          )}
           <div className="relative">
             <button
               type="button"

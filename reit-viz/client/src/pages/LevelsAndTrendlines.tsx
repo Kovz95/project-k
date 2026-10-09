@@ -59,6 +59,8 @@ import {
   LineStyle,
 } from "lightweight-charts";
 import { PagePresets } from "@/components/PagePresets";
+import { BacktestInUniversalButton } from "@/components/BacktestInUniversalButton";
+import { LEVELS_SIGNALS } from "@/lib/universalHandoff";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -1159,6 +1161,8 @@ export default function LevelsAndTrendlines() {
 
           {/* Run / Stop */}
           <div className="ml-auto flex items-center gap-2">
+            <BacktestInUniversalButton signalIds={LEVELS_SIGNALS} from="Levels & Trendlines" testId="levels-backtest-universal"
+              title="Backtest the breakout events in the Universal Hit-Rate screener: key trendline and support/resistance breaks (the same lines as this page and Charts' Main lines), chart-pattern, Donchian and channel breakouts — detected walk-forward, no lookahead" />
             <PagePresets storageKey="reit-viz:levels:presets" capture={serializeWorkspace} apply={restoreWorkspace} testIdPrefix="levels-presets" />
             <GridProminenceToggle />
             <AlertMeButton
