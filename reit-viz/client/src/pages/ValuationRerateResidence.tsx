@@ -41,12 +41,10 @@ import {
   buildResidence, RESIDENCE_BAND_LABELS, type ResidenceResult, type PctBasis,
 } from "@/lib/percentileResidence";
 import { fixedNoNegZero } from "@/lib/dataService";
+import { HORIZONS, richOf, computeRerateCell, rerateCellRich, type TickerMetaLite, type IndAnchor, type Cell, type RerateCellSettings } from "@/lib/rerateEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
+import { useAlertApply } from "@/lib/alerts";
 
-const HORIZONS = [
-  { days: 21, label: "1M" },
-  { days: 63, label: "3M" },
-  { days: 126, label: "6M" },
-];
 
 const GROUP_LEVELS = [
   { value: "none", label: "No grouping" },
@@ -69,16 +67,8 @@ const CLASS_FILTER_DEFS = [
 ] as const;
 const DEFAULT_CLASS_FILTERS: Record<string, string> = Object.fromEntries(CLASS_FILTER_DEFS.map((d) => [d.key, "all"]));
 
-type TickerMetaLite = {
-  ticker: string; name: string;
-  economy: string; sector: string; subsector: string;
-  industryGroup: string; industry: string; subindustry: string;
-  legA?: string; legB?: string;
-};
 // One table row per ticker; per metric it carries BOTH stat families computed
 // from the same series (either may be null on thin history).
-type IndAnchor = { level: number; move: number; label: string };
-type Cell = { rr: RerateRow | null; res: ResidenceResult | null; trailing?: number[]; indAnchor?: IndAnchor | null };
 type MultiRow = { meta: TickerMetaLite; byMetric: Record<string, Cell> };
 
 // ── formatting / color helpers ─────────────────────────────────────────────
@@ -103,8 +93,6 @@ const richColor = (r: number | undefined) =>
 const moveColor = (v: number | undefined) =>
   v === undefined || !Number.isFinite(v) ? "text-muted-foreground" : v > 0 ? "text-emerald-400" : v < 0 ? "text-red-400" : "text-muted-foreground";
 const retColor = moveColor;
-const richOf = (pctile: number, lowIsCheap: boolean): number =>
-  lowIsCheap ? pctile : 100 - pctile;
 
 const rrOf = (rr: RerateRow | null): number =>
   rr && Math.abs(rr.toCheap) > 0 && Number.isFinite(rr.toRich) ? rr.toRich / Math.abs(rr.toCheap) : NaN;
@@ -299,6 +287,7 @@ export default function ValuationRerateResidence() {
   }, [tickers, classFilters]);
 
   // Both stat families from ONE series fetch per ticker × metric.
+  const rerateSettings: RerateCellSettings = { basis, lookbackDays, pctMove, levelMode, indMaType, indMaPeriod, indBasis };
   const computeCell = (
     meta: { ticker: string; name: string } & Partial<TickerMetaLite>,
     series: { time: string; value: number }[],
@@ -306,57 +295,7 @@ export default function ValuationRerateResidence() {
     metric: RerateMetric,
     axis: string[],
     freshKey: string = metric.key,
-  ): Cell | null => {
-    // Stopped printing → no "Now" (shared freshness rule); the name drops out
-    // rather than ranking a years-old level as current.
-    const last = series[series.length - 1];
-    if (last && !isFreshTime(freshKey, last.time, axis)) return null;
-    const vals = series.map((p) => p.value);
-    // Match the residence basis: expanding judges vs ALL history, trailing vs
-    // the window — so Rich% and the re-rate stats share one reference frame.
-    const trailing = basis === "expanding" || lookbackDays >= vals.length ? vals : vals.slice(-lookbackDays);
-
-    // Indicator anchor: derive a per-ticker % PRICE move to reach the chosen MA of
-    // PRICE (close) or of the METRIC's own series, then feed it as the scenario move
-    // so the pro-forma is "the multiple when it hits its EMA 200 / Hull 50 / …".
-    // Must be computed BEFORE buildResidence so the pro-forma Rich%/Seen% columns
-    // (which come off res) use the SAME move as the @Ind multiple (off rr).
-    let effMove = pctMove;
-    let indAnchor: IndAnchor | null = null;
-    if (indicatorMode) {
-      const m0 = [...trailing].reverse().find((x) => Number.isFinite(x));
-      const src = (indBasis === "price" ? close : series).map((p) => p.value).filter((x) => Number.isFinite(x));
-      if (m0 != null && m0 !== 0 && src.length > indMaPeriod + 1) {
-        const ma = computeAllMAs(src, indMaPeriod, indMaType);
-        const maVal = [...ma].reverse().find((x): x is number => x != null && Number.isFinite(x));
-        const cur = src[src.length - 1];
-        if (maVal != null && cur > 0) {
-          // Price basis → % move of price to its MA; metric basis → implied price
-          // move that re-rates the multiple to the MA of the multiple.
-          const move = indBasis === "price"
-            ? (maVal / cur - 1) * 100
-            : impliedMoveToMultiple(m0, maVal, metric.dir);
-          if (Number.isFinite(move) && Math.abs(move) <= 10000) {
-            effMove = move;
-            indAnchor = { level: maVal, move, label: indLabel };
-          }
-        }
-      }
-    }
-
-    const res = buildResidence(series, close, {
-      basis, window: lookbackDays, pctMove: indicatorMode ? effMove : pctMove,
-      dir: metric.dir, lowIsCheap: metric.lowIsCheap,
-      horizons: HORIZONS.map((h) => h.days),
-      skipFirstYear: true,
-    });
-
-    const rr = buildRerateRow(meta, trailing, indicatorMode ? effMove : pctMove, metric, { critical: criticalMode });
-    if (!rr && !res) return null;
-    // Keep the series so the detail modal can show critical levels on demand even
-    // when the table is in % Move mode (rr.critical is only precomputed in Critical).
-    return { rr, res, trailing, indAnchor };
-  };
+  ): Cell | null => computeRerateCell(meta, series, close, metric, axis, rerateSettings, freshKey);
 
   const metricsSig = metricKeys.join("|");
   const { data: singleRows = [], isLoading: singleLoading } = useQuery({
@@ -488,8 +427,7 @@ export default function ValuationRerateResidence() {
 
   // Unified richness for a cell (residence's as-of value wins; falls back to the
   // re-rate percentile converted to the richness orientation).
-  const cellRich = (c: Cell | undefined, m: RerateMetric): number =>
-    c?.res ? c.res.currentRich : c?.rr ? richOf(c.rr.nowPctile, m.lowIsCheap) : NaN;
+  const cellRich = rerateCellRich;
   const cellPfRich = (c: Cell | undefined, m: RerateMetric): number =>
     c?.res ? c.res.proFormaRich : c?.rr ? richOf(c.rr.proFormaPctile, m.lowIsCheap) : NaN;
 
@@ -615,6 +553,7 @@ export default function ValuationRerateResidence() {
     setHorizon, setShowRerate, setShowResidence, setGroupBy, setPairMode, setPairBasis, setCustomPairs, setClassFilters,
     setDetailIndicators, basketScope.setBasketId, geo.setNations, geo.setExchanges, cf.setAll]);
   useWorkspaceTab("val-rerate", serializeVrr, restoreVrr);
+  useAlertApply("page:val-rerate", restoreVrr);
 
   // Page-level filters (class / geo / basket / search) → baseRows; column
   // filters on top; then sort → visible; grouping runs on `visible`.
@@ -816,7 +755,7 @@ export default function ValuationRerateResidence() {
   const renderRow = (row: MultiRow) => {
     const isPairRow = !!(row.meta.legA && row.meta.legB);
     return (
-    <tr key={row.meta.ticker} className="border-b border-border/40 hover:bg-muted/30" data-testid={isPairRow && !pairMode ? `rerate-pair-row-${row.meta.ticker.replace("/", "-")}` : undefined}>
+    <tr key={row.meta.ticker} className="border-b border-border/40 hover:bg-muted/30" data-testid={isPairRow && !pairMode ? `rerate-pair-row-${row.meta.ticker.replace("/", "-")}` : `vrr-row-${row.meta.ticker}`} data-rich={JSON.stringify(Object.fromEntries(metrics.map((m) => [m.key, cellRich(row.byMetric[m.key], m)])))}>
       <td className={`px-1 py-1 text-center ${STICKY0}`}>
         <button type="button"
           onClick={() => isPairRow ? navigateToPairs(row.meta.legA!, row.meta.legB!) : openInCharts(row.meta.ticker)}
@@ -1058,7 +997,27 @@ export default function ValuationRerateResidence() {
       </div>
 
       {/* Table */}
-      <ColumnFilterBar cf={cf} shown={visible.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border" />
+      <div className="flex-shrink-0 flex items-center gap-2 px-3 py-1 border-b border-border">
+        <ColumnFilterBar cf={cf} shown={visible.length} total={baseRows.length} className="flex-1 min-w-0" />
+        {!pairMode && (
+          <AlertMeButton
+            screenId="val-rerate"
+            route="/val-rerate"
+            presetKey="page:val-rerate"
+            getConfig={() => serializeVrr()}
+            defaultName={`Re-Rate · ${metricKeys.join(", ").slice(0, 60)} · rich/cheap tails`}
+            getSpec={() => {
+              const names = baseRows.filter((r) => !r.meta.legA).map((r) => r.meta);
+              if (names.length === 0) return { error: "Nothing in scope." };
+              return {
+                spec: { names, metricKeys, settings: rerateSettings, hi: 90, lo: 10 },
+                summary: `Every night: recompute richness for ${names.length} names on ${metricKeys.join(", ")} and report names entering the rich (≥ 90) or cheap (≤ 10) tail of their own history.`,
+              };
+            }}
+            testIdPrefix="vrr-alert"
+          />
+        )}
+      </div>
       <div className="flex-1 overflow-auto">
         <table className="min-w-full text-xs font-mono">
           <thead className="sticky top-0 bg-card z-10 text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border">

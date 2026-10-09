@@ -47,6 +47,9 @@ const SCREEN_LABEL: Record<string, string> = {
   "range-bands": "Range Optimizer",
   "auto-trendline": "Auto-Trendline",
   "sentiment-pairs": "Sentiment Pairs",
+  "ranking": "Ranking",
+  "heatmap-conviction": "Heatmap conviction",
+  "val-rerate": "Re-Rate + Residence",
 };
 const dayOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 

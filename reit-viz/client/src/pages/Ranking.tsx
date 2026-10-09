@@ -30,6 +30,9 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useUniverse } from "@/lib/universeContext";
+import { PAIR_METRIC_DIRS, resolveDir, computeZScores, crossSectionalZ, compositeZAt } from "@/lib/rankingEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
+import { useAlertApply } from "@/lib/alerts";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import {
   Select,
@@ -232,18 +235,7 @@ const rankFilterMetricOf = (key: string): string | null =>
 // z is better"): a cheap A-vs-B has a LOW ratio z / %ile, and rising ratio momentum
 // is good. Applied as defaults rather than seeded on click so a restored workspace
 // (or one saved after Weights → Reset) scores identically to a fresh Pairs click.
-const PAIR_METRIC_DIRS: Record<string, number> = {
-  "Ratio Z": -1,
-  "Ratio %ile": -1,
-  "Mom 3M": 1,
-  "Mom 6M": 1,
-};
 
-/** Composite sign for a metric: explicit user choice, else the pair default, else +1. */
-function resolveDir(metric: string, dirs: Record<string, number>): 1 | -1 {
-  const d = dirs[metric] !== undefined ? dirs[metric] : PAIR_METRIC_DIRS[metric];
-  return d === -1 ? -1 : 1;
-}
 // Cap on how many legs form pairs (n² growth). 25 legs → up to 300 pairs.
 const PAIR_LEG_CAP = 25;
 // Minimum ratio-series length required to score a pair.
@@ -499,15 +491,6 @@ function Sparkline({ values, currentValue, width = 80, height = 24 }: {
   return <canvas ref={canvasRef} style={{ width, height }} />;
 }
 
-// Z-score computation for a set of numbers
-function computeZScores(values: (number | null)[]): (number | null)[] {
-  const valid = values.filter((v): v is number => v !== null);
-  if (valid.length < 2) return values.map(() => null);
-  const mean = valid.reduce((s, v) => s + v, 0) / valid.length;
-  const std = Math.sqrt(valid.reduce((s, v) => s + (v - mean) ** 2, 0) / (valid.length - 1));
-  if (std === 0) return values.map((v) => (v !== null ? 0 : null));
-  return values.map((v) => (v !== null ? (v - mean) / std : null));
-}
 
 // Percentile rank (0-100)
 function computePercentileRank(value: number, allValues: number[]): number {
@@ -825,6 +808,7 @@ export default function Ranking() {
   }, [cf.setAll]);
 
   useWorkspaceTab("ranking", serializeRanking, restoreRanking);
+  useAlertApply("page:ranking", restoreRanking);
 
   const effectiveAvgDays = avgDays === "custom" ? (parseInt(customDays) || 0) : parseInt(avgDays);
 
@@ -1033,11 +1017,7 @@ export default function Ranking() {
     const metrics = activeMetrics;
 
     // Cross-sectional z-scores for each metric (across all tickers)
-    const zScoresByMetric: Record<string, (number | null)[]> = {};
-    for (const metric of metrics) {
-      const vals = rawRows.map((r) => r.values[metric] ?? null);
-      zScoresByMetric[metric] = computeZScores(vals);
-    }
+    const zScoresByMetric = crossSectionalZ(rawRows, metrics);
 
     // Build group value maps for all 6 classification levels
     // groupValuesMap[metric][levelKey][groupName] = array of values
@@ -1066,20 +1046,10 @@ export default function Ranking() {
       const histPctileMap: Record<string, number | null> = {};
       const histZScoreMap: Record<string, number | null> = {};
       const sparkData: Record<string, number[]> = {};
-      let zSum = 0;
-      let weightSum = 0;
-      let zCount = 0;
 
       for (const metric of metrics) {
         const z = zScoresByMetric[metric][idx];
         zScores[metric] = z;
-        if (z !== null) {
-          const dir = resolveDir(metric, metricDirections);
-          const w = metricWeights[metric] !== undefined ? metricWeights[metric] : 1;
-          zSum += dir * z * w;
-          weightSum += w;
-          zCount++;
-        }
 
         const val = r.values[metric];
 
@@ -1126,7 +1096,7 @@ export default function Ranking() {
         subindustry: r.subindustry,
         values: r.values,
         zScores,
-        compositeZ: zCount > 0 && weightSum > 0 ? zSum / weightSum : null,
+        compositeZ: compositeZAt(zScoresByMetric, idx, metrics, metricWeights, metricDirections),
         groupPctile: groupPctileMap,
         groupZScore: groupZScoreMap,
         histPctile: histPctileMap,
@@ -2032,7 +2002,27 @@ export default function Ranking() {
         </div>
       )}
 
-      <ColumnFilterBar cf={cf} shown={filteredRows.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border bg-card/60" />
+      <div className="flex-shrink-0 flex items-center gap-2 px-3 py-1 border-b border-border bg-card/60">
+        <ColumnFilterBar cf={cf} shown={filteredRows.length} total={baseRows.length} className="flex-1 min-w-0" />
+        {rankMode === "tickers" && (
+          <AlertMeButton
+            screenId="ranking"
+            route="/ranking"
+            presetKey="page:ranking"
+            getConfig={() => serializeRanking()}
+            defaultName={`Ranking · ${activeMetrics.join(" + ").slice(0, 60)}`}
+            getSpec={() => {
+              if (baseRows.length < 3) return { error: "Need at least 3 names in scope." };
+              const topN = Math.min(10, Math.floor(baseRows.length / 3));
+              return {
+                spec: { tickers: baseRows.map((r) => r.ticker), metrics: activeMetrics, avgDays: effectiveAvgDays, weights: metricWeights, dirs: metricDirections, topN },
+                summary: `Every night: rescore ${baseRows.length} names on the composite of ${activeMetrics.join(", ")} and report names entering the top or bottom ${topN}.`,
+              };
+            }}
+            testIdPrefix="ranking-alert"
+          />
+        )}
+      </div>
       {/* Table */}
       <div className="flex-1 overflow-auto">
         {(rankMode === "pairs" ? pairClosesLoading : isLoading) ? (
@@ -2185,6 +2175,7 @@ export default function Ranking() {
                   className="group border-b border-border/20 hover:bg-accent/30 transition-colors cursor-pointer"
                   onClick={openRow}
                   data-testid={`rank-row-${row.ticker}`}
+                  data-cz={row.compositeZ ?? ""}
                 >
                   <td className="px-2 py-1 text-muted-foreground font-mono tabular-nums">{rank}</td>
                   <td className="px-2 py-1 font-mono font-bold">

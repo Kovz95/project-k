@@ -1047,7 +1047,96 @@ const sentimentPairs: Adapter = async (spec) => {
   return hits;
 };
 
+// ── Ranking (/ranking, tickers mode) — lib/rankingEngine: the page's composite
+// (direction/weight-adjusted mean of cross-sectional z over the FULL roster),
+// ranked within the alert's names. Key = name + top/bottom.
+const ranking: Adapter = async (spec) => {
+  const [eng, ds] = await Promise.all([import("@/lib/rankingEngine"), import("@/lib/dataService")]);
+  const raw = await ds.getMultiMetricForAllTickers(spec.metrics, undefined, spec.avgDays);
+  const z = eng.crossSectionalZ(raw as any[], spec.metrics);
+  const want = new Set(spec.tickers as string[]);
+  const scored = (raw as any[])
+    .map((r, i) => ({ ticker: r.ticker, values: r.values, c: eng.compositeZAt(z, i, spec.metrics, spec.weights ?? {}, spec.dirs ?? {}) }))
+    .filter((r) => want.has(r.ticker) && (spec.metrics as string[]).some((m) => r.values[m] !== null) && r.c !== null)
+    .sort((a, b) => (b.c as number) - (a.c as number));
+  const n = scored.length, k = spec.topN as number;
+  const hits: AlertHit[] = [];
+  scored.forEach((r, i) => {
+    const end = i < k ? "top" : i >= n - k ? "bottom" : null;
+    if (!end) return;
+    hits.push({
+      key: `${r.ticker}|${end}`,
+      subject: r.ticker,
+      label: `${arrow(end === "top" ? "up" : "down")} #${i + 1} of ${n} on the composite (${end} ${k})`,
+      direction: end === "top" ? 1 : -1,
+      detail: `composite z ${fmt(r.c)} · ${(spec.metrics as string[]).map((m) => `${m} ${fmt(r.values[m])}`).join(" · ")}`,
+    });
+  });
+  return hits;
+};
+
+// ── Heatmap Conviction (/heatmap, metrics view) — lib/heatmapEngine: the page's
+// rows + enrichment over the full roster (peer groups / history), ranked by
+// Conviction (+ = cheap) within the alert's names. Key = name + cheap/rich.
+const heatmapConviction: Adapter = async (spec) => {
+  const eng = await import("@/lib/heatmapEngine");
+  const mc = await import("@/lib/metricCategories");
+  const [snapshot, trailing] = await Promise.all([eng.fetchHeatmapSnapshot(), eng.fetchHeatmapTrailing(spec.trailingDays)]);
+  const columns = eng.ALL_COLUMNS.filter((c) => !mc.isMetricUnavailable(c.metric));
+  const rows = eng.enrichHeatmapRows(eng.buildHeatmapRows(snapshot as any[]), {
+    columns, reference: spec.reference, trailingMap: eng.buildTrailingMap(trailing), groupBy: spec.groupBy, peerScope: spec.peerScope, asOfOffset: 0,
+  });
+  const want = new Set(spec.tickers as string[]);
+  const ranked = rows.filter((r) => want.has(r.ticker) && r.conviction != null).sort((a, b) => (b.conviction as number) - (a.conviction as number));
+  const n = ranked.length, k = spec.topN as number;
+  const hits: AlertHit[] = [];
+  ranked.forEach((r, i) => {
+    const end = i < k ? "cheap" : i >= n - k ? "rich" : null;
+    if (!end) return;
+    hits.push({
+      key: `${r.ticker}|${end}`,
+      subject: r.ticker,
+      label: `${arrow(end === "cheap" ? "up" : "down")} ${end === "cheap" ? `#${i + 1} cheapest` : `#${n - i} richest`} of ${n} on Conviction`,
+      direction: end === "cheap" ? 1 : -1,
+      detail: `conviction ${fmt(r.conviction)} · strongest |z| ${fmt(r.maxAbsZ, 1)} · ${r.subindustry}`,
+    });
+  });
+  return hits;
+};
+
+// ── Re-Rate + Residence (/val-rerate, single mode) — lib/rerateEngine: the
+// page's cell per name × metric; fires when richness (100 = expensive vs own
+// history) reaches the rich / cheap tail. Key = name + metric + band.
+const valRerate: Adapter = async (spec) => {
+  const [eng, vr, ds] = await Promise.all([import("@/lib/rerateEngine"), import("@/lib/valuationRerate"), import("@/lib/dataService")]);
+  const axis = await ds.getDates().catch(() => [] as string[]);
+  const hits: AlertHit[] = [];
+  for (const meta of spec.names as any[]) {
+    const close = await ds.getMetricSeries(meta.ticker, "close").catch(() => []);
+    for (const mk of spec.metricKeys as string[]) {
+      const m = vr.getRerateMetric(mk);
+      const series = await ds.getMetricSeries(meta.ticker, mk).catch(() => []);
+      const cell = eng.computeRerateCell(meta, series as any, close as any, m, axis, spec.settings);
+      const rich = eng.rerateCellRich(cell ?? undefined, m);
+      if (!Number.isFinite(rich)) continue;
+      const band = rich >= spec.hi ? "rich" : rich <= spec.lo ? "cheap" : null;
+      if (!band) continue;
+      hits.push({
+        key: `${meta.ticker}|${mk}|${band}`,
+        subject: meta.ticker,
+        label: `${arrow(band === "cheap" ? "up" : "down")} ${mk} ${band} vs own history (rich ${fmt(rich, 0)})`,
+        direction: band === "cheap" ? 1 : -1,
+        detail: cell?.rr ? `now ${fmt(cell.rr.m0)} · z ${fmt(cell.rr.nowZ)} · ${fmt(cell.rr.toMedian, 0)}% move to median` : undefined,
+      });
+    }
+  }
+  return hits;
+};
+
 export const ADAPTERS: Record<string, Adapter> = {
+  "val-rerate": valRerate,
+  "heatmap-conviction": heatmapConviction,
+  "ranking": ranking,
   "sentiment-pairs": sentimentPairs,
   "auto-trendline": autoTrendline,
   "range-bands": rangeBands,
