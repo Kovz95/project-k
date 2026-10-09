@@ -44,6 +44,13 @@ jobs:
             curl -s --max-time 8 http://127.0.0.1:3000/api/yc/health || echo "(health endpoint unreachable)"; echo
             grep -i "\[yc\]" /root/.pm2/logs/reit-viz-out.log /root/.pm2/logs/reit-viz-error.log 2>/dev/null | tail -8 || true
 
+            echo; echo "════ scan prewarm (last 25) ════"
+            grep -h "\[prewarm\]" /root/.pm2/logs/reit-viz-out.log /root/.pm2/logs/reit-viz-error.log 2>/dev/null | tail -25 || true
+            echo; echo "════ data writes (last 15) ════"
+            grep -h -i "data written\|\[data-write\]\|\[price-extension\]\|\[upload\]" /root/.pm2/logs/reit-viz-out.log 2>/dev/null | tail -15 || true
+            echo; echo "════ screen alerts (last 40) ════"
+            grep -h "\[alerts\]" /root/.pm2/logs/reit-viz-out.log /root/.pm2/logs/reit-viz-error.log 2>/dev/null | tail -40 || true
+
             echo; echo "════ bundle self-test from the box (10x direct :3000) ════"
             ASSET=$(ls /opt/reit-viz/dist/public/assets/index-*.js | head -1 | xargs -n1 basename)
             echo "asset: $ASSET  real size: $(stat -c%s /opt/reit-viz/dist/public/assets/$ASSET)"
