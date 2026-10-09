@@ -17,6 +17,7 @@ import { getLatestMetricForAllTickers, formatMetricDisplay, metricDecimals } fro
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { SI_METRIC, SI_COLUMNS, siNum, fetchSiMetrics, fetchSiHistory, buildSiRows, type SIRow } from "@/lib/shortInterestEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { useAlertApply } from "@/lib/alerts";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Button } from "@/components/ui/button";
@@ -221,6 +222,7 @@ export default function ShortInterest() {
     if (typeof saved.basketId === "string") setSiBasketId(saved.basketId);
   }, [cf.setAll, setSiGeoNations, setSiGeoExchanges, setSiBasketId]);
   useWorkspaceTab("shortInterest", serializeShortInterest, restoreShortInterest);
+  useAlertApply("page:short-interest", restoreShortInterest);
 
   // Page-level filters (universe, basket, classification, geo) → baseRows;
   // column filters (table view only) on top → filteredRows (sorted).
@@ -415,6 +417,7 @@ export default function ShortInterest() {
               };
             }}
             getConfig={() => serializeShortInterest()}
+            presetKey="page:short-interest"
             testIdPrefix="si-alert"
           />
         </div>

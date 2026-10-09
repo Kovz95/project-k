@@ -47,6 +47,7 @@ import RatingsBacktestModal from "@/components/RatingsBacktestModal";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { RATINGS_METRICS, fetchRatingsRaw, fetchRatingsHistory, buildRatingsRows, ratingsFilterColumns, type RatingsRow } from "@/lib/ratingsEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { useAlertApply } from "@/lib/alerts";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
@@ -217,6 +218,7 @@ export default function Ratings() {
   }, [cf.setAll]);
 
   useWorkspaceTab("ratings", serializeRatings, restoreRatings);
+  useAlertApply("page:ratings", restoreRatings);
 
   const updateSort = (key: SortKey) => {
     if (key === sortKey) {
@@ -565,6 +567,7 @@ export default function Ratings() {
             };
           }}
           getConfig={() => serializeRatings()}
+          presetKey="page:ratings"
           testIdPrefix="ratings-alert"
         />
       </div>

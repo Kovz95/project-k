@@ -54,7 +54,7 @@ import {
   type FiringInfo, type FiringFilter, type ScreenSpec,
 } from "@/lib/oscillatorsEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import { alertRange } from "@/lib/alerts";
+import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { BasketTickerPill } from "@/components/BasketTickerPill";
 import { BasketPicker } from "@/components/BasketPicker";
@@ -1988,6 +1988,8 @@ export default function Oscillators() {
                       {screenLabel && lastScreen && (
                         <AlertMeButton
                           screenId="oscillators-signal"
+                          presetKey={alertPresetKey("osc")}
+                          getConfig={() => presetCaptureInputs()}
                           route="/oscillators"
                           defaultName={`Oscillators · ${lastScreen.label}`}
                           getSpec={() => {

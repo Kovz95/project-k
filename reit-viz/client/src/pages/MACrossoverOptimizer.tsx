@@ -13,7 +13,7 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 import { PresetBar } from "@/components/PresetBar";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import { alertRange } from "@/lib/alerts";
+import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import DateInput from "@/components/DateInput";
@@ -2560,6 +2560,8 @@ export default function MACrossoverOptimizer() {
                       </span>
                       <AlertMeButton
                         screenId="ma-cross-signal"
+                        presetKey={alertPresetKey("ma")}
+                        getConfig={() => capturePresetInputs()}
                         route="/ma-crossover"
                         defaultName={`MA Cross · ${screenCfg.label} [${screenCfg.side}]`}
                         getSpec={() => {

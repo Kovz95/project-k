@@ -76,7 +76,7 @@ import {
 import { createSweepPool } from "@/lib/sweepPool";
 import { evalMomScreenTicker, firingPass, type FiringMode, type ScreenCfg, type SeriesData, type MomScreenSettings } from "@/lib/momentumEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import { alertRange } from "@/lib/alerts";
+import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { fixedNoNegZero } from "@/lib/dataService";
@@ -1345,6 +1345,8 @@ export default function MomentumOptimizer() {
                   {!screening && screenMeta && (
                     <AlertMeButton
                       screenId="momentum-signal"
+                      presetKey={alertPresetKey("momentum")}
+                      getConfig={() => captureForPreset()}
                       route="/momentum"
                       defaultName={`Momentum · ${screenMeta.label}`}
                       getSpec={() => {

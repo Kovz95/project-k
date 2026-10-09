@@ -68,7 +68,7 @@ import {
 import { createSweepPool } from "@/lib/sweepPool";
 import { evalZScreenTicker, metricSign, DATE_PRESETS, DEFAULT_PRESET, createDateRangeFromPreset, createDefaultDateRange, firingPass, type FiringMode, type ScreenCfg, type ZScreenSettings } from "@/lib/zscoreEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import { alertRange } from "@/lib/alerts";
+import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { fixedNoNegZero } from "@/lib/dataService";
 
 // ── Constants ──
@@ -1222,6 +1222,8 @@ export default function ZScoreOptimizer() {
                   {!screening && screenMeta && (
                     <AlertMeButton
                       screenId="zscore-signal"
+                      presetKey={alertPresetKey("zscore")}
+                      getConfig={() => captureForPreset()}
                       route="/z-optimizer"
                       defaultName={`Z-Score · ${screenMeta.label}`}
                       getSpec={() => {

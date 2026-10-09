@@ -93,7 +93,7 @@ import { createSweepPool } from "@/lib/sweepPool";
 import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
 import { fetchTickerSeries, fetchPairSeries, loadSlowStochSeries, slowStochFiring, type SeriesData } from "@/lib/slowStochEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import { alertRange } from "@/lib/alerts";
+import { alertRange, alertPresetKey } from "@/lib/alerts";
 
 interface PriceContext {
   prices: number[];
@@ -1103,6 +1103,8 @@ export default function SlowStochOptimizer() {
                 {screenLabel && lastScreen && (
                   <AlertMeButton
                     screenId="slow-stoch-signal"
+                    presetKey={alertPresetKey("slowstoch")}
+                    getConfig={() => captureInputs()}
                     route="/slow-stoch-optimizer"
                     defaultName={`Slow Stoch · ${lastScreen.label}`}
                     getSpec={() => {

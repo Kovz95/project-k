@@ -67,7 +67,7 @@ import {
 import { createSweepPool } from "@/lib/sweepPool";
 import { evalComboScreenTicker, buildEvalIndicatorCache, loadTickerData, firingPass, type FiringMode, type ScreenCfg, type ComboScreenSettings } from "@/lib/comboEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import { alertRange } from "@/lib/alerts";
+import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { fixedNoNegZero } from "@/lib/dataService";
 
 // ─── Cast helpers ────────────────────────────────────────────────────────────
@@ -1782,6 +1782,8 @@ export default function ComboOptimizer() {
                   {!screening && screenMeta && (
                     <AlertMeButton
                       screenId="combo-signal"
+                      presetKey={alertPresetKey("combo")}
+                      getConfig={() => captureInputsForPreset()}
                       route="/combo-optimizer"
                       defaultName={`Combo · ${screenMeta.label}`}
                       getSpec={() => {

@@ -99,7 +99,7 @@ import { createSweepPool } from "@/lib/sweepPool";
 import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
 import { loadTvaWork, tvaScreenFiring, fetchYahooVolumesByDate } from "@/lib/tvaEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import { alertRange } from "@/lib/alerts";
+import { alertRange, alertPresetKey } from "@/lib/alerts";
 
 
 
@@ -1130,6 +1130,8 @@ export default function TVAOptimizer() {
                   {screenLabel && lastScreen && (
                     <AlertMeButton
                       screenId="tva-signal"
+                      presetKey={alertPresetKey("tva")}
+                      getConfig={() => captureForPreset()}
                       route="/tva-optimizer"
                       defaultName={`TVA · ${lastScreen.label}`}
                       getSpec={() => {

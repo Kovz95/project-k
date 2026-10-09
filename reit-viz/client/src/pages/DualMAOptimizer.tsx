@@ -22,6 +22,7 @@ import { useFrequency } from "@/lib/useFrequency";
 import { weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
 import { loadDualMaSeries, dualMaScreenRow } from "@/lib/dualMaEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { alertPresetKey } from "@/lib/alerts";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
@@ -1453,6 +1454,8 @@ export default function DualMAOptimizer() {
                   {!screening && screenCfg && (
                     <AlertMeButton
                       screenId="dual-ma-signal"
+                      presetKey={alertPresetKey("dualma")}
+                      getConfig={() => captureForPreset()}
                       route="/dual-ma-optimizer"
                       defaultName={`Dual MA · ${paramsLabel(screenCfg.params)}`}
                       getSpec={() => {

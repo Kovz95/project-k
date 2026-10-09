@@ -43,7 +43,7 @@ import {
 import { createSweepPool } from "@/lib/sweepPool";
 import { loadRocWork, rocScreenFiring, firingMatches, weekdaysSince, firingFromDates, downsampleWeeklyLocal, fetchTickerPriceData, MAX_HANDOFF_SIGNALS, type FiringInfo, type FiringFilter } from "@/lib/rocEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import { alertRange } from "@/lib/alerts";
+import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
@@ -2625,6 +2625,8 @@ export default function ROCOptimizer() {
                 {screenLabel && lastScreen && (
                   <AlertMeButton
                     screenId="roc-signal"
+                    presetKey={alertPresetKey("roc")}
+                    getConfig={() => captureInputsForPreset()}
                     route="/roc-optimizer"
                     defaultName={`ROC · ${lastScreen.label}`}
                     getSpec={() => {

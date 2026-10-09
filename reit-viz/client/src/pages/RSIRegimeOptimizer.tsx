@@ -53,7 +53,7 @@ import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import { alertRange } from "@/lib/alerts";
+import { alertRange, alertPresetKey } from "@/lib/alerts";
 import {
   e as evaluateSignals,
   E as EvaluatorResultPanel,
@@ -1737,6 +1737,8 @@ export default function RSIRegimeOptimizer() {
                       {screenLabel && lastScreen && (
                         <AlertMeButton
                           screenId="rsi-regime-signal"
+                          presetKey={alertPresetKey("rsi-regime")}
+                          getConfig={() => captureForPreset()}
                           route="/rsi-regime"
                           defaultName={`RSI Regime · ${lastScreen.label}`}
                           getSpec={() => {

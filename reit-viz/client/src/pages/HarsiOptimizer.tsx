@@ -41,7 +41,7 @@ import {
   loadHarsiTickerData, loadHarsiPairData, loadHarsiItemData, harsiScreenFiring, type HarsiScreenSpec,
 } from "@/lib/harsiEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import { alertRange } from "@/lib/alerts";
+import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
@@ -2456,6 +2456,8 @@ export default function HarsiOptimizer() {
                   {screenLabel && lastScreen && (
                     <AlertMeButton
                       screenId="harsi-signal"
+                      presetKey={alertPresetKey("harsi")}
+                      getConfig={() => captureInputs()}
                       route="/harsi-optimizer"
                       defaultName={`HARSI · ${lastScreen.label}`}
                       getSpec={() => {

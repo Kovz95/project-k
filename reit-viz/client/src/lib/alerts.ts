@@ -76,6 +76,9 @@ export function stashAlertApply(presetKey: string | null | undefined, config: un
   try { sessionStorage.setItem(APPLY_KEY, JSON.stringify({ presetKey, config, highlight, at: Date.now() } satisfies PendingApply)); } catch {}
 }
 
+/** presetKey of an optimizer page (PresetBar kind) — PresetBar applies it on open. */
+export const alertPresetKey = (kind: string) => `optimizer:${kind}`;
+
 /** Read-and-clear the pending config for `presetKey` (2-minute shelf life). */
 export function takeAlertApply(presetKey: string): PendingApply | null {
   try {
@@ -86,6 +89,30 @@ export function takeAlertApply(presetKey: string): PendingApply | null {
     sessionStorage.removeItem(APPLY_KEY);
     return Date.now() - p.at < 120_000 ? p : null;
   } catch { return null; }
+}
+
+/** Is a config pending for `presetKey` (without consuming it)? For pages that
+ *  must first switch to the tab whose panel applies it. */
+export function peekAlertApply(presetKey: string): boolean {
+  try {
+    const raw = sessionStorage.getItem(APPLY_KEY);
+    if (!raw) return false;
+    const p = JSON.parse(raw) as PendingApply;
+    return p.presetKey === presetKey && Date.now() - p.at < 120_000;
+  } catch { return false; }
+}
+
+/** For pages without PagePresets / PresetBar: when opened from an alert hit
+ *  stashed under `presetKey`, call `apply(config)` once after mount (after the
+ *  page's own restore). The alert must store the same presetKey. */
+export function useAlertApply(presetKey: string, apply: (config: any) => void): void {
+  useEffect(() => {
+    const pending = takeAlertApply(presetKey);
+    if (!pending) return;
+    const t = setTimeout(() => { try { apply(pending.config); } catch { /* page rejected it */ } }, 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetKey]);
 }
 
 // ── Date range an alert re-screens with ─────────────────────────────────────

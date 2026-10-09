@@ -3,7 +3,7 @@
 // client-side via dataService.getEventReturns (the server feed returned
 // eventCount 0 for every kind and carried no median).
 import { getClassTaxonomy } from "@/lib/classTaxonomy";
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAppContext } from "@/lib/appContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
@@ -43,6 +43,8 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { seasonalWindowPool, checkWindowRelevance, type SeasonalWindow, type SeasonalPatternRow } from "@/lib/seasonalWindows";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { useAlertApply, peekAlertApply } from "@/lib/alerts";
+const SEASONAL_ALERT_KEY = "page:seasonal-upcoming";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -326,6 +328,7 @@ function UpcomingWindowsPanel({ data, minDays, maxDays }: { data: SeasonalPatter
     if (s.colFilters !== undefined) cfUp.setAll(s.colFilters);
   }, [cfUp.setAll]);
   useWorkspaceTab("event-lab:perf:upcoming", serializeUpcoming, restoreUpcoming);
+  useAlertApply(SEASONAL_ALERT_KEY, restoreUpcoming);
 
   // Pre-column-filter pool (lookahead + direction + search applied).
   const baseWindows = useMemo(() => {
@@ -428,6 +431,8 @@ function UpcomingWindowsPanel({ data, minDays, maxDays }: { data: SeasonalPatter
                 summary: `Every night: check ${tickers.length} names and report ${dirFilter === "all" ? "" : `${dirFilter} `}seasonal windows that go live or start within ${lookaheadDays} days.`,
               };
             }}
+            presetKey={SEASONAL_ALERT_KEY}
+            getConfig={() => serializeUpcoming()}
             testIdPrefix="seasonal-alert"
           />
         </span>
@@ -683,7 +688,9 @@ export default function PerfFamily() {
   const { universeTickers } = useAppContext();
   const basketScope = useBasketScope("reit-viz:basket-scope:performance");
 
-  const [viewMode, setViewMode] = useState("periods");
+  // Opened from a Seasonality alert: land on the view whose panel applies it.
+  const openedFromAlertRef = useRef(peekAlertApply(SEASONAL_ALERT_KEY));
+  const [viewMode, setViewMode] = useState(() => (openedFromAlertRef.current ? "seasonal-patterns" : "periods"));
   const [filters, setFilters] = useState(getDefaultFilters);
   const [manualTickers, setManualTickers] = useState(new Set<string>());
   const [searchText, setSearchText] = useState("");
@@ -975,7 +982,7 @@ export default function PerfFamily() {
     if (!s) return;
     const { viewMode: vm, monthlyStat: ms, periodStat: ps, ...rest } = s;
     hydrateState(rest);
-    if (["periods", "seasonality", "monthly", "events", "seasonal-patterns"].includes(vm)) setViewMode(vm);
+    if (!openedFromAlertRef.current && ["periods", "seasonality", "monthly", "events", "seasonal-patterns"].includes(vm)) setViewMode(vm);
     if (ms === "avg" || ms === "win" || ms === "rel" || ms === "hit") setMonthlyStat(ms);
     if (ps === "end" || ps === "max" || ps === "min") setPeriodStat(ps);
     if (typeof s.searchText === "string") setSearchText(s.searchText);

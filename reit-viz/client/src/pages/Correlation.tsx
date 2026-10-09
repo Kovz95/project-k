@@ -32,6 +32,8 @@ import { useUniverseSignature } from "@/lib/universeSignature";
 import { runDriverScan, driverScanToCsv, SCAN_WINDOWS } from "@/lib/driverScan";
 import { runDislocationScan, dislocationScanToCsv } from "@/lib/correlationDislocationScan";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { useAlertApply, peekAlertApply } from "@/lib/alerts";
+const DISLOC_ALERT_KEY = "page:disloc";
 import type { DislocationScanResult, DislocationRow, IdioRow, ScanTF, ScanMode } from "@/lib/correlationDislocationScan";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 import GridLayoutPicker, { parseGrid } from "@/components/GridLayoutPicker";
@@ -1133,6 +1135,7 @@ function DislocationScanPanel({
     if (p.idioColFilters !== undefined) idioCf.setAll(p.idioColFilters);
     setPresetsOpen(false);
   }, [pairCf.setAll, idioCf.setAll]);
+  useAlertApply(DISLOC_ALERT_KEY, applyPreset);
   const deletePreset = useCallback((id: string) => {
     setPresets((prev) => {
       const next = prev.filter((x) => x.id !== id);
@@ -1516,6 +1519,8 @@ function DislocationScanPanel({
                 summary: `Every night: run the ${mode} dislocation scan on ${scopeTickers.length} tickers and report ${mode === "idio" ? "names" : "pairs"} that newly enter the top 50.`,
               };
             }}
+            presetKey={DISLOC_ALERT_KEY}
+            getConfig={() => ({ ...currentConfig(), colFilters: pairCf.filters, idioColFilters: idioCf.filters })}
             testIdPrefix="disloc-alert"
           />
 
@@ -3569,7 +3574,7 @@ export default function Correlation() {
   useEffect(() => {
     const check = () => {
       try {
-        if (sessionStorage.getItem(PENDING_DISLOC_PRESET_KEY)) setActiveTab("dislocations");
+        if (sessionStorage.getItem(PENDING_DISLOC_PRESET_KEY) || peekAlertApply(DISLOC_ALERT_KEY)) setActiveTab("dislocations");
       } catch {}
     };
     check();

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useOptimizerPresets } from "@/lib/optimizerPresets";
+import { takeAlertApply, alertPresetKey } from "@/lib/alerts";
 
 const EPHEMERAL_KEYS = new Set([
   "selectedTicker",
@@ -38,6 +39,17 @@ function PresetBar({ kind, captureInputs, applyInputs }: PresetBarProps) {
   const presetsHook = useOptimizerPresets(kind);
   const presets = presetsHook.presets ?? [];
   const { addPreset, updatePreset, deletePreset } = presetsHook;
+
+  // Opened from an alert hit (Alerts inbox): apply that alert's settings once,
+  // after the page's own restore has run (same contract as PagePresets; the
+  // alert stores presetKey `optimizer:<kind>`).
+  useEffect(() => {
+    const pending = takeAlertApply(alertPresetKey(kind));
+    if (!pending) return;
+    const t = setTimeout(() => { try { applyInputs(pending.config as Record<string, unknown>); } catch { /* page rejected it */ } }, 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind]);
 
   const [selectedId, setSelectedId] = useState("");
   const [savingNew, setSavingNew] = useState(false);

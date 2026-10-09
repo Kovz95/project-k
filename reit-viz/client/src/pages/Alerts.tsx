@@ -151,7 +151,7 @@ export default function Alerts() {
               <input type="number" min={0} max={60} className="h-6 w-12 px-1 bg-background border border-border rounded" defaultValue={a.cooldownDays}
                 onBlur={(e) => { const n = parseInt(e.target.value, 10); if (Number.isFinite(n) && n !== a.cooldownDays) void updateAlert(a.id, { cooldownDays: n }); }} />d
             </label>
-            <button className="text-muted-foreground hover:text-foreground" onClick={() => { stashAlertApply(a.presetKey, a.config); setLocation(a.route); }} title="Open the screen with these settings">open</button>
+            <button className="text-muted-foreground hover:text-foreground" onClick={() => { stashAlertApply(a.presetKey, a.config); setLocation(a.route); }} title="Open the screen with these settings" data-testid={`alert-open-${a.id}`}>open</button>
             <button className="text-muted-foreground hover:text-foreground disabled:opacity-40" disabled={!!run?.running} onClick={() => void runNow([a.id])} title="Run this alert now" data-testid={`alert-run-${a.id}`}><Play className="w-3 h-3" /></button>
             <button className="text-muted-foreground hover:text-destructive" onClick={() => { if (window.confirm(`Delete alert "${a.name}" and its history?`)) void deleteAlert(a.id); }} title="Delete" data-testid={`alert-delete-${a.id}`}><Trash2 className="w-3 h-3" /></button>
           </div>
