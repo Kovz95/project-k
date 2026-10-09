@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, HeartPulse, Loader2, RefreshCw } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
+import { useExcludedTickers } from "@/lib/excludedTickers";
 
 interface SeriesAudit {
   generatedAt: string;
@@ -66,7 +67,12 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
     ? Object.entries(audit.staleSeries).sort((a, b) => b[1].length - a[1].length)
     : [];
   const calendarDue = audit?.macroCalendar?.filter((c) => c.needsUpdate) ?? [];
-  const issues = audit ? audit.staleTickers.length + audit.derivedMissing.length + calendarDue.length : 0;
+  // Names you've excluded (delisted, merged…) are listed but aren't issues, and
+  // a calculated metric with no source row is information (Bloomberg simply
+  // doesn't carry it) — so the all-clear can show once the real issues are gone.
+  const excluded = useExcludedTickers("workbook");
+  const isExcluded = (t: string) => excluded.has(t.toUpperCase());
+  const issues = audit ? audit.staleTickers.filter((t) => !isExcluded(t.ticker)).length + calendarDue.length : 0;
 
   return (
     <div className="rounded-md border border-border" data-testid="series-health">
@@ -128,8 +134,8 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                   <div className="text-muted-foreground">None — every ticker is current.</div>
                 ) : (
                   audit.staleTickers.map((t) => (
-                    <div key={t.ticker} className="font-mono text-[11px]" data-testid={`series-health-ticker-${t.ticker}`}>
-                      {t.ticker} <span className="text-muted-foreground">ends {t.lastDate}</span>
+                    <div key={t.ticker} className={`font-mono text-[11px] ${isExcluded(t.ticker) ? "text-muted-foreground" : ""}`} data-testid={`series-health-ticker-${t.ticker}`}>
+                      {t.ticker} <span className="text-muted-foreground">ends {t.lastDate}{isExcluded(t.ticker) ? " · excluded" : ""}</span>
                     </div>
                   ))
                 )}
