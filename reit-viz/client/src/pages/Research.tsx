@@ -115,17 +115,20 @@ export interface ResearchProps {
   initialKeys?: string[];
   /** Preset the verb filter (e.g. /screeners → "screen", /optimizers → "optimize"). */
   initialVerb?: VerbFilter;
+  /** Preset the family filter (/research/<family>[/<verb>] — Phase 2 family links). */
+  initialFamily?: string;
   /** Page-root testid; alias routes pass their legacy id. */
   pageTestId?: string;
   params?: unknown;
 }
 
-export default function Research({ initialKeys, initialVerb, pageTestId }: ResearchProps = {}) {
+export default function Research({ initialKeys, initialVerb, initialFamily, pageTestId }: ResearchProps = {}) {
   const [, navigate] = useLocation();
   const [selected, setSelected] = useState<string[]>(() => (initialKeys ?? []).filter((k) => RESEARCH_BY_KEY.has(k)));
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [verb, setVerb] = useState<VerbFilter>(initialVerb ?? "all");
-  const [familyFilter, setFamilyFilter] = useState<string | "all">("all");
+  const routeFamily = initialFamily && RESEARCH_FAMILIES.some((f) => f.key === initialFamily) ? initialFamily : undefined;
+  const [familyFilter, setFamilyFilter] = useState<string | "all">(routeFamily ?? "all");
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const restoreScrollRef = useRef<number>(0);
   // Live scrollTop mirror: on a hash navigation React detaches `bodyRef` before
@@ -141,10 +144,11 @@ export default function Research({ initialKeys, initialVerb, pageTestId }: Resea
 
   // Alias-route stale-prop bug (4c0956f): navigating /screeners → /optimizers
   // re-renders this same instance, so re-apply the props when they change.
-  const lastInitialRef = useRef({ initialKeys, initialVerb });
-  if (initialKeys !== lastInitialRef.current.initialKeys || initialVerb !== lastInitialRef.current.initialVerb) {
-    lastInitialRef.current = { initialKeys, initialVerb };
+  const lastInitialRef = useRef({ initialKeys, initialVerb, routeFamily });
+  if (initialKeys !== lastInitialRef.current.initialKeys || initialVerb !== lastInitialRef.current.initialVerb || routeFamily !== lastInitialRef.current.routeFamily) {
+    lastInitialRef.current = { initialKeys, initialVerb, routeFamily };
     if (initialVerb != null && initialVerb !== verb) setVerb(initialVerb);
+    if (routeFamily != null && routeFamily !== familyFilter) setFamilyFilter(routeFamily);
     if (initialKeys?.length) {
       const add = initialKeys.filter((k) => RESEARCH_BY_KEY.has(k) && !selected.includes(k));
       if (add.length) setSelected((prev) => [...prev, ...add]);
@@ -184,7 +188,8 @@ export default function Research({ initialKeys, initialVerb, pageTestId }: Resea
     if (s.collapsed && typeof s.collapsed === "object" && !Array.isArray(s.collapsed)) setCollapsed(s.collapsed);
     // An alias route's preset verb (/screeners, /optimizers) wins over the snapshot.
     if (lastInitialRef.current.initialVerb == null && (s.verb === "all" || RESEARCH_VERBS.some((v) => v.key === s.verb))) setVerb(s.verb);
-    if (s.familyFilter === "all" || RESEARCH_FAMILIES.some((f) => f.key === s.familyFilter)) setFamilyFilter(s.familyFilter);
+    // …and so does a family route's family (/research/ma).
+    if (lastInitialRef.current.routeFamily == null && (s.familyFilter === "all" || RESEARCH_FAMILIES.some((f) => f.key === s.familyFilter))) setFamilyFilter(s.familyFilter);
   }, []);
   useWorkspaceTab("research", serializeResearchWs, restoreResearchWs);
 
@@ -321,9 +326,14 @@ export default function Research({ initialKeys, initialVerb, pageTestId }: Resea
               if (!entries.length) return null;
               return (
                 <div key={f.key} className="flex items-center gap-1 flex-wrap" data-testid={`research-group-${f.key}`}>
-                  <span className="text-[10px] font-semibold text-muted-foreground w-[150px] flex-shrink-0" title={f.blurb}>
+                  <a
+                    href={`${RESEARCH_ROUTE}/${f.key}${verb !== "all" ? `/${verb}` : ""}`}
+                    data-testid={`research-family-link-${f.key}`}
+                    className="text-[10px] font-semibold text-muted-foreground hover:text-foreground w-[150px] flex-shrink-0"
+                    title={`${f.blurb} — link to this family${verb !== "all" ? ` (${verb})` : ""}`}
+                  >
                     {f.label}
-                  </span>
+                  </a>
                   {entries.map((e) => {
                     const on = selected.includes(e.key);
                     return (
@@ -343,6 +353,17 @@ export default function Research({ initialKeys, initialVerb, pageTestId }: Resea
                       </button>
                     );
                   })}
+                  {familyFilter === f.key && entries.some((e) => !selected.includes(e.key)) && (
+                    <button
+                      type="button"
+                      data-testid={`research-open-family-${f.key}`}
+                      onClick={() => setSelected((prev) => [...prev, ...entries.map((e) => e.key).filter((k) => !prev.includes(k))])}
+                      title="Add every tool listed in this row (each mounts its full page)"
+                      className="text-[10px] px-2 py-0.5 rounded border border-dashed border-border text-muted-foreground hover:text-foreground"
+                    >
+                      open all {entries.filter((e) => !selected.includes(e.key)).length}
+                    </button>
+                  )}
                 </div>
               );
             })}

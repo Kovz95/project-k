@@ -13,7 +13,9 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 import { PresetBar } from "@/components/PresetBar";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import { alertRange, alertPresetKey } from "@/lib/alerts";
+import { alertRange, alertPresetKey, stashAlertApply, useAlertApply } from "@/lib/alerts";
+import { MACROSS_EVAL_HANDOFF, MASLOPE_DEEP_HANDOFF, slopeFreqOf, type MaCrossEvalHandoff, type MaSlopeDeepHandoff } from "@/lib/maHandoff";
+import { useLocation } from "wouter";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import DateInput from "@/components/DateInput";
@@ -29,7 +31,7 @@ import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { InputSeriesPicker } from "@/components/InputSeriesPicker";
 import { Button } from "@/components/ui/button";
 import { Download } from "@/lib/icons";
-import { LineChart as LineChartIcon, Filter } from "lucide-react";
+import { LineChart as LineChartIcon, Filter, ArrowRightLeft } from "lucide-react";
 import { sendConfigToCharts, toChartMaType, type HandoffIndicator, type HandoffFreq, type HandoffSeries } from "@/lib/chartIndicatorHandoff";
 import { MA_TYPES as CHART_MA_TYPES } from "@/lib/maEngine";
 import {
@@ -1554,6 +1556,45 @@ export default function MACrossoverOptimizer() {
   }, [screenCfg, results, firingFilter]);
   const shownScreenRows = useMemo(() => cfScreen.apply(screenRows), [cfScreen.apply, screenRows]);
 
+  // ── MA Slope Deep Dive <-> Evaluate (lib/maHandoff) ──
+  const [, setLocation] = useLocation();
+  const [autoEval, setAutoEval] = useState(false);
+  useAlertApply(MACROSS_EVAL_HANDOFF, (c: MaCrossEvalHandoff) => {
+    if (!c?.ticker || !c.maType || !(c.period > 0)) return;
+    setViewMode("evaluate");
+    setSignalType("slope_curvature");
+    setSignalFamily(c.family === "curvature" ? "curvature" : "slope");
+    setMaType(c.maType);
+    setEvalFastPeriod(c.period);
+    if (c.slopeLookback > 0) setSlopeLookback(c.slopeLookback);
+    setEvalSide(c.side === "short" ? "short" : "long");
+    if (c.freq) setFrequency(c.freq);
+    setInputSelection(defaultInputSelection);
+    const legs = c.ticker.split("/");
+    if (legs.length === 2 && legs[0] && legs[1]) { setMode("pair"); setPairTickerA(legs[0]); setPairTickerB(legs[1]); }
+    else { setMode("single"); setSelectedTicker(c.ticker); }
+    setAutoEval(true);
+  });
+  useEffect(() => {
+    if (!autoEval || evaluating) return;
+    setAutoEval(false);
+    void runEvaluate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoEval]);
+  const slopeTicker = mode === "single" ? selectedTicker : mode === "pair" && pairTickerA && pairTickerB ? `${pairTickerA}/${pairTickerB}` : "";
+  const slopeFreq = slopeFreqOf(frequency);
+  const slopeBlocker =
+    signalType !== "slope_curvature" && signalType !== "price_cross" ? "MA Slope deep-dives a single MA: pick Slope/Curvature or Price Cross"
+      : !slopeTicker ? "Pick a ticker or pair (MA Slope has no basket mode)"
+      : inputSelection.kind !== defaultInputSelection.kind || (inputSelection.series ?? "close") !== "close" ? "MA Slope works on the close price: switch the input series to Close"
+      : !slopeFreq ? "MA Slope has no on-daily frequencies: pick Daily, Weekly or Monthly"
+      : null;
+  const sendToMaSlope = () => {
+    if (slopeBlocker || !slopeFreq) return;
+    stashAlertApply(MASLOPE_DEEP_HANDOFF, { ticker: slopeTicker, maType: maType as any, period: evalFastPeriod, freq: slopeFreq } satisfies MaSlopeDeepHandoff);
+    setLocation("/ma-slope");
+  };
+
   const evalConfig = { signalType, maType, slowMaType: evalSlowMaType, fastPeriod: evalFastPeriod, slowPeriod: evalSlowPeriod, legA, legB };
   const evalPlotTicker = mode === "single" ? selectedTicker : mode === "basket" && basketMode === "stocks" ? basketTickers[0] ?? "" : "";
   const evalPlotKey = JSON.stringify([evalPlotTicker, evalConfig, handoffCtx, evalSide, setupLabel]);
@@ -1876,6 +1917,14 @@ export default function MACrossoverOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
                 <button data-testid="ma-eval-run" className="text-xs font-mono font-bold px-4 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50" onClick={runEvaluate} disabled={evaluating}>
                   {evaluating ? "Evaluating…" : "Evaluate"}
+                </button>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
+                <button data-testid="ma-send-maslope" className="text-[10px] font-mono px-2 py-1 rounded border border-border text-muted-foreground hover:text-foreground disabled:opacity-40 flex items-center gap-1"
+                  onClick={sendToMaSlope} disabled={!!slopeBlocker}
+                  title={slopeBlocker ?? `Open MA Slope's Deep Dive on ${slopeTicker} and select ${maType} ${evalFastPeriod}`}>
+                  <ArrowRightLeft className="w-3 h-3" /> Deep-dive in MA Slope
                 </button>
               </div>
               <div className="flex flex-col gap-0.5">

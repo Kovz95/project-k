@@ -17,7 +17,10 @@ import {
   ResponsiveContainer, LineChart, Line, BarChart, Bar,
   XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine,
 } from "recharts";
-import { Play, Loader2, LineChart as LineChartIcon, ChevronDown, ChevronRight, Flame, Search, Filter } from "lucide-react";
+import { Play, Loader2, LineChart as LineChartIcon, ChevronDown, ChevronRight, Flame, Search, Filter, ArrowRightLeft } from "lucide-react";
+import { stashAlertApply, useAlertApply } from "@/lib/alerts";
+import { MACROSS_EVAL_HANDOFF, MASLOPE_DEEP_HANDOFF, crossFreqOf, type MaCrossEvalHandoff, type MaSlopeDeepHandoff } from "@/lib/maHandoff";
+import { useLocation } from "wouter";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { BasketScopeSelect, useBasketScope } from "@/components/BasketScopeSelect";
@@ -727,10 +730,14 @@ export default function MaSlope() {
         return;
       }
       deepDataRef.current = data;
+      // A prefilled config (scan row / MA Cross handoff) is swept even when the
+      // grid doesn't contain it, for this run only.
+      const baseTypes = settings.ddTypes.length ? settings.ddTypes : [...MA_TYPES];
+      const basePeriods = settings.ddPeriods.length ? settings.ddPeriods : [...DEFAULT_PERIODS];
       const results = await runDeepDiveSweep({
         data,
-        types: settings.ddTypes.length ? settings.ddTypes : [...MA_TYPES],
-        periods: settings.ddPeriods.length ? settings.ddPeriods : [...DEFAULT_PERIODS],
+        types: prefill && !baseTypes.includes(prefill.maType) ? [...baseTypes, prefill.maType] : baseTypes,
+        periods: prefill && !basePeriods.includes(prefill.period) ? [...basePeriods, prefill.period].sort((a, b) => a - b) : basePeriods,
         baseParams: settings.det,
         primaryHorizonBars: primaryH,
         minEvents: settings.minEvents,
@@ -752,10 +759,36 @@ export default function MaSlope() {
     }
   };
 
+  // ── MA Cross Evaluate <-> Deep Dive (lib/maHandoff) ──
+  const [, setLocation] = useLocation();
+  const [autoRunPrefill, setAutoRunPrefill] = useState<{ maType: MaType; period: number } | null>(null);
+  useAlertApply(MASLOPE_DEEP_HANDOFF, (c: MaSlopeDeepHandoff) => {
+    if (!c?.ticker || !c.maType || !(c.period > 0)) return;
+    setTab("deep");
+    if (c.freq) set("freq", c.freq);
+    setDdTicker(c.ticker);
+    setAutoRunPrefill({ maType: c.maType, period: c.period });
+    setAutoRunSymbol(c.ticker);
+  });
+  const sendToMaCross = (r: any, side: string) => {
+    const f = crossFreqOf(freq);
+    if (!f || !r) return;
+    stashAlertApply(MACROSS_EVAL_HANDOFF, {
+      ticker: ddTicker.trim().toUpperCase(), maType: r.maType, period: r.period,
+      slopeLookback: r.params?.slopeLookback ?? 5,
+      family: side.startsWith("curv") ? "curvature" : "slope",
+      side: side === "down" || side === "curvDown" ? "short" : "long",
+      freq: f,
+    } satisfies MaCrossEvalHandoff);
+    setLocation("/ma-crossover");
+  };
+
   useEffect(() => {
     if (!autoRunSymbol || ddRunning) return;
     setAutoRunSymbol(null);
-    void runDeepDive(autoRunSymbol);
+    const prefill = autoRunPrefill;
+    setAutoRunPrefill(null);
+    void runDeepDive(autoRunSymbol, prefill ?? undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoRunSymbol]);
 
@@ -1527,6 +1560,13 @@ export default function MaSlope() {
                         title={!targets.length ? "No scan targets — pick a scope on the Universe Scan tab first" : SCREEN_TITLE}
                         onClick={() => screenDeepConfig(deepSelected)}>
                         <Filter className="w-3 h-3" /> Screen this config
+                      </button>
+                      <button type="button" className={miniBtnCls} data-testid="dd-send-macross"
+                        disabled={!crossFreqOf(freq) || evalPlotStale}
+                        title={!crossFreqOf(freq) ? "MA Cross has no hourly frequency" : evalPlotStale ? EVAL_STALE_TITLE
+                          : `Open MA Cross Evaluate with ${configLabel(deepSelected.params)}, slope lookback ${deepSelected.params.slopeLookback} (${ddSide === "down" || ddSide === "curvDown" ? "short" : "long"}): a plain slope flip, without this page's hysteresis gate`}
+                        onClick={() => sendToMaCross(deepSelected, ddSide)}>
+                        <ArrowRightLeft className="w-3 h-3" /> Evaluate in MA Cross
                       </button>
                     </div>
                     {deepSelected.holdout && (

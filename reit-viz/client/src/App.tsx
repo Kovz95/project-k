@@ -95,6 +95,7 @@ const Screener = lazy(() => import("@/pages/Screener"));
 const Research = lazy(() => import("@/pages/Research"));
 // Stable identity: Research re-applies initialKeys when the prop identity changes.
 const PD_SCREENER_KEYS = ["pd"];
+const researchVerbOf = (v?: string) => (v === "screen" || v === "optimize" || v === "evaluate" ? v : undefined);
 const GapFillScreener = lazy(() => import("@/pages/GapFillScreener"));
 const FibScreener = lazy(() => import("@/pages/FibScreener"));
 const LiquidityCapacity = lazy(() => import("@/pages/LiquidityCapacity"));
@@ -795,6 +796,10 @@ function AppShell() {
               <Route path="/sentiment">{() => <Sentiment />}</Route>
               <Route path="/short-interest">{() => <Sentiment initialFamily="si" />}</Route>
               <Route path="/research">{() => <Research />}</Route>
+              {/* Family links (Phase 2): /research/ma, /research/oscillators/optimize. Verb is a
+                  path segment, not ?verb= — the hash router keeps a query inside the path. */}
+              <Route path="/research/:family/:verb">{(p: any) => <Research initialFamily={p.family} initialVerb={researchVerbOf(p.verb)} />}</Route>
+              <Route path="/research/:family">{(p: any) => <Research initialFamily={p.family} />}</Route>
               <Route path="/screeners">{() => <Research initialVerb="screen" pageTestId="all-screeners-page" />}</Route>
               <Route path="/universal-screener" component={UniversalScreener} />
               <Route path="/ma-slope" component={MaSlope} />
