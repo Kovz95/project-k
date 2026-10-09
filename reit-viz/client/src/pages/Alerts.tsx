@@ -65,6 +65,12 @@ export default function Alerts() {
   const [run, setRun] = useState<AlertRunState | null>(null);
   const [hits, setHits] = useState<AlertInboxHit[]>([]);
   const [filter, setFilter] = useState<{ alertId: number | null; unread: boolean }>({ alertId: null, unread: false });
+  // Client-side narrowing of the loaded hits.
+  const [screenSel, setScreenSel] = useState<string>("all");
+  const [dirSel, setDirSel] = useState<"all" | "long" | "short">("all");
+  const [q, setQ] = useState("");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const GROUP_CAP = 25;
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
 
@@ -89,9 +95,17 @@ export default function Alerts() {
   }, [run?.running, load]);
 
   const byId = useMemo(() => new Map(alerts.map((a) => [a.id, a])), [alerts]);
+  const screensPresent = useMemo(() => [...new Set(hits.map((h) => h.screenId))].sort((a, b) => (SCREEN_LABEL[a] ?? a).localeCompare(SCREEN_LABEL[b] ?? b)), [hits]);
+  const shownHits = useMemo(() => {
+    const qq = q.trim().toUpperCase();
+    return hits.filter((h) =>
+      (screenSel === "all" || h.screenId === screenSel)
+      && (dirSel === "all" || (dirSel === "long" ? h.direction === 1 : h.direction === -1))
+      && (!qq || h.subject.toUpperCase().includes(qq)));
+  }, [hits, screenSel, dirSel, q]);
   const groups = useMemo(() => {
     const out: { day: string; alerts: { alertId: number; name: string; hits: AlertInboxHit[] }[] }[] = [];
-    for (const h of hits) {
+    for (const h of shownHits) {
       const day = dayOf(h.runAt);
       let g = out.find((x) => x.day === day);
       if (!g) out.push((g = { day, alerts: [] }));
@@ -100,7 +114,7 @@ export default function Alerts() {
       ag.hits.push(h);
     }
     return out;
-  }, [hits]);
+  }, [shownHits]);
   const unreadTotal = alerts.reduce((s, a) => s + a.unread, 0);
 
   const openHit = async (h: AlertInboxHit) => {
@@ -173,6 +187,17 @@ export default function Alerts() {
             </button>
           )}
           <label className="flex items-center gap-1 text-muted-foreground"><input type="checkbox" checked={filter.unread} onChange={(e) => setFilter((f) => ({ ...f, unread: e.target.checked }))} data-testid="alerts-unread-only" /> unread only</label>
+          <select className="h-6 px-1 bg-background border border-border rounded" value={screenSel} onChange={(e) => setScreenSel(e.target.value)} data-testid="alerts-filter-screen" title="Only hits from one kind of screen">
+            <option value="all">all screens</option>
+            {screensPresent.map((sid) => <option key={sid} value={sid}>{SCREEN_LABEL[sid] ?? sid}</option>)}
+          </select>
+          <select className="h-6 px-1 bg-background border border-border rounded" value={dirSel} onChange={(e) => setDirSel(e.target.value as any)} data-testid="alerts-filter-dir">
+            <option value="all">long + short</option>
+            <option value="long">long / bullish</option>
+            <option value="short">short / bearish</option>
+          </select>
+          <input className="h-6 w-28 px-1.5 bg-background border border-border rounded font-mono" placeholder="ticker…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="alerts-filter-q" />
+          {shownHits.length !== hits.length && <span className="text-muted-foreground">{shownHits.length} of {hits.length}</span>}
           <span className="text-muted-foreground">kept 90 days</span>
         </div>
         {loaded && hits.length === 0 && <div className="text-xs text-muted-foreground">Nothing yet{filter.unread ? " unread" : ""}.</div>}
@@ -184,7 +209,7 @@ export default function Alerts() {
                 <div className="px-3 py-1 text-[11px] font-medium border-b border-border/40 flex items-center gap-2">
                   {ag.name}<span className="text-muted-foreground font-normal">{ag.hits.length} new</span>
                 </div>
-                {ag.hits.map((h) => (
+                {(expanded.has(`${g.day}|${ag.alertId}`) ? ag.hits : ag.hits.slice(0, GROUP_CAP)).map((h) => (
                   <div key={h.id} className={`flex items-center gap-2 px-3 py-1 text-[11px] hover:bg-accent/40 cursor-pointer ${h.readAt ? "text-muted-foreground" : ""}`} onClick={() => void openHit(h)} data-testid={`alert-hit-${h.id}`} title="Open the screen with this alert's settings">
                     <span className={`w-1.5 h-1.5 rounded-full ${h.readAt ? "bg-transparent" : "bg-primary"}`} />
                     <span className={`font-mono w-24 truncate ${h.readAt ? "" : "font-semibold text-foreground"}`}>{h.subject}</span>
@@ -194,6 +219,12 @@ export default function Alerts() {
                     <button className="text-muted-foreground hover:text-foreground" onClick={(e) => { e.stopPropagation(); openChart(h.subject); }} title="Open the chart"><BarChart3 className="w-3 h-3" /></button>
                   </div>
                 ))}
+                {ag.hits.length > GROUP_CAP && !expanded.has(`${g.day}|${ag.alertId}`) && (
+                  <button className="w-full px-3 py-1 text-[10px] text-muted-foreground hover:text-foreground text-left" data-testid={`alerts-show-all-${ag.alertId}`}
+                    onClick={() => setExpanded((prev) => new Set(prev).add(`${g.day}|${ag.alertId}`))}>
+                    show all {ag.hits.length} …
+                  </button>
+                )}
               </div>
             ))}
           </div>
