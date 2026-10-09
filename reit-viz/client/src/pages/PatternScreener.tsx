@@ -45,6 +45,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useRunResultsState } from "@/lib/runResultsState";
 import { BacktestInUniversalButton } from "@/components/BacktestInUniversalButton";
 import { PATTERN_SIGNALS } from "@/lib/universalHandoff";
+import { pairKeyOf } from "@/lib/seedPane";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -471,7 +472,7 @@ export default function PatternScreener() {
         const key = sym.toUpperCase();
         const seeds = hit.geom.map((g) => ({
           kind: g.kind, date1: g.date1, price1: g.price1, date2: g.date2, price2: g.price2,
-          broken: !!g.dashed, futureBars: 1, metric: legs ? "ratio" : "close", hidden: false,
+          broken: !!g.dashed, futureBars: 1, metric: legs ? "ratio" : "close", pair: legs ? pairKeyOf(legs[0], legs[1]) : undefined, hidden: false,
           createdAt: Date.now(), source: `pattern-screener:${hit.type}`, label: hit.label,
         }));
         for (const store of ["reit-viz-trendline-seeds-v1", "reit-viz-trendline-persistent-v1"]) {

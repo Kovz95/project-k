@@ -254,7 +254,8 @@ async function expectPairsPage(a, b, label) {
   await settle(2500);
   const legs = await pairsLegs();
   const ok = !!legs && ((legs[0] === a && legs[1] === b) || (legs[0] === b && legs[1] === a));
-  check(ok, `${label} → /pairs shows the clicked pair`, `${legs ? legs.join('/') : 'none'} vs ${a}/${b}`);
+  if (!ok) await shot(`fail-${label.replace(/\W+/g, '_')}`);
+  check(ok, `${label} → /pairs shows the clicked pair`, `${legs ? legs.join('/') : 'none'} vs ${a}/${b} @ ${page.url().replace(/^.*#/, '#')}`);
 }
 await section('H-3a', async () => {
   await gotoRoute('/heatmap');
@@ -314,7 +315,16 @@ await section('H-3d', async () => {
   check(got, 'H-3d Levels pair mode produced level rows');
   if (!got) return;
   await click('sr-send-charts-0');
-  await expectPairsPage(A, B, 'H-3d Levels pair send');
+  // Since the research view (a648caf) a Levels pair row opens CHARTS on a
+  // temporary one-pane view of the A/B ratio with the level drawn — not /pairs.
+  await tryWait(async () => /#\/(\?|$)/.test(page.url().replace(/^[^#]*/, '')), 30000, 'charts route');
+  const banner = await tryWait(async () => {
+    const t = await page.evaluate(() => document.body.innerText);
+    const flat = t.replace(/\s+/g, ' ');
+    return flat.includes('Research view') && (flat.includes(`${A} / ${B} ratio`) || flat.includes(`${B} / ${A} ratio`));
+  }, 30000, 'research view banner');
+  if (!banner) await shot('fail-H-3d-banner');
+  check(banner, 'H-3d Levels pair send → Charts research view of the A/B ratio', page.url().replace(/^.*#/, '#'));
 });
 await section('H-3e', async () => {
   await gotoRoute('/pair-rank');

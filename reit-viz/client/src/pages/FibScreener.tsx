@@ -36,6 +36,7 @@ import ClassificationFilters, {
   deserializeClassFilters,
   type ClassFilters,
 } from "@/components/ClassificationFilters";
+import { pairKeyOf } from "@/lib/seedPane";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -320,6 +321,7 @@ export default function FibScreener() {
           touchCount: l.touchCount, bounceReverseRate: l.bounceReverseRate,
           holdRate: l.holdRate, compositeScore: l.compositeScore,
           futureBars: 60, createdAt: Date.now(),
+          metric: (row as any).pairB ? "ratio" : "close", pair: pairKeyOf((row as any).pairA, (row as any).pairB),
         })));
         store[anchor] = existing;
       }

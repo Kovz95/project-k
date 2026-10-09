@@ -61,6 +61,7 @@ import {
 import { PagePresets } from "@/components/PagePresets";
 import { BacktestInUniversalButton } from "@/components/BacktestInUniversalButton";
 import { LEVELS_SIGNALS } from "@/lib/universalHandoff";
+import { pairKeyOf } from "@/lib/seedPane";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -886,7 +887,7 @@ export default function LevelsAndTrendlines() {
     try {
       const isPair = !!(pairA && pairB);
       const primary = isPair && pairA ? pairA.toUpperCase() : ticker.toUpperCase();
-      const payload = levels.map((lvl) => ({ type: lvl.type, price: lvl.price, maType: lvl.maType ?? null, maPeriod: lvl.maPeriod ?? null, fibLevel: lvl.fibLevel ?? null, touchCount: lvl.touchCount, bounceReverseRate: lvl.bounceReverseRate, holdRate: lvl.holdRate, compositeScore: lvl.compositeScore, futureBars, createdAt: Date.now() }));
+      const payload = levels.map((lvl) => ({ type: lvl.type, price: lvl.price, maType: lvl.maType ?? null, maPeriod: lvl.maPeriod ?? null, fibLevel: lvl.fibLevel ?? null, touchCount: lvl.touchCount, bounceReverseRate: lvl.bounceReverseRate, holdRate: lvl.holdRate, compositeScore: lvl.compositeScore, futureBars, createdAt: Date.now(), metric: isPair ? "ratio" : "close", pair: pairKeyOf(pairA, pairB) }));
       for (const key of ["reit-viz-srlevel-seeds-v1", "reit-viz-srlevel-persistent-v1"]) {
         const raw = localStorage.getItem(key);
         let store: Record<string, any[]> = {};
@@ -926,7 +927,7 @@ export default function LevelsAndTrendlines() {
           }
         }
         if (!converted) console.warn(`[LevelsAndTrendlines] adj→raw conversion failed for ${primary} line (${line.date1} → ${line.date2}); sending adj-space coords.`);
-        return { kind: line.kind, date1: line.date1, price1, date2: line.date2, price2, slope, slopePctPerYear: line.slopePctPerYear, broken: !!line.broken, compositeScore: line.compositeScore, futureBars, createdAt: Date.now(), metric };
+        return { kind: line.kind, date1: line.date1, price1, date2: line.date2, price2, slope, slopePctPerYear: line.slopePctPerYear, broken: !!line.broken, compositeScore: line.compositeScore, futureBars, createdAt: Date.now(), pair: pairKeyOf(det.pairA, det.pairB), metric };
       });
       for (const key of ["reit-viz-trendline-seeds-v1", "reit-viz-trendline-persistent-v1"]) {
         const raw = localStorage.getItem(key);
@@ -962,7 +963,7 @@ export default function LevelsAndTrendlines() {
         if (!f) return null;
         const p1 = f(i1) * ratio(i1), p2 = f(i2) * ratio(i2);
         if (!Number.isFinite(p1) || !Number.isFinite(p2)) return null;
-        return { kind, date1: dates[i1], price1: p1, date2: dates[i2], price2: p2, slope: (p2 - p1) / (i2 - i1), slopePctPerYear: 0, broken: false, compositeScore: pattern.confidence ?? 0, futureBars, createdAt: Date.now(), metric: det.metric, label: pattern.label };
+        return { kind, date1: dates[i1], price1: p1, date2: dates[i2], price2: p2, slope: (p2 - p1) / (i2 - i1), slopePctPerYear: 0, broken: false, compositeScore: pattern.confidence ?? 0, futureBars, createdAt: Date.now(), pair: pairKeyOf(det.pairA, det.pairB), metric: det.metric, label: pattern.label };
       };
       const payload = [mk(upper, "resistance"), mk(lower, "support")].filter(Boolean);
       if (!payload.length) return;

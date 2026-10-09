@@ -81,6 +81,7 @@ import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
 import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, lastCross, trendlineValueAt } from "@/lib/keyTechnicals";
 import { getPatternSettings } from "@/lib/patternSettings";
 import ExportMenu from "@/components/ExportMenu";
+import { panePairOf, seedFitsPane } from "@/lib/seedPane";
 
 // ── Gradient color helper for color-by-variable ──
 // Maps normalised [0,1] → red→yellow→green hex
@@ -4751,9 +4752,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     // Only apply seeds whose metric matches a series shown in this pane.
     const matching: any[] = [];
     const waiting: any[] = [];
+    const panePair = panePairOf(paneSeries);
     for (const x of merged) {
-      const metric = String(x?.metric || "close");
-      if (paneMetrics.has(metric)) matching.push(x); else waiting.push(x);
+      if (seedFitsPane(x, paneMetrics, panePair)) matching.push(x); else waiting.push(x);
     }
     if (matching.length === 0) {
       if (waiting.length > 0) {
@@ -4944,6 +4945,17 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       if (!seen.has(s)) { seen.add(s); merged.push(x); }
     }
     if (merged.length === 0) return;
+    // Only the seeds for what this pane shows (lib/seedPane): a pair's levels
+    // are in ratio units and share the first leg's slot with that ticker's own
+    // price levels — without this they landed on each other's charts.
+    {
+      const metrics = new Set(paneSeries.map((s) => String(s?.metric ?? "")).filter(Boolean));
+      const panePair = panePairOf(paneSeries);
+      const fit = merged.filter((x) => seedFitsPane(x, metrics, panePair));
+      if (fit.length === 0) return;
+      merged.length = 0;
+      merged.push(...fit);
+    }
 
     // Build aligned time/value arrays for the close (or ratio) series.
     const seriesTimes: string[] = [];
@@ -5133,7 +5145,10 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     if (applied > 0) {
       try {
         if (visibleSeeds.length > 0) {
-          delete seedsStore[upper];
+          // Consume only what was applied; seeds for another pane stay queued.
+          const appliedSigs = new Set(merged.map(sig));
+          const remaining = seedList.filter((x: any) => !appliedSigs.has(sig(x)));
+          if (remaining.length === 0) delete seedsStore[upper]; else seedsStore[upper] = remaining;
           localStorage.setItem(SEEDS_KEY, JSON.stringify(seedsStore));
         }
         console.log(`[ChartPane] Applied ${applied} S/R level seed(s) for ${upper} (persistent retained).`);
