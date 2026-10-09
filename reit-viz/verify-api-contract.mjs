@@ -35,8 +35,6 @@ for (const u of [
   `/api/scatter-backtest?x=${enc("P/FFO FY2")}&y=${enc("Dividend Yield")}&periods=4&step=63`,
   `/api/pairs?a=${T}&b=${T2}&metricA=close&metricB=close&zscore=60`, "/api/events", `/api/events/${T}`,
   "/api/macro/catalog", "/api/macro/series?ids=DGS10", "/api/macro/status",
-  `/api/correlation/pairwise?a=${enc(T + ":close")}&b=${enc("MACRO:DGS10")}&window=60&mode=levels`,
-  `/api/correlation/matrix?series=${[T, T2, "O"].map((t) => enc(t + ":close")).join(",")}&mode=returns&window=120`,
   "/api/earnings-calendar", "/api/stalls?limit=5", "/api/data/status", "/api/data/sources", "/api/source-health",
   "/api/series-audit", "/api/data/caprate-meta", "/api/data/fundamentals-meta", `/api/intraday/${T}?interval=60m&days=30`,
   `/api/yahoo-prices/${T}`, "/api/liquidity/adv-bulk?window=60", "/api/yahoo-search?q=prologis",

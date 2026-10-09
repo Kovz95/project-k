@@ -8,7 +8,7 @@ import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { computeFibAnalysis, computeFibSwing, FIB_RETRACEMENTS, FIB_EXTENSIONS } from "@/lib/fibAnalysis";
 import { computeFractalTrendlines, resampleWeekly } from "@/lib/fractalTrendlines";
 import { computeAutoTrendlines, detectPatterns } from "@/lib/computeAutoTrendlines";
-import { d as detectTrendlines, D as DEFAULT_TRENDLINE_CONFIG } from "@/components/Trendlines";
+import { d as detectTrendlines, D as DEFAULT_TRENDLINE_CONFIG } from "@/lib/trendlines";
 import { computeTDSequential, computeTDST } from "@/lib/quantIndicators";
 import { computeMaByType, MA_TYPES } from "@/lib/maEngine";
 import { computeMA as sweepMA } from "@/lib/maSweep";
