@@ -38,6 +38,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { HORIZONS, ALL_CROSS_KINDS, median, atlScanItem, atlColumns, pct100, type CrossKind, type TickerMeta, type BacktestRow } from "@/lib/autoTrendlineEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
+import { PagePresets } from "@/components/PagePresets";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -538,6 +539,7 @@ export default function AutoTrendlineBacktest() {
                 {sweepMode ? ` × ${nValues.length} n` : ""})
               </Button>
             )}
+            <PagePresets storageKey="reit-viz:auto-trendline:presets" capture={serializeState} apply={hydrateState} testIdPrefix="atl-presets" />
             {!running && (
               <AlertMeButton
                 screenId="auto-trendline"

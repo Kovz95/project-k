@@ -58,6 +58,7 @@ import {
   LineSeries,
   LineStyle,
 } from "lightweight-charts";
+import { PagePresets } from "@/components/PagePresets";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -1158,6 +1159,7 @@ export default function LevelsAndTrendlines() {
 
           {/* Run / Stop */}
           <div className="ml-auto flex items-center gap-2">
+            <PagePresets storageKey="reit-viz:levels:presets" capture={serializeWorkspace} apply={restoreWorkspace} testIdPrefix="levels-presets" />
             <GridProminenceToggle />
             <AlertMeButton
               screenId="levels-breakouts"

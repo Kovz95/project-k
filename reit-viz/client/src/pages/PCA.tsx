@@ -53,6 +53,7 @@ import {
   type PcaStandardizeMode,
   type ResidualRow,
 } from "@/lib/pca";
+import { PagePresets } from "@/components/PagePresets";
 
 // ── Constants ──
 
@@ -931,6 +932,7 @@ export default function PCA() {
         >
           <HelpCircle className="w-3.5 h-3.5" />
         </button>
+        <PagePresets storageKey="reit-viz:pca:presets" capture={serializePca} apply={restorePca} testIdPrefix="pca-presets" />
         <div className="flex gap-px">
           {MODES.map((m) => (
             <button
