@@ -1,4 +1,5 @@
 import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
+import { useExcludedTickers } from "@/lib/excludedTickers";
 import React, { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -252,6 +253,8 @@ export default function Ratings() {
   const geo = useGeoFilter(rawData ?? [], "ratings-geo");
 
   // ── Build rows ──
+  // Hidden (excluded) names aren't peers in the "vs Sub" medians.
+  const excludedWorkbook = useExcludedTickers("workbook");
   const rows: RatingsRow[] = useMemo(() => {
     if (!rawData) return [];
     const activeSet = activeTickers ? new Set(activeTickers) : null;
@@ -260,8 +263,8 @@ export default function Ratings() {
       (t) => (!activeSet || activeSet.has(t.ticker)) && basketScope.inScope(t.ticker)
     );
     const classFiltered = geo.filterByGeo(applyClassFilters(universeFiltered, classFilters, search, manualTickers));
-    return buildRatingsRows(rawData, classFiltered, ratingsHistory);
-  }, [rawData, ratingsHistory, activeTickers, basketScope.members, classFilters, search, manualTickers, geo.filterByGeo]);
+    return buildRatingsRows(rawData, classFiltered, ratingsHistory, excludedWorkbook);
+  }, [rawData, ratingsHistory, excludedWorkbook, activeTickers, basketScope.members, classFilters, search, manualTickers, geo.filterByGeo]);
 
   // Column filters on top of the page-level filters (`rows` = baseRows).
   const filteredRows = useMemo(() => cf.apply(rows), [cf.apply, rows]);

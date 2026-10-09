@@ -1,6 +1,7 @@
 // Reconstructed from recovered-bundle/ShortInterest-CduJ1tqP.js on 2026-06-11
 
 import { useState, useMemo, useCallback } from "react";
+import { useExcludedTickers } from "@/lib/excludedTickers";
 import { useLocation } from "wouter";
 import { useUniverse } from "@/lib/universeContext";
 import SIBacktestModal from "@/components/SIBacktestModal";
@@ -193,7 +194,9 @@ export default function ShortInterest() {
     enabled: !!siTickers,
   });
 
-  const allRows: SIRow[] = useMemo(() => (siTickers && siMetrics ? buildSiRows(siTickers as any[], siMetrics, siHistory) : []), [siTickers, siMetrics, siHistory]);
+  // Hidden (excluded) names aren't peers in the "vs Sub" medians.
+  const excludedWorkbook = useExcludedTickers("workbook");
+  const allRows: SIRow[] = useMemo(() => (siTickers && siMetrics ? buildSiRows(siTickers as any[], siMetrics, siHistory, excludedWorkbook) : []), [siTickers, siMetrics, siHistory, excludedWorkbook]);
 
   const geo = useGeoFilter(allRows, "si-geo");
 

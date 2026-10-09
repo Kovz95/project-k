@@ -115,8 +115,9 @@ export async function fetchSiHistory(siTickers: any[], signal?: AbortSignal): Pr
   return result;
 }
 
-/** Table rows over the FULL roster (peer medians use every name). */
-export function buildSiRows(siTickers: any[], siMetrics: SiMetrics, siHistory?: SiHistory | null): SIRow[] {
+/** Table rows over the FULL roster (peer medians use every name except
+ *  `excluded` ones — hidden tickers aren't peers). */
+export function buildSiRows(siTickers: any[], siMetrics: SiMetrics, siHistory?: SiHistory | null, excluded?: Set<string>): SIRow[] {
   // Sub-industry SI values across the FULL roster (BICS subsector only repeats
   // the industry group) (so the peer-relative column
   // doesn't shift as filters change). Each row compares against the median
@@ -124,6 +125,7 @@ export function buildSiRows(siTickers: any[], siMetrics: SiMetrics, siHistory?: 
   // toward zero — same lesson as the premium/discount peer aggregate).
   const bySub = new Map<string, number[]>();
   for (const t of siTickers as any[]) {
+    if (excluded?.has(String(t.ticker).toUpperCase())) continue;
     const v = siMetrics.siPct[t.ticker];
     const sub = t.subindustry || t.subsector || "";
     if (!sub || v == null || !Number.isFinite(v)) continue;

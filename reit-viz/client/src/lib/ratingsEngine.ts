@@ -104,8 +104,9 @@ export async function fetchRatingsHistory(list: string[], signal?: AbortSignal):
   return out;
 }
 
-/** Table rows for `scoped` (peer medians over the FULL `rawData` roster). */
-export function buildRatingsRows(rawData: RatingsRaw, scoped: RatingsRaw, ratingsHistory?: RatingsHistory | null): RatingsRow[] {
+/** Table rows for `scoped` (peer medians over the FULL `rawData` roster,
+ *  minus `excluded` names — hidden tickers aren't peers). */
+export function buildRatingsRows(rawData: RatingsRaw, scoped: RatingsRaw, ratingsHistory?: RatingsHistory | null, excluded?: Set<string>): RatingsRow[] {
   const classFiltered = scoped;
 
   const buyPctOf = (t: (typeof rawData)[number]): number | null => {
@@ -119,6 +120,7 @@ export function buildRatingsRows(rawData: RatingsRaw, scoped: RatingsRaw, rating
   // each row compares against the median of its peers EXCLUDING itself.
   const bySub = new Map<string, number[]>();
   for (const t of rawData) {
+    if (excluded?.has(t.ticker.toUpperCase())) continue;
     const v = buyPctOf(t);
     const sub = t.subindustry || t.subsector || "";
     if (!sub || v == null) continue;

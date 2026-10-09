@@ -845,6 +845,12 @@ const gapFill: Adapter = async (spec) => {
   return hits;
 };
 
+/** The workbook exclusion list (upper-cased) — hidden names aren't peers. */
+async function excludedWorkbookSet(): Promise<Set<string>> {
+  const list = (await fetch("/api/excluded-tickers/workbook").then((r) => r.json()).catch(() => null))?.tickers ?? [];
+  return new Set(list.map((t: string) => String(t).toUpperCase()));
+}
+
 // ── Short Interest (/short-interest, table view) — lib/shortInterestEngine:
 // the page's rows over the full roster (peer medians), restricted to the
 // alert's names, through the saved column filters. Key = name.
@@ -853,7 +859,7 @@ const shortInterest: Adapter = async (spec) => {
   const roster = await ds.getTickers();
   const [metrics, history] = await Promise.all([eng.fetchSiMetrics(), eng.fetchSiHistory(roster as any[])]);
   const want = new Set(spec.tickers as string[]);
-  const rows = eng.buildSiRows(roster as any[], metrics, history).filter((r) => want.has(r.ticker));
+  const rows = eng.buildSiRows(roster as any[], metrics, history, await excludedWorkbookSet()).filter((r) => want.has(r.ticker));
   const passing = cfm.applyColumnFilterState(rows, eng.SI_COLUMNS, spec.colFilters);
   const desc = cfm.describeFilterState(eng.SI_COLUMNS, spec.colFilters).join(" · ");
   return passing.map((r) => ({
@@ -871,7 +877,7 @@ const ratings: Adapter = async (spec) => {
   const raw = await eng.fetchRatingsRaw();
   const history = await eng.fetchRatingsHistory(raw.map((t: any) => t.ticker));
   const want = new Set(spec.tickers as string[]);
-  const rows = eng.buildRatingsRows(raw, raw.filter((t: any) => want.has(t.ticker)), history);
+  const rows = eng.buildRatingsRows(raw, raw.filter((t: any) => want.has(t.ticker)), history, await excludedWorkbookSet());
   const cols = eng.ratingsFilterColumns(spec.groupBy ?? "none");
   const desc = cfm.describeFilterState(cols, spec.colFilters).join(" · ");
   return cfm.applyColumnFilterState(rows, cols, spec.colFilters).map((r) => ({
