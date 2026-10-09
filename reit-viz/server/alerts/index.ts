@@ -101,8 +101,8 @@ const WORKER_HEAP_MB = Number(process.env.ALERT_WORKER_HEAP_MB) || 2048;
 /** Past this heap (MB) after a job, the worker hands the rest to a fresh one. */
 const WORKER_RECYCLE_MB = Number(process.env.ALERT_WORKER_RECYCLE_MB) || 1536;
 
-interface RunState { running: boolean; startedAt: string | null; done: number; total: number; current: number | null; lastSummary: string | null; lastFinishedAt: string | null }
-const state: RunState = { running: false, startedAt: null, done: 0, total: 0, current: null, lastSummary: null, lastFinishedAt: null };
+interface RunState { running: boolean; startedAt: string | null; done: number; total: number; current: number | null; lastSummary: string | null; lastFinishedAt: string | null; nextScheduledAt: string | null }
+const state: RunState = { running: false, startedAt: null, done: 0, total: 0, current: null, lastSummary: null, lastFinishedAt: null, nextScheduledAt: null };
 let current: Promise<string> | null = null;
 
 /** Run the alerts in worker threads, calling onResult as EACH finishes (so a
@@ -272,14 +272,27 @@ const msUntil = (hourUtc: number, minute: number) => {
 export function registerAlertRoutes(app: Express, schedule: boolean): void {
   if (schedule) {
     // Nightly, after the 22:15 UTC price extension has added the day's bar…
-    const loop = () => setTimeout(async () => { await runAlerts(); loop(); }, msUntil(22, 45));
+    // Always re-arm, even if a run throws — otherwise one bad night ends the
+    // schedule until the next restart.
+    const loop = () => {
+      const [h, m] = (process.env.ALERTS_NIGHTLY_UTC || "22:45").split(":").map(Number);
+      const ms = msUntil(h, m);
+      state.nextScheduledAt = new Date(Date.now() + ms).toISOString();
+      console.log(`[alerts] nightly run scheduled for ${state.nextScheduledAt}`);
+      setTimeout(async () => {
+        console.log("[alerts] nightly run starting");
+        try { console.log(`[alerts] nightly: ${await runAlerts()}`); }
+        catch (e: any) { console.error(`[alerts] nightly run failed: ${e?.message ?? e}`); }
+        finally { loop(); }
+      }, ms);
+    };
     loop();
     // …and after a workbook upload (debounced; the extension re-applies first).
     let t: ReturnType<typeof setTimeout> | null = null;
     onDataWritten((label) => {
       if (label.startsWith("price-extension") || label.startsWith("migration")) return;
       if (t) clearTimeout(t);
-      t = setTimeout(() => { t = null; void runAlerts(); }, 5 * 60_000);
+      t = setTimeout(() => { t = null; Promise.resolve().then(() => runAlerts()).catch((e) => console.error(`[alerts] post-upload run failed: ${e?.message ?? e}`)); }, 5 * 60_000);
     });
   }
 

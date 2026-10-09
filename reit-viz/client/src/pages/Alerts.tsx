@@ -140,6 +140,11 @@ export default function Alerts() {
         ) : run?.lastSummary ? (
           <span className="text-[11px] text-muted-foreground" data-testid="alerts-last-run" title={run.lastFinishedAt ?? ""}>last run: {run.lastSummary}</span>
         ) : null}
+        {!run?.running && run?.nextScheduledAt && (
+          <span className="text-[11px] text-muted-foreground" data-testid="alerts-next-run" title={run.nextScheduledAt}>
+            next nightly run: {new Date(run.nextScheduledAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}
+          </span>
+        )}
         <Button size="sm" variant="outline" className="h-7 text-xs gap-1" disabled={!!run?.running || !alerts.some((a) => a.enabled)} onClick={() => void runNow()} data-testid="alerts-run-all">
           <Play className="w-3 h-3" /> Run all now
         </Button>

@@ -7,7 +7,7 @@ import { API_BASE } from "@/lib/queryClient";
 import type { AlertDefinition, AlertInboxHit } from "@shared/alerts";
 
 export type { AlertDefinition, AlertInboxHit };
-export interface AlertRunState { running: boolean; startedAt: string | null; done: number; total: number; lastSummary: string | null; lastFinishedAt: string | null }
+export interface AlertRunState { running: boolean; startedAt: string | null; done: number; total: number; lastSummary: string | null; lastFinishedAt: string | null; nextScheduledAt?: string | null }
 export type AlertWithUnread = AlertDefinition & { unread: number };
 
 export const ALERTS_CHANGED_EVENT = "reit-viz:alerts:changed";
