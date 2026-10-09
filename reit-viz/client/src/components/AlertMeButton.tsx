@@ -45,12 +45,12 @@ export function AlertMeButton({
       let config: unknown = null;
       try { config = getConfig?.() ?? null; } catch { /* reopen just shows the page */ }
       const a = await createAlert({ name: name.trim() || defaultName, screenId, route, presetKey: presetKey ?? null, config, spec: preview.spec, mode });
-      setMsg({ ok: true, text: "Alert saved — it runs every night after the close.", id: a.id });
+      setMsg({ ok: true, text: mode === "new" ? "Alert saved. Its first run (tonight, or Run now) records what matches today; after that you get only new hits." : "Alert saved — it runs every night after the close.", id: a.id });
     } catch (e: any) { setMsg({ ok: false, text: e?.message ?? String(e) }); }
     finally { setBusy(false); }
   };
   const runNow = async (id: number) => {
-    try { await runAlertsNow([id]); setMsg({ ok: true, text: "Running now — results land in the Alerts inbox in a minute.", id }); }
+    try { await runAlertsNow([id]); setMsg({ ok: true, text: mode === "new" ? "Running the baseline now — see its status in the Alerts inbox; new hits appear from the next run on." : "Running now — results land in the Alerts inbox in a minute.", id }); }
     catch (e: any) { setMsg({ ok: false, text: e?.message ?? String(e), id }); }
   };
 

@@ -40,7 +40,6 @@ import { useRunResultsState, slimOptimizerRows } from "@/lib/runResultsState";
 import { useBaskets } from "@/lib/useBaskets";
 import { buildBasketOhlc as buildBasketOhlcFn, getBasketOhlc as getBasketOhlcFn } from "@/lib/basketOhlc";
 const buildBasketOhlc = buildBasketOhlcFn as any;
-const getBasketOhlc = getBasketOhlcFn as any;
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
@@ -49,11 +48,11 @@ import { weeklyDownsample as resampleWeekly, weeklyDownsamplePrices, expandWeekl
 import { getDailyIndexFromWeekly as getDailyIndexFromWeeklyFn } from "@/lib/getDailyIndexFromWeekly";
 const getDailyIndexFromWeekly = getDailyIndexFromWeeklyFn as any;
 import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "@/lib/fetchWorkbookSeriesForTicker";
-const fetchWorkbookSeriesForTicker = fetchWorkbookSeriesForTickerFn as any;
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
+import { AlertMeButton } from "@/components/AlertMeButton";
 import {
   e as evaluateSignals,
   E as EvaluatorResultPanel,
@@ -71,35 +70,7 @@ import "@/lib/harsi";
 import "@/lib/tva";
 import { sendConfigToCharts, type HandoffIndicator } from "@/lib/chartIndicatorHandoff";
 
-// ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
-// "Screen" re-runs the sweep on the current Optimize scope in the config's
-// signal mode (the RSI kernel sweeps its fixed period/OS/OB grid and cannot
-// take a single config) and records, per ticker, when the EXACT config last
-// fired (cheap single-config RSI pass on the same series the kernel used) so
-// the table can be filtered to names firing now. In-memory only.
-type FiringInfo = {
-  barsAgo: number | null;
-  lastDate: string | null;
-  signals: { date: string; direction: "up" | "down" }[];
-};
 type FiringFilter = "all" | "today" | "recent";
-const MAX_HANDOFF_SIGNALS = 300;
-function buildFiringInfo(sigs: { index: number; direction: string }[], dates: string[]): FiringInfo {
-  const sorted = [...sigs].filter((s) => s.index >= 0 && s.index < dates.length).sort((a, b) => a.index - b.index);
-  const last = sorted[sorted.length - 1];
-  const dir = (d: string): "up" | "down" => (d === "buy" || d === "long" || d === "up" ? "up" : "down");
-  return {
-    barsAgo: last ? dates.length - 1 - last.index : null,
-    lastDate: last ? dates[last.index] ?? null : null,
-    signals: sorted.slice(-MAX_HANDOFF_SIGNALS).map((s) => ({ date: dates[s.index], direction: dir(s.direction) })).filter((s) => !!s.date),
-  };
-}
-function firingMatches(info: FiringInfo | undefined, arrowToday: boolean, filter: FiringFilter, bars: number): boolean {
-  if (filter === "all") return true;
-  if (!info) return arrowToday; // no Screen data for this row → fall back to the Current Signal column
-  if (info.barsAgo === null) return false;
-  return filter === "today" ? info.barsAgo === 0 : info.barsAgo <= Math.max(0, bars);
-}
 function handoffFreq(f: string): "weekly" | "monthly" | undefined {
   return f.startsWith("weekly") ? "weekly" : f.startsWith("monthly") ? "monthly" : undefined;
 }
@@ -109,35 +80,6 @@ const SCREEN_TITLE = "Screen the universe for names firing this config now";
 // Plot opens the Charts research view: a single ticker's price or a pair's
 // A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
 const canPlotTicker = (t: string) => !!t && !/BASKET:/i.test(t);
-const RSI_TRANSITIONS = ["enter_oversold", "exit_oversold", "enter_overbought", "exit_overbought"];
-
-/** Signal indices of ONE RSI config/category on an RSI series (mirrors handleEvaluate's detection). */
-function detectRsiCategorySignals(rsiValues: (number | null)[], category: string, os: number, ob: number, startIdx: number): { index: number; direction: string }[] {
-  const out: { index: number; direction: string }[] = [];
-  const direction = RSI_CATEGORIES[category as keyof typeof RSI_CATEGORIES]?.direction ?? "buy";
-  if (RSI_TRANSITIONS.includes(category)) {
-    for (let d = startIdx + 1; d < rsiValues.length; d++) {
-      const cur = rsiValues[d], prev = rsiValues[d - 1];
-      if (cur === null || prev === null) continue;
-      const fired =
-        (category === "enter_oversold" && cur <= os && prev > os) ||
-        (category === "exit_oversold" && cur > os && prev <= os) ||
-        (category === "enter_overbought" && cur >= ob && prev < ob) ||
-        (category === "exit_overbought" && cur < ob && prev >= ob);
-      if (fired) out.push({ index: d, direction });
-    }
-  } else {
-    let prevZone: string | null = null;
-    for (let d = startIdx; d < rsiValues.length; d++) {
-      const v = rsiValues[d];
-      if (v === null) continue;
-      const zone = classifyRSIZone(v, os, ob);
-      if (prevZone !== null && zone !== prevZone && zone === category) out.push({ index: d, direction });
-      prevZone = zone;
-    }
-  }
-  return out;
-}
 // Sweep kernel now lives in lib/rsiRegimeSweep.ts, shared with
 // workers/rsiRegimeSweep.worker.ts.
 import {
@@ -154,6 +96,7 @@ import {
   type RsiSweepResult,
 } from "@/lib/rsiRegimeSweep";
 import { createSweepPool } from "@/lib/sweepPool";
+import { runRsiRegimeItem, buildFiringInfo, firingMatches, detectRsiCategorySignals, RSI_TRANSITIONS, getBasketOhlc, fetchWorkbookSeriesForTicker, type FiringInfo } from "@/lib/rsiRegimeEngine";
 
 
 
@@ -269,6 +212,8 @@ export default function RSIRegimeOptimizer() {
   const [minHold, setMinHold] = useState(0);
   // Screen-this-config: pending spec + per-ticker firing info (in-memory).
   const screenRef = useRef<{ period: number; os: number; ob: number; category: string; label: string } | null>(null);
+  // The screen spec of the latest run (screenRef is consumed at run start) — what "Alert me" stores.
+  const [lastScreen, setLastScreen] = useState<{ period: number; os: number; ob: number; category: string; label: string } | null>(null);
   const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
   const [screenLabel, setScreenLabel] = useState<string | null>(null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
@@ -315,34 +260,14 @@ export default function RSIRegimeOptimizer() {
     }
   }, [filteredByUniverse, selectedTicker, allTickers]);
 
-  const handleRunOptimizer = useCallback(async () => {
-    // Screen-this-config: a pending spec forces THIS run's signal mode to the
-    // config's category family and records per-ticker firing info; a normal
-    // run clears it.
-    const screen = screenRef.current;
-    screenRef.current = null;
-    setScreenFiring(new Map());
-    setScreenLabel(screen?.label ?? null);
-    const firingMap = new Map<string, FiringInfo>();
-    const runSignalMode = screen ? (RSI_TRANSITIONS.includes(screen.category) ? "transition" : "zone") : signalMode;
-    setRunning(true);
-    setResults([]);
-    cancelRef.current = false;
-
-    const dates = await getDates();
+  // The run's name list (also what a nightly alert stores). Empty = nothing to run.
+  const buildRunList = (): { tickers: any[]; combinedBasket: any } => {
     let tickers: any[];
-
     if (runMode === "pair") {
-      if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) {
-        setRunning(false);
-        return;
-      }
+      if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) return { tickers: [], combinedBasket: null };
       tickers = [{ ticker: `${pairTickerA}/${pairTickerB}`, name: `${pairTickerA}/${pairTickerB}` }];
     } else if (runMode === "pairCombo") {
-      if (pairComboPicker.pairs.length === 0) {
-        setRunning(false);
-        return;
-      }
+      if (pairComboPicker.pairs.length === 0) return { tickers: [], combinedBasket: null };
       tickers = pairComboPicker.pairs.map((p: any) => ({
         ticker: p.label,
         name: p.label,
@@ -353,10 +278,7 @@ export default function RSIRegimeOptimizer() {
       tickers = filteredByUniverse.filter((t) => t.ticker === selectedTicker);
     } else if (runMode === "basket") {
       if (basketMode === "combined") {
-        if (basketTickers.length === 0) {
-          setRunning(false);
-          return;
-        }
+        if (basketTickers.length === 0) return { tickers: [], combinedBasket: null };
         const basket = buildBasketOhlc(basketTickers, baskets);
         tickers = [{ ticker: `BASKET:${(basket as any).name}`, name: `BASKET:${(basket as any).name}` }];
       } else {
@@ -371,6 +293,30 @@ export default function RSIRegimeOptimizer() {
     } else {
       tickers = universeTicks;
     }
+    const combinedBasket =
+      runMode === "basket" && basketMode === "combined"
+        ? buildBasketOhlc(basketTickers, baskets)
+        : null;
+    return { tickers, combinedBasket };
+  };
+
+  const handleRunOptimizer = useCallback(async () => {
+    // Screen-this-config: a pending spec forces THIS run's signal mode to the
+    // config's category family and records per-ticker firing info; a normal
+    // run clears it.
+    const screen = screenRef.current;
+    screenRef.current = null;
+    setLastScreen(screen);
+    setScreenFiring(new Map());
+    setScreenLabel(screen?.label ?? null);
+    const firingMap = new Map<string, FiringInfo>();
+    const runSignalMode = screen ? (RSI_TRANSITIONS.includes(screen.category) ? "transition" : "zone") : signalMode;
+    setRunning(true);
+    setResults([]);
+    cancelRef.current = false;
+
+    const dates = await getDates();
+    const { tickers, combinedBasket } = buildRunList();
 
     if (tickers.length === 0) {
       setRunning(false);
@@ -378,10 +324,6 @@ export default function RSIRegimeOptimizer() {
     }
 
     setProgress({ current: 0, total: tickers.length });
-    const combinedBasket =
-      runMode === "basket" && basketMode === "combined"
-        ? buildBasketOhlc(basketTickers, baskets)
-        : null;
 
     // Sweeps run in Web Workers (HARSI/Oscillators pattern); slots keep the
     // results table in input order regardless of completion order.
@@ -394,168 +336,11 @@ export default function RSIRegimeOptimizer() {
     const runItem = async (i: number) => {
       const ticker = tickers[i];
       try {
-        let globalIndices: number[], prices: number[];
-
-        if (runMode === "pair" || runMode === "pairCombo") {
-          const legA = runMode === "pairCombo" ? ticker.pairA : pairTickerA;
-          const legB = runMode === "pairCombo" ? ticker.pairB : pairTickerB;
-          const ratio = await getYahooPairsRatio(legA, legB, dates);
-          if (!ratio || ratio.indices.length < 252) return;
-          const filteredIdx: number[] = [];
-          const filteredPrices: number[] = [];
-          for (let k = 0; k < ratio.indices.length; k++) {
-            const d = dates[ratio.indices[k]] || "";
-            if (d >= dateRange.start && d <= dateRange.end) {
-              filteredIdx.push(ratio.indices[k]);
-              filteredPrices.push(ratio.prices[k]);
-            }
-          }
-          if (filteredIdx.length < 252) return;
-          globalIndices = filteredIdx;
-          prices = filteredPrices;
-        } else if (combinedBasket) {
-          const bar = await getBasketOhlc(combinedBasket, dateRange);
-          if (!bar || (bar as any).closes.length < 252) return;
-          const dateMap = new Map<string, number>();
-          for (let x = 0; x < dates.length; x++) dateMap.set(dates[x], x);
-          globalIndices = [];
-          prices = [];
-          for (let x = 0; x < (bar as any).priceDates.length; x++) {
-            const idx = dateMap.get((bar as any).priceDates[x]) ?? -1;
-            if (idx >= 0) {
-              globalIndices.push(idx);
-              prices.push((bar as any).closes[x]);
-            }
-          }
-          if (globalIndices.length < 252) return;
-        } else {
-          globalIndices = [];
-          prices = [];
-          const dateMap = new Map<string, number>();
-          for (let m = 0; m < dates.length; m++) dateMap.set(dates[m], m);
-
-          if (inputSelection.kind === "workbook") {
-            const series = await fetchWorkbookSeriesForTicker(ticker.ticker, inputSelection, {
-              dateRange,
-            });
-            if (!series || (series as any).closes.length < 252) return;
-            for (let x = 0; x < (series as any).closes.length; x++) {
-              const idx = dateMap.get((series as any).priceDates[x] ?? "");
-              if (idx != null && idx >= 0) {
-                globalIndices.push(idx);
-                prices.push((series as any).closes[x]);
-              }
-            }
-          } else {
-            const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker.ticker), priceVariantOf(inputSelection));
-            if (!raw || (raw as any).adjCloses.length < 252) return;
-            const filtered = (filterByDateRange as any)(raw, dateRange);
-            if (!filtered || filtered.adjCloses.length < 252) return;
-            const filteredDates = filtered.dates.slice(0, filtered.adjCloses.length);
-            for (let j = 0; j < filtered.adjCloses.length; j++) {
-              const idx = dateMap.get(filteredDates[j]);
-              if (idx != null && idx >= 0) {
-                globalIndices.push(idx);
-                prices.push(filtered.adjCloses[j]);
-              }
-            }
-          }
-          if (globalIndices.length < 252) return;
-        }
-
-        const tickerDates = globalIndices.map((idx) => dates[idx] || "");
-        const freqForCalc =
-          runMode === "pair" || runMode === "pairCombo" ? "daily" : (frequency as string);
-        const freqForResample =
-          runMode === "pair" || runMode === "pairCombo" ? "daily" : resampleMode;
-        const weekly = (resampleWeekly as any)(
-          { dates: tickerDates, closes: prices, adjCloses: prices },
-          freqForResample
-        ) as any;
-        const rawPrices = prices;
-        let weeklyExpanded: (number | null)[] | null = null;
-        let computePrices: number[];
-        if (freqForCalc.endsWith("_on_daily")) {
-          // weeklyDownsamplePrices, NOT the OHLCV downsampler: this needs the
-          // { prices, weekIndex } shape (the old call produced garbage and W/D
-          // silently yielded zero signals).
-          weeklyExpanded = weeklyDownsamplePrices(prices, tickerDates, freqForCalc === "monthly_on_daily" ? "monthly" : undefined) as any;
-          computePrices = prices;
-        } else {
-          computePrices = (weekly as any).closes as number[];
-        }
-        const minLen = freqForResample === "weekly" ? 52 : freqForResample === "monthly" ? 24 : 252;
-        if (
-          (freqForCalc.endsWith("_on_daily") ? prices.length : computePrices.length) < minLen
-        )
-          return;
-
-        const payload: RsiSweepPayload = {
-          prices, computePrices, weeklyExpanded, weekly,
-          freqForCalc, freqForResample: freqForResample as string,
-          signalMode: runSignalMode, returnMode, bandMin, bandMax, targetReturn,
-        };
-        const sweep = await sweepPool.run<RsiSweepResult>(
-          { type: "run", payload },
-          () => runRsiRegimeSweep(payload),
-        );
-        if (!sweep) return;
-        const { configs, bestConfig, currentSignal } = sweep;
-        if (screen) {
-          // Exact-config RSI pass on the same series the kernel used → last-fired bar + dated entries.
-          let rsiValues: (number | null)[];
-          let barDates: string[];
-          if (freqForCalc.endsWith("_on_daily") && weeklyExpanded) {
-            const wRsi = computeRSI((weeklyExpanded as any).prices, screen.period);
-            rsiValues = (expandWeeklyToDaily(
-              wRsi.map((v: number | null) => (v === null ? NaN : v)),
-              (weeklyExpanded as any).weekIndex,
-              prices.length,
-            ) as number[]).map((v) => (Number.isNaN(v) ? null : v));
-            barDates = tickerDates;
-          } else {
-            rsiValues = computeRSI(computePrices, screen.period);
-            barDates = freqForResample === "daily" ? tickerDates : ((weekly as any).dates as string[]) ?? tickerDates;
-          }
-          const sigs = detectRsiCategorySignals(rsiValues, screen.category, screen.os, screen.ob, screen.period + 126);
-          firingMap.set(ticker.ticker, buildFiringInfo(sigs, barDates));
-        }
-
-        const priceContext = {
-          prices: rawPrices,
-          highs: rawPrices.slice(),
-          lows: rawPrices.slice(),
-          volumes: null,
-          dates: globalIndices.map((idx) => dates[idx] || ""),
-          globalIndices: globalIndices.slice(),
-          benchmarkPrices: null,
-          mode: runMode === "pair" || runMode === "pairCombo" ? "pair" : "single",
-          pairLegA:
-            runMode === "pairCombo"
-              ? ticker.pairA
-              : runMode === "pair"
-              ? pairTickerA
-              : undefined,
-          pairLegB:
-            runMode === "pairCombo"
-              ? ticker.pairB
-              : runMode === "pair"
-              ? pairTickerB
-              : undefined,
-        };
-
-        slots[i] = {
-          ticker: ticker.ticker,
-          name: ticker.name,
-          configs,
-          bestCategory:
-            RSI_CATEGORIES[bestConfig.bestCategory as keyof typeof RSI_CATEGORIES]?.label ??
-            bestConfig.bestCategory,
-          bestScore: bestConfig.bestScore,
-          currentSignal,
-          currentRSI: sweep.currentRSI,
-          priceContext,
-        };
+        const r = await runRsiRegimeItem(ticker, {
+          runMode, pairTickerA, pairTickerB, dateRange, inputSelection, frequency: frequency as string, resampleMode, returnMode, bandMin, bandMax, targetReturn, runSignalMode,
+        }, screen, { dates, combinedBasket, sweep: (payload) => sweepPool.run<RsiSweepResult>({ type: "run", payload }, () => runRsiRegimeSweep(payload)) });
+        if (r?.firing) firingMap.set(ticker.ticker, r.firing);
+        if (r?.slot) slots[i] = r.slot;
       } catch {} finally {
         completed++;
         setProgress({ current: completed, total: tickers.length });
@@ -1947,6 +1732,30 @@ export default function RSIRegimeOptimizer() {
                         <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
                           Screen: {screenLabel}
                         </span>
+                      )}
+                      {screenLabel && lastScreen && (
+                        <AlertMeButton
+                          screenId="rsi-regime-signal"
+                          route="/rsi-regime"
+                          defaultName={`RSI Regime · ${lastScreen.label}`}
+                          getSpec={() => {
+                            const { tickers, combinedBasket } = buildRunList();
+                            if (!tickers.length) return { error: "Nothing in scope to screen." };
+                            return {
+                              spec: {
+                                tickers, combinedBasket, datePreset,
+                                settings: {
+                                  runMode, pairTickerA, pairTickerB, dateRange, inputSelection, frequency, resampleMode, returnMode, bandMin, bandMax, targetReturn,
+                                  runSignalMode: RSI_TRANSITIONS.includes(lastScreen.category) ? "transition" : "zone",
+                                },
+                                screen: lastScreen,
+                                firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
+                              },
+                              summary: `Every night: check ${tickers.length} name${tickers.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
+                            };
+                          }}
+                          testIdPrefix="rsi-screen-alert"
+                        />
                       )}
                     </div>
                     {["score", "rsi", "signal", "ticker"].map((s) => (

@@ -6,6 +6,7 @@
 // `cooldownDays` (screen_alert_seen keeps the last time each key appeared), so a
 // signal that flickers in and out doesn't re-alert daily. Mode "every" posts
 // every hit of every run. New hits land in screen_alert_hits — the inbox.
+// An alert's first run is a silent baseline (see storeResult).
 import path from "path";
 import fs from "fs";
 import { Worker } from "worker_threads";
@@ -132,7 +133,12 @@ function storeResult(a: AlertDefinition, r: JobResult, ranAt: string, dd: string
     const hits = [...new Map((r.hits ?? []).map((h) => [h.key, h])).values()];
     const cutoff = new Date(Date.parse(ranAt) - a.cooldownDays * 86_400_000).toISOString();
     const seen = sqlite.prepare("SELECT last_seen_at FROM screen_alert_seen WHERE alert_id = ? AND key = ?");
-    const fresh = hits.filter((h) => {
+    // First successful run of a "new"-mode alert is a silent baseline: it
+    // records what already matches and posts nothing — only later changes
+    // reach the inbox (a fresh alert would otherwise dump every current hit).
+    const baseline = a.mode === "new"
+      && !sqlite.prepare("SELECT 1 FROM screen_alert_runs WHERE alert_id = ? AND error IS NULL LIMIT 1").get(a.id);
+    const fresh = baseline ? [] : hits.filter((h) => {
       if (a.mode === "every") return true;
       const s = seen.get(a.id, h.key) as { last_seen_at: string } | undefined;
       return !s || s.last_seen_at < cutoff;
@@ -143,7 +149,8 @@ function storeResult(a: AlertDefinition, r: JobResult, ranAt: string, dd: string
     for (const h of fresh) ins.run(a.id, run.lastInsertRowid, h.key, h.subject, h.label, h.direction ?? null, h.date ?? null, h.detail ?? null, ranAt);
     const up = sqlite.prepare("INSERT INTO screen_alert_seen (alert_id, key, last_seen_at) VALUES (?,?,?) ON CONFLICT(alert_id, key) DO UPDATE SET last_seen_at = excluded.last_seen_at");
     for (const h of hits) up.run(a.id, h.key, ranAt);
-    sqlite.prepare("UPDATE screen_alerts SET last_run_at = ?, last_status = ?, last_hit_count = ? WHERE id = ?").run(ranAt, `ok · ${hits.length} hits, ${fresh.length} new`, hits.length, a.id);
+    const status = baseline ? `ok · baseline: ${hits.length} current hit${hits.length === 1 ? "" : "s"} recorded — only new ones from now on` : `ok · ${hits.length} hits, ${fresh.length} new`;
+    sqlite.prepare("UPDATE screen_alerts SET last_run_at = ?, last_status = ?, last_hit_count = ? WHERE id = ?").run(ranAt, status, hits.length, a.id);
     return fresh.length;
   })();
 }

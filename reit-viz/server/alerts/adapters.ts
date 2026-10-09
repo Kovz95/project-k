@@ -245,7 +245,70 @@ const levelsBreakouts: Adapter = async (spec) => {
   return hits;
 };
 
+// ── MA Crossover optimizer "Screen this config" (/ma-crossover) —
+// lib/maCrossEngine runMaCrossItem (the page's own per-name run) + runMaSweep,
+// then the pinned config's current signal, read exactly as the screen panel
+// reads it (direction + "firing now" freshness, its firing filter). Identity =
+// name + config + direction: a signal that keeps firing alerts once.
+const maCrossSignal: Adapter = async (spec) => {
+  const [eng, { runMaSweep }, ds, fr] = await Promise.all([
+    import("@/lib/maCrossEngine"), import("@/lib/maSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"),
+  ]);
+  const dates = await ds.getDates();
+  const settings = { ...spec.settings, dateRange: spec.datePreset && spec.datePreset !== "custom" ? fr.createDateRangeFromPreset(spec.datePreset) : spec.settings.dateRange };
+  const { label, side, signalType } = spec.screen;
+  const wantDir = side === "long" ? "buy" : "short";
+  const freshKnown = eng.hasFreshInfo(signalType);
+  const firing: "all" | "fresh" | "state" = spec.firingFilter ?? "fresh";
+  const hits: AlertHit[] = [];
+  for (const meta of spec.list as any[]) {
+    const slot = await eng.runMaCrossItem(meta, settings, { dates, combinedBasket: spec.combinedBasket ?? null, sweep: async (p) => runMaSweep(p) });
+    const sig: string | null = slot?.currentSignalByConfig?.[label] ?? null;
+    if (!sig) continue;
+    const dir = eng.maSignalDirection(sig);
+    const fresh = freshKnown ? eng.isFreshSignal(sig) : true;
+    if (firing !== "all" && !(dir === wantDir && (firing === "state" || fresh))) continue;
+    if (firing === "all" && dir === "neutral") continue;
+    hits.push({
+      key: `${meta.ticker}|${label}|${dir}`,
+      subject: meta.pairA && meta.pairB ? `${meta.pairA}/${meta.pairB}` : meta.ticker,
+      label: `${dir === "buy" ? "▲" : "▼"} ${sig}`,
+      direction: dir === "buy" ? 1 : -1,
+      detail: `${label}${slot?.currentDetailByConfig?.[label] ? ` · ${slot.currentDetailByConfig[label]}` : ""}`,
+    });
+  }
+  return hits;
+};
+
+// ── RSI Regime optimizer "Screen this config" (/rsi-regime) — lib/rsiRegimeEngine
+// runRsiRegimeItem without a sweep: the page's own series prep + its exact-
+// config firing pass, filtered as the page filters ("today" / within N bars).
+// Identity = name + config + last-fired date.
+const rsiRegimeSignal: Adapter = async (spec) => {
+  const [eng, ds, fr] = await Promise.all([import("@/lib/rsiRegimeEngine"), import("@/lib/dataService"), import("@/lib/forwardReturns")]);
+  const dates = await ds.getDates();
+  const settings = { ...spec.settings, dateRange: spec.datePreset && spec.datePreset !== "custom" ? fr.createDateRangeFromPreset(spec.datePreset) : spec.settings.dateRange };
+  const hits: AlertHit[] = [];
+  for (const t of spec.tickers as any[]) {
+    const r = await eng.runRsiRegimeItem(t, settings, spec.screen, { dates, combinedBasket: spec.combinedBasket ?? null });
+    const info = r?.firing ?? undefined;
+    if (!info || !eng.firingMatches(info, false, spec.firingFilter, spec.firingBars)) continue;
+    const last = info.signals[info.signals.length - 1];
+    hits.push({
+      key: `${t.ticker}|${spec.screen.label}|${info.lastDate}`,
+      subject: t.pairA && t.pairB ? `${t.pairA}/${t.pairB}` : t.ticker,
+      label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
+      direction: last?.direction === "down" ? -1 : 1,
+      date: info.lastDate ?? undefined,
+      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
+    });
+  }
+  return hits;
+};
+
 export const ADAPTERS: Record<string, Adapter> = {
+  "rsi-regime-signal": rsiRegimeSignal,
+  "ma-cross-signal": maCrossSignal,
   "levels-breakouts": levelsBreakouts,
   "attribution-screener": attributionScreener,
   "pattern-screener": patternScreener,

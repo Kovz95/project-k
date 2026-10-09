@@ -1,0 +1,264 @@
+// RSI Regime optimizer — per-name run (moved verbatim out of
+// pages/RSIRegimeOptimizer.tsx handleRunOptimizer) so the page and its nightly
+// alert (server/alerts/adapters.ts) run the same code. With `ctx.sweep` it
+// returns the page's row; with a `screen` spec it also returns the exact-config
+// firing info ("Screen this config"). The alert passes no sweep: it needs only
+// the firing pass, on the same series.
+import { filterByDateRange } from "@/lib/optimizerInputSeries";
+import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
+import { getBasketOhlc as getBasketOhlcFn } from "@/lib/basketOhlc";
+import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
+import { weeklyDownsample as resampleWeekly, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
+import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "@/lib/fetchWorkbookSeriesForTicker";
+import { RSI_CATEGORIES, computeRSI, classifyRSIZone, type RsiSweepPayload, type RsiSweepResult } from "@/lib/rsiRegimeSweep";
+
+// ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
+// "Screen" re-runs the sweep on the current Optimize scope in the config's
+// signal mode (the RSI kernel sweeps its fixed period/OS/OB grid and cannot
+// take a single config) and records, per ticker, when the EXACT config last
+// fired (cheap single-config RSI pass on the same series the kernel used) so
+// the table can be filtered to names firing now. In-memory only.
+export type FiringInfo = {
+  barsAgo: number | null;
+  lastDate: string | null;
+  signals: { date: string; direction: "up" | "down" }[];
+};
+
+export const MAX_HANDOFF_SIGNALS = 300;
+
+export function buildFiringInfo(sigs: { index: number; direction: string }[], dates: string[]): FiringInfo {
+  const sorted = [...sigs].filter((s) => s.index >= 0 && s.index < dates.length).sort((a, b) => a.index - b.index);
+  const last = sorted[sorted.length - 1];
+  const dir = (d: string): "up" | "down" => (d === "buy" || d === "long" || d === "up" ? "up" : "down");
+  return {
+    barsAgo: last ? dates.length - 1 - last.index : null,
+    lastDate: last ? dates[last.index] ?? null : null,
+    signals: sorted.slice(-MAX_HANDOFF_SIGNALS).map((s) => ({ date: dates[s.index], direction: dir(s.direction) })).filter((s) => !!s.date),
+  };
+}
+
+export type FiringFilter = "all" | "today" | "recent";
+export function firingMatches(info: FiringInfo | undefined, arrowToday: boolean, filter: FiringFilter, bars: number): boolean {
+  if (filter === "all") return true;
+  if (!info) return arrowToday; // no Screen data for this row → fall back to the Current Signal column
+  if (info.barsAgo === null) return false;
+  return filter === "today" ? info.barsAgo === 0 : info.barsAgo <= Math.max(0, bars);
+}
+
+export const RSI_TRANSITIONS = ["enter_oversold", "exit_oversold", "enter_overbought", "exit_overbought"];
+
+/** Signal indices of ONE RSI config/category on an RSI series (mirrors handleEvaluate's detection). */
+export function detectRsiCategorySignals(rsiValues: (number | null)[], category: string, os: number, ob: number, startIdx: number): { index: number; direction: string }[] {
+  const out: { index: number; direction: string }[] = [];
+  const direction = RSI_CATEGORIES[category as keyof typeof RSI_CATEGORIES]?.direction ?? "buy";
+  if (RSI_TRANSITIONS.includes(category)) {
+    for (let d = startIdx + 1; d < rsiValues.length; d++) {
+      const cur = rsiValues[d], prev = rsiValues[d - 1];
+      if (cur === null || prev === null) continue;
+      const fired =
+        (category === "enter_oversold" && cur <= os && prev > os) ||
+        (category === "exit_oversold" && cur > os && prev <= os) ||
+        (category === "enter_overbought" && cur >= ob && prev < ob) ||
+        (category === "exit_overbought" && cur < ob && prev >= ob);
+      if (fired) out.push({ index: d, direction });
+    }
+  } else {
+    let prevZone: string | null = null;
+    for (let d = startIdx; d < rsiValues.length; d++) {
+      const v = rsiValues[d];
+      if (v === null) continue;
+      const zone = classifyRSIZone(v, os, ob);
+      if (prevZone !== null && zone !== prevZone && zone === category) out.push({ index: d, direction });
+      prevZone = zone;
+    }
+  }
+  return out;
+}
+
+export const getBasketOhlc = getBasketOhlcFn as any;
+
+export const fetchWorkbookSeriesForTicker = fetchWorkbookSeriesForTickerFn as any;
+
+export interface RsiScreenSpec { period: number; os: number; ob: number; category: string; label: string }
+export interface RsiRunSettings {
+  runMode: string; pairTickerA: string; pairTickerB: string; dateRange: any; inputSelection: any; frequency: string; resampleMode: string;
+  returnMode: any; bandMin: number; bandMax: number; targetReturn: number; runSignalMode: string;
+}
+
+/** One name: the page's optimizer row (when ctx.sweep is given) and the
+ *  exact-config firing info (when `screen` is given); null = too little data. */
+export async function runRsiRegimeItem(
+  ticker: any,
+  s: RsiRunSettings,
+  screen: RsiScreenSpec | null,
+  ctx: { dates: string[]; combinedBasket: any; sweep?: (payload: RsiSweepPayload) => Promise<RsiSweepResult | null | undefined> },
+): Promise<{ slot: any | null; firing: FiringInfo | null } | null> {
+  const { runMode, pairTickerA, pairTickerB, dateRange, inputSelection, frequency, resampleMode, returnMode, bandMin, bandMax, targetReturn, runSignalMode } = s;
+  const { dates, combinedBasket } = ctx;
+  let firing: FiringInfo | null = null;
+  try {
+        let globalIndices: number[], prices: number[];
+
+        if (runMode === "pair" || runMode === "pairCombo") {
+          const legA = runMode === "pairCombo" ? ticker.pairA : pairTickerA;
+          const legB = runMode === "pairCombo" ? ticker.pairB : pairTickerB;
+          const ratio = await getYahooPairsRatio(legA, legB, dates);
+          if (!ratio || ratio.indices.length < 252) return null;
+          const filteredIdx: number[] = [];
+          const filteredPrices: number[] = [];
+          for (let k = 0; k < ratio.indices.length; k++) {
+            const d = dates[ratio.indices[k]] || "";
+            if (d >= dateRange.start && d <= dateRange.end) {
+              filteredIdx.push(ratio.indices[k]);
+              filteredPrices.push(ratio.prices[k]);
+            }
+          }
+          if (filteredIdx.length < 252) return null;
+          globalIndices = filteredIdx;
+          prices = filteredPrices;
+        } else if (combinedBasket) {
+          const bar = await getBasketOhlc(combinedBasket, dateRange);
+          if (!bar || (bar as any).closes.length < 252) return null;
+          const dateMap = new Map<string, number>();
+          for (let x = 0; x < dates.length; x++) dateMap.set(dates[x], x);
+          globalIndices = [];
+          prices = [];
+          for (let x = 0; x < (bar as any).priceDates.length; x++) {
+            const idx = dateMap.get((bar as any).priceDates[x]) ?? -1;
+            if (idx >= 0) {
+              globalIndices.push(idx);
+              prices.push((bar as any).closes[x]);
+            }
+          }
+          if (globalIndices.length < 252) return null;
+        } else {
+          globalIndices = [];
+          prices = [];
+          const dateMap = new Map<string, number>();
+          for (let m = 0; m < dates.length; m++) dateMap.set(dates[m], m);
+
+          if (inputSelection.kind === "workbook") {
+            const series = await fetchWorkbookSeriesForTicker(ticker.ticker, inputSelection, {
+              dateRange,
+            });
+            if (!series || (series as any).closes.length < 252) return null;
+            for (let x = 0; x < (series as any).closes.length; x++) {
+              const idx = dateMap.get((series as any).priceDates[x] ?? "");
+              if (idx != null && idx >= 0) {
+                globalIndices.push(idx);
+                prices.push((series as any).closes[x]);
+              }
+            }
+          } else {
+            const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker.ticker), priceVariantOf(inputSelection));
+            if (!raw || (raw as any).adjCloses.length < 252) return null;
+            const filtered = (filterByDateRange as any)(raw, dateRange);
+            if (!filtered || filtered.adjCloses.length < 252) return null;
+            const filteredDates = filtered.dates.slice(0, filtered.adjCloses.length);
+            for (let j = 0; j < filtered.adjCloses.length; j++) {
+              const idx = dateMap.get(filteredDates[j]);
+              if (idx != null && idx >= 0) {
+                globalIndices.push(idx);
+                prices.push(filtered.adjCloses[j]);
+              }
+            }
+          }
+          if (globalIndices.length < 252) return null;
+        }
+
+        const tickerDates = globalIndices.map((idx) => dates[idx] || "");
+        const freqForCalc =
+          runMode === "pair" || runMode === "pairCombo" ? "daily" : (frequency as string);
+        const freqForResample =
+          runMode === "pair" || runMode === "pairCombo" ? "daily" : resampleMode;
+        const weekly = (resampleWeekly as any)(
+          { dates: tickerDates, closes: prices, adjCloses: prices },
+          freqForResample
+        ) as any;
+        const rawPrices = prices;
+        let weeklyExpanded: (number | null)[] | null = null;
+        let computePrices: number[];
+        if (freqForCalc.endsWith("_on_daily")) {
+          // weeklyDownsamplePrices, NOT the OHLCV downsampler: this needs the
+          // { prices, weekIndex } shape (the old call produced garbage and W/D
+          // silently yielded zero signals).
+          weeklyExpanded = weeklyDownsamplePrices(prices, tickerDates, freqForCalc === "monthly_on_daily" ? "monthly" : undefined) as any;
+          computePrices = prices;
+        } else {
+          computePrices = (weekly as any).closes as number[];
+        }
+        const minLen = freqForResample === "weekly" ? 52 : freqForResample === "monthly" ? 24 : 252;
+        if (
+          (freqForCalc.endsWith("_on_daily") ? prices.length : computePrices.length) < minLen
+        )
+          return null;
+
+        const payload: RsiSweepPayload = {
+          prices, computePrices, weeklyExpanded, weekly,
+          freqForCalc, freqForResample: freqForResample as string,
+          signalMode: runSignalMode, returnMode, bandMin, bandMax, targetReturn,
+        };
+        const sweep = ctx.sweep ? await ctx.sweep(payload) : null;
+        if (ctx.sweep && !sweep) return null;
+        if (screen) {
+          // Exact-config RSI pass on the same series the kernel used → last-fired bar + dated entries.
+          let rsiValues: (number | null)[];
+          let barDates: string[];
+          if (freqForCalc.endsWith("_on_daily") && weeklyExpanded) {
+            const wRsi = computeRSI((weeklyExpanded as any).prices, screen.period);
+            rsiValues = (expandWeeklyToDaily(
+              wRsi.map((v: number | null) => (v === null ? NaN : v)),
+              (weeklyExpanded as any).weekIndex,
+              prices.length,
+            ) as number[]).map((v) => (Number.isNaN(v) ? null : v));
+            barDates = tickerDates;
+          } else {
+            rsiValues = computeRSI(computePrices, screen.period);
+            barDates = freqForResample === "daily" ? tickerDates : ((weekly as any).dates as string[]) ?? tickerDates;
+          }
+          const sigs = detectRsiCategorySignals(rsiValues, screen.category, screen.os, screen.ob, screen.period + 126);
+          firing = buildFiringInfo(sigs, barDates);
+        }
+
+        if (!sweep) return { slot: null, firing };
+        const { configs, bestConfig, currentSignal } = sweep;
+        const priceContext = {
+          prices: rawPrices,
+          highs: rawPrices.slice(),
+          lows: rawPrices.slice(),
+          volumes: null,
+          dates: globalIndices.map((idx) => dates[idx] || ""),
+          globalIndices: globalIndices.slice(),
+          benchmarkPrices: null,
+          mode: runMode === "pair" || runMode === "pairCombo" ? "pair" : "single",
+          pairLegA:
+            runMode === "pairCombo"
+              ? ticker.pairA
+              : runMode === "pair"
+              ? pairTickerA
+              : undefined,
+          pairLegB:
+            runMode === "pairCombo"
+              ? ticker.pairB
+              : runMode === "pair"
+              ? pairTickerB
+              : undefined,
+        };
+
+        return { firing, slot: {
+          ticker: ticker.ticker,
+          name: ticker.name,
+          configs,
+          bestCategory:
+            RSI_CATEGORIES[bestConfig.bestCategory as keyof typeof RSI_CATEGORIES]?.label ??
+            bestConfig.bestCategory,
+          bestScore: bestConfig.bestScore,
+          currentSignal,
+          currentRSI: sweep.currentRSI,
+          priceContext,
+        } };
+  } catch {
+    return null;
+  }
+}

@@ -59,8 +59,9 @@ export function useUnreadAlerts(): { unread: number; latest: string | null } {
     load();
     const t = setInterval(load, 5 * 60_000);
     window.addEventListener("focus", load);
+    window.addEventListener("hashchange", load); // page changes (e.g. opening /alerts after a run)
     window.addEventListener(ALERTS_CHANGED_EVENT, load);
-    return () => { alive = false; clearInterval(t); window.removeEventListener("focus", load); window.removeEventListener(ALERTS_CHANGED_EVENT, load); };
+    return () => { alive = false; clearInterval(t); window.removeEventListener("focus", load); window.removeEventListener("hashchange", load); window.removeEventListener(ALERTS_CHANGED_EVENT, load); };
   }, []);
   return v;
 }
