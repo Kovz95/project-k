@@ -261,7 +261,9 @@ try {
     else {
       await basketBtn.click();
       await waitUntil(async () => (await page.evaluate(() => location.hash)) === '#/', 30000, 'Charts route');
-      const arrived = await tryWait(async () => /^BASKET:/i.test(await curTicker()) && (await chartReady()), NAV_MS, 'basket charts');
+      // The ticker label shows the basket's name (or BASKET:<id> on older builds).
+      const isBasket = (t) => /^BASKET:/i.test(t) || t.toLowerCase() === String(BASKET_ID).toLowerCase();
+      const arrived = await tryWait(async () => isBasket(await curTicker()) && (await chartReady()), NAV_MS, 'basket charts');
       check(arrived, 'SH-2a BASKET row → Charts current ticker is the basket symbol', await curTicker());
     }
     // (b) pair scope: A/B → Charts on leg A with trendline seeds
@@ -293,8 +295,11 @@ try {
           await chartsArrive(A);
           check((await curTicker()).toUpperCase() === A, 'SH-2b pair row → Charts anchored on leg A', await curTicker());
           const tl = await storeFor(TL_PERSIST, A);
-          // by design: pair-hit geometry lives in ratio space, so handleChartNavigate seeds nothing for pair rows (only leg A opens)
-          check(!tl || !tl.some((x) => /^pattern-screener:/.test(x.source || '')), 'SH-2b pair row seeds NO trendline on the leg-A price pane (ratio geometry is not drawable there — documented)', `${tl ? tl.length : 0}`);
+          // Pair-hit geometry is in ratio space: it is stored under leg A but tagged
+          // metric "ratio" + pair "A/B", so Charts draws it only on the A/B ratio
+          // pane, never on leg A's price pane (lib/seedPane, 4b562b5).
+          const mine = (tl || []).filter((x) => /^pattern-screener:/.test(x.source || ''));
+          check(mine.every((x) => x.metric === 'ratio' && String(x.pair || '').toUpperCase() === `${A}/${B}`.toUpperCase()), 'SH-2b pair row seeds are ratio-tagged for the A/B pane only', mine.map((x) => `${x.metric}|${x.pair}`).join(', ') || 'none');
         }
       }
     }
