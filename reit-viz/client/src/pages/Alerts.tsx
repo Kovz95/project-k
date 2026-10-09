@@ -1,0 +1,172 @@
+// Alerts inbox (docs/screen-alerts-plan.md): the nightly runs' NEW hits by
+// day, plus every alert's settings (on/off, mode, cooldown), last-run status
+// and Run now. Clicking a hit opens its screen with the alert's settings.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useLocation } from "wouter";
+import { Bell, BarChart3, CheckCheck, Loader2, Play, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  listAlerts, listHits, markRead, runAlertsNow, updateAlert, deleteAlert, stashAlertApply, ALERTS_CHANGED_EVENT,
+  type AlertWithUnread, type AlertInboxHit, type AlertRunState,
+} from "@/lib/alerts";
+import { openRatioInChartsWindow } from "@/lib/chartIndicatorHandoff";
+
+const SCREEN_LABEL: Record<string, string> = {
+  "ma-slope": "MA Slope",
+  "wall-scan": "Wall scan",
+  "pattern-screener": "Pattern Screener",
+  "levels-breakouts": "Levels breakouts",
+  "attribution-screener": "Attribution Screener",
+  "optimizer-signal": "Optimizer signal",
+};
+const dayOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+
+function openChart(subject: string) {
+  const i = subject.indexOf("/");
+  if (i > 0 && i < subject.length - 1) { openRatioInChartsWindow(subject.slice(0, i), subject.slice(i + 1), "close", "Alerts"); return; }
+  window.open(`${window.location.origin}${window.location.pathname}?ticker=${encodeURIComponent(subject)}#/`, "reit-viz-charts");
+}
+
+export default function Alerts() {
+  const [, setLocation] = useLocation();
+  const [alerts, setAlerts] = useState<AlertWithUnread[]>([]);
+  const [run, setRun] = useState<AlertRunState | null>(null);
+  const [hits, setHits] = useState<AlertInboxHit[]>([]);
+  const [filter, setFilter] = useState<{ alertId: number | null; unread: boolean }>({ alertId: null, unread: false });
+  const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [a, h] = await Promise.all([listAlerts(), listHits({ alertId: filter.alertId ?? undefined, unread: filter.unread })]);
+      setAlerts(a.alerts); setRun(a.run); setHits(h.hits); setError(null);
+    } catch (e: any) { setError(e?.message ?? String(e)); }
+    finally { setLoaded(true); }
+  }, [filter]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const on = () => void load();
+    window.addEventListener(ALERTS_CHANGED_EVENT, on);
+    return () => window.removeEventListener(ALERTS_CHANGED_EVENT, on);
+  }, [load]);
+  // While a run is going, poll until it finishes.
+  useEffect(() => {
+    if (!run?.running) return;
+    const t = setInterval(() => void load(), 3000);
+    return () => clearInterval(t);
+  }, [run?.running, load]);
+
+  const byId = useMemo(() => new Map(alerts.map((a) => [a.id, a])), [alerts]);
+  const groups = useMemo(() => {
+    const out: { day: string; alerts: { alertId: number; name: string; hits: AlertInboxHit[] }[] }[] = [];
+    for (const h of hits) {
+      const day = dayOf(h.runAt);
+      let g = out.find((x) => x.day === day);
+      if (!g) out.push((g = { day, alerts: [] }));
+      let ag = g.alerts.find((x) => x.alertId === h.alertId);
+      if (!ag) g.alerts.push((ag = { alertId: h.alertId, name: h.alertName, hits: [] }));
+      ag.hits.push(h);
+    }
+    return out;
+  }, [hits]);
+  const unreadTotal = alerts.reduce((s, a) => s + a.unread, 0);
+
+  const openHit = async (h: AlertInboxHit) => {
+    const a = byId.get(h.alertId);
+    if (!h.readAt) await markRead({ ids: [h.id] }).catch(() => {});
+    stashAlertApply(a?.presetKey, a?.config, h.subject);
+    setLocation(h.route);
+  };
+  const runNow = async (ids?: number[]) => {
+    try { const r = await runAlertsNow(ids); setRun(r.run); } catch (e: any) { setError(e?.message ?? String(e)); }
+  };
+
+  return (
+    <div className="h-full overflow-y-auto p-4 space-y-4" data-testid="alerts-root">
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-sm font-semibold flex items-center gap-1.5"><Bell className="w-4 h-4 text-primary" /> Alerts</h1>
+        <span className="text-[11px] text-muted-foreground">
+          Saved screens run every night after the close; new hits land here. Add one with <b>Alert me</b> on a screen.
+        </span>
+        <span className="flex-1" />
+        {run?.running ? (
+          <span className="flex items-center gap-1 text-[11px] text-muted-foreground" data-testid="alerts-running"><Loader2 className="w-3 h-3 animate-spin" /> running {run.done}/{run.total}…</span>
+        ) : run?.lastSummary ? (
+          <span className="text-[11px] text-muted-foreground" data-testid="alerts-last-run" title={run.lastFinishedAt ?? ""}>last run: {run.lastSummary}</span>
+        ) : null}
+        <Button size="sm" variant="outline" className="h-7 text-xs gap-1" disabled={!!run?.running || !alerts.some((a) => a.enabled)} onClick={() => void runNow()} data-testid="alerts-run-all">
+          <Play className="w-3 h-3" /> Run all now
+        </Button>
+        <Button size="sm" variant="ghost" className="h-7 text-xs gap-1" disabled={!unreadTotal} onClick={() => void markRead({ all: true })} data-testid="alerts-read-all">
+          <CheckCheck className="w-3 h-3" /> Mark all read
+        </Button>
+      </div>
+      {error && <div className="text-xs text-destructive" data-testid="alerts-error">{error}</div>}
+
+      <section className="rounded border border-border/60" data-testid="alerts-list">
+        <div className="px-3 py-1.5 text-[10px] uppercase tracking-wide text-muted-foreground border-b border-border/60">Your alerts ({alerts.length})</div>
+        {loaded && alerts.length === 0 && <div className="px-3 py-3 text-xs text-muted-foreground">No alerts yet. Open a screen (e.g. MA Slope), set it up, and press <b>Alert me</b>.</div>}
+        {alerts.map((a) => (
+          <div key={a.id} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[11px] border-b border-border/30 last:border-0" data-testid={`alert-row-${a.id}`}>
+            <input type="checkbox" checked={a.enabled} onChange={(e) => void updateAlert(a.id, { enabled: e.target.checked })} title="Run nightly" data-testid={`alert-enabled-${a.id}`} />
+            <button className={`font-medium hover:underline ${a.enabled ? "" : "text-muted-foreground line-through"}`} onClick={() => setFilter((f) => ({ ...f, alertId: f.alertId === a.id ? null : a.id }))} title="Show only this alert's hits">{a.name}</button>
+            <span className="text-muted-foreground">{SCREEN_LABEL[a.screenId] ?? a.screenId}</span>
+            {a.unread > 0 && <span className="px-1.5 rounded bg-primary/15 text-primary font-mono" data-testid={`alert-unread-${a.id}`}>{a.unread} new</span>}
+            <span className="flex-1" />
+            <span className={`truncate max-w-[22rem] ${a.lastStatus?.startsWith("error") ? "text-destructive" : "text-muted-foreground"}`} title={a.lastRunAt ?? ""} data-testid={`alert-status-${a.id}`}>
+              {a.lastRunAt ? `${new Date(a.lastRunAt).toLocaleString()} · ${a.lastStatus}` : "not run yet"}
+            </span>
+            <select className="h-6 px-1 bg-background border border-border rounded" value={a.mode} onChange={(e) => void updateAlert(a.id, { mode: e.target.value as "new" | "every" })} data-testid={`alert-mode-${a.id}`}>
+              <option value="new">only new</option>
+              <option value="every">every hit</option>
+            </select>
+            <label className="flex items-center gap-1 text-muted-foreground" title="A hit seen within this many days isn't reported again (only-new mode)">
+              cooldown
+              <input type="number" min={0} max={60} className="h-6 w-12 px-1 bg-background border border-border rounded" defaultValue={a.cooldownDays}
+                onBlur={(e) => { const n = parseInt(e.target.value, 10); if (Number.isFinite(n) && n !== a.cooldownDays) void updateAlert(a.id, { cooldownDays: n }); }} />d
+            </label>
+            <button className="text-muted-foreground hover:text-foreground" onClick={() => { stashAlertApply(a.presetKey, a.config); setLocation(a.route); }} title="Open the screen with these settings">open</button>
+            <button className="text-muted-foreground hover:text-foreground disabled:opacity-40" disabled={!!run?.running} onClick={() => void runNow([a.id])} title="Run this alert now" data-testid={`alert-run-${a.id}`}><Play className="w-3 h-3" /></button>
+            <button className="text-muted-foreground hover:text-destructive" onClick={() => { if (window.confirm(`Delete alert "${a.name}" and its history?`)) void deleteAlert(a.id); }} title="Delete" data-testid={`alert-delete-${a.id}`}><Trash2 className="w-3 h-3" /></button>
+          </div>
+        ))}
+      </section>
+
+      <section className="space-y-3" data-testid="alerts-hits">
+        <div className="flex items-center gap-3 text-[11px]">
+          <span className="font-medium text-xs">New hits</span>
+          {filter.alertId != null && (
+            <button className="px-1.5 rounded border border-border text-muted-foreground hover:text-foreground" onClick={() => setFilter((f) => ({ ...f, alertId: null }))}>
+              {byId.get(filter.alertId)?.name ?? "alert"} ×
+            </button>
+          )}
+          <label className="flex items-center gap-1 text-muted-foreground"><input type="checkbox" checked={filter.unread} onChange={(e) => setFilter((f) => ({ ...f, unread: e.target.checked }))} data-testid="alerts-unread-only" /> unread only</label>
+          <span className="text-muted-foreground">kept 90 days</span>
+        </div>
+        {loaded && hits.length === 0 && <div className="text-xs text-muted-foreground">Nothing yet{filter.unread ? " unread" : ""}.</div>}
+        {groups.map((g) => (
+          <div key={g.day} className="space-y-1.5">
+            <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{g.day}</div>
+            {g.alerts.map((ag) => (
+              <div key={ag.alertId} className="rounded border border-border/60">
+                <div className="px-3 py-1 text-[11px] font-medium border-b border-border/40 flex items-center gap-2">
+                  {ag.name}<span className="text-muted-foreground font-normal">{ag.hits.length} new</span>
+                </div>
+                {ag.hits.map((h) => (
+                  <div key={h.id} className={`flex items-center gap-2 px-3 py-1 text-[11px] hover:bg-accent/40 cursor-pointer ${h.readAt ? "text-muted-foreground" : ""}`} onClick={() => void openHit(h)} data-testid={`alert-hit-${h.id}`} title="Open the screen with this alert's settings">
+                    <span className={`w-1.5 h-1.5 rounded-full ${h.readAt ? "bg-transparent" : "bg-primary"}`} />
+                    <span className={`font-mono w-24 truncate ${h.readAt ? "" : "font-semibold text-foreground"}`}>{h.subject}</span>
+                    <span className={h.direction === 1 ? "text-emerald-400" : h.direction === -1 ? "text-rose-400" : ""}>{h.label}</span>
+                    {h.date && <span className="text-muted-foreground font-mono">{h.date}</span>}
+                    <span className="text-muted-foreground truncate flex-1">{h.detail}</span>
+                    <button className="text-muted-foreground hover:text-foreground" onClick={(e) => { e.stopPropagation(); openChart(h.subject); }} title="Open the chart"><BarChart3 className="w-3 h-3" /></button>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+}

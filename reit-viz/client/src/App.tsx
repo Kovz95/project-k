@@ -41,6 +41,7 @@ import {
   Trophy,
 } from "lucide-react";
 import DataManager from "@/components/DataManager";
+import AlertsNavButton from "@/components/AlertsNavButton";
 import StaleDataBanner from "@/components/StaleDataBanner";
 import AutoSaveManager from "@/components/AutoSaveManager";
 import { isKiosk } from "@/lib/kiosk";
@@ -121,6 +122,7 @@ const MaSlope = lazy(() => import("@/pages/MaSlope"));
 const DataExplorer = lazy(() => import("@/pages/DataExplorer"));
 const PCA = lazy(() => import("@/pages/PCA"));
 const Walls = lazy(() => import("@/pages/Walls"));
+const Alerts = lazy(() => import("@/pages/Alerts"));
 const WallPage = lazy(() => import("@/pages/WallPage"));
 const WallOverview = lazy(() => import("@/pages/WallOverview"));
 const NotFound = lazy(() => import("@/pages/not-found"));
@@ -455,6 +457,7 @@ function NavBar() {
       </div>
       <div className="flex items-center flex-shrink-0 pr-2">
         {/* Save / load the whole app from any page (not just Charts). */}
+        <AlertsNavButton />
         <WorkspaceManager compact />
         <UploadStatus />
         <DataManager />
@@ -619,6 +622,7 @@ const NUM_NAV = [
 const PAGES = [
   { path: "/", label: "Charts" },
   { path: "/walls", label: "Walls" },
+  { path: "/alerts", label: "Alerts" },
   { path: "/universe", label: "Universe" },
   { path: "/ranking", label: "Ranking" },
   { path: "/weekly-ranks", label: "Weekly Ranks" },
@@ -755,6 +759,7 @@ function AppShell() {
               <Route path="/weekly-ranks" component={WeeklyRanks} />
               <Route path="/pair-rank" component={PairRank} />
               <Route path="/walls" component={Walls} />
+              <Route path="/alerts" component={Alerts} />
               <Route path="/wall/:wallId/overview" component={WallOverview} />
               <Route path="/wall/:wallId/:page" component={WallPage} />
               <Route path="/scatter" component={Scatter} />

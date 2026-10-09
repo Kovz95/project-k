@@ -57,6 +57,24 @@ async function buildAll() {
     external: externals,
     logLevel: "info",
   });
+
+  // Alert runner worker thread (server/alerts/worker.ts): runs the client's
+  // own loaders + screen engines, so it is bundled whole as ESM (client libs
+  // use import.meta); loaded by server/alerts/index.ts from next to index.cjs.
+  console.log("building alerts worker...");
+  await esbuild({
+    entryPoints: ["server/alerts/worker.ts"],
+    platform: "node",
+    bundle: true,
+    format: "esm",
+    outfile: "dist/alertsWorker.mjs",
+    define: {
+      "process.env.NODE_ENV": '"production"',
+    },
+    banner: { js: "import { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);" },
+    minify: true,
+    logLevel: "info",
+  });
 }
 
 buildAll().catch((err) => {

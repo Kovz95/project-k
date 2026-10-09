@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
+import { takeAlertApply } from "@/lib/alerts";
 
 export interface PagePreset {
   id: string;
@@ -53,6 +54,16 @@ export function PagePresets({
       if (!cancelled && Array.isArray(srv)) setPresets(srv);
     });
     return () => { cancelled = true; };
+  }, [storageKey]);
+
+  // Opened from an alert hit (Alerts inbox): apply that alert's settings once,
+  // after the page's own restore has run.
+  useEffect(() => {
+    const pending = takeAlertApply(storageKey);
+    if (!pending) return;
+    const t = setTimeout(() => { try { apply(pending.config); } catch { /* page rejected it */ } }, 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storageKey]);
 
   const save = () => {

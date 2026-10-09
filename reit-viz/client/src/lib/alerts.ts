@@ -1,0 +1,88 @@
+// Client side of nightly screen alerts (docs/screen-alerts-plan.md):
+// /api/alerts calls, the unread-count hook behind the nav bell, and the
+// "open this screen with the alert's settings" hand-off that PagePresets
+// consumes on mount.
+import { useEffect, useState } from "react";
+import { API_BASE } from "@/lib/queryClient";
+import type { AlertDefinition, AlertInboxHit } from "@shared/alerts";
+
+export type { AlertDefinition, AlertInboxHit };
+export interface AlertRunState { running: boolean; startedAt: string | null; done: number; total: number; lastSummary: string | null; lastFinishedAt: string | null }
+export type AlertWithUnread = AlertDefinition & { unread: number };
+
+export const ALERTS_CHANGED_EVENT = "reit-viz:alerts:changed";
+const notifyChanged = () => window.dispatchEvent(new CustomEvent(ALERTS_CHANGED_EVENT));
+
+async function call<T = any>(method: "GET" | "POST", url: string, body?: unknown): Promise<T> {
+  const r = await fetch(`${API_BASE}${url}`, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!(r.headers.get("content-type") || "").includes("application/json")) throw new Error("This server doesn't support alerts yet");
+  const j = await r.json();
+  if (!r.ok || j?.error) throw new Error(j?.error ?? `HTTP ${r.status}`);
+  return j as T;
+}
+
+export const listAlerts = () => call<{ alerts: AlertWithUnread[]; run: AlertRunState }>("GET", "/api/alerts");
+export async function createAlert(a: { name: string; screenId: string; route: string; presetKey?: string | null; config: unknown; spec: unknown; mode?: "new" | "every" }) {
+  const r = await call<{ alert: AlertDefinition }>("POST", "/api/alerts", a);
+  notifyChanged();
+  return r.alert;
+}
+export async function updateAlert(id: number, patch: Partial<Pick<AlertDefinition, "name" | "enabled" | "mode" | "cooldownDays">>) {
+  const r = await call<{ alert: AlertDefinition }>("POST", `/api/alerts/${id}/update`, patch);
+  notifyChanged();
+  return r.alert;
+}
+export async function deleteAlert(id: number) { await call("POST", `/api/alerts/${id}/delete`); notifyChanged(); }
+export const runAlertsNow = (ids?: number[]) => call<{ started: boolean; run: AlertRunState }>("POST", "/api/alerts/run", ids ? { ids } : {});
+export const listHits = (q: { alertId?: number; unread?: boolean; limit?: number } = {}) => {
+  const p = new URLSearchParams();
+  if (q.alertId) p.set("alertId", String(q.alertId));
+  if (q.unread) p.set("unread", "1");
+  if (q.limit) p.set("limit", String(q.limit));
+  return call<{ hits: AlertInboxHit[] }>("GET", `/api/alerts/hits?${p}`);
+};
+export const listRuns = (id: number) => call<{ runs: { id: number; ran_at: string; data_date: string | null; hit_count: number; new_count: number; ms: number; error: string | null }[] }>("GET", `/api/alerts/runs/${id}`);
+export async function markRead(q: { ids?: number[]; all?: boolean; alertId?: number }) { await call("POST", "/api/alerts/hits/read", q); notifyChanged(); }
+
+/** Unread hit count for the nav bell: polled every 5 min, on focus, and on local changes. */
+export function useUnreadAlerts(): { unread: number; latest: string | null } {
+  const [v, setV] = useState<{ unread: number; latest: string | null }>({ unread: 0, latest: null });
+  useEffect(() => {
+    let alive = true;
+    const load = () => call<{ unread: number; latest: string | null }>("GET", "/api/alerts/unread-count")
+      .then((r) => { if (alive) setV({ unread: r.unread ?? 0, latest: r.latest ?? null }); })
+      .catch(() => {});
+    load();
+    const t = setInterval(load, 5 * 60_000);
+    window.addEventListener("focus", load);
+    window.addEventListener(ALERTS_CHANGED_EVENT, load);
+    return () => { alive = false; clearInterval(t); window.removeEventListener("focus", load); window.removeEventListener(ALERTS_CHANGED_EVENT, load); };
+  }, []);
+  return v;
+}
+
+// ── open a screen with an alert's settings ──
+const APPLY_KEY = "reit-viz:alert-apply";
+interface PendingApply { presetKey: string; config: unknown; highlight?: string; at: number }
+
+/** Stash the alert's config for the screen's PagePresets to apply on mount. */
+export function stashAlertApply(presetKey: string | null | undefined, config: unknown, highlight?: string): void {
+  if (!presetKey) return;
+  try { sessionStorage.setItem(APPLY_KEY, JSON.stringify({ presetKey, config, highlight, at: Date.now() } satisfies PendingApply)); } catch {}
+}
+
+/** Read-and-clear the pending config for `presetKey` (2-minute shelf life). */
+export function takeAlertApply(presetKey: string): PendingApply | null {
+  try {
+    const raw = sessionStorage.getItem(APPLY_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as PendingApply;
+    if (p.presetKey !== presetKey) return null;
+    sessionStorage.removeItem(APPLY_KEY);
+    return Date.now() - p.at < 120_000 ? p : null;
+  } catch { return null; }
+}

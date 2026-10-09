@@ -300,6 +300,9 @@ export async function registerRoutes(server: Server, app: Express) {
       try { await pe.stripPriceExtension(); res.json({ state: pe.readExtensionState(DATA_DIR) }); }
       catch (e: any) { res.status(500).json({ error: e?.message ?? String(e) }); }
     });
+    // Nightly screen alerts (server/alerts) — scheduled like the extension.
+    const { registerAlertRoutes } = await import("./alerts");
+    registerAlertRoutes(app, process.env.NODE_ENV === "production" || process.env.ALERTS_NIGHTLY === "1");
     const { registerTickerRenameRoutes } = await import("./tickerRenames");
     registerTickerRenameRoutes(app, {
       dataDir: DATA_DIR,

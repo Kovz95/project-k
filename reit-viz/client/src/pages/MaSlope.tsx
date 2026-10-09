@@ -32,6 +32,7 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { splitPairSymbol } from "@/lib/pairSymbol";
 import { sendConfigToCharts, toChartMaType, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 import { PagePresets } from "@/components/PagePresets";
+import { AlertMeButton } from "@/components/AlertMeButton";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
@@ -527,6 +528,38 @@ export default function MaSlope() {
   }, [primaryH, settings.holdoutPct]);
   const cfScan = useColumnFilters(scanColumns, { persistKey: "ma-slope-scan" });
 
+  // Template snapshot (PagePresets) — also what an alert reopens the page with.
+  const captureTemplate = () => ({
+    settings, primaryH, tab, ddTicker,
+    combo: combo.serialize(),
+    classFilters: serializeClassFilters(classFilters),
+    geo: { nations: [...geo.state.nations], exchanges: [...geo.state.exchanges] },
+    basketId: scope.basketId,
+    colFiltersScan: cfScan.filters,
+    colFiltersConfigs: cfConfigs.filters,
+    colFiltersEvents: cfEvents.filters,
+  });
+  // Nightly alert: exactly the runUniverseScan input runScan builds. A plain
+  // basket universe (no class/geo narrowing) follows the basket; anything else
+  // keeps today's resolved names.
+  const buildAlertSpec = () => {
+    if (!targets.length) return { error: "Nothing to scan — pick a universe, list or pairs first." };
+    const det = settings.det;
+    const mode: ScanMode = settings.scanKind === "fixed"
+      ? { kind: "fixed", params: { ...det, maType: settings.fixedType, period: settings.fixedPeriod } }
+      : { kind: "auto", types: settings.autoTypes, periods: settings.autoPeriods, baseParams: det };
+    const narrowed = JSON.stringify(serializeClassFilters(classFilters)) !== JSON.stringify(serializeClassFilters(emptyClassFilters()))
+      || geo.state.nations.size > 0 || geo.state.exchanges.size > 0;
+    const live = scanScope === "universe" && !!scope.basketId && !narrowed;
+    return {
+      spec: {
+        targets, universe: live ? { kind: "basket", id: scope.basketId } : { kind: "list" },
+        freq, mode, freshBars: settings.freshBars, primaryHorizonBars: primaryH, minEvents: settings.minEvents, holdoutFrac: settings.holdoutPct / 100,
+      },
+      summary: `Every night: scan ${live ? "the basket's current names" : `these ${targets.length} names`} for a fresh inflection (within ${settings.freshBars} bars) and report the new ones.`,
+    };
+  };
+
   const runScan = async () => {
     if (scanning || !targets.length) return;
     scanCancel.current = { current: false };
@@ -914,16 +947,7 @@ export default function MaSlope() {
             storageKey="reit-viz:ma-slope:presets"
             label="Templates"
             testIdPrefix="ma-slope-presets"
-            capture={() => ({
-              settings, primaryH, tab, ddTicker,
-              combo: combo.serialize(),
-              classFilters: serializeClassFilters(classFilters),
-              geo: { nations: [...geo.state.nations], exchanges: [...geo.state.exchanges] },
-              basketId: scope.basketId,
-              colFiltersScan: cfScan.filters,
-              colFiltersConfigs: cfConfigs.filters,
-              colFiltersEvents: cfEvents.filters,
-            })}
+            capture={captureTemplate}
             apply={(c) => {
               if (c?.settings && typeof c.settings === "object") {
                 const def = defaultSettings();
@@ -955,6 +979,15 @@ export default function MaSlope() {
                 else if (c?.tab === "scan") setAutoRunScan(true);
               }, 0);
             }}
+          />
+          <AlertMeButton
+            screenId="ma-slope"
+            route="/ma-slope"
+            presetKey="reit-viz:ma-slope:presets"
+            defaultName={`MA Slope · ${settings.scanKind === "fixed" ? `${settings.fixedType.toUpperCase()} ${settings.fixedPeriod}` : "auto"} · ${freq}`}
+            getSpec={buildAlertSpec}
+            getConfig={() => ({ ...captureTemplate(), tab: "scan" })}
+            testIdPrefix="ma-slope-alert"
           />
           <BasketScopeSelect scope={scope} />
           <div className="flex rounded border border-border overflow-hidden">
