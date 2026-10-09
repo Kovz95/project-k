@@ -34,413 +34,9 @@ import { PagePresets } from "@/components/PagePresets";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+import { normalizeZ, computeWeightedStats, alignBenchCloses, loadOhlcData, analyzeOneTicker, analyzeConsensus, getHorizonStats, compositeScore, SETUPS_NON_NUMERIC_KEYS, SETUPS_STATUSES, reviveSetupsRow, STATUS_LABEL, fin, setupsColumns, allSetupsColumns, type AlgoKey, type Horizon, type SortDir, type UniverseMode, type TickerRow, type HorizonStats, type TickerResult } from "@/lib/setupsScreenEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
 
-type AlgoKey = string;
-type Horizon = "1M" | "3M" | "6M" | "1Y";
-type SortDir = "asc" | "desc";
-type UniverseMode = "all" | "classification" | "basket" | "global";
-
-interface TickerRow {
-  ticker: string;
-  [key: string]: unknown;
-}
-
-interface HorizonStats {
-  med?: number;
-  mean?: number;
-  p25?: number;
-  p75?: number;
-  hL?: number;
-  hS?: number;
-  bL?: number;
-  bS?: number;
-}
-
-interface TickerResult {
-  ticker: string;
-  status: "pending" | "running" | "ok" | "skipped" | "error";
-  errorMsg?: string;
-  matchN?: number;
-  baseN?: number;
-  composite?: number;
-  // horizons
-  median1M?: number; mean1M?: number; p25_1M?: number; p75_1M?: number;
-  hitLong1M?: number; hitShort1M?: number; baseLong1M?: number; baseShort1M?: number;
-  median3M?: number; mean3M?: number; p25_3M?: number; p75_3M?: number;
-  hitLong3M?: number; hitShort3M?: number; baseLong3M?: number; baseShort3M?: number;
-  median6M?: number; mean6M?: number;
-  hitLong6M?: number; hitShort6M?: number; baseLong6M?: number; baseShort6M?: number;
-  median1Y?: number; mean1Y?: number;
-  hitLong1Y?: number; hitShort1Y?: number; baseLong1Y?: number; baseShort1Y?: number;
-  // consensus fields
-  consensus_totalPresets?: number;
-  consensus_validPresets?: number;
-  consensus_perPreset?: { preset: string; n: number; med1M: number; med3M: number; med6M: number; med1Y: number }[];
-  consensus_sd1M?: number; consensus_sd3M?: number; consensus_sd6M?: number; consensus_sd1Y?: number;
-  consensus_long3M?: number; consensus_short3M?: number;
-  consensus_agreement?: number;
-  consensus_direction?: "long" | "short" | "mixed";
-  consensus_snr?: number;
-  consensus_verdict?: string;
-}
-
-// ─── Math helpers ─────────────────────────────────────────────────────────────
-
-function normalizeZ(arr: number[]): number[] {
-  const finite = arr.filter(Number.isFinite);
-  if (finite.length < 30) return arr.map(() => NaN);
-  const mean = finite.reduce((s, v) => s + v, 0) / finite.length;
-  const std = Math.sqrt(finite.reduce((s, v) => s + (v - mean) ** 2, 0) / finite.length);
-  return std > 0 ? arr.map(v => Number.isFinite(v) ? (v - mean) / std : NaN) : arr.map(() => NaN);
-}
-
-function computeWeightedStats(zArr: number[], fwdArr: number[], weights?: number[]): {
-  median: number; mean: number; p25: number; p75: number;
-  hitLong: number; hitShort: number; baseLong: number; baseShort: number;
-  n: number; baseN: number;
-} | null {
-  const items: { v: number; w: number }[] = [];
-  for (let i = 0; i < zArr.length; i++) {
-    if (Number.isFinite(zArr[i])) {
-      const w = weights ? (weights[i] ?? 0) : 1;
-      if (w > 0) items.push({ v: zArr[i], w });
-    }
-  }
-  if (items.length === 0) return null;
-  items.sort((a, b) => a.v - b.v);
-  const totalW = items.reduce((s, x) => s + x.w, 0);
-  const wPercentile = (p: number) => {
-    const target = p * totalW;
-    let cum = 0;
-    for (const item of items) { cum += item.w; if (cum >= target) return item.v; }
-    return items[items.length - 1].v;
-  };
-  const mean = items.reduce((s, x) => s + x.v * x.w, 0) / totalW;
-  const hitLong = items.filter(x => x.v > 0).reduce((s, x) => s + x.w, 0);
-  const hitShort = items.filter(x => x.v < 0).reduce((s, x) => s + x.w, 0);
-  const finFwd = fwdArr.filter(Number.isFinite);
-  const baseLong = finFwd.length > 0 ? finFwd.filter(v => v > 0).length / finFwd.length * 100 : NaN;
-  const baseShort = finFwd.length > 0 ? finFwd.filter(v => v < 0).length / finFwd.length * 100 : NaN;
-  return {
-    median: wPercentile(0.5), mean, p25: wPercentile(0.25), p75: wPercentile(0.75),
-    hitLong: hitLong / totalW * 100, hitShort: hitShort / totalW * 100,
-    baseLong, baseShort, n: items.length, baseN: finFwd.length,
-  };
-}
-
-function alignBenchCloses(tickerDates: string[], benchDates: string[], benchCloses: number[]): number[] {
-  const benchMap = new Map<string, number>();
-  for (let i = 0; i < benchDates.length; i++) {
-    const c = benchCloses[i];
-    if (Number.isFinite(c) && c > 0) benchMap.set(benchDates[i], c);
-  }
-  const result = new Array(tickerDates.length).fill(NaN);
-  let lastVal = NaN;
-  for (let i = 0; i < tickerDates.length; i++) {
-    const v = benchMap.get(tickerDates[i]);
-    if (typeof v === "number") { lastVal = v; result[i] = v; }
-    else if (Number.isFinite(lastVal)) result[i] = lastVal;
-  }
-  return result;
-}
-
-async function loadOhlcData(ticker: string): Promise<{ times: string[]; closes: number[]; highs: number[]; lows: number[]; opens: number[]; volumes: number[]; hasVolume: boolean }> {
-  let times: string[] = [], closes: number[] = [], highs: number[] = [], lows: number[] = [], opens: number[] = [], volumes: number[] = [], hasVolume = false;
-  try {
-    const data = await fetchOhlcSeries(ticker);
-    if (data.dates.length) {
-      times = data.dates; closes = data.closes; highs = data.highs; lows = data.lows;
-      opens = data.opens; volumes = data.volumes;
-      hasVolume = volumes.some(v => Number.isFinite(v) && v > 0);
-    }
-  } catch {
-    const raw = await fetchCloseSeries(ticker);
-    times = raw.map((r: { time: string }) => r.time);
-    closes = raw.map((r: { close: number }) => r.close);
-    highs = closes.slice(); lows = closes.slice(); opens = closes.slice();
-    volumes = new Array(closes.length).fill(0);
-  }
-  return { times, closes, highs, lows, opens, volumes, hasVolume };
-}
-
-async function analyzeOneTicker(params: {
-  ticker: string;
-  benchDates: string[];
-  benchClosesArr: number[];
-  enabled: Set<string>;
-  algo: AlgoKey;
-  algoParams: { n: number; dtwWindow: number; kernelH: number; regimeK: number };
-  exclusion: number;
-  preFetched?: ReturnType<typeof loadOhlcData> extends Promise<infer T> ? T : never;
-}): Promise<TickerResult> {
-  const result: TickerResult = { ticker: params.ticker, status: "pending" };
-  try {
-    const ohlc = params.preFetched ?? await loadOhlcData(params.ticker);
-    const { times, closes, highs, lows, opens, volumes, hasVolume } = ohlc;
-
-    if (closes.length < 252) { result.status = "skipped"; result.errorMsg = `only ${closes.length} bars`; return result; }
-
-    const benchAligned = alignBenchCloses(times, params.benchDates, params.benchClosesArr);
-    const hasBench = benchAligned.some(v => Number.isFinite(v));
-
-    const isDisabled = (key: string): boolean => {
-      const def = (featureMeta as Record<string, { requiresVolume?: boolean; requiresBench?: boolean }>)[key];
-      return !!(!def || (def.requiresVolume && !hasVolume) || (def.requiresBench && !hasBench));
-    };
-
-    const validFeatureKeys: string[] = (featureKeys as string[]).filter(k => params.enabled.has(k) && !isDisabled(k));
-    // Time-dimension keys (dowSin/…/moyCos) live in timeFeatureMeta, NOT
-    // featureMeta. Building this list from featureMeta re-listed every enabled
-    // technical feature here, and the NaN time-dim lookup below then
-    // overwrote its z-series → "today z has NaN" → every ticker skipped.
-    const validTimeDimKeys: string[] = Object.keys(timeFeatureMeta as object).filter(k => params.enabled.has(k));
-
-    if (validFeatureKeys.length + validTimeDimKeys.length === 0) {
-      result.status = "skipped"; result.errorMsg = "no valid features"; return result;
-    }
-
-    const rawFeatures = (computeFeatures as Function)(validFeatureKeys, { closes, highs, lows, opens, volumes, benchCloses: hasBench ? benchAligned : undefined });
-    const timeDims = (computeTimeDim as Function)(times);
-    const normalizedMap: Record<string, number[]> = {};
-    for (const k of validFeatureKeys) normalizedMap[k] = normalizeZ(rawFeatures[k] ?? new Array(closes.length).fill(NaN));
-    for (const k of validTimeDimKeys) normalizedMap[k] = normalizeZ(timeDims[k] ?? new Array(closes.length).fill(NaN));
-
-    const allKeys = [...validFeatureKeys, ...validTimeDimKeys];
-    const lastIdx = closes.length - 1;
-    const todayZ = allKeys.map(k => normalizedMap[k][lastIdx]);
-    if (todayZ.some(v => !Number.isFinite(v))) { result.status = "skipped"; result.errorMsg = "today z has NaN"; return result; }
-
-    const exclusionEnd = Math.max(0, lastIdx - params.exclusion);
-    const candidates: { date: string; closeIdx: number; zVec: number[]; fwd1M: number; fwd3M: number; fwd6M: number; fwd1Y: number }[] = [];
-    for (let d = 0; d <= exclusionEnd; d++) {
-      const zVec = allKeys.map(k => normalizedMap[k][d]);
-      if (zVec.some(v => !Number.isFinite(v))) continue;
-      const price = closes[d];
-      if (!(price > 0)) continue;
-      const fwdReturn = (offset: number) => { const fi = d + offset; return fi >= closes.length || !(closes[fi] > 0) ? NaN : (closes[fi] / price - 1) * 100; };
-      candidates.push({ date: times[d], closeIdx: d, zVec, fwd1M: fwdReturn(21), fwd3M: fwdReturn(63), fwd6M: fwdReturn(126), fwd1Y: fwdReturn(252) });
-    }
-    if (candidates.length === 0) { result.status = "skipped"; result.errorMsg = "no candidates"; return result; }
-
-    const algoInput = {
-      bars: candidates, todayZ, n: params.algoParams.n, closes, lastIdx,
-      dtwWindow: params.algoParams.dtwWindow,
-      kernelH: params.algoParams.kernelH > 0 ? params.algoParams.kernelH : NaN,
-      regimeK: params.algoParams.regimeK,
-    };
-    const algoResult = (dispatchAlgo as Function)(params.algo, algoInput);
-    if (algoResult.matches.length === 0) { result.status = "skipped"; result.errorMsg = "no matches"; return result; }
-
-    const matchWeights = algoResult.matches.map((m: { weight: number }) => m.weight);
-    const stats1M = computeWeightedStats(algoResult.matches.map((m: { fwd1M: number }) => m.fwd1M), candidates.map(c => c.fwd1M), matchWeights);
-    const stats3M = computeWeightedStats(algoResult.matches.map((m: { fwd3M: number }) => m.fwd3M), candidates.map(c => c.fwd3M), matchWeights);
-    const stats6M = computeWeightedStats(algoResult.matches.map((m: { fwd6M: number }) => m.fwd6M), candidates.map(c => c.fwd6M), matchWeights);
-    const stats1Y = computeWeightedStats(algoResult.matches.map((m: { fwd1Y: number }) => m.fwd1Y), candidates.map(c => c.fwd1Y), matchWeights);
-
-    result.status = "ok";
-    result.matchN = algoResult.matches.length;
-    result.baseN = candidates.length;
-    if (stats1M) { result.median1M = stats1M.median; result.mean1M = stats1M.mean; result.p25_1M = stats1M.p25; result.p75_1M = stats1M.p75; result.hitLong1M = stats1M.hitLong; result.hitShort1M = stats1M.hitShort; result.baseLong1M = stats1M.baseLong; result.baseShort1M = stats1M.baseShort; }
-    if (stats3M) { result.median3M = stats3M.median; result.mean3M = stats3M.mean; result.p25_3M = stats3M.p25; result.p75_3M = stats3M.p75; result.hitLong3M = stats3M.hitLong; result.hitShort3M = stats3M.hitShort; result.baseLong3M = stats3M.baseLong; result.baseShort3M = stats3M.baseShort; }
-    if (stats6M) { result.median6M = stats6M.median; result.mean6M = stats6M.mean; result.hitLong6M = stats6M.hitLong; result.hitShort6M = stats6M.hitShort; result.baseLong6M = stats6M.baseLong; result.baseShort6M = stats6M.baseShort; }
-    if (stats1Y) { result.median1Y = stats1Y.median; result.mean1Y = stats1Y.mean; result.hitLong1Y = stats1Y.hitLong; result.hitShort1Y = stats1Y.hitShort; result.baseLong1Y = stats1Y.baseLong; result.baseShort1Y = stats1Y.baseShort; }
-    return result;
-  } catch (err) {
-    result.status = "error";
-    result.errorMsg = err instanceof Error ? err.message : "error";
-    return result;
-  }
-}
-
-async function analyzeConsensus(params: {
-  ticker: string;
-  benchDates: string[];
-  benchClosesArr: number[];
-  algo: AlgoKey;
-  algoParams: { n: number; dtwWindow: number; kernelH: number; regimeK: number };
-  exclusion: number;
-  presets: Record<string, string[]>;
-}): Promise<TickerResult> {
-  const result: TickerResult = { ticker: params.ticker, status: "pending" };
-  try {
-    const ohlc = await loadOhlcData(params.ticker);
-    if (ohlc.closes.length < 252) { result.status = "skipped"; result.errorMsg = `only ${ohlc.closes.length} bars`; return result; }
-
-    const presetKeys = Object.keys(params.presets);
-    if (presetKeys.length === 0) { result.status = "skipped"; result.errorMsg = "no presets selected"; return result; }
-
-    const perPreset: { preset: string; r: TickerResult }[] = [];
-    for (const presetName of presetKeys) {
-      const features = params.presets[presetName];
-      const r = await analyzeOneTicker({ ...params, enabled: new Set(features), preFetched: ohlc as never });
-      perPreset.push({ preset: presetName, r });
-    }
-
-    const valid = perPreset.filter(p => p.r.status === "ok" && Number.isFinite(p.r.median3M ?? NaN));
-    result.consensus_totalPresets = perPreset.length;
-    result.consensus_validPresets = valid.length;
-    result.consensus_perPreset = perPreset.map(p => ({ preset: p.preset, n: p.r.matchN ?? 0, med1M: p.r.median1M ?? NaN, med3M: p.r.median3M ?? NaN, med6M: p.r.median6M ?? NaN, med1Y: p.r.median1Y ?? NaN }));
-
-    if (valid.length === 0) { result.status = "skipped"; result.errorMsg = "no valid presets"; return result; }
-
-    const weightedAvg = (vals: number[], ns: number[]): number => {
-      let totalW = 0, sum = 0;
-      for (let i = 0; i < vals.length; i++) { if (!Number.isFinite(vals[i])) continue; const w = Math.sqrt(ns[i] || 0); totalW += w; sum += vals[i] * w; }
-      return totalW > 0 ? sum / totalW : NaN;
-    };
-    const stdArr = (arr: number[]): number => {
-      const fin = arr.filter(Number.isFinite);
-      if (fin.length < 2) return NaN;
-      const m = fin.reduce((a, b) => a + b, 0) / fin.length;
-      return Math.sqrt(fin.reduce((s, v) => s + (v - m) ** 2, 0) / (fin.length - 1));
-    };
-
-    const counts = valid.map(p => p.r.matchN ?? 0);
-    const med1Ms = valid.map(p => p.r.median1M ?? NaN);
-    const med3Ms = valid.map(p => p.r.median3M ?? NaN);
-    const med6Ms = valid.map(p => p.r.median6M ?? NaN);
-    const med1Ys = valid.map(p => p.r.median1Y ?? NaN);
-
-    result.median1M = weightedAvg(med1Ms, counts);
-    result.median3M = weightedAvg(med3Ms, counts);
-    result.median6M = weightedAvg(med6Ms, counts);
-    result.median1Y = weightedAvg(med1Ys, counts);
-    result.consensus_sd1M = stdArr(med1Ms); result.consensus_sd3M = stdArr(med3Ms);
-    result.consensus_sd6M = stdArr(med6Ms); result.consensus_sd1Y = stdArr(med1Ys);
-    result.mean1M = weightedAvg(valid.map(p => p.r.mean1M ?? NaN), counts);
-    result.mean3M = weightedAvg(valid.map(p => p.r.mean3M ?? NaN), counts);
-    result.mean6M = weightedAvg(valid.map(p => p.r.mean6M ?? NaN), counts);
-    result.mean1Y = weightedAvg(valid.map(p => p.r.mean1Y ?? NaN), counts);
-    result.hitLong3M = weightedAvg(valid.map(p => p.r.hitLong3M ?? NaN), counts);
-    result.hitShort3M = weightedAvg(valid.map(p => p.r.hitShort3M ?? NaN), counts);
-    result.baseLong3M = weightedAvg(valid.map(p => p.r.baseLong3M ?? NaN), counts);
-    result.baseShort3M = weightedAvg(valid.map(p => p.r.baseShort3M ?? NaN), counts);
-    result.hitLong1M = weightedAvg(valid.map(p => p.r.hitLong1M ?? NaN), counts);
-    result.hitShort1M = weightedAvg(valid.map(p => p.r.hitShort1M ?? NaN), counts);
-    result.baseLong1M = weightedAvg(valid.map(p => p.r.baseLong1M ?? NaN), counts);
-    result.baseShort1M = weightedAvg(valid.map(p => p.r.baseShort1M ?? NaN), counts);
-    result.hitLong6M = weightedAvg(valid.map(p => p.r.hitLong6M ?? NaN), counts);
-    result.hitShort6M = weightedAvg(valid.map(p => p.r.hitShort6M ?? NaN), counts);
-    result.baseLong6M = weightedAvg(valid.map(p => p.r.baseLong6M ?? NaN), counts);
-    result.baseShort6M = weightedAvg(valid.map(p => p.r.baseShort6M ?? NaN), counts);
-    result.hitLong1Y = weightedAvg(valid.map(p => p.r.hitLong1Y ?? NaN), counts);
-    result.hitShort1Y = weightedAvg(valid.map(p => p.r.hitShort1Y ?? NaN), counts);
-    result.baseLong1Y = weightedAvg(valid.map(p => p.r.baseLong1Y ?? NaN), counts);
-    result.baseShort1Y = weightedAvg(valid.map(p => p.r.baseShort1Y ?? NaN), counts);
-    result.matchN = valid.reduce((s, p) => s + (p.r.matchN ?? 0), 0);
-    result.baseN = valid.reduce((s, p) => s + (p.r.baseN ?? 0), 0);
-
-    const longCount = med3Ms.filter(v => Number.isFinite(v) && v > 0).length;
-    const shortCount = med3Ms.filter(v => Number.isFinite(v) && v < 0).length;
-    const agreement = Math.max(longCount, shortCount) / med3Ms.length;
-    const direction: "long" | "short" | "mixed" = longCount > shortCount ? "long" : shortCount > longCount ? "short" : "mixed";
-    result.consensus_long3M = longCount; result.consensus_short3M = shortCount;
-    result.consensus_agreement = agreement; result.consensus_direction = direction;
-
-    const snr = Number.isFinite(result.consensus_sd3M) && result.consensus_sd3M! > 0 ? Math.abs(result.median3M ?? 0) / result.consensus_sd3M! : NaN;
-    result.consensus_snr = snr;
-
-    let verdict = "Mixed — no clear direction";
-    if (direction !== "mixed") {
-      if (agreement >= 0.8 && (snr >= 1 || !Number.isFinite(snr))) verdict = `Strong ${direction}`;
-      else if (agreement >= 0.66) verdict = `Moderate ${direction}`;
-      else if (agreement >= 0.55) verdict = `Weak ${direction}`;
-      else verdict = `Mixed — ${direction} leaning`;
-    }
-    result.consensus_verdict = verdict;
-    result.status = "ok";
-    return result;
-  } catch (err) {
-    result.status = "error";
-    result.errorMsg = err instanceof Error ? err.message : "error";
-    return result;
-  }
-}
-
-// ─── Horizon accessor ─────────────────────────────────────────────────────────
-
-function getHorizonStats(row: TickerResult, horizon: Horizon): HorizonStats {
-  const map: Record<Horizon, HorizonStats> = {
-    "1M": { med: row.median1M, mean: row.mean1M, p25: row.p25_1M, p75: row.p75_1M, hL: row.hitLong1M, hS: row.hitShort1M, bL: row.baseLong1M, bS: row.baseShort1M },
-    "3M": { med: row.median3M, mean: row.mean3M, p25: row.p25_3M, p75: row.p75_3M, hL: row.hitLong3M, hS: row.hitShort3M, bL: row.baseLong3M, bS: row.baseShort3M },
-    "6M": { med: row.median6M, mean: row.mean6M, p25: undefined, p75: undefined, hL: row.hitLong6M, hS: row.hitShort6M, bL: row.baseLong6M, bS: row.baseShort6M },
-    "1Y": { med: row.median1Y, mean: row.mean1Y, p25: undefined, p75: undefined, hL: row.hitLong1Y, hS: row.hitShort1Y, bL: row.baseLong1Y, bS: row.baseShort1Y },
-  };
-  return map[horizon];
-}
-
-function compositeScore(row: TickerResult, horizon: Horizon, consensus: boolean): number {
-  const h = getHorizonStats(row, horizon);
-  if (consensus) {
-    if (!Number.isFinite(h.med ?? NaN)) return NaN;
-    const n = row.matchN ?? 0;
-    if (n <= 0) return NaN;
-    const agreement = row.consensus_agreement ?? 0;
-    const snr = row.consensus_snr;
-    const snrFactor = Number.isFinite(snr) ? Math.min(2, Math.max(0, snr!)) : 1;
-    return (h.med ?? 0) * Math.sqrt(n) * agreement * snrFactor;
-  }
-  if (!Number.isFinite(h.med ?? NaN) || !Number.isFinite(h.hL ?? NaN) || !row.matchN) return NaN;
-  const edge = (h.hL ?? 0) - (h.bL ?? 50);
-  return (h.med ?? 0) * Math.sqrt(row.matchN) * (edge / 50);
-}
-
-// Result rows hold NaN in their stat slots when a horizon had no data; JSON
-// round-trips NaN as null. Put NaN back on restore so compositeScore / the
-// `?? NaN` guards see the same shape a live run produces (a null baseLong
-// would otherwise fall into the `?? 50` default and change the composite).
-const SETUPS_NON_NUMERIC_KEYS = new Set([
-  "ticker", "status", "errorMsg", "consensus_direction", "consensus_verdict", "consensus_perPreset",
-]);
-const SETUPS_STATUSES = new Set(["pending", "running", "ok", "skipped", "error"]);
-function reviveSetupsRow(r: any): TickerResult {
-  const out: any = { ...r };
-  for (const k of Object.keys(out)) if (out[k] === null && !SETUPS_NON_NUMERIC_KEYS.has(k)) out[k] = NaN;
-  if (Array.isArray(out.consensus_perPreset)) {
-    out.consensus_perPreset = out.consensus_perPreset.map((p: any) => ({
-      ...p,
-      med1M: p?.med1M ?? NaN, med3M: p?.med3M ?? NaN, med6M: p?.med6M ?? NaN, med1Y: p?.med1Y ?? NaN,
-    }));
-  }
-  return out as TickerResult;
-}
-
-// ─── Column filters (main results table) ──────────────────────────────────────
-// Returns / hit rates / edges are already in % / pp; Agreement is a 0–1
-// fraction shown as % → ×100. Horizon-dependent getters follow the selected
-// horizon, mirroring the cells.
-const STATUS_LABEL: Record<TickerResult["status"], string> = { pending: "queued", running: "running", ok: "ok", skipped: "skipped", error: "error" };
-const fin = (v: number | undefined) => (Number.isFinite(v ?? NaN) ? (v as number) : null);
-function setupsColumns(horizon: Horizon, consensus: boolean): FilterColumn<TickerResult>[] {
-  // Only columns currently rendered — filters on hidden columns are kept but ignored.
-  const hidden = new Set(consensus ? ["mean", "p25", "p75", "n"] : ["agreement", "dispersion", "snr", "validPresets", "verdict"]);
-  if (horizon === "6M" || horizon === "1Y") { hidden.add("p25"); hidden.add("p75"); }
-  return allSetupsColumns(horizon).filter((c) => !hidden.has(c.key));
-}
-function allSetupsColumns(horizon: Horizon): FilterColumn<TickerResult>[] {
-  const h = (r: TickerResult) => getHorizonStats(r, horizon);
-  const sd = (r: TickerResult) => (horizon === "1M" ? r.consensus_sd1M : horizon === "3M" ? r.consensus_sd3M : horizon === "6M" ? r.consensus_sd6M : r.consensus_sd1Y);
-  return [
-    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-    { key: "composite", type: "num", label: `Composite ${horizon}`, get: (r) => fin(r.composite) },
-    { key: "median", type: "num", label: `Median ${horizon} %`, get: (r) => fin(h(r).med) },
-    { key: "mean", type: "num", label: `Mean ${horizon} %`, get: (r) => fin(h(r).mean) },
-    { key: "p25", type: "num", label: `p25 ${horizon} %`, get: (r) => fin(h(r).p25) },
-    { key: "p75", type: "num", label: `p75 ${horizon} %`, get: (r) => fin(h(r).p75) },
-    { key: "hitLong", type: "num", label: `L hit ${horizon} %`, get: (r) => fin(h(r).hL) },
-    { key: "hitLongEdge", type: "num", label: "L edge (pp)", get: (r) => fin((h(r).hL ?? NaN) - (h(r).bL ?? NaN)) },
-    { key: "hitShort", type: "num", label: `S hit ${horizon} %`, get: (r) => fin(h(r).hS) },
-    { key: "hitShortEdge", type: "num", label: "S edge (pp)", get: (r) => fin((h(r).hS ?? NaN) - (h(r).bS ?? NaN)) },
-    { key: "agreement", type: "num", label: "Agreement %", get: (r) => (Number.isFinite(r.consensus_agreement ?? NaN) ? Math.round(r.consensus_agreement! * 100) : null) },
-    { key: "dispersion", type: "num", label: `±sd ${horizon} (pp)`, get: (r) => fin(sd(r)) },
-    { key: "snr", type: "num", label: "SNR", get: (r) => fin(r.consensus_snr) },
-    { key: "validPresets", type: "num", label: "Presets", get: (r) => fin(r.consensus_validPresets) },
-    { key: "n", type: "num", label: "matches", get: (r) => fin(r.matchN) },
-    { key: "verdict", type: "cat", label: "Verdict", get: (r) => r.consensus_verdict || null },
-    { key: "status", type: "cat", label: "status", get: (r) => STATUS_LABEL[r.status] ?? r.status },
-  ];
-}
 
 // ─── TopSetupsList mini-component ─────────────────────────────────────────────
 
@@ -969,11 +565,35 @@ export default function SetupsScreener() {
             <X className="w-3 h-3" />Cancel
           </button>
         ) : (
-          <button onClick={handleRun} disabled={universeTickers.length === 0}
+          <button onClick={handleRun} disabled={universeTickers.length === 0} data-testid="setups-run"
             className="text-[11px] font-mono px-3 py-1 rounded bg-amber-500/20 text-amber-300 border border-amber-500/60 hover:bg-amber-500/30 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1">
             <PlayIcon className="w-3 h-3" />Run · {universeTickers.length} tickers
           </button>
         )}
+        <AlertMeButton
+          screenId="setups-screener"
+          route="/setups-screener"
+          presetKey="reit-viz:setups-screener:presets"
+          defaultName={`Setups · ${consensusMode ? "consensus" : algo} · ${selectedHorizon}${cf.active.length ? " · filtered" : " · top 10"}`}
+          getSpec={() => {
+            if (universeTickers.length === 0) return { error: "Universe is empty" };
+            const presets: Record<string, string[]> = {};
+            if (consensusMode) {
+              for (const key of Object.keys(featurePresets as object)) if (consensusPresets.has(key)) presets[key] = (featurePresets as Record<string, string[]>)[key];
+              if (Object.keys(presets).length === 0) return { error: "Consensus mode requires at least one selected preset" };
+            }
+            return {
+              spec: {
+                tickers: universeTickers, consensusMode, presets, algo, exclusion, horizon: selectedHorizon,
+                enabled: [...enabledFeatures], algoParams: { n: nNeighbors, dtwWindow, kernelH, regimeK },
+                colFilters: cf.active.length ? cf.filters : null, topN: 10,
+              },
+              summary: `Every night: run the analog screen on ${universeTickers.length} names and report names that newly ${cf.active.length ? `pass ${cf.active.length === 1 ? "the column filter" : `all ${cf.active.length} column filters`}` : `enter the top 10 by ${selectedHorizon} composite`}.`,
+            };
+          }}
+          getConfig={() => serializeWorkspace()}
+          testIdPrefix="setups-alert"
+        />
       </div>
 
       {/* Classification + Country/Exchange pool filters */}
@@ -1078,7 +698,7 @@ export default function SetupsScreener() {
                 const shortEdge = (h.hS ?? NaN) - (h.bS ?? NaN);
                 const sdCol = selectedHorizon === "1M" ? row.consensus_sd1M : selectedHorizon === "3M" ? row.consensus_sd3M : selectedHorizon === "6M" ? row.consensus_sd6M : row.consensus_sd1Y;
                 return (
-                  <tr key={row.ticker} onClick={() => row.status === "ok" && handleOpenTicker(row.ticker)}
+                  <tr key={row.ticker} onClick={() => row.status === "ok" && handleOpenTicker(row.ticker)} data-testid={`setups-row-${row.ticker}`} data-status={row.status}
                     className={`border-t border-border/40 ${row.status === "ok" ? "hover:bg-accent/30 cursor-pointer" : "opacity-60"}`}>
                     <td className="text-foreground py-0.5 px-2 font-semibold">{row.ticker}</td>
                     <td className={`text-right py-0.5 px-2 ${retColor(row.composite)}`}>{fmtNum(row.composite)}</td>

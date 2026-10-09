@@ -729,7 +729,226 @@ const mtfSetups: Adapter = async (spec) => {
   return hits;
 };
 
+// ── Stock Screener (/screener, single-name mode) — lib/stockScreenerEngine:
+// the page's AND-of-conditions per name, then (optionally) the page's RV
+// verdict filter via lib/rvVerdict. Key = name: posts when it newly matches.
+const stockScreener: Adapter = async (spec) => {
+  const eng = await import("@/lib/stockScreenerEngine");
+  const matched: { ticker: string; meta: any; values: Record<string, number | null>; matchDates: Record<string, string | null> }[] = [];
+  const list = spec.tickers as any[];
+  for (let b = 0; b < list.length; b += 20) {
+    const batch = await Promise.all(list.slice(b, b + 20).map(async (t) => ({ t, r: await eng.screenTicker(t.ticker, spec.conditions) })));
+    for (const { t, r } of batch) if (r.allPass) matched.push({ ticker: t.ticker, meta: t, values: r.values, matchDates: r.matchDates });
+  }
+  let rows: (typeof matched[number] & { rv?: any })[] = matched;
+  if (spec.rv && matched.length) {
+    const rvm = await import("@/lib/rvVerdict");
+    const rvRows = await rvm.computeRvVerdictBatch(
+      matched.map((m) => ({ ticker: m.ticker, peerClass: String(m.meta?.[spec.rv.dimension] ?? "") })),
+      spec.rv.dimension, spec.rv.valMetric, spec.rv.growthMetric, spec.rv.band, { concurrency: 4 } as any,
+    );
+    const byT = new Map(rvRows.map((v: any) => [v.ticker, v]));
+    const want = spec.rv.filter === "attractive" ? "Attractive" : spec.rv.filter === "expensive" ? "Expensive" : "Neutral";
+    rows = matched.map((m) => ({ ...m, rv: byT.get(m.ticker) })).filter((m) => m.rv && m.rv.label === want);
+  }
+  return rows.map((m) => {
+    const dates = Object.values(m.matchDates).filter(Boolean).sort() as string[];
+    return {
+      key: m.ticker,
+      subject: m.ticker,
+      label: `matches ${(spec.labels as string[]).length === 1 ? spec.labels[0] : `all ${spec.labels.length} conditions`}${m.rv ? ` · RV ${m.rv.label}` : ""}`,
+      date: dates[dates.length - 1],
+      detail: (spec.conditions as any[]).map((c, i) => `${spec.labels[i]}: ${fmt(m.values[c.id])}`).join(" · "),
+    } as AlertHit;
+  });
+};
+
+// ── Signal Scanner (/scanner) — lib/scannerEngine: the page's price load and
+// per-name / per-pair best-signal row. A row fires when its current best
+// bucket is directional with n ≥ minN (the table's "hide small" view); key =
+// subject + signal + bucket + direction.
+const signalScanner: Adapter = async (spec) => {
+  const eng = await import("@/lib/scannerEngine");
+  const prices = new Map<string, Array<{ time: string; value: number }>>();
+  for (const t of spec.tickers as string[]) {
+    try { const p = await eng.loadScannerPrices(t); if (p) prices.set(t, p); } catch { /* as the page */ }
+  }
+  const hits: AlertHit[] = [];
+  const push = (subject: string, r: any) => {
+    if (!eng.scannerRowShown(r, true, spec.minN) || (r.direction !== "long" && r.direction !== "short")) return;
+    hits.push({
+      key: `${subject}|${r.bestSignal}|${r.bestBucketLabel}|${r.direction}`,
+      subject,
+      label: `${arrow(r.direction === "long" ? "up" : "down")} ${String(r.direction).toUpperCase()} · ${r.bestSignal} in ${r.bestBucketLabel}`,
+      direction: r.direction === "long" ? 1 : -1,
+      detail: `exp 20d ${fmt(r.expectedMove20dPct)}% · hit ${fmt(r.hit20d, 0)}% · n ${r.n} · quality ${fmt(r.quality)}`,
+    });
+  };
+  const ts = [...prices.keys()];
+  if (spec.mode === "pairs") {
+    for (let a = 0; a < ts.length; a++) for (let b = a + 1; b < ts.length; b++) push(`${ts[a]}/${ts[b]}`, eng.scannerPairRow(ts[a], ts[b], "—", "—", prices.get(ts[a])!, prices.get(ts[b])!));
+  } else {
+    for (const t of ts) push(t, eng.scannerSingleRow(t, "—", prices.get(t)!));
+  }
+  return hits;
+};
+
+// ── Pair Screener (/pair-screener) — lib/pairsScreenerEngine: the page's per-
+// pair cointegration row + its composite filters. Key = pair + spread side.
+const pairScreener: Adapter = async (spec) => {
+  const eng = await import("@/lib/pairsScreenerEngine");
+  const t = spec.tickers as string[];
+  const pairs: [string, string][] = [];
+  outer: for (let i = 0; i < t.length; i++) for (let j = i + 1; j < t.length; j++) {
+    pairs.push([t[i], t[j]]);
+    if (spec.maxPairs && pairs.length >= spec.maxPairs) break outer;
+  }
+  const hits: AlertHit[] = [];
+  for (let i = 0; i < pairs.length; i += 8) {
+    const rows = await Promise.all(pairs.slice(i, i + 8).map(async ([A, B]) => { try { return await eng.screenPair(A, B, spec.settings); } catch { return null; } }));
+    for (const r of rows) {
+      if (!r || !eng.pairPassesFilters(r, spec.filters)) continue;
+      const rich = r.currentZ > 0; // spread above its mean → short A / long B
+      hits.push({
+        key: `${r.tickerA}/${r.tickerB}|${rich ? "rich" : "cheap"}`,
+        subject: `${r.tickerA}/${r.tickerB}`,
+        label: `${rich ? "short A / long B" : "long A / short B"} · z ${fmt(r.currentZ)}`,
+        direction: rich ? -1 : 1,
+        detail: `p ${fmt(r.pValue, 3)} · half-life ${fmt(r.halfLife, 0)}d · β ${fmt(r.hedgeRatio)} · backtest ${r.backtestN} trades, win ${fmt(r.backtestWinRate * 100, 0)}%`,
+      });
+    }
+  }
+  return hits;
+};
+
+// ── Gap Fill (/gap-fill) — lib/gapFillEngine: the page's per-name gap scan,
+// open gaps only. Key = name + direction + gap date, so each new gap posts once.
+const gapFill: Adapter = async (spec) => {
+  const [eng, dp] = await Promise.all([import("@/lib/gapFillEngine"), import("@/lib/datePresets")]);
+  const dateRange = dp.getDateRangeFromPreset(spec.datePreset);
+  const hits: AlertHit[] = [];
+  for (const item of spec.items as any[]) {
+    let r: any;
+    try { r = await eng.scanGapsItem(item, { dateRange, minGapPct: spec.minGapPct, dirFilter: spec.dirFilter, includeFilled: false }); } catch { continue; }
+    if ("skip" in r) continue;
+    for (const g of r.rows) {
+      hits.push({
+        key: `${g.ticker}|${g.direction}|${g.gapDate}`,
+        subject: g.ticker,
+        label: `open gap ${g.direction} ${fmt(g.gapSizePct, 1)}% on ${g.gapDate} · ${fmt(g.pctToFill, 1)}% to fill`,
+        direction: g.direction === "up" ? -1 : 1,
+        date: g.gapDate,
+        detail: `fill level ${fmt(g.fillLevel)} · current ${fmt(g.currentPrice)} · open ${g.daysOpen} bars`,
+      });
+    }
+  }
+  return hits;
+};
+
+// ── Short Interest (/short-interest, table view) — lib/shortInterestEngine:
+// the page's rows over the full roster (peer medians), restricted to the
+// alert's names, through the saved column filters. Key = name.
+const shortInterest: Adapter = async (spec) => {
+  const [eng, ds, cfm] = await Promise.all([import("@/lib/shortInterestEngine"), import("@/lib/dataService"), import("@/lib/columnFilters")]);
+  const roster = await ds.getTickers();
+  const [metrics, history] = await Promise.all([eng.fetchSiMetrics(), eng.fetchSiHistory(roster as any[])]);
+  const want = new Set(spec.tickers as string[]);
+  const rows = eng.buildSiRows(roster as any[], metrics, history).filter((r) => want.has(r.ticker));
+  const passing = cfm.applyColumnFilterState(rows, eng.SI_COLUMNS, spec.colFilters);
+  const desc = cfm.describeFilterState(eng.SI_COLUMNS, spec.colFilters).join(" · ");
+  return passing.map((r) => ({
+    key: r.ticker,
+    subject: r.ticker,
+    label: `SI ${fmt(r.siPct, 1)}% · ${desc}`,
+    detail: `%ile 3Y ${fmt(r.pctile3Y, 0)} · z ${fmt(r.z3Y, 1)} · vs sub ${fmt(r.exSub, 1)}pp · Δ1M ${fmt(r.delta1M, 2)} · Δ3M ${fmt(r.delta3M, 2)}`,
+  }));
+};
+
+// ── Ratings (/ratings) — lib/ratingsEngine: the page's rows (peer medians over
+// the full roster) for the alert's names, through the saved column filters.
+const ratings: Adapter = async (spec) => {
+  const [eng, cfm] = await Promise.all([import("@/lib/ratingsEngine"), import("@/lib/columnFilters")]);
+  const raw = await eng.fetchRatingsRaw();
+  const history = await eng.fetchRatingsHistory(raw.map((t: any) => t.ticker));
+  const want = new Set(spec.tickers as string[]);
+  const rows = eng.buildRatingsRows(raw, raw.filter((t: any) => want.has(t.ticker)), history);
+  const cols = eng.ratingsFilterColumns(spec.groupBy ?? "none");
+  const desc = cfm.describeFilterState(cols, spec.colFilters).join(" · ");
+  return cfm.applyColumnFilterState(rows, cols, spec.colFilters).map((r) => ({
+    key: r.ticker,
+    subject: r.ticker,
+    label: `Buy ${fmt(r.buyPct, 0)}% · ${desc}`,
+    detail: `Δ1M ${fmt(r.buyD1M, 1)}pp · Δ3M ${fmt(r.buyD3M, 1)}pp · %ile 2Y ${fmt(r.pctile2Y, 0)} · vs sub ${fmt(r.exSub, 1)}pp · ${r.totalCount} analysts`,
+  }));
+};
+
+// ── P/D Screener (/pd-screener) — lib/pdScreenEngine: the page's per-name
+// premium-vs-growth verdict row; fires for the chosen verdict(s) that also
+// pass the saved column filters. Key = name + verdict.
+const pdScreener: Adapter = async (spec) => {
+  const [eng, cfm] = await Promise.all([import("@/lib/pdScreenEngine"), import("@/lib/columnFilters")]);
+  const rows: any[] = [];
+  for (const it of spec.items as any[]) {
+    try { rows.push(await eng.pdScreenRow(it.ticker, it, spec.settings)); } catch { /* the page records an error row */ }
+  }
+  const want = new Set(spec.verdicts as string[]);
+  const passing = cfm.applyColumnFilterState(rows.filter((r) => want.has(r.verdict)), eng.PD_COLUMNS, spec.colFilters);
+  return passing.map((r) => ({
+    key: `${r.ticker}|${r.verdict}`,
+    subject: r.ticker,
+    label: `${r.verdict} vs ${r.peerClass} (${spec.settings.valuationMetricSel} vs ${spec.settings.growthMetricSel})`,
+    direction: r.verdict === "Attractive" ? 1 : r.verdict === "Expensive" ? -1 : 0,
+    detail: `premium gap ${fmt(r.premGap, 1)} · growth gap ${fmt(r.growthGap, 1)} · score ${fmt(r.score, 2)} · ${r.rationale ?? ""}`,
+  }));
+};
+
+// ── Setups Screener (/setups-screener) — lib/setupsScreenEngine: the page's
+// analog run (SPY bench, single feature set or preset consensus) + composite.
+// Fires for rows passing the saved column filters, or (none saved) the top N
+// by composite. Key = name + band.
+const setupsScreener: Adapter = async (spec) => {
+  const [eng, fo, cfm] = await Promise.all([import("@/lib/setupsScreenEngine"), import("@/lib/fetchOhlcSeries"), import("@/lib/columnFilters")]);
+  let benchDates: string[] = [], benchCloses: number[] = [];
+  try { const spy = await fo.fetchOhlcSeries("SPY"); benchDates = spy.dates; benchCloses = spy.closes; } catch { /* as the page */ }
+  const rows: any[] = [];
+  const list = spec.tickers as string[];
+  const B = spec.consensusMode ? 4 : 6;
+  for (let i = 0; i < list.length; i += B) {
+    const batch = await Promise.all(list.slice(i, i + B).map((ticker) => spec.consensusMode
+      ? eng.analyzeConsensus({ ticker, benchDates, benchClosesArr: benchCloses, algo: spec.algo, algoParams: spec.algoParams, exclusion: spec.exclusion, presets: spec.presets } as any)
+      : eng.analyzeOneTicker({ ticker, benchDates, benchClosesArr: benchCloses, enabled: new Set(spec.enabled), algo: spec.algo, algoParams: spec.algoParams, exclusion: spec.exclusion } as any)));
+    rows.push(...batch);
+  }
+  const ok = rows.filter((r) => r.status === "ok").map((r) => ({ ...r, composite: eng.compositeScore(r, spec.horizon, spec.consensusMode) }));
+  let picked: any[]; let band: string;
+  if (spec.colFilters) {
+    picked = cfm.applyColumnFilterState(ok, eng.setupsColumns(spec.horizon, spec.consensusMode), spec.colFilters);
+    band = "filter";
+  } else {
+    picked = ok.filter((r) => Number.isFinite(r.composite)).sort((a, b) => b.composite - a.composite).slice(0, spec.topN);
+    band = `top${spec.topN}`;
+  }
+  return picked.map((r, i) => {
+    const h = eng.getHorizonStats(r, spec.horizon);
+    return {
+      key: `${r.ticker}|${band}`,
+      subject: r.ticker,
+      label: `${band === "filter" ? "passes the filters" : `#${i + 1} by ${spec.horizon} composite`} · median ${fmt(h.med, 1)}%`,
+      direction: (h.med ?? 0) >= 0 ? 1 : -1,
+      detail: `composite ${fmt(r.composite)} · L hit ${fmt(h.hL, 0)}% (base ${fmt(h.bL, 0)}) · ${r.matchN ?? 0} matches${r.consensus_verdict ? ` · ${r.consensus_verdict}` : ""}`,
+    } as AlertHit;
+  });
+};
+
 export const ADAPTERS: Record<string, Adapter> = {
+  "setups-screener": setupsScreener,
+  "pd-screener": pdScreener,
+  "ratings": ratings,
+  "short-interest": shortInterest,
+  "gap-fill": gapFill,
+  "pair-screener": pairScreener,
+  "signal-scanner": signalScanner,
+  "stock-screener": stockScreener,
   "mtf-setups": mtfSetups,
   "seasonal-upcoming": seasonalUpcoming,
   "corr-dislocation": corrDislocation,

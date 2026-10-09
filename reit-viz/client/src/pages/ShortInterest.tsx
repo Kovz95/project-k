@@ -15,6 +15,8 @@ import { getTickers, getDates, getMetricSeries, getMetricSeriesForTickers } from
 import { isFreshTime } from "@/lib/freshness";
 import { getLatestMetricForAllTickers, formatMetricDisplay, metricDecimals } from "@/lib/dataService";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import { SI_METRIC, SI_COLUMNS, siNum, fetchSiMetrics, fetchSiHistory, buildSiRows, type SIRow } from "@/lib/shortInterestEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Button } from "@/components/ui/button";
@@ -30,7 +32,6 @@ import {
 } from "lucide-react";
 
 // SI levels are stored in percent points (multiplier 1), so stored == display units.
-const SI_METRIC = "Short Interest%";
 
 interface SICell {
   value: number | null;
@@ -121,38 +122,9 @@ function DeltaIcon({ value }: { value: number | null }) {
   return <Minus className="w-3 h-3 text-muted-foreground/50" />;
 }
 
-interface SIRow {
-  ticker: string;
-  name: string;
-  economy: string;
-  sector: string;
-  subsector: string;
-  industryGroup: string;
-  industry: string;
-  subindustry: string;
-  siPct: number | null;
-  /** Percentile of current SI within the name's own trailing 3Y history. */
-  pctile3Y: number | null;
-  /** Z-score of current SI vs the trailing 3Y mean/std. */
-  z3Y: number | null;
-  /** SI minus the subsector median SI (pp) — peer-relative crowding. */
-  exSub: number | null;
-  delta1W: number | null;
-  delta1M: number | null;
-  delta3M: number | null;
-  delta6M: number | null;
-  sparkline: number[];
-}
 
 type SortKey = keyof SIRow;
 
-const siNum = (key: keyof SIRow, label: string): FilterColumn<SIRow> => ({ key, type: "num", label, get: (r) => r[key] });
-const SI_COLUMNS: FilterColumn<SIRow>[] = [
-  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "name", type: "text", label: "Name", get: (r) => r.name },
-  siNum("siPct", "SI %"), siNum("pctile3Y", "%ile 3Y"), siNum("z3Y", "z 3Y"), siNum("exSub", "vs Sub"),
-  siNum("delta1W", "Δ 1W"), siNum("delta1M", "Δ 1M"), siNum("delta3M", "Δ 3M"), siNum("delta6M", "Δ 6M"),
-];
 
 export default function ShortInterest() {
   const { universeTickers } = useUniverse();
@@ -209,136 +181,18 @@ export default function ShortInterest() {
 
   const { data: siMetrics } = useQuery({
     queryKey: ["/si-all-metrics"],
-    queryFn: async () => {
-      const [siPctData, d1WData, d1MData, d3MData, d6MData] = await Promise.all([
-        getLatestMetricForAllTickers("Short Interest%"),
-        getLatestMetricForAllTickers("SI Δ 1W"),
-        getLatestMetricForAllTickers("SI Δ 1M"),
-        getLatestMetricForAllTickers("SI Δ 3M"),
-        getLatestMetricForAllTickers("SI Δ 6M"),
-      ]);
-      const toMap = (arr: any[]) => {
-        const map: Record<string, number> = {};
-        for (const item of arr) map[item.ticker] = item.value;
-        return map;
-      };
-      return {
-        siPct: toMap(siPctData),
-        d1W: toMap(d1WData),
-        d1M: toMap(d1MData),
-        d3M: toMap(d3MData),
-        d6M: toMap(d6MData),
-      };
-    },
+    queryFn: fetchSiMetrics,
   });
 
   // One fetch per ticker feeds BOTH the 1Y sparkline and the own-history
   // context stats (trailing-3Y percentile + z-score of the latest reading).
   const { data: siHistory } = useQuery({
     queryKey: ["/si-sparklines"],
-    queryFn: async ({ signal }) => {
-      if (!siTickers) return {};
-      const result: Record<string, { spark: number[]; pctile3Y: number | null; z3Y: number | null }> = {};
-      const axis = await getDates();
-      // One batch request for every ticker's SI history (was a full-record
-      // download per ticker — the history columns took minutes to fill).
-      const siAll = await getMetricSeriesForTickers((siTickers as any[]).map((t: any) => t.ticker), ["Short Interest%"]);
-      if (signal?.aborted) return result;
-      {
-        const chunk = siTickers as any[];
-        await Promise.all(
-          chunk.map(async (t: any) => {
-            try {
-              const series = siAll[t.ticker]?.["Short Interest%"] ?? [];
-              if (!series || series.length === 0) return;
-              const spark: number[] = [];
-              const sparkStart = Math.max(0, series.length - 260);
-              for (let j = sparkStart; j < series.length; j += 5) {
-                const pt = series[j];
-                if (pt && pt.value !== null && pt.value !== undefined) spark.push(pt.value);
-              }
-              // Trailing-3Y window of finite values for percentile / z.
-              const all = series.map((p: any) => p.value).filter((v: any) => Number.isFinite(v)) as number[];
-              const win = all.slice(Math.max(0, all.length - 756));
-              let pctile3Y: number | null = null, z3Y: number | null = null;
-              // Stale SI (stopped reporting) has no current reading to rank —
-              // shared freshness rule; the sparkline keeps its history.
-              const fresh = isFreshTime("Short Interest%", series[series.length - 1].time, axis);
-              if (win.length >= 60 && fresh) {
-                const cur = win[win.length - 1];
-                // Midrank percentile: SI is step-held between exchange reports,
-                // so ties are pervasive — counting equals fully would read a
-                // flat series as "100th percentile". Midrank reads it as 50.
-                let below = 0, equal = 0;
-                for (const v of win) { if (v < cur) below++; else if (v === cur) equal++; }
-                pctile3Y = ((below + 0.5 * equal) / win.length) * 100;
-                const mean = win.reduce((a, b) => a + b, 0) / win.length;
-                const std = Math.sqrt(win.reduce((a, b) => a + (b - mean) ** 2, 0) / (win.length - 1));
-                z3Y = std > 1e-9 ? (cur - mean) / std : null;
-              }
-              if (spark.length > 1 || pctile3Y !== null) {
-                result[t.ticker] = { spark, pctile3Y, z3Y };
-              }
-            } catch {}
-          })
-        );
-      }
-      return result;
-    },
+    queryFn: ({ signal }) => (siTickers ? fetchSiHistory(siTickers as any[], signal) : Promise.resolve({})),
     enabled: !!siTickers,
   });
 
-  const allRows: SIRow[] = useMemo(() => {
-    if (!siTickers || !siMetrics) return [];
-    // Subsector SI values across the FULL roster (so the peer-relative column
-    // doesn't shift as filters change). Each row compares against the median
-    // of its peers EXCLUDING itself (self-inclusion compresses small groups
-    // toward zero — same lesson as the premium/discount peer aggregate).
-    const bySub = new Map<string, number[]>();
-    for (const t of siTickers as any[]) {
-      const v = siMetrics.siPct[t.ticker];
-      const sub = t.subsector || "";
-      if (!sub || v == null || !Number.isFinite(v)) continue;
-      const arr = bySub.get(sub) ?? [];
-      arr.push(v);
-      bySub.set(sub, arr);
-    }
-    const peerMedian = (sub: string, own: number): number | undefined => {
-      const vals = bySub.get(sub);
-      if (!vals) return undefined;
-      const others = [...vals];
-      const i = others.indexOf(own);
-      if (i >= 0) others.splice(i, 1);
-      if (others.length < 2) return undefined;
-      others.sort((a, b) => a - b);
-      const m = others.length >> 1;
-      return others.length % 2 ? others[m] : (others[m - 1] + others[m]) / 2;
-    };
-    return (siTickers as any[]).map((t: any) => {
-      const siPct = siMetrics.siPct[t.ticker] ?? null;
-      const med = siPct != null ? peerMedian(t.subsector || "", siPct) : undefined;
-      const hist = siHistory?.[t.ticker];
-      return {
-        ticker: t.ticker,
-        name: t.name,
-        economy: t.economy || "",
-        sector: t.sector || "",
-        subsector: t.subsector || "",
-        industryGroup: t.industryGroup || "",
-        industry: t.industry || "",
-        subindustry: t.subindustry || "",
-        siPct,
-        pctile3Y: hist?.pctile3Y ?? null,
-        z3Y: hist?.z3Y ?? null,
-        exSub: siPct != null && med !== undefined ? siPct - med : null,
-        delta1W: siMetrics.d1W[t.ticker] ?? null,
-        delta1M: siMetrics.d1M[t.ticker] ?? null,
-        delta3M: siMetrics.d3M[t.ticker] ?? null,
-        delta6M: siMetrics.d6M[t.ticker] ?? null,
-        sparkline: hist?.spark || [],
-      };
-    });
-  }, [siTickers, siMetrics, siHistory]);
+  const allRows: SIRow[] = useMemo(() => (siTickers && siMetrics ? buildSiRows(siTickers as any[], siMetrics, siHistory) : []), [siTickers, siMetrics, siHistory]);
 
   const geo = useGeoFilter(allRows, "si-geo");
 
@@ -546,7 +400,24 @@ export default function ShortInterest() {
       </div>
 
       {viewMode === "table" && (
-        <ColumnFilterBar cf={cf} shown={filteredRows.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border" />
+        <div className="flex-shrink-0 flex items-center gap-2 px-3 py-1 border-b border-border">
+          <ColumnFilterBar cf={cf} shown={filteredRows.length} total={baseRows.length} className="flex-1 min-w-0" />
+          <AlertMeButton
+            screenId="short-interest"
+            route="/short-interest"
+            defaultName={`Short Interest · ${cf.active.map((f) => `${f.label}`).join(", ") || "filters"}`}
+            getSpec={() => {
+              if (cf.active.length === 0) return { error: "Set at least one column filter (e.g. %ile 3Y ≥ 80) — the alert reports names that newly pass them." };
+              if (baseRows.length === 0) return { error: "Nothing in scope." };
+              return {
+                spec: { tickers: baseRows.map((r) => r.ticker), colFilters: cf.filters },
+                summary: `Every night: rebuild the short-interest table for ${baseRows.length} names and report names that newly pass ${cf.active.length === 1 ? "the column filter" : `all ${cf.active.length} column filters`}.`,
+              };
+            }}
+            getConfig={() => serializeShortInterest()}
+            testIdPrefix="si-alert"
+          />
+        </div>
       )}
       {viewMode === "table" ? (
         <div className="flex-1 overflow-auto">

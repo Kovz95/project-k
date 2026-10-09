@@ -35,6 +35,14 @@ const SCREEN_LABEL: Record<string, string> = {
   "corr-dislocation": "Correlation dislocations",
   "seasonal-upcoming": "Seasonality windows",
   "mtf-setups": "MTF Setups",
+  "stock-screener": "Stock Screener",
+  "signal-scanner": "Signal Scanner",
+  "pair-screener": "Pair Screener",
+  "gap-fill": "Gap Fill",
+  "short-interest": "Short Interest",
+  "ratings": "Ratings",
+  "pd-screener": "P/D Screener",
+  "setups-screener": "Setups Screener",
 };
 const dayOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 

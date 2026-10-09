@@ -40,73 +40,9 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { isFreshTime } from "@/lib/freshness";
 
-const VALUATION_METRICS = [
-  { id: "P/FFO FY2", label: "P/FFO FY2" },
-  { id: "P/FFO LTM", label: "P/FFO LTM" },
-  { id: "P/AFFO FY2", label: "P/AFFO FY2" },
-  { id: "P/AFFO LTM", label: "P/AFFO LTM" },
-  { id: "EV/EBITDA FY2", label: "EV/EBITDA FY2" },
-  { id: "EV/EBITDA LTM", label: "EV/EBITDA LTM" },
-  { id: "P/E FY2", label: "P/E FY2" },
-  { id: "P/E LTM", label: "P/E LTM" },
-  { id: "P/S FY2", label: "P/S FY2" },
-  { id: "P/S LTM", label: "P/S LTM" },
-  { id: "Dividend Yield", label: "Dividend Yield" },
-  { id: "FFO Yield FY2", label: "FFO Yield FY2" },
-  { id: "FFO Yield LTM", label: "FFO Yield LTM" },
-  { id: "AFFO Yield FY2", label: "AFFO Yield FY2" },
-  { id: "AFFO Yield LTM", label: "AFFO Yield LTM" },
-  { id: "Implied Cap Rate", label: "Implied Cap Rate" },
-];
+import { VALUATION_METRICS, GROWTH_METRICS, CLASSIFICATION_LABELS, PD_NAN_FIELDS, revivePdRow, PD_COLUMNS, pdScreenRow } from "@/lib/pdScreenEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
 
-const GROWTH_METRICS = [
-  { id: "FY1 EPS Growth", label: "FY1 EPS Growth" },
-  { id: "FY2 EPS Growth", label: "FY2 EPS Growth" },
-  { id: "FY1 FFO Growth", label: "FY1 FFO Growth" },
-  { id: "FY2 FFO Growth", label: "FY2 FFO Growth" },
-  { id: "FY1 AFFO Growth", label: "FY1 AFFO Growth" },
-  { id: "FY2 AFFO Growth", label: "FY2 AFFO Growth" },
-  { id: "FY1 EBITDA Growth", label: "FY1 EBITDA Growth" },
-  { id: "FY2 EBITDA Growth", label: "FY2 EBITDA Growth" },
-  { id: "Sales LTM YoY%", label: "Sales LTM YoY %" },
-];
-
-const CLASSIFICATION_LABELS: Record<string, string> = taxonomyLabelMap({
-  economy: "Economy",
-  sector: "Sector",
-  subsector: "Subsector",
-  industryGroup: "Industry Group",
-  industry: "Industry",
-  subindustry: "Subindustry",
-});
-
-// Result rows carry NaN in these slots when a ticker had no peer class or the
-// computation failed; JSON round-trips NaN as null, so put NaN back on restore
-// (the table's Number.isFinite checks and the "n/a" sort ordering both key
-// off the original NaN shape).
-const PD_NAN_FIELDS = ["lastP", "lastG", "premGap", "growthGap"] as const;
-function revivePdRow(r: any): any {
-  const out = { ...r };
-  for (const k of PD_NAN_FIELDS) if (out[k] === null) out[k] = NaN;
-  return out;
-}
-
-// Raw row values (NaN = n/a; the filter treats non-finite numbers as blank).
-const PD_COLUMNS: FilterColumn<any>[] = [
-  { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "name", type: "text", label: "Name", get: (r) => r.name },
-  { key: "peerClass", type: "cat", label: "Peer", get: (r) => r.peerClass || null },
-  { key: "verdict", type: "cat", label: "Verdict", get: (r) => r.verdict || null },
-  { key: "score", type: "num", label: "Score", get: (r) => r.score },
-  { key: "lastP", type: "num", label: "Prem %", get: (r) => r.lastP },
-  { key: "premGap", type: "num", label: "Prem gap", get: (r) => r.premGap },
-  { key: "premPctile", type: "num", label: "Prem pct", get: (r) => r.premPctile },
-  { key: "lastG", type: "num", label: "Growth Δ (pp)", get: (r) => r.lastG },
-  { key: "growthGap", type: "num", label: "Growth gap", get: (r) => r.growthGap },
-  { key: "growthPctile", type: "num", label: "Growth pct", get: (r) => r.growthPctile },
-  { key: "n", type: "num", label: "n", get: (r) => r.n },
-  { key: "rationale", type: "text", label: "Rationale", get: (r) => r.rationale },
-];
 
 function verdictScore(verdict: string): number {
   if (verdict === "Attractive") return 2;
@@ -294,76 +230,7 @@ export default function PremiumDiscountScreener() {
       const meta = tickerMap.get(ticker);
       const peerClass = meta && meta[peerDimension] || "";
       setProgress({ done: i, total: universeTickers.length, currentTask: ticker });
-      if (!peerClass) {
-        output.push({
-          ticker, name: meta?.name || ticker, peerClass: "—", verdict: "—", score: 0,
-          lastP: NaN, lastG: NaN, premGap: NaN, growthGap: NaN,
-          premPctile: null, growthPctile: null, n: 0,
-          rationale: `no ${CLASSIFICATION_LABELS[peerDimension]} classification`,
-        });
-        setResults([...output]);
-        continue;
-      }
-      try {
-        const [valData, growthData] = await Promise.all([
-          fetchPeerRelative(ticker, peerDimension, peerClass, valuationMetricSel, "median", undefined, fetchGlobalDatesList),
-          fetchPeerRelative(ticker, peerDimension, peerClass, growthMetricSel, "median", undefined, fetchGlobalDatesList),
-        ]);
-        // Peer-relative series arrive RAW from the server. The "abs" growth gap
-        // must be scaled to percentage points for decimal-stored growth metrics;
-        // the "pct" premium is a fraction and is shown with a % suffix, so ×100.
-        // computePairDelta expects {time,value} points — pair the deltas with the
-        // response's date axis, dropping indices where either side had no data.
-        const dates: string[] = (valData as any).dates ?? (growthData as any).dates ?? [];
-        const gMult = metricMultiplier(growthMetricSel);
-        const valDeltaArr = computePeerDelta(valData.targetSeries, valData.groupSeries, "pct");
-        // computePeerDelta tolerates nulls internally; the cast just satisfies its number[] signature.
-        const growthDeltaArr = computePeerDelta(
-          growthData.targetSeries.map((v: number | null) => (v == null ? v : v * gMult)) as number[],
-          growthData.groupSeries.map((v: number | null) => (v == null ? v : v * gMult)) as number[],
-          "abs",
-        );
-        const toPoints = (arr: number[], scale: number, src: { targetSeries: any[]; groupSeries: any[] }) =>
-          arr
-            .map((v, i) => ({ time: dates[i], value: v * scale, ok: src.targetSeries?.[i] != null && src.groupSeries?.[i] != null }))
-            .filter((pt) => pt.ok && pt.time && Number.isFinite(pt.value))
-            .map(({ time, value }) => ({ time, value }));
-        const valPts = toPoints(valDeltaArr, 100, valData);
-        const growthPts = toPoints(growthDeltaArr, 1, growthData);
-        // No CURRENT verdict from a series that stopped printing (shared
-        // freshness rule — same as lib/rvVerdict's "no current print").
-        const stale = [[valPts, valuationMetricSel], [growthPts, growthMetricSel]].some(
-          ([pts, m]) => !(pts as { time: string }[]).length
-            || !isFreshTime(m as string, (pts as { time: string }[])[(pts as { time: string }[]).length - 1].time, dates),
-        );
-        if (stale) {
-          output.push({
-            ticker, name: meta?.name || ticker, peerClass, verdict: "—", score: 0,
-            lastP: NaN, lastG: NaN, premGap: NaN, growthGap: NaN,
-            premPctile: null, growthPctile: null, n: 0,
-            rationale: "no current print (stale series)",
-          });
-          setResults([...output]);
-          continue;
-        }
-        const result = computePairDelta(valPts, growthPts, sigmaFactor);
-        const nP = result.premGivenGrowth?.n ?? 0;
-        const nG = result.growthGivenPrem?.n ?? 0;
-        output.push({
-          ticker, name: meta?.name || ticker, peerClass, verdict: result.label, score: result.score,
-          lastP: result.lastP, lastG: result.lastG, premGap: result.premGap, growthGap: result.growthGap,
-          premPctile: result.premGivenGrowth?.todayPctile ?? null,
-          growthPctile: result.growthGivenPrem?.todayPctile ?? null,
-          n: Math.min(nP || 0, nG || 0), rationale: result.rationale,
-        });
-      } catch (err: any) {
-        output.push({
-          ticker, name: meta?.name || ticker, peerClass, verdict: "—", score: 0,
-          lastP: NaN, lastG: NaN, premGap: NaN, growthGap: NaN,
-          premPctile: null, growthPctile: null, n: 0,
-          rationale: err?.message ? `error: ${err.message}` : "computation failed",
-        });
-      }
+      output.push(await pdScreenRow(ticker, meta, { peerDimension, valuationMetricSel, growthMetricSel, sigmaFactor }));
       setResults([...output]);
     }
     setProgress({ done: universeTickers.length, total: universeTickers.length, currentTask: "" });
@@ -548,10 +415,37 @@ export default function PremiumDiscountScreener() {
               <X className="w-3 h-3 mr-1" />Cancel
             </Button>
           ) : (
-            <Button size="sm" className="h-7 text-[11px]" onClick={runScreen} disabled={loading || universeTickers.length === 0}>
+            <Button size="sm" className="h-7 text-[11px]" onClick={runScreen} disabled={loading || universeTickers.length === 0} data-testid="pd-run">
               <PlayIcon className="w-3 h-3 mr-1" />Run screen
             </Button>
           )}
+          <AlertMeButton
+            screenId="pd-screener"
+            route="/pd-screener"
+            presetKey="reit-viz:pd-screener:presets"
+            defaultName={`P/D · ${valuationMetricSel} vs ${growthMetricSel} · ${verdictFilter === "all" ? "Attractive/Expensive" : verdictFilter}`}
+            getSpec={() => {
+              if (universeTickers.length === 0) return { error: "Universe is empty — pick a basket or classification value." };
+              const byT = new Map(allTickers.map((t: any) => [t.ticker, t]));
+              return {
+                spec: {
+                  items: universeTickers.map((t: string) => { const m: any = byT.get(t); return { ticker: t, name: m?.name, [peerDimension]: m?.[peerDimension] }; }),
+                  settings: { peerDimension, valuationMetricSel, growthMetricSel, sigmaFactor },
+                  verdicts: verdictFilter === "all" ? ["Attractive", "Expensive"] : [verdictFilter],
+                  colFilters: cf.filters,
+                },
+                summary: `Every night: rerun the screen on ${universeTickers.length} names and report names whose verdict newly becomes ${verdictFilter === "all" ? "Attractive or Expensive" : verdictFilter}${cf.active.length ? ` (and pass ${cf.active.length} column filter${cf.active.length === 1 ? "" : "s"})` : ""}.`,
+              };
+            }}
+            getConfig={() => ({
+              universeMode, selectedBasket, classKey, classValue, peerDimension,
+              valuationMetricSel, growthMetricSel, sigmaFactor, verdictFilter,
+              classFilters: serializeClassFilters(classFilters),
+              manualTickers: [...manualTickers],
+              colFilters: cf.filters,
+            })}
+            testIdPrefix="pd-alert"
+          />
         </div>
         {/* Classification + Country/Exchange pool filters */}
         <div className="px-3 pb-1.5 flex items-center gap-1.5 flex-wrap">
@@ -680,7 +574,7 @@ export default function PremiumDiscountScreener() {
             </thead>
             <tbody>
               {filteredResults.map(row => (
-                <tr key={row.ticker} className="border-b border-border/30 hover:bg-white/5">
+                <tr key={row.ticker} className="border-b border-border/30 hover:bg-white/5" data-testid={`pd-row-${row.ticker}`} data-verdict={row.verdict}>
                   <td className="px-2 py-1 font-semibold text-foreground">{row.ticker}</td>
                   <td className="px-2 py-1 text-foreground/70 truncate max-w-[180px]">{row.name}</td>
                   <td className="px-2 py-1 text-foreground/60 truncate max-w-[160px]">{row.peerClass}</td>

@@ -185,6 +185,37 @@ function loadPersisted(persistKey?: string, metricOf?: FilterMetricOf): ColumnFi
   }
 }
 
+type CompiledFilter<T> = { key: string; get: (row: T) => unknown; test: (v: unknown) => boolean };
+function compileFilterState<T>(filters: ColumnFilterState, byKey: Map<string, FilterColumn<T>>): CompiledFilter<T>[] {
+  const out: CompiledFilter<T>[] = [];
+  for (const [key, value] of Object.entries(filters)) {
+    const col = byKey.get(key);
+    if (!col) continue;
+    const test = compileFilter(col.type, value, col.scale ?? 1);
+    if (test) out.push({ key, get: col.get, test });
+  }
+  return out;
+}
+
+/** Non-hook form of ColumnFilters.apply: the rows passing a saved filter state
+ *  (same unit migration as setAll). Used by nightly alerts. */
+export function applyColumnFilterState<T>(rows: T[], columns: FilterColumn<T>[], state: ColumnFilterState | null | undefined, metricOf?: FilterMetricOf): T[] {
+  const clean: ColumnFilterState = {};
+  for (const [k, v] of Object.entries(state ?? {})) {
+    if ((typeof v === "string" || (Array.isArray(v) && v.every((x) => typeof x === "string"))) && isActive(v)) clean[k] = v;
+  }
+  const fs = compileFilterState(migrateFilterStateUnits(clean, metricOf), new Map(columns.map((col) => [col.key, col])));
+  return fs.length ? rows.filter((r) => fs.every((f) => f.test(f.get(r)))) : rows;
+}
+
+/** Labels of the active filters in a saved state, e.g. "SI % > 5". */
+export function describeFilterState<T>(columns: FilterColumn<T>[], state: ColumnFilterState | null | undefined): string[] {
+  const byKey = new Map(columns.map((col) => [col.key, col]));
+  return Object.entries(state ?? {})
+    .filter(([k, v]) => byKey.has(k) && isActive(v as ColumnFilterValue))
+    .map(([k, v]) => `${byKey.get(k)!.label ?? k} ${describeFilter(byKey.get(k)!.type, v as ColumnFilterValue)}`);
+}
+
 export interface ColumnFilters<T> {
   columns: FilterColumn<T>[];
   filters: ColumnFilterState;
@@ -250,16 +281,7 @@ export function useColumnFilters<T>(
 
   // Filters for columns that are not currently shown (dynamic column sets) are
   // kept in state but ignored — they come back if the column does.
-  const compiled = useMemo(() => {
-    const out: { key: string; get: (row: T) => unknown; test: (v: unknown) => boolean }[] = [];
-    for (const [key, value] of Object.entries(filters)) {
-      const col = byKey.get(key);
-      if (!col) continue;
-      const test = compileFilter(col.type, value, col.scale ?? 1);
-      if (test) out.push({ key, get: col.get, test });
-    }
-    return out;
-  }, [filters, byKey]);
+  const compiled = useMemo(() => compileFilterState(filters, byKey), [filters, byKey]);
 
   const apply = useCallback((rows: T[], exceptKey?: string) => {
     const fs = exceptKey ? compiled.filter((c) => c.key !== exceptKey) : compiled;
