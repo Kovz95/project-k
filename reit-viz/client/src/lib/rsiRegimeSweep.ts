@@ -11,6 +11,7 @@ import type { ForwardReturnProfile, SignalSummary, CompositeScore } from "@/lib/
 import { getDailyIndexFromWeekly as getDailyIndexFromWeeklyFn } from "@/lib/getDailyIndexFromWeekly";
 import { expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { yieldMain } from "@/lib/yieldMain";
+import { wilderRSI } from "@/lib/rsi";
 
 const getDailyIndexFromWeekly = getDailyIndexFromWeeklyFn as any;
 
@@ -70,37 +71,9 @@ export const OB_LEVELS = [65, 70, 75, 80];
 
 // ── RSI Math ──
 
+/** Wilder RSI (lib/rsi — same values as the chart's RSI pane). */
 export function computeRSI(prices: number[], period: number): (number | null)[] {
-  const result = new Array<number | null>(prices.length).fill(null);
-  if (prices.length < period + 1) return result;
-  const changes: number[] = [];
-  for (let i = 1; i < prices.length; i++) changes.push(prices[i] - prices[i - 1]);
-  let avgGain = 0,
-    avgLoss = 0;
-  for (let i = 0; i < period; i++) {
-    if (changes[i] > 0) avgGain += changes[i];
-    else avgLoss += Math.abs(changes[i]);
-  }
-  avgGain /= period;
-  avgLoss /= period;
-  if (avgLoss === 0) result[period] = 100;
-  else {
-    const rs = avgGain / avgLoss;
-    result[period] = 100 - 100 / (1 + rs);
-  }
-  for (let i = period; i < changes.length; i++) {
-    const change = changes[i];
-    const gain = change > 0 ? change : 0;
-    const loss = change < 0 ? Math.abs(change) : 0;
-    avgGain = (avgGain * (period - 1) + gain) / period;
-    avgLoss = (avgLoss * (period - 1) + loss) / period;
-    if (avgLoss === 0) result[i + 1] = 100;
-    else {
-      const rs = avgGain / avgLoss;
-      result[i + 1] = 100 - 100 / (1 + rs);
-    }
-  }
-  return result;
+  return wilderRSI(prices, period);
 }
 
 export function classifyRSIZone(rsi: number, osLevel: number, obLevel: number): string {

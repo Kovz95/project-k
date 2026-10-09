@@ -6,6 +6,7 @@ import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { harsiCompute } from "@/lib/harsi";
+import { wilderRSI } from "@/lib/rsi";
 
 // HARSI feature series. The reconstructed page used to call window.__harsiCompute /
 // __harsiLabel, which nothing ever assigned — every harsi_* indicator kind silently
@@ -36,30 +37,9 @@ export function isBasketTicker(ticker: string): boolean {
 }
 
 // ─── Local inline math functions ─────────────────────────────────────────────
+/** Wilder RSI (lib/rsi — same values as the chart's RSI pane). */
 export function computeRSI(closes: number[], period = 14): (number | null)[] {
-  const n = closes.length;
-  const result: (number | null)[] = new Array(n).fill(null);
-  if (period < 1 || n < 2) return result;
-  let avgGain = 0, avgLoss = 0, count = 0;
-  for (let i = 1; i < n; i++) {
-    const delta = closes[i] - closes[i - 1];
-    const gain = delta > 0 ? delta : 0;
-    const loss = delta < 0 ? -delta : 0;
-    if (count < period) {
-      avgGain += gain; avgLoss += loss; count++;
-      if (count === period) {
-        avgGain /= period; avgLoss /= period;
-        const rs = avgLoss === 0 ? Infinity : avgGain / avgLoss;
-        result[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + rs);
-      }
-    } else {
-      avgGain = (avgGain * (period - 1) + gain) / period;
-      avgLoss = (avgLoss * (period - 1) + loss) / period;
-      const rs = avgLoss === 0 ? Infinity : avgGain / avgLoss;
-      result[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + rs);
-    }
-  }
-  return result;
+  return wilderRSI(closes, period);
 }
 
 export function computeROC(closes: number[], period: number): (number | null)[] {

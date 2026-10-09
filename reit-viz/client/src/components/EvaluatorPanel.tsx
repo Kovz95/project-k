@@ -16,6 +16,7 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { formatMetricDisplay, metricDecimals, isPercentMetric, fixedNoNegZero } from "@/lib/dataService";
 import { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult } from "@/lib/backtestResult";
+import { wilderRSI } from "@/lib/rsi";
 export { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult };
 
 // ---------------------------------------------------------------------------
@@ -169,18 +170,15 @@ function rollingVolAnnualized(prices: number[], i: number, n: number): number | 
   return v === null ? null : v * Math.sqrt(252);
 }
 
+// Wilder RSI, the same series as the chart's RSI pane (this used to be a plain
+// average of the last `period` changes, which read up to ~60 points apart).
+const rsiCache = new WeakMap<number[], Map<number, (number | null)[]>>();
 function rsi(prices: number[], i: number, period = 14): number | null {
-  if (i < period) return null;
-  let gain = 0;
-  let loss = 0;
-  for (let k = i - period + 1; k <= i; k++) {
-    const diff = prices[k] - prices[k - 1];
-    if (diff > 0) gain += diff;
-    else loss += -diff;
-  }
-  const avgGain = gain / period;
-  const avgLoss = loss / period;
-  return avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+  let byPeriod = rsiCache.get(prices);
+  if (!byPeriod) rsiCache.set(prices, (byPeriod = new Map()));
+  let series = byPeriod.get(period);
+  if (!series) byPeriod.set(period, (series = wilderRSI(prices, period)));
+  return series[i] ?? null;
 }
 
 function atr(
@@ -494,7 +492,7 @@ const FEATURES: FeatureDef[] = [
   {
     id: "rsi_14",
     label: "RSI(14)",
-    description: "Relative Strength Index over 14 bars",
+    description: "Wilder RSI over 14 bars (same as the chart's RSI pane)",
     category: "technical",
     format: "num",
     decimals: 1,

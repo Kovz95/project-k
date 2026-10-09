@@ -13,6 +13,7 @@ import { getOhlcData, type OhlcPoint } from "@/lib/dataService";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { wilderRSI } from "@/lib/rsi";
 
 // ── Signal keys + labels (bundle M2 / PT) ───────────────────────────────────
 type SignalKey = "smaDist50" | "smaDist200" | "ret20" | "ret63" | "vol30" | "rsi14";
@@ -89,28 +90,9 @@ function realizedVolatility(values: number[], window: number): number[] {
 }
 
 /** Wilder RSI over `period` (bundle Sqe). */
+/** Wilder RSI (lib/rsi), NaN where undefined (this panel's convention). */
 function computeRsi(values: number[], period = 14): number[] {
-  const out = new Array(values.length).fill(NaN);
-  if (values.length < period + 1) return out;
-  let gainSum = 0;
-  let lossSum = 0;
-  for (let i = 1; i <= period; i++) {
-    const delta = values[i] - values[i - 1];
-    if (delta >= 0) gainSum += delta;
-    else lossSum -= delta;
-  }
-  let avgGain = gainSum / period;
-  let avgLoss = lossSum / period;
-  out[period] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
-  for (let i = period + 1; i < values.length; i++) {
-    const delta = values[i] - values[i - 1];
-    const gain = delta > 0 ? delta : 0;
-    const loss = delta < 0 ? -delta : 0;
-    avgGain = (avgGain * (period - 1) + gain) / period;
-    avgLoss = (avgLoss * (period - 1) + loss) / period;
-    out[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
-  }
-  return out;
+  return wilderRSI(values, period).map((v) => (v == null ? NaN : v));
 }
 
 interface ZResult {

@@ -10,6 +10,7 @@ import {
   signalValueFormat as pairSignalValueFormat,
   analyzePairSignals,
 } from "@/lib/pairSignalAnalyzer";
+import { wilderRSI } from "@/lib/rsi";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -84,24 +85,9 @@ export function rollingMean(values: number[], window: number): (number | null)[]
   return out;
 }
 
+/** Wilder RSI (lib/rsi — same values as the chart's RSI pane). */
 export function computeRSI(values: number[], period = 14): (number | null)[] {
-  const out = new Array<number | null>(values.length).fill(null);
-  if (values.length < period + 1) return out;
-  let avgGain = 0, avgLoss = 0;
-  for (let i = 1; i <= period; i++) {
-    const d = values[i] - values[i - 1];
-    if (d >= 0) avgGain += d; else avgLoss -= d;
-  }
-  avgGain /= period; avgLoss /= period;
-  out[period] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
-  for (let i = period + 1; i < values.length; i++) {
-    const d = values[i] - values[i - 1];
-    const g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
-    avgGain = (avgGain * (period - 1) + g) / period;
-    avgLoss = (avgLoss * (period - 1) + l) / period;
-    out[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
-  }
-  return out;
+  return wilderRSI(values, period);
 }
 
 export function computePercentile(values: number[]): (number | null)[] {
