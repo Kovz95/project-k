@@ -114,8 +114,8 @@ export function registerTickerRenameRoutes(app: Express, opts: { dataDir: string
     ["chart_view_templates", "metrics", "label"],
     ["ranking_templates", "metrics", "label"],
     ["ma_optimizer_presets", "config", "label"],
-    ["alerts", "spec", "name"],
-    ["alerts", "config", "name"],
+    ["screen_alerts", "spec", "name"],
+    ["screen_alerts", "config", "name"],
   ];
   const tableExists = (t: string) => !!sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(t);
 
