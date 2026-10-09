@@ -165,7 +165,7 @@ export default function Ratings() {
   const { activeTickers } = useUniverse();
   const basketScope = useBasketScope("reit-viz:basket-scope:ratings");
 
-  const [groupBy, setGroupBy] = useState<GroupByKey>("subsector");
+  const [groupBy, setGroupBy] = useState<GroupByKey>("subindustry");
   const [sortKey, setSortKey] = useState<SortKey>("buyPct");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [classFilters, setClassFilters] = useState<ClassFilters>(emptyClassFilters());
@@ -206,7 +206,9 @@ export default function Ratings() {
   }), [groupBy, sortKey, sortDir, classFilters, search, manualTickers, collapsed, expandedTicker, cf.filters]);
 
   const restoreRatings = useCallback((state: any) => {
-    if (state.groupBy !== undefined) setGroupBy(state.groupBy);
+    // The old default "subsector" is a hidden duplicate under BICS (one
+    // REIT-wide group) — restore it as the sub-industry default instead.
+    if (state.groupBy !== undefined) setGroupBy(state.groupBy === "subsector" && !getClassTaxonomy().isVisible("subsector") ? "subindustry" : state.groupBy);
     if (state.sortKey !== undefined) setSortKey(state.sortKey);
     if (state.sortDir !== undefined) setSortDir(state.sortDir);
     if (state.classFilters !== undefined) setClassFilters(deserializeClassFilters(state.classFilters));
