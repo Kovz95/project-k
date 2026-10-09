@@ -6,6 +6,7 @@
 
 import { useState, useEffect } from "react";
 import { apiRequest } from "@/lib/queryClient";
+import { toast } from "@/hooks/use-toast";
 
 const cache = new Map<string, Set<string>>();
 const inflight = new Map<string, Promise<Set<string>>>();
@@ -88,12 +89,25 @@ export function useExcludedTickersState(namespace: string): { excluded: Set<stri
 
 /** Optimistically update the cache, emit, then reconcile with the server. */
 async function mutate(namespace: string, optimistic: (s: Set<string>) => void, request: Promise<unknown>): Promise<void> {
-  const next = new Set(cache.get(namespace) ?? new Set<string>());
+  const before = new Set(cache.get(namespace) ?? new Set<string>());
+  const next = new Set(before);
   optimistic(next);
   cache.set(namespace, next);
   emitChanged(namespace);
-  try { await request; } catch { /* keep optimistic; server may have failed */ }
-  cache.set(namespace, await getFromServer(namespace).catch(() => cache.get(namespace) ?? new Set()));
+  let failure: string | null = null;
+  try { await request; } catch (e: any) { failure = e?.message ?? String(e); }
+  let server: Set<string> | null = null;
+  try { server = await getFromServer(namespace); } catch { /* offline: keep the optimistic set */ }
+  // The server is the truth: if it didn't keep THIS change, say so instead of
+  // silently snapping the list back (F-23). Only this call's tickers are
+  // checked, so an overlapping change still in flight isn't misreported.
+  const added = [...next].filter((t) => !before.has(t));
+  const removed = [...before].filter((t) => !next.has(t));
+  const kept = !server || (added.every((t) => server!.has(t)) && removed.every((t) => !server!.has(t)));
+  if (!kept || (failure && !server)) {
+    toast({ title: "Exclusion change not saved", description: failure ?? "The server didn't keep the change — the list shows what it has.", variant: "destructive" });
+  }
+  cache.set(namespace, server ?? cache.get(namespace) ?? new Set());
   emitChanged(namespace);
 }
 

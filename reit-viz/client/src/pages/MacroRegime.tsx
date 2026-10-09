@@ -8,6 +8,7 @@ import { useAppContext } from "@/lib/appContext";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { fetchMacroSeriesBatch } from "@/lib/macroStatic";
 import { fetchMetricSeries } from "@/lib/queryClient";
+import { getMetricSeriesForTickers } from "@/lib/dataService";
 import { Button } from "@/components/ui/button";
 import {
   Tooltip,
@@ -1140,20 +1141,21 @@ export default function MacroRegime() {
     let cancelled = false;
     setLoadingTickers(true);
     (async () => {
+      // One batch request for every name's closes (was a full /api/ticker
+      // download per name: ~75 requests, 3–5 s each, for one column).
       const results: TickerRegimeStat[] = [];
-      for (let i = 0; i < tickers.length; i += 20) {
+      let closes: Record<string, Record<string, { time: string; value: number }[]>> = {};
+      try { closes = await getMetricSeriesForTickers(tickers, ["close"]); } catch { /* per-name fallback below */ }
+      if (cancelled) return;
+      for (const ticker of tickers) {
+        try {
+          const series = closes[ticker]?.close ?? await fetchMetricSeries(ticker, "close");
+          results.push(...computeTickerRegimeStats(ticker, series, classifications));
+        } catch { /* skip the name */ }
         if (cancelled) return;
-        const batch = tickers.slice(i, i + 20);
-        const batchResults = await Promise.all(batch.map(async (ticker) => {
-          try {
-            const series = await fetchMetricSeries(ticker, "close");
-            return computeTickerRegimeStats(ticker, series, classifications);
-          } catch { return []; }
-        }));
-        for (const r of batchResults) results.push(...r);
-        if (!cancelled) setTickerStats([...results]);
       }
-      if (!cancelled) setLoadingTickers(false);
+      setTickerStats(results);
+      setLoadingTickers(false);
     })();
     return () => { cancelled = true; };
   }, [tickers, classifications]);

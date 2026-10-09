@@ -1301,6 +1301,13 @@ export default function MaSlope() {
                 </tr>
               </thead>
               <tbody>
+                {baseScanRows.length === 0 && (
+                  <tr><td colSpan={settings.holdoutPct > 0 ? 12 : 11} className="py-2 px-2 text-muted-foreground" data-testid="ma-slope-scan-empty">
+                    {scanning ? "Scanning…"
+                      : scanRows.length > 0 ? "No fresh inflections in this scan — untick “fresh only” to see every name."
+                      : "No scan run yet — pick a scope above and press Scan."}
+                  </td></tr>
+                )}
                 {visibleScanRows.length === 0 && baseScanRows.length > 0 && (
                   <tr><td colSpan={settings.holdoutPct > 0 ? 12 : 11} className="py-2 px-2 text-muted-foreground" data-testid="ma-slope-scan-cf-empty">No rows match the column filters.</td></tr>
                 )}

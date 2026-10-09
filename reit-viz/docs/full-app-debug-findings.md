@@ -216,3 +216,15 @@ Healthy: FRED 122/122 current, Yield Corr to 2026-10-06, ADV 9,055 names (nightl
 | F-44 | S2 | deploy-full.yml | If the full backup tar failed, a code-only tar was made silently with the same "Backed up" line, and counted toward the newest-5 retention (pushing out data backups). | **Fixed** bedda04/e22cfa7 — size logged, `-codeonly` name + ::warning::, pruned separately; verified 535M backup, 5 kept |
 | F-45 | S3 | deploy-full.yml | Retention = newest 5 regardless of age: 6 deploys in a day left no restore point older than that day. | **Fixed** 9d77363 (user) — newest 5 + one per day for 7 days, also in server-cleanup.yml |
 | F-46 | S3 | Data | The "(needs refresh)" REIT comp workbook in the repo folder is the capacity-blocked save — uploading it would now be refused. | User: re-run in Bloomberg before using it |
+
+## Re-crawl — 2026-10-09 (prod, after the alerts / research / RSI / presets work)
+
+`verify-full-crawl.mjs --log-api`, 72 routes: **0** page errors, **0** console errors, **0** failed requests, **0** bad values (NaN / undefined / -0.00 …), **0** clipped roots, **0** unlabeled buttons. Flags: Scanner + MA Slope empty-before-run tables, Regime duplicate headers (F-11, dismissed), slow requests on Regime (below) and on the first route of the run (cold bundle).
+
+| # | Sev | Where | Finding | Status |
+|---|---|---|---|---|
+| F-12 | S3 | MA Slope | Scan table showed headers only before a run. | **Fixed** — "No scan run yet…", "Scanning…", or "No fresh inflections — untick fresh only" (`ma-slope-scan-empty`) |
+| F-17 | S3 | server `/api/correlation/*` | Confirmed dead: `lib/macroStatic.isStaticMode()` is hard-wired `true`, so the client never calls them; the server copy reported Spearman as 0. | **Removed** — both routes + their helper block (≈480 lines); a future caller now fails loudly instead of showing Spearman 0 |
+| F-23 | S3 | exclusions (Universe, Global, walls …) | Failed save reverted silently. | **Fixed** — `lib/excludedTickers.mutate` toasts "Exclusion change not saved" when the server didn't keep THIS call's tickers (overlapping changes not misreported) |
+| F-26 | — | Attribution, Macro, Correlation, Pairs, Yield Corr spread, Charts, Walls | Bar-index (logical-range) chart syncs. | **Checked, no change** — every one syncs charts on a shared axis: Attribution + Macro + Charts + Walls carry a union-of-dates spacer; Correlation panes share one axis (probe: 3 panes, identical logical ↔ date windows after a pan); Pairs' child chart and Yield Corr's sub-chart reuse the parent's data |
+| F-48 | S2 | Regime | 26 s load: a full `/api/ticker/<T>` download per name (74 requests, 3–5 s each) to read one column (close). | **Fixed** — one `getMetricSeriesForTickers(tickers, ["close"])` batch request (per-name fallback for off-universe names) |
