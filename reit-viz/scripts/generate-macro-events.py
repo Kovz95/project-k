@@ -15,7 +15,8 @@ shutdown-delayed releases):
 - GDP: BEA GDP release archive — advance estimate (or the "initial" estimate
   that replaced it after the 2018-19 and 2025 shutdowns); 2010-Q1 2011 from
   the earlier hardcoded schedule.
-Refreshed 2026-10-05. Extend the lists from the same sources each year — the
+Refreshed 2026-10-05; GDP 2027 added 2026-10-09 (BLS had not yet posted 2027
+CPI / Employment Situation dates). Extend the lists from the same sources each year — the
 Series Health panel flags when a type has no scheduled dates left.
 
 Usage: python scripts/generate-macro-events.py   (from reit-viz/)
@@ -223,6 +224,8 @@ GDP_DATES = [
     "2025-01-30", "2025-04-30", "2025-07-30", "2025-12-23",
     # 2026
     "2026-02-20", "2026-04-30", "2026-07-30", "2026-10-29",
+    # 2027 (BEA bea.gov/news/schedule/next-year, read 2026-10-09)
+    "2027-01-28", "2027-04-29", "2027-07-29", "2027-10-28",
 ]
 
 macro_events = {
