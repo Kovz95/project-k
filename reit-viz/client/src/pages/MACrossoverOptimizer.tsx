@@ -13,6 +13,7 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 import { PresetBar } from "@/components/PresetBar";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { alertRange } from "@/lib/alerts";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import DateInput from "@/components/DateInput";
@@ -2566,7 +2567,7 @@ export default function MACrossoverOptimizer() {
                           if (!list.length) return { error: "Nothing in scope to screen." };
                           return {
                             spec: {
-                              list, combinedBasket, datePreset,
+                              list, combinedBasket, ...alertRange(dateRange, datePreset, (createDateRangeFromPreset as any)),
                               settings: {
                                 mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency, returnBasis, peerLevel,
                                 scopeTypes: optimizerMaScope === "all" ? [...MA_TYPES] : [optimizerMaScope],

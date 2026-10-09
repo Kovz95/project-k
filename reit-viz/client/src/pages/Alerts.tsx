@@ -18,6 +18,17 @@ const SCREEN_LABEL: Record<string, string> = {
   "levels-breakouts": "Levels breakouts",
   "attribution-screener": "Attribution Screener",
   "optimizer-signal": "Optimizer signal",
+  "ma-cross-signal": "MA Crossover",
+  "rsi-regime-signal": "RSI Regime",
+  "oscillators-signal": "Oscillators",
+  "slow-stoch-signal": "Slow Stoch",
+  "harsi-signal": "HARSI",
+  "tva-signal": "TVA",
+  "roc-signal": "ROC",
+  "momentum-signal": "Momentum",
+  "combo-signal": "Combo",
+  "zscore-signal": "Z-Score",
+  "dual-ma-signal": "Dual MA",
 };
 const dayOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 

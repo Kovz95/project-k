@@ -87,3 +87,22 @@ export function takeAlertApply(presetKey: string): PendingApply | null {
     return Date.now() - p.at < 120_000 ? p : null;
   } catch { return null; }
 }
+
+// ── Date range an alert re-screens with ─────────────────────────────────────
+// Pages keep a preset chip AND the actual range, and they can disagree (a
+// fresh page often starts on a default range while the chip says 10Y). Store
+// the preset only when the range really is that preset (→ it rolls forward
+// nightly); otherwise store the range itself, with an end that rolls to the
+// run day when it was "today" at creation.
+const dayOf = (v: unknown): string | null =>
+  v == null || v === "" ? null : typeof v === "string" ? v.slice(0, 10)
+    : v instanceof Date && !Number.isNaN(v.getTime()) ? v.toISOString().slice(0, 10) : null;
+export interface AlertRange { datePreset: string; rollingEnd: boolean }
+/** Spread into an alert spec in place of `datePreset` (resolved by rangeOf in server/alerts/adapters.ts). */
+export function alertRange(dateRange: any, datePreset: string, presetRange: (p: string) => any): AlertRange {
+  const today = new Date().toISOString().slice(0, 10);
+  const p = datePreset && datePreset !== "custom" ? presetRange(datePreset) : null;
+  const same = !!p && dayOf(p.start) === dayOf(dateRange?.start) && dayOf(p.end) === dayOf(dateRange?.end);
+  const end = dayOf(dateRange?.end);
+  return { datePreset: same ? datePreset : "custom", rollingEnd: !same && end != null && end >= today };
+}

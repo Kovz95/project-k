@@ -20,6 +20,8 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 
 import { weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
+import { loadDualMaSeries, dualMaScreenRow } from "@/lib/dualMaEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
@@ -601,34 +603,7 @@ export default function DualMAOptimizer() {
   }, [mode, basketMode, basketTickers, filteredTickers, selectedTicker, classFilter.filteredTickers]);
   const screenUnavailable = screenScope ? null : "Screen needs a ticker scope (Single / Universe / Basket stock-by-stock) — pair and combined-basket runs have no per-ticker series";
 
-  const loadTickerSeries = useCallback(async (ticker: string): Promise<{ prices: number[]; dates: string[] } | null> => {
-    let prices: number[];
-    let priceDates: string[];
-    if (inputSelection.kind === "workbook") {
-      const ws = await getWorkbookSeries(ticker, inputSelection, { dateRange });
-      if (!ws || ws.closes.length < 50) return null;
-      prices = ws.closes;
-      priceDates = ws.dates;
-    } else {
-      const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
-      if (!raw || raw.adjCloses.length < 50) return null;
-      const filtered = filterByDateRange(raw, dateRange);
-      prices = filtered.adjCloses;
-      priceDates = filtered.dates;
-    }
-    let dates = priceDates;
-    if (frequency === "weekly" || frequency === "monthly") {
-      const rs = resampleWeekly({ dates: priceDates, closes: prices, adjCloses: prices }, frequency);
-      prices = rs.closes;
-      dates = Array.isArray(rs.dates) ? rs.dates : priceDates;
-    } else if (frequency.endsWith("_on_daily")) {
-      const ds = weeklyDownsamplePrices(prices, priceDates, frequency === "monthly_on_daily" ? "monthly" : undefined);
-      prices = ds.prices;
-      dates = ds.weekIndex.map((i) => priceDates[i] ?? "");
-    }
-    if (prices.length < (frequency.startsWith("monthly") ? 24 : 50)) return null;
-    return { prices, dates };
-  }, [inputSelection, dateRange, frequency]);
+  const loadTickerSeries = useCallback((ticker: string) => loadDualMaSeries(ticker, { inputSelection, dateRange, frequency: frequency as string }), [inputSelection, dateRange, frequency]);
 
   const runScreen = useCallback(async (params: DualMAParams) => {
     if (screening || !screenScope || screenScope.list.length === 0) return;
@@ -645,17 +620,8 @@ export default function DualMAOptimizer() {
         try {
           const s = await loadTickerSeries(item.ticker);
           if (s) {
-            const res = runBacktest(s.prices, params, bpy);
-            const n = s.prices.length;
-            const last = res.trades[res.trades.length - 1] ?? null;
-            const pos = res.position[n - 1];
-            rows.push({
-              ticker: item.ticker,
-              name: item.name,
-              stats: res.stats,
-              lastEntry: last ? { side: last.side, date: s.dates[last.entryIdx] ?? "", barsAgo: n - 1 - last.entryIdx } : null,
-              inPosition: pos === 1 ? "long" : pos === -1 ? "short" : null,
-            });
+            const { stats, lastEntry, inPosition } = dualMaScreenRow(s, params, bpy);
+            rows.push({ ticker: item.ticker, name: item.name, stats, lastEntry, inPosition });
           }
         } catch {}
         setScreenProgress({ current: i + 1, total: screenScope.list.length });
@@ -1484,6 +1450,27 @@ export default function DualMAOptimizer() {
                   <span className="text-[10px] font-mono text-muted-foreground" data-testid="dualma-screen-count">
                     {firingRows.length} / {screenRows.length}
                   </span>
+                  {!screening && screenCfg && (
+                    <AlertMeButton
+                      screenId="dual-ma-signal"
+                      route="/dual-ma-optimizer"
+                      defaultName={`Dual MA · ${paramsLabel(screenCfg.params)}`}
+                      getSpec={() => {
+                        if (!screenScope || screenCfg.scope !== `${screenScope.label} (${screenScope.list.length})`) return { error: "The scope changed since this screen ran — re-run the screen first." };
+                        if (screenCfg.frequency !== frequency) return { error: "The frequency changed since this screen ran — re-run the screen first." };
+                        const label = paramsLabel(screenCfg.params);
+                        return {
+                          spec: {
+                            list: screenScope.list, params: screenCfg.params, label,
+                            settings: { inputSelection, frequency: frequency as string },
+                            firingFilter: firingFilter === "all" ? "within" : firingFilter, firingBars,
+                          },
+                          summary: `Every night: check ${screenScope.list.length} name${screenScope.list.length === 1 ? "" : "s"} for a new ${label} entry ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
+                        };
+                      }}
+                      testIdPrefix="dualma-screen-alert"
+                    />
+                  )}
                 </div>
                 {baseFiringRows.length === 0 ? (
                   <div className="text-[10px] font-mono text-muted-foreground px-1 py-2">

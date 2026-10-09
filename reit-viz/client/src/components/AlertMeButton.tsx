@@ -83,7 +83,7 @@ export function AlertMeButton({
               {msg?.id && (
                 <>
                   <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => void runNow(msg.id!)} data-testid={`${testIdPrefix}-run`}>Run now</Button>
-                  <Link href="/alerts"><a className="underline text-muted-foreground hover:text-foreground" onClick={() => setOpen(false)}>Alerts inbox →</a></Link>
+                  <Link href="/alerts" className="underline text-muted-foreground hover:text-foreground" onClick={() => setOpen(false)}>Alerts inbox →</Link>
                 </>
               )}
             </div>

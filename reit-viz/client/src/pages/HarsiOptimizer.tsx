@@ -35,6 +35,13 @@ import { buildBasketOhlc as buildBasketOhlcFn, getBasketOhlc as getBasketOhlcFn 
 const buildBasketOhlc = buildBasketOhlcFn as any;
 const getBasketOhlc = getBasketOhlcFn as any;
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
+import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
+import {
+  detectRsiThresholdSignals, detectStochKDCross, detectHaFlip, detectComposite,
+  loadHarsiTickerData, loadHarsiPairData, loadHarsiItemData, harsiScreenFiring, type HarsiScreenSpec,
+} from "@/lib/harsiEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
+import { alertRange } from "@/lib/alerts";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
@@ -68,37 +75,8 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 // grid arrays) and records, per ticker, when that config last fired (one
 // harsiCompute + detect pass on the same series the worker got) so the table
 // can be filtered to names firing now. In-memory only.
-type FiringInfo = {
-  barsAgo: number | null;
-  lastDate: string | null;
-  signals: { date: string; direction: "up" | "down" }[];
-};
-type FiringFilter = "all" | "today" | "recent";
-type HarsiScreenSpec = {
-  kind: string;
-  /** Grid-of-one for the worker (filled in by parseHarsiConfig). */
-  grid?: any;
-  label: string;
-  candleLength: number; candleSmoothing: number | null; rsiLength: number; stochLength: number;
-  smoothK: number; smoothD: number; ob: number; os: number; confirmation: number; lookback: number;
-};
-const MAX_HANDOFF_SIGNALS = 300;
-function buildFiringInfo(sigs: { index: number; direction: string }[], dates: string[]): FiringInfo {
-  const sorted = [...sigs].filter((s) => s.index >= 0 && s.index < dates.length).sort((a, b) => a.index - b.index);
-  const last = sorted[sorted.length - 1];
-  const dir = (d: string): "up" | "down" => (d === "buy" || d === "long" || d === "up" ? "up" : "down");
-  return {
-    barsAgo: last ? dates.length - 1 - last.index : null,
-    lastDate: last ? dates[last.index] ?? null : null,
-    signals: sorted.slice(-MAX_HANDOFF_SIGNALS).map((s) => ({ date: dates[s.index], direction: dir(s.direction) })).filter((s) => !!s.date),
-  };
-}
-function firingMatches(info: FiringInfo | undefined, arrowToday: boolean, filter: FiringFilter, bars: number): boolean {
-  if (filter === "all") return true;
-  if (!info) return arrowToday; // no Screen data for this row → fall back to the Live Signal column
-  if (info.barsAgo === null) return false;
-  return filter === "today" ? info.barsAgo === 0 : info.barsAgo <= Math.max(0, bars);
-}
+// Firing helpers: lib/screenFiring.ts; data load, detectors and the exact-config
+// firing pass: lib/harsiEngine.ts (both shared with the nightly alert).
 /** Parse a HARSI config's configKey (per-kind axis order from the worker) into a grid-of-one spec. */
 function parseHarsiConfig(cfg: { kind: string; configKey: string; configLabel: string } | null | undefined, preset: any): HarsiScreenSpec | null {
   if (!cfg) return null;
@@ -222,131 +200,7 @@ function countCombos(grid: any, kind: string): number {
   }
 }
 
-// ── Signal detection helpers (used for evaluate) ───────────────────────────────
-
-function detectRsiThresholdSignals(
-  rsi: (number | null)[],
-  obThreshold: number,
-  osThreshold: number,
-  minIdx: number
-): { index: number; direction: string }[] {
-  const result: { index: number; direction: string }[] = [];
-  for (let i = Math.max(1, minIdx); i < rsi.length; i++) {
-    const cur = rsi[i];
-    const prev = rsi[i - 1];
-    if (cur === null || prev === null) continue;
-    if (prev <= osThreshold && cur > osThreshold) result.push({ index: i, direction: "buy" });
-    else if (prev >= obThreshold && cur < obThreshold) result.push({ index: i, direction: "sell" });
-  }
-  return result;
-}
-
-function detectStochKDCross(
-  stochK: (number | null)[],
-  stochD: (number | null)[],
-  obThreshold: number,
-  osThreshold: number,
-  minIdx: number
-): { index: number; direction: string }[] {
-  const result: { index: number; direction: string }[] = [];
-  for (let i = Math.max(1, minIdx); i < stochK.length; i++) {
-    const kCur = stochK[i];
-    const kPrev = stochK[i - 1];
-    const dCur = stochD[i];
-    const dPrev = stochD[i - 1];
-    if (kCur === null || kPrev === null || dCur === null || dPrev === null) continue;
-    const crossUp = kPrev <= dPrev && kCur > dCur;
-    const crossDown = kPrev >= dPrev && kCur < dCur;
-    if (crossUp && kCur < osThreshold && dCur < osThreshold)
-      result.push({ index: i, direction: "buy" });
-    else if (crossDown && kCur > obThreshold && dCur > obThreshold)
-      result.push({ index: i, direction: "sell" });
-  }
-  return result;
-}
-
-function detectHaFlip(
-  haClose: (number | null)[],
-  haOpen: (number | null)[],
-  confirmation: number,
-  minIdx: number
-): { index: number; direction: string }[] {
-  const result: { index: number; direction: string }[] = [];
-  let signTracker = 0;
-  let consecutiveCount = 0;
-  let lastDir: string | null = null;
-  let flipStart = -1;
-  for (let i = Math.max(0, minIdx); i < haClose.length; i++) {
-    const hc = haClose[i];
-    const ho = haOpen[i];
-    if (hc === null || ho === null) {
-      signTracker = 0;
-      lastDir = null;
-      consecutiveCount = 0;
-      continue;
-    }
-    const diff = hc - ho;
-    const dir = diff > 0 ? 1 : diff < 0 ? -1 : 0;
-    if (dir === 0) {
-      if (lastDir) consecutiveCount += 1;
-      continue;
-    }
-    if (signTracker === 0) {
-      signTracker = dir;
-      continue;
-    }
-    if (dir !== signTracker) {
-      lastDir = dir > 0 ? "buy" : "sell";
-      flipStart = i;
-      consecutiveCount = 0;
-      signTracker = dir;
-    } else if (lastDir) consecutiveCount += 1;
-    if (lastDir && consecutiveCount >= confirmation) {
-      const emitIdx = flipStart + confirmation;
-      if (emitIdx < haClose.length) result.push({ index: emitIdx, direction: lastDir });
-      lastDir = null;
-      consecutiveCount = 0;
-    }
-  }
-  return result;
-}
-
-function detectComposite(
-  rsi: (number | null)[],
-  stochK: (number | null)[],
-  stochD: (number | null)[],
-  obThreshold: number,
-  osThreshold: number,
-  lookback: number,
-  minIdx: number
-): { index: number; direction: string }[] {
-  const result: { index: number; direction: string }[] = [];
-  const lb = Math.max(1, lookback);
-  let lastEmit = "none";
-  for (let i = Math.max(1, minIdx); i < rsi.length; i++) {
-    const rsiVal = rsi[i];
-    if (rsiVal === null) {
-      lastEmit = "none";
-      continue;
-    }
-    let hasBuyStoch = false;
-    let hasSellStoch = false;
-    for (let f = i; f > Math.max(0, i - lb); f--) {
-      const k = stochK[f];
-      const d = stochD[f];
-      if (k !== null && d !== null) {
-        if (k < d) hasBuyStoch = true;
-        if (k > d) hasSellStoch = true;
-      }
-    }
-    let sig = "none";
-    if (rsiVal <= osThreshold && hasBuyStoch) sig = "buy";
-    else if (rsiVal >= obThreshold && hasSellStoch) sig = "sell";
-    if (sig !== "none" && sig !== lastEmit) result.push({ index: i, direction: sig });
-    lastEmit = sig;
-  }
-  return result;
-}
+// ── Signal detection helpers: lib/harsiEngine.ts ──
 
 // ── Worker factory ─────────────────────────────────────────────────────────────
 
@@ -790,6 +644,8 @@ export default function HarsiOptimizer() {
   const [evalCompositeLookback, setEvalCompositeLookback] = useState(5);
   // Screen-this-config: pending one-config spec + per-ticker firing info (in-memory).
   const screenRef = useRef<HarsiScreenSpec | null>(null);
+  // The screen spec of the latest run (screenRef is consumed at run start) — what "Alert me" stores.
+  const [lastScreen, setLastScreen] = useState<HarsiScreenSpec | null>(null);
   const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
   const [screenLabel, setScreenLabel] = useState<string | null>(null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
@@ -868,170 +724,28 @@ export default function HarsiOptimizer() {
 
   // ── Load data for a ticker ─────────────────────────────────────────────────
 
-  async function loadTickerData(
-    ticker: string,
-    freqMode: string,
-    dates: string[],
-    dr: any
-  ): Promise<{
-    closes: number[];
-    highs: number[];
-    lows: number[];
-    volumes: number[] | null;
-    priceDates: string[];
-    globalIndices: number[];
-  } | null> {
-    try {
-      const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
-      const filtered: any = (filterByDateRange as any)(raw, dr ?? null);
-      const adjCloses: number[] = filtered.adjCloses;
-      const closes: number[] = filtered.closes;
-      const rawHighs: number[] = filtered.highs;
-      const rawLows: number[] = filtered.lows;
-      const opens: number[] = filtered.opens;
-      const volumes: number[] = filtered.volumes;
-      const rawDates: string[] = filtered.dates;
-      const adjFactors = closes.map((c, i) => {
-        const adj = adjCloses[i];
-        return c > 0 && Number.isFinite(c) && Number.isFinite(adj) ? adj / c : 1;
-      });
-      const adjHighs = rawHighs.map((h, i) => h * adjFactors[i]);
-      const adjLows = rawLows.map((l, i) => l * adjFactors[i]);
-      const adjOpens = opens.map((o, i) => o * adjFactors[i]);
-
-      const dateMap = new Map<string, number>();
-      for (let i = 0; i < dates.length; i++) dateMap.set(dates[i], i);
-      const globalIdxFromRaw = rawDates.map((d) => dateMap.get(d) ?? -1);
-
-      const resampled: any = (resampleWeekly as any)(
-        {
-          dates: rawDates,
-          opens: adjOpens,
-          highs: adjHighs,
-          lows: adjLows,
-          closes: adjCloses,
-          adjCloses,
-          volumes,
-        },
-        freqMode
-      );
-      const minLen = freqMode === "weekly" ? 52 : freqMode === "monthly" ? 24 : 252;
-      if (resampled.closes.length < minLen) return null;
-      const resampledGlobal = resampled.dailyIndexMap
-        ? resampled.dailyIndexMap.map((f: number) =>
-            f >= 0 ? (globalIdxFromRaw[f] ?? -1) : -1
-          )
-        : resampled.priceDates.map((d: string) => dateMap.get(d) ?? -1);
-      return {
-        closes: resampled.closes,
-        highs: resampled.highs,
-        lows: resampled.lows,
-        volumes: resampled.volumes,
-        priceDates: resampled.dates ?? resampled.priceDates,
-        globalIndices: resampledGlobal,
-      };
-    } catch {
-      return null;
-    }
+  function loadTickerData(ticker: string, freqMode: string, dates: string[], dr: any) {
+    return loadHarsiTickerData(ticker, freqMode, dates, dr, priceVariantOf(inputSelection));
   }
 
-  async function loadPairData(
-    tickerA: string,
-    tickerB: string,
-    dates: string[],
-    dr: any
-  ): Promise<{
-    closes: number[];
-    highs: number[];
-    lows: number[];
-    volumes: number[];
-    priceDates: string[];
-    globalIndices: number[];
-  } | null> {
-    try {
-      const ratio = await getYahooPairsRatio(tickerA, tickerB, dates);
-      if (!ratio || ratio.indices.length < 252) return null;
-      let prices = ratio.prices.slice();
-      let priceDates = ratio.indices.map((i: number) => dates[i] || "");
-      let globalIdx = ratio.indices.slice();
-      if (dr) {
-        const s = dr.start, e = dr.end;
-        let lo = 0;
-        while (lo < priceDates.length && priceDates[lo] < s) lo++;
-        let hi = priceDates.length - 1;
-        while (hi >= 0 && priceDates[hi] > e) hi--;
-        if (lo > hi) return null;
-        prices = prices.slice(lo, hi + 1);
-        priceDates = priceDates.slice(lo, hi + 1);
-        globalIdx = globalIdx.slice(lo, hi + 1);
-      }
-      return {
-        closes: prices,
-        highs: prices.slice(),
-        lows: prices.slice(),
-        volumes: [],
-        priceDates,
-        globalIndices: globalIdx,
-      };
-    } catch {
-      return null;
-    }
+  function loadPairData(tickerA: string, tickerB: string, dates: string[], dr: any) {
+    return loadHarsiPairData(tickerA, tickerB, dates, dr);
   }
 
-  const handleRunOptimizer = useCallback(async () => {
-    // Screen-this-config: a pending one-config spec constrains the grid (and
-    // signal kind) for THIS run only and records per-ticker firing info; a
-    // normal run clears it.
-    const screen = screenRef.current;
-    screenRef.current = null;
-    setScreenFiring(new Map());
-    setScreenLabel(screen?.label ?? null);
-    const firingMap = new Map<string, FiringInfo>();
-    const harsiModule: any = screen ? await import("@/lib/harsi" as any) : null;
-    const harsiFiring = (data: { closes: number[]; highs: number[]; lows: number[]; priceDates: string[] }): FiringInfo | null => {
-      if (!screen || !harsiModule) return null;
-      const computeHarsi = harsiModule.harsiCompute ?? harsiModule.c ?? harsiModule.default;
-      const ind = computeHarsi(data.closes, data.highs, data.lows, {
-        candleLength: screen.candleLength, candleSmoothing: screen.candleSmoothing ?? candleSmoothing,
-        rsiLength: screen.rsiLength, rsiSmoothed, stochLength: screen.stochLength,
-        smoothK: screen.smoothK, smoothD: screen.smoothD, stochFit,
-      });
-      const warmup = Math.max(screen.candleLength, screen.rsiLength, screen.stochLength) + 30;
-      const sigs =
-        screen.kind === "rsi_threshold" ? detectRsiThresholdSignals(ind.rsi, screen.ob, screen.os, warmup)
-        : screen.kind === "stoch_kd_cross" ? detectStochKDCross(ind.stochK, ind.stochD, screen.ob, screen.os, warmup)
-        : screen.kind === "ha_flip" ? detectHaFlip(ind.haClose, ind.haOpen, screen.confirmation, warmup)
-        : detectComposite(ind.rsi, ind.stochK, ind.stochD, screen.ob, screen.os, screen.lookback, warmup);
-      return buildFiringInfo(sigs, data.priceDates);
-    };
-    setRunning(true);
-    setResults([]);
-    setPriceContextMap(new Map());
-    setHitConditionsOpen(new Set());
-    setWorkerProgress(null);
-    cancelRef.current = false;
-
+  // The run's name list (also what a nightly alert stores). Empty = nothing to run.
+  const buildRunList = (): { tickerList: any[]; combinedBasket: any } => {
     let tickerList: any[];
     if (runMode === "pair") {
-      if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) {
-        setRunning(false);
-        return;
-      }
+      if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) return { tickerList: [], combinedBasket: null };
       const label = `${pairTickerA}/${pairTickerB}`;
       tickerList = [{ ticker: label, name: label }];
     } else if (runMode === "single") {
-      if (!selectedTicker) {
-        setRunning(false);
-        return;
-      }
+      if (!selectedTicker) return { tickerList: [], combinedBasket: null };
       const found = filteredByUniverse.find((t) => t.ticker === selectedTicker);
       tickerList = found ? [found] : [{ ticker: selectedTicker, name: selectedTicker }];
     } else if (runMode === "basket") {
       if (basketMode === "combined") {
-        if (basketTickers.length === 0) {
-          setRunning(false);
-          return;
-        }
+        if (basketTickers.length === 0) return { tickerList: [], combinedBasket: null };
         const basket = buildBasketOhlc(basketTickers, baskets);
         tickerList = [{ ticker: `BASKET:${basket.name}`, name: `BASKET:${basket.name}` }];
       } else {
@@ -1044,10 +758,7 @@ export default function HarsiOptimizer() {
         );
       }
     } else if (runMode === "pairCombo") {
-      if (pairComboPicker.pairs.length === 0) {
-        setRunning(false);
-        return;
-      }
+      if (pairComboPicker.pairs.length === 0) return { tickerList: [], combinedBasket: null };
       tickerList = pairComboPicker.pairs.map((p: any) => ({
         ticker: p.label,
         name: p.label,
@@ -1058,15 +769,37 @@ export default function HarsiOptimizer() {
       tickerList = universeTicks;
     }
 
-    if (tickerList.length === 0) {
-      setRunning(false);
-      return;
-    }
-
     const combinedBasket =
       runMode === "basket" && basketMode === "combined"
         ? buildBasketOhlc(basketTickers, baskets)
         : null;
+    return { tickerList, combinedBasket };
+  };
+
+  const handleRunOptimizer = useCallback(async () => {
+    // Screen-this-config: a pending one-config spec constrains the grid (and
+    // signal kind) for THIS run only and records per-ticker firing info; a
+    // normal run clears it.
+    const screen = screenRef.current;
+    screenRef.current = null;
+    setLastScreen(screen);
+    setScreenFiring(new Map());
+    setScreenLabel(screen?.label ?? null);
+    const firingMap = new Map<string, FiringInfo>();
+    const harsiFiring = (data: { closes: number[]; highs: number[]; lows: number[]; priceDates: string[] }): Promise<FiringInfo | null> =>
+      screen ? harsiScreenFiring(screen, data, { candleSmoothing, rsiSmoothed, stochFit }) : Promise.resolve(null);
+    setRunning(true);
+    setResults([]);
+    setPriceContextMap(new Map());
+    setHitConditionsOpen(new Set());
+    setWorkerProgress(null);
+    cancelRef.current = false;
+
+    const { tickerList, combinedBasket } = buildRunList();
+    if (tickerList.length === 0) {
+      setRunning(false);
+      return;
+    }
 
     setProgress({ current: 0, total: tickerList.length });
 
@@ -1108,64 +841,13 @@ export default function HarsiOptimizer() {
     const tickerPromises = tickerList.map(async (ticker: any) => {
       if (cancelRef.current) return;
       try {
-        let data: any;
-        if ((frequency as string).endsWith("_on_daily") && runMode !== "pair" && runMode !== "pairCombo") {
-          const daily = await loadTickerData(ticker.ticker, "daily", dates, dateRange);
-          if (!daily) return;
-          const wodMode = (frequency as string) === "monthly_on_daily" ? "monthly" : undefined;
-          const wC = weeklyDownsampleD(daily.closes, daily.priceDates, wodMode);
-          const wH = weeklyDownsampleD(daily.highs, daily.priceDates, wodMode);
-          const wL = weeklyDownsampleD(daily.lows, daily.priceDates, wodMode);
-          if (wC.prices.length < (wodMode ? 24 : 52)) return;
-          const wVol = (() => {
-            if (!daily.volumes) return [];
-            const vol = daily.volumes;
-            const result = new Array(wC.weekIndex.length);
-            let lastIdx = -1;
-            for (let i = 0; i < wC.weekIndex.length; i++) {
-              const wi = wC.weekIndex[i];
-              let sum = 0;
-              for (let j = lastIdx + 1; j <= wi; j++) sum += vol[j] || 0;
-              result[i] = sum;
-              lastIdx = wi;
-            }
-            return result;
-          })();
-          data = {
-            closes: wC.prices,
-            highs: wH.prices,
-            lows: wL.prices,
-            volumes: wVol,
-            priceDates: wC.weekIndex.map((d: number) => daily.priceDates[d] ?? ""),
-            globalIndices: wC.weekIndex.map((d: number) => daily.globalIndices[d] ?? -1),
-          };
-        } else if (combinedBasket && runMode === "basket") {
-          const bar = await getBasketOhlc(combinedBasket, dateRange);
-          if (!bar || bar.closes.length < 252) return;
-          const dateMap = new Map<string, number>();
-          for (let i = 0; i < dates.length; i++) dateMap.set(dates[i], i);
-          data = {
-            closes: bar.closes,
-            highs: bar.highs,
-            lows: bar.lows,
-            volumes: bar.volumes,
-            priceDates: bar.priceDates,
-            globalIndices: bar.priceDates.map((d: string) => dateMap.get(d) ?? -1),
-          };
-        } else {
-          const isPair = runMode === "pair" || runMode === "pairCombo";
-          if (isPair) {
-            const legA = runMode === "pairCombo" ? ticker.pairA : pairTickerA;
-            const legB = runMode === "pairCombo" ? ticker.pairB : pairTickerB;
-            data = await loadPairData(legA, legB, dates, dateRange);
-          } else {
-            data = await loadTickerData(ticker.ticker, resampleMode, dates, dateRange);
-          }
-        }
+        const data: any = await loadHarsiItemData(ticker, {
+          runMode, frequency: frequency as string, resampleMode, dateRange, pairTickerA, pairTickerB, variant: priceVariantOf(inputSelection),
+        }, { dates, combinedBasket });
         if (!data || cancelRef.current) return;
         if (screen) {
           try {
-            const info = harsiFiring(data);
+            const info = await harsiFiring(data);
             if (info) firingMap.set(ticker.ticker, info);
           } catch {}
         }
@@ -2770,6 +2452,27 @@ export default function HarsiOptimizer() {
                     <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
                       Screen: {screenLabel}
                     </span>
+                  )}
+                  {screenLabel && lastScreen && (
+                    <AlertMeButton
+                      screenId="harsi-signal"
+                      route="/harsi-optimizer"
+                      defaultName={`HARSI · ${lastScreen.label}`}
+                      getSpec={() => {
+                        const { tickerList, combinedBasket } = buildRunList();
+                        if (!tickerList.length) return { error: "Nothing in scope to screen." };
+                        return {
+                          spec: {
+                            tickerList, combinedBasket, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
+                            settings: { runMode, frequency: frequency as string, resampleMode, dateRange, pairTickerA, pairTickerB, variant: priceVariantOf(inputSelection) },
+                            screen: lastScreen, firing: { candleSmoothing, rsiSmoothed, stochFit },
+                            firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
+                          },
+                          summary: `Every night: check ${tickerList.length} name${tickerList.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
+                        };
+                      }}
+                      testIdPrefix="harsi-screen-alert"
+                    />
                   )}
                 </div>
                 <div className="flex items-center gap-1 ml-auto">

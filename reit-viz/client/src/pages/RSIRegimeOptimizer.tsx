@@ -53,6 +53,7 @@ import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { B as BasketPicker } from "@/components/BasketPicker";
 import { PresetBar } from "@/components/PresetBar";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { alertRange } from "@/lib/alerts";
 import {
   e as evaluateSignals,
   E as EvaluatorResultPanel,
@@ -1743,7 +1744,7 @@ export default function RSIRegimeOptimizer() {
                             if (!tickers.length) return { error: "Nothing in scope to screen." };
                             return {
                               spec: {
-                                tickers, combinedBasket, datePreset,
+                                tickers, combinedBasket, ...alertRange(dateRange, datePreset, (createDateRangeFromPreset as any)),
                                 settings: {
                                   runMode, pairTickerA, pairTickerB, dateRange, inputSelection, frequency, resampleMode, returnMode, bandMin, bandMax, targetReturn,
                                   runSignalMode: RSI_TRANSITIONS.includes(lastScreen.category) ? "transition" : "zone",

@@ -51,6 +51,36 @@ export interface EwoTask {
   };
 }
 
+/** Holds forward-return profiles only on the running top-N configs (by
+ *  bestScore) and strips them from anything that drops out, AS the sweep runs.
+ *  Holding every config's profiles until the end (~22k configs × every signal's
+ *  profile per name) let 8 concurrent workers exhaust the renderer's memory on
+ *  a universe run: the whole tab died ~8 s in. Same end state as the old
+ *  end-of-sweep strip (top N keep profiles). */
+function profileKeeper(n: number) {
+  const held: any[] = [];
+  return (cfg: any) => {
+    held.push(cfg);
+    if (held.length > n) {
+      held.sort((a, b) => b.bestScore - a.bestScore);
+      const out = held.pop();
+      for (const cat of out.categories) cat.profiles = undefined;
+    }
+  };
+}
+
+/** A full EWO grid is ~22k configs per name. Shipping all of them (each with
+ *  buy+sell summaries) from the worker made the main thread deserialize and
+ *  re-rank millions of objects on a universe run — the tab froze for good
+ *  (Debugger.pause could not even interrupt it). The page shows the top 6 per
+ *  name and re-ranks with the chosen score weights, so the kernel's top 200
+ *  (by its own bestScore) are kept; `configsTested` carries the grid size. */
+const MAX_RETURNED_CONFIGS = 200;
+function topConfigs(configs: any[]): any[] {
+  return configs.length <= MAX_RETURNED_CONFIGS ? configs
+    : [...configs].sort((a, b) => b.bestScore - a.bestScore).slice(0, MAX_RETURNED_CONFIGS);
+}
+
 export async function runEwoDailyScan(task: EwoTask, isCancelled: () => boolean): Promise<any | null> {
   const { ticker, name, closes, highs, lows, params } = task;
   const n = closes.length;
@@ -75,6 +105,7 @@ export async function runEwoDailyScan(task: EwoTask, isCancelled: () => boolean)
   const isBand = params.returnMode === "band";
   const bandObj = isBand ? { minReturn: params.bandMin, maxReturn: params.bandMax } : null;
   const configs: any[] = [];
+  const keepProfiles = profileKeeper(6);
   let sinceYield = 0;
 
   for (const fast of params.ewoFast) {
@@ -117,6 +148,7 @@ export async function runEwoDailyScan(task: EwoTask, isCancelled: () => boolean)
           bestCategory: best.category,
           bestScore: best.composite.score,
         });
+        keepProfiles(configs[configs.length - 1]);
       }
     }
   }
@@ -165,7 +197,8 @@ export async function runEwoDailyScan(task: EwoTask, isCancelled: () => boolean)
   return {
     ticker,
     name,
-    configs,
+    configs: topConfigs(configs),
+    configsTested: configs.length,
     bestConfigLabel: bestCfg.configLabel,
     bestCategory: bestCfg.bestCategory,
     bestScore: bestCfg.bestScore,
@@ -199,6 +232,7 @@ export async function runEwoCoarseScan(task: EwoCoarseTask, isCancelled: () => b
   const isBand = params.returnMode === "band";
   const bandObj = isBand ? { minReturn: params.bandMin, maxReturn: params.bandMax } : null;
   const configs: any[] = [];
+  const keepProfiles = profileKeeper(6);
   let sinceYield = 0;
 
   const buildConfig = (fast: number, slow: number, thr: number, buyProfiles: any[], sellProfiles: any[]) => {
@@ -218,6 +252,7 @@ export async function runEwoCoarseScan(task: EwoCoarseTask, isCancelled: () => b
       bestCategory: best.category,
       bestScore: best.composite.score,
     });
+    keepProfiles(configs[configs.length - 1]);
   };
 
   const finish = (
@@ -265,7 +300,7 @@ export async function runEwoCoarseScan(task: EwoCoarseTask, isCancelled: () => b
       }
     }
     return {
-      ticker, name, configs,
+      ticker, name, configs: topConfigs(configs), configsTested: configs.length,
       bestConfigLabel: bestCfg.configLabel,
       bestCategory: bestCfg.bestCategory,
       bestScore: bestCfg.bestScore,

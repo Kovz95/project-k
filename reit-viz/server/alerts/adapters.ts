@@ -40,6 +40,15 @@ async function isRecent(date: string | undefined, freq: string, windowBars: numb
   return days <= Math.max(4, (windowBars + 2) * (CAL_DAYS_PER_BAR[freq] ?? 1.5));
 }
 
+/** The date range to re-screen with, from client lib/alerts alertRange(): a
+ *  real preset rolls forward; otherwise the stored range, its end rolled to
+ *  today when it was "today" at creation. Alerts made before alertRange carry
+ *  only datePreset and resolve as the preset, as they always did. */
+const rangeOf = (spec: any, stored: any, preset: (p: string) => any) =>
+  spec.datePreset && spec.datePreset !== "custom" ? preset(spec.datePreset)
+    : spec.rollingEnd && stored ? { ...stored, end: new Date().toISOString().slice(0, 10) }
+    : stored;
+
 const arrow = (d: "up" | "down") => (d === "up" ? "▲" : "▼");
 const fmt = (v: number | null | undefined, digits = 2) => (v == null || !Number.isFinite(v) ? "–" : v.toFixed(digits));
 
@@ -255,7 +264,7 @@ const maCrossSignal: Adapter = async (spec) => {
     import("@/lib/maCrossEngine"), import("@/lib/maSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"),
   ]);
   const dates = await ds.getDates();
-  const settings = { ...spec.settings, dateRange: spec.datePreset && spec.datePreset !== "custom" ? fr.createDateRangeFromPreset(spec.datePreset) : spec.settings.dateRange };
+  const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
   const { label, side, signalType } = spec.screen;
   const wantDir = side === "long" ? "buy" : "short";
   const freshKnown = eng.hasFreshInfo(signalType);
@@ -287,7 +296,7 @@ const maCrossSignal: Adapter = async (spec) => {
 const rsiRegimeSignal: Adapter = async (spec) => {
   const [eng, ds, fr] = await Promise.all([import("@/lib/rsiRegimeEngine"), import("@/lib/dataService"), import("@/lib/forwardReturns")]);
   const dates = await ds.getDates();
-  const settings = { ...spec.settings, dateRange: spec.datePreset && spec.datePreset !== "custom" ? fr.createDateRangeFromPreset(spec.datePreset) : spec.settings.dateRange };
+  const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
   const hits: AlertHit[] = [];
   for (const t of spec.tickers as any[]) {
     const r = await eng.runRsiRegimeItem(t, settings, spec.screen, { dates, combinedBasket: spec.combinedBasket ?? null });
@@ -306,7 +315,255 @@ const rsiRegimeSignal: Adapter = async (spec) => {
   return hits;
 };
 
+// ── Oscillators optimizer (Stoch / EWO) "Screen this config" (/oscillators) —
+// lib/oscillatorsEngine: the page's per-ticker fetch + oscScreenFiring (the
+// exact-config pass each run branch performs), filtered as the page filters.
+// Identity = name + config + last-fired date.
+const oscillatorsSignal: Adapter = async (spec) => {
+  const [eng, ds, fr, { getBasketOhlc }] = await Promise.all([
+    import("@/lib/oscillatorsEngine"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/basketOhlc"),
+  ]);
+  const allDates = await ds.getDates();
+  const dateRange = rangeOf(spec, spec.dateRange, fr.createDateRangeFromPreset);
+  const hits: AlertHit[] = [];
+  for (const t of spec.tickerList as any[]) {
+    const priceData = spec.combinedBasket
+      ? await (getBasketOhlc as any)(spec.combinedBasket, dateRange).then((d: any) => (d ? { closes: d.closes, highs: d.highs, lows: d.lows, volumes: d.volumes, priceDates: d.priceDates, globalIndices: [] } : null))
+      : await eng.fetchOscTickerData(t.ticker, allDates, { pairTickerA: spec.pairTickerA, pairTickerB: spec.pairTickerB, dateRange });
+    if (!priceData) continue;
+    const info = eng.oscScreenFiring(spec.screen, priceData, { frequency: spec.frequency, stochSignalMode: spec.stochSignalMode });
+    if (!info || !eng.firingMatches(info, false, spec.firingFilter, spec.firingBars)) continue;
+    const subject = t.ticker === "__PAIR__" ? `${spec.pairTickerA}/${spec.pairTickerB}` : t.pairA && t.pairB ? `${t.pairA}/${t.pairB}` : t.ticker;
+    const last = info.signals[info.signals.length - 1];
+    hits.push({
+      key: `${subject}|${spec.screen.label}|${info.lastDate}`,
+      subject,
+      label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
+      direction: last?.direction === "down" ? -1 : 1,
+      date: info.lastDate ?? undefined,
+      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
+    });
+  }
+  return hits;
+};
+
+// ── Slow Stoch optimizer "Screen this config" (/slow-stoch-optimizer) —
+// lib/slowStochEngine: the page's series prep, its grid-of-one sweep (the page
+// records firing only where that returns a row) and the exact-config firing,
+// filtered as the page filters. Identity = name + config + last-fired date.
+const slowStochSignal: Adapter = async (spec) => {
+  const [eng, sw, sf, ds, fr] = await Promise.all([
+    import("@/lib/slowStochEngine"), import("@/lib/slowStochSweep"), import("@/lib/screenFiring"), import("@/lib/dataService"), import("@/lib/forwardReturns"),
+  ]);
+  const globalDates = await ds.getDates();
+  const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
+  const hits: AlertHit[] = [];
+  for (const item of spec.tickerList as any[]) {
+    const s = await eng.loadSlowStochSeries(item, settings, { globalDates, basketObj: spec.basketObj ?? null });
+    if (!s) continue;
+    const res = await sw.runStochOptimizer(item.ticker, item.name ?? item.ticker, s.closes, s.highs, s.lows, spec.opts, () => {});
+    if (!res) continue;
+    const info = eng.slowStochFiring(s, spec.screen);
+    if (!sf.firingMatches(info, false, spec.firingFilter, spec.firingBars)) continue;
+    const subject = item.pairA && item.pairB ? `${item.pairA}/${item.pairB}` : item.ticker;
+    const last = info.signals[info.signals.length - 1];
+    hits.push({
+      key: `${subject}|${spec.screen.label}|${info.lastDate}`,
+      subject,
+      label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
+      direction: last?.direction === "down" ? -1 : 1,
+      date: info.lastDate ?? undefined,
+      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
+    });
+  }
+  return hits;
+};
+
+// ── HARSI optimizer "Screen this config" (/harsi-optimizer) — lib/harsiEngine:
+// the page's per-ticker data load + its exact-config firing pass (recorded
+// right after the load, as the page does), filtered as the page filters.
+const harsiSignal: Adapter = async (spec) => {
+  const [eng, sf, ds, fr] = await Promise.all([
+    import("@/lib/harsiEngine"), import("@/lib/screenFiring"), import("@/lib/dataService"), import("@/lib/forwardReturns"),
+  ]);
+  const dates = await ds.getDates();
+  const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
+  const hits: AlertHit[] = [];
+  for (const t of spec.tickerList as any[]) {
+    const data = await eng.loadHarsiItemData(t, settings, { dates, combinedBasket: spec.combinedBasket ?? null });
+    if (!data) continue;
+    let info = null;
+    try { info = await eng.harsiScreenFiring(spec.screen, data, spec.firing); } catch { /* as the page */ }
+    if (!info || !sf.firingMatches(info, false, spec.firingFilter, spec.firingBars)) continue;
+    const subject = t.pairA && t.pairB ? `${t.pairA}/${t.pairB}` : t.ticker;
+    const last = info.signals[info.signals.length - 1];
+    hits.push({
+      key: `${subject}|${spec.screen.label}|${info.lastDate}`,
+      subject,
+      label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
+      direction: last?.direction === "down" ? -1 : 1,
+      date: info.lastDate ?? undefined,
+      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
+    });
+  }
+  return hits;
+};
+
+// ── TVA optimizer "Screen this config" (/tva-optimizer) — lib/tvaEngine: the
+// page's working series, its sweep over the config's signal type (the page
+// records firing only when that returns a result), then the exact-config
+// firing, filtered as the page filters.
+const tvaSignal: Adapter = async (spec) => {
+  const [eng, sw, sf, ds, fr] = await Promise.all([
+    import("@/lib/tvaEngine"), import("@/lib/tvaSweep"), import("@/lib/screenFiring"), import("@/lib/dataService"), import("@/lib/forwardReturns"),
+  ]);
+  const st = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
+  const globalDates: string[] = st.runMode === "pair" || st.runMode === "pairCombo" ? await ds.getDates() : [];
+  const hits: AlertHit[] = [];
+  for (const entry of spec.tickerEntries as any[]) {
+    const w = await eng.loadTvaWork(entry, st, { globalDates, combinedBasketDef: spec.combinedBasketDef ?? null });
+    if ("skip" in w) continue;
+    const sweep = await sw.runTvaSweep({
+      workPrices: w.workPrices, workVolumes: w.workVolumes, dailyPrices: w.dailyPrices, weeklyResult: w.weeklyResult, weeklyResampled: w.weeklyResampled,
+      frequency: st.frequency, freq: w.freq, enabledSignalTypes: [spec.screen.params.signalType], targetReturn: spec.targetReturn,
+    } as any);
+    if (!sweep) continue;
+    const info = eng.tvaScreenFiring(w, spec.screen.params);
+    if (!sf.firingMatches(info, false, spec.firingFilter, spec.firingBars)) continue;
+    const subject = entry.pairA && entry.pairB ? `${entry.pairA}/${entry.pairB}` : entry.ticker;
+    const last = info.signals[info.signals.length - 1];
+    hits.push({
+      key: `${subject}|${spec.screen.label}|${info.lastDate}`,
+      subject,
+      label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
+      direction: last?.direction === "down" ? -1 : 1,
+      date: info.lastDate ?? undefined,
+      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
+    });
+  }
+  return hits;
+};
+
+// ── ROC optimizer "Screen this config" (/roc-optimizer) — lib/rocEngine: the
+// page's Grid Search working series, the grid-of-one sweep, and its firing
+// from the combo's dated entries, filtered as the page filters.
+const rocSignal: Adapter = async (spec) => {
+  const [eng, sw, ds, fr] = await Promise.all([
+    import("@/lib/rocEngine"), import("@/lib/rocSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"),
+  ]);
+  const dates = await ds.getDates();
+  const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
+  const hits: AlertHit[] = [];
+  for (const t of spec.tickersToRun as any[]) {
+    const w = await eng.loadRocWork(t, settings, { dates, combinedBasket: spec.combinedBasket ?? null });
+    if (!w) continue;
+    const top = (await (sw as any).runRocGridSweep({
+      ...w, frequency: settings.frequency, gridConfigs: [spec.screen.config], ...spec.sweep,
+    }, () => {})) ?? [];
+    const info = eng.rocScreenFiring(top, w.workingDates);
+    if (!eng.firingMatches(info, false, spec.firingFilter, spec.firingBars)) continue;
+    const subject = t.pairA && t.pairB ? `${t.pairA}/${t.pairB}` : t.ticker;
+    const last = info.signals[info.signals.length - 1];
+    hits.push({
+      key: `${subject}|${spec.screen.label}|${info.lastDate}`,
+      subject,
+      label: `${last?.direction === "down" ? "▼" : "▲"} ${spec.screen.label}`,
+      direction: last?.direction === "down" ? -1 : 1,
+      date: info.lastDate ?? undefined,
+      detail: `fired ${info.barsAgo === 0 ? "on the latest bar" : `${info.barsAgo} bar${info.barsAgo === 1 ? "" : "s"} ago`}`,
+    });
+  }
+  return hits;
+};
+
+// ── Evaluate-tab "Screen" (Momentum /momentum, Combo /combo-optimizer,
+// Z-Score /z-optimizer) — each page's per-ticker evaluator from its lib engine;
+// a row fires when its last signal is within the page's firing window
+// (firingPass on bars since the last signal), exactly as the screen table filters.
+type EvalScreenEngine = {
+  evalTicker: (t: string, globalDates: string[], cfg: any, st: any) => Promise<{ dates: string[]; signalIndices: number[] } | null>;
+  firingPass: (barsSince: number | null, mode: any, n: number) => boolean;
+  rangeFor: (preset: string) => any;
+};
+const evalScreenAdapter = (load: () => Promise<EvalScreenEngine>): Adapter => async (spec) => {
+  const [eng, ds] = await Promise.all([load(), import("@/lib/dataService")]);
+  const globalDates = await ds.getDates();
+  const st = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, eng.rangeFor) };
+  const side: string = spec.cfg.side ?? spec.cfg.direction;
+  const dir = side === "short" ? -1 : 1;
+  const hits: AlertHit[] = [];
+  for (const t of spec.tickers as string[]) {
+    let r = null;
+    try { r = await eng.evalTicker(t, globalDates, spec.cfg, st); } catch { /* as the page */ }
+    if (!r || r.signalIndices.length === 0) continue;
+    const lastIdx = r.signalIndices[r.signalIndices.length - 1];
+    const barsSince = r.dates.length - 1 - lastIdx;
+    if (!eng.firingPass(barsSince, spec.firingMode, spec.firingN)) continue;
+    const date = r.dates[lastIdx] ?? "";
+    hits.push({
+      key: `${t}|${spec.label}|${date}`,
+      subject: t,
+      label: `${arrow(dir > 0 ? "up" : "down")} ${spec.label}`,
+      direction: dir,
+      date: date || undefined,
+      detail: `fired ${barsSince === 0 ? "on the latest bar" : `${barsSince} bar${barsSince === 1 ? "" : "s"} ago`}`,
+    });
+  }
+  return hits;
+};
+const momentumSignal = evalScreenAdapter(async () => {
+  const [e, fr] = await Promise.all([import("@/lib/momentumEngine"), import("@/lib/forwardReturns")]);
+  return { evalTicker: e.evalMomScreenTicker, firingPass: e.firingPass, rangeFor: (p) => fr.createDateRangeFromPreset(p as any) };
+});
+const comboSignal = evalScreenAdapter(async () => {
+  const [e, fr] = await Promise.all([import("@/lib/comboEngine"), import("@/lib/forwardReturns")]);
+  return { evalTicker: e.evalComboScreenTicker, firingPass: e.firingPass, rangeFor: (p) => fr.createDateRangeFromPreset(p as any) };
+});
+const zscoreSignal = evalScreenAdapter(async () => {
+  const e = await import("@/lib/zscoreEngine");
+  return { evalTicker: e.evalZScreenTicker, firingPass: e.firingPass, rangeFor: (p) => e.createDateRangeFromPreset(p) };
+});
+
+// ── Dual MA optimizer Evaluate "Screen" (/dual-ma-optimizer) — lib/dualMaEngine:
+// the page's series + config backtest; a row fires when its last entry is
+// within the page's firing window. The page's date range is always its
+// default (createDateRange), recomputed here per run.
+const dualMaSignal: Adapter = async (spec) => {
+  const [eng, sw, ois] = await Promise.all([import("@/lib/dualMaEngine"), import("@/lib/dualMaSweep"), import("@/lib/optimizerInputSeries")]);
+  const st = { ...spec.settings, dateRange: (ois as any).createDateRange() };
+  const bpy = sw.barsPerYearFor(st.frequency);
+  const hits: AlertHit[] = [];
+  for (const item of spec.list as { ticker: string; name: string }[]) {
+    let row = null;
+    try {
+      const s = await eng.loadDualMaSeries(item.ticker, st);
+      if (s) row = eng.dualMaScreenRow(s, spec.params, bpy);
+    } catch { /* as the page */ }
+    const e = row?.lastEntry;
+    if (!e) continue;
+    if (spec.firingFilter === "today" ? e.barsAgo !== 0 : e.barsAgo > spec.firingBars) continue;
+    hits.push({
+      key: `${item.ticker}|${spec.label}|${e.date}`,
+      subject: item.ticker,
+      label: `${arrow(e.side === "short" ? "down" : "up")} ${e.side} entry · ${spec.label}`,
+      direction: e.side === "short" ? -1 : 1,
+      date: e.date || undefined,
+      detail: `${e.barsAgo === 0 ? "on the latest bar" : `${e.barsAgo} bar${e.barsAgo === 1 ? "" : "s"} ago`}${row!.inPosition ? ` · in ${row!.inPosition}` : " · already exited"}`,
+    });
+  }
+  return hits;
+};
+
 export const ADAPTERS: Record<string, Adapter> = {
+  "dual-ma-signal": dualMaSignal,
+  "momentum-signal": momentumSignal,
+  "combo-signal": comboSignal,
+  "zscore-signal": zscoreSignal,
+  "roc-signal": rocSignal,
+  "tva-signal": tvaSignal,
+  "harsi-signal": harsiSignal,
+  "slow-stoch-signal": slowStochSignal,
+  "oscillators-signal": oscillatorsSignal,
   "rsi-regime-signal": rsiRegimeSignal,
   "ma-cross-signal": maCrossSignal,
   "levels-breakouts": levelsBreakouts,

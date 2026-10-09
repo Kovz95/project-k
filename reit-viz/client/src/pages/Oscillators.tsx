@@ -49,6 +49,12 @@ import {
   EvaluatorPanelLoader,
 } from "@/components/EvaluatorPanel";
 import { WorkerPool } from "@/lib/workerPool";
+import {
+  buildFiringInfo, firingMatches, parseOscConfig, fetchOscTickerData, ewoFiringOn,
+  type FiringInfo, type FiringFilter, type ScreenSpec,
+} from "@/lib/oscillatorsEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
+import { alertRange } from "@/lib/alerts";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { BasketTickerPill } from "@/components/BasketTickerPill";
 import { BasketPicker } from "@/components/BasketPicker";
@@ -71,50 +77,10 @@ import { sendConfigToCharts, type HandoffIndicator } from "@/lib/chartIndicatorH
 // table can be filtered to names firing now. Stoch plots as the built-in
 // `stochastic`; EWO has NO Charts renderer, so its Plot hands off dated
 // entries only. In-memory only.
-type FiringInfo = {
-  barsAgo: number | null;
-  lastDate: string | null;
-  signals: { date: string; direction: "up" | "down" }[];
-};
-type FiringFilter = "all" | "today" | "recent";
-type ScreenSpec =
-  | { family: "stoch"; kLen: number; sk: number; sd: number; os: number; ob: number; label: string }
-  | { family: "ewo"; fast: number; slow: number; thr: number; label: string };
-const MAX_HANDOFF_SIGNALS = 300;
-function buildFiringInfo(sigs: { index: number; direction: string }[], dates: string[]): FiringInfo {
-  const sorted = [...sigs].filter((s) => s.index >= 0 && s.index < dates.length).sort((a, b) => a.index - b.index);
-  const last = sorted[sorted.length - 1];
-  const dir = (d: string): "up" | "down" => (d === "buy" || d === "long" || d === "up" ? "up" : "down");
-  return {
-    barsAgo: last ? dates.length - 1 - last.index : null,
-    lastDate: last ? dates[last.index] ?? null : null,
-    signals: sorted.slice(-MAX_HANDOFF_SIGNALS).map((s) => ({ date: dates[s.index], direction: dir(s.direction) })).filter((s) => !!s.date),
-  };
-}
-function firingMatches(info: FiringInfo | undefined, arrowToday: boolean, filter: FiringFilter, bars: number): boolean {
-  if (filter === "all") return true;
-  if (!info) return arrowToday; // no Screen data for this row → fall back to the Current Signal column
-  if (info.barsAgo === null) return false;
-  return filter === "today" ? info.barsAgo === 0 : info.barsAgo <= Math.max(0, bars);
-}
+// Firing helpers, the per-ticker fetch and the exact-config firing pass live in
+// lib/oscillatorsEngine.ts (shared with the nightly alert).
 function handoffFreq(f: string): "weekly" | "monthly" | undefined {
   return f.startsWith("weekly") ? "weekly" : f.startsWith("monthly") ? "monthly" : undefined;
-}
-/** Parse a result config back into its parameters ("k_sk_sd_os_ob" / "fast_slow_thr" configKeys). The
- *  family is inferred from the key (rows may outlive an Indicator toggle); `family` is only a hint. */
-function parseOscConfig(family: string, cfg: any): ScreenSpec | null {
-  const parts = String(cfg?.configKey ?? "").split("_").map(Number);
-  if (parts.length === 0 || parts.some((n) => !Number.isFinite(n))) return null;
-  const fam = parts.length === 5 ? "stoch" : parts.length === 3 ? "ewo" : family;
-  if (fam === "stoch" && parts.length === 5) {
-    const [kLen, sk, sd, os, ob] = parts;
-    return { family: "stoch", kLen, sk, sd, os, ob, label: cfg.configLabel };
-  }
-  if (fam === "ewo" && parts.length === 3) {
-    const [fast, slow, thr] = parts;
-    return { family: "ewo", fast, slow, thr, label: cfg.configLabel };
-  }
-  return null;
 }
 const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
 const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
@@ -189,6 +155,15 @@ const Vt = (arr: any[], weekIndex: number[], n: number) => (expandWeeklyToDaily 
 // EWO sweep then ran on the MAIN THREAD via the lib/workerPool shim (correct
 // but UI-freezing). Real worker restored: src/workers/oscillatorOptimizer.
 // worker.ts wraps the same runEwoDailyScan kernel.
+/** Run `fn` over `items`, at most `n` at a time. The EWO sweeps used to start
+ *  every name's data load at once (tickerList.map + Promise.all), which on a
+ *  universe run parsed ~80 tickers' payloads concurrently and locked the tab. */
+async function runLanes<T>(items: T[], n: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const lane = async () => { while (next < items.length) await fn(items[next++]); };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(n, items.length)) }, lane));
+}
+
 function createOscWorker(opts?: { name?: string }) {
   return new Worker(new URL("../workers/oscillatorOptimizer.worker.ts", import.meta.url), {
     type: "module",
@@ -306,6 +281,8 @@ export default function Oscillators() {
   const [ewoThreshPct, setEwoThreshPct] = useState(0);
   // Screen-this-config: pending one-config spec + per-ticker firing info (in-memory).
   const screenRef = useRef<ScreenSpec | null>(null);
+  // The screen spec of the latest run (screenRef is consumed at run start) — what "Alert me" stores.
+  const [lastScreen, setLastScreen] = useState<ScreenSpec | null>(null);
   const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
   const [screenLabel, setScreenLabel] = useState<string | null>(null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
@@ -358,103 +335,14 @@ export default function Oscillators() {
     }
   }, [filteredAllTickers, selectedTicker, allTickers]);
 
-  const fetchTickerData = async (ticker: string, allDates: string[]) => {
-    if (ticker === "__PAIR__" || ticker.startsWith("__PAIR__:")) {
-      const [legA, legB] = ticker.startsWith("__PAIR__:")
-        ? ticker.slice(9).split(":")
-        : [pairTickerA, pairTickerB];
-      const ratio = await gr(legA, legB, allDates);
-      if (!ratio || ratio.indices.length < 252) return null;
-      const priceDates = ratio.indices.map((g: number) => allDates[g] ?? "");
-      return {
-        closes: ratio.prices,
-        highs: ratio.prices.slice(),
-        lows: ratio.prices.slice(),
-        volumes: [],
-        priceDates,
-        globalIndices: ratio.indices.slice(),
-      };
-    }
-    try {
-      const raw = await mr(ticker);
-      const filtered = fr(raw, dateRange);
-      if (filtered.adjCloses.length >= 252) {
-        const adjClose = filtered.adjCloses as number[];
-        const rawClose = filtered.closes as number[];
-        const adjHighs = new Array(adjClose.length);
-        const adjLows = new Array(adjClose.length);
-        for (let i = 0; i < adjClose.length; i++) {
-          const c = rawClose[i];
-          const ac = adjClose[i];
-          if (c && c > 0 && Number.isFinite(c) && Number.isFinite(ac)) {
-            const ratio = ac / c;
-            adjHighs[i] = filtered.highs[i] * ratio;
-            adjLows[i] = filtered.lows[i] * ratio;
-          } else {
-            adjHighs[i] = filtered.highs[i];
-            adjLows[i] = filtered.lows[i];
-          }
-        }
-        const priceDates = filtered.dates.slice(0, adjClose.length);
-        const globalMap = new Map<string, number>();
-        for (let i = 0; i < allDates.length; i++) globalMap.set(allDates[i], i);
-        const globalIndices = priceDates.map((d: string) => globalMap.get(d) ?? -1);
-        return {
-          closes: adjClose,
-          highs: adjHighs,
-          lows: adjLows,
-          volumes: filtered.volumes ?? [],
-          priceDates,
-          globalIndices,
-        };
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  };
+  const fetchTickerData = (ticker: string, allDates: string[]) =>
+    fetchOscTickerData(ticker, allDates, { pairTickerA, pairTickerB, dateRange });
 
-  const runOptimizer = useCallback(async () => {
-    // Screen-this-config: a pending one-config spec constrains the grid (and
-    // family) for THIS run only and records per-ticker firing info; a normal
-    // run clears it.
-    const screen = screenRef.current;
-    screenRef.current = null;
-    setScreenFiring(new Map());
-    setScreenLabel(screen?.label ?? null);
-    const firingMap = new Map<string, FiringInfo>();
-    const runSubMode = screen ? screen.family : subMode;
-    const ewoGrid = screen && screen.family === "ewo"
-      ? { fast: [screen.fast], slow: [screen.slow], thr: [screen.thr] }
-      : { fast: EWO_FAST_PARAMS, slow: EWO_SLOW_PARAMS, thr: EWO_THRESH_PCT };
-    const stochGrid = screen && screen.family === "stoch"
-      ? { periods: [screen.kLen], smoothK: [screen.sk], smoothD: [screen.sd], os: [screen.os], ob: [screen.ob] }
-      : { periods: STOCH_PERIODS, smoothK: SMOOTH_K_OPTIONS, smoothD: SMOOTH_D_OPTIONS, os: OS_OPTIONS, ob: OB_OPTIONS };
-    /** EWO single-config firing on whatever series the variant computes on. */
-    const ewoFiring = (highsArr: number[], lowsArr: number[], closesArr: number[], datesArr: string[], expand?: { weekIndex: number[]; dailyLen: number; mult: number }) => {
-      if (!screen || screen.family !== "ewo") return null;
-      let vals: (number | null)[] = at(highsArr, lowsArr, screen.fast, screen.slow);
-      let warmup = Math.max(screen.fast, screen.slow) + 5;
-      if (expand) {
-        vals = (Vt(vals.map((v) => (v === null ? NaN : v)), expand.weekIndex, expand.dailyLen) as number[]).map((v) => (Number.isFinite(v) ? v : null));
-        warmup = Math.max(Math.max(screen.fast, screen.slow) * expand.mult, 21) + 126;
-      }
-      const lastPrice = closesArr[closesArr.length - 1] ?? 0;
-      const thrAbs = (screen.thr / 100) * lastPrice;
-      return buildFiringInfo(Ft(vals, thrAbs, warmup), datesArr);
-    };
-    setIsRunning(true);
-    setResults([]);
-    cancelRef.current = false;
-
-    const allDates = await xo();
+  // The run's name list (also what a nightly alert stores). Empty = nothing to run.
+  const buildRunList = (): { tickerList: any[]; combinedBasket: any } => {
     let tickerList: any[];
-
     if (mode === "pair") {
-      if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) {
-        setIsRunning(false);
-        return;
-      }
+      if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) return { tickerList: [], combinedBasket: null };
       tickerList = [{ ticker: "__PAIR__", name: `${pairTickerA}/${pairTickerB}` }];
     } else if (mode === "single") {
       const found = filteredAllTickers.find((r) => r.ticker === selectedTicker);
@@ -465,10 +353,7 @@ export default function Oscillators() {
         : [];
     } else if (mode === "basket") {
       if (basketRunMode === "combined") {
-        if (basketTickers.length === 0) {
-          setIsRunning(false);
-          return;
-        }
+        if (basketTickers.length === 0) return { tickerList: [], combinedBasket: null };
         const combined = No(basketTickers, basketsDef);
         tickerList = [{ ticker: `BASKET:${combined.name}`, name: `BASKET:${combined.name}` }];
       } else {
@@ -481,10 +366,7 @@ export default function Oscillators() {
         );
       }
     } else if (mode === "pairCombo") {
-      if (pairComboPicker.pairs.length === 0) {
-        setIsRunning(false);
-        return;
-      }
+      if (pairComboPicker.pairs.length === 0) return { tickerList: [], combinedBasket: null };
       tickerList = pairComboPicker.pairs.map((n: any) => ({
         ticker: `__PAIR__:${n.a}:${n.b}`,
         name: n.label,
@@ -494,14 +376,42 @@ export default function Oscillators() {
     } else {
       tickerList = classFilter.filteredTickers;
     }
+    const combinedBasket =
+      mode === "basket" && basketRunMode === "combined" ? No(basketTickers, basketsDef) : null;
+    return { tickerList, combinedBasket };
+  };
+
+  const runOptimizer = useCallback(async () => {
+    // Screen-this-config: a pending one-config spec constrains the grid (and
+    // family) for THIS run only and records per-ticker firing info; a normal
+    // run clears it.
+    const screen = screenRef.current;
+    screenRef.current = null;
+    setLastScreen(screen);
+    setScreenFiring(new Map());
+    setScreenLabel(screen?.label ?? null);
+    const firingMap = new Map<string, FiringInfo>();
+    const runSubMode = screen ? screen.family : subMode;
+    const ewoGrid = screen && screen.family === "ewo"
+      ? { fast: [screen.fast], slow: [screen.slow], thr: [screen.thr] }
+      : { fast: EWO_FAST_PARAMS, slow: EWO_SLOW_PARAMS, thr: EWO_THRESH_PCT };
+    const stochGrid = screen && screen.family === "stoch"
+      ? { periods: [screen.kLen], smoothK: [screen.sk], smoothD: [screen.sd], os: [screen.os], ob: [screen.ob] }
+      : { periods: STOCH_PERIODS, smoothK: SMOOTH_K_OPTIONS, smoothD: SMOOTH_D_OPTIONS, os: OS_OPTIONS, ob: OB_OPTIONS };
+    /** EWO single-config firing on whatever series the variant computes on. */
+    const ewoFiring = (highsArr: number[], lowsArr: number[], closesArr: number[], datesArr: string[], expand?: { weekIndex: number[]; dailyLen: number; mult: number }) =>
+      screen && screen.family === "ewo" ? ewoFiringOn(screen, highsArr, lowsArr, closesArr, datesArr, expand) : null;
+    setIsRunning(true);
+    setResults([]);
+    cancelRef.current = false;
+
+    const allDates = await xo();
+    const { tickerList, combinedBasket } = buildRunList();
 
     if (tickerList.length === 0) {
       setIsRunning(false);
       return;
     }
-
-    const combinedBasket =
-      mode === "basket" && basketRunMode === "combined" ? No(basketTickers, basketsDef) : null;
 
     setProgress({ current: 0, total: tickerList.length });
 
@@ -528,7 +438,7 @@ export default function Oscillators() {
         const accumulated: any[] = [];
         let doneCount = 0;
 
-        const tasks = tickerList.map(async (ticker: any) => {
+        const runOne = async (ticker: any) => {
           if (cancelRef.current) return;
           try {
             const priceData = combinedBasket
@@ -586,6 +496,7 @@ export default function Oscillators() {
               ticker: workerResult.ticker,
               name: workerResult.name,
               configs: workerResult.configs,
+              configsTested: workerResult.configsTested,
               bestConfigLabel: workerResult.bestConfigLabel,
               bestCategory: SIGNAL_LABELS[workerResult.bestCategory as keyof typeof SIGNAL_LABELS]?.label ?? workerResult.bestCategory,
               bestScore: workerResult.bestScore,
@@ -603,9 +514,9 @@ export default function Oscillators() {
               if (screen) setScreenFiring(new Map(firingMap));
             }
           }
-        });
+        };
 
-        await Promise.all(tasks);
+        await runLanes(tickerList, concurrency, runOne);
         setResults([...accumulated]);
         // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
         if (!screen) persistResults(accumulated);
@@ -643,7 +554,7 @@ export default function Oscillators() {
         const accumulated: any[] = [];
         let doneCount = 0;
 
-        const tasks = tickerList.map(async (ticker: any) => {
+        const runOne = async (ticker: any) => {
           if (cancelRef.current) return;
           try {
             const priceData = combinedBasket
@@ -718,6 +629,7 @@ export default function Oscillators() {
               ticker: workerResult.ticker,
               name: workerResult.name,
               configs: workerResult.configs,
+              configsTested: workerResult.configsTested,
               bestConfigLabel: workerResult.bestConfigLabel,
               bestCategory: SIGNAL_LABELS[workerResult.bestCategory as keyof typeof SIGNAL_LABELS]?.label ?? workerResult.bestCategory,
               bestScore: workerResult.bestScore,
@@ -735,9 +647,9 @@ export default function Oscillators() {
               if (screen) setScreenFiring(new Map(firingMap));
             }
           }
-        });
+        };
 
-        await Promise.all(tasks);
+        await runLanes(tickerList, concurrency, runOne);
         setResults([...accumulated]);
         // A Screen (grid-of-one) run must not overwrite the persisted full sweep.
         if (!screen) persistResults(accumulated);
@@ -2073,6 +1985,26 @@ export default function Oscillators() {
                           Screen: {screenLabel}
                         </span>
                       )}
+                      {screenLabel && lastScreen && (
+                        <AlertMeButton
+                          screenId="oscillators-signal"
+                          route="/oscillators"
+                          defaultName={`Oscillators · ${lastScreen.label}`}
+                          getSpec={() => {
+                            const { tickerList, combinedBasket } = buildRunList();
+                            if (!tickerList.length) return { error: "Nothing in scope to screen." };
+                            return {
+                              spec: {
+                                tickerList, combinedBasket, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any), dateRange, pairTickerA, pairTickerB,
+                                frequency, stochSignalMode, screen: lastScreen,
+                                firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
+                              },
+                              summary: `Every night: check ${tickerList.length} name${tickerList.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
+                            };
+                          }}
+                          testIdPrefix="osc-screen-alert"
+                        />
+                      )}
                     </div>
                     {["score", "value", "signal", "ticker"].map((s) => (
                       <button
@@ -2240,7 +2172,7 @@ export default function Oscillators() {
                           {e.ticker} — {e.name} — {valueColLabel} {formatValue(e)}
                         </h4>
                         <p className="text-[9px] text-muted-foreground mb-3">
-                          {sortedCfgs.length} configurations tested — showing top results
+                          {e.configsTested ?? sortedCfgs.length} configurations tested — showing top results
                         </p>
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                           {sortedCfgs.slice(0, 6).map((cfg, cfgIdx) => {

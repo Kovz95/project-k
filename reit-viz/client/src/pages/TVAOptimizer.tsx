@@ -57,29 +57,7 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 // its fixed length/smo/mult/threshold grid and cannot take a single config) and
 // records, per ticker, when the EXACT config last fired via detectTvaSignals —
 // cheap, single-config — so the list can be filtered to names firing now.
-type FiringInfo = {
-  barsAgo: number | null;
-  lastDate: string | null;
-  signals: { date: string; direction: "up" | "down" }[];
-};
-type FiringFilter = "all" | "today" | "recent";
-const MAX_HANDOFF_SIGNALS = 300;
-function buildFiringInfo(sigs: { index: number; direction: string }[], dates: string[]): FiringInfo {
-  const sorted = [...sigs].filter((s) => s.index >= 0 && s.index < dates.length).sort((a, b) => a.index - b.index);
-  const last = sorted[sorted.length - 1];
-  const dir = (d: string): "up" | "down" => (d === "buy" || d === "long" || d === "up" ? "up" : "down");
-  return {
-    barsAgo: last ? dates.length - 1 - last.index : null,
-    lastDate: last ? dates[last.index] ?? null : null,
-    signals: sorted.slice(-MAX_HANDOFF_SIGNALS).map((s) => ({ date: dates[s.index], direction: dir(s.direction) })).filter((s) => !!s.date),
-  };
-}
-function firingMatches(info: FiringInfo | undefined, arrowToday: boolean, filter: FiringFilter, bars: number): boolean {
-  if (filter === "all") return true;
-  if (!info) return arrowToday; // no Screen data for this row → fall back to the Current Signal column
-  if (info.barsAgo === null) return false;
-  return filter === "today" ? info.barsAgo === 0 : info.barsAgo <= Math.max(0, bars);
-}
+// Firing helpers: lib/screenFiring.ts; series prep + exact-config firing: lib/tvaEngine.ts.
 const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts shows ← Back to Research";
 const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
@@ -118,26 +96,11 @@ import {
   type TvaSweepResult,
 } from "@/lib/tvaSweep";
 import { createSweepPool } from "@/lib/sweepPool";
+import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
+import { loadTvaWork, tvaScreenFiring, fetchYahooVolumesByDate } from "@/lib/tvaEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
+import { alertRange } from "@/lib/alerts";
 
-/** Yahoo daily volumes keyed by date — the workbook has no daily Volume
- *  series, so this is the only source that lets TVA run on plain tickers. */
-async function fetchYahooVolumesByDate(ticker: string): Promise<Map<string, number>> {
-  try {
-    const resp = await fetch(`/api/yahoo-prices/${encodeURIComponent(ticker)}`);
-    if (!resp.ok || !(resp.headers.get("content-type") ?? "").includes("json")) return new Map();
-    const j = await resp.json();
-    const m = new Map<string, number>();
-    if (Array.isArray(j?.dates) && Array.isArray(j?.volumes)) {
-      for (let i = 0; i < j.dates.length; i++) {
-        const v = j.volumes[i];
-        if (Number.isFinite(v) && v > 0) m.set(String(j.dates[i]).slice(0, 10), v);
-      }
-    }
-    return m;
-  } catch {
-    return new Map();
-  }
-}
 
 
 
@@ -225,6 +188,8 @@ export default function TVAOptimizer() {
   const [minHold, setMinHold] = useState(0);
   // Screen-this-config: pending spec + per-ticker firing info (in-memory).
   const screenRef = useRef<{ params: TvaParams; label: string } | null>(null);
+  // The screen spec of the latest run (screenRef is consumed at run start) — what "Alert me" stores.
+  const [lastScreen, setLastScreen] = useState<{ params: TvaParams; label: string } | null>(null);
   const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
   const [screenLabel, setScreenLabel] = useState<string | null>(null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
@@ -452,12 +417,41 @@ export default function TVAOptimizer() {
 
   // ── Run optimization ───────────────────────────────────────────────────────
 
+  // The run's name list (also what a nightly alert stores). Empty = nothing to run.
+  const buildRunList = (): { tickerEntries: Array<{ ticker: string; name: string; pairA?: string; pairB?: string }>; combinedBasketDef: any } => {
+    let tickerEntries: Array<{ ticker: string; name: string; pairA?: string; pairB?: string }>;
+    if (runMode === "pair") {
+      if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) return { tickerEntries: [], combinedBasketDef: null };
+      const label = `${pairTickerA}/${pairTickerB}`;
+      tickerEntries = [{ ticker: label, name: label }];
+    } else if (runMode === "single") {
+      const found = filteredAllTickers.find(t => t.ticker === selectedTicker);
+      tickerEntries = found ? [found] : (selectedTicker ? [{ ticker: selectedTicker, name: selectedTicker }] : []);
+    } else if (runMode === "basket") {
+      if (basketMode === "combined") {
+        if (basketTickers.length === 0) return { tickerEntries: [], combinedBasketDef: null };
+        const def = (buildBasketOhlc as any)(basketTickers, baskets);
+        tickerEntries = [{ ticker: `BASKET:${def.name}`, name: `BASKET:${def.name}` }];
+      } else {
+        tickerEntries = basketTickers.map(t => filteredAllTickers.find(e => e.ticker.toUpperCase() === t.toUpperCase()) ?? { ticker: t, name: t });
+      }
+    } else if (runMode === "pairCombo") {
+      if (pairComboPicker.pairs.length === 0) return { tickerEntries: [], combinedBasketDef: null };
+      tickerEntries = pairComboPicker.pairs.map((p: any) => ({ ticker: p.label, name: p.label, pairA: p.a, pairB: p.b }));
+    } else {
+      tickerEntries = filteredTickers;
+    }
+    const combinedBasketDef = runMode === "basket" && basketMode === "combined" ? (buildBasketOhlc as any)(basketTickers, baskets) : null;
+    return { tickerEntries, combinedBasketDef };
+  };
+
   const handleRun = useCallback(async () => {
     if (running) return;
     // Screen-this-config: a pending spec restricts THIS run to the config's
     // signal type and records per-ticker firing info; a normal run clears it.
     const screen = screenRef.current;
     screenRef.current = null;
+    setLastScreen(screen);
     setScreenFiring(new Map());
     setScreenLabel(screen?.label ?? null);
     const firingMap = new Map<string, FiringInfo>();
@@ -468,33 +462,8 @@ export default function TVAOptimizer() {
     setSkipped([]);
     setExpandedTicker(null);
 
-    let tickerEntries: Array<{ ticker: string; name: string; pairA?: string; pairB?: string }>;
-
-    if (runMode === "pair") {
-      if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) { setRunning(false); return; }
-      const label = `${pairTickerA}/${pairTickerB}`;
-      tickerEntries = [{ ticker: label, name: label }];
-    } else if (runMode === "single") {
-      const found = filteredAllTickers.find(t => t.ticker === selectedTicker);
-      tickerEntries = found ? [found] : (selectedTicker ? [{ ticker: selectedTicker, name: selectedTicker }] : []);
-    } else if (runMode === "basket") {
-      if (basketMode === "combined") {
-        if (basketTickers.length === 0) { setRunning(false); return; }
-        const def = (buildBasketOhlc as any)(basketTickers, baskets);
-        tickerEntries = [{ ticker: `BASKET:${def.name}`, name: `BASKET:${def.name}` }];
-      } else {
-        tickerEntries = basketTickers.map(t => filteredAllTickers.find(e => e.ticker.toUpperCase() === t.toUpperCase()) ?? { ticker: t, name: t });
-      }
-    } else if (runMode === "pairCombo") {
-      if (pairComboPicker.pairs.length === 0) { setRunning(false); return; }
-      tickerEntries = pairComboPicker.pairs.map((p: any) => ({ ticker: p.label, name: p.label, pairA: p.a, pairB: p.b }));
-    } else {
-      tickerEntries = filteredTickers;
-    }
-
+    const { tickerEntries, combinedBasketDef } = buildRunList();
     if (tickerEntries.length === 0) { setRunning(false); return; }
-
-    const combinedBasketDef = runMode === "basket" && basketMode === "combined" ? (buildBasketOhlc as any)(basketTickers, baskets) : null;
 
     if (runSignalTypes.length === 0) {
       setSkipped([{ ticker: "ALL", reason: "No signal type selected" }]);
@@ -518,110 +487,16 @@ export default function TVAOptimizer() {
     const runItem = async (s: number) => {
       const entry = tickerEntries[s];
       try {
-        const freq = (runMode === "pair" || runMode === "pairCombo") ? "daily" : resampleMode;
+        const work = await loadTvaWork(entry, {
+          runMode, resampleMode, frequency: frequency as string, dateRange, pairTickerA, pairTickerB, variant: priceVariantOf(inputSelection),
+        }, { globalDates, combinedBasketDef });
+        if ("skip" in work) {
+          allSkipped.push({ ticker: entry.ticker, reason: work.skip });
+          return;
+        }
+        let { freq, workPrices, workVolumes, dailyPrices, rawVolumes2, workDates, workGlobalIndices, weeklyResult, weeklyResampled } = work;
         const legA = runMode === "pairCombo" ? entry.pairA! : pairTickerA;
         const legB = runMode === "pairCombo" ? entry.pairB! : pairTickerB;
-
-        let workPrices: number[], workVolumes: number[], dailyPrices: number[];
-        let rawVolumes2: number[] | null = null;
-        let workDates: string[], workGlobalIndices: number[];
-        let weeklyResult: any = null;
-        let weeklyResampled: any = null;
-
-        if (runMode === "pair" || runMode === "pairCombo") {
-          const ratio = await getYahooPairsRatio(legA, legB, globalDates);
-          if (!ratio || ratio.indices.length < MIN_HISTORY_DAILY) {
-            allSkipped.push({ ticker: entry.ticker, reason: "insufficient pair history" });
-            return;
-          }
-          const rawA = withPriceVariant(await (fetchTickerOHLCV as any)(legA), priceVariantOf(inputSelection));
-          if (!rawA) {
-            allSkipped.push({ ticker: entry.ticker, reason: `no leg A data (${legA})` });
-            return;
-          }
-          const filteredA = (filterByDateRange as any)(rawA, dateRange);
-          const volMap = new Map<string, number>();
-          for (let i = 0; i < filteredA.dates.length; i++) {
-            const v = filteredA.volumes[i];
-            if (Number.isFinite(v) && v > 0) volMap.set(filteredA.dates[i], v);
-          }
-          workDates = ratio.indices.map((idx: number) => globalDates[idx] || "");
-          const volArr = workDates.map((d: string) => volMap.get(d) ?? 0);
-          if (volArr.reduce((a: number, v: number) => a + v, 0) <= 0) {
-            allSkipped.push({ ticker: entry.ticker, reason: `no leg A volume (${legA})` });
-            return;
-          }
-          workPrices = ratio.prices.slice(); workVolumes = volArr;
-          dailyPrices = workPrices; workGlobalIndices = ratio.indices.slice();
-        } else if (combinedBasketDef) {
-          const data = await (getBasketOhlc as any)(combinedBasketDef, dateRange);
-          if (!data || data.closes.length < MIN_HISTORY_DAILY) {
-            allSkipped.push({ ticker: entry.ticker, reason: "insufficient basket history" });
-            return;
-          }
-          workPrices = data.closes; workVolumes = data.volumes; dailyPrices = data.closes;
-          rawVolumes2 = data.volumes; workDates = data.priceDates; workGlobalIndices = [];
-        } else {
-          const raw = withPriceVariant(await (fetchTickerOHLCV as any)(entry.ticker), priceVariantOf(inputSelection));
-          if (!raw) {
-            allSkipped.push({ ticker: entry.ticker, reason: "insufficient history" });
-            return;
-          }
-          const filtered = (filterByDateRange as any)(raw, dateRange);
-          if (filtered.adjCloses.length < MIN_HISTORY_DAILY) {
-            allSkipped.push({ ticker: entry.ticker, reason: "insufficient history" });
-            return;
-          }
-          if (filtered.volumes.reduce((a: number, v: number) => a + (Number.isFinite(v) ? v : 0), 0) <= 0) {
-            // The workbook carries NO daily Volume series (only avg-volume
-            // aggregates), so a volume-driven indicator can never run off it —
-            // fall back to Yahoo daily volumes mapped by date.
-            const ym = await fetchYahooVolumesByDate(entry.ticker);
-            const yv = filtered.dates.map((d: string) => ym.get(d) ?? 0);
-            if (yv.reduce((a: number, v: number) => a + v, 0) > 0) {
-              filtered.volumes = yv;
-            } else {
-              allSkipped.push({ ticker: entry.ticker, reason: "no volume (workbook or Yahoo)" });
-              return;
-            }
-          }
-          rawVolumes2 = filtered.volumes;
-
-          if ((frequency as string).endsWith("_on_daily")) {
-            weeklyResult = (weeklyDownsamplePrices as any)(filtered.adjCloses, filtered.dates, (frequency as string) === "monthly_on_daily" ? "monthly" : undefined);
-            if (weeklyResult.prices.length < ((frequency as string) === "monthly_on_daily" ? 24 : MIN_HISTORY_WEEKLY)) {
-              allSkipped.push({ ticker: entry.ticker, reason: "insufficient weekly history" });
-              return;
-            }
-            const weeklyVols = weeklyResult.weekIndex.map((wi: number) => filtered.volumes[wi] ?? 0);
-            workPrices = weeklyResult.prices; workVolumes = weeklyVols;
-            dailyPrices = filtered.adjCloses; workDates = filtered.dates; workGlobalIndices = [];
-          } else {
-            weeklyResampled = (weeklyDownsample as any)(filtered, freq);
-            if ((freq === "weekly" || freq === "monthly") && weeklyResampled.adjCloses.length < (freq === "monthly" ? 24 : MIN_HISTORY_WEEKLY)) {
-              allSkipped.push({ ticker: entry.ticker, reason: "insufficient weekly history" });
-              return;
-            }
-            workPrices = weeklyResampled.adjCloses; workVolumes = weeklyResampled.volumes;
-            dailyPrices = filtered.adjCloses;
-            workDates = freq === "weekly" || freq === "monthly" ? weeklyResampled.dates : filtered.dates;
-            workGlobalIndices = [];
-          }
-        }
-
-        // Build global index map
-        if (runMode !== "pair" && runMode !== "pairCombo" && workGlobalIndices.length === 0) {
-          try {
-            const gDates = globalDates.length > 0 ? globalDates : await (getDates as any)();
-            if (globalDates.length === 0) globalDates.push(...gDates);
-            const gMap = new Map<string, number>();
-            for (let i = 0; i < gDates.length; i++) gMap.set(gDates[i], i);
-            workGlobalIndices = workDates.map((d: string) => gMap.get(d) ?? -1);
-          } catch {
-            workGlobalIndices = workDates.map(() => -1);
-          }
-        }
-
         // Grid search runs in a worker; inline fallback is the same kernel.
         const payload: TvaSweepPayload = {
           workPrices, workVolumes, dailyPrices, weeklyResult, weeklyResampled,
@@ -635,19 +510,7 @@ export default function TVAOptimizer() {
           allSkipped.push({ ticker: entry.ticker, reason: "no signals met thresholds" });
           return;
         }
-        if (screen) {
-          // Exact-config detection on the same working series the kernel used
-          // → last-fired bar (in compute bars) + dated entries for Plot.
-          const det = detectTvaSignals(workPrices, workVolumes, screen.params);
-          const barDates: string[] = weeklyResult
-            ? (weeklyResult.weekIndex as number[]).map((wi) => workDates[wi] ?? "")
-            : workDates;
-          const sigs = [
-            ...(det.longIdx as number[]).map((i) => ({ index: i, direction: "long" })),
-            ...(det.shortIdx as number[]).map((i) => ({ index: i, direction: "short" })),
-          ];
-          firingMap.set(entry.ticker, buildFiringInfo(sigs, barDates));
-        }
+        if (screen) firingMap.set(entry.ticker, tvaScreenFiring(work, screen.params));
         const { topConfigs, bestConfigLabel, bestDirection, bestScore, currentOs, currentBullP, currentBearP } = sweep;
 
         const finalDailyPrices = (runMode === "pair" || runMode === "pairCombo") ? workPrices : dailyPrices;
@@ -1263,6 +1126,27 @@ export default function TVAOptimizer() {
                     <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
                       Screen: {screenLabel}
                     </span>
+                  )}
+                  {screenLabel && lastScreen && (
+                    <AlertMeButton
+                      screenId="tva-signal"
+                      route="/tva-optimizer"
+                      defaultName={`TVA · ${lastScreen.label}`}
+                      getSpec={() => {
+                        const { tickerEntries, combinedBasketDef } = buildRunList();
+                        if (!tickerEntries.length) return { error: "Nothing in scope to screen." };
+                        return {
+                          spec: {
+                            tickerEntries, combinedBasketDef, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
+                            settings: { runMode, resampleMode, frequency: frequency as string, dateRange, pairTickerA, pairTickerB, variant: priceVariantOf(inputSelection) },
+                            screen: lastScreen, targetReturn,
+                            firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
+                          },
+                          summary: `Every night: check ${tickerEntries.length} name${tickerEntries.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
+                        };
+                      }}
+                      testIdPrefix="tva-screen-alert"
+                    />
                   )}
                 </div>
                 {skipped.length > 0 && <span className="text-muted-foreground ml-auto">{skipped.length} skipped</span>}

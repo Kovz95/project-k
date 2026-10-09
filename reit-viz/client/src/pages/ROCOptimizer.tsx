@@ -41,6 +41,9 @@ import {
   type RocSweepResult,
 } from "@/lib/rocSweep";
 import { createSweepPool } from "@/lib/sweepPool";
+import { loadRocWork, rocScreenFiring, firingMatches, weekdaysSince, firingFromDates, downsampleWeeklyLocal, fetchTickerPriceData, MAX_HANDOFF_SIGNALS, type FiringInfo, type FiringFilter } from "@/lib/rocEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
+import { alertRange } from "@/lib/alerts";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
@@ -73,52 +76,8 @@ import "@/lib/globalUniverse";
 import "@/components/ClassificationFiltersWithSource";
 import { sendConfigToCharts, type HandoffIndicator } from "@/lib/chartIndicatorHandoff";
 
-// ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
-// ROC result rows already carry dated signals (CategoryResult.signalDates,
-// kept by the persisted slim copy), so "Plot" hands off the built-in `roc`
-// indicator(s) plus those entries with no recompute. "Screen" runs the Grid
-// Search kernel (which takes a config LIST) on the current Optimize scope with
-// exactly ONE config; the GridCombo bull/bear dates give per-ticker firing
-// info for the "Firing now" filter. In-memory only.
-type FiringInfo = {
-  barsAgo: number | null;
-  lastDate: string | null;
-  signals: { date: string; direction: "up" | "down" }[];
-};
-type FiringFilter = "all" | "today" | "recent";
-const MAX_HANDOFF_SIGNALS = 300;
-function firingMatches(info: FiringInfo | undefined, arrowToday: boolean, filter: FiringFilter, bars: number): boolean {
-  if (filter === "all") return true;
-  if (!info) return arrowToday; // no dated signals for this row
-  if (info.barsAgo === null) return false;
-  return filter === "today" ? info.barsAgo === 0 : info.barsAgo <= Math.max(0, bars);
-}
 function handoffFreq(f: string): "weekly" | "monthly" | undefined {
   return f.startsWith("weekly") ? "weekly" : f.startsWith("monthly") ? "monthly" : undefined;
-}
-/** Weekday count from `dateStr` to today (fallback "bars ago" when the working axis is not in memory). */
-function weekdaysSince(dateStr: string): number | null {
-  const d = new Date(dateStr + "T00:00:00Z");
-  if (isNaN(d.getTime())) return null;
-  const now = new Date();
-  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-  let n = 0;
-  for (let t = d.getTime() + 864e5; t <= today; t += 864e5) {
-    const wd = new Date(t).getUTCDay();
-    if (wd !== 0 && wd !== 6) n++;
-  }
-  return n;
-}
-/** FiringInfo from a dated-signal list (result rows / grid combos) against the working date axis when available. */
-function firingFromDates(dated: { date: string; direction: "up" | "down" }[], axisDates?: string[] | null): FiringInfo {
-  const sorted = [...dated].filter((s) => !!s.date).sort((a, b) => a.date.localeCompare(b.date));
-  const last = sorted[sorted.length - 1];
-  let barsAgo: number | null = null;
-  if (last) {
-    const idx = axisDates && axisDates.length ? axisDates.lastIndexOf(last.date) : -1;
-    barsAgo = idx >= 0 && axisDates ? axisDates.length - 1 - idx : weekdaysSince(last.date);
-  }
-  return { barsAgo, lastDate: last?.date ?? null, signals: sorted.slice(-MAX_HANDOFF_SIGNALS) };
 }
 function rocConfigIndicators(cfg: RocConfig, freq?: "weekly" | "monthly"): HandoffIndicator[] {
   const out: HandoffIndicator[] = [{ kind: "builtin", key: "roc", params: { period: cfg.period }, freq }];
@@ -475,90 +434,7 @@ function getTickerCurrentROCFormatted(ticker: TickerResult, cfg: RocConfig | und
 
 // ─── Downsample weekly helper ─────────────────────────────────────────────────
 
-function downsampleWeeklyLocal(prices: number[], dates: string[], mode?: string): { prices: number[]; weekIndex: number[] } {
-  const weekPrices: number[] = [];
-  const weekIndex: number[] = [];
-  let lastWeek = "";
-  let lastPrice = NaN;
-  let lastIdx = -1;
-  const getWeek = (d: string): string => {
-    if (mode === "monthly") return (d || "").slice(0, 7);
-    const dt = new Date(d + "T00:00:00Z");
-    if (isNaN(dt.getTime())) return d;
-    const thu = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()));
-    thu.setUTCDate(thu.getUTCDate() + 4 - (thu.getUTCDay() || 7));
-    const jan1 = new Date(Date.UTC(thu.getUTCFullYear(), 0, 1));
-    const wn = Math.ceil(((thu.getTime() - jan1.getTime()) / 864e5 + 1) / 7);
-    return `${thu.getUTCFullYear()}-W${String(wn).padStart(2, "0")}`;
-  };
-  for (let i = 0; i < prices.length; i++) {
-    const w = getWeek(dates[i]);
-    if (w !== lastWeek) {
-      if (lastIdx >= 0) {
-        weekPrices.push(lastPrice);
-        weekIndex.push(lastIdx);
-      }
-      lastWeek = w;
-    }
-    lastPrice = prices[i];
-    lastIdx = i;
-  }
-  if (lastIdx >= 0) {
-    weekPrices.push(lastPrice);
-    weekIndex.push(lastIdx);
-  }
-  return { prices: weekPrices, weekIndex: weekIndex };
-}
-
-
 // ─── Fetch price data ─────────────────────────────────────────────────────────
-
-async function fetchTickerPriceData(
-  ticker: string,
-  dates: string[],
-  dateRange: any,
-  inputSel: any
-): Promise<{ closes: number[]; priceDates: string[]; highs: number[]; lows: number[]; volumes: number[] } | null> {
-  const sel = inputSel ?? defaultInputSelection;
-  if (sel.kind !== "close") {
-    const result = await fetchInputSeries(ticker, sel, { dateRange: dateRange ?? null });
-    return result
-      ? {
-          closes: result.closes,
-          priceDates: result.priceDates,
-          highs: result.highs,
-          lows: result.lows,
-          volumes: result.volumes,
-        }
-      : null;
-  }
-  try {
-    const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(sel));
-    const filtered = filterByDateRange(raw, dateRange ?? null);
-    if (filtered.adjCloses.length > 0) {
-      const n = filtered.adjCloses.length;
-      const highs = new Array(n);
-      const lows = new Array(n);
-      for (let i = 0; i < n; i++) {
-        const c = filtered.closes[i];
-        const ac = filtered.adjCloses[i];
-        const ratio = Number.isFinite(c) && c > 0 && Number.isFinite(ac) ? ac / c : 1;
-        highs[i] = filtered.highs[i] * ratio;
-        lows[i] = filtered.lows[i] * ratio;
-      }
-      return {
-        closes: filtered.adjCloses,
-        priceDates: filtered.dates,
-        highs,
-        lows,
-        volumes: filtered.volumes ?? [],
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
@@ -626,6 +502,8 @@ export default function ROCOptimizer() {
   const [evaluating, setEvaluating] = useState(false);
   // Screen-this-config: pending one-config grid spec + per-ticker firing info (in-memory).
   const screenRef = useRef<{ config: RocConfig; label: string } | null>(null);
+  // The screen spec of the latest run (screenRef is consumed at run start) — what "Alert me" stores.
+  const [lastScreen, setLastScreen] = useState<{ config: RocConfig; label: string } | null>(null);
   const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
   const [screenLabel, setScreenLabel] = useState<string | null>(null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
@@ -1133,12 +1011,53 @@ export default function ROCOptimizer() {
 
   // ── Grid search ─────────────────────────────────────────────────────────────
 
+  // Grid Search's name list (also what a nightly alert stores). Empty = nothing to run.
+  const buildGridRunList = (): { tickersToRun: any[]; combinedBasket: any } => {
+    let tickersToRun: any[];
+    if (mode === "pair") {
+      if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) return { tickersToRun: [], combinedBasket: null };
+      tickersToRun = [{ ticker: `${pairTickerA}/${pairTickerB}` }];
+    } else if (mode === "pairCombo") {
+      if (pairComboState.pairs.length === 0) return { tickersToRun: [], combinedBasket: null };
+      tickersToRun = pairComboState.pairs.map((p: any) => ({
+        ticker: p.label,
+        name: p.label,
+        pairA: p.a,
+        pairB: p.b,
+      }));
+    } else if (mode === "single") {
+      const sym = selectedTicker;
+      const found = filteredByUniverse.find((t) => t.ticker === sym);
+      tickersToRun = found ? [found] : sym ? [{ ticker: sym, name: sym }] : [];
+    } else if (mode === "basket") {
+      if (basketMode === "combined") {
+        if (basketTickers.length === 0) return { tickersToRun: [], combinedBasket: null };
+        const bkt = buildBasketOhlc(basketTickers, userBaskets);
+        tickersToRun = [{ ticker: `BASKET:${bkt.name}`, name: `BASKET:${bkt.name}` }];
+      } else {
+        tickersToRun = basketTickers.map(
+          (t) =>
+            filteredByUniverse.find((u) => u.ticker.toUpperCase() === t.toUpperCase()) ?? {
+              ticker: t,
+              name: t,
+            }
+        );
+      }
+    } else {
+      tickersToRun = classFilteredTickers;
+    }
+    const combinedBasket =
+      mode === "basket" && basketMode === "combined" ? buildBasketOhlc(basketTickers, userBaskets) : null;
+    return { tickersToRun, combinedBasket };
+  };
+
   const runGridSearch = useCallback(async () => {
     // Screen-this-config: a pending spec makes THIS grid search a grid of
     // exactly one config and records per-ticker firing info; a normal grid
     // search clears it.
     const screen = screenRef.current;
     screenRef.current = null;
+    setLastScreen(screen);
     setScreenFiring(new Map());
     setScreenLabel(screen?.label ?? null);
     const firingMap = new Map<string, FiringInfo>();
@@ -1158,56 +1077,12 @@ export default function ROCOptimizer() {
     cancelRef.current = false;
     const dates = await getDates();
 
-    let tickersToRun: any[];
-    if (mode === "pair") {
-      if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) {
-        setRunning(false);
-        return;
-      }
-      tickersToRun = [{ ticker: `${pairTickerA}/${pairTickerB}` }];
-    } else if (mode === "pairCombo") {
-      if (pairComboState.pairs.length === 0) {
-        setRunning(false);
-        return;
-      }
-      tickersToRun = pairComboState.pairs.map((p: any) => ({
-        ticker: p.label,
-        name: p.label,
-        pairA: p.a,
-        pairB: p.b,
-      }));
-    } else if (mode === "single") {
-      const sym = selectedTicker;
-      const found = filteredByUniverse.find((t) => t.ticker === sym);
-      tickersToRun = found ? [found] : sym ? [{ ticker: sym, name: sym }] : [];
-    } else if (mode === "basket") {
-      if (basketMode === "combined") {
-        if (basketTickers.length === 0) {
-          setRunning(false);
-          return;
-        }
-        const bkt = buildBasketOhlc(basketTickers, userBaskets);
-        tickersToRun = [{ ticker: `BASKET:${bkt.name}`, name: `BASKET:${bkt.name}` }];
-      } else {
-        tickersToRun = basketTickers.map(
-          (t) =>
-            filteredByUniverse.find((u) => u.ticker.toUpperCase() === t.toUpperCase()) ?? {
-              ticker: t,
-              name: t,
-            }
-        );
-      }
-    } else {
-      tickersToRun = classFilteredTickers;
-    }
-
+    const { tickersToRun, combinedBasket } = buildGridRunList();
     if (tickersToRun.length === 0) {
       setRunning(false);
       return;
     }
 
-    const combinedBasket =
-      mode === "basket" && basketMode === "combined" ? buildBasketOhlc(basketTickers, userBaskets) : null;
     const gridConfigs = screen ? [screen.config] : buildConfigsForGridSize(gridSize);
     const totalWork = tickersToRun.length * gridConfigs.length;
     setProgress({ current: 0, total: totalWork });
@@ -1226,115 +1101,11 @@ export default function ROCOptimizer() {
       const legB = mode === "pairCombo" ? ticker.pairB : pairTickerB;
 
       try {
-        let closes: number[], priceDates: string[], globalIndexMap: number[];
-
-        if (mode === "pair" || mode === "pairCombo") {
-          const ratio = await getYahooPairsRatio(legA, legB, dates);
-          if (!ratio || ratio.indices.length < 252) {
-            return;
-          }
-          const idxMap = new Map<number, number>();
-          for (let j = 0; j < ratio.indices.length; j++) idxMap.set(ratio.indices[j], ratio.prices[j]);
-          const validIdxs: number[] = [];
-          for (let j = 0; j < dates.length; j++) if (idxMap.has(j)) validIdxs.push(j);
-          if (validIdxs.length < 252) {
-            return;
-          }
-          closes = validIdxs.map((j) => idxMap.get(j)!);
-          priceDates = validIdxs.map((j) => dates[j]);
-          globalIndexMap = validIdxs;
-        } else {
-          const priceData = combinedBasket
-            ? await getBasketOhlc(combinedBasket, dateRange)
-            : await fetchTickerPriceData(ticker.ticker, dates, dateRange, inputSelection);
-          if (!priceData || priceData.closes.length < 252) {
-            return;
-          }
-          closes = priceData.closes;
-          priceDates = priceData.priceDates;
-          const dateIdxMap = new Map<string, number>();
-          for (let j = 0; j < dates.length; j++) dateIdxMap.set(dates[j], j);
-          globalIndexMap = priceDates.map((d) => dateIdxMap.get(d) ?? -1);
-        }
-
-        const effectiveFreq =
-          mode === "pair" || mode === "pairCombo" ? "daily" : timeframeMode;
-        const downsampled = downsampleWeekly(
-          { dates: priceDates, closes, adjCloses: closes, volumes: undefined },
-          effectiveFreq
-        );
-        const rawCloses = closes;
-        const minBars = effectiveFreq === "weekly" ? 52 : effectiveFreq === "monthly" ? 24 : 252;
-        if (downsampled.closes.length < minBars) {
-          return;
-        }
-
-        let workingCloses: number[];
-        let workingDates: string[];
-        let weeklyData: { prices: number[]; weekIndex: number[] } | null = null;
-
-        if (effectiveFreq === "weekly" || effectiveFreq === "monthly") {
-          workingCloses = downsampled.closes;
-          workingDates = downsampled.dates;
-        } else if (frequency.endsWith("_on_daily")) {
-          workingCloses = closes;
-          workingDates = priceDates;
-          weeklyData = downsampleWeeklyLocal(closes, priceDates, frequency === "monthly_on_daily" ? "monthly" : undefined);
-          if (weeklyData.prices.length < (frequency === "monthly_on_daily" ? 24 : 60)) {
-            return;
-          }
-        } else {
-          workingCloses = closes;
-          workingDates = priceDates;
-        }
-
-        let benchmarkSeries: number[] | null = null;
-        if (returnBasis === "relative" && ticker[peerLevel]) {
-          try {
-            const peerMedian = await getGroupMedianByIndex(peerLevel, ticker[peerLevel], ticker.ticker, "median");
-            const peerMapped = globalIndexMap.map((gi) => {
-              if (gi < 0) return NaN;
-              const v = peerMedian[gi];
-              return Number.isFinite(v) ? v : NaN;
-            });
-            if (frequency === "weekly" || frequency === "monthly") {
-              const wl: number[] = [];
-              let lastWk = "";
-              let lastVal = NaN;
-              let started = false;
-              for (let j = 0; j < peerMapped.length; j++) {
-                const wk = frequency === "monthly" ? (priceDates[j] || "").slice(0, 7) : (() => {
-                  const dt = new Date(priceDates[j] + "T00:00:00Z");
-                  if (isNaN(dt.getTime())) return priceDates[j];
-                  const thu = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()));
-                  thu.setUTCDate(thu.getUTCDate() + 4 - (thu.getUTCDay() || 7));
-                  const jan1 = new Date(Date.UTC(thu.getUTCFullYear(), 0, 1));
-                  const wn = Math.ceil(((thu.getTime() - jan1.getTime()) / 864e5 + 1) / 7);
-                  return `${thu.getUTCFullYear()}-W${String(wn).padStart(2, "0")}`;
-                })();
-                if (wk !== lastWk) {
-                  if (started) wl.push(lastVal);
-                  lastWk = wk;
-                  started = true;
-                }
-                if (Number.isFinite(peerMapped[j])) lastVal = peerMapped[j];
-              }
-              if (started) wl.push(lastVal);
-              benchmarkSeries = wl;
-            } else {
-              benchmarkSeries = peerMapped;
-            }
-            if (benchmarkSeries) {
-              let lastF = NaN;
-              for (let j = 0; j < benchmarkSeries.length; j++) {
-                if (Number.isFinite(benchmarkSeries[j])) lastF = benchmarkSeries[j];
-                else benchmarkSeries[j] = lastF;
-              }
-            }
-          } catch {
-            benchmarkSeries = null;
-          }
-        }
+        const w = await loadRocWork(ticker, {
+          mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency: frequency as string, returnBasis, peerLevel,
+        }, { dates, combinedBasket });
+        if (!w) return;
+        const { workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, effectiveFreq } = w;
 
         const payload: RocGridSweepPayload = {
           workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries,
@@ -1352,12 +1123,7 @@ export default function ROCOptimizer() {
         slots[i] = { ticker: ticker.ticker, name: ticker.name, topCombos: top50 };
         if (screen) {
           // Grid-of-one: the combo's bull/bear dates ARE the screened config's entries.
-          const combo = top50[0];
-          const dated = [
-            ...((combo?.bullDates ?? []).map((d) => ({ date: d.date, direction: "up" as const }))),
-            ...((combo?.bearDates ?? []).map((d) => ({ date: d.date, direction: "down" as const }))),
-          ];
-          firingMap.set(ticker.ticker, firingFromDates(dated, workingDates));
+          firingMap.set(ticker.ticker, rocScreenFiring(top50, workingDates));
         }
       } catch {
       } finally {
@@ -2856,6 +2622,27 @@ export default function ROCOptimizer() {
                     Screen: {screenLabel}
                   </span>
                 )}
+                {screenLabel && lastScreen && (
+                  <AlertMeButton
+                    screenId="roc-signal"
+                    route="/roc-optimizer"
+                    defaultName={`ROC · ${lastScreen.label}`}
+                    getSpec={() => {
+                      const { tickersToRun, combinedBasket } = buildGridRunList();
+                      if (!tickersToRun.length) return { error: "Nothing in scope to screen." };
+                      return {
+                        spec: {
+                          tickersToRun, combinedBasket, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
+                          settings: { mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency: frequency as string, returnBasis, peerLevel },
+                          screen: lastScreen, sweep: { returnMode, bandMin, bandMax, targetReturn, minHold },
+                          firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
+                        },
+                        summary: `Every night: check ${tickersToRun.length} name${tickersToRun.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
+                      };
+                    }}
+                    testIdPrefix="roc-screen-alert"
+                  />
+                )}
               </div>
             )}
             {/* Grid results */}
@@ -2882,7 +2669,7 @@ export default function ROCOptimizer() {
                   const sortedBear = sortGridCombos(bearCombos, "short", gridShortSort);
                   const isExpanded = expandedGridTicker === gr.ticker;
                   return (
-                    <div key={gr.ticker} className="border border-border rounded mb-2">
+                    <div key={gr.ticker} data-testid={`grid-row-${gr.ticker}`} className="border border-border rounded mb-2">
                       <div className="flex items-center">
                       <button
                         className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 text-left hover:bg-accent/30"

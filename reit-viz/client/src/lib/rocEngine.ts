@@ -1,0 +1,287 @@
+// ROC optimizer — Grid Search per-name working series + "Screen this config"
+// firing, moved verbatim out of pages/ROCOptimizer.tsx (runGridSearch's
+// runItem) so the page and its nightly alert (server/alerts/adapters.ts) run
+// the same code. The screen's firing comes from the grid-of-one sweep's dated
+// bull/bear entries (firingFromDates).
+import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
+import { getBasketOhlc } from "@/lib/basketOhlc";
+import { type GridCombo, type CategoryResult } from "@/lib/rocSweep";
+import { getGroupMedianByIndex } from "@/lib/dataService";
+import { filterByDateRange, fetchInputSeries } from "@/lib/optimizerInputSeries";
+import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
+import { defaultInputSelection } from "@/lib/optimizerInputSeries";
+import { downsampleWeekly } from "@/lib/weeklyDownsample";
+
+// ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
+// ROC result rows already carry dated signals (CategoryResult.signalDates,
+// kept by the persisted slim copy), so "Plot" hands off the built-in `roc`
+// indicator(s) plus those entries with no recompute. "Screen" runs the Grid
+// Search kernel (which takes a config LIST) on the current Optimize scope with
+// exactly ONE config; the GridCombo bull/bear dates give per-ticker firing
+// info for the "Firing now" filter. In-memory only.
+export type FiringInfo = {
+  barsAgo: number | null;
+  lastDate: string | null;
+  signals: { date: string; direction: "up" | "down" }[];
+};
+
+export type FiringFilter = "all" | "today" | "recent";
+
+export const MAX_HANDOFF_SIGNALS = 300;
+
+export function firingMatches(info: FiringInfo | undefined, arrowToday: boolean, filter: FiringFilter, bars: number): boolean {
+  if (filter === "all") return true;
+  if (!info) return arrowToday; // no dated signals for this row
+  if (info.barsAgo === null) return false;
+  return filter === "today" ? info.barsAgo === 0 : info.barsAgo <= Math.max(0, bars);
+}
+
+/** Weekday count from `dateStr` to today (fallback "bars ago" when the working axis is not in memory). */
+export function weekdaysSince(dateStr: string): number | null {
+  const d = new Date(dateStr + "T00:00:00Z");
+  if (isNaN(d.getTime())) return null;
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  let n = 0;
+  for (let t = d.getTime() + 864e5; t <= today; t += 864e5) {
+    const wd = new Date(t).getUTCDay();
+    if (wd !== 0 && wd !== 6) n++;
+  }
+  return n;
+}
+
+/** FiringInfo from a dated-signal list (result rows / grid combos) against the working date axis when available. */
+export function firingFromDates(dated: { date: string; direction: "up" | "down" }[], axisDates?: string[] | null): FiringInfo {
+  const sorted = [...dated].filter((s) => !!s.date).sort((a, b) => a.date.localeCompare(b.date));
+  const last = sorted[sorted.length - 1];
+  let barsAgo: number | null = null;
+  if (last) {
+    const idx = axisDates && axisDates.length ? axisDates.lastIndexOf(last.date) : -1;
+    barsAgo = idx >= 0 && axisDates ? axisDates.length - 1 - idx : weekdaysSince(last.date);
+  }
+  return { barsAgo, lastDate: last?.date ?? null, signals: sorted.slice(-MAX_HANDOFF_SIGNALS) };
+}
+
+export function downsampleWeeklyLocal(prices: number[], dates: string[], mode?: string): { prices: number[]; weekIndex: number[] } {
+  const weekPrices: number[] = [];
+  const weekIndex: number[] = [];
+  let lastWeek = "";
+  let lastPrice = NaN;
+  let lastIdx = -1;
+  const getWeek = (d: string): string => {
+    if (mode === "monthly") return (d || "").slice(0, 7);
+    const dt = new Date(d + "T00:00:00Z");
+    if (isNaN(dt.getTime())) return d;
+    const thu = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()));
+    thu.setUTCDate(thu.getUTCDate() + 4 - (thu.getUTCDay() || 7));
+    const jan1 = new Date(Date.UTC(thu.getUTCFullYear(), 0, 1));
+    const wn = Math.ceil(((thu.getTime() - jan1.getTime()) / 864e5 + 1) / 7);
+    return `${thu.getUTCFullYear()}-W${String(wn).padStart(2, "0")}`;
+  };
+  for (let i = 0; i < prices.length; i++) {
+    const w = getWeek(dates[i]);
+    if (w !== lastWeek) {
+      if (lastIdx >= 0) {
+        weekPrices.push(lastPrice);
+        weekIndex.push(lastIdx);
+      }
+      lastWeek = w;
+    }
+    lastPrice = prices[i];
+    lastIdx = i;
+  }
+  if (lastIdx >= 0) {
+    weekPrices.push(lastPrice);
+    weekIndex.push(lastIdx);
+  }
+  return { prices: weekPrices, weekIndex: weekIndex };
+}
+
+export async function fetchTickerPriceData(
+  ticker: string,
+  dates: string[],
+  dateRange: any,
+  inputSel: any
+): Promise<{ closes: number[]; priceDates: string[]; highs: number[]; lows: number[]; volumes: number[] } | null> {
+  const sel = inputSel ?? defaultInputSelection;
+  if (sel.kind !== "close") {
+    const result = await fetchInputSeries(ticker, sel, { dateRange: dateRange ?? null });
+    return result
+      ? {
+          closes: result.closes,
+          priceDates: result.priceDates,
+          highs: result.highs,
+          lows: result.lows,
+          volumes: result.volumes,
+        }
+      : null;
+  }
+  try {
+    const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(sel));
+    const filtered = filterByDateRange(raw, dateRange ?? null);
+    if (filtered.adjCloses.length > 0) {
+      const n = filtered.adjCloses.length;
+      const highs = new Array(n);
+      const lows = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const c = filtered.closes[i];
+        const ac = filtered.adjCloses[i];
+        const ratio = Number.isFinite(c) && c > 0 && Number.isFinite(ac) ? ac / c : 1;
+        highs[i] = filtered.highs[i] * ratio;
+        lows[i] = filtered.lows[i] * ratio;
+      }
+      return {
+        closes: filtered.adjCloses,
+        priceDates: filtered.dates,
+        highs,
+        lows,
+        volumes: filtered.volumes ?? [],
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export interface RocRunSettings {
+  mode: string; pairTickerA: string; pairTickerB: string; dateRange: any; inputSelection: any; timeframeMode: string;
+  frequency: string; returnBasis: string; peerLevel: string;
+}
+
+/** One name's Grid Search working series (null = skipped, as the page skips it). */
+export async function loadRocWork(
+  ticker: any,
+  s: RocRunSettings,
+  ctx: { dates: string[]; combinedBasket: any },
+): Promise<{ workingCloses: number[]; workingDates: string[]; rawCloses: number[]; downsampled: any; weeklyData: { prices: number[]; weekIndex: number[] } | null; benchmarkSeries: number[] | null; effectiveFreq: string } | null> {
+  const { mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency, returnBasis, peerLevel } = s;
+  const { dates, combinedBasket } = ctx;
+  const legA = mode === "pairCombo" ? ticker.pairA : pairTickerA;
+  const legB = mode === "pairCombo" ? ticker.pairB : pairTickerB;
+  try {
+        let closes: number[], priceDates: string[], globalIndexMap: number[];
+
+        if (mode === "pair" || mode === "pairCombo") {
+          const ratio = await getYahooPairsRatio(legA, legB, dates);
+          if (!ratio || ratio.indices.length < 252) {
+            return null;
+          }
+          const idxMap = new Map<number, number>();
+          for (let j = 0; j < ratio.indices.length; j++) idxMap.set(ratio.indices[j], ratio.prices[j]);
+          const validIdxs: number[] = [];
+          for (let j = 0; j < dates.length; j++) if (idxMap.has(j)) validIdxs.push(j);
+          if (validIdxs.length < 252) {
+            return null;
+          }
+          closes = validIdxs.map((j) => idxMap.get(j)!);
+          priceDates = validIdxs.map((j) => dates[j]);
+          globalIndexMap = validIdxs;
+        } else {
+          const priceData = combinedBasket
+            ? await getBasketOhlc(combinedBasket, dateRange)
+            : await fetchTickerPriceData(ticker.ticker, dates, dateRange, inputSelection);
+          if (!priceData || priceData.closes.length < 252) {
+            return null;
+          }
+          closes = priceData.closes;
+          priceDates = priceData.priceDates;
+          const dateIdxMap = new Map<string, number>();
+          for (let j = 0; j < dates.length; j++) dateIdxMap.set(dates[j], j);
+          globalIndexMap = priceDates.map((d) => dateIdxMap.get(d) ?? -1);
+        }
+
+        const effectiveFreq =
+          mode === "pair" || mode === "pairCombo" ? "daily" : timeframeMode;
+        const downsampled = downsampleWeekly(
+          { dates: priceDates, closes, adjCloses: closes, volumes: undefined },
+          effectiveFreq
+        );
+        const rawCloses = closes;
+        const minBars = effectiveFreq === "weekly" ? 52 : effectiveFreq === "monthly" ? 24 : 252;
+        if (downsampled.closes.length < minBars) {
+          return null;
+        }
+
+        let workingCloses: number[];
+        let workingDates: string[];
+        let weeklyData: { prices: number[]; weekIndex: number[] } | null = null;
+
+        if (effectiveFreq === "weekly" || effectiveFreq === "monthly") {
+          workingCloses = downsampled.closes;
+          workingDates = downsampled.dates;
+        } else if (frequency.endsWith("_on_daily")) {
+          workingCloses = closes;
+          workingDates = priceDates;
+          weeklyData = downsampleWeeklyLocal(closes, priceDates, frequency === "monthly_on_daily" ? "monthly" : undefined);
+          if (weeklyData.prices.length < (frequency === "monthly_on_daily" ? 24 : 60)) {
+            return null;
+          }
+        } else {
+          workingCloses = closes;
+          workingDates = priceDates;
+        }
+
+        let benchmarkSeries: number[] | null = null;
+        if (returnBasis === "relative" && ticker[peerLevel]) {
+          try {
+            const peerMedian = await getGroupMedianByIndex(peerLevel, ticker[peerLevel], ticker.ticker, "median");
+            const peerMapped = globalIndexMap.map((gi) => {
+              if (gi < 0) return NaN;
+              const v = peerMedian[gi];
+              return Number.isFinite(v) ? v : NaN;
+            });
+            if (frequency === "weekly" || frequency === "monthly") {
+              const wl: number[] = [];
+              let lastWk = "";
+              let lastVal = NaN;
+              let started = false;
+              for (let j = 0; j < peerMapped.length; j++) {
+                const wk = frequency === "monthly" ? (priceDates[j] || "").slice(0, 7) : (() => {
+                  const dt = new Date(priceDates[j] + "T00:00:00Z");
+                  if (isNaN(dt.getTime())) return priceDates[j];
+                  const thu = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()));
+                  thu.setUTCDate(thu.getUTCDate() + 4 - (thu.getUTCDay() || 7));
+                  const jan1 = new Date(Date.UTC(thu.getUTCFullYear(), 0, 1));
+                  const wn = Math.ceil(((thu.getTime() - jan1.getTime()) / 864e5 + 1) / 7);
+                  return `${thu.getUTCFullYear()}-W${String(wn).padStart(2, "0")}`;
+                })();
+                if (wk !== lastWk) {
+                  if (started) wl.push(lastVal);
+                  lastWk = wk;
+                  started = true;
+                }
+                if (Number.isFinite(peerMapped[j])) lastVal = peerMapped[j];
+              }
+              if (started) wl.push(lastVal);
+              benchmarkSeries = wl;
+            } else {
+              benchmarkSeries = peerMapped;
+            }
+            if (benchmarkSeries) {
+              let lastF = NaN;
+              for (let j = 0; j < benchmarkSeries.length; j++) {
+                if (Number.isFinite(benchmarkSeries[j])) lastF = benchmarkSeries[j];
+                else benchmarkSeries[j] = lastF;
+              }
+            }
+          } catch {
+            benchmarkSeries = null;
+          }
+        }
+    return { workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, effectiveFreq };
+  } catch {
+    return null;
+  }
+}
+
+/** The screen's firing from a grid-of-one sweep result: its combo's dated entries ARE the config's entries. */
+export function rocScreenFiring(top: any[], workingDates: string[]): FiringInfo {
+  const combo = top[0];
+  const dated = [
+    ...((combo?.bullDates ?? []).map((d: any) => ({ date: d.date, direction: "up" as const }))),
+    ...((combo?.bearDates ?? []).map((d: any) => ({ date: d.date, direction: "down" as const }))),
+  ];
+  return firingFromDates(dated, workingDates);
+}

@@ -58,29 +58,8 @@ import { sendConfigToCharts, type HandoffIndicator } from "@/lib/chartIndicatorH
 // of exactly ONE config and, per ticker, records when that config last fired
 // (cheap single-config detection on the same series the kernel used) so the
 // results table can be filtered to names firing now. In-memory only.
-type FiringInfo = {
-  barsAgo: number | null;
-  lastDate: string | null;
-  signals: { date: string; direction: "up" | "down" }[];
-};
-type FiringFilter = "all" | "today" | "recent";
-const MAX_HANDOFF_SIGNALS = 300;
-function buildFiringInfo(sigs: { index: number; direction: string }[], dates: string[]): FiringInfo {
-  const sorted = [...sigs].filter((s) => s.index >= 0 && s.index < dates.length).sort((a, b) => a.index - b.index);
-  const last = sorted[sorted.length - 1];
-  const dir = (d: string): "up" | "down" => (d === "buy" || d === "long" || d === "up" ? "up" : "down");
-  return {
-    barsAgo: last ? dates.length - 1 - last.index : null,
-    lastDate: last ? dates[last.index] ?? null : null,
-    signals: sorted.slice(-MAX_HANDOFF_SIGNALS).map((s) => ({ date: dates[s.index], direction: dir(s.direction) })).filter((s) => !!s.date),
-  };
-}
-function firingMatches(info: FiringInfo | undefined, arrowToday: boolean, filter: FiringFilter, bars: number): boolean {
-  if (filter === "all") return true;
-  if (!info) return arrowToday; // no Screen data for this row → fall back to the Live Signal column
-  if (info.barsAgo === null) return false;
-  return filter === "today" ? info.barsAgo === 0 : info.barsAgo <= Math.max(0, bars);
-}
+// Firing helpers: lib/screenFiring.ts; series prep + exact-config firing:
+// lib/slowStochEngine.ts (both shared with the nightly alert).
 function handoffFreq(f: string): "weekly" | "monthly" | undefined {
   return f.startsWith("weekly") ? "weekly" : f.startsWith("monthly") ? "monthly" : undefined;
 }
@@ -111,6 +90,10 @@ import {
   type OptimizerOptions,
 } from "@/lib/slowStochSweep";
 import { createSweepPool } from "@/lib/sweepPool";
+import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
+import { fetchTickerSeries, fetchPairSeries, loadSlowStochSeries, slowStochFiring, type SeriesData } from "@/lib/slowStochEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
+import { alertRange } from "@/lib/alerts";
 
 interface PriceContext {
   prices: number[];
@@ -123,15 +106,6 @@ interface PriceContext {
   mode: "single" | "pair";
   pairLegA?: string;
   pairLegB?: string;
-}
-
-interface SeriesData {
-  closes: number[];
-  highs: number[];
-  lows: number[];
-  volumes: number[];
-  priceDates: string[];
-  globalIndices: number[];
 }
 
 // ── Signal kind labels / descriptions ──
@@ -154,85 +128,7 @@ const GRID_SIZE_LABELS: Record<GridSize, string> = { quick: "Quick", standard: "
 
 // ── Stochastic calculation (kernel in lib/slowStochSweep.ts) ──
 
-// ── Data fetchers ──
-
-async function fetchTickerSeries(
-  ticker: string,
-  frequency: string,
-  globalDates: string[],
-  dateRange: any,
-  variant: PriceVariant | null = null
-): Promise<SeriesData | null> {
-  try {
-    const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), variant);
-    const filtered = filterByDateRange(raw, dateRange ?? null);
-    const n = filtered.adjCloses.length;
-    const adjFactor = filtered.closes.map((c: number, i: number) => {
-      const adj = filtered.adjCloses[i];
-      return c > 0 && Number.isFinite(c) && Number.isFinite(adj) ? adj / c : 1;
-    });
-    const highs = filtered.highs.map((h: number, i: number) => h * adjFactor[i]);
-    const lows = filtered.lows.map((l: number, i: number) => l * adjFactor[i]);
-    const opens = filtered.opens.map((o: number, i: number) => o * adjFactor[i]);
-    const dateMap = new Map<string, number>();
-    for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
-    const globalIndices = filtered.dates.map((d: string) => dateMap.get(d) ?? -1);
-
-    const resampled: any = (resampleWeekly as any)({
-      dates: filtered.dates, opens, highs, lows,
-      closes: filtered.adjCloses, adjCloses: filtered.adjCloses, volumes: filtered.volumes
-    }, frequency);
-    const minLength = frequency === "weekly" ? 52 : frequency === "monthly" ? 24 : 252;
-    if (resampled.closes.length < minLength) return null;
-    const resampledGlobalIndices = resampled.dailyIndexMap.map((idx: number) => idx >= 0 ? globalIndices[idx] ?? -1 : -1);
-    return {
-      closes: resampled.closes,
-      highs: resampled.highs,
-      lows: resampled.lows,
-      volumes: resampled.volumes,
-      priceDates: resampled.dates,
-      globalIndices: resampledGlobalIndices,
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function fetchPairSeries(
-  tickerA: string,
-  tickerB: string,
-  globalDates: string[],
-  dateRange: any
-): Promise<SeriesData | null> {
-  try {
-    const ratio = await getYahooPairsRatio(tickerA, tickerB, globalDates);
-    if (!ratio || ratio.indices.length < 252) return null;
-    let prices = ratio.prices.slice();
-    let dates = ratio.indices.map((i: number) => globalDates[i] || "");
-    let indices = ratio.indices.slice();
-    if (dateRange) {
-      const { start, end } = dateRange;
-      let lo = 0;
-      while (lo < dates.length && dates[lo] < start) lo++;
-      let hi = dates.length - 1;
-      while (hi >= 0 && dates[hi] > end) hi--;
-      if (lo > hi) return null;
-      prices = prices.slice(lo, hi + 1);
-      dates = dates.slice(lo, hi + 1);
-      indices = indices.slice(lo, hi + 1);
-    }
-    return {
-      closes: prices,
-      highs: prices.slice(),
-      lows: prices.slice(),
-      volumes: [],
-      priceDates: dates,
-      globalIndices: indices,
-    };
-  } catch {
-    return null;
-  }
-}
+// ── Data fetchers: lib/slowStochEngine.ts ──
 
 // ── Main component ──
 
@@ -337,6 +233,8 @@ export default function SlowStochOptimizer() {
   const [evalOSThr, setEvalOSThr] = useState(20);
   // Screen-this-config: pending one-config sweep + per-ticker firing info (in-memory).
   const screenRef = useRef<{ kind: SignalKind; params: StochParams; label: string } | null>(null);
+  // The screen spec of the latest run (screenRef is consumed at run start) — what "Alert me" stores.
+  const [lastScreen, setLastScreen] = useState<{ kind: SignalKind; params: StochParams; label: string } | null>(null);
   const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
   const [screenLabel, setScreenLabel] = useState<string | null>(null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
@@ -431,11 +329,42 @@ export default function SlowStochOptimizer() {
   const applyInputs = useCallback((saved: any) => hydrateState(saved), [hydrateState]);
 
   // ── Run optimizer ──
+  // The run's name list (also what a nightly alert stores). Empty = nothing to run.
+  const buildRunList = (): { tickerList: Array<{ ticker: string; name?: string; pairA?: string; pairB?: string }>; basketObj: any } => {
+    let tickerList: Array<{ ticker: string; name?: string; pairA?: string; pairB?: string }>;
+    if (mode === "pair") {
+      if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) return { tickerList: [], basketObj: null };
+      const label = `${pairTickerA}/${pairTickerB}`;
+      tickerList = [{ ticker: label, name: label }];
+    } else if (mode === "single") {
+      const t = selectedTicker;
+      if (!t) return { tickerList: [], basketObj: null };
+      const meta = filteredTickers.find(m => m.ticker === t);
+      tickerList = meta ? [meta] : [{ ticker: t, name: t }];
+    } else if (mode === "basket") {
+      if (basketMode === "combined") {
+        if (basketTickers.length === 0) return { tickerList: [], basketObj: null };
+        const bkt = buildBasketOhlc(basketTickers, baskets);
+        tickerList = [{ ticker: `BASKET:${bkt.name}`, name: `BASKET:${bkt.name}` }];
+      } else {
+        tickerList = basketTickers.map(t => filteredTickers.find(m => m.ticker.toUpperCase() === t.toUpperCase()) ?? { ticker: t, name: t });
+      }
+    } else if (mode === "pairCombo") {
+      if (pairComboPicker.pairs.length === 0) return { tickerList: [], basketObj: null };
+      tickerList = pairComboPicker.pairs.map((p: any) => ({ ticker: p.label, name: p.label, pairA: p.a, pairB: p.b }));
+    } else {
+      tickerList = classFilter.filteredTickers;
+    }
+    const basketObj = mode === "basket" && basketMode === "combined" ? buildBasketOhlc(basketTickers, baskets) : null;
+    return { tickerList, basketObj };
+  };
+
   const handleRun = useCallback(async () => {
     // Screen-this-config: a pending one-config spec constrains the grid (and
     // signal kind) for THIS run only; a normal run clears it.
     const screen = screenRef.current;
     screenRef.current = null;
+    setLastScreen(screen);
     setScreenFiring(new Map());
     setScreenLabel(screen?.label ?? null);
     const firingMap = new Map<string, FiringInfo>();
@@ -446,34 +375,10 @@ export default function SlowStochOptimizer() {
     setRunningConfig(null);
     cancelRef.current = false;
 
-    let tickerList: Array<{ ticker: string; name?: string; pairA?: string; pairB?: string }>;
-    if (mode === "pair") {
-      if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) { setRunning(false); return; }
-      const label = `${pairTickerA}/${pairTickerB}`;
-      tickerList = [{ ticker: label, name: label }];
-    } else if (mode === "single") {
-      const t = selectedTicker;
-      if (!t) { setRunning(false); return; }
-      const meta = filteredTickers.find(m => m.ticker === t);
-      tickerList = meta ? [meta] : [{ ticker: t, name: t }];
-    } else if (mode === "basket") {
-      if (basketMode === "combined") {
-        if (basketTickers.length === 0) { setRunning(false); return; }
-        const bkt = buildBasketOhlc(basketTickers, baskets);
-        tickerList = [{ ticker: `BASKET:${bkt.name}`, name: `BASKET:${bkt.name}` }];
-      } else {
-        tickerList = basketTickers.map(t => filteredTickers.find(m => m.ticker.toUpperCase() === t.toUpperCase()) ?? { ticker: t, name: t });
-      }
-    } else if (mode === "pairCombo") {
-      if (pairComboPicker.pairs.length === 0) { setRunning(false); return; }
-      tickerList = pairComboPicker.pairs.map((p: any) => ({ ticker: p.label, name: p.label, pairA: p.a, pairB: p.b }));
-    } else {
-      tickerList = classFilter.filteredTickers;
-    }
+    const { tickerList, basketObj } = buildRunList();
     if (tickerList.length === 0) { setRunning(false); return; }
 
     setProgress({ current: 0, total: tickerList.length });
-    const basketObj = mode === "basket" && basketMode === "combined" ? buildBasketOhlc(basketTickers, baskets) : null;
     const screenGrid = screen
       ? { kLength: [screen.params.kLength], smoothK: [screen.params.smoothK], smoothD: [screen.params.smoothD], obThresholds: [screen.params.obThreshold], osThresholds: [screen.params.osThreshold] }
       : null;
@@ -491,56 +396,9 @@ export default function SlowStochOptimizer() {
     const runItem = async (item: typeof tickerList[number]) => {
       if (cancelRef.current) return;
       try {
-        let series: SeriesData | null = null;
-        if (basketObj && mode === "basket") {
-          const ohlc = await getBasketOhlc(basketObj, dateRange);
-          if (!ohlc || ohlc.closes.length < 252) return;
-          const dmap = new Map<string, number>();
-          for (let i = 0; i < globalDates.length; i++) dmap.set(globalDates[i], i);
-          series = {
-            closes: ohlc.closes, highs: ohlc.highs, lows: ohlc.lows, volumes: ohlc.volumes,
-            priceDates: ohlc.priceDates,
-            globalIndices: ohlc.priceDates.map((d: string) => dmap.get(d) ?? -1),
-          };
-        } else if (frequency.endsWith("_on_daily") && mode !== "pair" && mode !== "pairCombo") {
-          const daily = await fetchTickerSeries(item.ticker, "daily", globalDates, dateRange, priceVariantOf(inputSelection));
-          if (!daily) return;
-          // weeklyDownsamplePrices, NOT weeklyDownsample: (values, dates) ->
-          // { prices, weekIndex }. The OHLCV downsampler returned a different
-          // shape here and the ?? fallbacks silently produced garbage series.
-          const wodMode = frequency === "monthly_on_daily" ? "monthly" : undefined;
-          const wkCloses = weeklyDownsamplePrices(daily.closes as any, daily.priceDates as any, wodMode) as any;
-          const wkHighs = weeklyDownsamplePrices(daily.highs as any, daily.priceDates as any, wodMode) as any;
-          const wkLows = weeklyDownsamplePrices(daily.lows as any, daily.priceDates as any, wodMode) as any;
-          if ((wkCloses.prices ?? wkCloses)?.length < (wodMode ? 24 : 52)) return;
-          const weekIdx = wkCloses.weekIndex ?? [];
-          const volsWeekly = (() => {
-            if (!daily.volumes) return [];
-            const out: number[] = new Array(weekIdx.length);
-            let prev = -1;
-            for (let i = 0; i < weekIdx.length; i++) {
-              const wi = weekIdx[i];
-              let sum = 0;
-              for (let j = prev + 1; j <= wi; j++) sum += daily.volumes[j] || 0;
-              out[i] = sum; prev = wi;
-            }
-            return out;
-          })();
-          series = {
-            closes: wkCloses.prices ?? wkCloses,
-            highs: wkHighs.prices ?? wkHighs,
-            lows: wkLows.prices ?? wkLows,
-            volumes: volsWeekly,
-            priceDates: weekIdx.map((i: number) => daily.priceDates[i] ?? ""),
-            globalIndices: weekIdx.map((i: number) => daily.globalIndices[i] ?? -1),
-          };
-        } else if (mode === "pair") {
-          series = await fetchPairSeries(pairTickerA, pairTickerB, globalDates, dateRange);
-        } else if (mode === "pairCombo") {
-          series = await fetchPairSeries(item.pairA ?? "", item.pairB ?? "", globalDates, dateRange);
-        } else {
-          series = await fetchTickerSeries(item.ticker, freqKey, globalDates, dateRange, priceVariantOf(inputSelection));
-        }
+        const series: SeriesData | null = await loadSlowStochSeries(item, {
+          mode, frequency, freqKey, dateRange, pairTickerA, pairTickerB, variant: priceVariantOf(inputSelection),
+        }, { globalDates, basketObj });
         if (!series || cancelRef.current) return;
 
         const ctx: PriceContext = {
@@ -563,15 +421,7 @@ export default function SlowStochOptimizer() {
         if (res) { out.push(res); ctxMap.set(res.ticker, ctx); }
         if (res && screen) {
           // Single-config detection on the same series the kernel used → last-fired bar + dated entries.
-          const p = screen.params;
-          const { slowK, slowD } = computeSlowStoch(s.closes, s.highs, s.lows, p.kLength, p.smoothK, p.smoothD);
-          const warmup = p.kLength + p.smoothK + p.smoothD + 20;
-          const sigs = screen.kind === "kd_cross"
-            ? kdCrossSignals(slowK, slowD, warmup)
-            : screen.kind === "k_threshold"
-            ? kThresholdSignals(slowK, p.obThreshold, p.osThreshold, warmup)
-            : kdCrossInZoneSignals(slowK, slowD, p.obThreshold, p.osThreshold, warmup);
-          firingMap.set(res.ticker, buildFiringInfo(sigs, s.priceDates));
+          firingMap.set(res.ticker, slowStochFiring(s, screen));
         }
       } catch {} finally {
         done++;
@@ -1249,6 +1099,30 @@ export default function SlowStochOptimizer() {
                   <span data-testid="screen-config-label" className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/30">
                     Screen: {screenLabel}
                   </span>
+                )}
+                {screenLabel && lastScreen && (
+                  <AlertMeButton
+                    screenId="slow-stoch-signal"
+                    route="/slow-stoch-optimizer"
+                    defaultName={`Slow Stoch · ${lastScreen.label}`}
+                    getSpec={() => {
+                      const { tickerList, basketObj } = buildRunList();
+                      if (!tickerList.length) return { error: "Nothing in scope to screen." };
+                      const p = lastScreen.params;
+                      return {
+                        spec: {
+                          tickerList, basketObj, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
+                          settings: { mode, frequency, freqKey, dateRange, pairTickerA, pairTickerB, variant: priceVariantOf(inputSelection) },
+                          screen: lastScreen,
+                          // The page records firing only for names the grid-of-one sweep returns a row for.
+                          opts: { kind: lastScreen.kind, grid: { kLength: [p.kLength], smoothK: [p.smoothK], smoothD: [p.smoothD], obThresholds: [p.obThreshold], osThresholds: [p.osThreshold] }, targetReturn, returnMode, bandMin, bandMax, minHold },
+                          firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
+                        },
+                        summary: `Every night: check ${tickerList.length} name${tickerList.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
+                      };
+                    }}
+                    testIdPrefix="ss-screen-alert"
+                  />
                 )}
               </div>
               <div className="flex items-center gap-1 ml-auto">
