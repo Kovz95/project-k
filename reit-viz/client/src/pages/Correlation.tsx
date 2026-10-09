@@ -2763,7 +2763,7 @@ function TickerClassSelect({
       <PopoverContent className="w-auto min-w-[340px] max-w-[560px] p-0" align="start">
         {/* Classification chips — same carousel filters as the Charts-tab ticker selector */}
         {(() => {
-          const shownFields = visibleLevelsOf(CLASS_FIELDS).filter((f) => (classOptions[f.key]?.length ?? 0) > 1);
+          const shownFields = visibleLevelsOf(CLASS_FIELDS).filter((f) => (classOptions[f.key]?.length ?? 0) > 0);
           if (shownFields.length === 0) return null;
           return (
             <div className="flex flex-wrap items-center gap-1 p-1.5 border-b border-border">

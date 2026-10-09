@@ -4,6 +4,7 @@
 // a global fallback — e.g. Region GB → EPRA Earnings per share, fallback FFO FY2.
 
 import { useEffect, useMemo, useState } from "react";
+import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -112,7 +113,7 @@ export default function DefaultEpsPanel() {
             >
               <SelectTrigger className="h-6 text-[11px] w-[170px]"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {DEFAULT_EPS_FIELDS.map((f) => (
+                {visibleLevelsOf(DEFAULT_EPS_FIELDS, "key", (k) => k === r.field).map((f) => (
                   <SelectItem key={f.key} value={f.key}>{f.label}</SelectItem>
                 ))}
               </SelectContent>

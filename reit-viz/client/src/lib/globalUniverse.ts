@@ -50,7 +50,13 @@ export async function loadGlobalRecords(): Promise<GlobalRecord[]> {
       const text = await res.text();
       if (!text || text.trimStart().startsWith("<")) return null; // HTML, not JSON
       const data = JSON.parse(text);
-      return Array.isArray(data) ? data : (data.records ?? data.tickers ?? []);
+      const recs: GlobalRecord[] = Array.isArray(data) ? data : (data.records ?? data.tickers ?? []);
+      // A Bloomberg build carries BICS levels: tag rows so classification
+      // controls use Bloomberg's level names (classTaxonomy isBics).
+      if (!Array.isArray(data) && data.source === "bloomberg") {
+        for (const r of recs as any[]) r.classSource ??= "bloomberg-bics";
+      }
+      return recs;
     } catch {
       return null;
     }

@@ -1,5 +1,7 @@
 // Reconstructed from recovered-bundle/Distributions-U9XjHz3w.js on 2026-06-11
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { listedBaskets } from "@/lib/autoBaskets";
+import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
 import { useBaskets } from "@/lib/useBaskets";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { PagePresets } from "@/components/PagePresets";
@@ -7,7 +9,6 @@ import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { fetchMetricSeries } from "@/lib/fetchMetricSeries";
 import { metricMultiplier, formatMetricDisplay, getDates } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
-import { CLASSIFICATION_KEYS } from "@/lib/classificationKeys";
 import { Loader2 } from "lucide-react";
 import { useUniverseDefaults } from "@/lib/universeDefaults";
 import { useGeoFilter } from "@/lib/useGeoFilter";
@@ -1382,17 +1383,17 @@ export default function Distributions() {
                 className="bg-background border border-border/40 rounded px-2 py-0.5 font-mono"
               >
                 {baskets.length === 0 && <option value="">(no baskets)</option>}
-                {baskets.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                {listedBaskets(baskets, selectedBasket).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
               </select>
             )}
             {universeMode === "classification" && (
               <>
                 <select
-                  value={classKey}
+                  value={visibleClassKey(classKey)}
                   onChange={e => setClassKey(e.target.value)}
                   className="bg-background border border-border/40 rounded px-2 py-0.5 font-mono"
                 >
-                  {CLASSIFICATION_KEYS.map((k: string) => <option key={k} value={k}>{k}</option>)}
+                  {getClassTaxonomy().keys.map((k) => <option key={k} value={k}>{getClassTaxonomy().label(k)}</option>)}
                 </select>
                 <select
                   value={classValue}

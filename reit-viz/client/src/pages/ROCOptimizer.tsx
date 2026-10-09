@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/ROCOptimizer-BRhXmIfg.js on 2026-06-12
 
-import { getClassTaxonomy } from "@/lib/classTaxonomy";
+import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
@@ -2235,7 +2235,7 @@ export default function ROCOptimizer() {
                   <select
                     data-testid="peer-level"
                     className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-1"
-                    value={peerLevel}
+                    value={visibleClassKey(peerLevel)}
                     onChange={(e) => setPeerLevel(e.target.value)}
                     disabled={running}
                   >

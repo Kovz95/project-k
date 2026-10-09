@@ -42,6 +42,7 @@ import { runPairSweep, type PairResult, type PairSweepPayload } from "@/lib/pair
 import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { visibleClassKey, visibleLevelsOf } from "@/lib/classTaxonomy";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -518,7 +519,7 @@ export default function PairOptimizer() {
                   onClick={() => setMode(m)}
                   disabled={showLoading}
                 >
-                  {m === "scan" ? "Subsector Scan" : "Manual Pair"}
+                  {m === "scan" ? "Group Scan" : "Manual Pair"}
                 </button>
               ))}
             </div>
@@ -598,11 +599,11 @@ export default function PairOptimizer() {
               <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Group By</label>
               <select
                 className="text-xs font-mono bg-background border border-border rounded px-2 py-1 min-w-[120px]"
-                value={groupBy}
+                value={visibleClassKey(groupBy)}
                 onChange={(e) => setGroupBy(e.target.value)}
                 disabled={showLoading}
               >
-                {GROUP_BY_OPTIONS.map((opt) => (
+                {visibleLevelsOf(GROUP_BY_OPTIONS).map((opt) => (
                   <option key={opt.key} value={opt.key}>{opt.label}</option>
                 ))}
               </select>

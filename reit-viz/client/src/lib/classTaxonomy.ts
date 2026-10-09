@@ -101,3 +101,13 @@ export function taxonomyLabelMap<T extends Record<string, string>>(base: T): T {
     get: (t, k) => (typeof k === "string" && ALL_CLASS_KEYS.includes(k as ClassKey) ? current.label(k) : (t as any)[k]),
   });
 }
+
+/** A visible level for a stored level key: a hidden duplicate maps to its twin
+ *  (subsector → industryGroup under BICS); an unknown key (old "supersector")
+ *  falls back to the broadest level. */
+export function visibleClassKey(key: string, tax: ClassTaxonomy = current): ClassKey {
+  if (tax.keys.includes(key as ClassKey)) return key as ClassKey;
+  const twin = CLASS_TWIN[key as ClassKey];
+  if (twin && tax.keys.includes(twin)) return twin;
+  return tax.keys[0] ?? "sector";
+}

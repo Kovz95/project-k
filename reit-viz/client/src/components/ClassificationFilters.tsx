@@ -5,7 +5,7 @@
  * Features:
  * - 6 multi-select dropdowns (Economy, Sector, Subsector, Industry Group, Industry, Subindustry)
  *   — each with in-dropdown search
- *   — dropdowns with only 1 unique value are auto-hidden
+ *   — levels that duplicate another level (BICS economy/subsector) are hidden
  * - Ticker search input
  * - Manual ticker add (type a ticker symbol to force-include it)
  * - Clear all button
@@ -208,8 +208,8 @@ export function useTickerClassFilter<T extends { ticker: string }>(tickers: T[])
   return { classFilters, setClassFilters, classOptions, filtered, anyActive };
 }
 
-/** The chip row rendered at the top of a picker popover. Fields with ≤1 unique
- *  value are auto-hidden (matches the Charts carousel behavior). Renders
+/** The chip row rendered at the top of a picker popover. Shows every visible
+ *  classification level that has at least one value. Renders
  *  nothing when the ticker list carries no classification metadata. */
 export function ClassFilterRow({
   filters,
@@ -223,10 +223,11 @@ export function ClassFilterRow({
   testIdPrefix: string;
 }) {
   // Levels that only repeat another level (Bloomberg BICS fills six fields from
-  // four levels) are hidden unless a filter on them is active.
+  // four levels) are hidden unless a filter on them is active. A level with a
+  // single value still shows, so every picker offers the same levels.
   const tax = useClassTaxonomy();
   const shown = CLASSIFICATION_FIELDS
-    .filter((f) => (options[f.key]?.length ?? 0) > 1 && (tax.isVisible(f.key) || (filters[f.key]?.size ?? 0) > 0))
+    .filter((f) => (options[f.key]?.length ?? 0) > 0 && (tax.isVisible(f.key) || (filters[f.key]?.size ?? 0) > 0))
     .map((f) => ({ ...f, label: tax.label(f.key) }));
   if (shown.length === 0) return null;
   const anyActive = Object.values(filters).some((s) => s.size > 0);

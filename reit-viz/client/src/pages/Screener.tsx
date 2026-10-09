@@ -90,6 +90,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 import { METRIC_OPTIONS, ALL_METRICS, DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 
 
 function IndicatorPicker({
@@ -801,7 +802,8 @@ export default function Screener() {
   const [screenMode, setScreenMode] = useState<"single" | "pairs" | "pairCombo">("single");
   // RV (relative-value) verdict filter — applied after other conditions (single mode)
   const [rvFilter, setRvFilter] = useState<"all" | "attractive" | "expensive" | "neutral">("all");
-  const [rvDimension, setRvDimension] = useState<"subsector" | "sector">("subsector");
+  const classTax = useClassTaxonomy();
+  const [rvDimension, setRvDimension] = useState<string>("subindustry");
   const [rvValMetric, setRvValMetric] = useState("P/FFO FY2");
   const [rvGrowthMetric, setRvGrowthMetric] = useState("FY2 FFO Growth");
   const [rvBand, setRvBand] = useState(0.5);
@@ -1694,13 +1696,12 @@ export default function Screener() {
               <div className="border-t border-border pt-2 space-y-2">
                 <div>
                   <div className="text-[10px] text-muted-foreground mb-1">Peer dimension</div>
-                  <Select value={rvDimension} onValueChange={(v) => setRvDimension(v as "subsector" | "sector")}>
+                  <Select value={visibleClassKey(rvDimension, classTax)} onValueChange={setRvDimension}>
                     <SelectTrigger className="h-7 text-[11px]" data-testid="select-rv-dimension">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="subsector">Sub-industry</SelectItem>
-                      <SelectItem value="sector">Sector</SelectItem>
+                      {[...classTax.keys].reverse().map((k) => <SelectItem key={k} value={k}>{classTax.label(k)}</SelectItem>)}
                     </SelectContent>
                   </Select>
                 </div>

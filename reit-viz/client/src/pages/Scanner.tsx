@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/Scanner-d2v1M_Z9.js on 2026-06-11
 import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
+import { listedBaskets } from "@/lib/autoBaskets";
 import { useState, useRef, useMemo, useEffect, useCallback } from "react";
 import { useBaskets } from "@/lib/basketsContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
@@ -703,7 +704,7 @@ export default function Scanner() {
             <Select value={selectedBasket} onValueChange={setSelectedBasket}>
               <SelectTrigger className="h-7 w-40 text-[11px]"><SelectValue placeholder="Pick basket" /></SelectTrigger>
               <SelectContent>
-                {baskets.map(b => <SelectItem key={b.id} value={b.id} className="text-[11px]">{b.name} ({b.tickers.length})</SelectItem>)}
+                {listedBaskets(baskets, selectedBasket).map(b => <SelectItem key={b.id} value={b.id} className="text-[11px]">{b.name} ({b.tickers.length})</SelectItem>)}
                 {baskets.length === 0 && <div className="text-[11px] text-muted-foreground px-2 py-2">No baskets saved yet</div>}
               </SelectContent>
             </Select>

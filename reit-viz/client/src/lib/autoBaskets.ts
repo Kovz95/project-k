@@ -44,21 +44,45 @@ export const AUTO_BASKET_GROUP_ORDER = [
   "Auto Exch",
 ];
 
-export const AUTO_BASKET_GROUP_LABELS: Record<string, string> = {
-  "Auto Econ": "Economy",
-  "Auto Sect": "Sector",
-  "Auto Subsect": "Subsector",
-  "Auto IndGrp": "Industry Group",
-  "Auto Ind": "Industry",
-  "Auto Sub": "Subindustry (incl. country / exchange splits)",
-  "Auto Ctry": "Country",
-  "Auto Exch": "Exchange",
+const AUTO_GROUP_LEVEL: Record<string, string> = {
+  "Auto Econ": "economy",
+  "Auto Sect": "sector",
+  "Auto Subsect": "subsector",
+  "Auto IndGrp": "industryGroup",
+  "Auto Ind": "industry",
+  "Auto Sub": "subindustry",
 };
+const AUTO_GROUP_OTHER: Record<string, string> = { "Auto Ctry": "Country", "Auto Exch": "Exchange" };
+
+/** Group heading per auto-basket kind, in the loaded data's level names
+ *  (Bloomberg: "Sub-Industry"; FactSet: "Subindustry"). */
+export const AUTO_BASKET_GROUP_LABELS: Record<string, string> = new Proxy({} as Record<string, string>, {
+  get: (_t, k) => {
+    if (typeof k !== "string") return undefined;
+    const level = AUTO_GROUP_LEVEL[k];
+    if (!level) return AUTO_GROUP_OTHER[k];
+    const label = getClassTaxonomy().label(level);
+    return level === "subindustry" ? `${label} (incl. country / exchange splits)` : label;
+  },
+});
 
 // Groups of a level that only repeats another (Bloomberg BICS fills economy =
 // sector, subsector = industry group). Their baskets are still built, so saved
 // references resolve, but the lists skip the duplicate groups.
 const TWIN_GROUP: Record<string, string> = { "Auto Econ": "economy", "Auto Subsect": "subsector" };
+
+/** True for an auto basket of a level that only repeats another (hidden in lists). */
+export function isTwinLevelAutoBasket(b: { id: string; name: string }): boolean {
+  if (!isAutoBasketId(b.id)) return false;
+  const level = TWIN_GROUP[b.name.split(":")[0]];
+  return !!level && !getClassTaxonomy().isVisible(level);
+}
+
+/** A basket list for a picker: drops auto baskets of a duplicate level,
+ *  keeping `keepId` (the current selection) so it still displays. */
+export function listedBaskets<T extends { id: string; name: string }>(baskets: T[], keepId?: string): T[] {
+  return baskets.filter((b) => b.id === keepId || !isTwinLevelAutoBasket(b));
+}
 
 /** Group auto baskets by kind, in drill-down order. */
 export function groupAutoBaskets(autos: Basket[]): [string, Basket[]][] {

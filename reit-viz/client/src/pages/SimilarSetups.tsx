@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/SimilarSetups-B0jnj8dI.js on 2026-06-11
 import React from "react";
+import { getClassTaxonomy } from "@/lib/classTaxonomy";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { Loader2, AlertCircle, Sparkles } from "lucide-react";
 import { useBaskets } from "@/lib/baskets";
@@ -1515,14 +1516,10 @@ export default function SimilarSetups() {
   const industryLabel = React.useMemo(() => {
     if (mode !== "industry") return "";
     const parts: string[] = [];
-    const dims: [keyof typeof classFilters, string][] = [
-      ["economy", "Econ"],
-      ["sector", "Sec"],
-      ["subsector", "SubSec"],
-      ["industryGroup", "IndGrp"],
-      ["industry", "Ind"],
-      ["subindustry", "SubInd"],
-    ];
+    const tax = getClassTaxonomy();
+    const dims: [keyof typeof classFilters, string][] = (
+      ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"] as const
+    ).map((k) => [k, tax.short(k)]);
     for (const [dim, label] of dims) {
       const s = classFilters[dim];
       if (s.size !== 0) {

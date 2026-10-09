@@ -7,6 +7,7 @@
 // The server cache refreshes daily, so the buckets re-rank every day on load.
 
 import { getClassTaxonomy, visibleLevelsOf } from "@/lib/classTaxonomy";
+import { useClassTaxonomy } from "@/lib/classLevels";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -68,6 +69,7 @@ interface Row {
   sector: string;
   subsector: string;
   industryGroup: string;
+  industry: string;
   subindustry: string;
   medianMM: number | null;
   meanMM: number | null;
@@ -118,9 +120,16 @@ function sanitizeConfig(raw: any): CapacityConfig {
 const fmtDays = (d: number | null): string => (d == null ? "—" : d >= 10 ? d.toFixed(0) : d.toFixed(1));
 
 // ── Pairs view config ────────────────────────────────────────────────────────
-type PairLevel = "economy" | "sector" | "subsector" | "industryGroup" | "subindustry";
+// Names-view grouping: ADV bucket, a classification level, or none.
+type LiqClassGroup = "sector" | "industryGroup" | "industry" | "subindustry";
+type LiqGroupBy = "bucket" | LiqClassGroup | "flat";
+const LIQ_CLASS_GROUPS: LiqClassGroup[] = ["sector", "industryGroup", "industry", "subindustry"];
+const isLiqGroupBy = (g: unknown): g is LiqGroupBy => g === "bucket" || g === "flat" || LIQ_CLASS_GROUPS.includes(g as LiqClassGroup);
+
+type PairLevel = "economy" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
 const PAIR_LEVELS: Array<{ value: PairLevel; label: string }> = [
   { value: "subindustry", label: "Subindustry" },
+  { value: "industry", label: "Industry" },
   { value: "industryGroup", label: "Industry Group" },
   { value: "subsector", label: "Subsector" },
   { value: "sector", label: "Sector" },
@@ -222,7 +231,8 @@ export default function LiquidityCapacity() {
     (patch: Partial<CapacityConfig>) => setStoredCfg((prev) => ({ ...sanitizeConfig(prev), ...patch })),
     [setStoredCfg],
   );
-  const [groupBy, setGroupBy] = usePersistedState<"bucket" | "sector" | "flat">("reit-viz:liquidity-capacity:group-v1", "bucket");
+  const classTax = useClassTaxonomy();
+  const [groupBy, setGroupBy] = usePersistedState<LiqGroupBy>("reit-viz:liquidity-capacity:group-v1", "bucket");
 
   // ── Per-column filters (lib/columnFilters). Declared ahead of the workspace
   // serializer so it can carry them; keys match the SortHeader keys.
@@ -273,7 +283,7 @@ export default function LiquidityCapacity() {
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
     if (state.cfg) setStoredCfg(sanitizeConfig(state.cfg));
-    if (state.groupBy === "bucket" || state.groupBy === "sector" || state.groupBy === "flat") setGroupBy(state.groupBy);
+    if (isLiqGroupBy(state.groupBy)) setGroupBy(state.groupBy);
     if (state.source === "workbook" || state.source === "global") setSource(state.source);
     if (state.classFiltersSer) setClassFilters(deserializeClassFilters(state.classFiltersSer));
     if (typeof state.search === "string") setSearch(state.search);
@@ -325,6 +335,7 @@ export default function LiquidityCapacity() {
         // Bloomberg BICS: subsector only repeats the industry group — show the sub-industry.
         subsector: (getClassTaxonomy().isVisible("subsector") ? t.subsector : t.subindustry) || "—",
         industryGroup: t.industryGroup || "—",
+        industry: t.industry || "—",
         subindustry: t.subindustry || "—",
         medianMM: entry?.medianUsdMM ?? null,
         meanMM: entry?.advUsdMM ?? snapshotMM,
@@ -386,15 +397,17 @@ export default function LiquidityCapacity() {
   interface Group { key: string; label: string; sublabel?: string; rows: Row[] }
   const groups = useMemo<Group[]>(() => {
     const rows = filteredRows;
-    if (groupBy === "sector") {
-      const bySector = new Map<string, Row[]>();
+    if (LIQ_CLASS_GROUPS.includes(groupBy as LiqClassGroup)) {
+      const level = groupBy as LiqClassGroup;
+      const byGroup = new Map<string, Row[]>();
       for (const r of rows) {
-        if (!bySector.has(r.sector)) bySector.set(r.sector, []);
-        bySector.get(r.sector)!.push(r);
+        const g = r[level] || "—";
+        if (!byGroup.has(g)) byGroup.set(g, []);
+        byGroup.get(g)!.push(r);
       }
-      return Array.from(bySector.entries())
+      return Array.from(byGroup.entries())
         .sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([sector, list]) => ({ key: `sec:${sector}`, label: sector, rows: sort.apply(list, accessor) }));
+        .map(([g, list]) => ({ key: level === "sector" ? `sec:${g}` : `${level}:${g}`, label: g, rows: sort.apply(list, accessor) }));
     }
     if (groupBy === "flat") {
       return [{ key: "all", label: "", rows: sort.apply(rows, accessor) }];
@@ -840,11 +853,11 @@ export default function LiquidityCapacity() {
           </div>
           {pageView === "names" && (
             <div className="flex items-center gap-0.5 pb-0.5">
-              {(["bucket", "sector", "flat"] as const).map((g) => (
+              {(["bucket", ...classTax.keys.filter((k): k is LiqClassGroup => LIQ_CLASS_GROUPS.includes(k as LiqClassGroup)), "flat"] as LiqGroupBy[]).map((g) => (
                 <button key={g} onClick={() => setGroupBy(g)}
                   className={`text-[10px] px-2 py-1 rounded border ${groupBy === g ? "bg-primary text-primary-foreground border-primary" : "bg-background text-muted-foreground border-border hover:text-foreground"}`}
                   data-testid={`liqcap-group-${g}`}>
-                  {g === "bucket" ? "By bucket" : g === "sector" ? "By sector" : "Flat"}
+                  {g === "bucket" ? "By bucket" : g === "flat" ? "Flat" : `By ${classTax.label(g).toLowerCase()}`}
                 </button>
               ))}
             </div>
@@ -1124,7 +1137,7 @@ function PairGroupRows({ label, pairs, stats, bucketName, isCollapsed, onToggle 
 
 function GroupRows({ group, groupBy, colCount, bucketName, isGlobal, isCollapsed, onToggle, renderCap }: {
   group: { key: string; label: string; sublabel?: string; rows: Row[] };
-  groupBy: "bucket" | "sector" | "flat";
+  groupBy: LiqGroupBy;
   colCount: number;
   bucketName: (b: number) => string;
   isGlobal: boolean;

@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/RelativeStrength-DwYUHZhC.js on 2026-06-11
 import { useState, useMemo, useCallback } from "react";
+import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
 import { useAppContext } from "@/lib/appContext";
 import { useLocalStorage } from "@/lib/useLocalStorage";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -1215,14 +1216,10 @@ export default function RelativeStrength() {
                 />
               </div>
             )}
-            <Select value={config.xs.peerDimension} onValueChange={val => setConfig((prev: RseConfig) => ({ ...prev, xs: { ...prev.xs, peerDimension: val } }))}>
+            <Select value={visibleClassKey(config.xs.peerDimension)} onValueChange={val => setConfig((prev: RseConfig) => ({ ...prev, xs: { ...prev.xs, peerDimension: val } }))}>
               <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="subindustry">Sub-Industry</SelectItem>
-                <SelectItem value="industry">Industry</SelectItem>
-                <SelectItem value="industryGroup">Industry Group</SelectItem>
-                <SelectItem value="subsector">Sub-Sector</SelectItem>
-                <SelectItem value="sector">Sector</SelectItem>
+                {[...getClassTaxonomy().keys].reverse().map((k) => <SelectItem key={k} value={k}>{getClassTaxonomy().label(k)}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>

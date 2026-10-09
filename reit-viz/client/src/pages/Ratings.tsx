@@ -1,4 +1,4 @@
-import { getClassTaxonomy } from "@/lib/classTaxonomy";
+import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
 import React, { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -501,7 +501,7 @@ export default function Ratings() {
         <div className="flex items-center gap-1.5">
           <span className="text-[10px] text-muted-foreground">Group:</span>
           <Select
-            value={groupBy}
+            value={groupBy === "none" ? groupBy : visibleClassKey(groupBy)}
             onValueChange={(v) => setGroupBy(v as GroupByKey)}
           >
             <SelectTrigger className="h-6 text-[11px] w-auto min-w-[155px] bg-muted border-0">

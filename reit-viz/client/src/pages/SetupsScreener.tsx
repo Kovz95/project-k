@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/SetupsScreener-BjAZdHTT.js on 2026-06-11
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { listedBaskets } from "@/lib/autoBaskets";
 import { useLocation } from "wouter";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -16,6 +17,7 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { fetchOhlcSeries } from "@/lib/fetchOhlcSeries";
 import { fetchCloseSeries } from "@/lib/fetchCloseSeries";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
+import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 import {
   defaultFeatures,
   featurePresets,
@@ -81,8 +83,6 @@ function TopSetupsList({ title, tone, rows, horizon, onOpen }: { title: string; 
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-const CLASSIFICATION_DIMS = ["sector", "industry", "subindustry", "subsector", "supersector"];
-
 // Table rows rendered at once. A Global-universe run has ~9.4k rows × ~20 cells,
 // re-rendered after every batch — uncapped that froze the tab for the whole run.
 const RESULTS_RENDER_CAP = 500;
@@ -106,6 +106,7 @@ export default function SetupsScreener() {
   const { metas: globalMetas, loading: globalLoading, error: globalError } = useGlobalUniverse();
   const [globalDim, setGlobalDim] = useState("sector");
   const [globalDimVal, setGlobalDimVal] = useState("");
+  const classTax = useClassTaxonomy();
 
   // Algo controls
   const [algo, setAlgo] = useState<AlgoKey>("knn");
@@ -302,10 +303,10 @@ export default function SetupsScreener() {
     if (!s || typeof s !== "object") return;
     const num = (v: any) => typeof v === "number" && Number.isFinite(v);
     if (s.universeMode === "all" || s.universeMode === "classification" || s.universeMode === "basket" || s.universeMode === "global") setUniverseMode(s.universeMode);
-    if (typeof s.classifyDim === "string") setClassifyDim(s.classifyDim);
+    if (typeof s.classifyDim === "string") setClassifyDim(visibleClassKey(s.classifyDim));
     if (typeof s.classifyVal === "string") setClassifyVal(s.classifyVal);
     if (typeof s.basketId === "string") setBasketId(s.basketId);
-    if (typeof s.globalDim === "string") setGlobalDim(s.globalDim);
+    if (typeof s.globalDim === "string") setGlobalDim(visibleClassKey(s.globalDim));
     if (typeof s.globalDimVal === "string") setGlobalDimVal(s.globalDimVal);
     if (typeof s.algo === "string" && s.algo) setAlgo(s.algo);
     if (num(s.dtwWindow)) setDtwWindow(s.dtwWindow);
@@ -468,7 +469,7 @@ export default function SetupsScreener() {
         {universeMode === "classification" && (
           <>
             <select value={classifyDim} onChange={e => setClassifyDim(e.target.value)} className="text-[11px] font-mono px-1.5 py-0.5 bg-background border border-border rounded text-foreground">
-              {CLASSIFICATION_DIMS.map(d => <option key={d} value={d}>{d}</option>)}
+              {classTax.keys.map(d => <option key={d} value={d}>{classTax.label(d)}</option>)}
             </select>
             <select value={classifyVal} onChange={e => setClassifyVal(e.target.value)} className="text-[11px] font-mono px-1.5 py-0.5 bg-background border border-border rounded text-foreground max-w-[200px]">
               {classifyValues.length === 0 && <option value="">(load…)</option>}
@@ -479,13 +480,13 @@ export default function SetupsScreener() {
         {universeMode === "basket" && (
           <select value={basketId} onChange={e => setBasketId(e.target.value)} className="text-[11px] font-mono px-1.5 py-0.5 bg-background border border-border rounded text-foreground max-w-[260px]">
             <option value="">(pick basket)</option>
-            {baskets.map(b => <option key={b.id} value={b.id}>{b.name} · {b.tickers.length}</option>)}
+            {listedBaskets(baskets, basketId).map(b => <option key={b.id} value={b.id}>{b.name} · {b.tickers.length}</option>)}
           </select>
         )}
         {universeMode === "global" && (
           <>
             <select value={globalDim} onChange={e => { setGlobalDim(e.target.value); setGlobalDimVal(""); }} className="text-[11px] font-mono px-1.5 py-0.5 bg-background border border-border rounded text-foreground" disabled={globalLoading}>
-              {CLASSIFICATION_DIMS.map(d => <option key={d} value={d}>{d}</option>)}
+              {classTax.keys.map(d => <option key={d} value={d}>{classTax.label(d)}</option>)}
             </select>
             <select value={globalDimVal} onChange={e => setGlobalDimVal(e.target.value)} className="text-[11px] font-mono px-1.5 py-0.5 bg-background border border-border rounded text-foreground max-w-[220px]" disabled={globalLoading}>
               <option value="">(all {globalLoading ? "" : globalMetas.length.toLocaleString()})</option>

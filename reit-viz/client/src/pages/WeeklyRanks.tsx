@@ -4,7 +4,7 @@
 //
 // The ranking is YOUR judgment; the app keeps it internally consistent. See
 // docs/conviction-ranking-plan.md and lib/convictionGraph.ts (the pure engine).
-import { visibleLevelsOf } from "@/lib/classTaxonomy";
+import { getClassTaxonomy, visibleLevelsOf } from "@/lib/classTaxonomy";
 import { createWallFromTickers } from "@/lib/walls";
 import { LayoutGrid as WallIcon } from "lucide-react";
 import { useState, useMemo, useEffect, useCallback, useRef, Fragment } from "react";
@@ -69,7 +69,8 @@ export default function WeeklyRanks() {
   }, [tickerMeta]);
   const classOf = (t: string, level: GroupLevel): string =>
     level === "none" ? "" : (metaMap.get(t)?.[level] || "— unclassified —");
-  const sectorLabel = (t: string) => metaMap.get(t)?.subsector || metaMap.get(t)?.sector || "";
+  // Narrowest level: under Bloomberg BICS subsector only repeats the industry group.
+  const sectorLabel = (t: string) => metaMap.get(t)?.subindustry || metaMap.get(t)?.sector || "";
 
   // ── Working state (restored per tab via useWorkspaceTab) ──────────────────
   const [order, setOrder] = useState<string[]>([]);
@@ -297,7 +298,7 @@ export default function WeeklyRanks() {
     return [
       { key: "ticker", type: "text", label: "Ticker", get: (t) => t },
       { key: "name", type: "text", label: "Name", get: (t) => metaMap.get(t)?.name ?? "" },
-      { key: "sector", type: "cat", label: "Sector", get: (t) => metaMap.get(t)?.subsector || metaMap.get(t)?.sector || "" },
+      { key: "sector", type: "cat", label: getClassTaxonomy().label("subindustry"), get: (t) => sectorLabel(t) },
       { key: "lw", type: "num", label: "LW", get: (t) => lastWeekRank.get(t) ?? null },
       { key: "delta", type: "num", label: "Δ", get: (t) => { const lw = lastWeekRank.get(t); return lw != null ? lw - (pos.get(t) ?? 0) : null; } },
     ];
@@ -761,7 +762,7 @@ export default function WeeklyRanks() {
                   <th className="w-6"></th>
                   <th className="text-left py-1"><span className="inline-flex items-center gap-1">Ticker<ColumnFilterButton cf={cf} columnKey="ticker" rows={order} /></span></th>
                   <th className="text-left py-1"><span className="inline-flex items-center gap-1">Name<ColumnFilterButton cf={cf} columnKey="name" rows={order} /></span></th>
-                  <th className="text-left py-1"><span className="inline-flex items-center gap-1">Sector<ColumnFilterButton cf={cf} columnKey="sector" rows={order} /></span></th>
+                  <th className="text-left py-1"><span className="inline-flex items-center gap-1">{getClassTaxonomy().label("subindustry")}<ColumnFilterButton cf={cf} columnKey="sector" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2" title="Last week's rank"><span className="inline-flex items-center gap-1 flex-row-reverse">LW<ColumnFilterButton cf={cf} columnKey="lw" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2" title="Change vs last week (+ = moved up)"><span className="inline-flex items-center gap-1 flex-row-reverse">Δ<ColumnFilterButton cf={cf} columnKey="delta" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2">Move</th>

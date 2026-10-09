@@ -99,7 +99,7 @@ export function ClassificationFiltersWithSource({
               : "bg-slate-800/40 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
           }`}
           data-testid={`${testIdPrefix}-source-global`}
-          title="FactSet/RBICS GLOBAL universe (~9,000 tickers, Yahoo-priced)"
+          title="GLOBAL universe (~9,400 tickers, Bloomberg BICS, Yahoo-priced)"
         >
           Global{" "}
           {effectiveSource === "global"

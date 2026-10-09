@@ -29,6 +29,8 @@ import { useValuationNow, useCrowdingNow, ValuationChip, CrowdingChip } from "@/
 import { useEarningsNow, EarningsChip } from "@/lib/earningsNow";
 import { PENDING_SCREEN_KEY } from "@/components/CommandPalette";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
+import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
+import { listedBaskets } from "@/lib/autoBaskets";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn, type ColumnFilterState } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -68,7 +70,9 @@ interface TickerRow {
   [key: string]: unknown;
 }
 
-const CLASSIFICATION_DIMS = ["sector", "industry", "subindustry", "subsector", "supersector"];
+// Global-universe dimensions beyond the classification levels.
+const GEO_DIMS = ["nation", "exchange"];
+const globalDimKey = (d: string) => (GEO_DIMS.includes(d) ? d : visibleClassKey(d));
 const SETTINGS_KEY = "reit-viz:universal-screener:settings";
 const CLASS_FILTERS_KEY = "reit-viz:universal-screener:class-filters";
 const SAVED_SCREENS_KEY = "reit-viz:universal-screener:saved-screens";
@@ -199,6 +203,7 @@ export default function UniversalScreener() {
   const { metas: globalMetas } = useGlobalUniverse();
   const [globalDim, setGlobalDim] = useState("sector");
   const [globalDimVal, setGlobalDimVal] = useState("");
+  const classTax = useClassTaxonomy();
 
   const classifyValues = useMemo(() => {
     const vals = new Set<string>();
@@ -410,10 +415,10 @@ export default function UniversalScreener() {
   const applyScreen = useCallback((s: SavedScreen) => {
     setSettings(migrateBarModeKnobs({ ...DEFAULT_SWEEP_SETTINGS, ...s.settings }));
     setUniverseMode(s.universeMode);
-    setClassifyDim(s.classifyDim);
+    setClassifyDim(visibleClassKey(s.classifyDim));
     setClassifyVal(s.classifyVal);
     setBasketId(s.basketId);
-    setGlobalDim(s.globalDim);
+    setGlobalDim(globalDimKey(s.globalDim));
     setGlobalDimVal(s.globalDimVal);
     setClassFilters(deserializeClassFilters(s.classFilters));
     setClassSearch(s.classSearch ?? "");
@@ -715,10 +720,10 @@ export default function UniversalScreener() {
       setSettings(migrateBarModeKnobs({ ...DEFAULT_SWEEP_SETTINGS, ...s.settings }));
     }
     if (s.universeMode === "all" || s.universeMode === "classification" || s.universeMode === "basket" || s.universeMode === "global") setUniverseMode(s.universeMode);
-    if (typeof s.classifyDim === "string") setClassifyDim(s.classifyDim);
+    if (typeof s.classifyDim === "string") setClassifyDim(visibleClassKey(s.classifyDim));
     if (typeof s.classifyVal === "string") setClassifyVal(s.classifyVal);
     if (typeof s.basketId === "string") setBasketId(s.basketId);
-    if (typeof s.globalDim === "string") setGlobalDim(s.globalDim);
+    if (typeof s.globalDim === "string") setGlobalDim(globalDimKey(s.globalDim));
     if (typeof s.globalDimVal === "string") setGlobalDimVal(s.globalDimVal);
     if (s.classFilters !== undefined) setClassFilters(deserializeClassFilters(s.classFilters));
     if (typeof s.classSearch === "string") setClassSearch(s.classSearch);
@@ -821,7 +826,7 @@ export default function UniversalScreener() {
             <>
               <select value={classifyDim} onChange={(e) => setClassifyDim(e.target.value)}
                 className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px]">
-                {CLASSIFICATION_DIMS.map((d) => <option key={d} value={d}>{d}</option>)}
+                {classTax.keys.map((d) => <option key={d} value={d}>{classTax.label(d)}</option>)}
               </select>
               <select value={classifyVal} onChange={(e) => setClassifyVal(e.target.value)}
                 className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px] max-w-[180px]">
@@ -834,15 +839,15 @@ export default function UniversalScreener() {
               className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px] max-w-[200px]"
               data-testid="uhs-basket-select">
               <option value="">Pick basket…</option>
-              {baskets.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              {listedBaskets(baskets, basketId).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
           )}
           {universeMode === "global" && (
             <>
               <select value={globalDim} onChange={(e) => setGlobalDim(e.target.value)}
                 className="bg-background border border-border rounded px-1.5 py-0.5 text-[11px]">
-                {["sector", "industry", "subindustry", "nation", "exchange"].map((d) => (
-                  <option key={d} value={d}>{d}</option>
+                {[...classTax.keys, ...GEO_DIMS].map((d) => (
+                  <option key={d} value={d}>{GEO_DIMS.includes(d) ? d : classTax.label(d)}</option>
                 ))}
               </select>
               <select value={globalDimVal} onChange={(e) => setGlobalDimVal(e.target.value)}
@@ -1051,7 +1056,7 @@ export default function UniversalScreener() {
                   Pair cohort
                   <select value={settings.pairCohortDim} onChange={(e) => set("pairCohortDim", e.target.value as SweepSettings["pairCohortDim"])}
                     className="bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-pair-cohort">
-                    {(["subindustry", "industry", "sector", "none"] as const).map((d) => <option key={d} value={d}>{d === "none" ? "all (no cohort)" : d}</option>)}
+                    {(["subindustry", "industry", "industryGroup", "sector", "none"] as const).map((d) => <option key={d} value={d}>{d === "none" ? "all (no cohort)" : classTax.label(d)}</option>)}
                   </select>
                 </label>
               ))}

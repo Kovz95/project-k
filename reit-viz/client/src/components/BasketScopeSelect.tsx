@@ -9,6 +9,7 @@
  */
 import { useCallback, useMemo, useState } from "react";
 import { useBaskets, type Basket } from "@/lib/useBaskets";
+import { isTwinLevelAutoBasket } from "@/lib/autoBaskets";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -86,7 +87,9 @@ export function BasketScopeSelect({
       </SelectTrigger>
       <SelectContent>
         <SelectItem value={ALL} className="text-xs">{allLabel}</SelectItem>
-        {scope.baskets.map((b) => (
+        {/* Auto baskets of a duplicate level (BICS economy/subsector) are hidden
+            unless one is the current scope. */}
+        {scope.baskets.filter((b) => b.id === scope.basketId || !isTwinLevelAutoBasket(b)).map((b) => (
           <SelectItem key={b.id} value={b.id} className="text-xs">
             🧺 {b.name} ({b.tickers.length})
           </SelectItem>

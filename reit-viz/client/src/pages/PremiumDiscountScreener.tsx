@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/PremiumDiscountScreener-D60ZbT1-.js on 2026-06-11
 import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
+import { listedBaskets } from "@/lib/autoBaskets";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { isMetricUnavailable } from "@/lib/metricCategories";
 import { useBaskets } from "@/lib/useBaskets";
@@ -351,7 +352,7 @@ export default function PremiumDiscountScreener() {
               <SelectContent>
                 {baskets.length === 0
                   ? <SelectItem value="__empty" disabled>No baskets saved yet</SelectItem>
-                  : baskets.map(b => <SelectItem key={b.id} value={b.id}>{b.name} ({b.tickers.length})</SelectItem>)
+                  : listedBaskets(baskets, selectedBasket).map(b => <SelectItem key={b.id} value={b.id}>{b.name} ({b.tickers.length})</SelectItem>)
                 }
               </SelectContent>
             </Select>

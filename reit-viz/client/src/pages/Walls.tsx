@@ -5,6 +5,7 @@
 // (drag between slots or pages → explicit `slots` override; reset → arithmetic).
 // Phase 3 adds the positioned pop-out launcher.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listedBaskets } from "@/lib/autoBaskets";
 import { Plus, Trash2, CopyPlus, Grid3X3, RotateCcw, X, BookmarkPlus } from "lucide-react";
 import UnifiedTickerPicker from "@/components/UnifiedTickerPicker";
 import WallLauncher from "@/components/wall/WallLauncher";
@@ -253,7 +254,7 @@ function WallListEditor({ wall, tickers, metas, baskets, nameOf, onChange }: {
           data-testid={`wall-list-add-basket-${wall.id}`}
         >
           <option value="">+ add a basket's names…</option>
-          {baskets.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.tickers.length})</option>)}
+          {listedBaskets(baskets).map((b) => <option key={b.id} value={b.id}>{b.name} ({b.tickers.length})</option>)}
         </select>
         <span className="text-[11px] text-muted-foreground" data-testid={`wall-list-count-${wall.id}`}>{tickers.length} name{tickers.length === 1 ? "" : "s"}</span>
         <span className="flex-1" />
@@ -390,11 +391,11 @@ function WallCard({ wall, metas, baskets, metricGroups, templates, arrange, onAr
           source
           <select className="h-7 px-1 bg-background border border-border rounded text-xs" value={sourceValue} onChange={(e) => setSource(e.target.value)} data-testid={`wall-source-${wall.id}`}>
             <option value="universe">Universe (names with the metric)</option>
-            {baskets.map((b) => <option key={b.id} value={`basket:${b.id}`}>Basket · {b.name} ({b.tickers.length})</option>)}
+            {listedBaskets(baskets, sourceValue.replace(/^basket:/, "")).map((b) => <option key={b.id} value={`basket:${b.id}`}>Basket · {b.name} ({b.tickers.length})</option>)}
             <option value="list">Hand-picked list</option>
             <optgroup label="Pairs — every A/B of a set of names (tile = A ÷ B of the tile metric)">
               <option value="pairs">Pairs · hand-picked names</option>
-              {baskets.map((b) => <option key={b.id} value={`pairs-basket:${b.id}`}>Pairs · {b.name} ({b.tickers.length} → {Math.min(b.tickers.length, MAX_PAIR_LEGS) * (Math.min(b.tickers.length, MAX_PAIR_LEGS) - 1) / 2} pairs)</option>)}
+              {listedBaskets(baskets, sourceValue.replace(/^pairs-basket:/, "")).map((b) => <option key={b.id} value={`pairs-basket:${b.id}`}>Pairs · {b.name} ({b.tickers.length} → {Math.min(b.tickers.length, MAX_PAIR_LEGS) * (Math.min(b.tickers.length, MAX_PAIR_LEGS) - 1) / 2} pairs)</option>)}
             </optgroup>
           </select>
         </label>

@@ -31,6 +31,7 @@ import {
   type SensFreq,
   type SensRow,
 } from "@/lib/macroSensitivity";
+import { useClassTaxonomy } from "@/lib/classLevels";
 import ClassificationFilters, {
   emptyClassFilters,
   applyClassFilters,
@@ -171,6 +172,7 @@ export default function MacroSensitivity() {
   const [lag, setLag] = useState(0);
   const [rollWindow, setRollWindow] = useState<number | null>(null);   // null = auto by freq
   const [regimeWindow, setRegimeWindow] = useState<number | null>(null);
+  const classTax = useClassTaxonomy();
   const [groupField, setGroupField] = useState<GroupField>("subindustry");
 
   const factorMeta = useMemo(() => catalog.find((c) => c.id === macroId), [catalog, macroId]);
@@ -615,7 +617,7 @@ export default function MacroSensitivity() {
         )}
 
         {/* Group summary */}
-        {groups.length > 1 && (
+        {groups.length > 0 && (
           <div className="border border-border rounded" data-testid="msens-groups">
             <div className="flex items-center bg-card/50 border-b border-border px-2 py-1 gap-2">
               <span className="text-[11px] font-bold flex-1">By group ({hasCtrl ? "β ctrl" : "β raw"}, {unitLabel})</span>
@@ -627,10 +629,7 @@ export default function MacroSensitivity() {
                   return { ...r, group: (tm?.[f] as string) || (tm ? "—" : "Off-universe") };
                 }));
               }} className={`${inputCls} py-0.5`} data-testid="msens-group-field">
-                <option value="subindustry">Subindustry</option>
-                <option value="industry">Industry</option>
-                <option value="industryGroup">Industry group</option>
-                <option value="sector">Sector</option>
+                {(["subindustry", "industry", "industryGroup", "sector"] as const).map((k) => <option key={k} value={k}>{classTax.label(k)}</option>)}
               </select>
             </div>
             <div className="flex flex-wrap gap-1 p-2">

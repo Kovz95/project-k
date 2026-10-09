@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/MACrossoverOptimizer-BDlYyAhI.js
 
-import { getClassTaxonomy } from "@/lib/classTaxonomy";
+import { getClassTaxonomy, visibleClassKey } from "@/lib/classTaxonomy";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
@@ -2050,7 +2050,7 @@ export default function MACrossoverOptimizer() {
               {returnBasis === "relative" && (
                 <div className="flex flex-col gap-0.5" title="Each ticker is compared to the median forward return of all tickers sharing its value at this classification level.">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Peer Level</label>
-                  <select data-testid="peer-level" className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-1" value={peerLevel} onChange={(e) => setPeerLevel(e.target.value)} disabled={running}>
+                  <select data-testid="peer-level" className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-1" value={visibleClassKey(peerLevel)} onChange={(e) => setPeerLevel(e.target.value)} disabled={running}>
                     {getClassTaxonomy().isVisible("economy") && <option value="economy">{getClassTaxonomy().label("economy")}</option>}
                     {getClassTaxonomy().isVisible("sector") && <option value="sector">{getClassTaxonomy().label("sector")}</option>}
                     {getClassTaxonomy().isVisible("subsector") && <option value="subsector">{getClassTaxonomy().label("subsector")}</option>}

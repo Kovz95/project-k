@@ -150,7 +150,7 @@ export default function BulkAddByGroup({
         <div className="mt-1.5 flex flex-col gap-2 rounded border border-border/60 bg-background/40 p-2">
           <div className="flex flex-wrap items-center gap-1">
             {visibleLevelsOf(CLASS_LEVELS, "key", (k) => ((classFilters as any)[k]?.size ?? 0) > 0).filter(
-              ({ key }) => classOptions[key].length > 1 || classFilters[key].size > 0,
+              ({ key }) => classOptions[key].length > 0 || classFilters[key].size > 0,
             ).map(({ key, label }) => (
               <FilterDropdown
                 key={key}

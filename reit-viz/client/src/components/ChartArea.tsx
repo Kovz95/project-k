@@ -1620,7 +1620,7 @@ export default function ChartArea({
             {/* Classification filters — narrow the carousel to selected sectors/industries */}
             {(() => {
               const shownFields = CAROUSEL_CLASS_FIELDS.filter(
-                (f) => (carouselClassOptions[f.key]?.length ?? 0) > 1
+                (f) => (carouselClassOptions[f.key]?.length ?? 0) > 0
                   && (classTax.isVisible(f.key) || (carouselClassFilters[f.key]?.size ?? 0) > 0)
               ).map((f) => ({ ...f, label: classTax.label(f.key) }));
               if (shownFields.length === 0) return null;

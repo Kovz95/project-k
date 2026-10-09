@@ -62,7 +62,7 @@ export interface SweepSettings {
   families: SignalFamily[];
   enabledSignalIds: string[];
   /** "none" = every pair in the universe (capped), no shared-classification requirement. */
-  pairCohortDim: "subindustry" | "industry" | "sector" | "none";
+  pairCohortDim: "subindustry" | "industry" | "industryGroup" | "sector" | "none";
   /**
    * Where the pair list comes from: all within-cohort combinations, or the
    * cointegration screen's survivors (/api/pairs-screen, isCointegrated ===

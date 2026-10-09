@@ -14,6 +14,7 @@
 // lib/attributionScreen.ts).
 
 import { useBasisFamilies } from "@/lib/useBasisFamilies";
+import { getClassTaxonomy } from "@/lib/classTaxonomy";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   ResponsiveContainer, ComposedChart, Area, Line, XAxis, YAxis, Tooltip, ReferenceLine, BarChart, Bar,
@@ -672,10 +673,7 @@ export default function AttributionScreener() {
           <div className="flex flex-col">
             <label className={lblCls} title="Peer group for 'vs peers' fields and the vs Peers measure">Peers</label>
             <select value={groupField} onChange={(e) => setGroupField(e.target.value as GroupField)} className={`${inputCls} mt-0.5`} data-testid="ascr-group-field">
-              <option value="subindustry">Subindustry</option>
-              <option value="industry">Industry</option>
-              <option value="industryGroup">Industry group</option>
-              <option value="sector">Sector</option>
+              {(["subindustry", "industry", "industryGroup", "sector"] as const).map((k) => <option key={k} value={k}>{getClassTaxonomy().label(k)}</option>)}
             </select>
           </div>
           <div className="flex-1" />
