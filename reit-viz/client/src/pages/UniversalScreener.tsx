@@ -55,6 +55,7 @@ import {
   type SweepLibrary,
 } from "@/lib/universalScreenerCache";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
+import { AlertMeButton } from "@/components/AlertMeButton";
 import { universalChartConfig } from "@/lib/universalChartHandoff";
 import { Play, Loader2, Flame, LineChart, ExternalLink, ChevronDown, ChevronRight, Bookmark } from "lucide-react";
 
@@ -1119,6 +1120,27 @@ export default function UniversalScreener() {
             >
               Refresh firing status
             </button>
+          )}
+          {rows.length > 0 && !busy && (
+            <AlertMeButton
+              screenId="universal-screener"
+              route="/universal-screener"
+              defaultName={`Universal · ${cf.apply(rows).length} setups${cf.active.length ? " (filtered)" : ""}`}
+              getSpec={() => {
+                const lib = cf.apply(rows);
+                if (lib.length === 0) return { error: "No qualified setups in view — run the sweep (or loosen the column filters)." };
+                if (lib.length > 10000) return { error: `${lib.length} setups in view — narrow it to ≤ 10,000 with column filters first.` };
+                return {
+                  spec: {
+                    // Slim library: the fields refreshFiringStatus re-detects from + labels.
+                    rows: lib.map((r) => ({ ...r, allHorizons: [], recentSignalDates: [] })),
+                    settings,
+                  },
+                  summary: `Every night: re-detect ${lib.length} qualified setup${lib.length === 1 ? "" : "s"} across ${new Set(lib.map((r) => r.subject)).size} subjects and report each new firing (within ${settings.firingLookbackBars} bars).`,
+                };
+              }}
+              testIdPrefix="uhs-alert"
+            />
           )}
         </div>
 

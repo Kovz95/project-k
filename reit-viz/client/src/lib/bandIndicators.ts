@@ -18,7 +18,7 @@ import { INDICATOR_COLORS } from "@/lib/chartColors";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import type { OhlcBar } from "@/lib/indicators";
 import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
-import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/components/Trendlines";
+import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { FIB_RETRACEMENTS, FIB_EXTENSIONS, computeFibSwing } from "@/lib/fibAnalysis";
 import {

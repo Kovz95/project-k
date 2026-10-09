@@ -10,7 +10,7 @@ import { isBasketTicker, extractBasketId } from "@/lib/basketUtils";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { computeMa } from "@/lib/computeMa";
 import { d as detectSRLevels } from "@/components/SupportResistance";
-import { d as detectTrendlines } from "@/components/Trendlines";
+import { d as detectTrendlines } from "@/lib/trendlines";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { detectChartPatterns } from "@/lib/detectChartPatterns";
 import { patternBreakouts, lastCross, selectKeyLevels, selectKeyPatterns, patternBounds, patternTrigger } from "@/lib/keyTechnicals";

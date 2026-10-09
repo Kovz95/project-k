@@ -940,7 +940,26 @@ const setupsScreener: Adapter = async (spec) => {
   });
 };
 
+// ── Universal Hit-Rate Screener (/universal-screener) — lib/universalSweep
+// refreshFiringStatus, the page's own "Refresh firing status", over the
+// library the alert was made from (the browser keeps libraries in IndexedDB,
+// so the spec carries a slim copy). Key = setup + signal date: each new
+// firing posts once.
+const universalScreener: Adapter = async (spec) => {
+  const eng = await import("@/lib/universalSweep");
+  const rows = await eng.refreshFiringStatus(spec.rows, spec.settings);
+  return rows.filter((r) => r.firingNow).map((r) => ({
+    key: `${r.key}|${r.lastSignalDate}`,
+    subject: r.subject,
+    label: `${arrow(r.direction === "short" ? "down" : "up")} ${r.signalLabel} ${r.paramsLabel} (${r.direction})`,
+    direction: r.direction === "short" ? -1 : 1,
+    date: r.lastSignalDate ?? undefined,
+    detail: `${r.horizon} hit ${fmt(r.hitRate * 100, 0)}% · avg ${fmt(r.avgReturn)}% · t ${fmt(r.tStat, 1)} · ${r.occurrences} times · ${r.lastSignalBarsAgo ?? "?"} bars ago`,
+  }));
+};
+
 export const ADAPTERS: Record<string, Adapter> = {
+  "universal-screener": universalScreener,
   "setups-screener": setupsScreener,
   "pd-screener": pdScreener,
   "ratings": ratings,

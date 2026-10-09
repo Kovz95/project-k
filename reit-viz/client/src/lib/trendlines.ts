@@ -1,6 +1,8 @@
 // Reconstructed from recovered-bundle/Trendlines-BNfKnhdH.js.
 //
 // Diagonal-trendline DETECTION only — the algorithm + its default config.
+// (Was components/Trendlines.tsx: pure code in a .tsx made Vite inject its
+// React-refresh preamble into the sweep workers that load it.)
 // Consumers: LevelsAndTrendlines (`d as detectTrendlines`, `D as
 // TrendlinesPanel`), ChartPane, Pairs. The UI that used to live here
 // (TrendlinesSubPanel page shell, TrendlineChart) was dead code from the

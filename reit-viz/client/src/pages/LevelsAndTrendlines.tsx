@@ -27,7 +27,7 @@ import { DATE_PRESETS } from "@/lib/datePresets";
 import { computeMa } from "@/lib/computeMa";
 import { D as DEFAULT_SR_CONFIG, d as detectSRLevels } from "@/components/SupportResistance";
 import { MA_TYPES } from "@/lib/maEngine";
-import { d as detectTrendlines, D as DEFAULT_TRENDLINE_CONFIG } from "@/components/Trendlines";
+import { d as detectTrendlines, D as DEFAULT_TRENDLINE_CONFIG } from "@/lib/trendlines";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { C as ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
 import { u as useGlobalUniverse } from "@/lib/globalUniverse";

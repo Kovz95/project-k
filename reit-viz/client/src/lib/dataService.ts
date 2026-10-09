@@ -3054,14 +3054,14 @@ export async function getSeasonalPatterns(
 
 // ─── ClassFilters helpers ─────────────────────────────────────────────────────
 // Re-exported here so pages can import from a single "@/lib/dataService" entry
-// point rather than reaching into "@/components/ClassificationFilters" directly.
-export type { ClassFilters } from "@/components/ClassificationFilters";
+// point rather than reaching into "@/lib/classFilterCore" directly.
+export type { ClassFilters } from "@/lib/classFilterCore";
 export {
   emptyClassFilters,
   serializeClassFilters,
   deserializeClassFilters,
   applyClassFilters,
-} from "@/components/ClassificationFilters";
+} from "@/lib/classFilterCore";
 
 // ─── Extra utilities used by optimizer pages ────────────────────────────────
 

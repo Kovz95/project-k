@@ -11,7 +11,7 @@
  *
  * Pure + worker-safe (no React / DOM).
  */
-import { detectTrendlines, TrendlinesPanel, type TrendlineResult, type TrendlineConfig } from "@/components/Trendlines";
+import { detectTrendlines, TrendlinesPanel, type TrendlineResult, type TrendlineConfig } from "@/lib/trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG, type SRLevel } from "@/lib/srLevels";
 import { detectChartPatterns, type DetectedPattern } from "@/lib/detectChartPatterns";
 

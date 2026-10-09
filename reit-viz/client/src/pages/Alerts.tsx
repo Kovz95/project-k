@@ -43,6 +43,7 @@ const SCREEN_LABEL: Record<string, string> = {
   "ratings": "Ratings",
   "pd-screener": "P/D Screener",
   "setups-screener": "Setups Screener",
+  "universal-screener": "Universal Screener",
 };
 const dayOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 

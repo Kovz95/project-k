@@ -13,7 +13,7 @@
 
 import { createSweepPool } from "@/lib/sweepPool";
 import { createYielder } from "@/lib/yieldMain";
-import { buildBacktestResult, type HorizonRow } from "@/components/EvaluatorPanel";
+import { buildBacktestResult, type HorizonRow } from "@/lib/backtestResult";
 import { evaluateForwardStats, type MtfHorizon } from "@/lib/mtfEngine";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";

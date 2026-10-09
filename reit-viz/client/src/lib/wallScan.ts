@@ -8,7 +8,7 @@
 // breakouts screener (lib/keyTechnicals), fed the tile's plotted series with
 // high = low = close, so a hit here is what you see on the tile.
 import { detectChartPatterns, type PatternBar } from "@/lib/detectChartPatterns";
-import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/components/Trendlines";
+import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, patternBreakouts, patternBounds, lastCross, trendlineValueAt } from "@/lib/keyTechnicals";
 
