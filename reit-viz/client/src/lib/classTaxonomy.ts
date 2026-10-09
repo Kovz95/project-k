@@ -42,6 +42,9 @@ type ClassRow = Partial<Record<ClassKey, string>> & { classSource?: string };
 
 export function computeClassTaxonomy(tickers: ClassRow[] | null | undefined): ClassTaxonomy {
   const rows = tickers ?? [];
+  // Before any ticker list has loaded, assume the Bloomberg BICS layout (the
+  // app's data source) so controls don't flash the six FactSet levels.
+  if (rows.length === 0) return computeClassTaxonomy([{ classSource: "bloomberg-bics" }]);
   const same = (a: ClassKey, b: ClassKey) => rows.length > 0 && rows.every((t) => (t[a] ?? "") === (t[b] ?? ""));
   const hidden = new Set<ClassKey>();
   if (same("economy", "sector")) hidden.add("economy");
