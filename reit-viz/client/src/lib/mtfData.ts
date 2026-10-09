@@ -322,7 +322,9 @@ function assembleBundle(label: string, daily0: DailySeriesInput, hourlyBars: Int
     }
   }
 
-  if (import.meta.env.DEV) {
+  // `?.`: the nightly alert worker runs this file under Node, where Vite's
+  // import.meta.env does not exist.
+  if (import.meta.env?.DEV) {
     // Invariants: maps are non-decreasing; hourly→daily changes only when the
     // bar's UTC date changes (state can flip only at day boundaries).
     for (let h = 1; h < hourlyDates.length; h++) {

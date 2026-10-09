@@ -51,6 +51,7 @@ import {
 } from "@/lib/mtfEngine";
 import { Play, Loader2, Layers, LineChart, ChevronDown, ChevronRight, Flame } from "lucide-react";
 import { PagePresets } from "@/components/PagePresets";
+import { AlertMeButton } from "@/components/AlertMeButton";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
@@ -693,6 +694,22 @@ export default function MTFSetups() {
           >
             {scanning ? <><Loader2 className="w-3 h-3 animate-spin" /> Cancel</> : <><Play className="w-3 h-3" /> Run scan</>}
           </button>
+          <AlertMeButton
+            screenId="mtf-setups"
+            route="/mtf-setups"
+            presetKey="reit-viz:mtf-setups:presets"
+            defaultName={`MTF Setups · ${SCOPE_LABEL[scope]}${scanTargets.length === 1 ? ` · ${scanTargets[0].kind === "ticker" ? scanTargets[0].ticker : `${scanTargets[0].a}/${scanTargets[0].b}`}` : ""}`}
+            getSpec={() => {
+              if (scanTargets.length === 0) return { error: "Nothing in scope to scan." };
+              return {
+                spec: { targets: scanTargets, settings },
+                summary: `Every night: re-run the MTF scan on ${scanTargets.length} symbol${scanTargets.length === 1 ? "" : "s"} and report names where qualified setups (hit rate ≥ ${Math.round(settings.hitRateThreshold * 100)}%) fire on the latest bar.`,
+              };
+            }}
+            getConfig={serialize}
+            testIdPrefix="mtf-alert"
+          />
+
           {bundleLoading && <span className="text-[10px] text-muted-foreground">Loading {ambientLabel} data…</span>}
           {bundleErr && <span className="text-[11px] text-destructive">{bundleErr}</span>}
           {bundle && !bundle.hourly && (

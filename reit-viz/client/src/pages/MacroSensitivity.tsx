@@ -19,6 +19,8 @@ import { PagePresets } from "@/components/PagePresets";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { createSweepPool } from "@/lib/sweepPool";
+import { LOOKBACKS, loadMacroSensInputs, loadMacroSensStock, type MacroSensRunMeta } from "@/lib/macroSensEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
 import {
   FREQ_ORDER,
   computeMacroSensitivity,
@@ -48,17 +50,6 @@ interface Row extends SensRow {
   group: string;
 }
 
-interface RunMeta {
-  factorLabel: string;
-  factorKind: FactorKind;
-  freq: SensFreq;
-  market: string | null;
-  lag: number;
-  lookback: string;
-  rollWindow: number;
-  regimeWindow: number;
-  factorSpec: string;
-}
 
 interface SkippedEntry { ticker: string; reason: string }
 
@@ -74,27 +65,7 @@ const FREQS: Array<{ key: SensFreq; label: string; short: string }> = [
 const NATIVE_FREQ: Record<string, SensFreq> = { D: "daily", W: "weekly", M: "monthly", Q: "quarterly" };
 const ROLL_DEFAULT: Record<SensFreq, number> = { daily: 252, weekly: 52, monthly: 36, quarterly: 12 };
 const REGIME_DEFAULT: Record<SensFreq, number> = { daily: 126, weekly: 26, monthly: 6, quarterly: 2 };
-const MIN_OBS: Record<SensFreq, number> = { daily: 120, weekly: 52, monthly: 24, quarterly: 12 };
-const PER_YEAR: Record<SensFreq, number> = { daily: 252, weekly: 52, monthly: 12, quarterly: 4 };
-const MIN_OBS_FLOOR = 8;
 
-/** Minimum regression periods: the per-frequency default, relaxed for short
- *  lookbacks (≈70% of the periods the lookback can hold) so 1Y weekly/monthly
- *  runs don't skip every name. null = the lookback can't hold enough periods. */
-function minObsFor(freq: SensFreq, lookbackKey: string): number | null {
-  const years = LOOKBACKS.find((l) => l.key === lookbackKey)?.years ?? null;
-  if (years == null) return MIN_OBS[freq];
-  const expected = years * PER_YEAR[freq];
-  if (expected < MIN_OBS_FLOOR + 2) return null;
-  return Math.max(MIN_OBS_FLOOR, Math.min(MIN_OBS[freq], Math.floor(expected * 0.7)));
-}
-const LOOKBACKS: Array<{ key: string; label: string; years: number | null }> = [
-  { key: "1y", label: "1Y", years: 1 },
-  { key: "3y", label: "3Y", years: 3 },
-  { key: "5y", label: "5Y", years: 5 },
-  { key: "10y", label: "10Y", years: 10 },
-  { key: "all", label: "All", years: null },
-];
 const QUICK_FACTORS: Array<{ id: string; label: string }> = [
   { id: "DGS10", label: "10Y" },
   { id: "DGS2", label: "2Y" },
@@ -116,20 +87,7 @@ const betaCls = (v: number | null, t?: number | null) => {
   return `${v >= 0 ? "text-emerald-400" : "text-rose-400"}${strong ? " font-bold" : ""}`;
 };
 
-/** Factor transform for a catalog series: rate-like units difference (in bp), the rest log-change. */
-function factorTransform(unit: string | undefined): { kind: FactorKind; toBp: number } {
-  if (unit === "%") return { kind: "diff", toBp: 100 };
-  if (unit === "bps") return { kind: "diff", toBp: 1 };
-  return { kind: "pct", toBp: 1 };
-}
 
-function lookbackStart(key: string): string {
-  const lb = LOOKBACKS.find((l) => l.key === key);
-  if (!lb || lb.years == null) return "";
-  const d = new Date();
-  d.setUTCFullYear(d.getUTCFullYear() - lb.years);
-  return d.toISOString().slice(0, 10);
-}
 
 function Spark({ values, now }: { values: number[]; now: number | null }) {
   if (values.length < 2) return <span className="text-muted-foreground">—</span>;
@@ -237,7 +195,7 @@ export default function MacroSensitivity() {
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [results, setResults] = useState<Row[]>([]);
   const [skipped, setSkipped] = useState<SkippedEntry[]>([]);
-  const [runMeta, setRunMeta] = useState<RunMeta | null>(null);
+  const [runMeta, setRunMeta] = useState<MacroSensRunMeta | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const cancelRef = useRef(false);
 
@@ -322,85 +280,17 @@ export default function MacroSensitivity() {
     if (targets.length === 0) return;
     cancelRef.current = false;
     setRunError(null);
-    const minObs = minObsFor(effFreq, lookback);
-    if (minObs == null) {
-      setRunError(`A ${LOOKBACKS.find((l) => l.key === lookback)?.label} lookback holds too few ${effFreq} periods for a regression. Choose a longer lookback.`);
-      return;
-    }
-    if (factorSource === "ticker" && marketSym && factorTicker.trim().toUpperCase() === marketSym) {
-      setRunError(`The factor (${marketSym}) is also the market control, so the controlled β is undefined. Pick a different control or None.`);
-      return;
-    }
     setRunning(true);
     setResults([]);
     setSkipped([]);
     setProgress({ current: 0, total: targets.length });
-
-    // Factor series (loaded once)
-    let factorDates: string[] = [];
-    let factorValues: number[] = [];
-    let factorLabel = "";
-    let kind: FactorKind = "pct";
-    let toBp = 1;
-    let factorSpec = "";
-    try {
-      if (factorSource === "macro") {
-        const res = await fetchMacroSeries([macroId]);
-        const entry = res[macroId];
-        const pts = (entry?.data ?? []).filter((d) => d && d.time && Number.isFinite(d.value));
-        factorDates = pts.map((d) => String(d.time).slice(0, 10));
-        factorValues = pts.map((d) => d.value);
-        const meta = entry?.meta ?? factorMeta;
-        factorLabel = `${meta?.label ?? macroId} (${macroId})`;
-        ({ kind, toBp } = factorTransform(meta?.unit));
-        factorSpec = `MACRO:${macroId}`;
-      } else {
-        const sym = factorTicker.trim().toUpperCase();
-        const o = await fetchTickerOHLCV(sym);
-        factorDates = o.dates;
-        factorValues = o.adjCloses;
-        factorLabel = sym;
-        kind = "pct";
-        factorSpec = `${sym}:close`;
-      }
-    } catch (e: any) {
-      factorDates = [];
-      setRunError(`Factor load failed: ${e?.message ?? e}`);
-    }
-    if (factorDates.length < 30) {
-      setRunError((prev) => prev ?? "Factor series has no usable data.");
+    const inputs = await loadMacroSensInputs({ factorSource, macroId, factorTicker, factorMeta, effFreq, marketSym, lag, lookback, effRoll, effRegime });
+    if ("error" in inputs) {
+      setRunError(inputs.error);
       setRunning(false);
       return;
     }
-    const factor = samplePeriods(factorDates, factorValues, effFreq);
-
-    let market: PeriodSeries | null = null;
-    if (marketSym) {
-      try {
-        const o = await fetchTickerOHLCV(marketSym);
-        if (o.dates.length > 30) market = samplePeriods(o.dates, o.adjCloses, effFreq);
-      } catch { /* handled below */ }
-      if (!market) {
-        setRunError(`Market control ${marketSym} has no price data.`);
-        setRunning(false);
-        return;
-      }
-    }
-
-    const cfg: SensConfig = {
-      factorKind: kind,
-      factorToBp: toBp,
-      lag,
-      startDate: lookbackStart(lookback),
-      rollWindow: effRoll,
-      regimeWindow: effRegime,
-      minObs,
-      sparkPoints: 60,
-    };
-    const meta: RunMeta = {
-      factorLabel, factorKind: kind, freq: effFreq, market: marketSym, lag,
-      lookback, rollWindow: effRoll, regimeWindow: effRegime, factorSpec,
-    };
+    const { factor, market, cfg, meta } = inputs;
 
     const rows: Row[] = [];
     const skip: SkippedEntry[] = [];
@@ -411,9 +301,8 @@ export default function MacroSensitivity() {
     const queue = [...targets];
     const runItem = async (ticker: string) => {
       try {
-        const o = await fetchTickerOHLCV(ticker);
-        if (!o || o.dates.length < 30) { skip.push({ ticker, reason: "no price data" }); return; }
-        const stock = samplePeriods(o.dates, o.adjCloses, effFreq);
+        const stock = await loadMacroSensStock(ticker, effFreq);
+        if (!stock) { skip.push({ ticker, reason: "no price data" }); return; }
         const payload = { ticker, stock, factor, market, cfg };
         const res = await pool.run<any>({ type: "run", payload }, async () => computeMacroSensitivity(payload));
         if (!res) { skip.push({ ticker, reason: "no result" }); return; }
@@ -669,6 +558,26 @@ export default function MacroSensitivity() {
               Run · {targets.length} symbols
             </button>
           )}
+          <AlertMeButton
+            screenId="macro-sensitivity"
+            route="/macro-sensitivity"
+            presetKey="reit-viz:macro-sens:presets"
+            defaultName={`Macro Sens · ${factorSource === "macro" ? macroId : factorTicker.trim().toUpperCase()} · ${effFreq}`}
+            getSpec={() => {
+              if (targets.length === 0) return { error: "Nothing in scope to screen." };
+              const factorName = factorSource === "macro" ? macroId : factorTicker.trim().toUpperCase();
+              return {
+                spec: {
+                  targets,
+                  settings: { factorSource, macroId, factorTicker, factorMeta: factorMeta ?? null, effFreq, marketSym, lag, lookback, effRoll, effRegime },
+                  factorName, hiPctile: 90, loPctile: 10,
+                },
+                summary: `Every night: re-run this regression on ${targets.length} symbols and report names whose rolling β to ${factorName}${marketSym ? ` (controlling for ${marketSym})` : ""} enters the top or bottom 10% of its own history.`,
+              };
+            }}
+            getConfig={() => { const { rows, skipped: sk, runMeta: rm, ...c } = serializeState() as any; return c; }}
+            testIdPrefix="msens-alert"
+          />
         </div>
         <div className="flex flex-wrap gap-1 items-center">
           <span className="text-[10px] text-muted-foreground mr-1">Quick factors:</span>

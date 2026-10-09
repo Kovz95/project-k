@@ -26,6 +26,8 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { PairSeriesDetailOverlay } from "@/pages/PairRatios";
 import { computeFibAnalysis, type FibConfig } from "@/lib/fibAnalysis";
+import { fibScanItem, fibDisplayRow, MIN_BARS, type FibRowLevel, type FibRow, type FibDisplayRow, type ScanTarget, type FibFreq } from "@/lib/fibScreenEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
 import ClassificationFilters, {
   appendOffUniverseManual,
   emptyClassFilters,
@@ -38,50 +40,14 @@ import ClassificationFilters, {
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 type ScanMode = "tickers" | "pairs";
-type FibFreq = "daily" | "weekly" | "monthly";
 type LevelKind = "all" | "retracement" | "extension";
 
 /** FibLevelInfo minus the touch array (rows are workspace-persisted). */
-interface FibRowLevel {
-  ratio: number;
-  kind: "retracement" | "extension";
-  price: number;
-  distancePct: number;
-  touchCount: number;
-  bounceReverseRate: number;
-  avgBounceMagnitudePct: number;
-  holdRate: number;
-  lastTouchDate: string | null;
-  compositeScore: number;
-  recentBounce: boolean;
-  recentBounceDate: string | null;
-}
 
-interface FibRow {
-  key: string;          // ticker, or "A/B" for pairs
-  ticker: string;
-  name: string;
-  pairA?: string;
-  pairB?: string;
-  freq: FibFreq;
-  currentPrice: number;
-  swingHigh: number;
-  swingLow: number;
-  swingHighDate: string;
-  swingLowDate: string;
-  swingDirection: "up" | "down";
-  levels: FibRowLevel[];
-}
 
-interface FibDisplayRow extends FibRow {
-  nearest: FibRowLevel;
-  absDist: number;
-}
 
 interface SkippedEntry { ticker: string; reason: string; }
-interface ScanTarget { key: string; ticker: string; name: string; pairA?: string; pairB?: string; }
 
-const MIN_BARS = 60;
 const FREQS: Array<{ key: FibFreq; label: string }> = [
   { key: "daily", label: "Daily" },
   { key: "weekly", label: "Weekly" },
@@ -248,93 +214,12 @@ export default function FibScreener() {
       if (cancelRef.current) break;
       const item = targets[i];
       try {
-        let dates: string[];
-        let closes: number[];
-        let highs: number[];
-        let lows: number[];
-
-        if (item.pairA && item.pairB) {
-          // Pair ratio: close-only series (highs = lows = closes), same as Levels & Trendlines.
-          const pairData = await getYahooPairsRatio(item.pairA, item.pairB, globalDates);
-          if (!pairData || pairData.prices.length < MIN_BARS) {
-            resultSkipped.push({ ticker: item.key, reason: pairData ? `only ${pairData.prices.length} bars (need ${MIN_BARS})` : "no pair data" });
-            setProgress({ current: i + 1, total: targets.length });
-            await new Promise((r) => setTimeout(r, 0));
-            continue;
-          }
-          const pairDates = pairData.indices.map((idx: number) => globalDates[idx] || "");
-          const { start: rangeStart, end: rangeEnd } = dateRange as any;
-          const rangeStartStr = rangeStart instanceof Date ? rangeStart.toISOString().slice(0, 10) : rangeStart;
-          const rangeEndStr = rangeEnd instanceof Date ? rangeEnd.toISOString().slice(0, 10) : rangeEnd;
-          const idxs: number[] = [];
-          for (let v = 0; v < pairDates.length; v++) {
-            const d = pairDates[v];
-            if (d && !(rangeStartStr && d < rangeStartStr) && !(rangeEndStr && d > rangeEndStr)) idxs.push(v);
-          }
-          if (idxs.length < MIN_BARS) {
-            resultSkipped.push({ ticker: item.key, reason: `only ${idxs.length} bars in range (need ${MIN_BARS})` });
-            setProgress({ current: i + 1, total: targets.length });
-            await new Promise((r) => setTimeout(r, 0));
-            continue;
-          }
-          dates = idxs.map((v) => pairDates[v]);
-          closes = idxs.map((v) => pairData.prices[v]);
-          highs = closes.slice();
-          lows = closes.slice();
+        const r = await fibScanItem(item, { dateRange, freq, fibCfg }, { globalDates });
+        if ("skip" in r) {
+          resultSkipped.push({ ticker: item.key, reason: r.skip });
         } else {
-          const ohlcv = await fetchTickerOHLCV(item.ticker);
-          if (!ohlcv || !ohlcv.dates.length) { resultSkipped.push({ ticker: item.key, reason: "no data" }); setProgress({ current: i + 1, total: targets.length }); continue; }
-          const sliced = sliceDateRange(ohlcv, dateRange);
-          const n = sliced.adjCloses.length;
-          if (n < MIN_BARS) { resultSkipped.push({ ticker: item.key, reason: `only ${n} bars in range (need ${MIN_BARS})` }); setProgress({ current: i + 1, total: targets.length }); continue; }
-          // Adjusted OHLC: scale highs/lows into adj space (same as Gap Fill / Levels & Trendlines).
-          closes = sliced.adjCloses;
-          highs = sliced.highs.map((h: number, idx: number) => {
-            const c = sliced.closes[idx], ac = sliced.adjCloses[idx];
-            return c && c > 0 && Number.isFinite(c) && Number.isFinite(ac) ? h * (ac / c) : h;
-          });
-          lows = sliced.lows.map((l: number, idx: number) => {
-            const c = sliced.closes[idx], ac = sliced.adjCloses[idx];
-            return c && c > 0 && Number.isFinite(c) && Number.isFinite(ac) ? l * (ac / c) : l;
-          });
-          dates = sliced.dates.slice(0, n);
+          rows.push(r.row);
         }
-
-        if (freq !== "daily") {
-          const minBucketBars = freq === "weekly" ? 30 : 24;
-          const ds = weeklyDownsample({ dates, closes, adjCloses: closes, highs, lows }, freq);
-          if (ds.closes.length < minBucketBars) {
-            resultSkipped.push({ ticker: item.key, reason: `only ${ds.closes.length} ${freq} bars (need ${minBucketBars})` });
-            setProgress({ current: i + 1, total: targets.length });
-            continue;
-          }
-          dates = ds.dates; closes = ds.closes; highs = ds.highs; lows = ds.lows;
-        }
-
-        const analysis = computeFibAnalysis({ closes, highs, lows, dates }, fibCfg);
-        if (!analysis) { resultSkipped.push({ ticker: item.key, reason: "flat range / bad data" }); setProgress({ current: i + 1, total: targets.length }); continue; }
-
-        rows.push({
-          key: item.key,
-          ticker: item.ticker,
-          name: item.name,
-          pairA: item.pairA,
-          pairB: item.pairB,
-          freq,
-          currentPrice: analysis.currentPrice,
-          swingHigh: analysis.swing.swingHigh,
-          swingLow: analysis.swing.swingLow,
-          swingHighDate: analysis.swing.highDate,
-          swingLowDate: analysis.swing.lowDate,
-          swingDirection: analysis.swing.direction,
-          levels: analysis.levels.map((l) => ({
-            ratio: l.ratio, kind: l.kind, price: l.price, distancePct: l.distancePct,
-            touchCount: l.touchCount, bounceReverseRate: l.bounceReverseRate,
-            avgBounceMagnitudePct: l.avgBounceMagnitudePct, holdRate: l.holdRate,
-            lastTouchDate: l.lastTouchDate, compositeScore: l.compositeScore,
-            recentBounce: !!l.recentBounce, recentBounceDate: l.recentBounce?.date ?? null,
-          })),
-        });
       } catch (err: any) {
         resultSkipped.push({ ticker: item.key, reason: err?.message || "error" });
       }
@@ -351,15 +236,8 @@ export default function FibScreener() {
   const displayRows = useMemo<FibDisplayRow[]>(() => {
     const out: FibDisplayRow[] = [];
     for (const row of results) {
-      const pool = levelKind === "all" ? row.levels : row.levels.filter((l) => l.kind === levelKind);
-      if (pool.length === 0) continue;
-      let nearest = pool[0];
-      for (const l of pool) if (Math.abs(l.distancePct) < Math.abs(nearest.distancePct)) nearest = l;
-      const absDist = Math.abs(nearest.distancePct);
-      if (absDist > maxAbsDistPct) continue;
-      if (nearest.touchCount < minTouchesFilter) continue;
-      if (onlyRecentBounces && !nearest.recentBounce) continue;
-      out.push({ ...row, nearest, absDist });
+      const d = fibDisplayRow(row, { levelKind, maxAbsDistPct, minTouchesFilter, onlyRecentBounces });
+      if (d) out.push(d);
     }
     return out;
   }, [results, levelKind, maxAbsDistPct, minTouchesFilter, onlyRecentBounces]);
@@ -672,6 +550,25 @@ export default function FibScreener() {
               {runLabel}
             </button>
           )}
+          <AlertMeButton
+            screenId="fib-levels"
+            route="/fib-analysis"
+            presetKey="reit-viz:fib:presets"
+            defaultName={`Fib · ${mode === "pairs" ? "pairs" : "names"} · ${freq} · within ${maxAbsDistPct}%`}
+            getSpec={() => {
+              if (targets.length === 0) return { error: "Nothing in scope to screen." };
+              return {
+                spec: {
+                  targets, datePreset, freq,
+                  fibCfg: { lookbackBars, tolerancePct: tolPct / 100, bounceThresholdPct: bounceThreshPct / 100, bounceLookahead, holdBars, recentBounceBars },
+                  filters: { levelKind, maxAbsDistPct, minTouchesFilter, onlyRecentBounces },
+                },
+                summary: `Every night: scan ${targets.length} ${mode === "pairs" ? "pairs" : "names"} and report each one that newly comes within ${maxAbsDistPct}% of a ${levelKind === "all" ? "fib" : levelKind} level${minTouchesFilter > 0 ? ` with ≥${minTouchesFilter} touches` : ""}${onlyRecentBounces ? " that just bounced" : ""}.`,
+              };
+            }}
+            getConfig={() => { const { rows, skipped: sk, ...cfg } = serializeState() as any; return cfg; }}
+            testIdPrefix="fib-alert"
+          />
         </div>
 
         {/* Progress */}

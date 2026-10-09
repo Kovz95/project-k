@@ -42,6 +42,7 @@ import {
   type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult,
 } from "@/lib/pairRank";
 import { PairLevelValidation } from "@/components/pairRank/PairLevelValidation";
+import { AlertMeButton } from "@/components/AlertMeButton";
 import { PairRankTriangle, type TrianglePair } from "@/components/pairRank/PairRankTriangle";
 import { PairRankMatrix } from "@/components/pairRank/PairRankMatrix";
 import { Button } from "@/components/ui/button";
@@ -688,6 +689,25 @@ export default function PairRank() {
         )}
         <div className="ml-auto flex items-center gap-1">
           <Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={exportCsv} disabled={!result} data-testid="prk-export"><Download className="w-3 h-3" />CSV</Button>
+          <AlertMeButton
+            screenId="pair-rank"
+            route="/pair-rank"
+            presetKey="reit-viz:pair-rank:presets"
+            defaultName={`Pair Rank · ${presetLabel} · ${legs.length} names`}
+            getSpec={() => {
+              if (legs.length < 3) return { error: "Need at least 3 legs in scope." };
+              const edge = Math.min(5, Math.floor(legs.length / 3));
+              return {
+                spec: {
+                  legs, specs: activeSpecs, presetLabel, edge,
+                  cfg: { aggregation: cfg.aggregation, tau: cfg.tau, confMin: cfg.confMin, freq: cfg.freq, basis: cfg.basis, minBars: cfg.minBars },
+                },
+                summary: `Every night: re-rank these ${legs.length} names with ${presetLabel} and report names that enter the top ${edge} or bottom ${edge}.`,
+              };
+            }}
+            getConfig={() => ({ cfg, legEdits, colFilters: cf.filters, callsColFilters: cfCalls.filters })}
+            testIdPrefix="prk-alert"
+          />
           <PagePresets
             storageKey="reit-viz:pair-rank:presets"
             label="Presets"

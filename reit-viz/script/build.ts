@@ -70,6 +70,8 @@ async function buildAll() {
     outfile: "dist/alertsWorker.mjs",
     define: {
       "process.env.NODE_ENV": '"production"',
+      // Client libs may read Vite's import.meta.env; under Node it is undefined.
+      "import.meta.env": '{"DEV":false,"PROD":true,"MODE":"production"}',
     },
     banner: { js: "import { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);" },
     minify: true,

@@ -41,29 +41,12 @@ import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { getBasketOhlc } from "@/lib/basketOhlc";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { seasonalWindowPool, checkWindowRelevance, type SeasonalWindow, type SeasonalPatternRow } from "@/lib/seasonalWindows";
+import { AlertMeButton } from "@/components/AlertMeButton";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-interface SeasonalWindow {
-  startMMDD: string;
-  endMMDD: string;
-  startLabel: string;
-  endLabel: string;
-  avgReturn: number;
-  winRate: number;
-  years: number;
-  tStat: number;
-  calendarDays?: number;
-  medianReturn?: number;
-}
 
-interface SeasonalPatternRow {
-  ticker: string;
-  name: string;
-  yearsOfData: number;
-  bullish: SeasonalWindow[];
-  bearish: SeasonalWindow[];
-}
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -290,64 +273,12 @@ function basketSeasonalRow(basket: Basket, bars: BasketBar[], minDays: number, m
   return row;
 }
 
-// ─── Parse MM/DD from string ──────────────────────────────────────────────────
-
-function parseMMDD(mmdd: string, ref: Date): Date {
-  const [month, day] = mmdd.split("-").map(Number);
-  const year = ref.getFullYear();
-  return new Date(year, month - 1, day);
-}
-
-function daysDiff(a: Date, b: Date): number {
-  return Math.round((b.getTime() - a.getTime()) / 86400000);
-}
-
-interface WindowCheckResult {
-  daysUntilStart: number;
-  daysUntilEnd: number;
-  isActive: boolean;
-}
-
-function checkWindowRelevance(
-  window: SeasonalWindow,
-  today: Date,
-  lookaheadDays: number
-): WindowCheckResult | null {
-  const year = today.getFullYear();
-  let start = parseMMDD(window.startMMDD, today);
-  let end = parseMMDD(window.endMMDD, today);
-
-  if (end <= start) {
-    // Wraps year boundary
-    const nextYearEnd = new Date(year + 1, end.getMonth(), end.getDate());
-    const daysUntilEndNextYear = daysDiff(today, nextYearEnd);
-    const daysUntilStart = daysDiff(today, start);
-    const prevYearStart = new Date(year - 1, start.getMonth(), start.getDate());
-    const daysUntilStartPrev = daysDiff(today, prevYearStart);
-    const daysUntilEndCurr = daysDiff(today, end);
-
-    if (daysUntilEndCurr >= -7 && daysUntilStartPrev <= lookaheadDays) {
-      const isActive = daysUntilStartPrev <= 0 && daysUntilEndCurr >= 0;
-      if (daysUntilEndCurr < -7 || (!isActive && daysUntilStartPrev > lookaheadDays)) return null;
-      return { daysUntilStart: daysUntilStartPrev, daysUntilEnd: daysUntilEndCurr, isActive };
-    }
-    const isActiveCurr = daysUntilStart <= 0 && daysUntilEndNextYear >= 0;
-    if (daysUntilEndNextYear < -7 || (!isActiveCurr && daysUntilStart > lookaheadDays)) return null;
-    return { daysUntilStart, daysUntilEnd: daysUntilEndNextYear, isActive: isActiveCurr };
-  }
-
-  const daysUntilStart = daysDiff(today, start);
-  const daysUntilEnd = daysDiff(today, end);
-  const isActive = daysUntilStart <= 0 && daysUntilEnd >= 0;
-  if (daysUntilEnd < -7 || (!isActive && daysUntilStart > lookaheadDays)) return null;
-  return { daysUntilStart, daysUntilEnd, isActive };
-}
 
 // ─── Upcoming Windows Panel ───────────────────────────────────────────────────
 
 type UpcomingSortKey = "starts" | "avg" | "median" | "win" | "n" | "t" | "ticker" | "status" | "name" | "dir" | "window";
 
-function UpcomingWindowsPanel({ data }: { data: SeasonalPatternRow[] }) {
+function UpcomingWindowsPanel({ data, minDays, maxDays }: { data: SeasonalPatternRow[]; minDays: number; maxDays: number }) {
   const [lookaheadDays, setLookaheadDays] = useState(30);
   const [collapsed, setCollapsed] = useState(false);
   const [tall, setTall] = useState(false);
@@ -398,18 +329,7 @@ function UpcomingWindowsPanel({ data }: { data: SeasonalPatternRow[] }) {
 
   // Pre-column-filter pool (lookahead + direction + search applied).
   const baseWindows = useMemo(() => {
-    const results: any[] = [];
-    for (const row of data) {
-      for (const w of row.bullish) {
-        const check = checkWindowRelevance(w, today, lookaheadDays);
-        if (check) results.push({ ticker: row.ticker, name: row.name, window: w, direction: "bullish", ...check });
-      }
-      for (const w of row.bearish) {
-        const check = checkWindowRelevance(w, today, lookaheadDays);
-        if (check) results.push({ ticker: row.ticker, name: row.name, window: w, direction: "bearish", ...check });
-      }
-    }
-    let filtered = dirFilter !== "all" ? results.filter((r) => r.direction === dirFilter) : results;
+    let filtered: any[] = seasonalWindowPool(data, today, lookaheadDays, dirFilter);
     const q = search.trim().toLowerCase();
     if (q) {
       filtered = filtered.filter(
@@ -495,7 +415,23 @@ function UpcomingWindowsPanel({ data }: { data: SeasonalPatternRow[] }) {
         {baseWindows.length === 0 && (
           <span className="text-[10px] text-muted-foreground">None in range</span>
         )}
-        <div className="ml-auto flex items-center gap-1">
+        <span className="ml-auto" onClick={(e) => e.stopPropagation()}>
+          <AlertMeButton
+            screenId="seasonal-upcoming"
+            route="/performance"
+            defaultName={`Seasonality · ${dirFilter === "all" ? "windows" : `${dirFilter} windows`} · next ${lookaheadDays}d`}
+            getSpec={() => {
+              const tickers = [...new Set(data.map((r) => r.ticker))];
+              if (tickers.length === 0) return { error: "No seasonal pattern rows in scope." };
+              return {
+                spec: { tickers, minYears: 5, minDays, maxDays, lookaheadDays, dirFilter },
+                summary: `Every night: check ${tickers.length} names and report ${dirFilter === "all" ? "" : `${dirFilter} `}seasonal windows that go live or start within ${lookaheadDays} days.`,
+              };
+            }}
+            testIdPrefix="seasonal-alert"
+          />
+        </span>
+        <div className="flex items-center gap-1">
           <span className="text-[10px] text-muted-foreground">{collapsed ? "Show" : "Hide"}</span>
           <span className="w-3.5 h-3.5 text-muted-foreground">{collapsed ? "▼" : "▲"}</span>
         </div>
@@ -1606,7 +1542,7 @@ export default function PerfFamily() {
         ) : viewMode === "seasonal-patterns" ? (
           <>
             {/* Page-level filters only — the panel has its own column filters. */}
-            <UpcomingWindowsPanel data={baseRows as SeasonalPatternRow[]} />
+            <UpcomingWindowsPanel data={baseRows as SeasonalPatternRow[]} minDays={seasonalMinDays} maxDays={seasonalMaxDays} />
             <ColumnFilterBar cf={cfSeasonal} shown={displayRows.length} total={baseRows.length} className="px-3 py-1 border-b border-border bg-card/30" />
             <table className="w-full text-xs" data-testid="seasonal-patterns-table">
               <thead className="sticky top-0 bg-card border-b border-border z-10">

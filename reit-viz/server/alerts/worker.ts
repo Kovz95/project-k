@@ -40,7 +40,9 @@ function installBrowserStandIns(base: string): void {
   };
   g.self = g.window;
   const realFetch = globalThis.fetch;
-  g.fetch = (u: any, init?: any) => realFetch(typeof u === "string" && u.startsWith("/") ? base + u : u, init);
+  // Resolve like a browser on the site root: "/api/x" AND bare "data/macro/x.json"
+  // (lib/macroStatic fetches without a leading slash).
+  g.fetch = (u: any, init?: any) => realFetch(typeof u === "string" && !/^[a-z][a-z0-9+.-]*:/i.test(u) ? new URL(u, `${base}/`).href : u, init);
 }
 
 async function main(): Promise<void> {

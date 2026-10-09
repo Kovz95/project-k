@@ -29,6 +29,12 @@ const SCREEN_LABEL: Record<string, string> = {
   "combo-signal": "Combo",
   "zscore-signal": "Z-Score",
   "dual-ma-signal": "Dual MA",
+  "macro-sensitivity": "Macro Sensitivity",
+  "fib-levels": "Fibonacci",
+  "pair-rank": "Pair Rank",
+  "corr-dislocation": "Correlation dislocations",
+  "seasonal-upcoming": "Seasonality windows",
+  "mtf-setups": "MTF Setups",
 };
 const dayOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 

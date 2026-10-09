@@ -31,6 +31,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { useUniverseSignature } from "@/lib/universeSignature";
 import { runDriverScan, driverScanToCsv, SCAN_WINDOWS } from "@/lib/driverScan";
 import { runDislocationScan, dislocationScanToCsv } from "@/lib/correlationDislocationScan";
+import { AlertMeButton } from "@/components/AlertMeButton";
 import type { DislocationScanResult, DislocationRow, IdioRow, ScanTF, ScanMode } from "@/lib/correlationDislocationScan";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 import GridLayoutPicker, { parseGrid } from "@/components/GridLayoutPicker";
@@ -1496,6 +1497,28 @@ function DislocationScanPanel({
             disabled={!scanning && scopeTickers.length < 2} data-testid="run-disloc-scan">
             {scanning ? (<><X className="w-3 h-3" /> Cancel</>) : (<><Play className="w-3 h-3" /> Scan Dislocations</>)}
           </Button>
+          <AlertMeButton
+            screenId="corr-dislocation"
+            route="/correlation"
+            defaultName={`Dislocations · ${mode} · ${scope === "basket" ? "basket" : "universe"} (${scopeTickers.length})`}
+            getSpec={() => {
+              if (scopeTickers.length < 2) return { error: "Need at least 2 tickers in scope." };
+              return {
+                spec: {
+                  tickers: scopeTickers,
+                  tickerMeta: scopeMeta.map((m: any) => ({ ticker: m.ticker, subindustry: m.subindustry })),
+                  window: Math.max(20, Math.min(500, parseInt(window_) || 60)),
+                  zThreshold: Math.max(0.5, parseFloat(zTh) || 1.5),
+                  anchorThreshold: Math.max(0.1, parseFloat(anchorTh) || 0.75),
+                  minBaselineCorr: Math.max(0, Math.min(0.9, parseFloat(minBase) || 0.3)),
+                  mode, top: 50,
+                },
+                summary: `Every night: run the ${mode} dislocation scan on ${scopeTickers.length} tickers and report ${mode === "idio" ? "names" : "pairs"} that newly enter the top 50.`,
+              };
+            }}
+            testIdPrefix="disloc-alert"
+          />
+
           {result && (
             <Button variant="outline" size="sm" className="h-7 text-[11px] gap-1.5" onClick={exportCSV}>
               <Download className="w-3 h-3" /> Export CSV
@@ -1683,7 +1706,7 @@ function DislocationScanPanel({
                 </thead>
                 <tbody>
                   {display.map((r, i) => (
-                    <tr key={`${r.a}-${r.b}`} className="border-b border-border/20 hover:bg-accent/20 transition-colors" data-testid={`disloc-row-${i}`}>
+                    <tr key={`${r.a}-${r.b}`} className="border-b border-border/20 hover:bg-accent/20 transition-colors" data-testid={`disloc-row-${i}`} data-pair={`${r.a}/${r.b}`}>
                       <td className="px-2 py-1 text-muted-foreground/60">{r.rank}</td>
                       <td className="px-2 py-1 font-bold whitespace-nowrap">
                         {r.a} {legChips(r.a)}{" "}

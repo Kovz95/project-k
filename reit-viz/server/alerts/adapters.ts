@@ -554,7 +554,188 @@ const dualMaSignal: Adapter = async (spec) => {
   return hits;
 };
 
+// ── Macro Sensitivity (/macro-sensitivity) — lib/macroSensEngine: the page's
+// factor + market-control inputs and per-ticker regression. A name fires when
+// its rolling β (the headline model: controlled when a market control is set)
+// sits in the top/bottom band of its own history; key = name + band, so it
+// stays quiet while the name stays there.
+const macroSensitivity: Adapter = async (spec) => {
+  const eng = await import("@/lib/macroSensEngine");
+  const inp = await eng.loadMacroSensInputs(spec.settings);
+  if ("error" in inp) throw new Error(inp.error);
+  const hits: AlertHit[] = [];
+  for (const t of spec.targets as string[]) {
+    let r: any = null;
+    try { r = await eng.macroSensRow(t, inp); } catch { /* as the page: skipped */ }
+    if (!r || "skip" in r || r.rollPctile == null) continue;
+    const band = r.rollPctile >= spec.hiPctile ? "hi" : r.rollPctile <= spec.loPctile ? "lo" : null;
+    if (!band) continue;
+    hits.push({
+      key: `${t}|${band}`,
+      subject: t,
+      label: `${arrow(band === "hi" ? "up" : "down")} rolling β to ${spec.factorName} at ${band === "hi" ? "a high" : "a low"} (${fmt(r.rollPctile, 0)}th pctile)`,
+      direction: band === "hi" ? 1 : -1,
+      date: r.end,
+      detail: `rolling β ${fmt(r.rollNow)} (range ${fmt(r.rollMin)} … ${fmt(r.rollMax)}, median ${fmt(r.rollMed)})${inp.meta.market ? ` · ctrl ${inp.meta.market}` : ""}`,
+    });
+  }
+  return hits;
+};
+
+// ── Fibonacci (/fib-analysis) — lib/fibScreenEngine: the page's per-name scan
+// and its table filter (nearest level of the chosen kind within the distance,
+// touches, recent-bounce). Key = name + level, so a name posts when it newly
+// comes near a level.
+const fibLevels: Adapter = async (spec) => {
+  const [eng, dp, gd] = await Promise.all([import("@/lib/fibScreenEngine"), import("@/lib/datePresets"), import("@/lib/fetchGlobalDates")]);
+  const dateRange = dp.getDateRangeFromPreset(spec.datePreset);
+  const pairs = (spec.targets as any[]).some((t) => t.pairA && t.pairB);
+  const globalDates: string[] = pairs ? await gd.fetchGlobalDates().catch(() => []) : [];
+  const hits: AlertHit[] = [];
+  for (const item of spec.targets as any[]) {
+    let r: any;
+    try { r = await eng.fibScanItem(item, { dateRange, freq: spec.freq, fibCfg: spec.fibCfg }, { globalDates }); } catch { continue; }
+    if ("skip" in r) continue;
+    const d = eng.fibDisplayRow(r.row, spec.filters);
+    if (!d) continue;
+    const l = d.nearest;
+    const pct = `${(l.ratio * 100).toFixed(1)}%`;
+    hits.push({
+      key: `${item.key}|${l.kind}|${l.ratio}`,
+      subject: item.key,
+      label: `${l.distancePct >= 0 ? "above" : "below"} ${pct} ${l.kind} (${fmt(Math.abs(l.distancePct))}% away)`,
+      direction: l.distancePct >= 0 ? 1 : -1,
+      date: l.recentBounceDate ?? l.lastTouchDate ?? undefined,
+      detail: `level ${fmt(l.price)} · ${l.touchCount} touch${l.touchCount === 1 ? "" : "es"}${l.recentBounce ? ` · bounced ${l.recentBounceDate}` : ""} · swing ${d.swingDirection} ${fmt(d.swingLow)}–${fmt(d.swingHigh)}`,
+    });
+  }
+  return hits;
+};
+
+// ── Pair Rank (/pair-rank) — lib/pairRankAlert: the page's run (closes → panel
+// → pairwise verdicts → saved overrides → aggregate → order). A name fires
+// when it sits in the top / bottom `edge` of the ranking; key = name + end.
+const pairRank: Adapter = async (spec) => {
+  const eng = await import("@/lib/pairRankAlert");
+  const { order, scores, lastDate } = await eng.runPairRankOrder(spec.legs, spec.cfg, spec.specs);
+  const n = order.length, edge = spec.edge as number;
+  const hits: AlertHit[] = [];
+  order.forEach((t, i) => {
+    const end = i < edge ? "top" : i >= n - edge ? "bottom" : null;
+    if (!end) return;
+    hits.push({
+      key: `${t}|${end}`,
+      subject: t,
+      label: `${arrow(end === "top" ? "up" : "down")} #${i + 1} of ${n} (${end} ${edge}) · ${spec.presetLabel}`,
+      direction: end === "top" ? 1 : -1,
+      date: lastDate || undefined,
+      detail: `score ${fmt(scores[i])}`,
+    });
+  });
+  return hits;
+};
+
+// ── Correlation dislocations (/correlation, Disloc tab) — the page calls
+// lib/correlationDislocationScan.runDislocationScan directly; so does this.
+// Pair rows key a|b|kind; idio rows (mode "idio") key name|side. Only the
+// top `top` by rank (the page's default "top 50" view) — a universe crossTF
+// scan returns hundreds of dislocations.
+const corrDislocation: Adapter = async (spec) => {
+  const eng = await import("@/lib/correlationDislocationScan");
+  const { top = 50, ...opts } = spec;
+  const res = await eng.runDislocationScan(opts as any);
+  res.rows = [...res.rows].sort((x, y) => x.rank - y.rank).slice(0, top);
+  res.idioRows = [...(res.idioRows ?? [])].sort((x, y) => x.rank - y.rank).slice(0, top);
+  const hits: AlertHit[] = [];
+  if (spec.mode === "idio") {
+    for (const r of res.idioRows ?? []) {
+      const long = r.side.startsWith("LONG");
+      hits.push({
+        key: `${r.ticker}|${r.side}`,
+        subject: r.ticker,
+        label: `${arrow(long ? "up" : "down")} ${r.side} · peer ρ ${fmt(r.histAvgCorr)} → ${fmt(r.curAvgCorr)}`,
+        direction: long ? 1 : -1,
+        detail: `${r.group} · ${r.peers} peers · z ${fmt(r.z, 1)} · rel ret ${fmt(r.relRet * 100, 1)}%`,
+      });
+    }
+  } else {
+    for (const r of res.rows) {
+      hits.push({
+        key: `${r.a}|${r.b}|${r.kind}`,
+        subject: `${r.a}/${r.b}`,
+        label: `${r.kind} (${r.worstTF} vs ${r.anchorTF}) · zGap ${fmt(r.zGap, 1)}`,
+        direction: 0,
+        detail: r.suggestion,
+      });
+    }
+  }
+  return hits;
+};
+
+// ── Seasonality "Upcoming Windows" (/performance, Seasonal Patterns view) —
+// lib/seasonalWindows: the panel's window pool over the same pattern feed.
+// Fires for windows that are live or start within the lookahead (the panel's
+// "ended in the last week" rows are left out); key = name + dir + window, so
+// each window posts once a year.
+const seasonalUpcoming: Adapter = async (spec) => {
+  const [eng, pf] = await Promise.all([import("@/lib/seasonalWindows"), import("@/lib/fetchPerfData")]);
+  const want = new Set(spec.tickers as string[]);
+  const data = (await pf.fetchSeasonalPatterns(spec.minYears, spec.minDays, spec.maxDays)).filter((r: any) => want.has(r.ticker));
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const hits: AlertHit[] = [];
+  for (const r of eng.seasonalWindowPool(data, today, spec.lookaheadDays, spec.dirFilter)) {
+    if (r.daysUntilEnd < 0) continue;
+    const w = r.window, bull = r.direction === "bullish";
+    hits.push({
+      key: `${r.ticker}|${r.direction}|${w.startMMDD}|${w.endMMDD}`,
+      subject: r.ticker,
+      label: `${arrow(bull ? "up" : "down")} ${r.direction} window ${w.startLabel} → ${w.endLabel} ${r.isActive ? "is live" : `starts in ${r.daysUntilStart}d`}`,
+      direction: bull ? 1 : -1,
+      detail: `avg ${fmt(w.avgReturn)}% · win ${fmt(w.winRate, 0)}% · ${w.years} yrs · t ${fmt(w.tStat, 1)}`,
+    });
+  }
+  return hits;
+};
+
+// ── MTF Setups (/mtf-setups) — lib/mtfScanAlert: the page's scan loop.
+// Fires for qualified setups that FIRED ON THE LATEST BAR (a single name can
+// have thousands of overlapping setups "on", so per-setup "active" hits would
+// flood the inbox). One hit per symbol + direction + day: the count, and the
+// best setup by hit rate.
+const mtfSetups: Adapter = async (spec) => {
+  const eng = await import("@/lib/mtfScanAlert");
+  const { rows, baseBars } = await eng.runMtfScanTargets(spec.targets, spec.settings);
+  const groups = new Map<string, any[]>();
+  for (const r of rows) {
+    if (r.lastFiredIdx !== (baseBars.get(r.symbol) ?? 0) - 1) continue;
+    const k = `${r.symbol}|${r.direction}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k)!.push(r);
+  }
+  const hits: AlertHit[] = [];
+  for (const [k, rs] of groups) {
+    rs.sort((x, y) => y.hitRate - x.hitRate);
+    const best = rs[0], long = best.direction === "long";
+    hits.push({
+      key: `${k}|${best.lastFiredLabel}`,
+      subject: best.symbol,
+      label: `${arrow(long ? "up" : "down")} ${rs.length} ${best.direction} setup${rs.length === 1 ? "" : "s"} switched on · best ${best.legs.map((l: any) => l.label ?? l.key).join(" + ")}`,
+      direction: long ? 1 : -1,
+      date: best.lastFiredLabel || undefined,
+      detail: `best: hit ${fmt(best.hitRate * 100, 0)}% · win ${fmt(best.winRate * 100, 0)}% · avg ${fmt(best.avgReturn)}% · ${best.occurrences} times · t ${fmt(best.tStat, 1)}`,
+    });
+  }
+  return hits;
+};
+
 export const ADAPTERS: Record<string, Adapter> = {
+  "mtf-setups": mtfSetups,
+  "seasonal-upcoming": seasonalUpcoming,
+  "corr-dislocation": corrDislocation,
+  "pair-rank": pairRank,
+  "fib-levels": fibLevels,
+  "macro-sensitivity": macroSensitivity,
   "dual-ma-signal": dualMaSignal,
   "momentum-signal": momentumSignal,
   "combo-signal": comboSignal,
