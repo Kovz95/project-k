@@ -35,52 +35,18 @@ import { S as SquareIcon } from "@/lib/square";
 import { P as PlayIcon } from "@/lib/play";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { HORIZONS, ALL_CROSS_KINDS, median, atlScanItem, atlColumns, pct100, type CrossKind, type TickerMeta, type BacktestRow } from "@/lib/autoTrendlineEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
+import { useAlertApply } from "@/lib/alerts";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
-const HORIZONS = [
-  { days: 5, label: "1W" },
-  { days: 10, label: "2W" },
-  { days: 21, label: "1M" },
-  { days: 42, label: "2M" },
-  { days: 63, label: "3M" },
-  { days: 126, label: "6M" },
-];
 
-const ALL_CROSS_KINDS = [
-  "cross_above_upper",
-  "cross_above_lower",
-  "cross_below_upper",
-  "cross_below_lower",
-] as const;
 
-type CrossKind = typeof ALL_CROSS_KINDS[number];
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-interface TickerMeta {
-  ticker: string;
-  name?: string;
-  pairA?: string;
-  pairB?: string;
-}
 
-interface BacktestRow {
-  ticker: string;
-  name: string;
-  n: number;
-  kind: CrossKind;
-  direction: "long" | "short";
-  count: number;
-  hitRate: Record<string, number>;
-  avgReturn: Record<string, number>;
-  medReturn: Record<string, number>;
-  lastSignalBarIdx: number;
-  lastSignalDate: string;
-  barsSinceLast: number;
-  pairA?: string;
-  pairB?: string;
-}
 
 interface SkippedEntry {
   ticker: string;
@@ -118,22 +84,6 @@ function formatReturn(val: number | null | undefined): string {
 
 // Column filters — hit rates / returns are 0–1 fractions shown as % → ×100.
 // The per-horizon columns show "hit · avg" and filter on the hit rate (what they sort by).
-const pct100 = (v: number | null | undefined) => (v != null && Number.isFinite(v) ? v * 100 : null);
-function atlColumns(primaryHorizon: string): FilterColumn<BacktestRow>[] {
-  return [
-    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-    { key: "name", type: "text", label: "Name", get: (r) => r.name },
-    { key: "n", type: "num", label: "n", get: (r) => r.n },
-    { key: "kind", type: "cat", label: "Cross Kind", get: (r) => CROSS_KIND_LABELS[r.kind] ?? r.kind },
-    { key: "direction", type: "cat", label: "Dir", get: (r) => (r.direction === "long" ? "L" : "S") },
-    { key: "count", type: "num", label: "N", get: (r) => r.count },
-    { key: "barsSinceLast", type: "num", label: "Bars Ago", get: (r) => r.barsSinceLast },
-    { key: "lastSignalDate", type: "date", label: "Last Date", get: (r) => r.lastSignalDate || null },
-    { key: "hitRate", type: "num", label: `Hit ${primaryHorizon} %`, get: (r) => pct100(r.hitRate[primaryHorizon]) },
-    { key: "avgReturn", type: "num", label: `Avg Ret ${primaryHorizon} %`, get: (r) => pct100(r.avgReturn[primaryHorizon]) },
-    ...HORIZONS.map((h): FilterColumn<BacktestRow> => ({ key: "horizon_" + h.label, type: "num", label: `${h.label} hit %`, get: (r) => pct100(r.hitRate[h.label]) })),
-  ];
-}
 
 function hitRateClass(val: number): string {
   return Number.isFinite(val)
@@ -157,14 +107,6 @@ function returnClass(val: number): string {
     : "text-muted-foreground";
 }
 
-function median(arr: number[]): number {
-  if (arr.length === 0) return NaN;
-  const sorted = [...arr].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2
-    ? sorted[mid]
-    : (sorted[mid - 1] + sorted[mid]) / 2;
-}
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
@@ -288,6 +230,7 @@ export default function AutoTrendlineBacktest() {
   useWorkspaceState("auto-trendline-backtest", serializeState, hydrateState);
   // Saved workspaces: same settings snapshot (run rows stay in localStorage).
   useWorkspaceTab("auto-trendline-backtest", serializeState, hydrateState);
+  useAlertApply("page:auto-trendline", hydrateState);
 
   // ── Derived ticker list ──
   const tickerList = useMemo<TickerMeta[]>(() => {
@@ -374,172 +317,9 @@ export default function AutoTrendlineBacktest() {
         batch.map(async (row) => {
           if (cancelRef.current) return;
           try {
-            let dates: string[];
-            let closes: number[];
-            let highs: number[];
-            let lows: number[];
-
-            if (isBasketTicker(row.ticker)) {
-              // Basket composite leg: weighted aggregate series. Aggregate
-              // highs/lows are used when the endpoint provides them, else the
-              // detection runs close-only (highs = lows = closes).
-              const id = extractBasketId(row.ticker) ?? "";
-              const b = (baskets as any[]).find((x) => x.id === id) ?? (baskets as any[]).find((x) => x.name === id);
-              const ohlc = b && b.tickers?.length
-                ? await getBasketOhlc(buildBasketOhlc(b.tickers, b, { weighting: b.weighting, rebalance: b.rebalance })).catch(() => null)
-                : null;
-              if (!ohlc || !ohlc.dates?.length || ohlc.closes.length < minBars) {
-                resultSkipped.push({
-                  ticker: row.ticker,
-                  reason: !b ? "basket not found" : ohlc ? `only ${ohlc.closes.length} bars` : "no basket data",
-                });
-                return;
-              }
-              dates = ohlc.dates;
-              closes = ohlc.closes.slice();
-              highs = Array.isArray(ohlc.highs) && ohlc.highs.length === closes.length ? ohlc.highs.slice() : closes.slice();
-              lows = Array.isArray(ohlc.lows) && ohlc.lows.length === closes.length ? ohlc.lows.slice() : closes.slice();
-            } else if (row.pairA && row.pairB) {
-              const pairData = await getYahooPairsRatio(row.pairA, row.pairB, globalDates);
-              if (!pairData || !pairData.prices || pairData.prices.length < minBars) {
-                resultSkipped.push({
-                  ticker: row.ticker,
-                  reason: pairData
-                    ? `only ${pairData.prices.length} pair bars`
-                    : "no pair data",
-                });
-                return;
-              }
-              dates = pairData.indices.map((idx: number) => globalDates[idx] || "");
-              closes = pairData.prices.slice();
-              highs = closes.slice();
-              lows = closes.slice();
-            } else if (scopeMode === "single" && inputSelection.kind === "workbook") {
-              const wbData = await fetchWorkbookSeriesForTicker(row.ticker, inputSelection);
-              if (!wbData || wbData.closes.length < minBars) {
-                resultSkipped.push({
-                  ticker: row.ticker,
-                  reason: wbData
-                    ? `only ${wbData.closes.length} bars (need ${minBars}) for ${inputSelection.metric}`
-                    : `no workbook data for ${inputSelection.metric}`,
-                });
-                return;
-              }
-              dates = wbData.priceDates;
-              closes = wbData.closes;
-              highs = wbData.highs;
-              lows = wbData.lows;
-            } else {
-              const ohlcv = withPriceVariant(await (fetchTickerOHLCV as any)(row.ticker), priceVariantOf(inputSelection));
-              if (!ohlcv || !ohlcv.closes || ohlcv.closes.length < minBars) {
-                resultSkipped.push({
-                  ticker: row.ticker,
-                  reason: `only ${ohlcv?.closes?.length ?? 0} bars`,
-                });
-                return;
-              }
-              dates = ohlcv.dates;
-              closes = ohlcv.closes;
-              highs = ohlcv.highs;
-              lows = ohlcv.lows;
-            }
-
-            const downsampled = weeklyDownsample(
-              { dates, closes, adjCloses: closes, highs, lows },
-              timeframe
-            );
-            const dsCloses = downsampled.closes;
-            const dsDates = downsampled.dates;
-            const dsHighs = downsampled.highs;
-            const dsLows = downsampled.lows;
-            const dailyIndexMap = downsampled.dailyIndexMap;
-            const minBarsEffective =
-              timeframe === "weekly" ? Math.max(30, Math.floor(minBars / 5)) : timeframe === "monthly" ? Math.max(24, Math.floor(minBars / 21)) : minBars;
-
-            if (dsCloses.length < minBarsEffective) {
-              resultSkipped.push({
-                ticker: row.ticker,
-                reason: `only ${dsCloses.length} ${timeframe} bars`,
-              });
-              return;
-            }
-
-            const candles = (dsCloses as any[]).map((c: any, idx: number) => ({
-              high: dsHighs[idx] ?? c,
-              low: dsLows[idx] ?? c,
-              close: c,
-            }));
-
-            for (const nVal of nValues) {
-              if (cancelRef.current) return;
-              const result = computeAutoTrendlines(candles, nVal);
-              const kindBuckets = new Map<CrossKind, any[]>();
-              for (const kind of ALL_CROSS_KINDS) kindBuckets.set(kind, []);
-              for (const cross of result.crosses) {
-                if (enabledKinds.has(cross.kind)) {
-                  kindBuckets.get(cross.kind)!.push(cross);
-                }
-              }
-
-              for (const kind of ALL_CROSS_KINDS) {
-                const crossList = kindBuckets.get(kind)!;
-                if (crossList.length < minSignals) continue;
-                const direction = TRENDLINE_DIRECTION_MAP[kind];
-                const hitRates: Record<string, number> = {};
-                const avgReturns: Record<string, number> = {};
-                const medReturns: Record<string, number> = {};
-
-                for (const horizon of HORIZONS) {
-                  const returns: number[] = [];
-                  let hits = 0;
-                  for (const cross of crossList) {
-                    const dailyIdx = dailyIndexMap[cross.barIdx];
-                    if (dailyIdx == null || dailyIdx < 0) continue;
-                    const futureIdx = dailyIdx + horizon.days;
-                    if (futureIdx >= closes.length) continue;
-                    const entryPrice = closes[dailyIdx];
-                    if (!Number.isFinite(entryPrice) || entryPrice <= 0) continue;
-                    const exitPrice = closes[futureIdx];
-                    if (!Number.isFinite(exitPrice)) continue;
-                    const ret = (exitPrice - entryPrice) / entryPrice;
-                    returns.push(ret);
-                    if (
-                      (direction === "long" && ret > 0) ||
-                      (direction === "short" && ret < 0)
-                    ) hits++;
-                  }
-                  hitRates[horizon.label] =
-                    returns.length > 0 ? hits / returns.length : NaN;
-                  avgReturns[horizon.label] =
-                    returns.length > 0
-                      ? returns.reduce((acc, r) => acc + r, 0) / returns.length
-                      : NaN;
-                  medReturns[horizon.label] =
-                    returns.length > 0 ? median(returns) : NaN;
-                }
-
-                const lastBarIdx = crossList[crossList.length - 1].barIdx;
-                const lastSignalDate = dsDates[lastBarIdx] ?? "";
-                const barsSinceLast = dsCloses.length - 1 - lastBarIdx;
-
-                resultRows.push({
-                  ticker: row.ticker,
-                  name: row.name ?? row.ticker,
-                  n: nVal,
-                  kind,
-                  direction: direction as "long" | "short",
-                  count: crossList.length,
-                  hitRate: hitRates,
-                  avgReturn: avgReturns,
-                  medReturn: medReturns,
-                  lastSignalBarIdx: lastBarIdx,
-                  lastSignalDate,
-                  barsSinceLast,
-                  pairA: row.pairA,
-                  pairB: row.pairB,
-                });
-              }
-            }
+            const r = await atlScanItem(row, { minBars, nValues, minSignals, enabledKinds, timeframe, scopeMode, inputSelection }, { globalDates, baskets, isCancelled: () => cancelRef.current });
+            if ("skip" in r) { resultSkipped.push({ ticker: row.ticker, reason: r.skip }); return; }
+            resultRows.push(...r.rows);
           } catch (err: any) {
             resultSkipped.push({
               ticker: row.ticker,
@@ -757,6 +537,28 @@ export default function AutoTrendlineBacktest() {
                 <PlayIcon className="w-3 h-3 mr-1" /> Run Scan ({tickerList.length} tickers
                 {sweepMode ? ` × ${nValues.length} n` : ""})
               </Button>
+            )}
+            {!running && (
+              <AlertMeButton
+                screenId="auto-trendline"
+                route="/auto-trendline-backtest"
+                presetKey="page:auto-trendline"
+                getConfig={() => serializeState()}
+                defaultName={`Auto-TL · ${sweepMode ? `n ${nValues.join(",")}` : `n ${n}`} · ${timeframe}`}
+                getSpec={() => {
+                  if (tickerList.length === 0) return { error: "Nothing in scope." };
+                  const usedBaskets = (baskets as any[]).filter((b) => tickerList.some((t) => t.ticker === `BASKET:${b.id}` || t.ticker === `BASKET:${b.name}`));
+                  return {
+                    spec: {
+                      tickers: tickerList, baskets: usedBaskets,
+                      settings: { minBars, nValues, minSignals, enabledKinds: [...enabledKinds], timeframe, scopeMode, inputSelection },
+                      colFilters: cf.active.length ? cf.filters : null, primaryHorizon, firingBars: liveMaxBars,
+                    },
+                    summary: `Every night: rerun the auto-trendline scan on ${tickerList.length} ${scopeMode === "pair" || scopeMode === "pairCombo" ? "pairs" : "names"} and report each new trendline cross (within ${liveMaxBars} bars)${cf.active.length ? ` on rows passing ${cf.active.length} column filter${cf.active.length === 1 ? "" : "s"}` : ""}.`,
+                  };
+                }}
+                testIdPrefix="atl-alert"
+              />
             )}
             <Button
               size="sm"
@@ -1242,6 +1044,9 @@ export default function AutoTrendlineBacktest() {
                 <tr
                   key={`${row.ticker}-${row.n}-${row.kind}-${idx}`}
                   className="border-b border-border/30 hover:bg-muted/20"
+                  data-testid={`atl-row-${idx}`}
+                  data-key={`${row.pairA && row.pairB ? `${row.pairA}/${row.pairB}` : row.ticker}|${row.n}|${row.kind}|${row.lastSignalDate}`}
+                  data-bars={row.barsSinceLast}
                 >
                   <td className="px-2 py-1">
                     <button

@@ -958,7 +958,69 @@ const universalScreener: Adapter = async (spec) => {
   }));
 };
 
+// ── Range Optimizer (/range-optimizer, pool / basket stock-by-stock) —
+// lib/rangeEngine (the page's per-name feature datasets) + lib/rangeSearch
+// (the worker's kernel, inline). Fires for names sitting NOW in one of the
+// top `topBands` long / short bands; key = name + side + band.
+const rangeBands: Adapter = async (spec) => {
+  const [eng, ks] = await Promise.all([import("@/lib/rangeEngine"), import("@/lib/rangeSearch")]);
+  const pool: any[] = [];
+  for (const t of spec.tickers as string[]) {
+    try { const it = await eng.rangePoolItem(t, { inputSelection: spec.inputSelection, freqMode: spec.freqMode, activeIndicators: spec.activeIndicators }); if (it) pool.push(it); } catch { /* skip, as the page */ }
+  }
+  if (pool.length === 0) throw new Error("No tickers had sufficient history.");
+  const res = ks.runRangeSearch({ mode: "pool", ...spec.payload, warmupBars: eng.rangeWarmup(spec.freqMode), pool });
+  const hits: AlertHit[] = [];
+  const side = (bands: any[], byTicker: [number, string[]][] | undefined, long: boolean) => {
+    const now = new Map(byTicker ?? []);
+    bands.slice(0, spec.topBands).forEach((b, i) => {
+      const desc = b.parts.map((p: any) => p.display).join(" ∧ ");
+      for (const t of now.get(i) ?? []) {
+        hits.push({
+          key: `${t}|${long ? "long" : "short"}|${desc}`,
+          subject: t,
+          label: `${arrow(long ? "up" : "down")} in ${long ? "long" : "short"} band #${i + 1}: ${desc}`,
+          direction: long ? 1 : -1,
+          detail: `${spec.payload.horizonDays}d mean ${fmt(b.meanReturn * 100)}% (lift ${fmt(b.lift * 100)}pp) · win ${fmt(b.winRate * 100, 0)}% · ${b.hits} hits · t ${fmt(b.tStat, 1)}`,
+        });
+      }
+    });
+  };
+  side(res.longs, res.longsByTicker, true);
+  side(res.shorts, res.shortsByTicker, false);
+  return hits;
+};
+
+// ── Auto-Trendline backtest (/auto-trendline-backtest) — lib/autoTrendlineEngine:
+// the page's per-name scan; rows passing the saved column filters (if any)
+// whose last cross is within `firingBars`. Key = subject + n + kind + date.
+const autoTrendline: Adapter = async (spec) => {
+  const [eng, gd, cfm] = await Promise.all([import("@/lib/autoTrendlineEngine"), import("@/lib/fetchGlobalDates"), import("@/lib/columnFilters")]);
+  const items = spec.tickers as any[];
+  const globalDates: string[] = items.some((t) => t.pairA && t.pairB) ? await gd.fetchGlobalDates().catch(() => []) : [];
+  let rows: any[] = [];
+  for (let i = 0; i < items.length; i += 6) {
+    const res = await Promise.all(items.slice(i, i + 6).map((t) => eng.atlScanItem(t, spec.settings, { globalDates, baskets: spec.baskets ?? [] }).catch(() => null)));
+    for (const r of res) if (r && "rows" in r) rows.push(...r.rows);
+  }
+  if (spec.colFilters) rows = cfm.applyColumnFilterState(rows, eng.atlColumns(spec.primaryHorizon), spec.colFilters);
+  const h = spec.primaryHorizon as string;
+  return rows.filter((r) => r.barsSinceLast <= spec.firingBars).map((r) => {
+    const subject = r.pairA && r.pairB ? `${r.pairA}/${r.pairB}` : r.ticker;
+    return {
+      key: `${subject}|${r.n}|${r.kind}|${r.lastSignalDate}`,
+      subject,
+      label: `${arrow(r.direction === "short" ? "down" : "up")} ${String(r.kind).replace(/_/g, " ")} (n=${r.n})`,
+      direction: r.direction === "short" ? -1 : 1,
+      date: r.lastSignalDate || undefined,
+      detail: `${r.barsSinceLast === 0 ? "on the latest bar" : `${r.barsSinceLast} bars ago`} · ${h} hit ${fmt(r.hitRate[h] * 100, 0)}% · avg ${fmt(r.avgReturn[h] * 100)}% · ${r.count} crosses`,
+    } as AlertHit;
+  });
+};
+
 export const ADAPTERS: Record<string, Adapter> = {
+  "auto-trendline": autoTrendline,
+  "range-bands": rangeBands,
   "universal-screener": universalScreener,
   "setups-screener": setupsScreener,
   "pd-screener": pdScreener,

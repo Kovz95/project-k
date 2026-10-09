@@ -41,485 +41,10 @@ import {
 import { harsiCompute } from "@/lib/harsi";
 import { sendConfigToCharts, toChartMaType, registryMaTypeParam, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 
-// HARSI feature series. The reconstructed page used to call window.__harsiCompute /
-// __harsiLabel, which nothing ever assigned — every harsi_* indicator kind silently
-// produced an empty series. Call the library directly.
-const computeHarsi = (closes: number[], highs: number[], lows: number[], opts: any): any => {
-  try { return harsiCompute(closes, highs, lows, opts ?? {}); } catch { return {}; }
-};
-const harsiIndicatorLabel = (field: string, opts: any): string => {
-  const o = opts ?? {};
-  const bits = [o.rsiLength != null ? `rsi ${o.rsiLength}` : null, o.stochLength != null ? `stoch ${o.stochLength}` : null].filter(Boolean);
-  return `HARSI ${field}${bits.length ? ` (${bits.join(", ")})` : ""}`;
-};
+import { computeHarsi, harsiIndicatorLabel, computeAllMAs, getMaLabel, weeklyDownsampleObj, isBasketTicker, computeRSI, computeROC, computeStoch, computeMaSlope, computePriceVsMa, computeMaSpread, HORIZON_OPTIONS, INDICATOR_KINDS, getFmtType, getIndicatorLabel, _idCounter, genId, DEFAULT_HARSI_OPTS, createIndicator, defaultIndicators, makeCache, computeIndicatorSeries, flattenFeatureMatrix, type IndicatorKind, type HarsiOpts, type Indicator, type RunMode, type BandPart, type Band, type RangeResult, type PoolExtras, type ProgressState, type MaCache, rangePoolItem, rangeWarmup } from "@/lib/rangeEngine";
+import { AlertMeButton } from "@/components/AlertMeButton";
+import { alertPresetKey } from "@/lib/alerts";
 
-// ─── MA compute: the shared 12-type engine (same series Charts plots) ─────────
-const computeAllMAs = (closes: number[], period: number, maType: string, opts: any): (number | null)[] => {
-  const t = (MA_TYPES as string[]).includes(maType) ? (maType as MaType) : "SMA";
-  return computeMaByType(closes, period, t, opts);
-};
-
-const getMaLabel = (maType: string, period: number, _opts?: any): string => `${maType}(${period})`;
-
-// ─── weeklyDownsample cast ────────────────────────────────────────────────────
-const weeklyDownsampleObj = weeklyDownsample as any;
-
-// ─── isBasketTicker local helper ──────────────────────────────────────────────
-function isBasketTicker(ticker: string): boolean {
-  return ticker?.startsWith?.("BASKET:") ?? false;
-}
-
-// ─── Local inline math functions ─────────────────────────────────────────────
-function computeRSI(closes: number[], period = 14): (number | null)[] {
-  const n = closes.length;
-  const result: (number | null)[] = new Array(n).fill(null);
-  if (period < 1 || n < 2) return result;
-  let avgGain = 0, avgLoss = 0, count = 0;
-  for (let i = 1; i < n; i++) {
-    const delta = closes[i] - closes[i - 1];
-    const gain = delta > 0 ? delta : 0;
-    const loss = delta < 0 ? -delta : 0;
-    if (count < period) {
-      avgGain += gain; avgLoss += loss; count++;
-      if (count === period) {
-        avgGain /= period; avgLoss /= period;
-        const rs = avgLoss === 0 ? Infinity : avgGain / avgLoss;
-        result[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + rs);
-      }
-    } else {
-      avgGain = (avgGain * (period - 1) + gain) / period;
-      avgLoss = (avgLoss * (period - 1) + loss) / period;
-      const rs = avgLoss === 0 ? Infinity : avgGain / avgLoss;
-      result[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + rs);
-    }
-  }
-  return result;
-}
-
-function computeROC(closes: number[], period: number): (number | null)[] {
-  const result: (number | null)[] = new Array(closes.length).fill(null);
-  for (let i = period; i < closes.length; i++) {
-    const prev = closes[i - period];
-    if (prev > 0) result[i] = closes[i] / prev - 1;
-  }
-  return result;
-}
-
-function computeStoch(
-  highs: number[],
-  lows: number[],
-  closes: number[],
-  period = 14,
-  dSmooth = 3
-): { k: (number | null)[]; d: (number | null)[]; kMinusD: (number | null)[] } {
-  const n = closes.length;
-  const k: (number | null)[] = new Array(n).fill(null);
-  for (let i = period - 1; i < n; i++) {
-    let hi = -Infinity, lo = Infinity;
-    for (let j = 0; j < period; j++) {
-      const idx = i - j;
-      if (highs[idx] > hi) hi = highs[idx];
-      if (lows[idx] < lo) lo = lows[idx];
-    }
-    const range = hi - lo;
-    k[i] = range > 0 ? (closes[i] - lo) / range * 100 : 50;
-  }
-  const d: (number | null)[] = new Array(n).fill(null);
-  for (let i = period + dSmooth - 2; i < n; i++) {
-    let sum = 0, cnt = 0;
-    for (let j = 0; j < dSmooth; j++) {
-      const v = k[i - j];
-      if (v !== null) { sum += v; cnt++; }
-    }
-    d[i] = cnt > 0 ? sum / cnt : null;
-  }
-  const kMinusD = k.map((v, i) =>
-    v !== null && d[i] !== null ? v - d[i]! : null
-  );
-  return { k, d, kMinusD };
-}
-
-function computeMaSlope(maValues: (number | null)[], lookback: number): (number | null)[] {
-  const result: (number | null)[] = new Array(maValues.length).fill(null);
-  for (let i = lookback; i < maValues.length; i++) {
-    const prev = maValues[i - lookback];
-    const cur = maValues[i];
-    if (prev !== null && cur !== null && prev !== 0) result[i] = cur / prev - 1;
-  }
-  return result;
-}
-
-function computePriceVsMa(closes: number[], maValues: (number | null)[]): (number | null)[] {
-  const result: (number | null)[] = new Array(closes.length).fill(null);
-  for (let i = 0; i < closes.length; i++) {
-    const ma = maValues[i];
-    if (ma !== null && ma !== 0) result[i] = closes[i] / ma - 1;
-  }
-  return result;
-}
-
-function computeMaSpread(fastMa: (number | null)[], slowMa: (number | null)[]): (number | null)[] {
-  const result: (number | null)[] = new Array(fastMa.length).fill(null);
-  for (let i = 0; i < fastMa.length; i++) {
-    const f = fastMa[i], s = slowMa[i];
-    if (f !== null && s !== null && s !== 0) result[i] = f / s - 1;
-  }
-  return result;
-}
-
-// ─── Types ────────────────────────────────────────────────────────────────────
-type IndicatorKind =
-  | "rsi"
-  | "roc"
-  | "stoch_k"
-  | "stoch_d"
-  | "stoch_kd"
-  | "ma_slope"
-  | "price_vs_ma"
-  | "ma_spread"
-  | "harsi_rsi"
-  | "harsi_ha_close"
-  | "harsi_stoch_k"
-  | "harsi_stoch_d"
-  | "harsi_stoch_kd";
-
-interface HarsiOpts {
-  candleLength?: number;
-  candleSmoothing?: number;
-  rsiLength?: number;
-  rsiSmoothed?: boolean;
-  stochLength?: number;
-  smoothK?: number;
-  smoothD?: number;
-  stochFit?: number;
-}
-
-interface Indicator {
-  id: string;
-  kind: IndicatorKind;
-  fmt: string;
-  label: string;
-  period?: number;
-  dPeriod?: number;
-  maType?: string;
-  maOpts?: Record<string, any>;
-  fastMaType?: string;
-  fastPeriod?: number;
-  fastMaOpts?: Record<string, any>;
-  slowMaType?: string;
-  slowPeriod?: number;
-  slowMaOpts?: Record<string, any>;
-  slopeLookback?: number;
-  harsi?: HarsiOpts;
-}
-
-type RunMode = "single" | "pool" | "pair" | "pairCombo" | "basket";
-
-interface BandPart {
-  display: string;
-}
-
-interface Band {
-  parts: BandPart[];
-  hits: number;
-  winRate: number;
-  meanReturn: number;
-  medianReturn: number;
-  stdReturn: number;
-  lift: number;
-  tStat: number;
-  lastDate?: string;
-  currentlyIn?: boolean;
-  oosHits?: number;
-  oosMean?: number;
-  oosLift?: number;
-  oosWinRate?: number;
-}
-
-interface RangeResult {
-  longs: Band[];
-  shorts: Band[];
-  baselineMean: number;
-  baselineStd: number;
-  baselineN: number;
-  totalBuckets: number;
-  walkForward?: boolean;
-  oosBaselineMean?: number;
-  oosBaselineN?: number;
-  longsByTicker?: [number, string[]][];
-  shortsByTicker?: [number, string[]][];
-}
-
-interface PoolExtras {
-  longsByTicker: Map<number, string[]>;
-  shortsByTicker: Map<number, string[]>;
-}
-
-interface ProgressState {
-  current: number;
-  total: number;
-  stage: string;
-  fetched: number;
-  fetchTotal: number;
-}
-
-// ─── Constants ────────────────────────────────────────────────────────────────
-const HORIZON_OPTIONS = [
-  { days: 5, label: "1W" },
-  { days: 10, label: "2W" },
-  { days: 21, label: "1M" },
-  { days: 42, label: "2M" },
-  { days: 63, label: "3M" },
-  { days: 126, label: "6M" },
-];
-
-const INDICATOR_KINDS: { kind: IndicatorKind; group: string; label: string }[] = [
-  { kind: "rsi", group: "Oscillators", label: "RSI" },
-  { kind: "roc", group: "Oscillators", label: "Rate of Change" },
-  { kind: "stoch_k", group: "Oscillators", label: "Stochastic %K" },
-  { kind: "stoch_d", group: "Oscillators", label: "Stochastic %D" },
-  { kind: "stoch_kd", group: "Oscillators", label: "Stochastic %K − %D" },
-  { kind: "ma_slope", group: "Moving Averages", label: "MA Slope" },
-  { kind: "price_vs_ma", group: "Moving Averages", label: "Price vs MA" },
-  { kind: "ma_spread", group: "Moving Averages", label: "MA Spread (fast/slow)" },
-  { kind: "harsi_rsi", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI RSI line" },
-  { kind: "harsi_ha_close", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI HA-Candle Close" },
-  { kind: "harsi_stoch_k", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI Stoch %K" },
-  { kind: "harsi_stoch_d", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI Stoch %D" },
-  { kind: "harsi_stoch_kd", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI Stoch %K − %D" },
-];
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-function getFmtType(kind: IndicatorKind): string {
-  switch (kind) {
-    case "rsi":
-    case "stoch_k":
-    case "stoch_d":
-    case "harsi_rsi":
-    case "harsi_ha_close":
-    case "harsi_stoch_k":
-    case "harsi_stoch_d":
-      return "num0";
-    case "stoch_kd":
-    case "harsi_stoch_kd":
-      return "num2";
-    case "roc":
-    case "ma_slope":
-    case "price_vs_ma":
-    case "ma_spread":
-      return "pct";
-    default:
-      return "num2";
-  }
-}
-
-function getIndicatorLabel(ind: Indicator): string {
-  switch (ind.kind) {
-    case "rsi":
-      return `RSI(${ind.period ?? 14})`;
-    case "roc":
-      return `ROC(${ind.period ?? 10})`;
-    case "stoch_k":
-      return `Stoch %K(${ind.period ?? 14},${ind.dPeriod ?? 3})`;
-    case "stoch_d":
-      return `Stoch %D(${ind.period ?? 14},${ind.dPeriod ?? 3})`;
-    case "stoch_kd":
-      return `Stoch %K−%D(${ind.period ?? 14},${ind.dPeriod ?? 3})`;
-    case "ma_slope":
-      return `${getMaLabel(ind.maType ?? "EMA", ind.period ?? 50, ind.maOpts)} slope(${ind.slopeLookback ?? 5})`;
-    case "price_vs_ma":
-      return `Px vs ${getMaLabel(ind.maType ?? "SMA", ind.period ?? 50, ind.maOpts)}`;
-    case "ma_spread": {
-      const fast = getMaLabel(ind.fastMaType ?? "EMA", ind.fastPeriod ?? 20, ind.fastMaOpts);
-      const slow = getMaLabel(ind.slowMaType ?? "EMA", ind.slowPeriod ?? 50, ind.slowMaOpts);
-      return `${fast} / ${slow} spread`;
-    }
-    case "harsi_rsi":
-      return harsiIndicatorLabel("rsi", ind.harsi);
-    case "harsi_ha_close":
-      return harsiIndicatorLabel("ha_close", ind.harsi);
-    case "harsi_stoch_k":
-      return harsiIndicatorLabel("stoch_k", ind.harsi);
-    case "harsi_stoch_d":
-      return harsiIndicatorLabel("stoch_d", ind.harsi);
-    case "harsi_stoch_kd":
-      return harsiIndicatorLabel("stoch_kd", ind.harsi);
-    default:
-      return ind.kind;
-  }
-}
-
-let _idCounter = 0;
-function genId(): string {
-  _idCounter += 1;
-  return `c${Date.now().toString(36)}-${_idCounter.toString(36)}`;
-}
-
-const DEFAULT_HARSI_OPTS: HarsiOpts = {
-  candleLength: 14,
-  candleSmoothing: 1,
-  rsiLength: 7,
-  rsiSmoothed: true,
-  stochLength: 14,
-  smoothK: 3,
-  smoothD: 3,
-  stochFit: 80,
-};
-
-function createIndicator(kind: IndicatorKind, overrides: Partial<Indicator> = {}): Indicator {
-  const base: Indicator = {
-    id: genId(),
-    kind,
-    fmt: getFmtType(kind),
-    label: "",
-    period: undefined,
-    ...overrides,
-  };
-  switch (kind) {
-    case "rsi":
-      base.period = base.period ?? 14;
-      break;
-    case "roc":
-      base.period = base.period ?? 10;
-      break;
-    case "stoch_k":
-    case "stoch_d":
-    case "stoch_kd":
-      base.period = base.period ?? 14;
-      base.dPeriod = base.dPeriod ?? 3;
-      break;
-    case "ma_slope":
-      base.maType = base.maType ?? "EMA";
-      base.period = base.period ?? 50;
-      base.slopeLookback = base.slopeLookback ?? 5;
-      break;
-    case "price_vs_ma":
-      base.maType = base.maType ?? "SMA";
-      base.period = base.period ?? 50;
-      break;
-    case "ma_spread":
-      base.fastMaType = base.fastMaType ?? "EMA";
-      base.fastPeriod = base.fastPeriod ?? 20;
-      base.slowMaType = base.slowMaType ?? "EMA";
-      base.slowPeriod = base.slowPeriod ?? 50;
-      break;
-    case "harsi_rsi":
-    case "harsi_ha_close":
-    case "harsi_stoch_k":
-    case "harsi_stoch_d":
-    case "harsi_stoch_kd":
-      base.harsi = { ...DEFAULT_HARSI_OPTS, ...base.harsi };
-      break;
-  }
-  base.label = getIndicatorLabel(base);
-  return base;
-}
-
-function defaultIndicators(): Indicator[] {
-  return [
-    createIndicator("rsi", { period: 14 }),
-    createIndicator("roc", { period: 20 }),
-    createIndicator("stoch_k", { period: 14, dPeriod: 3 }),
-    createIndicator("ma_slope", { maType: "EMA", period: 50, slopeLookback: 5 }),
-    createIndicator("price_vs_ma", { maType: "SMA", period: 200 }),
-    createIndicator("ma_spread", {
-      fastMaType: "SMA",
-      fastPeriod: 50,
-      slowMaType: "SMA",
-      slowPeriod: 200,
-    }),
-  ];
-}
-
-interface MaCache {
-  ma: Map<string, (number | null)[]>;
-  harsi: Map<string, any>;
-}
-
-function makeCache(): MaCache {
-  return { ma: new Map(), harsi: new Map() };
-}
-
-function computeIndicatorSeries(
-  ind: Indicator,
-  closes: number[],
-  highs: number[],
-  lows: number[],
-  cache: MaCache
-): (number | null)[] {
-  const getMa = (maType: string, period: number, opts?: any): (number | null)[] => {
-    const key = `${maType}:${period}:${JSON.stringify(opts ?? {})}`;
-    let cached = cache.ma.get(key);
-    if (!cached) {
-      cached = computeAllMAs(closes, period, maType, { ...opts, highs, lows });
-      cache.ma.set(key, cached);
-    }
-    return cached;
-  };
-  const getHarsi = (opts?: any): any => {
-    const key = JSON.stringify(opts ?? {});
-    let cached = cache.harsi.get(key);
-    if (!cached) {
-      cached = computeHarsi(closes, highs, lows, opts ?? {});
-      cache.harsi.set(key, cached);
-    }
-    return cached;
-  };
-
-  switch (ind.kind) {
-    case "rsi":
-      return computeRSI(closes, ind.period ?? 14);
-    case "roc":
-      return computeROC(closes, ind.period ?? 10);
-    case "stoch_k":
-    case "stoch_d":
-    case "stoch_kd": {
-      const stoch = computeStoch(highs, lows, closes, ind.period ?? 14, ind.dPeriod ?? 3);
-      return ind.kind === "stoch_k" ? stoch.k : ind.kind === "stoch_d" ? stoch.d : stoch.kMinusD;
-    }
-    case "ma_slope": {
-      const ma = getMa(ind.maType ?? "EMA", ind.period ?? 50, ind.maOpts);
-      return computeMaSlope(ma, ind.slopeLookback ?? 5);
-    }
-    case "price_vs_ma": {
-      const ma = getMa(ind.maType ?? "SMA", ind.period ?? 50, ind.maOpts);
-      return computePriceVsMa(closes, ma);
-    }
-    case "ma_spread": {
-      const fastMa = getMa(ind.fastMaType ?? "EMA", ind.fastPeriod ?? 20, ind.fastMaOpts);
-      const slowMa = getMa(ind.slowMaType ?? "EMA", ind.slowPeriod ?? 50, ind.slowMaOpts);
-      return computeMaSpread(fastMa, slowMa);
-    }
-    case "harsi_rsi":
-      return getHarsi(ind.harsi).rsi ?? [];
-    case "harsi_ha_close":
-      return getHarsi(ind.harsi).haClose ?? [];
-    case "harsi_stoch_k":
-      return getHarsi(ind.harsi).stochK ?? [];
-    case "harsi_stoch_d":
-      return getHarsi(ind.harsi).stochD ?? [];
-    case "harsi_stoch_kd":
-      return getHarsi(ind.harsi).stochKD ?? [];
-    default:
-      return new Array(closes.length).fill(null);
-  }
-}
-
-function flattenFeatureMatrix(
-  series: (number | null)[][],
-  len: number
-): Float64Array {
-  const flat = new Float64Array(series.length * len);
-  for (let i = 0; i < series.length; i++) {
-    const offset = i * len;
-    const s = series[i];
-    for (let j = 0; j < len; j++) {
-      const v = s[j];
-      flat[offset + j] = v === null ? Number.NaN : v;
-    }
-  }
-  return flat;
-}
 
 function fmtPct(v: number): string {
   return (v * 100).toFixed(2) + "%";
@@ -1364,6 +889,8 @@ function BandTable({
                   <tr
                     key={origIdx}
                     className={`border-t border-border ${band.currentlyIn ? "bg-amber-500/10" : ""}`}
+                    data-testid={`range-band-${accent === "green" ? "long" : "short"}-${origIdx}`}
+                    data-now={tickers.join(",")}
                   >
                     <td className="px-2 py-1 max-w-[460px]">
                       <div className="flex flex-col gap-0.5">
@@ -2366,43 +1893,8 @@ export default function RangeOptimizer() {
 
     const processTicker = async (ticker: string) => {
       try {
-        const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
-        if (!raw) return;
-        const n = raw.adjCloses.length;
-        const adjHighs = new Array(n);
-        const adjLows = new Array(n);
-        for (let i = 0; i < n; i++) {
-          const c = raw.closes[i];
-          const ac = raw.adjCloses[i];
-          const ratio = Number.isFinite(c) && c > 0 && Number.isFinite(ac) ? ac / c : 1;
-          adjHighs[i] = raw.highs[i] * ratio;
-          adjLows[i] = raw.lows[i] * ratio;
-        }
-        const ds = weeklyDownsampleObj(
-          {
-            dates: raw.dates,
-            opens: raw.opens,
-            highs: adjHighs,
-            lows: adjLows,
-            closes: raw.adjCloses,
-            adjCloses: raw.adjCloses,
-            volumes: raw.volumes,
-          },
-          freqMode
-        );
-        if (ds.adjCloses.length < WARMUP) return;
-        const cache = makeCache();
-        const seriesList = activeIndicators.map((ind) =>
-          computeIndicatorSeries(ind, ds.adjCloses, ds.highs, ds.lows, cache)
-        );
-        const flat = flattenFeatureMatrix(seriesList, ds.adjCloses.length);
-        poolItems.push({
-          ticker,
-          closes: ds.adjCloses,
-          dates: ds.dates,
-          featureSeriesFlat: flat,
-          featureSeriesLen: ds.adjCloses.length,
-        });
+        const item = await rangePoolItem(ticker, { inputSelection, freqMode, activeIndicators });
+        if (item) poolItems.push(item);
       } catch { /* skip */ } finally {
         fetched++;
         setProgress((p) => ({ ...p, fetched }));
@@ -2492,43 +1984,8 @@ export default function RangeOptimizer() {
 
     const processTicker = async (ticker: string) => {
       try {
-        const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
-        if (!raw) return;
-        const n = raw.adjCloses.length;
-        const adjHighs = new Array(n);
-        const adjLows = new Array(n);
-        for (let i = 0; i < n; i++) {
-          const c = raw.closes[i];
-          const ac = raw.adjCloses[i];
-          const ratio = Number.isFinite(c) && c > 0 && Number.isFinite(ac) ? ac / c : 1;
-          adjHighs[i] = raw.highs[i] * ratio;
-          adjLows[i] = raw.lows[i] * ratio;
-        }
-        const ds = weeklyDownsampleObj(
-          {
-            dates: raw.dates,
-            opens: raw.opens,
-            highs: adjHighs,
-            lows: adjLows,
-            closes: raw.adjCloses,
-            adjCloses: raw.adjCloses,
-            volumes: raw.volumes,
-          },
-          freqMode
-        );
-        if (ds.adjCloses.length < WARMUP) return;
-        const cache = makeCache();
-        const seriesList = activeIndicators.map((ind) =>
-          computeIndicatorSeries(ind, ds.adjCloses, ds.highs, ds.lows, cache)
-        );
-        const flat = flattenFeatureMatrix(seriesList, ds.adjCloses.length);
-        poolItems.push({
-          ticker,
-          closes: ds.adjCloses,
-          dates: ds.dates,
-          featureSeriesFlat: flat,
-          featureSeriesLen: ds.adjCloses.length,
-        });
+        const item = await rangePoolItem(ticker, { inputSelection, freqMode, activeIndicators });
+        if (item) poolItems.push(item);
       } catch { /* skip */ } finally {
         fetched++;
         setProgress((p) => ({ ...p, fetched }));
@@ -2947,6 +2404,31 @@ export default function RangeOptimizer() {
             <Play className="w-3.5 h-3.5 mr-1" />
             Run Search
           </Button>
+        )}
+        {!isRunning && (mode === "pool" || (mode === "basket" && basketMode === "stocks")) && (
+          <div className="self-end pb-1">
+            <AlertMeButton
+              screenId="range-bands"
+              route="/range-optimizer"
+              presetKey={alertPresetKey("range")}
+              getConfig={() => captureInputs()}
+              defaultName={`Range · ${activeIndicators.map((i: any) => getIndicatorLabel(i)).join(" + ").slice(0, 60)} · ${horizonDays}d`}
+              getSpec={() => {
+                if (activeIndicators.length < comboSize) return { error: `Select at least ${comboSize} indicators.` };
+                const tickers = mode === "pool" ? poolTickers.slice(0, maxPoolTickers).map((t: any) => t.ticker) : basketTickers;
+                if (tickers.length === 0) return { error: "No tickers in scope." };
+                return {
+                  spec: {
+                    tickers, inputSelection, freqMode, activeIndicators,
+                    payload: { features: activeIndicators, horizonDays, bins, comboSize, minHits, minLift: minLiftPct / 100 },
+                    topBands: 25,
+                  },
+                  summary: `Every night: rerun this range search on ${tickers.length} names and report names that newly sit in one of the top 25 long or short bands.`,
+                };
+              }}
+              testIdPrefix="range-alert"
+            />
+          </div>
         )}
 
         {/* Combo preview */}
