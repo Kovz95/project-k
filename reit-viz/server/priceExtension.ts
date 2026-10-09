@@ -34,6 +34,7 @@
 //     Sparse/event series are left alone.
 import fs from "fs";
 import path from "path";
+import crypto from "crypto";
 import { rleDecode, rleEncode, type RleArray } from "./realign";
 import { onBeforeDataWrite, onDataWritten, withDataWrite, yieldToLoop } from "./dataWriteLock";
 import { fetchYahooPrices, type YahooPriceData } from "./yahooPrices";
@@ -72,6 +73,8 @@ export interface ExtensionState {
   appliedAt?: string;
   extended?: number;
   skipped?: Record<string, string>;
+  /** Fingerprint of the Yahoo bars this extension was built from. */
+  yahooSig?: string;
   lastRun?: { at: string; ok: boolean; message: string };
 }
 
@@ -161,6 +164,28 @@ async function mapLimit<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): 
   return out;
 }
 
+/** Fingerprint of the Yahoo bars an extension is built from: every bar after
+ *  `wbLast` (minus the zero-volume phantom "today" row) and the anchor window. */
+function yahooSignature(yahoo: Map<string, YahooPriceData | string>, wbLast: string): string {
+  const h = crypto.createHash("sha1");
+  for (const t of [...yahoo.keys()].sort()) {
+    const y = yahoo.get(t)!;
+    if (!y || typeof y === "string") { h.update(`${t}|-;`); continue; }
+    let end = y.dates.length;
+    if (end > 0 && y.volumes[end - 1] === 0) end--;
+    h.update(`${t}|`);
+    // …plus the anchor window before it (the workbook/Yahoo scale factor k
+    // reads the last ~ANCHOR_DAYS shared closes on or before wbLast).
+    let first = y.dates.findIndex((d) => d > wbLast);
+    if (first < 0) first = end;
+    for (let i = Math.max(0, first - ANCHOR_DAYS - 10); i < end; i++) {
+      if (y.dates[i] > wbLast || i < first) h.update(`${y.dates[i]}:${y.opens[i]}:${y.highs[i]}:${y.lows[i]}:${y.closes[i]}:${y.volumes[i]},`);
+    }
+    h.update(";");
+  }
+  return h.digest("hex");
+}
+
 /** Fetch Yahoo (no lock), then under the lock: strip, extend, write. */
 async function runOnce(force: boolean): Promise<string> {
   const files = fs.readdirSync(tickersDir()).filter((f) => f.endsWith(".json"));
@@ -169,6 +194,22 @@ async function runOnce(force: boolean): Promise<string> {
   await mapLimit(tickers, CONCURRENCY, async (t) => {
     try { yahoo.set(t, await fetchYahooPrices(t, force)); } catch (e: any) { yahoo.set(t, e?.message ?? String(e)); }
   });
+
+  // Same Yahoo bars as the extension already on disk → leave it. Re-applying
+  // identical bars still rewrites every ticker file, which throws away every
+  // warm scan (the cache signature is file mtimes) and holds the write lock
+  // ~40 s — after every restart and at the 06:30 catch-up, for nothing.
+  {
+    const st = readExtensionState();
+    let axis: string[] = [];
+    try { axis = readJson(datesFile()); } catch { /* fall through to a full run */ }
+    const intact = st.state === "extended" && !!st.workbookLastDate && axis.length === st.totalLen && axis[axis.length - 1] === st.extendedThrough;
+    if (intact && st.yahooSig && st.yahooSig === yahooSignature(yahoo, st.workbookLastDate!)) {
+      const message = `up to date through ${st.extendedThrough} (no new Yahoo bars)`;
+      writeState({ ...st, lastRun: { at: new Date().toISOString(), ok: true, message } });
+      return message;
+    }
+  }
 
   return withDataWrite(`${LABEL}:extend`, async () => {
     await stripInPlace();
@@ -296,6 +337,7 @@ async function runOnce(force: boolean): Promise<string> {
     opts!.invalidate();
     const msg = `extended ${plans.length} tickers ${ext[0]} → ${ext[ext.length - 1]} (${ext.length} days); skipped ${Object.keys(skipped).length}`;
     writeState({
+      yahooSig: yahooSignature(yahoo, wbLast),
       state: "extended", workbookLen: n, workbookLastDate: wbLast, totalLen: total.length, extendedThrough: ext[ext.length - 1],
       appliedAt: new Date().toISOString(), extended: plans.length, skipped, lastRun: { at: new Date().toISOString(), ok: true, message: msg },
     });
