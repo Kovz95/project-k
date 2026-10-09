@@ -92,26 +92,90 @@ function workerSpec(): { file: string; execArgv: string[] } {
   return { file: path.join(entryDir, "alerts", "workerDev.mjs"), execArgv: [] };
 }
 
-const WORKER_TIMEOUT_MS = 30 * 60_000;
+/** One alert may take this long before it is failed and the run moves on. */
+const ALERT_TIMEOUT_MS = Number(process.env.ALERT_TIMEOUT_MS) || 10 * 60_000;
+/** Whole-run ceiling (the nightly slot must not run into the next day). */
+const RUN_TIMEOUT_MS = 3 * 60 * 60_000;
+/** Heap cap per worker: a runaway alert kills its worker, not the server. */
+const WORKER_HEAP_MB = Number(process.env.ALERT_WORKER_HEAP_MB) || 2048;
+/** Past this heap (MB) after a job, the worker hands the rest to a fresh one. */
+const WORKER_RECYCLE_MB = Number(process.env.ALERT_WORKER_RECYCLE_MB) || 1536;
 
-interface RunState { running: boolean; startedAt: string | null; done: number; total: number; lastSummary: string | null; lastFinishedAt: string | null }
-const state: RunState = { running: false, startedAt: null, done: 0, total: 0, lastSummary: null, lastFinishedAt: null };
+interface RunState { running: boolean; startedAt: string | null; done: number; total: number; current: number | null; lastSummary: string | null; lastFinishedAt: string | null }
+const state: RunState = { running: false, startedAt: null, done: 0, total: 0, current: null, lastSummary: null, lastFinishedAt: null };
 let current: Promise<string> | null = null;
 
-function runJobs(alerts: AlertDefinition[]): Promise<JobResult[]> {
+/** Run the alerts in worker threads, calling onResult as EACH finishes (so a
+ *  crash or timeout later in the run loses nothing already done). A job that
+ *  exceeds ALERT_TIMEOUT_MS, or whose worker dies (crash / heap cap), is
+ *  failed with the reason and a fresh worker continues with the rest. */
+async function runJobs(alerts: AlertDefinition[], onResult: (r: JobResult) => void): Promise<void> {
   const { file, execArgv } = workerSpec();
   const baseUrl = `http://127.0.0.1:${process.env.PORT || "5000"}`;
-  return new Promise((resolve, reject) => {
-    const w = new Worker(file, { execArgv, workerData: { baseUrl, jobs: alerts.map((a) => ({ id: a.id, screenId: a.screenId, spec: a.spec })) } });
-    const timer = setTimeout(() => { void w.terminate(); reject(new Error("alert run timed out")); }, WORKER_TIMEOUT_MS);
-    w.on("message", (m: any) => {
-      if (m?.type === "progress") { state.done = m.done; state.total = m.total; }
-      else if (m?.type === "done") { clearTimeout(timer); resolve(m.results); void w.terminate(); }
-      else if (m?.type === "fatal") { clearTimeout(timer); reject(new Error(m.error)); void w.terminate(); }
+  const deadline = Date.now() + RUN_TIMEOUT_MS;
+  let queue = alerts.map((a) => ({ id: a.id, screenId: a.screenId, spec: a.spec }));
+  while (queue.length) {
+    if (Date.now() > deadline) {
+      for (const j of queue) onResult({ id: j.id, ok: false, error: "skipped: the run hit its 3-hour limit", ms: 0 });
+      return;
+    }
+    const finished = new Set<number>();
+    let failedMs = 0, recycled = false;
+    const failure = await new Promise<{ id: number | null; error: string } | null>((resolve) => {
+      const w = new Worker(file, { execArgv, resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB }, workerData: { baseUrl, jobs: queue, recycleMb: WORKER_RECYCLE_MB } });
+      let running: number | null = null, startedAt = 0, timer: ReturnType<typeof setTimeout> | null = null, settled = false;
+      const settle = (v: { id: number | null; error: string } | null) => {
+        if (settled) return; settled = true;
+        if (timer) clearTimeout(timer);
+        if (running != null) failedMs = Date.now() - startedAt;
+        state.current = null;
+        void w.terminate();
+        resolve(v);
+      };
+      w.on("message", (m: any) => {
+        if (m?.type === "start") {
+          running = m.id; startedAt = Date.now(); state.current = m.id;
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(() => settle({ id: running, error: `timed out after ${ALERT_TIMEOUT_MS >= 60_000 ? `${Math.round(ALERT_TIMEOUT_MS / 60_000)} min` : `${Math.round(ALERT_TIMEOUT_MS / 1000)} s`}` }), ALERT_TIMEOUT_MS);
+        } else if (m?.type === "result") {
+          if (timer) clearTimeout(timer);
+          finished.add(m.result.id); running = null;
+          state.done++;
+          onResult(m.result);
+        } else if (m?.type === "done") settle(null);
+        else if (m?.type === "recycle") { recycled = true; settle(null); }
+        else if (m?.type === "fatal") settle({ id: running, error: `worker failed: ${m.error}` });
+      });
+      w.on("error", (e: any) => settle({ id: running, error: `worker crashed: ${e?.code === "ERR_WORKER_OUT_OF_MEMORY" ? `out of memory (${WORKER_HEAP_MB} MB cap)` : e?.message ?? e}` }));
+      w.on("exit", (code) => {
+        if (settled) return;
+        // A clean exit mid-job = the adapter's promise never settled and nothing
+        // was left pending (the event loop drained) — fail that job, go on.
+        if (running != null) settle({ id: running, error: code === 0 ? "never finished (no pending work — an unresolved promise)" : `worker exited with ${code}` });
+        else settle(code === 0 ? null : { id: null, error: `worker exited with ${code}` });
+      });
     });
-    w.on("error", (e) => { clearTimeout(timer); reject(e); });
-    w.on("exit", (code) => { clearTimeout(timer); if (code !== 0) reject(new Error(`alert worker exited with ${code}`)); });
-  });
+    queue = queue.filter((j) => !finished.has(j.id));
+    if (!failure && recycled) {
+      console.log(`[alerts] worker recycled (heap > ${WORKER_RECYCLE_MB} MB) — ${queue.length} alert${queue.length === 1 ? "" : "s"} to go`);
+      continue;
+    }
+    if (!failure) {
+      // Clean "done" (or exit) with jobs left would mean the worker skipped them.
+      for (const j of queue) onResult({ id: j.id, ok: false, error: "not run (worker ended early)", ms: 0 });
+      return;
+    }
+    if (failure.id != null) {
+      onResult({ id: failure.id, ok: false, error: failure.error, ms: failedMs });
+      state.done++;
+      queue = queue.filter((j) => j.id !== failure.id);
+    } else {
+      // Died before starting a job (e.g. failed to load): fail the lot.
+      for (const j of queue) onResult({ id: j.id, ok: false, error: failure.error, ms: 0 });
+      return;
+    }
+    console.warn(`[alerts] alert ${failure.id}: ${failure.error} — continuing with ${queue.length} more`);
+  }
 }
 
 function dataDate(): string | null {
@@ -168,19 +232,18 @@ export function runAlerts(ids?: number[]): Promise<string> {
   if (current) return current;
   const alerts = listAlerts().filter((a) => (ids?.length ? ids.includes(a.id) : a.enabled));
   if (!alerts.length) return Promise.resolve("no alerts to run");
-  Object.assign(state, { running: true, startedAt: new Date().toISOString(), done: 0, total: alerts.length });
+  Object.assign(state, { running: true, startedAt: new Date().toISOString(), done: 0, total: alerts.length, current: null });
   current = (async () => {
     const t0 = Date.now();
-    const results = await runJobs(alerts);
-    const ranAt = new Date().toISOString();
     const dd = dataDate();
     let fresh = 0, failed = 0;
-    for (const r of results) {
+    await runJobs(alerts, (r) => {
       const a = alerts.find((x) => x.id === r.id);
-      if (!a) continue;
+      if (!a) return;
       if (!r.ok) failed++;
-      fresh += storeResult(a, r, ranAt, dd);
-    }
+      console.log(`[alerts] #${a.id} ${a.screenId} ${r.ok ? `ok ${r.hits?.length ?? 0} hits` : `FAILED ${r.error}`} · ${(r.ms / 1000).toFixed(1)}s${r.heapMb != null ? ` · heap ${r.heapMb} MB` : ""}`);
+      try { fresh += storeResult(a, r, new Date().toISOString(), dd); } catch (e: any) { failed++; console.error(`[alerts] storing alert ${a.id} failed: ${e?.message ?? e}`); }
+    });
     prune();
     const msg = `${alerts.length} alert${alerts.length === 1 ? "" : "s"} · ${fresh} new hit${fresh === 1 ? "" : "s"}${failed ? ` · ${failed} failed` : ""} · ${((Date.now() - t0) / 1000).toFixed(1)}s`;
     console.log(`[alerts] ${msg}`);

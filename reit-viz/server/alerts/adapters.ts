@@ -1172,3 +1172,12 @@ export const ADAPTERS: Record<string, Adapter> = {
   "ma-slope": maSlope,
   "wall-scan": wallScan,
 };
+
+// Runner robustness tests only (never in a normal deploy): ALERTS_TEST_ADAPTERS=1.
+if (typeof process !== "undefined" && process.env?.ALERTS_TEST_ADAPTERS === "1") {
+  ADAPTERS["test-ok"] = async () => [{ key: "ok", subject: "TEST", label: "ok" }];
+  ADAPTERS["test-throw"] = async () => { throw new Error("test adapter threw"); };
+  ADAPTERS["test-hang"] = () => new Promise<AlertHit[]>(() => {});
+  ADAPTERS["test-busy-hang"] = () => new Promise<AlertHit[]>(() => { setInterval(() => {}, 1000); });
+  ADAPTERS["test-oom"] = async () => { const hog: number[][] = []; for (;;) hog.push(new Array(1e6).fill(Math.random())); };
+}

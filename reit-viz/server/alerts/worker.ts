@@ -8,16 +8,17 @@
 // resolves relative "/api/…" URLs. IndexedDB is simply absent (the loaders
 // already treat that as a cache miss).
 import { parentPort, workerData } from "worker_threads";
+import { getHeapStatistics } from "v8";
 import type { AlertHit } from "@shared/alerts";
 // Safe to load before the stand-ins: adapters import the client engines
 // lazily, inside each adapter (queryClient reads window.location at load).
 import { ADAPTERS } from "./adapters";
 
 interface Job { id: number; screenId: string; spec: unknown }
-interface Input { baseUrl: string; jobs: Job[] }
-export interface JobResult { id: number; ok: boolean; hits?: AlertHit[]; error?: string; ms: number }
+interface Input { baseUrl: string; jobs: Job[]; recycleMb?: number }
+export interface JobResult { id: number; ok: boolean; hits?: AlertHit[]; error?: string; ms: number; heapMb?: number }
 
-const { baseUrl, jobs } = workerData as Input;
+const { baseUrl, jobs, recycleMb } = workerData as Input;
 
 function installBrowserStandIns(base: string): void {
   const mem = new Map<string, string>();
@@ -45,22 +46,36 @@ function installBrowserStandIns(base: string): void {
   g.fetch = (u: any, init?: any) => realFetch(typeof u === "string" && !/^[a-z][a-z0-9+.-]*:/i.test(u) ? new URL(u, `${base}/`).href : u, init);
 }
 
+// Protocol (server/alerts/index.ts): "start" {id} before each job, "result"
+// {result} right after it (the runner stores it immediately and times each job
+// out on its own), then "done" when the list is finished.
 async function main(): Promise<void> {
   installBrowserStandIns(baseUrl);
-  const results: JobResult[] = [];
   for (const job of jobs) {
+    parentPort?.postMessage({ type: "start", id: job.id });
     const t0 = Date.now();
     const run = ADAPTERS[job.screenId];
-    if (!run) { results.push({ id: job.id, ok: false, error: `no adapter for "${job.screenId}"`, ms: 0 }); continue; }
-    try {
-      const hits = await run(job.spec as any);
-      results.push({ id: job.id, ok: true, hits, ms: Date.now() - t0 });
-    } catch (e: any) {
-      results.push({ id: job.id, ok: false, error: e?.message ?? String(e), ms: Date.now() - t0 });
+    let result: JobResult;
+    if (!run) result = { id: job.id, ok: false, error: `no adapter for "${job.screenId}"`, ms: 0 };
+    else {
+      try {
+        result = { id: job.id, ok: true, hits: await run(job.spec as any), ms: Date.now() - t0 };
+      } catch (e: any) {
+        result = { id: job.id, ok: false, error: e?.message ?? String(e), ms: Date.now() - t0 };
+      }
     }
-    parentPort?.postMessage({ type: "progress", done: results.length, total: jobs.length });
+    // This worker's heap after the job (total = allocated, incl. not-yet-collected).
+    result.heapMb = Math.round(getHeapStatistics().total_heap_size / 1e6);
+    parentPort?.postMessage({ type: "result", result });
+    // The loaders' caches only grow across jobs; past the threshold hand the
+    // rest of the list to a fresh worker (the runner respawns) rather than
+    // creep toward the heap cap.
+    if (recycleMb && result.heapMb != null && result.heapMb > recycleMb && job !== jobs[jobs.length - 1]) {
+      parentPort?.postMessage({ type: "recycle", heapMb: result.heapMb });
+      return;
+    }
   }
-  parentPort?.postMessage({ type: "done", results });
+  parentPort?.postMessage({ type: "done" });
 }
 
 main().catch((e) => parentPort?.postMessage({ type: "fatal", error: e?.message ?? String(e) }));
