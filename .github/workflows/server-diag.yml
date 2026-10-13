@@ -51,6 +51,10 @@ jobs:
             echo; echo "════ screen alerts (last 40) ════"
             grep -h "\[alerts\]" /root/.pm2/logs/reit-viz-out.log /root/.pm2/logs/reit-viz-error.log 2>/dev/null | tail -40 || true
 
+            echo; echo "════ FMP key fingerprint (sha256[0:10], never the key) ════"
+            KEY=$(grep -E '^FMP_API_KEY=' /opt/reit-viz/.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r')
+            echo "len=${#KEY} fp=$(printf %s "$KEY" | sha256sum | cut -c1-10)"
+
             echo; echo "════ hourly bars: /api/intraday via nginx (who/when) ════"
             LOGS=$(ls /var/log/nginx/access.log /var/log/nginx/access.log.1 2>/dev/null)
             echo "-- requests per hour (UTC, last 48 buckets):"
