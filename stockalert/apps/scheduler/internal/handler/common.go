@@ -435,7 +435,9 @@ func sinceDateForTimeframe(timeframe string) time.Time {
 	now := time.Now().UTC()
 	switch timeframe {
 	case "hourly":
-		return now.AddDate(0, 0, -7)
+		// keep aligned with scanLookbackDaysHourly in apps/grpc/price_service/scan.go
+		// (~390 bars: room for sma(200) on hourly; 7 days was ~35 bars)
+		return now.AddDate(0, 0, -90)
 	case "weekly":
 		// keep aligned with scanLookbackDaysWeekly in apps/grpc/price_service/scan.go
 		return now.AddDate(0, 0, -2000)

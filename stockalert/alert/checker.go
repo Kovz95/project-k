@@ -417,7 +417,7 @@ func secondaryLookback(tf string) time.Time {
 	case "monthly":
 		return now.AddDate(-30, 0, 0) // ~30 years; whatever monthly history exists
 	case "hourly":
-		return now.AddDate(0, 0, -60) // ~60 days
+		return now.AddDate(0, 0, -90) // ~390 bars; matches the hourly alert + scanner lookback
 	default: // "daily"
 		return now.AddDate(0, 0, -750) // matches FMP max
 	}
