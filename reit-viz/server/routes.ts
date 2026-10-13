@@ -22,6 +22,7 @@ import { getAdvBatch } from "./adv";
 import { engleGranger } from "./cointegration";
 import { parseRelMultOpts, parseMaStateOpts, relMultipleZ, maSlopeState } from "./pairsScreenExtras";
 import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
+import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { periodStartDate } from "@shared/periodStart";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, withDataWrite, onDataWritten } from "./dataWriteLock";
@@ -2599,25 +2600,10 @@ export async function registerRoutes(server: Server, app: Express) {
     const skipFilter = req.query.raw === "1";
     const cacheFile = path.join(DATA_DIR, "earnings-calendar.json");
     const TTL_MS = 12 * 3600 * 1000;
-    // Filter applied at RESPONSE time (cache may hold the raw global feed):
-    // keep only symbols whose base matches a workbook ticker (BKG-GB ↔ BKG.L).
-    const filterToUniverse = (rows: any[]): any[] => {
-      const known = new Set<string>();
-      try {
-        const metas = readJSON(path.join(DATA_DIR, "tickers.json"));
-        for (const m of metas) {
-          const tk = String(m.ticker || "").toUpperCase();
-          if (!tk) continue;
-          known.add(tk);
-          known.add(tk.split("-")[0]);
-        }
-      } catch { /* no tickers file — keep everything */ }
-      if (known.size === 0) return rows;
-      return rows.filter((r: any) => {
-        const s = String(r?.symbol ?? "").toUpperCase();
-        return known.has(s) || known.has(s.split(".")[0]);
-      });
-    };
+    // Filter applied at RESPONSE time (cache holds the raw global feed): keep
+    // workbook + Global Universe names, matched by exact exchange-suffix symbol
+    // (BKG-GB ↔ BKG.L, never BKG.AX), each row tagged with its internal tickers.
+    const filterToUniverse = (rows: any[]): any[] => tagEarningsRows(rows, DATA_DIR);
     // Dates in US/Eastern — the market calendar's timezone. A UTC "today"
     // rolls to tomorrow at 8pm ET, so evening cache refreshes silently
     // dropped the current day's after-market reporters. `from` reaches one
@@ -4984,10 +4970,9 @@ export async function registerRoutes(server: Server, app: Express) {
         const arr: any[] = Array.isArray(rows) ? rows : rows?.rows ?? rows?.data ?? [];
         const today = new Date().toISOString().slice(0, 10);
         // The cache holds FMP's global feed — count only universe names (same
-        // base-symbol match the calendar route applies: BKG-GB ↔ BKG.L).
-        const bases = new Set<string>();
-        try { for (const m of readJSON(path.join(DATA_DIR, "tickers.json"))) { const tk = String(m.ticker || "").toUpperCase(); if (tk) { bases.add(tk); bases.add(tk.split("-")[0]); } } } catch { /* no tickers */ }
-        const inUniverse = (sym: string) => { const u = String(sym || "").toUpperCase(); return bases.has(u) || bases.has(u.split(".")[0]); };
+        // exact-symbol index the calendar route applies: BKG-GB ↔ BKG.L).
+        const index = earningsSymbolIndex(DATA_DIR);
+        const inUniverse = (sym: string) => index.has(String(sym || "").toUpperCase());
         earnings = { cacheAgeHours: Math.round((now - st.mtimeMs) / 36e5), upcoming: arr.filter((r) => r?.date >= today && inUniverse(r.symbol)).length };
       } catch { /* no cache yet */ }
       res.json({

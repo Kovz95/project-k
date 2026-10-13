@@ -20,7 +20,11 @@ import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { API_BASE } from "@/lib/queryClient";
 import { useExcludedTickers } from "@/lib/excludedTickers";
 
-interface CalRow { symbol: string; date: string; time: string; epsEstimated: number | null }
+// `tickers`: the exact internal tickers (workbook / Global Universe keys) the
+// server matched this FMP symbol to (BKG.L → BKG-GB) — never a stripped base.
+interface CalRow { symbol: string; date: string; time: string; epsEstimated: number | null; tickers?: string[] }
+
+const rowTickers = (r: CalRow): string[] => (r.tickers?.length ? r.tickers : [r.symbol]).map((t) => t.toUpperCase());
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -65,12 +69,8 @@ export default function EarningsCalendar() {
   }, [records, findQuery]);
   const jumpTo = (meta: any) => {
     const tk = String(meta.ticker).toUpperCase();
-    const base = tk.split("-")[0];
     const prints = rows
-      .filter((r) => {
-        const s = r.symbol.toUpperCase();
-        return s === tk || s.split(".")[0] === base;
-      })
+      .filter((r) => rowTickers(r).includes(tk))
       .sort((a, b) => a.date.localeCompare(b.date));
     const next = prints.find((p) => p.date >= today) ?? prints[0];
     setFindQuery("");
@@ -121,26 +121,15 @@ export default function EarningsCalendar() {
     const pool = geo.filterByGeo(applyClassFilters(records as any[], classFilters, search, manualTickers))
       .filter((r: any) => basketScope.inScope(String(r.ticker)) && !excluded.has(String(r.ticker).toUpperCase()));
     const s = new Set<string>();
-    for (const r of pool) {
-      const tk = String(r.ticker).toUpperCase();
-      s.add(tk);
-      s.add(tk.split("-")[0]); // match FMP bases (BKG-GB ↔ BKG.L)
-    }
+    for (const r of pool) s.add(String(r.ticker).toUpperCase());
     // The quick-find highlight must stay visible even if filters exclude it.
-    if (highlight) {
-      s.add(highlight);
-      s.add(highlight.split("-")[0]);
-    }
+    if (highlight) s.add(highlight);
     return s;
   }, [records, classFilters, search, manualTickers, geo.filterByGeo, highlight, basketScope.members, basketScope.inScope, excluded]);
 
-  const metaByBase = useMemo(() => {
+  const metaByTicker = useMemo(() => {
     const m = new Map<string, any>();
-    for (const r of records as any[]) {
-      const tk = String(r.ticker).toUpperCase();
-      m.set(tk, r);
-      m.set(tk.split("-")[0], r);
-    }
+    for (const r of records as any[]) m.set(String(r.ticker).toUpperCase(), r);
     return m;
   }, [records]);
 
@@ -149,8 +138,7 @@ export default function EarningsCalendar() {
     const m = new Map<string, CalRow[]>();
     const seen = new Set<string>(); // date|symbol — O(1) dedupe (arr.some was O(k²) on 1k-print days)
     for (const r of rows) {
-      const base = r.symbol.toUpperCase().split(".")[0];
-      if (!filteredTickerSet.has(r.symbol.toUpperCase()) && !filteredTickerSet.has(base)) continue;
+      if (!rowTickers(r).some((t) => filteredTickerSet.has(t))) continue;
       // dedupe (FMP has duplicate rows)
       const k = `${r.date}|${r.symbol}`;
       if (seen.has(k)) continue;
@@ -186,12 +174,22 @@ export default function EarningsCalendar() {
     return out;
   }, [y, mo]);
 
+  // A symbol can map to several internal tickers (workbook BKG-GB + its Global
+  // Universe row) — prefer one that is in the filtered pool.
+  const rowMeta = (r: CalRow) => {
+    const tks = rowTickers(r);
+    const tk = tks.find((t) => filteredTickerSet.has(t) && metaByTicker.has(t)) ?? tks.find((t) => metaByTicker.has(t));
+    return tk ? metaByTicker.get(tk) : undefined;
+  };
   const tickerLabel = (r: CalRow) => {
-    const meta = metaByBase.get(r.symbol.toUpperCase()) ?? metaByBase.get(r.symbol.toUpperCase().split(".")[0]);
+    const meta = rowMeta(r);
+    // Non-US Global Universe rows key on an opaque code (Tencent = BMMV2K);
+    // show their FactSet regional symbol (700-HK) instead.
+    if (meta?.fdsTicker && meta.nation && meta.nation !== "UNITED STATES") return String(meta.fdsTicker);
     return meta ? String(meta.ticker) : r.symbol;
   };
   const tickerTitle = (r: CalRow, d: string) => {
-    const meta = metaByBase.get(r.symbol.toUpperCase()) ?? metaByBase.get(r.symbol.toUpperCase().split(".")[0]);
+    const meta = rowMeta(r);
     const when = r.time === "bmo" ? "pre-market" : r.time === "amc" ? "after close" : "time TBD";
     return `${meta?.name ?? r.symbol} — ${d} (${when})` +
       (r.epsEstimated !== null ? `, est EPS ${r.epsEstimated}` : "") +
@@ -301,7 +299,7 @@ export default function EarningsCalendar() {
                         <span
                           key={r.symbol}
                           className={`px-1 py-px rounded text-[9px] font-mono font-semibold leading-tight cursor-help ${
-                            highlight && tickerLabel(r).toUpperCase() === highlight ? "ring-2 ring-primary shadow-lg shadow-primary/40 " : ""
+                            highlight && rowTickers(r).includes(highlight) ? "ring-2 ring-primary shadow-lg shadow-primary/40 " : ""
                           }${
                             r.time === "bmo"
                               ? "bg-sky-500/15 text-sky-300 border border-sky-500/30"

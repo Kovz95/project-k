@@ -13,7 +13,7 @@ export interface EarningsStatus {
   epsEstimated: number | null;
 }
 
-interface CalRow { symbol: string; date: string; time: string; epsEstimated: number | null }
+interface CalRow { symbol: string; date: string; time: string; epsEstimated: number | null; tickers?: string[] }
 
 let cache: CalRow[] | null = null;
 let inflight: Promise<CalRow[]> | null = null;
@@ -48,8 +48,8 @@ export function useEarningsNow(enabled: boolean): { statusFor: (ticker: string) 
   }, [enabled]);
 
   const map = useMemo(() => {
-    // Index by exact FMP symbol AND by its pre-dot base, so "BKG.L" is
-    // reachable from the workbook's "BKG-GB". Keep the EARLIEST upcoming date.
+    // Index by the exact internal tickers the server matched each FMP symbol
+    // to ("BKG.L" → "BKG-GB"), plus the raw symbol. Keep the EARLIEST upcoming date.
     const m = new Map<string, EarningsStatus>();
     const today = new Date().toISOString().slice(0, 10);
     const todayMs = new Date(today + "T00:00:00Z").getTime();
@@ -63,16 +63,14 @@ export function useEarningsNow(enabled: boolean): { statusFor: (ticker: string) 
       const days = Math.round((new Date(r.date + "T00:00:00Z").getTime() - todayMs) / 86400000);
       const st: EarningsStatus = { date: r.date, days, time: r.time, epsEstimated: r.epsEstimated };
       put(r.symbol, st);
-      const base = r.symbol.split(".")[0];
-      if (base !== r.symbol) put(base, st);
+      for (const t of r.tickers ?? []) if (t.toUpperCase() !== r.symbol.toUpperCase()) put(t, st);
     }
     return m;
   }, [rows]);
 
   return {
     statusFor: (ticker: string) => {
-      const t = ticker.toUpperCase();
-      return map.get(t) ?? map.get(t.split("-")[0]) ?? null;
+      return map.get(ticker.toUpperCase()) ?? null;
     },
   };
 }
