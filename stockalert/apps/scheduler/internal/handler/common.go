@@ -18,6 +18,7 @@ import (
 	db "stockalert/database/generated"
 	"stockalert/discord"
 
+	"stockalert/apps/scheduler/internal/hourlyneed"
 	"stockalert/apps/scheduler/internal/price"
 	"stockalert/apps/scheduler/internal/status"
 )
@@ -61,6 +62,11 @@ type Common struct {
 	WebhookWeekly  string
 	WebhookMonthly string
 	WebhookHourly  string
+
+	// HourlyAllTickers restores the old behaviour of fetching hourly bars for
+	// every ticker on the exchange (SCHEDULER_HOURLY_ALL_TICKERS=true). Off by
+	// default: only tickers that some alert needs hourly are fetched.
+	HourlyAllTickers bool
 
 	// ShadowDir: when non-empty, write trigger results to this dir for Go vs Python comparison.
 	ShadowDir string
@@ -174,7 +180,18 @@ func (c *Common) Execute(ctx context.Context, exchange, timeframe string, status
 			defer cancel()
 		}
 	}
-	priceStats, err = c.Updater.UpdateForExchange(priceCtx, exchange, timeframe)
+	if timeframe == "hourly" && !c.HourlyAllTickers {
+		// Hourly bars are one FMP request per ticker per run: fetch only the
+		// tickers an alert reads at hourly resolution, not the whole exchange.
+		var need []string
+		need, err = hourlyneed.Tickers(ctx, c.Queries, exchange)
+		if err == nil {
+			logger.Info("hourly tickers needed by alerts", "count", len(need))
+			priceStats, err = c.Updater.UpdateTickers(priceCtx, exchange, timeframe, need)
+		}
+	} else {
+		priceStats, err = c.Updater.UpdateForExchange(priceCtx, exchange, timeframe)
+	}
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			// Price update was truncated by its reserved budget; proceed to alert

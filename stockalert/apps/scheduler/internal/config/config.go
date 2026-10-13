@@ -41,8 +41,12 @@ type Config struct {
 	FMPHourlyConcurrency int
 
 	// ShadowMode: when true, write alert trigger results to ShadowOutputDir for comparison with Python.
-	ShadowMode      bool
-	ShadowOutputDir string
+	ShadowMode bool
+
+	// HourlyAllTickers: fetch hourly bars for every ticker on an open exchange
+	// even when no alert needs them (old behaviour). Default false.
+	HourlyAllTickers bool
+	ShadowOutputDir  string
 }
 
 // Load reads configuration from environment variables.
@@ -64,8 +68,9 @@ func Load() *Config {
 		FMPMonthlyConcurrency: 10,
 		FMPHourlyConcurrency:  10,
 
-		ShadowMode:      os.Getenv("SCHEDULER_SHADOW_MODE") == "true" || os.Getenv("SCHEDULER_SHADOW_MODE") == "1",
-		ShadowOutputDir: os.Getenv("SCHEDULER_SHADOW_OUTPUT_DIR"),
+		ShadowMode:       os.Getenv("SCHEDULER_SHADOW_MODE") == "true" || os.Getenv("SCHEDULER_SHADOW_MODE") == "1",
+		HourlyAllTickers: os.Getenv("SCHEDULER_HOURLY_ALL_TICKERS") == "true" || os.Getenv("SCHEDULER_HOURLY_ALL_TICKERS") == "1",
+		ShadowOutputDir:  os.Getenv("SCHEDULER_SHADOW_OUTPUT_DIR"),
 	}
 	if c.ShadowOutputDir == "" {
 		c.ShadowOutputDir = "shadow_results"

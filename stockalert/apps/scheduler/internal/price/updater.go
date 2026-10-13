@@ -69,11 +69,17 @@ func NewUpdater(queries *db.Queries, fmp FMPFetcher, logger *slog.Logger, dailyC
 // UpdateForExchange updates prices for all tickers on the given exchange and timeframe.
 // Returns price stats for Discord. For hourly, only runs when exchange is open (caller checks).
 func (u *Updater) UpdateForExchange(ctx context.Context, exchange, timeframe string) (*discord.PriceStats, error) {
-	start := time.Now()
 	tickers, err := u.tickersForExchange(ctx, exchange)
 	if err != nil {
 		return nil, err
 	}
+	return u.UpdateTickers(ctx, exchange, timeframe, tickers)
+}
+
+// UpdateTickers updates prices for the given tickers only (the hourly job
+// passes just the tickers its alerts need — see internal/hourlyneed).
+func (u *Updater) UpdateTickers(ctx context.Context, exchange, timeframe string, tickers []string) (*discord.PriceStats, error) {
+	start := time.Now()
 	stats := &discord.PriceStats{Total: len(tickers)}
 
 	u.logger.Info("starting price update",

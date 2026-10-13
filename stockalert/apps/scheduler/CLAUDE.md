@@ -124,7 +124,7 @@ Runs every 15 minutes. For each cycle:
 
 - **Daily:** Enqueues with `ProcessAt(market close + 40min)`, `Unique(12h)`. Only on trading days.
 - **Weekly:** Same as daily, but only on Fridays.
-- **Hourly:** Enqueues with `ProcessAt(now + 20-30min)`, `Unique(1h)`. Only when exchange is open.
+- **Hourly:** Enqueues with `ProcessAt(now + 20-30min)`, `Unique(1h)`. Only when exchange is open **and** some alert on that exchange needs hourly bars (`internal/hourlyneed`); otherwise no task and no FMP candle probe (logged as `hourly_skipped_no_alerts`).
 
 Uses FMP API to fetch real market hours (with fallback to calendar). `nextHourlyRunTime()` probes FMP to detect actual candle duration (handles lunch breaks, 30min/15min candles for non-US exchanges).
 
@@ -136,7 +136,7 @@ Orchestrates FMP API calls and bulk price upserts:
 
 - **Daily:** Parallel fetch (configurable concurrency), individual `UpsertDailyPrice` per row
 - **Weekly:** Fetch daily data, resample to weekly bars (Friday week-ending), `UpsertWeeklyPrice`
-- **Hourly:** Parallel fetch (configurable concurrency), bulk upsert in 10k-row chunks via `BulkUpsertHourlyPrices`
+- **Hourly:** Parallel fetch (configurable concurrency), bulk upsert in 10k-row chunks via `BulkUpsertHourlyPrices`. Only the tickers an alert reads at hourly resolution (hourly timeframe, a `_hourly` operand, or an hourly mixed-timeframe group; ratio alerts → both legs) — not the whole exchange. `SCHEDULER_HOURLY_ALL_TICKERS=true` restores fetching every ticker (needed only if the hourly scanner/charts must stay fresh for all names).
 
 Returns `PriceStats{Total, Updated, Failed, Skipped}`.
 

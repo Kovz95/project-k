@@ -25,6 +25,7 @@ import (
 
 	"stockalert/apps/scheduler/internal/config"
 	"stockalert/apps/scheduler/internal/handler"
+	"stockalert/apps/scheduler/internal/hourlyneed"
 	"stockalert/apps/scheduler/internal/price"
 	"stockalert/apps/scheduler/internal/schedule"
 	"stockalert/apps/scheduler/internal/status"
@@ -171,23 +172,24 @@ func main() {
 	tickerChannelResolver := discord.NewTickerChannelResolver(pool, discord.DefaultResolverTTL, logger)
 
 	common := &handler.Common{
-		Queries:        queries,
-		Checker:        checker,
-		Router:         router,
-		Accum:          accum,
-		Notifier:       notifier,
-		Updater:        updater,
-		Status:         statusMgr,
-		Logger:         logger,
-		JobTimeout:     cfg.JobTimeout(),
-		Portfolios:     portfolioResolver,
-		CustomChannels: customChannelResolver,
-		TickerChannels: tickerChannelResolver,
-		WebhookDaily:   cfg.DiscordWebhookDaily,
-		WebhookWeekly:  cfg.DiscordWebhookWeekly,
-		WebhookMonthly: cfg.DiscordWebhookMonthly,
-		WebhookHourly:  cfg.DiscordWebhookHourly,
-		ShadowDir:      "",
+		Queries:          queries,
+		Checker:          checker,
+		Router:           router,
+		Accum:            accum,
+		Notifier:         notifier,
+		Updater:          updater,
+		Status:           statusMgr,
+		Logger:           logger,
+		JobTimeout:       cfg.JobTimeout(),
+		Portfolios:       portfolioResolver,
+		CustomChannels:   customChannelResolver,
+		TickerChannels:   tickerChannelResolver,
+		WebhookDaily:     cfg.DiscordWebhookDaily,
+		WebhookWeekly:    cfg.DiscordWebhookWeekly,
+		WebhookMonthly:   cfg.DiscordWebhookMonthly,
+		WebhookHourly:    cfg.DiscordWebhookHourly,
+		ShadowDir:        "",
+		HourlyAllTickers: cfg.HourlyAllTickers,
 	}
 	if cfg.ShadowMode {
 		common.ShadowDir = cfg.ShadowOutputDir
@@ -235,6 +237,19 @@ func main() {
 	}()
 
 	sched := schedule.New(asynqClient, logger, cfg.FMPAPIKey, fmpClient)
+	if cfg.HourlyAllTickers {
+		logger.Info("hourly: fetching every ticker on open exchanges (SCHEDULER_HOURLY_ALL_TICKERS)")
+	} else {
+		// No hourly task (and no FMP calls) for exchanges where no alert needs hourly bars.
+		sched.SetHourlyGate(func(ctx context.Context, exchange string) bool {
+			need, err := hourlyneed.Tickers(ctx, queries, exchange)
+			if err != nil {
+				logger.Warn("hourly gate: alert lookup failed, scheduling anyway", "exchange", exchange, "error", err)
+				return true
+			}
+			return len(need) > 0
+		})
+	}
 	sched.Start(ctx)
 
 	jobTypes := []string{"daily", "weekly", "monthly", "hourly"}

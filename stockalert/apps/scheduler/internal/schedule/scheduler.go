@@ -47,8 +47,12 @@ type Scheduler struct {
 	logger    *slog.Logger
 	fmpAPIKey string
 	fmp       price.FMPFetcher
-	stop      chan struct{}
-	done      chan struct{}
+	// hourlyGate, when set, reports whether an exchange has any alert that
+	// needs hourly bars. Exchanges without one get no hourly task (and no FMP
+	// candle-timing probe).
+	hourlyGate func(ctx context.Context, exchange string) bool
+	stop       chan struct{}
+	done       chan struct{}
 }
 
 // New returns a Scheduler that uses the given client, logger, optional FMP API
@@ -63,6 +67,11 @@ func New(client *asynq.Client, logger *slog.Logger, fmpAPIKey string, fmp price.
 		stop:      make(chan struct{}),
 		done:      make(chan struct{}),
 	}
+}
+
+// SetHourlyGate installs the per-exchange "does anything need hourly" check.
+func (s *Scheduler) SetHourlyGate(gate func(ctx context.Context, exchange string) bool) {
+	s.hourlyGate = gate
 }
 
 // Start starts the background goroutine that runs scheduleAll on startup and every 15 min.
@@ -148,7 +157,7 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 		"fmp_snapshot", fmpSnapshot != nil,
 	)
 	start := time.Now()
-	var scheduledDaily, scheduledWeekly, scheduledMonthly, scheduledHourly, openExchangeCount int
+	var scheduledDaily, scheduledWeekly, scheduledMonthly, scheduledHourly, openExchangeCount, skippedHourlyNoAlerts int
 
 	for _, exchange := range exchanges {
 		nextDaily := calendar.GetNextDailyRunTime(exchange, now)
@@ -216,6 +225,10 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 		open := calendar.IsExchangeOpenWithFallback(exchange, fmpSnapshot, now)
 		if open {
 			openExchangeCount++
+			if s.hourlyGate != nil && !s.hourlyGate(ctx, exchange) {
+				skippedHourlyNoAlerts++
+				continue
+			}
 			payloadHourly, _ := json.Marshal(tasks.Payload{Exchange: exchange, Timeframe: "hourly"})
 			taskHourly := asynq.NewTask(tasks.TypeHourly, payloadHourly)
 			nextHourly := s.nextHourlyRunTime(ctx, now, exchange)
@@ -243,6 +256,7 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 		"scheduled_monthly", scheduledMonthly,
 		"scheduled_hourly", scheduledHourly,
 		"open_exchanges", openExchangeCount,
+		"hourly_skipped_no_alerts", skippedHourlyNoAlerts,
 		"duration_ms", time.Since(start).Milliseconds(),
 	)
 	// When no exchanges are considered open, log why for NYSE to debug UTC vs local timing.
