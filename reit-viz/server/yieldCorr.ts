@@ -493,11 +493,11 @@ function cached<T>(key: string, build: () => T): T {
 
 // ---------- Data build (FRED yields + adjusted closes) ----------
 let building: Promise<void> | null = null;
-let lastBuild: { at: string; ok: boolean; message: string; providers?: { fmp: number; yahoo: number } } | null = null;
+let lastBuild: { at: string; ok: boolean; message: string; providers?: { fmp: number; yahoo: number; fmpTail?: number } } | null = null;
 // Which source actually supplied each ticker's closes in the current build —
 // FMP's legacy v3 endpoint can stop answering and the Yahoo fallback is
 // silent, so the counts make that visible in /api/yc/health.
-let providerCounts = { fmp: 0, yahoo: 0 };
+let providerCounts = { fmp: 0, yahoo: 0, fmpTail: 0 };
 
 function httpsGet(url: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -511,30 +511,71 @@ function httpsGet(url: string): Promise<string> {
   });
 }
 
-async function fetchCloses(ticker: string, fmpKey: string): Promise<Map<string, number>> {
+// Tail refresh: with the previous build's closes for a ticker, ask FMP only for
+// the bars from TAIL_OVERLAP_DAYS before its last stored date instead of the
+// full history since START_DATE. Adjusted closes shift retroactively on
+// distributions, so the overlap is checked first (stored values are rounded to
+// cents); any mismatch, or too little overlap, re-downloads the full history.
+const TAIL_OVERLAP_DAYS = 14;
+
+async function fmpCloses(ticker: string, fmpKey: string, from: string): Promise<Map<string, number>> {
   const m = new Map<string, number>();
+  const raw = JSON.parse(await httpsGet(`https://financialmodelingprep.com/api/v3/historical-price-full/${encodeURIComponent(ticker)}?from=${from}&apikey=${fmpKey}`));
+  for (const h of raw?.historical ?? []) if (h?.date && Number.isFinite(h.adjClose)) m.set(h.date, h.adjClose);
+  return m;
+}
+
+function mergeTail(prev: Map<string, number>, tail: Map<string, number>): Map<string, number> | null {
+  if (tail.size === 0) return null;
+  const prevDates = [...prev.keys()].sort();
+  const lastDate = prevDates[prevDates.length - 1];
+  const cut = [...tail.keys()].sort()[0];
+  let compared = 0;
+  for (const [d, v] of tail) {
+    if (d >= lastDate) continue; // newest stored bar may have been revised since
+    const old = prev.get(d);
+    if (old == null) continue;
+    if (Math.abs(Math.round(v * 100) / 100 - old) > 0.011) return null;
+    compared++;
+  }
+  if (compared < 2) return null;
+  const merged = new Map<string, number>();
+  for (const d of prevDates) if (d < cut) merged.set(d, prev.get(d)!);
+  for (const [d, v] of tail) merged.set(d, v);
+  return merged;
+}
+
+async function fetchCloses(ticker: string, fmpKey: string, prev?: Map<string, number>): Promise<Map<string, number>> {
   if (fmpKey) {
     try {
-      const raw = JSON.parse(await httpsGet(`https://financialmodelingprep.com/api/v3/historical-price-full/${encodeURIComponent(ticker)}?from=${START_DATE}&apikey=${fmpKey}`));
-      for (const h of raw?.historical ?? []) if (h?.date && Number.isFinite(h.adjClose)) m.set(h.date, h.adjClose);
+      if (prev && prev.size > 0) {
+        const lastDate = [...prev.keys()].sort().pop()!;
+        const from = new Date(Date.parse(`${lastDate}T00:00:00Z`) - TAIL_OVERLAP_DAYS * 86400000).toISOString().slice(0, 10);
+        const merged = mergeTail(prev, await fmpCloses(ticker, fmpKey, from));
+        if (merged) { providerCounts.fmp++; providerCounts.fmpTail++; return merged; }
+      }
+      const m = await fmpCloses(ticker, fmpKey, START_DATE);
       if (m.size > 0) { providerCounts.fmp++; return m; }
     } catch { /* fall through to Yahoo */ }
   }
+  const m = new Map<string, number>();
   providerCounts.yahoo++;
+  // Yahoo's own cache refresh is incremental (yahooPrices refreshTail).
   const y = await fetchYahooPrices(ticker, true);
   y.dates.forEach((d, i) => { if (d >= START_DATE && Number.isFinite(y.adjCloses[i])) m.set(d, y.adjCloses[i]); });
   return m;
 }
 
-/** Rebuild data.json. Full rebuild each run — adjusted closes shift retroactively
- *  on distributions, so appending would leave seams. Safety gates keep the old
- *  file when a rebuild comes back short. */
+/** Rebuild data.json from fresh closes. Per ticker only the recent tail is
+ *  downloaded when the previous build's overlap still matches (fetchCloses);
+ *  a distribution re-adjustment triggers a full re-download, so no seams.
+ *  Safety gates keep the old file when a rebuild comes back short. */
 export function buildYieldCorrData(): Promise<void> {
   if (building) return building;
   building = (async () => {
     const t0 = Date.now();
     const fmpKey = process.env.FMP_API_KEY || "";
-    providerCounts = { fmp: 0, yahoo: 0 };
+    providerCounts = { fmp: 0, yahoo: 0, fmpTail: 0 };
     try {
       // FRED blackholes node's HTTPS client but serves curl fine — shell out.
       const csv = execFileSync("curl", ["-s", "--max-time", "90", "--fail",
@@ -549,9 +590,17 @@ export function buildYieldCorrData(): Promise<void> {
 
       const uni = ycUniverse();
       const TICKERS = uni.tickers;
+      // Previous build's closes per ticker — the base each tail refresh merges onto.
+      const prevDs = dataset();
+      const prevCloses = new Map<string, Map<string, number>>();
+      for (const t of prevDs?.tickers ?? []) {
+        const m = new Map<string, number>();
+        for (const row of prevDs!.timeSeries) if (row[t] != null) m.set(row.date, row[t] as number);
+        prevCloses.set(t, m);
+      }
       const px = new Map<string, Map<string, number>>();
       for (const t of TICKERS) {
-        try { px.set(t, await fetchCloses(t, fmpKey)); } catch (e: any) { console.error(`[yc] ${t} failed: ${e.message}`); px.set(t, new Map()); }
+        try { px.set(t, await fetchCloses(t, fmpKey, prevCloses.get(t))); } catch (e: any) { console.error(`[yc] ${t} failed: ${e.message}`); px.set(t, new Map()); }
         await new Promise((r) => setTimeout(r, fmpKey ? 250 : 400));
       }
 
@@ -586,7 +635,7 @@ export function buildYieldCorrData(): Promise<void> {
       if (fs.existsSync(DATA_PATH)) fs.copyFileSync(DATA_PATH, DATA_PATH + ".bak");
       fs.writeFileSync(DATA_PATH + ".tmp", JSON.stringify(next));
       fs.renameSync(DATA_PATH + ".tmp", DATA_PATH);
-      lastBuild = { at: new Date().toISOString(), ok: true, message: `${timeSeries.length} rows → ${next.endDate} — closes via FMP ${providerCounts.fmp}, Yahoo fallback ${providerCounts.yahoo} — in ${Math.round((Date.now() - t0) / 1000)}s`, providers: { ...providerCounts } };
+      lastBuild = { at: new Date().toISOString(), ok: true, message: `${timeSeries.length} rows → ${next.endDate} — closes via FMP ${providerCounts.fmp} (${providerCounts.fmpTail} tail-only), Yahoo fallback ${providerCounts.yahoo} — in ${Math.round((Date.now() - t0) / 1000)}s`, providers: { ...providerCounts } };
       console.log(`[yc] data rebuilt: ${lastBuild.message}`);
     } catch (e: any) {
       lastBuild = { at: new Date().toISOString(), ok: false, message: e.message };

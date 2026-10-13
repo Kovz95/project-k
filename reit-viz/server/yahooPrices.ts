@@ -133,23 +133,45 @@ export function toYahooSymbol(sym: string): string {
   return yahooSymbolCandidates(sym)[0];
 }
 
-/**
- * Fetch daily OHLCV + adjusted close history for a ticker from Yahoo Finance.
- * Results are cached on disk for CACHE_TTL_MS unless `forceRefresh` is set.
- */
-export async function fetchYahooPrices(
-  ticker: string,
-  forceRefresh = false,
-): Promise<YahooPriceData> {
-  const sym = (ticker ?? "").toUpperCase();
-  if (!sym) throw new Error("ticker is required");
+// ── Incremental refresh ──────────────────────────────────────────────────
+// A refresh of a name that already has a cache file asks Yahoo only for the
+// bars from TAIL_OVERLAP_DAYS before its last cached bar and merges them in —
+// instead of re-downloading the full history back to HISTORY_START (the
+// nightly ADV job alone did that for ~9.4k names). The cache file stays a
+// FULL history, so every reader (charts, pair-correlation tails, ADV) is
+// unaffected. Overlapping bars are compared first: a dividend or split
+// re-adjusts every earlier bar, so any mismatch (or too little overlap to
+// tell) falls back to one full re-download that rebuilds the history.
+const TAIL_OVERLAP_DAYS = 14;
+const MIN_OVERLAP_BARS = 2;
+const OVERLAP_REL_TOL = 2e-4;
 
-  if (!forceRefresh) {
-    const cached = readCache(sym);
-    if (cached) return cached;
+/** Since-boot fetch counters (surfaced by /api/source-health). */
+const fetchStats = { tail: 0, full: 0, tailRejected: 0, bytesTail: 0, bytesFull: 0, since: new Date().toISOString() };
+export function yahooFetchStats() {
+  return { ...fetchStats };
+}
+
+/** Cache read regardless of age — the base an incremental refresh merges onto. */
+function readCacheAnyAge(ticker: string): YahooPriceData | null {
+  try {
+    const d = JSON.parse(fs.readFileSync(cacheFile(ticker), "utf-8")) as YahooPriceData;
+    return Array.isArray(d?.dates) && d.dates.length > 0 ? d : null;
+  } catch {
+    return null;
   }
+}
 
-  const period1 = Math.floor(new Date(HISTORY_START).getTime() / 1000);
+interface ChartBars {
+  dates: string[]; opens: number[]; highs: number[]; lows: number[];
+  closes: number[]; adjCloses: number[]; volumes: number[];
+  currency?: string;
+  /** Response body size, for the fetch counters. */
+  bytes: number;
+}
+
+/** One v8 chart request from `period1` (epoch s) to now, parsed to bars. */
+async function fetchChart(sym: string, period1: number): Promise<ChartBars> {
   const period2 = Math.floor(Date.now() / 1000);
   // Request Yahoo with its own exchange-suffix form (e.g. BLND-GB → BLND.L);
   // the cache and returned data stay keyed on the internal `sym`. Ambiguous
@@ -157,6 +179,7 @@ export async function fetchYahooPrices(
   // treating a notFound only as final after the last candidate.
   const candidates = yahooSymbolCandidates(sym);
   let json: any = null;
+  let bytes = 0;
   let lastErr: any = null;
   for (let ci = 0; ci < candidates.length; ci++) {
     const url =
@@ -175,7 +198,10 @@ export async function fetchYahooPrices(
     // ("Not Found · No data found, symbol may be delisted") for delisted/unknown
     // symbols, usually with a 404. We want that specific signal — flagged as
     // `notFound` — so callers can tell "delisted" apart from a transient failure.
-    const body: any = await resp.json().catch(() => null);
+    const text = await resp.text().catch(() => "");
+    bytes += text.length;
+    let body: any = null;
+    try { body = JSON.parse(text); } catch { /* non-JSON body */ }
     const chartErr = body?.chart?.error;
     if (chartErr) {
       const err: any = new Error(chartErr.description || chartErr.code || `Yahoo error for ${sym}`);
@@ -194,47 +220,111 @@ export async function fetchYahooPrices(
   }
   if (json == null) throw lastErr ?? new Error(`No Yahoo data for ${sym}`);
   const result = json?.chart?.result?.[0];
-  const currency: string | undefined = result?.meta?.currency ?? undefined;
   const timestamps: number[] = result?.timestamp ?? [];
   const quote = result?.indicators?.quote?.[0] ?? {};
   const adj = result?.indicators?.adjclose?.[0]?.adjclose ?? [];
-
-  const dates: string[] = [];
-  const opens: number[] = [];
-  const highs: number[] = [];
-  const lows: number[] = [];
-  const closes: number[] = [];
-  const adjCloses: number[] = [];
-  const volumes: number[] = [];
-
+  const out: ChartBars = {
+    dates: [], opens: [], highs: [], lows: [], closes: [], adjCloses: [], volumes: [],
+    currency: result?.meta?.currency ?? undefined,
+    bytes,
+  };
   for (let i = 0; i < timestamps.length; i++) {
     const close = quote.close?.[i];
     if (timestamps[i] == null || close == null) continue; // skip holidays / null bars
-    dates.push(new Date(timestamps[i] * 1000).toISOString().slice(0, 10));
-    opens.push(quote.open?.[i] ?? close);
-    highs.push(quote.high?.[i] ?? close);
-    lows.push(quote.low?.[i] ?? close);
-    closes.push(close);
-    adjCloses.push(adj?.[i] ?? close);
-    volumes.push(quote.volume?.[i] ?? 0);
+    out.dates.push(new Date(timestamps[i] * 1000).toISOString().slice(0, 10));
+    out.opens.push(quote.open?.[i] ?? close);
+    out.highs.push(quote.high?.[i] ?? close);
+    out.lows.push(quote.low?.[i] ?? close);
+    out.closes.push(close);
+    out.adjCloses.push(adj?.[i] ?? close);
+    out.volumes.push(quote.volume?.[i] ?? 0);
+  }
+  return out;
+}
+
+const relDiff = (a: number, b: number) => Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b), 1e-9);
+
+/** Tail fetch merged onto `prev`, or null when the overlap says history moved
+ *  (dividend / split re-adjustment) or can't be checked — caller goes full. */
+async function refreshTail(sym: string, prev: YahooPriceData): Promise<YahooPriceData | null> {
+  const lastDate = prev.dates[prev.dates.length - 1];
+  const fromMs = Date.parse(`${lastDate}T00:00:00Z`) - TAIL_OVERLAP_DAYS * 86400000;
+  const tail = await fetchChart(sym, Math.floor(fromMs / 1000));
+  fetchStats.bytesTail += tail.bytes;
+  if (tail.dates.length === 0) return null;
+  const prevIdx = new Map<string, number>();
+  for (let i = 0; i < prev.dates.length; i++) prevIdx.set(prev.dates[i], i);
+  // Compare overlap bars, skipping the newest cached bar — it may have been an
+  // intraday partial when cached and legitimately differ now.
+  let compared = 0;
+  for (let i = 0; i < tail.dates.length; i++) {
+    const d = tail.dates[i];
+    if (d >= lastDate) continue;
+    const j = prevIdx.get(d);
+    if (j === undefined) continue;
+    if (relDiff(tail.closes[i], prev.closes[j]) > OVERLAP_REL_TOL) return null;
+    if (relDiff(tail.adjCloses[i], prev.adjCloses?.[j] ?? prev.closes[j]) > OVERLAP_REL_TOL) return null;
+    compared++;
+  }
+  if (compared < MIN_OVERLAP_BARS) return null;
+  // Keep cached bars before the tail's first date; the tail replaces the rest
+  // (heals revised recent bars, replaces a cached intraday partial).
+  const cut = tail.dates[0];
+  let keep = 0;
+  while (keep < prev.dates.length && prev.dates[keep] < cut) keep++;
+  return {
+    ticker: sym,
+    dates: [...prev.dates.slice(0, keep), ...tail.dates],
+    opens: [...prev.opens.slice(0, keep), ...tail.opens],
+    highs: [...prev.highs.slice(0, keep), ...tail.highs],
+    lows: [...prev.lows.slice(0, keep), ...tail.lows],
+    closes: [...prev.closes.slice(0, keep), ...tail.closes],
+    adjCloses: [...(prev.adjCloses ?? prev.closes).slice(0, keep), ...tail.adjCloses],
+    volumes: [...prev.volumes.slice(0, keep), ...tail.volumes],
+    fetchedAt: new Date().toISOString(),
+    currency: tail.currency ?? prev.currency,
+  };
+}
+
+/**
+ * Fetch daily OHLCV + adjusted close history for a ticker from Yahoo Finance.
+ * Results are cached on disk for CACHE_TTL_MS unless `forceRefresh` is set.
+ * A stale/forced refresh of a cached name only downloads the recent tail (see
+ * refreshTail); `opts.full` forces a complete re-download (manual repair).
+ */
+export async function fetchYahooPrices(
+  ticker: string,
+  forceRefresh = false,
+  opts: { full?: boolean } = {},
+): Promise<YahooPriceData> {
+  const sym = (ticker ?? "").toUpperCase();
+  if (!sym) throw new Error("ticker is required");
+
+  if (!forceRefresh && !opts.full) {
+    const cached = readCache(sym);
+    if (cached) return cached;
   }
 
-  if (dates.length === 0) {
+  if (!opts.full) {
+    const prev = readCacheAnyAge(sym);
+    if (prev) {
+      const merged = await refreshTail(sym, prev).catch(() => null);
+      if (merged) {
+        fetchStats.tail++;
+        writeCache(merged);
+        return merged;
+      }
+      fetchStats.tailRejected++;
+    }
+  }
+
+  const { bytes, ...bars } = await fetchChart(sym, Math.floor(new Date(HISTORY_START).getTime() / 1000));
+  fetchStats.full++;
+  fetchStats.bytesFull += bytes;
+  if (bars.dates.length === 0) {
     throw new Error(`No price data returned for ${sym}`);
   }
-
-  const data: YahooPriceData = {
-    ticker: sym,
-    dates,
-    opens,
-    highs,
-    lows,
-    closes,
-    adjCloses,
-    volumes,
-    fetchedAt: new Date().toISOString(),
-    currency,
-  };
+  const data: YahooPriceData = { ticker: sym, ...bars, fetchedAt: new Date().toISOString() };
   writeCache(data);
   return data;
 }

@@ -16,7 +16,7 @@ import { realignTickerData, realignTickerFiles, realignTickerFilesAsync, mergeTi
 import { ingestFundamentalsWorkbook, wipeFundamentals } from "./fundamentals";
 import { computeRvVerdictBatch } from "./rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
-import { fetchYahooPrices, clearCache } from "./yahooPrices";
+import { fetchYahooPrices, clearCache, yahooFetchStats } from "./yahooPrices";
 import { fetchYahooIntraday } from "./intradayPrices";
 import { getAdvBatch } from "./adv";
 import { engleGranger } from "./cointegration";
@@ -4979,6 +4979,7 @@ export async function registerRoutes(server: Server, app: Express) {
         checkedAt: new Date().toISOString(),
         fred: { series: Object.keys(FRED_SERIES).length, ok: macroOk, overdue: macroOverdue },
         yieldCorr: yieldCorrStatus(),
+        yahooFetches: yahooFetchStats(),
         adv,
         earnings,
       });
@@ -5413,7 +5414,7 @@ export async function registerRoutes(server: Server, app: Express) {
   app.post("/api/yahoo-prices/:ticker/refresh", async (req, res) => {
     const ticker = req.params.ticker.toUpperCase();
     try {
-      const data = await fetchYahooPrices(ticker, true);
+      const data = await fetchYahooPrices(ticker, true, { full: true });
       res.json({ ok: true, ticker, bars: data.dates.length, fetchedAt: data.fetchedAt });
     } catch (e: any) {
       res.status(502).json({
@@ -5440,7 +5441,7 @@ export async function registerRoutes(server: Server, app: Express) {
     await Promise.allSettled(
       batch.map(async (ticker) => {
         try {
-          await fetchYahooPrices(ticker, true);
+          await fetchYahooPrices(ticker, true, { full: true });
           ok++;
         } catch (e: any) {
           failed++;
