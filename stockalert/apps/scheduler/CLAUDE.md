@@ -134,8 +134,8 @@ Uses FMP API to fetch real market hours (with fallback to calendar). `nextHourly
 
 Orchestrates FMP API calls and bulk price upserts:
 
-- **Daily:** Parallel fetch (configurable concurrency), individual `UpsertDailyPrice` per row
-- **Weekly:** Fetch daily data, resample to weekly bars (Friday week-ending), `UpsertWeeklyPrice`
+- **Daily:** INCREMENTAL (`daily_incremental.go`): tickers with stored bars in the last 30 days fetch only the last 15 bars (`timeseries=15`); if the overlapping closes disagree (split/back-adjustment, rel tol 2e-4, newest stored bar skipped) or fewer than 2 overlap, the ticker falls back to the full 750-bar download. New/gapped tickers get the full download. FMP bills bandwidth — never go back to full-history-every-run. Logs `daily FMP fetch tail=… full=… failed=…`.
+- **Weekly:** same incremental daily refresh, then weekly bars rebuilt from stored dailies for the last 5 weeks (all fetched weeks for a full download), `UpsertWeeklyPrice`. Monthly: same, last 3 months.
 - **Hourly:** Parallel fetch (configurable concurrency), bulk upsert in 10k-row chunks via `BulkUpsertHourlyPrices`. Only the tickers an alert reads at hourly resolution (hourly timeframe, a `_hourly` operand, or an hourly mixed-timeframe group; ratio alerts → both legs) — not the whole exchange. `SCHEDULER_HOURLY_ALL_TICKERS=true` restores fetching every ticker (needed only if the hourly scanner/charts must stay fresh for all names).
 
 Returns `PriceStats{Total, Updated, Failed, Skipped}`.

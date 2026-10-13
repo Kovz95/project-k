@@ -143,128 +143,31 @@ func (u *Updater) tickersForExchange(ctx context.Context, exchange string) ([]st
 	return tickers, nil
 }
 
-type dailyFetchResult struct {
-	ticker string
-	rows   []DailyRow
-	err    error
-}
-
 func (u *Updater) updateDaily(ctx context.Context, tickers []string) (updated, failed int) {
 	conc := u.dailyConcurrency
 	if conc <= 0 {
 		conc = defaultDailyConc
 	}
-	results := make(chan dailyFetchResult, len(tickers))
-	sem := make(chan struct{}, conc)
-	var wg sync.WaitGroup
-
-	for _, ticker := range tickers {
-		if ctx.Err() != nil {
-			break
-		}
-		wg.Add(1)
-		t := ticker
-		go func() {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			rows, err := u.fmp.FetchDaily(ctx, t, dailyLimit)
-			if err != nil {
-				results <- dailyFetchResult{ticker: t, err: err}
-				return
-			}
-			results <- dailyFetchResult{ticker: t, rows: rows}
-		}()
-	}
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-
-	for r := range results {
-		if r.err != nil {
-			u.logger.Warn("FMP daily fetch error", "ticker", r.ticker, "error", r.err)
-			failed++
-			continue
-		}
-		ok := true
-		for _, row := range r.rows {
-			date, err := time.Parse("2006-01-02", row.Date)
-			if err != nil {
-				continue
-			}
-			arg := db.UpsertDailyPriceParams{
-				Ticker: r.ticker,
-				Date:   pgtype.Date{Time: date, Valid: true},
-				Open:   pgtype.Float8{Float64: row.Open, Valid: true},
-				High:   pgtype.Float8{Float64: row.High, Valid: true},
-				Low:    pgtype.Float8{Float64: row.Low, Valid: true},
-				Close:  row.Close,
-				Volume: pgtype.Int8{Int64: row.Volume, Valid: true},
-			}
-			if err := u.queries.UpsertDailyPrice(ctx, arg); err != nil {
-				u.logger.Warn("UpsertDailyPrice failed", "ticker", r.ticker, "date", row.Date, "error", err)
-				failed++
-				ok = false
-				break
-			}
-		}
-		if ok {
-			updated++
-		}
-	}
+	_, updated, failed = u.refreshDaily(ctx, tickers, conc, "daily")
 	return updated, failed
 }
 
-type weeklyFetchResult struct {
-	ticker string
-	rows   []DailyRow
-	err    error
-}
-
+// updateWeekly refreshes daily bars (incrementally) and rebuilds weekly bars
+// from them: every week of a fully re-downloaded ticker, otherwise the last
+// five weeks from stored dailies. It refreshes dailies itself so it never
+// depends on the same-day daily job having run first.
 func (u *Updater) updateWeekly(ctx context.Context, tickers []string) (updated, failed int) {
 	conc := u.weeklyConcurrency
 	if conc <= 0 {
 		conc = defaultWeeklyConc
 	}
-	results := make(chan weeklyFetchResult, len(tickers))
-	sem := make(chan struct{}, conc)
-	var wg sync.WaitGroup
-
-	for _, ticker := range tickers {
-		if ctx.Err() != nil {
-			break
-		}
-		wg.Add(1)
-		t := ticker
-		go func() {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			rows, err := u.fmp.FetchDaily(ctx, t, dailyLimit)
-			if err != nil {
-				results <- weeklyFetchResult{ticker: t, err: err}
-				return
-			}
-			results <- weeklyFetchResult{ticker: t, rows: rows}
-		}()
-	}
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-
-	for r := range results {
-		if r.err != nil {
-			u.logger.Warn("FMP daily (weekly) fetch error", "ticker", r.ticker, "error", r.err)
-			failed++
-			continue
-		}
-		weekly := resampleDailyToWeekly(r.rows)
+	fetched, _, failed := u.refreshDaily(ctx, tickers, conc, "weekly")
+	rowsByTicker := u.dailyRowsForResample(ctx, fetched, weekResampleStart(time.Now().UTC()))
+	for _, f := range fetched {
 		ok := true
-		for _, w := range weekly {
+		for _, w := range resampleDailyToWeekly(rowsByTicker[f.ticker]) {
 			arg := db.UpsertWeeklyPriceParams{
-				Ticker:     r.ticker,
+				Ticker:     f.ticker,
 				WeekEnding: pgtype.Date{Time: w.WeekEnding, Valid: true},
 				Open:       pgtype.Float8{Float64: w.Open, Valid: true},
 				High:       pgtype.Float8{Float64: w.High, Valid: true},
@@ -273,7 +176,7 @@ func (u *Updater) updateWeekly(ctx context.Context, tickers []string) (updated, 
 				Volume:     pgtype.Int8{Int64: w.Volume, Valid: true},
 			}
 			if err := u.queries.UpsertWeeklyPrice(ctx, arg); err != nil {
-				u.logger.Warn("UpsertWeeklyPrice failed", "ticker", r.ticker, "week_ending", w.WeekEnding.Format("2006-01-02"), "error", err)
+				u.logger.Warn("UpsertWeeklyPrice failed", "ticker", f.ticker, "week_ending", w.WeekEnding.Format("2006-01-02"), "error", err)
 				failed++
 				ok = false
 				break
@@ -359,55 +262,21 @@ func resampleDailyToWeekly(rows []DailyRow) []weeklyBar {
 	return out
 }
 
-type monthlyFetchResult struct {
-	ticker string
-	rows   []DailyRow
-	err    error
-}
-
+// updateMonthly mirrors updateWeekly: incremental daily refresh, then monthly
+// bars rebuilt from all fetched rows (full download) or the last three months
+// of stored dailies.
 func (u *Updater) updateMonthly(ctx context.Context, tickers []string) (updated, failed int) {
 	conc := u.monthlyConcurrency
 	if conc <= 0 {
 		conc = defaultMonthlyConc
 	}
-	results := make(chan monthlyFetchResult, len(tickers))
-	sem := make(chan struct{}, conc)
-	var wg sync.WaitGroup
-
-	for _, ticker := range tickers {
-		if ctx.Err() != nil {
-			break
-		}
-		wg.Add(1)
-		t := ticker
-		go func() {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			rows, err := u.fmp.FetchDaily(ctx, t, dailyLimit)
-			if err != nil {
-				results <- monthlyFetchResult{ticker: t, err: err}
-				return
-			}
-			results <- monthlyFetchResult{ticker: t, rows: rows}
-		}()
-	}
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-
-	for r := range results {
-		if r.err != nil {
-			u.logger.Warn("FMP daily (monthly) fetch error", "ticker", r.ticker, "error", r.err)
-			failed++
-			continue
-		}
-		monthly := resampleDailyToMonthly(r.rows)
+	fetched, _, failed := u.refreshDaily(ctx, tickers, conc, "monthly")
+	rowsByTicker := u.dailyRowsForResample(ctx, fetched, monthResampleStart(time.Now().UTC()))
+	for _, f := range fetched {
 		ok := true
-		for _, mo := range monthly {
+		for _, mo := range resampleDailyToMonthly(rowsByTicker[f.ticker]) {
 			arg := db.UpsertMonthlyPriceParams{
-				Ticker:      r.ticker,
+				Ticker:      f.ticker,
 				MonthEnding: pgtype.Date{Time: mo.MonthEnding, Valid: true},
 				Open:        pgtype.Float8{Float64: mo.Open, Valid: true},
 				High:        pgtype.Float8{Float64: mo.High, Valid: true},
@@ -416,7 +285,7 @@ func (u *Updater) updateMonthly(ctx context.Context, tickers []string) (updated,
 				Volume:      pgtype.Int8{Int64: mo.Volume, Valid: true},
 			}
 			if err := u.queries.UpsertMonthlyPrice(ctx, arg); err != nil {
-				u.logger.Warn("UpsertMonthlyPrice failed", "ticker", r.ticker, "month_ending", mo.MonthEnding.Format("2006-01-02"), "error", err)
+				u.logger.Warn("UpsertMonthlyPrice failed", "ticker", f.ticker, "month_ending", mo.MonthEnding.Format("2006-01-02"), "error", err)
 				failed++
 				ok = false
 				break
