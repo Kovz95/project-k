@@ -184,8 +184,10 @@ export default function EarningsCalendar() {
   const tickerLabel = (r: CalRow) => {
     const meta = rowMeta(r);
     // Non-US Global Universe rows key on an opaque code (Tencent = BMMV2K);
-    // show their FactSet regional symbol (700-HK) instead.
-    if (meta?.fdsTicker && meta.nation && meta.nation !== "UNITED STATES") return String(meta.fdsTicker);
+    // show their FactSet regional symbol (700-HK) instead. US listings of
+    // foreign-domiciled names (ALLE-US) keep the plain ticker.
+    const fds = String(meta?.fdsTicker ?? "");
+    if (fds && !fds.endsWith("-US") && meta.nation && meta.nation !== "UNITED STATES") return fds;
     return meta ? String(meta.ticker) : r.symbol;
   };
   const tickerTitle = (r: CalRow, d: string) => {
