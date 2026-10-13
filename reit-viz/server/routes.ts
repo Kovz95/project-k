@@ -2589,6 +2589,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // for the next ~90 days. FMP_API_KEY lives only in the prod environment;
   // without it (local dev) the route returns an empty list. Cached to disk
   // for 12h — the calendar moves slowly and FMP calls are metered.
+  let earningsFetchFailedAt = 0;
   app.get("/api/earnings-calendar", async (req, res) => {
     // Optional overrides: ?from=YYYY-MM-DD widens/rewinds the fetch window
     // (forces a refetch when the cache doesn't reach back that far);
@@ -2632,6 +2633,21 @@ export async function registerRoutes(server: Server, app: Express) {
       } catch { /* no/stale cache */ }
       const key = process.env.FMP_API_KEY?.trim() ?? "";
       if (!key) return res.json([]);
+      // After a failed refresh (FMP 429 "Bandwidth Limit Reach", outage) keep
+      // serving the last good calendar and don't re-ask FMP for an hour —
+      // every page load reads this feed (earnings chips), and a failed
+      // refresh must never overwrite the cache with an empty/partial one.
+      const serveStale = (): boolean => {
+        try {
+          const prev = JSON.parse(fs.readFileSync(cacheFile, "utf-8"));
+          if (Array.isArray(prev?.rows)) {
+            res.json(skipFilter ? prev.rows : filterToUniverse(prev.rows));
+            return true;
+          }
+        } catch { /* no cache */ }
+        return false;
+      };
+      if (Date.now() - earningsFetchFailedAt < 3600 * 1000 && serveStale()) return;
       const from = fromWanted;
       const to = etIso(90 * 86400000);
       // The legacy /api/v3/earning_calendar endpoint silently drops the
@@ -2648,20 +2664,27 @@ export async function registerRoutes(server: Server, app: Express) {
       const fetchWindow = async (a: string, b: string, depth = 0): Promise<any[]> => {
         const url = `https://financialmodelingprep.com/stable/earnings-calendar?from=${a}&to=${b}&includeReportTimes=true&apikey=${key}`;
         const resp = await fetch(url);
-        if (!resp.ok) return [];
+        if (!resp.ok) { chunkFailed = true; return []; }
         const raw = await resp.json();
-        const list = Array.isArray(raw) ? raw : [];
+        if (!Array.isArray(raw)) { chunkFailed = true; return []; }
+        const list = raw;
         if (list.length >= 4000 && a < b && depth < 4) {
           const mid = addDays(a, Math.floor((new Date(`${b}T12:00:00Z`).getTime() - new Date(`${a}T12:00:00Z`).getTime()) / 172800000));
           return [...(await fetchWindow(a, mid, depth + 1)), ...(await fetchWindow(addDays(mid, 1), b, depth + 1))];
         }
         return list;
       };
+      let chunkFailed = false;
       const chunks: Array<[string, string]> = [];
       for (let a = from; a <= to; a = addDays(a, 3)) {
         chunks.push([a, addDays(a, 2) < to ? addDays(a, 2) : to]);
       }
       const rawRows = (await Promise.all(chunks.map(([a, b]) => fetchWindow(a, b)))).flat();
+      if (chunkFailed) {
+        earningsFetchFailedAt = Date.now();
+        console.warn("[earnings-calendar] FMP refresh failed; serving the previous calendar");
+        if (serveStale()) return;
+      } else earningsFetchFailedAt = 0;
       const seen = new Set<string>();
       const rows = rawRows
         .filter((r: any) => r?.symbol && r?.date)
@@ -2695,7 +2718,9 @@ export async function registerRoutes(server: Server, app: Express) {
           }
         }
       } catch { /* no previous cache */ }
-      try { fs.writeFileSync(cacheFile, JSON.stringify({ fetchedAt: Date.now(), from, source: "stable", v: 2, rows })); } catch {}
+      if (!chunkFailed) {
+        try { fs.writeFileSync(cacheFile, JSON.stringify({ fetchedAt: Date.now(), from, source: "stable", v: 2, rows })); } catch {}
+      }
       res.json(skipFilter ? rows : filterToUniverse(rows));
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "earnings-calendar failed" });

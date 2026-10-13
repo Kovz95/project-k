@@ -65,6 +65,18 @@ interface IntradayStore extends IntradayPriceData {
   provider: "fmp" | "yahoo";
   /** Set once the provider's deep-history backfill has been attempted. */
   backfilled?: boolean;
+  /** When FMP last returned no history for this symbol (Yahoo-only until FMP_MISS_RETRY_MS). */
+  fmpMissAt?: string;
+}
+
+const FMP_MISS_RETRY_MS = 7 * 24 * 3600 * 1000;
+/** Last FMP error per `${ticker}|${interval}` (in-memory backoff). */
+const fmpFailedAt = new Map<string, number>();
+
+function boundedSet<K, V>(m: Map<K, V>, k: K, v: V, cap: number): void {
+  m.delete(k);
+  m.set(k, v);
+  if (m.size > cap) m.delete(m.keys().next().value as K);
 }
 
 interface Bar {
@@ -299,7 +311,18 @@ async function refreshStore(sym: string, interval: string): Promise<IntradayPric
   const now = Date.now();
   if (store && now - new Date(store.fetchedAt).getTime() < REFRESH_TTL_MS) return store;
 
-  const wantProvider: "fmp" | "yahoo" = fmpKey() ? "fmp" : "yahoo";
+  // FMP bills bandwidth and the key is shared with the alert app, so:
+  //  - a symbol FMP has no history for is not re-probed for FMP_MISS_RETRY_MS;
+  //  - after an FMP error (429 "Bandwidth Limit Reach", outage) a ticker waits
+  //    REFRESH_TTL_MS before trying FMP again, and an existing FMP store is
+  //    served stale instead of being replaced by Yahoo's shorter history —
+  //    replacing it would force a full 5-year re-backfill once FMP recovers.
+  const fmpMissFresh = !!store?.fmpMissAt && now - new Date(store.fmpMissAt).getTime() < FMP_MISS_RETRY_MS;
+  const fmpBackedOff = now - (fmpFailedAt.get(`${sym}|${interval}`) ?? 0) < REFRESH_TTL_MS;
+  const fmpStore = store?.provider === "fmp" && store.backfilled && store.timestamps.length > 0;
+  if (fmpKey() && fmpStore && fmpBackedOff) return store!;
+  const wantProvider: "fmp" | "yahoo" = fmpKey() && !fmpMissFresh && !fmpBackedOff ? "fmp" : "yahoo";
+  let fmpMiss = false;
 
   try {
     if (wantProvider === "fmp") {
@@ -313,6 +336,7 @@ async function refreshStore(sym: string, interval: string): Promise<IntradayPric
           return next;
         }
         // FMP has nothing for this symbol (plan/venue) → fall through to Yahoo.
+        fmpMiss = true;
         throw new Error(`FMP returned no ${interval} history for ${sym}`);
       }
       // Incremental tail refresh.
@@ -328,13 +352,18 @@ async function refreshStore(sym: string, interval: string): Promise<IntradayPric
       return next;
     }
   } catch {
+    if (wantProvider === "fmp" && !fmpMiss) {
+      boundedSet(fmpFailedAt, `${sym}|${interval}`, Date.now(), 2000);
+      if (fmpStore) return store!; // stale FMP history beats a Yahoo downgrade
+    }
     /* fall through to Yahoo */
   }
 
   try {
     const bars = await yahooFetch(sym, spec.yahooInterval, spec.maxDays);
     const merged = store && store.provider === "yahoo" ? mergeBars(toBars(store), bars) : bars;
-    const next: IntradayStore = { ...fromBars(sym, interval, merged), provider: "yahoo", backfilled: false };
+    const fmpMissAt = fmpMiss ? new Date().toISOString() : fmpMissFresh ? store?.fmpMissAt : undefined;
+    const next: IntradayStore = { ...fromBars(sym, interval, merged), provider: "yahoo", backfilled: false, ...(fmpMissAt ? { fmpMissAt } : {}) };
     writeStore(next);
     return next;
   } catch (e) {
