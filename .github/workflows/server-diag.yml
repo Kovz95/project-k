@@ -51,6 +51,36 @@ jobs:
             echo; echo "════ screen alerts (last 40) ════"
             grep -h "\[alerts\]" /root/.pm2/logs/reit-viz-out.log /root/.pm2/logs/reit-viz-error.log 2>/dev/null | tail -40 || true
 
+            echo; echo "════ hourly bars: /api/intraday via nginx (who/when) ════"
+            LOGS=$(ls /var/log/nginx/access.log /var/log/nginx/access.log.1 2>/dev/null)
+            echo "-- requests per hour (UTC, last 48 buckets):"
+            grep -h "/api/intraday/" $LOGS | sed -E 's/^.*\[([0-9]+\/[A-Za-z]+\/[0-9]+):([0-9]+):.*$/\1 \2h/' | sort | uniq -c | tail -48
+            echo "-- top client IPs:"
+            grep -h "/api/intraday/" $LOGS | awk '{print $1}' | sort | uniq -c | sort -rn | head -10
+            echo "-- top user agents:"
+            grep -h "/api/intraday/" $LOGS | awk -F'"' '{print $6}' | sort | uniq -c | sort -rn | head -6
+            echo "-- top referers:"
+            grep -h "/api/intraday/" $LOGS | awk -F'"' '{print $4}' | sort | uniq -c | sort -rn | head -10
+            echo "-- top tickers/queries:"
+            grep -h "/api/intraday/" $LOGS | awk '{print $7}' | sort | uniq -c | sort -rn | head -25
+            echo "-- distinct tickers last 24h:"
+            grep -h "/api/intraday/" $LOGS | awk '{print $7}' | sed -E 's/\?.*//' | sort -u | wc -l
+            echo "-- last 15 lines:"
+            grep -h "/api/intraday/" $LOGS | tail -15
+            echo; echo "════ intraday store (each write = FMP/Yahoo fetch) ════"
+            cd /opt/reit-viz/data/intraday-store 2>/dev/null && {
+              echo "files: $(ls | wc -l)  size: $(du -sh . | cut -f1)"
+              echo "written last 20m: $(find . -name '*.json' -mmin -20 | wc -l)  1h: $(find . -name '*.json' -mmin -60 | wc -l)  6h: $(find . -name '*.json' -mmin -360 | wc -l)  24h: $(find . -name '*.json' -mmin -1440 | wc -l)"
+              echo "-- writes per hour (mtime, UTC):"
+              find . -name '*.json' -mmin -2880 -printf '%TY-%Tm-%Td %THh\n' | sort | uniq -c | tail -48
+              echo "-- provider / backfilled / bars (most recently written 40):"
+              ls -t | head -40 | while read f; do node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log(process.argv[1].padEnd(22),d.provider,"backfilled="+d.backfilled,"bars="+d.timestamps.length,"first="+new Date(d.timestamps[0]*1000).toISOString().slice(0,10),"fetchedAt="+d.fetchedAt)' "$f"; done
+              echo "-- provider totals:"
+              node -e 'const fs=require("fs");const c={};for(const f of fs.readdirSync(".")){try{const d=JSON.parse(fs.readFileSync(f));const k=d.provider+"/"+(d.backfilled?"bf":"nobf");c[k]=(c[k]||0)+1}catch{}}console.log(c)'
+            } || echo "(no intraday-store dir)"
+            echo; echo "-- alerts schedule / runs mentioning hourly:"
+            grep -h "\[alerts\]" /root/.pm2/logs/reit-viz-out.log 2>/dev/null | grep -i -E "mtf|slope|schedul|next" | tail -10 || true
+
             echo; echo "════ bundle self-test from the box (10x direct :3000) ════"
             ASSET=$(ls /opt/reit-viz/dist/public/assets/index-*.js | head -1 | xargs -n1 basename)
             echo "asset: $ASSET  real size: $(stat -c%s /opt/reit-viz/dist/public/assets/$ASSET)"
