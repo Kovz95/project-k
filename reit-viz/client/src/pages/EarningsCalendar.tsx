@@ -6,13 +6,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import ClassificationFilters, {
+import {
   emptyClassFilters,
   applyClassFilters,
   serializeClassFilters,
   deserializeClassFilters,
   type ClassFilters,
 } from "@/components/ClassificationFilters";
+import { ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
+import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
@@ -30,8 +32,14 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 export default function EarningsCalendar() {
-  const { records } = useGlobalUniverse();
-  // The feed is the workbook universe; hide names excluded there (stale / merged), as other pages do.
+  const { records: globalRecords } = useGlobalUniverse();
+  // Universe source: the REIT workbook by default; Global adds every Global
+  // Universe name the FMP feed covers (thousands of prints a month).
+  const [source, setSource] = useState<"workbook" | "global">("workbook");
+  const [workbookTickers, setWorkbookTickers] = useState<TickerMeta[]>([]);
+  useEffect(() => { fetchWorkbookTickers().then(setWorkbookTickers).catch(() => {}); }, []);
+  const records: any[] = source === "global" ? globalRecords : workbookTickers;
+  // Hide names excluded in the workbook (stale / merged), as other pages do.
   const excluded = useExcludedTickers("workbook");
   const [rows, setRows] = useState<CalRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -96,18 +104,20 @@ export default function EarningsCalendar() {
   // ── Workspace save/restore (filters + visible month; quick-find is transient) ──
   const serializeEarningsCal = useCallback(() => ({
     monthAnchor,
+    source,
     classFilters: serializeClassFilters(classFilters),
     search,
     manualTickers: [...manualTickers],
     geoNations: [...geo.state.nations],
     geoExchanges: [...geo.state.exchanges],
     basketId: basketScope.basketId,
-  }), [monthAnchor, classFilters, search, manualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId]);
+  }), [monthAnchor, source, classFilters, search, manualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId]);
   const { setNations: setGeoNations, setExchanges: setGeoExchanges } = geo;
   const { setBasketId: setCalBasketId } = basketScope;
   const restoreEarningsCal = useCallback((state: any) => {
     if (!state) return;
     if (typeof state.monthAnchor === "string" && /^\d{4}-\d{2}$/.test(state.monthAnchor)) setMonthAnchor(state.monthAnchor);
+    if (state.source === "workbook" || state.source === "global") setSource(state.source);
     if (state.classFilters !== undefined) setClassFilters(deserializeClassFilters(state.classFilters));
     if (typeof state.search === "string") setSearch(state.search);
     if (Array.isArray(state.manualTickers)) setManualTickers(new Set(state.manualTickers));
@@ -117,21 +127,26 @@ export default function EarningsCalendar() {
   }, [setGeoNations, setGeoExchanges, setCalBasketId]);
   useWorkspaceTab("earnings-calendar", serializeEarningsCal, restoreEarningsCal);
 
+  const filteredPool = useMemo(
+    () => geo.filterByGeo(applyClassFilters(records as any[], classFilters, search, manualTickers))
+      .filter((r: any) => basketScope.inScope(String(r.ticker)) && !excluded.has(String(r.ticker).toUpperCase())),
+    [records, classFilters, search, manualTickers, geo.filterByGeo, basketScope.members, basketScope.inScope, excluded],
+  );
   const filteredTickerSet = useMemo(() => {
-    const pool = geo.filterByGeo(applyClassFilters(records as any[], classFilters, search, manualTickers))
-      .filter((r: any) => basketScope.inScope(String(r.ticker)) && !excluded.has(String(r.ticker).toUpperCase()));
     const s = new Set<string>();
-    for (const r of pool) s.add(String(r.ticker).toUpperCase());
+    for (const r of filteredPool) s.add(String(r.ticker).toUpperCase());
     // The quick-find highlight must stay visible even if filters exclude it.
     if (highlight) s.add(highlight);
     return s;
-  }, [records, classFilters, search, manualTickers, geo.filterByGeo, highlight, basketScope.members, basketScope.inScope, excluded]);
+  }, [filteredPool, highlight]);
 
+  // Labels/tooltips resolve against both universes (workbook rows win).
   const metaByTicker = useMemo(() => {
     const m = new Map<string, any>();
-    for (const r of records as any[]) m.set(String(r.ticker).toUpperCase(), r);
+    for (const r of globalRecords as any[]) m.set(String(r.ticker).toUpperCase(), r);
+    for (const r of workbookTickers) m.set(String(r.ticker).toUpperCase(), r);
     return m;
-  }, [records]);
+  }, [globalRecords, workbookTickers]);
 
   // Calendar rows filtered to the classification pool, keyed by date.
   const byDate = useMemo(() => {
@@ -255,15 +270,18 @@ export default function EarningsCalendar() {
             {loading ? "Loading…" : `${visibleCount} prints in view · rolling ~90-day FMP calendar (near = confirmed, far = projected)`}
           </span>
         </div>
-        <ClassificationFilters
+        <ClassificationFiltersWithSource
+          workbookTickers={workbookTickers}
+          source={source}
+          onSourceChange={(s) => setSource(s === "global" ? "global" : "workbook")}
           filters={classFilters}
           onFiltersChange={setClassFilters}
           search={search}
           onSearchChange={setSearch}
           manualTickers={manualTickers}
           onManualTickersChange={setManualTickers}
-          filteredCount={visibleCount}
-          totalCount={rows.length}
+          filteredCount={filteredPool.length}
+          totalCount={records.length}
           testIdPrefix="earncal"
           extraFilters={
             <>
