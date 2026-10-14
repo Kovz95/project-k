@@ -55,13 +55,13 @@ const subPanes = (base) => page.evaluate((b) => {
   const pfx = 'pairs-sub-indicator-';
   return [...document.querySelectorAll(`[data-testid^="${pfx}"]`)]
     .map((el) => el.getAttribute('data-testid'))
-    .filter((t) => !/-(close|hide|maximize|resize|up|down)$/.test(t) && !/-readout$/.test(t))
+    .filter((t) => !/-(transform-[a-z]+|close|hide|maximize|resize|up|down)$/.test(t) && !/-readout$/.test(t))
     .filter((t) => t === `${pfx}${b}` || t.startsWith(`${pfx}${b}#`) || t.startsWith(`${pfx}reg:${b}`));
 }, base);
 const subOrder = () => page.evaluate(() => {
   return [...document.querySelectorAll('[data-testid^="pairs-sub-indicator-"]')]
     .map((el) => el.getAttribute('data-testid'))
-    .filter((t) => !/-(close|hide|maximize|resize|up|down)$/.test(t) && !/-readout$/.test(t));
+    .filter((t) => !/-(transform-[a-z]+|close|hide|maximize|resize|up|down)$/.test(t) && !/-readout$/.test(t));
 });
 // Sub-chart series state via the shared window.__subCharts hook.
 const subSeriesState = (reSrc) => page.evaluate((re) => {
@@ -191,7 +191,7 @@ if (clearBtn) {
   await settle(1500);
   const anySub = await page.evaluate(() =>
     [...document.querySelectorAll('[data-testid^="pairs-sub-indicator-"]')]
-      .filter((el) => !/-(close|hide|maximize|resize|up|down)$/.test(el.getAttribute('data-testid')) && !/-readout$/.test(el.getAttribute('data-testid'))).length);
+      .filter((el) => !/-(transform-[a-z]+|close|hide|maximize|resize|up|down)$/.test(el.getAttribute('data-testid')) && !/-readout$/.test(el.getAttribute('data-testid'))).length);
   check(anySub === 0, 'Pairs: clear-all removes every sub-pane');
 }
 

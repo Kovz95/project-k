@@ -2171,7 +2171,13 @@ const OVERLAY_TYPES: { value: string; label: string }[] = [
   { value: "roc", label: "ROC (own pane)" },
   { value: "macd", label: "MACD (own pane)" },
   { value: "autocorr", label: "Autocorrelation (own pane)" },
+  { value: "zscore", label: "Z-Score (own pane)" },
+  { value: "pctrank", label: "Percentile Rank (own pane)" },
 ];
+
+/** Window presets per overlay type — z/percentile want longer lookbacks. */
+const overlayPeriodPresets = (type: string): number[] =>
+  type === "zscore" || type === "pctrank" ? [20, 63, 126, 252] : [7, 14, 20, 50];
 
 export function IndicatorOverlays({
   activeIndicators,
@@ -2293,7 +2299,15 @@ export function IndicatorOverlays({
                   ))}
                 </SelectContent>
               </Select>
-              <Select value={type} onValueChange={setType}>
+              <Select
+                value={type}
+                onValueChange={(t) => {
+                  setType(t);
+                  // Switching between short (RSI/MA) and long (Z/percentile)
+                  // lookback families: snap to that family's default window.
+                  if (!overlayPeriodPresets(t).includes(period)) setPeriod(t === "zscore" || t === "pctrank" ? 63 : 14);
+                }}
+              >
                 <SelectTrigger className="h-6 text-[10px]" data-testid="overlay-type-select">
                   <SelectValue placeholder="Type" />
                 </SelectTrigger>
@@ -2306,7 +2320,7 @@ export function IndicatorOverlays({
                 </SelectContent>
               </Select>
               <div className="flex items-center gap-1">
-                {[7, 14, 20, 50].map((p) => (
+                {overlayPeriodPresets(type).map((p) => (
                   <Button
                     key={p}
                     size="sm"

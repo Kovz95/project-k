@@ -35,6 +35,7 @@ import {
   computeOBV,
 } from "@/lib/indicators";
 import type { HASmoothConfig, OhlcBar } from "@/lib/indicators";
+import { rollingZScoreOfSeries, rollingPercentileOfSeries } from "@/lib/quantIndicators";
 import {
   PANE_INDICATORS,
   OVERLAY_INDICATORS,
@@ -241,7 +242,7 @@ export interface IndicatorOverlay {
  *  indicator whose value domain differs from the source — MACD/RSI/ROC/
  *  Autocorr of RSI etc.) instead of a squeezed bottom band on the source
  *  pane. Their sub-chart type id is "ovl:<overlay id>". */
-export const PANE_OVERLAY_TYPES = new Set(["rsi", "roc", "macd", "autocorr"]);
+export const PANE_OVERLAY_TYPES = new Set(["rsi", "roc", "macd", "autocorr", "zscore", "pctrank"]);
 
 /** Short display label for a sub-chart type (built-in or registry id).
  *  Instance-group keys ("rsi#i2") label by their base indicator. */
@@ -257,6 +258,8 @@ export function overlayPaneLabel(o: IndicatorOverlay): string {
   const src = subChartSourceLabel(o.source);
   if (o.type === "macd") return `MACD(${o.period},${o.slow ?? 26},${o.signal ?? 9}) on ${src}`;
   if (o.type === "autocorr") return `AC(lag ${Math.max(1, o.lag ?? 1)}, w${o.period}) on ${src}`;
+  if (o.type === "zscore") return `Z ${o.period} on ${src}`;
+  if (o.type === "pctrank") return `PctRank ${o.period} on ${src}`;
   return `${o.type.toUpperCase()}${o.period} on ${src}`;
 }
 
@@ -634,6 +637,108 @@ const EMPTY_OHLC: OhlcBar[] = [];
 /** Built-in sub-pane indicator ids (compute inlined in SubIndicatorChart, not
  *  registry-driven). "ha" stays a singleton — no instance support. */
 const BUILTIN_SUB_KEYS = new Set(["rsi", "macd", "ha", "atr", "roc", "stochastic", "obv"]);
+/** Re-express every plotted series of a finished sub-chart through the pane's
+ *  Raw / Z / % / SymLog transform (same math as the main panes' toggle). The
+ *  indicator's own reference lines (2-point, untitled — RSI 30/70, zero line)
+ *  mean nothing in transformed units, so they're hidden and replaced by the
+ *  transform's own refs. Per-point fields (histogram colors) are kept.
+ *  Candlestick series (Heikin-Ashi) are left untouched. */
+export function applySubChartTransform(
+  chart: IChartApi,
+  transform: DataTransform,
+  window: number,
+  refColor = "rgba(255,255,255,0.15)",
+): void {
+  if (transform === "raw") return;
+  const key = (t: unknown) => (typeof t === "object" ? JSON.stringify(t) : String(t));
+  let span: { first: unknown; last: unknown } | null = null;
+  for (const pane of chart.panes()) {
+    for (const s of pane.getSeries()) {
+      if (s.seriesType() === "Candlestick" || s.seriesType() === "Bar") continue;
+      const data = s.data() as any[];
+      const pts = data.filter((p) => typeof p.value === "number" && Number.isFinite(p.value));
+      if (pts.length === 0) continue; // spacer (whitespace-only)
+      if (pts.length <= 2 && !(s.options() as any).title) {
+        s.applyOptions({ visible: false });
+        continue;
+      }
+      const tr = applyTransform(pts.map((p) => ({ time: p.time, value: p.value })), transform, window || undefined);
+      const byTime = new Map(tr.map((p) => [key(p.time), p.value]));
+      const next = pts
+        .filter((p) => byTime.has(key(p.time)))
+        .map((p) => ({ ...p, value: byTime.get(key(p.time))! }));
+      s.setData(next as any);
+      if (!span && next.length >= 2) span = { first: next[0].time, last: next[next.length - 1].time };
+    }
+  }
+  if (!span) return;
+  const levels = transform === "zscore" ? [0, 2, -2] : transform === "percentile" ? [50, 90, 10] : [0];
+  for (const lvl of levels) {
+    const ref = chart.addSeries(LineSeries, {
+      color: refColor, lineWidth: 1, lineStyle: LineStyle.Dotted, title: "",
+      priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+    });
+    ref.setData([{ time: span.first as Time, value: lvl }, { time: span.last as Time, value: lvl }]);
+  }
+}
+
+/** Raw / Z / % / SymLog + window toggle for a sub-chart header — the same
+ *  control the main panes carry in their corner. */
+export function SubTransformToggle({
+  idPrefix,
+  transform,
+  onTransform,
+  window,
+  onWindow,
+}: {
+  idPrefix: string;
+  transform: DataTransform;
+  onTransform: (t: DataTransform) => void;
+  window: number;
+  onWindow: (w: number) => void;
+}) {
+  return (
+    <div className="flex items-center gap-px" onDoubleClick={(e) => e.stopPropagation()}>
+      {(["raw", "zscore", "percentile", "symlog"] as DataTransform[]).map((t) => (
+        <button
+          key={t}
+          className={`text-[9px] font-mono font-bold px-1 py-0.5 rounded transition-colors ${
+            transform === t
+              ? "bg-primary text-primary-foreground"
+              : "bg-background/80 text-muted-foreground/60 hover:text-muted-foreground"
+          }`}
+          onClick={(e) => { e.stopPropagation(); onTransform(t); }}
+          title={t === "raw" ? "Raw indicator values"
+            : t === "zscore" ? "Z-Score of this indicator vs its window"
+            : t === "percentile" ? "Percentile rank (0–100) of this indicator vs its window"
+            : "Sign-preserving log — compresses spikes, works with negatives"}
+          data-testid={`${idPrefix}-transform-${t}`}
+        >
+          {t === "raw" ? "Raw" : t === "zscore" ? "Z" : t === "percentile" ? "%" : "SymLog"}
+        </button>
+      ))}
+      {(transform === "zscore" || transform === "percentile") && (
+        <select
+          className="ml-0.5 text-[9px] font-mono bg-background/80 text-muted-foreground border border-border/50 rounded px-0.5 py-0.5 h-[18px] focus:outline-none focus:ring-1 focus:ring-primary"
+          value={window}
+          onChange={(e) => onWindow(Number(e.target.value))}
+          onClick={(e) => e.stopPropagation()}
+          title="Lookback window (All = expanding / all history)"
+          data-testid={`${idPrefix}-transform-window`}
+        >
+          <option value={0}>All</option>
+          <option value={63}>63d</option>
+          <option value={126}>126d</option>
+          <option value={252}>1Y</option>
+          <option value={504}>2Y</option>
+          <option value={756}>3Y</option>
+          <option value={1260}>5Y</option>
+        </select>
+      )}
+    </div>
+  );
+}
+
 /** Built-in sub-pane ids that support multi-instance (see indicatorInstances). */
 const BUILTIN_INSTANCE_SUB_IDS = ["rsi", "macd", "atr", "roc", "stochastic", "obv"] as const;
 
@@ -728,6 +833,9 @@ function SubIndicatorChart({
   const chartRef = useRef<IChartApi | null>(null);
   const syncingRef = useRef(false);
   const { colors: IC } = useIndicatorColors();
+  // Header Raw / Z / % / SymLog toggle (same control as the main panes).
+  const [subTransform, setSubTransform] = useState<DataTransform>("raw");
+  const [subTransformWindow, setSubTransformWindow] = useState<number>(0);
 
   // Create chart + populate data (recreated when deps change)
   useEffect(() => {
@@ -872,6 +980,18 @@ function SubIndicatorChart({
             refSpan(ac, 0);
             refSpan(ac, th);
             refSpan(ac, -th);
+          } else if (o.type === "zscore") {
+            const z = rollingZScoreOfSeries(src as any, o.period);
+            addL(z, `Z ${o.period} on ${srcLabel}`, IC.zscore_line ?? "#38bdf8");
+            refSpan(z, 0);
+            refSpan(z, 2, IC.zscore_ref);
+            refSpan(z, -2, IC.zscore_ref);
+          } else if (o.type === "pctrank") {
+            const pr = rollingPercentileOfSeries(src as any, o.period);
+            addL(pr, `PctRank ${o.period} on ${srcLabel}`, IC.pctrank_line ?? "#fbbf24");
+            refSpan(pr, 50);
+            refSpan(pr, 90, IC.pctrank_ref);
+            refSpan(pr, 10, IC.pctrank_ref);
           }
           chart.timeScale().fitContent();
         } catch {}
@@ -1565,6 +1685,8 @@ function SubIndicatorChart({
       }
     }
 
+    try { applySubChartTransform(chart, subTransform, subTransformWindow); } catch {}
+
     // Publish this pane's primary displayed series so derived overlay panes
     // (autocorr/MACD/... ON this indicator) compute from exactly what's shown.
     if (onPrimaryData && !type.startsWith("ovl:")) {
@@ -1589,7 +1711,7 @@ function SubIndicatorChart({
       chartRef.current = null;
       try { chart.remove(); } catch {}
     };
-  }, [closeData, ohlcBars, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, axisLabelsVisible, priceLinesVisible, parentChart, IC, gridColor, frequency, overlayDef, sourceData, onPrimaryData]);
+  }, [closeData, ohlcBars, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, axisLabelsVisible, priceLinesVisible, parentChart, IC, gridColor, frequency, overlayDef, sourceData, onPrimaryData, subTransform, subTransformWindow]);
 
   // Resize — mount-once; reads the live chart via ref so recreations are
   // covered without re-running (the creation effect sizes new charts itself).
@@ -1636,10 +1758,19 @@ function SubIndicatorChart({
           <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-[2px] bg-transparent group-hover:bg-primary/60 transition-colors" />
         </div>
       )}
-      <div className="absolute left-2 z-10 mt-0.5">
+      <div className="absolute left-2 z-10 mt-0.5 flex items-center gap-1">
         <span className="text-[9px] font-mono text-muted-foreground/80 bg-background/90 border border-border/50 px-1 py-0.5 rounded">
           {label}
         </span>
+        {baseId !== "ha" && (
+          <SubTransformToggle
+            idPrefix={`sub-indicator-${type}`}
+            transform={subTransform}
+            onTransform={setSubTransform}
+            window={subTransformWindow}
+            onWindow={setSubTransformWindow}
+          />
+        )}
       </div>
       <div className="absolute right-1.5 top-0.5 z-10 flex items-center gap-0.5">
         {onReorder && !isMaximized && (
@@ -5378,11 +5509,13 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       const color = o.type === "autocorr" ? ((IC as Record<string, string>).autocorr_line ?? "#e879f9")
         : o.type === "macd" ? IC.macd_line
         : o.type === "rsi" ? IC.rsi_line
+        : o.type === "zscore" ? (IC.zscore_line ?? "#38bdf8")
+        : o.type === "pctrank" ? (IC.pctrank_line ?? "#fbbf24")
         : IC.roc;
       (out[o.source] ??= []).push({
         bars: Math.round(bars * mult),
         color,
-        label: o.type === "autocorr" ? "AC" : o.type.toUpperCase(),
+        label: o.type === "autocorr" ? "AC" : o.type === "zscore" ? "Z" : o.type === "pctrank" ? "PCTRANK" : o.type.toUpperCase(),
       });
     }
     return out;

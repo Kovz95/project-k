@@ -66,7 +66,7 @@ const mainSeries = async () => page.evaluate(() => {
 const subPanes = (base) => page.evaluate((b) => {
   return [...document.querySelectorAll('[data-testid^="sub-indicator-"]')]
     .map((el) => el.getAttribute('data-testid'))
-    .filter((t) => !/-(close|hide|maximize|resize|up|down)$/.test(t))
+    .filter((t) => !/-(transform-[a-z]+|close|hide|maximize|resize|up|down)$/.test(t))
     .filter((t) => t === `sub-indicator-${b}` || t.startsWith(`sub-indicator-${b}#`));
 }, base);
 const paneHash = (subTestid) => page.evaluate((tid) => {
@@ -273,7 +273,7 @@ if (await has('inst-dup-rsi-0')) {
       await click('layout-clear-indicators-confirm');
       await settle(1500);
       const anySub = await page.evaluate(() =>
-        [...document.querySelectorAll('[data-testid^="sub-indicator-"]')].filter((el) => !/-(close|hide|maximize|resize|up|down)$/.test(el.getAttribute('data-testid'))).length);
+        [...document.querySelectorAll('[data-testid^="sub-indicator-"]')].filter((el) => !/-(transform-[a-z]+|close|hide|maximize|resize|up|down)$/.test(el.getAttribute('data-testid'))).length);
       ms = await mainSeries();
       check(anySub === 0 && !ms.some((x) => /^(SMA|BB) /.test(x.title)), 'clear-all removes every indicator on the pane');
     }
@@ -289,7 +289,7 @@ if (await has('inst-dup-rsi-0')) {
   const order = () => page.evaluate(() =>
     [...document.querySelectorAll('[data-testid^="sub-indicator-"]')]
       .map((el) => el.getAttribute('data-testid'))
-      .filter((t) => !/-(close|hide|maximize|resize|up|down)$/.test(t)));
+      .filter((t) => !/-(transform-[a-z]+|close|hide|maximize|resize|up|down)$/.test(t)));
   const before = await order();
   const rocKey = before.find((t) => t.startsWith('sub-indicator-roc'));
   const upBtn = rocKey ? `${rocKey}-up` : null;

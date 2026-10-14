@@ -72,7 +72,7 @@ const subSeries = (reSrc) => page.evaluate((re) => {
 const subPanes = (base, pfx) => page.evaluate((b, p) => {
   return [...document.querySelectorAll(`[data-testid^="${p}"]`)]
     .map((el) => el.getAttribute('data-testid'))
-    .filter((t) => !/-(close|hide|maximize|resize|up|down)$/.test(t) && !/-readout$/.test(t))
+    .filter((t) => !/-(transform-[a-z]+|close|hide|maximize|resize|up|down)$/.test(t) && !/-readout$/.test(t))
     .filter((t) => t === `${p}${b}` || t.startsWith(`${p}${b}#`));
 }, base, pfx);
 const chartOptLabel = (tid) => page.$eval(`${sel(tid)} option[value="chart"]`, (el) => el.textContent).catch(() => null);

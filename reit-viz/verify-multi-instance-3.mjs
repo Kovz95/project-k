@@ -44,7 +44,7 @@ const settle = (ms = 900) => new Promise((r) => setTimeout(r, ms));
 const subPanes = (base, prefix = 'sub-indicator-') => page.evaluate((b, pfx) => {
   return [...document.querySelectorAll(`[data-testid^="${pfx}"]`)]
     .map((el) => el.getAttribute('data-testid'))
-    .filter((t) => !/-(close|hide|maximize|resize|up|down)$/.test(t) && !/-readout$/.test(t))
+    .filter((t) => !/-(transform-[a-z]+|close|hide|maximize|resize|up|down)$/.test(t) && !/-readout$/.test(t))
     .filter((t) => t === `${pfx}${b}` || t.startsWith(`${pfx}${b}#`));
 }, base, prefix);
 const chipOf = (subTestid) => page.$eval(`${sel(subTestid)} span`, (el) => el.textContent).catch(() => null);

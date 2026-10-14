@@ -52,6 +52,18 @@ export function computeRollingPercentile(bars: OhlcBar[], window = 252): DataPoi
   return out;
 }
 
+/** Flat bars from an arbitrary value series (an indicator's displayed line). */
+const flatBars = (s: DataPoint[]): OhlcBar[] =>
+  s.map((d) => ({ time: d.time, open: d.value, high: d.value, low: d.value, close: d.value }));
+
+/** Rolling z-score OF an indicator series (e.g. Z of ROC) — overlay panes. */
+export const rollingZScoreOfSeries = (s: DataPoint[], window: number): DataPoint[] =>
+  computeRollingZScore(flatBars(s), window);
+
+/** Rolling percentile rank (0–100) OF an indicator series — overlay panes. */
+export const rollingPercentileOfSeries = (s: DataPoint[], window: number): DataPoint[] =>
+  computeRollingPercentile(flatBars(s), window);
+
 /** Percentile VALUE at p (0-100) of an ascending-sorted window.
  *  "nearest" returns an actually-observed value; "linear" interpolates between
  *  the two nearest ranks (both match TradingView's ta.percentile_* helpers). */

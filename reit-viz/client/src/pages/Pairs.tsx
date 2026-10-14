@@ -74,6 +74,7 @@ import {
   rollingAutocorrOfSeries,
 } from "@/lib/indicators";
 import { computeMaByType, type MaType } from "@/lib/maEngine";
+import { rollingZScoreOfSeries, rollingPercentileOfSeries } from "@/lib/quantIndicators";
 import type { HASmoothType, HASmoothConfig, OhlcBar } from "@/lib/indicators";
 import { INDICATOR_COLORS } from "@/lib/chartColors";
 import { useIndicatorColors } from "@/lib/indicatorColorsContext";
@@ -98,7 +99,8 @@ import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { downsampleSeries } from "@/lib/chartFrequency";
 import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
 import { getPatternSettings } from "@/lib/patternSettings";
-import { indicatorPeriods, getMaLines, setSeriesAxisLabels, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, MA_KEYS, chartBarsPerIndicatorBar } from "@/components/ChartPane";
+import type { DataTransform } from "@/lib/transforms";
+import { applySubChartTransform, SubTransformToggle, indicatorPeriods, getMaLines, setSeriesAxisLabels, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, MA_KEYS, chartBarsPerIndicatorBar } from "@/components/ChartPane";
 import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindowPrimitive";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
@@ -1443,6 +1445,9 @@ function PairsSubIndicatorChart({
   const { colors: IC } = useIndicatorColors();
   const gridColor = useGridColor("rgba(255,255,255,0.03)");
   const [chrome] = useChartChrome();
+  // Header Raw / Z / % / SymLog toggle (same control as the main panes).
+  const [subTransform, setSubTransform] = useState<DataTransform>("raw");
+  const [subTransformWindow, setSubTransformWindow] = useState<number>(0);
   // In-plot crosshair readout for this sub-pane (fires for both direct hover
   // and the parent chart's synced crosshair).
   const [hoverReadout, setHoverReadout] = useState<{
@@ -1573,6 +1578,18 @@ function PairsSubIndicatorChart({
             refSpan(ac, 0);
             refSpan(ac, th);
             refSpan(ac, -th);
+          } else if (o.type === "zscore") {
+            const z = rollingZScoreOfSeries(src, o.period);
+            addL(z, `Z ${o.period} on ${srcLabel}`, (IC as any).zscore_line ?? "#38bdf8");
+            refSpan(z, 0);
+            refSpan(z, 2, (IC as any).zscore_ref);
+            refSpan(z, -2, (IC as any).zscore_ref);
+          } else if (o.type === "pctrank") {
+            const pr = rollingPercentileOfSeries(src, o.period);
+            addL(pr, `PctRank ${o.period} on ${srcLabel}`, (IC as any).pctrank_line ?? "#fbbf24");
+            refSpan(pr, 50);
+            refSpan(pr, 90, (IC as any).pctrank_ref);
+            refSpan(pr, 10, (IC as any).pctrank_ref);
           }
           chart.timeScale().fitContent();
         } catch {}
@@ -1913,6 +1930,8 @@ function PairsSubIndicatorChart({
       }
     }
 
+    try { applySubChartTransform(chart, subTransform, subTransformWindow); } catch {}
+
     // Publish this pane's primary displayed series for derived overlay panes.
     if (onPrimaryData && !type.startsWith("ovl:")) {
       try {
@@ -2046,7 +2065,7 @@ function PairsSubIndicatorChart({
       setHoverReadout(null);
       try { chart.remove(); } catch {}
     };
-  }, [closeData, axisTimes, activeIndicators, type, indKey, instances, freqSources, parentChart, parentSeries, IC, gridColor, chrome, overlayDef, sourceData, onPrimaryData]);
+  }, [closeData, axisTimes, activeIndicators, type, indKey, instances, freqSources, parentChart, parentSeries, IC, gridColor, chrome, overlayDef, sourceData, onPrimaryData, subTransform, subTransformWindow]);
 
   // Resize
   useEffect(() => {
@@ -2085,10 +2104,19 @@ function PairsSubIndicatorChart({
           <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-[2px] bg-transparent group-hover:bg-primary/60 transition-colors" />
         </div>
       )}
-      <div className="absolute left-2 z-10 mt-0.5">
+      <div className="absolute left-2 z-10 mt-0.5 flex items-center gap-1">
         <span className="text-[9px] font-mono text-muted-foreground/80 bg-background/90 border border-border/50 px-1 py-0.5 rounded">
           {label}
         </span>
+        {type !== "ha" && (
+          <SubTransformToggle
+            idPrefix={`pairs-sub-indicator-${type}`}
+            transform={subTransform}
+            onTransform={setSubTransform}
+            window={subTransformWindow}
+            onWindow={setSubTransformWindow}
+          />
+        )}
       </div>
       <div className="absolute right-1.5 top-0.5 z-10 flex items-center gap-0.5">
         {onReorder && !isMaximized && (

@@ -81,7 +81,7 @@ const subPanesActive = (base) => page.evaluate((b) => {
   if (!root) return [];
   return [...root.querySelectorAll(`[data-testid^="${pfx}"]`)]
     .map((el) => el.getAttribute('data-testid'))
-    .filter((t) => !/-(close|hide|maximize|resize|up|down)$/.test(t) && !/-readout$/.test(t))
+    .filter((t) => !/-(transform-[a-z]+|close|hide|maximize|resize|up|down)$/.test(t) && !/-readout$/.test(t))
     .filter((t) => t === `${pfx}${b}` || t.startsWith(`${pfx}${b}#`));
 }, base);
 const activeSubOrder = () => page.evaluate(() => {
@@ -90,7 +90,7 @@ const activeSubOrder = () => page.evaluate(() => {
   if (!root) return [];
   return [...root.querySelectorAll('[data-testid^="sub-indicator-"]')]
     .map((el) => el.getAttribute('data-testid'))
-    .filter((t) => !/-(close|hide|maximize|resize|up|down)$/.test(t) && !/-readout$/.test(t));
+    .filter((t) => !/-(transform-[a-z]+|close|hide|maximize|resize|up|down)$/.test(t) && !/-readout$/.test(t));
 });
 
 let PASS = true;
