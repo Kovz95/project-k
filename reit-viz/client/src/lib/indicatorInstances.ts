@@ -345,6 +345,11 @@ export type BadgeDel =
   | { kind: "ovl"; id: string };                              // same-domain indicator-on-indicator overlay
 
 function purgeHiddenKey(ind: ActiveIndicators, key: string): ActiveIndicators {
+  // A removed sub-pane's saved header transform goes with it too.
+  if (ind.subTransforms?.[key]) {
+    const { [key]: _gone, ...restTx } = ind.subTransforms;
+    ind = { ...ind, subTransforms: Object.keys(restTx).length ? restTx : undefined };
+  }
   if (!ind.hiddenSubCharts?.includes(key)) return ind;
   const rest = ind.hiddenSubCharts.filter((t) => t !== key);
   return { ...ind, hiddenSubCharts: rest.length ? rest : undefined };

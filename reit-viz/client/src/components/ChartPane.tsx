@@ -343,6 +343,9 @@ export interface ActiveIndicators {
    *  subplot unmounts (its vertical space is reclaimed) but the indicator's
    *  state stays enabled, so toggling visibility loses nothing. */
   hiddenSubCharts?: string[];
+  /** Per-sub-chart Raw / Z / % / SymLog header toggle, keyed by sub-chart key
+   *  ("rsi", "macd#i2", "ovl:<id>"). Absent key = raw. */
+  subTransforms?: Record<string, SubTransformSetting>;
   /** Generic state for registry-driven indicators (see indicatorRegistry.ts),
    *  keyed by indicator id. Each new indicator is one entry here at runtime —
    *  no typed field per indicator. */
@@ -538,6 +541,10 @@ interface ChartPaneProps {
   /** Eye on a sub-indicator chart — toggles it into hiddenSubCharts (subplot
    *  unmounts, indicator state preserved). */
   onToggleHideSubIndicator?: (type: string) => void;
+  /** Sub-chart header Raw / Z / % / SymLog change — persist it into
+   *  ActiveIndicators.subTransforms (see withSubTransform). Omitted = the
+   *  toggle still works but isn't saved. */
+  onSubTransformChange?: (type: string, s: SubTransformSetting) => void;
   /** Header up/down arrows on a sub-pane: persist the pane's new sub-pane
    *  order (complete base-key list, top first → ActiveIndicators.subPaneOrder). */
   onReorderSubChart?: (order: string[]) => void;
@@ -637,6 +644,21 @@ const EMPTY_OHLC: OhlcBar[] = [];
 /** Built-in sub-pane indicator ids (compute inlined in SubIndicatorChart, not
  *  registry-driven). "ha" stays a singleton — no instance support. */
 const BUILTIN_SUB_KEYS = new Set(["rsi", "macd", "ha", "atr", "roc", "stochastic", "obv"]);
+/** One sub-chart's saved transform: kind + lookback window (0 = expanding). */
+export type SubTransformSetting = { t: DataTransform; w: number };
+
+/** ActiveIndicators with one sub-chart's transform set (raw/All drops the key). */
+export function withSubTransform<T extends { subTransforms?: Record<string, SubTransformSetting> }>(
+  ind: T,
+  key: string,
+  s: SubTransformSetting,
+): T {
+  const next = { ...(ind.subTransforms ?? {}) };
+  if (s.t === "raw" && !s.w) delete next[key];
+  else next[key] = s;
+  return { ...ind, subTransforms: Object.keys(next).length ? next : undefined };
+}
+
 /** Re-express every plotted series of a finished sub-chart through the pane's
  *  Raw / Z / % / SymLog transform (same math as the main panes' toggle). The
  *  indicator's own reference lines (2-point, untitled — RSI 30/70, zero line)
@@ -769,6 +791,8 @@ function SubIndicatorChart({
   overlayDef,
   sourceData,
   onPrimaryData,
+  transformSetting,
+  onTransformSetting,
 }: {
   type: SubChartType;
   /** Base indicator id this pane renders ("rsi", "macd", registry id) — the
@@ -828,14 +852,21 @@ function SubIndicatorChart({
   /** Non-ovl panes publish their first plotted series here so derived
    *  overlay panes can compute from exactly what's displayed. */
   onPrimaryData?: (type: string, data: { time: Time; value: number }[]) => void;
+  /** Saved header transform (ActiveIndicators.subTransforms[type]). */
+  transformSetting?: SubTransformSetting;
+  /** Persist a header transform change; omitted = local, unsaved state. */
+  onTransformSetting?: (s: SubTransformSetting) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const syncingRef = useRef(false);
   const { colors: IC } = useIndicatorColors();
   // Header Raw / Z / % / SymLog toggle (same control as the main panes).
-  const [subTransform, setSubTransform] = useState<DataTransform>("raw");
-  const [subTransformWindow, setSubTransformWindow] = useState<number>(0);
+  const [localTransform, setLocalTransform] = useState<SubTransformSetting>({ t: "raw", w: 0 });
+  const txSetting = onTransformSetting ? (transformSetting ?? { t: "raw" as DataTransform, w: 0 }) : localTransform;
+  const subTransform = txSetting.t;
+  const subTransformWindow = txSetting.w;
+  const setTx = (s: SubTransformSetting) => (onTransformSetting ? onTransformSetting(s) : setLocalTransform(s));
 
   // Create chart + populate data (recreated when deps change)
   useEffect(() => {
@@ -1766,9 +1797,9 @@ function SubIndicatorChart({
           <SubTransformToggle
             idPrefix={`sub-indicator-${type}`}
             transform={subTransform}
-            onTransform={setSubTransform}
+            onTransform={(t) => setTx({ t, w: subTransformWindow })}
             window={subTransformWindow}
-            onWindow={setSubTransformWindow}
+            onWindow={(w) => setTx({ t: subTransform, w })}
           />
         )}
       </div>
@@ -1870,6 +1901,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   onDeleteFractalAll,
   onCloseSubIndicator,
   onToggleHideSubIndicator,
+  onSubTransformChange,
   onReorderSubChart,
   isActive,
   onChartReady,
@@ -5876,6 +5908,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
               overlayDef={ovlDef}
               sourceData={ovlDef ? subPrimaryRef.current.get(ovlDef.source) : undefined}
               onPrimaryData={st.startsWith("ovl:") ? undefined : handleSubPrimaryData}
+              transformSetting={activeIndicators.subTransforms?.[st]}
+              onTransformSetting={onSubTransformChange ? (s) => onSubTransformChange(st, s) : undefined}
               closeData={subCloseData}
               ohlcBars={ohlcBars}
               fullDates={fullDates}

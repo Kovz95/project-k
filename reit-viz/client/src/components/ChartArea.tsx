@@ -24,7 +24,7 @@ import type { TickerMeta } from "@shared/schema";
 import type { ActiveIndicators, ChartPaneHandle, DrawingSpec } from "./ChartPane";
 import { parseSubChartKey, getInstances, setInstances, effGroup } from "@/lib/indicatorInstances";
 import type { IChartApi } from "lightweight-charts";
-import ChartPane, { gridColorFor } from "./ChartPane";
+import ChartPane, { gridColorFor, withSubTransform } from "./ChartPane";
 import IndicatorsPanel, { cloneIndicators } from "./IndicatorsPanel";
 import CorrelationPickerPanel from "./CorrelationPickerPanel";
 import AttributionPickerPanel from "./AttributionPickerPanel";
@@ -252,6 +252,8 @@ interface ChartAreaProps {
 // every render, and that identity sits in the dep array of the ChartPane
 // effect that tears down and recreates every sub-chart.
 const EMPTY_INDICATORS: ActiveIndicators = {};
+/** Raw / All — passing it to withSubTransform deletes a sub-pane's saved transform. */
+const NO_TRANSFORM = { t: "raw" as const, w: 0 };
 // Stable empty list for toggled-off vertical-line props (a literal `[]` is a
 // new dep for ChartPane's series-sync effect on every render).
 const NO_LINES: any = Object.freeze([]);
@@ -1445,6 +1447,7 @@ export default function ChartArea({
   // ✕ on a sub-indicator chart: turn that indicator off for that pane only.
   // Built-in sub-chart types map to their own ActiveIndicators field; anything
   // else is a registry indicator id.
+  // Closing a sub-pane also drops its saved header transform (subTransforms).
   const handleCloseSubIndicator = useCallback((paneId: number, type: string) => {
     setIndicatorsMap((prev) => {
       const cur = prev[paneId];
@@ -1458,7 +1461,7 @@ export default function ChartArea({
         if (next.hiddenSubCharts?.includes(type)) {
           next.hiddenSubCharts = next.hiddenSubCharts.filter((t) => t !== type);
         }
-        return { ...prev, [paneId]: next };
+        return { ...prev, [paneId]: withSubTransform(next, type, NO_TRANSFORM) };
       }
       // Instance panes ("rsi", "rsi#i2", registry ids…): drop just the
       // instances of that pane GROUP; setInstances keeps the legacy fields in
@@ -1476,9 +1479,9 @@ export default function ChartArea({
           updated.hiddenSubCharts = updated.hiddenSubCharts.filter((t) => t !== type);
           if (!updated.hiddenSubCharts.length) delete updated.hiddenSubCharts;
         }
-        return { ...prev, [paneId]: updated };
+        return { ...prev, [paneId]: withSubTransform(updated, type, NO_TRANSFORM) };
       }
-      return { ...prev, [paneId]: next };
+      return { ...prev, [paneId]: withSubTransform(next, type, NO_TRANSFORM) };
     });
   }, [setIndicatorsMap]);
 
@@ -3130,6 +3133,12 @@ export default function ChartArea({
                   onDeleteFractalAll={handleDeleteFractalAll}
                   onCloseSubIndicator={(type) => handleCloseSubIndicator(pane.id, type)}
                   onToggleHideSubIndicator={(type) => handleToggleSubChartHidden(pane.id, type)}
+                  onSubTransformChange={(type, s) =>
+                    setIndicatorsMap((prev) => ({
+                      ...prev,
+                      [pane.id]: withSubTransform(prev[pane.id] ?? {}, type, s),
+                    }))
+                  }
                   onReorderSubChart={(order) =>
                     // Header up/down arrows — persist the pane's sub-pane order.
                     setIndicatorsMap((prev) => ({

@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import { LineSeries, LineStyle, createSeriesMarkers, type IChartApi, type ISeriesApi } from "lightweight-charts";
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Sigma, TrendingUp, ScanSearch, Info } from "lucide-react";
-import ChartPane from "@/components/ChartPane";
+import ChartPane, { withSubTransform } from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import IndicatorsPanel, { cloneIndicators, type PanelPane } from "@/components/IndicatorsPanel";
 import { deleteIndicatorBadge, getInstances, setInstances } from "@/lib/indicatorInstances";
@@ -853,6 +853,7 @@ export default function WallPage() {
                     setTileIndicators(paneId, { ...ind, hiddenSubCharts: nextHidden.length ? nextHidden : undefined });
                   }}
                   onReorderSubChart={(order) => setTileIndicators(paneId, { ...(indicatorsMap[paneId] ?? {}), subPaneOrder: order })}
+                  onSubTransformChange={(type, s) => setTileIndicators(paneId, withSubTransform(indicatorsMap[paneId] ?? {}, type, s))}
                   timeRange={sync ? "host" : rangeView}
                   minBarSpacing={TILE_MIN_BAR_SPACING}
                   activeTool="none"

@@ -19,7 +19,7 @@ import { fetchMacroCatalog, resolveSeriesDataStatic } from "@/lib/macroStatic";
 import { PairDetailCharts } from "@/pages/PairRatios";
 import { fetchPairwiseCorrelation, fetchMatrixCorrelation } from "@/lib/correlationEngine";
 import type { CorrFrequency, LegTransform } from "@/lib/correlationEngine";
-import ChartPane from "@/components/ChartPane";
+import ChartPane, { withSubTransform } from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { deleteIndicatorBadge, getInstances, setInstances } from "@/lib/indicatorInstances";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
@@ -1966,6 +1966,9 @@ function CorrLwcPane({
         } : undefined}
         onReorderSubChart={onChangeIndicators ? (order) =>
           onChangeIndicators(paneId, { ...indicators, subPaneOrder: order })
+          : undefined}
+        onSubTransformChange={onChangeIndicators ? (type, s) =>
+          onChangeIndicators(paneId, withSubTransform(indicators, type, s))
           : undefined}
       />
       <div className="absolute top-1 right-2 z-10">

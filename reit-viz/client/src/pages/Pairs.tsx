@@ -100,7 +100,7 @@ import { downsampleSeries } from "@/lib/chartFrequency";
 import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
 import { getPatternSettings } from "@/lib/patternSettings";
 import type { DataTransform } from "@/lib/transforms";
-import { applySubChartTransform, SubTransformToggle, indicatorPeriods, getMaLines, setSeriesAxisLabels, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, MA_KEYS, chartBarsPerIndicatorBar } from "@/components/ChartPane";
+import { applySubChartTransform, SubTransformToggle, withSubTransform, type SubTransformSetting, indicatorPeriods, getMaLines, setSeriesAxisLabels, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, MA_KEYS, chartBarsPerIndicatorBar } from "@/components/ChartPane";
 import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindowPrimitive";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
@@ -1396,6 +1396,8 @@ function PairsSubIndicatorChart({
   overlayDef,
   sourceData,
   onPrimaryData,
+  transformSetting,
+  onTransformSetting,
   isMaximized,
   onToggleMaximize,
   onHide,
@@ -1428,6 +1430,10 @@ function PairsSubIndicatorChart({
   /** Non-ovl panes publish their first plotted series (keyed by plain source
    *  id — "rsi", "adx") so derived panes compute from what's displayed. */
   onPrimaryData?: (type: string, data: DataPoint[]) => void;
+  /** Saved header transform (ActiveIndicators.subTransforms[type]). */
+  transformSetting?: SubTransformSetting;
+  /** Persist a header transform change; omitted = local, unsaved state. */
+  onTransformSetting?: (s: SubTransformSetting) => void;
   /** Charts-tab pane parity: expand to fill the plot, hide (keep state),
    *  close (turn the indicator off), and drag-resize the top border. */
   isMaximized?: boolean;
@@ -1446,8 +1452,11 @@ function PairsSubIndicatorChart({
   const gridColor = useGridColor("rgba(255,255,255,0.03)");
   const [chrome] = useChartChrome();
   // Header Raw / Z / % / SymLog toggle (same control as the main panes).
-  const [subTransform, setSubTransform] = useState<DataTransform>("raw");
-  const [subTransformWindow, setSubTransformWindow] = useState<number>(0);
+  const [localTransform, setLocalTransform] = useState<SubTransformSetting>({ t: "raw", w: 0 });
+  const txSetting = onTransformSetting ? (transformSetting ?? { t: "raw" as DataTransform, w: 0 }) : localTransform;
+  const subTransform = txSetting.t;
+  const subTransformWindow = txSetting.w;
+  const setTx = (s: SubTransformSetting) => (onTransformSetting ? onTransformSetting(s) : setLocalTransform(s));
   // In-plot crosshair readout for this sub-pane (fires for both direct hover
   // and the parent chart's synced crosshair).
   const [hoverReadout, setHoverReadout] = useState<{
@@ -2112,9 +2121,9 @@ function PairsSubIndicatorChart({
           <SubTransformToggle
             idPrefix={`pairs-sub-indicator-${type}`}
             transform={subTransform}
-            onTransform={setSubTransform}
+            onTransform={(t) => setTx({ t, w: subTransformWindow })}
             window={subTransformWindow}
-            onWindow={setSubTransformWindow}
+            onWindow={(w) => setTx({ t: subTransform, w })}
           />
         )}
       </div>
@@ -3171,6 +3180,7 @@ export function MiniChart({
       const rest = next.hiddenSubCharts.filter((x) => x !== t);
       next.hiddenSubCharts = rest.length ? rest : undefined;
     }
+    if (next.subTransforms?.[t]) next = withSubTransform(next, t, { t: "raw", w: 0 });
     onChangeIndicators(next);
   }, [onChangeIndicators, activeIndicators]);
 
@@ -3328,6 +3338,8 @@ export function MiniChart({
               onToggleMaximize={() => setMaxSub((cur) => (cur === sc ? null : sc))}
               onClose={onChangeIndicators ? () => { setMaxSub((cur) => (cur === sc ? null : cur)); closeSub(sc); } : undefined}
               onHide={onChangeIndicators ? () => { setMaxSub((cur) => (cur === sc ? null : cur)); hideSub(sc); } : undefined}
+              transformSetting={activeIndicators.subTransforms?.[sc]}
+              onTransformSetting={onChangeIndicators ? (s) => onChangeIndicators(withSubTransform(activeIndicators, sc, s)) : undefined}
               onReorder={onChangeIndicators && !sc.startsWith("ovl:") ? (dir) => {
                 // Swap with the adjacent BASE pane; ovl panes follow their
                 // source automatically (interleaved after sorting).

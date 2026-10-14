@@ -112,7 +112,7 @@ export function setTileOverride(wall: Wall, ticker: string, override: TileOverri
 }
 
 /** Human list of what an indicator config contains ("SMA×2, RSI, BOLLINGER"). */
-const IND_BOOKKEEPING = new Set(["hiddenSubCharts", "subPaneOrder", "showLookbackWindow", "rsiFreq", "maFreq"]);
+const IND_BOOKKEEPING = new Set(["hiddenSubCharts", "subTransforms", "subPaneOrder", "showLookbackWindow", "rsiFreq", "maFreq"]);
 export function summarizeIndicators(ind?: ActiveIndicators | null): string[] {
   if (!ind) return [];
   const out: string[] = [];
