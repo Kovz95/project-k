@@ -86,9 +86,16 @@ BQL_MAP = {
     "fcf_fy1": ("Free cash flow (consensus FY1)", "usd"),
     "fcf_fy2": ("Free cash flow (consensus FY2)", "usd"),
     "fcf_lev_ltm": ("LTM Free Cash Flow (levered)", "usd"),
+    "fcf_fy0": ("Free cash flow (FY0)", "usd"),
     "fcf_ps_ltm": ("LTM Free Cash Flow per share", "raw"),
     "ev": ("Enterprise Value", "usd"),
     "net_debt": ("Net Debt ($m)", "usd"),
+    # ratio inputs (see compute_ratios): share count → market cap = close × shares
+    "shares": ("Shares outstanding (m)", "usd"), "eqy_sh_out": ("Shares outstanding (m)", "usd"),
+    "mkt_cap": ("Market cap ($m)", "usd"),
+    "bvps_ltm": ("Book value per share (LTM)", "raw"),
+    "tbv_fy0": ("Tangible book value per share (FY0)", "raw"),
+    "dps_ltm": ("Dividend per share (LTM)", "raw"), "dps_fy0": ("Dividend per share (FY0)", "raw"),
     # dividends
     "dvd_yld_curr_ann": ("Dividend Yield", "pct"), "dvd_curr_ann": ("Dividend Yield", "pct"),
     "dvd_yld_ltm": ("Dividend Yield (LTM)", "pct"), "dvd_yld_fy0": ("Dividend Yield (FY0)", "pct"),
@@ -216,6 +223,63 @@ BICS_LEVELS = {
 # (stored as the "fy_roll" event, not as a metric).
 PERIOD_END_RE = re.compile(r"^(fy\d+_end)(\.period_end_date)?$")
 MULT_CAP = 200.0
+
+# ─── Valuation ratios: from the workbook, or computed here ───
+# BBG_RATIO_SOURCE (set by the upload's "Valuation ratios" choice):
+#   workbook  ratio columns in the sheet win; a ratio the sheet lacks is
+#             computed from its inputs (an old full workbook parses as before)
+#   computed  ratio columns in the sheet are ignored and every ratio is built
+#             from price / EV and the per-share or $m inputs — for the trimmed
+#             BQL query that pulls only the inputs. A ratio whose inputs are
+#             missing falls back to the sheet's column (logged).
+RATIO_SOURCE = (__import__("os").environ.get("BBG_RATIO_SOURCE") or "workbook").strip().lower()
+if RATIO_SOURCE not in ("workbook", "computed"):
+    RATIO_SOURCE = "workbook"
+# BQL items that are valuation ratios (ignored in "computed" mode).
+RATIO_ITEM_RE = re.compile(
+    r"^(pe|ps|pb|peg|p_ffo|p_affo|p_fcf|p_tbv|ev_ebitda|ev_s|ev_fcf|fcf_p)(_|$)|^dvd_yld_(ltm|fy0|fy1|fy2)$")
+# name → (base, input, kind). base: px = close, mcap = market cap ($m),
+# ev = Enterprise Value ($m). kind: raw = base ÷ input (input > 0);
+# mult = same, kept only for 0 < v ≤ MULT_CAP (FFO / AFFO / FCF can be ~0);
+# yield = input ÷ base (fraction, any sign).
+RATIO_DEFS = [
+    ("P/E LTM", "px", "EPS LTM", "raw"), ("P/E (FY0)", "px", "EPS FY0", "raw"),
+    ("P/E (FY1)", "px", "EPS FY1", "raw"), ("P/E FY2", "px", "EPS FY2", "raw"),
+    ("P/FFO LTM", "px", "FFO LTM", "mult"), ("P/FFO (FY0)", "px", "FFO FY0", "mult"),
+    ("P/FFO (FY1)", "px", "FFO FY1", "mult"), ("P/FFO FY2", "px", "FFO FY2", "mult"),
+    ("P/AFFO LTM", "px", "AFFO LTM", "mult"), ("P/AFFO (FY0)", "px", "AFFO FY0", "mult"),
+    ("P/AFFO (FY1)", "px", "AFFO FY1", "mult"), ("P/AFFO FY2", "px", "AFFO FY2", "mult"),
+    ("P/B (LTM)", "px", "Book value per share (LTM)", "raw"), ("P/B (FY0)", "px", "Book value (FY0)", "raw"),
+    ("P/B (FY1)", "px", "Book value (consensus FY1)", "raw"), ("P/B (FY2)", "px", "Book value (consensus FY2)", "raw"),
+    ("P / Tangible book value (P/TBV)", "px", "Tangible book value per share", "raw"),
+    ("P/TBV (FY0)", "px", "Tangible book value per share (FY0)", "raw"),
+    ("P/TBV (FY1)", "px", "Tangible book value per share (consensus FY1)", "raw"),
+    ("P/TBV (FY2)", "px", "Tangible book value per share (consensus FY2)", "raw"),
+    ("P/S LTM", "mcap", "Sales LTM", "raw"), ("P/S (FY0)", "mcap", "Sales (FY0)", "raw"),
+    ("P/S (FY1)", "mcap", "Sales FY1", "raw"), ("P/S FY2", "mcap", "Sales FY2", "raw"),
+    ("P/FCF (LTM)", "mcap", "LTM Free Cash Flow (levered)", "mult"), ("P/FCF (FY0)", "mcap", "Free cash flow (FY0)", "mult"),
+    ("P/FCF (FY1)", "mcap", "Free cash flow (consensus FY1)", "mult"), ("P/FCF (FY2)", "mcap", "Free cash flow (consensus FY2)", "mult"),
+    ("FCF/P (LTM)", "mcap", "LTM Free Cash Flow (levered)", "yield"), ("FCF/P (FY0)", "mcap", "Free cash flow (FY0)", "yield"),
+    ("FCF/P (FY1)", "mcap", "Free cash flow (consensus FY1)", "yield"), ("FCF/P (FY2)", "mcap", "Free cash flow (consensus FY2)", "yield"),
+    ("EV/EBITDA LTM", "ev", "EBITDA LTM", "raw"), ("EV/EBITDA (FY0)", "ev", "EBITDA (FY0)", "raw"),
+    ("EV/EBITDA (FY1)", "ev", "EBITDA FY1", "raw"), ("EV/EBITDA FY2", "ev", "EBITDA FY2", "raw"),
+    ("EV/S (LTM)", "ev", "Sales LTM", "raw"), ("EV/S (FY0)", "ev", "Sales (FY0)", "raw"),
+    ("EV/S (FY1)", "ev", "Sales FY1", "raw"), ("EV/S (FY2)", "ev", "Sales FY2", "raw"),
+    ("EV/FCF (LTM)", "ev", "LTM Free Cash Flow (levered)", "mult"), ("EV/FCF (FY0)", "ev", "Free cash flow (FY0)", "mult"),
+    ("EV/FCF (FY1)", "ev", "Free cash flow (consensus FY1)", "mult"), ("EV/FCF (FY2)", "ev", "Free cash flow (consensus FY2)", "mult"),
+    ("Dividend Yield (LTM)", "px", "Dividend per share (LTM)", "yield"),
+    ("Dividend Yield (FY0)", "px", "Dividend per share (FY0)", "yield"),
+    ("Dividend Yield (FY1)", "px", "Dividend per share (consensus FY1)", "yield"),
+    ("Dividend Yield (FY2)", "px", "Dividend per share (consensus FY2)", "yield"),
+]
+RATIO_NAMES = {d[0] for d in RATIO_DEFS} | {"PEG ratio"}
+# Parse-wide ratio report, filled per ticker by parse_bql_sheet and written by
+# parse-workbook.py to <output_dir>/ratio-compare.json:
+#   {"mode", "tickers": {T: {"fallback": [...]}},
+#    "compare": {ratio: {T: {"n", "median", "within"}}}}
+# "compare" measures computed vs the workbook's column on the dates both exist
+# (median |computed ÷ workbook − 1|, share of dates within 0.5%).
+RATIO_REPORT = {"mode": RATIO_SOURCE, "tickers": {}, "compare": {}}
 # Bank balance-sheet items that mean nothing for a REIT (Bloomberg returns a
 # constant or mis-scaled figure for most); skipped when the sheet's BICS
 # industry is REIT. Kept for banks / insurers.
@@ -391,12 +455,14 @@ def parse_bql_sheet(rows, core, sheet_name=""):
     in_millions = query_scales(rows)
     is_reit = (read_bics(rows, hr).get("industry", "") or "").strip().upper() == "REIT"
     S = {}
+    W = {}  # the sheet's own ratio columns, held apart until compute_ratios
     # Formula columns first: where one restates a rebuilt/windowed BQL item
     # (daily guidance change) the formula series is the real one.
-    items = [(k, c, FORMULA_COLUMNS.get(k, (_readable(k), "raw"))) for k, c in fcols.items()]
-    items += [(k, c, BQL_MAP.get(k, (_readable(k), "raw"))) for k, c in cols.items() if k not in BQL_REBUILT]
-    for k, c, (name, kind) in items:
-        if name in S:  # an alias (e.g. op_inc_fy0) of an item already read
+    items = [(k, c, FORMULA_COLUMNS.get(k, (_readable(k), "raw")), S) for k, c in fcols.items()]
+    items += [(k, c, BQL_MAP.get(k, (_readable(k), "raw")), W if RATIO_ITEM_RE.match(k) else S)
+              for k, c in cols.items() if k not in BQL_REBUILT]
+    for k, c, (name, kind), dest in items:
+        if name in dest:  # an alias (e.g. op_inc_fy0) of an item already read
             continue
         if is_reit and k in REIT_SKIP:
             continue
@@ -413,7 +479,9 @@ def parse_bql_sheet(rows, core, sheet_name=""):
             vals = [v / 100 if v is not None else None for v in vals]
         elif kind == "mult":
             vals = [v if v is not None and 0 < v <= MULT_CAP else None for v in vals]
-        S[name] = vals
+        dest[name] = vals
+
+    S.update(compute_ratios(S, W, n, ticker))
 
     # Fiscal-year roll days: FY1's period-end date changes.
     fy_roll = []
@@ -438,6 +506,62 @@ def parse_bql_sheet(rows, core, sheet_name=""):
             metrics.append(name)
     extras = {"classification": read_bics(rows, hr), "fy_roll": fy_roll}
     return ticker, dates, data, metrics, extras
+
+
+def compute_ratios(S, W, n, ticker=""):
+    """Valuation ratios for one sheet. S: inputs read from the sheet (app units:
+    $m totals, per-share values); W: the sheet's own ratio columns. Returns the
+    ratio series to store, per RATIO_SOURCE (see the RATIO_DEFS comment), and
+    records the computed-vs-sheet comparison and any fallbacks in RATIO_REPORT."""
+    close, ev = S.get("close"), S.get("Enterprise Value")
+    mcap = S.get("Market cap ($m)")
+    if mcap is None and close and S.get("Shares outstanding (m)"):
+        mcap = [c * s if c is not None and s is not None and s > 0 else None
+                for c, s in zip(close, S["Shares outstanding (m)"])]
+    bases = {"px": close, "mcap": mcap, "ev": ev}
+
+    C = {}
+    for name, base, inp, kind in RATIO_DEFS:
+        B, X = bases.get(base), S.get(inp)
+        if B is None or X is None:
+            continue
+        if kind == "yield":
+            arr = [x / b if x is not None and b is not None and b > 0 else None for b, x in zip(B, X)]
+        else:
+            arr = [b / x if b is not None and x is not None and x > 0 and b > 0 else None for b, x in zip(B, X)]
+            if kind == "mult":
+                arr = [v if v is not None and v <= MULT_CAP else None for v in arr]
+        if any(v is not None for v in arr):
+            C[name] = arr
+    # PEG = trailing P/E ÷ FY1→FY2 EPS growth in percent (Bloomberg's
+    # pe_ratio(ltm) / compoundgrowthrate(EPS FY1..FY2)); only on positive growth.
+    pe, e1, e2 = C.get("P/E LTM"), S.get("EPS FY1"), S.get("EPS FY2")
+    if pe and e1 and e2:
+        arr = [p / ((b / a - 1) * 100) if None not in (p, a, b) and a > 0 and b > a else None
+               for p, a, b in zip(pe, e1, e2)]
+        if any(v is not None for v in arr):
+            C["PEG ratio"] = arr
+
+    for name in C.keys() & W.keys():
+        diffs = [abs(c / w - 1) for c, w in zip(C[name], W[name]) if c is not None and w]
+        if diffs:
+            diffs.sort()
+            RATIO_REPORT["compare"].setdefault(name, {})[ticker] = {
+                "n": len(diffs), "median": round(diffs[len(diffs) // 2], 6),
+                "within": round(sum(1 for d in diffs if d <= 0.005) / len(diffs), 4)}
+
+    if RATIO_SOURCE == "computed":
+        out = dict(C)
+        fallback = sorted(k for k in W if k not in C)
+        for k in fallback:
+            out[k] = W[k]
+        if fallback:
+            RATIO_REPORT["tickers"][ticker] = {"fallback": fallback}
+        return out
+    out = dict(W)
+    for k, v in C.items():
+        out.setdefault(k, v)
+    return out
 
 
 def _derive_bloomberg(S, n, roll_days=frozenset(), dates=()):
@@ -567,7 +691,8 @@ def parse_bql_workbook(wb, sheet_names, core, claimed, update_progress, pending_
             print(f"  [bql {idx+1}/{len(ticker_sheets)}] Skipped {s} (no data)", file=sys.stderr)
             continue
         ticker, dates, data, metrics, extras = res
-        tickers_map[ticker] = {"ticker": ticker, "dates": len(dates), "metrics": metrics, "source": "bloomberg"}
+        tickers_map[ticker] = {"ticker": ticker, "dates": len(dates), "metrics": metrics, "source": "bloomberg",
+                               "ratioSource": RATIO_SOURCE}
         if extras["classification"]:
             tickers_map[ticker]["classification"] = extras["classification"]
         if extras["fy_roll"]:

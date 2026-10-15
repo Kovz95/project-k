@@ -1018,6 +1018,7 @@ def parse_workbook(file_path, output_dir=None):
             missing_name_syms.append(t_info["ticker"])
         tickers.append({
             **meta,
+            **({"ratioSource": t_info["ratioSource"]} if t_info.get("ratioSource") else {}),
             "dates": t_info["dates"],
             "metrics": t_info["metrics"],
         })
@@ -1055,6 +1056,11 @@ def parse_workbook(file_path, output_dir=None):
         "failedSheets": [f for f in (getattr(sys.modules.get("parse_bloomberg"), "FAILED_SHEETS", None) or [])
                          if f["ticker"] not in {t.get("ticker") for t in tickers}],
     }
+    # Bloomberg valuation ratios: mode (workbook / computed), per-ticker
+    # fallbacks and computed-vs-sheet agreement (parse_bloomberg.RATIO_REPORT).
+    ratio_report = getattr(sys.modules.get("parse_bloomberg"), "RATIO_REPORT", None)
+    if ratio_report and (ratio_report["compare"] or ratio_report["tickers"] or ratio_report["mode"] == "computed"):
+        result["ratioReport"] = ratio_report
     
     if output_dir:
         # Write dates, events, tickers metadata to output_dir as well

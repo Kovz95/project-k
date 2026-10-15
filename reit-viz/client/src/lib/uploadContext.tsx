@@ -4,12 +4,25 @@ import { API_BASE, queryClient } from "@/lib/queryClient";
 import { clearAllCaches, injectFundamentalSheets } from "@/lib/dataService";
 import * as XLSX from "xlsx";
 
+/** Bloomberg valuation ratios on an upload: the workbook's ratio columns, or
+ *  computed by the parser from price / EV and the inputs (server/ratioCompare.ts). */
+export type RatioSource = "workbook" | "computed";
+/** Per ratio, per ticker: dates compared, median |a ÷ b − 1|, share within 0.5%. */
+export type RatioAgreement = Record<string, Record<string, { n: number; median: number; within: number }>>;
+export interface RatioReport {
+  mode: RatioSource;
+  tickers: Record<string, { fallback: string[] }>;
+  compare: RatioAgreement;
+  vsLive?: RatioAgreement;
+}
+const RATIO_SOURCE_KEY = "reit-viz:upload-ratio-source";
+
 export interface UploadJob {
   jobId: string;
   workbookName: string;
   status: "uploading" | "parsing" | "writing" | "complete" | "error";
   progress: { current: number; total: number; ticker: string } | null;
-  result: { tickers: number; dates: number; events: number; workbookName: string } | null;
+  result: { tickers: number; dates: number; events: number; workbookName: string; ratioReport?: RatioReport; compareOnly?: boolean } | null;
   error: string | null;
   /** Batch upload fields */
   batchTotal?: number | null;
@@ -69,8 +82,12 @@ export interface MergePreviewResult {
 interface UploadContextType {
   /** Current active upload job, if any */
   activeJob: UploadJob | null;
-  /** Start a background upload. Returns immediately after file is sent. */
-  startBackgroundUpload: (file: File, mergeMode: "replace" | "merge" | "merge-preview") => Promise<void>;
+  /** Start a background upload. Returns immediately after file is sent.
+   *  "compare" = dry run: parse with computed ratios, report agreement, write nothing. */
+  startBackgroundUpload: (file: File, mergeMode: "replace" | "merge" | "merge-preview" | "compare") => Promise<void>;
+  /** Bloomberg valuation ratios for the next upload (remembered per browser). */
+  ratioSource: RatioSource;
+  setRatioSource: (s: RatioSource) => void;
   /** Start a batch background upload of multiple files. */
   startBatchUpload: (files: File[], mergeMode: "replace" | "merge" | "update") => Promise<void>;
   /** Dismiss the completed/errored job notification */
@@ -96,6 +113,8 @@ interface UploadContextType {
 const UploadContext = createContext<UploadContextType>({
   activeJob: null,
   startBackgroundUpload: async () => {},
+  ratioSource: "workbook",
+  setRatioSource: () => {},
   startBatchUpload: async () => {},
   dismissJob: () => {},
   mergePreviewResult: null,
@@ -115,6 +134,13 @@ export function useUpload() {
 export function UploadProvider({ children }: { children: React.ReactNode }) {
   const [activeJob, setActiveJob] = useState<UploadJob | null>(null);
   const [mergePreviewResult, setMergePreviewResult] = useState<MergePreviewResult | null>(null);
+  const [ratioSource, setRatioSourceState] = useState<RatioSource>(() => {
+    try { return localStorage.getItem(RATIO_SOURCE_KEY) === "computed" ? "computed" : "workbook"; } catch { return "workbook"; }
+  });
+  const setRatioSource = useCallback((s: RatioSource) => {
+    setRatioSourceState(s);
+    try { localStorage.setItem(RATIO_SOURCE_KEY, s); } catch { /* private window */ }
+  }, []);
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   /** Track file metadata for merge-preview jobs */
   const mergePreviewMetaRef = useRef<{ workbookName: string; fileSize: number } | null>(null);
@@ -197,10 +223,23 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               fileSize: meta?.fileSize || 0,
             });
             mergePreviewMetaRef.current = null;
-          } else if (data.status === "complete") {
-            // Non-preview job completed — invalidate caches
+          } else if (data.status === "complete" && !data.result?.compareOnly) {
+            // Non-preview job completed — invalidate caches (a Compare-only
+            // dry run wrote nothing)
             clearAllCaches();
             queryClient.invalidateQueries();
+            // Computed ratios whose inputs weren't in the workbook kept the
+            // workbook's own column — say which, so the BQL query can be fixed.
+            const rr: RatioReport | undefined = data.result?.ratioReport;
+            const fb = rr?.mode === "computed" ? Object.entries(rr.tickers ?? {}) : [];
+            if (fb.length) {
+              const names = Array.from(new Set(fb.flatMap(([, v]) => v.fallback))).sort();
+              toast({
+                title: `Some ratios came from the workbook for ${fb.length} name${fb.length === 1 ? "" : "s"}`,
+                description: `Their inputs weren't in the sheet, so the workbook's column was kept: ${names.slice(0, 12).join(", ")}${names.length > 12 ? ` +${names.length - 12} more` : ""}.`,
+                duration: 20000,
+              });
+            }
           }
         }
       } catch {
@@ -210,11 +249,12 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const startBackgroundUpload = useCallback(
-    async (file: File, mergeMode: "replace" | "merge" | "merge-preview") => {
+    async (file: File, mergeMode: "replace" | "merge" | "merge-preview" | "compare") => {
       // Upload the file to the async endpoint
       const formData = new FormData();
-      formData.append("workbook", file);
       formData.append("mergeMode", mergeMode);
+      formData.append("ratioSource", ratioSource);
+      formData.append("workbook", file);
 
       // Track metadata for merge-preview jobs
       if (mergeMode === "merge-preview") {
@@ -265,7 +305,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         );
       }
     },
-    [startPolling]
+    [startPolling, ratioSource]
   );
 
   const startBatchUpload = useCallback(
@@ -292,7 +332,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         const createResp = await fetch(`${baseUrl}/api/data/batch-job`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ workbookNames: names, mergeMode, batchTotal: files.length }),
+          body: JSON.stringify({ workbookNames: names, mergeMode, ratioSource, batchTotal: files.length }),
         });
         const createData = await readJsonSafe(createResp);
         if (!createResp.ok || !createData?.ok) {
@@ -344,7 +384,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         setActiveJob((prev) => prev ? { ...prev, status: "error", error: networkUploadError(e) } : null);
       }
     },
-    [startPolling]
+    [startPolling, ratioSource]
   );
 
   const dismissJob = useCallback(() => {
@@ -495,6 +535,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   return (
     <UploadContext.Provider value={{
       activeJob, startBackgroundUpload, startBatchUpload, dismissJob, mergePreviewResult, clearMergePreview,
+      ratioSource, setRatioSource,
       fundamentalSheets, uploadFundamentalWorkbook, removeFundamentalWorkbook, setFundamentalSheets,
       serializeFundamental, restoreFundamental,
     }}>

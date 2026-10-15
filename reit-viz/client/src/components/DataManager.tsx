@@ -15,6 +15,7 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import SeriesHealthPanel from "@/components/SeriesHealthPanel";
 import TickerRenamesPanel from "@/components/TickerRenamesPanel";
+import { RatioSourcePanel } from "@/components/RatioSourcePanel";
 
 interface DataStatus {
   tickers: number;
@@ -113,7 +114,7 @@ export default function DataManager() {
   const updateFileInputRef = useRef<HTMLInputElement>(null);
   const mergeFileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
-  const { startBackgroundUpload, startBatchUpload, activeJob, mergePreviewResult, clearMergePreview } = useUpload();
+  const { startBackgroundUpload, startBatchUpload, activeJob, mergePreviewResult, clearMergePreview, ratioSource } = useUpload();
 
   // Check if backend API is reachable (vs static-only deployment)
   const backendAvailable = useRef<boolean | null>(null);
@@ -704,13 +705,14 @@ export default function DataManager() {
     formData.append("workbook", file);
     formData.append("mode", mode);
     if (mergeMode) formData.append("mergeMode", mergeMode);
+    formData.append("ratioSource", ratioSource);
     if (resolutions) formData.append("resolutions", JSON.stringify(resolutions));
     const baseUrl = API_BASE || "";
     return fetch(`${baseUrl}/api/data/server-parse`, {
       method: "POST",
       body: formData,
     });
-  }, []);
+  }, [ratioSource]);
 
   // Helper: poll parse progress from server while upload/parse is running
   const startProgressPolling = useCallback((abortSignal: AbortSignal) => {
@@ -1365,6 +1367,8 @@ export default function DataManager() {
           </button>
         </div>
 
+        <RatioSourcePanel />
+
         {/* ═══ UPDATE MODE (merge by date) ═══ */}
         {uploadMode === "update" && (
           <div className="space-y-3">
@@ -1403,7 +1407,7 @@ export default function DataManager() {
                 </div>
               </div>
             )}
-            {activeJob && activeJob.status === "complete" && (
+            {activeJob && activeJob.status === "complete" && !activeJob.result?.compareOnly && (
               <div className="flex items-start gap-2 text-xs text-green-400 bg-green-400/10 rounded-md p-2" data-testid="update-status">
                 <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                 <div>Updated. {activeJob.result?.tickers} tickers, {activeJob.result?.dates} dates on file.</div>
@@ -1697,7 +1701,7 @@ export default function DataManager() {
               </div>
             )}
 
-            {activeJob && activeJob.status === "complete" && (
+            {activeJob && activeJob.status === "complete" && !activeJob.result?.compareOnly && (
               <div className="flex items-start gap-2 text-xs text-green-400 bg-green-400/10 rounded-md p-2">
                 <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                 <div>

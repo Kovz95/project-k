@@ -1,0 +1,236 @@
+let(
+  #date=px_last().date+0d;
+  #close=px_last().value;
+  #open=px_open().value;
+  #low=px_low().value;
+  #high=px_high().value;
+  #volume=px_volume().value;
+  #turnover_usd=turnover(currency=USD).value;
+  #eps_nq=is_eps(fpt=q, fpo=1, ae=e).value;
+  #ebitda_nq=ebitda(fpt=q, fpo=1, ae=e).value/1m;
+  #sales_nq=sales_rev_turn(fpt=q, fpo=1, ae=e).value/1m;
+  #opinc_nq=is_oper_inc(fpt=q, fpo=1, ae=e).value/1m;
+  #eps_fy1=is_eps(fpt=a, fpo=1, ae=e).value;
+  #eps_fy2=is_eps(fpt=a, fpo=2, ae=e).value;
+  #ebitda_fy1=ebitda(fpt=a, fpo=1, ae=e).value/1m;
+  #ebitda_fy2=ebitda(fpt=a, fpo=2, ae=e).value/1m;
+  #sales_fy1=sales_rev_turn(fpt=a, fpo=1, ae=e).value/1m;
+  #sales_fy2=sales_rev_turn(fpt=a, fpo=2, ae=e).value/1m;
+  #opinc_fy0=is_oper_inc(fpt=a, fpo=0, ae=ae).value/1m;
+  #opinc_fy1=is_oper_inc(fpt=a, fpo=1, ae=e).value/1m;
+  #opinc_fy2=is_oper_inc(fpt=a, fpo=2, ae=e).value/1m;
+  #bookvalueps_fy1=book_val_per_sh(fpt=a, fpo=1, ae=e).value;
+  #bookvalueps_fy2=book_val_per_sh(fpt=a, fpo=2, ae=e).value;
+  #fcf_fy1=cf_free_cash_flow(fpt=a, fpo=1, ae=e).value/1m;
+  #fcf_fy2=cf_free_cash_flow(fpt=a, fpo=2, ae=e).value/1m;
+  #eps_ltm=is_eps(fpt=ltm).value;
+  #sales_ltm=sales_rev_turn(fpt=ltm).value;
+  #ebitda_ltm=ebitda(fpt=ltm).value;
+  #eps_fy0=is_eps(fpt=a,fpo=0).value;
+  #sales_fy0=sales_rev_turn(fpt=a,fpo=0).value;
+  #op_inc_fy0=is_oper_inc(fpt=a,fpo=0).value;
+  #ebitda_fy0=ebitda(fpt=a,fpo=0).value;
+  #book_value_fy0=book_val_per_sh(fpt=a,fpo=0).value;
+  #ev=curr_entp_val().value;
+  #fcf_ps_ltm=free_cash_flow_per_sh(fpt=ltm).value;
+  #fcf_lev_ltm=cf_free_cash_flow(fpt=ltm).value;
+  #eps_guid_nq=is_eps(est_source=cmpy, fpt=q, fpo=1, ae=e).value;
+  #sales_guid_nq=sales_rev_turn(est_source=cmpy, fpt=q, fpo=1, ae=e).value;
+  #ebitda_guid_nq=ebitda(est_source=cmpy, fpt=q, fpo=1, ae=e).value;
+  #eps_guid_fy1=is_eps(est_source=cmpy, fpt=a, fpo=1, ae=e).value;
+  #sales_guid_fy1=sales_rev_turn(est_source=cmpy, fpt=a, fpo=1, ae=e).value;
+  #ebitda_guid_fy1=ebitda(est_source=cmpy, fpt=a, fpo=1, ae=e).value;
+  #guid_vs_cons_eps=(is_eps(est_source=cmpy, fpt=q, fpo=1, ae=e).value / is_eps(fpt=q, fpo=1, ae=e).value) - 1;
+  #guid_vs_cons_sales=(sales_rev_turn(est_source=cmpy, fpt=q, fpo=1, ae=e).value / sales_rev_turn(fpt=q, fpo=1, ae=e).value) - 1;
+  #guid_vs_cons_ebitda=(ebitda(est_source=cmpy, fpt=q, fpo=1, ae=e).value / ebitda(fpt=q, fpo=1, ae=e).value) - 1;
+  #dvd_yld_curr_ann=eqy_dvd_yld_ind().value;
+  #nav_per_sh_reported=bs_net_asset_value_per_share().value;
+  #epra_nta_per_sh=epra_nta_per_share().value;
+  #epra_earnings_per_sh_fy0=is_epra_diluted_eps(fpt=a, fpo=0, ae=ae).value;
+  #epra_niy=epra_net_initial_yield().value;
+  #net_debt=net_debt().value;
+  #ffo_ltm_per_sh=cf_ffo_per_sh(fpt=ltm).value;
+  #affo_ltm_per_sh=available_funds_from_op_per_sh(fpt=ltm).value;
+  #ffo_fy0_per_sh=cf_ffo_per_sh(fpt=a, fpo=0).value;
+  #affo_fy0_per_sh=available_funds_from_op_per_sh(fpt=a, fpo=0).value;
+  #nav_headline=headline_nav().value;
+  #nav_per_sh_headline=(headline_nav().value / eqy_sh_out().value);
+  #dps_headline_fy1=headline_dps(fpt=a, fpo=1, ae=e).value;
+  #dps_headline_fy2=headline_dps(fpt=a, fpo=2, ae=e).value;
+  #affo_per_sh_headline_fy1=headline_affops(fpt=a, fpo=1, ae=e).value;
+  #affo_per_sh_headline_fy2=headline_affops(fpt=a, fpo=2, ae=e).value;
+  #affo_guid_nq=headline_affops(est_source=cmpy, fpt=q, fpo=1, ae=e).value;
+  #affo_guid_fy1=headline_affops(est_source=cmpy, fpt=a, fpo=1, ae=e).value;
+  #tbv_per_sh=tang_book_val_per_sh().value;
+  #nii_ltm=net_int_inc(fpt=ltm).value;
+  #nii_fy0=net_int_inc(fpt=a, fpo=0, ae=ae).value;
+  #roe=return_com_eqy().value;
+  #roa=return_on_asset().value;
+  #rote=return_on_tangible_equity().value;
+  #nim_ltm=net_int_margin(fpt=ltm).value;
+  #eff_ratio=eff_ratio().value;
+  #cet1=bs_tier1_com_equity_ratio().value;
+  #llp=is_prov_for_loan_loss().value;
+  #tot_loans=bs_tot_loan().value;
+  #tot_deposits=bs_customer_deposits().value;
+  #nii_cons_fy1=net_int_inc(fpt=a, fpo=1, ae=e).value;
+  #nii_cons_fy2=net_int_inc(fpt=a, fpo=2, ae=e).value;
+  #ppnr_cons_fy1=pretax_pre_provision_profit(fpt=a, fpo=1, ae=e).value;
+  #ppnr_cons_fy2=pretax_pre_provision_profit(fpt=a, fpo=2, ae=e).value;
+  #roe_cons_fy1=return_com_eqy(fpt=a, fpo=1, ae=e).value;
+  #roe_cons_fy2=return_com_eqy(fpt=a, fpo=2, ae=e).value;
+  #roa_cons_fy1=return_on_asset(fpt=a, fpo=1, ae=e).value;
+  #roa_cons_fy2=return_on_asset(fpt=a, fpo=2, ae=e).value;
+  #nim_cons_fy1=net_int_margin(fpt=a, fpo=1, ae=e).value;
+  #nim_cons_fy2=net_int_margin(fpt=a, fpo=2, ae=e).value;
+  #tbvps_cons_fy1=(tangible_common_equity(fpt=a, fpo=1, ae=e).value / eqy_sh_out().value);
+  #tbvps_cons_fy2=(tangible_common_equity(fpt=a, fpo=2, ae=e).value / eqy_sh_out().value);
+  #tbvps_growth_fy1=tangible_bvps_growth(fpt=a, fpo=1, ae=e).value;
+  #tbvps_growth_fy2=tangible_bvps_growth(fpt=a, fpo=2, ae=e).value;
+  #loan_to_deposit=(loans_to_deposit_ratio_pct_ar().value);
+  #npl_ratio_level=npls_to_total_loans().value;
+  #combined_ratio=comb_ratio_nl().value;
+  #loss_ratio=loss_ratio_nl().value;
+  #expense_ratio=exp_ratio_nl().value;
+  #net_premiums_earned=is_tot_net_prem_earn(fpt=a, fpo=0, ae=a).value;
+  #embedded_value_per_sh=bs_embedded_value().value;
+  #solvency_ii_ratio=bs_solvency_ii_ratio().value;
+  #combined_ratio_cons_fy1=is_combined_ratio_non_life(fpt=a, fpo=1, ae=e).value;
+  #combined_ratio_cons_fy2=is_combined_ratio_non_life(fpt=a, fpo=2, ae=e).value;
+  #si_pct_float=si_percent_equity_float().value;
+  #si_shares=short_int().value;
+  #si_days_to_cover=short_int_ratio().value;
+  #buy_ratings=tot_buy_rec().value;
+  #hold_ratings=tot_hold_rec().value;
+  #sell_ratings=tot_sell_rec().value;
+  #ffo_fy1_per_sh=cf_ffo_per_sh(fpt=a, fpo=1, ae=e).value;
+  #ffo_fy2_per_sh=cf_ffo_per_sh(fpt=a, fpo=2, ae=e).value;
+  #fy0_end=is_eps(fpt=a, fpo=0).period_end_date;
+  #fy1_end=is_eps(fpt=a, fpo=1, ae=e).period_end_date;
+  #fy2_end=is_eps(fpt=a, fpo=2, ae=e).period_end_date;
+  #ffo_guid_fy1=cf_ffo_per_sh(est_source=cmpy, fpt=a, fpo=1, ae=e).value;
+  #guid_vs_cons_eps_fy1=(is_eps(est_source=cmpy, fpt=a, fpo=1, ae=e).value / is_eps(fpt=a, fpo=1, ae=e).value) - 1;
+  #guid_vs_cons_ffo_fy1=(cf_ffo_per_sh(est_source=cmpy, fpt=a, fpo=1, ae=e).value / cf_ffo_per_sh(fpt=a, fpo=1, ae=e).value) - 1;
+  #shares=eqy_sh_out().value;
+  #dps_ltm=is_div_per_shr(fpt=ltm).value;
+  #dps_fy0=is_div_per_shr(fpt=a, fpo=0).value;
+  #fcf_fy0=cf_free_cash_flow(fpt=a, fpo=0).value;
+)
+get(
+  #date,
+  #close,
+  #open,
+  #low,
+  #high,
+  #volume,
+  #turnover_usd,
+  #eps_nq,
+  #ebitda_nq,
+  #sales_nq,
+  #opinc_nq,
+  #eps_fy1,
+  #eps_fy2,
+  #ebitda_fy1,
+  #ebitda_fy2,
+  #sales_fy1,
+  #sales_fy2,
+  #opinc_fy0,
+  #opinc_fy1,
+  #opinc_fy2,
+  #bookvalueps_fy1,
+  #bookvalueps_fy2,
+  #fcf_fy1,
+  #fcf_fy2,
+  #eps_ltm,
+  #sales_ltm,
+  #ebitda_ltm,
+  #eps_fy0,
+  #sales_fy0,
+  #op_inc_fy0,
+  #ebitda_fy0,
+  #book_value_fy0,
+  #ev,
+  #fcf_ps_ltm,
+  #fcf_lev_ltm,
+  #eps_guid_nq,
+  #sales_guid_nq,
+  #ebitda_guid_nq,
+  #eps_guid_fy1,
+  #sales_guid_fy1,
+  #ebitda_guid_fy1,
+  #guid_vs_cons_eps,
+  #guid_vs_cons_sales,
+  #guid_vs_cons_ebitda,
+  #dvd_yld_curr_ann,
+  #nav_per_sh_reported,
+  #epra_nta_per_sh,
+  #epra_earnings_per_sh_fy0,
+  #epra_niy,
+  #net_debt,
+  #ffo_ltm_per_sh,
+  #affo_ltm_per_sh,
+  #ffo_fy0_per_sh,
+  #affo_fy0_per_sh,
+  #nav_headline,
+  #nav_per_sh_headline,
+  #dps_headline_fy1,
+  #dps_headline_fy2,
+  #affo_per_sh_headline_fy1,
+  #affo_per_sh_headline_fy2,
+  #affo_guid_nq,
+  #affo_guid_fy1,
+  #tbv_per_sh,
+  #nii_ltm,
+  #nii_fy0,
+  #roe,
+  #roa,
+  #rote,
+  #nim_ltm,
+  #eff_ratio,
+  #cet1,
+  #llp,
+  #tot_loans,
+  #tot_deposits,
+  #nii_cons_fy1,
+  #nii_cons_fy2,
+  #ppnr_cons_fy1,
+  #ppnr_cons_fy2,
+  #roe_cons_fy1,
+  #roe_cons_fy2,
+  #roa_cons_fy1,
+  #roa_cons_fy2,
+  #nim_cons_fy1,
+  #nim_cons_fy2,
+  #tbvps_cons_fy1,
+  #tbvps_cons_fy2,
+  #tbvps_growth_fy1,
+  #tbvps_growth_fy2,
+  #loan_to_deposit,
+  #npl_ratio_level,
+  #combined_ratio,
+  #loss_ratio,
+  #expense_ratio,
+  #net_premiums_earned,
+  #embedded_value_per_sh,
+  #solvency_ii_ratio,
+  #combined_ratio_cons_fy1,
+  #combined_ratio_cons_fy2,
+  #si_pct_float,
+  #si_shares,
+  #si_days_to_cover,
+  #buy_ratings,
+  #hold_ratings,
+  #sell_ratings,
+  #ffo_fy1_per_sh,
+  #ffo_fy2_per_sh,
+  #fy0_end,
+  #fy1_end,
+  #fy2_end,
+  #ffo_guid_fy1,
+  #guid_vs_cons_eps_fy1,
+  #guid_vs_cons_ffo_fy1,
+  #shares,
+  #dps_ltm,
+  #dps_fy0,
+  #fcf_fy0
+)
