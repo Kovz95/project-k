@@ -233,7 +233,11 @@ async function fetchTickerRawBase(ticker: string): Promise<RawTicker | null> {
       }
     }
 
-    boundedSetIdle(_cache, ticker, result, _CACHE_CAP, TICKER_CACHE_IDLE_MS);
+    // Only real data is cached: a failed or empty load (network blip, server
+    // 500) used to be remembered as "no data" for the whole session, which
+    // also knocked cap-weighted baskets back to equal weight. Same rule as
+    // dataService.getTickerRawBase — the next call simply tries again.
+    if (result && result.dates.length > 0) boundedSetIdle(_cache, ticker, result, _CACHE_CAP, TICKER_CACHE_IDLE_MS);
     _inFlight.delete(ticker);
     return result ? viewOf(result) : null;
   })();

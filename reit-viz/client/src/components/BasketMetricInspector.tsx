@@ -25,7 +25,7 @@ import {
 import DateInput from "@/components/DateInput";
 import { Button } from "@/components/ui/button";
 import { fetchMetricSeries } from "@/lib/fetchMetricSeries";
-import { computeBasketWeights } from "@/lib/basketWeights";
+import { computeBasketWeights, fetchBasketWeights } from "@/lib/basketWeights";
 import { getTickers, getTickersCacheSync, formatMetricValue, metricMultiplier, getDates } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
 import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
@@ -374,40 +374,21 @@ export function BasketMetricInspector({
           valueByTicker[ticker] = resolved;
         }
 
-        // Compute weights (and override with fmp historical caps at the snapshot date).
+        // Weights: the price index's holdings on the snapshot date (server
+        // schedule — caps/prices/vol as of that date, drift since the last
+        // rebalance not included); today = the index's current holdings.
+        // Falls back to the static scheme when the server can't answer.
         let weights: Record<string, number>;
-        const { weights: baseWeights } = await computeBasketWeights(
-          basket,
-          trimmedCloseByTicker,
-          fetcher,
+        const sched = await fetchBasketWeights(
+          basket as any,
+          effectiveDate && effectiveDate < (latestDate ?? "") ? effectiveDate : undefined,
         );
-        weights = baseWeights;
-
-        const { weighting } = getBasketConfig(basket);
-        if (
-          weighting === "fmp_cap_daily" &&
-          basket.fmpHistCapsSnapshot?.series &&
-          effectiveDate
-        ) {
-          const capByTicker: Record<string, number> = {};
-          let total = 0;
-          for (const ticker of tickers) {
-            const series =
-              basket.fmpHistCapsSnapshot.series[ticker.toUpperCase()] || [];
-            let cap = 0;
-            for (let i = series.length - 1; i >= 0; i--) {
-              if (series[i].date <= effectiveDate) {
-                cap = series[i].marketCap;
-                break;
-              }
-            }
-            capByTicker[ticker] = cap > 0 ? cap : 0;
-            total += capByTicker[ticker];
-          }
-          if (total > 0) {
-            for (const ticker of tickers) capByTicker[ticker] /= total;
-            weights = capByTicker;
-          }
+        const srvW = effectiveDate && effectiveDate < (latestDate ?? "") ? sched?.asOf?.weights : sched?.latest?.weights;
+        if (srvW && Object.keys(srvW).length) {
+          weights = {};
+          for (const ticker of tickers) weights[ticker] = srvW[ticker.toUpperCase()] ?? 0;
+        } else {
+          weights = (await computeBasketWeights(basket, trimmedCloseByTicker, fetcher)).weights;
         }
 
         // Per-constituent value / weight / contribution.

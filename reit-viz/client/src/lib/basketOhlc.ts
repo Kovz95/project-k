@@ -1,7 +1,5 @@
-// Hand-written stub — basketOhlc: builds and caches basket-level OHLCV data
-// by combining individual ticker OHLCV series with basket weights.
-
-import { computeStaticBasketWeights, type WeightableBasket } from "@/lib/basketWeights";
+// basketOhlc: basket-level OHLCV from the server's index (/api/basket/ohlc,
+// server/basketIndex.ts) for a basket definition + its weighting config.
 
 export interface BasketOhlcBar {
   date: string;
@@ -55,28 +53,11 @@ export function buildBasketOhlc(
     basketOrList && !Array.isArray(basketOrList) && typeof basketOrList === "object" && "weighting" in basketOrList
       ? basketOrList
       : undefined;
-  for (const key of ["weighting", "customWeights", "volLookback", "fmpHistCapsSnapshot", "yahooCapSnapshot"]) {
+  for (const key of ["weighting", "customWeights", "volLookback", "rebalance"]) {
     const v = opts?.[key] ?? src?.[key];
     if (v !== undefined) (def as any)[key] = v;
   }
   return def;
-}
-
-/** Resolve the def's static weights (ordered like def.tickers) per its
- *  weighting scheme; null → equal weight (server default). */
-async function resolveDefWeights(basket: BasketDef): Promise<number[] | null> {
-  if (Array.isArray(basket.weights) && basket.weights.length === basket.tickers.length) {
-    return basket.weights;
-  }
-  const weighting = (basket as WeightableBasket).weighting;
-  if (!weighting || weighting === "equal" || basket.tickers.length === 0) return null;
-  try {
-    const { weights } = await computeStaticBasketWeights(basket as WeightableBasket);
-    const arr = basket.tickers.map((t) => weights[t] ?? weights[t.toUpperCase()] ?? 0);
-    return arr.some((w) => w > 0) ? arr : null;
-  } catch {
-    return null; // fall back to the server's equal weighting
-  }
 }
 
 /**
@@ -89,8 +70,10 @@ export async function getBasketOhlc(
 ): Promise<BasketOhlcResult | null> {
   if (!basket) return null;
   try {
-    const weights = await resolveDefWeights(basket);
-    const body: any = { basket: weights ? { ...basket, weights } : basket };
+    // The server builds the index from the weighting config (scheme, rebalance,
+    // custom weights, vol lookback) with weights as of each date — see
+    // server/basketIndex.ts. Explicit def.weights (legacy) pass through as-is.
+    const body: any = { basket };
     if (dateRange) body.dateRange = dateRange;
     const res = await fetch("/api/basket/ohlc", {
       method: "POST",

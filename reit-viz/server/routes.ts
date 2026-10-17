@@ -24,6 +24,8 @@ import { engleGranger } from "./cointegration";
 import { parseRelMultOpts, parseMaStateOpts, relMultipleZ, maSlopeState } from "./pairsScreenExtras";
 import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
 import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
+import { computeBasketIndex, type BasketSpec, type MemberSeries } from "./basketIndex";
+import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { periodStartDate } from "@shared/periodStart";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, withDataWrite, onDataWritten } from "./dataWriteLock";
@@ -6625,80 +6627,111 @@ export async function registerRoutes(server: Server, app: Express) {
   // Body: { basket: { tickers: string[], weights?: number[] }, dateRange? }
   // Returns array of { date, open, high, low, close, volume } where each bar is
   // a weighted index (rebased to 100 at the first common date) of constituents.
-  app.post("/api/basket/ohlc", (req, res) => {
-    try {
-      const basket = (req.body as any)?.basket || {};
-      const tickers: string[] = (basket.tickers || []).map((t: string) => String(t).toUpperCase());
-      const weights: number[] | undefined = basket.weights;
-      const dateRange = (req.body as any)?.dateRange;
-      if (!tickers.length) return res.json([]);
-      const dates = getDates();
-
-      // Load constituent close/open/high/low maps. Pair each ticker with its
-      // weight BEFORE filtering unresolvable tickers, so a missing constituent
-      // doesn't silently knock the whole basket back to equal weighting.
-      const rawW = Array.isArray(weights) && weights.length === tickers.length ? weights : null;
-      const constituents = tickers
-        .map((tk, i) => {
-          const raw = readTickerRaw(tk);
-          if (!raw || !raw.close) return null;
-          return {
-            ticker: tk,
-            weight: rawW ? Number(rawW[i]) || 0 : 1,
-            close: decodeMetricToMap(raw.close),
-            open: decodeMetricToMap(raw.open || []),
-            high: decodeMetricToMap(raw.high || []),
-            low: decodeMetricToMap(raw.low || []),
-            vol: decodeMetricToMap(raw.volume || raw.Volume || []),
-          };
-        })
-        .filter((c): c is NonNullable<typeof c> => c !== null);
-      if (!constituents.length) return res.json([]);
-
-      const w = constituents.map((c) => c.weight);
-      const wSum = w.reduce((s, v) => s + v, 0) || 1;
-      const wn = w.map((v) => v / wSum);
-
-      // Per-constituent first-available close (for rebasing to an index).
-      const bases = constituents.map((c) => {
-        let firstIdx = Infinity, firstClose = NaN;
-        for (const [idx, val] of c.close.entries()) if (idx < firstIdx) { firstIdx = idx; firstClose = val; }
-        return firstClose;
+  // Basket members' decoded series (+ FMP caps for cap-weighted schemes).
+  const CAP_WEIGHTINGS = new Set(["market_cap", "fmp_cap_daily", "yahoo_cap"]);
+  async function loadBasketMembers(spec: BasketSpec): Promise<MemberSeries[]> {
+    const dates = getDates();
+    const tickers = [...new Set((spec.tickers || []).map((t) => String(t).toUpperCase()))];
+    const caps = CAP_WEIGHTINGS.has(String(spec.weighting)) ? await getMarketCaps(tickers) : new Map<string, Map<string, number>>();
+    const dateIdx = caps.size ? new Map(dates.map((d, i) => [d, i])) : null;
+    const members: MemberSeries[] = [];
+    for (const tk of tickers) {
+      const raw = readTickerRaw(tk);
+      if (!raw || !raw.close) continue;
+      let cap: Map<number, number> | undefined;
+      const byDate = caps.get(tk);
+      if (byDate && dateIdx) {
+        cap = new Map();
+        for (const [d, v] of byDate) { const i = dateIdx.get(d); if (i !== undefined) cap.set(i, v); }
+      }
+      members.push({
+        ticker: tk,
+        close: decodeMetricToMap(raw.close),
+        open: decodeMetricToMap(raw.open || []),
+        high: decodeMetricToMap(raw.high || []),
+        low: decodeMetricToMap(raw.low || []),
+        vol: decodeMetricToMap(raw.volume || raw.Volume || raw["Volume (shares)"] || []),
+        ev: raw["Enterprise Value"] ? decodeMetricToMap(raw["Enterprise Value"]) : undefined,
+        cap,
       });
+    }
+    return members;
+  }
+  function basketSpecOf(body: any): BasketSpec {
+    const b = body?.basket || {};
+    return {
+      tickers: (b.tickers || []).map((t: string) => String(t).toUpperCase()),
+      weighting: typeof b.weighting === "string" ? b.weighting : undefined,
+      customWeights: b.customWeights && typeof b.customWeights === "object" ? b.customWeights : undefined,
+      volLookback: Number.isFinite(Number(b.volLookback)) ? Number(b.volLookback) : undefined,
+      rebalance: typeof b.rebalance === "string" ? b.rebalance : undefined,
+      weights: Array.isArray(b.weights) && b.weights.length === (b.tickers || []).length ? b.weights.map(Number) : undefined,
+    };
+  }
 
-      let startStr: string | undefined, endStr: string | undefined;
-      if (dateRange) {
-        startStr = dateRange.start ?? dateRange.startDate;
-        endStr = dateRange.end ?? dateRange.endDate;
-      }
-
-      const bars: any[] = [];
-      for (let i = 0; i < dates.length; i++) {
-        const d = dates[i];
-        if (startStr && d < startStr) continue;
-        if (endStr && d > endStr) continue;
-        let o = 0, h = 0, l = 0, c = 0, v = 0, totW = 0;
-        let any = false;
-        for (let k = 0; k < constituents.length; k++) {
-          const con = constituents[k];
-          const cl = con.close.get(i);
-          if (cl === undefined || !Number.isFinite(bases[k]) || bases[k] === 0) continue;
-          any = true;
-          const wk = wn[k];
-          totW += wk;
-          const idxC = (cl / bases[k]) * 100;
-          const idxO = ((con.open.get(i) ?? cl) / bases[k]) * 100;
-          const idxH = ((con.high.get(i) ?? cl) / bases[k]) * 100;
-          const idxL = ((con.low.get(i) ?? cl) / bases[k]) * 100;
-          o += idxO * wk; h += idxH * wk; l += idxL * wk; c += idxC * wk;
-          v += (con.vol.get(i) ?? 0) * wk;
-        }
-        if (!any || totW === 0) continue;
-        bars.push({ date: d, open: o / totW, high: h / totW, low: l / totW, close: c / totW, volume: v });
-      }
-      res.json(bars);
+  // ── POST /api/basket/ohlc — the basket price index (lib basketIndex.ts) ──
+  // Body: { basket: { tickers, weighting?, customWeights?, volLookback?,
+  // rebalance?, weights? }, dateRange? } → [{date, open, high, low, close, volume}]
+  app.post("/api/basket/ohlc", async (req, res) => {
+    try {
+      const spec = basketSpecOf(req.body);
+      if (!spec.tickers.length) return res.json([]);
+      const dates = getDates();
+      const members = await loadBasketMembers(spec);
+      if (!members.length) return res.json([]);
+      const { bars } = computeBasketIndex(spec, members, dates);
+      const dateRange = (req.body as any)?.dateRange;
+      const startStr: string | undefined = dateRange?.start ?? dateRange?.startDate;
+      const endStr: string | undefined = dateRange?.end ?? dateRange?.endDate;
+      res.json(
+        bars
+          .map((b) => ({ date: dates[b.i], open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume }))
+          .filter((b) => (!startStr || b.date >= startStr) && (!endStr || b.date <= endStr))
+      );
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "basket/ohlc failed" });
+    }
+  });
+
+  // ── POST /api/basket/weights — the index's weight schedule ──
+  // Body: { basket, asOf? } → { weighting, rebalance, sources, latest: {date,
+  // weights}, asOf?: {date, weights}, schedule: [{date, reason, weights}] }.
+  // Weights are the index's ACTUAL holdings after each start / entry /
+  // rebalance (target weights as of that date); "latest" is today's drifted mix.
+  app.post("/api/basket/weights", async (req, res) => {
+    try {
+      const spec = basketSpecOf(req.body);
+      const dates = getDates();
+      const members = spec.tickers.length ? await loadBasketMembers(spec) : [];
+      if (!members.length) return res.json({ schedule: [], latest: null, sources: {} });
+      const out = computeBasketIndex(spec, members, dates);
+      // Daily-rebalanced schemes would ship a weight set per session (MBs);
+      // keep month starts + start/entry points — plenty for fundamentals.
+      const pts = out.rebalance === "daily"
+        ? out.schedule.filter((p, k, a) => p.reason !== "rebalance" || k === 0 || dates[p.i].slice(0, 7) !== dates[a[k - 1].i].slice(0, 7))
+        : out.schedule;
+      const schedule = pts.map((p) => ({ date: dates[p.i], reason: p.reason, weights: p.weights }));
+      // Drifted holdings at the last bar (value shares) = latest weights.
+      const lastBar = out.bars[out.bars.length - 1];
+      const latest = out.latest ? { date: dates[lastBar.i], weights: out.latest } : null;
+      const asOfStr = typeof (req.body as any)?.asOf === "string" ? (req.body as any).asOf : null;
+      let asOf: { date: string; weights: Record<string, number> } | null = null;
+      if (asOfStr) {
+        for (let k = schedule.length - 1; k >= 0; k--) if (schedule[k].date <= asOfStr) { asOf = schedule[k]; break; }
+      }
+      res.json({ weighting: out.weighting, rebalance: out.rebalance, sources: out.sources, latest, asOf, schedule });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "basket/weights failed" });
+    }
+  });
+
+  // ── GET /api/market-caps/status — FMP market-cap cache coverage ──
+  app.get("/api/market-caps/status", (_req, res) => {
+    try {
+      const tickers = (readJSON(path.join(DATA_DIR, "tickers.json")) as any[]).map((t) => String(t.ticker).toUpperCase());
+      res.json(marketCapStatus(tickers));
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "market-caps status failed" });
     }
   });
 
@@ -6706,7 +6739,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // Body: { basket: { tickers: string[], weights?: number[] }, metric? }
   // Returns { closes, highs, lows, opens, volumes, priceDates } — the basket
   // index series, matching the workbook/series shape consumers expect.
-  app.post("/api/basket/series", (req, res) => {
+  app.post("/api/basket/series", async (req, res) => {
     try {
       const basket = (req.body as any)?.basket || {};
       const metric: string | undefined = (req.body as any)?.metric || basket.metric;
@@ -6750,37 +6783,17 @@ export async function registerRoutes(server: Server, app: Express) {
         });
       }
 
-      // Default: reuse the basket OHLC index and reshape to parallel arrays.
-      const pairedC = tickers
-        .map((tk, i) => {
-          const raw = readTickerRaw(tk);
-          return raw && raw.close
-            ? { map: decodeMetricToMap(raw.close), weight: rawW ? Number(rawW[i]) || 0 : 1 }
-            : null;
-        })
-        .filter((m): m is NonNullable<typeof m> => m !== null);
-      if (!pairedC.length) return res.json(empty);
-      const constituents = pairedC.map((p) => p.map);
-      const w = pairedC.map((p) => p.weight);
-      const bases = constituents.map((m) => {
-        let firstIdx = Infinity, firstClose = NaN;
-        for (const [idx, val] of m.entries()) if (idx < firstIdx) { firstIdx = idx; firstClose = val; }
-        return firstClose;
-      });
-      const closes: number[] = [], pdates: string[] = [];
-      for (let i = 0; i < dates.length; i++) {
-        let sum = 0, totW = 0;
-        for (let k = 0; k < constituents.length; k++) {
-          const cl = constituents[k].get(i);
-          if (cl === undefined || !Number.isFinite(bases[k]) || bases[k] === 0) continue;
-          sum += (cl / bases[k]) * 100 * w[k]; totW += w[k];
-        }
-        if (totW === 0) continue;
-        closes.push(sum / totW); pdates.push(dates[i]);
-      }
+      // Default: the basket OHLC index (basketIndex.ts), as parallel arrays.
+      const members = await loadBasketMembers(basketSpecOf(req.body));
+      if (!members.length) return res.json(empty);
+      const { bars } = computeBasketIndex(basketSpecOf(req.body), members, dates);
       res.json({
-        closes, highs: closes, lows: closes, opens: closes,
-        volumes: new Array(closes.length).fill(0), priceDates: pdates,
+        closes: bars.map((b) => b.close),
+        highs: bars.map((b) => b.high),
+        lows: bars.map((b) => b.low),
+        opens: bars.map((b) => b.open),
+        volumes: bars.map((b) => b.volume),
+        priceDates: bars.map((b) => dates[b.i]),
       });
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "basket/series failed" });

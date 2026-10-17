@@ -151,6 +151,10 @@ app.use((req, res, next) => {
   const { scheduleDataMigrations } = await import("./dataMigrations");
   scheduleDataMigrations(path.join(process.cwd(), "data"));
 
+  // FMP market-cap history for cap-weighted baskets: warm after boot + every 12 h.
+  const { scheduleMarketCapWarm } = await import("./marketCaps");
+  scheduleMarketCapWarm();
+
   // Daily yield-correlation dataset rebuild (FRED + FMP/Yahoo) at 23:30 UTC.
   const { scheduleYieldCorrNightly } = await import("./yieldCorr");
   scheduleYieldCorrNightly();

@@ -3,13 +3,15 @@
 //  - Price family (close/open/high/low/Volume): the weighted basket index from
 //    the basket OHLC pipeline (/api/basket/ohlc).
 //  - Everything else (P/FFO FY2, growth, yields, …): a per-date weighted
-//    average of the members using the basket's OWN weighting scheme (the same
-//    computeBasketWeights the price index uses), on dates where at least half
-//    the members with any data have a value. Weights renormalize over the
-//    members present at each date so gaps don't deflate the average.
+//    average of the members using the price index's OWN holdings on that date
+//    (server weight schedule: weights as of each rebalance/entry, so no
+//    look-ahead), on dates where at least half the members with any data have
+//    a value. Weights renormalize over the members present at each date so
+//    gaps don't deflate the average. Falls back to one static weight set
+//    (computeBasketWeights) when the schedule is unavailable.
 import { getMetricSeries } from "@/lib/dataService";
 import { buildBasketOhlc, getBasketOhlc, type BasketOhlcResult } from "@/lib/basketOhlc";
-import { computeBasketWeights } from "@/lib/basketWeights";
+import { computeBasketWeights, fetchBasketWeights } from "@/lib/basketWeights";
 import type { Basket } from "@/lib/useBaskets";
 
 export type TimeValue = { time: string; value: number };
@@ -57,28 +59,41 @@ export async function basketWeightedMetricSeries(basket: Basket, metric: string)
   );
   const withData = legs.filter((l) => l.length > 0).length;
   if (withData === 0) return [];
-  let weights: Record<string, number> = {};
-  try {
-    const needCloses = basket.weighting === "price" || basket.weighting === "inverse_vol";
-    const closesByTicker: Record<string, TimeValue[]> = {};
-    if (needCloses) {
-      const closes = await Promise.all(
-        basket.tickers.map((t) => getMetricSeries(t, "close").catch(() => [] as TimeValue[]))
-      );
-      basket.tickers.forEach((t, i) => { closesByTicker[t] = closes[i]; });
-    }
-    weights = (await computeBasketWeights({ ...basket }, closesByTicker, getMetricSeries)).weights;
-  } catch { /* fall back to equal below */ }
-  const wOf = (t: string) => {
-    const w = weights[t];
+  // Weights per date: the index's holdings from the last schedule point on or
+  // before that date (ascending walk), else one static set for every date.
+  const sched = await fetchBasketWeights({ ...basket });
+  const points = sched?.schedule?.length ? sched.schedule : null;
+  let staticW: Record<string, number> = {};
+  if (!points) {
+    try {
+      const needCloses = basket.weighting === "price" || basket.weighting === "inverse_vol";
+      const closesByTicker: Record<string, TimeValue[]> = {};
+      if (needCloses) {
+        const closes = await Promise.all(
+          basket.tickers.map((t) => getMetricSeries(t, "close").catch(() => [] as TimeValue[]))
+        );
+        basket.tickers.forEach((t, i) => { closesByTicker[t] = closes[i]; });
+      }
+      staticW = (await computeBasketWeights({ ...basket }, closesByTicker, getMetricSeries)).weights;
+    } catch { /* fall back to equal below */ }
+  }
+  const wStatic = (t: string) => {
+    const w = staticW[t];
     return Number.isFinite(w) && w! > 0 ? w! : 1 / basket.tickers.length;
   };
   const minCount = Math.max(1, Math.ceil(withData / 2));
   const byDate = new Map<string, { v: number; w: number; n: number }>();
   basket.tickers.forEach((t, i) => {
-    const w = wOf(t);
-    for (const p of legs[i]) {
+    const up = t.toUpperCase();
+    let k = 0;
+    for (const p of legs[i]) { // legs are ascending by date
       if (!Number.isFinite(p.value)) continue;
+      let w: number;
+      if (points) {
+        while (k + 1 < points.length && points[k + 1].date <= p.time) k++;
+        w = points[k].weights[up] ?? 0;
+        if (!(w > 0)) continue; // not held on this date
+      } else w = wStatic(t);
       const e = byDate.get(p.time) ?? { v: 0, w: 0, n: 0 };
       e.v += w * p.value;
       e.w += w;

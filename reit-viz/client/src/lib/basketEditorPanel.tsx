@@ -12,9 +12,9 @@ import BulkAddByGroup from "@/components/BulkAddByGroup";
 // Faithful to the bundle's weighting/rebalance option sets + labels.
 const WEIGHTING_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "equal", label: "Equal" },
-  { value: "market_cap", label: "Market Cap (workbook)" },
-  { value: "yahoo_cap", label: "Yahoo Cap (current snapshot)" },
-  { value: "fmp_cap_daily", label: "Market Cap Daily (FMP)" },
+  { value: "market_cap", label: "Market Cap" },
+  { value: "yahoo_cap", label: "Market Cap (today's snapshot)" },
+  { value: "fmp_cap_daily", label: "Market Cap (daily rebalance)" },
   { value: "inverse_vol", label: "Inverse Vol" },
   { value: "price", label: "Price-Weighted" },
   { value: "custom", label: "Custom" },

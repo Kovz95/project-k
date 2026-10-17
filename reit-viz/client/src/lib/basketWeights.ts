@@ -3,9 +3,10 @@
 // index by the basket's configured scheme instead of always equal-weighting.
 // The inspector and the price path now share one implementation.
 //
-// Weights are a STATIC snapshot (today's caps / prices / vol) applied across
-// the whole index history — i.e. initial weights of a buy-and-hold portfolio.
-// (Bundle helpers Od/dd/bY/wY/ug.)
+// computeBasketWeights = ONE static weight set (today's) — used where a single
+// mix is needed (inspector headline, fallbacks). The price index itself is
+// built on the server with weights as of each rebalance date; its schedule is
+// fetchBasketWeights() (server/basketIndex.ts). (Bundle helpers Od/dd/bY/wY/ug.)
 
 import { fetchMetricSeries, type MetricSeriesPoint } from "@/lib/fetchMetricSeries";
 
@@ -16,14 +17,60 @@ export interface WeightableBasket {
   weighting?: string;
   customWeights?: Record<string, number>;
   volLookback?: number;
-  fmpHistCapsSnapshot?: { series?: Record<string, { date: string; marketCap: number }[]> };
-  yahooCapSnapshot?: { caps?: Record<string, number> };
+  rebalance?: string;
   [key: string]: unknown;
 }
 
 export interface BasketWeightsResult {
   weights: Record<string, number>;
   usingEqualWeight: boolean;
+}
+
+export interface BasketWeightSchedule {
+  weighting: string;
+  rebalance: string;
+  /** Per ticker: "fmp" | "ev-implied" | "average" | "static". */
+  sources: Record<string, string>;
+  /** Today's holdings (drifted since the last rebalance). */
+  latest: { date: string; weights: Record<string, number> } | null;
+  /** Holdings set at the last start/entry/rebalance on or before `asOf`. */
+  asOf: { date: string; weights: Record<string, number> } | null;
+  /** Holdings after each start / entry / rebalance, ascending by date. */
+  schedule: { date: string; reason: string; weights: Record<string, number> }[];
+}
+
+const scheduleCache = new Map<string, Promise<BasketWeightSchedule | null>>();
+
+/** The basket index's weight schedule from the server (cached per config for
+ *  5 minutes). null when the server can't compute it. */
+export function fetchBasketWeights(basket: WeightableBasket, asOf?: string): Promise<BasketWeightSchedule | null> {
+  const body = {
+    basket: {
+      tickers: basket.tickers,
+      weighting: basket.weighting ?? "market_cap",
+      customWeights: basket.customWeights,
+      volLookback: basket.volLookback,
+      rebalance: basket.rebalance,
+    },
+    asOf,
+  };
+  const key = JSON.stringify(body);
+  const hit = scheduleCache.get(key);
+  if (hit) return hit;
+  const p = fetch("/api/basket/weights", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: key,
+  })
+    .then(async (r) => (r.ok ? ((await r.json()) as BasketWeightSchedule) : null))
+    .catch(() => null)
+    .then((v) => {
+      if (!v) scheduleCache.delete(key); // don't remember a failure
+      return v;
+    });
+  scheduleCache.set(key, p);
+  setTimeout(() => { if (scheduleCache.get(key) === p) scheduleCache.delete(key); }, 5 * 60_000);
+  return p;
 }
 
 /** Normalize a raw weight map to sum to 1 (equal-weight fallback when total ≤ 0). */
@@ -111,64 +158,16 @@ export async function computeBasketWeights(
     return { weights: normalizeWeights(raw), usingEqualWeight: false };
   }
 
-  if (weighting === "fmp_cap_daily") {
-    const snapshot = basket.fmpHistCapsSnapshot;
-    if (!snapshot || !snapshot.series) {
-      const equal = 1 / tickers.length;
-      return {
-        weights: Object.fromEntries(tickers.map((t) => [t, equal])),
-        usingEqualWeight: true,
-      };
+  // Cap schemes: the server has the real market caps (FMP history, EV-implied
+  // where FMP has none) — use the index's current holdings. Falls back to the
+  // workbook Enterprise Value snapshot below when the server can't answer.
+  if (weighting === "market_cap" || weighting === "fmp_cap_daily" || weighting === "yahoo_cap") {
+    const srv = await fetchBasketWeights(basket);
+    if (srv?.latest?.weights && Object.keys(srv.latest.weights).length) {
+      const w: Record<string, number> = {};
+      for (const t of tickers) w[t] = srv.latest.weights[t.toUpperCase()] ?? 0;
+      return { weights: normalizeWeights(w), usingEqualWeight: false };
     }
-    const raw: Record<string, number> = {};
-    for (const ticker of tickers) {
-      const series = snapshot.series[ticker.toUpperCase()] || [];
-      const cap = series.length ? series[series.length - 1].marketCap : 0;
-      raw[ticker] = cap > 0 ? cap : 0;
-    }
-    if (Object.values(raw).reduce((acc, v) => acc + v, 0) <= 0) {
-      const equal = 1 / tickers.length;
-      return {
-        weights: Object.fromEntries(tickers.map((t) => [t, equal])),
-        usingEqualWeight: true,
-      };
-    }
-    return { weights: normalizeWeights(raw), usingEqualWeight: false };
-  }
-
-  if (weighting === "yahoo_cap") {
-    const snapshot = basket.yahooCapSnapshot;
-    if (!snapshot || !snapshot.caps || Object.keys(snapshot.caps).length === 0) {
-      const equal = 1 / tickers.length;
-      return {
-        weights: Object.fromEntries(tickers.map((t) => [t, equal])),
-        usingEqualWeight: true,
-      };
-    }
-    const raw: Record<string, number> = {};
-    const missing: string[] = [];
-    for (const ticker of tickers) {
-      const cap = snapshot.caps[ticker];
-      if (cap && cap > 0) {
-        raw[ticker] = cap;
-      } else {
-        missing.push(ticker);
-        raw[ticker] = 0;
-      }
-    }
-    if (missing.length > 0) {
-      console.warn(
-        `[basketSeries] yahoo_cap: missing caps for ${missing.join(", ")} — excluded from weights`,
-      );
-    }
-    if (Object.values(raw).reduce((acc, v) => acc + v, 0) <= 0) {
-      const equal = 1 / tickers.length;
-      return {
-        weights: Object.fromEntries(tickers.map((t) => [t, equal])),
-        usingEqualWeight: true,
-      };
-    }
-    return { weights: normalizeWeights(raw), usingEqualWeight: false };
   }
 
   if (weighting === "inverse_vol") {
