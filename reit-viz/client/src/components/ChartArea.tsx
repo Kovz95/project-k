@@ -21,6 +21,7 @@ import type { PlottedSeries, ChartConfig, PaneInfo } from "@/pages/Dashboard";
 import { parsePairTicker } from "@/pages/Dashboard";
 import { useBaskets } from "@/lib/useBaskets";
 import { listedBaskets, isAutoBasketId } from "@/lib/autoBaskets";
+import { resolveRatioLeg, matchBasketsByName } from "@/lib/ratioLegSearch";
 import type { TickerMeta } from "@shared/schema";
 import type { ActiveIndicators, ChartPaneHandle, DrawingSpec } from "./ChartPane";
 import { parseSubChartKey, getInstances, setInstances, effGroup } from "@/lib/indicatorInstances";
@@ -1713,7 +1714,10 @@ export default function ChartArea({
                 onValueChange={setTickerQuery}
               />
               <CommandList className="max-h-[300px]">
-                <CommandEmpty>No ticker or basket found. Tip: type AKR/BXP or WELL/health to plot a ratio.</CommandEmpty>
+                {/* cmdk's empty state ignores forceMount rows (basket matches) */}
+                {!(tickerQuery.trim() && basketsGroup) && (
+                  <CommandEmpty>No ticker or basket found. Tip: type AKR/BXP or WELL/health to plot a ratio.</CommandEmpty>
+                )}
                 {(() => {
                   // "A/B" ratio entry: each leg resolves to a ticker symbol
                   // (exact) or a BASKET by name (substring match, prefix wins) —
@@ -1724,19 +1728,8 @@ export default function ChartArea({
                   const termA = q.slice(0, slash).trim();
                   const termB = q.slice(slash + 1).trim();
                   if (!termA || !termB) return null;
-                  const resolveLeg = (term: string): { token: string; name: string } | null => {
-                    const up = term.toUpperCase();
-                    if (tickerList.some((t) => t.ticker === up)) return { token: up, name: up };
-                    const lc = term.toLowerCase();
-                    const matches = ratioBaskets.filter((b) => b.name.toLowerCase().includes(lc));
-                    if (!matches.length) return null;
-                    const best = [...matches].sort(
-                      (x, y) =>
-                        (x.name.toLowerCase().startsWith(lc) ? 0 : 1) - (y.name.toLowerCase().startsWith(lc) ? 0 : 1) ||
-                        x.name.length - y.name.length
-                    )[0];
-                    return { token: `BASKET:${best.id}`, name: best.name };
-                  };
+                  const isTk = (up: string) => tickerList.some((t) => t.ticker === up);
+                  const resolveLeg = (term: string) => resolveRatioLeg(term, isTk, ratioBaskets);
                   const A = resolveLeg(termA);
                   const B = resolveLeg(termB);
                   const ok = !!A && !!B;
@@ -1778,15 +1771,7 @@ export default function ChartArea({
                   const termB = q.slice(slash + 1).trim();
                   if (!termA) return null;
                   const isTicker = (t: string) => tickerList.some((tk) => tk.ticker === t.toUpperCase());
-                  const matchBaskets = (term: string) => {
-                    const lc = term.toLowerCase();
-                    return pickerBaskets
-                      .filter((b) => !lc || b.name.toLowerCase().includes(lc))
-                      .sort((x, y) =>
-                        lc ? (x.name.toLowerCase().startsWith(lc) ? 0 : 1) - (y.name.toLowerCase().startsWith(lc) ? 0 : 1) : 0
-                      )
-                      .slice(0, 40);
-                  };
+                  const matchBaskets = (term: string) => matchBasketsByName(term, pickerBaskets, 40);
                   let fixedLeg: "A" | "B";
                   let fixed: string;
                   let options: typeof pickerBaskets;

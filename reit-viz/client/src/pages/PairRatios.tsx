@@ -35,7 +35,12 @@ import { MiniChart, PairsHiddenSubPanes, usePairChartSync, pairPanelFrequency, t
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { getInstances, setInstances } from "@/lib/indicatorInstances";
 import type { ActiveIndicators } from "@/components/ChartPane";
-import { TrendingUp } from "lucide-react";
+import { TrendingUp, Star, Plus } from "lucide-react";
+import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { useBaskets } from "@/lib/useBaskets";
+import { listedBaskets, isAutoBasketId } from "@/lib/autoBaskets";
+import { getBasketMetricSeries } from "@/lib/basketMetricSeries";
+import { matchBasketsByName } from "@/lib/ratioLegSearch";
 import { useFreshnessAxis, staleSince } from "@/lib/freshness";
 
 // ---------------------------------------------------------------------------
@@ -44,7 +49,7 @@ import { useFreshnessAxis, staleSince } from "@/lib/freshness";
 // Per-column filters for the main table — keys match the header sort keys;
 // 30d/90d Chg are already stored in percent units.
 const RATIO_FILTER_COLUMNS: FilterColumn<RatioPair>[] = [
-  { key: "pair", type: "text", label: "Pair", get: (p) => `${p.tickerA}/${p.tickerB}` },
+  { key: "pair", type: "text", label: "Pair", get: (p) => pairLabel(p) },
   { key: "ratio", type: "num", label: "Ratio", get: (p) => p.currentRatio },
   { key: "zscore", type: "num", label: "Z (log)", get: (p) => p.zScore },
   { key: "mean", type: "num", label: "Mean", get: (p) => p.mean },
@@ -54,8 +59,12 @@ const RATIO_FILTER_COLUMNS: FilterColumn<RatioPair>[] = [
 ];
 
 interface RatioPair {
+  /** Leg keys: a ticker or "BASKET:<id>" (what data lookups / hand-offs use). */
   tickerA: string;
   tickerB: string;
+  /** Display names (basket legs show the basket's name). */
+  labelA?: string;
+  labelB?: string;
   currentRatio: number;
   zScore: number;
   mean: number;
@@ -64,6 +73,11 @@ interface RatioPair {
   zScoreSeries: { time: string; value: number }[];
   pctChange30d: number;
   pctChange90d: number;
+}
+
+/** "A/B" as shown to the user — basket legs by name. */
+function pairLabel(p: RatioPair): string {
+  return `${p.labelA ?? p.tickerA}/${p.labelB ?? p.tickerB}`;
 }
 
 interface ValueFilter {
@@ -135,7 +149,9 @@ function computePairRatios(
   dataMap: Map<string, any>,
   dates: string[],
   metric: string,
-  lookback: string
+  lookback: string,
+  /** When set, only pairs with at least one leg in this set (basket-only mode). */
+  mustInclude?: Set<string>
 ): RatioPair[] {
   const results: RatioPair[] = [];
   const cleanMap = new Map<string, Map<number, number>>();
@@ -158,6 +174,7 @@ function computePairRatios(
     for (let j = i + 1; j < validTickers.length; j++) {
       const tickerA = validTickers[i];
       const tickerB = validTickers[j];
+      if (mustInclude && !mustInclude.has(tickerA) && !mustInclude.has(tickerB)) continue;
       const mapA = cleanMap.get(tickerA)!;
       const mapB = cleanMap.get(tickerB)!;
 
@@ -578,6 +595,12 @@ export default function PairRatios() {
   const [filterMode, setFilterMode] = useState("all");
   const [page, setPage] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
+  // Baskets added as ratio legs: each in-scope ticker ÷ basket, plus basket ÷
+  // basket among the chosen ones (basket series = lib/basketMetricSeries, the
+  // same numbers the Charts tab plots for a basket).
+  const [basketLegIds, setBasketLegIds] = useState<string[]>([]);
+  const [basketPairsOnly, setBasketPairsOnly] = useState(false);
+  const [basketLegFilter, setBasketLegFilter] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
 
   const emptyFilter = (): ValueFilter => ({ min: "", max: "" });
@@ -639,8 +662,10 @@ export default function PairRatios() {
       vfStd,
       detailIndicators: detailIndicatorsMap,
       colFilters: cf.filters,
+      basketLegIds,
+      basketPairsOnly,
     }),
-    [metric, lookback, zThreshold, sortBy, showZScore, filterMode, searchQuery, vfZScore, vfRatio, vfChg30, vfChg90, vfMean, vfStd, detailIndicatorsMap, cf.filters]
+    [metric, lookback, zThreshold, sortBy, showZScore, filterMode, searchQuery, vfZScore, vfRatio, vfChg30, vfChg90, vfMean, vfStd, detailIndicatorsMap, cf.filters, basketLegIds, basketPairsOnly]
   );
 
   const restoreState = useCallback((saved: any) => {
@@ -659,6 +684,8 @@ export default function PairRatios() {
     if (saved?.vfStd) setVfStd(saved.vfStd);
     if (saved?.detailIndicators) setDetailIndicatorsMap(saved.detailIndicators);
     if (saved?.colFilters !== undefined) cf.setAll(saved.colFilters);
+    if (Array.isArray(saved?.basketLegIds)) setBasketLegIds(saved.basketLegIds.filter((x: unknown) => typeof x === "string"));
+    if (typeof saved?.basketPairsOnly === "boolean") setBasketPairsOnly(saved.basketPairsOnly);
   }, [cf.setAll]);
 
   const universeSig = useUniverseSignature();
@@ -740,6 +767,27 @@ export default function PairRatios() {
     [isFiltered, filteredTickersList, allTickers, basketScope.members, basketScope.inScope]
   );
 
+  const { baskets } = useBaskets();
+  // Picker list: your baskets first, then auto baskets (duplicate BICS levels hidden).
+  const legOptions = useMemo(
+    () => listedBaskets(baskets).sort((x, y) => Number(isAutoBasketId(x.id)) - Number(isAutoBasketId(y.id)) || x.name.localeCompare(y.name)),
+    [baskets]
+  );
+  // Chosen baskets that still exist (a deleted basket just drops out).
+  const legBaskets = useMemo(
+    () => basketLegIds.map((id) => baskets.find((b) => b.id === id)).filter((b): b is NonNullable<typeof b> => !!b && b.tickers.length > 0),
+    [basketLegIds, baskets]
+  );
+  const legKeys = useMemo(() => legBaskets.map((b) => `BASKET:${b.id}`), [legBaskets]);
+  // Basket contents/weighting are part of the data key so editing a basket refetches.
+  const legSig = useMemo(() => legBaskets.map((b) => `${b.id}:${b.weighting}:${b.tickers.join("|")}`).join(","), [legBaskets]);
+  const labelOf = useMemo(() => {
+    const names = new Map(legBaskets.map((b) => [`BASKET:${b.id}`, b.name]));
+    return (k: string) => names.get(k) ?? k;
+  }, [legBaskets]);
+  const toggleBasketLeg = (id: string) =>
+    setBasketLegIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+
   const { data: globalDates } = useQuery<string[]>({
     queryKey: ["global-dates"],
     queryFn: fetchGlobalDates,
@@ -749,14 +797,32 @@ export default function PairRatios() {
   // data[metric]) — one /api/batch-series request for every ticker instead of
   // each ticker's full record (73 downloads, ~26 s). Per-ticker only if the
   // batch endpoint is unavailable.
-  const { data: workbookData, isLoading: isLoadingWorkbook } = useQuery<Map<string, any>>({
-    queryKey: ["pair-ratio-data", tickerList.join(","), metric],
+  const { data: workbookData, isLoading: isLoadingWorkbook, isPlaceholderData: refreshingLegs } = useQuery<Map<string, any>>({
+    queryKey: ["pair-ratio-data", tickerList.join(","), metric, legSig],
+    // Adding/removing a basket leg keeps the current table up (and the legs
+    // popover open) while the new legs load; a metric change still shows the
+    // loading state rather than another metric's numbers.
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === metric ? prev : undefined),
     queryFn: async () => {
+      // Basket legs: dated series -> the same [dateIndex, value] pairs the
+      // batch endpoint returns, keyed "BASKET:<id>".
+      const addBasketLegs = async (m: Map<string, any>) => {
+        if (!legBaskets.length) return m;
+        const dates = await fetchGlobalDates();
+        const idx = new Map(dates.map((d, i) => [d, i]));
+        await Promise.all(legBaskets.map(async (b) => {
+          const series = await getBasketMetricSeries(b, metric).catch(() => []);
+          const pairs: [number, number][] = [];
+          for (const p of series) { const i = idx.get(p.time); if (i !== undefined) pairs.push([i, p.value]); }
+          if (pairs.length) m.set(`BASKET:${b.id}`, { [metric]: pairs });
+        }));
+        return m;
+      };
       const batch = await batchGetMetricSeries([metric]);
       if (batch) {
         const m = new Map<string, any>();
         for (const t of tickerList) { const pairs = batch[t]?.[metric]; if (pairs?.length) m.set(t, { [metric]: pairs }); }
-        return m;
+        return addBasketLegs(m);
       }
       const map = new Map<string, any>();
       const batchSize = 20;
@@ -771,7 +837,7 @@ export default function PairRatios() {
           })
         );
       }
-      return map;
+      return addBasketLegs(map);
     },
     enabled: tickerList.length >= 2,
   });
@@ -780,8 +846,11 @@ export default function PairRatios() {
     () =>
       !workbookData || workbookData.size < 2 || !globalDates || globalDates.length === 0
         ? []
-        : computePairRatios(tickerList, workbookData, globalDates, metric, lookback),
-    [tickerList, workbookData, globalDates, metric, lookback, zThreshold]
+        : computePairRatios(
+            [...tickerList, ...legKeys], workbookData, globalDates, metric, lookback,
+            basketPairsOnly && legKeys.length ? new Set(legKeys) : undefined
+          ).map((p) => (legKeys.length ? { ...p, labelA: labelOf(p.tickerA), labelB: labelOf(p.tickerB) } : p)),
+    [tickerList, legKeys, basketPairsOnly, labelOf, workbookData, globalDates, metric, lookback, zThreshold]
   );
 
   const filteredPairs = useMemo(() => {
@@ -819,9 +888,7 @@ export default function PairRatios() {
         list.sort((a, b) => Math.abs(b.zScore) - Math.abs(a.zScore));
         break;
       case "name":
-        list.sort((a, b) =>
-          `${a.tickerA}/${a.tickerB}`.localeCompare(`${b.tickerA}/${b.tickerB}`)
-        );
+        list.sort((a, b) => pairLabel(a).localeCompare(pairLabel(b)));
         break;
       case "change30":
         list.sort((a, b) => Math.abs(b.pctChange30d) - Math.abs(a.pctChange30d));
@@ -835,17 +902,22 @@ export default function PairRatios() {
 
   const searchFilteredPairs = useMemo(() => {
     if (!searchQuery.trim()) return filteredPairs;
-    const parts = searchQuery.trim().toUpperCase().split(/[\/\s,]+/).filter(Boolean);
+    // "A/B" splits on the slash only (basket names contain spaces — "WELL/health
+    // care"); without a slash, whitespace/commas separate the two legs.
+    const q = searchQuery.trim().toUpperCase();
+    const parts = (q.includes("/") ? q.split("/") : q.split(/[\s,]+/)).map((x) => x.trim()).filter(Boolean);
     if (parts.length === 0) return filteredPairs;
+    const legA = (p: RatioPair) => (p.labelA ?? p.tickerA).toUpperCase();
+    const legB = (p: RatioPair) => (p.labelB ?? p.tickerB).toUpperCase();
     if (parts.length === 1) {
       return filteredPairs.filter(
-        (p) => p.tickerA.includes(parts[0]) || p.tickerB.includes(parts[0])
+        (p) => legA(p).includes(parts[0]) || legB(p).includes(parts[0])
       );
     }
     return filteredPairs.filter(
       (p) =>
-        (p.tickerA.includes(parts[0]) && p.tickerB.includes(parts[1])) ||
-        (p.tickerA.includes(parts[1]) && p.tickerB.includes(parts[0]))
+        (legA(p).includes(parts[0]) && legB(p).includes(parts[1])) ||
+        (legA(p).includes(parts[1]) && legB(p).includes(parts[0]))
     );
   }, [filteredPairs, searchQuery]);
   // Per-column header filters, applied after every page-level filter, before sort/paging.
@@ -859,7 +931,7 @@ export default function PairRatios() {
   // the dropdown (sortBy) order until a column header is clicked.
   const headerSortedPairs = headerSort.apply(colFilteredPairs, (p, key) => {
     switch (key) {
-      case "pair": return `${p.tickerA}/${p.tickerB}`;
+      case "pair": return pairLabel(p);
       case "ratio": return p.currentRatio;
       case "zscore": return p.zScore;
       case "mean": return p.mean;
@@ -905,7 +977,7 @@ export default function PairRatios() {
     const header = "Pair,Current Ratio,Z-Score (log ratio),Mean (ratio),Std Dev (ratio),30d Chg%,90d Chg%";
     const rows = cf.apply(filteredPairs).map(
       (p) =>
-        `${p.tickerA}/${p.tickerB},${p.currentRatio.toFixed(4)},${p.zScore.toFixed(3)},${p.mean.toFixed(4)},${p.std.toFixed(4)},${p.pctChange30d.toFixed(2)},${p.pctChange90d.toFixed(2)}`
+        `"${pairLabel(p)}",${p.currentRatio.toFixed(4)},${p.zScore.toFixed(3)},${p.mean.toFixed(4)},${p.std.toFixed(4)},${p.pctChange30d.toFixed(2)},${p.pctChange90d.toFixed(2)}`
     );
     const csv = [header, ...rows].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
@@ -1002,7 +1074,7 @@ export default function PairRatios() {
               <ChevronLeft className="w-3 h-3" /> Back
             </Button>
             <div className="text-sm font-bold font-mono">
-              {selectedPair.tickerA} / {selectedPair.tickerB}
+              {selectedPair.labelA ?? selectedPair.tickerA} / {selectedPair.labelB ?? selectedPair.tickerB}
             </div>
             <div className="text-[11px] text-muted-foreground">
               Metric: {metricLabel(metric)}
@@ -1011,7 +1083,7 @@ export default function PairRatios() {
               variant="outline"
               size="sm"
               className="h-7 text-[11px] gap-1"
-              title={`Open ${selectedPair.tickerA} / ${selectedPair.tickerB} in the Pairs deep-dive (13 charts: prices, log ratio, OLS residual Z, rolling β, beta-adj spread, etc.)`}
+              title={`Open ${pairLabel(selectedPair)} in the Pairs deep-dive (13 charts: prices, log ratio, OLS residual Z, rolling β, beta-adj spread, etc.)`}
               onClick={() => navigateToPairsDetail(selectedPair.tickerA, selectedPair.tickerB, metric)}
               data-testid="open-in-pairs"
             >
@@ -1056,7 +1128,7 @@ export default function PairRatios() {
               zScoreSeries={detailChartData.fullZ}
               indicatorsMap={detailIndicatorsMap}
               onChangeIndicatorsMap={setDetailIndicatorsMap}
-              ratioTitle={`Ratio: ${selectedPair.tickerA} / ${selectedPair.tickerB} — ${metricLabel(metric)} (${detailChartData.fullRatio.length} pts)`}
+              ratioTitle={`Ratio: ${pairLabel(selectedPair)} — ${metricLabel(metric)} (${detailChartData.fullRatio.length} pts)`}
               zScoreTitle={`Z-Score (±2σ bands — ${lookback === "all" ? "full-history" : `rolling ${LOOKBACK_OPTIONS.find((o) => o.value === lookback)?.label}`} log-z, matches table)`}
             />
           ) : (
@@ -1288,7 +1360,7 @@ export default function PairRatios() {
               <Input
                 ref={searchRef}
                 type="text"
-                placeholder='Search pairs — e.g. "AMT", "AMT/SBAC", "PLD REXR"'
+                placeholder='Search pairs — e.g. "AMT", "AMT/SBAC", "PLD REXR", "WELL/health"'
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="h-6 text-[11px] font-mono bg-transparent border-none shadow-none focus-visible:ring-0 px-0 placeholder:text-muted-foreground/50"
@@ -1311,8 +1383,74 @@ export default function PairRatios() {
                   {searchFilteredPairs.length !== 1 ? "es" : ""}
                 </span>
               )}
-              {/* Basket scope — restricts the pair universe to a basket's members */}
-              <div className="ml-auto flex-shrink-0">
+              {/* Basket legs — add baskets as one side of the ratio */}
+              <div className="ml-auto flex-shrink-0 flex items-center gap-1.5">
+                <Popover onOpenChange={(o) => { if (!o) setBasketLegFilter(""); }}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className={`h-6 px-2 text-[10px] font-mono gap-1 ${legKeys.length ? "text-amber-300 border-amber-500/40" : ""}`}
+                      title="Add baskets as ratio legs: every name ÷ each chosen basket, plus basket ÷ basket"
+                      data-testid="ratio-basket-legs"
+                    >
+                      {refreshingLegs ? <Loader2 className="w-3 h-3 animate-spin" /> : legKeys.length ? <Star className="w-3 h-3 text-amber-400" /> : <Plus className="w-3 h-3" />}
+                      {legKeys.length ? `Basket legs (${legKeys.length})` : "Basket legs"}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-[340px] p-0" align="end">
+                    <div className="p-2 border-b border-border space-y-1.5">
+                      <div className="text-[11px] font-semibold">Baskets as ratio legs</div>
+                      <div className="text-[10px] text-muted-foreground">
+                        Each name ÷ each chosen basket, plus basket ÷ basket. Basket values use the basket's own weighting (same as Charts).
+                      </div>
+                      <Input
+                        value={basketLegFilter}
+                        onChange={(e) => setBasketLegFilter(e.target.value)}
+                        placeholder="Filter baskets…"
+                        className="h-6 text-[11px]"
+                        data-testid="ratio-basket-legs-filter"
+                      />
+                      <label className="flex items-center gap-1.5 text-[10px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={basketPairsOnly}
+                          onChange={(e) => setBasketPairsOnly(e.target.checked)}
+                          data-testid="ratio-basket-pairs-only"
+                        />
+                        Only show pairs with a basket leg
+                      </label>
+                    </div>
+                    <div className="max-h-[300px] overflow-y-auto py-1">
+                      {matchBasketsByName(basketLegFilter, legOptions).map((b) => (
+                        <label
+                          key={b.id}
+                          className="flex items-center gap-1.5 px-2 py-1 text-[11px] hover:bg-accent/50 cursor-pointer"
+                          data-testid="ratio-basket-leg-option"
+                        >
+                          <input type="checkbox" checked={basketLegIds.includes(b.id)} onChange={() => toggleBasketLeg(b.id)} />
+                          <span className="font-mono truncate">{b.name}</span>
+                          <span className="ml-auto text-[10px] text-muted-foreground whitespace-nowrap">{b.tickers.length} names</span>
+                        </label>
+                      ))}
+                      {legOptions.length === 0 && (
+                        <div className="px-2 py-1 text-[11px] text-muted-foreground">No baskets yet — create one on the Baskets page.</div>
+                      )}
+                    </div>
+                    {basketLegIds.length > 0 && (
+                      <div className="p-1.5 border-t border-border">
+                        <button
+                          onClick={() => setBasketLegIds([])}
+                          className="text-[10px] text-muted-foreground hover:text-destructive flex items-center gap-1"
+                          data-testid="ratio-basket-legs-clear"
+                        >
+                          <X className="w-2.5 h-2.5" /> Clear basket legs
+                        </button>
+                      </div>
+                    )}
+                  </PopoverContent>
+                </Popover>
+                {/* Basket scope — restricts the pair universe to a basket's members */}
                 <BasketScopeSelect scope={basketScope} className="h-6 w-[150px] text-[10px] font-mono" />
               </div>
             </div>
@@ -1322,7 +1460,7 @@ export default function PairRatios() {
               <table className="w-full table-fixed text-[11px] font-mono">
                 <thead className="sticky top-0 z-10 bg-card border-b border-border">
                   <tr>
-                    <th className="text-left px-3 py-2 font-semibold text-muted-foreground w-[140px]"><SortHeader label="Pair (A/B)" columnKey="pair" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={searchFilteredPairs} />} /></th>
+                    <th className={`text-left px-3 py-2 font-semibold text-muted-foreground ${legKeys.length ? "w-[260px]" : "w-[140px]"}`}><SortHeader label="Pair (A/B)" columnKey="pair" sort={headerSort} filter={<ColumnFilterButton cf={cf} columnKey="pair" rows={searchFilteredPairs} />} /></th>
                     <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[90px]"><SortHeader label="Ratio" columnKey="ratio" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="ratio" rows={searchFilteredPairs} />} /></th>
                     <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[70px]" title="Z of ln(ratio) over the lookback: (ln ratio − mean of ln ratio) ÷ σ of ln ratio. Mean / Std columns are the plain ratio's, so they won't reproduce this Z exactly."><SortHeader label="Z (log)" columnKey="zscore" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="zscore" rows={searchFilteredPairs} />} /></th>
                     <th className="text-right px-2 py-2 font-semibold text-muted-foreground w-[60px]" title="Mean of the ratio (A ÷ B) over the lookback"><SortHeader label="Mean" columnKey="mean" sort={headerSort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="mean" rows={searchFilteredPairs} />} /></th>
@@ -1343,9 +1481,11 @@ export default function PairRatios() {
                     >
                       <td className="px-3 py-1.5 font-bold">
                         <div className="flex items-center">
-                          <span className="text-foreground">{pair.tickerA}</span>
-                          <span className="text-muted-foreground/60">/</span>
-                          <span className="text-foreground">{pair.tickerB}</span>
+                          <span className="truncate min-w-0" title={pairLabel(pair)}>
+                            <span className={pair.tickerA.startsWith("BASKET:") ? "text-amber-300" : "text-foreground"}>{pair.labelA ?? pair.tickerA}</span>
+                            <span className="text-muted-foreground/60">/</span>
+                            <span className={pair.tickerB.startsWith("BASKET:") ? "text-amber-300" : "text-foreground"}>{pair.labelB ?? pair.tickerB}</span>
+                          </span>
                           <button
                             className="ml-auto pl-1 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground transition-opacity"
                             title="View ratio + z-score detail charts"

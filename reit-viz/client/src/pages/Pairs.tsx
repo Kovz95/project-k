@@ -114,7 +114,9 @@ import { useTickerClassFilter, ClassFilterRow } from "@/components/Classificatio
 import { useBaskets } from "@/lib/useBaskets";
 import type { Basket } from "@/lib/useBaskets";
 import { isBasketTicker, extractBasketId, basketDisplayName } from "@/lib/basketUtils";
-import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
+import { getBasketMetricSeries } from "@/lib/basketMetricSeries";
+import { listedBaskets, isAutoBasketId } from "@/lib/autoBaskets";
+import { resolveRatioLeg, matchBasketsByName, splitRatioQuery } from "@/lib/ratioLegSearch";
 import { alignSeries, computeRollingBetaAdjSpread } from "@/lib/pairMath";
 import { useFreshnessAxis, staleSince } from "@/lib/freshness";
 import { maxStaleLag } from "@shared/derivedMetrics";
@@ -3644,9 +3646,10 @@ export default function Pairs() {
     queryFn: getTickers,
   });
 
-  // Basket legs resolve to a server-aggregated close series (same weighting
-  // engine the Charts tab uses); the basket contents are part of the query key
-  // so editing a basket refetches.
+  // Basket legs resolve to the basket's series for THAT leg's metric — the
+  // weighted price index for close, a weighted member average for P/FFO etc.
+  // (lib/basketMetricSeries, same numbers as the Charts tab); the basket
+  // contents are part of the query key so editing a basket refetches.
   const basketLegSig = useCallback((tk: string): string => {
     if (!isBasketTicker(tk)) return tk;
     const b = baskets.find((x) => x.id === extractBasketId(tk));
@@ -3657,17 +3660,17 @@ export default function Pairs() {
   const { data: pairsData, isLoading, error: pairsError } = useQuery<PairsData>({
     queryKey: ["pairs", basketLegSig(tickerA), basketLegSig(tickerB), metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow],
     queryFn: async () => {
-      const resolveLeg = async (tk: string) => {
+      const resolveLeg = async (tk: string, metric: string) => {
         if (!isBasketTicker(tk)) return null;
         const id = extractBasketId(tk);
         const b = baskets.find((x) => x.id === id);
         if (!b) throw new Error(`Basket not found for ${tk} — it may have been deleted.`);
         if (b.tickers.length === 0) throw new Error(`Basket "${b.name}" is empty.`);
-        const ohlc = await getBasketOhlc(buildBasketOhlc(b.tickers, b, { weighting: b.weighting, rebalance: b.rebalance }));
-        if (!ohlc || !ohlc.dates || ohlc.dates.length === 0) throw new Error(`No data for basket "${b.name}".`);
-        return { dates: ohlc.dates, values: ohlc.closes };
+        const series = await getBasketMetricSeries(b, metric);
+        if (series.length === 0) throw new Error(`No ${metric} data for basket "${b.name}".`);
+        return { dates: series.map((p) => p.time), values: series.map((p) => p.value) };
       };
-      const [ovA, ovB] = await Promise.all([resolveLeg(tickerA), resolveLeg(tickerB)]);
+      const [ovA, ovB] = await Promise.all([resolveLeg(tickerA, metricA), resolveLeg(tickerB, metricB)]);
       return getPairsData(tickerA, tickerB, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, { a: ovA, b: ovB });
     },
     enabled: !!tickerA && !!tickerB,
@@ -3921,7 +3924,7 @@ export default function Pairs() {
       {/* Controls */}
       <div className="flex items-center gap-2 px-4 py-2 border-b border-border bg-card flex-wrap">
         <span className="text-xs font-semibold text-muted-foreground">A</span>
-        <TickerPicker value={tickerA} onChange={setTickerA} tickers={tickers || []} baskets={baskets} testId="pairs-ticker-a" />
+        <TickerPicker value={tickerA} onChange={setTickerA} tickers={tickers || []} baskets={baskets} testId="pairs-ticker-a" onPair={(a, b) => { setTickerA(a); setTickerB(b); }} />
 
         <Button variant="ghost" size="sm" className="h-7 w-7 p-0"
           onClick={handleSwap} data-testid="pairs-swap" title="Swap tickers">
@@ -3929,7 +3932,7 @@ export default function Pairs() {
         </Button>
 
         <span className="text-xs font-semibold text-muted-foreground">B</span>
-        <TickerPicker value={tickerB} onChange={setTickerB} tickers={tickers || []} baskets={baskets} testId="pairs-ticker-b" />
+        <TickerPicker value={tickerB} onChange={setTickerB} tickers={tickers || []} baskets={baskets} testId="pairs-ticker-b" onPair={(a, b) => { setTickerA(a); setTickerB(b); }} />
 
         <div className="h-5 w-px bg-border mx-1" />
 
@@ -4488,8 +4491,8 @@ export default function Pairs() {
                       priceB={pairsData.priceB}
                       tickerA={dispA}
                       tickerB={dispB}
-                      metricA={isBasketTicker(tickerA) ? "close" : metricA}
-                      metricB={isBasketTicker(tickerB) ? "close" : metricB}
+                      metricA={metricA}
+                      metricB={metricB}
                       isMaximized={maximizedChart === "signalAnalyzer"}
                       onMaximize={setMaximizedChart}
                     />
@@ -4669,12 +4672,15 @@ function BasketQuickPresets({
 function TickerPicker({
   value,
   onChange,
+  onPair,
   tickers,
   baskets = [],
   testId,
 }: {
   value: string;
   onChange: (v: string) => void;
+  /** Typed "A/B" sets BOTH legs at once (each leg a ticker or a basket by name). */
+  onPair?: (a: string, b: string) => void;
   tickers: TickerMeta[];
   baskets?: Basket[];
   testId: string;
@@ -4684,8 +4690,9 @@ function TickerPicker({
   // Same six-level classification chips as the Charts-tab ticker carousel.
   const { classFilters, setClassFilters, classOptions, filtered: filteredTickers, anyActive } =
     useTickerClassFilter(tickers);
-  // Collapsed by default so the ticker list is reachable without scrolling
-  // past every basket; expansion is remembered across sessions.
+  // Your own baskets are always listed; auto baskets (one per classification
+  // value — dozens) sit behind a toggle so the ticker list stays reachable
+  // without scrolling. Expansion is remembered across sessions.
   const [basketsOpen, setBasketsOpen] = useState<boolean>(() => {
     try { return localStorage.getItem("reit-viz:pairs-picker-baskets-open") === "1"; } catch { return false; }
   });
@@ -4695,12 +4702,104 @@ function TickerPicker({
       return !v;
     });
   };
-  const searching = query.trim().length > 0;
-  const showBasketItems = baskets.length > 0 && (basketsOpen || searching);
   const isBasket = value.startsWith("BASKET:");
   const basketId = isBasket ? value.slice(7) : null;
+  const shownBaskets = useMemo(() => listedBaskets(baskets, basketId ?? undefined), [baskets, basketId]);
+  const userBaskets = useMemo(() => shownBaskets.filter((b) => !isAutoBasketId(b.id)), [shownBaskets]);
+  const autoBaskets = useMemo(() => shownBaskets.filter((b) => isAutoBasketId(b.id)), [shownBaskets]);
+  const q = query.trim();
+  const ratio = onPair ? splitRatioQuery(q) : null;
+  const searching = q.length > 0 && !ratio;
+  // Name-substring match (cmdk's fuzzy match would light up most auto baskets).
+  const matchedBaskets = useMemo(
+    () => (searching ? matchBasketsByName(q, [...userBaskets, ...autoBaskets]) : []),
+    [searching, q, userBaskets, autoBaskets]
+  );
   const selectedBasket = basketId ? baskets.find((b) => b.id === basketId) : null;
   const displayValue = selectedBasket ? selectedBasket.name : value || "Select...";
+  const isTk = (up: string) => tickers.some((t) => t.ticker === up);
+  const pick = (v: string) => { onChange(v); setOpen(false); };
+  const pickPair = (a: string, b: string) => { onPair?.(a, b); setOpen(false); };
+
+  const basketItem = (b: Basket, forceMount = false) => (
+    <CommandItem
+      key={b.id}
+      value={`BASKET:${b.id}`}
+      forceMount={forceMount}
+      onSelect={() => pick(`BASKET:${b.id}`)}
+      className="text-xs"
+      data-testid={`${testId}-basket`}
+    >
+      <Check className={`w-3 h-3 mr-1.5 flex-shrink-0 ${value === `BASKET:${b.id}` ? "opacity-100" : "opacity-0"}`} />
+      <Star className="w-3 h-3 mr-1 text-amber-400 flex-shrink-0" />
+      <span className="font-mono font-bold mr-1.5 text-amber-300 whitespace-nowrap">{b.name}</span>
+      <span className="text-muted-foreground text-[10px] truncate">
+        {b.tickers.length} · {b.tickers.slice(0, 4).join(", ")}
+        {b.tickers.length > 4 ? "…" : ""}
+      </span>
+    </CommandItem>
+  );
+
+  // "A/B" mode: the resolved pair, plus basket suggestions for the open leg
+  // ("WELL/" or "WELL/heal" → WELL ÷ <basket>; "heal/WELL" for the A leg).
+  const ratioBlock = (() => {
+    if (!ratio || !ratio.a) return null;
+    const A = resolveRatioLeg(ratio.a, isTk, baskets);
+    const B = resolveRatioLeg(ratio.b, isTk, baskets);
+    const ok = !!A && !!B;
+    let fixedLeg: "A" | "B" | null = null;
+    let fixed = "";
+    let options: Basket[] = [];
+    if (isTk(ratio.a.toUpperCase()) && !isTk(ratio.b.toUpperCase())) {
+      fixedLeg = "A"; fixed = ratio.a.toUpperCase(); options = matchBasketsByName(ratio.b, shownBaskets, 40);
+    } else if (ratio.b && isTk(ratio.b.toUpperCase()) && !isTk(ratio.a.toUpperCase())) {
+      fixedLeg = "B"; fixed = ratio.b.toUpperCase(); options = matchBasketsByName(ratio.a, shownBaskets, 40);
+    }
+    return (
+      <>
+        {ratio.b && (
+          <CommandGroup heading="Ratio" forceMount>
+            <CommandItem
+              value="__ratio__"
+              forceMount
+              disabled={!ok}
+              onSelect={() => ok && pickPair(A!.token, B!.token)}
+              className="text-xs"
+              data-testid={`${testId}-pair-ratio`}
+            >
+              <span className="font-mono font-semibold mr-2">{A?.name ?? ratio.a} ÷ {B?.name ?? ratio.b}</span>
+              <span className="text-muted-foreground">
+                {ok ? "set both legs" : `no ticker or basket matches "${!A ? ratio.a : ratio.b}"`}
+              </span>
+            </CommandItem>
+          </CommandGroup>
+        )}
+        {fixedLeg && options.length > 0 && (
+          <CommandGroup heading="Ratio with a basket" forceMount>
+            {options.map((b) => (
+              <CommandItem
+                key={b.id}
+                value={`__ratio-basket__${b.id}`}
+                forceMount
+                onSelect={() =>
+                  fixedLeg === "A" ? pickPair(fixed, `BASKET:${b.id}`) : pickPair(`BASKET:${b.id}`, fixed)
+                }
+                className="text-xs"
+                data-testid={`${testId}-ratio-basket`}
+              >
+                <Star className="w-3 h-3 mr-1 text-amber-400 flex-shrink-0" />
+                <span className="font-mono font-semibold whitespace-nowrap">
+                  {fixedLeg === "A" ? `${fixed} ÷ ${b.name}` : `${b.name} ÷ ${fixed}`}
+                </span>
+                <span className="text-muted-foreground text-[10px] ml-2 whitespace-nowrap">{b.tickers.length} names</span>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+      </>
+    );
+  })();
+
   return (
     <Popover
       open={open}
@@ -4717,6 +4816,7 @@ function TickerPicker({
             isBasket ? "text-amber-300 border-amber-500/40" : ""
           }`}
           data-testid={testId}
+          title={displayValue}
         >
           <span className="truncate">{displayValue}</span>
           <span className="flex items-center gap-0.5 ml-1 flex-shrink-0">
@@ -4734,79 +4834,66 @@ function TickerPicker({
         />
         <Command>
           <CommandInput
-            placeholder="Search ticker or basket..."
+            placeholder={onPair ? "Search ticker or basket… or A/B for both legs" : "Search ticker or basket..."}
             className="h-8 text-xs"
             value={query}
             onValueChange={setQuery}
           />
           <CommandList className="max-h-[300px]">
-            <CommandEmpty>No match found.</CommandEmpty>
-            {baskets.length > 0 && !searching && (
-              <button
-                type="button"
-                className="w-full flex items-center gap-1.5 px-2 py-1.5 text-[11px] font-semibold text-muted-foreground hover:bg-accent/50 transition-colors border-b border-border/50"
-                onClick={toggleBaskets}
-                data-testid={`${testId}-baskets-toggle`}
-              >
-                {basketsOpen ? (
-                  <ChevronDown className="w-3 h-3 flex-shrink-0" />
-                ) : (
-                  <ChevronRight className="w-3 h-3 flex-shrink-0" />
-                )}
-                <Star className="w-3 h-3 text-amber-400 flex-shrink-0" />
-                Baskets ({baskets.length})
-              </button>
+            {/* cmdk's empty state ignores forceMount rows (ratio / basket matches) */}
+            {!ratio && matchedBaskets.length === 0 && (
+              <CommandEmpty>No match found.{onPair ? " Tip: type WELL/health for WELL ÷ a basket." : ""}</CommandEmpty>
             )}
-            {showBasketItems && (
-              <CommandGroup heading={searching ? "Baskets" : undefined}>
-                {baskets.map((b) => (
+            {ratioBlock}
+            {searching && matchedBaskets.length > 0 && (
+              <CommandGroup heading="Baskets" forceMount>
+                {matchedBaskets.map((b) => basketItem(b, true))}
+              </CommandGroup>
+            )}
+            {!q && userBaskets.length > 0 && (
+              <CommandGroup heading="Your baskets">{userBaskets.map((b) => basketItem(b))}</CommandGroup>
+            )}
+            {!q && autoBaskets.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="w-full flex items-center gap-1.5 px-2 py-1.5 text-[11px] font-semibold text-muted-foreground hover:bg-accent/50 transition-colors border-b border-border/50"
+                  onClick={toggleBaskets}
+                  data-testid={`${testId}-baskets-toggle`}
+                >
+                  {basketsOpen ? (
+                    <ChevronDown className="w-3 h-3 flex-shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-3 h-3 flex-shrink-0" />
+                  )}
+                  <Star className="w-3 h-3 text-amber-400 flex-shrink-0" />
+                  Auto baskets ({autoBaskets.length})
+                </button>
+                {basketsOpen && <CommandGroup>{autoBaskets.map((b) => basketItem(b))}</CommandGroup>}
+              </>
+            )}
+            {!ratio && (
+              <CommandGroup heading="Tickers">
+                {filteredTickers.map((t) => (
                   <CommandItem
-                    key={b.id}
-                    value={`BASKET:${b.id} ${b.name}`}
-                    onSelect={() => {
-                      onChange(`BASKET:${b.id}`);
-                      setOpen(false);
-                    }}
+                    key={t.ticker}
+                    value={`${t.ticker} ${t.name}`}
+                    onSelect={() => pick(t.ticker)}
                     className="text-xs"
                   >
                     <Check
                       className={`w-3 h-3 mr-1.5 flex-shrink-0 ${
-                        value === `BASKET:${b.id}` ? "opacity-100" : "opacity-0"
+                        value === t.ticker ? "opacity-100" : "opacity-0"
                       }`}
                     />
-                    <Star className="w-3 h-3 mr-1 text-amber-400 flex-shrink-0" />
-                    <span className="font-mono font-bold mr-1.5 text-amber-300">{b.name}</span>
-                    <span className="text-muted-foreground text-[10px] truncate">
-                      {b.tickers.slice(0, 4).join(", ")}
-                      {b.tickers.length > 4 ? "…" : ""}
+                    <span className="font-mono font-bold mr-1.5 whitespace-nowrap">{t.ticker}</span>
+                    <span className="text-muted-foreground flex-1 min-w-0 truncate text-[10px]" title={t.name}>
+                      {t.name}
                     </span>
                   </CommandItem>
                 ))}
               </CommandGroup>
             )}
-            <CommandGroup heading="Tickers">
-              {filteredTickers.map((t) => (
-                <CommandItem
-                  key={t.ticker}
-                  value={`${t.ticker} ${t.name}`}
-                  onSelect={() => {
-                    onChange(t.ticker);
-                    setOpen(false);
-                  }}
-                  className="text-xs"
-                >
-                  <Check
-                    className={`w-3 h-3 mr-1.5 flex-shrink-0 ${
-                      value === t.ticker ? "opacity-100" : "opacity-0"
-                    }`}
-                  />
-                  <span className="font-mono font-bold mr-1.5 whitespace-nowrap">{t.ticker}</span>
-                  <span className="text-muted-foreground flex-1 min-w-0 truncate text-[10px]" title={t.name}>
-                    {t.name}
-                  </span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
           </CommandList>
         </Command>
       </PopoverContent>
