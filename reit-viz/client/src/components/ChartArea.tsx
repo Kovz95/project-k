@@ -20,11 +20,12 @@ import type { EventType } from "@/lib/dataService";
 import type { PlottedSeries, ChartConfig, PaneInfo } from "@/pages/Dashboard";
 import { parsePairTicker } from "@/pages/Dashboard";
 import { useBaskets } from "@/lib/useBaskets";
+import { listedBaskets, isAutoBasketId } from "@/lib/autoBaskets";
 import type { TickerMeta } from "@shared/schema";
 import type { ActiveIndicators, ChartPaneHandle, DrawingSpec } from "./ChartPane";
 import { parseSubChartKey, getInstances, setInstances, effGroup } from "@/lib/indicatorInstances";
 import type { IChartApi } from "lightweight-charts";
-import ChartPane, { gridColorFor, withSubTransform } from "./ChartPane";
+import ChartPane, { gridColorFor, withSubTransform, type SubTransformSetting } from "./ChartPane";
 import IndicatorsPanel, { cloneIndicators } from "./IndicatorsPanel";
 import CorrelationPickerPanel from "./CorrelationPickerPanel";
 import AttributionPickerPanel from "./AttributionPickerPanel";
@@ -142,6 +143,8 @@ interface ChartAreaProps {
   onExitResearchView?: () => void;
   /** Persist a pane's C/W/M display-frequency chip into pane state. */
   onPaneFreqChange?: (paneId: number, f: "chart" | "weekly" | "monthly") => void;
+  /** Persist a pane's Raw / Z / % / SymLog header toggle into pane state. */
+  onPaneTransformChange?: (paneId: number, s: SubTransformSetting) => void;
   activeTicker: string | null;
   /** Display label for activeTicker (resolves BASKET:<id> to the basket name). */
   activeTickerLabel?: string | null;
@@ -275,6 +278,7 @@ export default function ChartArea({
   researchView,
   onExitResearchView,
   onPaneFreqChange,
+  onPaneTransformChange,
   activeTicker,
   activeTickerLabel,
   chartConfig,
@@ -566,6 +570,53 @@ export default function ChartArea({
   // layout onto A ÷ B (see parsePairTicker).
   const [tickerQuery, setTickerQuery] = useState("");
   const { baskets: ratioBaskets } = useBaskets();
+  // Baskets offered as dropdown options (twin-level auto baskets hidden; user
+  // baskets first). Matching for typed legs still uses the full ratioBaskets.
+  const pickerBaskets = useMemo(
+    () =>
+      listedBaskets(ratioBaskets).sort(
+        (x, y) => Number(isAutoBasketId(x.id)) - Number(isAutoBasketId(y.id)) || x.name.localeCompare(y.name)
+      ),
+    [ratioBaskets]
+  );
+  // "Baskets" group in the ticker dropdown: plot a basket on its own. With a
+  // search term it filters by name substring (cmdk's fuzzy match would light up
+  // half the auto baskets) and renders ABOVE the ticker list; with no term it
+  // lists every basket after the tickers. Hidden in A/B mode — the "Ratio with
+  // a basket" group covers that.
+  const basketsGroup = (() => {
+    const q = tickerQuery.trim().toLowerCase();
+    if (q.includes("/")) return null;
+    const shown = q ? pickerBaskets.filter((b) => b.name.toLowerCase().includes(q)) : pickerBaskets;
+    if (!shown.length) return null;
+    return (
+      <CommandGroup heading="Baskets" forceMount={!!q}>
+        {shown.map((b) => (
+          <CommandItem
+            key={b.id}
+            value={`basket ${b.id}`}
+            forceMount={!!q}
+            onSelect={() => {
+              onSelectTicker(`BASKET:${b.id}`);
+              setTickerPopoverOpen(false);
+              setTickerQuery("");
+            }}
+            className="text-xs"
+            data-testid="carousel-basket"
+          >
+            <Check
+              className={`w-3 h-3 mr-1.5 flex-shrink-0 ${
+                activeTicker === `BASKET:${b.id}` ? "opacity-100" : "opacity-0"
+              }`}
+            />
+            <Layers className="w-3 h-3 mr-1.5 flex-shrink-0 text-primary" />
+            <span className="font-semibold mr-2 whitespace-nowrap">{b.name}</span>
+            <span className="text-muted-foreground whitespace-nowrap">{b.tickers?.length ?? 0} names</span>
+          </CommandItem>
+        ))}
+      </CommandGroup>
+    );
+  })();
   const [paneOffset, setPaneOffset] = useState(0);
   const [showQuarterShading, setShowQuarterShading] = useState(false);
   const [showEarnings, setShowEarnings] = useState(false);
@@ -1656,13 +1707,13 @@ export default function ChartArea({
             })()}
             <Command>
               <CommandInput
-                placeholder="Search ticker… or A/B for a ratio"
+                placeholder="Search ticker or basket… or A/B for a ratio"
                 className="h-8 text-xs"
                 value={tickerQuery}
                 onValueChange={setTickerQuery}
               />
               <CommandList className="max-h-[300px]">
-                <CommandEmpty>No ticker found. Tip: type AKR/BXP to plot a ratio.</CommandEmpty>
+                <CommandEmpty>No ticker or basket found. Tip: type AKR/BXP or WELL/health to plot a ratio.</CommandEmpty>
                 {(() => {
                   // "A/B" ratio entry: each leg resolves to a ticker symbol
                   // (exact) or a BASKET by name (substring match, prefix wins) —
@@ -1716,6 +1767,63 @@ export default function ChartArea({
                   );
                 })()}
                 {(() => {
+                  // Basket suggestions for a ratio leg: "WELL/" or "WELL/heal"
+                  // lists matching baskets for the B leg (and, when B is already
+                  // a ticker, for an A leg that isn't one) so baskets are
+                  // discoverable instead of only resolvable by exact-ish name.
+                  const q = tickerQuery;
+                  const slash = q.indexOf("/");
+                  if (slash <= 0 || !pickerBaskets.length) return null;
+                  const termA = q.slice(0, slash).trim();
+                  const termB = q.slice(slash + 1).trim();
+                  if (!termA) return null;
+                  const isTicker = (t: string) => tickerList.some((tk) => tk.ticker === t.toUpperCase());
+                  const matchBaskets = (term: string) => {
+                    const lc = term.toLowerCase();
+                    return pickerBaskets
+                      .filter((b) => !lc || b.name.toLowerCase().includes(lc))
+                      .sort((x, y) =>
+                        lc ? (x.name.toLowerCase().startsWith(lc) ? 0 : 1) - (y.name.toLowerCase().startsWith(lc) ? 0 : 1) : 0
+                      )
+                      .slice(0, 40);
+                  };
+                  let fixedLeg: "A" | "B";
+                  let fixed: string;
+                  let options: typeof pickerBaskets;
+                  if (isTicker(termA) && !isTicker(termB)) {
+                    fixedLeg = "A"; fixed = termA.toUpperCase(); options = matchBaskets(termB);
+                  } else if (termB && isTicker(termB) && !isTicker(termA)) {
+                    fixedLeg = "B"; fixed = termB.toUpperCase(); options = matchBaskets(termA);
+                  } else return null;
+                  if (!options.length) return null;
+                  return (
+                    <CommandGroup heading="Ratio with a basket" forceMount>
+                      {options.map((b) => (
+                        <CommandItem
+                          key={b.id}
+                          value={`ratio-basket ${b.id}`}
+                          forceMount
+                          onSelect={() => {
+                            const tok = `BASKET:${b.id}`;
+                            onSelectTicker(fixedLeg === "A" ? `${fixed}/${tok}` : `${tok}/${fixed}`);
+                            setTickerPopoverOpen(false);
+                            setTickerQuery("");
+                          }}
+                          className="text-xs"
+                          data-testid="carousel-ratio-basket"
+                        >
+                          <Layers className="w-3 h-3 mr-1.5 flex-shrink-0 text-primary" />
+                          <span className="font-mono font-semibold">
+                            {fixedLeg === "A" ? `${fixed} ÷ ${b.name}` : `${b.name} ÷ ${fixed}`}
+                          </span>
+                          <span className="text-muted-foreground ml-2 whitespace-nowrap">{b.tickers?.length ?? 0} names</span>
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  );
+                })()}
+                {tickerQuery.trim() && basketsGroup}
+                {(() => {
                   // Off-universe symbol: anything typed that isn't a ratio and
                   // isn't already a curated workbook ticker can be plotted with
                   // live daily price data pulled from Yahoo (mapped onto the
@@ -1768,6 +1876,7 @@ export default function ChartArea({
                     </CommandItem>
                   ))}
                 </CommandGroup>
+                {!tickerQuery.trim() && basketsGroup}
               </CommandList>
             </Command>
           </PopoverContent>
@@ -3108,6 +3217,8 @@ export default function ChartArea({
                   paneLabel={pane.label}
                   paneFreqProp={pane.freq}
                   onPaneFreqChange={onPaneFreqChange ? (f: "chart" | "weekly" | "monthly") => onPaneFreqChange(pane.id, f) : undefined}
+                  paneTransformProp={pane.transform}
+                  onPaneTransformChange={onPaneTransformChange ? (s: SubTransformSetting) => onPaneTransformChange(pane.id, s) : undefined}
                   series={paneSeriesView}
                   ohlcData={paneOhlc}
                   activeTicker={paneTicker}

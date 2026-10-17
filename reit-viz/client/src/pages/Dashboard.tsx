@@ -11,7 +11,7 @@ import { useUpload } from "@/lib/uploadContext";
 import ChartArea from "@/components/ChartArea";
 import type { GridLayout } from "@/components/GridLayoutPicker";
 import DataTable from "@/components/DataTable";
-import type { DrawingSpec } from "@/components/ChartPane";
+import type { DrawingSpec, SubTransformSetting } from "@/components/ChartPane";
 import { getSeriesColor } from "@/lib/chartColors";
 import { useUniverse } from "@/lib/universeContext";
 import { useExcludedTickersState } from "@/lib/excludedTickers";
@@ -84,6 +84,9 @@ export interface PaneInfo {
   /** Per-pane display frequency (C/W/M header chip) — persisted with the
    *  workspace so mixed-frequency layouts survive reloads. */
   freq?: "chart" | "weekly" | "monthly";
+  /** Per-pane Raw / Z / % / SymLog header toggle + window — persisted with
+   *  the workspace like freq. Absent = raw. */
+  transform?: SubTransformSetting;
 }
 
 // Preset view definitions
@@ -1126,6 +1129,7 @@ export default function Dashboard() {
         label: `${tickerDisplayName(src.ticker)} — ${src.metric}`,
         ticker: src.ticker,
         freq: prev.find((p) => p.id === src.paneIndex)?.freq,
+        transform: prev.find((p) => p.id === src.paneIndex)?.transform,
       },
     ]);
     setPlottedSeries((prev) => [...prev, clone]);
@@ -2517,6 +2521,9 @@ export default function Dashboard() {
           onExitResearchView={exitResearchView}
           onPaneFreqChange={(paneId: number, f: "chart" | "weekly" | "monthly") =>
             setPanes((prev) => prev.map((p) => (p.id === paneId ? { ...p, freq: f === "chart" ? undefined : f } : p)))
+          }
+          onPaneTransformChange={(paneId: number, s: SubTransformSetting) =>
+            setPanes((prev) => prev.map((p) => (p.id === paneId ? { ...p, transform: s.t === "raw" && !s.w ? undefined : s } : p)))
           }
           activeTicker={activeTicker}
           activeTickerLabel={activeTicker ? tickerDisplayName(activeTicker) : null}

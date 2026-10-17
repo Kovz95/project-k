@@ -495,6 +495,11 @@ interface ChartPaneProps {
    *  Absent (e.g. Correlation's reuse) -> local uncontrolled state. */
   paneFreqProp?: "chart" | "weekly" | "monthly";
   onPaneFreqChange?: (f: "chart" | "weekly" | "monthly") => void;
+  /** Persisted Raw / Z / % / SymLog header toggle (PaneInfo.transform); with
+   *  onPaneTransformChange it is controlled and survives reloads. Absent ->
+   *  local uncontrolled state (Correlation, walls). */
+  paneTransformProp?: SubTransformSetting;
+  onPaneTransformChange?: (s: SubTransformSetting) => void;
   series: PlottedSeries[];
   ohlcData: any;
   activeTicker: string | null;
@@ -1876,6 +1881,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   minBarSpacing: dailyMinBarSpacing = 0.05,
   paneFreqProp,
   onPaneFreqChange,
+  paneTransformProp,
+  onPaneTransformChange,
   series: paneSeries,
   ohlcData,
   activeTicker,
@@ -2027,8 +2034,16 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   }, [scheduleReadout]);
   const [chartReady, setChartReady] = useState(false);
   const [logScale, setLogScale] = useState(false);
-  const [dataTransform, setDataTransform] = useState<DataTransform>("raw");
-  const [zScoreWindow, setZScoreWindow] = useState<number>(0); // 0 = expanding, >0 = rolling
+  const [transformLocal, setTransformLocal] = useState<SubTransformSetting>({ t: "raw", w: 0 });
+  const paneTransform = onPaneTransformChange ? (paneTransformProp ?? { t: "raw" as DataTransform, w: 0 }) : transformLocal;
+  const dataTransform = paneTransform.t;
+  const zScoreWindow = paneTransform.w; // 0 = expanding, >0 = rolling
+  const setPaneTransform = (s: SubTransformSetting) => {
+    if (onPaneTransformChange) onPaneTransformChange(s);
+    else setTransformLocal(s);
+  };
+  const setDataTransform = (t: DataTransform) => setPaneTransform({ t, w: zScoreWindow });
+  const setZScoreWindow = (w: number) => setPaneTransform({ t: dataTransform, w });
   // Readout title → metric for series still in that metric's units (raw pane
   // transform only), so hover values match the Data tab's decimals / "%".
   // Indicator titles and transformed/synthetic series stay plain 2-dp.
