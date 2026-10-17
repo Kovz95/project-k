@@ -20,6 +20,8 @@ import type { EventType } from "@/lib/dataService";
 import type { PlottedSeries, ChartConfig, PaneInfo } from "@/pages/Dashboard";
 import { parsePairTicker } from "@/pages/Dashboard";
 import { useBaskets } from "@/lib/useBaskets";
+import { getBasketMetricSeries } from "@/lib/basketMetricSeries";
+import { extractBasketId } from "@/lib/basketUtils";
 import { listedBaskets, isAutoBasketId } from "@/lib/autoBaskets";
 import { resolveRatioLeg, matchBasketsByName } from "@/lib/ratioLegSearch";
 import type { TickerMeta } from "@shared/schema";
@@ -1034,6 +1036,9 @@ export default function ChartArea({
 
     (async () => {
       const newDataMap: Record<number, { data: Map<string, number>; range: { min: number; max: number } }> = {};
+      // Panes whose color metric yielded nothing: drop their old entry, or the
+      // previous ticker's gradient + legend lingers (pane ids are reused).
+      const emptied: number[] = [];
       for (const [paneIdStr, metric] of entries) {
         const paneId = Number(paneIdStr);
         // Determine ticker for this pane
@@ -1043,9 +1048,15 @@ export default function ChartArea({
         if (!ticker || !metric) continue;
 
         try {
-          const seriesData = await getMetricSeries(ticker, metric);
+          // BASKET:<id> panes color by the basket's weighted metric (plain
+          // getMetricSeries knows only workbook tickers → returned nothing).
+          const basketId = extractBasketId(ticker);
+          const basket = basketId ? ratioBaskets.find((b) => b.id === basketId) : undefined;
+          const seriesData = basketId
+            ? (basket ? await getBasketMetricSeries(basket, metric) : [])
+            : await getMetricSeries(ticker, metric);
           if (cancelled) return;
-          if (seriesData.length === 0) continue;
+          if (seriesData.length === 0) { emptied.push(paneId); continue; }
 
           // Derive the color scale (min/max) from data AFTER the first ~1 year.
           // Early history is often noisy/wonky (thin coverage, outliers) and, when
@@ -1062,16 +1073,18 @@ export default function ChartArea({
           // little to build a stable scale from.
           const basis = scaleData.length >= 2 ? scaleData : seriesData;
 
-          // Compute min/max over the scale basis (post-first-year).
-          let min = Infinity, max = -Infinity;
-          for (const d of basis) {
-            if (d.value < min) min = d.value;
-            if (d.value > max) max = d.value;
-          }
+          // Scale = 2nd–98th percentile of the basis (post-first-year), so one
+          // base-effect blowout (e.g. FFO growth off a COVID-collapsed base,
+          // HST FY2 FFO Growth 80,650% in 2021) doesn't flatten every other
+          // point into one color. Outliers clamp to the scale ends.
+          const sorted = basis.map(d => d.value).filter(Number.isFinite).sort((a, b) => a - b);
+          const q = (f: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(f * (sorted.length - 1))))];
+          const min = sorted.length >= 50 ? q(0.02) : sorted[0];
+          const max = sorted.length >= 50 ? q(0.98) : sorted[sorted.length - 1];
           const range = max - min;
           const dataMap = new Map<string, number>();
           for (const d of seriesData) {
-            dataMap.set(d.time, range === 0 ? 0.5 : (d.value - min) / range);
+            dataMap.set(d.time, range === 0 ? 0.5 : Math.min(1, Math.max(0, (d.value - min) / range)));
           }
           newDataMap[paneId] = { data: dataMap, range: { min, max } };
         } catch {
@@ -1079,12 +1092,16 @@ export default function ChartArea({
         }
       }
       if (!cancelled) {
-        setColorByDataMap(prev => ({ ...prev, ...newDataMap }));
+        setColorByDataMap(prev => {
+          const next = { ...prev, ...newDataMap };
+          for (const id of emptied) delete next[id];
+          return next;
+        });
       }
     })();
 
     return () => { cancelled = true; };
-  }, [colorByMap, activeTicker, panes, plottedSeries]);
+  }, [colorByMap, activeTicker, panes, plottedSeries, ratioBaskets]);
 
   // Clean up colorByDataMap when colorByMap entries are removed
   useEffect(() => {

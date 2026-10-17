@@ -44,6 +44,7 @@ import { useBaskets } from "@/lib/useBaskets";
 import { isAutoBasketId, groupAutoBaskets, AUTO_BASKET_GROUP_LABELS } from "@/lib/autoBaskets";
 import { DEFAULT_PSEUDO_METRIC_NAMES, referencedMetricsFor } from "@/lib/defaultEarningsMetric";
 import { extractBasketId } from "@/lib/basketUtils";
+import { getBasketMetricSeries } from "@/lib/basketMetricSeries";
 import {
   ChevronDown,
   ChevronUp,
@@ -518,7 +519,13 @@ export default function Sidebar({
   const addMetricForTicker = async (ticker: string, metric: string) => {
     setLoading(true);
     try {
-      const data = await getMetricSeries(ticker, metric);
+      // BASKET:<id> tickers aren't workbook tickers — plain getMetricSeries
+      // returns nothing for them ("No data" pane); use the basket pipeline.
+      const basketId = extractBasketId(ticker);
+      const basket = basketId ? getBasket(basketId) : undefined;
+      const data = basketId
+        ? (basket ? await getBasketMetricSeries(basket, metric) : [])
+        : await getMetricSeries(ticker, metric);
 
       const colorIdx = plottedSeries.length;
       const series: PlottedSeries = {
