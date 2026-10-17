@@ -34,28 +34,57 @@ export interface BasketSpec {
   weights?: number[];
 }
 
+/** Read-only series by global date index (a Map, or a DenseSeries). */
+export interface SeriesLike {
+  get(i: number): number | undefined;
+  has(i: number): boolean;
+  readonly size: number;
+  keys(): Iterable<number>;
+}
+
+/** Compact series over the global date axis: one Float64Array (NaN = no
+ *  value), decoded from the stored RLE form ("~N" = N missing). ~8 bytes per
+ *  date vs ~60+ for a Map entry - cheap enough to keep decoded members cached. */
+export class DenseSeries implements SeriesLike {
+  private v: Float64Array;
+  readonly size: number;
+  constructor(encoded: (number | string | null)[] | undefined, n: number) {
+    this.v = new Float64Array(n).fill(NaN);
+    let idx = 0, count = 0;
+    for (const item of encoded ?? []) {
+      if (typeof item === "string" && item.startsWith("~")) { idx += parseInt(item.slice(1)) || 0; continue; }
+      if (typeof item === "number" && Number.isFinite(item) && idx < n) { this.v[idx] = item; count++; }
+      idx++;
+    }
+    this.size = count;
+  }
+  get(i: number): number | undefined { const x = this.v[i]; return x === x && i >= 0 ? x : undefined; }
+  has(i: number): boolean { return this.get(i) !== undefined; }
+  *keys(): Iterable<number> { for (let i = 0; i < this.v.length; i++) if (this.v[i] === this.v[i]) yield i; }
+}
+
 export interface MemberSeries {
   ticker: string;
-  close: Map<number, number>;
-  open?: Map<number, number>;
-  high?: Map<number, number>;
-  low?: Map<number, number>;
-  vol?: Map<number, number>;
+  close: SeriesLike;
+  open?: SeriesLike;
+  high?: SeriesLike;
+  low?: SeriesLike;
+  vol?: SeriesLike;
   /** Enterprise Value by date index (cap fallback). */
-  ev?: Map<number, number>;
+  ev?: SeriesLike;
   /** FMP market cap by date index. */
-  cap?: Map<number, number>;
+  cap?: SeriesLike;
 }
 
 export interface IndexBar { i: number; open: number; high: number; low: number; close: number; volume: number }
 export interface WeightPoint { i: number; reason: "start" | "rebalance" | "entry"; weights: Record<string, number> }
-export type WeightSource = "fmp" | "ev-implied" | "average" | "static";
+export type WeightSource = "fmp" | "ev-implied" | "average" | "static" | "computed";
 
 const STALE_SESSIONS = 10;
 const CAP_SCHEMES = new Set(["market_cap", "fmp_cap_daily", "yahoo_cap"]);
 
 /** Last value at or before i within `maxBack` indices. */
-function asOf(m: Map<number, number> | undefined, i: number, maxBack = 10): number | undefined {
+function asOf(m: SeriesLike | undefined, i: number, maxBack = 10): number | undefined {
   if (!m) return undefined;
   for (let j = i; j >= Math.max(0, i - maxBack); j--) {
     const v = m.get(j);
@@ -64,7 +93,7 @@ function asOf(m: Map<number, number> | undefined, i: number, maxBack = 10): numb
   return undefined;
 }
 
-function sortedKeys(m: Map<number, number>): number[] {
+function sortedKeys(m: SeriesLike): number[] {
   return [...m.keys()].sort((a, b) => a - b);
 }
 
@@ -148,7 +177,11 @@ export function computeBasketIndex(spec: BasketSpec, members: MemberSeries[], da
     const missing: number[] = [];
     for (const k of ks) {
       const w = rawWeight(k, i);
-      if (w !== undefined && Number.isFinite(w) && w > 0) raw.set(k, w);
+      if (w !== undefined && Number.isFinite(w) && w > 0) {
+        raw.set(k, w);
+        // cap schemes record fmp / ev-implied inside capAt
+        if (!CAP_SCHEMES.has(weighting) && weighting !== "static") sources[M[k].ticker] = "computed";
+      }
       else if (weighting === "static") raw.set(k, 0);
       else missing.push(k);
     }

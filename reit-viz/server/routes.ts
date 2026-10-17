@@ -24,7 +24,7 @@ import { engleGranger } from "./cointegration";
 import { parseRelMultOpts, parseMaStateOpts, relMultipleZ, maSlopeState } from "./pairsScreenExtras";
 import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
 import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
-import { computeBasketIndex, type BasketSpec, type MemberSeries } from "./basketIndex";
+import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } from "./basketIndex";
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { periodStartDate } from "@shared/periodStart";
@@ -6623,37 +6623,50 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   }));
 
-  // ── POST /api/basket/ohlc — equal-weighted basket OHLCV ──
-  // Body: { basket: { tickers: string[], weights?: number[] }, dateRange? }
-  // Returns array of { date, open, high, low, close, volume } where each bar is
-  // a weighted index (rebased to 100 at the first common date) of constituents.
   // Basket members' decoded series (+ FMP caps for cap-weighted schemes).
+  // Decoded price/EV series are cached per ticker (compact DenseSeries, keyed
+  // by the file's mtime + date-axis length): re-reading and parsing ~5 MB of
+  // JSON per member on every request made a 74-name basket take 8-18 s and
+  // blocked the event loop for all of it. A cache miss yields between files.
   const CAP_WEIGHTINGS = new Set(["market_cap", "fmp_cap_daily", "yahoo_cap"]);
+  const memberCache = new Map<string, { sig: string; m: Omit<MemberSeries, "cap"> }>();
   async function loadBasketMembers(spec: BasketSpec): Promise<MemberSeries[]> {
     const dates = getDates();
+    const n = dates.length;
     const tickers = [...new Set((spec.tickers || []).map((t) => String(t).toUpperCase()))];
     const caps = CAP_WEIGHTINGS.has(String(spec.weighting)) ? await getMarketCaps(tickers) : new Map<string, Map<string, number>>();
     const dateIdx = caps.size ? new Map(dates.map((d, i) => [d, i])) : null;
     const members: MemberSeries[] = [];
     for (const tk of tickers) {
-      const raw = readTickerRaw(tk);
-      if (!raw || !raw.close) continue;
+      const fp = path.join(DATA_DIR, "tickers", `${tk}.json`);
+      let sig: string;
+      try { sig = `${fs.statSync(fp).mtimeMs}:${n}`; } catch { memberCache.delete(tk); continue; }
+      let hit = memberCache.get(tk);
+      if (!hit || hit.sig !== sig) {
+        await yieldToLoop();
+        const raw = readTickerRaw(tk);
+        if (!raw || !raw.close) { memberCache.delete(tk); continue; }
+        hit = {
+          sig,
+          m: {
+            ticker: tk,
+            close: new DenseSeries(raw.close, n),
+            open: new DenseSeries(raw.open, n),
+            high: new DenseSeries(raw.high, n),
+            low: new DenseSeries(raw.low, n),
+            vol: new DenseSeries(raw.volume || raw.Volume || raw["Volume (shares)"], n),
+            ev: raw["Enterprise Value"] ? new DenseSeries(raw["Enterprise Value"], n) : undefined,
+          },
+        };
+        memberCache.set(tk, hit);
+      }
       let cap: Map<number, number> | undefined;
       const byDate = caps.get(tk);
       if (byDate && dateIdx) {
         cap = new Map();
         for (const [d, v] of byDate) { const i = dateIdx.get(d); if (i !== undefined) cap.set(i, v); }
       }
-      members.push({
-        ticker: tk,
-        close: decodeMetricToMap(raw.close),
-        open: decodeMetricToMap(raw.open || []),
-        high: decodeMetricToMap(raw.high || []),
-        low: decodeMetricToMap(raw.low || []),
-        vol: decodeMetricToMap(raw.volume || raw.Volume || raw["Volume (shares)"] || []),
-        ev: raw["Enterprise Value"] ? decodeMetricToMap(raw["Enterprise Value"]) : undefined,
-        cap,
-      });
+      members.push({ ...hit.m, cap });
     }
     return members;
   }
