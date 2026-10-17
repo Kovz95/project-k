@@ -1912,7 +1912,7 @@ export default function Sidebar({
                       variant="ghost"
                       className="h-6 text-[10px] px-1.5"
                       onClick={() => setInspectBasketId(b.id)}
-                      title="Inspect basket metric math"
+                      title="Inspect this basket: metric math and weights breakdown"
                     >
                       Inspect
                     </Button>
