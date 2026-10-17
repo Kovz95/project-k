@@ -1,9 +1,11 @@
 // Reconstructed from recovered-bundle/index-CsG73Aq_.js (fn ike, ~L50236) on 2026-06-17
 //
-// Basket "metric inspector" Dialog. For a chosen metric and optional as-of date it
-// fetches each constituent's metric value + the basket weights, computes per-ticker
-// value / weight / contribution, and renders the explanatory table + aggregate formula
-// (plain sum / cap-weighted harmonic mean / cap-weighted arithmetic mean).
+// Basket "metric inspector" Dialog, two tabs sharing one as-of date:
+//  - Metric: for a chosen metric it fetches each constituent's value + the basket
+//    weights, computes per-ticker value / weight / contribution, and renders the
+//    explanatory table + aggregate formula (plain sum / cap-weighted harmonic
+//    mean / cap-weighted arithmetic mean).
+//  - Weights: the price index's weights breakdown (BasketWeightsPanel).
 
 import { useState, useEffect, useMemo } from "react";
 import { Loader2 } from "lucide-react";
@@ -32,6 +34,7 @@ import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories"
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import BasketWeightsPanel from "@/components/BasketWeightsPanel";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -206,6 +209,13 @@ export function BasketMetricInspector({
   onClose,
 }: BasketMetricInspectorProps) {
   const [metric, setMetric] = useState("P/FFO FY2");
+  const [view, setView] = useState<"metric" | "weights">(() => {
+    try { return localStorage.getItem("reit-viz:basket-inspector:view") === "weights" ? "weights" : "metric"; } catch { return "metric"; }
+  });
+  const pickView = (v: "metric" | "weights") => {
+    setView(v);
+    try { localStorage.setItem("reit-viz:basket-inspector:view", v); } catch { /* private mode */ }
+  };
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<ConstituentRow[]>([]);
@@ -497,12 +507,30 @@ export function BasketMetricInspector({
           <DialogTitle className="text-sm flex items-center gap-2">
             <span className="font-mono text-amber-400">{basket.name}</span>
             <span className="text-muted-foreground text-xs font-normal">
-              — metric inspector
+              — basket inspector
             </span>
           </DialogTitle>
         </DialogHeader>
 
+        <div className="flex items-center gap-1 mb-2" role="tablist">
+          {(["metric", "weights"] as const).map((v) => (
+            <button
+              key={v}
+              role="tab"
+              aria-selected={view === v}
+              onClick={() => pickView(v)}
+              className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors ${
+                view === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted"
+              }`}
+              data-testid={`basket-inspector-tab-${v}`}
+            >
+              {v === "metric" ? "Metric math" : "Weights"}
+            </button>
+          ))}
+        </div>
+
         <div className="flex flex-wrap items-center gap-2 mb-3">
+          {view === "metric" && (<>
           <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
             Metric
           </span>
@@ -532,7 +560,8 @@ export function BasketMetricInspector({
               ))}
             </SelectContent>
           </Select>
-          <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground ml-2">
+          </>)}
+          <span className={`text-[10px] font-mono uppercase tracking-wider text-muted-foreground ${view === "metric" ? "ml-2" : ""}`}>
             As of
           </span>
           <DateInput
@@ -569,6 +598,11 @@ export function BasketMetricInspector({
           </div>
         </div>
 
+        {view === "weights" && (
+          <BasketWeightsPanel basket={basket} asOf={asOfInput && asOfInput.trim().length === 10 ? asOfInput.trim() : undefined} />
+        )}
+
+        {view === "metric" && (<>
         <div className="text-[11px] bg-muted/40 border border-border rounded p-2 mb-3 leading-relaxed">
           <span className="font-mono uppercase tracking-wider text-[9px] text-muted-foreground">
             Aggregation
@@ -749,12 +783,10 @@ export function BasketMetricInspector({
             )}
 
             <div className="mt-2 text-[10px] font-mono text-muted-foreground leading-relaxed">
-              Snapshot logic: weights and per-constituent values are resolved to the
-              latest entry ≤ the chosen as-of date. For{" "}
-              <span className="font-mono">fmp_cap_daily</span>{" "}
-              this reads the historical MC snapshot at that date; for static schemes
-              (cap, yahoo_cap, price, custom, equal) the weighting is identical to what
-              the basket would use if rebalanced on that date. The aggregation formula
+              Snapshot logic: per-constituent values are resolved to the latest entry
+              ≤ the chosen as-of date, and weights are the ones the basket set at its
+              last reset on or before that date (see the Weights tab for what each
+              weight was set from and how it has drifted). The aggregation formula
               matches the rest of the app exactly.
             </div>
           </>
@@ -771,6 +803,7 @@ export function BasketMetricInspector({
             Basket has no constituents.
           </div>
         )}
+        </>)}
       </DialogContent>
     </Dialog>
   );

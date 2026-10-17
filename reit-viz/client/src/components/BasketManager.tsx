@@ -282,7 +282,7 @@ function BasketCard({
           type="button"
           onClick={() => onInspect(basket.id)}
           className="flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded border border-amber-500/50 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 flex-shrink-0"
-          title="Inspect the metric math for this basket"
+          title="Inspect this basket: metric math and weights breakdown"
           data-testid={`basket-inspect-${basket.id}`}
         >
           <Sigma className="w-3 h-3" />
@@ -603,7 +603,7 @@ function AutoBasketCard({
           type="button"
           onClick={() => onInspect(basket.id)}
           className="flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded border border-amber-500/50 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 flex-shrink-0"
-          title="Inspect the metric math for this basket"
+          title="Inspect this basket: metric math and weights breakdown"
           data-testid={`basket-inspect-${basket.id}`}
         >
           <Sigma className="w-3 h-3" />

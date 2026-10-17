@@ -35,6 +35,17 @@ export interface BasketWeightSchedule {
   latest: { date: string; weights: Record<string, number> } | null;
   /** Holdings set at the last start/entry/rebalance on or before `asOf`. */
   asOf: { date: string; weights: Record<string, number> } | null;
+  /** The reset that set the weights in force on `asOf` (or today), with what
+   *  each weight was set from: the scheme's raw value (market cap $, close,
+   *  1/σ, custom raw, 1 for equal) and where it came from. */
+  point: {
+    date: string;
+    reason: string;
+    weights: Record<string, number>;
+    basis: Record<string, { raw: number; source: string }>;
+  } | null;
+  /** Drifted holdings on `asOf` (or today) — the index's actual mix. */
+  holdings: { date: string; weights: Record<string, number> } | null;
   /** Holdings after each start / entry / rebalance, ascending by date. */
   schedule: { date: string; reason: string; weights: Record<string, number> }[];
 }

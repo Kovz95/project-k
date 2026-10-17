@@ -77,7 +77,14 @@ export interface MemberSeries {
 }
 
 export interface IndexBar { i: number; open: number; high: number; low: number; close: number; volume: number }
-export interface WeightPoint { i: number; reason: "start" | "rebalance" | "entry"; weights: Record<string, number> }
+export interface WeightPoint {
+  i: number;
+  reason: "start" | "rebalance" | "entry";
+  weights: Record<string, number>;
+  /** What each weight was set from at this point: the scheme's raw value
+   *  (market cap $, close, 1/σ, custom raw, 1 for equal) and its source. */
+  basis?: Record<string, { raw: number; source: WeightSource }>;
+}
 export type WeightSource = "fmp" | "ev-implied" | "average" | "static" | "computed";
 
 const STALE_SESSIONS = 10;
@@ -97,7 +104,13 @@ function sortedKeys(m: SeriesLike): number[] {
   return [...m.keys()].sort((a, b) => a - b);
 }
 
-export function computeBasketIndex(spec: BasketSpec, members: MemberSeries[], dates: string[]) {
+export function computeBasketIndex(
+  spec: BasketSpec,
+  members: MemberSeries[],
+  dates: string[],
+  /** asOfIndex: also return the drifted holdings at the last bar ≤ this index. */
+  opts?: { asOfIndex?: number },
+) {
   const n = dates.length;
   // A named scheme wins (older clients also send their precomputed snapshot
   // `weights`); bare `weights` = legacy static weights; neither = equal.
@@ -118,7 +131,7 @@ export function computeBasketIndex(spec: BasketSpec, members: MemberSeries[], da
 
   // EV → cap scale per member: cap/EV at the earliest date both exist, so an
   // EV-only stretch is expressed in market-cap units (not debt-inflated).
-  const evScale = M.map((m) => {
+  const ownScale = M.map((m) => {
     if (!m.cap || !m.ev) return NaN;
     for (const i of sortedKeys(m.cap)) {
       const ev = asOf(m.ev, i, 5);
@@ -126,6 +139,13 @@ export function computeBasketIndex(spec: BasketSpec, members: MemberSeries[], da
     }
     return NaN;
   });
+  // A member with no FMP history of its own borrows the basket's median
+  // cap/EV ratio — workbook EV is in $ millions while FMP caps are in $, so an
+  // unscaled EV would weigh ~0 next to capped peers. With no caps anywhere,
+  // EV is still taken as $ millions so the basis reads in dollars.
+  const finiteScales = ownScale.filter(Number.isFinite).sort((a, b) => a - b);
+  const medianScale = finiteScales.length ? finiteScales[Math.floor(finiteScales.length / 2)] : 1e6;
+  const evScale = ownScale.map((s) => (Number.isFinite(s) ? s : medianScale));
   const latestCap = M.map((m) => (m.cap && m.cap.size ? m.cap.get(sortedKeys(m.cap).pop()!) : undefined));
   const sources: Record<string, WeightSource> = {};
 
@@ -140,7 +160,7 @@ export function computeBasketIndex(spec: BasketSpec, members: MemberSeries[], da
     const ev = asOf(m.ev, i, 63);
     if (ev && ev > 0) {
       sources[m.ticker] = "ev-implied";
-      return Number.isFinite(evScale[k]) ? ev * evScale[k] : ev;
+      return ev * evScale[k];
     }
     return undefined;
   };
@@ -171,6 +191,7 @@ export function computeBasketIndex(spec: BasketSpec, members: MemberSeries[], da
     }
   };
 
+  let lastBasis: WeightPoint["basis"] = undefined;
   /** Normalized target weights over `ks` as of i (missing → average of the rest). */
   const targetWeights = (ks: number[], i: number): Map<number, number> => {
     const raw = new Map<number, number>();
@@ -191,7 +212,11 @@ export function computeBasketIndex(spec: BasketSpec, members: MemberSeries[], da
     let tot = [...raw.values()].reduce((s, v) => s + v, 0);
     if (!(tot > 0)) { for (const k of ks) raw.set(k, 1); tot = ks.length; }
     const out = new Map<number, number>();
-    for (const k of ks) out.set(k, raw.get(k)! / tot);
+    lastBasis = {};
+    for (const k of ks) {
+      out.set(k, raw.get(k)! / tot);
+      lastBasis[M[k].ticker] = { raw: raw.get(k)!, source: sources[M[k].ticker] ?? (weighting === "equal" ? "computed" : "static") };
+    }
     return out;
   };
 
@@ -212,7 +237,17 @@ export function computeBasketIndex(spec: BasketSpec, members: MemberSeries[], da
     const tot = [...value.values()].reduce((s, v) => s + v, 0) || 1;
     const w: Record<string, number> = {};
     for (const [k, v] of value) w[M[k].ticker] = v / tot;
-    schedule.push({ i, reason, weights: w });
+    schedule.push({ i, reason, weights: w, basis: lastBasis });
+  };
+  const asOfIndex = opts?.asOfIndex;
+  let asOfHoldings: { i: number; weights: Record<string, number> } | null = null;
+  const snapshot = (i: number) => {
+    if (asOfIndex === undefined || i > asOfIndex) return;
+    const tot = [...value.values()].reduce((s, v) => s + v, 0);
+    if (!(tot > 0)) return;
+    const w: Record<string, number> = {};
+    for (const [k, v] of value) w[M[k].ticker] = v / tot;
+    asOfHoldings = { i, weights: w };
   };
   let level = NaN;
   let prevI = -1;
@@ -230,6 +265,7 @@ export function computeBasketIndex(spec: BasketSpec, members: MemberSeries[], da
       for (const [k, w] of targetWeights(ks, i)) value.set(k, level * w);
       record(i, "start");
       bars.push({ i, open: 100, high: 100, low: 100, close: 100, volume: ks.reduce((s, k) => s + (M[k].vol?.get(i) ?? 0) * (value.get(k)! / 100), 0) });
+      snapshot(i);
       prevI = i;
       continue;
     }
@@ -278,11 +314,12 @@ export function computeBasketIndex(spec: BasketSpec, members: MemberSeries[], da
       record(i, "entry");
     }
     bars.push({ i, open, high, low, close, volume: vol });
+    snapshot(i);
     prevI = i;
   }
   // Today's holdings (drifted since the last rebalance) as value shares.
   const totNow = [...value.values()].reduce((s, v) => s + v, 0);
   const latest: Record<string, number> | null = totNow > 0 ? {} : null;
   if (latest) for (const [k, v] of value) latest[M[k].ticker] = v / totNow;
-  return { bars, schedule, latest, sources, rebalance, weighting };
+  return { bars, schedule, latest, asOfHoldings: asOfHoldings as { i: number; weights: Record<string, number> } | null, sources, rebalance, weighting };
 }

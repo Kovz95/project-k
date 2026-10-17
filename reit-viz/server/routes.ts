@@ -6707,17 +6707,27 @@ export async function registerRoutes(server: Server, app: Express) {
   });
 
   // ── POST /api/basket/weights — the index's weight schedule ──
-  // Body: { basket, asOf? } → { weighting, rebalance, sources, latest: {date,
-  // weights}, asOf?: {date, weights}, schedule: [{date, reason, weights}] }.
-  // Weights are the index's ACTUAL holdings after each start / entry /
-  // rebalance (target weights as of that date); "latest" is today's drifted mix.
+  // Body: { basket, asOf? } → { weighting, rebalance, sources,
+  //   latest: {date, weights}            today's (drifted) holdings,
+  //   asOf: {date, weights} | null       last start/entry/rebalance ≤ asOf,
+  //   point: {date, reason, weights, basis}  last reset ≤ asOf (or overall),
+  //     basis = what each weight was set from (raw cap/price/1/σ + source),
+  //   holdings: {date, weights}          drifted holdings on asOf (or latest),
+  //   schedule: [{date, reason, weights}] }.
   app.post("/api/basket/weights", async (req, res) => {
     try {
       const spec = basketSpecOf(req.body);
       const dates = getDates();
       const members = spec.tickers.length ? await loadBasketMembers(spec) : [];
-      if (!members.length) return res.json({ schedule: [], latest: null, sources: {} });
-      const out = computeBasketIndex(spec, members, dates);
+      if (!members.length) return res.json({ schedule: [], latest: null, asOf: null, point: null, holdings: null, sources: {} });
+      const asOfStr = typeof (req.body as any)?.asOf === "string" ? (req.body as any).asOf : null;
+      let asOfIndex: number | undefined;
+      if (asOfStr) {
+        let lo = 0, hi = dates.length - 1, found = -1;
+        while (lo <= hi) { const mid = (lo + hi) >> 1; if (dates[mid] <= asOfStr) { found = mid; lo = mid + 1; } else hi = mid - 1; }
+        if (found >= 0) asOfIndex = found;
+      }
+      const out = computeBasketIndex(spec, members, dates, asOfIndex !== undefined ? { asOfIndex } : undefined);
       // Daily-rebalanced schemes would ship a weight set per session (MBs);
       // keep month starts + start/entry points — plenty for fundamentals.
       const pts = out.rebalance === "daily"
@@ -6727,12 +6737,17 @@ export async function registerRoutes(server: Server, app: Express) {
       // Drifted holdings at the last bar (value shares) = latest weights.
       const lastBar = out.bars[out.bars.length - 1];
       const latest = out.latest ? { date: dates[lastBar.i], weights: out.latest } : null;
-      const asOfStr = typeof (req.body as any)?.asOf === "string" ? (req.body as any).asOf : null;
       let asOf: { date: string; weights: Record<string, number> } | null = null;
       if (asOfStr) {
         for (let k = schedule.length - 1; k >= 0; k--) if (schedule[k].date <= asOfStr) { asOf = schedule[k]; break; }
       }
-      res.json({ weighting: out.weighting, rebalance: out.rebalance, sources: out.sources, latest, asOf, schedule });
+      // The reset that set today's (or asOf's) weights — from the FULL schedule.
+      const limit = asOfIndex ?? Infinity;
+      let pointRaw = null as (typeof out.schedule)[number] | null;
+      for (let k = out.schedule.length - 1; k >= 0; k--) if (out.schedule[k].i <= limit) { pointRaw = out.schedule[k]; break; }
+      const point = pointRaw ? { date: dates[pointRaw.i], reason: pointRaw.reason, weights: pointRaw.weights, basis: pointRaw.basis ?? {} } : null;
+      const holdings = out.asOfHoldings ? { date: dates[out.asOfHoldings.i], weights: out.asOfHoldings.weights } : latest;
+      res.json({ weighting: out.weighting, rebalance: out.rebalance, sources: out.sources, latest, asOf, point, holdings, schedule });
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "basket/weights failed" });
     }
