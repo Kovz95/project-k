@@ -88,6 +88,8 @@ export default function DateInput({
             mode="single"
             selected={selected}
             defaultMonth={selected ?? maxDate}
+            fromDate={minDate}
+            toDate={maxDate}
             disabled={disabledDays}
             onSelect={(d) => {
               if (d) {

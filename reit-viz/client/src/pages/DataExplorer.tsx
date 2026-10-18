@@ -14,6 +14,7 @@ import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelec
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import DateInput from "@/components/DateInput";
 import {
   ChevronsUpDown,
   Search,
@@ -1657,21 +1658,17 @@ export default function DataExplorer() {
             </button>
           ))}
         </div>
-        <Input
-          type="date"
+        <DateInput
           value={rangeFrom}
-          onChange={(e) => setCustomRange(e.target.value, rangeTo)}
+          onChange={(v) => setCustomRange(v, rangeTo)}
           className="h-6 w-[124px] text-[10px] px-1.5"
-          title="From date (inclusive)"
           data-testid="dx-date-from"
         />
         <span className="text-muted-foreground">to</span>
-        <Input
-          type="date"
+        <DateInput
           value={rangeTo}
-          onChange={(e) => setCustomRange(rangeFrom, e.target.value)}
+          onChange={(v) => setCustomRange(rangeFrom, v)}
           className="h-6 w-[124px] text-[10px] px-1.5"
-          title="To date (inclusive)"
           data-testid="dx-date-to"
         />
 
