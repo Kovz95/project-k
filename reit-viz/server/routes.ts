@@ -394,10 +394,15 @@ export async function registerRoutes(server: Server, app: Express) {
       }
       const rawData = readJSON(filePath);
       const dates = getDates();
-      
+      // ?m=<metric>&m=… → only those metrics (a basket leg needs 1–3 of ~140;
+      // the full record is ~5 MB decoded). Absent metrics are simply omitted.
+      const mq = req.query.m;
+      const want = mq == null ? null : new Set((Array.isArray(mq) ? mq : [mq]).map(String));
+
       // Decode run-length nulls and return full arrays
       const decoded: Record<string, (number | null)[]> = {};
       for (const [metric, encoded] of Object.entries(rawData)) {
+        if (want && !want.has(metric)) continue;
         const arr: (number | null)[] = [];
         for (const item of encoded as (number | string)[]) {
           if (typeof item === "string" && item.startsWith("~")) {

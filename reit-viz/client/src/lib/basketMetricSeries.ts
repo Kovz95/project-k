@@ -54,14 +54,16 @@ export function basketOhlcField(res: BasketOhlcResult, metric: string): TimeValu
 /** Weighted-average fundamental series for a basket (non-price metrics). */
 export async function basketWeightedMetricSeries(basket: Basket, metric: string): Promise<TimeValue[]> {
   if (!basket?.tickers?.length) return [];
+  // Weight schedule in parallel with the legs (slim: only this metric's series).
+  const schedP = fetchBasketWeights({ ...basket });
   const legs = await Promise.all(
-    basket.tickers.map((t) => getMetricSeries(t, metric).catch(() => [] as TimeValue[]))
+    basket.tickers.map((t) => getMetricSeries(t, metric, { slim: true }).catch(() => [] as TimeValue[]))
   );
   const withData = legs.filter((l) => l.length > 0).length;
   if (withData === 0) return [];
   // Weights per date: the index's holdings from the last schedule point on or
   // before that date (ascending walk), else one static set for every date.
-  const sched = await fetchBasketWeights({ ...basket });
+  const sched = await schedP;
   const points = sched?.schedule?.length ? sched.schedule : null;
   let staticW: Record<string, number> = {};
   if (!points) {
@@ -70,7 +72,7 @@ export async function basketWeightedMetricSeries(basket: Basket, metric: string)
       const closesByTicker: Record<string, TimeValue[]> = {};
       if (needCloses) {
         const closes = await Promise.all(
-          basket.tickers.map((t) => getMetricSeries(t, "close").catch(() => [] as TimeValue[]))
+          basket.tickers.map((t) => getMetricSeries(t, "close", { slim: true }).catch(() => [] as TimeValue[]))
         );
         basket.tickers.forEach((t, i) => { closesByTicker[t] = closes[i]; });
       }

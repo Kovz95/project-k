@@ -246,6 +246,7 @@ export function injectTickerData(symbol: string, data: RawTickerData) {
 export function clearTickerDataCache() {
   tickerDataCache.clear();
   compactCache.clear();
+  slimCache.clear();
   pinnedTickerData.clear();
   void import("@/lib/priceCacheIDB").then(({ idbClearPriceCache }) => idbClearPriceCache()).catch(() => {});
   // The parallel tickerData loader keeps its own in-memory records (dynamic
@@ -259,6 +260,7 @@ export function clearAllCaches() {
   eventsCache = null;
   tickerDataCache.clear();
   compactCache.clear();
+  slimCache.clear();
   pinnedTickerData.clear();
   void import("@/lib/priceCacheIDB").then(({ idbClearPriceCache }) => idbClearPriceCache()).catch(() => {});
   void import("@/lib/tickerData").then(({ clearRawTickerCache }) => clearRawTickerCache()).catch(() => {});
@@ -901,6 +903,56 @@ async function getTickerRawBase(key: string): Promise<RawTickerData> {
   return fetchPromise;
 }
 
+// ---- Slim records (a few metrics of a ticker) ----
+// Basket legs need 1–3 metrics from each of ~10 members; the full record is
+// ~5 MB decoded per ticker and goes through the 6-slot queue above, so a
+// basket fundamental took two waves of multi-second downloads. A slim record
+// is GET /api/ticker/<sym>?m=…, decoded exactly like the full one. A cached or
+// in-flight full record is always preferred; any slim failure (older server,
+// 404 → static / Yahoo fallback) goes through getTickerRaw.
+const slimCache = new Map<string, Promise<RawTickerData>>();
+const SLIM_CACHE_CAP = 400;
+
+async function getTickerRawSlim(symbol: string, metrics: string[]): Promise<RawTickerData> {
+  const key = symbol.toUpperCase();
+  if (tickerDataCache.has(key) || compactCache.has(key) || inFlightTickerFetches.has(key)) return getTickerRaw(symbol);
+  const ms = [...new Set(metrics)].sort();
+  const ck = key + "|" + ms.join("|");
+  const hit = slimCache.get(ck);
+  if (hit) return hit;
+  const p = (async (): Promise<RawTickerData> => {
+    try {
+      const { API_BASE } = await import("@/lib/queryClient");
+      const qs = ms.map((m) => "m=" + encodeURIComponent(m)).join("&");
+      const res = await fetch(`${API_BASE}/api/ticker/${encodeURIComponent(key)}?${qs}`);
+      if (res.ok) {
+        const text = await res.text();
+        const j = /^\s*</.test(text) ? null : JSON.parse(text);
+        // An older server ignores ?m and sends everything — still correct.
+        if (j && Array.isArray(j.dates) && j.metrics && typeof j.metrics === "object") return lazyRaw(flatToCompact(j.metrics));
+      }
+    } catch { /* fall through to the full record */ }
+    slimCache.delete(ck);
+    return getTickerRaw(symbol);
+  })();
+  slimCache.set(ck, p);
+  if (slimCache.size > SLIM_CACHE_CAP) slimCache.delete(slimCache.keys().next().value!);
+  return p;
+}
+
+/** Stored series getMetricSeries reads for `metric` (the metric, its derived
+ *  sources, and close + estimate for the stale-multiple extension). */
+function metricSeriesInputs(metric: string): string[] {
+  const out = new Set<string>([metric, "close"]);
+  for (const s of derivedSources(metric) ?? []) {
+    out.add(s);
+    for (const s2 of derivedSeriesSources(s) ?? []) out.add(s2);
+  }
+  const pm = parseMultipleMetric(metric);
+  if (pm) out.add(pm.estimateMetric);
+  return [...out];
+}
+
 // ---- Decoding helpers ----
 
 /** Convert [dateIndex, value][] pairs into an index→value Map */
@@ -966,15 +1018,17 @@ export async function getOhlcData(symbol: string): Promise<OhlcPoint[]> {
   return ohlc;
 }
 
-/** Get time series for a specific metric of a ticker */
-export async function getMetricSeries(symbol: string, metric: string): Promise<TimeValue[]> {
+/** Get time series for a specific metric of a ticker. `slim`: fetch only the
+ *  series this metric reads instead of the full record (unless it's cached) —
+ *  for many-ticker reads like basket legs. Same output either way. */
+export async function getMetricSeries(symbol: string, metric: string, opts?: { slim?: boolean }): Promise<TimeValue[]> {
   metric = canonicalMetric(metric);
   // Default pseudo-metrics: resolve per ticker via the Universe-tab rules.
   if (isDefaultMetricName(metric)) {
     const metas = await getTickers();
-    return getMetricSeries(symbol, resolveDefaultMetricFor(metric, metas.find((t) => t.ticker === symbol)));
+    return getMetricSeries(symbol, resolveDefaultMetricFor(metric, metas.find((t) => t.ticker === symbol)), opts);
   }
-  const rawData = await getTickerRaw(symbol);
+  const rawData = opts?.slim ? await getTickerRawSlim(symbol, metricSeriesInputs(metric)) : await getTickerRaw(symbol);
   const dates = await getDates();
 
   // FY1 multiple not stored for this ticker → price ÷ fundamental.
