@@ -5,7 +5,7 @@
 //
 // Value protocol matches the native input: "" (unset) or "YYYY-MM-DD".
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CalendarDays } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -49,6 +49,8 @@ export default function DateInput({
   "data-testid": testId,
 }: DateInputProps) {
   const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const fromInput = useRef(false);
   const selected = toDate(value);
   const minDate = min ? toDate(min) : undefined;
   const maxDate = max ? toDate(max) : undefined;
@@ -59,12 +61,19 @@ export default function DateInput({
       ]
     : undefined;
   return (
-    <div className={`flex items-center gap-0.5 ${wrapperClassName}`}>
+    <div ref={wrapRef} className={`flex items-center gap-0.5 ${wrapperClassName}`}>
       <Input
         type="date"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className={className}
+        // Clicking the box opens the calendar too; focus stays in the input so
+        // typing still works (the calendar follows the typed value).
+        onClick={() => {
+          if (disabled) return;
+          fromInput.current = true;
+          setOpen(true);
+        }}
+        className={`${className} [&::-webkit-calendar-picker-indicator]:hidden`}
         min={min}
         max={max}
         disabled={disabled}
@@ -83,8 +92,19 @@ export default function DateInput({
             <CalendarDays className="w-3.5 h-3.5" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent className="w-auto p-0" align="start">
+        <PopoverContent
+          className="w-auto p-0"
+          align="end"
+          onOpenAutoFocus={(e) => {
+            if (fromInput.current) e.preventDefault();
+            fromInput.current = false;
+          }}
+          onInteractOutside={(e) => {
+            if (wrapRef.current?.contains(e.target as Node)) e.preventDefault();
+          }}
+        >
           <Calendar
+            key={value}
             mode="single"
             selected={selected}
             defaultMonth={selected ?? maxDate}
