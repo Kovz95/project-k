@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import type { TickerMeta } from "@shared/schema";
 import type { PlottedSeries, ChartConfig, PaneInfo } from "@/pages/Dashboard";
+import { getMetricSeriesResolved } from "@/pages/Dashboard";
 import { indicatorPeriods, PANE_OVERLAY_TYPES, overlayPaneLabel, type ActiveIndicators } from "@/components/ChartPane";
 import { ALL_REGISTRY_INDICATORS } from "@/lib/indicatorRegistry";
 import { type BadgeDel } from "@/lib/indicatorInstances";
@@ -44,7 +45,6 @@ import { useBaskets } from "@/lib/useBaskets";
 import { isAutoBasketId, groupAutoBaskets, AUTO_BASKET_GROUP_LABELS } from "@/lib/autoBaskets";
 import { DEFAULT_PSEUDO_METRIC_NAMES, referencedMetricsFor } from "@/lib/defaultEarningsMetric";
 import { extractBasketId } from "@/lib/basketUtils";
-import { getBasketMetricSeries } from "@/lib/basketMetricSeries";
 import {
   ChevronDown,
   ChevronUp,
@@ -225,11 +225,14 @@ export default function Sidebar({
 
   // ── Saved baskets + metric inspector (basket-math-metric / basket-math-asof) ──
   const { baskets, getBasket } = useBaskets();
-  // BASKET:<id> → basket name for series labels (raw token otherwise).
-  const tickerDisplayName = (tk: string): string => {
+  // BASKET:<id> → basket name for series labels (raw token otherwise);
+  // "A/B" pairs resolve each leg (basket ids never contain "/").
+  const legDisplayName = (tk: string): string => {
     const id = extractBasketId(tk);
     return id ? getBasket(id)?.name ?? tk : tk;
   };
+  const tickerDisplayName = (tk: string): string =>
+    tk.includes("/") ? tk.split("/").map(legDisplayName).join("/") : legDisplayName(tk);
   const [inspectBasketId, setInspectBasketId] = useState<string | null>(null);
   const inspectBasket = useMemo<InspectableBasket | null>(
     () => (baskets.find((b) => b.id === inspectBasketId) as InspectableBasket | undefined) ?? null,
@@ -519,13 +522,10 @@ export default function Sidebar({
   const addMetricForTicker = async (ticker: string, metric: string) => {
     setLoading(true);
     try {
-      // BASKET:<id> tickers aren't workbook tickers — plain getMetricSeries
-      // returns nothing for them ("No data" pane); use the basket pipeline.
-      const basketId = extractBasketId(ticker);
-      const basket = basketId ? getBasket(basketId) : undefined;
-      const data = basketId
-        ? (basket ? await getBasketMetricSeries(basket, metric) : [])
-        : await getMetricSeries(ticker, metric);
+      // BASKET:<id> and "A/B" tickers aren't workbook tickers — plain
+      // getMetricSeries returns nothing for them ("No data" pane); use the
+      // same resolver the panes plot with (basket average, pair ratio/spread).
+      const data = await getMetricSeriesResolved(ticker, metric, getBasket);
 
       const colorIdx = plottedSeries.length;
       const series: PlottedSeries = {

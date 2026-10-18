@@ -1,7 +1,7 @@
 import { useClassTaxonomy } from "@/lib/classLevels";
 import { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { pairAnchor } from "@/lib/pairSymbol";
-import { getTickerEvents, getMacroEventDates, MACRO_EVENT_TYPES, getMetricSeries } from "@/lib/dataService";
+import { getTickerEvents, getMacroEventDates, MACRO_EVENT_TYPES } from "@/lib/dataService";
 import { getChartSignals, onChartSignals, clearChartSignals } from "@/lib/chartBridge";
 import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
 import {
@@ -18,10 +18,8 @@ import {
 } from "@/lib/chartFrequency";
 import type { EventType } from "@/lib/dataService";
 import type { PlottedSeries, ChartConfig, PaneInfo } from "@/pages/Dashboard";
-import { parsePairTicker } from "@/pages/Dashboard";
+import { parsePairTicker, getMetricSeriesResolved } from "@/pages/Dashboard";
 import { useBaskets } from "@/lib/useBaskets";
-import { getBasketMetricSeries } from "@/lib/basketMetricSeries";
-import { extractBasketId } from "@/lib/basketUtils";
 import { listedBaskets, isAutoBasketId } from "@/lib/autoBaskets";
 import { resolveRatioLeg, matchBasketsByName } from "@/lib/ratioLegSearch";
 import type { TickerMeta } from "@shared/schema";
@@ -1028,6 +1026,11 @@ export default function ChartArea({
     return out;
   }, [earningsDates]);
 
+  const resolveColorBasket = useCallback(
+    (id: string) => ratioBaskets.find((b) => b.id === id) ?? ratioBaskets.find((b) => b.id.toLowerCase() === id.toLowerCase()),
+    [ratioBaskets],
+  );
+
   // ── Color-by: fetch metric data when colorByMap changes ──
   useEffect(() => {
     const entries = Object.entries(colorByMap);
@@ -1044,17 +1047,16 @@ export default function ChartArea({
         // Determine ticker for this pane
         const pane = panes.find(p => p.id === paneId);
         const paneSeries = plottedSeries.filter(s => s.paneIndex === paneId && s.visible);
-        const ticker = pane?.ticker || paneSeries.find(s => s.metric === "close")?.ticker || activeTicker;
+        // Client-built ratio panes (RELVAL) carry their legs in `pair`; their
+        // pane ticker is only leg A.
+        const ticker = paneSeries.find(s => s.pair)?.pair || pane?.ticker || paneSeries.find(s => s.metric === "close")?.ticker || activeTicker;
         if (!ticker || !metric) continue;
 
         try {
-          // BASKET:<id> panes color by the basket's weighted metric (plain
-          // getMetricSeries knows only workbook tickers → returned nothing).
-          const basketId = extractBasketId(ticker);
-          const basket = basketId ? ratioBaskets.find((b) => b.id === basketId) : undefined;
-          const seriesData = basketId
-            ? (basket ? await getBasketMetricSeries(basket, metric) : [])
-            : await getMetricSeries(ticker, metric);
+          // Same resolver the panes plot with: BASKET:<id> → the basket's
+          // weighted metric; "A/B" → A÷B for multiples/levels, A−B for
+          // growth/yields (pairCombineMode); legs may be baskets.
+          const seriesData = await getMetricSeriesResolved(ticker, metric, resolveColorBasket);
           if (cancelled) return;
           if (seriesData.length === 0) { emptied.push(paneId); continue; }
 
@@ -1101,7 +1103,7 @@ export default function ChartArea({
     })();
 
     return () => { cancelled = true; };
-  }, [colorByMap, activeTicker, panes, plottedSeries, ratioBaskets]);
+  }, [colorByMap, activeTicker, panes, plottedSeries, resolveColorBasket]);
 
   // Clean up colorByDataMap when colorByMap entries are removed
   useEffect(() => {

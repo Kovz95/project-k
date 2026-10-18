@@ -58,6 +58,9 @@ export interface PlottedSeries {
   data: { time: string; value: number }[];
   visible: boolean;
   label: string;
+  /** "A/B" legs behind a client-built ratio series (ticker "RELVAL") — lets
+   *  per-pane features (color-by) resolve the pair instead of leg A. */
+  pair?: string;
 }
 
 export interface ChartConfig {
@@ -411,7 +414,7 @@ function combineAligned(
   return out;
 }
 
-async function getMetricSeriesResolved(
+export async function getMetricSeriesResolved(
   ticker: string,
   metric: string,
   resolve: (id: string) => Basket | undefined,
@@ -1544,6 +1547,7 @@ export default function Dashboard() {
           newSeries.push({
             id: seriesId,
             ticker: "RELVAL",
+            pair: `${tickerA}/${tickerB}`,
             metric: paneDef.metric,
             color: getSeriesColor(newSeries.length),
             paneIndex: paneId,
@@ -1640,6 +1644,7 @@ export default function Dashboard() {
           {
             id: `relval:${metric}:${tickerA}:${tickerB}:${nextSeriesSeq++}`,
             ticker: "RELVAL",
+            pair: `${tickerA}/${tickerB}`,
             // "ratio", not the source metric: a "close" metric would make the
             // OHLC fetcher treat RELVAL as a real price ticker.
             metric: "ratio",
