@@ -13,6 +13,7 @@ import { Worker } from "worker_threads";
 import type { Express } from "express";
 import { sqlite } from "../storage";
 import { onDataWritten } from "../dataWriteLock";
+import { modeDataDir } from "../dataMode";
 import { ALERT_RETENTION_DAYS, DEFAULT_ALERT_COOLDOWN_DAYS, type AlertDefinition, type AlertHit, type AlertInboxHit } from "@shared/alerts";
 import type { JobResult } from "./worker";
 
@@ -180,7 +181,7 @@ async function runJobs(alerts: AlertDefinition[], onResult: (r: JobResult) => vo
 
 function dataDate(): string | null {
   try {
-    const d = JSON.parse(fs.readFileSync(path.join(process.cwd(), "data", "dates.json"), "utf8"));
+    const d = JSON.parse(fs.readFileSync(path.join(modeDataDir(), "dates.json"), "utf8"));
     return Array.isArray(d) ? d[d.length - 1] ?? null : null;
   } catch { return null; }
 }
@@ -292,7 +293,7 @@ export function registerAlertRoutes(app: Express, schedule: boolean): void {
     // …and after a workbook upload (debounced; the extension re-applies first).
     let t: ReturnType<typeof setTimeout> | null = null;
     onDataWritten((label) => {
-      if (label.startsWith("price-extension") || label.startsWith("migration")) return;
+      if (label.startsWith("price-extension") || label.startsWith("migration") || label.startsWith("mode switch")) return;
       if (t) clearTimeout(t);
       t = setTimeout(() => { t = null; Promise.resolve().then(() => runAlerts()).catch((e) => console.error(`[alerts] post-upload run failed: ${e?.message ?? e}`)); }, 5 * 60_000);
     });

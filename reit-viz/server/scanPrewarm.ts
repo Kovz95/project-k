@@ -43,8 +43,11 @@ export function getPrewarmStatus() {
   };
 }
 
+/** Also called on a data-mode switch: each mode remembers its own scans. */
 export function initScanPrewarm(dataDir: string): void {
   file = path.join(dataDir, "audit", "scan-warm.json");
+  entries = new Map();
+  lastWarmSig = "";
   try {
     const raw = JSON.parse(fs.readFileSync(file, "utf8"));
     if (Array.isArray(raw)) for (const e of raw as Entry[]) if (e?.path) entries.set(keyOf(e), e);

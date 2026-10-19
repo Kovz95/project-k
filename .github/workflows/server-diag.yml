@@ -39,8 +39,8 @@ jobs:
             tail -n 40 /var/log/nginx/error.log 2>/dev/null || true
             echo; echo "════ nginx reit-viz site config ════"
             cat /etc/nginx/sites-enabled/reit-viz-https 2>/dev/null || true
-            echo; echo "════ yield-corr (integrated in reit-viz: /api/yc/*, data/yield-corr/data.json) ════"
-            ls -la /opt/reit-viz/data/yield-corr/ 2>/dev/null || echo "(no yield-corr data dir)"
+            echo; echo "════ yield-corr (integrated in reit-viz: /api/yc/*, data/modes/<mode>/yield-corr/data.json) ════"
+            cat /opt/reit-viz/data/active-mode.json 2>/dev/null; ls -la /opt/reit-viz/data/modes/*/yield-corr/ 2>/dev/null || echo "(no yield-corr data dir)"
             curl -s --max-time 8 http://127.0.0.1:3000/api/yc/health || echo "(health endpoint unreachable)"; echo
             grep -i "\[yc\]" /root/.pm2/logs/reit-viz-out.log /root/.pm2/logs/reit-viz-error.log 2>/dev/null | tail -8 || true
 

@@ -96,12 +96,14 @@ function walk(v: any, from: string, to: string | null, path: string, hits: strin
 
 function parse(s: string): any { try { return JSON.parse(s); } catch { return undefined; } }
 
-export function registerTickerRenameRoutes(app: Express, opts: { dataDir: string; currentTickers: () => string[] }) {
-  const dir = path.join(opts.dataDir, "ticker-renames");
+// The rename log and baskets are shared by both data modes; exclusions and
+// classification overrides belong to the active mode (server/dataMode.ts).
+export function registerTickerRenameRoutes(app: Express, opts: { sharedDir: string; modeDir: () => string; currentTickers: () => string[] }) {
+  const dir = path.join(opts.sharedDir, "ticker-renames");
   const logFile = path.join(dir, "renames.json");
-  const basketsFile = path.join(opts.dataDir, "baskets.json");
-  const excludedFile = path.join(opts.dataDir, "excluded-tickers.json");
-  const overridesFile = path.join(opts.dataDir, "classification-overrides.json");
+  const basketsFile = path.join(opts.sharedDir, "baskets.json");
+  const excludedFile = () => path.join(opts.modeDir(), "excluded-tickers.json");
+  const overridesFile = () => path.join(opts.modeDir(), "classification-overrides.json");
   const readLog = (): RenameRecord[] => { try { const j = JSON.parse(fs.readFileSync(logFile, "utf8")); return Array.isArray(j) ? j : []; } catch { return []; } };
   const writeLog = (l: RenameRecord[]) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(logFile, JSON.stringify(l, null, 2)); };
   const readFileJson = (f: string) => { try { return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : undefined; } catch { return undefined; } };
@@ -155,7 +157,7 @@ export function registerTickerRenameRoutes(app: Express, opts: { dataDir: string
       }
     }
 
-    for (const [file, label] of [[excludedFile, "exclusions"], [overridesFile, "classification overrides"]] as const) {
+    for (const [file, label] of [[excludedFile(), "exclusions"], [overridesFile(), "classification overrides"]] as const) {
       const j = readFileJson(file);
       if (j === undefined) continue;
       const paths: string[] = [];
@@ -290,7 +292,7 @@ export function registerTickerRenameRoutes(app: Express, opts: { dataDir: string
     }
     const baskets = readFileJson(basketsFile);
     if (Array.isArray(baskets)) for (const b of baskets) scan(b, `basket "${b?.name ?? b?.id}"`);
-    const excluded = readFileJson(excludedFile);
+    const excluded = readFileJson(excludedFile());
     const excludedSet = new Set<string>(Object.values(excluded ?? {}).flat().map(norm));
     const dangling = [...counts.entries()]
       .map(([ticker, where]) => ({ ticker, excluded: excludedSet.has(ticker), places: [...where] }))

@@ -37,7 +37,7 @@ export function earningsSymbolIndex(dataDir: string): Map<string, string[]> {
   let mtime = 0;
   try { mtime = fs.statSync(tickersPath).mtimeMs; } catch { /* no workbook */ }
   const globalRecs = loadGlobalUniverseRecords();
-  const key = `${mtime}|${globalRecs.length}`;
+  const key = `${tickersPath}|${mtime}|${globalRecs.length}`;
   if (cached && cached.key === key) return cached.index;
 
   // [internal ticker (client key), internal fetch symbol]

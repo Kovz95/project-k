@@ -10,6 +10,7 @@
 // for an hour (same rule as the earnings calendar / intraday callers).
 import fs from "fs";
 import path from "path";
+import { modeDataDir } from "./dataMode";
 
 const CACHE_DIR = path.join(process.cwd(), "data", "market-caps");
 const FMP_URL = "https://financialmodelingprep.com/stable/historical-market-capitalization";
@@ -149,7 +150,7 @@ export function scheduleMarketCapWarm(): void {
   if (!fmpKey()) return;
   const run = async () => {
     try {
-      const file = path.join(process.cwd(), "data", "tickers.json");
+      const file = path.join(modeDataDir(), "tickers.json");
       const tickers = (JSON.parse(fs.readFileSync(file, "utf8")) as any[]).map((t) => String(t.ticker));
       await getMarketCaps(tickers);
     } catch (e: any) {

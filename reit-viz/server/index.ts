@@ -92,6 +92,13 @@ app.use((req, res, next) => {
 });
 
 (async () => {
+  // Data-source modes: create data/modes/<mode>/ and move a pre-modes dataset
+  // into its vendor's folder before any route reads data (server/dataMode.ts).
+  const { ensureModeLayout, modeDataDir, onDataModeChanged } = await import("./dataMode");
+  const layout = ensureModeLayout();
+  const { scheduleDataMigrations, markMigrationsNotApplicable } = await import("./dataMigrations");
+  for (const m of layout.created) markMigrationsNotApplicable(modeDataDir(m), `${m} folder created empty`);
+
   await registerRoutes(httpServer, app);
 
   app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
@@ -148,8 +155,9 @@ app.use((req, res, next) => {
   scheduleNightlyAdv();
 
   // One-time stored-data migrations (server/dataMigrations.ts), shortly after boot.
-  const { scheduleDataMigrations } = await import("./dataMigrations");
-  scheduleDataMigrations(path.join(process.cwd(), "data"));
+  // (the active mode only; a mode switch runs them for the mode switched to)
+  scheduleDataMigrations(modeDataDir());
+  onDataModeChanged(() => scheduleDataMigrations(modeDataDir(), 5_000));
 
   // FMP market-cap history for cap-weighted baskets: warm after boot + every 12 h.
   const { scheduleMarketCapWarm } = await import("./marketCaps");

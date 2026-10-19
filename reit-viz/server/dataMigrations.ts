@@ -8,6 +8,7 @@ import { withDataWrite, yieldToLoop } from "./dataWriteLock";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { realignTickerData } from "./realign";
+import { modeDataDir } from "./dataMode";
 
 // Bloomberg-calculated multiples (pe_ratio() on Bloomberg-adjusted EPS;
 // ev_to_ebitda() / ev_to_sales() on Bloomberg's own EV). They were briefly
@@ -32,7 +33,7 @@ const MIGRATIONS: { id: string; run: (dataDir: string, done: Record<string, { at
       // Deploy backups: <app dir>/backups/reit-viz-*.tar.gz, containing data/
       // relative to the app dir. Picked by file mtime (true UTC), not the name
       // (server-local clock), so a backup taken after the rebuild never wins.
-      const backupDir = path.join(path.dirname(dataDir), "backups");
+      const backupDir = path.join(process.cwd(), "backups");
       const cutoff = Date.parse(rebuiltAt);
       const mtime = (f: string) => { try { return fs.statSync(path.join(backupDir, f)).mtimeMs; } catch { return NaN; } };
       const candidates = (fs.existsSync(backupDir) ? fs.readdirSync(backupDir) : [])
@@ -40,10 +41,18 @@ const MIGRATIONS: { id: string; run: (dataDir: string, done: Record<string, { at
         .sort((a, b) => mtime(b) - mtime(a));
       if (!candidates.length) throw new Error(`no backup older than ${rebuiltAt} in ${backupDir}`);
       const backup = path.join(backupDir, candidates[0]);
-      const tmp = fs.mkdtempSync(path.join(path.dirname(dataDir), "restore-"));
+      const tmp = fs.mkdtempSync(path.join(process.cwd(), "restore-"));
       try {
-        await execFileP("tar", ["-xzf", backup, "-C", tmp, "data/tickers", "data/dates.json"], { maxBuffer: 64 * 1024 * 1024 });
-        const oldDates: string[] = JSON.parse(fs.readFileSync(path.join(tmp, "data", "dates.json"), "utf8"));
+        // Backups made since the data-mode split hold data/modes/<mode>/…;
+        // older ones hold the dataset directly under data/.
+        let rel = path.relative(process.cwd(), dataDir).split(path.sep).join("/");
+        try {
+          await execFileP("tar", ["-xzf", backup, "-C", tmp, `${rel}/tickers`, `${rel}/dates.json`], { maxBuffer: 64 * 1024 * 1024 });
+        } catch {
+          rel = "data";
+          await execFileP("tar", ["-xzf", backup, "-C", tmp, "data/tickers", "data/dates.json"], { maxBuffer: 64 * 1024 * 1024 });
+        }
+        const oldDates: string[] = JSON.parse(fs.readFileSync(path.join(tmp, rel, "dates.json"), "utf8"));
         const curDates: string[] = JSON.parse(fs.readFileSync(path.join(dataDir, "dates.json"), "utf8"));
         const same = oldDates.length === curDates.length && oldDates.every((d, i) => d === curDates[i]);
         const idxByDate = new Map(curDates.map((d, i) => [d, i] as [string, number]));
@@ -51,7 +60,7 @@ const MIGRATIONS: { id: string; run: (dataDir: string, done: Record<string, { at
         let files = 0, series = 0;
         for (const f of fs.readdirSync(tickerDir).filter((x) => x.endsWith(".json"))) {
           await yieldToLoop();
-          const src = path.join(tmp, "data", "tickers", f);
+          const src = path.join(tmp, rel, "tickers", f);
           if (!fs.existsSync(src)) continue;
           const old = JSON.parse(fs.readFileSync(src, "utf8"));
           const picked: Record<string, any> = {};
@@ -77,8 +86,22 @@ const MIGRATIONS: { id: string; run: (dataDir: string, done: Record<string, { at
   },
 ];
 
+/** A data-mode folder created empty (server/dataMode.ts) has nothing for the
+ *  existing one-time migrations to rewrite: record them as not applicable so a
+ *  later upload into it is never "migrated" with another mode's backups. */
+export function markMigrationsNotApplicable(dataDir: string, why: string): void {
+  const markerFile = path.join(dataDir, "audit", "migrations.json");
+  if (fs.existsSync(markerFile)) return;
+  const at = new Date().toISOString();
+  const done = Object.fromEntries(MIGRATIONS.map((m) => [m.id, { at, result: `not applicable: ${why}` }]));
+  fs.mkdirSync(path.dirname(markerFile), { recursive: true });
+  fs.writeFileSync(markerFile, JSON.stringify(done, null, 1));
+}
+
 export function scheduleDataMigrations(dataDir: string, delayMs = 20_000): void {
   setTimeout(async () => {
+    // Only ever the active mode's folder; a switch back schedules it again.
+    if (dataDir !== modeDataDir()) return;
     const markerFile = path.join(dataDir, "audit", "migrations.json");
     let done: Record<string, { at: string; result: string }> = {};
     try { done = JSON.parse(fs.readFileSync(markerFile, "utf8")); } catch { /* none yet */ }

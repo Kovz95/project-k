@@ -79,7 +79,7 @@ export interface ExtensionState {
 }
 
 export interface PriceExtensionOpts {
-  dataDir: string;
+  dataDir: () => string;
   /** Called after dates.json changes (routes.ts datesCache = null). */
   invalidate: () => void;
 }
@@ -88,11 +88,11 @@ let opts: PriceExtensionOpts | null = null;
 let running: Promise<string> | null = null;
 let rerunTimer: ReturnType<typeof setTimeout> | null = null;
 
-const stateFile = () => path.join(opts!.dataDir, "price-extension.json");
-const datesFile = () => path.join(opts!.dataDir, "dates.json");
-const tickersDir = () => path.join(opts!.dataDir, "tickers");
+const stateFile = () => path.join(opts!.dataDir(), "price-extension.json");
+const datesFile = () => path.join(opts!.dataDir(), "dates.json");
+const tickersDir = () => path.join(opts!.dataDir(), "tickers");
 
-export function readExtensionState(dataDir = opts?.dataDir): ExtensionState {
+export function readExtensionState(dataDir = opts?.dataDir()): ExtensionState {
   if (!dataDir) return { state: "clean" };
   try { return JSON.parse(fs.readFileSync(path.join(dataDir, "price-extension.json"), "utf8")); } catch { return { state: "clean" }; }
 }
@@ -188,7 +188,8 @@ function yahooSignature(yahoo: Map<string, YahooPriceData | string>, wbLast: str
 
 /** Fetch Yahoo (no lock), then under the lock: strip, extend, write. */
 async function runOnce(force: boolean): Promise<string> {
-  const files = fs.readdirSync(tickersDir()).filter((f) => f.endsWith(".json"));
+  const startDir = tickersDir();
+  const files = fs.readdirSync(startDir).filter((f) => f.endsWith(".json"));
   const tickers = files.map((f) => f.slice(0, -5));
   const yahoo = new Map<string, YahooPriceData | string>();
   await mapLimit(tickers, CONCURRENCY, async (t) => {
@@ -212,6 +213,9 @@ async function runOnce(force: boolean): Promise<string> {
   }
 
   return withDataWrite(`${LABEL}:extend`, async () => {
+    // The data mode was switched while Yahoo was fetching: these bars are for
+    // the other dataset's names. The switch schedules a fresh run.
+    if (tickersDir() !== startDir) return "skipped: data mode switched during the run";
     await stripInPlace();
     const wbDates: string[] = readJson(datesFile());
     const n = wbDates.length;

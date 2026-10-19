@@ -58,7 +58,7 @@ const READER_DRAIN_MAX_MS = 30_000;
 
 /** Become the only writer once in-flight reads have drained; returns the
  *  release function (call it in a `finally`). Never nest. */
-export async function beginDataWrite(label: string): Promise<() => void> {
+export async function beginDataWrite(label: string, opts?: { skipHooks?: boolean }): Promise<() => void> {
   writersWaiting++;
   try {
     const deadline = Date.now() + READER_DRAIN_MAX_MS;
@@ -73,7 +73,7 @@ export async function beginDataWrite(label: string): Promise<() => void> {
   } finally {
     writersWaiting--;
   }
-  for (const hook of beforeWriteHooks) {
+  for (const hook of opts?.skipHooks ? [] : beforeWriteHooks) {
     try { await hook(label); } catch (e: any) { console.warn(`[data-write] ${label}: before-write hook failed: ${e?.message ?? e}`); }
   }
   const t0 = Date.now();

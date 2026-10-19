@@ -20,9 +20,12 @@ import path from "path";
 import https from "https";
 import { execFileSync } from "child_process";
 import { fetchYahooPrices } from "./yahooPrices";
+import { modeDataDir, onDataModeChanged } from "./dataMode";
 
-const DATA_DIR = path.join(process.cwd(), "data", "yield-corr");
-const DATA_PATH = path.join(DATA_DIR, "data.json");
+// One dataset per data mode (data/modes/<mode>/yield-corr/) — the universe is
+// that mode's workbook tickers.
+const ycDir = () => path.join(modeDataDir(), "yield-corr");
+const dataPath = () => path.join(ycDir(), "data.json");
 const START_DATE = "2010-01-01";
 
 export const YC_TICKERS = [
@@ -72,14 +75,13 @@ interface Dataset { tickers: string[]; sectors?: Record<string, string>; timeSer
 // benchmark/anchor. Groups are each name's classification sub-industry (BICS
 // L4 for Bloomberg uploads). YC_TICKERS / SECTOR_MAP above are only the
 // fallback when the workbook list can't be read.
-const APP_DATA_DIR = path.join(process.cwd(), "data");
 function ycUniverse(): { tickers: string[]; sectors: Record<string, string> } {
   try {
-    const raw = JSON.parse(fs.readFileSync(path.join(APP_DATA_DIR, "tickers.json"), "utf8"));
+    const raw = JSON.parse(fs.readFileSync(path.join(modeDataDir(), "tickers.json"), "utf8"));
     const list: any[] = Array.isArray(raw) ? raw : raw?.tickers ?? [];
     let hidden: string[] = [];
     try {
-      hidden = JSON.parse(fs.readFileSync(path.join(APP_DATA_DIR, "excluded-tickers.json"), "utf8"))?.workbook ?? [];
+      hidden = JSON.parse(fs.readFileSync(path.join(modeDataDir(), "excluded-tickers.json"), "utf8"))?.workbook ?? [];
     } catch { /* no exclusions file */ }
     const ex = new Set(hidden.map((s) => String(s).toUpperCase()));
     const sectors: Record<string, string> = { VNQ: "Index" };
@@ -204,22 +206,25 @@ function rollingBetaR2(x: Num[], y: Num[], w: number): { beta: Num[]; r2: Num[] 
 // ---------- Dataset (re-read when the file changes) ----------
 let DS: Dataset | null = null;
 let dsMtime = 0;
+let dsPath = "";
 const dashboardCache = new Map<string, any>(); // LRU, key `${ticker}|${win}` (~5 MB each)
 const DASHBOARD_CACHE_MAX = 12;
 let staticCaches: Record<string, any> = {};
 
 function dataset(): Dataset | null {
+  const file = dataPath();
+  if (file !== dsPath) { DS = null; dsPath = file; dashboardCache.clear(); staticCaches = {}; } // data mode switched
   let mtime = 0;
-  try { mtime = fs.statSync(DATA_PATH).mtimeMs; } catch { return DS; }
+  try { mtime = fs.statSync(file).mtimeMs; } catch { return DS; }
   if (!DS || mtime !== dsMtime) {
     try {
-      DS = JSON.parse(fs.readFileSync(DATA_PATH, "utf8"));
+      DS = JSON.parse(fs.readFileSync(file, "utf8"));
       dsMtime = mtime;
       dashboardCache.clear();
       staticCaches = {};
       console.log(`[yc] loaded ${DS!.timeSeries.length} rows, ${DS!.tickers.length} tickers, ${DS!.startDate} → ${DS!.endDate}`);
     } catch (e: any) {
-      console.error(`[yc] failed to load ${DATA_PATH}: ${e.message}`);
+      console.error(`[yc] failed to load ${file}: ${e.message}`);
     }
   }
   return DS;
@@ -574,6 +579,7 @@ export function buildYieldCorrData(): Promise<void> {
   if (building) return building;
   building = (async () => {
     const t0 = Date.now();
+    const outPath = dataPath();
     const fmpKey = process.env.FMP_API_KEY || "";
     providerCounts = { fmp: 0, yahoo: 0, fmpTail: 0 };
     try {
@@ -631,10 +637,12 @@ export function buildYieldCorrData(): Promise<void> {
         tickers: TICKERS, sectors: uni.sectors, timeSeries, startDate: timeSeries[0].date, endDate: lastRow.date,
         dataPoints: timeSeries.length, lastUpdated: new Date().toISOString().slice(0, 19).replace("T", " "),
       };
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      if (fs.existsSync(DATA_PATH)) fs.copyFileSync(DATA_PATH, DATA_PATH + ".bak");
-      fs.writeFileSync(DATA_PATH + ".tmp", JSON.stringify(next));
-      fs.renameSync(DATA_PATH + ".tmp", DATA_PATH);
+      // Built for the mode that was active when the build started.
+      if (dataPath() !== outPath) throw new Error("data mode switched during the build — discarded");
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      if (fs.existsSync(outPath)) fs.copyFileSync(outPath, outPath + ".bak");
+      fs.writeFileSync(outPath + ".tmp", JSON.stringify(next));
+      fs.renameSync(outPath + ".tmp", outPath);
       lastBuild = { at: new Date().toISOString(), ok: true, message: `${timeSeries.length} rows → ${next.endDate} — closes via FMP ${providerCounts.fmp} (${providerCounts.fmpTail} tail-only), Yahoo fallback ${providerCounts.yahoo} — in ${Math.round((Date.now() - t0) / 1000)}s`, providers: { ...providerCounts } };
       console.log(`[yc] data rebuilt: ${lastBuild.message}`);
     } catch (e: any) {
@@ -649,27 +657,38 @@ export function buildYieldCorrData(): Promise<void> {
 
 /** Daily rebuild at 23:30 UTC (after the US close), plus one on boot when the
  *  file is missing. Production-gated like the ADV job; YC_NIGHTLY=1 opts in. */
-export function scheduleYieldCorrNightly(): void {
-  if (process.env.NODE_ENV !== "production" && process.env.YC_NIGHTLY !== "1") return;
-  // Rebuild on boot when the file is missing OR was built for a different ticker
-  // list (e.g. a universe change like AVB/EQR → VMRK), instead of waiting a day.
-  let stale = !fs.existsSync(DATA_PATH);
+// Rebuild when the file is missing OR was built for a different ticker list
+// (e.g. a universe change like AVB/EQR → VMRK), instead of waiting a day. A mode
+// with no workbook yet (no tickers.json) has no universe to build.
+function rebuildIfStale(why: string, delayMs: number): void {
+  if (!fs.existsSync(path.join(modeDataDir(), "tickers.json"))) return;
+  const file = dataPath();
+  let stale = !fs.existsSync(file);
   if (!stale) {
     try {
-      const built: string[] = JSON.parse(fs.readFileSync(DATA_PATH, "utf8"))?.tickers ?? [];
+      const built: string[] = JSON.parse(fs.readFileSync(file, "utf8"))?.tickers ?? [];
       const want = ycUniverse().tickers;
       stale = built.length !== want.length || want.some((t) => !built.includes(t));
-      if (stale) console.log("[yc] ticker list changed since last build — rebuilding on boot");
+      if (stale) console.log(`[yc] ticker list changed since last build — rebuilding (${why})`);
     } catch { stale = true; }
   }
-  if (stale) setTimeout(() => { buildYieldCorrData(); }, 60 * 1000);
+  if (stale) setTimeout(() => { buildYieldCorrData(); }, delayMs);
+}
+
+export function scheduleYieldCorrNightly(): void {
+  if (process.env.NODE_ENV !== "production" && process.env.YC_NIGHTLY !== "1") return;
+  rebuildIfStale("boot", 60 * 1000);
+  onDataModeChanged(() => rebuildIfStale("mode switch", 30 * 1000));
   const msUntilNext = () => {
     const now = new Date();
     const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 30));
     if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1);
     return next.getTime() - now.getTime();
   };
-  const tick = () => setTimeout(() => { buildYieldCorrData().finally(tick); }, msUntilNext());
+  const tick = () => setTimeout(() => {
+    if (!fs.existsSync(path.join(modeDataDir(), "tickers.json"))) return tick();
+    buildYieldCorrData().finally(tick);
+  }, msUntilNext());
   tick();
   console.log("[yc] scheduled: daily data rebuild at 23:30 UTC");
 }

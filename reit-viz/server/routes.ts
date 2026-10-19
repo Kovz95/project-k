@@ -30,11 +30,12 @@ import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_ME
 import { SI_DELTA_REPORTS, siDeltaAt } from "@shared/siDelta";
 import { periodStartDate } from "@shared/periodStart";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, withDataWrite, onDataWritten } from "./dataWriteLock";
+import { modeDataDir, sharedDataDir, getActiveMode, setActiveMode, isDataMode, dataModeStatus, onDataModeChanged } from "./dataMode";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+// Ticker data lives in the active mode's folder (data/modes/<mode>/, server/dataMode.ts); shared caches in data/.
 
 function readExtensionStateSync(): { state?: string; workbookLastDate?: string; extendedThrough?: string } {
-  try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, "price-extension.json"), "utf-8")); } catch { return {}; }
+  try { return JSON.parse(fs.readFileSync(path.join(modeDataDir(), "price-extension.json"), "utf-8")); } catch { return {}; }
 }
 
 function readJSON(filePath: string) {
@@ -45,7 +46,7 @@ function readJSON(filePath: string) {
 let datesCache: string[] | null = null;
 function getDates(): string[] {
   if (!datesCache) {
-    datesCache = readJSON(path.join(DATA_DIR, "dates.json"));
+    datesCache = readJSON(path.join(modeDataDir(), "dates.json"));
   }
   return datesCache!;
 }
@@ -74,9 +75,9 @@ function tickerDataSignature(tickerDir: string, files: string[]): string {
   // away every warm scan without any ticker data changing.
   let top = 0;
   for (const name of SCAN_SIG_FILES) {
-    try { const m = fs.statSync(path.join(DATA_DIR, name)).mtimeMs; if (m > top) top = m; } catch { /* absent */ }
+    try { const m = fs.statSync(path.join(modeDataDir(), name)).mtimeMs; if (m > top) top = m; } catch { /* absent */ }
   }
-  return `${files.length}:${max}:${top}`;
+  return `${getActiveMode()}:${files.length}:${max}:${top}`;
 }
 
 const SCAN_CACHE_MAX = 24;
@@ -107,7 +108,7 @@ async function cachedScan<T>(key: string, sig: string, compute: () => Promise<T>
  *  The handlers themselves yield between ticker files. */
 function cachedScanRoute(name: string, handler: (req: Request, res: Response) => Promise<unknown>) {
   return async (req: Request, res: Response) => {
-    const tickerDir = path.join(DATA_DIR, "tickers");
+    const tickerDir = path.join(modeDataDir(), "tickers");
     let sig = "none";
     try { sig = tickerDataSignature(tickerDir, fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json"))); } catch { /* no data */ }
     // Path params too (e.g. /api/metric/:metric/latest) — otherwise every metric shares one entry.
@@ -271,7 +272,7 @@ const DATA_READ_ROUTE = /^\/api\/(ticker|tickers|dates|events|batch-[a-z-]+|perf
 export async function registerRoutes(server: Server, app: Express) {
   // Remember the full-universe scan requests the app makes and replay them in
   // the background after a restart / data write (server/scanPrewarm.ts).
-  initScanPrewarm(DATA_DIR);
+  initScanPrewarm(modeDataDir());
   const lastDateIdx = () => { try { const n = getDates().length; return n ? n - 1 : null; } catch { return null; } };
   app.use(recordScanRequests([
     "/api/batch-metrics", "/api/batch-trailing", "/api/batch-trailing-multi", "/api/batch-series",
@@ -284,15 +285,39 @@ export async function registerRoutes(server: Server, app: Express) {
       port: parseInt(process.env.PORT || "5000", 10),
       lastIdx: lastDateIdx,
       signature: () => {
-        const tickerDir = path.join(DATA_DIR, "tickers");
+        const tickerDir = path.join(modeDataDir(), "tickers");
         try { return tickerDataSignature(tickerDir, fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json"))); } catch { return "none"; }
       },
     };
     schedulePrewarm("server start", 90_000, prewarmOpts);
     app.get("/api/prewarm-status", (_req, res) => res.json(getPrewarmStatus()));
-    app.get("/api/data/migrations", async (_req, res) => res.json((await import("./dataMigrations")).migrationStatus(DATA_DIR)));
+    app.get("/api/data/migrations", async (_req, res) => res.json((await import("./dataMigrations")).migrationStatus(modeDataDir())));
     onDataWritten((label) => schedulePrewarm(`after ${label}`, 30_000, prewarmOpts));
   }
+
+  // ── Data-source mode (Bloomberg / FactSet — server/dataMode.ts) ──
+  // Switching drops every cache built from the old mode's files and points the
+  // prewarm list at the new mode's; the write-lock release then re-runs the
+  // prewarm and price extension for the new mode like after any data write.
+  onDataModeChanged(() => {
+    datesCache = null;
+    scanCache.clear();
+    initScanPrewarm(modeDataDir());
+  });
+  app.get("/api/data-mode", (_req, res) => res.json(dataModeStatus()));
+  app.post("/api/data-mode", express.json(), async (req, res) => {
+    const mode = req.body?.mode;
+    if (!isDataMode(mode)) return res.status(400).json({ error: `unknown data mode "${mode}"` });
+    // A running upload captured the old mode's folder when it started.
+    const busy = [...parseJobs.values()].some((j) => j.status === "uploading" || j.status === "parsing" || j.status === "writing");
+    if (busy) return res.status(409).json({ error: "An upload is still running — switch modes when it has finished." });
+    try {
+      const changed = await setActiveMode(mode);
+      res.json({ changed, ...dataModeStatus() });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message ?? String(e) });
+    }
+  });
 
   // ── Price extension: Yahoo daily bars past the workbook's last date ──
   // (server/priceExtension.ts). The before-write hook is always installed —
@@ -301,16 +326,16 @@ export async function registerRoutes(server: Server, app: Express) {
   {
     const pe = await import("./priceExtension");
     pe.initPriceExtension(
-      { dataDir: DATA_DIR, invalidate: () => { datesCache = null; } },
+      { dataDir: () => modeDataDir(), invalidate: () => { datesCache = null; } },
       process.env.NODE_ENV === "production" || process.env.PRICE_EXTEND === "1",
     );
-    app.get("/api/price-extension", (_req, res) => res.json(pe.readExtensionState(DATA_DIR)));
+    app.get("/api/price-extension", (_req, res) => res.json(pe.readExtensionState(modeDataDir())));
     app.post("/api/price-extension/run", async (req, res) => {
-      try { res.json({ message: await pe.runPriceExtension(!!req.body?.force), state: pe.readExtensionState(DATA_DIR) }); }
+      try { res.json({ message: await pe.runPriceExtension(!!req.body?.force), state: pe.readExtensionState(modeDataDir()) }); }
       catch (e: any) { res.status(500).json({ error: e?.message ?? String(e) }); }
     });
     app.post("/api/price-extension/strip", async (_req, res) => {
-      try { await pe.stripPriceExtension(); res.json({ state: pe.readExtensionState(DATA_DIR) }); }
+      try { await pe.stripPriceExtension(); res.json({ state: pe.readExtensionState(modeDataDir()) }); }
       catch (e: any) { res.status(500).json({ error: e?.message ?? String(e) }); }
     });
     // Nightly screen alerts (server/alerts) — scheduled like the extension.
@@ -318,8 +343,9 @@ export async function registerRoutes(server: Server, app: Express) {
     registerAlertRoutes(app, process.env.NODE_ENV === "production" || process.env.ALERTS_NIGHTLY === "1");
     const { registerTickerRenameRoutes } = await import("./tickerRenames");
     registerTickerRenameRoutes(app, {
-      dataDir: DATA_DIR,
-      currentTickers: () => { try { return (readJSON(path.join(DATA_DIR, "tickers.json")) as any[]).map((t) => String(t.ticker)); } catch { return []; } },
+      sharedDir: sharedDataDir(),
+      modeDir: () => modeDataDir(),
+      currentTickers: () => { try { return (readJSON(path.join(modeDataDir(), "tickers.json")) as any[]).map((t) => String(t.ticker)); } catch { return []; } },
     });
   }
   app.use(async (req, res, next) => {
@@ -342,7 +368,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // NOTE: Only serve macro subdir — ticker data in data/ uses flat arrays,
   // but dist/public/data/tickers/ uses encoded tuples that the client expects.
   // We prefer dist/public/data/macro (where prefetch-macro.cjs and the daily
-  // cron write fresh data); fall back to DATA_DIR/macro for older deployments.
+  // cron write fresh data); fall back to modeDataDir()/macro for older deployments.
   const DIST_MACRO_DIR = path.join(process.cwd(), "dist", "public", "data", "macro");
   // Serve whichever copy of a file is FRESHER, decided per request. A static
   // mount bound at startup can't do that: deploys wipe the dist dir (so the
@@ -353,7 +379,7 @@ export async function registerRoutes(server: Server, app: Express) {
     if (!/^[A-Za-z0-9_.-]+\.json$/.test(file)) return next();
     let best: string | null = null;
     let bestMtime = -1;
-    for (const dir of [DIST_MACRO_DIR, path.join(DATA_DIR, "macro")]) {
+    for (const dir of [DIST_MACRO_DIR, path.join(sharedDataDir(), "macro")]) {
       try {
         const fp = path.join(dir, file);
         const m = fs.statSync(fp).mtimeMs;
@@ -364,12 +390,14 @@ export async function registerRoutes(server: Server, app: Express) {
     res.setHeader("Cache-Control", "no-cache");
     res.sendFile(best);
   });
-  app.use("/data/macro", express.static(path.join(DATA_DIR, "macro")));
+  app.use("/data/macro", express.static(path.join(sharedDataDir(), "macro")));
 
   // Get all tickers metadata
   app.get("/api/tickers", (_req, res) => {
     try {
-      const tickers = readJSON(path.join(DATA_DIR, "tickers.json"));
+      // A data mode with no upload yet has no tickers.json: an empty universe.
+      const file = path.join(modeDataDir(), "tickers.json");
+      const tickers = fs.existsSync(file) ? readJSON(file) : [];
       res.json(tickers);
     } catch (e) {
       res.status(500).json({ error: "Failed to load tickers" });
@@ -379,7 +407,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // Get dates array
   app.get("/api/dates", (_req, res) => {
     try {
-      res.json(getDates());
+      res.json(fs.existsSync(path.join(modeDataDir(), "dates.json")) ? getDates() : []);
     } catch (e) {
       res.status(500).json({ error: "Failed to load dates" });
     }
@@ -388,7 +416,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // Get data for a specific ticker
   app.get("/api/ticker/:symbol", (req, res) => {
     const symbol = req.params.symbol.toUpperCase();
-    const filePath = path.join(DATA_DIR, "tickers", `${symbol}.json`);
+    const filePath = path.join(modeDataDir(), "tickers", `${symbol}.json`);
     try {
       if (!fs.existsSync(filePath)) {
         return res.status(404).json({ error: `Ticker ${symbol} not found` });
@@ -427,7 +455,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // without the ~5 MB full record. Same file + RLE rules as /api/ticker/:symbol.
   app.get("/api/ticker/:symbol/coverage", (req, res) => {
     const symbol = req.params.symbol.toUpperCase();
-    const filePath = path.join(DATA_DIR, "tickers", `${symbol}.json`);
+    const filePath = path.join(modeDataDir(), "tickers", `${symbol}.json`);
     try {
       if (!fs.existsSync(filePath)) {
         return res.status(404).json({ error: `Ticker ${symbol} not found` });
@@ -452,7 +480,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // Get OHLC candle data for a ticker (optimized endpoint)
   app.get("/api/ticker/:symbol/ohlc", (req, res) => {
     const symbol = req.params.symbol.toUpperCase();
-    const filePath = path.join(DATA_DIR, "tickers", `${symbol}.json`);
+    const filePath = path.join(modeDataDir(), "tickers", `${symbol}.json`);
     try {
       if (!fs.existsSync(filePath)) {
         return res.status(404).json({ error: `Ticker ${symbol} not found` });
@@ -502,7 +530,7 @@ export async function registerRoutes(server: Server, app: Express) {
   app.get("/api/ticker/:symbol/metric/:metric", (req, res) => {
     const symbol = req.params.symbol.toUpperCase();
     const metric = req.params.metric;
-    const filePath = path.join(DATA_DIR, "tickers", `${symbol}.json`);
+    const filePath = path.join(modeDataDir(), "tickers", `${symbol}.json`);
     try {
       if (!fs.existsSync(filePath)) {
         return res.status(404).json({ error: `Ticker ${symbol} not found` });
@@ -553,7 +581,7 @@ export async function registerRoutes(server: Server, app: Express) {
         return res.status(400).json({ error: "valid dateIdx required" });
       }
 
-      const tickerDir = path.join(DATA_DIR, "tickers");
+      const tickerDir = path.join(modeDataDir(), "tickers");
       if (!fs.existsSync(tickerDir)) {
         return res.json({ data: {} });
       }
@@ -723,10 +751,10 @@ export async function registerRoutes(server: Server, app: Express) {
         return res.status(400).json({ error: "metric required" });
       }
 
-      const tickerDir = path.join(DATA_DIR, "tickers");
+      const tickerDir = path.join(modeDataDir(), "tickers");
       if (!fs.existsSync(tickerDir)) return res.json({ data: {} });
 
-      const datesPath = path.join(DATA_DIR, "dates.json");
+      const datesPath = path.join(modeDataDir(), "dates.json");
       const allDates: string[] = fs.existsSync(datesPath) ? readJSON(datesPath) : [];
 
       const mult = metricDisplayMult(metric);
@@ -781,7 +809,7 @@ export async function registerRoutes(server: Server, app: Express) {
         return res.status(400).json({ error: "metrics array required" });
       }
 
-      const tickerDir = path.join(DATA_DIR, "tickers");
+      const tickerDir = path.join(modeDataDir(), "tickers");
       if (!fs.existsSync(tickerDir)) return res.json({ data: {} });
 
       // Heatmap "vs History" compares these trailing values against the client's
@@ -839,7 +867,7 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       const metrics = (req.body?.metrics as string[] | undefined)?.filter((m) => typeof m === "string") ?? [];
       if (!metrics.length || metrics.length > 12) return res.status(400).json({ error: "1-12 metrics required" });
-      const tickerDir = path.join(DATA_DIR, "tickers");
+      const tickerDir = path.join(modeDataDir(), "tickers");
       if (!fs.existsSync(tickerDir)) return res.json({ data: {} });
       const files = fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json"));
       const cacheKey = "batch-series:" + JSON.stringify([...metrics].sort());
@@ -875,10 +903,10 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       const { metric = "FFO FY2" } = req.body as { metric?: string };
 
-      const tickerDir = path.join(DATA_DIR, "tickers");
+      const tickerDir = path.join(modeDataDir(), "tickers");
       if (!fs.existsSync(tickerDir)) return res.json({ data: {} });
 
-      const datesPath = path.join(DATA_DIR, "dates.json");
+      const datesPath = path.join(modeDataDir(), "dates.json");
       const allDates: string[] = fs.existsSync(datesPath) ? readJSON(datesPath) : [];
 
       const files = fs.readdirSync(tickerDir).filter(f => f.endsWith(".json"));
@@ -945,14 +973,14 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       const { customStart, customEnd } = req.body as { customStart?: string; customEnd?: string };
 
-      const tickerDir = path.join(DATA_DIR, "tickers");
+      const tickerDir = path.join(modeDataDir(), "tickers");
       if (!fs.existsSync(tickerDir)) return res.json({ data: [] });
 
-      const datesPath = path.join(DATA_DIR, "dates.json");
+      const datesPath = path.join(modeDataDir(), "dates.json");
       const dates: string[] = fs.existsSync(datesPath) ? readJSON(datesPath) : [];
       if (dates.length === 0) return res.json({ data: [] });
 
-      const tickersPath = path.join(DATA_DIR, "tickers.json");
+      const tickersPath = path.join(modeDataDir(), "tickers.json");
       const tickersMeta: any[] = fs.existsSync(tickersPath) ? readJSON(tickersPath) : [];
 
       const lastIdx = dates.length - 1;
@@ -1163,7 +1191,7 @@ export async function registerRoutes(server: Server, app: Express) {
     const dateParam = req.query.date as string | undefined;
     const avgDays = parseInt(req.query.avgDays as string) || 0;
     try {
-      const tickersMeta = readJSON(path.join(DATA_DIR, "tickers.json"));
+      const tickersMeta = readJSON(path.join(modeDataDir(), "tickers.json"));
       const dates = getDates();
 
       // Find target date index
@@ -1192,7 +1220,7 @@ export async function registerRoutes(server: Server, app: Express) {
           industryGroup: t.industryGroup || "",
           value: null,
         };
-        const filePath = path.join(DATA_DIR, "tickers", `${t.ticker}.json`);
+        const filePath = path.join(modeDataDir(), "tickers", `${t.ticker}.json`);
         if (!fs.existsSync(filePath)) { results.push(base); continue; }
         const rawData = readJSON(filePath);
         const encodedM = encodedMetric(rawData, metric);
@@ -1224,7 +1252,7 @@ export async function registerRoutes(server: Server, app: Express) {
       return res.status(400).json({ error: "Query params x and y required" });
     }
     try {
-      const tickersMeta = readJSON(path.join(DATA_DIR, "tickers.json"));
+      const tickersMeta = readJSON(path.join(modeDataDir(), "tickers.json"));
       const dates = getDates();
 
       let targetIdx = dates.length - 1;
@@ -1251,7 +1279,7 @@ export async function registerRoutes(server: Server, app: Express) {
           industryGroup: t.industryGroup || "",
           x: null, y: null, z: null,
         };
-        const filePath = path.join(DATA_DIR, "tickers", `${t.ticker}.json`);
+        const filePath = path.join(modeDataDir(), "tickers", `${t.ticker}.json`);
         if (!fs.existsSync(filePath)) { results.push(base); continue; }
         const rawData = readJSON(filePath);
 
@@ -1294,7 +1322,7 @@ export async function registerRoutes(server: Server, app: Express) {
       return res.status(400).json({ error: "Query params x and y required" });
     }
     try {
-      const tickersMeta = readJSON(path.join(DATA_DIR, "tickers.json"));
+      const tickersMeta = readJSON(path.join(modeDataDir(), "tickers.json"));
       const dates = getDates();
 
       let endIdx = dates.length - 1;
@@ -1340,7 +1368,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const tickers: any[] = [];
       for (const t of tickersMeta) {
         await yieldToLoop();
-        const filePath = path.join(DATA_DIR, "tickers", `${t.ticker}.json`);
+        const filePath = path.join(modeDataDir(), "tickers", `${t.ticker}.json`);
         if (!fs.existsSync(filePath)) continue;
         const rawData = readJSON(filePath);
         if (!rawData["close"]) continue;
@@ -1374,7 +1402,7 @@ export async function registerRoutes(server: Server, app: Express) {
 
       // Decode a metric for a ticker into a Map<date, value>
       const decodeMetric = (ticker: string, metric: string): Map<string, number> => {
-        const filePath = path.join(DATA_DIR, "tickers", `${ticker.toUpperCase()}.json`);
+        const filePath = path.join(modeDataDir(), "tickers", `${ticker.toUpperCase()}.json`);
         if (!fs.existsSync(filePath)) throw new Error(`Ticker ${ticker} not found`);
         const rawData = readJSON(filePath);
         const encoded = encodedMetric(rawData, metric);
@@ -1447,8 +1475,8 @@ export async function registerRoutes(server: Server, app: Express) {
 
     try {
       const dates = getDates();
-      const fileA = path.join(DATA_DIR, "tickers", `${tickerA}.json`);
-      const fileB = path.join(DATA_DIR, "tickers", `${tickerB}.json`);
+      const fileA = path.join(modeDataDir(), "tickers", `${tickerA}.json`);
+      const fileB = path.join(modeDataDir(), "tickers", `${tickerB}.json`);
       if (!fs.existsSync(fileA)) return res.status(404).json({ error: `${tickerA} not found` });
       if (!fs.existsSync(fileB)) return res.status(404).json({ error: `${tickerB} not found` });
 
@@ -1589,7 +1617,7 @@ export async function registerRoutes(server: Server, app: Express) {
         if (++loadedCount % 10 === 0) {
           await new Promise<void>((resolve) => setImmediate(resolve));
         }
-        const filePath = path.join(DATA_DIR, "tickers", `${ticker.toUpperCase()}.json`);
+        const filePath = path.join(modeDataDir(), "tickers", `${ticker.toUpperCase()}.json`);
         if (!fs.existsSync(filePath)) {
           // Off-universe leg (e.g. AAPL typed into a pair combo): Yahoo prices,
           // mapped onto the workbook date axis like the client fallback.
@@ -1898,7 +1926,7 @@ export async function registerRoutes(server: Server, app: Express) {
       }
 
       const dates = getDates();
-      const tickersRaw = readJSON(path.join(DATA_DIR, "tickers.json"));
+      const tickersRaw = readJSON(path.join(modeDataDir(), "tickers.json"));
       const tickersAll: string[] = Array.isArray(tickersRaw)
         ? tickersRaw.map((t: any) => (typeof t === "string" ? t : t?.ticker)).filter(Boolean)
         : [];
@@ -1910,7 +1938,7 @@ export async function registerRoutes(server: Server, app: Express) {
 
       // Load close prices for cohort + universe
       const loadCloses = (tk: string): Map<number, number> | null => {
-        const fp = path.join(DATA_DIR, "tickers", `${tk}.json`);
+        const fp = path.join(modeDataDir(), "tickers", `${tk}.json`);
         if (!fs.existsSync(fp)) return null;
         const raw = readJSON(fp);
         if (!raw.close) return null;
@@ -2062,10 +2090,11 @@ export async function registerRoutes(server: Server, app: Express) {
   // (server/macro-events.json, generated by scripts/generate-macro-events.py
   // from official BLS/Fed/BEA dates) and ALWAYS win over any older block left
   // in events.json — the deploy pipeline deliberately never overwrites
-  // DATA_DIR. Scheduled dates after today are held back until they arrive.
+  // modeDataDir(). Scheduled dates after today are held back until they arrive.
   app.get("/api/events", (_req, res) => {
     try {
-      const events = readJSON(path.join(DATA_DIR, "events.json"));
+      const eventsFile = path.join(modeDataDir(), "events.json");
+      const events = fs.existsSync(eventsFile) ? readJSON(eventsFile) : {};
       const today = new Date().toISOString().slice(0, 10);
       events.__macro__ = Object.fromEntries(
         Object.entries(macroEventsJson as Record<string, string[]>).map(([k, ds]) => [k, ds.filter((d) => d <= today)]),
@@ -2080,7 +2109,7 @@ export async function registerRoutes(server: Server, app: Express) {
   app.get("/api/events/:symbol", (req, res) => {
     const symbol = req.params.symbol.toUpperCase();
     try {
-      const events = readJSON(path.join(DATA_DIR, "events.json"));
+      const events = readJSON(path.join(modeDataDir(), "events.json"));
       res.json(events[symbol] || {});
     } catch (e) {
       res.status(500).json({ error: "Failed to load events" });
@@ -2091,7 +2120,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // ── MACRO DATA (FRED) ─────────────────────────────────────────
   // ═══════════════════════════════════════════════════════════════
 
-  const MACRO_DIR = path.join(DATA_DIR, "macro");
+  const MACRO_DIR = path.join(sharedDataDir(), "macro");
   if (!fs.existsSync(MACRO_DIR)) fs.mkdirSync(MACRO_DIR, { recursive: true });
 
   // All FRED series organized by category
@@ -2628,12 +2657,12 @@ export async function registerRoutes(server: Server, app: Express) {
         ? req.query.from
         : null;
     const skipFilter = req.query.raw === "1";
-    const cacheFile = path.join(DATA_DIR, "earnings-calendar.json");
+    const cacheFile = path.join(sharedDataDir(), "earnings-calendar.json");
     const TTL_MS = 12 * 3600 * 1000;
     // Filter applied at RESPONSE time (cache holds the raw global feed): keep
     // workbook + Global Universe names, matched by exact exchange-suffix symbol
     // (BKG-GB ↔ BKG.L, never BKG.AX), each row tagged with its internal tickers.
-    const filterToUniverse = (rows: any[]): any[] => tagEarningsRows(rows, DATA_DIR);
+    const filterToUniverse = (rows: any[]): any[] => tagEarningsRows(rows, modeDataDir());
     // Dates in US/Eastern — the market calendar's timezone. A UTC "today"
     // rolls to tomorrow at 8pm ET, so evening cache refreshes silently
     // dropped the current day's after-market reporters. `from` reaches one
@@ -3735,7 +3764,7 @@ export async function registerRoutes(server: Server, app: Express) {
     const mergeOrReplace = (job as any).mergeMode || "merge";
     const ratioSource: RatioSource = (job as any).ratioSource || "workbook";
     const scriptPath = path.join(process.cwd(), "scripts", "parse-workbook.py");
-    const dataDir = path.join(process.cwd(), "data");
+    const dataDir = modeDataDir();
     const jobId = job.id;
 
     job.status = "parsing";
@@ -3977,7 +4006,7 @@ export async function registerRoutes(server: Server, app: Express) {
     const workbookName = req.file.originalname;
     const fileSize = req.file.size;
     const scriptPath = path.join(process.cwd(), "scripts", "parse-workbook.py");
-    const dataDir = path.join(process.cwd(), "data");
+    const dataDir = modeDataDir();
 
     const job: ParseJob = {
       id: jobId,
@@ -4264,7 +4293,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const sizeMB = (fileSize / 1024 / 1024).toFixed(1);
       console.log(`[server-parse] Parsing ${workbookName} (${sizeMB} MB) mode=${ingestMode}...`);
       const scriptPath = path.join(process.cwd(), "scripts", "parse-workbook.py");
-      const dataDir = path.join(process.cwd(), "data");
+      const dataDir = modeDataDir();
 
       if (ingestMode === "ingest") {
         // ── INGEST MODE: Python writes ticker files directly to data/ ──
@@ -4585,7 +4614,7 @@ export async function registerRoutes(server: Server, app: Express) {
       
       const resolutionsMap: Record<string, string> = resJson ? JSON.parse(resJson) : {};
 
-      const dataDir = path.join(process.cwd(), "data");
+      const dataDir = modeDataDir();
       if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
 
       // Filter tickers based on resolutions
@@ -4800,13 +4829,13 @@ export async function registerRoutes(server: Server, app: Express) {
       }
 
       const { mode, workbookName, tickers, dates, events, stagingDir } = ingestSession;
-      const tickersDir = path.join(DATA_DIR, "tickers");
+      const tickersDir = path.join(modeDataDir(), "tickers");
       if (!fs.existsSync(tickersDir)) fs.mkdirSync(tickersDir, { recursive: true });
 
       // Swap the staged tickers in under the data-write lock.
       releaseWrite = await beginDataWrite(`ingest/finish ${mode}`);
       if (mode === "replace") {
-        await swapInParsedDataset(stagingDir, DATA_DIR);
+        await swapInParsedDataset(stagingDir, modeDataDir());
       } else {
         const staged = path.join(stagingDir, "tickers");
         for (const f of fs.readdirSync(staged)) {
@@ -4819,7 +4848,7 @@ export async function registerRoutes(server: Server, app: Express) {
       // Build sources.json
       const uploadTs = new Date().toISOString().replace("Z", "").split(".")[0];
       let existingSources: Record<string, any> = {};
-      const sourcesFile = path.join(DATA_DIR, "sources.json");
+      const sourcesFile = path.join(modeDataDir(), "sources.json");
       if (mode === "merge" && fs.existsSync(sourcesFile)) {
         try { existingSources = readJSON(sourcesFile); } catch (_) {}
       }
@@ -4844,9 +4873,9 @@ export async function registerRoutes(server: Server, app: Express) {
       let finalEvents = { ...events };
 
       if (mode === "merge") {
-        const existingTickersFile = path.join(DATA_DIR, "tickers.json");
-        const existingDatesFile = path.join(DATA_DIR, "dates.json");
-        const existingEventsFile = path.join(DATA_DIR, "events.json");
+        const existingTickersFile = path.join(modeDataDir(), "tickers.json");
+        const existingDatesFile = path.join(modeDataDir(), "dates.json");
+        const existingEventsFile = path.join(modeDataDir(), "events.json");
 
         let existingDates: string[] = [];
         if (fs.existsSync(existingDatesFile)) {
@@ -4889,9 +4918,9 @@ export async function registerRoutes(server: Server, app: Express) {
 
       finalTickers.sort((a: any, b: any) => a.ticker.localeCompare(b.ticker));
 
-      fs.writeFileSync(path.join(DATA_DIR, "dates.json"), JSON.stringify(finalDates));
-      fs.writeFileSync(path.join(DATA_DIR, "tickers.json"), JSON.stringify(finalTickers));
-      fs.writeFileSync(path.join(DATA_DIR, "events.json"), JSON.stringify(finalEvents));
+      fs.writeFileSync(path.join(modeDataDir(), "dates.json"), JSON.stringify(finalDates));
+      fs.writeFileSync(path.join(modeDataDir(), "tickers.json"), JSON.stringify(finalTickers));
+      fs.writeFileSync(path.join(modeDataDir(), "events.json"), JSON.stringify(finalEvents));
 
       // Invalidate caches
       datesCache = null;
@@ -4927,14 +4956,14 @@ export async function registerRoutes(server: Server, app: Express) {
       releaseWrite = await beginDataWrite("remove-date");
       const { date } = req.body as { date?: string };
       if (!date) return res.status(400).json({ error: "Missing 'date'" });
-      const datesFile = path.join(DATA_DIR, "dates.json");
+      const datesFile = path.join(modeDataDir(), "dates.json");
       const dates: string[] = readJSON(datesFile);
       const idx = dates.indexOf(date);
       if (idx < 0) return res.status(404).json({ error: `Date ${date} not in axis` });
 
       const oldLen = dates.length;
       const newDates = dates.slice(0, idx).concat(dates.slice(idx + 1));
-      const tickersDir = path.join(DATA_DIR, "tickers");
+      const tickersDir = path.join(modeDataDir(), "tickers");
       let changed = 0, nonNullDropped = 0;
       if (fs.existsSync(tickersDir)) {
         for (const f of fs.readdirSync(tickersDir)) {
@@ -4969,8 +4998,8 @@ export async function registerRoutes(server: Server, app: Express) {
   // ── Get data status (how many tickers, last update, etc.) ──
   app.get("/api/data/status", (_req, res) => {
     try {
-      const tickersFile = path.join(DATA_DIR, "tickers.json");
-      const datesFile = path.join(DATA_DIR, "dates.json");
+      const tickersFile = path.join(modeDataDir(), "tickers.json");
+      const datesFile = path.join(modeDataDir(), "dates.json");
       const tickers = readJSON(tickersFile);
       const dates = readJSON(datesFile);
       const stat = fs.statSync(tickersFile);
@@ -4994,7 +5023,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // ── Get data sources audit info ──
   app.get("/api/data/sources", (_req, res) => {
     try {
-      const sourcesFile = path.join(DATA_DIR, "sources.json");
+      const sourcesFile = path.join(modeDataDir(), "sources.json");
       if (!fs.existsSync(sourcesFile)) {
         return res.json({ sources: {}, workbooks: [] });
       }
@@ -5056,14 +5085,14 @@ export async function registerRoutes(server: Server, app: Express) {
       } catch { /* ADV module unavailable */ }
       let earnings: any = null;
       try {
-        const fp = path.join(DATA_DIR, "earnings-calendar.json");
+        const fp = path.join(sharedDataDir(), "earnings-calendar.json");
         const st = fs.statSync(fp);
         const rows = JSON.parse(fs.readFileSync(fp, "utf-8"));
         const arr: any[] = Array.isArray(rows) ? rows : rows?.rows ?? rows?.data ?? [];
         const today = new Date().toISOString().slice(0, 10);
         // The cache holds FMP's global feed — count only universe names (same
         // exact-symbol index the calendar route applies: BKG-GB ↔ BKG.L).
-        const index = earningsSymbolIndex(DATA_DIR);
+        const index = earningsSymbolIndex(modeDataDir());
         const inUniverse = (sym: string) => index.has(String(sym || "").toUpperCase());
         earnings = { cacheAgeHours: Math.round((now - st.mtimeMs) / 36e5), upcoming: arr.filter((r) => r?.date >= today && inUniverse(r.symbol)).length };
       } catch { /* no cache yet */ }
@@ -5085,13 +5114,13 @@ export async function registerRoutes(server: Server, app: Express) {
   // upload. Cached on the data signature → re-runs after every data change.
   app.get("/api/series-audit", cachedScanRoute("/api/series-audit", async (_req, res) => {
     try {
-      res.json(await computeSeriesAudit(DATA_DIR));
+      res.json(await computeSeriesAudit(modeDataDir()));
     } catch (e: any) {
       res.status(500).json({ error: e?.message ?? "series audit failed" });
     }
   }));
   app.get("/api/data/caprate-meta", (req, res) => {
-    const capMetaFile = path.join(DATA_DIR, "caprate-meta.json");
+    const capMetaFile = path.join(modeDataDir(), "caprate-meta.json");
     if (!fs.existsSync(capMetaFile)) {
       return res.json({ loaded: false });
     }
@@ -5105,7 +5134,7 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // Save cap rate metadata (from client-side upload)
   app.post("/api/data/caprate-meta", (req, res) => {
-    const capMetaFile = path.join(DATA_DIR, "caprate-meta.json");
+    const capMetaFile = path.join(modeDataDir(), "caprate-meta.json");
     const { workbook, tickersUpdated, totalPoints } = req.body;
     const meta = {
       workbook: workbook || "Unknown",
@@ -5131,7 +5160,7 @@ export async function registerRoutes(server: Server, app: Express) {
       // The script rewrites ticker files in data/ itself. Run it async — execSync
       // froze the whole server for the run — under the data-write lock.
       const output = await withDataWrite("caprate-upload", () => new Promise<string>((resolve, reject) => {
-        execFile("python3", [scriptPath, uploadedPath, DATA_DIR], { maxBuffer: 50 * 1024 * 1024, timeout: 120000 }, (err, stdout, stderr) => {
+        execFile("python3", [scriptPath, uploadedPath, modeDataDir()], { maxBuffer: 50 * 1024 * 1024, timeout: 120000 }, (err, stdout, stderr) => {
           if (err) { (err as any).stderr = stderr; reject(err); } else resolve(String(stdout));
         });
       }));
@@ -5150,7 +5179,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const totalPts = parseInt(pointsMatch?.[1] || "0");
 
       // Persist cap rate workbook metadata
-      const capMetaFile = path.join(DATA_DIR, "caprate-meta.json");
+      const capMetaFile = path.join(modeDataDir(), "caprate-meta.json");
       const capMeta = {
         workbook: workbookName,
         uploadedAt: new Date().toISOString(),
@@ -5182,9 +5211,9 @@ export async function registerRoutes(server: Server, app: Express) {
     let releaseWrite: (() => void) | null = null;
     try {
       releaseWrite = await beginDataWrite("wipe-caprate");
-      const tickersDir = path.join(DATA_DIR, "tickers");
-      const tickersFile = path.join(DATA_DIR, "tickers.json");
-      const capMetaFile = path.join(DATA_DIR, "caprate-meta.json");
+      const tickersDir = path.join(modeDataDir(), "tickers");
+      const tickersFile = path.join(modeDataDir(), "tickers.json");
+      const capMetaFile = path.join(modeDataDir(), "caprate-meta.json");
 
       let strippedFiles = 0;
       let totalChecked = 0;
@@ -5237,7 +5266,7 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // ── Historical fundamentals metadata ──
   app.get("/api/data/fundamentals-meta", (_req, res) => {
-    const metaFile = path.join(DATA_DIR, "fundamentals-meta.json");
+    const metaFile = path.join(modeDataDir(), "fundamentals-meta.json");
     if (!fs.existsSync(metaFile)) {
       return res.json({ loaded: false });
     }
@@ -5260,7 +5289,7 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       console.log(`[fundamentals-upload] Parsing ${workbookName} (${(req.file.size / 1024 / 1024).toFixed(1)} MB)...`);
       const fileSize = req.file.size;
-      const stats = await withDataWrite("fundamentals-upload", () => ingestFundamentalsWorkbook(uploadedPath, DATA_DIR, workbookName, fileSize));
+      const stats = await withDataWrite("fundamentals-upload", () => ingestFundamentalsWorkbook(uploadedPath, modeDataDir(), workbookName, fileSize));
       console.log(
         `[fundamentals-upload] ${stats.tickersUpdated} tickers, ${stats.metricKeys} metric keys, ` +
         `${stats.totalPoints} points (${stats.reportStamped} report-dated, ${stats.fallbackStamped} fallback-lagged)`,
@@ -5277,7 +5306,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // ── Wipe the historical-fundamentals data layer (all "Fund: " keys) ──
   app.post("/api/data/wipe-fundamentals", async (_req, res) => {
     try {
-      const result = await withDataWrite("wipe-fundamentals", () => wipeFundamentals(DATA_DIR));
+      const result = await withDataWrite("wipe-fundamentals", () => wipeFundamentals(modeDataDir()));
       res.json({ ok: true, ...result });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
@@ -5291,7 +5320,7 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       const names = req.body?.names;
       if (!names || typeof names !== "object") return res.status(400).json({ error: "names required" });
-      const tickersFile = path.join(DATA_DIR, "tickers.json");
+      const tickersFile = path.join(modeDataDir(), "tickers.json");
       const tickers: any[] = readJSON(tickersFile);
       const updated: string[] = [];
       for (const t of tickers) {
@@ -5318,13 +5347,13 @@ export async function registerRoutes(server: Server, app: Express) {
         return res.status(400).json({ error: "Missing workbookName" });
       }
 
-      const sourcesFile = path.join(DATA_DIR, "sources.json");
+      const sourcesFile = path.join(modeDataDir(), "sources.json");
       if (!fs.existsSync(sourcesFile)) {
         return res.status(404).json({ error: "No sources data found" });
       }
 
       const sources: Record<string, any> = readJSON(sourcesFile);
-      const tickersDir = path.join(DATA_DIR, "tickers");
+      const tickersDir = path.join(modeDataDir(), "tickers");
 
       // Find all tickers belonging to this workbook
       const tickersToRemove: string[] = [];
@@ -5348,7 +5377,7 @@ export async function registerRoutes(server: Server, app: Express) {
       }
 
       // Update tickers.json — remove the wiped tickers
-      const tickersFile = path.join(DATA_DIR, "tickers.json");
+      const tickersFile = path.join(modeDataDir(), "tickers.json");
       let tickers: any[] = [];
       try { tickers = readJSON(tickersFile); } catch (_) {}
       const removeSet = new Set(tickersToRemove);
@@ -5356,7 +5385,7 @@ export async function registerRoutes(server: Server, app: Express) {
       fs.writeFileSync(tickersFile, JSON.stringify(tickers, null, 2));
 
       // Update events.json — remove events for wiped tickers
-      const eventsFile = path.join(DATA_DIR, "events.json");
+      const eventsFile = path.join(modeDataDir(), "events.json");
       let events: any = {};
       try { events = readJSON(eventsFile); } catch (_) {}
       for (const ticker of tickersToRemove) {
@@ -5393,7 +5422,7 @@ export async function registerRoutes(server: Server, app: Express) {
     let releaseWrite: (() => void) | null = null;
     try {
       releaseWrite = await beginDataWrite("wipe");
-      const tickersDir = path.join(DATA_DIR, "tickers");
+      const tickersDir = path.join(modeDataDir(), "tickers");
 
       // Remove individual ticker JSON files (skip subdirectories)
       if (fs.existsSync(tickersDir)) {
@@ -5408,13 +5437,13 @@ export async function registerRoutes(server: Server, app: Express) {
       }
 
       // Reset top-level data files to empty state
-      fs.writeFileSync(path.join(DATA_DIR, "tickers.json"), "[]");
-      fs.writeFileSync(path.join(DATA_DIR, "dates.json"), "[]");
-      fs.writeFileSync(path.join(DATA_DIR, "events.json"), "{}");
-      fs.writeFileSync(path.join(DATA_DIR, "sources.json"), "{}");
+      fs.writeFileSync(path.join(modeDataDir(), "tickers.json"), "[]");
+      fs.writeFileSync(path.join(modeDataDir(), "dates.json"), "[]");
+      fs.writeFileSync(path.join(modeDataDir(), "events.json"), "{}");
+      fs.writeFileSync(path.join(modeDataDir(), "sources.json"), "{}");
 
       // Remove the ingest manifest so next upload does a full process
-      const manifestPath = path.join(DATA_DIR, ".ingest-manifest.json");
+      const manifestPath = path.join(modeDataDir(), ".ingest-manifest.json");
       if (fs.existsSync(manifestPath)) {
         fs.unlinkSync(manifestPath);
       }
@@ -5648,26 +5677,26 @@ export async function registerRoutes(server: Server, app: Express) {
     "industry",
     "subindustry",
   ] as const;
-  const overridesFile = path.join(DATA_DIR, "classification-overrides.json");
+  const overridesFile = () => path.join(modeDataDir(), "classification-overrides.json");
 
   function loadOverrides(): Record<string, Record<string, string>> {
     try {
-      if (!fs.existsSync(overridesFile)) return {};
-      return readJSON(overridesFile);
+      if (!fs.existsSync(overridesFile())) return {};
+      return readJSON(overridesFile());
     } catch {
       return {};
     }
   }
   function saveOverrides(map: Record<string, Record<string, string>>): void {
-    fs.writeFileSync(overridesFile, JSON.stringify(map, null, 2));
+    fs.writeFileSync(overridesFile(), JSON.stringify(map, null, 2));
   }
   // Snapshot the current file before a destructive whole-map write so a bad
-  // replace/reset can be recovered from DATA_DIR/classification-overrides.json.bak.
+  // replace/reset can be recovered from modeDataDir()/classification-overrides.json.bak.
   function backupOverridesFile(): void {
     try {
-      if (!fs.existsSync(overridesFile)) return;
-      const cur = fs.readFileSync(overridesFile, "utf8").trim();
-      if (cur && cur !== "{}") fs.writeFileSync(overridesFile + ".bak", cur);
+      if (!fs.existsSync(overridesFile())) return;
+      const cur = fs.readFileSync(overridesFile(), "utf8").trim();
+      if (cur && cur !== "{}") fs.writeFileSync(overridesFile() + ".bak", cur);
     } catch {
       /* best effort */
     }
@@ -5737,19 +5766,19 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // ── Excluded (hidden) tickers — persisted server-side so they're shared
   // across devices/browsers. Stored per namespace ("workbook", "global") in
-  // DATA_DIR/excluded-tickers.json (the mounted volume → survives recreate).
-  const excludedFile = path.join(DATA_DIR, "excluded-tickers.json");
+  // modeDataDir()/excluded-tickers.json (the mounted volume → survives recreate).
+  const excludedFile = () => path.join(modeDataDir(), "excluded-tickers.json");
   function loadExcluded(): Record<string, string[]> {
     try {
-      if (!fs.existsSync(excludedFile)) return {};
-      const j = readJSON(excludedFile);
+      if (!fs.existsSync(excludedFile())) return {};
+      const j = readJSON(excludedFile());
       return j && typeof j === "object" && !Array.isArray(j) ? j : {};
     } catch {
       return {};
     }
   }
   function saveExcluded(map: Record<string, string[]>): void {
-    fs.writeFileSync(excludedFile, JSON.stringify(map, null, 2));
+    fs.writeFileSync(excludedFile(), JSON.stringify(map, null, 2));
   }
 
   app.get("/api/excluded-tickers/:namespace", (req, res) => {
@@ -5797,9 +5826,9 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // ── Baskets — persisted server-side so they're shared across devices/browsers
   // (previously localStorage-only). Stored as an id-keyed array in
-  // DATA_DIR/baskets.json (the mounted volume → survives recreate). The client
+  // modeDataDir()/baskets.json (the mounted volume → survives recreate). The client
   // owns name-uniqueness + sort ordering; the server is a plain id-keyed store.
-  const basketsFile = path.join(DATA_DIR, "baskets.json");
+  const basketsFile = path.join(sharedDataDir(), "baskets.json");
   function loadBaskets(): any[] {
     try {
       if (!fs.existsSync(basketsFile)) return [];
@@ -5838,8 +5867,8 @@ export async function registerRoutes(server: Server, app: Express) {
   // ════════════════════════════════════════════════════════════════════════
   // Reconstructed endpoints used by the rebuilt client (optimizer / workbook /
   // performance / baskets / peer-relative pages). These read the same data
-  // layer as the rest of the file: DATA_DIR/tickers/<TICKER>.json (RLE-encoded
-  // metrics, decoded via decodeMetricToMap) + DATA_DIR/tickers.json metadata +
+  // layer as the rest of the file: modeDataDir()/tickers/<TICKER>.json (RLE-encoded
+  // metrics, decoded via decodeMetricToMap) + modeDataDir()/tickers.json metadata +
   // getDates(). When per-ticker series files are absent (metadata-only deploy)
   // they return a correct empty-but-valid shape instead of crashing — mirroring
   // how /api/scatter and /api/batch-performance already behave.
@@ -5853,7 +5882,7 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // Read + decode a single ticker's raw metric file. Returns null if missing.
   function readTickerRaw(symbol: string): Record<string, any> | null {
-    const fp = path.join(DATA_DIR, "tickers", `${symbol.toUpperCase()}.json`);
+    const fp = path.join(modeDataDir(), "tickers", `${symbol.toUpperCase()}.json`);
     if (!fs.existsSync(fp)) return null;
     try {
       return readJSON(fp);
@@ -6069,7 +6098,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const n = dates.length;
 
       const tickersMeta: any[] = (() => {
-        try { return readJSON(path.join(DATA_DIR, "tickers.json")); } catch { return []; }
+        try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; }
       })();
       const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
 
@@ -6125,7 +6154,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // Returns the tickers.json metadata array (client also accepts {records}).
   app.get("/api/global-universe", (_req, res) => {
     try {
-      const tickersMeta: any[] = readJSON(path.join(DATA_DIR, "tickers.json"));
+      const tickersMeta: any[] = readJSON(path.join(modeDataDir(), "tickers.json"));
       const records = tickersMeta.map((t: any) => ({
         ticker: t.ticker,
         name: t.name ?? "",
@@ -6188,10 +6217,10 @@ export async function registerRoutes(server: Server, app: Express) {
       const customStart = (req.query.start as string) || undefined;
       const customEnd = (req.query.end as string) || undefined;
 
-      const tickerDir = path.join(DATA_DIR, "tickers");
+      const tickerDir = path.join(modeDataDir(), "tickers");
       const dates = getDates();
       const tickersMeta: any[] = (() => {
-        try { return readJSON(path.join(DATA_DIR, "tickers.json")); } catch { return []; }
+        try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; }
       })();
       if (!fs.existsSync(tickerDir) || dates.length === 0) {
         // No series data: return metadata rows with null returns so the table
@@ -6311,10 +6340,10 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       const touchPct = Number.isFinite(parseFloat(_req.query.touch as string)) ? parseFloat(_req.query.touch as string) : 3;
       const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-      const tickerDir = path.join(DATA_DIR, "tickers");
+      const tickerDir = path.join(modeDataDir(), "tickers");
       const dates = getDates();
       const tickersMeta: any[] = (() => {
-        try { return readJSON(path.join(DATA_DIR, "tickers.json")); } catch { return []; }
+        try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; }
       })();
       if (!fs.existsSync(tickerDir) || dates.length === 0) {
         return res.json(tickersMeta.map((m: any) => {
@@ -6435,23 +6464,23 @@ export async function registerRoutes(server: Server, app: Express) {
   // Query: kind (e.g. earnings). Returns array of
   // { ticker, name, eventCount, avg: {window: %}, winRate: {window: %} }
   // where windows are calendar-day offsets (-5,-3,-1,1,3,5,10).
-  // Uses DATA_DIR/events.json (per-ticker event dates) when present.
+  // Uses modeDataDir()/events.json (per-ticker event dates) when present.
   app.get("/api/performance/event-returns", cachedScanRoute("/api/performance/event-returns", async (req, res) => {
     try {
       const PRE = [-5, -3, -1];
       const POST = [1, 3, 5, 10];
       const WINDOWS = [...PRE, ...POST];
-      const tickerDir = path.join(DATA_DIR, "tickers");
+      const tickerDir = path.join(modeDataDir(), "tickers");
       const dates = getDates();
       const tickersMeta: any[] = (() => {
-        try { return readJSON(path.join(DATA_DIR, "tickers.json")); } catch { return []; }
+        try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; }
       })();
       const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
 
       // events.json shape is flexible: { TICKER: [{date, type?}, ...] } or
       // an array of { ticker, date, type }. Normalise to Map<ticker, dates[]>.
       const eventsByTicker = new Map<string, string[]>();
-      const eventsPath = path.join(DATA_DIR, "events.json");
+      const eventsPath = path.join(modeDataDir(), "events.json");
       const kind = (req.query.kind as string) || "";
       if (fs.existsSync(eventsPath)) {
         try {
@@ -6550,10 +6579,10 @@ export async function registerRoutes(server: Server, app: Express) {
       const minYears = parseInt(req.query.minYears as string) || 5;
       const minDays = parseInt(req.query.minDays as string) || 5;
       const maxDays = parseInt(req.query.maxDays as string) || 30;
-      const tickerDir = path.join(DATA_DIR, "tickers");
+      const tickerDir = path.join(modeDataDir(), "tickers");
       const dates = getDates();
       const tickersMeta: any[] = (() => {
-        try { return readJSON(path.join(DATA_DIR, "tickers.json")); } catch { return []; }
+        try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; }
       })();
       const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
       if (!fs.existsSync(tickerDir) || dates.length === 0) {
@@ -6656,9 +6685,9 @@ export async function registerRoutes(server: Server, app: Express) {
     const dateIdx = caps.size ? new Map(dates.map((d, i) => [d, i])) : null;
     const members: MemberSeries[] = [];
     for (const tk of tickers) {
-      const fp = path.join(DATA_DIR, "tickers", `${tk}.json`);
+      const fp = path.join(modeDataDir(), "tickers", `${tk}.json`);
       let sig: string;
-      try { sig = `${fs.statSync(fp).mtimeMs}:${n}`; } catch { memberCache.delete(tk); continue; }
+      try { sig = `${getActiveMode()}:${fs.statSync(fp).mtimeMs}:${n}`; } catch { memberCache.delete(tk); continue; }
       let hit = memberCache.get(tk);
       if (!hit || hit.sig !== sig) {
         await yieldToLoop();
@@ -6774,7 +6803,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // ── GET /api/market-caps/status — FMP market-cap cache coverage ──
   app.get("/api/market-caps/status", (_req, res) => {
     try {
-      const tickers = (readJSON(path.join(DATA_DIR, "tickers.json")) as any[]).map((t) => String(t.ticker).toUpperCase());
+      const tickers = (readJSON(path.join(modeDataDir(), "tickers.json")) as any[]).map((t) => String(t.ticker).toUpperCase());
       res.json(marketCapStatus(tickers));
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "market-caps status failed" });
