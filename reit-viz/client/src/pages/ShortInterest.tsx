@@ -65,7 +65,8 @@ function SIValue({ value, format }: { value: number | null; format: "pct" | "pp"
   );
 }
 
-function Sparkline({ data, width = 80, height = 22 }: { data: number[]; width?: number; height?: number }) {
+/** `fill` stretches the line to the cell's width (table view). */
+function Sparkline({ data, width = 80, height = 22, fill = false }: { data: number[]; width?: number; height?: number; fill?: boolean }) {
   if (!data || data.length < 2) return null;
   const min = Math.min(...data);
   const range = Math.max(...data) - min || 1;
@@ -81,8 +82,14 @@ function Sparkline({ data, width = 80, height = 22 }: { data: number[]; width?: 
   const stroke =
     last > first + 0.1 ? "#ef4444" : last < first - 0.1 ? "#22c55e" : "#94a3b8";
   return (
-    <svg width={width} height={height} className="inline-block">
-      <polyline points={points} fill="none" stroke={stroke} strokeWidth="1.5" />
+    <svg
+      width={fill ? "100%" : width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
+      className={fill ? "block" : "inline-block"}
+    >
+      <polyline points={points} fill="none" stroke={stroke} strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
@@ -429,21 +436,23 @@ export default function ShortInterest() {
         <div className="flex-1 overflow-auto">
           <table
             className="text-xs"
-            style={{ tableLayout: "fixed", width: "1156px" }}
+            style={{ tableLayout: "fixed", width: "100%", minWidth: "1156px" }}
           >
+            {/* Fill the page: icon/ticker columns stay fixed, the rest share
+                the remaining width (proportions match the old 1156px layout). */}
             <colgroup>
               <col style={{ width: "72px" }} />
-              <col style={{ width: "230px" }} />
-              <col style={{ width: "146px" }} />
-              <col style={{ width: "76px" }} />
-              <col style={{ width: "68px" }} />
-              <col style={{ width: "84px" }} />
-              <col style={{ width: "88px" }} />
+              <col style={{ width: "17%" }} />
+              <col style={{ width: "17%" }} />
+              <col style={{ width: "7%" }} />
+              <col style={{ width: "6.5%" }} />
+              <col style={{ width: "8%" }} />
+              <col style={{ width: "10.5%" }} />
               <col style={{ width: "24px" }} />
-              <col style={{ width: "82px" }} />
-              <col style={{ width: "82px" }} />
-              <col style={{ width: "82px" }} />
-              <col style={{ width: "82px" }} />
+              <col style={{ width: "8%" }} />
+              <col style={{ width: "8%" }} />
+              <col style={{ width: "8%" }} />
+              <col style={{ width: "8%" }} />
               <col style={{ width: "40px" }} />
             </colgroup>
             <thead className="sticky top-0 z-10 bg-card border-b border-border">
@@ -562,7 +571,7 @@ export default function ShortInterest() {
                   <td className="px-2 py-1 font-mono font-bold text-primary whitespace-nowrap">
                     {row.ticker}
                   </td>
-                  <td className="px-2 py-1 text-muted-foreground truncate max-w-[240px] whitespace-nowrap">
+                  <td className="px-2 py-1 text-muted-foreground truncate whitespace-nowrap">
                     {row.name}
                   </td>
                   <td className="px-2 py-1 whitespace-nowrap">
@@ -578,7 +587,7 @@ export default function ShortInterest() {
                     <SIValue value={row.exSub} format="pp" />
                   </td>
                   <td className="px-2 py-1 text-center whitespace-nowrap">
-                    <Sparkline data={row.sparkline} />
+                    <Sparkline data={row.sparkline} fill />
                   </td>
                   <td className="px-1 py-1 text-center">
                     <DeltaIcon value={row.delta1M} />
