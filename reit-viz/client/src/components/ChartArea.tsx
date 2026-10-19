@@ -1055,8 +1055,9 @@ export default function ChartArea({
         try {
           // Same resolver the panes plot with: BASKET:<id> → the basket's
           // weighted metric; "A/B" → A÷B for multiples/levels, A−B for
-          // growth/yields (pairCombineMode); legs may be baskets.
-          const seriesData = await getMetricSeriesResolved(ticker, metric, resolveColorBasket);
+          // growth/yields (pairCombineMode); legs may be baskets. Slim: one
+          // metric, not the full record (a cached full record is still used).
+          const seriesData = await getMetricSeriesResolved(ticker, metric, resolveColorBasket, undefined, true);
           if (cancelled) return;
           if (seriesData.length === 0) { emptied.push(paneId); continue; }
 

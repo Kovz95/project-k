@@ -386,6 +386,12 @@ export function parsePairTicker(t: string | null | undefined): { a: string; b: s
   return { a: norm(m[1]), b: norm(m[2]) };
 }
 
+/** Same chart target ("akr / bxp" ≡ "AKR/BXP")? */
+function sameChartTicker(x: string, y: string): boolean {
+  const key = (t: string) => { const p = parsePairTicker(t); return p ? `${p.a}/${p.b}` : t.trim().toUpperCase(); };
+  return key(x) === key(y);
+}
+
 /** Metrics quoted in percent/rate units combine as a SPREAD (A − B) — a ratio
  *  of two growth rates or yields is meaningless and explodes near zero.
  *  Prices, multiples, and per-share estimates combine as a RATIO (A ÷ B). */
@@ -744,6 +750,22 @@ export default function Dashboard() {
   // top of the restored one (a workspace / autosave reopened on the first
   // ticker instead of where the user left it).
   const chartsRestoredRef = useRef(false);
+
+  // "Open in Charts as ratio" hand-off (Pairs / Correlation / Premium-Discount
+  // stash a plain "A/B" pair string). Read at first render — before the
+  // mount-time workspace restore — so the restore can skip fetching the saved
+  // layout's own ticker: the remap below swaps it out straight away, and its
+  // candles were a full-record download (~5 MB) nobody saw. The key is removed
+  // in the drain effect.
+  const pendingPairRemapRef = useRef<string | null | undefined>(undefined);
+  if (pendingPairRemapRef.current === undefined) {
+    let raw: string | null = null;
+    try { raw = sessionStorage.getItem("reit-viz:pair-remap-to-charts"); } catch {}
+    pendingPairRemapRef.current = raw && parsePairTicker(raw) ? raw.trim() : null;
+  }
+  // Restored ticker whose fetches are skipped until that remap runs.
+  const remapSkipTickerRef = useRef<string | null>(null);
+
   const restoreCharts = useCallback((state: any) => {
     if (!state) return;
     const navPending = navIntentRef.current !== null;
@@ -755,9 +777,12 @@ export default function Dashboard() {
       if (state.activeTicker) setActiveTicker(state.activeTicker);
       if (state.activeTicker || state.panes?.length) chartsRestoredRef.current = true;
       if (state.activeView) setActiveView(state.activeView);
+      const pending = pendingPairRemapRef.current;
+      const skip = pending && state.activeTicker && !sameChartTicker(pending, state.activeTicker) ? state.activeTicker : null;
+      remapSkipTickerRef.current = skip;
       if (state.plottedSeries) {
         setPlottedSeries(state.plottedSeries);
-        refetchSeriesData(state.plottedSeries);
+        refetchSeriesData(skip ? state.plottedSeries.filter((s: PlottedSeries) => s.ticker !== skip) : state.plottedSeries);
       }
       if (state.drawings && typeof state.drawings === "object") {
         setPaneDrawings(state.drawings);
@@ -868,6 +893,7 @@ export default function Dashboard() {
   // through the basket pipeline (getBasketOhlc) rather than getOhlcData.
   useEffect(() => {
     for (const tk of uniquePaneTickers) {
+      if (tk === remapSkipTickerRef.current) continue; // replaced by a pending pair hand-off
       if (!ohlcCache[tk]) {
         const pair = parsePairTicker(tk);
         if (pair) {
@@ -2076,21 +2102,16 @@ export default function Dashboard() {
   // Drain the "Open in Charts as ratio" hand-off (Pairs / Correlation pages
   // stash a plain "A/B" pair string). Once the restored layout is ready it is
   // remapped in place — identical to typing A/B in the carousel search.
-  const pendingPairRemapRef = useRef<string | null>(null);
+  // (pendingPairRemapRef is read at first render, above restoreCharts.)
   useEffect(() => {
-    try {
-      const raw = sessionStorage.getItem("reit-viz:pair-remap-to-charts");
-      if (raw) {
-        sessionStorage.removeItem("reit-viz:pair-remap-to-charts");
-        if (parsePairTicker(raw)) pendingPairRemapRef.current = raw.trim();
-      }
-    } catch {}
+    try { sessionStorage.removeItem("reit-viz:pair-remap-to-charts"); } catch {}
   }, []);
   useEffect(() => {
     const pending = pendingPairRemapRef.current;
     if (!pending || isLoadingView) return;
     if (panes.length === 0) return; // wait for the workspace restore
     pendingPairRemapRef.current = null;
+    remapSkipTickerRef.current = null;
     remapLayoutToTicker(pending);
   }, [panes, isLoadingView, remapLayoutToTicker]);
   // Fallback: no saved layout ever arrives (fresh browser) — remap anyway,
