@@ -76,6 +76,7 @@ export const RENAMED_METRICS: Record<string, string> = {
   "EBITDA FY2 Growth%": "FY2 EBITDA Growth",
   "EBITDA Fwd Growth%": "FY1 EBITDA Growth",
   "FY2 Sales Growth": "Sales growth (FY2)",
+  "SI Δ 1W": "SI Δ Last Report", // now counted in exchange reports (shared/siDelta.ts)
 };
 
 /** Stored series `metric` is computed from, or null when it isn't derived here. */

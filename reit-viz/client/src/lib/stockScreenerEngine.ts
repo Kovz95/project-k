@@ -54,7 +54,7 @@ export const METRIC_OPTIONS: Record<string, string[]> = {
     "% off 52wk High", "% off 52wk Low",
   ],
   "Short Interest": [
-    "Short Interest%", "SI Δ 1W", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M",
+    "Short Interest%", "SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M",
   ],
   Other: [
     "close", "Enterprise Value", "Dividend",

@@ -11,7 +11,7 @@ import macroEvents from "./macro-events.json";
 
 /** Mirror of dataService SI_DELTA_DEFS / GUIDANCE_ISSUE_DEFS / FY1 ratio sources. */
 const CLIENT_DERIVED: Record<string, string[]> = {
-  "SI Δ 1W": ["Short Interest%"], "SI Δ 1M": ["Short Interest%"],
+  "SI Δ Last Report": ["Short Interest%"], "SI Δ 1W": ["Short Interest%"], "SI Δ 1M": ["Short Interest%"],
   "SI Δ 3M": ["Short Interest%"], "SI Δ 6M": ["Short Interest%"],
   ...Object.fromEntries(["FFO", "AFFO", "EPS"].map((f) => [
     `${f} Guidance @Issue vs Cons%`, [`${f} (guidance FY1)`, `Guidance vs consensus - ${f}`],

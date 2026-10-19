@@ -180,7 +180,7 @@ const STOCK_METRICS_BASE = [
   "Enterprise Value",
   "EBITDA LTM", "EBITDA FY1", "EBITDA FY2",
   "Sales LTM", "Sales FY1", "Sales FY2",
-  "Short Interest%", "SI Δ 1W", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M",
+  "Short Interest%", "SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M",
   "1Y Price Chg%", "6M Price Chg%", "3M Price Chg%", "1M Price Chg%",
   "% off 52wk High", "% off 52wk Low",
   "Bull%", "Bear%",

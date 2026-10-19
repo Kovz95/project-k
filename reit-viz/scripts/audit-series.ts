@@ -41,7 +41,7 @@ function getJSON<T>(p: string): T {
 // Derived names the client resolves outside shared/derivedMetrics.ts
 // (mirror of dataService SI_DELTA_DEFS / GUIDANCE_ISSUE_DEFS / FY1 ratios).
 const CLIENT_DERIVED: Record<string, string[]> = {
-  "SI Δ 1W": ["Short Interest%"], "SI Δ 1M": ["Short Interest%"],
+  "SI Δ Last Report": ["Short Interest%"], "SI Δ 1W": ["Short Interest%"], "SI Δ 1M": ["Short Interest%"],
   "SI Δ 3M": ["Short Interest%"], "SI Δ 6M": ["Short Interest%"],
   "P/FFO (FY1)": ["close", "FFO FY1"], "P/AFFO (FY1)": ["close", "AFFO FY1"],
   "P/E (FY1)": ["close", "EPS FY1"], "EV/EBITDA (FY1)": ["Enterprise Value", "EBITDA FY1"],

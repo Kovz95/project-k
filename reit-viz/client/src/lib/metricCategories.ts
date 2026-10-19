@@ -46,7 +46,7 @@ export const DERIVED_METRICS = [
   "EPS (Default)", "EPS FY1 (Default)",
   "EPS Growth (Default)", "EPS Growth FY1 (Default)",
   "Volume",
-  "SI Δ 1W", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M",
+  "SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M",
   // Realized vol + Volume alias are resolved in shared/derivedMetrics.ts.
   "HV 30D", "HV 60D", "HV 90D", "HV 180D",
   // Guidance vs consensus frozen at each issuance/revision print

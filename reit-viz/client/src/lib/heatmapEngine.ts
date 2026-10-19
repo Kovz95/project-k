@@ -38,7 +38,7 @@ export const ALL_COLUMNS: ColDef[] = [
   { key: "off_52h", label: "% off 52wk High", short: "vs 52H", metric: "% off 52wk High", lowerIsGreen: false },
   { key: "chg_1m", label: "1M Price Chg%", short: "1M Chg", metric: "1M Price Chg%", lowerIsGreen: false },
   { key: "short_int", label: "Short Interest%", short: "SI%", metric: "Short Interest%", lowerIsGreen: true },
-  { key: "si_d1w", label: "SI Δ Last Report", short: "SIΔRpt", metric: "SI Δ 1W", lowerIsGreen: true },
+  { key: "si_d1w", label: "SI Δ Last Report", short: "SIΔRpt", metric: "SI Δ Last Report", lowerIsGreen: true },
   { key: "si_d1m", label: "SI Δ 1M", short: "SIΔ1M", metric: "SI Δ 1M", lowerIsGreen: true },
   { key: "si_d3m", label: "SI Δ 3M", short: "SIΔ3M", metric: "SI Δ 3M", lowerIsGreen: true },
   { key: "buy_pct", label: "Buy%", short: "Buy%", metric: "Bull%", lowerIsGreen: false },
@@ -68,7 +68,7 @@ export const ALL_METRICS = ALL_COLUMNS.map(c => c.metric);
 export const CONVICTION_KEYS = ["pffo_fy2", "paffo_fy2", "pe_fy2", "eveb_fy2", "ffo_yield", "div_yield", "imp_cap_rate"];
 
 // Metrics that are computed from deltas on the client side (SI Δ) — no trailing history available
-export const COMPUTED_METRICS = new Set(["SI Δ 1W", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M"]);
+export const COMPUTED_METRICS = new Set(["SI Δ Last Report", "SI Δ 1W", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M"]);
 
 // Metrics we can fetch trailing history for (exclude computed delta metrics)
 export const TRAILING_METRICS = [...new Set(

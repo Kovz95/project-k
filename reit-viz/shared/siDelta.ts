@@ -4,19 +4,24 @@
 // month-end) and is step-held in between, so a 5-trading-day "1W" change was
 // zero ~half the time — and ALL the time once the latest report is more than a
 // week old (e.g. a workbook uploaded before the next report publishes). Each
-// distinct run of values is one report; "SI Δ 1W" is now the change vs the
+// distinct run of values is one report; "SI Δ Last Report" is the change vs the
 // prior report, and 1M/3M/6M step back 2/6/12 reports (≈ the same spans).
 //
-// Metric keys are unchanged so saved layouts, presets and filters keep working.
+// "SI Δ Last Report" was "SI Δ 1W" (a 5-trading-day change); the old name is
+// kept as a hidden alias so saved layouts, screens, alerts and presets work.
 // A report whose value exactly equals the previous one merges into it (rare at
 // the stored precision).
 
 export const SI_DELTA_REPORTS: Record<string, number> = {
-  "SI Δ 1W": 1,
+  "SI Δ Last Report": 1,
   "SI Δ 1M": 2,
   "SI Δ 3M": 6,
   "SI Δ 6M": 12,
+  "SI Δ 1W": 1, // legacy alias of "SI Δ Last Report"
 };
+
+/** Pickable SI Δ metric names (legacy aliases excluded). */
+export const SI_DELTA_NAMES = ["SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M"];
 
 type Pairs = ReadonlyArray<readonly [number, number]>;
 

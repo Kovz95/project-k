@@ -113,7 +113,7 @@ const RANKING_TEMPLATES: RankingTemplate[] = [
     metrics: [
       "P/FFO FY2", "P/AFFO FY2", "P/E FY2", "EV/EBITDA FY2", "FFO Yield FY2",
       "Dividend Yield", "FY1 FFO Growth", "FY2 FFO Growth", "% off 52wk High", "1M Price Chg%",
-      "Short Interest%", "SI Δ 1W", "SI Δ 1M", "SI Δ 3M", "P/FFO LTM", "P/AFFO LTM", "P/E LTM",
+      "Short Interest%", "SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "P/FFO LTM", "P/AFFO LTM", "P/E LTM",
       "EV/EBITDA LTM", "AFFO Yield FY2", "FFO Yield LTM", "AFFO Yield LTM", "FY1 AFFO Growth",
       "FY2 AFFO Growth", "FY1 EPS Growth", "FY2 EPS Growth", "Implied Cap Rate",
     ],
@@ -197,7 +197,7 @@ const METRIC_OPTIONS: Record<string, string[]> = {
     "% off 52wk High", "% off 52wk Low",
   ],
   "Short Interest": [
-    "Short Interest%", "SI Δ 1W", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M",
+    "Short Interest%", "SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M",
   ],
   Other: [
     "close", "Enterprise Value", "Dividend",

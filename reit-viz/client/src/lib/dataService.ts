@@ -12,7 +12,7 @@ import type { ClassificationField } from "@/lib/reclassificationOverrides";
 import { parseMultipleMetric } from "@/lib/tickerData";
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
 import { derivedPairs, derivedSeriesSources, isHVMetric, DERIVED_SERIES_NAMES, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
-import { SI_DELTA_REPORTS, siDeltaAt, siDeltaSeries } from "@shared/siDelta";
+import { SI_DELTA_NAMES, SI_DELTA_REPORTS, siDeltaAt, siDeltaSeries } from "@shared/siDelta";
 
 // ---- Types ----
 export interface TickerMeta {
@@ -520,13 +520,14 @@ export function isPercentMetric(metric: string): boolean {
 // These are derived on-the-fly from "Short Interest%" as the change over a
 // number of exchange REPORTS (shared/siDelta.ts — "1W" = vs the prior report).
 const SI_DELTA_DEFS: Record<string, { lookback: number; label: string }> = {
-  "SI Δ 1W":  { lookback: SI_DELTA_REPORTS["SI Δ 1W"], label: "SI Change vs Prior Report" },
+  "SI Δ Last Report": { lookback: SI_DELTA_REPORTS["SI Δ Last Report"], label: "SI Change vs Prior Report" },
+  "SI Δ 1W": { lookback: SI_DELTA_REPORTS["SI Δ 1W"], label: "SI Change vs Prior Report" }, // legacy name
   "SI Δ 1M":  { lookback: SI_DELTA_REPORTS["SI Δ 1M"], label: "SI Change over 2 Reports (~1M)" },
   "SI Δ 3M":  { lookback: SI_DELTA_REPORTS["SI Δ 3M"], label: "SI Change over 6 Reports (~3M)" },
   "SI Δ 6M":  { lookback: SI_DELTA_REPORTS["SI Δ 6M"], label: "SI Change over 12 Reports (~6M)" },
 };
 export const SI_DELTA_METRICS = new Set(Object.keys(SI_DELTA_DEFS));
-export const SI_DELTA_METRIC_NAMES = Object.keys(SI_DELTA_DEFS);
+export const SI_DELTA_METRIC_NAMES = SI_DELTA_NAMES;
 
 /** Check if a metric is a computed SI delta */
 export function isSIDeltaMetric(metric: string): boolean {

@@ -46,7 +46,7 @@ export type SiHistory = Record<string, { spark: number[]; pctile3Y: number | nul
 export async function fetchSiMetrics(): Promise<SiMetrics> {
   const [siPctData, d1WData, d1MData, d3MData, d6MData] = await Promise.all([
     getLatestMetricForAllTickers("Short Interest%"),
-    getLatestMetricForAllTickers("SI Δ 1W"),
+    getLatestMetricForAllTickers("SI Δ Last Report"),
     getLatestMetricForAllTickers("SI Δ 1M"),
     getLatestMetricForAllTickers("SI Δ 3M"),
     getLatestMetricForAllTickers("SI Δ 6M"),

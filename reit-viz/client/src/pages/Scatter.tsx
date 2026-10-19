@@ -105,7 +105,7 @@ const METRIC_GROUPS_BASE: Record<string, string[]> = {
   Performance: ["1Y Price Chg%", "6M Price Chg%", "3M Price Chg%", "1M Price Chg%",
     "% off 52wk High", "% off 52wk Low"],
   Estimates: ["EPS FY2", "FFO FY2", "AFFO FY2", "EBITDA FY2"],
-  "Short Interest": ["Short Interest%", "SI Δ 1W", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M"],
+  "Short Interest": ["Short Interest%", "SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M"],
   Other: ["close", "Enterprise Value", "Buy Ratings"],
 };
 
