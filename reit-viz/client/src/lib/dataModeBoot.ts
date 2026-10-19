@@ -10,6 +10,8 @@
 // valid); FactSet uses `<key>@factset`. checkBootDataMode() reconciles the
 // mirror with the server and reloads once if they disagree (e.g. the mode was
 // switched in another browser).
+import { setEmptyTaxonomySource } from "@/lib/classTaxonomy";
+
 export type BootDataMode = "bloomberg" | "factset";
 
 const MODE_KEY = "reit-viz:data-mode";
@@ -19,6 +21,8 @@ function readMirror(): BootDataMode {
 }
 
 export const BOOT_DATA_MODE: BootDataMode = readMirror();
+// Classification controls before tickers load / in an empty mode.
+setEmptyTaxonomySource(BOOT_DATA_MODE === "bloomberg");
 
 /** `key` for Bloomberg, `key@factset` for FactSet. */
 export function modeScopedKey(key: string, mode: BootDataMode = BOOT_DATA_MODE): string {

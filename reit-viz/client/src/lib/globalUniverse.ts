@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { useExcludedTickers } from "@/lib/excludedTickers";
+import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 
 export interface GlobalRecord {
   ticker: string;
@@ -63,8 +64,11 @@ export async function loadGlobalRecords(): Promise<GlobalRecord[]> {
   };
 
   _inFlight = (async () => {
+    // One file per data mode (lib/dataModeBoot.ts): the Bloomberg BICS build
+    // or the FactSet one — never the other mode's classifications.
+    const file = BOOT_DATA_MODE === "factset" ? "global-universe.factset.json" : "global-universe.json";
     const records =
-      (await tryFetch("/data/global-universe.json")) ??
+      (await tryFetch(`/data/${file}`)) ??
       (await tryFetch("/api/global-universe")) ??
       [];
     // Don't cache an empty result: a transient fetch failure would otherwise

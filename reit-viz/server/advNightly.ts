@@ -12,6 +12,7 @@ import fs from "fs";
 import path from "path";
 import { getAdvBatch, type AdvEntry, getCachedAdvEntries } from "./adv";
 import { isYahooMappable } from "./yahooPrices";
+import { getActiveMode, type DataMode } from "./dataMode";
 
 export const GLOBAL_ADV_WINDOW = 63; // trading days ≈ 3 months
 const CHUNK = 150; // getAdvBatch saves its cache per call — checkpoint every chunk
@@ -24,31 +25,39 @@ interface GlobalRecordLite {
   dollarVolMM?: number | null;
 }
 
-let _records: GlobalRecordLite[] | null = null;
+const _records = new Map<string, GlobalRecordLite[]>();
 
-/** Load the baked global-universe file from wherever this build keeps it. */
+/** The global universe file of a data mode (docs/data-source-modes-plan.md):
+ *  Bloomberg BICS build or the FactSet one. Both list the same names, so the
+ *  shared ADV cache serves either. */
+export const globalUniverseFileName = (mode: DataMode = getActiveMode()): string =>
+  mode === "factset" ? "global-universe.factset.json" : "global-universe.json";
+
+/** Load the active mode's baked global-universe file from wherever this build keeps it. */
 export function loadGlobalUniverseRecords(): GlobalRecordLite[] {
-  if (_records) return _records;
+  const name = globalUniverseFileName();
+  const hit = _records.get(name);
+  if (hit) return hit;
   const candidates = [
-    path.join(process.cwd(), "dist", "public", "data", "global-universe.json"),
-    path.join(process.cwd(), "public", "data", "global-universe.json"),
-    path.join(process.cwd(), "client", "public", "data", "global-universe.json"),
-    path.join(process.cwd(), "client", "dist", "data", "global-universe.json"),
+    path.join(process.cwd(), "dist", "public", "data", name),
+    path.join(process.cwd(), "public", "data", name),
+    path.join(process.cwd(), "client", "public", "data", name),
+    path.join(process.cwd(), "client", "dist", "data", name),
   ];
   for (const fp of candidates) {
     try {
       const raw = JSON.parse(fs.readFileSync(fp, "utf-8"));
       const records = Array.isArray(raw) ? raw : raw.records;
       if (Array.isArray(records) && records.length > 0) {
-        _records = records;
+        _records.set(name, records);
         return records;
       }
     } catch {
       /* try next location */
     }
   }
-  _records = [];
-  return _records;
+  _records.set(name, []);
+  return [];
 }
 
 /**

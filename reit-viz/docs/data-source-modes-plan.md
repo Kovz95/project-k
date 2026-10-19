@@ -338,7 +338,35 @@ Original plan text:
 - If a mode is empty, pages show "No FactSet data yet — upload in Data
   Management" instead of blank tables.
 
-### Phase 4: Classification, Universe, Global Universe
+### Phase 4: Classification, Universe, Global Universe. BUILT 2026-10-19 (Phase 3 deployed 42398b9 + prod-verified read-only; Phase 4 not committed yet)
+What was built:
+- Two static files:
+  - `client/public/data/global-universe.json`: Bloomberg BICS build (unchanged).
+  - `client/public/data/global-universe.factset.json`: the FactSet/RBICS build restored
+    from git 3258479 (built 2026-07-01, tagged `source: "factset"`).
+  - Both list the same 9,414 names, so the shared ADV cache and nightly job serve both.
+- `scripts/build-global-universe-factset.cjs`: the FactSet-era builder, restored and pointed
+  at the `.factset.json` output; it takes an optional workbook path. The Bloomberg builder
+  (`build-global-universe.cjs`) is unchanged.
+- Client `lib/globalUniverse.ts` fetches the active mode's file (BOOT_DATA_MODE). It feeds
+  the Global Universe page, the geo/ADV maps, auto baskets, the optimizer "Global" class
+  filters and the screeners. Server `advNightly.loadGlobalUniverseRecords()` (earnings
+  symbol index, ADV nightly) reads the active mode's file, cached per file.
+- `classTaxonomy`: before tickers load, or in an empty mode, the default is the active
+  mode's layout (`setEmptyTaxonomySource`, called from dataModeBoot). So an empty FactSet
+  mode shows the six FactSet levels, not BICS names.
+- Universe, Global Classification groupings, Sidebar group-by and every page's class
+  controls already follow the loaded records (54d4535 taxonomy). Overrides and exclusions
+  became per mode in Phase 1.
+
+Verified locally:
+- Global Universe in Bloomberg mode showed 4 BICS columns and a "Bloomberg BICS" subtitle.
+- In FactSet mode it showed 6 FactSet/RBICS columns and a "FactSet / RBICS" subtitle.
+- An empty FactSet mode showed six FactSet Universe filters and columns.
+- 0 page errors.
+- (The verify Vite proxies /data to the API, so the static file itself is checked on prod.)
+
+Original plan text:
 - Universe, Global Classification groupings, Sidebar group-by, and
   ClassificationFilters all read the active mode's tickers. `classTaxonomy` then
   gives 4 BICS levels in Bloomberg mode and 6 FactSet levels in FactSet mode.

@@ -40,11 +40,23 @@ export interface ClassTaxonomy {
 
 type ClassRow = Partial<Record<ClassKey, string>> & { classSource?: string };
 
+// Layout to assume before any ticker list has loaded (or in a data mode with no
+// upload yet): the active data mode's (set by lib/dataModeBoot.ts), so controls
+// don't flash the other vendor's levels.
+let emptyIsBics = true;
+export function setEmptyTaxonomySource(bics: boolean): void {
+  emptyIsBics = bics;
+  current = computeClassTaxonomy(lastRows);
+}
+
 export function computeClassTaxonomy(tickers: ClassRow[] | null | undefined): ClassTaxonomy {
   const rows = tickers ?? [];
-  // Before any ticker list has loaded, assume the Bloomberg BICS layout (the
-  // app's data source) so controls don't flash the six FactSet levels.
-  if (rows.length === 0) return computeClassTaxonomy([{ classSource: "bloomberg-bics" }]);
+  if (rows.length === 0) {
+    if (emptyIsBics) return computeClassTaxonomy([{ classSource: "bloomberg-bics" }]);
+    // FactSet: all six levels, FactSet names.
+    const names = (k: string) => FACTSET_LABELS[k as ClassKey] || { label: k, short: k };
+    return { keys: [...ALL_CLASS_KEYS], isVisible: () => true, label: (k) => names(k).label, short: (k) => names(k).short, isBics: false };
+  }
   const same = (a: ClassKey, b: ClassKey) => rows.length > 0 && rows.every((t) => (t[a] ?? "") === (t[b] ?? ""));
   const hidden = new Set<ClassKey>();
   if (same("economy", "sector")) hidden.add("economy");
@@ -64,11 +76,13 @@ export function computeClassTaxonomy(tickers: ClassRow[] | null | undefined): Cl
 
 // Current taxonomy of the loaded workbook universe (set when the ticker list
 // loads — dataService), for code that can't use the React hook.
+let lastRows: ClassRow[] | null | undefined = null;
 let current: ClassTaxonomy = computeClassTaxonomy([]);
 export function getClassTaxonomy(): ClassTaxonomy {
   return current;
 }
 export function setClassTaxonomyFrom(tickers: ClassRow[] | null | undefined): void {
+  lastRows = tickers;
   current = computeClassTaxonomy(tickers);
 }
 
