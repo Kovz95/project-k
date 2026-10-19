@@ -994,8 +994,12 @@ export async function getMetricSeries(symbol: string, metric: string, opts?: { s
     return getMetricSeries(symbol, resolveDefaultMetricFor(metric, metas.find((t) => t.ticker === symbol)), opts);
   }
   const rawData = opts?.slim ? await getTickerRawSlim(symbol, metricSeriesInputs(metric)) : await getTickerRaw(symbol);
-  const dates = await getDates();
+  return metricSeriesFromRaw(rawData, metric, await getDates());
+}
 
+/** getMetricSeries on an already-loaded record (`metric` canonical, not a
+ *  "(Default)" pseudo-metric). */
+function metricSeriesFromRaw(rawData: RawTickerData, metric: string, dates: string[]): TimeValue[] {
   // FY1 multiple not stored for this ticker → price ÷ fundamental.
   const ratio = computedRatioFor(rawData, metric);
   if (ratio) {
@@ -2004,6 +2008,12 @@ export function isMetricBackedInUniverse(metric: string): boolean {
  */
 export async function getSeriesCoverage(symbol: string, candidates: string[]): Promise<Map<string, number>> {
   const key = symbol.toUpperCase();
+  // Not loaded yet (e.g. a pair leg, which the chart reads slim): ask the
+  // server for stored series' last points instead of the ~5 MB full record.
+  if (!tickerDataCache.has(key) && !compactCache.has(key) && !inFlightTickerFetches.has(key)) {
+    const slim = await seriesCoverageSlim(key, candidates).catch(() => null);
+    if (slim) return slim;
+  }
   const raw = await getTickerRaw(key);
   const compact = compactCache.get(key);
   const dates = await getDates();
@@ -2024,6 +2034,69 @@ export async function getSeriesCoverage(symbol: string, candidates: string[]): P
       const last = s.length ? dateIdx.get(s[s.length - 1].time) : undefined;
       if (last !== undefined) out.set(m, last);
     } catch { /* no data */ }
+  }
+  return out;
+}
+
+const coverageCache = new Map<string, Promise<Record<string, number> | null>>();
+const COVERAGE_CACHE_CAP = 400;
+
+/** GET /api/ticker/<sym>/coverage → stored metric → last index; null when the
+ *  server lacks the route (older build / SPA fallback) or the ticker (404 →
+ *  static / Yahoo symbols go through the full loader). */
+function fetchStoredCoverage(key: string): Promise<Record<string, number> | null> {
+  const hit = coverageCache.get(key);
+  if (hit) return hit;
+  const p = (async () => {
+    try {
+      const { API_BASE } = await import("@/lib/queryClient");
+      const res = await fetch(`${API_BASE}/api/ticker/${encodeURIComponent(key)}/coverage`);
+      if (!res.ok) return null;
+      const text = await res.text();
+      const j = /^\s*</.test(text) ? null : JSON.parse(text);
+      return j && j.last && typeof j.last === "object" ? (j.last as Record<string, number>) : null;
+    } catch {
+      return null;
+    }
+  })();
+  coverageCache.set(key, p);
+  if (coverageCache.size > COVERAGE_CACHE_CAP) coverageCache.delete(coverageCache.keys().next().value!);
+  p.then((r) => { if (!r) coverageCache.delete(key); });
+  return p;
+}
+
+/** getSeriesCoverage without the full record: stored series from the coverage
+ *  route, derived ones built from ONE slim record of all their inputs. Same
+ *  result as the full path; null → caller falls back to it. */
+async function seriesCoverageSlim(key: string, candidates: string[]): Promise<Map<string, number> | null> {
+  const stored = await fetchStoredCoverage(key);
+  if (!stored) return null;
+  const [metas, dates] = await Promise.all([getTickers(), getDates()]);
+  const meta = metas.find((t) => t.ticker.toUpperCase() === key);
+  const has = (m: string) => Object.prototype.hasOwnProperty.call(stored, m);
+  const out = new Map<string, number>();
+  const derived: string[] = [];
+  for (const m of candidates) {
+    if (has(m)) { if (stored[m] >= 0) out.set(m, stored[m]); continue; }
+    // "(Default)" pseudo-metrics alias the resolved stored series (getTickerRaw).
+    if (isDefaultMetricName(m)) {
+      const r = resolveDefaultMetricFor(m, meta);
+      if (has(r) && stored[r] >= 0) out.set(m, stored[r]);
+      continue;
+    }
+    if (SYNTHETIC_METRIC_PREFIXES.some((p) => m.startsWith(p))) continue;
+    if (derivedSources(m)) derived.push(m);
+  }
+  if (derived.length) {
+    const raw = await getTickerRawSlim(key, derived.flatMap((m) => metricSeriesInputs(canonicalMetric(m))));
+    const dateIdx = new Map(dates.map((d, i) => [d, i]));
+    for (const m of derived) {
+      try {
+        const s = metricSeriesFromRaw(raw, canonicalMetric(m), dates);
+        const last = s.length ? dateIdx.get(s[s.length - 1].time) : undefined;
+        if (last !== undefined) out.set(m, last);
+      } catch { /* no data */ }
+    }
   }
   return out;
 }

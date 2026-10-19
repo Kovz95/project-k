@@ -422,6 +422,33 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
+  // Last data index (global date axis) of each stored metric — what the series
+  // pickers need to decide which metrics a ticker can plot and which are stale,
+  // without the ~5 MB full record. Same file + RLE rules as /api/ticker/:symbol.
+  app.get("/api/ticker/:symbol/coverage", (req, res) => {
+    const symbol = req.params.symbol.toUpperCase();
+    const filePath = path.join(DATA_DIR, "tickers", `${symbol}.json`);
+    try {
+      if (!fs.existsSync(filePath)) {
+        return res.status(404).json({ error: `Ticker ${symbol} not found` });
+      }
+      const rawData = readJSON(filePath);
+      const last: Record<string, number> = {};
+      for (const [metric, encoded] of Object.entries(rawData)) {
+        let pos = 0, lastIdx = -1;
+        for (const item of encoded as (number | string | null)[]) {
+          if (typeof item === "string" && item.startsWith("~")) { pos += parseInt(item.slice(1)) || 0; continue; }
+          if (item !== null && item !== undefined) lastIdx = pos;
+          pos++;
+        }
+        last[metric] = lastIdx; // -1 = stored but empty
+      }
+      res.json({ last });
+    } catch (e) {
+      res.status(500).json({ error: `Failed to load ${symbol}` });
+    }
+  });
+
   // Get OHLC candle data for a ticker (optimized endpoint)
   app.get("/api/ticker/:symbol/ohlc", (req, res) => {
     const symbol = req.params.symbol.toUpperCase();
