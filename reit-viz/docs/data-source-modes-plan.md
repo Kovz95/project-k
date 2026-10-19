@@ -452,7 +452,18 @@ Original plan text:
 - Series Health / series audit / source health report the active mode and label
   it.
 
-### Phase 7: Verify, then prod rollout
+### Phase 7: Verify, then prod rollout. DONE for Bloomberg mode 2026-10-19
+- Each phase was deployed separately (e95b468, 2249e17, 42398b9, 8304af2, 43f5f21, 62b99f0) and
+  checked on prod. Phase 1 compared hashes of every data store before and after the data move.
+- Full read-only prod crawl after Phase 6: 72 routes, 0 page/console errors, 0 failed or
+  HTML-instead-of-JSON requests. Two minor DOM flags (/scanner one empty table, /regime one
+  duplicate header) are on pages the data modes don't touch in Bloomberg mode.
+- Not yet done on prod: a real FactSet upload and a live mode switch round-trip. FactSet is
+  empty on prod, and switching empties the app while switched. The first FactSet upload
+  (Data Management → Upload into: FactSet) is the user's step. Everything was exercised
+  locally with synthetic workbooks.
+
+Original plan text:
 - Local E2E in a scratch worktree (the recipe in the Bloomberg-parser memory).
   1. Migrate. 2. Upload a FactSet workbook in FactSet mode, check that Bloomberg
   is untouched (diff of `modes/bloomberg/`), and check that the app is now in
