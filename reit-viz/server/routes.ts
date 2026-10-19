@@ -46,9 +46,19 @@ function readJSON(filePath: string) {
 let datesCache: string[] | null = null;
 function getDates(): string[] {
   if (!datesCache) {
-    datesCache = readJSON(path.join(modeDataDir(), "dates.json"));
+    const file = path.join(modeDataDir(), "dates.json");
+    // A data mode with no upload yet has no date axis (not cached: the upload
+    // that creates it resets datesCache anyway).
+    if (!fs.existsSync(file)) return [];
+    datesCache = readJSON(file);
   }
   return datesCache!;
+}
+
+/** The active mode's tickers.json — [] for a data mode with no upload yet. */
+function readTickersMeta(): any[] {
+  const file = path.join(modeDataDir(), "tickers.json");
+  return fs.existsSync(file) ? readJSON(file) : [];
 }
 
 // ── Full-universe ticker scans ──────────────────────────────────────────────
@@ -1191,7 +1201,7 @@ export async function registerRoutes(server: Server, app: Express) {
     const dateParam = req.query.date as string | undefined;
     const avgDays = parseInt(req.query.avgDays as string) || 0;
     try {
-      const tickersMeta = readJSON(path.join(modeDataDir(), "tickers.json"));
+      const tickersMeta = readTickersMeta();
       const dates = getDates();
 
       // Find target date index
@@ -1252,7 +1262,7 @@ export async function registerRoutes(server: Server, app: Express) {
       return res.status(400).json({ error: "Query params x and y required" });
     }
     try {
-      const tickersMeta = readJSON(path.join(modeDataDir(), "tickers.json"));
+      const tickersMeta = readTickersMeta();
       const dates = getDates();
 
       let targetIdx = dates.length - 1;
@@ -1322,7 +1332,7 @@ export async function registerRoutes(server: Server, app: Express) {
       return res.status(400).json({ error: "Query params x and y required" });
     }
     try {
-      const tickersMeta = readJSON(path.join(modeDataDir(), "tickers.json"));
+      const tickersMeta = readTickersMeta();
       const dates = getDates();
 
       let endIdx = dates.length - 1;
@@ -1926,7 +1936,7 @@ export async function registerRoutes(server: Server, app: Express) {
       }
 
       const dates = getDates();
-      const tickersRaw = readJSON(path.join(modeDataDir(), "tickers.json"));
+      const tickersRaw = readTickersMeta();
       const tickersAll: string[] = Array.isArray(tickersRaw)
         ? tickersRaw.map((t: any) => (typeof t === "string" ? t : t?.ticker)).filter(Boolean)
         : [];
@@ -5052,6 +5062,10 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       const tickersFile = path.join(modeDataDir(), "tickers.json");
       const datesFile = path.join(modeDataDir(), "dates.json");
+      // A data mode with no upload yet: an empty dataset, not an error.
+      if (!fs.existsSync(tickersFile)) {
+        return res.json({ tickers: 0, dates: 0, lastDate: null, workbookLastDate: null, pricesExtendedThrough: null, lastUpdated: null });
+      }
       const tickers = readJSON(tickersFile);
       const dates = readJSON(datesFile);
       const stat = fs.statSync(tickersFile);
@@ -6211,7 +6225,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // Returns the tickers.json metadata array (client also accepts {records}).
   app.get("/api/global-universe", (_req, res) => {
     try {
-      const tickersMeta: any[] = readJSON(path.join(modeDataDir(), "tickers.json"));
+      const tickersMeta: any[] = readTickersMeta();
       const records = tickersMeta.map((t: any) => ({
         ticker: t.ticker,
         name: t.name ?? "",
@@ -6860,7 +6874,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // ── GET /api/market-caps/status — FMP market-cap cache coverage ──
   app.get("/api/market-caps/status", (_req, res) => {
     try {
-      const tickers = (readJSON(path.join(modeDataDir(), "tickers.json")) as any[]).map((t) => String(t.ticker).toUpperCase());
+      const tickers = (readTickersMeta() as any[]).map((t) => String(t.ticker).toUpperCase());
       res.json(marketCapStatus(tickers));
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "market-caps status failed" });

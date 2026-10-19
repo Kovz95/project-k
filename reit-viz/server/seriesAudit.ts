@@ -53,8 +53,10 @@ function lastIndex(encoded: (number | string | null)[]): number {
 
 export async function computeSeriesAudit(dataDir: string): Promise<SeriesAudit> {
   const read = (p: string) => JSON.parse(fs.readFileSync(p, "utf-8"));
-  const metas: { ticker: string; metrics?: string[] }[] = read(path.join(dataDir, "tickers.json"));
-  const dates: string[] = read(path.join(dataDir, "dates.json"));
+  // A data mode with no upload yet: no tickers / dates (the macro calendar is still checked).
+  const readOr = <T,>(p: string, empty: T): T => (fs.existsSync(p) ? read(p) : empty);
+  const metas: { ticker: string; metrics?: string[] }[] = readOr(path.join(dataDir, "tickers.json"), []);
+  const dates: string[] = readOr(path.join(dataDir, "dates.json"), []);
   const globalLast = dates.length - 1;
 
   const staleTickers: SeriesAudit["staleTickers"] = [];

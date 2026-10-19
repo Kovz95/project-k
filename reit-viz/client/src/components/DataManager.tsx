@@ -1170,12 +1170,12 @@ export default function DataManager() {
               <div>
                 <span className="text-muted-foreground">Last updated:</span>{" "}
                 <span className="font-medium">
-                  {new Date(status.lastUpdated).toLocaleDateString("en-US", {
+                  {status.lastUpdated ? new Date(status.lastUpdated).toLocaleDateString("en-US", {
                     month: "short",
                     day: "numeric",
                     hour: "numeric",
                     minute: "2-digit",
-                  })}
+                  }) : "never (no upload in this mode)"}
                 </span>
               </div>
             </div>
