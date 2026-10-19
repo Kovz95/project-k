@@ -128,7 +128,7 @@ export default function ChartsComparePanel({
     setLoading(true);
     plottedSeries.filter((s) => s.id.startsWith("compare-")).forEach((s) => onRemoveSeries(s.id));
     try {
-      const fetched = await Promise.all(set.map(async (ticker) => ({ ticker, data: await getMetricSeries(ticker, "close") })));
+      const fetched = await Promise.all(set.map(async (ticker) => ({ ticker, data: await getMetricSeries(ticker, "close", { slim: true }) })));
       const valid = fetched.filter((f) => f.data && f.data.length > 0);
       const firstTimes = valid.map((s) => s.data[0]?.time).filter(Boolean).sort();
       const anchorDate = firstTimes[firstTimes.length - 1];
@@ -172,7 +172,7 @@ export default function ChartsComparePanel({
     try {
       const fetched = await Promise.all(
         selectedTickers.map(async (ticker) => {
-          const data = await getMetricSeries(ticker, metric);
+          const data = await getMetricSeries(ticker, metric, { slim: true });
           return { ticker, data };
         }),
       );

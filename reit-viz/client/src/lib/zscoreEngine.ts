@@ -2,7 +2,7 @@
 // crossings, moved verbatim out of pages/ZScoreOptimizer.tsx (with the page's
 // own date presets) so the page and its nightly alert
 // (server/alerts/adapters.ts) run the same code.
-import { getTickerRaw, metricMultiplier } from "@/lib/dataService";
+import { getTickerSlim, metricMultiplier } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { sliceDateRange } from "@/lib/datePresets";
 import { resampleWeekly } from "@/lib/optimizerInputSeries";
@@ -72,7 +72,7 @@ export interface ZScreenSettings { selectedMetric: string; dateRange: any; freqK
 /** Same series/aligning/frequency/crossing path as handleEvaluate, for ONE ticker + explicit config. */
 export async function evalZScreenTicker(t: string, globalDates: string[], cfg: ScreenCfg, st: ZScreenSettings): Promise<{ prices: number[]; dates: string[]; signalIndices: number[] } | null> {
   const { selectedMetric, dateRange, freqKey, frequency } = st;
-  const raw = await getTickerRaw(t);
+  const raw = await getTickerSlim(t, [selectedMetric]);
   const mult = metricMultiplier(selectedMetric);
   const sign = metricSign(selectedMetric);
   const metricPairs = raw[selectedMetric];

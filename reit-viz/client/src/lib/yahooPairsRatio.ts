@@ -7,7 +7,7 @@
 // index), with a /api/yahoo-prices fallback for symbols outside the workbook
 // (the UnifiedTickerPicker lets users type arbitrary Yahoo symbols).
 
-import { getDates, getTickerRaw } from "@/lib/dataService";
+import { getDates, getTickerSlim } from "@/lib/dataService";
 import { boundedSet } from "@/lib/boundedCache";
 
 export interface RatioBar {
@@ -66,7 +66,7 @@ async function loadLegMap(
 ): Promise<Map<number, number> | null> {
   // Workbook tuples first — already keyed by global date index.
   try {
-    const raw = await getTickerRaw(ticker);
+    const raw = await getTickerSlim(ticker, [metric]);
     const tuples = raw?.[metric];
     if (Array.isArray(tuples) && tuples.length) {
       const map = new Map<number, number>();

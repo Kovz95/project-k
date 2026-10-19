@@ -911,7 +911,7 @@ export default function PerfFamily() {
     queryFn: async () => {
       const legSeries = async (sym: string): Promise<Array<{ time: string; value: number }>> => {
         try {
-          const s = await getMetricSeries(sym, "close");
+          const s = await getMetricSeries(sym, "close", { slim: true });
           if (s.length) return s;
         } catch { /* fall through */ }
         try {

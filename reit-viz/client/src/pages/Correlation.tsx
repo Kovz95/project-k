@@ -5689,7 +5689,7 @@ function HrpPanel({ labels, displayLabels, matrix }: { labels: string[]; display
         while (i < tickers.length) {
           const idx = i++;
           try {
-            const s = await getMetricSeries(tickers[idx], "close");
+            const s = await getMetricSeries(tickers[idx], "close", { slim: true });
             const vals = s.map((p) => p.value).filter((v) => Number.isFinite(v) && v > 0);
             const rets: number[] = [];
             for (let j = Math.max(1, vals.length - 253); j < vals.length; j++) rets.push(Math.log(vals[j] / vals[j - 1]));

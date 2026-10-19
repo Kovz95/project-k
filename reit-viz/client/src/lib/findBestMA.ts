@@ -314,7 +314,7 @@ function syntheticInput(values: number[], times: string[], label: string, select
 // cVe — workbook-metric input (synthetic OHLC over the metric's own values)
 async function loadWorkbookInput(ticker: string, metric: string): Promise<MaInputData | null> {
   try {
-    const series = await getMetricSeries(ticker, metric);
+    const series = await getMetricSeries(ticker, metric, { slim: true });
     if (!series || series.length === 0) return null;
     const values: number[] = [];
     const times: string[] = [];

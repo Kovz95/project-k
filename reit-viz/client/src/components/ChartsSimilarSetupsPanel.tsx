@@ -329,7 +329,7 @@ export function ChartsSimilarSetupsPanel({
       return;
     }
     let cancelled = false;
-    getOhlcData(ticker)
+    getOhlcData(ticker, { slim: true })
       .then((bars) => {
         if (!cancelled) {
           setOhlc(bars.map((bar) => ({ time: bar.time, close: bar.close })));

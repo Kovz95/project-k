@@ -96,7 +96,7 @@ export interface PairData {
 /** Both gaps for a pair, exactly as a pair card loads them. */
 export async function loadPairGaps(a: string, b: string): Promise<PairData> {
   const safe = (t: string, m: string) =>
-    getMetricSeries(t, m).catch(() => [] as TimeValue[]);
+    getMetricSeries(t, m, { slim: true }).catch(() => [] as TimeValue[]);
   const [siA, siB, buyA, holdA, sellA, buyB, holdB, sellB] = await Promise.all([
     safe(a, "Short Interest%"),
     safe(b, "Short Interest%"),

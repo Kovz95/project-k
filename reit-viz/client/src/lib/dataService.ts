@@ -896,6 +896,26 @@ function getTickerRawSlim(symbol: string, metrics: string[]): Promise<RawTickerD
   return slimCache.get(key, [...new Set(metrics)], () => getTickerRaw(symbol));
 }
 
+/** getTickerRaw limited to `metrics` (tuples keyed by metric, same shape) —
+ *  for callers that read a few raw columns per name. "(Default)" pseudo
+ *  metrics are resolved and aliased like getTickerRaw does; the full record is
+ *  used when it's already loaded, or if the slim fetch fails. */
+export async function getTickerSlim(symbol: string, metrics: string[]): Promise<RawTickerData> {
+  const pseudo = metrics.filter(isDefaultMetricName);
+  if (!pseudo.length) return getTickerRawSlim(symbol, metrics);
+  const metas = await getTickers();
+  const meta = metas.find((t) => t.ticker.toUpperCase() === symbol.toUpperCase());
+  const alias = new Map(pseudo.map((p) => [p, resolveDefaultMetricFor(p, meta)] as const));
+  const raw = await getTickerRawSlim(symbol, metrics.map((m) => alias.get(m) ?? m));
+  let out: RawTickerData | null = null;
+  for (const [p, r] of alias) {
+    if (Object.prototype.hasOwnProperty.call(raw, p) || !raw[r]) continue; // full record: already aliased
+    out = out ?? copyRaw(raw);
+    out[p] = raw[r];
+  }
+  return out ?? raw;
+}
+
 /** Warm one slim record holding every series `metrics` read for `symbol`, so
  *  the per-metric getMetricSeries(…, { slim: true }) calls that follow — even
  *  sequential ones — share it instead of each making a request. */

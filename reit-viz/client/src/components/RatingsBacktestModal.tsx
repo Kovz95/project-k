@@ -59,10 +59,10 @@ export default function RatingsBacktestModal({ ticker, name, onClose }: { ticker
   useEffect(() => {
     let cancelled = false;
     void Promise.all([
-      getMetricSeries(ticker, "Buy Ratings"),
-      getMetricSeries(ticker, "Hold Ratings"),
-      getMetricSeries(ticker, "Sell Ratings"),
-      getMetricSeries(ticker, "close"),
+      getMetricSeries(ticker, "Buy Ratings", { slim: true }),
+      getMetricSeries(ticker, "Hold Ratings", { slim: true }),
+      getMetricSeries(ticker, "Sell Ratings", { slim: true }),
+      getMetricSeries(ticker, "close", { slim: true }),
     ]).then(([buy, hold, sell, close]) => {
       if (cancelled) return;
       const hm = new Map(hold.map((p) => [p.time, p.value]));

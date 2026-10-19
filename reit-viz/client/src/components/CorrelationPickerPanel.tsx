@@ -107,7 +107,7 @@ export default function CorrelationPickerPanel({
   const canPlot = tickerA && tickerB && (tickerA !== tickerB || metricA !== metricB);
 
   const loadLeg = useCallback(async (ticker: string, metric: string): Promise<Array<{ time: string; value: number }> | null> => {
-    if (!isAttrMetric(metric)) return getMetricSeries(ticker, metric);
+    if (!isAttrMetric(metric)) return getMetricSeries(ticker, metric, { slim: true });
     const res = await loadBasisAlignedAny(ticker, attrBasis, attrPeriod);
     if (!res) return null;
     const path = buildRollingPath(res.aligned, 0, attrWin);

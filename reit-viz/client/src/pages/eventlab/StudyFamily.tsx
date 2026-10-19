@@ -19,7 +19,7 @@ import { useBaskets } from "@/lib/basketContext";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { isBasketTicker } from "@/lib/basketUtils";
-import { getTickerRaw } from "@/lib/dataService";
+import { getTickerSlim } from "@/lib/dataService";
 import { emitChartSignals } from "@/lib/chartBridge";
 import { navigateToTicker } from "@/lib/navigateToTicker";
 import { BasketTickerPill } from "@/components/BasketTickerPill";
@@ -161,7 +161,7 @@ async function fetchFundPts(symbol: string, conditions: StudyCondition[]): Promi
       }
       const metric = await resolveFundPattern(symbol, fundPattern(kind as FundKind));
       if (!metric) return;
-      const pts = await getMetricSeries(symbol, metric);
+      const pts = await getMetricSeries(symbol, metric, { slim: true });
       if (pts && pts.length > 0) out[kind] = pts;
     } catch { /* symbol has no matching fundamentals — condition yields no events */ }
   }));
@@ -695,7 +695,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
       return { dates: ohlc.priceDates, closes: ohlc.closes, opens: [], external: true };
     }
     try {
-      const raw = await getTickerRaw(symbol);
+      const raw = await getTickerSlim(symbol, ["close", "open"]);
       const closes = extractColumn(raw, "close", dates.length);
       if (closes.length) return { dates, closes, opens: extractColumn(raw, "open", dates.length), external: false };
     } catch { /* fall through to the proxy */ }
@@ -797,7 +797,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
         try {
           // Per-ticker calendar fetch is cheap: macro dates are shared/cached by dataService.
           const [raw, calendar, fundPts] = await Promise.all([
-            getTickerRaw(t.ticker),
+            getTickerSlim(t.ticker, ["close", "open"]),
             needsCal ? fetchCalendarDates(t.ticker) : Promise.resolve(null),
             fetchFundPts(t.ticker, cfg.conditions),
           ]);
@@ -1552,7 +1552,7 @@ function MoveInspector({ symbol, displaySymbol, tickerName, sigmaWindow, sigmaBa
     queryFn: async () => {
       if (!symbol) return null;
       try {
-        const raw = await getTickerRaw(symbol);
+        const raw = await getTickerSlim(symbol, ["close", "open"]);
         const closes = extractColumn(raw, "close", dates.length);
         if (closes.length) return { dates, closes, opens: extractColumn(raw, "open", dates.length) };
       } catch { /* fall through */ }
@@ -1767,7 +1767,7 @@ function BiggestMoves({ tickers, sigmaWindow, sigmaBasis, dates }: {
         const idx = i++;
         const t = tickers[idx];
         try {
-          const raw = await getTickerRaw(t.ticker);
+          const raw = await getTickerSlim(t.ticker, ["close", "open"]);
           const close = extractColumn(raw, "close", dates.length);
           const open = extractColumn(raw, "open", dates.length);
           if (!close.length) continue;

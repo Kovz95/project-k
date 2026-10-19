@@ -415,7 +415,7 @@ export async function resolveSourceSeries(
   const srcType = cond.sourceType ?? "metric";
 
   if (srcType === "metric") {
-    return (await getMetricSeries(symbol, cond.leftMetric)) as DataPoint[];
+    return (await getMetricSeries(symbol, cond.leftMetric, { slim: true })) as DataPoint[];
   }
 
   // For correlation / derived, we need both tickers' data
@@ -424,8 +424,8 @@ export async function resolveSourceSeries(
   if (!ticker2) return [];
 
   const [seriesA, seriesB] = await Promise.all([
-    getMetricSeries(symbol, cond.leftMetric),
-    getMetricSeries(ticker2, metric2),
+    getMetricSeries(symbol, cond.leftMetric, { slim: true }),
+    getMetricSeries(ticker2, metric2, { slim: true }),
   ]);
   if (seriesA.length === 0 || seriesB.length === 0) return [];
 
@@ -561,7 +561,7 @@ export async function evaluateCondition(
   let rightFresh = true;
   if (cond.rightType === "metric") {
     const rightMetric = cond.rightMetric ?? DEFAULT_METRIC;
-    const rightRaw = await getMetricSeries(symbol, rightMetric);
+    const rightRaw = await getMetricSeries(symbol, rightMetric, { slim: true });
     if (rightRaw.length === 0) return { leftVal: latestLeft, pass: false, matchDate: null };
     rightSeries = applyIndicator(rightRaw as DataPoint[], cond.rightIndicator);
     if (rightSeries.length === 0) return { leftVal: latestLeft, pass: false, matchDate: null };

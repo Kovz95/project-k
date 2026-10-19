@@ -1232,7 +1232,7 @@ export default function SignalEngineAnalyzer({
       await Promise.all(
         candidates.map(async (metric) => {
           try {
-            const series = await getMetricSeries(ticker, metric);
+            const series = await getMetricSeries(ticker, metric, { slim: true });
             if (series && series.length >= 60) found.push(metric);
           } catch {
             /* ignore */
@@ -1253,7 +1253,7 @@ export default function SignalEngineAnalyzer({
       setWorkbookSeries(null);
       return;
     }
-    getMetricSeries(ticker, workbookMetric)
+    getMetricSeries(ticker, workbookMetric, { slim: true })
       .then((series) => {
         if (cancelled || !series) {
           setWorkbookSeries(null);

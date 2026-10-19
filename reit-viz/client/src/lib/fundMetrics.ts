@@ -138,7 +138,7 @@ export async function fetchGuidanceIssuePts(
 ): Promise<{ time: string; value: number }[] | null> {
   for (const name of GUIDANCE_ISSUE_METRIC_NAMES) {
     try {
-      const pts = await getMetricSeries(ticker, name);
+      const pts = await getMetricSeries(ticker, name, { slim: true });
       if (pts && pts.length > 0) return pts;
     } catch { /* try the next family */ }
   }

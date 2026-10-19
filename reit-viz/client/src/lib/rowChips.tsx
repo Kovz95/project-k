@@ -16,7 +16,7 @@
 // per-ticker data fetch via dataService's ticker cache, and memoize per
 // session at module level.
 import { useEffect, useMemo, useState } from "react";
-import { getMetricSeries, getDates } from "@/lib/dataService";
+import { getMetricSeries, getDates, prefetchMetricSeries } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
 import { inferRerateMetric, percentileRank } from "@/lib/valuationRerate";
 
@@ -45,9 +45,11 @@ const inFlight = new Set<string>();
 
 async function computeVal(ticker: string): Promise<ValStatus | null> {
   const axis = await getDates().catch(() => [] as string[]);
+  // One slim record for every basis tried below (+ SI for computeSi).
+  await prefetchMetricSeries(ticker, [...VAL_METRIC_CANDIDATES, "Short Interest%"]);
   for (const mk of VAL_METRIC_CANDIDATES) {
     try {
-      const series = await getMetricSeries(ticker, mk);
+      const series = await getMetricSeries(ticker, mk, { slim: true });
       // Stopped printing → no current multiple on this basis (shared freshness rule).
       const lastPt = series[series.length - 1];
       if (!lastPt || !isFreshTime(mk, lastPt.time, axis)) continue;
@@ -64,7 +66,7 @@ async function computeVal(ticker: string): Promise<ValStatus | null> {
 
 async function computeSi(ticker: string): Promise<SiStatus | null> {
   try {
-    const series = await getMetricSeries(ticker, "Short Interest%");
+    const series = await getMetricSeries(ticker, "Short Interest%", { slim: true });
     const pts = series.filter((p) => Number.isFinite(p.value) && p.value >= 0);
     if (pts.length < SI_MIN_OBS) return null;
     const vals = pts.map((p) => p.value);

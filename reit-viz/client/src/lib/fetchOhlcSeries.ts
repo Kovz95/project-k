@@ -32,7 +32,10 @@ export async function fetchOhlcSeries(
 ): Promise<OhlcSeries> {
   const empty: OhlcSeries = { dates: [], opens: [], highs: [], lows: [], closes: [], volumes: [] };
   try {
-    let ohlc = await getOhlcData(ticker);
+    // Slim, issued together so they merge into ONE request of OHLC + volume
+    // (lib/slimBatch) — sweeps call this for every name in the universe.
+    const volP = getMetricSeries(ticker, "Volume (shares)", { slim: true }).catch(() => [] as { time: string; value: number }[]);
+    let ohlc = await getOhlcData(ticker, { slim: true });
 
     const { start, end } = options ?? {};
     if (start) ohlc = ohlc.filter((p) => p.time >= start!);
@@ -46,13 +49,13 @@ export async function fetchOhlcSeries(
     const closes: number[] = [];
     const volumes: number[] = [];
 
-    // Daily volume from the stored "Volume (shares)" series (same cached raw
-    // record — no extra download). Was hard-wired to 0, so every volume-based
-    // signal in Universal / Scanner / Setups / Similar Setups was gated off.
-    // Names without stored volume keep 0 (callers check hasVolume).
+    // Daily volume from the stored "Volume (shares)" series (same slim record
+    // as the OHLC — no extra download). Was hard-wired to 0, so every
+    // volume-based signal in Universal / Scanner / Setups / Similar Setups was
+    // gated off. Names without stored volume keep 0 (callers check hasVolume).
     const volByDate = new Map<string, number>();
     try {
-      for (const p of await getMetricSeries(ticker, "Volume (shares)")) {
+      for (const p of await volP) {
         if (Number.isFinite(p.value)) volByDate.set(String(p.time), p.value);
       }
     } catch { /* no volume series */ }

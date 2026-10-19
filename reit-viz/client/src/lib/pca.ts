@@ -65,7 +65,7 @@ export async function buildPriceMatrix(
   await Promise.all(
     tickers.map(async (t, col) => {
       try {
-        const series = await getMetricSeries(t, priceMetric);
+        const series = await getMetricSeries(t, priceMetric, { slim: true });
         for (const pt of series) {
           const idx = dateIndex.get(pt.time);
           if (idx !== undefined && Number.isFinite(pt.value)) prices[idx][col] = pt.value;

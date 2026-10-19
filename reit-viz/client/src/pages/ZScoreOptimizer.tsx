@@ -20,7 +20,7 @@ import type { ForwardReturnProfile, SignalSummary, CompositeScore, ReturnBand } 
 import {
   getTickers,
   getDates,
-  getTickerRaw,
+  getTickerSlim,
   metricMultiplier,
 } from "@/lib/dataService";
 import type { TickerMeta } from "@/lib/dataService";
@@ -424,7 +424,7 @@ export default function ZScoreOptimizer() {
           alignedDates = allIndices.map((i) => globalDates[i] || "");
           if (allIndices.length < 50) return;
         } else {
-          const raw = await getTickerRaw(item.ticker);
+          const raw = await getTickerSlim(item.ticker, [selectedMetric]);
           const mult = metricMultiplier(selectedMetric);
           const sign = metricSign(selectedMetric);
           const metricPairs = raw[selectedMetric];
@@ -586,7 +586,7 @@ export default function ZScoreOptimizer() {
         } else {
           const t = basketTickers[0];
           if (!t) { setEvaluating(false); return; }
-          const raw = await getTickerRaw(t);
+          const raw = await getTickerSlim(t, [selectedMetric]);
           const mult = metricMultiplier(selectedMetric);
           const sign = metricSign(selectedMetric);
           const metricPairs = raw[selectedMetric];
@@ -615,7 +615,7 @@ export default function ZScoreOptimizer() {
       } else {
         const t = mode === "single" ? selectedTicker : tickers[0]?.ticker ?? "";
         if (!t) { setEvaluating(false); return; }
-        const raw = await getTickerRaw(t);
+        const raw = await getTickerSlim(t, [selectedMetric]);
         const mult = metricMultiplier(selectedMetric);
         const sign = metricSign(selectedMetric);
         const metricPairs = raw[selectedMetric];

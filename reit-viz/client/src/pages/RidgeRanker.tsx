@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
-import { getMetricSeries } from "@/lib/dataService";
+import { getMetricSeries, prefetchMetricSeries } from "@/lib/dataService";
 import { percentileRank } from "@/lib/valuationRerate";
 import { runWalkForward, RANKER_FEATURES, type RankerFeatureRow, type RankerResult } from "@/lib/ridgeRanker";
 
@@ -75,18 +75,19 @@ export default function RidgeRanker() {
         while (i < tickers.length && !cancelRef.current) {
           const tk = tickers[i++];
           try {
-            const closes = await getMetricSeries(tk, "close");
+            await prefetchMetricSeries(tk, ["close", ...VAL_METRICS, "Short Interest%"]); // one slim record per name
+            const closes = await getMetricSeries(tk, "close", { slim: true });
             let val: TV[] | null = null;
             for (const mk of VAL_METRICS) {
               try {
-                const s = await getMetricSeries(tk, mk);
+                const s = await getMetricSeries(tk, mk, { slim: true });
                 const finite = s.filter((p) => Number.isFinite(p.value) && p.value > 0);
                 if (finite.length >= 60) { val = finite; break; }
               } catch { /* next */ }
             }
             let si: TV[] | null = null;
             try {
-              const s = await getMetricSeries(tk, "Short Interest%");
+              const s = await getMetricSeries(tk, "Short Interest%", { slim: true });
               si = s.filter((p) => Number.isFinite(p.value));
               if (si.length < 12) si = null;
             } catch { si = null; }

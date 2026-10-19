@@ -291,7 +291,7 @@ export default function Heatmap() {
         const batch = matrixTickers.slice(i, i + batchSize);
         await Promise.all(batch.map(async (t) => {
           try {
-            const ohlc = await getOhlcData(t);
+            const ohlc = await getOhlcData(t, { slim: true }); // close only, per name
             const times: string[] = [];
             const closes: number[] = [];
             for (const p of ohlc) {

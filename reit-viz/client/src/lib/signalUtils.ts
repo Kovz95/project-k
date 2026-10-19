@@ -56,7 +56,7 @@ export async function fetchMetricSeries(
   _options?: Record<string, any>
 ): Promise<MetricSeriesResult> {
   try {
-    const pts = await getMetricSeries(ticker, metricKey);
+    const pts = await getMetricSeries(ticker, metricKey, { slim: true });
     return {
       ticker,
       metricKey,

@@ -28,7 +28,7 @@ export default function PairBacktestModal({ a, b, onClose }: { a: string; b: str
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([getMetricSeries(a, "close"), getMetricSeries(b, "close")])
+    void Promise.all([getMetricSeries(a, "close", { slim: true }), getMetricSeries(b, "close", { slim: true })])
       .then(([ca, cb]) => { if (!cancelled) setCloses({ a: ca, b: cb }); })
       .catch((e) => { if (!cancelled) setError(String(e?.message ?? e)); });
     return () => { cancelled = true; };

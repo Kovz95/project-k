@@ -46,11 +46,11 @@ export default function RatingsChart({ ticker }: RatingsChartProps) {
     queryKey: ["ratings-chart", ticker],
     queryFn: async () => {
       const [buy, hold, sell, bull, bear] = await Promise.all([
-        getMetricSeries(ticker, "Buy Ratings"),
-        getMetricSeries(ticker, "Hold Ratings"),
-        getMetricSeries(ticker, "Sell Ratings"),
-        getMetricSeries(ticker, "Bull%"),
-        getMetricSeries(ticker, "Bear%"),
+        getMetricSeries(ticker, "Buy Ratings", { slim: true }),
+        getMetricSeries(ticker, "Hold Ratings", { slim: true }),
+        getMetricSeries(ticker, "Sell Ratings", { slim: true }),
+        getMetricSeries(ticker, "Bull%", { slim: true }),
+        getMetricSeries(ticker, "Bear%", { slim: true }),
       ]);
       return { buy, hold, sell, bull, bear };
     },

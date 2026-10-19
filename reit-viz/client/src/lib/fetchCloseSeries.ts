@@ -23,7 +23,7 @@ export async function fetchCloseSeries(
   options?: { start?: string; end?: string; [key: string]: any }
 ): Promise<CloseSeries> {
   try {
-    const ohlc = await getOhlcData(ticker);
+    const ohlc = await getOhlcData(ticker, { slim: true }); // OHLC only, not the full record
     let series: CloseSeries = ohlc.map(({ time, close, high, low, open }) => ({
       time,
       close,

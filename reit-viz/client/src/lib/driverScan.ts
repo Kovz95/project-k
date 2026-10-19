@@ -416,7 +416,7 @@ async function loadFactors(
             f.data = await fetchStaticSeries(id);
           } else if (f.spec.startsWith("FUND:")) {
             const metric = f.spec.replace("FUND:", "");
-            f.data = await getMetricSeries(ticker, metric);
+            f.data = await getMetricSeries(ticker, metric, { slim: true });
           }
         } catch {
           f.data = [];
@@ -457,7 +457,7 @@ export async function runDriverScan(
     extraFactors = [],
   } = opts;
 
-  const price = priceOverride ?? (await getMetricSeries(ticker, "close"));
+  const price = priceOverride ?? (await getMetricSeries(ticker, "close", { slim: true }));
   if (price.length === 0) {
     throw new Error(`No price data found for ${ticker}`);
   }

@@ -244,7 +244,7 @@ async function buildSingleBundle(
           } else {
             const actual = isFundPattern(m) ? await resolveFundPattern(ticker, m) : m;
             if (actual) lagKey = actual;
-            pts = actual ? await getMetricSeries(ticker, actual) : null;
+            pts = actual ? await getMetricSeries(ticker, actual, { slim: true }) : null;
           }
           if (!pts) return [m, null] as const;
           return [m, alignMetricToDates(pts, dates, maxStaleLag(lagKey))] as const;

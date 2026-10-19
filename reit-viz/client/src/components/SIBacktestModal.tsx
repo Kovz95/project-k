@@ -43,8 +43,8 @@ export default function SIBacktestModal({ ticker, name, onClose }: { ticker: str
   useEffect(() => {
     let cancelled = false;
     void Promise.all([
-      getMetricSeries(ticker, "Short Interest%"),
-      getMetricSeries(ticker, "close"),
+      getMetricSeries(ticker, "Short Interest%", { slim: true }),
+      getMetricSeries(ticker, "close", { slim: true }),
     ]).then(([si, close]) => { if (!cancelled) setData({ si, close }); })
       .catch((e) => { if (!cancelled) setError(String(e?.message ?? e)); });
     return () => { cancelled = true; };
