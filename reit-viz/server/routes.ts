@@ -587,6 +587,8 @@ export async function registerRoutes(server: Server, app: Express) {
       if (!metrics || !Array.isArray(metrics) || metrics.length === 0) {
         return res.status(400).json({ error: "metrics array required" });
       }
+      // A data mode with no upload yet has no date axis (the client sends -1): nothing to scan.
+      if (getDates().length === 0) return res.json({ data: {} });
       if (typeof dateIdx !== "number" || dateIdx < 0) {
         return res.status(400).json({ error: "valid dateIdx required" });
       }
