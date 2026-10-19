@@ -38,7 +38,7 @@ export const ALL_COLUMNS: ColDef[] = [
   { key: "off_52h", label: "% off 52wk High", short: "vs 52H", metric: "% off 52wk High", lowerIsGreen: false },
   { key: "chg_1m", label: "1M Price Chg%", short: "1M Chg", metric: "1M Price Chg%", lowerIsGreen: false },
   { key: "short_int", label: "Short Interest%", short: "SI%", metric: "Short Interest%", lowerIsGreen: true },
-  { key: "si_d1w", label: "SI Δ 1W", short: "SIΔ1W", metric: "SI Δ 1W", lowerIsGreen: true },
+  { key: "si_d1w", label: "SI Δ Last Report", short: "SIΔRpt", metric: "SI Δ 1W", lowerIsGreen: true },
   { key: "si_d1m", label: "SI Δ 1M", short: "SIΔ1M", metric: "SI Δ 1M", lowerIsGreen: true },
   { key: "si_d3m", label: "SI Δ 3M", short: "SIΔ3M", metric: "SI Δ 3M", lowerIsGreen: true },
   { key: "buy_pct", label: "Buy%", short: "Buy%", metric: "Bull%", lowerIsGreen: false },

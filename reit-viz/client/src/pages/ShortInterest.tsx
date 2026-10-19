@@ -308,7 +308,7 @@ export default function ShortInterest() {
     );
 
   const handleExportCsv = useCallback(() => {
-    const headers = ["Ticker", "Name", "SI%", "%ile 3Y", "z 3Y", "vs Subsector (pp)", "Δ 1W (pp)", "Δ 1M (pp)", "Δ 3M (pp)", "Δ 6M (pp)"];
+    const headers = ["Ticker", "Name", "SI%", "%ile 3Y", "z 3Y", "vs Subsector (pp)", "Δ Last Report (pp)", "Δ 2 Reports ~1M (pp)", "Δ 6 Reports ~3M (pp)", "Δ 12 Reports ~6M (pp)"];
     const rows = filteredRows.map((r) => [
       r.ticker,
       `"${r.name}"`,
@@ -524,8 +524,9 @@ export default function ShortInterest() {
                   <button
                     className="inline-flex items-center justify-end text-muted-foreground font-medium hover:text-foreground"
                     onClick={() => handleSort("delta1W")}
+                    title="Change vs the prior exchange report (SI is reported twice a month: the 15th and month-end)"
                   >
-                    Δ 1W <SortIcon col="delta1W" />
+                    Δ Last Rpt <SortIcon col="delta1W" />
                   </button>
                   <ColumnFilterButton cf={cf} columnKey="delta1W" rows={baseRows} className="ml-0.5" />
                 </th>
@@ -533,6 +534,7 @@ export default function ShortInterest() {
                   <button
                     className="inline-flex items-center justify-end text-muted-foreground font-medium hover:text-foreground"
                     onClick={() => handleSort("delta1M")}
+                    title="Change over the last 2 exchange reports (~1 month)"
                   >
                     Δ 1M <SortIcon col="delta1M" />
                   </button>
@@ -542,6 +544,7 @@ export default function ShortInterest() {
                   <button
                     className="inline-flex items-center justify-end text-muted-foreground font-medium hover:text-foreground"
                     onClick={() => handleSort("delta3M")}
+                    title="Change over the last 6 exchange reports (~3 months)"
                   >
                     Δ 3M <SortIcon col="delta3M" />
                   </button>
@@ -551,6 +554,7 @@ export default function ShortInterest() {
                   <button
                     className="inline-flex items-center justify-end text-muted-foreground font-medium hover:text-foreground"
                     onClick={() => handleSort("delta6M")}
+                    title="Change over the last 12 exchange reports (~6 months)"
                   >
                     Δ 6M <SortIcon col="delta6M" />
                   </button>

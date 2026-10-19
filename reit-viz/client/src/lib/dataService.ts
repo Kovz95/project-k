@@ -12,6 +12,7 @@ import type { ClassificationField } from "@/lib/reclassificationOverrides";
 import { parseMultipleMetric } from "@/lib/tickerData";
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
 import { derivedPairs, derivedSeriesSources, isHVMetric, DERIVED_SERIES_NAMES, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
+import { SI_DELTA_REPORTS, siDeltaAt, siDeltaSeries } from "@shared/siDelta";
 
 // ---- Types ----
 export interface TickerMeta {
@@ -516,13 +517,13 @@ export function isPercentMetric(metric: string): boolean {
 }
 
 // ---- Computed Short Interest Delta Metrics ----
-// These are derived on-the-fly from "Short Interest%" by computing the change
-// over a lookback window (in trading days).
+// These are derived on-the-fly from "Short Interest%" as the change over a
+// number of exchange REPORTS (shared/siDelta.ts — "1W" = vs the prior report).
 const SI_DELTA_DEFS: Record<string, { lookback: number; label: string }> = {
-  "SI Δ 1W":  { lookback: 5,   label: "1-Week SI Change" },
-  "SI Δ 1M":  { lookback: 21,  label: "1-Month SI Change" },
-  "SI Δ 3M":  { lookback: 63,  label: "3-Month SI Change" },
-  "SI Δ 6M":  { lookback: 126, label: "6-Month SI Change" },
+  "SI Δ 1W":  { lookback: SI_DELTA_REPORTS["SI Δ 1W"], label: "SI Change vs Prior Report" },
+  "SI Δ 1M":  { lookback: SI_DELTA_REPORTS["SI Δ 1M"], label: "SI Change over 2 Reports (~1M)" },
+  "SI Δ 3M":  { lookback: SI_DELTA_REPORTS["SI Δ 3M"], label: "SI Change over 6 Reports (~3M)" },
+  "SI Δ 6M":  { lookback: SI_DELTA_REPORTS["SI Δ 6M"], label: "SI Change over 12 Reports (~6M)" },
 };
 export const SI_DELTA_METRICS = new Set(Object.keys(SI_DELTA_DEFS));
 export const SI_DELTA_METRIC_NAMES = Object.keys(SI_DELTA_DEFS);
@@ -532,30 +533,10 @@ export function isSIDeltaMetric(metric: string): boolean {
   return SI_DELTA_METRICS.has(metric);
 }
 
-/** Compute the full SI delta time series from raw Short Interest% data */
-function computeSIDeltaSeries(siPairs: RawMetricData, lookback: number): RawMetricData {
-  // siPairs = [[dateIdx, value], ...] sorted by dateIdx
-  const result: RawMetricData = [];
-  const map = new Map<number, number>();
-  for (const [idx, val] of siPairs) map.set(idx, val);
-
-  // Build sorted index list
-  const indices = Array.from(map.keys()).sort((a, b) => a - b);
-  const idxPos = new Map<number, number>(); // dateIdx -> position in sorted array
-  indices.forEach((idx, pos) => idxPos.set(idx, pos));
-
-  for (const [idx, val] of siPairs) {
-    const pos = idxPos.get(idx)!;
-    if (pos >= lookback) {
-      const prevIdx = indices[pos - lookback];
-      const prevVal = map.get(prevIdx);
-      if (prevVal !== undefined) {
-        // Change in percentage points (e.g., SI went from 5% to 3% = -2pp)
-        result.push([idx, val - prevVal]);
-      }
-    }
-  }
-  return result;
+/** Compute the full SI delta time series (pp) from raw Short Interest% data;
+ *  `reportsBack` counts exchange reports, not trading days. */
+function computeSIDeltaSeries(siPairs: RawMetricData, reportsBack: number): RawMetricData {
+  return siDeltaSeries(siPairs, reportsBack);
 }
 
 // ---- Computed Guidance-at-Issuance Metrics ----
@@ -617,26 +598,8 @@ function computeGuidanceIssueSeries(
 }
 
 /** Get the SI delta value at a specific date index */
-function getSIDeltaAtIdx(siPairs: RawMetricData, targetIdx: number, lookback: number): number | null {
-  const map = new Map<number, number>();
-  for (const [idx, val] of siPairs) map.set(idx, val);
-
-  // Get current SI value at or before targetIdx
-  let currentVal: number | null = null;
-  let currentIdx = -1;
-  for (const [idx, val] of siPairs) {
-    if (idx <= targetIdx) { currentVal = val; currentIdx = idx; }
-  }
-  if (currentVal === null) return null;
-
-  // Find the value ~lookback trading days before currentIdx
-  const indices = Array.from(map.keys()).sort((a, b) => a - b);
-  const pos = indices.indexOf(currentIdx);
-  if (pos < lookback) return null;
-  const prevIdx = indices[pos - lookback];
-  const prevVal = map.get(prevIdx);
-  if (prevVal === undefined) return null;
-  return currentVal - prevVal;
+function getSIDeltaAtIdx(siPairs: RawMetricData, targetIdx: number, reportsBack: number): number | null {
+  return siDeltaAt(siPairs, targetIdx, reportsBack);
 }
 
 // ---- Fetch helpers ----

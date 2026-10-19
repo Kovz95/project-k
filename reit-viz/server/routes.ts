@@ -27,6 +27,7 @@ import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
 import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } from "./basketIndex";
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
+import { SI_DELTA_REPORTS, siDeltaAt } from "@shared/siDelta";
 import { periodStartDate } from "@shared/periodStart";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, withDataWrite, onDataWritten } from "./dataWriteLock";
 
@@ -530,10 +531,8 @@ export async function registerRoutes(server: Server, app: Express) {
         return res.json({ data: {} });
       }
 
-      // SI delta definitions (computed from Short Interest%)
-      const SI_DELTA_DEFS: Record<string, number> = {
-        "SI Δ 1W": 5, "SI Δ 1M": 21, "SI Δ 3M": 63, "SI Δ 6M": 126,
-      };
+      // SI delta definitions (computed from Short Interest%, in exchange reports)
+      const SI_DELTA_DEFS = SI_DELTA_REPORTS;
 
       const files = fs.readdirSync(tickerDir).filter(f => f.endsWith(".json"));
       const cacheKey = "batch-metrics:" + JSON.stringify({ metrics, dateIdx, avgDays });
@@ -555,23 +554,10 @@ export async function registerRoutes(server: Server, app: Express) {
                 const siEncoded = rawData["Short Interest%"] as (number | string)[] | undefined;
                 if (!siEncoded) { tickerValues[metric] = null; continue; }
                 const siMap = decodeMetricToMap(siEncoded);
-                // Find value at dateIdx and at dateIdx - lookback
-                const lookback = SI_DELTA_DEFS[metric];
-                const currentVal = getValueAtDateIdx(siMap, dateIdx, "Short Interest%");
-                // For the past value, walk backward through the sorted indices
-                const sortedIdxs = [...siMap.keys()].sort((a, b) => a - b);
-                // Find the value lookback trading days ago (counting actual data points)
-                let pastVal: number | null = null;
-                const currentDataIdx = sortedIdxs.findIndex(i => i >= dateIdx);
-                const targetDataIdx = (currentDataIdx >= 0 ? currentDataIdx : sortedIdxs.length) - lookback;
-                if (targetDataIdx >= 0 && targetDataIdx < sortedIdxs.length) {
-                  pastVal = siMap.get(sortedIdxs[targetDataIdx]) ?? null;
-                }
-                if (currentVal !== null && pastVal !== null) {
-                  tickerValues[metric] = currentVal - pastVal; // Already in percentage points
-                } else {
-                  tickerValues[metric] = null;
-                }
+                // Stale SI (stopped reporting) has no current change.
+                if (getValueAtDateIdx(siMap, dateIdx, "Short Interest%") === null) { tickerValues[metric] = null; continue; }
+                // Change vs N reports back — already in percentage points.
+                tickerValues[metric] = siDeltaAt([...siMap.entries()], dateIdx, SI_DELTA_DEFS[metric]);
                 continue;
               }
 

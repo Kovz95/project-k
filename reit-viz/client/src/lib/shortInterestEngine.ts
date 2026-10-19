@@ -36,7 +36,7 @@ export const SI_COLUMNS: FilterColumn<SIRow>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
   { key: "name", type: "text", label: "Name", get: (r) => r.name },
   siNum("siPct", "SI %"), siNum("pctile3Y", "%ile 3Y"), siNum("z3Y", "z 3Y"), siNum("exSub", "vs Sub"),
-  siNum("delta1W", "Δ 1W"), siNum("delta1M", "Δ 1M"), siNum("delta3M", "Δ 3M"), siNum("delta6M", "Δ 6M"),
+  siNum("delta1W", "Δ Last Rpt"), siNum("delta1M", "Δ 1M"), siNum("delta3M", "Δ 3M"), siNum("delta6M", "Δ 6M"),
 ];
 
 export interface SiMetrics { siPct: Record<string, number>; d1W: Record<string, number>; d1M: Record<string, number>; d3M: Record<string, number>; d6M: Record<string, number> }
