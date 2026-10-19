@@ -291,7 +291,41 @@ Original plan text:
 - When the upload succeeds, the app switches to that mode (`POST /api/data-mode`)
   and reloads, with a toast: "Now in FactSet mode — 63 tickers".
 
-### Phase 3: Client mode context and switcher
+### Phase 3: Client mode context and switcher. BUILT 2026-10-19 (Phase 2 deployed 2249e17 + prod-verified; Phase 3 not committed yet)
+What was built:
+- `lib/dataModeBoot.ts`, imported second in main.tsx: the mode is mirrored in localStorage
+  (`reit-viz:data-mode`) and known synchronously at boot.
+  - The `Storage.prototype` getItem/setItem/removeItem remap of data-derived keys is the
+    choke point for about 50 call sites. Bloomberg is the identity (prod keys unchanged);
+    FactSet uses `<key>@factset`.
+  - Scoped keys: run results, seeded levels/trendlines, classification filters and
+    overrides mirror, default-metrics rules, ranking snapshots.
+  - `checkBootDataMode()` compares the mirror with the server and reloads once (30 s guard)
+    if they differ.
+- IndexedDB `reit-viz-price-cache` / `reit-viz-universal-screener` get `@factset` names in
+  FactSet mode. serverPrefs sends the data-derived pref keys (weekly-ranks/pair-rank snapshots
+  and overrides) as `<key>@factset`.
+- `components/DataModeSwitch.tsx`:
+  - The header badge + menu ("Bloomberg ▾", name counts and last date per mode).
+  - An inline row in the Workspaces dialog and in Data Management → Current Data.
+  - `EmptyDataModeBanner` ("No FactSet data yet…", Upload… / Switch back).
+  - Switching is disabled while an upload runs. A switch writes the mirror and reloads,
+    without clearing the caches of the mode being left.
+
+Verified locally (scratch API :5391 + verify Vite :5210):
+- The header switch to FactSet and back via the Workspaces row: `dualma:results` read "BBG"
+  in Bloomberg and null → "FS" in FactSet, and was "BBG" again after switching back.
+- IDB databases: `reit-viz-price-cache` and `reit-viz-price-cache@factset`.
+- A wrong mirror self-corrected with exactly one extra reload.
+- The empty-mode banner showed, and its Switch-back worked.
+- Sidebar group-by showed 4 BICS levels in Bloomberg and 6 FactSet levels in FactSet.
+- 0 page errors.
+- Known gap: in an empty mode the Universe filters show BICS level names (taxonomy default
+  with no records). Phase 4.
+- Not done yet: workspaces/autosave are still one shared list (Phase 5). Server alerts read
+  the unscoped pair-rank overrides pref (Phase 5).
+
+Original plan text:
 - `lib/dataMode.tsx`: `DataModeProvider` and `useDataMode()`, read once at boot
   from `/api/data-mode` (before the boot ticker fetch).
 - **Header badge and switch**: "Data: Bloomberg ▾". It shows on every page. The

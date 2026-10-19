@@ -40,6 +40,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { useUpload } from "@/lib/uploadContext";
 import { loadWalls } from "@/lib/walls";
 import { WORKSPACE_VERSION, normalizeWorkspaceState, requestWorkspaceLoad, slimTabs, getCachedWorkspaceList, setCachedWorkspaceList } from "@/lib/workspaceIO";
+import { DataModeSwitch } from "@/components/DataModeSwitch";
 
 /** True when running on the deployed static site (POST/PUT/DELETE blocked). */
 const isDeployed = API_BASE !== "";
@@ -625,6 +626,7 @@ export default function WorkspaceManager({
         <DialogHeader>
           <DialogTitle className="text-sm">Workspaces</DialogTitle>
         </DialogHeader>
+        <DataModeSwitch variant="inline" />
 
         {/* Save new */}
         <div className="flex gap-2 mt-1">

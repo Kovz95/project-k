@@ -3,7 +3,7 @@
 // (server/dataMode.ts). Everything the app shows comes from the active mode;
 // switching reloads the page so nothing from the other mode stays in memory.
 import { API_BASE } from "@/lib/queryClient";
-import { clearAllCaches } from "@/lib/dataService";
+import { rememberDataMode } from "@/lib/dataModeBoot";
 
 export type DataMode = "bloomberg" | "factset";
 export const DATA_MODES: DataMode[] = ["bloomberg", "factset"];
@@ -45,7 +45,7 @@ export async function switchDataMode(mode: DataMode): Promise<void> {
   });
   const j = await r.json().catch(() => null);
   if (!r.ok) throw new Error(j?.error || `Couldn't switch to ${DATA_MODE_LABEL[mode]} (HTTP ${r.status})`);
-  reloadIntoMode();
+  reloadIntoMode(mode);
 }
 
 /** After an upload: if the server is now in a different mode than this page
@@ -54,11 +54,14 @@ export async function switchDataMode(mode: DataMode): Promise<void> {
 export async function followServerDataMode(delayMs = 1500): Promise<DataModeStatus | null> {
   const s = await fetchDataModeStatus(true);
   if (!s || !pageMode || s.active === pageMode) return null;
-  setTimeout(reloadIntoMode, delayMs);
+  setTimeout(() => reloadIntoMode(s.active), delayMs);
   return s;
 }
 
-function reloadIntoMode(): void {
-  try { clearAllCaches(); } catch { /* reload clears memory anyway */ }
+// The reload drops every in-memory cache; browser caches (IndexedDB, saved
+// results) are kept per mode, so the mode being left keeps its warm copy.
+function reloadIntoMode(mode: DataMode): void {
+  // The next boot reads this to pick the mode's storage names (lib/dataModeBoot.ts).
+  rememberDataMode(mode);
   window.location.reload();
 }

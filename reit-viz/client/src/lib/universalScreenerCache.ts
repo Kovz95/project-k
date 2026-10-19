@@ -12,6 +12,7 @@
 // need to Run".
 
 import type { QualifiedSetup, SweepSettings } from "@/lib/universalSweep";
+import { modeScopedKey } from "@/lib/dataModeBoot";
 
 export interface SweepLibrary {
   version: 1;
@@ -25,7 +26,8 @@ export interface SweepLibrary {
   rows: QualifiedSetup[];
 }
 
-const DB_NAME = "reit-viz-universal-screener";
+// Per data mode (lib/dataModeBoot.ts): Bloomberg keeps the original name.
+const DB_NAME = modeScopedKey("reit-viz-universal-screener");
 const STORE = "libraries";
 const DB_VERSION = 1;
 const MAX_LIBRARIES = 10;

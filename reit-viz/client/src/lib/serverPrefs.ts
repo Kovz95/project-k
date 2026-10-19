@@ -15,6 +15,8 @@
 // with 200 text/html — every response is content-type checked so that setup
 // silently degrades to localStorage-only instead of corrupting stores.
 import { API_BASE } from "@/lib/queryClient";
+// Data-derived stores (ranking snapshots …) are kept per data mode on the server too.
+import { modeScopedPrefKey } from "@/lib/dataModeBoot";
 
 function lsGet(key: string): any {
   try {
@@ -69,7 +71,7 @@ const keyOf = (value: any): string | null => { try { return JSON.stringify(value
 
 function postPref(key: string, value: any): Promise<any | undefined> {
   const json = keyOf(value);
-  return prefRequest(`/${encodeURIComponent(key)}`, {
+  return prefRequest(`/${encodeURIComponent(modeScopedPrefKey(key))}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ value }),
@@ -85,7 +87,7 @@ function postPref(key: string, value: any): Promise<any | undefined> {
  * localStorage synchronously, then apply this promise's result if non-null.
  */
 export async function loadServerPref<T>(key: string): Promise<T | null> {
-  const body = await prefRequest(`/${encodeURIComponent(key)}`);
+  const body = await prefRequest(`/${encodeURIComponent(modeScopedPrefKey(key))}`);
   const local = lsGet(key);
   if (body === undefined) return local; // server unreachable / route absent
   if (body.value !== null && body.value !== undefined) {
@@ -121,5 +123,5 @@ export function saveServerPref(key: string, value: any, debounceMs = 400): void 
 export function deleteServerPref(key: string): void {
   try { localStorage.removeItem(key); } catch {}
   lastSynced.delete(key);
-  void prefRequest(`/${encodeURIComponent(key)}/delete`, { method: "POST" });
+  void prefRequest(`/${encodeURIComponent(modeScopedPrefKey(key))}/delete`, { method: "POST" });
 }

@@ -1,8 +1,11 @@
 import "./lib/noNegativeZero"; // first: no "-0.00" anywhere (see file)
+// next: the data mode, before anything reads browser storage (see file)
+import { checkBootDataMode } from "./lib/dataModeBoot";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
 import { installFreezeRecorder } from "./lib/freezeRecorder";
+import { API_BASE } from "./lib/queryClient";
 
 // Auto-recover tabs left open across a deploy: each deploy replaces the
 // hashed asset chunks, so a stale tab's next lazy import 404s (and the SPA
@@ -60,5 +63,8 @@ if (!window.location.hash) {
 // Records route/click breadcrumbs + long frames and runs a watchdog worker
 // that reports main-thread freezes to /api/stalls (docs/app-freeze-plan.md).
 installFreezeRecorder();
+
+// Reload once if the server is in the other data mode than this page booted in.
+checkBootDataMode(API_BASE || "");
 
 createRoot(document.getElementById("root")!).render(<App />);

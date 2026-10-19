@@ -8,7 +8,10 @@
 // via expiry. Payloads are stored post-parse, namespaced by loader, and empty
 // results are never persisted (a transient outage must not poison the cache).
 
-const DB_NAME = "reit-viz-price-cache";
+import { modeScopedKey } from "@/lib/dataModeBoot";
+
+// Per data mode (lib/dataModeBoot.ts): Bloomberg keeps the original name.
+const DB_NAME = modeScopedKey("reit-viz-price-cache");
 const STORE = "tickers";
 const DB_VERSION = 1;
 const TTL_MS = 4 * 60 * 60 * 1000; // 4h — same trading day reuse, overnight refresh wins

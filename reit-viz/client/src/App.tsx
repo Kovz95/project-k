@@ -43,6 +43,7 @@ import {
 import DataManager from "@/components/DataManager";
 import AlertsNavButton from "@/components/AlertsNavButton";
 import StaleDataBanner from "@/components/StaleDataBanner";
+import { DataModeSwitch, EmptyDataModeBanner } from "@/components/DataModeSwitch";
 import AutoSaveManager from "@/components/AutoSaveManager";
 import { isKiosk } from "@/lib/kiosk";
 import WorkspaceManager from "@/components/WorkspaceManager";
@@ -457,6 +458,8 @@ function NavBar() {
         </div>
       </div>
       <div className="flex items-center flex-shrink-0 pr-2">
+        {/* Bloomberg / FactSet dataset (docs/data-source-modes-plan.md) */}
+        <DataModeSwitch />
         {/* Save / load the whole app from any page (not just Charts). */}
         <AlertsNavButton />
         <WorkspaceManager compact />
@@ -747,6 +750,7 @@ function AppShell() {
     <>
       <div className="flex flex-col h-screen">
         {!isKiosk && <NavBar />}
+        {!isKiosk && <EmptyDataModeBanner />}
         {!isKiosk && <StaleDataBanner />}
         <div className="flex-1 overflow-hidden">
           <ErrorBoundary>

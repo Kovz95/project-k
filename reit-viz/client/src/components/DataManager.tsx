@@ -17,6 +17,7 @@ import SeriesHealthPanel from "@/components/SeriesHealthPanel";
 import TickerRenamesPanel from "@/components/TickerRenamesPanel";
 import { RatioSourcePanel } from "@/components/RatioSourcePanel";
 import { DataModeUploadPicker } from "@/components/DataModeUploadPicker";
+import { DataModeSwitch } from "@/components/DataModeSwitch";
 import { followServerDataMode, DATA_MODE_LABEL } from "@/lib/dataMode";
 
 interface DataStatus {
@@ -1151,6 +1152,7 @@ export default function DataManager() {
             Current Data
             {loading && <Loader2 className="w-3 h-3 animate-spin" />}
           </div>
+          <DataModeSwitch variant="inline" />
           {status ? (
             <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs">
               <div>
