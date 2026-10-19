@@ -955,9 +955,10 @@ function getAverageOverDays(metricMap: Map<number, number>, targetIdx: number, a
 
 // ---- High-level data functions (replicate server API endpoints) ----
 
-/** Get OHLC candle data for a ticker */
-export async function getOhlcData(symbol: string): Promise<OhlcPoint[]> {
-  const rawData = await getTickerRaw(symbol);
+/** Get OHLC candle data for a ticker (`slim`: fetch only open/high/low/close
+ *  unless the full record is cached — see getTickerRawSlim). */
+export async function getOhlcData(symbol: string, opts?: { slim?: boolean }): Promise<OhlcPoint[]> {
+  const rawData = opts?.slim ? await getTickerRawSlim(symbol, ["open", "high", "low", "close"]) : await getTickerRaw(symbol);
   const dates = await getDates();
 
   const openMap = rawData.open ? toIndexMap(rawData.open) : new Map();

@@ -418,13 +418,15 @@ export async function getMetricSeriesResolved(
   ticker: string,
   metric: string,
   resolve: (id: string) => Basket | undefined,
-  basketCache?: Map<string, BasketOhlcResult | null>
+  basketCache?: Map<string, BasketOhlcResult | null>,
+  /** Pair legs: fetch only this metric's series, not the leg's full record. */
+  slim = false,
 ): Promise<{ time: string; value: number }[]> {
   const pair = parsePairTicker(ticker);
   if (pair) {
     const [sa, sb] = await Promise.all([
-      getMetricSeriesResolved(pair.a, metric, resolve, basketCache),
-      getMetricSeriesResolved(pair.b, metric, resolve, basketCache),
+      getMetricSeriesResolved(pair.a, metric, resolve, basketCache, true),
+      getMetricSeriesResolved(pair.b, metric, resolve, basketCache, true),
     ]);
     return combineAligned(sa, sb, pairCombineMode(metric));
   }
@@ -445,7 +447,7 @@ export async function getMetricSeriesResolved(
     const basket = id ? resolve(id) : undefined;
     return basket ? basketWeightedMetricSeries(basket, metric) : [];
   }
-  return getMetricSeries(ticker, metric);
+  return getMetricSeries(ticker, metric, slim ? { slim: true } : undefined);
 }
 
 // Synthetic tickers back client-derived series (ratios, z-scores, attribution…):
@@ -878,7 +880,7 @@ export default function Dashboard() {
               const res = await fetchBasketOhlc(leg, resolveBasket);
               return res ? basketOhlcToCandles(res) : [];
             }
-            return getOhlcData(leg);
+            return getOhlcData(leg, { slim: true });
           };
           Promise.all([legCandles(pair.a), legCandles(pair.b)]).then(([ca, cb]) => {
             if (!Array.isArray(ca) || !Array.isArray(cb)) return;
