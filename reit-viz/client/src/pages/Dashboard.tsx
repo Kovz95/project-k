@@ -1,6 +1,8 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { allMetricsAvailable } from "@/lib/metricCategories";
+import { allMetricsAvailable, isMetricUnavailable } from "@/lib/metricCategories";
+import { DATA_MODE_LABEL } from "@/lib/dataMode";
+import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 import { getTickers, getOhlcData, getMetricSeries, getPairsData } from "@/lib/dataService";
 import type { PairsData } from "@/lib/dataService";
 import { emptyClassFilters, applyClassFilters, type ClassFilters } from "@/components/ClassificationFilters";
@@ -1156,6 +1158,13 @@ export default function Dashboard() {
         if (!metrics) return;
         setActiveView(view);
       }
+      // A saved view can name metrics no ticker in the loaded data carries (e.g.
+      // a Bloomberg-only field, viewed in FactSet mode): leave those panes out
+      // instead of plotting empty ones. changeView says which were skipped.
+      if (Array.isArray(metrics) && metrics.some(isMetricUnavailable)) {
+        const kept = metrics.filter((m) => !isMetricUnavailable(m));
+        if (kept.length) metrics = kept;
+      }
 
       // Picking a preset explicitly (viewName passed) starts from a clean
       // template. Company switches (carousel arrows / ticker dropdown pass no
@@ -2249,13 +2258,24 @@ export default function Dashboard() {
   // Change preset view for current ticker
   const changeView = useCallback(
     (viewName: string) => {
+      const viewMetrics = allViews[viewName];
+      const missing = Array.isArray(viewMetrics) ? viewMetrics.filter(isMetricUnavailable) : [];
+      if (missing.length) {
+        const where = `${DATA_MODE_LABEL[BOOT_DATA_MODE]} data`;
+        if (missing.length === viewMetrics.length) {
+          // Nothing to plot: keep the current layout.
+          toast({ title: `"${viewName}" has nothing to show in ${where}`, description: `None of its metrics exist here: ${missing.join(", ")}`, variant: "destructive" });
+          return;
+        }
+        toast({ title: `Opened "${viewName}" without ${missing.length} of ${viewMetrics.length} panes`, description: `Not in ${where}: ${missing.join(", ")}` });
+      }
       setActiveView(viewName);
       const ticker = activeTicker || firstBrowseTicker;
       if (ticker) {
         loadViewForTicker(ticker, viewName);
       }
     },
-    [activeTicker, tickerList, loadViewForTicker]
+    [activeTicker, tickerList, loadViewForTicker, allViews, toast]
   );
 
   // Add series with specific add mode

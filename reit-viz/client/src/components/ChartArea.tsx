@@ -122,9 +122,10 @@ import {
 import { getTickers } from "@/lib/dataService";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
-import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
+import { groupMetricsByCategory, DERIVED_METRICS, isMetricUnavailable } from "@/lib/metricCategories";
 import { ModeChip, OtherModeToggle, useModeItemFilter } from "@/components/ModeTag";
-import { foreignModeLabel } from "@/lib/dataMode";
+import { foreignModeLabel, DATA_MODE_LABEL } from "@/lib/dataMode";
+import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 
 // Legacy LayoutMode replaced by GridLayout from GridLayoutPicker
 
@@ -2003,6 +2004,21 @@ export default function ChartArea({
                       {cv.label === activeView && <Check className="w-3 h-3 flex-shrink-0" />}
                       <span className="whitespace-nowrap">{cv.label}</span>
                       <ModeChip mode={cv.dataMode} testId={`custom-view-mode-${cv.id}`} />
+                      {(() => {
+                        // Metrics no ticker in this data mode carries — skipped when the view opens.
+                        const list = Array.isArray(cv.metrics) ? cv.metrics : [];
+                        const missing = list.filter(isMetricUnavailable);
+                        if (!missing.length) return null;
+                        return (
+                          <span
+                            className="text-[9px] text-amber-300/80 whitespace-nowrap"
+                            title={`Not in ${DATA_MODE_LABEL[BOOT_DATA_MODE]} data: ${missing.join(", ")}`}
+                            data-testid={`custom-view-missing-${cv.id}`}
+                          >
+                            {missing.length === list.length ? `nothing in ${DATA_MODE_LABEL[BOOT_DATA_MODE]}` : `${missing.length} of ${list.length} not in ${DATA_MODE_LABEL[BOOT_DATA_MODE]}`}
+                          </span>
+                        );
+                      })()}
                     </span>
                     <button
                       className="opacity-0 group-hover/item:opacity-100 p-0.5 rounded hover:bg-destructive/20 hover:text-destructive transition-opacity flex-shrink-0"
