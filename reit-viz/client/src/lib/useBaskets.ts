@@ -6,6 +6,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { apiRequest } from "@/lib/queryClient";
+import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 import {
   getAutoBaskets,
   initAutoBaskets,
@@ -23,6 +24,8 @@ export interface Basket {
   rebalance: string;
   customWeights: Record<string, number>;
   volLookback: number;
+  /** Data mode it was made in (set by the server; absent = Bloomberg). */
+  dataMode?: "bloomberg" | "factset";
 }
 
 export interface BasketOptions {
@@ -90,6 +93,7 @@ function normalizeBasket(b: any): Basket | null {
     rebalance: typeof b.rebalance === "string" ? b.rebalance : "monthly",
     customWeights: b.customWeights && typeof b.customWeights === "object" ? b.customWeights : {},
     volLookback: typeof b.volLookback === "number" ? b.volLookback : 60,
+    ...(b.dataMode === "bloomberg" || b.dataMode === "factset" ? { dataMode: b.dataMode } : {}),
   };
 }
 
@@ -108,6 +112,7 @@ function createBasket(name: string, tickers: string[], options?: BasketOptions):
     rebalance: options?.rebalance ?? "monthly",
     customWeights: options?.customWeights ?? {},
     volLookback: options?.volLookback ?? 60,
+    dataMode: BOOT_DATA_MODE,
   };
 }
 

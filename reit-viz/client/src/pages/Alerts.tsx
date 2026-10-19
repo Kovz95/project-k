@@ -10,6 +10,7 @@ import {
   type AlertWithUnread, type AlertInboxHit, type AlertRunState,
 } from "@/lib/alerts";
 import { openRatioInChartsWindow } from "@/lib/chartIndicatorHandoff";
+import { foreignModeLabel } from "@/lib/dataMode";
 
 const SCREEN_LABEL: Record<string, string> = {
   "ma-slope": "MA Slope",
@@ -140,7 +141,7 @@ export default function Alerts() {
     setLocation(h.route);
   };
   const runNow = async (ids?: number[]) => {
-    try { const r = await runAlertsNow(ids); setRun(r.run); } catch (e: any) { setError(e?.message ?? String(e)); }
+    try { const r = await runAlertsNow(ids); setRun(r.run); if (r.message) setError(r.message); } catch (e: any) { setError(e?.message ?? String(e)); }
   };
 
   return (
@@ -183,6 +184,11 @@ export default function Alerts() {
                 onBlur={(e) => { const v = e.target.value.trim(); setRenaming(null); if (v && v !== a.name) void updateAlert(a.id, { name: v }); }} />
             ) : (
               <button className={`font-medium hover:underline ${a.enabled ? "" : "text-muted-foreground line-through"}`} onClick={() => setFilter((f) => ({ ...f, alertId: f.alertId === a.id ? null : a.id }))} title="Show only this alert's hits">{a.name}</button>
+            )}
+            {foreignModeLabel(a.dataMode) && (
+              <span className="px-1 rounded border border-amber-500/40 text-amber-300 text-[9px]" title={`Screens ${foreignModeLabel(a.dataMode)} data — runs only while the app is in ${foreignModeLabel(a.dataMode)} mode`} data-testid={`alert-mode-chip-${a.id}`}>
+                {foreignModeLabel(a.dataMode)} only
+              </span>
             )}
             <button className="text-muted-foreground hover:text-foreground" onClick={() => setRenaming(a.id)} title="Rename" data-testid={`alert-rename-${a.id}`}><Pencil className="w-3 h-3" /></button>
             <span className="text-muted-foreground">{SCREEN_LABEL[a.screenId] ?? a.screenId}</span>

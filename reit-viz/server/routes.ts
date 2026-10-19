@@ -2868,12 +2868,19 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // ── Workspace CRUD ────────────────────────────────────────────────────
 
-  // List all workspaces (returns id, name, timestamps — not full state)
+  // List all workspaces (returns id, name, timestamps — not full state).
+  // Every workspace carries the data mode it was saved in (null = before data
+  // modes = Bloomberg). The __autosave__ rows are one per mode: only the active
+  // mode's is listed, so each mode restores its own last session.
+  const wsMode = (w: { dataMode?: string | null }) => (isDataMode(w.dataMode) ? w.dataMode : "bloomberg");
   app.get("/api/workspaces", (_req, res) => {
     try {
       const all = storage.listWorkspaces();
+      const active = getActiveMode();
       // listWorkspaces() never reads the state blobs
-      res.json(all.map(w => ({ id: w.id, name: w.name, folder: w.folder ?? null, createdAt: w.createdAt, updatedAt: w.updatedAt })));
+      res.json(all
+        .filter((w) => w.name !== "__autosave__" || wsMode(w) === active)
+        .map(w => ({ id: w.id, name: w.name, folder: w.folder ?? null, dataMode: wsMode(w), createdAt: w.createdAt, updatedAt: w.updatedAt })));
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -2900,10 +2907,11 @@ export async function registerRoutes(server: Server, app: Express) {
         name,
         folder: folder || null,
         state: typeof state === "string" ? state : JSON.stringify(state),
+        dataMode: getActiveMode(),
         createdAt: now,
         updatedAt: now,
       });
-      res.status(201).json({ id: ws.id, name: ws.name, folder: ws.folder ?? null, createdAt: ws.createdAt, updatedAt: ws.updatedAt });
+      res.status(201).json({ id: ws.id, name: ws.name, folder: ws.folder ?? null, dataMode: wsMode(ws), createdAt: ws.createdAt, updatedAt: ws.updatedAt });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -2915,11 +2923,12 @@ export async function registerRoutes(server: Server, app: Express) {
       const { name, state, folder } = req.body;
       const updates: any = {};
       if (name) updates.name = name;
-      if (state) updates.state = typeof state === "string" ? state : JSON.stringify(state);
+      // New state = saved in the active mode.
+      if (state) { updates.state = typeof state === "string" ? state : JSON.stringify(state); updates.dataMode = getActiveMode(); }
       if (folder !== undefined) updates.folder = folder || null;
       const ws = storage.updateWorkspace(Number(req.params.id), updates);
       if (!ws) return res.status(404).json({ error: "Workspace not found" });
-      res.json({ id: ws.id, name: ws.name, folder: ws.folder ?? null, createdAt: ws.createdAt, updatedAt: ws.updatedAt });
+      res.json({ id: ws.id, name: ws.name, folder: ws.folder ?? null, dataMode: wsMode(ws), createdAt: ws.createdAt, updatedAt: ws.updatedAt });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -2931,11 +2940,12 @@ export async function registerRoutes(server: Server, app: Express) {
       const { name, state, folder } = req.body;
       const updates: any = {};
       if (name) updates.name = name;
-      if (state) updates.state = typeof state === "string" ? state : JSON.stringify(state);
+      // New state = saved in the active mode.
+      if (state) { updates.state = typeof state === "string" ? state : JSON.stringify(state); updates.dataMode = getActiveMode(); }
       if (folder !== undefined) updates.folder = folder || null;
       const ws = storage.updateWorkspace(Number(req.params.id), updates);
       if (!ws) return res.status(404).json({ error: "Workspace not found" });
-      res.json({ id: ws.id, name: ws.name, folder: ws.folder ?? null, createdAt: ws.createdAt, updatedAt: ws.updatedAt });
+      res.json({ id: ws.id, name: ws.name, folder: ws.folder ?? null, dataMode: wsMode(ws), createdAt: ws.createdAt, updatedAt: ws.updatedAt });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -5890,6 +5900,9 @@ export async function registerRoutes(server: Server, app: Express) {
     }
     const list = loadBaskets();
     const idx = list.findIndex((x) => x && x.id === b.id);
+    // Data mode the basket was made in (docs/data-source-modes-plan.md): kept on
+    // edits; baskets from before data modes are Bloomberg; new ones the active mode.
+    if (!isDataMode(b.dataMode)) b.dataMode = idx >= 0 ? (isDataMode(list[idx]?.dataMode) ? list[idx].dataMode : "bloomberg") : getActiveMode();
     if (idx >= 0) list[idx] = b;
     else list.push(b);
     saveBaskets(list);

@@ -9,7 +9,8 @@
  */
 import { useCallback, useMemo, useState } from "react";
 import { useBaskets, type Basket } from "@/lib/useBaskets";
-import { isTwinLevelAutoBasket } from "@/lib/autoBaskets";
+import { isTwinLevelAutoBasket, isAutoBasketId } from "@/lib/autoBaskets";
+import { foreignModeLabel } from "@/lib/dataMode";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -91,7 +92,7 @@ export function BasketScopeSelect({
             unless one is the current scope. */}
         {scope.baskets.filter((b) => b.id === scope.basketId || !isTwinLevelAutoBasket(b)).map((b) => (
           <SelectItem key={b.id} value={b.id} className="text-xs">
-            🧺 {b.name} ({b.tickers.length})
+            🧺 {b.name} ({b.tickers.length}){!isAutoBasketId(b.id) && foreignModeLabel((b as { dataMode?: string }).dataMode) ? ` · ${foreignModeLabel((b as { dataMode?: string }).dataMode)}` : ""}
           </SelectItem>
         ))}
       </SelectContent>

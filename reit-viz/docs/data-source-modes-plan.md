@@ -383,7 +383,43 @@ Original plan text:
 - Auto baskets are rebuilt from the active mode's classifications. They are
   already virtual, so nothing persisted changes.
 
-### Phase 5: Workspaces, baskets, presets, alerts
+### Phase 5: Workspaces, baskets, presets, alerts. BUILT 2026-10-19 (Phase 4 deployed 8304af2 + prod-verified; Phase 5 not committed yet)
+What was built:
+- **Workspaces:** a `data_mode` column (NULL = before modes = Bloomberg). Create and
+  overwrite tag the active mode. `GET /api/workspaces` returns `dataMode` per row and lists
+  only the active mode's `__autosave__`, so each mode restores its own last session.
+  - The Workspaces dialog shows a chip on rows from the other mode. Loading one asks
+    "Switch to <mode> and open" (switches the server, parks the load, reloads) / "Open in
+    <current>" / Cancel.
+  - The active-workspace id and per-tab page state (`reit-viz:workspace:*`,
+    `reit-viz:page:*`) are mode-scoped. `setLocalInMode()` writes the id under the target
+    mode when switching to open.
+- **Baskets** (shared baskets.json): `dataMode` is set by the server on create (active mode),
+  kept on edits, and absent on legacy baskets (= Bloomberg). The client keeps the field.
+  BasketManager rows and BasketScopeSelect options mark baskets from the other mode. Auto
+  baskets are never marked (they're always the active mode's).
+- **Alerts:** a `screen_alerts.data_mode` column (NULL = Bloomberg), tagged on create. Nightly
+  and post-upload runs only run the active mode's alerts. "Run now" on another mode's alert
+  answers "This alert screens FactSet data — switch the app to FactSet mode to run it." The
+  Alerts page marks other-mode alerts "<Mode> only".
+- **Decision on presets/templates** (screener presets, chart-view and ranking templates,
+  custom charts, PagePresets, optimizer presets, walls): left shared and untagged. They hold
+  settings (metric names, windows, thresholds), not data, and each page already hides
+  metrics a mode doesn't have. Annotations are per symbol and price-anchored, so they're
+  shared too.
+- Known limit: the pair-rank alert worker reads the Bloomberg copy of the pair-rank overrides
+  pref (the worker has no browser storage to tell the mode). It only matters for a
+  pair-rank alert created in FactSet mode.
+
+Verified locally:
+- API: workspaces are tagged per mode, and each mode lists only its own `__autosave__`. A
+  basket tagged FactSet on create kept its tag when edited in Bloomberg mode. An alert
+  created in FactSet mode is refused with the message when run from Bloomberg mode.
+- UI (FactSet mode): the Bloomberg workspace showed a chip and the prompt, and "Switch to
+  Bloomberg and open" reloaded into Bloomberg with active workspace 1.
+- Basket chips appear only in the other mode. 0 page errors.
+
+Original plan text:
 - Add a `dataMode` field to the workspace state, plus a column with a default of
   `bloomberg` for existing rows. Do the same for custom baskets, screen alerts,
   and the preset and template tables.

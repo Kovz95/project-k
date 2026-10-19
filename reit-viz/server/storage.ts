@@ -34,6 +34,13 @@ try {
 } catch (_e) {
   // Column already exists — ignore
 }
+// Data mode a workspace was saved in (docs/data-source-modes-plan.md, Phase 5).
+// Rows from before data modes stay NULL = Bloomberg (prod was all-Bloomberg).
+try {
+  sqlite.exec(`ALTER TABLE workspaces ADD COLUMN data_mode TEXT;`);
+} catch (_e) {
+  // Column already exists — ignore
+}
 
 sqlite.exec(`
   CREATE TABLE IF NOT EXISTS screener_presets (
@@ -178,7 +185,7 @@ export class DatabaseStorage implements IStorage {
     // Metadata only: state blobs run to several MB per row (old autosaves), and
     // reading them for a listing blocked the event loop on every menu open.
     return db.select({
-      id: workspaces.id, name: workspaces.name, folder: workspaces.folder,
+      id: workspaces.id, name: workspaces.name, folder: workspaces.folder, dataMode: workspaces.dataMode,
       createdAt: workspaces.createdAt, updatedAt: workspaces.updatedAt,
     }).from(workspaces).orderBy(desc(workspaces.updatedAt)).all();
   }

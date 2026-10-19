@@ -3,7 +3,7 @@
 // (server/dataMode.ts). Everything the app shows comes from the active mode;
 // switching reloads the page so nothing from the other mode stays in memory.
 import { API_BASE } from "@/lib/queryClient";
-import { rememberDataMode } from "@/lib/dataModeBoot";
+import { rememberDataMode, BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 
 export type DataMode = "bloomberg" | "factset";
 export const DATA_MODES: DataMode[] = ["bloomberg", "factset"];
@@ -15,6 +15,12 @@ export interface DataModeStatus {
 }
 
 export const isDataMode = (v: unknown): v is DataMode => v === "bloomberg" || v === "factset";
+
+/** Label of a saved item's mode when it isn't the mode this page shows (untagged = Bloomberg), else null. */
+export function foreignModeLabel(mode: unknown): string | null {
+  const m: DataMode = isDataMode(mode) ? mode : "bloomberg";
+  return m === BOOT_DATA_MODE ? null : DATA_MODE_LABEL[m];
+}
 
 // The mode this page loaded its data in (first status read). An upload into the
 // other mode switches the server; the page then reloads to follow it.
@@ -38,6 +44,13 @@ export const getPageDataMode = (): DataMode | null => pageMode;
 
 /** Ask the server to switch, then reload into the new mode. */
 export async function switchDataMode(mode: DataMode): Promise<void> {
+  await setServerDataMode(mode);
+  reloadIntoMode(mode);
+}
+
+/** Switch the server and remember the mode for the next boot, without
+ *  reloading — for a caller that reloads itself (e.g. a parked workspace load). */
+export async function setServerDataMode(mode: DataMode): Promise<void> {
   const r = await fetch(`${API_BASE || ""}/api/data-mode`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -45,7 +58,7 @@ export async function switchDataMode(mode: DataMode): Promise<void> {
   });
   const j = await r.json().catch(() => null);
   if (!r.ok) throw new Error(j?.error || `Couldn't switch to ${DATA_MODE_LABEL[mode]} (HTTP ${r.status})`);
-  reloadIntoMode(mode);
+  rememberDataMode(mode);
 }
 
 /** After an upload: if the server is now in a different mode than this page

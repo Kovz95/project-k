@@ -37,7 +37,7 @@ export async function updateAlert(id: number, patch: Partial<Pick<AlertDefinitio
   return r.alert;
 }
 export async function deleteAlert(id: number) { await call("POST", `/api/alerts/${id}/delete`); notifyChanged(); }
-export const runAlertsNow = (ids?: number[]) => call<{ started: boolean; run: AlertRunState }>("POST", "/api/alerts/run", ids ? { ids } : {});
+export const runAlertsNow = (ids?: number[]) => call<{ started: boolean; run: AlertRunState; message?: string }>("POST", "/api/alerts/run", ids ? { ids } : {});
 /** Inbox filter, applied server-side (listing AND "mark these read"). */
 export interface HitFilter { alertId?: number; unread?: boolean; screenId?: string; dir?: "long" | "short"; q?: string }
 export const listHits = (q: HitFilter & { limit?: number } = {}) => {

@@ -10,6 +10,8 @@ export const workspaces = sqliteTable("workspaces", {
   folder: text("folder"),
   /** JSON-serialised snapshot of the entire chart state */
   state: text("state").notNull(),
+  /** Data mode the state was saved in ("bloomberg" | "factset"; null = before modes → Bloomberg). */
+  dataMode: text("data_mode"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });

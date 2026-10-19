@@ -36,6 +36,8 @@ export interface AlertDefinition {
   enabled: boolean;
   /** "new" = only hits not seen within cooldownDays; "every" = every hit, every run. */
   mode: "new" | "every";
+  /** Data mode it was created in — it only runs while the app is in that mode. */
+  dataMode: "bloomberg" | "factset";
   cooldownDays: number;
   createdAt: string;
   lastRunAt: string | null;

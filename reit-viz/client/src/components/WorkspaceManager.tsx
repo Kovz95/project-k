@@ -41,6 +41,8 @@ import { useUpload } from "@/lib/uploadContext";
 import { loadWalls } from "@/lib/walls";
 import { WORKSPACE_VERSION, normalizeWorkspaceState, requestWorkspaceLoad, slimTabs, getCachedWorkspaceList, setCachedWorkspaceList } from "@/lib/workspaceIO";
 import { DataModeSwitch } from "@/components/DataModeSwitch";
+import { BOOT_DATA_MODE, setLocalInMode } from "@/lib/dataModeBoot";
+import { DATA_MODE_LABEL, setServerDataMode, type DataMode } from "@/lib/dataMode";
 
 /** True when running on the deployed static site (POST/PUT/DELETE blocked). */
 const isDeployed = API_BASE !== "";
@@ -49,6 +51,8 @@ interface WorkspaceMeta {
   id: number;
   name: string;
   folder: string | null;
+  /** Data mode it was saved in (server: null → "bloomberg"). */
+  dataMode?: DataMode;
   createdAt: string;
   updatedAt: string;
 }
@@ -246,8 +250,24 @@ export default function WorkspaceManager({
   };
 
   // ── Load ──
-  const handleLoad = async (ws: WorkspaceMeta) => {
+  // A workspace saved in the other data mode: ask whether to switch to that
+  // mode first (its tickers / classifications live there) or open it here.
+  const [crossLoad, setCrossLoad] = useState<WorkspaceMeta | null>(null);
+  const otherMode = (ws: WorkspaceMeta) => !isDeployed && !!ws.dataMode && ws.dataMode !== BOOT_DATA_MODE;
+  const handleLoad = async (ws: WorkspaceMeta, opts?: { switchMode?: boolean; here?: boolean }) => {
+    if (otherMode(ws) && !opts?.switchMode && !opts?.here) { setCrossLoad(ws); return; }
+    setCrossLoad(null);
     setLoading(true);
+    if (opts?.switchMode && ws.dataMode) {
+      try {
+        await setServerDataMode(ws.dataMode);
+        setLocalInMode(ACTIVE_KEY, ws.dataMode, String(ws.id)); // read under that mode after the reload
+      } catch (e: any) {
+        toast({ title: `Couldn't switch to ${DATA_MODE_LABEL[ws.dataMode]}`, description: e.message, variant: "destructive" });
+        setLoading(false);
+        return;
+      }
+    }
     try {
       if (isDeployed) {
         const entry = memoryWorkspaces.find((w) => w.id === ws.id);
@@ -507,7 +527,18 @@ export default function WorkspaceManager({
       data-testid={`workspace-item-${ws.id}`}
     >
       <div className="flex-1 min-w-0">
-        <div className="font-medium truncate">{ws.name}</div>
+        <div className="font-medium truncate flex items-center gap-1.5">
+          <span className="truncate">{ws.name}</span>
+          {otherMode(ws) && ws.dataMode && (
+            <span
+              className="flex-shrink-0 px-1 rounded border border-amber-500/40 text-amber-300 text-[9px] font-normal"
+              title={`Saved in ${DATA_MODE_LABEL[ws.dataMode]} mode`}
+              data-testid={`workspace-mode-chip-${ws.id}`}
+            >
+              {DATA_MODE_LABEL[ws.dataMode]}
+            </span>
+          )}
+        </div>
         <div className="text-[10px] text-muted-foreground flex items-center gap-1 mt-0.5">
           <Clock className="w-3 h-3" />
           {fmtDate(ws.updatedAt)}
@@ -627,6 +658,23 @@ export default function WorkspaceManager({
           <DialogTitle className="text-sm">Workspaces</DialogTitle>
         </DialogHeader>
         <DataModeSwitch variant="inline" />
+        {crossLoad?.dataMode && (
+          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs space-y-2" data-testid="workspace-cross-mode">
+            <div>
+              <strong>{crossLoad.name}</strong> was saved in {DATA_MODE_LABEL[crossLoad.dataMode]} mode; the app is showing{" "}
+              {DATA_MODE_LABEL[BOOT_DATA_MODE]} data. Its tickers and classifications may not exist here.
+            </div>
+            <div className="flex gap-2">
+              <Button size="sm" className="h-7 text-xs" onClick={() => handleLoad(crossLoad, { switchMode: true })} data-testid="workspace-cross-switch">
+                Switch to {DATA_MODE_LABEL[crossLoad.dataMode]} and open
+              </Button>
+              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => handleLoad(crossLoad, { here: true })} data-testid="workspace-cross-here">
+                Open in {DATA_MODE_LABEL[BOOT_DATA_MODE]}
+              </Button>
+              <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setCrossLoad(null)}>Cancel</Button>
+            </div>
+          </div>
+        )}
 
         {/* Save new */}
         <div className="flex gap-2 mt-1">

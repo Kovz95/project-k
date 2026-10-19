@@ -43,12 +43,18 @@ const SCOPED_KEYS: RegExp[] = [
   /^reit-viz:classification-overrides:v1$/, /^reit-viz-default-metrics-config$/,
   // ranking snapshots built from the data (server prefs mirrors)
   /^reit-viz:(weekly-ranks|pair-rank):snapshots$/, /^reit-viz:pair-rank:overrides$/,
+  // per-tab page state (sessionStorage — survives the switch reload) and the
+  // loaded workspace; workspaces are tagged with their mode (Phase 5)
+  /^reit-viz:(workspace|page):/, /^reit-viz:active-workspace-id$/,
 ];
 
 export const isModeScopedKey = (key: string): boolean => SCOPED_KEYS.some((re) => re.test(key));
 
 /** Server prefs keys (/api/prefs) for data-derived stores, per mode. */
 export const modeScopedPrefKey = (key: string): string => (isModeScopedKey(key) ? modeScopedKey(key) : key);
+
+// Unpatched setter, for writing another mode's copy (setLocalInMode).
+const rawSetItem = typeof Storage !== "undefined" ? Storage.prototype.setItem : null;
 
 // One choke point instead of ~50 call sites: remap the scoped keys on both
 // storages. Identity in Bloomberg mode, so nothing changes there.
@@ -59,6 +65,12 @@ if (BOOT_DATA_MODE !== "bloomberg" && typeof Storage !== "undefined") {
   proto.getItem = function (k: string) { return getItem.call(this, map(k)); };
   proto.setItem = function (k: string, v: string) { return setItem.call(this, map(k), v); };
   proto.removeItem = function (k: string) { return removeItem.call(this, map(k)); };
+}
+
+/** Write a localStorage value as `mode` will read it after the switch reload
+ *  (e.g. the active workspace id when switching modes to open a workspace). */
+export function setLocalInMode(key: string, mode: BootDataMode, value: string): void {
+  try { rawSetItem?.call(localStorage, isModeScopedKey(key) ? modeScopedKey(key, mode) : key, value); } catch { /* quota / private */ }
 }
 
 /** Called when the mode changes (switch, or an upload into the other mode). */

@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { isAutoBasketId, groupAutoBaskets, AUTO_BASKET_GROUP_LABELS } from "@/lib/autoBaskets";
+import { foreignModeLabel } from "@/lib/dataMode";
 import BulkAddByGroup from "./BulkAddByGroup";
 import BasketMetricInspector, {
   type InspectableBasket,
@@ -270,6 +271,11 @@ function BasketCard({
             <span className="text-xs font-medium text-foreground truncate">
               {basket.name}
             </span>
+            {!isAutoBasketId(basket.id) && foreignModeLabel(basket.dataMode) && (
+              <span className="flex-shrink-0 px-1 rounded border border-amber-500/40 text-amber-300 text-[9px]" title={`Made in ${foreignModeLabel(basket.dataMode)} mode`} data-testid={`basket-mode-chip-${basket.id}`}>
+                {foreignModeLabel(basket.dataMode)}
+              </span>
+            )}
             <Pencil className="w-2.5 h-2.5 text-muted-foreground opacity-0 group-hover:opacity-100 flex-shrink-0" />
           </button>
         )}

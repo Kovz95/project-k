@@ -13,7 +13,7 @@ import { Worker } from "worker_threads";
 import type { Express } from "express";
 import { sqlite } from "../storage";
 import { onDataWritten } from "../dataWriteLock";
-import { modeDataDir } from "../dataMode";
+import { modeDataDir, getActiveMode } from "../dataMode";
 import { ALERT_RETENTION_DAYS, DEFAULT_ALERT_COOLDOWN_DAYS, type AlertDefinition, type AlertHit, type AlertInboxHit } from "@shared/alerts";
 import type { JobResult } from "./worker";
 
@@ -69,10 +69,15 @@ sqlite.exec(`
   CREATE INDEX IF NOT EXISTS screen_alert_hits_run_idx ON screen_alert_hits(run_at);
   CREATE INDEX IF NOT EXISTS screen_alert_hits_unread_idx ON screen_alert_hits(read_at);
 `);
+// Data mode an alert was created in (docs/data-source-modes-plan.md, Phase 5):
+// it screens that mode's data, so it only runs while that mode is active.
+// Alerts from before data modes stay NULL = Bloomberg.
+try { sqlite.exec("ALTER TABLE screen_alerts ADD COLUMN data_mode TEXT"); } catch { /* exists */ }
 
 const rowToAlert = (r: any): AlertDefinition => ({
   id: r.id, name: r.name, screenId: r.screen_id, route: r.route, presetKey: r.preset_key,
   config: safeParse(r.config), spec: safeParse(r.spec), enabled: !!r.enabled, mode: r.mode === "every" ? "every" : "new",
+  dataMode: r.data_mode === "factset" ? "factset" : "bloomberg",
   cooldownDays: r.cooldown_days, createdAt: r.created_at, lastRunAt: r.last_run_at, lastStatus: r.last_status, lastHitCount: r.last_hit_count,
 });
 function safeParse(s: string): unknown { try { return JSON.parse(s); } catch { return null; } }
@@ -233,8 +238,13 @@ function prune(): void {
 /** Run the given alerts (default: every enabled one). One run at a time. */
 export function runAlerts(ids?: number[]): Promise<string> {
   if (current) return current;
-  const alerts = listAlerts().filter((a) => (ids?.length ? ids.includes(a.id) : a.enabled));
-  if (!alerts.length) return Promise.resolve("no alerts to run");
+  const picked = listAlerts().filter((a) => (ids?.length ? ids.includes(a.id) : a.enabled));
+  const alerts = picked.filter((a) => a.dataMode === getActiveMode());
+  if (!alerts.length) {
+    return Promise.resolve(picked.length
+      ? `${picked.length === 1 ? "this alert screens" : "these alerts screen"} ${picked[0].dataMode === "factset" ? "FactSet" : "Bloomberg"} data — switch to that mode to run`
+      : "no alerts to run");
+  }
   Object.assign(state, { running: true, startedAt: new Date().toISOString(), done: 0, total: alerts.length, current: null });
   current = (async () => {
     const t0 = Date.now();
@@ -309,12 +319,12 @@ export function registerAlertRoutes(app: Express, schedule: boolean): void {
     if (typeof b.name !== "string" || !b.name.trim() || typeof b.screenId !== "string" || typeof b.route !== "string" || b.spec == null) {
       return res.status(400).json({ error: "name, screenId, route and spec are required" });
     }
-    const info = sqlite.prepare(`INSERT INTO screen_alerts (name, screen_id, route, preset_key, config, spec, enabled, mode, cooldown_days, created_at)
-      VALUES (?,?,?,?,?,?,1,?,?,?)`).run(
+    const info = sqlite.prepare(`INSERT INTO screen_alerts (name, screen_id, route, preset_key, config, spec, enabled, mode, cooldown_days, created_at, data_mode)
+      VALUES (?,?,?,?,?,?,1,?,?,?,?)`).run(
       b.name.trim().slice(0, 120), b.screenId, b.route, typeof b.presetKey === "string" ? b.presetKey : null,
       JSON.stringify(b.config ?? null), JSON.stringify(b.spec), b.mode === "every" ? "every" : "new",
       Number.isFinite(b.cooldownDays) ? Math.max(0, Math.min(60, Math.round(b.cooldownDays))) : DEFAULT_ALERT_COOLDOWN_DAYS,
-      new Date().toISOString(),
+      new Date().toISOString(), getActiveMode(),
     );
     res.json({ alert: rowToAlert(sqlite.prepare("SELECT * FROM screen_alerts WHERE id = ?").get(info.lastInsertRowid)) });
   });
@@ -342,6 +352,12 @@ export function registerAlertRoutes(app: Express, schedule: boolean): void {
   app.post("/api/alerts/run", (req, res) => {
     const ids = Array.isArray(req.body?.ids) ? (req.body.ids as unknown[]).map(Number).filter(Number.isFinite) : undefined;
     if (state.running) return res.json({ started: false, run: state });
+    // Alerts only screen their own data mode's data.
+    const picked = listAlerts().filter((a) => (ids?.length ? ids.includes(a.id) : a.enabled));
+    if (picked.length && picked.every((a) => a.dataMode !== getActiveMode())) {
+      const label = picked[0].dataMode === "factset" ? "FactSet" : "Bloomberg";
+      return res.json({ started: false, run: state, message: `${picked.length === 1 ? "This alert screens" : "These alerts screen"} ${label} data — switch the app to ${label} mode to run ${picked.length === 1 ? "it" : "them"}.` });
+    }
     void runAlerts(ids);
     res.json({ started: true, run: state });
   });
