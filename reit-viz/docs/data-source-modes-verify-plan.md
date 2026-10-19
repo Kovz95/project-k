@@ -232,8 +232,43 @@ With it, locally:
 3. `docs/data-source-modes-plan.md` corrected wherever it disagrees with the code.
 4. Prod verdicts for D1 (and D2/D3 when the user OKs them).
 
+## Run log
+
+- **2026-10-20 Phase A (static audit): done.** A1 clean: the only raw `data/` paths are the
+  shared caches (adv, yahoo, intraday, market-caps) and the baked global-universe lookups;
+  nothing captures a mode path at import/registration time (`overridesFile`/`excludedFile`/
+  `ycDir` are functions). `PER_MODE_ENTRIES` covers every file the server writes under the
+  mode dir (`ticker-renames/` shared by design; the parser's `failed-sheets.json`/`.progress.json`
+  land in uploads/, never in the mode dir). A2: every core-file read in routes.ts is wrapped or
+  goes through `getDates()`/`readTickersMeta()`. A3: all 8 upload write paths call
+  `setActiveMode` right before `beginDataWrite`; the 7 active-mode-only writes (remove-date,
+  wipes, cap-rate, fundamentals, ticker-names) are by design. A4: every cache is keyed by mode
+  or path, or cleared on switch. A6 see F3/F4. A7: the only "run for both modes" wording is in
+  the original (unbuilt) plan text; built sections match the code. A8: `tsc` clean,
+  `npm run build` ok, both global-universe files in `dist/public/data/`.
+- **2026-10-20 Phase B: done.** `verify-data-modes.mjs` 51/51 and `verify-data-modes-ui.mjs`
+  30/30 against a scratch server (see "How to run" below). Three first-run failures were
+  harness bugs (boot-time reconcile stamp, server mode left by a previous test, a selector),
+  not app bugs.
+
+## How to run the suites
+```
+cd reit-viz
+node verify-data-modes.mjs            # API: migration, switch, uploads, sweeps, tags, restart (~2 min)
+node verify-data-modes-ui.mjs         # browser: switches, storage, banner, picker, every tagged item (~5 min)
+```
+Both build a scratch dataset from `scripts/test-fixtures/` under the OS temp dir and remove
+it afterwards (`--keep` to inspect; `--shots=DIR` for screenshots). They need python3 with
+openpyxl + python-calamine, Chrome, and puppeteer-core in the global npm prefix.
+
 ## Findings
 
 | # | Area | Finding | Severity | Status |
 |---|------|---------|----------|--------|
-|   |      |         |          |        |
+| F1 | A3 switch race | A job can register between the 409 check and the switch's write-lock. Benign: every job captures its target mode and re-asserts it with `setActiveMode` before writing, so the switch never redirects a job's writes. | low | decided: leave, documented |
+| F2 | A5 storage | ~10 keys holding ticker/pair lists were unscoped (pair-rank legs, pair-combo legs, maslope ddTicker, sigma custom tickers/pairs, attr compare symbols, dist/rerate/sentiment pairs, mtf bookmarks, weekly-ranks lists, disloc last config, vrr metricKeys, pca.metrics). | medium | fixed (SCOPED_KEYS, this commit) |
+| F3 | A5 storage | A key already carrying `@factset` could be suffixed twice by the unanchored `/class-filters/` pattern. No caller does this today. | low | fixed (guard in the Storage patch) |
+| F4 | A6 tagging | Baskets keep their tag when edited in the other mode (workspaces/My Charts retag on content overwrite). Alerts have no content-edit route. | info | decided: leave (a basket's members don't change vendor) |
+| F5 | A5 storage | Still shared and untagged by decision: universal saved screens, correlation pair templates/matrix lists, disloc presets, walls/wall templates, scatter presets, pairs-corr presets, indicator sets, mtf... (settings/specs). `reit-viz-default-eps-config` legacy key is read once for migration. | info | decided: leave |
+| F6 | dataModeBoot comment | Comment said per-tab page state "survives the switch reload"; it is per mode (each mode keeps its own). | info | fixed (comment) |
+| F7 | B parser | In FactSet mode a workbook that also contains Bloomberg BQL sheets parses the `_mktdata` sheets and silently ignores the BQL ones (no mixing; no warning either). | low | decided: leave, documented |

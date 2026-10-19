@@ -43,9 +43,16 @@ const SCOPED_KEYS: RegExp[] = [
   /^reit-viz:classification-overrides:v1$/, /^reit-viz-default-metrics-config$/,
   // ranking snapshots built from the data (server prefs mirrors)
   /^reit-viz:(weekly-ranks|pair-rank):snapshots$/, /^reit-viz:pair-rank:overrides$/,
-  // per-tab page state (sessionStorage — survives the switch reload) and the
+  // per-tab page state (sessionStorage; each mode keeps its own copy, so a
+  // switch starts that mode's pages from their last state there) and the
   // loaded workspace; workspaces are tagged with their mode (Phase 5)
   /^reit-viz:(workspace|page):/, /^reit-viz:active-workspace-id$/,
+  // ticker / pair lists a page remembers (names exist in one mode's universe)
+  /^reit-viz:pair-rank:legs-v1$/, /^reit-viz:pair-combo-legs:/, /^maslope:ddTicker$/,
+  /^sigma-(custom-tickers|custom-pairs|selected-ticker)-v1$/, /^attr-compare-symbols-v1$/,
+  /^reit-viz:(dist|rerate|sentiment)-pairs$/, /^reit-viz:mtf-bookmarks$/,
+  /^reit-viz:weekly-ranks:lists$/, /^reit-viz:disloc-last-config$/,
+  /^reit-viz:vrr:metricKeys$/, /^pca\.metrics$/,
 ];
 
 export const isModeScopedKey = (key: string): boolean => SCOPED_KEYS.some((re) => re.test(key));
@@ -61,7 +68,8 @@ const rawSetItem = typeof Storage !== "undefined" ? Storage.prototype.setItem : 
 if (BOOT_DATA_MODE !== "bloomberg" && typeof Storage !== "undefined") {
   const proto = Storage.prototype;
   const { getItem, setItem, removeItem } = proto;
-  const map = (k: string) => (typeof k === "string" && isModeScopedKey(k) ? modeScopedKey(k) : k);
+  // (a name already carrying the suffix is left alone — never "@factset@factset")
+  const map = (k: string) => (typeof k === "string" && !k.endsWith(`@${BOOT_DATA_MODE}`) && isModeScopedKey(k) ? modeScopedKey(k) : k);
   proto.getItem = function (k: string) { return getItem.call(this, map(k)); };
   proto.setItem = function (k: string, v: string) { return setItem.call(this, map(k), v); };
   proto.removeItem = function (k: string) { return removeItem.call(this, map(k)); };
