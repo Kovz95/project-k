@@ -30,6 +30,8 @@ export interface CustomChartView {
   id: number;
   label: string;
   metrics: string[];
+  /** Data mode it was saved in (server; absent = Bloomberg). */
+  dataMode?: string;
 }
 
 const isDeployed = API_BASE !== "";
@@ -307,6 +309,8 @@ export interface SavedCustomChart {
   id: number;
   name: string;
   state: string;
+  /** Data mode it was saved in (server; absent = Bloomberg). */
+  dataMode?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -596,6 +600,7 @@ export default function Dashboard() {
       id: t.id,
       label: t.label,
       metrics: typeof t.metrics === "string" ? JSON.parse(t.metrics) : t.metrics,
+      dataMode: t.dataMode,
     }));
   }, [isDeployed, memChartViews, backendChartViewsRaw]);
 

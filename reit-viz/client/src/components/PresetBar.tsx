@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useOptimizerPresets } from "@/lib/optimizerPresets";
+import { foreignModeLabel } from "@/lib/dataMode";
+import { OtherModeToggle, useModeItemFilter } from "@/components/ModeTag";
 import { takeAlertApply, alertPresetKey } from "@/lib/alerts";
 
 const EPHEMERAL_KEYS = new Set([
@@ -140,7 +142,10 @@ function PresetBar({ kind, captureInputs, applyInputs }: PresetBarProps) {
     }
   }, [selectedPreset, deletePreset]);
 
-  const hasPresets = presets.length > 0;
+  // Presets saved in the other data mode: labelled, and hidden by the app-wide toggle.
+  const modeFilter = useModeItemFilter();
+  const shownPresets = presets.filter((p: any) => modeFilter.keep(p.dataMode) || p.id === selectedId);
+  const hasPresets = shownPresets.length > 0;
 
   return (
     <div className="flex items-center gap-2 px-4 py-1.5 border-b border-border bg-card/80 flex-wrap">
@@ -158,12 +163,13 @@ function PresetBar({ kind, captureInputs, applyInputs }: PresetBarProps) {
         disabled={!hasPresets}
       >
         <option value="">{hasPresets ? "— select preset —" : "No presets saved"}</option>
-        {presets.map((p: any) => (
+        {shownPresets.map((p: any) => (
           <option key={p.id} value={p.id}>
-            {p.name}
+            {p.name}{foreignModeLabel(p.dataMode) ? ` · ${foreignModeLabel(p.dataMode)}` : ""}
           </option>
         ))}
       </select>
+      <OtherModeToggle count={presets.filter((p: any) => foreignModeLabel(p.dataMode)).length} className="shrink-0" />
       <button
         className="text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-foreground hover:bg-accent disabled:opacity-40 transition-colors shrink-0"
         onClick={handleApply}

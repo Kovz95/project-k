@@ -402,7 +402,18 @@ What was built:
   and post-upload runs only run the active mode's alerts. "Run now" on another mode's alert
   answers "This alert screens FactSet data — switch the app to FactSet mode to run it." The
   Alerts page marks other-mode alerts "<Mode> only".
-- **Decision on presets/templates** (screener presets, chart-view and ranking templates,
+- **Update 2026-10-19 (user asked):** Charts views (`chart_view_templates.data_mode`), My
+  Charts (`custom_charts.data_mode`), page presets (PagePresets items' `dataMode`) and
+  optimizer presets (PresetBar, `dataMode` on each preset) are now tagged too.
+  - Saving or overwriting tags the active mode; untagged items count as Bloomberg.
+  - `components/ModeTag.tsx`: `ModeChip` (shown only for the other mode),
+    `useModeItemFilter()` and `OtherModeToggle` ("Show Bloomberg items (n)"). It's one
+    app-wide toggle (`reit-viz:saved-items-show-other-mode`, default show).
+  - Note: a My Chart autosaved while open in the other mode is retagged to that mode,
+    because its state is now that mode's.
+  - Still shared and untagged: screener/ranking templates, indicator sets, correlation
+    templates, universal saved screens, walls, annotations.
+- **Original decision on presets/templates** (screener presets, chart-view and ranking templates,
   custom charts, PagePresets, optimizer presets, walls): left shared and untagged. They hold
   settings (metric names, windows, thresholds), not data, and each page already hides
   metrics a mode doesn't have. Annotations are per symbol and price-anchored, so they're

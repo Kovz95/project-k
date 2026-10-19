@@ -5,6 +5,7 @@
 import { useState, useCallback, useContext, createContext, useEffect } from "react";
 import type { ReactNode } from "react";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
+import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 
 // All optimizer kinds present in production — must include the recently-deployed additions.
 export type OptimizerKind =
@@ -49,6 +50,8 @@ export interface Preset {
   inputs: Record<string, unknown>;
   createdAt: number;
   updatedAt: number;
+  /** Data mode it was saved in (absent = before data modes = Bloomberg). */
+  dataMode?: string;
 }
 
 export type PresetStore = Record<string, Preset[]>;
@@ -80,6 +83,7 @@ function createPreset(optimizer: string, name: string, inputs: Record<string, un
     inputs,
     createdAt: now,
     updatedAt: now,
+    dataMode: BOOT_DATA_MODE,
   };
 }
 
@@ -88,6 +92,8 @@ function patchPreset(preset: Preset, patch: Partial<Pick<Preset, "name" | "input
     ...preset,
     name: patch.name !== undefined ? patch.name.trim() : preset.name,
     inputs: patch.inputs !== undefined ? patch.inputs : preset.inputs,
+    // New inputs = saved in the current data mode.
+    ...(patch.inputs !== undefined ? { dataMode: BOOT_DATA_MODE } : {}),
     updatedAt: Date.now(),
   };
 }

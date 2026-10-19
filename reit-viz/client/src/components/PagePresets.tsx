@@ -12,11 +12,16 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import { takeAlertApply } from "@/lib/alerts";
+import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
+import { foreignModeLabel } from "@/lib/dataMode";
+import { ModeChip, OtherModeToggle, useModeItemFilter } from "@/components/ModeTag";
 
 export interface PagePreset {
   id: string;
   name: string;
   config: any;
+  /** Data mode it was saved in (absent = before data modes = Bloomberg). */
+  dataMode?: string;
 }
 
 function loadLocal(storageKey: string): PagePreset[] {
@@ -47,6 +52,8 @@ export function PagePresets({
   const [presets, setPresets] = useState<PagePreset[]>(() => loadLocal(storageKey));
   const [name, setName] = useState("");
   const [open, setOpen] = useState(false);
+  const modeFilter = useModeItemFilter();
+  const shown = presets.filter((p) => modeFilter.keep(p.dataMode));
 
   useEffect(() => {
     let cancelled = false;
@@ -70,7 +77,7 @@ export function PagePresets({
     const nm = name.trim() || `Preset ${presets.length + 1}`;
     let config: any;
     try { config = capture(); } catch { return; }
-    const next = [...presets.filter((p) => p.name !== nm), { id: `pp-${Date.now()}`, name: nm, config }];
+    const next = [...presets.filter((p) => p.name !== nm), { id: `pp-${Date.now()}`, name: nm, config, dataMode: BOOT_DATA_MODE }];
     setPresets(next);
     saveServerPref(storageKey, next);
     setName("");
@@ -86,7 +93,7 @@ export function PagePresets({
       <PopoverTrigger asChild>
         <Button variant="outline" size="sm" className={`h-7 px-2 text-[11px] gap-1 ${className}`} data-testid={testIdPrefix}>
           <Bookmark className="w-3 h-3" />
-          {label}{presets.length > 0 ? ` (${presets.length})` : ""}
+          {label}{shown.length > 0 ? ` (${shown.length})` : ""}
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-72 p-2 space-y-2" align="end">
@@ -104,13 +111,13 @@ export function PagePresets({
             Save
           </Button>
         </div>
-        {presets.length === 0 ? (
+        {shown.length === 0 ? (
           <div className="text-[10px] text-muted-foreground">
             No presets yet — configure the page, then save the setup to recall it in one click on any computer.
           </div>
         ) : (
           <div className="space-y-0.5 max-h-64 overflow-y-auto">
-            {presets.map((p) => (
+            {shown.map((p) => (
               <div key={p.id} className="flex items-center gap-1 px-1 py-0.5 rounded hover:bg-accent group text-[11px]">
                 <button
                   className="flex-1 text-left truncate hover:text-primary"
@@ -119,6 +126,7 @@ export function PagePresets({
                 >
                   {p.name}
                 </button>
+                <ModeChip mode={p.dataMode} testId={`${testIdPrefix}-mode-${p.name}`} />
                 <button
                   className="opacity-0 group-hover:opacity-100 p-0.5 text-destructive"
                   onClick={() => remove(p.id)}
@@ -132,6 +140,7 @@ export function PagePresets({
             ))}
           </div>
         )}
+        <OtherModeToggle count={presets.filter((p) => foreignModeLabel(p.dataMode)).length} className="pt-1 border-t border-border" />
       </PopoverContent>
     </Popover>
   );

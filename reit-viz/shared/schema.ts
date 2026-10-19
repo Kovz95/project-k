@@ -47,6 +47,8 @@ export const chartViewTemplates = sqliteTable("chart_view_templates", {
   label: text("label").notNull(),
   /** JSON array of metric strings (each gets its own pane) */
   metrics: text("metrics").notNull(),
+  /** Data mode it was saved in ("bloomberg" | "factset"; null = before modes → Bloomberg). */
+  dataMode: text("data_mode"),
   createdAt: text("created_at").notNull(),
 });
 

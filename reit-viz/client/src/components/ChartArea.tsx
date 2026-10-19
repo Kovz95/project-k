@@ -123,6 +123,8 @@ import { getTickers } from "@/lib/dataService";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
+import { ModeChip, OtherModeToggle, useModeItemFilter } from "@/components/ModeTag";
+import { foreignModeLabel } from "@/lib/dataMode";
 
 // Legacy LayoutMode replaced by GridLayout from GridLayoutPicker
 
@@ -363,6 +365,8 @@ export default function ChartArea({
   // My Charts: search + "current ticker only" filter, with charts grouped by ticker
   const [chartSearch, setChartSearch] = useState("");
   const [chartCurrentTickerOnly, setChartCurrentTickerOnly] = useState(false);
+  // Saved views / charts from the other data mode: chip + app-wide show/hide toggle.
+  const modeFilter = useModeItemFilter();
 
   // Each saved chart embeds its ticker inside the state JSON blob (activeTicker).
   // Derive it once so we can group/search saved charts by ticker on the client.
@@ -387,6 +391,7 @@ export default function ChartArea({
     const filtered = (savedCustomCharts || []).filter((c) => {
       const t = chartTickerById.get(c.id) || "";
       if (chartCurrentTickerOnly && at && t.toUpperCase() !== at) return false;
+      if (!modeFilter.keep(c.dataMode)) return false;
       if (q) {
         const hay = `${c.name} ${t}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -408,7 +413,7 @@ export default function ChartArea({
       return a.localeCompare(b);
     });
     return keys.map((k) => ({ ticker: k, charts: groups.get(k)! }));
-  }, [savedCustomCharts, chartTickerById, chartSearch, chartCurrentTickerOnly, activeTicker]);
+  }, [savedCustomCharts, chartTickerById, chartSearch, chartCurrentTickerOnly, activeTicker, modeFilter.showOther]);
 
   const totalFilteredCharts = useMemo(
     () => groupedSavedCharts.reduce((n, g) => n + g.charts.length, 0),
@@ -1981,8 +1986,13 @@ export default function ChartArea({
             {customChartViews.length > 0 && (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuLabel className="text-[10px]">Custom Views</DropdownMenuLabel>
-                {customChartViews.map((cv) => (
+                <DropdownMenuLabel className="text-[10px] flex items-center justify-between gap-2">
+                  <span>Custom Views</span>
+                  <span onClick={(e) => e.stopPropagation()}>
+                    <OtherModeToggle count={customChartViews.filter((cv) => foreignModeLabel(cv.dataMode)).length} />
+                  </span>
+                </DropdownMenuLabel>
+                {customChartViews.filter((cv) => modeFilter.keep(cv.dataMode)).map((cv) => (
                   <DropdownMenuItem
                     key={`custom-${cv.id}`}
                     className={`text-[11px] cursor-pointer flex items-center justify-between group/item ${cv.label === activeView ? "bg-accent" : ""}`}
@@ -1992,6 +2002,7 @@ export default function ChartArea({
                     <span className="flex items-center gap-1">
                       {cv.label === activeView && <Check className="w-3 h-3 flex-shrink-0" />}
                       <span className="whitespace-nowrap">{cv.label}</span>
+                      <ModeChip mode={cv.dataMode} testId={`custom-view-mode-${cv.id}`} />
                     </span>
                     <button
                       className="opacity-0 group-hover/item:opacity-100 p-0.5 rounded hover:bg-destructive/20 hover:text-destructive transition-opacity flex-shrink-0"
@@ -2231,6 +2242,11 @@ export default function ChartArea({
                           </span>
                         </label>
                       )}
+                      {savedCustomCharts.some((c) => foreignModeLabel(c.dataMode)) && (
+                        <span onClick={(e) => e.stopPropagation()}>
+                          <OtherModeToggle count={savedCustomCharts.filter((c) => foreignModeLabel(c.dataMode)).length} />
+                        </span>
+                      )}
                     </div>
 
                     {totalFilteredCharts === 0 ? (
@@ -2260,6 +2276,7 @@ export default function ChartArea({
                               <span className="flex items-center gap-2 flex-1 min-w-0">
                                 {activeCustomChartId === c.id && <Check className="w-3 h-3 shrink-0" />}
                                 <span className="whitespace-nowrap" title={c.name}>{c.name}</span>
+                                <ModeChip mode={c.dataMode} testId={`saved-chart-mode-${c.id}`} />
                               </span>
                               <span className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 shrink-0 ml-2">
                                 <button

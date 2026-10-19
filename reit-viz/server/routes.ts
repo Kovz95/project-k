@@ -3078,8 +3078,9 @@ export async function registerRoutes(server: Server, app: Express) {
   // ── Custom Chart View Templates ──────────────────────────────────────
   app.get("/api/chart-view-templates", (_req, res) => {
     try {
+      // dataMode: the mode it was saved in (null = before data modes = Bloomberg).
       const templates = storage.listChartViewTemplates();
-      res.json(templates);
+      res.json(templates.map((t) => ({ ...t, dataMode: isDataMode(t.dataMode) ? t.dataMode : "bloomberg" })));
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -3102,6 +3103,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const template = storage.createChartViewTemplate({
         label,
         metrics: JSON.stringify(metrics),
+        dataMode: getActiveMode(),
         createdAt: new Date().toISOString(),
       });
       res.json(template);
@@ -3229,7 +3231,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // ── Custom Charts (persistent blank canvases) ──
   app.get("/api/custom-charts", (_req, res) => {
     try {
-      res.json(storage.listCustomCharts());
+      res.json(storage.listCustomCharts().map((c: any) => ({ ...c, dataMode: isDataMode(c.data_mode) ? c.data_mode : "bloomberg" })));
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -3255,8 +3257,9 @@ export async function registerRoutes(server: Server, app: Express) {
         state: typeof state === "string" ? state : JSON.stringify(state),
         createdAt: now,
         updatedAt: now,
+        dataMode: getActiveMode(),
       });
-      res.json(chart);
+      res.json({ ...chart, dataMode: getActiveMode() });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -3266,10 +3269,11 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       const updates: any = {};
       if (req.body.name !== undefined) updates.name = req.body.name;
-      if (req.body.state !== undefined) updates.state = typeof req.body.state === "string" ? req.body.state : JSON.stringify(req.body.state);
+      // New state = saved in the active mode.
+      if (req.body.state !== undefined) { updates.state = typeof req.body.state === "string" ? req.body.state : JSON.stringify(req.body.state); updates.dataMode = getActiveMode(); }
       const chart = storage.updateCustomChart(Number(req.params.id), updates);
       if (!chart) return res.status(404).json({ error: "Chart not found" });
-      res.json(chart);
+      res.json({ ...chart, dataMode: isDataMode(chart.data_mode) ? chart.data_mode : "bloomberg" });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -3280,10 +3284,11 @@ export async function registerRoutes(server: Server, app: Express) {
     try {
       const updates: any = {};
       if (req.body.name !== undefined) updates.name = req.body.name;
-      if (req.body.state !== undefined) updates.state = typeof req.body.state === "string" ? req.body.state : JSON.stringify(req.body.state);
+      // New state = saved in the active mode.
+      if (req.body.state !== undefined) { updates.state = typeof req.body.state === "string" ? req.body.state : JSON.stringify(req.body.state); updates.dataMode = getActiveMode(); }
       const chart = storage.updateCustomChart(Number(req.params.id), updates);
       if (!chart) return res.status(404).json({ error: "Chart not found" });
-      res.json(chart);
+      res.json({ ...chart, dataMode: isDataMode(chart.data_mode) ? chart.data_mode : "bloomberg" });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -3296,7 +3301,7 @@ export async function registerRoutes(server: Server, app: Express) {
       if (!name) return res.status(400).json({ error: "name is required" });
       const chart = storage.updateCustomChart(Number(req.params.id), { name });
       if (!chart) return res.status(404).json({ error: "Chart not found" });
-      res.json(chart);
+      res.json({ ...chart, dataMode: isDataMode(chart.data_mode) ? chart.data_mode : "bloomberg" });
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }

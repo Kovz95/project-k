@@ -98,6 +98,16 @@ sqlite.exec(`
   );
 `);
 
+// Data mode a Charts view / My Chart was saved in (docs/data-source-modes-plan.md).
+// Rows from before data modes stay NULL = Bloomberg.
+for (const table of ["chart_view_templates", "custom_charts"]) {
+  try {
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN data_mode TEXT;`);
+  } catch {
+    // column already exists — ignore
+  }
+}
+
 // MA Optimizer presets (/api/ma-optimizer-presets). The CRUD below wrapped every
 // query in try/catch and nothing ever created the table, so POST fabricated a
 // Date.now() id and the list always came back empty (same silent-failure class
@@ -286,8 +296,8 @@ export class DatabaseStorage implements IStorage {
   }
   createCustomChart(chart: any): any {
     try {
-      const stmt = sqlite.prepare("INSERT INTO custom_charts (name, state, created_at, updated_at) VALUES (?, ?, ?, ?) RETURNING *");
-      return stmt.get(chart.name, chart.state, chart.createdAt, chart.updatedAt) ?? chart;
+      const stmt = sqlite.prepare("INSERT INTO custom_charts (name, state, created_at, updated_at, data_mode) VALUES (?, ?, ?, ?, ?) RETURNING *");
+      return stmt.get(chart.name, chart.state, chart.createdAt, chart.updatedAt, chart.dataMode ?? null) ?? chart;
     } catch { return { ...chart, id: Date.now() }; }
   }
   updateCustomChart(id: number, updates: any): any | undefined {
@@ -295,7 +305,8 @@ export class DatabaseStorage implements IStorage {
       const existing: any = this.getCustomChart(id);
       if (!existing) return undefined;
       const merged = { ...existing, ...updates, updatedAt: new Date().toISOString() };
-      sqlite.prepare("UPDATE custom_charts SET name = ?, state = ?, updated_at = ? WHERE id = ?").run(merged.name, merged.state, merged.updatedAt, id);
+      if (updates.dataMode !== undefined) merged.data_mode = updates.dataMode;
+      sqlite.prepare("UPDATE custom_charts SET name = ?, state = ?, updated_at = ?, data_mode = ? WHERE id = ?").run(merged.name, merged.state, merged.updatedAt, merged.data_mode ?? null, id);
       return merged;
     } catch { return undefined; }
   }
