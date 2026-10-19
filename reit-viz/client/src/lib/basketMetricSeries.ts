@@ -76,7 +76,7 @@ export async function basketWeightedMetricSeries(basket: Basket, metric: string)
         );
         basket.tickers.forEach((t, i) => { closesByTicker[t] = closes[i]; });
       }
-      staticW = (await computeBasketWeights({ ...basket }, closesByTicker, getMetricSeries)).weights;
+      staticW = (await computeBasketWeights({ ...basket }, closesByTicker, (t, m) => getMetricSeries(t, m, { slim: true }))).weights;
     } catch { /* fall back to equal below */ }
   }
   const wStatic = (t: string) => {

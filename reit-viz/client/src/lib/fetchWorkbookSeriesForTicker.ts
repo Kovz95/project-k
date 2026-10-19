@@ -6,7 +6,7 @@
 // metric's values become `closes` (the series the optimizers consume); otherwise the
 // daily close is used. See lib/tickerData.ts.
 
-import { fetchTickerRaw, toDenseOHLCV, getDenseSeries } from "@/lib/tickerData";
+import { fetchTickerRawSlim, toDenseOHLCV, getDenseSeries, OHLCV_INPUTS, denseSeriesInputs } from "@/lib/tickerData";
 import { applyPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 
 export interface WorkbookSeriesResult {
@@ -24,10 +24,11 @@ export async function fetchWorkbookSeriesForTicker(
   ticker: string,
   selection?: { kind?: string; metric?: string; [key: string]: any }
 ): Promise<WorkbookSeriesResult | null> {
-  const raw = await fetchTickerRaw(ticker);
+  const metric = selection?.metric;
+  // The selected metric (if any) + OHLCV fallback — not the full record.
+  const raw = await fetchTickerRawSlim(ticker, [...OHLCV_INPUTS, ...(metric && !PRICE_KINDS.has(metric) ? denseSeriesInputs(metric) : [])]);
   if (!raw) return null;
 
-  const metric = selection?.metric;
   const wantMetric =
     metric && !PRICE_KINDS.has(metric) && Array.isArray(raw.metrics[metric]);
 

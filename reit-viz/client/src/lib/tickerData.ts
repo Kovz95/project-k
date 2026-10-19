@@ -18,6 +18,7 @@
 // loops across hundreds of names).
 
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
+import { makeSlimLoader } from "@/lib/slimBatch";
 
 export interface RawTicker {
   dates: string[];
@@ -112,6 +113,7 @@ function viewOf(c: CompactRaw): RawTicker {
 export function clearRawTickerCache() {
   _cache.clear();
   _inFlight.clear();
+  _slim.clear();
 }
 
 function looksLikeHtml(text: string): boolean {
@@ -156,6 +158,56 @@ export async function fetchTickerRaw(ticker: string): Promise<RawTicker | null> 
   } catch {
     return raw;
   }
+}
+
+// ---- Slim records (a few metrics of a ticker) ----
+// Most callers of this loader read 1–6 series (one metric, OHLCV), yet each
+// pulled the full ~5 MB record — per name, across 25–70-ticker loops (Event
+// Lab Sigma, Distributions, Ranking attribution). A slim record is
+// GET /api/ticker/<sym>?m=…, same shape as the full one. A cached or in-flight
+// full record is always preferred; any slim failure (older server, 404 →
+// static / Yahoo symbols) goes through fetchTickerRaw. Same contract as
+// dataService.getTickerRawSlim (incl. lib/slimBatch request merging).
+const _slim = makeSlimLoader<RawTicker | null>(async (ticker, ms) => {
+  const { API_BASE } = await import("@/lib/queryClient");
+  const qs = ms.map((m) => "m=" + encodeURIComponent(m)).join("&");
+  const data = await tryFetchJson(`${API_BASE}/api/ticker/${encodeURIComponent(ticker)}?${qs}`);
+  return data && Array.isArray(data.dates) && data.dates.length > 0 && data.metrics && typeof data.metrics === "object"
+    ? viewOf(compactRaw({ dates: data.dates, metrics: data.metrics }))
+    : null;
+});
+
+/** OHLCV series toDenseOHLCV reads (either spelling, either volume name). */
+export const OHLCV_INPUTS = ["close", "open", "high", "low", "Close", "Open", "High", "Low", "volume", "Volume", "Volume (shares)"];
+
+/** Stored series getDenseSeries reads for `metric` (+ close and the estimate
+ *  for a stale price multiple's extension). */
+export function denseSeriesInputs(metric: string): string[] {
+  const pm = parseMultipleMetric(metric);
+  return pm ? [metric, "close", pm.estimateMetric] : [metric];
+}
+
+/** fetchTickerRaw, but only `metrics` (+ "(Default)" pseudo-metrics resolved
+ *  and aliased like fetchTickerRaw does) unless the full record is at hand. */
+export async function fetchTickerRawSlim(ticker: string, metrics: string[]): Promise<RawTicker | null> {
+  if (_cache.has(ticker) || _inFlight.has(ticker)) return fetchTickerRaw(ticker);
+  // "(Default)" pseudo-metrics: fetch the resolved series, alias it back.
+  const alias = new Map<string, string>();
+  const { isDefaultMetricName, resolveDefaultMetricFor } = await import("@/lib/defaultEarningsMetric");
+  if (metrics.some(isDefaultMetricName)) {
+    const { getTickers } = await import("@/lib/dataService");
+    const metas = await getTickers();
+    const meta = metas.find((t: any) => String(t.ticker).toUpperCase() === ticker.toUpperCase());
+    for (const m of metrics) if (isDefaultMetricName(m)) alias.set(m, resolveDefaultMetricFor(m, meta));
+  }
+  const raw = await _slim.get(ticker, [...new Set(metrics.map((m) => alias.get(m) ?? m))], () => fetchTickerRaw(ticker));
+  // (A full-record fallback comes back from fetchTickerRaw already aliased.)
+  const missing = [...alias].filter(([p, r]) => !(p in (raw?.metrics ?? {})) && raw?.metrics[r]);
+  if (!raw || !missing.length) return raw;
+  // Descriptor copy, not a spread: a spread would build every lazy metric.
+  const ms = Object.defineProperties({}, Object.getOwnPropertyDescriptors(raw.metrics)) as Record<string, any[]>;
+  for (const [p, r] of missing) ms[p] = raw.metrics[r];
+  return { ...raw, metrics: ms };
 }
 
 // Off-universe symbols only: fetch daily OHLCV from Yahoo as a self-describing

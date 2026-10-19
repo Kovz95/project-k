@@ -4,7 +4,7 @@
 // The live backend has no /api/ohlcv route — per-ticker prices come from
 // GET /api/ticker/<sym> ({ dates, metrics }). See lib/tickerData.ts.
 
-import { fetchTickerRaw, toDenseOHLCV } from "@/lib/tickerData";
+import { fetchTickerRawSlim, toDenseOHLCV, OHLCV_INPUTS } from "@/lib/tickerData";
 
 export interface OHLCVBar {
   date: string;
@@ -39,7 +39,7 @@ export async function fetchTickerOHLCV(
     volumes: [], bars: [], dailyIndexMap: new Map(),
   };
 
-  const raw = await fetchTickerRaw(ticker);
+  const raw = await fetchTickerRawSlim(ticker, OHLCV_INPUTS); // OHLCV only
   if (!raw) return empty;
 
   const d = toDenseOHLCV(raw);

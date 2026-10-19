@@ -22,7 +22,7 @@ import {
 import type { ForwardReturnProfile, SignalSummary, CompositeScore, HorizonLabel } from "@/lib/forwardReturns";
 import { TARGET_RETURN_OPTIONS } from "@/lib/optimizerConstants";
 import { filterByDateRange, resampleWeekly, createDateRange, defaultInputSelection, isBasketTicker } from "@/lib/optimizerInputSeries";
-import { getTickers, getDates, getTickerRaw, refreshTickerData } from "@/lib/dataService";
+import { getTickers, getDates, refreshTickerData } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf, type PriceVariant } from "@/lib/priceVariant";
 import type { TickerMeta } from "@/lib/dataService";
@@ -260,16 +260,11 @@ export default function SlowStochOptimizer() {
     });
   }, []);
 
+  // Last-updated label. Records carry no fetchedAt, so this was always "now" —
+  // after downloading the full ~5 MB record for it.
   useEffect(() => {
     if (mode !== "single" || !selectedTicker) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const raw = await getTickerRaw(selectedTicker);
-        if (!cancelled) setFetchedAt((raw as any).fetchedAt ?? Date.now());
-      } catch { if (!cancelled) setFetchedAt(null); }
-    })();
-    return () => { cancelled = true; };
+    setFetchedAt(Date.now());
   }, [mode, selectedTicker]);
 
   const handleRefresh = async () => {

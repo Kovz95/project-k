@@ -84,11 +84,11 @@ export async function getCapWeightedBasketSeries(
   _options?: Record<string, any>
 ): Promise<WeightedSeries> {
   const tickers = basketTickers(basket);
-  const fetcher: GetVal = getVal ?? ((t, m) => getMetricSeries(t, m));
+  const fetcher: GetVal = getVal ?? ((t, m) => getMetricSeries(t, m, { slim: true }));
   if (!tickers.length || !metricKey) return { series: [], dates: [], values: [] };
   const [valueMaps, sizeMaps] = await Promise.all([
     loadMaps(tickers, metricKey, fetcher),
-    loadMaps(tickers, SIZE_METRIC, (t, m) => getMetricSeries(t, m)),
+    loadMaps(tickers, SIZE_METRIC, (t, m) => getMetricSeries(t, m, { slim: true })),
   ]);
   return weightedAggregate(tickers, valueMaps, sizeMaps);
 }
@@ -111,11 +111,11 @@ export async function getCapWeightedPriceSeries(
   const fetchClose: GetVal =
     typeof getCloseSeriesFn === "function"
       ? (getCloseSeriesFn as GetVal)
-      : (t) => getMetricSeries(t, "close");
+      : (t) => getMetricSeries(t, "close", { slim: true });
 
   const [rawMaps, sizeMaps] = await Promise.all([
     loadMaps(tickers, "close", fetchClose),
-    loadMaps(tickers, SIZE_METRIC, (t, m) => getMetricSeries(t, m)),
+    loadMaps(tickers, SIZE_METRIC, (t, m) => getMetricSeries(t, m, { slim: true })),
   ]);
 
   // Rebase each member to its first positive close.

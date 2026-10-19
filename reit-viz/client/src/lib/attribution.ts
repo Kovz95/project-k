@@ -6,7 +6,7 @@
 // /ranking page (optional per-ticker attribution columns). The pure math and the
 // basis-series loader live here so both consume one implementation.
 
-import { fetchMetricSeries, type MetricSeriesPoint } from "./fetchMetricSeries";
+import { fetchMetricSeries, prefetchDenseSeries, type MetricSeriesPoint } from "./fetchMetricSeries";
 import { computeBasketWeights } from "./basketWeights";
 import { resolveFundActualsKey, forwardFillOnDates } from "./fundMetrics";
 import { getTickerEvents } from "./dataService";
@@ -392,10 +392,21 @@ export async function loadBasisAligned(
   opts?: { end?: string; rollAdjust?: boolean },
 ): Promise<{ basis: BasisFamily; aligned: AlignedData } | null> {
   const rollAdjust = opts?.rollAdjust ?? getRollAdjust();
-  const closeSeries = await fetchMetricSeries(ticker, "close", opts);
-  if (!closeSeries.length) return null;
   // "auto": REIT FFO first, then EPRA (European names), then generic EPS.
   const families: BasisFamily[] = mode === "auto" ? ["FFO", "EPRA", "EPS"] : [mode];
+  // One slim record for every series the loop below may read (close, each
+  // family's estimate + multiples + FY1/FY2 roll legs), not one per call.
+  if (period !== "ACT") {
+    const names = ["close"];
+    for (const f of families) {
+      const d = getBasisDef(f, period);
+      if (d.estimate) names.push(d.estimate, ...d.multiples);
+      if (rollAdjust && ESTIMATE_NAMES[f].FY1 && ESTIMATE_NAMES[f].FY2) names.push(ESTIMATE_NAMES[f].FY1!, ESTIMATE_NAMES[f].FY2!);
+    }
+    await prefetchDenseSeries(ticker, names);
+  }
+  const closeSeries = await fetchMetricSeries(ticker, "close", opts);
+  if (!closeSeries.length) return null;
   for (const family of families) {
     if (period === "ACT") {
       const aligned = await loadActualsAligned(ticker, family, closeSeries, opts);

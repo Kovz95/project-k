@@ -37,6 +37,9 @@ import {
 import { getCapWeightedBasketSeries } from "@/lib/basketAggregation";
 import { categorizeMetric, isMetricUnavailable } from "@/lib/metricCategories";
 
+// Peer / group fetcher: one series per name — slim, not the full record.
+const slimMetricSeries = (ticker: string, metric: string) => getMetricSeries(ticker, metric, { slim: true });
+
 // ── Constants (jqe / Mqe / MT / K2 / nR / colors / thresholds) ───────────────
 // Curated base entries — kept verbatim (incl. computed-series ids like
 // "Sales LTM YoY%" that are derived, not stored). The component unions these
@@ -333,7 +336,7 @@ export default function ChartsPdSubplots({
       if (basketAggregation === "capWeighted" && basket) {
         const getVal = async (ticker: string, m: string) => {
           try {
-            return await getMetricSeries(ticker, m);
+            return await getMetricSeries(ticker, m, { slim: true });
           } catch {
             return await getCloseSeries(ticker, m);
           }
@@ -347,7 +350,7 @@ export default function ChartsPdSubplots({
           peerCount: new Array(series.length).fill(tickers.length),
         };
       }
-      return getGroupMedianSeries(tickers, metric, getMetricSeries);
+      return getGroupMedianSeries(tickers, metric, slimMetricSeries);
     },
     [basketAggregation],
   );
@@ -453,11 +456,11 @@ export default function ChartsPdSubplots({
       try {
         if (compareMode === "peer") {
           const valRes = await computePremiumSeries(
-            symbol, dimension, classValue, valMetric, "median", undefined, getMetricSeries,
+            symbol, dimension, classValue, valMetric, "median", undefined, slimMetricSeries,
           );
           const premDiff = computePremiumDiff(valRes.targetSeries, valRes.groupSeries, "pct");
           const growthRes = await computePremiumSeries(
-            symbol, dimension, classValue, growthMetric, "median", undefined, getMetricSeries,
+            symbol, dimension, classValue, growthMetric, "median", undefined, slimMetricSeries,
           );
           const growthDiff = computePremiumDiff(growthRes.targetSeries, growthRes.groupSeries, "abs");
           if (!alive) return;
@@ -465,10 +468,10 @@ export default function ChartsPdSubplots({
           setGrowthSeries(growthDiff);
         } else if (compareMode === "ticker") {
           const [aVal, bVal, aGrowth, bGrowth] = await Promise.all([
-            getMetricSeries(symbol, valMetric).catch(() => []),
-            getMetricSeries(peerTicker, valMetric).catch(() => []),
-            getMetricSeries(symbol, growthMetric).catch(() => []),
-            getMetricSeries(peerTicker, growthMetric).catch(() => []),
+            getMetricSeries(symbol, valMetric, { slim: true }).catch(() => []),
+            getMetricSeries(peerTicker, valMetric, { slim: true }).catch(() => []),
+            getMetricSeries(symbol, growthMetric, { slim: true }).catch(() => []),
+            getMetricSeries(peerTicker, growthMetric, { slim: true }).catch(() => []),
           ]);
           const premDiff = computePremiumDiff(aVal, bVal, "pct");
           const growthDiff = computePremiumDiff(aGrowth, bGrowth, "abs");
@@ -477,10 +480,10 @@ export default function ChartsPdSubplots({
           setGrowthSeries(growthDiff);
         } else if (compareMode === "group") {
           const [aVal, bVal, aGrowth, bGrowth] = (await Promise.all([
-            computePremiumDiffAbs(groupADim, groupAValue, valMetric, "median", getMetricSeries),
-            computePremiumDiffAbs(groupBDim, groupBValue, valMetric, "median", getMetricSeries),
-            computePremiumDiffAbs(groupADim, groupAValue, growthMetric, "median", getMetricSeries),
-            computePremiumDiffAbs(groupBDim, groupBValue, growthMetric, "median", getMetricSeries),
+            computePremiumDiffAbs(groupADim, groupAValue, valMetric, "median", slimMetricSeries),
+            computePremiumDiffAbs(groupBDim, groupBValue, valMetric, "median", slimMetricSeries),
+            computePremiumDiffAbs(groupADim, groupAValue, growthMetric, "median", slimMetricSeries),
+            computePremiumDiffAbs(groupBDim, groupBValue, growthMetric, "median", slimMetricSeries),
           ])) as any[];
           const premDiff = computePremiumDiff(aVal.groupSeries, bVal.groupSeries, "pct");
           const growthDiff = computePremiumDiff(aGrowth.groupSeries, bGrowth.groupSeries, "abs");
@@ -491,8 +494,8 @@ export default function ChartsPdSubplots({
           const basket = getBasket(basketId);
           const peers = (basket?.tickers || []).filter((t: string) => t && t !== symbol);
           const [aVal, aGrowth, bValRes, bGrowthRes] = await Promise.all([
-            getMetricSeries(symbol, valMetric).catch(() => []),
-            getMetricSeries(symbol, growthMetric).catch(() => []),
+            getMetricSeries(symbol, valMetric, { slim: true }).catch(() => []),
+            getMetricSeries(symbol, growthMetric, { slim: true }).catch(() => []),
             fetchBasketMetric(basket, peers, valMetric),
             fetchBasketMetric(basket, peers, growthMetric),
           ]);
@@ -553,8 +556,8 @@ export default function ChartsPdSubplots({
           const rowsA = filterTickersByDimension(allTickers, groupADim, groupAValue);
           const rowsB = filterTickersByDimension(allTickers, groupBDim, groupBValue);
           const [seriesA, seriesB] = await Promise.all([
-            Promise.all(rowsA.map((r: any) => getMetricSeries(r.ticker, "close").catch(() => []))),
-            Promise.all(rowsB.map((r: any) => getMetricSeries(r.ticker, "close").catch(() => []))),
+            Promise.all(rowsA.map((r: any) => getMetricSeries(r.ticker, "close", { slim: true }).catch(() => []))),
+            Promise.all(rowsB.map((r: any) => getMetricSeries(r.ticker, "close", { slim: true }).catch(() => []))),
           ]);
           if (!alive) return;
           setClosesA(medianFromSeries(seriesA));
@@ -564,8 +567,8 @@ export default function ChartsPdSubplots({
         if (compareMode === "basket") {
           const peers = (getBasket(basketId)?.tickers || []).filter((t: string) => t && t !== symbol);
           const [targetClose, peerCloses] = await Promise.all([
-            getMetricSeries(symbol, "close").catch(() => []),
-            Promise.all(peers.map((t: string) => getMetricSeries(t, "close").catch(() => []))),
+            getMetricSeries(symbol, "close", { slim: true }).catch(() => []),
+            Promise.all(peers.map((t: string) => getMetricSeries(t, "close", { slim: true }).catch(() => []))),
           ]);
           if (!alive) return;
           setClosesA(targetClose);
@@ -578,24 +581,24 @@ export default function ChartsPdSubplots({
           const tickersA = basketA?.tickers || [];
           const tickersB = basketB?.tickers || [];
           const [seriesA, seriesB] = await Promise.all([
-            Promise.all(tickersA.map((t: string) => getMetricSeries(t, "close").catch(() => []))),
-            Promise.all(tickersB.map((t: string) => getMetricSeries(t, "close").catch(() => []))),
+            Promise.all(tickersA.map((t: string) => getMetricSeries(t, "close", { slim: true }).catch(() => []))),
+            Promise.all(tickersB.map((t: string) => getMetricSeries(t, "close", { slim: true }).catch(() => []))),
           ]);
           if (!alive) return;
           setClosesA(medianFromSeries(seriesA));
           setClosesB(medianFromSeries(seriesB));
           return;
         }
-        const targetClose = await getMetricSeries(symbol, "close").catch(() => []);
+        const targetClose = await getMetricSeries(symbol, "close", { slim: true }).catch(() => []);
         if (compareMode === "ticker") {
-          const peerClose = await getMetricSeries(peerTicker, "close").catch(() => []);
+          const peerClose = await getMetricSeries(peerTicker, "close", { slim: true }).catch(() => []);
           if (!alive) return;
           setClosesA(targetClose);
           setClosesB(peerClose);
         } else {
           const peerList = peerRows.filter((r: any) => r.ticker !== symbol).map((r: any) => r.ticker);
           const peerCloses = await Promise.all(
-            peerList.map((t: string) => getMetricSeries(t, "close").catch(() => [])),
+            peerList.map((t: string) => getMetricSeries(t, "close", { slim: true }).catch(() => [])),
           );
           if (!alive) return;
           setClosesA(targetClose);

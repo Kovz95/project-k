@@ -20,7 +20,7 @@ import {
 import type { SignalSummary, CompositeScore } from "@/lib/forwardReturns";
 import { TARGET_RETURN_OPTIONS } from "@/lib/optimizerConstants";
 import { filterByDateRange, createDateRange, defaultInputSelection, resampleWeekly } from "@/lib/optimizerInputSeries";
-import { getTickers, getDates, getTickerRaw, refreshTickerData } from "@/lib/dataService";
+import { getTickers, getDates, refreshTickerData } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import type { TickerMeta } from "@/lib/dataService";
@@ -689,21 +689,11 @@ export default function HarsiOptimizer() {
     }
   }, [filteredByUniverse, selectedTicker]);
 
-  // Fetch last-updated timestamp for single ticker
+  // Last-updated label for the single ticker. Records carry no fetchedAt, so
+  // this was always "now" — after downloading the full ~5 MB record for it.
   useEffect(() => {
     if (runMode !== "single" || !selectedTicker) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const raw = await getTickerRaw(selectedTicker);
-        if (!cancelled) setLastFetchedAt((raw as any).fetchedAt ?? Date.now());
-      } catch {
-        if (!cancelled) setLastFetchedAt(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+    setLastFetchedAt(Date.now());
   }, [runMode, selectedTicker]);
 
   const handleRefresh = async () => {

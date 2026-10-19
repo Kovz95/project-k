@@ -10,7 +10,11 @@ import { useState, useMemo, useCallback, Fragment } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { getMetricSeries, formatMetricDisplay, getDates } from "@/lib/dataService";
+import { getMetricSeries, formatMetricDisplay, getDates, prefetchMetricSeries } from "@/lib/dataService";
+
+// Every name × a few series: slim records (only the series read), never the
+// ~5 MB full record per ticker. Loops prime one record per name first.
+const slimSeries = (ticker: string, metric: string) => getMetricSeries(ticker, metric, { slim: true });
 import { isFreshTime, useFreshnessAxis, staleSince } from "@/lib/freshness";
 import { useUniverse } from "@/lib/universeContext";
 import { usePersistedState } from "@/lib/persistedState";
@@ -197,8 +201,8 @@ export default function ValuationRerateResidence() {
     staleTime: 5 * 60_000,
     queryFn: async () => {
       const [sA, sB] = await Promise.all([
-        getMetricSeries(detailKey!.a, detailKey!.k).catch(() => []),
-        getMetricSeries(detailKey!.b, detailKey!.k).catch(() => []),
+        slimSeries(detailKey!.a, detailKey!.k).catch(() => []),
+        slimSeries(detailKey!.b, detailKey!.k).catch(() => []),
       ]);
       const ratio = ratioSeries(sA, sB);
       const n = ratio.length;
@@ -307,11 +311,12 @@ export default function ValuationRerateResidence() {
       for (let b = 0; b < tickers.length; b += batchSize) {
         const batch = tickers.slice(b, b + batchSize);
         const results = await Promise.all(batch.map(async (t) => {
-          const close = await getMetricSeries(t.ticker, "close").catch(() => []);
+          await prefetchMetricSeries(t.ticker, ["close", ...metricKeys]);
+          const close = await slimSeries(t.ticker, "close").catch(() => []);
           const byMetric: Record<string, Cell> = {};
           for (const mk of metricKeys) {
             const m = getRerateMetric(mk);
-            const series = await getMetricSeries(t.ticker, mk).catch(() => []);
+            const series = await slimSeries(t.ticker, mk).catch(() => []);
             const cell = computeCell(t, series, close, m, axis);
             if (cell) byMetric[mk] = cell;
           }
@@ -350,7 +355,7 @@ export default function ValuationRerateResidence() {
       for (let b = 0; b < pairLegs.length; b += batchSize) {
         const batch = pairLegs.slice(b, b + batchSize);
         await Promise.all(batch.map(async (t) => {
-          seriesByTicker.set(t.ticker, await getMetricSeries(t.ticker, seriesKey).catch(() => []));
+          seriesByTicker.set(t.ticker, await slimSeries(t.ticker, seriesKey).catch(() => []));
         }));
       }
       const out: MultiRow[] = [];
@@ -387,9 +392,10 @@ export default function ValuationRerateResidence() {
       const axis = await getDates().catch(() => [] as string[]);
       for (const pairKey of customPairs) {
         const [a, b] = pairKey.split("/");
+        await Promise.all([a, b].map((leg) => prefetchMetricSeries(leg, ["close", ...metricKeys])));
         const [closeA, closeB] = await Promise.all([
-          getMetricSeries(a, "close").catch(() => []),
-          getMetricSeries(b, "close").catch(() => []),
+          slimSeries(a, "close").catch(() => []),
+          slimSeries(b, "close").catch(() => []),
         ]);
         const priceRatio = ratioSeries(closeA, closeB);
         if (priceRatio.length < 30) continue;
@@ -404,8 +410,8 @@ export default function ValuationRerateResidence() {
         for (const mk of metricKeys) {
           const m = getRerateMetric(mk);
           const [sA, sB] = await Promise.all([
-            getMetricSeries(a, mk).catch(() => []),
-            getMetricSeries(b, mk).catch(() => []),
+            slimSeries(a, mk).catch(() => []),
+            slimSeries(b, mk).catch(() => []),
           ]);
           if (!sA.length || !sB.length) continue;
           const mulRatio = ratioSeries(sA, sB);

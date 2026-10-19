@@ -11,6 +11,7 @@ import { setClassTaxonomyFrom } from "./classTaxonomy";
 import type { ClassificationField } from "@/lib/reclassificationOverrides";
 import { parseMultipleMetric } from "@/lib/tickerData";
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
+import { makeSlimLoader } from "@/lib/slimBatch";
 import { derivedPairs, derivedSeriesSources, isHVMetric, DERIVED_SERIES_NAMES, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { SI_DELTA_NAMES, SI_DELTA_REPORTS, siDeltaAt, siDeltaSeries } from "@shared/siDelta";
 
@@ -248,6 +249,7 @@ export function clearTickerDataCache() {
   tickerDataCache.clear();
   compactCache.clear();
   slimCache.clear();
+  coverageCache.clear();
   pinnedTickerData.clear();
   void import("@/lib/priceCacheIDB").then(({ idbClearPriceCache }) => idbClearPriceCache()).catch(() => {});
   // The parallel tickerData loader keeps its own in-memory records (dynamic
@@ -262,6 +264,7 @@ export function clearAllCaches() {
   tickerDataCache.clear();
   compactCache.clear();
   slimCache.clear();
+  coverageCache.clear();
   pinnedTickerData.clear();
   void import("@/lib/priceCacheIDB").then(({ idbClearPriceCache }) => idbClearPriceCache()).catch(() => {});
   void import("@/lib/tickerData").then(({ clearRawTickerCache }) => clearRawTickerCache()).catch(() => {});
@@ -874,34 +877,36 @@ async function getTickerRawBase(key: string): Promise<RawTickerData> {
 // is GET /api/ticker/<sym>?m=…, decoded exactly like the full one. A cached or
 // in-flight full record is always preferred; any slim failure (older server,
 // 404 → static / Yahoo fallback) goes through getTickerRaw.
-const slimCache = new Map<string, Promise<RawTickerData>>();
-const SLIM_CACHE_CAP = 400;
+// Same-tick requests per ticker merge, and fetched records serve any subset
+// (lib/slimBatch) — several metrics of one name stay one request.
+const slimCache = makeSlimLoader<RawTickerData>(async (key, ms) => {
+  const { API_BASE } = await import("@/lib/queryClient");
+  const qs = ms.map((m) => "m=" + encodeURIComponent(m)).join("&");
+  const res = await fetch(`${API_BASE}/api/ticker/${encodeURIComponent(key)}?${qs}`);
+  if (!res.ok) return null;
+  const text = await res.text();
+  const j = /^\s*</.test(text) ? null : JSON.parse(text);
+  // An older server ignores ?m and sends everything — still correct.
+  return j && Array.isArray(j.dates) && j.metrics && typeof j.metrics === "object" ? lazyRaw(flatToCompact(j.metrics)) : null;
+});
 
-async function getTickerRawSlim(symbol: string, metrics: string[]): Promise<RawTickerData> {
+function getTickerRawSlim(symbol: string, metrics: string[]): Promise<RawTickerData> {
   const key = symbol.toUpperCase();
   if (tickerDataCache.has(key) || compactCache.has(key) || inFlightTickerFetches.has(key)) return getTickerRaw(symbol);
-  const ms = [...new Set(metrics)].sort();
-  const ck = key + "|" + ms.join("|");
-  const hit = slimCache.get(ck);
-  if (hit) return hit;
-  const p = (async (): Promise<RawTickerData> => {
-    try {
-      const { API_BASE } = await import("@/lib/queryClient");
-      const qs = ms.map((m) => "m=" + encodeURIComponent(m)).join("&");
-      const res = await fetch(`${API_BASE}/api/ticker/${encodeURIComponent(key)}?${qs}`);
-      if (res.ok) {
-        const text = await res.text();
-        const j = /^\s*</.test(text) ? null : JSON.parse(text);
-        // An older server ignores ?m and sends everything — still correct.
-        if (j && Array.isArray(j.dates) && j.metrics && typeof j.metrics === "object") return lazyRaw(flatToCompact(j.metrics));
-      }
-    } catch { /* fall through to the full record */ }
-    slimCache.delete(ck);
-    return getTickerRaw(symbol);
-  })();
-  slimCache.set(ck, p);
-  if (slimCache.size > SLIM_CACHE_CAP) slimCache.delete(slimCache.keys().next().value!);
-  return p;
+  return slimCache.get(key, [...new Set(metrics)], () => getTickerRaw(symbol));
+}
+
+/** Warm one slim record holding every series `metrics` read for `symbol`, so
+ *  the per-metric getMetricSeries(…, { slim: true }) calls that follow — even
+ *  sequential ones — share it instead of each making a request. */
+export async function prefetchMetricSeries(symbol: string, metrics: string[]): Promise<void> {
+  const metas = metrics.some((m) => isDefaultMetricName(canonicalMetric(m))) ? await getTickers() : null;
+  const meta = metas?.find((t) => t.ticker === symbol);
+  const inputs = metrics.flatMap((m) => {
+    const c = canonicalMetric(m);
+    return metricSeriesInputs(canonicalMetric(isDefaultMetricName(c) ? resolveDefaultMetricFor(c, meta) : c));
+  });
+  await getTickerRawSlim(symbol, inputs).catch(() => {});
 }
 
 /** Stored series getMetricSeries reads for `metric` (the metric, its derived
@@ -1493,7 +1498,7 @@ export async function getPairsData(
   if (overrides?.a) {
     mapA = overrideToMap(overrides.a);
   } else {
-    const rawA = await getTickerRaw(tickerA);
+    const rawA = await getTickerRawSlim(tickerA, [metricA]); // one series per leg
     if (!rawA[metricA]) throw new Error(`${metricA} not found for ${tickerA}`);
     mapA = toIndexMap(rawA[metricA]);
   }
@@ -1501,7 +1506,7 @@ export async function getPairsData(
   if (overrides?.b) {
     mapB = overrideToMap(overrides.b);
   } else {
-    const rawB = await getTickerRaw(tickerB);
+    const rawB = await getTickerRawSlim(tickerB, [metricB]);
     if (!rawB[metricB]) throw new Error(`${metricB} not found for ${tickerB}`);
     mapB = toIndexMap(rawB[metricB]);
   }
@@ -3342,7 +3347,7 @@ export async function getCloseSeries(
   field?: string
 ): Promise<any[]> {
   try {
-    return await getMetricSeries(ticker, field || "close");
+    return await getMetricSeries(ticker, field || "close", { slim: true }); // one series, not the full record
   } catch {
     return [];
   }
@@ -3403,7 +3408,7 @@ export async function getGroupMedianByIndex(
   }
 
   const { indexed } = await _aggregateGroupIndexed(
-    peers, metric, aggregation, getMetricSeries,
+    peers, metric, aggregation, (t: string, m: string) => getMetricSeries(t, m, { slim: true }), // one series per peer
   );
   return Array.from(indexed);
 }

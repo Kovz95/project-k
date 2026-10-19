@@ -213,8 +213,8 @@ export async function resolveSeriesDataStatic(
     // deployment — the server deployment statically mounts /data/macro ONLY,
     // so that fetch returned the SPA's index.html on prod and stock legs of
     // the correlation engine silently failed.
-    const { fetchTickerRaw, getDenseSeries } = await import("./tickerData");
-    const raw = await fetchTickerRaw(ticker);
+    const { fetchTickerRawSlim, getDenseSeries, denseSeriesInputs } = await import("./tickerData");
+    const raw = await fetchTickerRawSlim(ticker, denseSeriesInputs(metric)); // one series, not the full record
     if (!raw) return [];
     return getDenseSeries(raw, metric) as DataPoint[];
   }

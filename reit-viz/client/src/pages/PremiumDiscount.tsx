@@ -52,6 +52,9 @@ import { useUniverseDefaults } from "@/lib/universeDefaults";
 import { useUniverse } from "@/lib/universeContext";
 import { useUniverseSignature } from "@/lib/universeSignature";
 
+// Peer / group fetcher: one series per name — slim, not the full record.
+const slimMetricSeries = (ticker: string, metric: string) => getMetricSeries(ticker, metric, { slim: true });
+
 const MapPin = createLucideIcon("MapPin", [
   ["path", { d: "M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0", key: "1r0f0z" }],
   ["circle", { cx: "12", cy: "10", r: "3", key: "ilqhr7" }],
@@ -544,7 +547,7 @@ export default function PremiumDiscount() {
     if (basketAggregation === "capWeighted") {
       const getVal = async (ticker: string, m: string) => {
         try {
-          return await getMetricSeries(ticker, m);
+          return await getMetricSeries(ticker, m, { slim: true });
         } catch {
           return await getCloseSeries(ticker, "close");
         }
@@ -553,7 +556,7 @@ export default function PremiumDiscount() {
       const peerCount = new Array(series.length).fill(basket.tickers.length);
       return { groupSeries: series, peerTickers: basket.tickers, peerCount };
     }
-    return getGroupMedianSeries(basket.tickers, metric, getMetricSeries);
+    return getGroupMedianSeries(basket.tickers, metric, slimMetricSeries);
   }, [basketAggregation]);
 
   // ── Compute premium/growth series ─────────────────────────────────────────
@@ -577,9 +580,9 @@ export default function PremiumDiscount() {
     (async () => {
       try {
         if (compareMode === "peer") {
-          const resVal = await computePremiumSeries(target, dimension, peerLabel, valMetric, "median", undefined, getMetricSeries);
+          const resVal = await computePremiumSeries(target, dimension, peerLabel, valMetric, "median", undefined, slimMetricSeries);
           const premDiff = computePremiumDiff(resVal.targetSeries, resVal.groupSeries, "pct");
-          const resGrowth = await computePremiumSeries(target, dimension, peerLabel, growthMetric, "median", undefined, getMetricSeries);
+          const resGrowth = await computePremiumSeries(target, dimension, peerLabel, growthMetric, "median", undefined, slimMetricSeries);
           const growthDiff = computePremiumDiff(resGrowth.targetSeries, resGrowth.groupSeries, "abs");
           if (!alive) return;
           setPremiumSeries(premDiff);
@@ -587,10 +590,10 @@ export default function PremiumDiscount() {
           setPeerCount(resVal.peerTickers.length);
         } else if (compareMode === "ticker") {
           const [aVal, bVal, aGrowth, bGrowth] = await Promise.all([
-            getMetricSeries(target, valMetric).catch(() => []),
-            getMetricSeries(peerTicker, valMetric).catch(() => []),
-            getMetricSeries(target, growthMetric).catch(() => []),
-            getMetricSeries(peerTicker, growthMetric).catch(() => []),
+            getMetricSeries(target, valMetric, { slim: true }).catch(() => []),
+            getMetricSeries(peerTicker, valMetric, { slim: true }).catch(() => []),
+            getMetricSeries(target, growthMetric, { slim: true }).catch(() => []),
+            getMetricSeries(peerTicker, growthMetric, { slim: true }).catch(() => []),
           ]);
           const premDiff = computePremiumDiff(aVal, bVal, "pct");
           const growthDiff = computePremiumDiff(aGrowth, bGrowth, "abs");
@@ -601,8 +604,8 @@ export default function PremiumDiscount() {
         } else if (compareMode === "basket") {
           const basket = basketSelected!;
           const [aVal, aGrowth, bValRes, bGrowthRes] = await Promise.all([
-            getMetricSeries(target, valMetric).catch(() => []),
-            getMetricSeries(target, growthMetric).catch(() => []),
+            getMetricSeries(target, valMetric, { slim: true }).catch(() => []),
+            getMetricSeries(target, growthMetric, { slim: true }).catch(() => []),
             fetchBasketMetric(basket, valMetric),
             fetchBasketMetric(basket, growthMetric),
           ]);
@@ -616,10 +619,10 @@ export default function PremiumDiscount() {
           // group mode
           const aValPromise = groupAKind === "basket" && basketGroupA
             ? [fetchBasketMetric(basketGroupA, valMetric), fetchBasketMetric(basketGroupA, growthMetric)]
-            : [computePremiumDiffAbs(groupADim, groupAValue, valMetric, "median", getMetricSeries), computePremiumDiffAbs(groupADim, groupAValue, growthMetric, "median", getMetricSeries)];
+            : [computePremiumDiffAbs(groupADim, groupAValue, valMetric, "median", slimMetricSeries), computePremiumDiffAbs(groupADim, groupAValue, growthMetric, "median", slimMetricSeries)];
           const bValPromise = groupBKind === "basket" && basketGroupB
             ? [fetchBasketMetric(basketGroupB, valMetric), fetchBasketMetric(basketGroupB, growthMetric)]
-            : [computePremiumDiffAbs(groupBDim, groupBValue, valMetric, "median", getMetricSeries), computePremiumDiffAbs(groupBDim, groupBValue, growthMetric, "median", getMetricSeries)];
+            : [computePremiumDiffAbs(groupBDim, groupBValue, valMetric, "median", slimMetricSeries), computePremiumDiffAbs(groupBDim, groupBValue, growthMetric, "median", slimMetricSeries)];
           const [aValRes, aGrowthRes, bValRes, bGrowthRes] = await Promise.all([...aValPromise, ...bValPromise]);
           const premDiff = computePremiumDiff(aValRes.groupSeries, bValRes.groupSeries, "pct");
           const growthDiff = computePremiumDiff(aGrowthRes.groupSeries, bGrowthRes.groupSeries, "abs");
