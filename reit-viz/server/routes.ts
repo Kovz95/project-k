@@ -30,7 +30,7 @@ import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_ME
 import { SI_DELTA_REPORTS, siDeltaAt } from "@shared/siDelta";
 import { periodStartDate } from "@shared/periodStart";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, withDataWrite, onDataWritten } from "./dataWriteLock";
-import { modeDataDir, sharedDataDir, getActiveMode, setActiveMode, isDataMode, dataModeStatus, onDataModeChanged } from "./dataMode";
+import { modeDataDir, sharedDataDir, getActiveMode, setActiveMode, isDataMode, dataModeStatus, onDataModeChanged, type DataMode } from "./dataMode";
 
 // Ticker data lives in the active mode's folder (data/modes/<mode>/, server/dataMode.ts); shared caches in data/.
 
@@ -3629,6 +3629,16 @@ export async function registerRoutes(server: Server, app: Express) {
   }
   const parseJobs = new Map<string, ParseJob>();
 
+  // The data mode an upload writes into (server/dataMode.ts): the one picked in
+  // Data Management (form/body field or x-data-mode header), else the active one.
+  // The parse runs with DATA_SOURCE=<mode>, so parse-workbook.py refuses the other
+  // vendor's sheets; the server switches to that mode right before writing, so
+  // only the active mode's folder is ever written.
+  function uploadModeOf(req: any): DataMode {
+    const v = req.body?.dataMode ?? req.query?.dataMode ?? req.get?.("x-data-mode");
+    return isDataMode(v) ? v : getActiveMode();
+  }
+
   // Clean up old jobs (keep last 10 minutes)
   function cleanOldJobs() {
     const cutoff = Date.now() - 10 * 60 * 1000;
@@ -3695,6 +3705,7 @@ export async function registerRoutes(server: Server, app: Express) {
     // "replace" | "merge" (whole ticker files) | "update" (merge by date)
     (job as any).mergeMode = ["replace", "merge", "update"].includes(mergeMode) ? mergeMode : "merge";
     (job as any).ratioSource = toRatioSource(req.body.ratioSource);
+    (job as any).dataMode = uploadModeOf(req);
     (job as any).filesReceived = 0;
     (job as any).filePaths = [] as { path: string; originalname: string; size: number }[];
     parseJobs.set(jobId, job);
@@ -3764,7 +3775,8 @@ export async function registerRoutes(server: Server, app: Express) {
     const mergeOrReplace = (job as any).mergeMode || "merge";
     const ratioSource: RatioSource = (job as any).ratioSource || "workbook";
     const scriptPath = path.join(process.cwd(), "scripts", "parse-workbook.py");
-    const dataDir = modeDataDir();
+    const uploadMode: DataMode = (job as any).dataMode ?? getActiveMode();
+    const dataDir = modeDataDir(uploadMode);
     const jobId = job.id;
 
     job.status = "parsing";
@@ -3800,7 +3812,7 @@ export async function registerRoutes(server: Server, app: Express) {
               const replaceDir = path.join(process.cwd(), "uploads", `parse-replace-${Date.now()}-${fi}`);
               fs.mkdirSync(replaceDir, { recursive: true });
               activeParseOutputDir = replaceDir;
-              const result = await runPythonParser(scriptPath, file.path, replaceDir, ratioSource);
+              const result = await runPythonParser(scriptPath, file.path, replaceDir, ratioSource, uploadMode);
               (job as any).ratioReport = mergeRatioReports((job as any).ratioReport, result.ratioReport);
 
               const sources: any = {};
@@ -3814,6 +3826,8 @@ export async function registerRoutes(server: Server, app: Express) {
                   fileSize: file.size,
                 };
               }
+              assertReplaceIsUsable(replaceDir); // a refused Replace must not switch modes
+              await setActiveMode(uploadMode);
               const releaseWrite = await beginDataWrite(`batch-job ${jobId} replace`);
               try {
                 await swapInParsedDataset(replaceDir, dataDir);
@@ -3832,10 +3846,11 @@ export async function registerRoutes(server: Server, app: Express) {
               fs.mkdirSync(tempDir, { recursive: true });
 
               activeParseOutputDir = tempDir;
-              const result = await runPythonParser(scriptPath, file.path, tempDir, ratioSource);
+              const result = await runPythonParser(scriptPath, file.path, tempDir, ratioSource, uploadMode);
               (job as any).ratioReport = mergeRatioReports((job as any).ratioReport, result.ratioReport);
 
               // Read-modify-write of the live dataset: hold the data-write lock.
+              await setActiveMode(uploadMode);
               const releaseWrite = await beginDataWrite(`batch-job ${jobId} merge`);
               try {
               let existingTickers: any[] = [];
@@ -4006,7 +4021,8 @@ export async function registerRoutes(server: Server, app: Express) {
     const workbookName = req.file.originalname;
     const fileSize = req.file.size;
     const scriptPath = path.join(process.cwd(), "scripts", "parse-workbook.py");
-    const dataDir = modeDataDir();
+    const uploadMode = uploadModeOf(req);
+    const dataDir = modeDataDir(uploadMode);
 
     const job: ParseJob = {
       id: jobId,
@@ -4036,7 +4052,7 @@ export async function registerRoutes(server: Server, app: Express) {
           fs.mkdirSync(tempDir, { recursive: true });
           activeParseOutputDir = tempDir;
           try {
-            const result = await runPythonParser(scriptPath, uploadedPath, tempDir, "computed");
+            const result = await runPythonParser(scriptPath, uploadedPath, tempDir, "computed", uploadMode);
             job.status = "writing";
             const report: RatioReport = result.ratioReport ?? { mode: "computed", tickers: {}, compare: {} };
             report.vsLive = await compareRatiosWithLive(tempDir, result.dates, dataDir);
@@ -4059,7 +4075,7 @@ export async function registerRoutes(server: Server, app: Express) {
           const replaceDir = path.join(process.cwd(), "uploads", `parse-replace-${Date.now()}`);
           fs.mkdirSync(replaceDir, { recursive: true });
           activeParseOutputDir = replaceDir;
-          const result = await runPythonParser(scriptPath, uploadedPath, replaceDir, ratioSource);
+          const result = await runPythonParser(scriptPath, uploadedPath, replaceDir, ratioSource, uploadMode);
 
           job.status = "writing";
 
@@ -4075,6 +4091,8 @@ export async function registerRoutes(server: Server, app: Express) {
               fileSize,
             };
           }
+          assertReplaceIsUsable(replaceDir); // a refused Replace must not switch modes
+          await setActiveMode(uploadMode);
           const releaseWrite = await beginDataWrite(`async-job ${jobId} replace`);
           try {
             await swapInParsedDataset(replaceDir, dataDir);
@@ -4101,7 +4119,7 @@ export async function registerRoutes(server: Server, app: Express) {
           fs.mkdirSync(tempDir, { recursive: true });
 
           activeParseOutputDir = tempDir;
-          const result = await runPythonParser(scriptPath, uploadedPath, tempDir, ratioSource);
+          const result = await runPythonParser(scriptPath, uploadedPath, tempDir, ratioSource, uploadMode);
 
           job.status = "writing";
 
@@ -4136,11 +4154,12 @@ export async function registerRoutes(server: Server, app: Express) {
           fs.mkdirSync(tempDir, { recursive: true });
 
           activeParseOutputDir = tempDir;
-          const result = await runPythonParser(scriptPath, uploadedPath, tempDir, ratioSource);
+          const result = await runPythonParser(scriptPath, uploadedPath, tempDir, ratioSource, uploadMode);
 
           job.status = "writing";
 
           // Read-modify-write of the live dataset: hold the data-write lock.
+          await setActiveMode(uploadMode);
           const releaseWrite = await beginDataWrite(`async-job ${jobId} merge`);
           try {
           // Copy all ticker files from temp to data/tickers/ (merge = add all new).
@@ -4293,7 +4312,8 @@ export async function registerRoutes(server: Server, app: Express) {
       const sizeMB = (fileSize / 1024 / 1024).toFixed(1);
       console.log(`[server-parse] Parsing ${workbookName} (${sizeMB} MB) mode=${ingestMode}...`);
       const scriptPath = path.join(process.cwd(), "scripts", "parse-workbook.py");
-      const dataDir = modeDataDir();
+      const uploadMode = uploadModeOf(req);
+      const dataDir = modeDataDir(uploadMode);
 
       if (ingestMode === "ingest") {
         // ── INGEST MODE: Python writes ticker files directly to data/ ──
@@ -4309,7 +4329,7 @@ export async function registerRoutes(server: Server, app: Express) {
           // current data stays served — and intact if the parse fails).
           const replaceDir = path.join(process.cwd(), "uploads", `parse-replace-${Date.now()}`);
           fs.mkdirSync(replaceDir, { recursive: true });
-          const result = await runPythonParser(scriptPath, uploadedPath, replaceDir, ratioSource);
+          const result = await runPythonParser(scriptPath, uploadedPath, replaceDir, ratioSource, uploadMode);
           
           // Write sources.json
           const sources: any = {};
@@ -4323,6 +4343,8 @@ export async function registerRoutes(server: Server, app: Express) {
               fileSize,
             };
           }
+          assertReplaceIsUsable(replaceDir); // a refused Replace must not switch modes
+          await setActiveMode(uploadMode);
           const releaseWrite = await beginDataWrite("server-parse replace");
           try {
             await swapInParsedDataset(replaceDir, dataDir);
@@ -4344,7 +4366,7 @@ export async function registerRoutes(server: Server, app: Express) {
           const tempDir = path.join(process.cwd(), "uploads", `parse-${Date.now()}`);
           fs.mkdirSync(tempDir, { recursive: true });
           
-          const result = await runPythonParser(scriptPath, uploadedPath, tempDir, ratioSource);
+          const result = await runPythonParser(scriptPath, uploadedPath, tempDir, ratioSource, uploadMode);
           
           // Apply conflict resolutions
           let tickersToWrite = result.tickers;
@@ -4358,6 +4380,7 @@ export async function registerRoutes(server: Server, app: Express) {
           }
           
           // Read-modify-write of the live dataset: hold the data-write lock.
+          await setActiveMode(uploadMode);
           const releaseWrite = await beginDataWrite("server-parse merge");
           try {
           // Copy selected ticker files from temp to data/tickers/
@@ -4440,7 +4463,7 @@ export async function registerRoutes(server: Server, app: Express) {
         const tempDir = path.join(process.cwd(), "uploads", `parse-${Date.now()}`);
         fs.mkdirSync(tempDir, { recursive: true });
         
-        const result = await runPythonParser(scriptPath, uploadedPath, tempDir, ratioSource);
+        const result = await runPythonParser(scriptPath, uploadedPath, tempDir, ratioSource, uploadMode);
         
         let existingTickers: string[] = [];
         try {
@@ -4468,7 +4491,7 @@ export async function registerRoutes(server: Server, app: Express) {
         const tempDir = path.join(process.cwd(), "uploads", `parse-${Date.now()}`);
         fs.mkdirSync(tempDir, { recursive: true });
         
-        const result = await runPythonParser(scriptPath, uploadedPath, tempDir, ratioSource);
+        const result = await runPythonParser(scriptPath, uploadedPath, tempDir, ratioSource, uploadMode);
         
         // Read ticker data back from temp dir (for legacy compatibility)
         const tickerData: Record<string, any> = {};
@@ -4526,13 +4549,15 @@ export async function registerRoutes(server: Server, app: Express) {
     filePath: string,
     outputDir: string,
     ratioSource: RatioSource = "workbook",
+    // Which vendor's sheets this upload may contain (parse-workbook.py refuses the other's).
+    dataMode: DataMode = getActiveMode(),
   ): Promise<{ tickers: any[]; dates: string[]; events: any; failedSheets?: { ticker: string; sheet?: string; error?: string }[]; ratioReport?: RatioReport }> {
     activeParseOutputDir = outputDir;
     return new Promise((resolve, reject) => {
       const proc = spawn("python3", [scriptPath, filePath, outputDir], {
         stdio: ["ignore", "pipe", "pipe"],
         // Bloomberg valuation ratios: the sheet's columns or computed (parse_bloomberg.py)
-        env: { ...process.env, BBG_RATIO_SOURCE: ratioSource },
+        env: { ...process.env, BBG_RATIO_SOURCE: ratioSource, DATA_SOURCE: dataMode },
       });
 
       let stdout = "";
@@ -4565,6 +4590,12 @@ export async function registerRoutes(server: Server, app: Express) {
           return reject(new Error(`Python parser timed out after 45 minutes.\nLast output:\n${stderr.trim().split("\n").slice(-5).join("\n")}`));
         }
         if (code !== 0) {
+          // The parser prints {"error": "..."} on stdout for a refusal it raised
+          // itself (e.g. a FactSet workbook uploaded into Bloomberg mode): show that.
+          try {
+            const msg = JSON.parse(stdout.trim().split("\n").pop() || "")?.error;
+            if (typeof msg === "string" && msg) return reject(new Error(msg));
+          } catch { /* not JSON — fall back to stderr */ }
           return reject(new Error(`Python parser failed (exit ${code}):\n${stderr.trim().split("\n").slice(-5).join("\n")}`));
         }
         try {
@@ -4614,7 +4645,8 @@ export async function registerRoutes(server: Server, app: Express) {
       
       const resolutionsMap: Record<string, string> = resJson ? JSON.parse(resJson) : {};
 
-      const dataDir = modeDataDir();
+      const uploadMode = uploadModeOf(req);
+      const dataDir = modeDataDir(uploadMode);
       if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
 
       // Filter tickers based on resolutions
@@ -4634,6 +4666,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const tickerDir = path.join(dataDir, "tickers");
       if (!fs.existsSync(tickerDir)) fs.mkdirSync(tickerDir, { recursive: true });
       // Read-modify-write of the live dataset: hold the data-write lock.
+      await setActiveMode(uploadMode);
       releaseWrite = await beginDataWrite("server-merge-apply");
       // Tickers whose on-disk file now comes from the incoming workbook (aligned
       // to parsedDates). "keep" tickers retain their existing file (existingDates).
@@ -4750,6 +4783,8 @@ export async function registerRoutes(server: Server, app: Express) {
     tickerCount: number;
     /** Chunks are staged here; the live dataset is only touched by /finish. */
     stagingDir: string;
+    /** Data mode the finished upload is written into. */
+    dataMode: DataMode;
   } | null = null;
 
   app.post("/api/data/ingest/start", (req, res) => {
@@ -4777,6 +4812,7 @@ export async function registerRoutes(server: Server, app: Express) {
         events: events || {},
         tickerCount: 0,
         stagingDir,
+        dataMode: uploadModeOf(req),
       };
 
       console.log(`[ingest] Started ${mode} session for ${workbookName}`);
@@ -4828,11 +4864,12 @@ export async function registerRoutes(server: Server, app: Express) {
         return res.status(400).json({ error: "No active ingest session." });
       }
 
-      const { mode, workbookName, tickers, dates, events, stagingDir } = ingestSession;
-      const tickersDir = path.join(modeDataDir(), "tickers");
+      const { mode, workbookName, tickers, dates, events, stagingDir, dataMode } = ingestSession;
+      const tickersDir = path.join(modeDataDir(dataMode), "tickers");
       if (!fs.existsSync(tickersDir)) fs.mkdirSync(tickersDir, { recursive: true });
 
       // Swap the staged tickers in under the data-write lock.
+      await setActiveMode(dataMode);
       releaseWrite = await beginDataWrite(`ingest/finish ${mode}`);
       if (mode === "replace") {
         await swapInParsedDataset(stagingDir, modeDataDir());

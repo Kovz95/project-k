@@ -16,6 +16,8 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import SeriesHealthPanel from "@/components/SeriesHealthPanel";
 import TickerRenamesPanel from "@/components/TickerRenamesPanel";
 import { RatioSourcePanel } from "@/components/RatioSourcePanel";
+import { DataModeUploadPicker } from "@/components/DataModeUploadPicker";
+import { followServerDataMode, DATA_MODE_LABEL } from "@/lib/dataMode";
 
 interface DataStatus {
   tickers: number;
@@ -114,7 +116,7 @@ export default function DataManager() {
   const updateFileInputRef = useRef<HTMLInputElement>(null);
   const mergeFileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
-  const { startBackgroundUpload, startBatchUpload, activeJob, mergePreviewResult, clearMergePreview, ratioSource } = useUpload();
+  const { startBackgroundUpload, startBatchUpload, activeJob, mergePreviewResult, clearMergePreview, ratioSource, uploadDataMode } = useUpload();
 
   // Check if backend API is reachable (vs static-only deployment)
   const backendAvailable = useRef<boolean | null>(null);
@@ -143,6 +145,7 @@ export default function DataManager() {
       try {
         onProgress({ phase: "reading", current: 0, total: 1, message: `Uploading ${file.name} to server for parsing...` });
         const formData = new FormData();
+        if (uploadDataMode) formData.append("dataMode", uploadDataMode);
         formData.append("workbook", file);
         const baseUrl = API_BASE || "";
         const resp = await fetch(`${baseUrl}/api/data/server-parse`, {
@@ -168,8 +171,13 @@ export default function DataManager() {
         console.warn("Server-side parse failed, falling back to client-side:", serverErr);
       }
     }
+    // The in-browser parser reads FactSet _mktdata sheets only — never use it
+    // for a Bloomberg-mode upload (it would put FactSet-layout data there).
+    if (uploadDataMode === "bloomberg") {
+      throw new Error("Bloomberg workbooks are parsed on the server, which couldn't be reached. Nothing was changed — try again in a minute.");
+    }
     return parseExcelClientSide(file, onProgress);
-  }, [checkBackend]);
+  }, [checkBackend, uploadDataMode]);
 
   const fetchStatus = useCallback(async () => {
     try {
@@ -644,6 +652,7 @@ export default function DataManager() {
     // Step 1: Start ingest session
     const startResp = await apiRequest("POST", "/api/data/ingest/start", {
       mode,
+      dataMode: uploadDataMode,
       workbookName: parsed.workbookName,
       dates: parsed.dates,
       events: parsed.events,
@@ -691,8 +700,12 @@ export default function DataManager() {
     if (!finishResp.ok) {
       throw new Error(result.error || "Failed to finalize ingest");
     }
+    // An upload into the other data mode switched the server to it.
+    followServerDataMode().then((st) => {
+      if (st) toast({ title: `Now in ${DATA_MODE_LABEL[st.active]} mode`, description: `${st.modes[st.active].tickers} names — reloading…` });
+    });
     return result;
-  }, []);
+  }, [uploadDataMode, toast]);
 
   // Helper: upload file to server-parse endpoint with form data
   const serverParseUpload = useCallback(async (
@@ -706,13 +719,14 @@ export default function DataManager() {
     formData.append("mode", mode);
     if (mergeMode) formData.append("mergeMode", mergeMode);
     formData.append("ratioSource", ratioSource);
+    if (uploadDataMode) formData.append("dataMode", uploadDataMode);
     if (resolutions) formData.append("resolutions", JSON.stringify(resolutions));
     const baseUrl = API_BASE || "";
     return fetch(`${baseUrl}/api/data/server-parse`, {
       method: "POST",
       body: formData,
     });
-  }, [ratioSource]);
+  }, [ratioSource, uploadDataMode]);
 
   // Helper: poll parse progress from server while upload/parse is running
   const startProgressPolling = useCallback((abortSignal: AbortSignal) => {
@@ -989,6 +1003,7 @@ export default function DataManager() {
           const resp = await apiRequest("POST", "/api/data/server-merge-apply", {
             tempPath: serverTempPathRef.current,
             mergeMode: "merge",
+            dataMode: uploadDataMode,
             resolutions: JSON.stringify(resolutions),
             workbookName: mergeWorkbookNameRef.current,
             fileSize: mergeFileSizeRef.current,
@@ -1006,6 +1021,9 @@ export default function DataManager() {
             fetchStatus();
             clearAllCaches();
             queryClient.invalidateQueries();
+            followServerDataMode().then((st) => {
+              if (st) toast({ title: `Now in ${DATA_MODE_LABEL[st.active]} mode`, description: `${st.modes[st.active].tickers} names — reloading…` });
+            });
             serverTempPathRef.current = null;
             parsedWorkbookRef.current = null;
             return;
@@ -1329,6 +1347,9 @@ export default function DataManager() {
           )}
         </div>
 
+        {/* Which vendor's dataset the upload goes into (Bloomberg / FactSet) */}
+        <DataModeUploadPicker />
+
         {/* Upload mode selector */}
         <div className="flex gap-2">
           <button
@@ -1367,7 +1388,7 @@ export default function DataManager() {
           </button>
         </div>
 
-        <RatioSourcePanel />
+        {uploadDataMode !== "factset" && <RatioSourcePanel />}
 
         {/* ═══ UPDATE MODE (merge by date) ═══ */}
         {uploadMode === "update" && (

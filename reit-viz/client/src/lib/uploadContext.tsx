@@ -3,6 +3,7 @@ import { toast } from "@/hooks/use-toast";
 import { API_BASE, queryClient } from "@/lib/queryClient";
 import { clearAllCaches, injectFundamentalSheets } from "@/lib/dataService";
 import * as XLSX from "xlsx";
+import { fetchDataModeStatus, followServerDataMode, DATA_MODE_LABEL, type DataMode } from "@/lib/dataMode";
 
 /** Bloomberg valuation ratios on an upload: the workbook's ratio columns, or
  *  computed by the parser from price / EV and the inputs (server/ratioCompare.ts). */
@@ -88,6 +89,10 @@ interface UploadContextType {
   /** Bloomberg valuation ratios for the next upload (remembered per browser). */
   ratioSource: RatioSource;
   setRatioSource: (s: RatioSource) => void;
+  /** Data mode the next upload writes into (defaults to the active mode). The
+   *  server parses only that vendor's sheets and switches to it when it writes. */
+  uploadDataMode: DataMode | null;
+  setUploadDataMode: (m: DataMode) => void;
   /** Start a batch background upload of multiple files. */
   startBatchUpload: (files: File[], mergeMode: "replace" | "merge" | "update") => Promise<void>;
   /** Dismiss the completed/errored job notification */
@@ -115,6 +120,8 @@ const UploadContext = createContext<UploadContextType>({
   startBackgroundUpload: async () => {},
   ratioSource: "workbook",
   setRatioSource: () => {},
+  uploadDataMode: null,
+  setUploadDataMode: () => {},
   startBatchUpload: async () => {},
   dismissJob: () => {},
   mergePreviewResult: null,
@@ -140,6 +147,10 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   const setRatioSource = useCallback((s: RatioSource) => {
     setRatioSourceState(s);
     try { localStorage.setItem(RATIO_SOURCE_KEY, s); } catch { /* private window */ }
+  }, []);
+  const [uploadDataMode, setUploadDataMode] = useState<DataMode | null>(null);
+  useEffect(() => {
+    fetchDataModeStatus().then((s) => { if (s) setUploadDataMode((m) => m ?? s.active); });
   }, []);
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   /** Track file metadata for merge-preview jobs */
@@ -228,6 +239,10 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             // dry run wrote nothing)
             clearAllCaches();
             queryClient.invalidateQueries();
+            // An upload into the other data mode switched the server to it.
+            followServerDataMode().then((s) => {
+              if (s) toast({ title: `Now in ${DATA_MODE_LABEL[s.active]} mode`, description: `${s.modes[s.active].tickers} names — reloading…` });
+            });
             // Computed ratios whose inputs weren't in the workbook kept the
             // workbook's own column — say which, so the BQL query can be fixed.
             const rr: RatioReport | undefined = data.result?.ratioReport;
@@ -254,6 +269,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       const formData = new FormData();
       formData.append("mergeMode", mergeMode);
       formData.append("ratioSource", ratioSource);
+      if (uploadDataMode) formData.append("dataMode", uploadDataMode);
       formData.append("workbook", file);
 
       // Track metadata for merge-preview jobs
@@ -305,7 +321,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         );
       }
     },
-    [startPolling, ratioSource]
+    [startPolling, ratioSource, uploadDataMode]
   );
 
   const startBatchUpload = useCallback(
@@ -332,7 +348,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         const createResp = await fetch(`${baseUrl}/api/data/batch-job`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ workbookNames: names, mergeMode, ratioSource, batchTotal: files.length }),
+          body: JSON.stringify({ workbookNames: names, mergeMode, ratioSource, dataMode: uploadDataMode, batchTotal: files.length }),
         });
         const createData = await readJsonSafe(createResp);
         if (!createResp.ok || !createData?.ok) {
@@ -384,7 +400,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         setActiveJob((prev) => prev ? { ...prev, status: "error", error: networkUploadError(e) } : null);
       }
     },
-    [startPolling, ratioSource]
+    [startPolling, ratioSource, uploadDataMode]
   );
 
   const dismissJob = useCallback(() => {
@@ -535,7 +551,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   return (
     <UploadContext.Provider value={{
       activeJob, startBackgroundUpload, startBatchUpload, dismissJob, mergePreviewResult, clearMergePreview,
-      ratioSource, setRatioSource,
+      ratioSource, setRatioSource, uploadDataMode, setUploadDataMode,
       fundamentalSheets, uploadFundamentalWorkbook, removeFundamentalWorkbook, setFundamentalSheets,
       serializeFundamental, restoreFundamental,
     }}>

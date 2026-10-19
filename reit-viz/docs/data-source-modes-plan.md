@@ -241,7 +241,41 @@ Original plan text:
 - Deploy pipeline: the backup tar and restore must include `data/modes/`.
   Remember the yahoo-cache tar breakage noted in liquidity-capacity.
 
-### Phase 2: Upload path
+### Phase 2: Upload path. BUILT 2026-10-19 (Phase 1 deployed e95b468; Phase 2 not committed yet)
+What was built:
+- Every upload carries `dataMode` (form or body field, or `x-data-mode`; default = active).
+  That covers batch-job, server-parse-async (replace / merge / merge-preview / compare),
+  server-parse, server-merge-apply and ingest/start. `uploadModeOf(req)` in routes.ts.
+- The parser runs with `DATA_SOURCE=<mode>`. parse-workbook.py refuses a FactSet workbook
+  (`_mktdata` sheets) in Bloomberg mode, and a Bloomberg one (`_bbg` sheets, or no `_mktdata`
+  sheets) in FactSet mode, before anything is parsed or written. In FactSet mode the BQL
+  parser never runs. The refusal text reaches the upload chip, because runPythonParser now
+  prefers the parser's JSON error over the traceback.
+- Reads (merge-preview conflicts, compare vs live) look at the target mode's folder. The
+  server switches to the target mode only right before writing. A Replace is checked
+  (`assertReplaceIsUsable`) before the switch, so a refused upload never changes the mode.
+- Remove-date, wipes, ticker names, fundamentals and cap-rate uploads act on the active mode
+  (the page always shows the active mode), so they need no mode parameter.
+- Client: `lib/dataMode.ts` (status, `switchDataMode`, `followServerDataMode`, which reloads
+  when an upload moved the server to another mode) and `components/DataModeUploadPicker.tsx`
+  ("Upload into Bloomberg | FactSet", name counts, a switch notice). It sits above
+  Merge/Replace/Update in Data Management. RatioSourcePanel is hidden in FactSet mode. The
+  in-browser fallback parser (FactSet-only) is blocked in Bloomberg mode.
+
+Verified locally (scratch server :5391 + verify Vite :5210, synthetic 2-name FactSet and BQL
+workbooks):
+- FactSet workbook into Bloomberg mode, and Bloomberg workbook into FactSet mode: both
+  refused with clear messages, both folders unchanged (hashes), no switch.
+- FactSet merge and Update Dates (batch) from Bloomberg mode: written to factset only, then
+  switched.
+- Bloomberg replace from FactSet mode: 2 BICS names written to bloomberg only, then switched.
+- An empty Bloomberg replace is refused without switching.
+- merge-preview shows conflicts against the target mode, and apply switches.
+- UI: the picker shows the counts and the switch note. An Update Dates upload into
+  Bloomberg reloaded the page about 3 s after it finished, and the picker then showed
+  Bloomberg as active.
+
+Original plan text:
 - Data Management gets a **mode picker** at the top: Bloomberg | FactSet,
   defaulting to the active mode. It sits above Replace / Merge / Update Dates.
   The panel always says which mode the upload will write to.

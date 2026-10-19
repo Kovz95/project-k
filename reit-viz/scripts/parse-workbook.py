@@ -822,6 +822,29 @@ def parse_workbook(file_path, output_dir=None):
         raise RuntimeError("python-calamine not installed — cannot parse .xlsx/.xlsm files")
     
     mktdata_sheets = [s for s in sheet_names if "_mktdata" in s.lower()]
+    # Data mode the upload writes into (server/dataMode.ts → DATA_SOURCE). The two
+    # vendors' datasets are never mixed: a FactSet workbook (<T>_mktdata sheets)
+    # can't go into Bloomberg mode, and a Bloomberg one (_bbg / BQL sheets) can't
+    # go into FactSet mode. Refused before anything is parsed or written.
+    data_source = (os.environ.get("DATA_SOURCE") or "").strip().lower()
+    bbg_layout_sheets = [s for s in sheet_names if s.lower().endswith("_bbg")]
+    if data_source == "bloomberg" and mktdata_sheets:
+        raise ValueError(
+            f"This is a FactSet workbook ({len(mktdata_sheets)} sheets like '{mktdata_sheets[0]}') "
+            f"but the upload is set to Bloomberg mode. Choose FactSet in Data Management, "
+            f"or upload the Bloomberg workbook. Nothing was changed.")
+    if data_source == "factset" and bbg_layout_sheets:
+        raise ValueError(
+            f"This is a Bloomberg workbook ({len(bbg_layout_sheets)} sheets like '{bbg_layout_sheets[0]}') "
+            f"but the upload is set to FactSet mode. Choose Bloomberg in Data Management, "
+            f"or upload the FactSet workbook. Nothing was changed.")
+    if data_source == "factset" and not mktdata_sheets:
+        raise ValueError(
+            "No FactSet sheets (<TICKER>_mktdata) in this workbook, but the upload is set to "
+            "FactSet mode. If it's a Bloomberg workbook, choose Bloomberg in Data Management. "
+            "Nothing was changed.")
+    if data_source == "bloomberg":
+        mktdata_sheets = []
     tickerlist_sheet = None
     for s in sheet_names:
         if s.lower() in ("tickerlist", "ticker list"):
@@ -914,8 +937,8 @@ def parse_workbook(file_path, output_dir=None):
         print(f"  [bbg {idx+1}/{len(bbg_sheets)}] {ticker}: {len(dates)} dates, {len(metrics)} metrics, events {list(ev)}", file=sys.stderr)
 
     # Bloomberg BQL layout (one sheet per ticker, "#date" header row) — its own
-    # parser in parse_bloomberg.py; xlsx/xlsm only.
-    if use_calamine:
+    # parser in parse_bloomberg.py; xlsx/xlsm only. Never in FactSet mode.
+    if use_calamine and data_source != "factset":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import parse_bloomberg
         factset_event_sheets = {"ex dividend dates", "earnings report dates"}
