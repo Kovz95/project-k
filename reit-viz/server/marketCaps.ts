@@ -10,7 +10,7 @@
 // for an hour (same rule as the earnings calendar / intraday callers).
 import fs from "fs";
 import path from "path";
-import { modeDataDir } from "./dataMode";
+import { modeDataDir, onDataModeChanged } from "./dataMode";
 
 const CACHE_DIR = path.join(process.cwd(), "data", "market-caps");
 const FMP_URL = "https://financialmodelingprep.com/stable/historical-market-capitalization";
@@ -159,6 +159,8 @@ export function scheduleMarketCapWarm(): void {
   };
   setTimeout(run, 4 * 60_000).unref?.();
   setInterval(run, REFRESH_MS).unref?.();
+  // A data-mode switch brings the other dataset's names: warm their caps too.
+  onDataModeChanged(() => { setTimeout(run, 60_000).unref?.(); });
 }
 
 /** Cache coverage for /api/market-caps/status. */

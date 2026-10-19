@@ -5145,6 +5145,8 @@ export async function registerRoutes(server: Server, app: Express) {
       } catch { /* no cache yet */ }
       res.json({
         checkedAt: new Date().toISOString(),
+        // Workbook-derived parts (yield corr universe, earnings names) are the active mode's.
+        dataMode: getActiveMode(),
         fred: { series: Object.keys(FRED_SERIES).length, ok: macroOk, overdue: macroOverdue },
         yieldCorr: yieldCorrStatus(),
         yahooFetches: yahooFetchStats(),
@@ -5161,7 +5163,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // upload. Cached on the data signature → re-runs after every data change.
   app.get("/api/series-audit", cachedScanRoute("/api/series-audit", async (_req, res) => {
     try {
-      res.json(await computeSeriesAudit(modeDataDir()));
+      res.json({ ...(await computeSeriesAudit(modeDataDir())), dataMode: getActiveMode() });
     } catch (e: any) {
       res.status(500).json({ error: e?.message ?? "series audit failed" });
     }

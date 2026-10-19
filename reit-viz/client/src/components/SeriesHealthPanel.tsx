@@ -84,6 +84,11 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
         <div className="flex items-center gap-1.5">
           <HeartPulse className="w-3.5 h-3.5" />
           Series Health
+          {(audit as { dataMode?: string } | null)?.dataMode && (
+            <span className="font-normal" data-testid="series-health-mode">
+              · {(audit as { dataMode?: string }).dataMode === "factset" ? "FactSet" : "Bloomberg"} data
+            </span>
+          )}
           {loading && <Loader2 className="w-3 h-3 animate-spin" />}
           {audit && newCount > 0 && (
             <span className="ml-1 px-1.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30" data-testid="series-health-new">

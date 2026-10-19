@@ -430,7 +430,19 @@ Original plan text:
   fields, FactSet-only fields) are hidden by the existing "unbacked metric"
   checks. Confirm with a crawl.
 
-### Phase 6: Background jobs per mode
+### Phase 6: Background jobs per mode. BUILT 2026-10-19 (Phase 5 deployed 43f5f21 + prod-verified)
+Outcome (simplified by the "only the active mode is touched" rule):
+- Done in Phase 1: price extension, scan prewarm, yield corr, migrations and the earnings index
+  run on the active mode, and re-run after a switch. The write-lock release after the switch
+  triggers the prewarm (30 s) and the price extension (45 s); yield corr rebuilds if stale.
+  The inactive mode keeps its last extension until it is switched back.
+- New: the market-cap warm re-runs 60 s after a switch (the other dataset's names).
+- New: `/api/series-audit` and `/api/source-health` return `dataMode`. Series Health shows
+  "· Bloomberg data" / "· FactSet data".
+- Alerts run per their mode (Phase 5). ADV nightly, macro, earnings feed and Yahoo caches are
+  shared, as before (both global universes list the same names).
+
+Original plan text:
 - Price extension (Yahoo past the workbook): run for both modes, each on its own
   ticker files.
 - Scan prewarm: active mode only. It re-warms after a switch.
