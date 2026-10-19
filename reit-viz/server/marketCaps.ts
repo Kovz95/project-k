@@ -151,6 +151,7 @@ export function scheduleMarketCapWarm(): void {
   const run = async () => {
     try {
       const file = path.join(modeDataDir(), "tickers.json");
+      if (!fs.existsSync(file)) return; // a data mode with no upload yet: nothing to warm
       const tickers = (JSON.parse(fs.readFileSync(file, "utf8")) as any[]).map((t) => String(t.ticker));
       await getMarketCaps(tickers);
     } catch (e: any) {
