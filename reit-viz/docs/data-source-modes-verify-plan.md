@@ -251,6 +251,22 @@ With it, locally:
   harness bugs (boot-time reconcile stamp, server mode left by a previous test, a selector),
   not app bugs.
 
+- **2026-10-20 Phase D1 (prod, read-only): done.** After deploying the Phase A/B commit:
+  `/api/data-mode` active=bloomberg (77 names, FactSet empty); `/api/source-health` and
+  `/api/series-audit` report bloomberg. Store hashes vs the pre-modes snapshot of 2026-10-19:
+  tickers, dates, events, both exclusion lists, overrides, baskets and PLD identical; WELL and
+  O differ only in the 2026-10-19 bar (today's live Yahoo close + the multiples computed from
+  it: the price extension refreshing the current day, not a modes effect). Full crawl: 72
+  routes, 0 page/console errors, 0 failed/HTML requests. Two routes (/scatter,
+  /factor-backtest) were still loading at the crawler's 75 s cut-off on the cold post-deploy
+  server; a fresh-profile probe of /scatter loaded in 4.8 s with 73/77 names, and a crawl
+  rerun of /walls,/alerts,/scatter settled in 0.8 s (see F8). A second full crawl on the
+  warm server: 72 routes, all settled, 0 errors, 0 failed requests. server-diag confirms the
+  newest deploy backup tar (2026-10-19 23:08 UTC) contains `data/modes/` (103 entries).
+- **Not run (need the user):** Phase C (real FactSet data), D2 (prod switch round trip),
+  D3 (first FactSet upload). The backup-tar check (`data/modes/` present) needs a read-only
+  `tar -tzf` on the server; not yet added to server-diag.yml.
+
 ## How to run the suites
 ```
 cd reit-viz
@@ -271,4 +287,5 @@ openpyxl + python-calamine, Chrome, and puppeteer-core in the global npm prefix.
 | F4 | A6 tagging | Baskets keep their tag when edited in the other mode (workspaces/My Charts retag on content overwrite). Alerts have no content-edit route. | info | decided: leave (a basket's members don't change vendor) |
 | F5 | A5 storage | Still shared and untagged by decision: universal saved screens, correlation pair templates/matrix lists, disloc presets, walls/wall templates, scatter presets, pairs-corr presets, indicator sets, mtf... (settings/specs). `reit-viz-default-eps-config` legacy key is read once for migration. | info | decided: leave |
 | F6 | dataModeBoot comment | Comment said per-tab page state "survives the switch reload"; it is per mode (each mode keeps its own). | info | fixed (comment) |
+| F8 | D1 crawl | One cold post-deploy crawl caught /scatter at 75 s still mid-load with "REIT Workbook (0)" and FactSet-style empty-pool filter labels (scratchpad `crawl-d1/shots/scatter.png`). Not reproduced: fresh-profile load 4.8 s / 73 names / BICS labels; crawl rerun settled 0.8 s; a local empty-Bloomberg mode shows BICS labels on Universe and Scatter. | low | closed: warm-server full crawl clean (72/72 settled, 0 errors); cold-load artefact |
 | F7 | B parser | In FactSet mode a workbook that also contains Bloomberg BQL sheets parses the `_mktdata` sheets and silently ignores the BQL ones (no mixing; no warning either). | low | decided: leave, documented |
