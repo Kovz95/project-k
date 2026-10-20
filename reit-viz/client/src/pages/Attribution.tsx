@@ -26,7 +26,7 @@ import AttributionBacktestModal from "@/components/AttributionBacktestModal";
 import { getTickerEvents } from "@/lib/dataService";
 import { ArrowUpDown } from "@/components/ui/icons";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
-import { useGridColor } from "@/lib/gridPref";
+import { useGridColor, labelsOnFor, cycleLabelsMode, labelsModeLabel, labelsModeTitle, normalizeLabelsMode, type LabelsMode } from "@/lib/gridPref";
 import ClassificationFilters, { emptyClassFilters, applyClassFilters, serializeClassFilters, deserializeClassFilters } from "@/components/ClassificationFilters";
 import { PagePresets } from "@/components/PagePresets";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -274,9 +274,11 @@ function useBandIndicatorsOn<P extends { date: string }>(
 
 // ── Cumulative Chart Component ────────────────────────────────────────────────
 
-interface CumulativeChartProps { data: CumPoint[]; earningsDates?: string[]; spacerTimes?: string[]; sync?: ChartSyncGroup; height?: number; fill?: boolean; showAxisLabels?: boolean; activeIndicators?: ActiveIndicators }
+interface CumulativeChartProps { data: CumPoint[]; earningsDates?: string[]; spacerTimes?: string[]; sync?: ChartSyncGroup; height?: number; fill?: boolean; showAxisLabels?: LabelsMode; activeIndicators?: ActiveIndicators }
 
 function CumulativeChart({ data, earningsDates = [], spacerTimes = [], sync, height = 280, fill = false, showAxisLabels = true, activeIndicators }: CumulativeChartProps) {
+  const [hov, setHov] = useState(false);
+  const labelsNow = labelsOnFor(showAxisLabels, hov);
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const viewRef = useRef(makeSplitViewPreserver());
@@ -356,9 +358,9 @@ function CumulativeChart({ data, earningsDates = [], spacerTimes = [], sync, hei
   // Axis-label visibility (data dep so it re-applies after chart re-creation).
   useEffect(() => {
     for (const s of [totalSeriesRef.current, multSeriesRef.current, estSeriesRef.current]) {
-      if (s) setSeriesAxisLabels(s, showAxisLabels);
+      if (s) setSeriesAxisLabels(s, labelsNow);
     }
-  }, [showAxisLabels, data, gridColor]);
+  }, [labelsNow, data, gridColor]);
 
   useBandIndicatorsOn(chartRef, data, (p) => p.total, activeIndicators, gridColor);
 
@@ -366,7 +368,7 @@ function CumulativeChart({ data, earningsDates = [], spacerTimes = [], sync, hei
   // [gridColor]-keyed effect, so an early return while data is still loading
   // would leave the chart uncreated forever once data arrives.
   return (
-    <div className={`relative w-full ${fill ? "flex-1 min-h-0" : ""}`} style={fill ? undefined : { height }}>
+    <div className={`relative w-full ${fill ? "flex-1 min-h-0" : ""}`} style={fill ? undefined : { height }} onPointerEnter={() => setHov(true)} onPointerLeave={() => setHov(false)}>
       <div ref={containerRef} className="absolute inset-0" />
       {data.length < 2 && (
         <div className="absolute inset-0 flex items-center justify-center text-[10px] text-muted-foreground">
@@ -391,9 +393,11 @@ function CumulativeChart({ data, earningsDates = [], spacerTimes = [], sync, hei
 // ±1σ / ±2σ as reference lines — the level the cumulative chart's "Multiple"
 // % line is moving through. Same spacer axis + sync group as the others.
 
-interface MultipleLevelChartProps { data: { date: string; value: number }[]; ctx: MultipleContext | null; spacerTimes?: string[]; sync?: ChartSyncGroup; height?: number; fill?: boolean; showAxisLabels?: boolean }
+interface MultipleLevelChartProps { data: { date: string; value: number }[]; ctx: MultipleContext | null; spacerTimes?: string[]; sync?: ChartSyncGroup; height?: number; fill?: boolean; showAxisLabels?: LabelsMode }
 
 function MultipleLevelChart({ data, ctx, spacerTimes = [], sync, height = 200, fill = false, showAxisLabels = true }: MultipleLevelChartProps) {
+  const [hov, setHov] = useState(false);
+  const labelsNow = labelsOnFor(showAxisLabels, hov);
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const viewRef = useRef(makeSplitViewPreserver());
@@ -469,10 +473,10 @@ function MultipleLevelChart({ data, ctx, spacerTimes = [], sync, height = 200, f
   }, [data, ctx, spacerTimes, gridColor]);
 
   useAutosizeRefit(chartRef);
-  useEffect(() => { if (seriesRef.current) setSeriesAxisLabels(seriesRef.current, showAxisLabels); }, [showAxisLabels, data, gridColor]);
+  useEffect(() => { if (seriesRef.current) setSeriesAxisLabels(seriesRef.current, labelsNow); }, [labelsNow, data, gridColor]);
 
   return (
-    <div className={`relative w-full ${fill ? "flex-1 min-h-0" : ""}`} style={fill ? undefined : { height }}>
+    <div className={`relative w-full ${fill ? "flex-1 min-h-0" : ""}`} style={fill ? undefined : { height }} onPointerEnter={() => setHov(true)} onPointerLeave={() => setHov(false)}>
       <div ref={containerRef} className="absolute inset-0" />
       {data.length < 2 && <div className="absolute inset-0 flex items-center justify-center text-[10px] text-muted-foreground">No multiple history.</div>}
     </div>
@@ -481,9 +485,11 @@ function MultipleLevelChart({ data, ctx, spacerTimes = [], sync, height = 200, f
 
 // ── Rolling Chart Component ───────────────────────────────────────────────────
 
-interface RollingChartProps { data: RollingPoint[]; earningsDates?: string[]; spacerTimes?: string[]; sync?: ChartSyncGroup; height?: number; fill?: boolean; showAxisLabels?: boolean; activeIndicators?: ActiveIndicators }
+interface RollingChartProps { data: RollingPoint[]; earningsDates?: string[]; spacerTimes?: string[]; sync?: ChartSyncGroup; height?: number; fill?: boolean; showAxisLabels?: LabelsMode; activeIndicators?: ActiveIndicators }
 
 function RollingChart({ data, earningsDates = [], spacerTimes = [], sync, height = 260, fill = false, showAxisLabels = true, activeIndicators }: RollingChartProps) {
+  const [hov, setHov] = useState(false);
+  const labelsNow = labelsOnFor(showAxisLabels, hov);
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const viewRef = useRef(makeSplitViewPreserver());
@@ -561,15 +567,15 @@ function RollingChart({ data, earningsDates = [], spacerTimes = [], sync, height
 
   useEffect(() => {
     for (const s of [multSeriesRef.current, estSeriesRef.current, totalSeriesRef.current]) {
-      if (s) setSeriesAxisLabels(s, showAxisLabels);
+      if (s) setSeriesAxisLabels(s, labelsNow);
     }
-  }, [showAxisLabels, data, gridColor]);
+  }, [labelsNow, data, gridColor]);
 
   useBandIndicatorsOn(chartRef, data, (p) => p.total, activeIndicators, gridColor);
 
   // Container must always mount — see CumulativeChart note.
   return (
-    <div className={`relative w-full ${fill ? "flex-1 min-h-0" : ""}`} style={fill ? undefined : { height }}>
+    <div className={`relative w-full ${fill ? "flex-1 min-h-0" : ""}`} style={fill ? undefined : { height }} onPointerEnter={() => setHov(true)} onPointerLeave={() => setHov(false)}>
       <div ref={containerRef} className="absolute inset-0" />
       {data.length < 2 && (
         <div className="absolute inset-0 flex items-center justify-center text-[10px] text-muted-foreground">
@@ -595,9 +601,11 @@ function RollingChart({ data, earningsDates = [], spacerTimes = [], sync, height
 // The two lines sum to 100 by construction (same formula as the Charts-tab
 // Attribution panel's "Share of move %" display).
 
-interface ShareChartProps { data: RollingPoint[]; earningsDates?: string[]; spacerTimes?: string[]; sync?: ChartSyncGroup; height?: number; fill?: boolean; showAxisLabels?: boolean; activeIndicators?: ActiveIndicators }
+interface ShareChartProps { data: RollingPoint[]; earningsDates?: string[]; spacerTimes?: string[]; sync?: ChartSyncGroup; height?: number; fill?: boolean; showAxisLabels?: LabelsMode; activeIndicators?: ActiveIndicators }
 
 function ShareChart({ data, earningsDates = [], spacerTimes = [], sync, height = 200, fill = false, showAxisLabels = true, activeIndicators }: ShareChartProps) {
+  const [hov, setHov] = useState(false);
+  const labelsNow = labelsOnFor(showAxisLabels, hov);
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const viewRef = useRef(makeSplitViewPreserver());
@@ -682,9 +690,9 @@ function ShareChart({ data, earningsDates = [], spacerTimes = [], sync, height =
 
   useEffect(() => {
     for (const s of [multSeriesRef.current, estSeriesRef.current]) {
-      if (s) setSeriesAxisLabels(s, showAxisLabels);
+      if (s) setSeriesAxisLabels(s, labelsNow);
     }
-  }, [showAxisLabels, data, gridColor]);
+  }, [labelsNow, data, gridColor]);
 
   useBandIndicatorsOn(
     chartRef,
@@ -699,7 +707,7 @@ function ShareChart({ data, earningsDates = [], spacerTimes = [], sync, height =
 
   // Container must always mount — see CumulativeChart note.
   return (
-    <div className={`relative w-full ${fill ? "flex-1 min-h-0" : ""}`} style={fill ? undefined : { height }}>
+    <div className={`relative w-full ${fill ? "flex-1 min-h-0" : ""}`} style={fill ? undefined : { height }} onPointerEnter={() => setHov(true)} onPointerLeave={() => setHov(false)}>
       <div ref={containerRef} className="absolute inset-0" />
       {data.length < 2 && (
         <div className="absolute inset-0 flex items-center justify-center text-[10px] text-muted-foreground">
@@ -933,7 +941,7 @@ interface SinglePanelProps {
   rollingDays: number;
   loadingSingle: boolean;
   earningsDates: string[];
-  showAxisLabels: boolean;
+  showAxisLabels: LabelsMode;
   indicatorsMap?: Record<string, ActiveIndicators>;
   /** Fit to screen: the three charts share the panel height (no scrolling). */
   fit?: boolean;
@@ -1270,7 +1278,7 @@ const selCls = "h-6 px-1 bg-background border border-border rounded text-[10px]"
 function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, canRemove, canDuplicate, tickerOptions, displaySymbol, resolveBasket, showAxisLabels, onResult, fit, stickyTop, nameOf }: {
   idx: number; cfg: AttrRunConfig; onChange: (c: AttrRunConfig) => void; onRemove: () => void; onDuplicate: () => void; onOpenSingle: () => void;
   canRemove: boolean; canDuplicate: boolean; tickerOptions: TickerOption[]; displaySymbol: (s: string) => string;
-  resolveBasket: (id: string) => any; showAxisLabels: boolean; onResult: (id: string, r: RunResult) => void;
+  resolveBasket: (id: string) => any; showAxisLabels: LabelsMode; onResult: (id: string, r: RunResult) => void;
   fit: boolean; stickyTop: number; nameOf: (sym: string) => string | undefined;
 }) {
   const run = useRun(cfg, resolveBasket);
@@ -1364,7 +1372,7 @@ function RunColumn({ idx, cfg, onChange, onRemove, onDuplicate, onOpenSingle, ca
 
 function RunsPanel({ runs, setRuns, tickerOptions, displaySymbol, resolveBasket, showAxisLabels, onOpenSingle, newRunFromPage, fit, nameOf, cf }: {
   runs: AttrRunConfig[]; setRuns: (r: AttrRunConfig[]) => void; tickerOptions: TickerOption[]; displaySymbol: (s: string) => string;
-  resolveBasket: (id: string) => any; showAxisLabels: boolean; onOpenSingle: (c: AttrRunConfig) => void; newRunFromPage: () => AttrRunConfig;
+  resolveBasket: (id: string) => any; showAxisLabels: LabelsMode; onOpenSingle: (c: AttrRunConfig) => void; newRunFromPage: () => AttrRunConfig;
   fit: boolean; nameOf: (sym: string) => string | undefined; cf: ColumnFilters<RunTableRow>;
 }) {
   // The comparison table is sticky; column headers pin right under it.
@@ -1661,13 +1669,15 @@ export default function Attribution() {
     setShowValuation(v => { try { localStorage.setItem("reit-viz:attr-valuation", v ? "0" : "1"); } catch {} return !v; });
   }, []);
   // Axis "Labels" toggle (same behavior as the Charts-tab toolbar button).
-  const [showAxisLabels, setShowAxisLabels] = useState(() => {
-    try { return localStorage.getItem("reit-viz:attr-axis-labels") !== "0"; } catch { return true; }
+  // on → hover (labels only while the pointer is over a chart) → off → on
+  const [showAxisLabels, setShowAxisLabels] = useState<LabelsMode>(() => {
+    try { const v = localStorage.getItem("reit-viz:attr-axis-labels"); return v === "hover" ? "hover" : v !== "0"; } catch { return true; }
   });
   const toggleAxisLabels = useCallback(() => {
     setShowAxisLabels(v => {
-      try { localStorage.setItem("reit-viz:attr-axis-labels", v ? "0" : "1"); } catch {}
-      return !v;
+      const next = cycleLabelsMode(v);
+      try { localStorage.setItem("reit-viz:attr-axis-labels", next === "hover" ? "hover" : next ? "1" : "0"); } catch {}
+      return next;
     });
   }, []);
 
@@ -1767,9 +1777,10 @@ export default function Attribution() {
       setShowValuation(c.showValuation);
       try { localStorage.setItem("reit-viz:attr-valuation", c.showValuation ? "1" : "0"); } catch {}
     }
-    if (typeof c.showAxisLabels === "boolean") {
-      setShowAxisLabels(c.showAxisLabels);
-      try { localStorage.setItem("reit-viz:attr-axis-labels", c.showAxisLabels ? "1" : "0"); } catch {}
+    if (typeof c.showAxisLabels === "boolean" || c.showAxisLabels === "hover") {
+      const m = normalizeLabelsMode(c.showAxisLabels);
+      setShowAxisLabels(m);
+      try { localStorage.setItem("reit-viz:attr-axis-labels", m === "hover" ? "hover" : m ? "1" : "0"); } catch {}
     }
     if (typeof c.indicatorPaneId === "string") setIndicatorPaneId(c.indicatorPaneId);
   }, [applyState]);
@@ -2152,12 +2163,13 @@ export default function Attribution() {
             <Button
               variant="outline"
               size="sm"
-              className={`h-7 px-2 text-[10px] ${showAxisLabels ? "" : "text-muted-foreground/50"}`}
+              className={`h-7 px-2 text-[10px] ${showAxisLabels === false ? "text-muted-foreground/50" : showAxisLabels === "hover" ? "text-primary" : ""}`}
               onClick={toggleAxisLabels}
               data-testid="attr-toggle-labels"
-              title={showAxisLabels ? "Hide series name + current-value labels on the price axes" : "Show series name + current-value labels on the price axes"}
+              data-mode={showAxisLabels === false ? "off" : showAxisLabels === "hover" ? "hover" : "on"}
+              title={labelsModeTitle(showAxisLabels)}
             >
-              {showAxisLabels ? <Tag className="w-3 h-3 mr-1" /> : <EyeOff className="w-3 h-3 mr-1" />} Labels
+              {showAxisLabels === false ? <EyeOff className="w-3 h-3 mr-1" /> : <Tag className="w-3 h-3 mr-1" />} {labelsModeLabel(showAxisLabels)}
             </Button>
           )}
           {mode === "single" && (

@@ -64,9 +64,26 @@ export function useGridColor(base?: string): string {
 // chart surface (Correlation, Pairs, …). The Charts tab keeps its own
 // per-workspace setting (chartConfig.axisLabels / priceLines).
 
+/** Right-axis label visibility: always / never / only while the pointer is
+ *  over that chart ("hover" — the labels appear as you mouse over a pane and
+ *  go away when you leave, so long titles never crowd the scale at rest). */
+export type LabelsMode = boolean | "hover";
+export const normalizeLabelsMode = (v: unknown): LabelsMode => (v === "hover" ? "hover" : v !== false);
+/** Whether labels show right now for a mode, given the chart's hover state. */
+export const labelsOnFor = (mode: LabelsMode | undefined, hovered: boolean): boolean => (mode === "hover" ? hovered : mode !== false);
+/** Toolbar cycle: on → hover → off → on. */
+export const cycleLabelsMode = (mode: LabelsMode | undefined): LabelsMode => (mode === false ? true : mode === "hover" ? false : "hover");
+export const labelsModeLabel = (mode: LabelsMode | undefined): string => (mode === false ? "Labels: off" : mode === "hover" ? "Labels: hover" : "Labels");
+export const labelsModeTitle = (mode: LabelsMode | undefined): string =>
+  mode === false
+    ? "Right-axis series labels are hidden — click to show them always"
+    : mode === "hover"
+      ? "Right-axis series labels show only while the pointer is over a chart — click to hide them"
+      : "Right-axis series labels always shown — click to show them only on hover (long titles stop covering the scale; the hover readout keeps every value)";
+
 export interface ChartChrome {
-  /** Right-axis last-value badges (series title + value). */
-  axisLabels: boolean;
+  /** Right-axis last-value badges (series title + value): always / never / on hover. */
+  axisLabels: LabelsMode;
   /** Dashed full-width line at each series' current value. */
   priceLines: boolean;
 }
@@ -87,7 +104,7 @@ function readChrome(): ChartChrome {
     try {
       const j = raw ? JSON.parse(raw) : null;
       chromeCache = {
-        axisLabels: j?.axisLabels !== false,
+        axisLabels: normalizeLabelsMode(j?.axisLabels),
         priceLines: j?.priceLines !== false,
       };
     } catch {

@@ -33,6 +33,7 @@ import AttributionPickerPanel from "./AttributionPickerPanel";
 import QuickAnalyzePanel from "./QuickAnalyzePanel";
 import { ResizableSidebar } from "@/components/ResizableSidebar";
 import SignalEngineAnalyzer from "./SignalEngineAnalyzer";
+import { cycleLabelsMode, labelsModeLabel, labelsModeTitle } from "@/lib/gridPref";
 import { SeededOverlaysManager } from "./SeededOverlaysManager";
 import { ChartsSimilarSetupsPanel } from "./ChartsSimilarSetupsPanel";
 import ChartsPdSubplots, { type PdSubplotsState } from "./ChartsPdSubplots";
@@ -70,6 +71,7 @@ import {
   Filter,
   Tag,
   EyeOff,
+  MousePointer2,
   Minus,
   Repeat,
   Plus,
@@ -3114,15 +3116,15 @@ export default function ChartArea({
         <Button
           variant="ghost"
           size="sm"
-          className={`h-7 px-2 text-[10px] font-mono font-semibold ${chartConfig.axisLabels === false ? "text-muted-foreground/50" : ""}`}
-          onClick={() => onChartConfigChange?.({ ...chartConfig, axisLabels: chartConfig.axisLabels === false ? undefined : false })}
-          title={chartConfig.axisLabels === false
-            ? "Show the right-axis series labels (last-value badges + price lines)"
-            : "Hide the right-axis series labels — long titles stop covering the scale; hover still shows all values"}
+          className={`h-7 px-2 text-[10px] font-mono font-semibold ${chartConfig.axisLabels === false ? "text-muted-foreground/50" : chartConfig.axisLabels === "hover" ? "text-primary" : ""}`}
+          // on → hover (labels only while the pointer is over a pane) → off → on
+          onClick={() => { const next = cycleLabelsMode(chartConfig.axisLabels); onChartConfigChange?.({ ...chartConfig, axisLabels: next === true ? undefined : next }); }}
+          title={labelsModeTitle(chartConfig.axisLabels)}
           data-testid="toggle-axis-labels"
+          data-mode={chartConfig.axisLabels === false ? "off" : chartConfig.axisLabels === "hover" ? "hover" : "on"}
         >
-          {chartConfig.axisLabels === false ? <EyeOff className="w-3 h-3 mr-1" /> : <Tag className="w-3 h-3 mr-1" />}
-          Labels
+          {chartConfig.axisLabels === false ? <EyeOff className="w-3 h-3 mr-1" /> : chartConfig.axisLabels === "hover" ? <MousePointer2 className="w-3 h-3 mr-1" /> : <Tag className="w-3 h-3 mr-1" />}
+          {labelsModeLabel(chartConfig.axisLabels)}
         </Button>
 
         {/* Current-value price lines: the dashed full-width line at each

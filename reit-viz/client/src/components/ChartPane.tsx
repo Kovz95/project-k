@@ -15,6 +15,7 @@ import type { IChartApi, ISeriesApi, Time, SeriesMarker } from "lightweight-char
 import type { PlottedSeries, ChartConfig } from "@/pages/Dashboard";
 import { getDates, canonicalMetric, formatMetricDisplay, metricDecimals } from "@/lib/dataService";
 import { fundamentalInfo } from "@/lib/metricCatalog";
+import { labelsOnFor, type LabelsMode } from "@/lib/gridPref";
 import TransformPicker from "@/components/TransformPicker";
 import { seriesUnitMetric, formatSeriesValue } from "@/components/DataTable";
 import { computeMaByType, type MaType } from "@/lib/maEngine";
@@ -189,6 +190,20 @@ export function readSeriesTitle(s: any): string {
   } catch {
     return s?.__labelsOffTitle || "";
   }
+}
+
+/** Labels mode "hover" for charts built outside ChartPane (Pairs, Attribution):
+ *  the right-axis labels of `series()` come on while the pointer is over
+ *  `el` and go off when it leaves. `skip` keeps per-instance "labels off"
+ *  series hidden. Returns the detach function (call it in the effect cleanup). */
+export function attachHoverAxisLabels(el: HTMLElement | null, series: () => Iterable<any>, skip?: (s: any) => boolean): () => void {
+  if (!el) return () => {};
+  const apply = (on: boolean) => { for (const s of series()) if (!skip?.(s)) setSeriesAxisLabels(s, on); };
+  const enter = () => apply(true);
+  const leave = () => apply(false);
+  el.addEventListener("pointerenter", enter);
+  el.addEventListener("pointerleave", leave);
+  return () => { el.removeEventListener("pointerenter", enter); el.removeEventListener("pointerleave", leave); };
 }
 
 // ── Step-series hover carry-forward ──
@@ -2009,6 +2024,13 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     time: string;
     items: { label: string; value: number; color: string; asOf?: string }[];
   } | null>(null);
+
+  // Pointer over this pane — drives the "hover" labels mode (ref for the
+  // series-sync effect, state for the labels effect).
+  const [paneHovered, setPaneHovered] = useState(false);
+  const paneHoveredRef = useRef(false);
+  const onPaneEnter = useCallback(() => { paneHoveredRef.current = true; setPaneHovered(true); }, []);
+  const onPaneLeave = useCallback(() => { paneHoveredRef.current = false; setPaneHovered(false); }, []);
 
   // Clear this pane's readout when any pane broadcasts a pointer-leave.
   useEffect(() => {
@@ -4865,7 +4887,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     // resurrect hidden labels/price lines after a drag. Passing the price-line
     // flag as a real boolean forces it onto ALL lines (indicators included).
     {
-      const labelsOn = (chartConfig as { axisLabels?: boolean }).axisLabels !== false;
+      const labelsOn = labelsOnFor((chartConfig as { axisLabels?: LabelsMode }).axisLabels, paneHoveredRef.current);
       const pxLinesOn = (chartConfig as { priceLines?: boolean }).priceLines !== false;
       for (const [key, s] of seriesMapRef.current) {
         if (key.endsWith(":markers")) continue;
@@ -4889,7 +4911,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // above (definition order) so freshly recreated series get the state too.
   // Marker-carrier series (":markers" keys) are permanently badge-less — skip
   // them so re-showing doesn't surface badges that never existed.
-  const axisLabelsOn = (chartConfig as { axisLabels?: boolean }).axisLabels !== false;
+  // "hover" mode: labels only while the pointer is over THIS pane (sub-charts
+  // sit inside the same root, so they follow).
+  const axisLabelsOn = labelsOnFor((chartConfig as { axisLabels?: LabelsMode }).axisLabels, paneHovered);
   const priceLinesOn = (chartConfig as { priceLines?: boolean }).priceLines !== false;
   useEffect(() => {
     if (!chartReady) return;
@@ -5709,6 +5733,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         isActive ? "ring-1 ring-primary/30" : ""
       }`}
       style={{ cursor: activeTool === "eraser" ? "pointer" : activeTool !== "none" ? "crosshair" : "default" }}
+      onPointerEnter={onPaneEnter}
+      onPointerLeave={onPaneLeave}
     >
       {/* Pane label */}
       <div className="absolute top-1 left-2 z-10 flex items-center gap-1.5">

@@ -75,8 +75,9 @@ export interface ChartConfig {
   frequency?: "hourly" | "daily" | "weekly" | "monthly";
   /** Show the right-axis last-value badges (series title + value). Default
    *  true; toggled from the toolbar when long series labels crowd the axis —
-   *  hover readout still shows every value. */
-  axisLabels?: boolean;
+   *  hover readout still shows every value. "hover" = only while the pointer
+   *  is over that pane. */
+  axisLabels?: import("@/lib/gridPref").LabelsMode;
   /** Show the dashed full-width line at each series' current value. Default
    *  true; separate from axisLabels so the line can extend (or not) on its own. */
   priceLines?: boolean;

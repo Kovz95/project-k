@@ -24,7 +24,7 @@ import { deleteIndicatorBadge, getInstances, setInstances } from "@/lib/indicato
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import type { PaneInfo, PlottedSeries } from "@/pages/Dashboard";
 import { FilterDropdown, emptyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters } from "@/components/ClassificationFilters";
-import { useGridProminence, useChartChrome } from "@/lib/gridPref";
+import { useGridProminence, useChartChrome, cycleLabelsMode, labelsModeLabel, labelsModeTitle } from "@/lib/gridPref";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { useUniverse } from "@/lib/universeContext";
 import { useUniverseSignature } from "@/lib/universeSignature";
@@ -5475,14 +5475,13 @@ function PairwiseView({
             <Button
               variant="ghost"
               size="sm"
-              className={`h-6 px-2 text-[10px] gap-1 ${!chartChrome.axisLabels ? "text-muted-foreground/50" : ""}`}
-              onClick={() => setChartChrome({ axisLabels: !chartChrome.axisLabels })}
-              title={chartChrome.axisLabels
-                ? "Hide the right-axis series labels — hover still shows all values"
-                : "Show the right-axis series labels"}
+              className={`h-6 px-2 text-[10px] gap-1 ${chartChrome.axisLabels === false ? "text-muted-foreground/50" : chartChrome.axisLabels === "hover" ? "text-primary" : ""}`}
+              onClick={() => setChartChrome({ axisLabels: cycleLabelsMode(chartChrome.axisLabels) })}
+              title={labelsModeTitle(chartChrome.axisLabels)}
               data-testid="corr-toggle-axis-labels"
+              data-mode={chartChrome.axisLabels === false ? "off" : chartChrome.axisLabels === "hover" ? "hover" : "on"}
             >
-              Labels
+              {labelsModeLabel(chartChrome.axisLabels)}
             </Button>
             <Button
               variant="ghost"

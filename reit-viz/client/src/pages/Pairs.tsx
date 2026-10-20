@@ -100,14 +100,14 @@ import { downsampleSeries } from "@/lib/chartFrequency";
 import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
 import { getPatternSettings } from "@/lib/patternSettings";
 import type { DataTransform } from "@/lib/transforms";
-import { applySubChartTransform, SubTransformToggle, withSubTransform, type SubTransformSetting, indicatorPeriods, getMaLines, setSeriesAxisLabels, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, MA_KEYS, chartBarsPerIndicatorBar } from "@/components/ChartPane";
+import { applySubChartTransform, SubTransformToggle, withSubTransform, type SubTransformSetting, indicatorPeriods, getMaLines, setSeriesAxisLabels, attachHoverAxisLabels, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, MA_KEYS, chartBarsPerIndicatorBar } from "@/components/ChartPane";
 import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindowPrimitive";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { FIB_RETRACEMENTS, FIB_EXTENSIONS, computeFibSwing } from "@/lib/fibAnalysis";
 import type { IndicatorOverlay } from "@/components/ChartPane";
-import { useChartChrome } from "@/lib/gridPref";
+import { useChartChrome, cycleLabelsMode, labelsModeLabel, labelsModeTitle } from "@/lib/gridPref";
 import { ALL_REGISTRY_INDICATORS, getIndicatorDef, resolveParams, resolveParamList, resampleIndicatorBars, type RegistryIndicatorState } from "@/lib/indicatorRegistry";
 import ExportMenu from "@/components/ExportMenu";
 import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
@@ -1503,6 +1503,8 @@ function PairsSubIndicatorChart({
     // Record every series created so the global Labels/Px-line preference can
     // be applied at the end without touching each addSeries site.
     const createdSeries: ISeriesApi<any>[] = [];
+    // series whose instance hides its label — the "hover" labels mode skips them
+    const labelsOffSeries = new Set<ISeriesApi<any>>();
     {
       const origAdd = chart.addSeries.bind(chart);
       (chart as any).addSeries = (...args: unknown[]) => {
@@ -1518,8 +1520,9 @@ function PairsSubIndicatorChart({
     // instance stays hidden; re-enabling rebuilds the chart (instances is in
     // the effect deps). Charts-tab parity (see ChartPane applyInstChrome).
     const applyInstChrome = (sr: ISeriesApi<any>, inst: IndicatorInstance) => {
+      if (inst.labelsOff) labelsOffSeries.add(sr);
       if (inst.labelsOff || inst.priceLineOff) {
-        setSeriesAxisLabels(sr, chrome.axisLabels && !inst.labelsOff, inst.priceLineOff ? false : undefined);
+        setSeriesAxisLabels(sr, chrome.axisLabels === true && !inst.labelsOff, inst.priceLineOff ? false : undefined);
       }
     };
 
@@ -2063,13 +2066,16 @@ function PairsSubIndicatorChart({
 
     // Global Labels/Px-line preference — only the OFF state is applied; the
     // chart is recreated with originals when toggled back on (chrome in deps).
-    if (!chrome.axisLabels || !chrome.priceLines) {
+    // "hover" starts off and comes on while the pointer is over this chart.
+    if (chrome.axisLabels !== true || !chrome.priceLines) {
       for (const s of createdSeries) {
-        setSeriesAxisLabels(s, chrome.axisLabels, chrome.priceLines ? undefined : false);
+        setSeriesAxisLabels(s, chrome.axisLabels === true, chrome.priceLines ? undefined : false);
       }
     }
+    const detachHoverLabels = chrome.axisLabels === "hover" ? attachHoverAxisLabels(el, () => createdSeries, (s) => labelsOffSeries.has(s)) : () => {};
 
     return () => {
+      detachHoverLabels();
       try { ((window as any).__subCharts as Set<unknown> | undefined)?.delete(chart); } catch {}
       chartRef.current = null;
       removeParentSubs?.();
@@ -2422,6 +2428,8 @@ export function MiniChart({
     // Record every series created so the global Labels/Px-line preference can
     // be applied at the end without touching each addSeries site.
     const createdSeries: ISeriesApi<any>[] = [];
+    // series whose instance hides its label — the "hover" labels mode skips them
+    const labelsOffSeries = new Set<ISeriesApi<any>>();
     {
       const origAdd = chart.addSeries.bind(chart);
       (chart as any).addSeries = (...args: unknown[]) => {
@@ -2670,8 +2678,9 @@ export function MiniChart({
       // indicators — creation-time application (the global chrome pass below
       // is off-only, so this survives it; Charts parity).
       const applyOvlChrome = (sr: ISeriesApi<any>, inst2: IndicatorInstance) => {
+        if (inst2.labelsOff) labelsOffSeries.add(sr);
         if (inst2.labelsOff || inst2.priceLineOff) {
-          setSeriesAxisLabels(sr, chrome.axisLabels && !inst2.labelsOff, inst2.priceLineOff ? false : undefined);
+          setSeriesAxisLabels(sr, chrome.axisLabels === true && !inst2.labelsOff, inst2.priceLineOff ? false : undefined);
         }
       };
       getInstances(activeIndicators, "bollinger").forEach((inst, bi) => {
@@ -3071,11 +3080,13 @@ export function MiniChart({
 
     // Global Labels/Px-line preference — OFF state only; toggling back on
     // recreates the chart with original options (chrome in deps).
-    if (!chrome.axisLabels || !chrome.priceLines) {
+    // "hover" starts off and comes on while the pointer is over this chart.
+    if (chrome.axisLabels !== true || !chrome.priceLines) {
       for (const s of createdSeries) {
-        setSeriesAxisLabels(s, chrome.axisLabels, chrome.priceLines ? undefined : false);
+        setSeriesAxisLabels(s, chrome.axisLabels === true, chrome.priceLines ? undefined : false);
       }
     }
+    const detachHoverLabels = chrome.axisLabels === "hover" ? attachHoverAxisLabels(el, () => createdSeries, (s) => labelsOffSeries.has(s)) : () => {};
 
     const ro = new ResizeObserver(() => {
       // clientWidth is 0 while a sub-pane is expanded (main plot display:none) —
@@ -3090,6 +3101,7 @@ export function MiniChart({
     ro.observe(el);
 
     return () => {
+      detachHoverLabels();
       ro.disconnect();
       // Save the current view so the next rebuild (indicator/theme/maximize toggle)
       // can restore it instead of fitting to full range.
@@ -4261,12 +4273,13 @@ export default function Pairs() {
         {/* Axis labels + current-value lines (Charts parity — global pref) */}
         <Button
           variant="ghost" size="sm"
-          className={`h-7 gap-1 text-xs ${!pageChrome.axisLabels ? "text-muted-foreground/50" : ""}`}
-          onClick={() => setPageChrome({ axisLabels: !pageChrome.axisLabels })}
-          title={pageChrome.axisLabels ? "Hide the right-axis series labels — hover still shows all values" : "Show the right-axis series labels"}
+          className={`h-7 gap-1 text-xs ${pageChrome.axisLabels === false ? "text-muted-foreground/50" : pageChrome.axisLabels === "hover" ? "text-primary" : ""}`}
+          onClick={() => setPageChrome({ axisLabels: cycleLabelsMode(pageChrome.axisLabels) })}
+          title={labelsModeTitle(pageChrome.axisLabels)}
           data-testid="pairs-toggle-axis-labels"
+          data-mode={pageChrome.axisLabels === false ? "off" : pageChrome.axisLabels === "hover" ? "hover" : "on"}
         >
-          Labels
+          {labelsModeLabel(pageChrome.axisLabels)}
         </Button>
         <Button
           variant="ghost" size="sm"
