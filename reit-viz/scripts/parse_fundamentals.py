@@ -252,11 +252,17 @@ def fiscal_label(fy, fq):
 class Sheet:
     """Values + column-A indent levels + '%' number-format flags per row."""
 
-    def __init__(self, name, rows, indents, pct_formats):
+    def __init__(self, name, rows, indents, pct_formats, formats_known=True):
         self.name = name
         self.rows = rows            # list[list[cell value]]
         self.indents = indents      # list[int] per row (column A)
         self.pct_formats = pct_formats  # list[bool] per row: any D+ cell formatted as %
+        # False when read without cell styles (calamine / xlsb): percent rows
+        # are then judged by magnitude and indents by leading spaces only.
+        self.formats_known = formats_known
+
+
+LOADER_WARNINGS = []
 
 
 def _text_indent(a_value):
@@ -279,7 +285,16 @@ def load_sheets(path):
     if low.endswith(".xlsb"):
         yield from load_sheets_xlsb(path)
         return
-    import openpyxl
+    try:
+        if os.environ.get("FUND_FORCE_CALAMINE"):
+            raise ImportError("forced")
+        import openpyxl
+    except ImportError:
+        # No openpyxl on this host: python-calamine reads values only.
+        LOADER_WARNINGS.append("openpyxl is not installed: category / sub-category levels come from leading spaces only "
+                               "and percent rows are judged by magnitude (install openpyxl for Excel indents and % formats)")
+        yield from load_sheets_calamine(path)
+        return
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
     try:
         for ws in wb.worksheets:
@@ -319,7 +334,25 @@ def load_sheets_xlsb(path):
                     pcts.append(False)
                     if len(rows) == HEADER_SCAN_ROWS and not _has_header(rows):
                         break
-            yield Sheet(name, rows, indents, pcts)
+            yield Sheet(name, rows, indents, pcts, formats_known=False)
+
+
+def load_sheets_calamine(path):
+    """Values-only reader (python-calamine, which the market parsers need
+    anyway). Dates arrive as datetime objects; no styles, so indents come from
+    leading spaces and percent rows from magnitude."""
+    from python_calamine import CalamineWorkbook
+    wb = CalamineWorkbook.from_path(path)
+    for name in wb.sheet_names:
+        rows, indents, pcts = [], [], []
+        for vals in wb.get_sheet_by_name(name).to_python(skip_empty_area=False):
+            vals = [None if v == "" else v for v in vals]
+            rows.append(vals)
+            indents.append(_text_indent(vals[0] if vals else None))
+            pcts.append(False)
+            if len(rows) == HEADER_SCAN_ROWS and not _has_header(rows):
+                break
+        yield Sheet(name, rows, indents, pcts, formats_known=False)
 
 
 def cell(rows, r, c):
@@ -638,7 +671,7 @@ def parse_sheet(sheet, events, warnings):
         # the name (or an .xlsb with no formats) fall back to magnitude.
         pct_points = False
         if unit == "pct" and not sheet.pct_formats[r]:
-            if not inferred and not low_is_fraction_hint(unit_label):
+            if sheet.formats_known and not inferred and not low_is_fraction_hint(unit_label):
                 pct_points = True
             else:
                 pct_points = any(abs(v) > 2 for v in raw_q + raw_fy if v is not None)
@@ -755,6 +788,9 @@ def parse_workbook(path, output_dir=None, want_tree=False):
         print(f"  {rec['ticker']}: {len(rec['values'])} metrics, {nq} quarters, {nfy} years, FYE {calendar.month_abbr[rec['fiscalYearEndMonth']]} ({rec['fyeSource']})", file=sys.stderr)
 
     catalog, conflicts = build_catalog(records, warnings)
+    for w in LOADER_WARNINGS:
+        if w not in warnings:
+            warnings.insert(0, w)
     if want_tree:
         print_tree(catalog)
 

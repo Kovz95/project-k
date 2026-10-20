@@ -138,6 +138,14 @@ jobs:
             # server's prebuilt .so artifacts and any runtime data there survive.
             mkdir -p "$VDIR/scripts"
             cp "$VDIR/dist.new/scripts/"*.py "$VDIR/scripts/"
+            # The fundamentals parser (scripts/parse_fundamentals.py) reads cell
+            # indents and % number formats through openpyxl (pure Python). Without
+            # it the parser still runs on python-calamine, values only.
+            python3 -c "import openpyxl" 2>/dev/null \
+              || pip3 install --quiet --break-system-packages openpyxl 2>/dev/null \
+              || pip3 install --quiet openpyxl 2>/dev/null \
+              || echo "::warning::openpyxl could not be installed — fundamentals workbooks parse values-only (no Excel indents / % formats)"
+            python3 -c "import openpyxl; print('openpyxl', openpyxl.__version__)" 2>/dev/null || true
             cp "$VDIR/dist.new/package.json" "$VDIR/package.json"
             cp "$VDIR/dist.new/package-lock.json" "$VDIR/package-lock.json"
             rm -rf "$VDIR/dist.new"
