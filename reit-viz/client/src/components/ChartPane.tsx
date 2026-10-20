@@ -191,6 +191,30 @@ export function readSeriesTitle(s: any): string {
   }
 }
 
+// ── Step-series hover carry-forward ──
+// Print-stamped series (parsed fundamentals, guidance @Issue, explicit "step")
+// only hold a point on each report date, so a crosshair between two prints
+// finds no datum and the readout would drop the series. The staircase on
+// screen says the last print still applies, and the readout agrees: series
+// flagged here fall back to the nearest print on the LEFT of the hovered bar
+// (LWC MismatchDirection.NearestLeft = -1). The datum's own time rides along
+// so the period label ("2Q26 · ends … · reported …") stays on the print the
+// value came from rather than the hovered date.
+const NEAREST_LEFT = -1;
+export function markStepSeries(s: any, isStep: boolean): void {
+  try { if (isStep) s.__stepFill = true; else delete s.__stepFill; } catch {}
+}
+export function stepCarryDatum(s: any, idx: number): { value: number; time: string } | null {
+  if (!s?.__stepFill) return null;
+  try {
+    const d = s.dataByIndex(idx, NEAREST_LEFT);
+    if (d && "value" in d && typeof d.value === "number" && Number.isFinite(d.value)) {
+      return { value: d.value, time: String(d.time) };
+    }
+  } catch {}
+  return null;
+}
+
 // ── Price-axis formatting in a metric's own units ──
 // Series still in a workbook metric's display units (raw transform, see
 // seriesUnitMetric) format the price axis, last-value tag and price lines
@@ -1979,9 +2003,11 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
   // Per-pane hover readout (TradingView-style): each pane shows its own series
   // names + values at the crosshair time, rendered in this pane's legend.
+  // `asOf` is set when the value was carried forward from an earlier print
+  // (step series between report dates) — the period label looks it up there.
   const [hoverReadout, setHoverReadout] = useState<{
     time: string;
-    items: { label: string; value: number; color: string }[];
+    items: { label: string; value: number; color: string; asOf?: string }[];
   } | null>(null);
 
   // Clear this pane's readout when any pane broadcasts a pointer-leave.
@@ -1998,8 +2024,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // that callback can chain into React's nested-update cap ("Maximum update
   // depth exceeded") — one readout update per frame is all the UI needs anyway.
   const readoutRafRef = useRef(0);
-  const pendingReadoutRef = useRef<{ time: string; items: { label: string; value: number; color: string }[] } | null>(null);
-  const scheduleReadout = useCallback((next: { time: string; items: { label: string; value: number; color: string }[] } | null) => {
+  const pendingReadoutRef = useRef<{ time: string; items: { label: string; value: number; color: string; asOf?: string }[] } | null>(null);
+  const scheduleReadout = useCallback((next: { time: string; items: { label: string; value: number; color: string; asOf?: string }[] } | null) => {
     pendingReadoutRef.current = next;
     if (readoutRafRef.current) return;
     readoutRafRef.current = requestAnimationFrame(() => {
@@ -2007,7 +2033,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       setHoverReadout(pendingReadoutRef.current);
     });
   }, []);
-  const applyLocalReadout = useCallback((time: string | null, values: Record<string, number> | null) => {
+  const applyLocalReadout = useCallback((time: string | null, values: Record<string, number> | null, asOf?: Record<string, string>) => {
     if (!time || !values || Object.keys(values).length === 0) {
       scheduleReadout(null);
       return;
@@ -2034,6 +2060,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       label,
       value,
       color: colorByTitle[label] || "#94a3b8",
+      ...(asOf?.[label] ? { asOf: asOf[label] } : {}),
     }));
     scheduleReadout({ time, items });
   }, [scheduleReadout]);
@@ -2672,13 +2699,26 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
             values["Price"] = data.close;
           }
         });
+        // Step series with no print on this bar: carry the last print forward.
+        const asOf: Record<string, string> = {};
+        if (typeof param.logical === "number") {
+          const idx = Math.round(param.logical);
+          for (const s of seriesMapRef.current.values()) {
+            const title = readSeriesTitle(s);
+            if (!title || values[title] != null) continue;
+            const carried = stepCarryDatum(s, idx);
+            if (!carried) continue;
+            values[title] = carried.value;
+            if (carried.time !== String(param.time)) asOf[title] = carried.time;
+          }
+        }
         // Merge sub-chart indicator values (RSI, MACD, etc.)
         const subVals = subIndicatorValuesRef.current;
         for (const [k, v] of Object.entries(subVals)) {
           if (v != null) values[k] = v;
         }
         onCrosshairMoveRef.current?.({ time: String(param.time), values });
-        applyLocalReadout(String(param.time), values);
+        applyLocalReadout(String(param.time), values, asOf);
       });
 
       ro = new ResizeObserver((entries) => {
@@ -2785,16 +2825,24 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       for (const [, s] of seriesMapRef.current) yield s;
       for (const s of indicatorSeriesRef.current) yield s;
     })();
+    const asOf: Record<string, string> = {};
     for (const series of allSeries) {
       try {
         const d = (series as any).dataByIndex(idx);
-        if (!d) continue;
         const opts = series.options() as any;
-        if ("value" in d && d.value != null) {
+        if (d && "value" in d && d.value != null) {
           const title = opts.title || "";
           if (title) values[title] = d.value;
-        } else if ("close" in d && d.close != null) {
+        } else if (d && "close" in d && d.close != null) {
           values["Price"] = d.close;
+        } else {
+          // No print on this bar: step series carry the last print forward.
+          const title = readSeriesTitle(series);
+          const carried = title ? stepCarryDatum(series, idx) : null;
+          if (carried) {
+            values[title] = carried.value;
+            if (carried.time !== String(time)) asOf[title] = carried.time;
+          }
         }
       } catch {}
     }
@@ -2805,7 +2853,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     }
     if (Object.keys(values).length > 0) {
       onCrosshairMoveRef.current?.({ time: String(time), values });
-      applyLocalReadout(String(time), values);
+      applyLocalReadout(String(time), values, asOf);
     }
   }, [applyLocalReadout]);
 
@@ -3899,6 +3947,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           ...(isOverlay ? { priceScaleId: "left" } : {}),
         });
         ls.setData(applyColorByToData(ps.data));
+        markStepSeries(ls, isStep);
         seriesMapRef.current.set(ps.id, ls);
 
         if (isOverlay) {
@@ -3939,6 +3988,14 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
             priceFormat: fmtFor(ps),
           });
           existing.setData(applyColorByToData(ps.data));
+          markStepSeries(existing, isStepUpd);
+          // A metric swap in place (pane menu Transform… / Change transform)
+          // keeps the LWC series but renames it: follow the new label so the
+          // price-axis tag and the hover readout stop naming the old metric.
+          // While the Labels toggle is off the title lives in the stash.
+          const ex: any = existing;
+          if (ex.__labelsOffTitle) ex.__labelsOffTitle = ps.label;
+          else if (readSeriesTitle(existing) !== ps.label) existing.applyOptions({ title: ps.label });
         } catch {}
       }
 
@@ -5768,7 +5825,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         >
           <span className="text-muted-foreground/70">{hoverReadout.time}</span>
           {hoverReadout.items.map((it, i) => {
-            const period = periodTextByLabel.get(it.label)?.get(hoverReadout.time);
+            const period = periodTextByLabel.get(it.label)?.get(it.asOf ?? hoverReadout.time);
             return (
               <span key={i} className="whitespace-nowrap">
                 <span style={{ color: it.color }}>{it.label}</span>{" "}

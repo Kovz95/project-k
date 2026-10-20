@@ -251,6 +251,32 @@ try {
     await shot("b3-readout");
     const period = await text('[data-testid="readout-period"]');
     check("readout shows the period next to the value (4Q24 · ends 2024-12-31 · reported 2025-02-07)", /4Q24/.test(period ?? "") && /ends 2024-12-31/.test(period ?? "") && /reported 2025-02-07/.test(period ?? ""), period);
+    // Between prints: the staircase carries the last print forward, and so
+    // does the readout (value + the period label of the print it came from).
+    const later = await page.evaluate((pid, x0) => {
+      const m = window.__chartsPanes;
+      const chart = m.get(Number(pid)) ?? m.get(pid);
+      const ts = chart.timeScale();
+      for (let dx = 24; dx < 400; dx += 8) {
+        const t = ts.coordinateToTime(x0 + dx);
+        if (t && String(t) !== "2025-02-07") return { dx, time: String(t) };
+      }
+      return null;
+    }, yoy.pane, pos.x - (await page.evaluate((paneTestId) => document.querySelector(`[data-testid="${paneTestId}"]`).getBoundingClientRect().left, yoyPane)));
+    check("a bar after the last print exists on the axis", !!later, later);
+    if (later) {
+      await page.mouse.move(pos.x + later.dx, pos.y, { steps: 4 });
+      await sleep(700);
+      await shot("b3-readout-carried");
+      const readout = await text(`[data-testid="chart-pane-${yoy.pane}-readout"]`);
+      const period2 = await text('[data-testid="readout-period"]');
+      // (the mouse lands on an integer pixel, so the hovered bar may sit one
+      // bar off `later.time` — only require a non-print bar after the print)
+      const hoveredDate = (readout ?? "").split("\n")[0].trim();
+      check(`readout near ${later.time} (no print) still shows 484 carried from the last print`, /^2025-0[2-9]-\d\d$/.test(hoveredDate) && hoveredDate !== "2025-02-07" && /484/.test(readout ?? ""), readout);
+      check("…with the period label of that print (4Q24 · reported 2025-02-07)", /4Q24/.test(period2 ?? "") && /reported 2025-02-07/.test(period2 ?? ""), period2);
+      check("readout names the base metric after the transform was removed (series title follows the swap)", /Total revenue \(Q\)/.test(readout ?? "") && !/YoY|Δbps/.test(readout ?? ""), readout);
+    }
   }
 
   // ── B3. "Show fundamental transforms" lists the variants under each base ──
