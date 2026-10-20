@@ -1262,24 +1262,28 @@ export default function Sidebar({
                       Data for {tickerDisplayName(seriesTicker)} ends {tickerDataEnds}
                     </div>
                   )}
-                  {staleSeriesCount > 0 && (
-                    <button
-                      className="text-[10px] text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
-                      onClick={() => setShowStaleSeries((v) => !v)}
-                      data-testid="toggle-stale-series"
-                    >
-                      {showStaleSeries ? "Hide" : "Show"} {staleSeriesCount} stale series
-                    </button>
-                  )}
-                  {hasFundamentals && (
-                    <button
-                      className="text-[10px] text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
-                      onClick={() => setShowTransforms(!showTransforms)}
-                      title="List the QoQ / YoY / 2Y × % / Δpts / Δbps variants under every fundamental, here and in every other metric picker"
-                      data-testid="toggle-transforms"
-                    >
-                      {showTransforms ? "Hide" : "Show"} fundamental transforms
-                    </button>
+                  {(staleSeriesCount > 0 || hasFundamentals) && (
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                      {staleSeriesCount > 0 && (
+                        <button
+                          className="text-[10px] text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
+                          onClick={() => setShowStaleSeries((v) => !v)}
+                          data-testid="toggle-stale-series"
+                        >
+                          {showStaleSeries ? "Hide" : "Show"} {staleSeriesCount} stale series
+                        </button>
+                      )}
+                      {hasFundamentals && (
+                        <button
+                          className="text-[10px] text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
+                          onClick={() => setShowTransforms(!showTransforms)}
+                          title="List the QoQ / YoY / 2Y × % / Δpts / Δbps variants under every fundamental, here and in every other metric picker"
+                          data-testid="toggle-transforms"
+                        >
+                          {showTransforms ? "Hide" : "Show"} fundamental transforms
+                        </button>
+                      )}
+                    </div>
                   )}
                   <div className="space-y-1 max-h-[400px] overflow-y-auto">
                     {Object.entries(filteredMetrics).map(([cat, metrics]) => {
