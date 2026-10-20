@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Download } from "lucide-react";
 import { API_BASE } from "@/lib/queryClient";
 import { formatMetricValue } from "@/lib/dataService";
+import { hasFundamentals } from "@/lib/fundamentalPeriods";
 
 interface Period { label: string; end: string; reported: string | null; stamp: string | null }
 interface Table {
@@ -28,8 +29,10 @@ export default function FundamentalsTable({ ticker }: { ticker: string }) {
     let cancelled = false;
     setTable(null);
     if (!ticker || ticker.includes("/") || ticker.includes("BASKET:")) return;
-    fetch(`${API_BASE || ""}/api/fundamentals/${encodeURIComponent(ticker)}`)
-      .then(async (r) => (r.ok ? r.text() : ""))
+    // Only ask for a table the mode actually holds (no 404 round-trip per ticker).
+    hasFundamentals(ticker)
+      .then((has) => (has && !cancelled ? fetch(`${API_BASE || ""}/api/fundamentals/${encodeURIComponent(ticker)}`) : null))
+      .then(async (r) => (r && r.ok ? r.text() : ""))
       .then((text) => {
         if (cancelled || !text || /^\s*</.test(text)) return;
         const j = JSON.parse(text);

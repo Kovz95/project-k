@@ -10,12 +10,38 @@
  */
 import { API_BASE } from "@/lib/queryClient";
 import { getDates, getTickerSlim } from "@/lib/dataService";
+import { getMetricCatalogSync, loadMetricCatalog } from "@/lib/metricCatalog";
 import { companionSeriesName, type Cadence } from "@shared/fundamentalTransforms";
 
 type PeriodText = Map<string, string>; // time (YYYY-MM-DD) → label text
 const cache = new Map<string, Promise<Record<Cadence, PeriodText>>>();
 
+// Tickers with a period table in this mode (GET /api/fundamentals/status
+// → fiscalYearEnds keys), so pages never request a table that cannot exist
+// (an empty catalog means no table at all: no request).
+let tickersWithTables: Promise<Set<string>> | null = null;
+export function fundamentalTickers(): Promise<Set<string>> {
+  if (!tickersWithTables) {
+    tickersWithTables = (async () => {
+      const cat = getMetricCatalogSync() ?? (await loadMetricCatalog().catch(() => null));
+      if (!cat || !Object.keys(cat.metrics).length) return new Set<string>();
+      try {
+        const r = await fetch(`${API_BASE || ""}/api/fundamentals/status`);
+        const text = r.ok ? await r.text() : "";
+        const j = text && !/^\s*</.test(text) ? JSON.parse(text) : null;
+        return new Set<string>(Object.keys(j?.fiscalYearEnds ?? {}));
+      } catch { return new Set<string>(); }
+    })();
+    tickersWithTables.catch(() => { tickersWithTables = null; });
+  }
+  return tickersWithTables;
+}
+export async function hasFundamentals(ticker: string): Promise<boolean> {
+  return (await fundamentalTickers()).has(ticker.toUpperCase());
+}
+
 async function fetchTable(ticker: string): Promise<Record<Cadence, Map<string, { label: string; reported: string | null }>> | null> {
+  if (!(await hasFundamentals(ticker))) return null;
   try {
     const r = await fetch(`${API_BASE || ""}/api/fundamentals/${encodeURIComponent(ticker)}`);
     if (!r.ok) return null;
@@ -72,4 +98,5 @@ export function fundamentalPeriodTexts(ticker: string): Promise<Record<Cadence, 
 
 export function clearFundamentalPeriodCache(): void {
   cache.clear();
+  tickersWithTables = null;
 }
