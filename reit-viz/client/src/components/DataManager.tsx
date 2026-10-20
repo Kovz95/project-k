@@ -920,6 +920,12 @@ export default function DataManager() {
           <DialogTitle className="text-base">Data Management</DialogTitle>
         </DialogHeader>
 
+        {/* ═══ MARKET DATA (prices, estimates, multiples — per vendor mode) ═══ */}
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground" data-testid="dm-section-market">
+          <Database className="w-3 h-3" />
+          Market data
+        </div>
+
         {/* Current data status */}
         <div className="rounded-md border border-border bg-muted/30 p-3 space-y-1.5">
           <div className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
@@ -956,171 +962,6 @@ export default function DataManager() {
             </div>
           ) : (
             <div className="text-xs text-muted-foreground">Loading...</div>
-          )}
-        </div>
-
-        {/* Series health — stale tickers/series, re-checked after each upload */}
-        <SeriesHealthPanel refreshKey={uploadResult} />
-
-        {/* Ticker renames — carry a symbol change through every saved item */}
-        <TickerRenamesPanel refreshKey={uploadResult} />
-
-        {/* Data Sources audit panel */}
-        <div className="rounded-md border border-border">
-          <button
-            className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
-            onClick={() => {
-              const next = !sourcesOpen;
-              setSourcesOpen(next);
-              if (next && !sourcesData) fetchSources();
-            }}
-            data-testid="sources-toggle"
-          >
-            <div className="flex items-center gap-1.5">
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              Market-data workbooks (this mode) — which upload each ticker's prices and estimates came from
-            </div>
-            {sourcesOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-          </button>
-
-          {sourcesOpen && (
-            <div className="border-t border-border px-3 pb-3 pt-2 space-y-2">
-              {sourcesLoading ? (
-                <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
-                  <Loader2 className="w-3 h-3 animate-spin" />
-                  Loading sources...
-                </div>
-              ) : sourcesData ? (
-                <>
-                  {/* Workbook summary cards */}
-                  {sourcesData.workbooks.length === 0 ? (
-                    <div className="text-xs text-muted-foreground py-1">No source data available yet. Upload a workbook to start tracking.</div>
-                  ) : (
-                    <>
-                      {/* Stale-data summary banner */}
-                      {(() => {
-                        const staleTickers = Object.entries(sourcesData.sources).filter(([, info]) => isStale(info.uploadedAt));
-                        if (staleTickers.length === 0) return null;
-                        return (
-                          <div className="flex items-center gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-2 text-[11px] text-red-400">
-                            <Clock className="w-3.5 h-3.5 flex-shrink-0" />
-                            <span>
-                              <strong>{staleTickers.length}</strong> ticker{staleTickers.length !== 1 ? "s" : ""} uploaded more than {STALE_DAYS} days ago
-                            </span>
-                          </div>
-                        );
-                      })()}
-
-                      {sourcesData.workbooks.map(wb => {
-                        const isExpanded = expandedWorkbooks.has(wb.name);
-                        const wbStale = isStale(wb.uploadedAt);
-                        const filteredTickers = sourcesFilter
-                          ? wb.tickers.filter(t => t.toLowerCase().includes(sourcesFilter.toLowerCase()))
-                          : wb.tickers;
-                        return (
-                          <div key={wb.name} className={`rounded border ${wbStale ? "border-red-500/40 bg-red-500/5" : "border-border bg-muted/20"}`}>
-                            <div className="flex items-center gap-2 px-2.5 py-2">
-                              <button
-                                className="flex items-center gap-2 flex-1 min-w-0 text-left"
-                                onClick={() => toggleWorkbook(wb.name)}
-                              >
-                                {isExpanded ? <ChevronDown className="w-3 h-3 text-muted-foreground flex-shrink-0" /> : <ChevronRight className="w-3 h-3 text-muted-foreground flex-shrink-0" />}
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-xs font-medium truncate" title={wb.name}>{wb.name}</span>
-                                    {wbStale && (
-                                      <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 text-[9px] font-semibold uppercase tracking-wide flex-shrink-0">
-                                        <Clock className="w-2.5 h-2.5" />
-                                        {daysAgo(wb.uploadedAt)}d old
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className={`text-[10px] flex gap-3 mt-0.5 ${wbStale ? "text-red-400/70" : "text-muted-foreground"}`}>
-                                    <span>{wb.tickers.length} ticker{wb.tickers.length !== 1 ? "s" : ""}</span>
-                                    <span>{formatBytes(wb.totalSize)}</span>
-                                    <span>{formatDate(wb.uploadedAt)}</span>
-                                  </div>
-                                </div>
-                              </button>
-                              <button
-                                className="p-1 rounded hover:bg-red-500/15 text-muted-foreground hover:text-red-400 transition-colors flex-shrink-0"
-                                onClick={(e) => { e.stopPropagation(); setWipeWorkbookName(wipeWorkbookName === wb.name ? null : wb.name); }}
-                                title={`Remove ${wb.name}`}
-                                data-testid={`remove-workbook-${wb.name}`}
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-
-                            {/* Per-workbook wipe confirmation */}
-                            {wipeWorkbookName === wb.name && (
-                              <div className="border-t border-red-500/30 bg-red-500/10 px-2.5 py-2 space-y-2">
-                                <div className="text-[11px] text-red-400">
-                                  Remove <strong>{wb.tickers.length}</strong> ticker{wb.tickers.length !== 1 ? "s" : ""} from <strong>{wb.name}</strong>? This cannot be undone.
-                                </div>
-                                <div className="flex gap-2">
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    className="flex-1 h-6 text-[11px]"
-                                    onClick={() => setWipeWorkbookName(null)}
-                                    disabled={wipingWorkbook}
-                                  >
-                                    Cancel
-                                  </Button>
-                                  <Button
-                                    variant="destructive"
-                                    size="sm"
-                                    className="flex-1 h-6 text-[11px]"
-                                    onClick={() => handleWipeWorkbook(wb.name)}
-                                    disabled={wipingWorkbook}
-                                    data-testid={`confirm-remove-workbook-${wb.name}`}
-                                  >
-                                    {wipingWorkbook ? (
-                                      <><Loader2 className="w-3 h-3 mr-1 animate-spin" />Removing...</>
-                                    ) : (
-                                      <><Trash2 className="w-3 h-3 mr-1" />Remove</>
-                                    )}
-                                  </Button>
-                                </div>
-                              </div>
-                            )}
-
-                            {isExpanded && (
-                              <div className="border-t border-border px-2.5 py-2 space-y-1.5">
-                                {/* Search filter */}
-                                <div className="relative">
-                                  <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
-                                  <Input
-                                    placeholder="Filter tickers..."
-                                    className="h-6 text-[10px] pl-6"
-                                    value={sourcesFilter}
-                                    onChange={e => setSourcesFilter(e.target.value)}
-                                  />
-                                </div>
-
-                                {/* Ticker table */}
-                                <WorkbookTickerTable
-                                  workbookName={wb.name}
-                                  tickers={filteredTickers}
-                                  sources={sourcesData.sources}
-                                  tickerSort={tickerSort}
-                                  isStale={isStale}
-                                  daysAgo={daysAgo}
-                                  formatBytes={formatBytes}
-                                />
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </>
-                  )}
-                </>
-              ) : (
-                <div className="text-xs text-muted-foreground py-1">Failed to load sources.</div>
-              )}
-            </div>
           )}
         </div>
 
@@ -1166,9 +1007,6 @@ export default function DataManager() {
         </div>
 
         {uploadDataMode !== "factset" && <RatioSourcePanel />}
-
-        {/* Fundamentals workbook (categories / units / report dates) — separate from the market-data upload */}
-        <FundamentalsPanel onApplied={() => setUploadResult((r: any) => ({ ...(r ?? {}), fundamentalsAt: Date.now() }))} />
 
         {/* Market-data upload mode */}
 
@@ -1558,6 +1396,165 @@ export default function DataManager() {
           </div>
         )}
 
+        {/* Data Sources audit panel */}
+        <div className="rounded-md border border-border">
+          <button
+            className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+            onClick={() => {
+              const next = !sourcesOpen;
+              setSourcesOpen(next);
+              if (next && !sourcesData) fetchSources();
+            }}
+            data-testid="sources-toggle"
+          >
+            <div className="flex items-center gap-1.5">
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              Uploaded market-data workbooks (this mode) — which upload each ticker's prices and estimates came from
+            </div>
+            {sourcesOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+          </button>
+
+          {sourcesOpen && (
+            <div className="border-t border-border px-3 pb-3 pt-2 space-y-2">
+              {sourcesLoading ? (
+                <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Loading sources...
+                </div>
+              ) : sourcesData ? (
+                <>
+                  {/* Workbook summary cards */}
+                  {sourcesData.workbooks.length === 0 ? (
+                    <div className="text-xs text-muted-foreground py-1">No source data available yet. Upload a workbook to start tracking.</div>
+                  ) : (
+                    <>
+                      {/* Stale-data summary banner */}
+                      {(() => {
+                        const staleTickers = Object.entries(sourcesData.sources).filter(([, info]) => isStale(info.uploadedAt));
+                        if (staleTickers.length === 0) return null;
+                        return (
+                          <div className="flex items-center gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-2 text-[11px] text-red-400">
+                            <Clock className="w-3.5 h-3.5 flex-shrink-0" />
+                            <span>
+                              <strong>{staleTickers.length}</strong> ticker{staleTickers.length !== 1 ? "s" : ""} uploaded more than {STALE_DAYS} days ago
+                            </span>
+                          </div>
+                        );
+                      })()}
+
+                      {sourcesData.workbooks.map(wb => {
+                        const isExpanded = expandedWorkbooks.has(wb.name);
+                        const wbStale = isStale(wb.uploadedAt);
+                        const filteredTickers = sourcesFilter
+                          ? wb.tickers.filter(t => t.toLowerCase().includes(sourcesFilter.toLowerCase()))
+                          : wb.tickers;
+                        return (
+                          <div key={wb.name} className={`rounded border ${wbStale ? "border-red-500/40 bg-red-500/5" : "border-border bg-muted/20"}`}>
+                            <div className="flex items-center gap-2 px-2.5 py-2">
+                              <button
+                                className="flex items-center gap-2 flex-1 min-w-0 text-left"
+                                onClick={() => toggleWorkbook(wb.name)}
+                              >
+                                {isExpanded ? <ChevronDown className="w-3 h-3 text-muted-foreground flex-shrink-0" /> : <ChevronRight className="w-3 h-3 text-muted-foreground flex-shrink-0" />}
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-xs font-medium truncate" title={wb.name}>{wb.name}</span>
+                                    {wbStale && (
+                                      <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 text-[9px] font-semibold uppercase tracking-wide flex-shrink-0">
+                                        <Clock className="w-2.5 h-2.5" />
+                                        {daysAgo(wb.uploadedAt)}d old
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className={`text-[10px] flex gap-3 mt-0.5 ${wbStale ? "text-red-400/70" : "text-muted-foreground"}`}>
+                                    <span>{wb.tickers.length} ticker{wb.tickers.length !== 1 ? "s" : ""}</span>
+                                    <span>{formatBytes(wb.totalSize)}</span>
+                                    <span>{formatDate(wb.uploadedAt)}</span>
+                                  </div>
+                                </div>
+                              </button>
+                              <button
+                                className="p-1 rounded hover:bg-red-500/15 text-muted-foreground hover:text-red-400 transition-colors flex-shrink-0"
+                                onClick={(e) => { e.stopPropagation(); setWipeWorkbookName(wipeWorkbookName === wb.name ? null : wb.name); }}
+                                title={`Remove ${wb.name}`}
+                                data-testid={`remove-workbook-${wb.name}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+
+                            {/* Per-workbook wipe confirmation */}
+                            {wipeWorkbookName === wb.name && (
+                              <div className="border-t border-red-500/30 bg-red-500/10 px-2.5 py-2 space-y-2">
+                                <div className="text-[11px] text-red-400">
+                                  Remove <strong>{wb.tickers.length}</strong> ticker{wb.tickers.length !== 1 ? "s" : ""} from <strong>{wb.name}</strong>? This cannot be undone.
+                                </div>
+                                <div className="flex gap-2">
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="flex-1 h-6 text-[11px]"
+                                    onClick={() => setWipeWorkbookName(null)}
+                                    disabled={wipingWorkbook}
+                                  >
+                                    Cancel
+                                  </Button>
+                                  <Button
+                                    variant="destructive"
+                                    size="sm"
+                                    className="flex-1 h-6 text-[11px]"
+                                    onClick={() => handleWipeWorkbook(wb.name)}
+                                    disabled={wipingWorkbook}
+                                    data-testid={`confirm-remove-workbook-${wb.name}`}
+                                  >
+                                    {wipingWorkbook ? (
+                                      <><Loader2 className="w-3 h-3 mr-1 animate-spin" />Removing...</>
+                                    ) : (
+                                      <><Trash2 className="w-3 h-3 mr-1" />Remove</>
+                                    )}
+                                  </Button>
+                                </div>
+                              </div>
+                            )}
+
+                            {isExpanded && (
+                              <div className="border-t border-border px-2.5 py-2 space-y-1.5">
+                                {/* Search filter */}
+                                <div className="relative">
+                                  <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
+                                  <Input
+                                    placeholder="Filter tickers..."
+                                    className="h-6 text-[10px] pl-6"
+                                    value={sourcesFilter}
+                                    onChange={e => setSourcesFilter(e.target.value)}
+                                  />
+                                </div>
+
+                                {/* Ticker table */}
+                                <WorkbookTickerTable
+                                  workbookName={wb.name}
+                                  tickers={filteredTickers}
+                                  sources={sourcesData.sources}
+                                  tickerSort={tickerSort}
+                                  isStale={isStale}
+                                  daysAgo={daysAgo}
+                                  formatBytes={formatBytes}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
+                </>
+              ) : (
+                <div className="text-xs text-muted-foreground py-1">Failed to load sources.</div>
+              )}
+            </div>
+          )}
+        </div>
+
         {/* Wipe Data */}
         <div className="pt-1 border-t border-border">
           {!wipeConfirm ? (
@@ -1604,13 +1601,27 @@ export default function DataManager() {
           )}
         </div>
 
+        {/* ═══ TOOLS (series health, ticker renames) ═══ */}
+        <div className="pt-1 border-t border-border" />
+
+        {/* Series health — stale tickers/series, re-checked after each upload */}
+        <SeriesHealthPanel refreshKey={uploadResult} />
+
+        {/* Ticker renames — carry a symbol change through every saved item */}
+        <TickerRenamesPanel refreshKey={uploadResult} />
+
+        {/* ═══ FUNDAMENTALS (shared by both modes): upload box + uploaded-workbooks box ═══ */}
+        <div className="pt-1 border-t border-border" />
+        <FundamentalsPanel onApplied={() => setUploadResult((r: any) => ({ ...(r ?? {}), fundamentalsAt: Date.now() }))} />
+
         {/* Tips */}
         <div className="text-[11px] text-muted-foreground space-y-1 pt-1 border-t border-border">
           <div className="font-medium">Tips:</div>
           <ul className="list-disc pl-4 space-y-0.5">
             <li><strong>Merge</strong> adds new tickers from a second workbook alongside existing data.</li>
             <li><strong>Replace</strong> wipes everything and loads fresh from one workbook.</li>
-            <li>Workbooks should have <code className="bg-muted px-0.5 rounded">_mktdata</code> sheets per ticker and a <code className="bg-muted px-0.5 rounded">Tickerlist</code> sheet.</li>
+            <li>Market workbooks should have <code className="bg-muted px-0.5 rounded">_mktdata</code> sheets per ticker and a <code className="bg-muted px-0.5 rounded">Tickerlist</code> sheet.</li>
+            <li>Fundamentals workbooks (one sheet per company) upload in the background — several at once — and show up in both modes.</li>
             <li>After upload, data is immediately available across all tabs.</li>
             <li>Your saved workspaces are not affected — they reference tickers by name.</li>
           </ul>

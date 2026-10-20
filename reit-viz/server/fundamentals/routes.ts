@@ -3,6 +3,9 @@
  *
  *   POST   /api/data/fundamentals/preview   multipart workbook → parse into a temp dir, write nothing
  *   POST   /api/data/fundamentals/apply     { tempPath, mergeMode, fyeOverrides } → store + project into EVERY mode
+ *   POST   /api/data/fundamentals/job       { workbookNames, mergeMode, batchTotal } → background job id
+ *   POST   /api/data/fundamentals/job/:id/file   multipart workbook (one per call; the job starts when all arrived)
+ *   GET    /api/data/fundamentals/job/:id   status, per-workbook results, projection
  *   DELETE /api/data/fundamentals           wipe the store and strip both modes' projections
  *   GET    /api/metric-catalog              the (shared) metric catalog
  *   GET    /api/fundamentals/status         store summary + per-mode projection state
@@ -34,6 +37,36 @@ export interface FundamentalsRouteDeps {
 }
 
 const UPLOADS_DIR = path.resolve(path.join(process.cwd(), "uploads"));
+
+// ── Background upload jobs (see the /api/data/fundamentals/job routes) ──
+export interface FundJobFileResult {
+  workbookName: string;
+  status: "ok" | "empty" | "error";
+  tickers: string[];
+  metrics: number;
+  warnings: string[];
+  error?: string;
+  /** fiscal year end used per company (month + where it came from) */
+  fye?: Record<string, { month: number; source: string }>;
+}
+interface FundJob {
+  id: string;
+  status: "uploading" | "parsing" | "waiting" | "writing" | "complete" | "error";
+  mergeMode: "merge" | "replace";
+  workbooks: string[];
+  batchTotal: number;
+  filesReceived: number;
+  files: { workbookName: string; path: string; size: number }[];
+  current: number;
+  currentWorkbook: string | null;
+  results: FundJobFileResult[];
+  projectionByMode: Record<DataMode, ProjectionStats> | null;
+  error: string | null;
+  createdAt: number;
+}
+const fundJobs = new Map<string, FundJob>();
+/** true while a fundamentals job is parsing or writing (market uploads wait on the write lock anyway). */
+export const fundamentalsJobBusy = (): boolean => [...fundJobs.values()].some((j) => j.status === "parsing" || j.status === "waiting" || j.status === "writing");
 
 function marketTickers(mode: DataMode): Set<string> {
   const out = new Set<string>();
@@ -210,6 +243,129 @@ export function registerFundamentalsRoutes(app: Express, deps: FundamentalsRoute
       res.status(500).json({ error: msg });
     }
   });
+
+  // ── Background upload job: N workbooks → parse + apply each, project once ──
+  // The browser creates the job, posts one file at a time, then polls. The
+  // work runs here, so closing Data Management (or navigating) does not stop
+  // it; the UploadProvider keeps polling and the nav bar shows progress.
+  app.post("/api/data/fundamentals/job", express.json(), (req, res) => {
+    cleanOldFundJobs();
+    const { workbookNames, mergeMode, batchTotal } = req.body ?? {};
+    if (!Array.isArray(workbookNames) || workbookNames.length === 0) return res.status(400).json({ error: "workbookNames required" });
+    if (!["merge", "replace"].includes(mergeMode)) return res.status(400).json({ error: "mergeMode must be merge or replace" });
+    const id = `fund-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const job: FundJob = {
+      id, status: "uploading", mergeMode, workbooks: workbookNames.map(String),
+      batchTotal: Number(batchTotal) || workbookNames.length, filesReceived: 0, files: [],
+      current: 0, currentWorkbook: null, results: [], projectionByMode: null, error: null, createdAt: Date.now(),
+    };
+    fundJobs.set(id, job);
+    console.log(`[fundamentals job ${id}] created for ${job.batchTotal} workbook(s), mode=${mergeMode}`);
+    res.json({ ok: true, jobId: id });
+  });
+
+  app.post("/api/data/fundamentals/job/:id/file", deps.uploadSingle("workbook"), (req: any, res) => {
+    const job = fundJobs.get(req.params.id);
+    if (!job) {
+      if (req.file) { try { fs.unlinkSync(req.file.path); } catch { /* ignore */ } }
+      return res.status(404).json({ error: "Fundamentals upload job not found (the server may have restarted) — start the upload again." });
+    }
+    if (!req.file) return res.status(400).json({ error: "No file uploaded" });
+    if (!req.file.size) { try { fs.unlinkSync(req.file.path); } catch { /* ignore */ } return res.status(400).json({ error: `${req.file.originalname} is empty` }); }
+    job.files.push({ workbookName: req.file.originalname, path: req.file.path, size: req.file.size });
+    job.filesReceived++;
+    console.log(`[fundamentals job ${job.id}] received ${job.filesReceived}/${job.batchTotal}: ${req.file.originalname} (${(req.file.size / 1024 / 1024).toFixed(1)} MB)`);
+    const allReceived = job.filesReceived >= job.batchTotal;
+    res.json({ ok: true, filesReceived: job.filesReceived, batchTotal: job.batchTotal, allReceived });
+    if (allReceived) runFundJob(job).catch((e) => { job.status = "error"; job.error = e?.message ?? String(e); });
+  });
+
+  app.get("/api/data/fundamentals/job/:id", (req, res) => {
+    const job = fundJobs.get(req.params.id);
+    if (!job) return res.status(404).json({ error: "Job not found" });
+    res.json(fundJobView(job));
+  });
+
+  async function runFundJob(job: FundJob): Promise<void> {
+    job.status = "parsing";
+    let firstApply = true;
+    for (let i = 0; i < job.files.length; i++) {
+      const f = job.files[i];
+      job.current = i + 1;
+      job.currentWorkbook = f.workbookName;
+      job.status = "parsing";
+      const tempDir = path.join(UPLOADS_DIR, `fund-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+      fs.mkdirSync(tempDir, { recursive: true });
+      try {
+        const parsed = await runFundamentalsParser(f.path, tempDir, getActiveMode(), path.join(modeDataDir(), "events.json"));
+        if (!parsed.tickers.length) {
+          job.results.push({ workbookName: f.workbookName, status: "empty", tickers: [], metrics: 0, warnings: parsed.warnings ?? [],
+            error: `No company sheets found${parsed.skippedSheets?.length ? ` (${parsed.skippedSheets.length} sheet(s) skipped: ${parsed.skippedSheets.slice(0, 3).map((s) => `${s.sheet} — ${s.reason}`).join("; ")})` : ""}.` });
+          continue;
+        }
+        // A market-data upload owns the data folders while it runs — wait for it.
+        const t0 = Date.now();
+        while (deps.uploadBusy()) {
+          job.status = "waiting";
+          if (Date.now() - t0 > 20 * 60 * 1000) throw new Error("a market-data upload kept the data busy for 20 minutes");
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+        job.status = "writing";
+        const release = await beginDataWrite(`fundamentals job ${job.id} apply ${f.workbookName}`);
+        let applied;
+        try {
+          applied = applyParsedFundamentals(sharedDataDir(), tempDir, {
+            mergeMode: firstApply ? job.mergeMode : "merge", workbook: f.workbookName, fileSize: f.size,
+          });
+        } finally { release(); }
+        firstApply = false;
+        const fye: Record<string, { month: number; source: string }> = {};
+        for (const t of parsed.tickers) fye[t.ticker] = { month: t.fiscalYearEndMonth, source: t.fyeSource };
+        job.results.push({ workbookName: f.workbookName, status: "ok", tickers: applied.tickers, metrics: parsed.tickers.reduce((s, t) => s + t.metrics, 0), warnings: parsed.warnings ?? [], fye });
+        console.log(`[fundamentals job ${job.id}] applied ${f.workbookName}: ${applied.tickers.join(", ")}`);
+      } catch (e: any) {
+        const msg = e?.message ?? String(e);
+        console.warn(`[fundamentals job ${job.id}] ${f.workbookName} failed: ${msg}`);
+        job.results.push({ workbookName: f.workbookName, status: "error", tickers: [], metrics: 0, warnings: [], error: msg });
+      } finally {
+        try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
+        try { fs.unlinkSync(f.path); } catch { /* ignore */ }
+      }
+    }
+    const okCount = job.results.filter((r) => r.status === "ok").length;
+    if (okCount) {
+      job.status = "writing";
+      job.currentWorkbook = null;
+      job.projectionByMode = await withDataWrite(`fundamentals job ${job.id} project`, async () => {
+        const p = await projectAllModes();
+        deps.invalidate();
+        return p;
+      });
+    }
+    if (!okCount) {
+      job.status = "error";
+      job.error = job.results.map((r) => `${r.workbookName}: ${r.error ?? "failed"}`).join("\n");
+    } else {
+      job.status = "complete";
+    }
+    job.current = job.files.length;
+    console.log(`[fundamentals job ${job.id}] ${job.status}: ${okCount}/${job.files.length} workbook(s) applied`);
+  }
+
+  function fundJobView(job: FundJob) {
+    const tickers = Array.from(new Set(job.results.flatMap((r) => r.tickers))).sort();
+    return {
+      id: job.id, status: job.status, mergeMode: job.mergeMode, workbooks: job.workbooks,
+      batchTotal: job.batchTotal, filesReceived: job.filesReceived, current: job.current, currentWorkbook: job.currentWorkbook,
+      results: job.results, tickers, metrics: job.status === "complete" ? fundamentalsStatus(sharedDataDir()).metrics : null,
+      projectionByMode: job.projectionByMode, error: job.error,
+    };
+  }
+
+  function cleanOldFundJobs() {
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    for (const [id, j] of fundJobs) if (j.createdAt < cutoff && (j.status === "complete" || j.status === "error")) fundJobs.delete(id);
+  }
 
   app.delete("/api/data/fundamentals", async (_req, res) => {
     if (deps.uploadBusy()) return res.status(409).json({ error: "A market-data upload is running; try again when it finishes." });

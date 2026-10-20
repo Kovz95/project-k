@@ -377,6 +377,52 @@ try {
   check("plain market workbook: store untouched, still projected", (await getJ("/api/fundamentals/status")).json.tickers === 2 && "AAA · Total revenue (Q)" in tickerFile("factset", "AAA"));
   await del("/api/data/fundamentals");
 
+  // ── Background job: several workbooks in one upload, applied in order, projected once ──
+  {
+    await del("/api/data/fundamentals");
+    check("job: bad mergeMode refused", (await post("/api/data/fundamentals/job", { workbookNames: ["x.xlsx"], mergeMode: "x" })).status === 400);
+    check("job: unknown id → 404", (await getJ("/api/data/fundamentals/job/nope")).status === 404);
+    const uploadsBefore = new Set(fs.readdirSync(path.join(SCRATCH, "uploads")));
+    const cj = await post("/api/data/fundamentals/job", { workbookNames: ["fundamentals.xlsx", "fundamentals-v2.xlsx", "factset.xlsx"], mergeMode: "replace", batchTotal: 3 });
+    check("job created", cj.status === 200 && cj.json?.ok === true && typeof cj.json.jobId === "string", cj.json);
+    const jid = cj.json.jobId;
+    const sendFile = async (file) => {
+      const fd = new FormData(); fd.append("workbook", new Blob([fs.readFileSync(file)]), path.basename(file));
+      const r = await fetch(`${B}/api/data/fundamentals/job/${jid}/file`, { method: "POST", body: fd });
+      return { status: r.status, json: await r.json().catch(() => null) };
+    };
+    const f1 = await sendFile(WB_FUND);
+    check("first file accepted, job waits for the rest", f1.status === 200 && f1.json?.filesReceived === 1 && f1.json.allReceived === false, f1.json);
+    check("status while files arrive: uploading", (await getJ(`/api/data/fundamentals/job/${jid}`)).json?.status === "uploading");
+    await sendFile(WB_FUND2);
+    const f3 = await sendFile(WB_FS);
+    check("last file → all received, job starts", f3.json?.allReceived === true, f3.json);
+    let jb = null;
+    for (let i = 0; i < 600; i++) { jb = (await getJ(`/api/data/fundamentals/job/${jid}`)).json; if (jb.status === "complete" || jb.status === "error") break; await sleep(500); }
+    check("job completes", jb?.status === "complete", jb?.error ?? jb?.status);
+    check("per-workbook results: two applied, the market workbook skipped as empty", jb.results?.length === 3 && jb.results[0].status === "ok" && jb.results[1].status === "ok" && jb.results[2].status === "empty" && /No company sheets/.test(jb.results[2].error ?? ""), jb.results?.map((r) => [r.workbookName, r.status, r.error]));
+    check("job reports the union of names and the catalog size", jb.tickers?.length === 2 && jb.metrics === 56 && jb.current === 3, { tickers: jb.tickers, metrics: jb.metrics, current: jb.current });
+    check("FYE used per company recorded (BBB = Jun from the cell)", jb.results[0].fye?.BBB?.month === 6 && jb.results[0].fye?.AAA?.month === 12, jb.results[0].fye);
+    check("projection stats for both modes on the job", jb.projectionByMode?.factset?.tickersProjected === 2 && jb.projectionByMode?.bloomberg != null, jb.projectionByMode);
+    const stJ = (await getJ("/api/fundamentals/status")).json;
+    check("store: 2 names / 56 series, both modes projected", stJ.tickers === 2 && stJ.metrics === 56 && stJ.modes?.factset?.projectedTickers === 2, stJ.modes);
+    check("first workbook replaced, second merged (upload log: replace then merge)", stJ.uploads?.length === 2 && stJ.uploads.some((u) => u.workbook === "fundamentals.xlsx" && u.mergeMode === "replace") && stJ.uploads.some((u) => u.workbook === "fundamentals-v2.xlsx" && u.mergeMode === "merge"), stJ.uploads);
+    const revJ = (await series("AAA", "AAA · Total revenue (Q)")).json;
+    check("second workbook's change landed (1Q24 = 999), rest intact (2Q24 = 460)", at(revJ, "2024-05-08") === 999 && at(revJ, "2024-08-07") === 460 && revJ.length === 8, revJ);
+    const uploadsNew = fs.readdirSync(path.join(SCRATCH, "uploads")).filter((n) => !uploadsBefore.has(n));
+    check("job left no temp dirs or upload files behind", uploadsNew.length === 0, uploadsNew);
+    // A job whose every workbook is unusable ends in error, writes nothing.
+    await del("/api/data/fundamentals");
+    const cj2 = await post("/api/data/fundamentals/job", { workbookNames: ["factset.xlsx"], mergeMode: "merge", batchTotal: 1 });
+    const jid2 = cj2.json.jobId;
+    const fdX = new FormData(); fdX.append("workbook", new Blob([fs.readFileSync(WB_FS)]), "factset.xlsx");
+    await fetch(`${B}/api/data/fundamentals/job/${jid2}/file`, { method: "POST", body: fdX });
+    let jb2 = null;
+    for (let i = 0; i < 600; i++) { jb2 = (await getJ(`/api/data/fundamentals/job/${jid2}`)).json; if (jb2.status === "complete" || jb2.status === "error") break; await sleep(500); }
+    check("job with only a market workbook ends in error naming the file", jb2?.status === "error" && /factset\.xlsx/.test(jb2.error ?? ""), jb2?.error);
+    check("…and stored nothing", (await getJ("/api/fundamentals/status")).json.tickers === 0);
+  }
+
   // restart persistence (+ the per-mode → shared migration on boot)
   const pv6 = await preview(WB_FUND, "factset");
   await apply(pv6.json, "replace", "factset");

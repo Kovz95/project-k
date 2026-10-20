@@ -52,9 +52,17 @@ function unlink(name) {
 link("node_modules"); link("scripts");
 const PYENV = { ...process.env, PYTHONIOENCODING: "utf-8" };
 const py = (s, ...a) => execFileSync("python3", [path.join(REPO, "scripts", "test-fixtures", s), ...a], { stdio: "inherit", env: PYENV });
-const WB_FS = path.join(FIX, "factset.xlsx"), WB_FUND = path.join(FIX, "fundamentals.xlsx");
+const WB_FS = path.join(FIX, "factset.xlsx"), WB_FUND = path.join(FIX, "fundamentals.xlsx"), WB_FUND2 = path.join(FIX, "fundamentals-v2.xlsx");
 py("make-factset-workbook.py", WB_FS, "2023-01-02", "800");
 py("make-fundamentals-workbook.py", WB_FUND);
+// v2: AAA Total revenue 1Q24 → 999 (a second workbook for the multi-file upload)
+execFileSync("python3", ["-c", `
+import openpyxl, sys
+wb = openpyxl.load_workbook(sys.argv[1]); ws = wb["AAA-US"]
+hdr = {ws.cell(1, c).value: c for c in range(4, ws.max_column + 1)}
+for r in range(5, ws.max_row + 1):
+    if ws.cell(r, 1).value == "Total revenue": ws.cell(r, hdr["1Q24"], 999.0)
+wb.save(sys.argv[2])`, WB_FUND, WB_FUND2], { stdio: "inherit", env: PYENV });
 execFileSync("python3", [path.join(REPO, "scripts", "parse-workbook.py"), WB_FS, DATA], { env: { ...PYENV, DATA_SOURCE: "factset" }, stdio: ["ignore", "ignore", "inherit"] });
 fs.writeFileSync(path.join(DATA, "baskets.json"), "[]");
 
@@ -118,6 +126,15 @@ try {
   await page.click('[data-testid="data-manager-btn"]');
   await waitFor('[data-testid="fundamentals-panel"]');
   check("fundamentals card shows 'no fundamentals yet'", (await text('[data-testid="fund-status-line"]'))?.includes("no fundamentals yet"), await text('[data-testid="fund-status-line"]'));
+  check("Data Management order: market section, its upload controls, then the uploaded-workbooks audit, then fundamentals at the bottom", await page.evaluate(() => {
+    const y = (sel) => document.querySelector(sel)?.getBoundingClientRect().top ?? -1;
+    return y('[data-testid="dm-section-market"]') < y('[data-testid="upload-mode-update"]') && y('[data-testid="upload-mode-update"]') < y('[data-testid="sources-toggle"]')
+      && y('[data-testid="sources-toggle"]') < y('[data-testid="fundamentals-panel"]') && y('[data-testid="fundamentals-panel"]') < y('[data-testid="fund-workbooks"]');
+  }));
+  check("uploaded-fundamentals box says nothing uploaded yet", await exists('[data-testid="fund-workbooks-empty"]'));
+  // Review-first keeps the preview → apply path for one workbook.
+  await page.click('[data-testid="fund-review-first"]');
+  check("upload button reads 'Preview workbook' in review mode", /Preview workbook/.test((await text('[data-testid="fund-upload-btn"]')) ?? ""));
   const input = await page.$('[data-testid="fund-file-input"]');
   await input.uploadFile(WB_FUND);
   await waitFor('[data-testid="fund-preview"]');
@@ -140,11 +157,48 @@ try {
   check("still in factset (no reload needed)", (await getJ("/api/data-mode")).active === "factset");
   check("server catalog has 56 series", Object.keys((await getJ("/api/metric-catalog")).metrics).length === 56);
   check("show-transforms setting checkbox present and off", (await page.$eval('[data-testid="fund-show-transforms"]', (e) => e.checked)) === false);
-  await page.click('[data-testid="fund-workbooks-toggle"]');
-  await sleep(400);
   const wbText = await text('[data-testid="fund-workbooks"]');
-  check("uploaded-workbooks list: both companies from fundamentals.xlsx with periods and FYE", /AAA/.test(wbText) && /BBB/.test(wbText) && (wbText.match(/fundamentals\.xlsx/g) || []).length >= 2 && /1Q23 → FY24/.test(wbText) && /Jun \(report dates\)/.test(wbText), wbText?.slice(0, 300));
+  check("uploaded-workbooks box: both companies from fundamentals.xlsx with periods and FYE", /AAA/.test(wbText) && /BBB/.test(wbText) && (wbText.match(/fundamentals\.xlsx/g) || []).length >= 2 && /1Q23 → FY24/.test(wbText) && /Jun \(report dates\)/.test(wbText), wbText?.slice(0, 300));
+  check("dropdown lists the workbook with its company count", (await page.$$eval('[data-testid="fund-workbook-select"] option', (els) => els.map((e) => e.textContent))).some((t) => /fundamentals\.xlsx — 2 companies/.test(t)), await page.$$eval('[data-testid="fund-workbook-select"] option', (els) => els.map((e) => e.textContent)));
   await shot("a2-applied");
+
+  // ── A2. Background multi-workbook upload keeps running with the dialog closed ──
+  console.log("A2 background upload");
+  await page.click('[data-testid="fund-review-first"]'); // back to direct upload
+  check("upload button reads 'Upload workbook(s)'", /Upload workbook\(s\)/.test((await text('[data-testid="fund-upload-btn"]')) ?? ""));
+  await page.click('[data-testid="fund-merge-replace"]');
+  const input2 = await page.$('[data-testid="fund-file-input"]');
+  await input2.uploadFile(WB_FUND, WB_FUND2, WB_FS);
+  await sleep(400);
+  await waitFor('[data-testid="fund-upload-status"]');
+  // close Data Management while it runs (the dialog's own × button)
+  await page.$eval('[role="dialog"] button span.sr-only', (s) => s.parentElement.click());
+  for (let i = 0; i < 20 && (await exists('[data-testid="fundamentals-panel"]')); i++) await sleep(250);
+  check("dialog closed while the upload runs", !(await exists('[data-testid="fundamentals-panel"]')));
+  let chipStatus = null;
+  for (let i = 0; i < 240; i++) { chipStatus = await page.$eval('[data-testid="fund-upload-status"]', (e) => e.getAttribute("data-status")).catch(() => null); if (chipStatus === "complete" || chipStatus === "error") break; await sleep(500); }
+  check("nav chip: fundamentals job completed with the dialog closed", chipStatus === "complete", chipStatus);
+  const chipText = await text('[data-testid="fund-upload-status"]');
+  check("chip reads '2 names from 2/3 workbooks' (the market workbook skipped)", /2 names from 2\/3 workbooks/.test(chipText ?? ""), chipText);
+  await page.click('[data-testid="data-manager-btn"]');
+  await waitFor('[data-testid="fundamentals-panel"]');
+  await sleep(1000);
+  check("status line: 2 names · 56 series", /2 names · 56 series/.test((await text('[data-testid="fund-status-line"]')) ?? ""), await text('[data-testid="fund-status-line"]'));
+  check("job box lists each workbook's outcome, the market file as skipped", (await page.$$('[data-testid^="fund-job-file-"]')).length === 3 && (await page.$eval('[data-testid="fund-job-file-2"]', (e) => e.getAttribute("data-file-status"))) === "empty" && /FYE AAA Dec, BBB Jun/.test((await text('[data-testid="fund-job-file-0"]')) ?? ""), await text('[data-testid="fund-job-files"]'));
+  const opts = await page.$$eval('[data-testid="fund-workbook-select"] option', (els) => els.map((e) => e.value));
+  check("uploaded-workbooks dropdown lists both fundamentals workbooks, not the market one", opts.includes("fundamentals.xlsx") && opts.includes("fundamentals-v2.xlsx") && !opts.includes("factset.xlsx"), opts);
+  await page.select('[data-testid="fund-workbook-select"]', "fundamentals-v2.xlsx");
+  await sleep(300);
+  const rowsV2 = await page.$$eval('[data-testid^="fund-company-"]', (els) => els.map((e) => e.getAttribute("data-testid").slice("fund-company-".length)));
+  check("picking v2 shows the companies that now come from it (both — it merged over the first)", rowsV2.length === 2, rowsV2);
+  await page.select('[data-testid="fund-workbook-select"]', "fundamentals.xlsx");
+  await sleep(300);
+  check("picking the first workbook: no company still comes from it", (await page.$$('[data-testid^="fund-company-"]')).length === 0 && /No company currently comes from this workbook/.test((await text('[data-testid="fund-workbooks"]')) ?? ""));
+  await page.select('[data-testid="fund-workbook-select"]', "");
+  await page.click('[data-testid="fund-job-dismiss"]');
+  await sleep(200);
+  check("dismissing clears the job box and the chip", !(await exists('[data-testid="fund-job-status"]')) && !(await exists('[data-testid="fund-upload-status"]')));
+  await shot("a3-background-upload");
 
   // ── B. Charts: Pick Series categories + step rendering ────────────────
   console.log("B Charts picker");

@@ -69,6 +69,37 @@ async function readJsonSafe(resp: Response): Promise<any> {
 
 export interface FundamentalsIngested { tickers: string[]; metrics: number; warnings: string[] }
 
+/** One workbook's outcome inside a background fundamentals upload. */
+export interface FundamentalsFileResult {
+  workbookName: string;
+  status: "ok" | "empty" | "error";
+  tickers: string[];
+  metrics: number;
+  warnings: string[];
+  error?: string;
+  fye?: Record<string, { month: number; source: string }>;
+}
+/** A background fundamentals upload (server/fundamentals/routes.ts job routes):
+ *  the browser posts the files, the server parses + applies them one by one
+ *  and projects both modes once — closing Data Management does not stop it. */
+export interface FundamentalsJob {
+  jobId: string;
+  status: "uploading" | "parsing" | "waiting" | "writing" | "complete" | "error";
+  mergeMode: "merge" | "replace";
+  workbooks: string[];
+  batchTotal: number;
+  /** 1-based index of the workbook being sent / parsed */
+  current: number;
+  currentWorkbook: string | null;
+  results: FundamentalsFileResult[];
+  /** every company applied (union) */
+  tickers: string[];
+  /** catalog size after the job */
+  metrics: number | null;
+  error: string | null;
+  startedAt: number;
+}
+
 export interface MergePreviewResult {
   newTickers: string[];
   conflicts: string[];
@@ -102,6 +133,12 @@ interface UploadContextType {
   mergePreviewResult: MergePreviewResult | null;
   /** Clear the merge preview result (after user applies or cancels) */
   clearMergePreview: () => void;
+  /** The running / last background fundamentals upload, if any */
+  fundamentalsJob: FundamentalsJob | null;
+  /** Upload one or more fundamentals workbooks in the background (parse + apply each, project once). */
+  startFundamentalsUpload: (files: File[], mergeMode: "merge" | "replace") => Promise<void>;
+  /** Dismiss the finished fundamentals job notification */
+  dismissFundamentalsJob: () => void;
 }
 
 const UploadContext = createContext<UploadContextType>({
@@ -115,6 +152,9 @@ const UploadContext = createContext<UploadContextType>({
   dismissJob: () => {},
   mergePreviewResult: null,
   clearMergePreview: () => {},
+  fundamentalsJob: null,
+  startFundamentalsUpload: async () => {},
+  dismissFundamentalsJob: () => {},
 });
 
 export function useUpload() {
@@ -408,10 +448,108 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     setMergePreviewResult(null);
   }, []);
 
+  // ── Background fundamentals upload (separate job + poll from the market one) ──
+  const [fundamentalsJob, setFundamentalsJob] = useState<FundamentalsJob | null>(null);
+  const fundPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  useEffect(() => () => { if (fundPollRef.current) clearInterval(fundPollRef.current); }, []);
+
+  const pollFundamentalsJob = useCallback((jobId: string) => {
+    if (fundPollRef.current) clearInterval(fundPollRef.current);
+    let notFound = 0;
+    const baseUrl = API_BASE || "";
+    fundPollRef.current = setInterval(async () => {
+      try {
+        const resp = await fetch(`${baseUrl}/api/data/fundamentals/job/${jobId}`);
+        if (!resp.ok) {
+          if (resp.status === 404 && ++notFound >= 10) {
+            if (fundPollRef.current) clearInterval(fundPollRef.current);
+            fundPollRef.current = null;
+            setFundamentalsJob((prev) => prev && prev.jobId === jobId
+              ? { ...prev, status: "error", error: "Server restarted and lost the fundamentals upload. Please upload again." } : prev);
+          }
+          return;
+        }
+        notFound = 0;
+        const data = await resp.json();
+        setFundamentalsJob((prev) => prev && prev.jobId === jobId
+          ? { ...prev, status: data.status, current: data.current ?? prev.current, currentWorkbook: data.currentWorkbook ?? null,
+              results: data.results ?? prev.results, tickers: data.tickers ?? prev.tickers, metrics: data.metrics ?? prev.metrics, error: data.error ?? null }
+          : prev);
+        if (data.status === "complete" || data.status === "error") {
+          if (fundPollRef.current) clearInterval(fundPollRef.current);
+          fundPollRef.current = null;
+          if (data.status === "complete") {
+            clearAllCaches();
+            queryClient.invalidateQueries();
+            const ok = (data.results ?? []).filter((r: FundamentalsFileResult) => r.status === "ok");
+            const bad = (data.results ?? []).filter((r: FundamentalsFileResult) => r.status !== "ok");
+            toast({
+              title: `Fundamentals applied: ${(data.tickers ?? []).length} names from ${ok.length} workbook${ok.length === 1 ? "" : "s"}`,
+              description: `${data.metrics ?? "?"} series in the catalog, projected into both modes.` + (bad.length ? ` ${bad.length} workbook${bad.length === 1 ? "" : "s"} skipped — see Data Management.` : ""),
+              duration: 12000,
+            });
+          } else {
+            toast({ title: "Fundamentals upload failed", description: String(data.error ?? "").split("\n")[0], variant: "destructive", duration: 20000 });
+          }
+        }
+      } catch { /* network blip — keep polling */ }
+    }, 1000);
+  }, []);
+
+  const startFundamentalsUpload = useCallback(async (files: File[], mergeMode: "merge" | "replace") => {
+    if (!files.length) return;
+    const names = files.map((f) => f.name);
+    setFundamentalsJob({
+      jobId: "", status: "uploading", mergeMode, workbooks: names, batchTotal: files.length, current: 0, currentWorkbook: names[0] ?? null,
+      results: [], tickers: [], metrics: null, error: null, startedAt: Date.now(),
+    });
+    const baseUrl = API_BASE || "";
+    try {
+      const createResp = await fetch(`${baseUrl}/api/data/fundamentals/job`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workbookNames: names, mergeMode, batchTotal: files.length }),
+      });
+      const created = await readJsonSafe(createResp);
+      if (!createResp.ok || !created?.ok) {
+        setFundamentalsJob((prev) => prev ? { ...prev, status: "error", error: `Couldn't start the upload: ${httpUploadError(createResp.status, created)}` } : null);
+        return;
+      }
+      const jobId: string = created.jobId;
+      setFundamentalsJob((prev) => prev ? { ...prev, jobId } : null);
+      for (let i = 0; i < files.length; i++) {
+        setFundamentalsJob((prev) => prev ? { ...prev, current: i + 1, currentWorkbook: files[i].name } : null);
+        const fd = new FormData();
+        fd.append("workbook", files[i], files[i].name);
+        let resp: Response;
+        try {
+          resp = await fetch(`${baseUrl}/api/data/fundamentals/job/${jobId}/file`, { method: "POST", body: fd });
+        } catch (e: any) {
+          setFundamentalsJob((prev) => prev ? { ...prev, status: "error", error: networkUploadError(e, files[i].name) } : null);
+          return;
+        }
+        const body = await readJsonSafe(resp);
+        if (!resp.ok || !body?.ok) {
+          setFundamentalsJob((prev) => prev ? { ...prev, status: "error", error: httpUploadError(resp.status, body, files[i].name) } : null);
+          return;
+        }
+      }
+      setFundamentalsJob((prev) => prev ? { ...prev, status: "parsing", current: 1, currentWorkbook: names[0] ?? null } : null);
+      pollFundamentalsJob(jobId);
+    } catch (e: any) {
+      setFundamentalsJob((prev) => prev ? { ...prev, status: "error", error: networkUploadError(e) } : null);
+    }
+  }, [pollFundamentalsJob]);
+
+  const dismissFundamentalsJob = useCallback(() => {
+    if (fundPollRef.current) { clearInterval(fundPollRef.current); fundPollRef.current = null; }
+    setFundamentalsJob(null);
+  }, []);
+
   return (
     <UploadContext.Provider value={{
       activeJob, startBackgroundUpload, startBatchUpload, dismissJob, mergePreviewResult, clearMergePreview,
       ratioSource, setRatioSource, uploadDataMode, setUploadDataMode,
+      fundamentalsJob, startFundamentalsUpload, dismissFundamentalsJob,
     }}>
       {children}
     </UploadContext.Provider>

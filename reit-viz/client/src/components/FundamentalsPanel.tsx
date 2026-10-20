@@ -1,20 +1,23 @@
 /**
- * Data Manager: upload a fundamentals workbook (docs/fundamentals-parser-plan.md).
+ * Data Manager › Fundamentals (docs/fundamentals-parser-plan.md): two boxes.
  *
- * Preview first (the server parses into a temp dir and writes nothing): the
- * company sheets it found with their fiscal year ends (overridable), the
- * category › sub-category › metric tree with units and sources, warnings,
- * skipped sheets. Apply stores the tables in the SHARED store and projects
- * them onto both modes' daily axes — a fundamentals workbook is
- * vendor-neutral, so the upload mode does not matter. Server:
- * server/fundamentals/routes.ts.
+ *  1. Upload — pick one or MORE fundamentals workbooks; they go to a background
+ *     job (lib/uploadContext startFundamentalsUpload → server/fundamentals/routes.ts
+ *     job routes) that parses + applies each and projects both modes once, so
+ *     closing Data Management or navigating does not stop it. "Review first"
+ *     keeps the old single-file preview (fiscal year ends, warnings) → apply path.
+ *  2. Uploaded workbooks — a dropdown of every workbook in use; pick one to see
+ *     the companies that came from it and its upload history.
+ *
+ * The store is SHARED by Bloomberg and FactSet (a fundamentals workbook is
+ * vendor-neutral): one apply projects onto both modes' daily axes.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, FileSpreadsheet, Loader2, Trash2, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, FileSpreadsheet, Loader2, Trash2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { API_BASE, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { useUpload } from "@/lib/uploadContext";
+import { useUpload, type FundamentalsJob } from "@/lib/uploadContext";
 import { clearAllCaches } from "@/lib/dataService";
 import { DATA_MODES, DATA_MODE_LABEL, type DataMode } from "@/lib/dataMode";
 import { useShowTransforms, setShowTransforms, type MetricCatalog } from "@/lib/metricCatalog";
@@ -45,27 +48,59 @@ interface Status extends ModeProjection {
 
 const fmtWhen = (iso: string) => (iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
 const fmtBytes = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const REVIEW_FIRST_KEY = "reit-viz:fundamentals:review-first";
 
-/** What has been uploaded: the upload log and, per company, where it came from. */
-function UploadedWorkbooks({ status }: { status: Status }) {
-  const [open, setOpen] = useState(false);
-  const uploads = status.uploads ?? [];
-  const companies = Object.entries(status.companies ?? {}).sort((a, b) => a[0].localeCompare(b[0]));
-  if (!uploads.length && !companies.length) return null;
+/** Box 2: every workbook in use, as a dropdown; the companies from the picked one + its upload history. */
+function UploadedWorkbooks({ status }: { status: Status | null }) {
+  const uploads = status?.uploads ?? [];
+  const companies = useMemo(() => Object.entries(status?.companies ?? {}).sort((a, b) => a[0].localeCompare(b[0])), [status]);
+  // Workbooks in use (a company's current source) first, then history-only ones.
+  const workbooks = useMemo(() => {
+    const inUse = new Map<string, number>();
+    for (const [, c] of companies) inUse.set(c.workbook, (inUse.get(c.workbook) ?? 0) + 1);
+    const names = [...inUse.keys()].sort((a, b) => a.localeCompare(b));
+    for (const u of uploads) if (!inUse.has(u.workbook) && !names.includes(u.workbook)) names.push(u.workbook);
+    return names.map((name) => ({ name, companies: inUse.get(name) ?? 0, uploads: uploads.filter((u) => u.workbook === name).length }));
+  }, [companies, uploads]);
+  const [selected, setSelected] = useState<string>("");
+  useEffect(() => { if (selected && !workbooks.some((w) => w.name === selected)) setSelected(""); }, [workbooks, selected]);
+  const shownCompanies = selected ? companies.filter(([, c]) => c.workbook === selected) : companies;
+  const shownUploads = selected ? uploads.filter((u) => u.workbook === selected) : uploads;
+  const [historyOpen, setHistoryOpen] = useState(false);
+
   return (
-    <div className="text-[11px]" data-testid="fund-workbooks">
-      <button className="flex items-center gap-1 text-muted-foreground hover:text-foreground" onClick={() => setOpen((o) => !o)} data-testid="fund-workbooks-toggle">
-        {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-        Uploaded fundamentals workbooks ({new Set(companies.map(([, c]) => c.workbook)).size} in use · {companies.length} companies)
-      </button>
-      {open && (
-        <div className="mt-1 space-y-2">
+    <div className="rounded-md border border-border p-2.5 space-y-2" data-testid="fund-workbooks">
+      <div className="flex items-center gap-1.5 text-xs font-medium">
+        <FileSpreadsheet className="w-3.5 h-3.5 text-muted-foreground" />
+        Uploaded fundamentals workbooks
+        <span className="ml-auto text-[11px] font-normal text-muted-foreground" data-testid="fund-workbooks-summary">
+          {workbooks.filter((w) => w.companies > 0).length} in use · {companies.length} companies
+        </span>
+      </div>
+      {workbooks.length === 0 ? (
+        <div className="text-[11px] text-muted-foreground" data-testid="fund-workbooks-empty">Nothing uploaded yet.</div>
+      ) : (
+        <>
+          <select
+            className="h-7 w-full rounded border border-border bg-card px-2 text-[11px]"
+            value={selected}
+            onChange={(e) => setSelected(e.target.value)}
+            data-testid="fund-workbook-select"
+          >
+            <option value="">All workbooks ({workbooks.length})</option>
+            {workbooks.map((w) => (
+              <option key={w.name} value={w.name} data-testid={`fund-workbook-option-${w.name}`}>
+                {w.name} — {w.companies ? `${w.companies} compan${w.companies === 1 ? "y" : "ies"}` : "no longer in use"}{w.uploads > 1 ? ` · uploaded ${w.uploads}×` : ""}
+              </option>
+            ))}
+          </select>
           <div className="rounded border border-border overflow-auto max-h-48">
-            <table className="w-full">
+            <table className="w-full text-[11px]">
               <thead className="sticky top-0 bg-muted text-muted-foreground">
                 <tr>
                   <th className="px-1.5 py-1 text-left font-medium">Company</th>
-                  <th className="px-1.5 py-1 text-left font-medium">From workbook</th>
+                  {!selected && <th className="px-1.5 py-1 text-left font-medium">From workbook</th>}
                   <th className="px-1.5 py-1 text-left font-medium">Uploaded</th>
                   <th className="px-1.5 py-1 text-right font-medium">Series</th>
                   <th className="px-1.5 py-1 text-left font-medium">Periods</th>
@@ -73,10 +108,13 @@ function UploadedWorkbooks({ status }: { status: Status }) {
                 </tr>
               </thead>
               <tbody>
-                {companies.map(([t, c]) => (
+                {shownCompanies.length === 0 && (
+                  <tr><td colSpan={6} className="px-1.5 py-2 text-center text-muted-foreground">No company currently comes from this workbook (a later upload replaced them).</td></tr>
+                )}
+                {shownCompanies.map(([t, c]) => (
                   <tr key={t} className="border-t border-border/50" data-testid={`fund-company-${t}`}>
                     <td className="px-1.5 py-0.5 font-mono">{t}</td>
-                    <td className="px-1.5 py-0.5 whitespace-nowrap">{c.workbook}</td>
+                    {!selected && <td className="px-1.5 py-0.5 whitespace-nowrap">{c.workbook}</td>}
                     <td className="px-1.5 py-0.5 whitespace-nowrap text-muted-foreground">{fmtWhen(c.uploadedAt)}</td>
                     <td className="px-1.5 py-0.5 text-right tabular-nums">{c.metrics}</td>
                     <td className="px-1.5 py-0.5 whitespace-nowrap">{c.firstPeriod} → {c.lastPeriod} <span className="text-muted-foreground">({c.quarters}Q + {c.years}FY)</span></td>
@@ -86,10 +124,13 @@ function UploadedWorkbooks({ status }: { status: Status }) {
               </tbody>
             </table>
           </div>
-          <details className="text-[11px]">
-            <summary className="cursor-pointer text-muted-foreground">Upload history ({uploads.length})</summary>
-            <div className="mt-1 rounded border border-border overflow-auto max-h-40">
-              <table className="w-full">
+          <button className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground" onClick={() => setHistoryOpen((o) => !o)} data-testid="fund-workbooks-toggle">
+            {historyOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+            Upload history ({shownUploads.length})
+          </button>
+          {historyOpen && (
+            <div className="rounded border border-border overflow-auto max-h-40">
+              <table className="w-full text-[11px]">
                 <thead className="sticky top-0 bg-muted text-muted-foreground">
                   <tr>
                     <th className="px-1.5 py-1 text-left font-medium">Workbook</th>
@@ -102,7 +143,7 @@ function UploadedWorkbooks({ status }: { status: Status }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {uploads.map((u, i) => (
+                  {shownUploads.map((u, i) => (
                     <tr key={i} className="border-t border-border/50" data-testid={`fund-upload-${i}`}>
                       <td className="px-1.5 py-0.5 whitespace-nowrap">{u.workbook}</td>
                       <td className="px-1.5 py-0.5 whitespace-nowrap text-muted-foreground">{fmtWhen(u.uploadedAt)}</td>
@@ -116,14 +157,12 @@ function UploadedWorkbooks({ status }: { status: Status }) {
                 </tbody>
               </table>
             </div>
-          </details>
-        </div>
+          )}
+        </>
       )}
     </div>
   );
 }
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 async function readJson(r: Response): Promise<any> {
   const text = await r.text();
@@ -194,14 +233,60 @@ function CatalogTree({ catalog }: { catalog: MetricCatalog }) {
   );
 }
 
+/** Progress + per-workbook outcome of the background job (also shown while the dialog was closed). */
+function JobStatus({ job, onDismiss }: { job: FundamentalsJob; onDismiss: () => void }) {
+  const running = job.status !== "complete" && job.status !== "error";
+  const label = job.status === "uploading"
+    ? `Sending ${job.batchTotal > 1 ? `${job.current}/${job.batchTotal}: ` : ""}${job.currentWorkbook ?? ""}…`
+    : job.status === "parsing"
+      ? `Parsing ${job.batchTotal > 1 ? `${job.current}/${job.batchTotal}: ` : ""}${job.currentWorkbook ?? ""}…`
+      : job.status === "waiting"
+        ? "Waiting for the market-data upload to finish…"
+        : job.status === "writing"
+          ? (job.currentWorkbook ? `Applying ${job.currentWorkbook}…` : "Projecting onto both modes…")
+          : job.status === "complete"
+            ? `Applied ${job.tickers.length} name${job.tickers.length === 1 ? "" : "s"} from ${job.results.filter((r) => r.status === "ok").length}/${job.batchTotal} workbook${job.batchTotal === 1 ? "" : "s"}${job.metrics != null ? ` · ${job.metrics} series in the catalog` : ""}.`
+            : "Upload failed.";
+  const tone = job.status === "complete" ? "text-green-400 bg-green-400/10" : job.status === "error" ? "text-destructive bg-destructive/10" : "text-primary bg-primary/10";
+  return (
+    <div className={`rounded-md p-2 text-xs space-y-1 ${tone}`} data-testid="fund-job-status" data-status={job.status}>
+      <div className="flex items-start gap-2">
+        {running ? <Loader2 className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 animate-spin" /> : job.status === "complete" ? <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" /> : <AlertCircle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />}
+        <div className="flex-1 min-w-0">
+          <div data-testid="fund-job-label">{label}</div>
+          {running && <div className="text-[10px] opacity-70">You can close this panel and keep using the app — progress stays in the nav bar.</div>}
+          {job.status === "error" && job.error && <div className="text-[10px] whitespace-pre-wrap break-words opacity-90">{job.error}</div>}
+        </div>
+        {!running && (
+          <button onClick={onDismiss} className="opacity-70 hover:opacity-100 flex-shrink-0" title="Dismiss" data-testid="fund-job-dismiss"><X className="w-3 h-3" /></button>
+        )}
+      </div>
+      {job.results.length > 0 && (
+        <ul className="pl-5 space-y-0.5 text-[11px]" data-testid="fund-job-files">
+          {job.results.map((r, i) => (
+            <li key={i} className={r.status === "ok" ? "" : "text-amber-400"} data-testid={`fund-job-file-${i}`} data-file-status={r.status}>
+              <span className="font-medium">{r.workbookName}</span>
+              {r.status === "ok"
+                ? <> — {r.tickers.join(", ")} ({r.metrics} series{r.fye ? `; FYE ${Object.entries(r.fye).map(([t, f]) => `${t} ${MONTHS[f.month - 1]}`).join(", ")}` : ""}){r.warnings.length ? `; ${r.warnings.length} warning${r.warnings.length === 1 ? "" : "s"}` : ""}</>
+                : <> — skipped: {r.error}</>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export default function FundamentalsPanel({ onApplied }: { onApplied?: () => void }) {
   const { toast } = useToast();
-  const { activeJob } = useUpload();
+  const { activeJob, fundamentalsJob, startFundamentalsUpload, dismissFundamentalsJob } = useUpload();
   const marketBusy = activeJob != null && activeJob.status !== "complete" && activeJob.status !== "error";
+  const jobRunning = fundamentalsJob != null && fundamentalsJob.status !== "complete" && fundamentalsJob.status !== "error";
 
   const [status, setStatus] = useState<Status | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [mergeMode, setMergeMode] = useState<"merge" | "replace">("merge");
+  const [reviewFirst, setReviewFirst] = useState<boolean>(() => { try { return localStorage.getItem(REVIEW_FIRST_KEY) === "1"; } catch { return false; } });
   const [overrides, setOverrides] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState<"preview" | "apply" | "remove" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -215,15 +300,33 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
       setStatus(j);
     } catch { setStatus(null); }
   }, []);
-  useEffect(() => { loadStatus(); }, [loadStatus, result]);
+  // Refresh after a preview-apply / remove here, and when the background job ends.
+  useEffect(() => { loadStatus(); }, [loadStatus, result, fundamentalsJob?.status]);
+  const jobDoneAt = fundamentalsJob?.status === "complete" ? fundamentalsJob.jobId : "";
+  useEffect(() => { if (jobDoneAt) onApplied?.(); }, [jobDoneAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const onFile = async (file: File | null) => {
-    if (!file) return;
-    setError(null); setResult(null); setPreview(null); setOverrides({});
+  const setReview = (on: boolean) => {
+    setReviewFirst(on);
+    try { localStorage.setItem(REVIEW_FIRST_KEY, on ? "1" : "0"); } catch { /* ignore */ }
+  };
+
+  const onFiles = async (list: FileList | null) => {
+    const files = list ? Array.from(list) : [];
+    if (fileRef.current) fileRef.current.value = "";
+    if (!files.length) return;
+    setError(null); setResult(null);
+    if (!reviewFirst || files.length > 1) {
+      // Background job: parse + apply every workbook, project once.
+      setPreview(null); setOverrides({});
+      await startFundamentalsUpload(files, mergeMode);
+      return;
+    }
+    // Review first: preview the one workbook (fiscal year ends, warnings), then apply.
+    setPreview(null); setOverrides({});
     setBusy("preview");
     try {
       const fd = new FormData();
-      fd.append("workbook", file, file.name);
+      fd.append("workbook", files[0], files[0].name);
       const j: Preview = await readJson(await fetch(`${API_BASE || ""}/api/data/fundamentals/preview`, { method: "POST", body: fd }));
       setPreview(j);
       if (!j.tickers.length) setError("No company sheets found: the workbook needs one sheet per ticker with period labels (1Q24, FY24) from column D.");
@@ -231,7 +334,6 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
       setError(e?.message ?? String(e));
     } finally {
       setBusy(null);
-      if (fileRef.current) fileRef.current.value = "";
     }
   };
 
@@ -272,13 +374,13 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
   };
 
   const cancelPreview = () => { setPreview(null); setOverrides({}); setError(null); };
+  const disabled = busy != null || marketBusy || jobRunning;
 
   return (
-    <div className="rounded-md border border-border p-2.5 space-y-2" data-testid="fundamentals-panel">
-      <div className="flex items-center gap-1.5 text-xs font-medium">
-        <FileSpreadsheet className="w-3.5 h-3.5 text-muted-foreground" />
-        Fundamentals workbook
-        <span className="ml-auto text-[11px] font-normal text-muted-foreground" data-testid="fund-status-line">
+    <div className="space-y-2" data-testid="fundamentals-section">
+      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground pt-1">
+        Fundamentals
+        <span className="ml-auto font-normal normal-case tracking-normal" data-testid="fund-status-line">
           {status
             ? status.tickers
               ? `${status.tickers} names · ${status.metrics} series · ${status.firstPeriod ?? "?"} → ${status.lastPeriod ?? "?"}`
@@ -289,153 +391,170 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
             : ""}
         </span>
       </div>
-      <div className="text-[11px] text-muted-foreground leading-relaxed">
-        One sheet per company: metric names in column A (category rows un-indented, sub-category rows indented), units in B,
-        source in C, quarters then fiscal years from column D (<code>1Q24 … FY24</code>), a <code>Report date</code> row and a
-        <code> Fiscal year end</code> cell. The upload is shared by Bloomberg and FactSet: values land on their report dates
-        in both datasets, for every name that has market data there; every series then gets QoQ / YoY / 2Y transforms in
-        % / Δpts / Δbps.
+
+      {/* ── Box 1: upload ── */}
+      <div className="rounded-md border border-border p-2.5 space-y-2" data-testid="fundamentals-panel">
+        <div className="flex items-center gap-1.5 text-xs font-medium">
+          <Upload className="w-3.5 h-3.5 text-muted-foreground" />
+          Upload fundamentals workbooks
+        </div>
+        <div className="text-[11px] text-muted-foreground leading-relaxed">
+          One sheet per company: metric names in column A (category rows un-indented, sub-category rows indented), units in B,
+          source in C, quarters then fiscal years from column D (<code>1Q24 … FY24</code>), a <code>Report date</code> row and a
+          <code> Fiscal year end</code> cell. Select several workbooks at once; they are parsed and applied one after another on the
+          server, so you can close this panel. Shared by Bloomberg and FactSet; every series gets QoQ / YoY / 2Y transforms.
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-md border border-border overflow-hidden text-[11px]">
+            {(["merge", "replace"] as const).map((m) => (
+              <button key={m} className={`px-2 py-1 ${mergeMode === m ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground"}`}
+                onClick={() => setMergeMode(m)} data-testid={`fund-merge-${m}`} disabled={disabled}
+                title={m === "merge" ? "Overwrite the same periods, add new periods and metrics, keep everything else" : "Drop every stored fundamental first (the first workbook replaces, the rest merge)"}>
+                {m === "merge" ? "Merge" : "Replace fundamentals"}
+              </button>
+            ))}
+          </div>
+          <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer select-none" title="Preview one workbook (fiscal year ends, warnings, metric tree) before applying it. Several files always upload directly.">
+            <input type="checkbox" className="h-3 w-3 accent-primary" checked={reviewFirst} onChange={(e) => setReview(e.target.checked)} data-testid="fund-review-first" disabled={disabled} />
+            Review one workbook first
+          </label>
+        </div>
+
+        {!preview && (
+          <div className="flex items-center gap-2">
+            <input ref={fileRef} type="file" accept=".xlsx,.xlsm,.xlsb" multiple className="hidden" data-testid="fund-file-input"
+              onChange={(e) => onFiles(e.target.files)} />
+            <Button size="sm" variant="outline" className="h-7 text-xs gap-1" disabled={disabled}
+              onClick={() => fileRef.current?.click()} data-testid="fund-upload-btn">
+              {busy === "preview" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+              {busy === "preview" ? "Reading workbook…" : reviewFirst ? "Preview workbook" : "Upload workbook(s)"}
+            </Button>
+            {status?.tickers ? (
+              <Button size="sm" variant="ghost" className="h-7 text-xs gap-1 text-destructive" disabled={disabled}
+                onClick={doRemove} data-testid="fund-remove-btn">
+                {busy === "remove" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                Remove fundamentals
+              </Button>
+            ) : null}
+            {marketBusy && <span className="text-[11px] text-muted-foreground">Wait for the market-data upload to finish.</span>}
+          </div>
+        )}
+
+        {fundamentalsJob && <JobStatus job={fundamentalsJob} onDismiss={dismissFundamentalsJob} />}
+
+        {error && <div className="text-[11px] text-destructive" data-testid="fund-error">{error}</div>}
+
+        {preview && preview.tickers.length > 0 && (
+          <div className="space-y-2" data-testid="fund-preview">
+            <div className="text-[11px]">
+              <strong>{preview.workbookName}</strong> — {preview.tickers.length} companies, {Object.keys(preview.catalog.metrics).length} series,
+              layout {preview.layout === "QQQQ QQQQ YY" ? "quarters then years" : <span className="text-amber-400">unusual column order</span>}.
+              {DATA_MODES.map((m) => {
+                const w = preview.waitingByMode?.[m] ?? [];
+                return w.length ? (
+                  <span key={m} className="text-amber-400"> {DATA_MODE_LABEL[m]}: {w.length} name(s) without market data ({w.slice(0, 8).join(", ")}{w.length > 8 ? ", …" : ""}) — stored, charted there once their prices arrive.</span>
+                ) : null;
+              })}
+            </div>
+            <div className="max-h-48 overflow-auto rounded border border-border">
+              <table className="w-full text-[11px]">
+                <thead className="sticky top-0 bg-muted text-muted-foreground">
+                  <tr>
+                    <th className="px-1.5 py-1 text-left font-medium">Ticker</th>
+                    <th className="px-1.5 py-1 text-left font-medium">Sheet</th>
+                    <th className="px-1.5 py-1 text-right font-medium">Qtrs</th>
+                    <th className="px-1.5 py-1 text-right font-medium">Yrs</th>
+                    <th className="px-1.5 py-1 text-left font-medium">Periods</th>
+                    <th className="px-1.5 py-1 text-right font-medium">Metrics</th>
+                    <th className="px-1.5 py-1 text-left font-medium" title="Where each value is dated from">Report dates</th>
+                    <th className="px-1.5 py-1 text-left font-medium" title="Fiscal year end month and how it was found; change it here if wrong">FYE</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {preview.tickers.map((t) => (
+                    <tr key={t.ticker} className="border-t border-border/50" data-testid={`fund-preview-row-${t.ticker}`}>
+                      <td className="px-1.5 py-0.5 font-mono">{t.ticker}</td>
+                      <td className="px-1.5 py-0.5 text-muted-foreground">{t.sheet}</td>
+                      <td className="px-1.5 py-0.5 text-right tabular-nums">{t.quarters}</td>
+                      <td className="px-1.5 py-0.5 text-right tabular-nums">{t.years}</td>
+                      <td className="px-1.5 py-0.5 whitespace-nowrap">{t.firstPeriod} → {t.lastPeriod}</td>
+                      <td className="px-1.5 py-0.5 text-right tabular-nums">{t.metrics}</td>
+                      <td className={`px-1.5 py-0.5 ${t.reportDates === "row" ? "" : "text-amber-400"}`}>{t.reportDates === "row" ? "sheet row" : "earnings dates / lag"}</td>
+                      <td className="px-1.5 py-0.5 whitespace-nowrap">
+                        <select
+                          className="h-5 rounded border border-border bg-card px-1 text-[10px]"
+                          value={overrides[t.ticker] ?? t.fiscalYearEndMonth}
+                          onChange={(e) => setOverrides((o) => ({ ...o, [t.ticker]: parseInt(e.target.value, 10) }))}
+                          data-testid={`fund-fye-${t.ticker}`}
+                        >
+                          {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
+                        </select>
+                        <span className={`ml-1 text-[10px] ${overrides[t.ticker] && overrides[t.ticker] !== t.fiscalYearEndMonth ? "text-primary" : "text-muted-foreground"}`}>
+                          {overrides[t.ticker] && overrides[t.ticker] !== t.fiscalYearEndMonth ? "override" : t.fyeSource}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {preview.warnings.length > 0 && (
+              <details className="text-[11px]" open data-testid="fund-preview-warnings">
+                <summary className="cursor-pointer text-amber-400">{preview.warnings.length} warning(s)</summary>
+                <ul className="mt-1 pl-4 list-disc text-muted-foreground">{preview.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+              </details>
+            )}
+            {(preview.skippedSheets.length > 0 || preview.duplicates.length > 0 || preview.conflicts.length > 0) && (
+              <details className="text-[11px]">
+                <summary className="cursor-pointer text-muted-foreground">
+                  {preview.skippedSheets.length} skipped sheet(s), {preview.duplicates.length} duplicate name(s), {preview.conflicts.length} unit conflict(s)
+                </summary>
+                <ul className="mt-1 pl-4 list-disc text-muted-foreground">
+                  {preview.skippedSheets.map((s) => <li key={s.sheet}>{s.sheet}: {s.reason}</li>)}
+                  {preview.duplicates.map((d) => <li key={d.ticker + d.key}>{d.ticker}: "{d.name}" twice → stored as "{d.key}"</li>)}
+                  {preview.conflicts.map((c, i) => <li key={i}>{c.ticker}: {c.metric} unit {c.unit} vs catalog {c.catalogUnit}</li>)}
+                </ul>
+              </details>
+            )}
+            <CatalogTree catalog={preview.catalog} />
+            <div className="flex items-center gap-2">
+              <Button size="sm" className="h-7 text-xs gap-1" disabled={busy != null || marketBusy} onClick={doApply} data-testid="fund-apply-btn">
+                {busy === "apply" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                Apply (both modes, {mergeMode === "merge" ? "merge" : "replace"})
+              </Button>
+              <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={busy != null} onClick={cancelPreview} data-testid="fund-cancel-btn">Cancel</Button>
+            </div>
+          </div>
+        )}
+
+        {result && (
+          <div className="text-[11px] text-muted-foreground" data-testid="fund-result">
+            {result.removedTickers != null
+              ? `Removed ${result.removedTickers} names / ${result.removedMetrics} series.`
+              : <>
+                  Applied {result.tickers?.length} names ({result.mergeMode}); {result.metrics} series in the catalog.
+                  {DATA_MODES.map((m) => {
+                    const p = result.projectionByMode?.[m] ?? (m === result.dataMode ? result.projection : null);
+                    if (!p) return null;
+                    return <span key={m}> {DATA_MODE_LABEL[m]}: {p.seriesWritten} series / {p.points} points onto {p.tickersProjected} names
+                      (by report date {p.stampedBy.row}, earnings date {p.stampedBy.earnings}, lag {p.stampedBy.lag}
+                      {p.skippedPreHistory ? `; ${p.skippedPreHistory} before the axis` : ""}{p.skippedFuture ? `; ${p.skippedFuture} after the last date` : ""})
+                      {p.waitingForMarketData?.length ? `, ${p.waitingForMarketData.length} waiting for market data` : ""}.</span>;
+                  })}
+                  {result.overridden?.length ? ` FYE overridden for ${result.overridden.join(", ")}.` : ""}
+                </>}
+          </div>
+        )}
+
+        <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer select-none" title="Pickers on other pages re-group when they next open">
+          <input type="checkbox" className="h-3 w-3 accent-primary" checked={showTransforms} onChange={(e) => setShowTransforms(e.target.checked)} data-testid="fund-show-transforms" />
+          List QoQ / YoY / 2Y transforms (%, Δpts, Δbps) under every fundamental in all metric pickers
+        </label>
       </div>
 
-      {status && status.tickers > 0 && <UploadedWorkbooks status={status} />}
-
-      <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer select-none" title="Pickers on other pages re-group when they next open">
-        <input type="checkbox" className="h-3 w-3 accent-primary" checked={showTransforms} onChange={(e) => setShowTransforms(e.target.checked)} data-testid="fund-show-transforms" />
-        List QoQ / YoY / 2Y transforms (%, Δpts, Δbps) under every fundamental in all metric pickers
-      </label>
-
-      {!preview && (
-        <div className="flex items-center gap-2">
-          <input ref={fileRef} type="file" accept=".xlsx,.xlsm,.xlsb" className="hidden" data-testid="fund-file-input"
-            onChange={(e) => onFile(e.target.files?.[0] ?? null)} />
-          <Button size="sm" variant="outline" className="h-7 text-xs gap-1" disabled={busy != null || marketBusy}
-            onClick={() => fileRef.current?.click()} data-testid="fund-upload-btn">
-            {busy === "preview" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-            {busy === "preview" ? "Reading workbook…" : "Preview workbook"}
-          </Button>
-          {status?.tickers ? (
-            <Button size="sm" variant="ghost" className="h-7 text-xs gap-1 text-destructive" disabled={busy != null || marketBusy}
-              onClick={doRemove} data-testid="fund-remove-btn">
-              {busy === "remove" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-              Remove fundamentals
-            </Button>
-          ) : null}
-          {marketBusy && <span className="text-[11px] text-muted-foreground">Wait for the market-data upload to finish.</span>}
-        </div>
-      )}
-
-      {error && <div className="text-[11px] text-destructive" data-testid="fund-error">{error}</div>}
-
-      {preview && preview.tickers.length > 0 && (
-        <div className="space-y-2" data-testid="fund-preview">
-          <div className="text-[11px]">
-            <strong>{preview.workbookName}</strong> — {preview.tickers.length} companies, {Object.keys(preview.catalog.metrics).length} series,
-            layout {preview.layout === "QQQQ QQQQ YY" ? "quarters then years" : <span className="text-amber-400">unusual column order</span>}.
-            {DATA_MODES.map((m) => {
-              const w = preview.waitingByMode?.[m] ?? [];
-              return w.length ? (
-                <span key={m} className="text-amber-400"> {DATA_MODE_LABEL[m]}: {w.length} name(s) without market data ({w.slice(0, 8).join(", ")}{w.length > 8 ? ", …" : ""}) — stored, charted there once their prices arrive.</span>
-              ) : null;
-            })}
-          </div>
-          <div className="max-h-48 overflow-auto rounded border border-border">
-            <table className="w-full text-[11px]">
-              <thead className="sticky top-0 bg-muted text-muted-foreground">
-                <tr>
-                  <th className="px-1.5 py-1 text-left font-medium">Ticker</th>
-                  <th className="px-1.5 py-1 text-left font-medium">Sheet</th>
-                  <th className="px-1.5 py-1 text-right font-medium">Qtrs</th>
-                  <th className="px-1.5 py-1 text-right font-medium">Yrs</th>
-                  <th className="px-1.5 py-1 text-left font-medium">Periods</th>
-                  <th className="px-1.5 py-1 text-right font-medium">Metrics</th>
-                  <th className="px-1.5 py-1 text-left font-medium" title="Where each value is dated from">Report dates</th>
-                  <th className="px-1.5 py-1 text-left font-medium" title="Fiscal year end month and how it was found; change it here if wrong">FYE</th>
-                </tr>
-              </thead>
-              <tbody>
-                {preview.tickers.map((t) => (
-                  <tr key={t.ticker} className="border-t border-border/50" data-testid={`fund-preview-row-${t.ticker}`}>
-                    <td className="px-1.5 py-0.5 font-mono">{t.ticker}</td>
-                    <td className="px-1.5 py-0.5 text-muted-foreground">{t.sheet}</td>
-                    <td className="px-1.5 py-0.5 text-right tabular-nums">{t.quarters}</td>
-                    <td className="px-1.5 py-0.5 text-right tabular-nums">{t.years}</td>
-                    <td className="px-1.5 py-0.5 whitespace-nowrap">{t.firstPeriod} → {t.lastPeriod}</td>
-                    <td className="px-1.5 py-0.5 text-right tabular-nums">{t.metrics}</td>
-                    <td className={`px-1.5 py-0.5 ${t.reportDates === "row" ? "" : "text-amber-400"}`}>{t.reportDates === "row" ? "sheet row" : "earnings dates / lag"}</td>
-                    <td className="px-1.5 py-0.5 whitespace-nowrap">
-                      <select
-                        className="h-5 rounded border border-border bg-card px-1 text-[10px]"
-                        value={overrides[t.ticker] ?? t.fiscalYearEndMonth}
-                        onChange={(e) => setOverrides((o) => ({ ...o, [t.ticker]: parseInt(e.target.value, 10) }))}
-                        data-testid={`fund-fye-${t.ticker}`}
-                      >
-                        {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
-                      </select>
-                      <span className={`ml-1 text-[10px] ${overrides[t.ticker] && overrides[t.ticker] !== t.fiscalYearEndMonth ? "text-primary" : "text-muted-foreground"}`}>
-                        {overrides[t.ticker] && overrides[t.ticker] !== t.fiscalYearEndMonth ? "override" : t.fyeSource}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {preview.warnings.length > 0 && (
-            <details className="text-[11px]" open data-testid="fund-preview-warnings">
-              <summary className="cursor-pointer text-amber-400">{preview.warnings.length} warning(s)</summary>
-              <ul className="mt-1 pl-4 list-disc text-muted-foreground">{preview.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
-            </details>
-          )}
-          {(preview.skippedSheets.length > 0 || preview.duplicates.length > 0 || preview.conflicts.length > 0) && (
-            <details className="text-[11px]">
-              <summary className="cursor-pointer text-muted-foreground">
-                {preview.skippedSheets.length} skipped sheet(s), {preview.duplicates.length} duplicate name(s), {preview.conflicts.length} unit conflict(s)
-              </summary>
-              <ul className="mt-1 pl-4 list-disc text-muted-foreground">
-                {preview.skippedSheets.map((s) => <li key={s.sheet}>{s.sheet}: {s.reason}</li>)}
-                {preview.duplicates.map((d) => <li key={d.ticker + d.key}>{d.ticker}: "{d.name}" twice → stored as "{d.key}"</li>)}
-                {preview.conflicts.map((c, i) => <li key={i}>{c.ticker}: {c.metric} unit {c.unit} vs catalog {c.catalogUnit}</li>)}
-              </ul>
-            </details>
-          )}
-          <CatalogTree catalog={preview.catalog} />
-          <div className="flex items-center gap-2">
-            <div className="flex rounded-md border border-border overflow-hidden text-[11px]">
-              {(["merge", "replace"] as const).map((m) => (
-                <button key={m} className={`px-2 py-1 ${mergeMode === m ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground"}`}
-                  onClick={() => setMergeMode(m)} data-testid={`fund-merge-${m}`}
-                  title={m === "merge" ? "Overwrite the same periods, add new periods and metrics, keep everything else" : "Drop every stored fundamental first"}>
-                  {m === "merge" ? "Merge" : "Replace fundamentals"}
-                </button>
-              ))}
-            </div>
-            <Button size="sm" className="h-7 text-xs gap-1" disabled={busy != null || marketBusy} onClick={doApply} data-testid="fund-apply-btn">
-              {busy === "apply" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-              Apply (both modes)
-            </Button>
-            <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={busy != null} onClick={cancelPreview} data-testid="fund-cancel-btn">Cancel</Button>
-          </div>
-        </div>
-      )}
-
-      {result && (
-        <div className="text-[11px] text-muted-foreground" data-testid="fund-result">
-          {result.removedTickers != null
-            ? `Removed ${result.removedTickers} names / ${result.removedMetrics} series.`
-            : <>
-                Applied {result.tickers?.length} names ({result.mergeMode}); {result.metrics} series in the catalog.
-                {DATA_MODES.map((m) => {
-                  const p = result.projectionByMode?.[m] ?? (m === result.dataMode ? result.projection : null);
-                  if (!p) return null;
-                  return <span key={m}> {DATA_MODE_LABEL[m]}: {p.seriesWritten} series / {p.points} points onto {p.tickersProjected} names
-                    (by report date {p.stampedBy.row}, earnings date {p.stampedBy.earnings}, lag {p.stampedBy.lag}
-                    {p.skippedPreHistory ? `; ${p.skippedPreHistory} before the axis` : ""}{p.skippedFuture ? `; ${p.skippedFuture} after the last date` : ""})
-                    {p.waitingForMarketData?.length ? `, ${p.waitingForMarketData.length} waiting for market data` : ""}.</span>;
-                })}
-                {result.overridden?.length ? ` FYE overridden for ${result.overridden.join(", ")}.` : ""}
-              </>}
-        </div>
-      )}
+      {/* ── Box 2: what has been uploaded ── */}
+      <UploadedWorkbooks status={status} />
     </div>
   );
 }

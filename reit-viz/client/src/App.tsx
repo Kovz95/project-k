@@ -132,6 +132,61 @@ const NotFound = lazy(() => import("@/pages/not-found"));
 // ─── Upload status banner ─────────────────────────────────────────────────────
 
 function UploadStatus() {
+  return (
+    <>
+      <FundamentalsUploadStatus />
+      <MarketUploadStatus />
+    </>
+  );
+}
+
+// Background fundamentals upload (independent of the market-data job) — its
+// own chip, so a running upload stays visible after Data Management closes.
+function FundamentalsUploadStatus() {
+  const { fundamentalsJob, dismissFundamentalsJob } = useUpload();
+  if (!fundamentalsJob) return null;
+  const j = fundamentalsJob;
+    if (j.status === "complete") {
+      return (
+        <div className="flex items-center gap-2 px-3 py-1 rounded bg-green-500/15 text-green-400 text-xs font-medium mr-2 animate-in fade-in" data-testid="fund-upload-status" data-status="complete">
+          <CheckCircle2 className="w-3.5 h-3.5" />
+          <span>Fundamentals: {j.tickers.length} name{j.tickers.length === 1 ? "" : "s"} from {j.results.filter((r) => r.status === "ok").length}/{j.batchTotal} workbook{j.batchTotal === 1 ? "" : "s"}</span>
+          <button onClick={dismissFundamentalsJob} className="ml-1 hover:text-green-200" data-testid="dismiss-fund-upload"><X className="w-3 h-3" /></button>
+        </div>
+      );
+    }
+    if (j.status === "error") {
+      const reason = (j.error || "").trim() || "No details from the server.";
+      return (
+        <div className="flex items-center gap-2 px-3 py-1 rounded bg-red-500/15 text-red-400 text-xs font-medium mr-2 animate-in fade-in min-w-0" data-testid="fund-upload-status" data-status="error">
+          <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+          <Popover>
+            <PopoverTrigger asChild>
+              <button className="truncate max-w-[480px] text-left hover:underline" title="Show full error">Fundamentals upload failed: {reason.split("\n")[0]}</button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-[520px] text-xs">
+              <div className="font-semibold mb-1">Fundamentals upload failed</div>
+              <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-muted-foreground max-h-72 overflow-auto select-text">{reason}</pre>
+            </PopoverContent>
+          </Popover>
+          <button onClick={dismissFundamentalsJob} className="ml-1 hover:text-red-200 flex-shrink-0" data-testid="dismiss-fund-upload"><X className="w-3 h-3" /></button>
+        </div>
+      );
+    }
+    const n = j.batchTotal > 1 ? `${j.current}/${j.batchTotal}: ` : "";
+    const label = j.status === "uploading" ? `Sending fundamentals ${n}${j.currentWorkbook ?? ""}…`
+      : j.status === "parsing" ? `Parsing fundamentals ${n}${j.currentWorkbook ?? ""}…`
+      : j.status === "waiting" ? "Fundamentals: waiting for the market upload…"
+      : j.currentWorkbook ? `Applying fundamentals ${n}${j.currentWorkbook}…` : "Projecting fundamentals…";
+    return (
+      <div className="flex items-center gap-2 px-3 py-1 rounded bg-primary/10 text-primary text-xs font-medium mr-2 min-w-[180px]" data-testid="fund-upload-status" data-status={j.status}>
+        <Loader2 className="w-3.5 h-3.5 animate-spin flex-shrink-0" />
+        <span className="truncate">{label}</span>
+      </div>
+    );
+}
+
+function MarketUploadStatus() {
   const { activeJob, dismissJob, mergePreviewResult } = useUpload();
 
   // Show merge-preview-ready banner (even after activeJob is dismissed)
