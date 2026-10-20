@@ -378,26 +378,40 @@ export interface FundamentalsStatus {
   firstPeriod: string | null;
   lastPeriod: string | null;
   lastUpload: UploadRecord | null;
+  /** upload log, newest first (last 20) */
+  uploads: UploadRecord[];
   fiscalYearEnds: Record<string, { month: number; source: string }>;
+  /** per company: which workbook it came from, when, and what it holds */
+  companies: Record<string, { workbook: string; uploadedAt: string; metrics: number; quarters: number; years: number; firstPeriod: string | null; lastPeriod: string | null; fiscalYearEndMonth: number; fyeSource: string }>;
 }
 
 export function fundamentalsStatus(dataDir: string): FundamentalsStatus {
   const catalog = readCatalog(dataDir);
   const sources = readSources(dataDir);
   const fye: FundamentalsStatus["fiscalYearEnds"] = {};
+  const companies: FundamentalsStatus["companies"] = {};
   let first: string | null = null, last: string | null = null;
   const names = listTables(dataDir);
   for (const t of names) {
     const table = readTable(dataDir, t);
     if (!table) continue;
     fye[t] = { month: table.fiscalYearEndMonth, source: table.fyeSource };
-    for (const p of [...table.periods.Q, ...table.periods.FY]) {
+    const all = [...table.periods.Q, ...table.periods.FY].sort((a, b) => a.end.localeCompare(b.end));
+    for (const p of all) {
       if (!first || p.end < first) first = p.end;
       if (!last || p.end > last) last = p.end;
     }
+    const src = sources.byTicker[t];
+    companies[t] = {
+      workbook: src?.workbook ?? "?", uploadedAt: src?.uploadedAt ?? "",
+      metrics: Object.values(catalog.metrics).filter((e) => e.ticker === t).length,
+      quarters: table.periods.Q.length, years: table.periods.FY.length,
+      firstPeriod: all[0]?.label ?? null, lastPeriod: all[all.length - 1]?.label ?? null,
+      fiscalYearEndMonth: table.fiscalYearEndMonth, fyeSource: table.fyeSource,
+    };
   }
   return {
     tickers: names.length, metrics: Object.keys(catalog.metrics).length, categories: catalog.categories.length,
-    firstPeriod: first, lastPeriod: last, lastUpload: sources.uploads[0] ?? null, fiscalYearEnds: fye,
+    firstPeriod: first, lastPeriod: last, lastUpload: sources.uploads[0] ?? null, uploads: sources.uploads, fiscalYearEnds: fye, companies,
   };
 }

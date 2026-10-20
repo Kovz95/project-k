@@ -975,7 +975,7 @@ export default function DataManager() {
           >
             <div className="flex items-center gap-1.5">
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              Data Sources
+              Market-data workbooks (this mode) — which upload each ticker's prices and estimates came from
             </div>
             {sourcesOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
           </button>

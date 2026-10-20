@@ -160,7 +160,21 @@ data/
 ```
 
 A first-build store left under `data/modes/<mode>/` is moved into `data/`
-on boot (`migrateModeFundamentalsToShared`). `/api/fundamentals/status`
+on boot (`migrateModeFundamentalsToShared`).
+
+**Changed 2026-10-20 (user decision): every company keeps its own metric
+set.** A fundamentals sheet is bespoke per name, so a row is stored as
+`"<TICKER> · <row> (Q|FY)"` (e.g. `DLR · NOI margin (Q)`): the same row
+name on two companies is two series with their own category, units and
+source, and nothing merges across sheets (no unit conflicts, `tickers` is
+always 1). The catalog (version 2) is derived from the stored tables after
+every apply (`buildCatalog`: per company, sheet order; entries carry
+`ticker` and `row`; `categories` carry `ticker`), and picker groups read
+`"TICKER › Category › Sub-category"`. Transforms follow:
+`DLR · NOI margin (Q) YoY Δbps`. The period table keeps plain row names
+(the Data Explorer formats with the prefixed name). A version-1 store is
+migrated on boot (`ensureCatalogVersion` → rebuild + re-project both modes,
+which strips the old unprefixed keys through the projection manifests). `/api/fundamentals/status`
 returns the shared counts plus a `modes` map with each mode's projected and
 waiting names; the preview returns `waitingByMode`; apply and wipe return
 `projectionByMode`.

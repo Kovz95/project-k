@@ -140,6 +140,10 @@ try {
   check("still in factset (no reload needed)", (await getJ("/api/data-mode")).active === "factset");
   check("server catalog has 56 series", Object.keys((await getJ("/api/metric-catalog")).metrics).length === 56);
   check("show-transforms setting checkbox present and off", (await page.$eval('[data-testid="fund-show-transforms"]', (e) => e.checked)) === false);
+  await page.click('[data-testid="fund-workbooks-toggle"]');
+  await sleep(400);
+  const wbText = await text('[data-testid="fund-workbooks"]');
+  check("uploaded-workbooks list: both companies from fundamentals.xlsx with periods and FYE", /AAA/.test(wbText) && /BBB/.test(wbText) && (wbText.match(/fundamentals\.xlsx/g) || []).length >= 2 && /1Q23 → FY24/.test(wbText) && /Jun \(report dates\)/.test(wbText), wbText?.slice(0, 300));
   await shot("a2-applied");
 
   // ── B. Charts: Pick Series categories + step rendering ────────────────

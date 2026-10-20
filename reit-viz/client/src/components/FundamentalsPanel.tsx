@@ -32,11 +32,95 @@ interface Preview {
   waitingByMode?: Record<DataMode, string[]>;
 }
 interface ModeProjection { projectedTickers: number; projectedAt: string | null; waitingForMarketData: string[] }
+interface UploadRecord { workbook: string; uploadedAt: string; mergeMode: string; fileSize: number; tickers: string[]; metrics: number; firstPeriod: string | null; lastPeriod: string | null }
+interface CompanyRecord { workbook: string; uploadedAt: string; metrics: number; quarters: number; years: number; firstPeriod: string | null; lastPeriod: string | null; fiscalYearEndMonth: number; fyeSource: string }
 interface Status extends ModeProjection {
   dataMode: DataMode; tickers: number; metrics: number; categories: number;
   firstPeriod: string | null; lastPeriod: string | null;
-  lastUpload: { workbook: string; uploadedAt: string; mergeMode: string; tickers: string[] } | null;
+  lastUpload: UploadRecord | null;
+  uploads?: UploadRecord[];
+  companies?: Record<string, CompanyRecord>;
   modes?: Record<DataMode, ModeProjection>;
+}
+
+const fmtWhen = (iso: string) => (iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+const fmtBytes = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
+
+/** What has been uploaded: the upload log and, per company, where it came from. */
+function UploadedWorkbooks({ status }: { status: Status }) {
+  const [open, setOpen] = useState(false);
+  const uploads = status.uploads ?? [];
+  const companies = Object.entries(status.companies ?? {}).sort((a, b) => a[0].localeCompare(b[0]));
+  if (!uploads.length && !companies.length) return null;
+  return (
+    <div className="text-[11px]" data-testid="fund-workbooks">
+      <button className="flex items-center gap-1 text-muted-foreground hover:text-foreground" onClick={() => setOpen((o) => !o)} data-testid="fund-workbooks-toggle">
+        {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+        Uploaded fundamentals workbooks ({new Set(companies.map(([, c]) => c.workbook)).size} in use · {companies.length} companies)
+      </button>
+      {open && (
+        <div className="mt-1 space-y-2">
+          <div className="rounded border border-border overflow-auto max-h-48">
+            <table className="w-full">
+              <thead className="sticky top-0 bg-muted text-muted-foreground">
+                <tr>
+                  <th className="px-1.5 py-1 text-left font-medium">Company</th>
+                  <th className="px-1.5 py-1 text-left font-medium">From workbook</th>
+                  <th className="px-1.5 py-1 text-left font-medium">Uploaded</th>
+                  <th className="px-1.5 py-1 text-right font-medium">Series</th>
+                  <th className="px-1.5 py-1 text-left font-medium">Periods</th>
+                  <th className="px-1.5 py-1 text-left font-medium">FYE</th>
+                </tr>
+              </thead>
+              <tbody>
+                {companies.map(([t, c]) => (
+                  <tr key={t} className="border-t border-border/50" data-testid={`fund-company-${t}`}>
+                    <td className="px-1.5 py-0.5 font-mono">{t}</td>
+                    <td className="px-1.5 py-0.5 whitespace-nowrap">{c.workbook}</td>
+                    <td className="px-1.5 py-0.5 whitespace-nowrap text-muted-foreground">{fmtWhen(c.uploadedAt)}</td>
+                    <td className="px-1.5 py-0.5 text-right tabular-nums">{c.metrics}</td>
+                    <td className="px-1.5 py-0.5 whitespace-nowrap">{c.firstPeriod} → {c.lastPeriod} <span className="text-muted-foreground">({c.quarters}Q + {c.years}FY)</span></td>
+                    <td className="px-1.5 py-0.5 whitespace-nowrap">{MONTHS[c.fiscalYearEndMonth - 1]} <span className="text-muted-foreground">({c.fyeSource})</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <details className="text-[11px]">
+            <summary className="cursor-pointer text-muted-foreground">Upload history ({uploads.length})</summary>
+            <div className="mt-1 rounded border border-border overflow-auto max-h-40">
+              <table className="w-full">
+                <thead className="sticky top-0 bg-muted text-muted-foreground">
+                  <tr>
+                    <th className="px-1.5 py-1 text-left font-medium">Workbook</th>
+                    <th className="px-1.5 py-1 text-left font-medium">Uploaded</th>
+                    <th className="px-1.5 py-1 text-left font-medium">Mode</th>
+                    <th className="px-1.5 py-1 text-left font-medium">Companies</th>
+                    <th className="px-1.5 py-1 text-right font-medium">Series</th>
+                    <th className="px-1.5 py-1 text-left font-medium">Periods</th>
+                    <th className="px-1.5 py-1 text-right font-medium">Size</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {uploads.map((u, i) => (
+                    <tr key={i} className="border-t border-border/50" data-testid={`fund-upload-${i}`}>
+                      <td className="px-1.5 py-0.5 whitespace-nowrap">{u.workbook}</td>
+                      <td className="px-1.5 py-0.5 whitespace-nowrap text-muted-foreground">{fmtWhen(u.uploadedAt)}</td>
+                      <td className="px-1.5 py-0.5">{u.mergeMode}</td>
+                      <td className="px-1.5 py-0.5 font-mono">{u.tickers.join(", ")}</td>
+                      <td className="px-1.5 py-0.5 text-right tabular-nums">{u.metrics}</td>
+                      <td className="px-1.5 py-0.5 whitespace-nowrap">{u.firstPeriod} → {u.lastPeriod}</td>
+                      <td className="px-1.5 py-0.5 text-right tabular-nums text-muted-foreground">{fmtBytes(u.fileSize)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+      )}
+    </div>
+  );
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -212,6 +296,8 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
         in both datasets, for every name that has market data there; every series then gets QoQ / YoY / 2Y transforms in
         % / Δpts / Δbps.
       </div>
+
+      {status && status.tickers > 0 && <UploadedWorkbooks status={status} />}
 
       <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer select-none" title="Pickers on other pages re-group when they next open">
         <input type="checkbox" className="h-3 w-3 accent-primary" checked={showTransforms} onChange={(e) => setShowTransforms(e.target.checked)} data-testid="fund-show-transforms" />
