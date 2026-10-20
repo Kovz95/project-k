@@ -130,6 +130,7 @@ try {
   await post("/api/baskets", { id: "tb1", name: "TB-fs", tickers: ["AAA"], createdAt: 1, updatedAt: 1, weighting: "equal", rebalance: "none", customWeights: {}, volLookback: 60 });
   // prefs are answered in memory by the verify vite — seed through it
   await post("/api/prefs/reit-viz%3Aauto-trendline%3Apresets", { value: [{ id: "a", name: "P-bbg", config: {}, dataMode: "bloomberg" }, { id: "b", name: "P-fs", config: {}, dataMode: "factset" }, { id: "c", name: "P-old", config: {} }] }, APP);
+  await post("/api/prefs/walls%3Av1", { value: { walls: [{ id: "w-bbg", name: "Wall-bbg", source: { kind: "list", tickers: ["ZZA"] }, layout: "2x1", template: { metrics: ["close"], sync: true }, createdAt: 1, updatedAt: 1, dataMode: "bloomberg" }, { id: "w-fs", name: "Wall-fs", source: { kind: "list", tickers: ["AAA"] }, layout: "2x1", template: { metrics: ["close"], sync: true }, createdAt: 1, updatedAt: 1, dataMode: "factset" }] } }, APP);
   await post("/api/prefs/reit-viz%3Aoptimizer-presets", { value: { dualma: [{ id: "o1", optimizer: "dualma", name: "O-bbg", inputs: {}, createdAt: 1, updatedAt: 1, dataMode: "bloomberg" }, { id: "o2", optimizer: "dualma", name: "O-fs", inputs: {}, createdAt: 1, updatedAt: 1, dataMode: "factset" }] } }, APP);
 
   browser = await puppeteer.launch({ executablePath: CHROME, headless: "new", args: ["--window-size=1500,1000"] });
@@ -240,6 +241,12 @@ try {
   check("optimizer presets: other-mode suffix", (await opts()).join(",") === "O-bbg · Bloomberg,O-fs", (await opts()).join(","));
   await page.click('[data-testid="other-mode-toggle"] input'); await sleep(300);
   check("optimizer presets: toggle hides", (await opts()).join(",") === "O-fs");
+
+  console.log("B6 walls");
+  await bootIn("factset", "#/walls", { "reit-viz:saved-items-show-other-mode": "1" }); await page.waitForSelector('[data-testid^="wall-card-"]', { timeout: 60000 }); await sleep(1000);
+  check("walls: other-mode chip", !!(await page.$('[data-testid="wall-mode-chip-w-bbg"]')) && !(await page.$('[data-testid="wall-mode-chip-w-fs"]')));
+  await page.click('[data-testid="other-mode-toggle"] input'); await sleep(300);
+  check("walls: toggle hides other-mode walls", (await page.$$('[data-testid^="wall-card-"]')).length === 1 && !!(await page.$('[data-testid="wall-card-w-fs"]')));
 
   check("no page errors across the run", errs.length === 0, errs.slice(0, 3).join(" | "));
   exitCode = fail ? 1 : 0;

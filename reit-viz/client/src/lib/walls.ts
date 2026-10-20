@@ -15,6 +15,7 @@ import { useExcludedTickers } from "@/lib/excludedTickers";
 import { fetchLatestValues } from "@/lib/wallData";
 import { postWall, onWall } from "@/lib/wallChannel";
 import { normalizeLegs, pairKeysFromLegs, splitPairKey } from "@/lib/wallPairs";
+import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 import type { ActiveIndicators } from "@/components/ChartPane";
 
 export type WallSource =
@@ -71,6 +72,8 @@ export interface Wall {
   tileOverrides?: Record<string, TileOverride>;
   createdAt: number;
   updatedAt: number;
+  /** Data mode it was last saved in (absent = before data modes = Bloomberg). */
+  dataMode?: string;
 }
 
 export interface TileOverride {
@@ -350,7 +353,7 @@ export function upsertWall(wall: Wall): Wall {
   const cur = cache ?? [];
   const idx = cur.findIndex((w) => w.id === wall.id);
   const next = [...cur];
-  const stamped = { ...wall, updatedAt: Date.now() };
+  const stamped = { ...wall, updatedAt: Date.now(), dataMode: BOOT_DATA_MODE };
   if (idx >= 0) next[idx] = stamped; else next.push(stamped);
   saveWalls(next);
   return stamped;

@@ -37,6 +37,7 @@ import path from "path";
 import crypto from "crypto";
 import { rleDecode, rleEncode, type RleArray } from "./realign";
 import { onBeforeDataWrite, onDataWritten, withDataWrite, yieldToLoop } from "./dataWriteLock";
+import { DATA_MODES, getActiveMode, type DataMode } from "./dataMode";
 import { fetchYahooPrices, type YahooPriceData } from "./yahooPrices";
 
 const LABEL = "price-extension";
@@ -79,7 +80,8 @@ export interface ExtensionState {
 }
 
 export interface PriceExtensionOpts {
-  dataDir: () => string;
+  /** The data folder of a mode (default: the active mode). */
+  dataDir: (mode?: DataMode) => string;
   /** Called after dates.json changes (routes.ts datesCache = null). */
   invalidate: () => void;
 }
@@ -88,16 +90,16 @@ let opts: PriceExtensionOpts | null = null;
 let running: Promise<string> | null = null;
 let rerunTimer: ReturnType<typeof setTimeout> | null = null;
 
-const stateFile = () => path.join(opts!.dataDir(), "price-extension.json");
-const datesFile = () => path.join(opts!.dataDir(), "dates.json");
-const tickersDir = () => path.join(opts!.dataDir(), "tickers");
+const stateFile = (dir: string) => path.join(dir, "price-extension.json");
+const datesFile = (dir: string) => path.join(dir, "dates.json");
+const tickersDir = (dir: string) => path.join(dir, "tickers");
 
 export function readExtensionState(dataDir = opts?.dataDir()): ExtensionState {
   if (!dataDir) return { state: "clean" };
   try { return JSON.parse(fs.readFileSync(path.join(dataDir, "price-extension.json"), "utf8")); } catch { return { state: "clean" }; }
 }
-function writeState(s: ExtensionState): void {
-  writeAtomic(stateFile(), JSON.stringify(s, null, 1));
+function writeState(dir: string, s: ExtensionState): void {
+  writeAtomic(stateFile(dir), JSON.stringify(s, null, 1));
 }
 function writeAtomic(file: string, body: string): void {
   const tmp = `${file}.tmp-${process.pid}`;
@@ -109,23 +111,23 @@ const readJson = (f: string) => JSON.parse(fs.readFileSync(f, "utf8"));
 /** Truncate dates.json and every ticker file back to the workbook axis.
  *  Caller holds the write lock. Returns false when the files don't look like
  *  our extension (then nothing is touched and the state is reset). */
-async function stripInPlace(): Promise<boolean> {
-  const st = readExtensionState();
+async function stripInPlace(dir: string): Promise<boolean> {
+  const st = readExtensionState(dir);
   if (st.state !== "extended" || !st.workbookLen) return true;
-  const dates: string[] = readJson(datesFile());
+  const dates: string[] = readJson(datesFile(dir));
   if (dates.length !== st.totalLen || dates[st.workbookLen - 1] !== st.workbookLastDate) {
     console.warn(`[price-extension] dates.json doesn't match the recorded extension (len ${dates.length} vs ${st.totalLen}); leaving files as they are`);
-    writeState({ ...st, state: "clean", lastRun: { at: new Date().toISOString(), ok: false, message: "extension state mismatch — reset without stripping" } });
+    writeState(dir, { ...st, state: "clean", lastRun: { at: new Date().toISOString(), ok: false, message: "extension state mismatch — reset without stripping" } });
     return false;
   }
   const n = st.workbookLen;
   // dates first: readers decode every array to dates.length, so longer
   // ticker arrays during the next step are harmless.
-  writeAtomic(datesFile(), JSON.stringify(dates.slice(0, n)));
+  writeAtomic(datesFile(dir), JSON.stringify(dates.slice(0, n)));
   opts!.invalidate();
-  for (const f of fs.readdirSync(tickersDir())) {
+  for (const f of fs.readdirSync(tickersDir(dir))) {
     if (!f.endsWith(".json")) continue;
-    const fp = path.join(tickersDir(), f);
+    const fp = path.join(tickersDir(dir), f);
     let raw: Record<string, RleArray>;
     try { raw = readJson(fp); } catch { continue; }
     const out: Record<string, RleArray> = {};
@@ -133,7 +135,7 @@ async function stripInPlace(): Promise<boolean> {
     writeAtomic(fp, JSON.stringify(out));
     await yieldToLoop();
   }
-  writeState({ ...st, state: "clean" });
+  writeState(dir, { ...st, state: "clean" });
   return true;
 }
 
@@ -187,9 +189,9 @@ function yahooSignature(yahoo: Map<string, YahooPriceData | string>, wbLast: str
 }
 
 /** Fetch Yahoo (no lock), then under the lock: strip, extend, write. */
-async function runOnce(force: boolean): Promise<string> {
-  const startDir = tickersDir();
-  const files = fs.readdirSync(startDir).filter((f) => f.endsWith(".json"));
+async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
+  const dir = opts!.dataDir(mode);
+  const files = fs.readdirSync(tickersDir(dir)).filter((f) => f.endsWith(".json"));
   const tickers = files.map((f) => f.slice(0, -5));
   const yahoo = new Map<string, YahooPriceData | string>();
   await mapLimit(tickers, CONCURRENCY, async (t) => {
@@ -201,13 +203,13 @@ async function runOnce(force: boolean): Promise<string> {
   // warm scan (the cache signature is file mtimes) and holds the write lock
   // ~40 s — after every restart and at the 06:30 catch-up, for nothing.
   {
-    const st = readExtensionState();
+    const st = readExtensionState(dir);
     let axis: string[] = [];
-    try { axis = readJson(datesFile()); } catch { /* fall through to a full run */ }
+    try { axis = readJson(datesFile(dir)); } catch { /* fall through to a full run */ }
     const intact = st.state === "extended" && !!st.workbookLastDate && axis.length === st.totalLen && axis[axis.length - 1] === st.extendedThrough;
     if (intact && st.yahooSig && st.yahooSig === yahooSignature(yahoo, st.workbookLastDate!)) {
       const message = `up to date through ${st.extendedThrough} (no new Yahoo bars)`;
-      writeState({ ...st, lastRun: { at: new Date().toISOString(), ok: true, message } });
+      writeState(dir, { ...st, lastRun: { at: new Date().toISOString(), ok: true, message } });
       return message;
     }
   }
@@ -215,9 +217,9 @@ async function runOnce(force: boolean): Promise<string> {
   return withDataWrite(`${LABEL}:extend`, async () => {
     // The data mode was switched while Yahoo was fetching: these bars are for
     // the other dataset's names. The switch schedules a fresh run.
-    if (tickersDir() !== startDir) return "skipped: data mode switched during the run";
-    await stripInPlace();
-    const wbDates: string[] = readJson(datesFile());
+    if (opts!.dataDir(mode) !== dir) return "skipped: data mode switched during the run";
+    await stripInPlace(dir);
+    const wbDates: string[] = readJson(datesFile(dir));
     const n = wbDates.length;
     const wbLast = wbDates[n - 1];
     const today = new Date().toISOString().slice(0, 10);
@@ -229,7 +231,7 @@ async function runOnce(force: boolean): Promise<string> {
     for (const t of tickers) {
       const y = yahoo.get(t);
       if (!y || typeof y === "string") { skipped[t] = `Yahoo: ${y ?? "no data"}`; continue; }
-      const fp = path.join(tickersDir(), `${t}.json`);
+      const fp = path.join(tickersDir(dir), `${t}.json`);
       let raw: Record<string, RleArray>;
       try { raw = readJson(fp); } catch { skipped[t] = "unreadable ticker file"; continue; }
       if (!Array.isArray(raw.close)) { skipped[t] = "no close series"; continue; }
@@ -258,7 +260,7 @@ async function runOnce(force: boolean): Promise<string> {
     const minCount = Math.max(1, Math.ceil(plans.length * 0.25));
     const ext = [...dateCount.entries()].filter(([, c]) => c >= minCount).map(([d]) => d).sort();
     if (!ext.length || !plans.length) {
-      writeState({ state: "clean", workbookLen: n, workbookLastDate: wbLast, skipped, lastRun: { at: new Date().toISOString(), ok: true, message: `nothing to extend past ${wbLast}` } });
+      writeState(dir, { state: "clean", workbookLen: n, workbookLastDate: wbLast, skipped, lastRun: { at: new Date().toISOString(), ok: true, message: `nothing to extend past ${wbLast}` } });
       return `nothing to extend past ${wbLast}`;
     }
 
@@ -337,10 +339,10 @@ async function runOnce(force: boolean): Promise<string> {
       await yieldToLoop();
     }
     const total = [...wbDates, ...ext];
-    writeAtomic(datesFile(), JSON.stringify(total));
+    writeAtomic(datesFile(dir), JSON.stringify(total));
     opts!.invalidate();
     const msg = `extended ${plans.length} tickers ${ext[0]} → ${ext[ext.length - 1]} (${ext.length} days); skipped ${Object.keys(skipped).length}`;
-    writeState({
+    writeState(dir, {
       yahooSig: yahooSignature(yahoo, wbLast),
       state: "extended", workbookLen: n, workbookLastDate: wbLast, totalLen: total.length, extendedThrough: ext[ext.length - 1],
       appliedAt: new Date().toISOString(), extended: plans.length, skipped, lastRun: { at: new Date().toISOString(), ok: true, message: msg },
@@ -351,13 +353,14 @@ async function runOnce(force: boolean): Promise<string> {
 }
 
 /** Run now (one at a time; a call while running joins the in-flight run). */
-export function runPriceExtension(force = false): Promise<string> {
+export function runPriceExtension(force = false, mode?: DataMode): Promise<string> {
   if (!opts) return Promise.reject(new Error("price extension not initialised"));
   if (running) return running;
-  running = runOnce(force)
+  const dir = opts.dataDir(mode);
+  running = runOnce(force, mode)
     .catch((e: any) => {
-      const st = readExtensionState();
-      writeState({ ...st, lastRun: { at: new Date().toISOString(), ok: false, message: e?.message ?? String(e) } });
+      const st = readExtensionState(dir);
+      writeState(dir, { ...st, lastRun: { at: new Date().toISOString(), ok: false, message: e?.message ?? String(e) } });
       console.error(`[price-extension] failed: ${e?.message ?? e}`);
       throw e;
     })
@@ -367,7 +370,7 @@ export function runPriceExtension(force = false): Promise<string> {
 
 /** Strip the extension (manual "turn off"). */
 export async function stripPriceExtension(): Promise<void> {
-  await withDataWrite(`${LABEL}:strip`, async () => { await stripInPlace(); });
+  await withDataWrite(`${LABEL}:strip`, async () => { await stripInPlace(opts!.dataDir()); });
 }
 
 const msUntil = (hourUtc: number, minute: number) => {
@@ -384,7 +387,7 @@ export function initPriceExtension(o: PriceExtensionOpts, schedule: boolean): vo
   // Every other data write sees the pure workbook axis.
   onBeforeDataWrite(async (label) => {
     if (label.startsWith(LABEL)) return;
-    await stripInPlace();
+    await stripInPlace(opts!.dataDir()); // the active mode: that is what the write is about to touch
   });
   if (!schedule) return;
   // …and gets the extension back once it is done (debounced: an upload is
@@ -395,7 +398,16 @@ export function initPriceExtension(o: PriceExtensionOpts, schedule: boolean): vo
     rerunTimer = setTimeout(() => { rerunTimer = null; runPriceExtension().catch(() => {}); }, 45_000);
   });
   setTimeout(() => runPriceExtension().catch(() => {}), 3 * 60_000);
-  const loop = (h: number, m: number) => setTimeout(async () => { await runPriceExtension(true).catch(() => {}); loop(h, m); }, msUntil(h, m));
+  // Nightly: every data mode that has a workbook, so the mode you are not
+  // looking at keeps its prices current too (active mode last).
+  const nightly = async () => {
+    const order = [...DATA_MODES].sort((a) => (a === getActiveMode() ? 1 : -1));
+    for (const m of order) {
+      if (!fs.existsSync(path.join(opts!.dataDir(m), "tickers.json"))) continue;
+      await runPriceExtension(true, m).catch(() => {});
+    }
+  };
+  const loop = (h: number, m: number) => setTimeout(async () => { await nightly(); loop(h, m); }, msUntil(h, m));
   loop(22, 15);
   loop(6, 30);
 }

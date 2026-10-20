@@ -336,12 +336,14 @@ export async function registerRoutes(server: Server, app: Express) {
   {
     const pe = await import("./priceExtension");
     pe.initPriceExtension(
-      { dataDir: () => modeDataDir(), invalidate: () => { datesCache = null; } },
+      { dataDir: (mode) => modeDataDir(mode), invalidate: () => { datesCache = null; } },
       process.env.NODE_ENV === "production" || process.env.PRICE_EXTEND === "1",
     );
     app.get("/api/price-extension", (_req, res) => res.json(pe.readExtensionState(modeDataDir())));
     app.post("/api/price-extension/run", async (req, res) => {
-      try { res.json({ message: await pe.runPriceExtension(!!req.body?.force), state: pe.readExtensionState(modeDataDir()) }); }
+      // { mode } runs it for that data mode (the nightly covers both; this is for tests / a manual catch-up).
+      const mode = isDataMode(req.body?.mode) ? req.body.mode : undefined;
+      try { res.json({ message: await pe.runPriceExtension(!!req.body?.force, mode), state: pe.readExtensionState(modeDataDir(mode)) }); }
       catch (e: any) { res.status(500).json({ error: e?.message ?? String(e) }); }
     });
     app.post("/api/price-extension/strip", async (_req, res) => {

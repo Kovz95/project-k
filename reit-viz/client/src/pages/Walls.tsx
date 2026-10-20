@@ -23,6 +23,8 @@ import {
   wallPageTickers, swapSlots, setTileOverride, summarizeIndicators, DEFAULT_WALL_METRIC, type Wall, type WallSource, type WallSort,
 } from "@/lib/walls";
 import { MAX_PAIR_LEGS } from "@/lib/wallPairs";
+import { ModeChip, OtherModeToggle, useModeItemFilter } from "@/components/ModeTag";
+import { foreignModeLabel } from "@/lib/dataMode";
 import {
   useWallTemplates, saveWallAsTemplate, deleteWallTemplate, applyWallTemplate, createWallFromTemplate, describeWallTemplate, type WallTemplate,
 } from "@/lib/wallTemplates";
@@ -31,6 +33,8 @@ const LAYOUTS: GridLayout[] = ["4x2", "2x4", "2x2", "3x2", "2x3", "3x3", "4x4", 
 
 export default function Walls() {
   const { walls, ready } = useWalls();
+  // Walls hold names, so each remembers the data mode it was saved in (chip + show/hide toggle).
+  const modeFilter = useModeItemFilter();
   const { baskets } = useBaskets();
   const [metas, setMetas] = useState<TickerMeta[]>([]);
   useEffect(() => { getTickers().then(setMetas).catch(() => setMetas([])); }, []);
@@ -84,7 +88,8 @@ export default function Walls() {
       <TemplatesBar templates={templates} wallCount={walls.length} />
       {!ready && <div className="text-xs text-muted-foreground">Loading…</div>}
       {ready && walls.length === 0 && <div className="text-xs text-muted-foreground">No walls yet.</div>}
-      {walls.map((w) => (
+      <OtherModeToggle count={walls.filter((w) => foreignModeLabel(w.dataMode)).length} />
+      {walls.filter((w) => modeFilter.keep(w.dataMode)).map((w) => (
         <WallCard key={w.id} wall={w} metas={metas} metricGroups={metricGroups} baskets={userBaskets} templates={templates}
           arrange={arrangeIds.includes(w.id)} onArrangeChange={(on) => setArrangeFor(w.id, on)} />
       ))}
@@ -387,6 +392,7 @@ function WallCard({ wall, metas, baskets, metricGroups, templates, arrange, onAr
           onChange={(e) => patch({ name: e.target.value })}
           data-testid={`wall-name-${wall.id}`}
         />
+        <ModeChip mode={wall.dataMode} testId={`wall-mode-chip-${wall.id}`} />
         <label className="flex items-center gap-1 text-muted-foreground">
           source
           <select className="h-7 px-1 bg-background border border-border rounded text-xs" value={sourceValue} onChange={(e) => setSource(e.target.value)} data-testid={`wall-source-${wall.id}`}>

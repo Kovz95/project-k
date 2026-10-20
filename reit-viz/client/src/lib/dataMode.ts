@@ -73,6 +73,25 @@ export async function followServerDataMode(delayMs = 1500): Promise<DataModeStat
 
 // The reload drops every in-memory cache; browser caches (IndexedDB, saved
 // results) are kept per mode, so the mode being left keeps its warm copy.
+// A tab left open while the mode was switched elsewhere (another computer, or
+// another tab) would keep its old storage names and show the new mode's data
+// under them. Re-check the server when the tab is shown again, and every few
+// minutes while it is visible; reload into the server's mode when it moved —
+// unless an upload is running from this tab.
+let uploadBusy = false;
+export const setUploadBusy = (b: boolean): void => { uploadBusy = b; };
+export function startDataModeWatch(intervalMs = 5 * 60_000): void {
+  const check = () => {
+    if (document.visibilityState !== "visible" || uploadBusy) return;
+    fetchDataModeStatus(true).then((s) => {
+      if (s && pageMode && s.active !== pageMode) reloadIntoMode(s.active);
+    });
+  };
+  document.addEventListener("visibilitychange", check);
+  window.addEventListener("focus", check);
+  setInterval(check, intervalMs);
+}
+
 function reloadIntoMode(mode: DataMode): void {
   // The next boot reads this to pick the mode's storage names (lib/dataModeBoot.ts).
   rememberDataMode(mode);

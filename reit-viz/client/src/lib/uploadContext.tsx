@@ -3,7 +3,7 @@ import { toast } from "@/hooks/use-toast";
 import { API_BASE, queryClient } from "@/lib/queryClient";
 import { clearAllCaches, injectFundamentalSheets } from "@/lib/dataService";
 import * as XLSX from "xlsx";
-import { fetchDataModeStatus, followServerDataMode, DATA_MODE_LABEL, type DataMode } from "@/lib/dataMode";
+import { fetchDataModeStatus, followServerDataMode, setUploadBusy, DATA_MODE_LABEL, type DataMode } from "@/lib/dataMode";
 
 /** Bloomberg valuation ratios on an upload: the workbook's ratio columns, or
  *  computed by the parser from price / EV and the inputs (server/ratioCompare.ts). */
@@ -152,6 +152,8 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     fetchDataModeStatus().then((s) => { if (s) setUploadDataMode((m) => m ?? s.active); });
   }, []);
+  // The mode watcher must not reload this tab mid-upload.
+  useEffect(() => { setUploadBusy(activeJob != null && activeJob.status !== "complete" && activeJob.status !== "error"); }, [activeJob?.status]);
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   /** Track file metadata for merge-preview jobs */
   const mergePreviewMetaRef = useRef<{ workbookName: string; fileSize: number } | null>(null);

@@ -20,12 +20,12 @@ import path from "path";
 import https from "https";
 import { execFileSync } from "child_process";
 import { fetchYahooPrices } from "./yahooPrices";
-import { modeDataDir, onDataModeChanged } from "./dataMode";
+import { DATA_MODES, modeDataDir, getActiveMode, onDataModeChanged, type DataMode } from "./dataMode";
 
 // One dataset per data mode (data/modes/<mode>/yield-corr/) — the universe is
 // that mode's workbook tickers.
-const ycDir = () => path.join(modeDataDir(), "yield-corr");
-const dataPath = () => path.join(ycDir(), "data.json");
+const ycDir = (mode?: DataMode) => path.join(modeDataDir(mode), "yield-corr");
+const dataPath = (mode?: DataMode) => path.join(ycDir(mode), "data.json");
 const START_DATE = "2010-01-01";
 
 export const YC_TICKERS = [
@@ -75,13 +75,13 @@ interface Dataset { tickers: string[]; sectors?: Record<string, string>; timeSer
 // benchmark/anchor. Groups are each name's classification sub-industry (BICS
 // L4 for Bloomberg uploads). YC_TICKERS / SECTOR_MAP above are only the
 // fallback when the workbook list can't be read.
-function ycUniverse(): { tickers: string[]; sectors: Record<string, string> } {
+function ycUniverse(mode?: DataMode): { tickers: string[]; sectors: Record<string, string> } {
   try {
-    const raw = JSON.parse(fs.readFileSync(path.join(modeDataDir(), "tickers.json"), "utf8"));
+    const raw = JSON.parse(fs.readFileSync(path.join(modeDataDir(mode), "tickers.json"), "utf8"));
     const list: any[] = Array.isArray(raw) ? raw : raw?.tickers ?? [];
     let hidden: string[] = [];
     try {
-      hidden = JSON.parse(fs.readFileSync(path.join(modeDataDir(), "excluded-tickers.json"), "utf8"))?.workbook ?? [];
+      hidden = JSON.parse(fs.readFileSync(path.join(modeDataDir(mode), "excluded-tickers.json"), "utf8"))?.workbook ?? [];
     } catch { /* no exclusions file */ }
     const ex = new Set(hidden.map((s) => String(s).toUpperCase()));
     const sectors: Record<string, string> = { VNQ: "Index" };
@@ -575,11 +575,12 @@ async function fetchCloses(ticker: string, fmpKey: string, prev?: Map<string, nu
  *  downloaded when the previous build's overlap still matches (fetchCloses);
  *  a distribution re-adjustment triggers a full re-download, so no seams.
  *  Safety gates keep the old file when a rebuild comes back short. */
-export function buildYieldCorrData(): Promise<void> {
+/** Build a mode's dataset (default: the active mode). */
+export function buildYieldCorrData(mode?: DataMode): Promise<void> {
   if (building) return building;
   building = (async () => {
     const t0 = Date.now();
-    const outPath = dataPath();
+    const outPath = dataPath(mode);
     const fmpKey = process.env.FMP_API_KEY || "";
     providerCounts = { fmp: 0, yahoo: 0, fmpTail: 0 };
     try {
@@ -594,10 +595,13 @@ export function buildYieldCorrData(): Promise<void> {
       }
       if (fred.size < 1000) throw new Error(`FRED returned ${fred.size} rows`);
 
-      const uni = ycUniverse();
+      const uni = ycUniverse(mode);
       const TICKERS = uni.tickers;
-      // Previous build's closes per ticker — the base each tail refresh merges onto.
-      const prevDs = dataset();
+      // Previous build's closes per ticker — the base each tail refresh merges onto
+      // (an inactive mode's file is read directly; dataset() caches the active one).
+      let prevDs: Dataset | null = null;
+      if (mode && mode !== getActiveMode()) { try { prevDs = JSON.parse(fs.readFileSync(outPath, "utf8")); } catch { prevDs = null; } }
+      else prevDs = dataset();
       const prevCloses = new Map<string, Map<string, number>>();
       for (const t of prevDs?.tickers ?? []) {
         const m = new Map<string, number>();
@@ -638,7 +642,7 @@ export function buildYieldCorrData(): Promise<void> {
         dataPoints: timeSeries.length, lastUpdated: new Date().toISOString().slice(0, 19).replace("T", " "),
       };
       // Built for the mode that was active when the build started.
-      if (dataPath() !== outPath) throw new Error("data mode switched during the build — discarded");
+      if (dataPath(mode) !== outPath) throw new Error("data mode switched during the build — discarded");
       fs.mkdirSync(path.dirname(outPath), { recursive: true });
       if (fs.existsSync(outPath)) fs.copyFileSync(outPath, outPath + ".bak");
       fs.writeFileSync(outPath + ".tmp", JSON.stringify(next));
@@ -660,19 +664,19 @@ export function buildYieldCorrData(): Promise<void> {
 // Rebuild when the file is missing OR was built for a different ticker list
 // (e.g. a universe change like AVB/EQR → VMRK), instead of waiting a day. A mode
 // with no workbook yet (no tickers.json) has no universe to build.
-function rebuildIfStale(why: string, delayMs: number): void {
-  if (!fs.existsSync(path.join(modeDataDir(), "tickers.json"))) return;
-  const file = dataPath();
+function rebuildIfStale(why: string, delayMs: number, mode?: DataMode): void {
+  if (!fs.existsSync(path.join(modeDataDir(mode), "tickers.json"))) return;
+  const file = dataPath(mode);
   let stale = !fs.existsSync(file);
   if (!stale) {
     try {
       const built: string[] = JSON.parse(fs.readFileSync(file, "utf8"))?.tickers ?? [];
-      const want = ycUniverse().tickers;
+      const want = ycUniverse(mode).tickers;
       stale = built.length !== want.length || want.some((t) => !built.includes(t));
       if (stale) console.log(`[yc] ticker list changed since last build — rebuilding (${why})`);
     } catch { stale = true; }
   }
-  if (stale) setTimeout(() => { buildYieldCorrData(); }, delayMs);
+  if (stale) setTimeout(() => { buildYieldCorrData(mode); }, delayMs);
 }
 
 export function scheduleYieldCorrNightly(): void {
@@ -685,9 +689,14 @@ export function scheduleYieldCorrNightly(): void {
     if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1);
     return next.getTime() - now.getTime();
   };
-  const tick = () => setTimeout(() => {
-    if (!fs.existsSync(path.join(modeDataDir(), "tickers.json"))) return tick();
-    buildYieldCorrData().finally(tick);
+  // Nightly: every mode with a workbook, active mode last.
+  const tick = () => setTimeout(async () => {
+    const order = [...DATA_MODES].sort((a) => (a === getActiveMode() ? 1 : -1));
+    for (const m of order) {
+      if (!fs.existsSync(path.join(modeDataDir(m), "tickers.json"))) continue;
+      await buildYieldCorrData(m).catch(() => {});
+    }
+    tick();
   }, msUntilNext());
   tick();
   console.log("[yc] scheduled: daily data rebuild at 23:30 UTC");

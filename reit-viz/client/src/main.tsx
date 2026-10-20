@@ -1,6 +1,7 @@
 import "./lib/noNegativeZero"; // first: no "-0.00" anywhere (see file)
 // next: the data mode, before anything reads browser storage (see file)
 import { checkBootDataMode } from "./lib/dataModeBoot";
+import { startDataModeWatch } from "./lib/dataMode";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
@@ -66,5 +67,7 @@ installFreezeRecorder();
 
 // Reload once if the server is in the other data mode than this page booted in.
 checkBootDataMode(API_BASE || "");
+// …and keep following it while this tab stays open (switches made elsewhere).
+startDataModeWatch();
 
 createRoot(document.getElementById("root")!).render(<App />);

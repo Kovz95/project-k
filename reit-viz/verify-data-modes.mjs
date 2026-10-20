@@ -262,6 +262,15 @@ try {
 
   console.log("B7 background hooks after a switch");
   await switchTo("bloomberg");
+  // price extension for the INACTIVE mode: writes only its own state file
+  {
+    const before = hashes();
+    const r = await post("/api/price-extension/run", { force: true, mode: "factset" });
+    const after = hashes();
+    check("price extension can run for the inactive mode", r.status === 200 && !!r.json?.state?.lastRun, JSON.stringify(r.json).slice(0, 120));
+    check("…and leaves the active mode's files alone", before.bloomberg === after.bloomberg);
+    check("…its state landed in the inactive mode's folder", fs.existsSync(path.join(modeDir("factset"), "price-extension.json")));
+  }
   await sleep(1500);
   const pw = await getJ("/api/prewarm-status");
   check("prewarm re-armed after the switch", pw.pending === true || pw.running === true || !!pw.lastRun, JSON.stringify(pw).slice(0, 100));
