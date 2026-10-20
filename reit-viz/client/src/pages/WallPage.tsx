@@ -18,6 +18,8 @@ import type { PlottedSeries } from "@/pages/Dashboard";
 import { parseGrid } from "@/components/GridLayoutPicker";
 import { getDates, getMetricSeries, formatMetricDisplay, type TimeValue } from "@/lib/dataService";
 import { freshLast } from "@/lib/freshness";
+import { fundamentalInfo } from "@/lib/metricCatalog";
+import { fundamentalPeriodTexts } from "@/lib/fundamentalPeriods";
 import { groupMetricsByCategory } from "@/lib/metricCategories";
 import { useGridProminence, useChartChrome } from "@/lib/gridPref";
 import { useBaskets } from "@/lib/useBaskets";
@@ -56,7 +58,15 @@ function fmt(v: number | undefined): string {
   return a >= 1000 ? v.toFixed(0) : a >= 100 ? v.toFixed(1) : v.toFixed(2);
 }
 
-interface TileData { series: PlottedSeries[]; last?: number; error?: string; metric?: string; overridden?: boolean }
+interface TileData {
+  series: PlottedSeries[];
+  last?: number;
+  /** Fiscal period of `last` for a parsed fundamental ("2Q26"), shown next to it. */
+  lastPeriod?: string;
+  error?: string;
+  metric?: string;
+  overridden?: boolean;
+}
 
 export default function WallPage() {
   const params = useParams<{ wallId: string; page: string }>();
@@ -202,6 +212,7 @@ export default function WallPage() {
       const axis = await getDates();
       const out: PlottedSeries[] = [];
       let last: number | undefined;
+      let lastPeriod: string | undefined;
       let error: string | undefined;
       const eff = wallNow ? effectiveTileTemplate(wallNow, tk) : { metrics, overlayClose, overridden: false };
       const wanted = eff.overlayClose ? [...eff.metrics, "close"] : eff.metrics;
@@ -211,7 +222,21 @@ export default function WallPage() {
           const isClose = metric === "close" && eff.overlayClose;
           // Header value: only a CURRENT print (shared freshness rule) — a
           // series that stopped years ago still charts but shows no "last".
-          if (mi === 0) last = freshLast(pts, metric, axis) ?? undefined;
+          if (mi === 0) {
+            last = freshLast(pts, metric, axis) ?? undefined;
+            // Parsed fundamentals: name the print's fiscal period ("2Q26")
+            // from the ticker's period table (lib/fundamentalPeriods).
+            const info = last != null && !pairOpt ? fundamentalInfo(metric) : null;
+            if (info) {
+              const lastPt = [...pts].reverse().find((p) => p.value != null && Number.isFinite(p.value));
+              if (lastPt) {
+                try {
+                  const texts = await fundamentalPeriodTexts(tk);
+                  lastPeriod = texts[info.entry.cadence].get(String(lastPt.time).slice(0, 10))?.split(" · ")[0];
+                } catch { /* no period table */ }
+              }
+            }
+          }
           out.push({
             id: `wall:${tk}:${metric}`,
             ticker: tk,
@@ -229,7 +254,7 @@ export default function WallPage() {
           error = e?.message ?? String(e);
         }
       }));
-      next[tk] = { series: out, last, error, metric: eff.metrics[0], overridden: eff.overridden };
+      next[tk] = { series: out, last, lastPeriod, error, metric: eff.metrics[0], overridden: eff.overridden };
     })).then(() => { if (alive) setShown({ tickers: target, tiles: next }); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -820,7 +845,12 @@ export default function WallPage() {
                       >{hs[0].label}{actionable > 1 ? ` +${actionable - 1}` : ""}{actionable < hs.length ? ` · ${hs.length - actionable} intact` : ""}</span>
                     );
                   })()}
-                  {t?.last != null && <span className="font-mono text-foreground/80 ml-auto">{t.metric && !pairOpt ? formatMetricDisplay(t.last, t.metric) : fmt(t.last)}</span>}
+                  {t?.last != null && (
+                    <span className="font-mono text-foreground/80 ml-auto whitespace-nowrap">
+                      {t.metric && !pairOpt ? formatMetricDisplay(t.last, t.metric) : fmt(t.last)}
+                      {t.lastPeriod && <span className="text-muted-foreground" title="Fiscal period of the latest print" data-testid={`wall-tile-period-${paneId}`}> · {t.lastPeriod}</span>}
+                    </span>
+                  )}
                 </button>
                 <button
                   className="px-1 text-muted-foreground/60 hover:text-foreground"

@@ -197,9 +197,11 @@ export default defineConfig({
     port: 5210,
     strictPort: true,
     proxy: {
-      // VERIFY_API=http://localhost:5310 → a locally started server build.
-      "/api": process.env.VERIFY_API || "http://localhost:5001",
-      "/data": process.env.VERIFY_API || "http://localhost:5001",
+      // VERIFY_API=http://localhost:5310 → a locally started server build;
+      // VERIFY_API=https://45.63.20.126 → prod's API (self-signed cert, so the
+      // proxy must not verify it) behind the editable client.
+      "/api": { target: process.env.VERIFY_API || "http://localhost:5001", changeOrigin: true, secure: false },
+      "/data": { target: process.env.VERIFY_API || "http://localhost:5001", changeOrigin: true, secure: false },
     },
   },
 });
