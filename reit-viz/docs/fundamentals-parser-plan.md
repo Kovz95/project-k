@@ -787,16 +787,34 @@ expansion lives there.
   off hides them) and C2 (Data Explorer column picker lists the variants and
   the column renders catalog-formatted percents). 52/52.
 
-## Phase 6 — deploy
+## Phase 6 — deploy (DONE 2026-10-20, commits 11bb78d + f87ac07)
 
-Pre-deploy regression: `python scripts/test-fixtures/check-fundamentals-parser.py`
-42/42, `node verify-fundamentals.mjs` 82/82, `node verify-data-modes.mjs`
-55/55, `node verify-fundamentals-ui.mjs` 52/52, `tsc` clean, local
-`docker build` of the Dockerfile (openpyxl install) — then push to main
-(auto full Vultr deploy) and verify prod read-only: `/api/metric-catalog`
-answers in both modes, `/api/fundamentals/status` 0 names, the Data
-Management card renders, 13-route crawl 0 errors, pickers unchanged with no
-fundamentals loaded.
+Pre-deploy regression: parser check 42/42, `verify-fundamentals.mjs` 82/82,
+`verify-data-modes.mjs` 55/55, `verify-fundamentals-ui.mjs` 52/52, `tsc`
+clean. (A local `docker build` was not possible — Docker Desktop was off —
+and does not matter for prod, which runs under pm2.)
+
+Found while deploying: the full deploy only copies `scripts/*.py` and
+restarts pm2, so nothing installed openpyxl on the host. Fixed twice over:
+the parser falls back to python-calamine when openpyxl is missing (indents
+from leading spaces only, percent rows by magnitude, a warning in the
+preview; `FUND_FORCE_CALAMINE=1` exercises it), and `deploy-full.yml` now
+installs openpyxl idempotently and prints its version — the run printed
+`openpyxl 3.1.5`.
+
+Prod after the deploy (read-only): `/api/metric-catalog` answers `{}` for
+both modes, `/api/fundamentals/status` 0 names in both, `/api/fundamentals/WELL`
+404 JSON, tickers.json / dates.json byte-identical to the pre-deploy
+snapshot, active mode still FactSet (76 / 77). Browser probe with every
+non-GET request aborted: Charts picker unchanged (no catalog groups, no
+toggle, no ƒ trailers), the Data Management card renders with "no
+fundamentals yet" and the setting checkbox, Data Explorer has no
+fundamentals section, 0 page errors.
+
+Next for the user: upload a real fundamentals workbook through Data
+Management → Fundamentals workbook (preview first, check the FYE column and
+the tree, then Apply). Pick the mode the market data is in (FactSet today)
+so the series project onto it.
 
 ## Non-goals
 
