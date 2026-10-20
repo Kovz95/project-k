@@ -30,6 +30,8 @@ import { fetchMetricSeries } from "@/lib/fetchMetricSeries";
 import { computeBasketWeights, fetchBasketWeights } from "@/lib/basketWeights";
 import { getTickers, getTickersCacheSync, formatMetricValue, metricMultiplier, getDates } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
+import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
+import PeriodChip from "@/components/PeriodChip";
 import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -209,6 +211,8 @@ export function BasketMetricInspector({
   onClose,
 }: BasketMetricInspectorProps) {
   const [metric, setMetric] = useState("P/FFO FY2");
+  // Parsed fundamentals: "2Q26" chip after a constituent's value.
+  const fundPeriods = useFundamentalPeriods();
   const [view, setView] = useState<"metric" | "weights">(() => {
     try { return localStorage.getItem("reit-viz:basket-inspector:view") === "weights" ? "weights" : "metric"; } catch { return "metric"; }
   });
@@ -678,6 +682,7 @@ export function BasketMetricInspector({
                         <td className="px-2 py-1 text-amber-300">{row.ticker}</td>
                         <td className="px-2 py-1 text-right tabular-nums">
                           {noData ? "—" : formatMetricValue(row.value, metric) || "—"}
+                          {!noData && row.asOf && <PeriodChip period={periodLabelFor(fundPeriods, metric, row.asOf)} className="ml-1" testId={`bmi-period-${row.ticker}`} />}
                         </td>
                         <td className="px-2 py-1 text-right text-muted-foreground text-[10px]">
                           {row.asOf ?? "—"}

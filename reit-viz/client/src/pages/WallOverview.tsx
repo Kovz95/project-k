@@ -17,6 +17,8 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { onWall, postWall } from "@/lib/wallChannel";
 import { formatMetricDisplay, getDates, type TimeValue } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
+import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
+import PeriodChip from "@/components/PeriodChip";
 
 const LOOKBACKS: { key: string; label: string; bars: number }[] = [
   { key: "3m", label: "3M", bars: 63 },
@@ -251,6 +253,8 @@ function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric,
   onHover: (tk: string | null) => void; onFocusPage: (p: number) => void;
 }) {
   const spark = useMemo(() => (series ? buildSpark(series, bars) : null), [series, bars]);
+  // Parsed fundamentals: "2Q26" chip after the latest print.
+  const fundPeriods = useFundamentalPeriods();
   // Data-tab formatting; loadWallSeries returns display units (×multiplier).
   // A pair thumb is a plain A ÷ B ratio (no % / unit suffix).
   const fmt = (v: number | undefined) => (isRatio ? (v == null || !Number.isFinite(v) ? "" : v.toFixed(3)) : formatMetricDisplay(v, tileMetric));
@@ -275,6 +279,7 @@ function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric,
         {metricBadge && <span className="px-1 rounded bg-amber-500/15 text-amber-300 shrink-0" title="Overrides the wall's metric" data-testid={`wall-thumb-metric-${tk}`}>{metricBadge}</span>}
         <span className="text-muted-foreground truncate min-w-0">{name}</span>
         <span className="ml-auto font-mono text-foreground/80" title={stale ? `Stale — last print ${series![series!.length - 1].time}` : undefined}>{stale ? "—" : fmt(spark?.last)}</span>
+        {!stale && !isRatio && series?.length ? <PeriodChip period={periodLabelFor(fundPeriods, tileMetric, String(series[series.length - 1].time))} testId={`wall-thumb-period-${tk}`} /> : null}
         {chg != null && <span className={`font-mono ${tone}`}>{chg >= 0 ? "+" : ""}{(chg * 100).toFixed(1)}%</span>}
         {page != null && (
           <button

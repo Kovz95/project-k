@@ -85,6 +85,8 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { apiRequest, API_BASE } from "@/lib/queryClient";
+import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
+import PeriodChip from "@/components/PeriodChip";
 
 // ── Ranking Templates ──
 interface RankingTemplate {
@@ -660,6 +662,8 @@ export default function Ranking() {
   const [avgDays, setAvgDays] = useState("0");
   const [customDays, setCustomDays] = useState("");
   const [dateInput, setDateInput] = useState("");
+  // Parsed fundamentals: "2Q26" chip after the value (latest print at the as-of date).
+  const fundPeriods = useFundamentalPeriods();
   const [sparklineLookback, setSparklineLookback] = useState(250);
   const [showRevisions, setShowRevisions] = useState(false);
   const [revMetric, setRevMetric] = useState("FFO FY2");
@@ -2196,6 +2200,7 @@ export default function Ranking() {
                         {colVis.value && (
                           <td className={`px-1 py-1 text-right font-mono tabular-nums border-l border-border/20 ${isNeg ? "text-red-400" : ""}`}>
                             {formatMetricDisplay(val, m) || "—"}
+                            {val != null && <PeriodChip period={periodLabelFor(fundPeriods, m, null, dateInput || null)} className="ml-1" testId={`rank-period-${row.ticker}-${m}`} />}
                           </td>
                         )}
                         {colVis.zScore && (

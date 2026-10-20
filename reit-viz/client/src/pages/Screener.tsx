@@ -91,6 +91,8 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { METRIC_OPTIONS, ALL_METRICS, DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
+import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
+import PeriodChip from "@/components/PeriodChip";
 
 
 function IndicatorPicker({
@@ -762,6 +764,8 @@ interface SortState {
 // Main Screener component
 // ─────────────────────────────────────────────
 export default function Screener() {
+  // Parsed fundamentals: "2Q26" chip after a condition's value.
+  const fundPeriods = useFundamentalPeriods();
   const {
     universeTickers,
     isFiltered,
@@ -2141,6 +2145,10 @@ export default function Screener() {
                                   data-testid={`val-${row.ticker}-${cond.id}`}
                                 >
                                   {display}
+                                  {/* parsed fundamental read "now": name the print's period */}
+                                  {!hasLookback && (cond.sourceType ?? "metric") === "metric" && !cond.leftIndicator && val != null && (
+                                    <PeriodChip period={periodLabelFor(fundPeriods, cond.leftMetric)} className="ml-1" testId={`screen-period-${row.ticker}-${cond.id}`} />
+                                  )}
                                 </td>,
                                 hasLookback && (
                                   <td

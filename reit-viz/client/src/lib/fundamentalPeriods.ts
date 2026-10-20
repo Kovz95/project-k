@@ -1,102 +1,151 @@
 /**
  * Period labels for plotted fundamentals (docs/fundamentals-parser-plan.md,
- * Phase 4): a print of "<row> (Q)" sits on its report date; the Charts readout
- * wants "2Q25 · ends 2025-06-30 · reported 2025-07-30" next to the value.
+ * Phase 4): a print of "<row> (Q)" sits on its report date; surfaces want
+ * "2Q26" (chip) or "2Q26 · ends 2026-06-30 · reported 2026-07-23" (readout)
+ * next to the value.
  *
- * The companion series "__fiscal_period_end (Q|FY)" (one slim request) gives
- * the calendar period end at each print's date; the period table
- * (GET /api/fundamentals/:ticker) gives the fiscal label and report date for
- * that end. Both are cached per ticker.
+ * ONE request — GET /api/fundamentals/periods — gives every company's periods
+ * with the axis date each print was stamped on (the projection's own rule),
+ * cached for the session (cleared with the data caches / on data-mode
+ * switches). Everything below is a lookup over it:
+ *   periodOfPrint(ticker, cadence, date)  the period stamped on that date
+ *   periodAsOf(ticker, cadence, asOf)     the latest period printed at/before asOf
+ *   fundamentalPeriodTexts(ticker)        time → readout text (Charts)
+ * plus useFundamentalPeriods() so tables can label cells synchronously.
  */
+import { useSyncExternalStore } from "react";
 import { API_BASE } from "@/lib/queryClient";
-import { getDates, getTickerSlim } from "@/lib/dataService";
-import { getMetricCatalogSync, loadMetricCatalog } from "@/lib/metricCatalog";
-import { companionSeriesName, type Cadence } from "@shared/fundamentalTransforms";
+import { getMetricCatalogSync, loadMetricCatalog, fundamentalInfo } from "@/lib/metricCatalog";
+import type { Cadence } from "@shared/fundamentalTransforms";
 
-type PeriodText = Map<string, string>; // time (YYYY-MM-DD) → label text
-const cache = new Map<string, Promise<Record<Cadence, PeriodText>>>();
+export interface StampedPeriod {
+  label: string;
+  end: string;
+  reported: string | null;
+  /** axis date the print sits on (null: outside this mode's history) */
+  print: string | null;
+}
+export interface CompanyPeriods { fiscalYearEndMonth: number; Q: StampedPeriod[]; FY: StampedPeriod[] }
+export type AllPeriods = Record<string, CompanyPeriods>;
 
-// Tickers with a period table in this mode (GET /api/fundamentals/status
-// → fiscalYearEnds keys), so pages never request a table that cannot exist
-// (an empty catalog means no table at all: no request).
-let tickersWithTables: Promise<Set<string>> | null = null;
-export function fundamentalTickers(): Promise<Set<string>> {
-  if (!tickersWithTables) {
-    tickersWithTables = (async () => {
-      const cat = getMetricCatalogSync() ?? (await loadMetricCatalog().catch(() => null));
-      if (!cat || !Object.keys(cat.metrics).length) return new Set<string>();
-      try {
-        const r = await fetch(`${API_BASE || ""}/api/fundamentals/status`);
-        const text = r.ok ? await r.text() : "";
-        const j = text && !/^\s*</.test(text) ? JSON.parse(text) : null;
-        return new Set<string>(Object.keys(j?.fiscalYearEnds ?? {}));
-      } catch { return new Set<string>(); }
-    })();
-    tickersWithTables.catch(() => { tickersWithTables = null; });
-  }
-  return tickersWithTables;
+export interface PeriodLabel {
+  /** "2Q26" / "FY25" */
+  label: string;
+  /** "2Q26 · ends 2026-06-30 · reported 2026-07-23" */
+  full: string;
+  /** axis date of the print */
+  print: string;
+}
+
+const fullText = (p: StampedPeriod): string => {
+  const parts = [p.label, `ends ${p.end}`];
+  if (p.reported) parts.push(`reported ${p.reported}`);
+  return parts.join(" · ");
+};
+
+// ── store ──
+let loaded: AllPeriods | null = null;
+let inflight: Promise<AllPeriods> | null = null;
+const listeners = new Set<() => void>();
+const notify = () => { for (const l of listeners) l(); };
+
+/** All companies' periods (empty when no fundamentals / no catalog). */
+export function loadFundamentalPeriods(): Promise<AllPeriods> {
+  if (loaded) return Promise.resolve(loaded);
+  if (inflight) return inflight;
+  inflight = (async () => {
+    const cat = getMetricCatalogSync() ?? (await loadMetricCatalog().catch(() => null));
+    // An empty catalog means no table at all: no request.
+    if (!cat || !Object.keys(cat.metrics).length) return {} as AllPeriods;
+    try {
+      const r = await fetch(`${API_BASE || ""}/api/fundamentals/periods`);
+      const text = r.ok ? await r.text() : "";
+      const j = text && !/^\s*</.test(text) ? JSON.parse(text) : null; // SPA fallback → none
+      return (j && j.tickers && typeof j.tickers === "object" ? j.tickers : {}) as AllPeriods;
+    } catch { return {} as AllPeriods; }
+  })()
+    .then((p) => { loaded = p; notify(); return p; })
+    .finally(() => { inflight = null; });
+  return inflight;
+}
+export const getFundamentalPeriodsSync = (): AllPeriods | null => loaded;
+
+/** React: the periods (null until loaded); kicks off the load. */
+export function useFundamentalPeriods(): AllPeriods | null {
+  const v = useSyncExternalStore(
+    (cb) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
+    () => loaded,
+    () => loaded,
+  );
+  if (!v && !inflight) void loadFundamentalPeriods();
+  return v;
+}
+
+export function clearFundamentalPeriodCache(): void {
+  loaded = null;
+  inflight = null;
+  notify();
+}
+
+// ── lookups ──
+export async function fundamentalTickers(): Promise<Set<string>> {
+  return new Set(Object.keys(await loadFundamentalPeriods()));
 }
 export async function hasFundamentals(ticker: string): Promise<boolean> {
   return (await fundamentalTickers()).has(ticker.toUpperCase());
 }
 
-async function fetchTable(ticker: string): Promise<Record<Cadence, Map<string, { label: string; reported: string | null }>> | null> {
-  if (!(await hasFundamentals(ticker))) return null;
-  try {
-    const r = await fetch(`${API_BASE || ""}/api/fundamentals/${encodeURIComponent(ticker)}`);
-    if (!r.ok) return null;
-    const text = await r.text();
-    if (/^\s*</.test(text)) return null;
-    const j = JSON.parse(text);
-    const out = { Q: new Map(), FY: new Map() } as Record<Cadence, Map<string, { label: string; reported: string | null }>>;
-    for (const cad of ["Q", "FY"] as Cadence[]) {
-      for (const p of j?.periods?.[cad] ?? []) out[cad].set(p.end, { label: p.label, reported: p.reported ?? null });
-    }
-    return out;
-  } catch { return null; }
+const toLabel = (p: StampedPeriod | undefined): PeriodLabel | null =>
+  p && p.print ? { label: p.label, full: fullText(p), print: p.print } : null;
+
+/** The period whose print sits on `date` (YYYY-MM-DD, time part ignored). */
+export function periodOfPrint(all: AllPeriods | null, ticker: string, cadence: Cadence, date: string): PeriodLabel | null {
+  const c = all?.[ticker.toUpperCase()];
+  if (!c) return null;
+  const d = date.slice(0, 10);
+  // later period wins a shared print date (same rule as the projection)
+  for (let i = c[cadence].length - 1; i >= 0; i--) if (c[cadence][i].print === d) return toLabel(c[cadence][i]);
+  return null;
 }
 
-const isoOf = (yyyymmdd: number): string => {
-  const s = String(yyyymmdd);
-  return s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : s;
-};
-
-/** time → "2Q25 · ends 2025-06-30 · reported 2025-07-30" for each print of the ticker's fundamentals. */
-export function fundamentalPeriodTexts(ticker: string): Promise<Record<Cadence, PeriodText>> {
-  const key = ticker.toUpperCase();
-  let p = cache.get(key);
-  if (!p) {
-    p = (async () => {
-      const out: Record<Cadence, PeriodText> = { Q: new Map(), FY: new Map() };
-      if (!key || key.includes("/") || key.includes("BASKET:")) return out;
-      const [dates, raw, table] = await Promise.all([
-        getDates(),
-        getTickerSlim(key, [companionSeriesName("Q"), companionSeriesName("FY")]).catch(() => ({} as Record<string, [number, number][]>)),
-        fetchTable(key),
-      ]);
-      for (const cad of ["Q", "FY"] as Cadence[]) {
-        const pairs = raw[companionSeriesName(cad)];
-        if (!pairs) continue;
-        for (const [idx, end] of pairs) {
-          const time = dates[idx];
-          if (!time) continue;
-          const endIso = isoOf(end);
-          const info = table?.[cad].get(endIso);
-          const parts = [info?.label ?? (cad === "FY" ? `FY ending ${endIso}` : `Q ending ${endIso}`)];
-          if (info?.label) parts.push(`ends ${endIso}`);
-          if (info?.reported) parts.push(`reported ${info.reported}`);
-          out[cad].set(time, parts.join(" · "));
-        }
-      }
-      return out;
-    })();
-    cache.set(key, p);
-    p.catch(() => cache.delete(key));
+/** The latest period printed at or before `asOf` (default: the latest print). */
+export function periodAsOf(all: AllPeriods | null, ticker: string, cadence: Cadence, asOf?: string | null): PeriodLabel | null {
+  const c = all?.[ticker.toUpperCase()];
+  if (!c) return null;
+  const d = asOf ? asOf.slice(0, 10) : null;
+  let best: StampedPeriod | undefined;
+  for (const p of c[cadence]) {
+    if (!p.print || (d && p.print > d)) continue;
+    if (!best || p.print >= best.print!) best = p;
   }
-  return p;
+  return toLabel(best);
 }
 
-export function clearFundamentalPeriodCache(): void {
-  cache.clear();
-  tickersWithTables = null;
+/** Cadence + company of a metric name when it is a parsed fundamental (or a
+ *  transform of one); null otherwise. */
+export function fundamentalCadence(metric: string): { ticker: string; cadence: Cadence } | null {
+  const info = fundamentalInfo(metric);
+  return info ? { ticker: info.entry.ticker, cadence: info.entry.cadence } : null;
+}
+
+/** Chip text for a metric's value: by the value's date when known, else the
+ *  latest print at/before `asOf`. The company is the catalog entry's. */
+export function periodLabelFor(all: AllPeriods | null, metric: string, date?: string | null, asOf?: string | null): PeriodLabel | null {
+  const fc = fundamentalCadence(metric);
+  if (!fc) return null;
+  return date ? periodOfPrint(all, fc.ticker, fc.cadence, date) : periodAsOf(all, fc.ticker, fc.cadence, asOf);
+}
+
+type PeriodText = Map<string, string>; // time (YYYY-MM-DD) → readout text
+/** time → "2Q25 · ends 2025-06-30 · reported 2025-07-30" for each print of the ticker's fundamentals. */
+export async function fundamentalPeriodTexts(ticker: string): Promise<Record<Cadence, PeriodText>> {
+  const out: Record<Cadence, PeriodText> = { Q: new Map(), FY: new Map() };
+  const key = ticker.toUpperCase();
+  if (!key || key.includes("/") || key.includes("BASKET:")) return out;
+  const c = (await loadFundamentalPeriods())[key];
+  if (!c) return out;
+  for (const cad of ["Q", "FY"] as Cadence[]) {
+    for (const p of c[cad]) if (p.print) out[cad].set(p.print, fullText(p));
+  }
+  return out;
 }

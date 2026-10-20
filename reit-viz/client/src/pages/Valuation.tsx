@@ -35,6 +35,8 @@ import {
 import { Download, ChevronDown, ChevronRight, ArrowUpDown, ExternalLink } from "lucide-react";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
+import PeriodChip from "@/components/PeriodChip";
 
 const METRIC_GROUPS_BASE: Record<string, string[]> = {
   Valuation: [
@@ -253,6 +255,8 @@ const VAL_COLUMNS: FilterColumn<ValuationRow>[] = [
 ];
 
 export default function Valuation() {
+  // Parsed fundamentals: "2Q26" chip after the Current value.
+  const fundPeriods = useFundamentalPeriods();
   const { universeTickers } = useUniverse();
   const basketScope = useBasketScope("reit-viz:basket-scope:valuation");
   const [metric, setMetric] = useState("P/FFO FY2");
@@ -555,6 +559,7 @@ export default function Valuation() {
       </td>
       <td className="px-2 py-1 text-right font-mono tabular-nums">
         {formatMetricDisplay(row.current, metric) || "—"}
+        {row.current != null && <PeriodChip period={periodLabelFor(fundPeriods, metric, row.dates[row.dates.length - 1] ?? null)} className="ml-1" testId={`val-period-${row.ticker}`} />}
       </td>
       <td className="px-2 py-1 text-right font-mono tabular-nums text-muted-foreground">
         {formatMetricDisplay(row.mean5Y, metric) || "—"}

@@ -189,6 +189,12 @@ try {
   for (let i = 0; i < 20 && !periodChip; i++) { periodChip = await text('[data-testid^="chart-pane-"][data-testid$="-period"]'); if (!periodChip) await sleep(500); }
   check("pane header chip shows the latest print as '68.90% · 4Q24'", periodChip === "68.90% · 4Q24", periodChip);
   check("…with ends/reported on hover", /ends 2024-12-31 · reported 2025-02-07/.test((await page.$eval('[data-testid^="chart-pane-"][data-testid$="-period"]', (e) => e.title).catch(() => "")) ?? ""));
+  // Charts Data tab: each print row carries its period chip (68.90% is the 4Q24 print).
+  const dataTabChip = await page.evaluate(() => {
+    const cell = [...document.querySelectorAll("tbody td")].find((td) => td.innerText.includes("68.90%"));
+    return cell ? cell.innerText.replace(/\s+/g, "").trim() : null;
+  });
+  check("Data tab print row reads '68.90% 4Q24'", dataTabChip === "68.90%4Q24", dataTabChip);
 
   // ── B2. Transform popover (ƒ), pane menu Transform…, readout period ──
   console.log("B2 transforms");

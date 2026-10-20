@@ -6,6 +6,7 @@
  *   DELETE /api/data/fundamentals           wipe the store and strip both modes' projections
  *   GET    /api/metric-catalog              the (shared) metric catalog
  *   GET    /api/fundamentals/status         store summary + per-mode projection state
+ *   GET    /api/fundamentals/periods        every company's periods + the axis date each print sits on
  *   GET    /api/fundamentals/:ticker        the period table
  *
  * The store is shared by Bloomberg and FactSet (a fundamentals workbook is
@@ -20,8 +21,8 @@ import path from "path";
 import { beginDataWrite, withDataWrite } from "../dataWriteLock";
 import { modeDataDir, sharedDataDir, getActiveMode, DATA_MODES, type DataMode } from "../dataMode";
 import { runFundamentalsParser } from "./parse";
-import { applyParsedFundamentals, wipeFundamentals, readCatalog, readTable, fundamentalsStatus, migrateModeFundamentalsToShared, ensureCatalogVersion } from "./store";
-import { projectFundamentals, readProjectionManifest, type ProjectionStats } from "./project";
+import { applyParsedFundamentals, wipeFundamentals, readCatalog, readTable, listTables, fundamentalsStatus, migrateModeFundamentalsToShared, ensureCatalogVersion } from "./store";
+import { projectFundamentals, readProjectionManifest, stampedPeriods, type ProjectionStats, type StampedPeriod } from "./project";
 
 export interface FundamentalsRouteDeps {
   /** multer single-file middleware factory (routes.ts safeUploadSingle) */
@@ -244,6 +245,34 @@ export function registerFundamentalsRoutes(app: Express, deps: FundamentalsRoute
     }
     const active = getActiveMode();
     res.json({ dataMode: active, shared: true, ...status, ...modes[active], modes });
+  });
+
+  // Every company's periods with the axis date each print sits on in the
+  // active mode — one request that lets any surface label a projected value
+  // ("2Q26") by the date it is stamped on, or as of a date. Memoized per
+  // (mode, projection run); the client caches it for the session.
+  let periodsMemo: { key: string; body: any } | null = null;
+  app.get("/api/fundamentals/periods", (_req, res) => {
+    const mode = getActiveMode();
+    const dir = modeDataDir(mode);
+    const manifest = readProjectionManifest(dir);
+    const names = listTables(sharedDataDir());
+    const key = `${mode}|${manifest.updatedAt}|${names.join(",")}`;
+    if (!periodsMemo || periodsMemo.key !== key) {
+      let dates: string[] = [];
+      let events: Record<string, { earnings?: string[] }> = {};
+      try { dates = JSON.parse(fs.readFileSync(path.join(dir, "dates.json"), "utf8")); } catch { /* empty mode */ }
+      try { events = JSON.parse(fs.readFileSync(path.join(dir, "events.json"), "utf8")); } catch { /* none */ }
+      const tickers: Record<string, { fiscalYearEndMonth: number; Q: StampedPeriod[]; FY: StampedPeriod[] }> = {};
+      for (const t of names) {
+        const table = readTable(sharedDataDir(), t);
+        if (!table) continue;
+        const stamped = stampedPeriods(table, dates, events[t]?.earnings ?? []);
+        tickers[t] = { fiscalYearEndMonth: table.fiscalYearEndMonth, Q: stamped.Q, FY: stamped.FY };
+      }
+      periodsMemo = { key, body: { dataMode: mode, shared: true, tickers } };
+    }
+    res.json(periodsMemo.body);
   });
 
   app.get("/api/fundamentals/:ticker", (req, res) => {

@@ -13,8 +13,9 @@ import { isFreshAt } from "@shared/derivedMetrics";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import FundamentalsTable from "@/components/FundamentalsTable";
 import { fundamentalInfo, useShowTransforms } from "@/lib/metricCatalog";
-import { transformVariants, type Cadence } from "@shared/fundamentalTransforms";
-import { fundamentalPeriodTexts } from "@/lib/fundamentalPeriods";
+import { transformVariants } from "@shared/fundamentalTransforms";
+import { useFundamentalPeriods, periodLabelFor, type PeriodLabel } from "@/lib/fundamentalPeriods";
+import PeriodChip from "@/components/PeriodChip";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -863,24 +864,11 @@ export default function DataExplorer() {
   // Parsed fundamentals: the fiscal period of each column's latest print
   // ("2Q26"), from the ticker's period table (lib/fundamentalPeriods) — shown
   // as a chip in the column header and after the Current value.
-  const [periodTexts, setPeriodTexts] = useState<Record<Cadence, Map<string, string>> | null>(null);
-  const hasFundamentalCols = displayMetrics.some((m) => !!fundamentalInfo(m));
-  useEffect(() => {
-    setPeriodTexts(null);
-    if (!hasFundamentalCols) return;
-    let alive = true;
-    fundamentalPeriodTexts(activeTicker)
-      .then((t) => { if (alive) setPeriodTexts(t); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [activeTicker, hasFundamentalCols]);
-  const latestPeriodOf = useCallback((m: string, idx: number): { label: string; full: string } | null => {
-    if (!periodTexts || idx < 0) return null;
-    const info = fundamentalInfo(m);
-    if (!info) return null;
-    const full = periodTexts[info.entry.cadence].get(dates[idx] ?? "");
-    return full ? { label: full.split(" · ")[0], full } : null;
-  }, [periodTexts, dates]);
+  const allPeriods = useFundamentalPeriods();
+  const latestPeriodOf = useCallback((m: string, idx: number): PeriodLabel | null => {
+    if (!allPeriods || idx < 0 || !dates[idx]) return null;
+    return periodLabelFor(allPeriods, m, dates[idx]);
+  }, [allPeriods, dates]);
 
   // Short label for the active window, shown on the Stats row and in tooltips
   // (e.g. "1Y", "All", or a custom "18M" / "3Y").
@@ -1061,15 +1049,7 @@ export default function DataExplorer() {
                   )}
                 </button>
                 <span className={`text-[10px] leading-tight whitespace-normal break-words min-w-0 ${staleLast ? "opacity-50" : ""}`}>{m}</span>
-                {period && (
-                  <span
-                    className="flex-shrink-0 text-[9px] font-mono font-normal text-muted-foreground/80 bg-muted px-1 rounded"
-                    title={`Latest print — ${period.full}`}
-                    data-testid={`dx-col-period-${m}`}
-                  >
-                    {period.label}
-                  </span>
-                )}
+                <PeriodChip period={period} className="flex-shrink-0" testId={`dx-col-period-${m}`} />
               </div>
             </th>
             );

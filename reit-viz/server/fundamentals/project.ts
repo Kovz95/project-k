@@ -27,7 +27,7 @@ import path from "path";
 import { rleDecode, rleEncode, type RleArray } from "../realign";
 import { yieldToLoop } from "../dataWriteLock";
 import { companionSeriesName, type Cadence } from "@shared/fundamentalTransforms";
-import { listTables, readTable, seriesName, type Period } from "./store";
+import { listTables, readTable, seriesName, type Period, type PeriodTable } from "./store";
 
 const MAX_REPORT_LAG_DAYS = 180;
 const FALLBACK_LAG_DAYS: Record<Cadence, number> = { Q: 60, FY: 75 };
@@ -86,6 +86,36 @@ function stampFor(p: Period, cadence: Cadence, earnings: string[]): { date: stri
 }
 
 const yyyymmdd = (iso: string) => parseInt(iso.slice(0, 4) + iso.slice(5, 7) + iso.slice(8, 10), 10);
+
+export interface StampedPeriod {
+  label: string;
+  end: string;
+  reported: string | null;
+  /** axis date the print sits on in this mode (null: before history / in the future) */
+  print: string | null;
+}
+
+/** The periods of one table with the axis date each print was stamped on —
+ *  the same rule as the projection, so a chip can name the period of any
+ *  projected value by its date (GET /api/fundamentals/periods). */
+export function stampedPeriods(table: PeriodTable, dates: string[], earnings: string[]): Record<Cadence, StampedPeriod[]> {
+  const out = { Q: [], FY: [] } as Record<Cadence, StampedPeriod[]>;
+  const sortedEarnings = earnings.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  for (const cad of ["Q", "FY"] as Cadence[]) {
+    for (const p of table.periods[cad]) {
+      let print: string | null = null;
+      if (dates.length) {
+        const s = stampFor(p, cad, sortedEarnings);
+        if (s.date >= dates[0]) {
+          const i = firstIdxOnOrAfter(dates, s.date);
+          if (i >= 0) print = dates[i];
+        }
+      }
+      out[cad].push({ label: p.label, end: p.end, reported: p.reported, print });
+    }
+  }
+  return out;
+}
 
 /**
  * Rebuild the projection for one mode folder from the SHARED period tables

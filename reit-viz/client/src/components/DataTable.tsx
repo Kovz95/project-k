@@ -6,6 +6,8 @@ import { downsampleSeries } from "@/lib/chartFrequency";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { canonicalMetric, formatMetricDisplay } from "@/lib/dataService";
+import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
+import PeriodChip from "@/components/PeriodChip";
 
 // Pseudo-tickers whose series are derived (correlations, ratios, spreads,
 // attribution, macro…) — never in a workbook metric's own units.
@@ -59,6 +61,8 @@ export default function DataTable({ plottedSeries, crosshairTime, frequency, pan
   // crosshair date change — a fresh array rebuilt the whole date table per hover.
   const visibleSeries = useMemo(() => plottedSeries.filter((s) => s.visible), [plottedSeries]);
   const unitMetrics = useMemo(() => visibleSeries.map(seriesUnitMetric), [visibleSeries]);
+  // Parsed fundamentals: "2Q26" chip on each print row.
+  const fundPeriods = useFundamentalPeriods();
 
   // Rows follow the DISPLAYED bars: chart weekly/monthly collapses every
   // series; a coarser per-series or per-pane freq collapses that column.
@@ -235,6 +239,10 @@ export default function DataTable({ plottedSeries, crosshairTime, frequency, pan
                         className={`text-right px-2 py-0.5 font-mono tabular-nums ${isHighlighted ? "font-semibold" : ""}`}
                       >
                         {val !== null && typeof val === "number" ? formatSeriesValue(val, unitMetrics[i]) || "—" : "—"}
+                        {/* parsed fundamental print rows: the period that print belongs to */}
+                        {val !== null && typeof val === "number" && visibleSeries[i] && (
+                          <PeriodChip period={periodLabelFor(fundPeriods, visibleSeries[i].metric, row.date)} className="ml-1" />
+                        )}
                       </td>
                     ))}
                   </tr>

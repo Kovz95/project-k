@@ -19,7 +19,7 @@ import { parseGrid } from "@/components/GridLayoutPicker";
 import { getDates, getMetricSeries, formatMetricDisplay, type TimeValue } from "@/lib/dataService";
 import { freshLast } from "@/lib/freshness";
 import { fundamentalInfo } from "@/lib/metricCatalog";
-import { fundamentalPeriodTexts } from "@/lib/fundamentalPeriods";
+import { loadFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import { groupMetricsByCategory } from "@/lib/metricCategories";
 import { useGridProminence, useChartChrome } from "@/lib/gridPref";
 import { useBaskets } from "@/lib/useBaskets";
@@ -226,13 +226,11 @@ export default function WallPage() {
             last = freshLast(pts, metric, axis) ?? undefined;
             // Parsed fundamentals: name the print's fiscal period ("2Q26")
             // from the ticker's period table (lib/fundamentalPeriods).
-            const info = last != null && !pairOpt ? fundamentalInfo(metric) : null;
-            if (info) {
+            if (last != null && !pairOpt && fundamentalInfo(metric)) {
               const lastPt = [...pts].reverse().find((p) => p.value != null && Number.isFinite(p.value));
               if (lastPt) {
                 try {
-                  const texts = await fundamentalPeriodTexts(tk);
-                  lastPeriod = texts[info.entry.cadence].get(String(lastPt.time).slice(0, 10))?.split(" · ")[0];
+                  lastPeriod = periodLabelFor(await loadFundamentalPeriods(), metric, String(lastPt.time))?.label;
                 } catch { /* no period table */ }
               }
             }

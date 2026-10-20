@@ -16,6 +16,8 @@ import { getMetricSeries, formatMetricDisplay, getDates, prefetchMetricSeries } 
 // ~5 MB full record per ticker. Loops prime one record per name first.
 const slimSeries = (ticker: string, metric: string) => getMetricSeries(ticker, metric, { slim: true });
 import { isFreshTime, useFreshnessAxis, staleSince } from "@/lib/freshness";
+import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
+import PeriodChip from "@/components/PeriodChip";
 import { useUniverse } from "@/lib/universeContext";
 import { usePersistedState } from "@/lib/persistedState";
 import { useGeoFilter } from "@/lib/useGeoFilter";
@@ -134,6 +136,8 @@ type SortCol =
 const FWD_COLS = new Set<SortCol>(["fwdRich", "fwdCheap", "edge"]);
 
 export default function ValuationRerateResidence() {
+  // Parsed fundamentals: "2Q26" chip after the Now value.
+  const fundPeriods = useFundamentalPeriods();
   const [, setLocation] = useLocation();
   const { filteredTickersList } = useUniverse();
   // View-defining controls persist across reloads.
@@ -706,7 +710,7 @@ export default function ValuationRerateResidence() {
     const vk = valKey(meta, m);
     return (
       <>
-        <td onClick={onCell} className={`${cls} border-l border-border/60`}>{fmtVal(rr?.m0 ?? res?.m0, vk)}</td>
+        <td onClick={onCell} className={`${cls} border-l border-border/60`}>{fmtVal(rr?.m0 ?? res?.m0, vk)}{vk && <PeriodChip period={periodLabelFor(fundPeriods, vk)} className="ml-1" testId={`rerate-period-${meta.ticker}-${vk}`} />}</td>
         <td onClick={onCell} className={`${cls} ${richColor(rich)}`}>{fmtPct(rich)}</td>
         <td onClick={onCell} className={`${cls} text-muted-foreground`}>{fmtZ(rr?.nowZ)}</td>
         {indicatorMode ? (

@@ -203,6 +203,12 @@ try {
   check("catalog categories per company", cat1.categories.map((c) => `${c.ticker}:${c.name}`).join("|") === "AAA:Income Statement|AAA:Balance Sheet|BBB:Income Statement|BBB:Balance Sheet", cat1.categories);
   const tbl = (await getJ("/api/fundamentals/BBB")).json;
   check("period table served (BBB fiscal 1Q24 ends 2023-09-30)", tbl.periods?.Q?.find((p) => p.label === "1Q24")?.end === "2023-09-30", tbl.periods?.Q?.slice(0, 2));
+  // every company's periods with the axis date of each print (the chip source)
+  const per = (await getJ("/api/fundamentals/periods")).json;
+  check("periods endpoint: both companies, FYE months", per.shared === true && per.tickers?.AAA?.fiscalYearEndMonth === 12 && per.tickers?.BBB?.fiscalYearEndMonth === 6, Object.keys(per.tickers ?? {}));
+  const aaaQ = per.tickers?.AAA?.Q ?? [];
+  check("periods endpoint: AAA 4Q24 printed 2025-02-07 (ends 2024-12-31), 8 quarters", aaaQ.length === 8 && aaaQ.find((p) => p.label === "4Q24")?.print === "2025-02-07" && aaaQ.find((p) => p.label === "4Q24")?.end === "2024-12-31", aaaQ.slice(-1));
+  check("periods endpoint: AAA FY24 printed 2025-02-21", per.tickers?.AAA?.FY?.find((p) => p.label === "FY24")?.print === "2025-02-21", per.tickers?.AAA?.FY);
 
   // projected keys + tickers.json
   const aaa = tickerFile("factset", "AAA");

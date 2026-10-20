@@ -49,6 +49,7 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { CanvasDownloadButton } from "@/lib/exportMenu";
 import { fetchScatterData } from "@/lib/fetchWorkbookData";
+import { useFundamentalPeriods, periodLabelFor, type AllPeriods } from "@/lib/fundamentalPeriods";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -513,6 +514,10 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
   );
   const [searchText, setSearchText] = useState("");
   const [hoveredTicker, setHoveredTicker] = useState<string | null>(null);
+  // Parsed fundamentals' period labels for the hover tooltip (a ref so the
+  // canvas draw effect reads the latest without a dependency).
+  const fundPeriodsRef = useRef<AllPeriods | null>(null);
+  fundPeriodsRef.current = useFundamentalPeriods();
   const [classFilters, setClassFilters] = useState(defaultClassFilters);
   const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
   const [colorBy, setColorBy] = useState("subindustry");
@@ -1620,12 +1625,14 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
         // Points are already in display units (scaled at ingestion).
         const rawX = p._rawX !== undefined ? p._rawX : p.x;
         const rawY = p._rawY !== undefined ? p._rawY : p.y;
-        let label = `${p.ticker}: ${metricX}=${formatMetricDisplay(rawX, metricX)}, ${metricY}=${formatMetricDisplay(rawY, metricY)}`;
+        // Parsed fundamentals: the print's period after the value ("28.86% (2Q26)").
+        const per = (m: string) => { const pl = periodLabelFor(fundPeriodsRef.current, m, null, resolvedDate || null); return pl ? ` (${pl.label})` : ""; };
+        let label = `${p.ticker}: ${metricX}=${formatMetricDisplay(rawX, metricX)}${per(metricX)}, ${metricY}=${formatMetricDisplay(rawY, metricY)}${per(metricY)}`;
         if (metricZ !== "none" && p.z !== null) {
-          label += `, ${metricZ}=${formatMetricDisplay(p.z, metricZ)}`;
+          label += `, ${metricZ}=${formatMetricDisplay(p.z, metricZ)}${per(metricZ)}`;
         }
         if (colorMode === "metric" && p.colorVal !== null && p.colorVal !== undefined) {
-          label += `, ${colorMetric}=${formatMetricDisplay(p.colorVal, colorMetric)}`;
+          label += `, ${colorMetric}=${formatMetricDisplay(p.colorVal, colorMetric)}${per(colorMetric)}`;
         }
         if (activeFwdReturns && activeFwdReturns[p.ticker] !== undefined) {
           const r = activeFwdReturns[p.ticker];

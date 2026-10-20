@@ -9,6 +9,8 @@ import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { fetchMetricSeries } from "@/lib/fetchMetricSeries";
 import { metricMultiplier, formatMetricDisplay, getDates } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
+import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
+import PeriodChip from "@/components/PeriodChip";
 import { Loader2 } from "lucide-react";
 import { useUniverseDefaults } from "@/lib/universeDefaults";
 import { useGeoFilter } from "@/lib/useGeoFilter";
@@ -425,6 +427,8 @@ function fmtPct(v: number): string {
 interface SmallCardProps { r: DistResult; metric: string; onOpen?: (t: string) => void; }
 
 function SmallCard({ r, metric, onOpen }: SmallCardProps) {
+  // Parsed fundamentals: "2Q26" chip after the current value.
+  const fundPeriods = useFundamentalPeriods();
   const maxCount = Math.max(1, ...r.hist);
   const svgW = 212;
   const svgH = 92;
@@ -448,7 +452,10 @@ function SmallCard({ r, metric, onOpen }: SmallCardProps) {
           <span className="font-mono font-bold text-xs text-foreground">{r.ticker}</span>
           <span className="font-mono text-[10px] text-foreground/40">n={r.n}</span>
         </div>
-        <span className={`font-mono text-xs ${zClass(r.z)}`}>{fmtC(r.current)}</span>
+        <span className={`font-mono text-xs ${zClass(r.z)}`}>
+          {fmtC(r.current)}
+          <PeriodChip period={periodLabelFor(fundPeriods, metric)} className="ml-1" testId={`dist-period-${r.ticker}`} />
+        </span>
       </div>
       <svg width="100%" height={100} viewBox={`0 0 220 100`} preserveAspectRatio="none" className="block">
         {r.hist.map((count, i) => {
@@ -769,6 +776,8 @@ function PeerView({
   const ticks: number[] = [];
   for (let i = 0; i <= 5; i++) ticks.push(lo + (i / 5) * range);
   const fmtC = (v: number) => (peer.isReturn ? fmtRetPct(v) : fmtVal(v, metric));
+  // Parsed fundamental: one company's series — name the print's period on hover.
+  const peerPeriod = periodLabelFor(useFundamentalPeriods(), metric);
   return (
     <div className="flex h-full">
       <div className="flex-1 overflow-auto p-2">
@@ -789,7 +798,7 @@ function PeerView({
             return (
               <g key={s.ticker} onMouseEnter={() => setHoverTicker(s.ticker)} onMouseLeave={() => setHoverTicker(null)} onClick={() => onOpen?.(s.ticker)} style={{ cursor: onOpen ? "pointer" : "default" }}>
                 <line x1={toX(s.value)} x2={toX(s.value)} y1={T + plotH} y2={T + plotH - (isHover ? plotH : 14)} stroke={col} strokeWidth={isHover ? 2 : 1} opacity={dim ? 0.15 : isHover ? 1 : 0.8} />
-                {isHover && <text x={toX(s.value)} y={T + 10} fontSize={11} textAnchor="middle" fill={col} fontFamily="ui-monospace, monospace">{s.ticker} · z {s.z.toFixed(2)} · {fmtPct(s.pct)}</text>}
+                {isHover && <text x={toX(s.value)} y={T + 10} fontSize={11} textAnchor="middle" fill={col} fontFamily="ui-monospace, monospace">{s.ticker} · {fmtC(s.value)}{peerPeriod ? ` (${peerPeriod.label})` : ""} · z {s.z.toFixed(2)} · {fmtPct(s.pct)}</text>}
               </g>
             );
           })}

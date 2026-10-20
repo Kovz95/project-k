@@ -27,6 +27,8 @@ import { applyTransform } from "@/lib/transforms";
 import type { DataTransform } from "@/lib/transforms";
 import type { PlottedSeries, PaneInfo } from "@/pages/Dashboard";
 import { useFreshnessAxis, staleSince } from "@/lib/freshness";
+import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
+import PeriodChip from "@/components/PeriodChip";
 import { maxStaleLag } from "@shared/derivedMetrics";
 
 // ---------------------------------------------------------------------------
@@ -279,16 +281,21 @@ export default function QuickAnalyzePanel({
   // (shared freshness rule, stricter of the two series' metrics) there is no
   // current X — say when the data ends instead of conditioning on old values.
   const freshAxis = useFreshnessAxis();
-  const { conditional, dataEnds } = useMemo<{ conditional: ConditionalStatsResult | null; dataEnds: string | null }>(() => {
+  const { conditional, dataEnds, lastTime } = useMemo<{ conditional: ConditionalStatsResult | null; dataEnds: string | null; lastTime: string | null }>(() => {
     if (!seriesA || !seriesB || !transformedA.length || !transformedB.length)
-      return { conditional: null, dataEnds: null };
+      return { conditional: null, dataEnds: null, lastTime: null };
     const aligned = alignSeries(transformedA, transformedB);
     const mA = seriesA.metric ?? "", mB = seriesB.metric ?? "";
     const m = maxStaleLag(mA) <= maxStaleLag(mB) ? mA : mB;
     const ends = staleSince(aligned.map((pt) => ({ time: pt.time, value: pt.a })), m, freshAxis);
-    if (ends) return { conditional: null, dataEnds: ends };
-    return { conditional: aligned.length < 20 ? null : conditionalStats(aligned, bandHalf), dataEnds: null };
+    if (ends) return { conditional: null, dataEnds: ends, lastTime: null };
+    const lastTime = aligned.length ? String(aligned[aligned.length - 1].time) : null;
+    return { conditional: aligned.length < 20 ? null : conditionalStats(aligned, bandHalf), dataEnds: null, lastTime };
   }, [seriesA, seriesB, transformedA, transformedB, bandHalf, freshAxis]);
+  // Parsed fundamentals: name the period of the latest joint point's prints.
+  const fundPeriods = useFundamentalPeriods();
+  const xPeriod = seriesA && lastTime && tfA === "raw" ? periodLabelFor(fundPeriods, seriesA.metric ?? "", lastTime) : null;
+  const yPeriod = seriesB && lastTime && tfB === "raw" ? periodLabelFor(fundPeriods, seriesB.metric ?? "", lastTime) : null;
 
   const condHistogram = useMemo<HistogramBin[]>(
     () =>
@@ -497,7 +504,8 @@ export default function QuickAnalyzePanel({
                 X is at{" "}
                 <span className="text-foreground font-medium">
                   {formatNum(conditional.xCurrent)}
-                </span>{" "}
+                </span>
+                <PeriodChip period={xPeriod} className="ml-1" />{" "}
                 (pctile {conditional.xCurrentPctile.toFixed(0)}%); sampling X ∈
                 [pctile {conditional.xBand[0].toFixed(0)}–
                 {conditional.xBand[1].toFixed(0)}%]. Matched{" "}
@@ -569,6 +577,7 @@ export default function QuickAnalyzePanel({
                 <span className="text-foreground font-medium">
                   {formatNum(conditional.yCurrent)}
                 </span>
+                <PeriodChip period={yPeriod} className="ml-1" />
                 {conditional.y && Number.isFinite(conditional.yCurrent) && (
                   <>
                     {" "}
