@@ -15,32 +15,13 @@ import { Loader2 } from "lucide-react";
 import { useUniverseDefaults } from "@/lib/universeDefaults";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { P as PlayIcon } from "@/lib/play";
-import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
+import MetricPicker from "@/components/MetricPicker";
 import { inferRerateMetric } from "@/lib/valuationRerate";
 import { isCrossCalendar } from "@/lib/tickerMarket";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { ChevronLeft, ExternalLink } from "lucide-react";
 import { PairDetailCharts } from "@/pages/PairRatios";
 import type { ActiveIndicators } from "@/components/ChartPane";
-
-// Curated metrics always offered; unioned at runtime with the loaded universe.
-const ALL_METRICS_BASE = [
-  "close", "open", "high", "low",
-  "EPS (Default)", "EPS FY1 (Default)", "EPS Growth (Default)", "EPS Growth FY1 (Default)",
-  "P/E LTM", "P/E FY2", "P/S LTM", "P/S FY2",
-  "EV/EBITDA LTM", "EV/EBITDA FY2", "P/FFO LTM", "P/FFO FY2",
-  "P/AFFO LTM", "P/AFFO FY2", "Implied Cap Rate",
-  "FFO Yield LTM", "FFO Yield FY2", "AFFO Yield LTM", "AFFO Yield FY2",
-  "Dividend Yield", "EPS FY1", "EPS FY2", "FFO FY1", "FFO FY2",
-  "AFFO FY1", "AFFO FY2", "EBITDA FY1", "EBITDA FY2", "Sales FY1", "Sales FY2",
-  "EPS LTM", "FFO LTM", "AFFO LTM", "EBITDA LTM", "Sales LTM",
-  "EPS FY0", "FFO FY0", "AFFO FY0", "Dividend", "Enterprise Value",
-  "FY1 EPS Growth", "FY2 EPS Growth", "FY1 FFO Growth", "FY2 FFO Growth",
-  "FY1 AFFO Growth", "FY2 AFFO Growth",
-  "52wk High", "52wk Low", "% off 52wk High", "% off 52wk Low",
-  "1Y Price Chg%", "6M Price Chg%", "3M Price Chg%", "1M Price Chg%",
-  "Short Interest%", "Buy Ratings", "Hold Ratings", "Sell Ratings", "Bull%", "Bear%",
-];
 
 const WINDOW_YEARS: Record<string, number | null> = {
   "1Y": 1, "3Y": 3, "5Y": 5, "All": null,
@@ -872,11 +853,6 @@ export default function Distributions() {
   const [sortKey, setSortKey] = useState("ticker");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [allTickers, setAllTickers] = useState<any[]>([]);
-  const metricGroups = useMemo(() => {
-    const s = new Set<string>([...ALL_METRICS_BASE, ...DERIVED_METRICS]);
-    for (const t of allTickers) for (const m of (t.metrics || [])) s.add(m);
-    return groupMetricsByCategory([...s]);
-  }, [allTickers]);
   const { baskets } = useBaskets();
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0, current: "" });
@@ -1358,18 +1334,12 @@ export default function Distributions() {
           )}
           <label className={`flex items-center gap-1.5 text-foreground/60 ${mode === "pair" ? "hidden" : ""}`}>
             <span className="font-mono uppercase tracking-wide">Metric</span>
-            <select
+            <MetricPicker
               value={selectedMetric}
-              onChange={e => { metricLockedRef.current = true; setSelectedMetric(e.target.value); }}
-              className="bg-background border border-border/40 rounded px-2 py-0.5 font-mono text-foreground"
-              data-testid="dist-metric"
-            >
-              {metricGroups.map(({ category, metrics }) => (
-                <optgroup key={category} label={category}>
-                  {metrics.map(m => <option key={m} value={m}>{m}</option>)}
-                </optgroup>
-              ))}
-            </select>
+              onChange={(m) => { metricLockedRef.current = true; setSelectedMetric(m); }}
+              testId="dist-metric"
+              triggerClassName="h-6 font-mono text-[11px] min-w-[160px] max-w-[260px]"
+            />
           </label>
           <div className={`flex items-center gap-1 border-l border-border/30 pl-2 ml-1 ${mode === "pair" ? "hidden" : ""}`}>
             <span className="text-foreground/60 font-mono uppercase tracking-wide">Universe</span>

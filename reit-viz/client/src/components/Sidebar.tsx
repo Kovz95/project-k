@@ -11,7 +11,7 @@ import { type BadgeDel } from "@/lib/indicatorInstances";
 import { IndicatorChipsRow } from "@/components/IndicatorChips";
 import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
 
-import { getMetricSeries, computeFormula, getSeriesCoverage, getDates } from "@/lib/dataService";
+import { getMetricSeries, getSeriesCoverage, getDates } from "@/lib/dataService";
 import { isFreshAt } from "@shared/derivedMetrics";
 import { fetchCloseSeries } from "@/lib/fetchCloseSeries";
 import {
@@ -36,7 +36,10 @@ import {
   type PairsCorrPreset,
 } from "@/lib/leadLag";
 import LeadLagChart from "./LeadLagChart";
-import { groupMetricsRecord, DERIVED_METRICS, METRIC_FAMILIES, categoryFamily, type MetricFamily } from "@/lib/metricCategories";
+import { groupMetricsRecord, DERIVED_METRICS } from "@/lib/metricCategories";
+import { useMetricFamilyScope, countFamilies, scopeGroups, visibleFamilyTabs, familyLabel } from "@/lib/useMetricFamilyScope";
+import MetricFamilyTabs from "@/components/MetricFamilyTabs";
+import MetricPicker from "@/components/MetricPicker";
 import { fundamentalInfo, useShowTransforms, setShowTransforms, useMetricCatalogVersion } from "@/lib/metricCatalog";
 import TransformPicker from "@/components/TransformPicker";
 import { getSeriesColor } from "@/lib/chartColors";
@@ -408,20 +411,6 @@ export default function Sidebar({
     if (activeTicker) setSeriesTicker(activeTicker);
   }, [activeTicker]);
 
-  // Formula builder state
-  const [formulaTickerA, setFormulaTickerA] = useState("");
-  const [formulaMetricA, setFormulaMetricA] = useState("");
-  const [formulaOperator, setFormulaOperator] = useState("+");
-  const [formulaRightSide, setFormulaRightSide] = useState<"series" | "number">("series");
-  const [formulaTickerB, setFormulaTickerB] = useState("");
-  const [formulaMetricB, setFormulaMetricB] = useState("");
-  const [formulaConstant, setFormulaConstant] = useState("");
-  const [formulaLabel, setFormulaLabel] = useState("");
-  const [formulaPaneTarget, setFormulaPaneTarget] = useState("new");
-  const [formulaLoading, setFormulaLoading] = useState(false);
-  const [formulaError, setFormulaError] = useState("");
-  const [tickerAPopoverOpen, setTickerAPopoverOpen] = useState(false);
-  const [tickerBPopoverOpen, setTickerBPopoverOpen] = useState(false);
 
   // Macro overlay state
   const [macroOverlaySearch, setMacroOverlaySearch] = useState("");
@@ -607,42 +596,21 @@ export default function Sidebar({
     return result;
   }, [metricSearch, seriesMetricCategories]);
 
-  // Pick Series family scope: All | Market | Fundamentals | Other (persisted).
-  // Splits the parsed-fundamental groups (one per company × category × sub)
-  // from the price / multiple / estimate groups — see categoryFamily().
-  const METRIC_FAMILY_LS_KEY = "reit-viz.sidebarMetricFamily.v1";
-  const [metricFamilyScope, setMetricFamilyScope] = useState<MetricFamily | "all">(() => {
-    try {
-      const raw = localStorage.getItem(METRIC_FAMILY_LS_KEY);
-      if (raw === "market" || raw === "fundamental" || raw === "other") return raw;
-    } catch {}
-    return "all";
-  });
-  const pickMetricFamily = useCallback((f: MetricFamily | "all") => {
-    setMetricFamilyScope(f);
-    try { localStorage.setItem(METRIC_FAMILY_LS_KEY, f); } catch {}
-  }, []);
-  const countFamilies = (cats: Record<string, string[]>) => {
-    const counts: Record<MetricFamily | "all", number> = { all: 0, market: 0, fundamental: 0, other: 0 };
-    for (const [cat, ms] of Object.entries(cats)) {
-      counts[categoryFamily(cat)] += ms.length;
-      counts.all += ms.length;
-    }
-    return counts;
-  };
-  const familyCounts = useMemo(() => countFamilies(searchedMetrics), [searchedMetrics]);
+  // Pick Series family scope: All | Market | Fundamentals | Other — the
+  // app-wide persisted scope every metric picker shares
+  // (lib/useMetricFamilyScope). Splits the parsed-fundamental groups (one per
+  // company × category × sub) from the price / multiple / estimate groups.
+  const [metricFamilyScope, pickMetricFamily] = useMetricFamilyScope();
+  const toGroups = (cats: Record<string, string[]>) => Object.entries(cats).map(([category, metrics]) => ({ category, metrics }));
+  const familyCounts = useMemo(() => countFamilies(toGroups(searchedMetrics)), [searchedMetrics]);
   // Families with nothing for this ticker (no fundamentals uploaded, no
   // "Other") hide their tab — judged on the UNSEARCHED list so the row stays
   // put while typing; a persisted scope that is now empty still shows.
-  const familyTotals = useMemo(() => countFamilies(seriesMetricCategories), [seriesMetricCategories]);
-  const familyTabs = useMemo(() => METRIC_FAMILIES.filter((f) => familyTotals[f.key] > 0 || f.key === metricFamilyScope), [familyTotals, metricFamilyScope]);
+  const familyTotals = useMemo(() => countFamilies(toGroups(seriesMetricCategories)), [seriesMetricCategories]);
+  const familyTabs = useMemo(() => visibleFamilyTabs(familyTotals, metricFamilyScope), [familyTotals, metricFamilyScope]);
   const filteredMetrics = useMemo(() => {
     if (metricFamilyScope === "all") return searchedMetrics;
-    const result: Record<string, string[]> = {};
-    for (const [cat, ms] of Object.entries(searchedMetrics)) {
-      if (categoryFamily(cat) === metricFamilyScope) result[cat] = ms;
-    }
-    return result;
+    return Object.fromEntries(scopeGroups(toGroups(searchedMetrics), metricFamilyScope).map((g) => [g.category, g.metrics]));
   }, [metricFamilyScope, searchedMetrics]);
 
   // Collapsible category headers for the Pick Series list (persisted). While
@@ -670,78 +638,6 @@ export default function Sidebar({
 
   // Flat list of all metrics for formula pickers
   const allMetrics = useMemo(() => [...availableMetrics].sort((a, b) => a.localeCompare(b)), [availableMetrics]);
-
-  // Ticker list for formula pickers
-  const tickerNames = useMemo(() => tickers.map(t => t.ticker).sort(), [tickers]);
-
-  // Auto-generate formula label
-  const autoFormulaLabel = useMemo(() => {
-    const opSymbol = formulaOperator === "*" ? "×" : formulaOperator === "/" ? "÷" : formulaOperator;
-    const left = formulaTickerA && formulaMetricA ? `${formulaTickerA}:${formulaMetricA}` : "?";
-    const right = formulaRightSide === "number"
-      ? (formulaConstant || "?")
-      : (formulaTickerB && formulaMetricB ? `${formulaTickerB}:${formulaMetricB}` : "?");
-    return `${left} ${opSymbol} ${right}`;
-  }, [formulaTickerA, formulaMetricA, formulaOperator, formulaRightSide, formulaTickerB, formulaMetricB, formulaConstant]);
-
-  const handleAddFormula = useCallback(async () => {
-    setFormulaError("");
-    if (!formulaTickerA || !formulaMetricA) {
-      setFormulaError("Select Series A");
-      return;
-    }
-    if (formulaRightSide === "series" && (!formulaTickerB || !formulaMetricB)) {
-      setFormulaError("Select Series B");
-      return;
-    }
-    if (formulaRightSide === "number" && formulaConstant === "") {
-      setFormulaError("Enter a number");
-      return;
-    }
-
-    setFormulaLoading(true);
-    try {
-      const body: Record<string, any> = {
-        tickerA: formulaTickerA,
-        metricA: formulaMetricA,
-        operator: formulaOperator,
-      };
-      if (formulaRightSide === "number") {
-        body.constant = parseFloat(formulaConstant);
-      } else {
-        body.tickerB = formulaTickerB;
-        body.metricB = formulaMetricB;
-      }
-
-      const data = await computeFormula(
-        body.tickerA,
-        body.metricA,
-        body.operator,
-        body.tickerB,
-        body.metricB,
-        body.constant
-      );
-
-      const label = formulaLabel || autoFormulaLabel;
-      const id = `formula:${label}:${Date.now()}`;
-      const series: PlottedSeries = {
-        id,
-        ticker: formulaTickerA,
-        metric: `formula:${label}`,
-        color: getSeriesColor(plottedSeries.length),
-        paneIndex: 0,
-        data,
-        visible: true,
-        label,
-      };
-
-      const tgtPaneId = formulaPaneTarget !== "new" ? parseInt(formulaPaneTarget) : undefined;
-      onAddFormulaSeries(series, tgtPaneId);
-    } catch (e: any) {
-      setFormulaError(e.message || "Failed to compute formula");
-    }
-    setFormulaLoading(false);
-  }, [formulaTickerA, formulaMetricA, formulaOperator, formulaRightSide, formulaTickerB, formulaMetricB, formulaConstant, formulaLabel, autoFormulaLabel, formulaPaneTarget, plottedSeries.length, onAddFormulaSeries]);
 
   // Group plotted series by pane for layout display
   const seriesByPane = useMemo(() => {
@@ -1295,37 +1191,10 @@ export default function Sidebar({
                       data-testid="metric-search"
                     />
                   </div>
-                  {(familyTabs.length > 1 || metricFamilyScope !== "all") && (
-                    <div className="flex items-center gap-0.5 rounded-md border border-border bg-muted/40 p-0.5" data-testid="metric-family-tabs">
-                      {([{ key: "all" as const, label: "All" }, ...familyTabs]).map((f) => {
-                        const active = metricFamilyScope === f.key;
-                        const n = familyCounts[f.key];
-                        return (
-                          <button
-                            key={f.key}
-                            className={`flex-auto min-w-0 flex items-center justify-center gap-1 h-6 px-1.5 rounded text-[10px] font-semibold uppercase tracking-wide transition-colors ${
-                              active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
-                            }`}
-                            onClick={() => pickMetricFamily(f.key)}
-                            title={
-                              f.key === "market" ? "Price, volume, multiples, yields, performance, volatility, ratings"
-                              : f.key === "fundamental" ? "Parsed fundamentals, estimates, guidance, reported, growth, dividends, NAV / leverage"
-                              : f.key === "other" ? "Metrics no rule recognised"
-                              : "Every metric"
-                            }
-                            data-testid={`metric-family-${f.key}`}
-                            data-active={active ? "1" : undefined}
-                          >
-                            <span className="truncate">{f.label}</span>
-                            <span className={`font-mono text-[9px] ${active ? "opacity-70" : "opacity-50"}`}>{n}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <MetricFamilyTabs scope={metricFamilyScope} onChange={pickMetricFamily} counts={familyCounts} tabs={familyTabs} />
                   {metricFamilyScope !== "all" && familyCounts[metricFamilyScope] === 0 && (
                     <div className="text-[10px] text-muted-foreground" data-testid="metric-family-empty">
-                      No {METRIC_FAMILIES.find((f) => f.key === metricFamilyScope)?.label.toLowerCase()} series{metricSearch ? " match" : ` for ${tickerDisplayName(seriesTicker)}`} —{" "}
+                      No {familyLabel(metricFamilyScope)} series{metricSearch ? " match" : ` for ${tickerDisplayName(seriesTicker)}`} —{" "}
                       <button className="underline underline-offset-2 hover:text-foreground" onClick={() => pickMetricFamily("all")}>show all</button>
                     </div>
                   )}
@@ -1915,220 +1784,6 @@ export default function Sidebar({
             />
           )}
 
-          {/* (legacy) Formula / Series Builder — superseded by Pairs & Formula */}
-          {false && (
-            <div className="px-2 pb-2 space-y-2">
-              {/* Series A */}
-              <div className="space-y-1">
-                <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
-                  Series A
-                </div>
-                <Popover open={tickerAPopoverOpen} onOpenChange={setTickerAPopoverOpen}>
-                  <PopoverTrigger asChild>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="w-full h-6 justify-between px-2 text-[11px] font-mono"
-                      data-testid="formula-ticker-a"
-                    >
-                      {formulaTickerA || "Ticker"}
-                      <ChevronsUpDown className="w-3 h-3 ml-1 opacity-50" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-[220px] p-0" align="start">
-                    <Command>
-                      <CommandInput placeholder="Search ticker..." className="h-7 text-[11px]" />
-                      <CommandList className="max-h-[200px]">
-                        <CommandEmpty>No ticker found.</CommandEmpty>
-                        <CommandGroup>
-                          {tickers.map(t => (
-                            <CommandItem
-                              key={t.ticker}
-                              value={`${t.ticker} ${t.name}`}
-                              onSelect={() => {
-                                setFormulaTickerA(t.ticker);
-                                setTickerAPopoverOpen(false);
-                              }}
-                              className="text-[11px]"
-                            >
-                              <Check className={`w-3 h-3 mr-1 flex-shrink-0 ${formulaTickerA === t.ticker ? "opacity-100" : "opacity-0"}`} />
-                              <span className="font-mono font-bold mr-1">{t.ticker}</span>
-                              <span className="text-muted-foreground truncate text-[10px]">{t.name.slice(0, 20)}</span>
-                            </CommandItem>
-                          ))}
-                        </CommandGroup>
-                      </CommandList>
-                    </Command>
-                  </PopoverContent>
-                </Popover>
-                <Select value={formulaMetricA} onValueChange={setFormulaMetricA}>
-                  <SelectTrigger className="h-6 text-[11px]" data-testid="formula-metric-a">
-                    <SelectValue placeholder="Metric" />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-[200px]">
-                    {allMetrics.map(m => (
-                      <SelectItem key={m} value={m}>{m}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Operator */}
-              <div className="space-y-1">
-                <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
-                  Operator
-                </div>
-                <Select value={formulaOperator} onValueChange={setFormulaOperator}>
-                  <SelectTrigger className="h-6 text-[11px]" data-testid="formula-operator">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="+">+ Add</SelectItem>
-                    <SelectItem value="-">− Subtract</SelectItem>
-                    <SelectItem value="*">× Multiply</SelectItem>
-                    <SelectItem value="/">÷ Divide</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Right side toggle */}
-              <div className="space-y-1">
-                <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
-                  Right side
-                </div>
-                <Select value={formulaRightSide} onValueChange={(v) => setFormulaRightSide(v as "series" | "number")}>
-                  <SelectTrigger className="h-6 text-[11px]" data-testid="formula-right-side">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="series">Another series</SelectItem>
-                    <SelectItem value="number">A number</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Series B or Number input */}
-              {formulaRightSide === "series" ? (
-                <div className="space-y-1">
-                  <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
-                    Series B
-                  </div>
-                  <Popover open={tickerBPopoverOpen} onOpenChange={setTickerBPopoverOpen}>
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="w-full h-6 justify-between px-2 text-[11px] font-mono"
-                        data-testid="formula-ticker-b"
-                      >
-                        {formulaTickerB || "Ticker"}
-                        <ChevronsUpDown className="w-3 h-3 ml-1 opacity-50" />
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-[220px] p-0" align="start">
-                      <Command>
-                        <CommandInput placeholder="Search ticker..." className="h-7 text-[11px]" />
-                        <CommandList className="max-h-[200px]">
-                          <CommandEmpty>No ticker found.</CommandEmpty>
-                          <CommandGroup>
-                            {tickers.map(t => (
-                              <CommandItem
-                                key={t.ticker}
-                                value={`${t.ticker} ${t.name}`}
-                                onSelect={() => {
-                                  setFormulaTickerB(t.ticker);
-                                  setTickerBPopoverOpen(false);
-                                }}
-                                className="text-[11px]"
-                              >
-                                <Check className={`w-3 h-3 mr-1 flex-shrink-0 ${formulaTickerB === t.ticker ? "opacity-100" : "opacity-0"}`} />
-                                <span className="font-mono font-bold mr-1">{t.ticker}</span>
-                                <span className="text-muted-foreground truncate text-[10px]">{t.name.slice(0, 20)}</span>
-                              </CommandItem>
-                            ))}
-                          </CommandGroup>
-                        </CommandList>
-                      </Command>
-                    </PopoverContent>
-                  </Popover>
-                  <Select value={formulaMetricB} onValueChange={setFormulaMetricB}>
-                    <SelectTrigger className="h-6 text-[11px]" data-testid="formula-metric-b">
-                      <SelectValue placeholder="Metric" />
-                    </SelectTrigger>
-                    <SelectContent className="max-h-[200px]">
-                      {allMetrics.map(m => (
-                        <SelectItem key={m} value={m}>{m}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
-                    Number
-                  </div>
-                  <Input
-                    type="number"
-                    step="any"
-                    placeholder="e.g. 100"
-                    value={formulaConstant}
-                    onChange={(e) => setFormulaConstant(e.target.value)}
-                    className="h-6 text-[11px] bg-background"
-                    data-testid="formula-constant"
-                  />
-                </div>
-              )}
-
-              {/* Label */}
-              <div className="space-y-1">
-                <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
-                  Label (optional)
-                </div>
-                <Input
-                  placeholder={autoFormulaLabel}
-                  value={formulaLabel}
-                  onChange={(e) => setFormulaLabel(e.target.value)}
-                  className="h-6 text-[11px] bg-background"
-                  data-testid="formula-label"
-                />
-              </div>
-
-              {/* Add to pane */}
-              <div className="space-y-1">
-                <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
-                  Add to pane
-                </div>
-                <Select value={formulaPaneTarget} onValueChange={setFormulaPaneTarget}>
-                  <SelectTrigger className="h-6 text-[11px]" data-testid="formula-pane-target">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="new">New pane</SelectItem>
-                    {panes.map(p => (
-                      <SelectItem key={p.id} value={String(p.id)}>{p.label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Error */}
-              {formulaError && (
-                <div className="text-[11px] text-destructive">{formulaError}</div>
-              )}
-
-              {/* Submit */}
-              <Button
-                size="sm"
-                className="w-full h-7 text-xs"
-                onClick={handleAddFormula}
-                disabled={formulaLoading}
-                data-testid="formula-add"
-              >
-                {formulaLoading ? "Computing..." : "Add formula series"}
-              </Button>
-            </div>
-          )}
-
 
         </div>
       </ScrollArea>
@@ -2666,33 +2321,6 @@ function PairsFormulaSection({
     return Array.from(opts);
   }, [allMetrics]);
 
-  // Categorized grouping of the available metrics for the picker dropdown.
-  const metricCategories = useMemo(() => groupMetricsRecord(metricOptions), [metricOptions]);
-
-  const MetricPicker = ({
-    value, onChange, testId,
-  }: { value: string; onChange: (v: string) => void; testId: string }) => (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger className="h-6 text-[11px]" data-testid={testId}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent className="max-h-[420px]">
-        {Object.entries(metricCategories).map(([cat, metrics]) => (
-          <div key={cat}>
-            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {cat}
-            </div>
-            {metrics.map((m) => (
-              <SelectItem key={m} value={m} className="text-[11px]">
-                <span className="whitespace-nowrap">{m}</span>
-              </SelectItem>
-            ))}
-          </div>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-
   return (
     <div className="px-2 pb-2 pt-1 space-y-2">
       {/* Mode toggle */}
@@ -2727,7 +2355,7 @@ function PairsFormulaSection({
         <div className="flex items-stretch gap-1">
           <LegPicker value={legA} onChange={setLegA} testId="pf-leg-a" open={legAOpen} setOpen={setLegAOpen} tickers={tickers} />
         </div>
-        <MetricPicker value={metricA} onChange={setMetricA} testId="pf-metric-a" />
+        <MetricPicker value={metricA} onChange={setMetricA} testId="pf-metric-a" metrics={metricOptions} triggerClassName="h-6 text-[11px] w-full" />
       </div>
 
       {/* Arithmetic operator + right side */}
@@ -2775,7 +2403,7 @@ function PairsFormulaSection({
           <div className="flex items-stretch gap-1">
             <LegPicker value={legB} onChange={setLegB} testId="pf-leg-b" open={legBOpen} setOpen={setLegBOpen} tickers={tickers} />
           </div>
-          <MetricPicker value={metricB} onChange={setMetricB} testId="pf-metric-b" />
+          <MetricPicker value={metricB} onChange={setMetricB} testId="pf-metric-b" metrics={metricOptions} triggerClassName="h-6 text-[11px] w-full" />
         </div>
       )}
 

@@ -1,4 +1,4 @@
-import { useMetricCoverage, filterGroupsByCoverage } from "@/lib/useMetricCoverage";
+import MetricPicker from "@/components/MetricPicker";
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -2829,42 +2829,18 @@ function MetricSelect({
   /** Ticker(s) the metric is for: offer only metrics they have current data for. */
   symbols?: (string | null | undefined)[];
 }) {
-  const [open, setOpen] = useState(false);
-  const allNames = useMemo(() => allGroups.flatMap((g) => g.metrics), [allGroups]);
-  const cov = useMetricCoverage(symbols ?? [], allNames);
-  const metricGroups = useMemo(() => filterGroupsByCoverage(allGroups, cov, value), [allGroups, cov, value]);
+  // The app-wide searchable picker (All | Market | Fundamentals scope),
+  // scoped to the metrics the leg(s) have current data for.
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className={`w-full ${triggerClass} justify-between px-2 text-[11px] font-mono`} data-testid={testId}>
-          <span className="truncate">{value || "Select metric"}</span>
-          <ChevronsUpDown className="w-3 h-3 ml-1 opacity-50 flex-shrink-0" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent className="w-auto min-w-[340px] max-w-[520px] p-0" align="start">
-        <Command>
-          <CommandInput placeholder="Search metric..." className="h-8 text-xs" />
-          <CommandList className="max-h-[320px]">
-            <CommandEmpty>No metric found.</CommandEmpty>
-            {metricGroups.map(({ category, metrics }) => (
-              <CommandGroup key={category} heading={category}>
-                {metrics.map((m) => (
-                  <CommandItem
-                    key={m}
-                    value={`${m} ${category}`}
-                    onSelect={() => { onChange(m); setOpen(false); }}
-                    className="text-xs"
-                  >
-                    <Check className={`w-3 h-3 mr-1.5 flex-shrink-0 ${value === m ? "opacity-100" : "opacity-0"}`} />
-                    <span className="whitespace-nowrap">{m}</span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            ))}
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
+    <MetricPicker
+      value={value}
+      onChange={onChange}
+      groups={allGroups}
+      symbols={symbols}
+      testId={testId}
+      triggerClassName={`w-full ${triggerClass} font-mono text-[11px]`}
+      panelClassName="w-[440px]"
+    />
   );
 }
 

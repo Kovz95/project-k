@@ -13,11 +13,9 @@ import {
   SelectTrigger,
   SelectValue,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
 } from "@/components/ui/select";
-import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
+import MetricPicker from "@/components/MetricPicker";
 import { SlidersHorizontal, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Download, Loader2, ExternalLink, Maximize2 } from "lucide-react";
@@ -633,12 +631,6 @@ export default function PairRatios() {
     totalCount,
   } = useAppContext();
 
-  // Union curated metrics + the loaded universe's metrics + derived, grouped.
-  const metricGroups = useMemo(() => {
-    const s = new Set<string>([...METRIC_OPTIONS_BASE.map((o) => o.value), ...DERIVED_METRICS]);
-    for (const t of (allTickers as any[]) || []) for (const m of (t.metrics || [])) s.add(m);
-    return groupMetricsByCategory([...s]);
-  }, [allTickers]);
   const metricLabel = useCallback((v: string) => METRIC_LABELS[v] ?? v, []);
 
   // Detail-view indicator selections (per chart id: pr-ratio / pr-z) — lifted
@@ -1158,21 +1150,7 @@ export default function PairRatios() {
             <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
               Ratio Metric
             </div>
-            <Select value={metric} onValueChange={setMetric}>
-              <SelectTrigger className="h-7 text-[11px]" data-testid="ratio-metric">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {metricGroups.map(({ category, metrics }) => (
-                  <SelectGroup key={category}>
-                    <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">{category}</SelectLabel>
-                    {metrics.map((m) => (
-                      <SelectItem key={m} value={m}>{metricLabel(m)}</SelectItem>
-                    ))}
-                  </SelectGroup>
-                ))}
-              </SelectContent>
-            </Select>
+            <MetricPicker value={metric} onChange={setMetric} testId="ratio-metric" labelOf={metricLabel} triggerClassName="h-7 text-[11px] w-full" />
           </div>
           {/* Lookback */}
           <div className="space-y-1">

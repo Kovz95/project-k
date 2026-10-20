@@ -3,10 +3,9 @@
  * Compare sidebar panel — pick 2+ tickers + a metric, choose an anchor mode,
  * then overlay each series on the chart normalized to index-100 at the anchor date.
  */
-import { useMetricCoverage } from "@/lib/useMetricCoverage";
 import { useState, useMemo, useCallback } from "react";
 import { Check, ChevronsUpDown, X } from "lucide-react";
-import { groupMetricsRecord, DERIVED_METRICS } from "@/lib/metricCategories";
+import MetricPicker from "@/components/MetricPicker";
 import { Button } from "@/components/ui/button";
 import DateInput from "@/components/DateInput";
 import {
@@ -57,42 +56,9 @@ export default function ChartsComparePanel({
   const [loading, setLoading] = useState(false);
   const [anchorMode, setAnchorMode] = useState<AnchorMode>("earliest-common");
   const [customDate, setCustomDate] = useState("");
-  const [metricSearch, setMetricSearch] = useState("");
-  const [metricPickerOpen, setMetricPickerOpen] = useState(false);
   // Same six-level classification chips as the Charts-tab ticker carousel.
   const { classFilters, setClassFilters, classOptions, filtered: filteredTickers } =
     useTickerClassFilter(tickers);
-
-  // Available metrics = whatever the loaded universe exposes + client-derived ones,
-  // grouped by the shared categorizer (so new workbook metrics appear automatically).
-  const allMetricGroups = useMemo(() => {
-    const s = new Set<string>(DERIVED_METRICS);
-    for (const t of tickers) for (const m of t.metrics || []) s.add(m);
-    return groupMetricsRecord([...s]);
-  }, [tickers]);
-  // Offer metrics at least one compared name has current data for.
-  const allMetricNames = useMemo(() => Object.values(allMetricGroups).flat(), [allMetricGroups]);
-  const cov = useMetricCoverage(selectedTickers, allMetricNames, "any");
-  const metricGroups = useMemo(() => {
-    if (!cov.ready) return allMetricGroups;
-    const out: Record<string, string[]> = {};
-    for (const [g, ms] of Object.entries(allMetricGroups)) {
-      const keep = ms.filter(cov.has);
-      if (keep.length) out[g] = keep;
-    }
-    return out;
-  }, [allMetricGroups, cov]);
-
-  const filteredMetrics = useMemo(() => {
-    const query = metricSearch.trim().toLowerCase();
-    if (!query) return metricGroups;
-    const result: Record<string, string[]> = {};
-    for (const [group, metrics] of Object.entries(metricGroups)) {
-      const matched = metrics.filter((m) => m.toLowerCase().includes(query));
-      if (matched.length) result[group] = matched;
-    }
-    return result;
-  }, [metricSearch, metricGroups]);
 
   const handleAddTicker = useCallback(
     (ticker: string) => {
@@ -359,52 +325,17 @@ export default function ChartsComparePanel({
         </div>
       )}
 
-      <Popover open={metricPickerOpen} onOpenChange={setMetricPickerOpen}>
-        <PopoverTrigger asChild>
-          <Button
-            variant="outline"
-            role="combobox"
-            className="h-6 text-[11px] w-full justify-between font-normal"
-            data-testid="compare-metric"
-          >
-            <span className="truncate" title={metric}>
-              {metric}
-            </span>
-            <ChevronsUpDown className="w-3 h-3 opacity-50 ml-1 flex-shrink-0" />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent className="w-[420px] p-0" align="start">
-          <Command>
-            <CommandInput
-              placeholder="Search metric..."
-              value={metricSearch}
-              onValueChange={setMetricSearch}
-              className="h-8"
-            />
-            <CommandList className="max-h-[420px]">
-              <CommandEmpty>No metric found.</CommandEmpty>
-              {Object.entries(filteredMetrics).map(([group, metrics]) => (
-                <CommandGroup key={group} heading={group}>
-                  {metrics.map((m) => (
-                    <CommandItem
-                      key={m}
-                      value={m}
-                      onSelect={() => {
-                        setMetric(m);
-                        setMetricPickerOpen(false);
-                      }}
-                      className="text-xs"
-                    >
-                      {metric === m && <Check className="w-3 h-3 mr-1.5" />}
-                      <span className={metric === m ? "" : "ml-[18px]"}>{m}</span>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              ))}
-            </CommandList>
-          </Command>
-        </PopoverContent>
-      </Popover>
+      {/* App-wide searchable picker (All | Market | Fundamentals); offers
+          metrics at least one compared name has current data for. */}
+      <MetricPicker
+        value={metric}
+        onChange={setMetric}
+        testId="compare-metric"
+        symbols={selectedTickers}
+        coverageMode="any"
+        triggerClassName="h-6 text-[11px] w-full"
+        panelClassName="w-[420px]"
+      />
 
       <div className="space-y-1">
         <div className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">

@@ -1,4 +1,4 @@
-import { useMetricCoverage, filterGroupsByCoverage } from "@/lib/useMetricCoverage";
+import SharedMetricPicker from "@/components/MetricPicker";
 import { useState, useEffect, useRef, useMemo, useCallback, type MouseEvent as ReactMouseEvent } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import {
@@ -9,8 +9,7 @@ import {
   type PairsHandoff,
 } from "@/lib/navigateToPairs";
 import { useQuery } from "@tanstack/react-query";
-import { getTickers, getPairsData, getTickersCacheSync, formatMetricValue } from "@/lib/dataService";
-import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
+import { getTickers, getPairsData, formatMetricValue } from "@/lib/dataService";
 import {
   createChart,
   ColorType,
@@ -284,30 +283,6 @@ const CHART_DEFS: { id: string; label: string; group: string }[] = [
   { id: "residence", label: "% Residence Days", group: "Stats" },
   { id: "signalAnalyzer", label: "Predictive Signals", group: "Stats" },
 ];
-
-const METRIC_OPTIONS: Record<string, string[]> = {
-  Price: ["close"],
-  Volume: ["Volume"],
-  Valuation: [
-    "P/E LTM", "P/E FY2", "P/S LTM", "P/S FY2",
-    "EV/EBITDA LTM", "EV/EBITDA FY2", "P/FFO LTM", "P/FFO FY2",
-    "P/AFFO LTM", "P/AFFO FY2", "Implied Cap Rate",
-  ],
-  "Company Defaults": ["EPS (Default)", "EPS FY1 (Default)", "EPS Growth (Default)", "EPS Growth FY1 (Default)"],
-  Yields: [
-    "FFO Yield LTM", "FFO Yield FY2", "AFFO Yield LTM", "AFFO Yield FY2",
-    "Dividend Yield",
-  ],
-  Estimates: [
-    "FFO FY1", "FFO FY2", "AFFO FY1", "AFFO FY2",
-    "EPS FY1", "EPS FY2", "EBITDA FY1", "EBITDA FY2",
-  ],
-  Growth: [
-    "FY1 FFO Growth", "FY2 FFO Growth",
-    "FY1 AFFO Growth", "FY2 AFFO Growth",
-    "FY1 EPS Growth", "FY2 EPS Growth",
-  ],
-};
 
 const PAIRS_TEMPLATES: { label: string; metricA: string; metricB: string }[] = [
   { label: "Price / Price", metricA: "close", metricB: "close" },
@@ -4913,7 +4888,9 @@ function TickerPicker({
   );
 }
 
-// Metric picker
+// Metric picker — the app-wide searchable picker (components/MetricPicker:
+// All | Market | Fundamentals scope, category groups), offering only the
+// metrics the leg has current data for.
 function MetricPicker({
   value,
   onChange,
@@ -4926,37 +4903,14 @@ function MetricPicker({
   /** The leg's ticker: offer only metrics it has current data for. */
   symbol?: string;
 }) {
-  // Warm the tickers cache so the list below recomputes once it resolves.
-  const { data: tickersMetaAll } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers });
-  // Union curated metrics + the loaded universe's metrics + derived, grouped.
-  const allGroups = useMemo(() => {
-    const s = new Set<string>([...Object.values(METRIC_OPTIONS).flat(), ...DERIVED_METRICS]);
-    for (const t of tickersMetaAll || getTickersCacheSync() || []) for (const m of t.metrics || []) s.add(m);
-    return groupMetricsByCategory([...s]);
-  }, [tickersMetaAll]);
-  const allNames = useMemo(() => allGroups.flatMap((g) => g.metrics), [allGroups]);
-  const cov = useMetricCoverage([symbol], allNames);
-  const metricGroups = useMemo(() => filterGroupsByCoverage(allGroups, cov, value), [allGroups, cov, value]);
   return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger className="h-7 text-xs w-auto min-w-[180px]" data-testid={testId}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {metricGroups.map(({ category, metrics }) => (
-          <div key={category}>
-            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {category}
-            </div>
-            {metrics.map((m) => (
-              <SelectItem key={m} value={m}>
-                {m}
-              </SelectItem>
-            ))}
-          </div>
-        ))}
-      </SelectContent>
-    </Select>
+    <SharedMetricPicker
+      value={value}
+      onChange={onChange}
+      testId={testId}
+      symbols={[symbol]}
+      triggerClassName="h-7 text-xs min-w-[180px] max-w-[280px]"
+    />
   );
 }
 

@@ -407,7 +407,7 @@ try {
   // fresh tab and clears localStorage).
   await page.click('[data-testid="metric-family-fundamental"]');
   await sleep(300);
-  check("scope written to localStorage", (await page.evaluate(() => localStorage.getItem("reit-viz.sidebarMetricFamily.v1"))) === "fundamental");
+  check("scope written to localStorage", (await page.evaluate(() => localStorage.getItem("reit-viz.metricFamily.v1"))) === "fundamental");
   await page.reload({ waitUntil: "networkidle2", timeout: 120000 });
   await page.waitForSelector('[data-testid="data-mode-switch"]', { timeout: 60000 });
   await sleep(1500);
