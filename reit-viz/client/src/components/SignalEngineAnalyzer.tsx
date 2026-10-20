@@ -21,8 +21,11 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { getMetricSeries, getTickersCacheSync } from "@/lib/dataService";
+import { getMetricSeries, getTickersCacheSync, formatMetricDisplay } from "@/lib/dataService";
 import { groupMetricsByCategory, categorizeMetric } from "@/lib/metricCategories";
+import { fundamentalInfo } from "@/lib/metricCatalog";
+import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
+import PeriodChip from "@/components/PeriodChip";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -329,7 +332,9 @@ function workbookMetricCandidates(): string[] {
   for (const t of getTickersCacheSync() || []) {
     for (const m of t.metrics || []) {
       const c = categorizeMetric(m);
-      if (c === "Valuation" || c === "Valuation (Bloomberg adj. EPS / EV)" || c === "Yields") s.add(m);
+      // Parsed fundamentals too — the availability probe keeps only the
+      // owning company's (they are per-name series).
+      if (c === "Valuation" || c === "Valuation (Bloomberg adj. EPS / EV)" || c === "Yields" || fundamentalInfo(m)) s.add(m);
     }
   }
   return [...s];
@@ -1187,6 +1192,15 @@ export default function SignalEngineAnalyzer({
     [availableWbMetrics, wbCov, workbookMetric],
   );
   const [workbookSeries, setWorkbookSeries] = useState<MetricSeries | null>(null);
+  // Latest finite point of the selected workbook metric (the readout next to the picker).
+  const wbLatest = useMemo(() => {
+    if (!workbookSeries) return null;
+    for (let i = workbookSeries.values.length - 1; i >= 0; i--) {
+      const v = workbookSeries.values[i];
+      if (v != null && Number.isFinite(v)) return { value: v, time: workbookSeries.dates[i] };
+    }
+    return null;
+  }, [workbookSeries]);
   const [enabledOnChart, setEnabledOnChart] = usePersistentState<string[]>(
     `signal-engine:${ticker}:enabled-on-chart`,
     []
@@ -1233,7 +1247,10 @@ export default function SignalEngineAnalyzer({
         candidates.map(async (metric) => {
           try {
             const series = await getMetricSeries(ticker, metric, { slim: true });
-            if (series && series.length >= 60) found.push(metric);
+            // Parsed fundamentals print once a quarter / year: a year of prints
+            // is enough (they are carried forward onto the daily axis later).
+            const minPts = fundamentalInfo(metric) ? 4 : 60;
+            if (series && series.length >= minPts) found.push(metric);
           } catch {
             /* ignore */
           }
@@ -1405,6 +1422,7 @@ export default function SignalEngineAnalyzer({
             workbookMetric={workbookMetric}
             setWorkbookMetric={setWorkbookMetric}
             availableWbMetrics={freshWbMetrics}
+            workbookLatest={wbLatest}
           />
         )}
       </div>
@@ -1425,6 +1443,8 @@ interface ResultViewProps {
   workbookMetric: string | null;
   setWorkbookMetric: (metric: string | null) => void;
   availableWbMetrics: string[];
+  /** latest print of the selected workbook metric (value + date), for the readout */
+  workbookLatest: { value: number; time: string } | null;
 }
 
 function ResultView({
@@ -1436,7 +1456,11 @@ function ResultView({
   workbookMetric,
   setWorkbookMetric,
   availableWbMetrics,
+  workbookLatest,
 }: ResultViewProps) {
+  // Parsed fundamental as the workbook metric: its latest print "28.86% · 2Q26".
+  const fundPeriods = useFundamentalPeriods();
+  const wbPeriod = workbookMetric && workbookLatest ? periodLabelFor(fundPeriods, workbookMetric, workbookLatest.time) : null;
   const confluence = result.confluence;
   const confluenceClass =
     confluence.netBias === "long"
@@ -1560,6 +1584,12 @@ function ResultView({
             </optgroup>
           ))}
         </select>
+        {workbookMetric && workbookLatest && (
+          <span className="font-mono text-foreground/80" data-testid="signal-engine-wb-latest">
+            {formatMetricDisplay(workbookLatest.value, workbookMetric)}
+            <PeriodChip period={wbPeriod} className="ml-1" testId="signal-engine-wb-period" />
+          </span>
+        )}
         {workbookMetric && (
           <button
             className="text-[10px] text-muted-foreground hover:text-foreground underline"

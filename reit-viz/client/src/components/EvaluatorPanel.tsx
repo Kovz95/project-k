@@ -14,7 +14,9 @@ import { tvaCompute } from "@/lib/tva";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { formatMetricDisplay, metricDecimals, isPercentMetric, fixedNoNegZero } from "@/lib/dataService";
+import { formatMetricDisplay, metricDecimals, isPercentMetric, fixedNoNegZero, getTickersCacheSync } from "@/lib/dataService";
+import { fundamentalInfo } from "@/lib/metricCatalog";
+import { groupMetricsByCategory } from "@/lib/metricCategories";
 import { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult } from "@/lib/backtestResult";
 import { wilderRSI } from "@/lib/rsi";
 export { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult };
@@ -65,6 +67,53 @@ export interface FeatureContext {
   benchmarkPrices?: number[] | null;
   fundamentals: Record<string, (number | null)[]>;
   macro: Record<string, (number | null)[]>;
+  /** company the fundamentals were read for (pair mode: leg A) */
+  fundTicker?: string;
+}
+
+// ── User-added features: parsed fundamentals of the evaluated company ──
+// One persisted list for every host page (ROC, MA Crossover, Oscillators…):
+// metric names ("DLR · NOI margin (Q)", transforms too) that become features
+// read like the built-in fundamentals (last print carried forward).
+const EXTRA_FEATURES_KEY = "reit-viz:evaluator:extra-metrics-v1";
+let extraFeatureMetrics: string[] | null = null;
+const extraListeners = new Set<() => void>();
+function readExtraFeatureMetrics(): string[] {
+  if (extraFeatureMetrics) return extraFeatureMetrics;
+  try {
+    const raw = localStorage.getItem(EXTRA_FEATURES_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    extraFeatureMetrics = Array.isArray(arr) ? arr.filter((m) => typeof m === "string") : [];
+  } catch { extraFeatureMetrics = []; }
+  return extraFeatureMetrics!;
+}
+function setExtraFeatureMetrics(next: string[]): void {
+  extraFeatureMetrics = next;
+  try { localStorage.setItem(EXTRA_FEATURES_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+  for (const l of extraListeners) l();
+}
+export function useExtraFeatureMetrics(): string[] {
+  return React.useSyncExternalStore(
+    (cb) => { extraListeners.add(cb); return () => { extraListeners.delete(cb); }; },
+    readExtraFeatureMetrics,
+    readExtraFeatureMetrics,
+  );
+}
+export const addExtraFeatureMetric = (m: string) => { const cur = readExtraFeatureMetrics(); if (m && !cur.includes(m)) setExtraFeatureMetrics([...cur, m]); };
+export const removeExtraFeatureMetric = (m: string) => setExtraFeatureMetrics(readExtraFeatureMetrics().filter((x) => x !== m));
+/** FeatureDefs for the user-added metrics (ids "x:<metric>"). A quarterly /
+ *  annual print is carried up to ~400 bars so FY series still resolve. */
+export function extraFeatureDefs(metrics: string[]): FeatureDef[] {
+  return metrics.map((m) => ({
+    id: `x:${m}`,
+    label: m.includes(" · ") ? m.slice(m.indexOf(" · ") + 3) : m,
+    description: `${m} — latest print at the signal date`,
+    category: "fundamentals",
+    format: "num",
+    decimals: 2,
+    metric: m,
+    compute: (ctx, i) => lastFundamental(ctx.fundamentals[m], i, 400),
+  }));
 }
 
 export interface FeatureDef {
@@ -1811,6 +1860,18 @@ function HitConditionsTable({
   const [filters, setFilters] = React.useState<FilterRule[]>([]);
   const [categoryFilter, setCategoryFilter] = React.useState("all");
   const [sigFilter, setSigFilter] = React.useState("all");
+  // Built-in features + the user-added parsed fundamentals (loaded into
+  // context.fundamentals by the loader; absent ones just compute null).
+  const extraMetrics = useExtraFeatureMetrics();
+  const allFeatures = React.useMemo(() => [...FEATURES, ...extraFeatureDefs(extraMetrics)], [extraMetrics]);
+  // "Add fundamental…" options: the evaluated company's parsed fundamentals.
+  const addableFundamentals = React.useMemo(() => {
+    const tk = context.fundTicker;
+    if (!tk) return [] as { category: string; metrics: string[] }[];
+    const meta = (getTickersCacheSync() || []).find((t) => t.ticker === tk);
+    const names = (meta?.metrics || []).filter((m: string) => !!fundamentalInfo(m) && !extraMetrics.includes(m));
+    return groupMetricsByCategory(names);
+  }, [context.fundTicker, extraMetrics]);
 
   const analysis = React.useMemo(
     () =>
@@ -1820,15 +1881,16 @@ function HitConditionsTable({
         useBand,
         context,
         minSamples,
+        features: allFeatures,
       }),
-    [signals, horizon, useBand, context, minSamples]
+    [signals, horizon, useBand, context, minSamples, allFeatures]
   );
 
   const filtered = React.useMemo<FilteredStats | null>(
     () =>
       filters.length === 0
         ? null
-        : aggregateFiltered(signals, horizon, useBand, filters, context),
+        : aggregateFiltered(signals, horizon, useBand, filters, context, allFeatures),
     [signals, horizon, useBand, filters, context]
   );
 
@@ -1995,6 +2057,32 @@ function HitConditionsTable({
             <option value="macro">Macro</option>
           </select>
         </label>
+        {/* Parsed fundamentals of the evaluated company as extra features */}
+        {(addableFundamentals.length > 0 || extraMetrics.length > 0) && (
+          <label className="flex items-center gap-1">
+            <span className="text-muted-foreground">Fundamental</span>
+            <select
+              className="bg-background border border-border rounded px-1 py-0.5 max-w-[220px]"
+              value=""
+              onChange={(e) => { if (e.target.value) addExtraFeatureMetric(e.target.value); }}
+              title="Add one of this company's parsed fundamentals as a feature (latest print at each signal date)"
+              data-testid="hit-conditions-add-fundamental"
+            >
+              <option value="">Add fundamental…</option>
+              {addableFundamentals.map(({ category, metrics }) => (
+                <optgroup key={category} label={category}>
+                  {metrics.map((m) => <option key={m} value={m}>{m}</option>)}
+                </optgroup>
+              ))}
+            </select>
+            {extraMetrics.map((m) => (
+              <span key={m} className="inline-flex items-center gap-0.5 px-1 rounded bg-muted text-foreground/80" data-testid={`hit-conditions-extra-${m}`}>
+                {m.includes(" · ") ? m.slice(m.indexOf(" · ") + 3) : m}
+                <button type="button" className="text-muted-foreground hover:text-destructive" onClick={() => removeExtraFeatureMetric(m)} title={`Remove ${m}`}>×</button>
+              </span>
+            ))}
+          </label>
+        )}
         <label className="flex items-center gap-1">
           <input
             type="checkbox"
@@ -2172,13 +2260,13 @@ function HitConditionsTable({
               value=""
               onChange={(e) => {
                 const id = e.target.value;
-                if (!id || !FEATURES.find((f) => f.id === id)) return;
+                if (!id || !allFeatures.find((f) => f.id === id)) return;
                 const row = analysis.rows.find((r) => r.feature.id === id);
                 addFilter(id, row?.hitMedian ?? 0);
               }}
             >
               <option value="">Choose indicator…</option>
-              {FEATURES.map((f) => (
+              {allFeatures.map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.label}
                 </option>
@@ -2188,7 +2276,7 @@ function HitConditionsTable({
         ) : (
           <div className="space-y-2">
             {filters.map((rule, idx) => {
-              const featDef = FEATURES.find((f) => f.id === rule.featureId);
+              const featDef = allFeatures.find((f) => f.id === rule.featureId);
               const analysisRow = analysis.rows.find(
                 (r) => r.feature.id === rule.featureId
               );
@@ -2206,7 +2294,7 @@ function HitConditionsTable({
                     value={rule.featureId}
                     onChange={(e) => updateFilter(idx, { featureId: e.target.value })}
                   >
-                    {FEATURES.map((f) => (
+                    {allFeatures.map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.label}
                       </option>
@@ -2542,6 +2630,8 @@ export function EvaluatorPanelLoader({
   const [context, setContext] = React.useState<FeatureContext | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [status, setStatus] = React.useState("Loading…");
+  // User-added fundamentals ride along with the built-in fetch list.
+  const extraMetrics = useExtraFeatureMetrics();
 
   React.useEffect(() => {
     let cancelled = false;
@@ -2558,7 +2648,7 @@ export function EvaluatorPanelLoader({
             : ticker;
 
         const fundResults = await Promise.all(
-          FUNDAMENTAL_METRICS.map(async (metric) => {
+          [...FUNDAMENTAL_METRICS, ...extraMetrics].map(async (metric) => {
             try {
               const series = await fetchMetricSeries(fundTicker, metric);
               const pts = series.dates
@@ -2609,6 +2699,7 @@ export function EvaluatorPanelLoader({
           benchmarkPrices: priceContext.benchmarkPrices,
           fundamentals,
           macro,
+          fundTicker,
         });
       } catch (err: unknown) {
         if (!cancelled) {
@@ -2622,7 +2713,7 @@ export function EvaluatorPanelLoader({
     return () => {
       cancelled = true;
     };
-  }, [ticker, priceContext]);
+  }, [ticker, priceContext, extraMetrics]);
 
   if (error) {
     return (

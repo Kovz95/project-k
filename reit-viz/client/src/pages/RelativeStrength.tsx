@@ -13,7 +13,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { Settings, Loader2, Download, LineChart } from "lucide-react";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
-import { formatMetricValue } from "@/lib/dataService";
+import { formatMetricValue, getTickers } from "@/lib/dataService";
+import { useQuery } from "@tanstack/react-query";
+import { groupMetricsByCategory } from "@/lib/metricCategories";
+import { fundamentalInfo } from "@/lib/metricCatalog";
+import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
+import PeriodChip from "@/components/PeriodChip";
 import { PairSeriesDetailOverlay } from "@/pages/PairRatios";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -27,7 +32,7 @@ import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelec
 interface MetricDef {
   key: string;
   label: string;
-  family: "valuation" | "growth" | "technical";
+  family: "valuation" | "growth" | "technical" | "custom";
   direction: 1 | -1;
 }
 
@@ -100,6 +105,9 @@ interface RunResult {
 interface RseConfig {
   metrics: string[];
   weights: Record<string, number>;
+  /** User-added metrics (any picker metric, parsed fundamentals included)
+   *  with their own direction; family "custom". */
+  extraDefs?: MetricDef[];
   alpha: number;
   xs: {
     scope: "peer" | "universe" | "blend";
@@ -137,14 +145,18 @@ const METRIC_DEFS: MetricDef[] = [
 ];
 
 const METRIC_MAP: Record<string, MetricDef> = Object.fromEntries(METRIC_DEFS.map(m => [m.key, m]));
+/** Built-in defs + the config's user-added ones. */
+const metricMapFor = (config: RseConfig): Record<string, MetricDef> =>
+  config.extraDefs?.length ? { ...METRIC_MAP, ...Object.fromEntries(config.extraDefs.map(m => [m.key, m])) } : METRIC_MAP;
 
 const FAMILY_LABELS: Record<string, string> = {
   valuation: "Valuation",
   growth: "Growth & Quality",
   technical: "Technicals",
+  custom: "Custom",
 };
 
-const FAMILIES = ["valuation", "growth", "technical"] as const;
+const FAMILIES = ["valuation", "growth", "technical", "custom"] as const;
 
 const HORIZON_WINDOWS = [
   { days:   5, label: "1W" },
@@ -156,8 +168,10 @@ const HORIZON_WINDOWS = [
 
 const DEFAULT_METRICS = ["P/AFFO FY2", "P/FFO FY2", "FY2 AFFO Growth", "Dividend Yield", "3M Price Chg%", "% off 52wk High"];
 
-// Max trading days a metric's last value is carried forward (~1 month).
+// Max trading days a metric's last value is carried forward (~1 month);
+// parsed fundamentals print once a quarter / year, so they carry ~18 months.
 const FFILL_BARS = 21;
+const ffillBarsFor = (metric: string) => (fundamentalInfo(metric) ? 378 : FFILL_BARS);
 
 const DEFAULT_CONFIG: RseConfig = {
   metrics: DEFAULT_METRICS,
@@ -423,8 +437,9 @@ function buildSnapshot(
     const score = compositeCol[t];
     if (!Number.isFinite(score)) continue;
     const breakdown: BreakdownRow[] = [];
+    const metricMap = metricMapFor(config);
     for (const m of validMetrics) {
-      const metaDef = METRIC_MAP[m];
+      const metaDef = metricMap[m];
       if (!metaDef) continue;
       const panel = metricPanels[m];
       const rawPanel = rawPanels[m];
@@ -837,7 +852,10 @@ function PairConvictionPanel({ a, b, aSym, bSym, snapshot }: { a: SnapshotRow | 
   );
 }
 
-function SingleNamePanel({ row, sym }: { row: SnapshotRow | undefined; sym: string; snapshot: SnapshotRow[] }) {
+function SingleNamePanel({ row, sym, asOfDate }: { row: SnapshotRow | undefined; sym: string; snapshot: SnapshotRow[]; asOfDate?: string }) {
+  // Parsed fundamentals in the breakdown: the print's period after the raw
+  // value (the raw is carried forward, so label by the as-of date).
+  const fundPeriods = useFundamentalPeriods();
   if (!row) return <div className="bg-card border rounded-md p-4 text-sm text-muted-foreground">Ticker {sym} not found in scored universe.</div>;
   const pctile = row.scorePercentile;
   const stance = pctile >= 70 ? "OVERWEIGHT" : pctile <= 30 ? "UNDERWEIGHT" : "NEUTRAL";
@@ -863,7 +881,7 @@ function SingleNamePanel({ row, sym }: { row: SnapshotRow | undefined; sym: stri
               <tr key={br.metric} className="border-b">
                 <td className="p-1">{br.label}</td>
                 {/* br.raw is the stored workbook value (fetchMetricSeries) → raw-value formatter */}
-                <td className="p-1 text-right">{formatMetricValue(br.raw, br.metric) || "—"}</td>
+                <td className="p-1 text-right">{formatMetricValue(br.raw, br.metric) || "—"}{Number.isFinite(br.raw) && <PeriodChip period={periodLabelFor(fundPeriods, br.metric, null, asOfDate ?? null)} className="ml-1" testId={`rse-period-${br.metric}`} />}</td>
                 <td className="p-1 text-right">{fmtPct(br.xsPeer, 0)}</td>
                 <td className="p-1 text-right">{fmtPct(br.xsUniverse, 0)}</td>
                 <td className="p-1 text-right">{fmtNum(br.tsZ)}</td>
@@ -965,7 +983,7 @@ function ResultsPanel({ mode, result, pairA, pairB, single }: { mode: string; re
       <div className="text-xs text-muted-foreground">As of <strong>{asOfDate}</strong> · {snapshot.length} tickers scored</div>
       {mode === "universe" && <UniverseRankingPanel snapshot={snapshot} backtest={backtest} asOfDate={asOfDate} />}
       {mode === "pair" && <PairConvictionPanel a={snapshotMap.get(pairA)} b={snapshotMap.get(pairB)} aSym={pairA} bSym={pairB} snapshot={snapshot} />}
-      {mode === "single" && <SingleNamePanel row={snapshotMap.get(single)} sym={single} snapshot={snapshot} />}
+      {mode === "single" && <SingleNamePanel row={snapshotMap.get(single)} sym={single} snapshot={snapshot} asOfDate={asOfDate} />}
       {backtest && mode === "universe" && <BacktestPanel bt={backtest} />}
     </div>
   );
@@ -989,6 +1007,15 @@ export default function RelativeStrength() {
   const [isRunning, setIsRunning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [progressMsg, setProgressMsg] = useState("");
+  // "Add metric…" options: every loaded ticker's metrics (grouped like the
+  // other pickers) minus the ones already in the framework.
+  const { data: tickersMeta } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers, staleTime: 5 * 60_000 });
+  const addableGroups = useMemo(() => {
+    const s = new Set<string>();
+    for (const t of tickersMeta ?? []) for (const m of t.metrics ?? []) s.add(m);
+    const have = new Set([...METRIC_DEFS.map(d => d.key), ...(config.extraDefs ?? []).map(d => d.key)]);
+    return groupMetricsByCategory([...s].filter(m => !have.has(m)).sort());
+  }, [tickersMeta, config.extraDefs]);
 
   useWorkspaceTab("relative-strength",
     () => ({ mode, cfg: config, pairA, pairB, singleTicker, doBacktest, hitThreshold, rebalanceBars, nBuckets }),
@@ -1024,8 +1051,10 @@ export default function RelativeStrength() {
       const tickers = filtered.map((t: { ticker: string }) => t.ticker);
 
       setProgressMsg(`Loading metrics for ${tickers.length} tickers…`);
-      // Drop metric keys that no longer exist in METRIC_DEFS (stale saved configs).
-      const metrics = config.metrics.filter(m => METRIC_MAP[m]);
+      // Drop metric keys that no longer exist in METRIC_DEFS / the config's
+      // own extra defs (stale saved configs).
+      const metricMap = metricMapFor(config);
+      const metrics = config.metrics.filter(m => metricMap[m]);
       if (metrics.length === 0) throw new Error("No valid metrics selected — pick at least one in Framework Configuration");
       const rawPanels: Record<string, MatrixPanel> = {};
       const pricePanel = createMatrix(tickers, tradingDates);
@@ -1051,11 +1080,11 @@ export default function RelativeStrength() {
       }
 
       setProgressMsg("Computing percentiles + z-scores…");
-      for (const m of metrics) forwardFillMatrix(rawPanels[m], FFILL_BARS);
+      for (const m of metrics) forwardFillMatrix(rawPanels[m], ffillBarsFor(m));
       const peerIndex = buildPeerIndex(filtered, config.xs.peerDimension);
       const metricPanels: Record<string, MetricPanelResult> = {};
       for (const m of metrics) {
-        const metaDef = METRIC_MAP[m];
+        const metaDef = metricMap[m];
         if (!metaDef) continue;
         metricPanels[m] = {
           xsPeer: computeXsPercentile(rawPanels[m], "peer", peerIndex),
@@ -1145,10 +1174,35 @@ export default function RelativeStrength() {
         {/* Metric checkboxes */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           {FAMILIES.map(family => {
-            const familyMetrics = METRIC_DEFS.filter(m => m.family === family);
+            const familyMetrics = family === "custom" ? (config.extraDefs ?? []) : METRIC_DEFS.filter(m => m.family === family);
             return (
               <div key={family} className="space-y-1">
                 <h3 className="text-xs font-bold uppercase text-muted-foreground">{FAMILY_LABELS[family]}</h3>
+                {family === "custom" && (
+                  // Any picker metric (parsed fundamentals included) joins the
+                  // framework with its own direction; starts checked, weight 1.
+                  <select
+                    className="w-full h-6 bg-background border border-border rounded px-1 text-xs"
+                    value=""
+                    onChange={e => {
+                      const key = e.target.value;
+                      if (!key) return;
+                      setConfig((prev: RseConfig) => {
+                        if ((prev.extraDefs ?? []).some(d => d.key === key) || METRIC_MAP[key]) return prev;
+                        const def: MetricDef = { key, label: key.includes(" · ") ? key.slice(key.indexOf(" · ") + 3) : key, family: "custom", direction: 1 };
+                        return { ...prev, extraDefs: [...(prev.extraDefs ?? []), def], metrics: [...prev.metrics, key], weights: { ...prev.weights, [key]: 1 } };
+                      });
+                    }}
+                    data-testid="rse-add-metric"
+                  >
+                    <option value="">Add metric…</option>
+                    {addableGroups.map(({ category, metrics: ms }) => (
+                      <optgroup key={category} label={category}>
+                        {ms.map(m => <option key={m} value={m}>{m}</option>)}
+                      </optgroup>
+                    ))}
+                  </select>
+                )}
                 {familyMetrics.map(metaDef => {
                   const checked = config.metrics.includes(metaDef.key);
                   return (
@@ -1166,8 +1220,27 @@ export default function RelativeStrength() {
                           });
                         }}
                       />
-                      <span className="flex-1">{metaDef.label}</span>
-                      <span className="text-muted-foreground" title="Direction: +1 higher=bull, -1 higher=bear">{metaDef.direction > 0 ? "↑" : "↓"}</span>
+                      <span className="flex-1" title={metaDef.key}>{metaDef.label}</span>
+                      {family === "custom" ? (
+                        <>
+                          <button
+                            type="button"
+                            className="text-muted-foreground hover:text-foreground"
+                            title={`Direction: ${metaDef.direction > 0 ? "higher = bull" : "higher = bear"} — click to flip`}
+                            onClick={() => setConfig((prev: RseConfig) => ({ ...prev, extraDefs: (prev.extraDefs ?? []).map(d => (d.key === metaDef.key ? { ...d, direction: d.direction > 0 ? -1 : 1 } : d)) }))}
+                            data-testid={`rse-flip-${metaDef.key}`}
+                          >{metaDef.direction > 0 ? "↑" : "↓"}</button>
+                          <button
+                            type="button"
+                            className="text-muted-foreground hover:text-destructive"
+                            title="Remove this metric"
+                            onClick={() => setConfig((prev: RseConfig) => { const w = { ...prev.weights }; delete w[metaDef.key]; return { ...prev, extraDefs: (prev.extraDefs ?? []).filter(d => d.key !== metaDef.key), metrics: prev.metrics.filter(k => k !== metaDef.key), weights: w }; })}
+                            data-testid={`rse-remove-${metaDef.key}`}
+                          >×</button>
+                        </>
+                      ) : (
+                        <span className="text-muted-foreground" title="Direction: +1 higher=bull, -1 higher=bear">{metaDef.direction > 0 ? "↑" : "↓"}</span>
+                      )}
                       {checked && (
                         <Input
                           type="number" step="0.1" min="0" max="5"
