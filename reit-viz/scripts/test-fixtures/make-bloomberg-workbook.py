@@ -11,5 +11,7 @@ for t, base in (("ZZA", 40.0), ("ZZB", 15.0)):
     for i in range(40):
         d = datetime.date(2026,1,1)+datetime.timedelta(i)
         p = base*(1+0.002*i)
-        for c,v in enumerate((d,p,p*0.99,p*1.01,p*0.98,base*0.05), start=2): ws.cell(15+i,c,v)
+        vals = (d,p,p*0.99,p*1.01,p*0.98,base*0.05)
+        if t == "ZZB" and i >= 5: vals = (d,None,None,None,None,None)  # closes stop: looks delisted
+        for c,v in enumerate(vals, start=2): ws.cell(15+i,c,v)
 wb.save(sys.argv[1]); print("saved")

@@ -59,6 +59,39 @@ const PRICE_STATS = new Set(["52wk High", "52wk Low", "% off 52wk High", "% off 
 const CARRY_MIN_DENSITY = 15;
 /** A multiple whose last value is older than this (bars before the last close) is not extended. */
 const MAX_METRIC_LAG = 10;
+// A name Yahoo no longer knows ("No data found, symbol may be delisted") whose
+// workbook closes also stopped this many trading days ago is delisted or merged
+// away: it is added to the mode's "workbook" exclusions so no page shows it.
+// Anything less certain (closes stopped but Yahoo still answers, a failed sheet
+// refresh, a bad price ratio) stays a Series Health flag with an Exclude button.
+const AUTO_EXCLUDE_LAG = 20;
+
+function autoExclude(dir: string, skipped: Record<string, string>, n: number, wbDates: string[], prev: Record<string, string>): Record<string, string> {
+  const out = { ...prev };
+  const file = path.join(dir, "excluded-tickers.json");
+  let map: Record<string, string[]> = {};
+  try { map = readJson(file); if (!map || typeof map !== "object" || Array.isArray(map)) map = {}; } catch { map = {}; }
+  const list = new Set((map.workbook ?? []).map((t) => String(t).toUpperCase()));
+  const added: string[] = [];
+  for (const [t, why] of Object.entries(skipped)) {
+    if (!/delisted|no data found/i.test(why) || list.has(t.toUpperCase())) continue;
+    let lastIdx = -1;
+    try {
+      const raw: Record<string, RleArray> = readJson(path.join(tickersDir(dir), `${t}.json`));
+      if (Array.isArray(raw.close)) { const close = rleDecode(raw.close, n); lastIdx = n - 1; while (lastIdx >= 0 && close[lastIdx] == null) lastIdx--; }
+    } catch { continue; }
+    if (lastIdx < 0 || n - 1 - lastIdx < AUTO_EXCLUDE_LAG) continue;
+    list.add(t.toUpperCase());
+    added.push(t);
+    out[t] = `${why} · workbook closes end ${wbDates[lastIdx]} · hidden ${new Date().toISOString().slice(0, 10)}`;
+  }
+  if (added.length) {
+    map.workbook = [...list];
+    writeAtomic(file, JSON.stringify(map, null, 2));
+    console.log(`[price-extension] auto-excluded ${added.join(", ")} (delisted on Yahoo, closes stopped ≥ ${AUTO_EXCLUDE_LAG} days ago)`);
+  }
+  return out;
+}
 const ANCHOR_DAYS = 20;
 const MAX_K_SPREAD = 0.015;
 const CONCURRENCY = 6;
@@ -74,6 +107,8 @@ export interface ExtensionState {
   appliedAt?: string;
   extended?: number;
   skipped?: Record<string, string>;
+  /** Names this mode hid automatically (ticker → why), see autoExclude(). */
+  autoExcluded?: Record<string, string>;
   /** Fingerprint of the Yahoo bars this extension was built from. */
   yahooSig?: string;
   lastRun?: { at: string; ok: boolean; message: string };
@@ -255,12 +290,14 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
       plans.push({ ticker: t, file: fp, raw, k: a.k, lastIdx, bars });
     }
 
+    const autoExcluded = autoExclude(dir, skipped, n, wbDates, readExtensionState(dir).autoExcluded ?? {});
+
     // New axis days: those at least a quarter of the extended names traded
     // (drops a lone foreign holiday bar / stray row).
     const minCount = Math.max(1, Math.ceil(plans.length * 0.25));
     const ext = [...dateCount.entries()].filter(([, c]) => c >= minCount).map(([d]) => d).sort();
     if (!ext.length || !plans.length) {
-      writeState(dir, { state: "clean", workbookLen: n, workbookLastDate: wbLast, skipped, lastRun: { at: new Date().toISOString(), ok: true, message: `nothing to extend past ${wbLast}` } });
+      writeState(dir, { state: "clean", workbookLen: n, workbookLastDate: wbLast, skipped, autoExcluded, lastRun: { at: new Date().toISOString(), ok: true, message: `nothing to extend past ${wbLast}` } });
       return `nothing to extend past ${wbLast}`;
     }
 
@@ -345,7 +382,7 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
     writeState(dir, {
       yahooSig: yahooSignature(yahoo, wbLast),
       state: "extended", workbookLen: n, workbookLastDate: wbLast, totalLen: total.length, extendedThrough: ext[ext.length - 1],
-      appliedAt: new Date().toISOString(), extended: plans.length, skipped, lastRun: { at: new Date().toISOString(), ok: true, message: msg },
+      appliedAt: new Date().toISOString(), extended: plans.length, skipped, autoExcluded, lastRun: { at: new Date().toISOString(), ok: true, message: msg },
     });
     console.log(`[price-extension] ${msg}`);
     return msg;

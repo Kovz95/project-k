@@ -271,6 +271,21 @@ try {
     check("…and leaves the active mode's files alone", before.bloomberg === after.bloomberg);
     check("…its state landed in the inactive mode's folder", fs.existsSync(path.join(modeDir("factset"), "price-extension.json")));
   }
+  // auto-exclusion: ZZB's closes stop 20+ days before the axis end; if Yahoo also
+  // reports it as unknown ("No data found"), the run hides it in this mode only.
+  {
+    const r = await post("/api/price-extension/run", { force: true, mode: "bloomberg" });
+    const why = r.json?.state?.skipped?.ZZB ?? "";
+    const excl = (await getJ("/api/excluded-tickers/workbook")).tickers;
+    if (/no data found|delisted/i.test(why)) {
+      check("delisted + stale name auto-excluded in its mode", excl.includes("ZZB") && !!r.json?.state?.autoExcluded?.ZZB, JSON.stringify(r.json?.state?.autoExcluded));
+      await switchTo("factset");
+      check("…not in the other mode's exclusions", !(await getJ("/api/excluded-tickers/workbook")).tickers.includes("ZZB"));
+      await switchTo("bloomberg");
+    } else {
+      check(`auto-exclusion not triggered without a Yahoo 'no data' answer (Yahoo said: ${why.slice(0, 50)})`, !excl.includes("ZZB"));
+    }
+  }
   await sleep(1500);
   const pw = await getJ("/api/prewarm-status");
   check("prewarm re-armed after the switch", pw.pending === true || pw.running === true || !!pw.lastRun, JSON.stringify(pw).slice(0, 100));

@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, HeartPulse, Loader2, RefreshCw } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
-import { useExcludedTickers } from "@/lib/excludedTickers";
+import { useExcludedTickers, excludeTicker } from "@/lib/excludedTickers";
 
 interface SeriesAudit {
   generatedAt: string;
@@ -38,6 +38,9 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sources, setSources] = useState<SourceHealth | null>(null);
+  // Names the nightly price extension hid on its own (delisted on Yahoo + closes
+  // stopped), ticker → why (server/priceExtension.ts autoExclude).
+  const [autoExcluded, setAutoExcluded] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -51,6 +54,10 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
         const sh = await (await apiRequest("GET", "/api/source-health")).json();
         if (!sh?.error) setSources(sh as SourceHealth);
       } catch { /* older server — outside-source section just stays hidden */ }
+      try {
+        const pe = await (await apiRequest("GET", "/api/price-extension")).json();
+        setAutoExcluded(pe?.autoExcluded && typeof pe.autoExcluded === "object" ? pe.autoExcluded : {});
+      } catch { /* none */ }
     } catch (e: any) {
       setError(e?.message ?? "Series audit failed");
     } finally {
@@ -139,8 +146,21 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                   <div className="text-muted-foreground">None — every ticker is current.</div>
                 ) : (
                   audit.staleTickers.map((t) => (
-                    <div key={t.ticker} className={`font-mono text-[11px] ${isExcluded(t.ticker) ? "text-muted-foreground" : ""}`} data-testid={`series-health-ticker-${t.ticker}`}>
-                      {t.ticker} <span className="text-muted-foreground">ends {t.lastDate}{isExcluded(t.ticker) ? " · excluded" : ""}</span>
+                    <div key={t.ticker} className={`font-mono text-[11px] flex items-center gap-2 ${isExcluded(t.ticker) ? "text-muted-foreground" : ""}`} data-testid={`series-health-ticker-${t.ticker}`}>
+                      <span>
+                        {t.ticker} <span className="text-muted-foreground">ends {t.lastDate}{isExcluded(t.ticker) ? (autoExcluded[t.ticker] ? " · hidden automatically" : " · excluded") : ""}</span>
+                        {autoExcluded[t.ticker] && <span className="text-muted-foreground/70" title={autoExcluded[t.ticker]}> ({autoExcluded[t.ticker].split(" · ")[0]})</span>}
+                      </span>
+                      {!isExcluded(t.ticker) && (
+                        <button
+                          className="px-1.5 rounded border border-border text-[10px] font-sans text-muted-foreground hover:text-foreground hover:bg-accent"
+                          onClick={() => excludeTicker("workbook", t.ticker)}
+                          title={`Hide ${t.ticker} from every page in this data mode (restorable on the Universe page)`}
+                          data-testid={`series-health-exclude-${t.ticker}`}
+                        >
+                          Exclude
+                        </button>
+                      )}
                     </div>
                   ))
                 )}
