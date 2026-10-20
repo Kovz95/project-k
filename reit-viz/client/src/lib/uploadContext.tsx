@@ -22,7 +22,11 @@ export interface UploadJob {
   workbookName: string;
   status: "uploading" | "parsing" | "writing" | "complete" | "error";
   progress: { current: number; total: number; ticker: string } | null;
-  result: { tickers: number; dates: number; events: number; workbookName: string; ratioReport?: RatioReport; compareOnly?: boolean } | null;
+  result: {
+    tickers: number; dates: number; events: number; workbookName: string; ratioReport?: RatioReport; compareOnly?: boolean;
+    /** fundamentals sheets found in the same workbook and merged into the shared store */
+    fundamentals?: FundamentalsIngested | FundamentalsIngested[] | null;
+  } | null;
   error: string | null;
   /** Batch upload fields */
   batchTotal?: number | null;
@@ -63,6 +67,8 @@ async function readJsonSafe(resp: Response): Promise<any> {
   try { return await resp.json(); } catch { return null; }
 }
 
+export interface FundamentalsIngested { tickers: string[]; metrics: number; warnings: string[] }
+
 export interface MergePreviewResult {
   newTickers: string[];
   conflicts: string[];
@@ -71,6 +77,8 @@ export interface MergePreviewResult {
   tempPath: string;
   workbookName: string;
   fileSize: number;
+  /** fundamentals sheets in the same workbook (merged when the preview is applied) */
+  fundamentalsFound?: FundamentalsIngested | null;
 }
 
 interface UploadContextType {
@@ -216,6 +224,14 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             // dry run wrote nothing)
             clearAllCaches();
             queryClient.invalidateQueries();
+            // Fundamentals sheets found next to the market sheets were merged too.
+            const fund = data.result?.fundamentals;
+            const fundList: FundamentalsIngested[] = Array.isArray(fund) ? fund : fund ? [fund] : [];
+            if (fundList.length) {
+              const names = Array.from(new Set(fundList.flatMap((f) => f.tickers)));
+              const series = fundList.reduce((s, f) => s + f.metrics, 0);
+              toast({ title: `Fundamentals sheets merged for ${names.join(", ")}`, description: `${series} series now in the fundamentals store (both modes).`, duration: 12000 });
+            }
             // An upload into the other data mode switched the server to it.
             followServerDataMode().then((s) => {
               if (s) toast({ title: `Now in ${DATA_MODE_LABEL[s.active]} mode`, description: `${s.modes[s.active].tickers} names — reloading…` });

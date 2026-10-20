@@ -55,9 +55,10 @@ link("scripts");
 
 const PYENV = { ...process.env, PYTHONIOENCODING: "utf-8" };
 function py(script, ...a) { execFileSync("python3", [path.join(REPO, "scripts", "test-fixtures", script), ...a], { stdio: "inherit", env: PYENV }); }
-const WB_FS = path.join(FIX, "factset.xlsx"), WB_FUND = path.join(FIX, "fundamentals.xlsx"), WB_FUND2 = path.join(FIX, "fundamentals-v2.xlsx");
+const WB_FS = path.join(FIX, "factset.xlsx"), WB_FUND = path.join(FIX, "fundamentals.xlsx"), WB_FUND2 = path.join(FIX, "fundamentals-v2.xlsx"), WB_MIXED = path.join(FIX, "mixed.xlsx");
 py("make-factset-workbook.py", WB_FS, "2023-01-02", "800");
 py("make-fundamentals-workbook.py", WB_FUND);
+py("make-mixed-workbook.py", WB_FS, WB_FUND, WB_MIXED); // market sheets + fundamentals sheets in ONE file
 // v2: AAA Total revenue 1Q24 changed to 999 (merge must overwrite that one period only)
 execFileSync("python3", ["-c", `
 import openpyxl, sys
@@ -339,6 +340,36 @@ try {
   check("applying it is refused with 400", badApply.status === 400, badApply.json);
   check("nothing was stored by the refused apply", (await getJ("/api/fundamentals/status")).json.tickers === 0);
   check("apply with a bogus tempPath is refused", (await post("/api/data/fundamentals/apply", { tempPath: "C:/nope", mergeMode: "merge" })).status === 400);
+
+  // ── Fundamentals sheets inside a MARKET workbook ──────────────────────
+  // 1. Replace market upload of the mixed file → fundamentals merged automatically
+  const mj = await marketUpload(WB_MIXED, "replace", "factset");
+  check("mixed workbook: market Replace completes", mj.status === "complete", mj.error);
+  check("mixed workbook: job result reports the fundamentals merged (2 names, 56 series)", mj.result?.fundamentals?.tickers?.length === 2 && mj.result?.fundamentals?.metrics === 56, mj.result?.fundamentals);
+  const stM = (await getJ("/api/fundamentals/status")).json;
+  check("mixed workbook: store populated by the market upload", stM.tickers === 2 && stM.metrics === 56 && stM.lastUpload?.workbook === "mixed.xlsx", stM.lastUpload);
+  const aaaM = tickerFile("factset", "AAA");
+  check("mixed workbook: market data AND fundamentals in the ticker file", "close" in aaaM && "AAA · Total revenue (Q)" in aaaM && "__fiscal_period_end (Q)" in aaaM, Object.keys(aaaM).length);
+  check("mixed workbook: market tickers intact (2)", tickersMeta("factset").length === 2);
+  const yoyM = (await series("AAA", "AAA · Total revenue (Q) YoY %")).json;
+  check("mixed workbook: transforms resolve", near(at(yoyM, "2024-05-08"), 12.0), yoyM?.length);
+  // 2. merge-preview → apply path (the upload file is gone by apply time, so the preview stashes the parse)
+  await del("/api/data/fundamentals");
+  const fdM = new FormData(); fdM.append("mergeMode", "merge-preview"); fdM.append("dataMode", "factset"); fdM.append("workbook", new Blob([fs.readFileSync(WB_MIXED)]), "mixed.xlsx");
+  const { jobId: pjId } = await (await fetch(`${B}/api/data/server-parse-async`, { method: "POST", body: fdM })).json();
+  let pj = null;
+  for (let i = 0; i < 600; i++) { pj = (await getJ(`/api/data/job/${pjId}`)).json; if (pj.status === "complete" || pj.status === "error") break; await sleep(500); }
+  check("mixed workbook: merge-preview reports the fundamentals sheets found", pj?.status === "complete" && pj.mergePreview?.fundamentalsFound?.tickers?.length === 2, pj?.mergePreview?.fundamentalsFound ?? pj?.error);
+  check("mixed workbook: merge-preview wrote no fundamentals yet", (await getJ("/api/fundamentals/status")).json.tickers === 0);
+  const apM = await post("/api/data/server-merge-apply", { tempPath: pj.mergePreview.tempPath, mergeMode: "merge", resolutions: "{}", workbookName: "mixed.xlsx", fileSize: 1, dataMode: "factset" });
+  check("mixed workbook: merge-apply merges the stashed fundamentals", apM.json?.ok === true && apM.json?.fundamentals?.tickers?.length === 2, apM.json?.fundamentals ?? apM.json);
+  check("mixed workbook: store populated after merge-apply", (await getJ("/api/fundamentals/status")).json.tickers === 2);
+  check("mixed workbook: stash removed with the temp dir", !fs.existsSync(pj.mergePreview.tempPath));
+  // 3. a plain market workbook reports no fundamentals and leaves the store alone
+  const pjPlain = await marketUpload(WB_FS, "replace", "factset");
+  check("plain market workbook: no fundamentals reported", pjPlain.status === "complete" && pjPlain.result?.fundamentals == null, pjPlain.result?.fundamentals);
+  check("plain market workbook: store untouched, still projected", (await getJ("/api/fundamentals/status")).json.tickers === 2 && "AAA · Total revenue (Q)" in tickerFile("factset", "AAA"));
+  await del("/api/data/fundamentals");
 
   // restart persistence (+ the per-mode → shared migration on boot)
   const pv6 = await preview(WB_FUND, "factset");

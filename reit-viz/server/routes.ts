@@ -27,7 +27,7 @@ import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } f
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { parseTransformName } from "@shared/fundamentalTransforms";
-import { registerFundamentalsRoutes } from "./fundamentals/routes";
+import { registerFundamentalsRoutes, ingestFundamentalsFromWorkbook, parseFundamentalsSheets, applyFundamentalsDirIfAny } from "./fundamentals/routes";
 import { projectFundamentals } from "./fundamentals/project";
 import { readCatalog, catalogFile as fundamentalsCatalogFile, type Catalog as FundamentalsCatalog } from "./fundamentals/store";
 import { SI_DELTA_REPORTS, siDeltaAt } from "@shared/siDelta";
@@ -3673,7 +3673,12 @@ export async function registerRoutes(server: Server, app: Express) {
     id: string;
     status: "uploading" | "parsing" | "writing" | "complete" | "error";
     progress: { current: number; total: number; ticker: string } | null;
-    result: { tickers: number; dates: number; events: number; workbookName: string; failedSheets?: { ticker: string; sheet?: string; error?: string }[]; ratioReport?: RatioReport; compareOnly?: boolean } | null;
+    result: {
+      tickers: number; dates: number; events: number; workbookName: string;
+      failedSheets?: { ticker: string; sheet?: string; error?: string }[]; ratioReport?: RatioReport; compareOnly?: boolean;
+      /** fundamentals sheets found in the same workbook and merged (server/fundamentals/routes.ts) */
+      fundamentals?: { tickers: string[]; metrics: number; warnings: string[] }[] | { tickers: string[]; metrics: number; warnings: string[] } | null;
+    } | null;
     /** For merge-preview jobs: preview data with conflicts */
     mergePreview?: {
       newTickers: string[];
@@ -3681,6 +3686,8 @@ export async function registerRoutes(server: Server, app: Express) {
       totalNew: number;
       totalExisting: number;
       tempPath: string;
+      /** fundamentals sheets in the same workbook, parsed and stashed for apply */
+      fundamentalsFound?: { tickers: string[]; metrics: number; warnings: string[] } | null;
     } | null;
     error: string | null;
     createdAt: number;
@@ -4029,6 +4036,16 @@ export async function registerRoutes(server: Server, app: Express) {
             console.error(`[batch-job ${jobId}] Error parsing ${file.originalname}:`, fileErr);
             (job as any).batchResults.push({ workbookName: file.originalname, tickers: 0, status: `error: ${fileErr.message}` });
           } finally {
+            // Fundamentals sheets riding in this workbook (after the market write; own lock)
+            try {
+              const last = (job as any).batchResults[(job as any).batchResults.length - 1];
+              if (last?.workbookName === file.originalname && last.status === "ok") {
+                const f = await ingestFundamentalsFromWorkbook(file.path, file.originalname, file.size);
+                if (f) { last.fundamentals = f; ((job as any).fundamentals ??= []).push(f); }
+              }
+            } catch (e: any) {
+              console.warn(`[batch-job ${jobId}] fundamentals pass failed for ${file.originalname}: ${e?.message ?? e}`);
+            }
             try { fs.unlinkSync(file.path); } catch (_) {}
           }
 
@@ -4043,6 +4060,7 @@ export async function registerRoutes(server: Server, app: Express) {
           events: totalEvents,
           workbookName: (job as any).batchWorkbooks.join(", "),
           ratioReport: (job as any).ratioReport,
+          fundamentals: (job as any).fundamentals ?? null,
         };
       } catch (e: any) {
         console.error(`[batch-job ${jobId}] Error:`, e);
@@ -4171,6 +4189,8 @@ export async function registerRoutes(server: Server, app: Express) {
           }
           try { fs.rmSync(replaceDir, { recursive: true, force: true }); } catch (_) {}
 
+          // Fundamentals sheets riding in the same workbook (server/fundamentals/routes.ts)
+          const fundamentals = await ingestFundamentalsFromWorkbook(uploadedPath, workbookName, fileSize);
           job.status = "complete";
           job.result = {
             failedSheets: result.failedSheets ?? [],
@@ -4179,6 +4199,7 @@ export async function registerRoutes(server: Server, app: Express) {
             dates: result.dates.length,
             events: Object.keys(result.events).length,
             workbookName,
+            fundamentals,
           };
         } else if (mergeOrReplace === "merge-preview") {
           // Merge preview mode — parse to temp, return preview data with conflicts
@@ -4190,6 +4211,10 @@ export async function registerRoutes(server: Server, app: Express) {
           const result = await runPythonParser(scriptPath, uploadedPath, tempDir, ratioSource, uploadMode);
 
           job.status = "writing";
+
+          // Fundamentals sheets riding in the same workbook: parsed now (the
+          // upload file is gone by apply time) and merged by server-merge-apply.
+          const fundamentalsFound = await parseFundamentalsSheets(uploadedPath, path.join(tempDir, "fundamentals-parsed"));
 
           // Determine conflicts with existing tickers
           let existingTickers: any[] = [];
@@ -4205,6 +4230,7 @@ export async function registerRoutes(server: Server, app: Express) {
             totalNew: newTickers.length,
             totalExisting: existingTickers.length,
             tempPath: tempDir,
+            fundamentalsFound: fundamentalsFound ? { tickers: fundamentalsFound.tickers, metrics: fundamentalsFound.metrics, warnings: fundamentalsFound.warnings } : null,
           };
 
           job.status = "complete";
@@ -4305,7 +4331,6 @@ export async function registerRoutes(server: Server, app: Express) {
 
           await projectFundamentals(dataDir, sharedDataDir());
           datesCache = null;
-          job.status = "complete";
           job.result = {
             failedSheets: result.failedSheets ?? [],
             ratioReport: result.ratioReport,
@@ -4317,6 +4342,11 @@ export async function registerRoutes(server: Server, app: Express) {
           } finally {
             releaseWrite();
           }
+          // Fundamentals sheets riding in the same workbook — after the market
+          // write released its lock (the ingest takes its own).
+          const fundamentals = await ingestFundamentalsFromWorkbook(uploadedPath, workbookName, fileSize);
+          if (fundamentals) job.result = { ...job.result, fundamentals };
+          job.status = "complete";
         }
       } catch (e: any) {
         console.error(`[async-job ${jobId}] Error:`, e);
@@ -4813,12 +4843,15 @@ export async function registerRoutes(server: Server, app: Express) {
       }
       fs.writeFileSync(path.join(dataDir, "sources.json"), JSON.stringify(existingSources, null, 2));
 
-      // Cleanup temp directory
-      try { fs.rmSync(tempPath, { recursive: true, force: true }); } catch (_) {}
-
       await projectFundamentals(dataDir, sharedDataDir());
       datesCache = null;
       releaseWrite();
+
+      // Fundamentals sheets the merge-preview found in the same workbook (own lock).
+      const fundamentals = await applyFundamentalsDirIfAny(path.join(tempPath, "fundamentals-parsed"), workbookName || "unknown", fileSize || 0);
+
+      // Cleanup temp directory
+      try { fs.rmSync(tempPath, { recursive: true, force: true }); } catch (_) {}
 
       const kept = Object.values(resolutionsMap).filter(v => v === "keep").length;
       res.json({
@@ -4830,6 +4863,7 @@ export async function registerRoutes(server: Server, app: Express) {
         overwritten,
         kept,
         workbookName,
+        fundamentals,
       });
     } catch (e: any) {
       console.error("[server-merge-apply] Error:", e);

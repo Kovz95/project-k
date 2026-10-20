@@ -35,6 +35,8 @@ interface PreviewResult {
   totalExisting: number;
   newEventTickers: number;
   tempDir: string;
+  /** fundamentals sheets found in the same workbook (merged on apply) */
+  fundamentalsFound?: { tickers: string[]; metrics: number; warnings: string[] } | null;
 }
 
 interface SourceInfo {
@@ -364,6 +366,7 @@ export default function DataManager() {
           totalExisting: mergePreviewResult.totalExisting,
           newEventTickers: 0,
           tempDir: "__server_parsed__",
+          fundamentalsFound: mergePreviewResult.fundamentalsFound ?? null,
         });
         serverTempPathRef.current = mergePreviewResult.tempPath;
         mergeWorkbookNameRef.current = mergePreviewResult.workbookName;
@@ -1275,6 +1278,11 @@ export default function DataManager() {
                   <div className="text-xs text-muted-foreground">
                     <strong>{preview.newTickers.length}</strong> new ticker{preview.newTickers.length !== 1 ? "s" : ""} will be added.
                   </div>
+                  {preview.fundamentalsFound && (
+                    <div className="text-xs text-muted-foreground" data-testid="merge-fundamentals-found">
+                      Also found <strong>fundamentals sheets</strong> for {preview.fundamentalsFound.tickers.join(", ")} ({preview.fundamentalsFound.metrics} series) — merged into the shared fundamentals store on apply.
+                    </div>
+                  )}
                   {preview.newTickers.length > 0 && (
                     <div className="flex flex-wrap gap-1">
                       {preview.newTickers.map(t => (

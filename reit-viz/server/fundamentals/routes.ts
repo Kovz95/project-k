@@ -49,7 +49,79 @@ export async function projectAllModes(): Promise<Record<DataMode, ProjectionStat
   return out;
 }
 
+// ── Fundamentals sheets inside a MARKET-DATA workbook ──
+// A Bloomberg / FactSet upload may carry company fundamentals sheets next to
+// the market sheets. The market parsers ignore them (not _mktdata / BQL), and
+// the fundamentals parser skips the market sheets by name and shape, so the
+// same file can be run through both. These helpers let the market upload
+// routes parse and merge those sheets once the market data is written.
+let invalidateCaches: () => void = () => {};
+
+export interface FundamentalsFound {
+  tickers: string[];
+  metrics: number;
+  warnings: string[];
+  parsedDir: string;
+}
+export interface FundamentalsIngested {
+  tickers: string[];
+  metrics: number;
+  warnings: string[];
+  projectionByMode: Record<DataMode, ProjectionStats>;
+}
+
+/** Parse any fundamentals sheets of `filePath` into `outDir`; null (and no dir) when there are none. */
+export async function parseFundamentalsSheets(filePath: string, outDir: string): Promise<FundamentalsFound | null> {
+  fs.mkdirSync(outDir, { recursive: true });
+  try {
+    const r = await runFundamentalsParser(filePath, outDir, getActiveMode(), path.join(modeDataDir(), "events.json"));
+    if (!r.tickers.length) { fs.rmSync(outDir, { recursive: true, force: true }); return null; }
+    console.log(`[fundamentals] market workbook also holds fundamentals for ${r.tickers.map((t) => t.ticker).join(", ")}`);
+    return { tickers: r.tickers.map((t) => t.ticker), metrics: Object.keys(r.catalog?.metrics ?? {}).length, warnings: r.warnings ?? [], parsedDir: outDir };
+  } catch (e: any) {
+    console.warn(`[fundamentals] fundamentals pass over the market workbook failed: ${e?.message ?? e}`);
+    try { fs.rmSync(outDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    return null;
+  }
+}
+
+/** Merge a parsed directory into the shared store and project both modes
+ *  (takes its own write lock — call it after the market write released its). */
+export async function applyFundamentalsDir(parsedDir: string, workbook: string, fileSize: number, warnings: string[] = []): Promise<FundamentalsIngested> {
+  try {
+    return await withDataWrite("fundamentals from market upload", async () => {
+      const applied = applyParsedFundamentals(sharedDataDir(), parsedDir, { mergeMode: "merge", workbook, fileSize });
+      const projectionByMode = await projectAllModes();
+      invalidateCaches();
+      return { tickers: applied.tickers, metrics: applied.metrics, warnings, projectionByMode };
+    });
+  } finally {
+    try { fs.rmSync(parsedDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+/** applyFundamentalsDir when `parsedDir` exists (a merge-preview stashed it), else null. */
+export async function applyFundamentalsDirIfAny(parsedDir: string, workbook: string, fileSize: number): Promise<FundamentalsIngested | null> {
+  if (!fs.existsSync(path.join(parsedDir, "fundamentals"))) return null;
+  return applyFundamentalsDir(parsedDir, workbook, fileSize);
+}
+
+/** Parse + merge the fundamentals sheets of a market workbook; null when it has none. */
+export async function ingestFundamentalsFromWorkbook(filePath: string, workbook: string, fileSize: number): Promise<FundamentalsIngested | null> {
+  if (!fs.existsSync(filePath)) return null;
+  const outDir = path.join(UPLOADS_DIR, `fund-from-market-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const found = await parseFundamentalsSheets(filePath, outDir);
+  if (!found) return null;
+  try {
+    return await applyFundamentalsDir(found.parsedDir, workbook, fileSize, found.warnings);
+  } catch (e: any) {
+    console.warn(`[fundamentals] could not apply the fundamentals sheets of ${workbook}: ${e?.message ?? e}`);
+    return null;
+  }
+}
+
 export function registerFundamentalsRoutes(app: Express, deps: FundamentalsRouteDeps): void {
+  invalidateCaches = deps.invalidate;
   // First boot after the store became shared: move per-mode stores over.
   try {
     const moved = migrateModeFundamentalsToShared(sharedDataDir(), DATA_MODES.map((m) => modeDataDir(m)));

@@ -845,10 +845,32 @@ Management → Fundamentals workbook (preview first, check the FYE column and
 the tree, then Apply). The upload mode does not matter: the series project
 onto both Bloomberg and FactSet for every name that has market data there.
 
+## Fundamentals sheets inside a market workbook (added 2026-10-20, user request)
+
+A Bloomberg / FactSet upload may carry company fundamentals sheets next to
+the market sheets; one upload now does both. The market parsers ignore the
+company sheets (not `_mktdata` / BQL) and `parse_fundamentals.py` skips the
+market sheets by name (`_mktdata`, `_bbg`, Tickerlist, Field map, Periods,
+BQL Query) and by shape (a BQL sheet has no period header; a daily date row
+is rejected as a header), so the same file goes through both parsers.
+`server/fundamentals/routes.ts` exports `parseFundamentalsSheets`,
+`applyFundamentalsDir(IfAny)` and `ingestFundamentalsFromWorkbook`; the
+market upload routes call them AFTER the market write released its lock
+(the ingest takes its own): async Replace and Merge/Update, the batch job
+(per file), and the merge-preview → `server-merge-apply` pair (the preview
+parses into `<tempDir>/fundamentals-parsed` because the upload file is gone
+by apply time; apply merges it and reports `fundamentals` in its response).
+Job results carry `fundamentals` (`{tickers, metrics, warnings}`), the
+preview carries `fundamentalsFound`; the client toasts "Fundamentals sheets
+merged for …" and the merge-preview panel says what it found. A workbook
+with no company sheets reports `null` and leaves the store alone. Fixture:
+`scripts/test-fixtures/make-mixed-workbook.py`; suite section "Fundamentals
+sheets inside a MARKET workbook" (101/101).
+
 ## Non-goals
 
 - No change to the market-data parsers (`parse-workbook.py`,
-  `parse_bloomberg.py`) or their upload flow.
+  `parse_bloomberg.py`) themselves.
 - No `Fund: ` / `xl:` namespaces, no client-side XLSX parsing, no per-user
   uploads outside the mode folders.
 - No new Universal-screener / Event-Lab signal families in this plan.
