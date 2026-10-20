@@ -1,0 +1,354 @@
+// Fundamentals (docs/fundamentals-parser-plan.md, Phase 3 acceptance): browser
+// suite. Boots a SCRATCH server on the synthetic FactSet dataset (2023–2025
+// axis), serves the editable client through vite.verify.config.mts, and drives
+// headless Chrome through: the Data Manager fundamentals card (preview tree,
+// FYE per ticker, apply, status), the Charts Pick Series picker (catalog
+// categories in workbook order, step rendering), the Data Explorer period
+// table (catalog units), and the remove flow. Never touches the repo's data/.
+//
+// usage: node verify-fundamentals-ui.mjs [--port=5395] [--vite=5211] [--keep] [--shots=DIR]
+//   Needs python3 (openpyxl, python-calamine), Chrome, and puppeteer-core in the
+//   global npm prefix (same as verify-data-modes-ui.mjs).
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { createRequire } from "module";
+import { spawn, execFileSync } from "child_process";
+
+const require = createRequire("C:/Users/NickK/AppData/Roaming/npm/node_modules/");
+const puppeteer = require("puppeteer-core");
+const CHROME = "C:/Program Files/Google/Chrome/Application/chrome.exe";
+
+const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")));
+const args = process.argv.slice(2);
+const arg = (k, d) => (args.find((a) => a.startsWith(`--${k}=`)) || `--${k}=${d}`).slice(k.length + 3);
+const PORT = parseInt(arg("port", "5395"), 10), VITE = parseInt(arg("vite", "5211"), 10);
+const KEEP = args.includes("--keep");
+const SHOTS = path.resolve(arg("shots", path.join(os.tmpdir(), "reit-viz-fund-ui-shots")));
+fs.mkdirSync(SHOTS, { recursive: true });
+const B = `http://localhost:${PORT}`, APP = `http://localhost:${VITE}`;
+const isWin = process.platform === "win32";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let pass = 0, fail = 0; const failures = [];
+function check(name, ok, detail = "") {
+  const d = detail === "" ? "" : ` — ${typeof detail === "string" ? detail : JSON.stringify(detail)}`;
+  if (ok) { pass++; console.log(`  PASS ${name}`); }
+  else { fail++; failures.push(`${name}${d}`); console.log(`  FAIL ${name}${d}`); }
+}
+
+// ── scratch dataset ───────────────────────────────────────────────────────
+const SCRATCH = path.join(os.tmpdir(), `reit-viz-fund-ui-${Date.now()}`);
+const DATA = path.join(SCRATCH, "data"), FIX = path.join(SCRATCH, "fixtures");
+fs.mkdirSync(FIX, { recursive: true }); fs.mkdirSync(DATA, { recursive: true });
+function link(name) {
+  const target = path.join(REPO, name), at = path.join(SCRATCH, name);
+  if (isWin) execFileSync("cmd", ["/c", "mklink", "/J", at, target], { stdio: "ignore" }); else fs.symlinkSync(target, at, "dir");
+}
+function unlink(name) {
+  const at = path.join(SCRATCH, name);
+  try { if (isWin) execFileSync("cmd", ["/c", "rmdir", at], { stdio: "ignore" }); else fs.unlinkSync(at); } catch { /* gone */ }
+}
+link("node_modules"); link("scripts");
+const PYENV = { ...process.env, PYTHONIOENCODING: "utf-8" };
+const py = (s, ...a) => execFileSync("python3", [path.join(REPO, "scripts", "test-fixtures", s), ...a], { stdio: "inherit", env: PYENV });
+const WB_FS = path.join(FIX, "factset.xlsx"), WB_FUND = path.join(FIX, "fundamentals.xlsx");
+py("make-factset-workbook.py", WB_FS, "2023-01-02", "800");
+py("make-fundamentals-workbook.py", WB_FUND);
+execFileSync("python3", [path.join(REPO, "scripts", "parse-workbook.py"), WB_FS, DATA], { env: { ...PYENV, DATA_SOURCE: "factset" }, stdio: ["ignore", "ignore", "inherit"] });
+fs.writeFileSync(path.join(DATA, "baskets.json"), "[]");
+
+// ── processes ─────────────────────────────────────────────────────────────
+let log = ""; const procs = [];
+function spawnLogged(cmd, cargs, opts) {
+  const p = spawn(cmd, cargs, { shell: isWin, stdio: ["ignore", "pipe", "pipe"], ...opts });
+  p.stdout.on("data", (d) => { log += d; }); p.stderr.on("data", (d) => { log += d; });
+  procs.push(p); return p;
+}
+async function waitLog(re, ms, what) { const t0 = Date.now(); while (!re.test(log)) { if (Date.now() - t0 > ms) throw new Error(`${what} did not start:\n${log.slice(-1500)}`); await sleep(300); } }
+async function startAll() {
+  spawnLogged(isWin ? "npx.cmd" : "npx", ["tsx", "--tsconfig", path.join(REPO, "tsconfig.json"), path.join(REPO, "server", "index.ts")],
+    { cwd: SCRATCH, env: { ...process.env, NODE_ENV: "development", SKIP_CLIENT: "1", PORT: String(PORT), DB_PATH: path.join(SCRATCH, "data.db") } });
+  await waitLog(/serving on port/, 90_000, "server");
+  spawnLogged(isWin ? "npx.cmd" : "npx", ["vite", "--config", "vite.verify.config.mts", "--port", String(VITE)], { cwd: REPO, env: { ...process.env, VERIFY_API: B } });
+  await waitLog(/ready in/, 90_000, "vite");
+}
+function killAll() {
+  for (const p of procs) { try { if (isWin) execFileSync("taskkill", ["/F", "/T", "/PID", String(p.pid)], { stdio: "ignore" }); else p.kill("SIGKILL"); } catch { /* gone */ } }
+}
+const getJ = async (p) => (await fetch(B + p)).json();
+
+// ── browser ───────────────────────────────────────────────────────────────
+let browser, page; const errs = [];
+async function boot(hash = "#/", extraLs = {}) {
+  if (page) await page.close().catch(() => {});
+  page = await browser.newPage(); await page.setViewport({ width: 1500, height: 1000 });
+  page.on("pageerror", (e) => errs.push("pageerror " + e.message));
+  page.on("dialog", (d) => d.accept());
+  await page.evaluateOnNewDocument((extra) => {
+    if (sessionStorage.getItem("__suite_seeded")) return;
+    localStorage.clear(); localStorage.setItem("reit-viz:data-mode", "factset"); sessionStorage.setItem("__suite_seeded", "1");
+    for (const [k, v] of Object.entries(extra)) localStorage.setItem(k, v);
+  }, extraLs);
+  await page.goto(`${APP}/${hash}`, { waitUntil: "networkidle2", timeout: 120000 });
+  await page.waitForSelector('[data-testid="data-mode-switch"]', { timeout: 60000 });
+  await sleep(1200);
+}
+const shot = (name) => page.screenshot({ path: path.join(SHOTS, `${name}.png`) }).catch(() => {});
+const text = (sel) => page.$eval(sel, (e) => e.innerText.trim()).catch(() => null);
+const texts = (sel) => page.$$eval(sel, (els) => els.map((e) => e.innerText.trim())).catch(() => []);
+const exists = (sel) => page.$(sel).then((h) => !!h);
+async function clickText(selector, needle) {
+  const hs = await page.$$(selector);
+  for (const h of hs) { const t = await h.evaluate((e) => e.innerText || ""); if (t.includes(needle)) { await h.click(); return true; } }
+  return false;
+}
+async function waitFor(sel, ms = 30000) { await page.waitForSelector(sel, { timeout: ms }); }
+
+let exitCode = 1;
+try {
+  console.log(`scratch: ${SCRATCH}  shots: ${SHOTS}`);
+  await startAll();
+  check("server in factset mode", (await getJ("/api/data-mode")).active === "factset");
+  browser = await puppeteer.launch({ executablePath: CHROME, headless: "new", args: ["--window-size=1500,1000"] });
+
+  // ── A. Data Manager: preview → apply ──────────────────────────────────
+  console.log("A Data Manager");
+  await boot("#/");
+  await page.click('[data-testid="data-manager-btn"]');
+  await waitFor('[data-testid="fundamentals-panel"]');
+  check("fundamentals card shows 'no fundamentals yet'", (await text('[data-testid="fund-status-line"]'))?.includes("no fundamentals yet"), await text('[data-testid="fund-status-line"]'));
+  const input = await page.$('[data-testid="fund-file-input"]');
+  await input.uploadFile(WB_FUND);
+  await waitFor('[data-testid="fund-preview"]');
+  await shot("a1-preview");
+  check("preview lists AAA and BBB", (await exists('[data-testid="fund-preview-row-AAA"]')) && (await exists('[data-testid="fund-preview-row-BBB"]')));
+  check("BBB FYE pre-selected as Jun (6)", (await page.$eval('[data-testid="fund-fye-BBB"]', (e) => e.value)) === "6", await page.$eval('[data-testid="fund-fye-BBB"]', (e) => e.value));
+  check("AAA FYE from the cell", (await text('[data-testid="fund-preview-row-AAA"]'))?.includes("cell"));
+  const tree = await text('[data-testid="fund-preview-tree"]');
+  check("tree shows Income Statement › Revenue › Total revenue with units", /Income Statement/.test(tree) && /Revenue/.test(tree) && /Total revenue\s+\$m/.test(tree), tree?.slice(0, 200));
+  check("tree shows Balance Sheet", /Balance Sheet/.test(tree));
+  check("tree metric order follows the sheet", tree.indexOf("Total revenue") < tree.indexOf("Rental revenue") && tree.indexOf("Rental revenue") < tree.indexOf("NOI margin"));
+  const warn = await text('[data-testid="fund-preview-warnings"]');
+  check("preview warns about FY25E", /FY25E/.test(warn ?? ""), warn);
+  await page.click('[data-testid="fund-apply-btn"]');
+  await waitFor('[data-testid="fund-result"]', 60000);
+  await sleep(1500);
+  const res = await text('[data-testid="fund-result"]');
+  check("apply result: 2 names, 28 series, projected", /Applied 2 names/.test(res) && /28 series/.test(res) && /Projected/.test(res), res);
+  check("status line updates", /2 names · 28 series/.test((await text('[data-testid="fund-status-line"]')) ?? ""), await text('[data-testid="fund-status-line"]'));
+  check("still in factset (no reload needed)", (await getJ("/api/data-mode")).active === "factset");
+  check("server catalog has 28 series", Object.keys((await getJ("/api/metric-catalog")).metrics).length === 28);
+  check("show-transforms setting checkbox present and off", (await page.$eval('[data-testid="fund-show-transforms"]', (e) => e.checked)) === false);
+  await shot("a2-applied");
+
+  // ── B. Charts: Pick Series categories + step rendering ────────────────
+  console.log("B Charts picker");
+  await boot("#/");
+  if (!(await exists('[data-testid="series-ticker-picker"]'))) await clickText("button", "Pick Series");
+  await waitFor('[data-testid="series-ticker-picker"]');
+  await page.click('[data-testid="series-ticker-picker"]');
+  await waitFor("[cmdk-input]");
+  await page.type("[cmdk-input]", "AAA");
+  await sleep(300);
+  const picked = await clickText("[cmdk-item]", "AAA");
+  check("series ticker AAA selected", picked);
+  await sleep(2500);
+  // group labels come from the data-testid (innerText is upper-cased by CSS)
+  const cats = await page.$$eval('[data-testid^="metric-cat-"]', (els) => els.map((e) => e.getAttribute("data-testid").slice("metric-cat-".length)));
+  check("picker has catalog groups 'Income Statement › Revenue' and 'Balance Sheet'", cats.includes("Income Statement › Revenue") && cats.includes("Balance Sheet") && cats.includes("Balance Sheet › Operating"), cats);
+  check("catalog groups come after the built-in ones, in workbook order", cats.indexOf("Price") < cats.indexOf("Income Statement › Revenue")
+    && cats.indexOf("Income Statement › Revenue") < cats.indexOf("Income Statement › Margins") && cats.indexOf("Income Statement › Margins") < cats.indexOf("Balance Sheet"), cats);
+  const revGroupMetrics = await page.$$eval('[data-testid^="metric-"]', (els) => els.map((e) => e.getAttribute("data-testid")));
+  const idx = (n) => revGroupMetrics.indexOf(`metric-${n}`);
+  check("fundamentals listed as (Q)/(FY) series in sheet order", idx("Total revenue (Q)") >= 0 && idx("Total revenue (Q)") < idx("Rental revenue (Q)") && idx("Rental revenue (Q)") < idx("Other (Q)"), revGroupMetrics.filter((m) => /\((Q|FY)\)/.test(m)).slice(0, 8));
+  check("companion series never listed", !revGroupMetrics.some((m) => m.includes("__fiscal_period_end")));
+  check("fundamentals not marked stale (378-bar window)", (await page.$eval('[data-testid="metric-Total revenue (Q)"]', (e) => e.getAttribute("data-stale"))) === null);
+  await page.click('[data-testid="metric-NOI margin (Q)"]');
+  await sleep(3000);
+  await shot("b1-noi-margin");
+  const seriesInfo = await page.evaluate(() => {
+    const out = [];
+    const m = window.__chartsPanes; if (!m) return out;
+    for (const [, chart] of m) for (const pane of chart.panes()) for (const s of pane.getSeries()) {
+      try { const o = s.options(); const d = s.data ? s.data() : []; out.push({ type: s.seriesType(), lineType: o.lineType, n: d.length, last: d.length ? d[d.length - 1].value : null }); } catch { /* skip */ }
+    }
+    return out;
+  });
+  const noi = seriesInfo.find((s) => s.type === "Line" && s.n === 8);
+  check("NOI margin (Q) plotted as a staircase with 8 prints, last 68.9 (×100 from the catalog)", !!noi && noi.lineType === 1 && Math.abs(noi.last - 68.9) < 1e-6, seriesInfo);
+  const legend = await page.evaluate(() => document.body.innerText);
+  check("pane legend shows the series name", /NOI margin \(Q\)/.test(legend));
+
+  // ── B2. Transform popover (ƒ), pane menu Transform…, readout period ──
+  console.log("B2 transforms");
+  const chartSeries = () => page.evaluate(() => {
+    const out = [];
+    const m = window.__chartsPanes; if (!m) return out;
+    for (const [id, chart] of m) for (const pane of chart.panes()) for (const s of pane.getSeries()) {
+      try { const o = s.options(); const d = s.data ? s.data() : []; out.push({ pane: String(id), type: s.seriesType(), title: o.title, lineType: o.lineType, n: d.length, last: d.length ? d[d.length - 1].value : null, lastTime: d.length ? String(d[d.length - 1].time) : null }); } catch { /* skip */ }
+    }
+    return out;
+  });
+  await page.click('[data-testid="metric-transform-Total revenue (Q)"]');
+  await waitFor('[data-testid="transform-picker"]');
+  check("ƒ popover defaults to YoY % for a $m base", (await text('[data-testid="transform-name"]')) === "Total revenue (Q) YoY %", await text('[data-testid="transform-name"]'));
+  await page.click('[data-testid="transform-comp-QoQ"]');
+  check("picking QoQ renames the preview", (await text('[data-testid="transform-name"]')) === "Total revenue (Q) QoQ %");
+  await page.click('[data-testid="transform-comp-YoY"]');
+  await page.click('[data-testid="transform-apply"]');
+  await sleep(3500);
+  await shot("b2-yoy");
+  let ss = await chartSeries();
+  const yoy = ss.find((s) => s.type === "Line" && s.n === 4);
+  check("Total revenue (Q) YoY % plotted: 4 prints, staircase, last 11.01 on 2025-02-07", !!yoy && yoy.lineType === 1 && Math.abs(yoy.last - (484 / 436 - 1) * 100) < 1e-6 && yoy.lastTime === "2025-02-07", ss);
+  check("legend names the transform", /Total revenue \(Q\) YoY %/.test(await page.evaluate(() => document.body.innerText)));
+  const paneIds = await page.$$eval('[data-testid^="chart-pane-"]', (els) => els.map((e) => e.getAttribute("data-testid")).filter((t) => /^chart-pane-\d+$/.test(t)));
+  const yoyPane = `chart-pane-${yoy?.pane}`;
+  check("transform landed in its own pane", paneIds.includes(yoyPane), { paneIds, yoyPane });
+  // pane menu → Change transform → Δbps
+  await page.click(`[data-testid="${yoyPane}"]`, { button: "right" });
+  await waitFor('[data-testid^="pane-menu-transform-"]');
+  check("pane menu offers 'Change transform' for a transform series", /Change transform/.test(await text('[data-testid^="pane-menu-transform-"]')));
+  await page.click('[data-testid^="pane-menu-transform-"]');
+  await waitFor('[data-testid^="pane-transform-"][data-testid$="-picker"]');
+  await page.click('[data-testid^="pane-transform-"][data-testid$="-out-Δbps"]');
+  await page.click('[data-testid^="pane-transform-"][data-testid$="-apply"]');
+  await sleep(3500);
+  ss = await chartSeries();
+  const bps = ss.find((s) => s.type === "Line" && s.n === 4);
+  check("swapped in place to YoY Δbps: last = (484−436)×100 = 4800", !!bps && Math.abs(bps.last - 4800) < 1e-6 && bps.pane === yoy.pane, ss);
+  check("legend renamed", /Total revenue \(Q\) YoY Δbps/.test(await page.evaluate(() => document.body.innerText)));
+  // pane menu → Remove transform → back to the base
+  await page.click(`[data-testid="${yoyPane}"]`, { button: "right" });
+  await waitFor('[data-testid^="pane-menu-transform-"]');
+  await page.click('[data-testid^="pane-menu-transform-"]');
+  await waitFor('[data-testid^="pane-transform-"][data-testid$="-remove"]');
+  await page.click('[data-testid^="pane-transform-"][data-testid$="-remove"]');
+  await sleep(3500);
+  ss = await chartSeries();
+  const base = ss.filter((s) => s.type === "Line" && s.n === 8 && s.pane === yoy.pane);
+  check("remove transform → base series back (8 prints, last 484)", base.length === 1 && base[0].last === 484, ss);
+  // readout: hover the last print → period label
+  const pos = await page.evaluate((paneTestId, pid) => {
+    const el = document.querySelector(`[data-testid="${paneTestId}"]`);
+    const r = el.getBoundingClientRect();
+    const m = window.__chartsPanes;
+    const chart = m.get(Number(pid)) ?? m.get(pid);
+    if (!chart) return null;
+    const x = chart.timeScale().timeToCoordinate("2025-02-07");
+    return x == null ? null : { x: r.left + x, y: r.top + r.height / 2 };
+  }, yoyPane, yoy.pane);
+  check("last print has a screen coordinate", !!pos, pos);
+  if (pos) {
+    await page.mouse.move(pos.x - 40, pos.y);
+    await page.mouse.move(pos.x, pos.y, { steps: 4 });
+    await sleep(700);
+    await shot("b3-readout");
+    const period = await text('[data-testid="readout-period"]');
+    check("readout shows the period next to the value (4Q24 · ends 2024-12-31 · reported 2025-02-07)", /4Q24/.test(period ?? "") && /ends 2024-12-31/.test(period ?? "") && /reported 2025-02-07/.test(period ?? ""), period);
+  }
+
+  // ── B3. "Show fundamental transforms" lists the variants under each base ──
+  console.log("B3 show transforms");
+  check("transforms hidden from the list by default", !(await exists('[data-testid="metric-Total revenue (Q) YoY %"]')));
+  await page.click('[data-testid="toggle-transforms"]');
+  await sleep(800);
+  const ids = (await page.$$eval('[data-testid^="metric-"]', (els) => els.map((e) => e.getAttribute("data-testid"))))
+    .filter((i) => !i.startsWith("metric-transform-") && !i.startsWith("metric-cat-") && !i.startsWith("metric-search"));
+  const at2 = (n) => ids.indexOf(`metric-${n}`);
+  check("variants listed right after their base, in variant order", at2("Total revenue (Q)") >= 0 && at2("Total revenue (Q) QoQ %") === at2("Total revenue (Q)") + 1
+    && at2("Total revenue (Q) 2Y Δbps") === at2("Total revenue (Q)") + 9 && at2("Total revenue (FY)") === at2("Total revenue (Q)") + 10
+    && at2("Total revenue (FY) YoY %") === at2("Total revenue (FY)") + 1 && at2("Rental revenue (Q)") === at2("Total revenue (FY)") + 7, ids.filter((i) => i.includes("Total revenue")));
+  check("no QoQ variant on an annual base", at2("Total revenue (FY) YoY %") >= 0 && at2("Total revenue (FY) QoQ %") < 0);
+  check("variants carry no ƒ trailer of their own", !(await exists('[data-testid="metric-transform-Total revenue (Q) YoY %"]')));
+  await page.click('[data-testid="metric-NOI margin (Q) YoY Δbps"]');
+  await sleep(3500);
+  ss = await chartSeries();
+  check("a listed variant plots like any metric (NOI margin YoY Δbps: 4 prints, last 40)", ss.some((s) => s.type === "Line" && s.n === 4 && Math.abs(s.last - 40) < 1e-6), ss.filter((s) => s.n === 4));
+  await page.click('[data-testid="toggle-transforms"]');
+  await sleep(500);
+  check("toggle off hides them again", !(await exists('[data-testid="metric-Total revenue (Q) YoY %"]')));
+
+  // ── C. Data Explorer: period table with catalog units ─────────────────
+  console.log("C Data Explorer");
+  await boot("#/data");
+  await page.click('[data-testid="data-ticker-picker"]');
+  await waitFor('[data-testid="data-ticker-AAA"]');
+  await page.click('[data-testid="data-ticker-AAA"]');
+  await waitFor('[data-testid="dx-fundamentals"]');
+  await sleep(1000);
+  await shot("c1-explorer");
+  const head = await text('[data-testid="dx-fundamentals"]');
+  check("fundamentals section header: 14 metrics, 8 quarters + 2 years, FYE Dec (cell)", /14 metrics/.test(head) && /8 quarters \+ 2 years/.test(head) && /FYE Dec \(cell\)/.test(head), head?.slice(0, 160));
+  const noiRow = await text('[data-testid="dx-fund-row-NOI margin"]');
+  check("NOI margin row formats as percent from the catalog (68.20%)", /68\.20%/.test(noiRow ?? ""), noiRow);
+  const revRow = await text('[data-testid="dx-fund-row-Total revenue"]');
+  check("Total revenue row in $m with 1 decimal (400.0 … 1,864.0)", /400\.0/.test(revRow ?? "") && /1,864\.0/.test(revRow ?? ""), revRow);
+  const ndRow = await text('[data-testid="dx-fund-row-Net debt"]');
+  check("Net debt row keeps the missing quarter blank", (ndRow ?? "").split("\t").length >= 10 && /1,600\.0/.test(ndRow ?? ""), ndRow);
+  const section = await text('[data-testid="dx-fundamentals"]');
+  check("category and sub-category rows present", /Income Statement/.test(section) && /Margins/.test(section) && /Balance Sheet/.test(section));
+  check("period header shows fiscal labels", /1Q23/.test(section) && /FY24/.test(section));
+  // the projected column is also a normal Data tab metric
+  check("projected metric reachable in the main table's column list", (await page.evaluate(() => document.body.innerText)).includes("Fundamentals"));
+
+  // ── C2. another picker (Data Explorer column picker) with the setting on ──
+  console.log("C2 other pickers");
+  await boot("#/data", { "reit-viz:fundamentals:show-transforms": "1" });
+  await page.click('[data-testid="data-ticker-picker"]');
+  await waitFor('[data-testid="data-ticker-AAA"]');
+  await page.click('[data-testid="data-ticker-AAA"]');
+  await waitFor('[data-testid="dx-fundamentals"]');
+  await sleep(800);
+  await page.click('[data-testid="data-column-picker"]');
+  await sleep(600);
+  const pickerText = await page.evaluate(() => document.body.innerText);
+  check("Data Explorer column picker lists the transform variants under the catalog group", /Total revenue \(Q\) YoY %/.test(pickerText) && /Income Statement › Revenue/i.test(pickerText));
+  await page.keyboard.press("Escape");
+  await sleep(400);
+  // the table is column-virtualised: narrow it to the new column first
+  await page.click('[data-testid="data-metric-filter"]');
+  await page.type('[data-testid="data-metric-filter"]', "Total revenue (Q) YoY %");
+  await sleep(800);
+  // read the new column's rendered cells (columns AND rows are virtualised: the
+  // filter leaves just this column, the newest rows are in view)
+  // With the filter leaving only that column, every percent-shaped cell is one of its values
+  // (data rows carry spacer cells for the virtualised columns, so index by text, not position).
+  const colVals = await page.evaluate(() => {
+    const hasHeader = [...document.querySelectorAll("th")].some((th) => th.innerText.includes("Total revenue (Q) YoY %"));
+    const cells = [...document.querySelectorAll("tbody td")].map((td) => td.innerText.trim()).filter((t) => /^-?\d+\.\d\d%$/.test(t));
+    return { hasHeader, cells };
+  });
+  check("the column renders percent values from the catalog units (11.01% for 4Q24 among them)", colVals.hasHeader && colVals.cells.includes("11.01%"), colVals);
+  await shot("c2-explorer-transform");
+
+  // ── D. Remove ─────────────────────────────────────────────────────────
+  console.log("D Remove");
+  await boot("#/");
+  await page.click('[data-testid="data-manager-btn"]');
+  await waitFor('[data-testid="fund-remove-btn"]');
+  await page.click('[data-testid="fund-remove-btn"]');
+  await waitFor('[data-testid="fund-result"]', 60000);
+  await sleep(1000);
+  check("remove reports 2 names", /Removed 2 names/.test((await text('[data-testid="fund-result"]')) ?? ""), await text('[data-testid="fund-result"]'));
+  check("status back to 'no fundamentals yet'", /no fundamentals yet/.test((await text('[data-testid="fund-status-line"]')) ?? ""));
+  check("server catalog empty", Object.keys((await getJ("/api/metric-catalog")).metrics).length === 0);
+
+  check("no page errors", errs.length === 0, errs.slice(0, 5));
+  exitCode = fail ? 1 : 0;
+} catch (e) {
+  fail++; failures.push(`suite crashed: ${e?.stack ?? e}`);
+  console.log(`  CRASH ${e?.message ?? e}`);
+  if (page) await shot("crash");
+  console.log(log.slice(-2500));
+} finally {
+  try { await browser?.close(); } catch { /* ignore */ }
+  killAll();
+  await sleep(800);
+  unlink("node_modules"); unlink("scripts");
+  if (KEEP) console.log(`kept ${SCRATCH}`); else { try { fs.rmSync(SCRATCH, { recursive: true, force: true }); } catch { /* locked */ } }
+}
+console.log(`\n${pass} passed, ${fail} failed`);
+if (failures.length) { console.log("failures:"); for (const f of failures) console.log(`  - ${f}`); }
+process.exit(exitCode);

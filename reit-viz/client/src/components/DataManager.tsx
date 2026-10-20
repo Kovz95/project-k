@@ -17,6 +17,7 @@ import SeriesHealthPanel from "@/components/SeriesHealthPanel";
 import TickerRenamesPanel from "@/components/TickerRenamesPanel";
 import { RatioSourcePanel } from "@/components/RatioSourcePanel";
 import { DataModeUploadPicker } from "@/components/DataModeUploadPicker";
+import FundamentalsPanel from "@/components/FundamentalsPanel";
 import { DataModeSwitch } from "@/components/DataModeSwitch";
 import { followServerDataMode, DATA_MODE_LABEL } from "@/lib/dataMode";
 
@@ -1162,6 +1163,11 @@ export default function DataManager() {
         </div>
 
         {uploadDataMode !== "factset" && <RatioSourcePanel />}
+
+        {/* Fundamentals workbook (categories / units / report dates) — separate from the market-data upload */}
+        <FundamentalsPanel onApplied={() => setUploadResult((r: any) => ({ ...(r ?? {}), fundamentalsAt: Date.now() }))} />
+
+        {/* Market-data upload mode */}
 
         {/* ═══ UPDATE MODE (merge by date) ═══ */}
         {uploadMode === "update" && (

@@ -11,6 +11,9 @@ import { metricMultiplier, formatMetricValue } from "@/lib/dataService";
 import { categorizeMetric, groupMetricsByCategory } from "@/lib/metricCategories";
 import { isFreshAt } from "@shared/derivedMetrics";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
+import FundamentalsTable from "@/components/FundamentalsTable";
+import { fundamentalInfo, useShowTransforms } from "@/lib/metricCatalog";
+import { transformVariants } from "@shared/fundamentalTransforms";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -567,10 +570,17 @@ export default function DataExplorer() {
     );
   }, [scopedTickers, tickerSearch]);
 
-  const allMetrics = useMemo(
-    () => Object.keys(rawData).sort((a, b) => a.localeCompare(b)),
-    [rawData]
-  );
+  // Stored keys, plus — with "Show transforms" on — the QoQ / YoY / 2Y variants
+  // of each parsed fundamental (resolved lazily on the record, so they are
+  // not enumerable keys themselves).
+  const showTransforms = useShowTransforms();
+  const allMetrics = useMemo(() => {
+    const keys = Object.keys(rawData);
+    if (showTransforms) {
+      for (const k of [...keys]) if (fundamentalInfo(k)?.kind === "fundamental") keys.push(...transformVariants(k));
+    }
+    return keys.sort((a, b) => a.localeCompare(b));
+  }, [rawData, showTransforms]);
 
   // Metric categories present for this ticker, using the SAME rule-based
   // categorizer as the Charts tab so groups read identically across the app.
@@ -1742,6 +1752,9 @@ export default function DataExplorer() {
           </>
         )}
       </div>
+
+      {/* Parsed fundamentals of this ticker, as the workbook had them (period table) */}
+      <FundamentalsTable ticker={activeTicker} />
 
       {/* Table */}
       {loading ? (

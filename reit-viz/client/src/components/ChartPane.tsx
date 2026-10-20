@@ -14,6 +14,8 @@ import {
 import type { IChartApi, ISeriesApi, Time, SeriesMarker } from "lightweight-charts";
 import type { PlottedSeries, ChartConfig } from "@/pages/Dashboard";
 import { getDates, canonicalMetric, formatMetricDisplay, metricDecimals } from "@/lib/dataService";
+import { fundamentalInfo } from "@/lib/metricCatalog";
+import TransformPicker from "@/components/TransformPicker";
 import { seriesUnitMetric, formatSeriesValue } from "@/components/DataTable";
 import { computeMaByType, type MaType } from "@/lib/maEngine";
 import {
@@ -576,6 +578,8 @@ interface ChartPaneProps {
   onClearColorBy?: () => void;
   /** Right-click pane menu (Charts): duplicate a series into a new pane. */
   onDuplicateSeries?: (seriesId: string) => void;
+  /** Right-click pane menu: swap a series' metric in place (fundamental transforms). */
+  onChangeSeriesMetric?: (seriesId: string, newMetric: string) => void;
   /** Right-click pane menu: remove this whole pane. */
   onRemovePane?: (paneId: number) => void;
   /** Right-click pane menu: reorder this pane up/down (undefined at the ends). */
@@ -1924,6 +1928,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   colorByRange = null,
   onClearColorBy,
   onDuplicateSeries,
+  onChangeSeriesMetric,
   onRemovePane,
   onMovePaneUp,
   onMovePaneDown,
@@ -2057,6 +2062,34 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     }
     return m;
   }, [paneSeries, dataTransform, activeTicker]);
+
+  // Parsed fundamentals: readout title → (print date → "2Q25 · ends … · reported …")
+  // from the ticker's period-end companion + period table (lib/fundamentalPeriods).
+  const [periodTextByLabel, setPeriodTextByLabel] = useState<Map<string, Map<string, string>>>(() => new Map());
+  const fundamentalSeriesKey = paneSeries
+    .filter((s) => !!fundamentalInfo(s.metric) && !s.ticker.includes("/") && !s.ticker.includes("BASKET:"))
+    .map((s) => `${s.label}|${s.ticker}|${s.metric}`).join("\n");
+  useEffect(() => {
+    if (!fundamentalSeriesKey) { setPeriodTextByLabel((m) => (m.size ? new Map() : m)); return; }
+    let cancelled = false;
+    (async () => {
+      const { fundamentalPeriodTexts } = await import("@/lib/fundamentalPeriods");
+      const next = new Map<string, Map<string, string>>();
+      for (const row of fundamentalSeriesKey.split("\n")) {
+        const [label, ticker, metric] = row.split("|");
+        const info = fundamentalInfo(metric);
+        if (!info) continue;
+        try {
+          const texts = await fundamentalPeriodTexts(ticker);
+          next.set(label, texts[info.entry.cadence]);
+        } catch { /* no table */ }
+      }
+      if (!cancelled) setPeriodTextByLabel(next);
+    })();
+    return () => { cancelled = true; };
+  }, [fundamentalSeriesKey]);
+  // Pane menu: which series' transform picker is open.
+  const [transformMenuFor, setTransformMenuFor] = useState<string | null>(null);
   // Visible series with ZERO points (e.g. a saved layout's metric that isn't
   // in the loaded data). Loads/swaps blank data while fetching, so the pane
   // note only appears once a series has stayed empty for a grace period.
@@ -3849,7 +3882,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         // Print dots only when the series is actually sparse — the same metric
         // forward-filled onto the hourly axis becomes dense and would dot
         // every bar (150 ≈ 30+ years of quarterly prints).
-        const isStep = ps.seriesType === "step" || ps.metric.includes("@Issue vs Cons%");
+        const isStep = ps.seriesType === "step" || ps.metric.includes("@Issue vs Cons%") || !!fundamentalInfo(ps.metric);
         const stepDots = isStep && (ps.data?.length ?? 0) <= 150;
         const ls = chart.addSeries(LineSeries, {
           color: ps.color,
@@ -3892,7 +3925,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         // chart-type change actually toggles the dots (otherwise the markers
         // keep whatever state they had when the series was first created).
         const existing = seriesMapRef.current.get(ps.id)!;
-        const isStepUpd = ps.seriesType === "step" || ps.metric.includes("@Issue vs Cons%");
+        const isStepUpd = ps.seriesType === "step" || ps.metric.includes("@Issue vs Cons%") || !!fundamentalInfo(ps.metric);
         const stepDotsUpd = isStepUpd && (ps.data?.length ?? 0) <= 150;
         try {
           existing.applyOptions({
@@ -5734,12 +5767,16 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           data-testid={`chart-pane-${paneId}-readout`}
         >
           <span className="text-muted-foreground/70">{hoverReadout.time}</span>
-          {hoverReadout.items.map((it, i) => (
-            <span key={i} className="whitespace-nowrap">
-              <span style={{ color: it.color }}>{it.label}</span>{" "}
-              <span className="text-foreground font-semibold">{formatSeriesValue(it.value, readoutMetricByTitle.get(it.label) ?? null)}</span>
-            </span>
-          ))}
+          {hoverReadout.items.map((it, i) => {
+            const period = periodTextByLabel.get(it.label)?.get(hoverReadout.time);
+            return (
+              <span key={i} className="whitespace-nowrap">
+                <span style={{ color: it.color }}>{it.label}</span>{" "}
+                <span className="text-foreground font-semibold">{formatSeriesValue(it.value, readoutMetricByTitle.get(it.label) ?? null)}</span>
+                {period && <span className="text-muted-foreground/80" data-testid="readout-period"> · {period}</span>}
+              </span>
+            );
+          })}
         </div>
       )}
       {/* Color-by gradient legend — separate row to avoid overlapping right-side buttons */}
@@ -5825,6 +5862,31 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
                   <Copy className="w-3 h-3" />
                   Duplicate{paneSeries.length > 1 ? ` "${s.label}"` : ""} to new pane
                 </button>
+              ))}
+              {/* Parsed fundamentals: derive / change / drop a QoQ-YoY-2Y transform in place */}
+              {onChangeSeriesMetric && paneSeries.filter((s) => !!fundamentalInfo(s.metric)).map((s) => (
+                <div key={`t-${s.id}`} className="border-t border-border/60">
+                  <button
+                    type="button"
+                    className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-accent w-full text-left whitespace-nowrap"
+                    onClick={() => setTransformMenuFor((cur) => (cur === s.id ? null : s.id))}
+                    data-testid={`pane-menu-transform-${paneId}-${s.id}`}
+                  >
+                    <span className="w-3 text-center font-serif italic">ƒ</span>
+                    {fundamentalInfo(s.metric)?.kind === "transform" ? "Change transform" : "Transform"}{paneSeries.length > 1 ? ` "${s.label}"` : ""}…
+                  </button>
+                  {transformMenuFor === s.id && (
+                    <div className="border-t border-border/40 bg-popover" onClick={(e) => e.stopPropagation()}>
+                      <TransformPicker
+                        metric={s.metric}
+                        applyLabel="Apply"
+                        testPrefix={`pane-transform-${paneId}`}
+                        onApply={(name) => { onChangeSeriesMetric(s.id, name); setTransformMenuFor(null); setDrawingMenu(null); }}
+                        onRemove={(base) => { onChangeSeriesMetric(s.id, base); setTransformMenuFor(null); setDrawingMenu(null); }}
+                      />
+                    </div>
+                  )}
+                </div>
               ))}
               <button
                 type="button"

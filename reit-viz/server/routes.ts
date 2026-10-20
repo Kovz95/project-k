@@ -26,6 +26,10 @@ import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
 import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } from "./basketIndex";
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
+import { parseTransformName } from "@shared/fundamentalTransforms";
+import { registerFundamentalsRoutes } from "./fundamentals/routes";
+import { projectFundamentals } from "./fundamentals/project";
+import { readCatalog, catalogFile as fundamentalsCatalogFile, type Catalog as FundamentalsCatalog } from "./fundamentals/store";
 import { SI_DELTA_REPORTS, siDeltaAt } from "@shared/siDelta";
 import { periodStartDate } from "@shared/periodStart";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, onDataWritten } from "./dataWriteLock";
@@ -276,7 +280,31 @@ async function swapInParsedDataset(parsedDir: string, dataDir: string): Promise<
 // While an upload / ingest / wipe is writing, these wait for it to finish
 // (see dataWriteLock.ts); everything else — workspaces, prefs, presets, job
 // progress polling — keeps answering.
-const DATA_READ_ROUTE = /^\/api\/(ticker|tickers|dates|events|batch-[a-z-]+|performance|metric|ohlcv|pairs|pairs-screen|peer-relative|correlation|scatter|scatter-backtest|rv-verdict-batch|cohort-backtest|formula|basket|liquidity|workbook)(\/|$)/;
+const DATA_READ_ROUTE = /^\/api\/(ticker|tickers|dates|events|batch-[a-z-]+|performance|metric|ohlcv|pairs|pairs-screen|peer-relative|correlation|scatter|scatter-backtest|rv-verdict-batch|cohort-backtest|formula|basket|liquidity|workbook|metric-catalog|fundamentals)(\/|$)/;
+
+// ── Fundamentals metric catalog (server/fundamentals/store.ts) ──
+// Units of parsed fundamentals come from the catalog, not from the metric
+// name: a "<row> (Q)" whose unit is pct is stored as a fraction (×100 on
+// display); its transforms are already in display units. Cached per catalog
+// file mtime so the batch endpoints don't re-read it per ticker.
+let catalogCache: { file: string; mtime: number; catalog: FundamentalsCatalog } | null = null;
+function activeCatalog(): FundamentalsCatalog {
+  const file = fundamentalsCatalogFile(modeDataDir());
+  let mtime = -1;
+  try { mtime = fs.statSync(file).mtimeMs; } catch { /* no catalog */ }
+  if (!catalogCache || catalogCache.file !== file || catalogCache.mtime !== mtime) {
+    catalogCache = { file, mtime, catalog: readCatalog(modeDataDir()) };
+  }
+  return catalogCache.catalog;
+}
+const isPercentFundamental = (base: string): boolean => activeCatalog().metrics[base]?.unit === "pct";
+/** Display multiplier for a catalog metric or transform, or null when `metric` is neither. */
+function fundamentalDisplayMult(metric: string): number | null {
+  if (parseTransformName(metric)) return 1; // "%" in percent, Δpts / Δbps in display units
+  const e = activeCatalog().metrics[metric];
+  if (!e) return null;
+  return e.unit === "pct" ? 100 : 1;
+}
 
 export async function registerRoutes(server: Server, app: Express) {
   // Remember the full-universe scan requests the app makes and replay them in
@@ -736,6 +764,8 @@ export async function registerRoutes(server: Server, app: Express) {
   // endpoints trust this scaling verbatim (no re-multiply), so a metric missing
   // here renders 100x too small, and an over-covered one 100x too large.
   function metricDisplayMult(metric: string): number {
+    const fund = fundamentalDisplayMult(metric);
+    if (fund !== null) return fund;
     if (metric.includes("Chg%") || metric.includes("Interest%") || metric.startsWith("SI Δ")) return 1;
     return /growth\b/i.test(metric)
       || /\byield\b/i.test(metric)
@@ -1156,7 +1186,7 @@ export async function registerRoutes(server: Server, app: Express) {
     const pairs = derivedPairs(metric, (s) => {
       if (!rawData[s]) return undefined;
       return [...decodeMetricToMap(rawData[s]).entries()].sort((a, b) => a[0] - b[0]);
-    });
+    }, { isPercentUnit: isPercentFundamental });
     if (!pairs) return undefined;
     const enc: (number | string)[] = [];
     let next = 0;
@@ -3667,6 +3697,13 @@ export async function registerRoutes(server: Server, app: Express) {
     return isDataMode(v) ? v : getActiveMode();
   }
 
+  // Parsed fundamentals: preview / apply / wipe / catalog / status (server/fundamentals/routes.ts)
+  registerFundamentalsRoutes(app, {
+    uploadSingle: safeUploadSingle,
+    uploadBusy: () => [...parseJobs.values()].some((j) => j.status === "uploading" || j.status === "parsing" || j.status === "writing"),
+    invalidate: () => { datesCache = null; scanCache.clear(); catalogCache = null; },
+  });
+
   // Clean up old jobs (keep last 10 minutes)
   function cleanOldJobs() {
     const cutoff = Date.now() - 10 * 60 * 1000;
@@ -3860,6 +3897,7 @@ export async function registerRoutes(server: Server, app: Express) {
               try {
                 await swapInParsedDataset(replaceDir, dataDir);
                 fs.writeFileSync(path.join(dataDir, "sources.json"), JSON.stringify(sources, null, 2));
+                await projectFundamentals(dataDir);
                 datesCache = null;
               } finally {
                 releaseWrite();
@@ -3981,6 +4019,7 @@ export async function registerRoutes(server: Server, app: Express) {
               totalDates = mergedDates.length;
               totalEvents = Object.keys(existingEvents).length;
               (job as any).batchResults.push({ workbookName: file.originalname, tickers: result.tickers.length, status: "ok" });
+              await projectFundamentals(dataDir);
               datesCache = null;
               } finally {
                 releaseWrite();
@@ -4125,6 +4164,7 @@ export async function registerRoutes(server: Server, app: Express) {
           try {
             await swapInParsedDataset(replaceDir, dataDir);
             fs.writeFileSync(path.join(dataDir, "sources.json"), JSON.stringify(sources, null, 2));
+            await projectFundamentals(dataDir);
             datesCache = null;
           } finally {
             releaseWrite();
@@ -4263,6 +4303,7 @@ export async function registerRoutes(server: Server, app: Express) {
 
           try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (_) {}
 
+          await projectFundamentals(dataDir);
           datesCache = null;
           job.status = "complete";
           job.result = {
@@ -4377,6 +4418,7 @@ export async function registerRoutes(server: Server, app: Express) {
           try {
             await swapInParsedDataset(replaceDir, dataDir);
             fs.writeFileSync(path.join(dataDir, "sources.json"), JSON.stringify(sources, null, 2));
+            await projectFundamentals(dataDir);
             datesCache = null;
           } finally {
             releaseWrite();
@@ -4472,6 +4514,7 @@ export async function registerRoutes(server: Server, app: Express) {
           // Cleanup temp dir
           try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (_) {}
           
+          await projectFundamentals(dataDir);
           datesCache = null;
           res.json({
             ok: true,
@@ -4773,6 +4816,7 @@ export async function registerRoutes(server: Server, app: Express) {
       // Cleanup temp directory
       try { fs.rmSync(tempPath, { recursive: true, force: true }); } catch (_) {}
 
+      await projectFundamentals(dataDir);
       datesCache = null;
       releaseWrite();
 
@@ -4988,6 +5032,7 @@ export async function registerRoutes(server: Server, app: Express) {
       fs.writeFileSync(path.join(modeDataDir(), "events.json"), JSON.stringify(finalEvents));
 
       // Invalidate caches
+      await projectFundamentals(modeDataDir());
       datesCache = null;
       releaseWrite();
       try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch (_) {}
@@ -5049,6 +5094,7 @@ export async function registerRoutes(server: Server, app: Express) {
         }
       }
       fs.writeFileSync(datesFile, JSON.stringify(newDates));
+      await projectFundamentals(modeDataDir());
       datesCache = null;
       console.log(`[remove-date] Removed ${date} (idx ${idx}); rewrote ${changed} tickers; dropped ${nonNullDropped} non-null values`);
       res.json({ ok: true, removed: date, index: idx, tickers: changed, nonNullValuesDropped: nonNullDropped, dates: newDates.length });
@@ -5276,6 +5322,7 @@ export async function registerRoutes(server: Server, app: Express) {
       // Note: we don't touch dates.json — the global date array can stay as-is.
       // Removing dates that other tickers might use would be error-prone.
 
+      await projectFundamentals(modeDataDir());
       datesCache = null;
 
       console.log(`[wipe-workbook] Removed ${tickersToRemove.length} tickers from "${workbookName}"`);
@@ -5325,7 +5372,9 @@ export async function registerRoutes(server: Server, app: Express) {
         fs.unlinkSync(manifestPath);
       }
 
-      // Clear the in-memory dates cache
+      // Clear the in-memory dates cache (the fundamentals projection has nothing
+      // to land on now; the tables stay for the next upload)
+      await projectFundamentals(modeDataDir());
       datesCache = null;
 
       res.json({ success: true, message: "All ticker data has been wiped." });

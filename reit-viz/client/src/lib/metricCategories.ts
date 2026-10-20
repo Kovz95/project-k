@@ -10,6 +10,8 @@
  */
 
 import { isMetricBackedInUniverse } from "@/lib/dataService";
+import { fundamentalInfo, catalogCategoryLabel, catalogGroupOrder, getShowTransforms } from "@/lib/metricCatalog";
+import { transformVariants } from "@shared/fundamentalTransforms";
 
 // Display order of categories. Anything a rule emits that isn't here (shouldn't
 // happen) is appended after, before "Other".
@@ -103,8 +105,12 @@ const RULES: Array<[string, (m: string) => boolean]> = [
   ["Reported (LTM / FY0)", (m) => /\bltm\b|\bfy0\b|\(fy0\)/i.test(m)],
 ];
 
-/** Map a metric name to its display category (rule order = precedence). */
+/** Map a metric name to its display category (rule order = precedence).
+ *  Parsed fundamentals (and their transforms) take the workbook's own
+ *  "Category › Sub-category" from the metric catalog instead. */
 export function categorizeMetric(name: string): string {
+  const f = fundamentalInfo(name);
+  if (f) return catalogCategoryLabel(f.entry);
   for (const [cat, test] of RULES) {
     if (test(name)) return cat;
   }
@@ -112,29 +118,66 @@ export function categorizeMetric(name: string): string {
 }
 
 const _orderIndex = new Map<string, number>(CATEGORY_ORDER.map((c, i) => [c, i]));
+const OTHER_INDEX = CATEGORY_ORDER.length - 1;
+
+/** Sort key of a group label: built-ins by CATEGORY_ORDER; catalog groups
+ *  after them (workbook order), everything unknown just before "Other". */
+function groupSortKey(label: string): [number, number, number] {
+  const i = _orderIndex.get(label);
+  if (i !== undefined) return [i, 0, 0];
+  const cg = catalogGroupOrder(label);
+  if (cg) return [OTHER_INDEX - 0.5, cg[0], cg[1]];
+  return [OTHER_INDEX - 0.25, 0, 0];
+}
+
+/** Within a group: fundamentals in sheet order, each followed by its
+ *  transforms in variant order; everything else A→Z. */
+function metricSortKey(m: string): [number, number, string] {
+  const f = fundamentalInfo(m);
+  if (!f) return [Number.MAX_SAFE_INTEGER, 0, m];
+  if (f.kind === "transform") return [f.entry.order, 1 + Math.max(0, transformVariants(f.base).indexOf(m)), m];
+  return [f.entry.order, 0, m];
+}
+
+/** With "Show transforms" on, add the QoQ / YoY / 2Y × % / Δpts / Δbps
+ *  variants of every fundamental in the list (docs/fundamentals-parser-plan.md). */
+function withTransformVariants(metrics: string[]): string[] {
+  if (!getShowTransforms()) return metrics;
+  const out = [...metrics];
+  const seen = new Set(metrics);
+  for (const m of metrics) {
+    if (fundamentalInfo(m)?.kind !== "fundamental") continue;
+    for (const v of transformVariants(m)) if (!seen.has(v)) { seen.add(v); out.push(v); }
+  }
+  return out;
+}
 
 /**
  * Group a flat list of available metric names into ordered, labeled categories.
- * Empty categories are omitted; metrics within a category are sorted A→Z.
+ * Empty categories are omitted; metrics within a category are sorted A→Z
+ * (parsed fundamentals keep their workbook row order, followed by their
+ * transforms when "Show transforms" is on).
  */
 export function groupMetricsByCategory(
   metrics: string[],
 ): Array<{ category: string; metrics: string[] }> {
   const map = new Map<string, string[]>();
-  for (const m of metrics) {
+  for (const m of withTransformVariants(metrics)) {
     if (isMetricUnavailable(m)) continue;
     const c = categorizeMetric(m);
     if (!map.has(c)) map.set(c, []);
     map.get(c)!.push(m);
   }
   const cats = [...map.keys()].sort((a, b) => {
-    const ia = _orderIndex.has(a) ? _orderIndex.get(a)! : CATEGORY_ORDER.length - 1;
-    const ib = _orderIndex.has(b) ? _orderIndex.get(b)! : CATEGORY_ORDER.length - 1;
-    return ia - ib || a.localeCompare(b);
+    const ka = groupSortKey(a), kb = groupSortKey(b);
+    return ka[0] - kb[0] || ka[1] - kb[1] || ka[2] - kb[2] || a.localeCompare(b);
   });
   return cats.map((category) => ({
     category,
-    metrics: map.get(category)!.sort((a, b) => a.localeCompare(b)),
+    metrics: map.get(category)!.sort((a, b) => {
+      const ka = metricSortKey(a), kb = metricSortKey(b);
+      return ka[0] - kb[0] || ka[1] - kb[1] || ka[2].localeCompare(kb[2]);
+    }),
   }));
 }
 

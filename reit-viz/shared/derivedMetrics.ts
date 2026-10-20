@@ -5,6 +5,8 @@
  * sides resolve the same names to the same numbers.
  */
 
+import { parseTransformName, isTransformName, companionSeriesName, computeTransform } from "./fundamentalTransforms";
+
 /** Realized (historical) volatility: annualized stdev of daily log returns of
  *  `close` over a trailing window of N trading days, in PERCENT (25 = 25%). */
 export const HV_WINDOWS: Record<string, number> = {
@@ -48,7 +50,8 @@ export function isHVMetric(metric: string): boolean {
 
 /** True when `metric` is resolved by derivedPairs() rather than stored. */
 export function isDerivedSeriesMetric(metric: string): boolean {
-  return metric in HV_WINDOWS || metric in METRIC_ALIASES || metric in RATIO_METRICS || metric in YOY_METRICS;
+  return metric in HV_WINDOWS || metric in METRIC_ALIASES || metric in RATIO_METRICS || metric in YOY_METRICS
+    || isTransformName(metric);
 }
 
 // ── Freshness (docs/series-availability-plan.md) ──
@@ -58,7 +61,10 @@ export function isDerivedSeriesMetric(metric: string): boolean {
 // values are stale — pickers hide them and as-of lookups return nothing
 // instead of passing a years-old number off as today's.
 export function maxStaleLag(metric: string): number {
-  return /guidance|@Issue/i.test(metric) ? 378 : 63;
+  // Parsed fundamentals ("<row> (Q)" / "(FY)") and their transforms print
+  // once a quarter or once a year: an 18-month window keeps an annual series
+  // current between prints.
+  return /guidance|@Issue/i.test(metric) || /\((Q|FY)\)( |$)/.test(metric) ? 378 : 63;
 }
 
 /** True when a value stamped at `valueIdx` is still current at `targetIdx`. */
@@ -86,6 +92,8 @@ export function derivedSeriesSources(metric: string): string[] | null {
   const r = RATIO_METRICS[metric];
   if (r) return [r.num, r.den];
   if (metric in YOY_METRICS) return [YOY_METRICS[metric]];
+  const t = parseTransformName(metric);
+  if (t) return [t.base, companionSeriesName(t.cadence)];
   return null;
 }
 
@@ -164,9 +172,20 @@ export function computeHVPairs(closes: [number, number][], window: number): [num
 export function derivedPairs(
   metric: string,
   get: (stored: string) => [number, number][] | undefined,
+  // Fundamental transforms need to know whether the base row is a percent
+  // (fraction-stored) so Δpts comes out in percentage points. Callers with a
+  // metric catalog pass the lookup; without it Δpts is in raw stored units.
+  opts?: { isPercentUnit?: (base: string) => boolean },
 ): [number, number][] | undefined {
   const alias = METRIC_ALIASES[metric];
   if (alias) return get(alias);
+  const t = parseTransformName(metric);
+  if (t) {
+    const base = get(t.base), period = get(companionSeriesName(t.cadence));
+    if (!base?.length || !period?.length) return undefined;
+    const r = computeTransform(base, period, t.comparator, t.output, !!opts?.isPercentUnit?.(t.base));
+    return r.length ? r : undefined;
+  }
   const window = HV_WINDOWS[metric];
   if (window) {
     const closes = get("close");

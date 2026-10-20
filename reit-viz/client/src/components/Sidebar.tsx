@@ -37,6 +37,8 @@ import {
 } from "@/lib/leadLag";
 import LeadLagChart from "./LeadLagChart";
 import { groupMetricsRecord, DERIVED_METRICS } from "@/lib/metricCategories";
+import { fundamentalInfo, useShowTransforms, setShowTransforms, useMetricCatalogVersion } from "@/lib/metricCatalog";
+import TransformPicker from "@/components/TransformPicker";
 import { getSeriesColor } from "@/lib/chartColors";
 import ChartsComparePanel from "./ChartsComparePanel";
 import BasketMetricInspector, { type InspectableBasket } from "./BasketMetricInspector";
@@ -519,8 +521,13 @@ export default function Sidebar({
     return [...s];
   }, [tickers]);
 
-  // Grouped by category for the categorized picker.
-  const metricCategories = useMemo(() => groupMetricsRecord(availableMetrics), [availableMetrics]);
+  // Grouped by category for the categorized picker. Re-grouped when the
+  // metric catalog or the "Show transforms" setting changes.
+  const catalogVersion = useMetricCatalogVersion();
+  const showTransforms = useShowTransforms();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const metricCategories = useMemo(() => groupMetricsRecord(availableMetrics), [availableMetrics, catalogVersion]);
+  const hasFundamentals = useMemo(() => availableMetrics.some((m) => fundamentalInfo(m)?.kind === "fundamental"), [availableMetrics, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Per-ticker availability (docs/series-availability-plan.md): Pick Series
   // offers only metrics the selected ticker has data for. A series whose last
@@ -530,6 +537,8 @@ export default function Sidebar({
   // the universe list (their metrics aggregate across members).
   const [seriesCoverage, setSeriesCoverage] = useState<{ ticker: string; last: Map<string, number> } | null>(null);
   const [showStaleSeries, setShowStaleSeries] = useState(false);
+  // Pick Series: which fundamental's transform popover (ƒ) is open.
+  const [transformFor, setTransformFor] = useState<string | null>(null);
   const [axisDates, setAxisDates] = useState<string[]>([]);
   useEffect(() => { getDates().then(setAxisDates).catch(() => {}); }, []);
   useEffect(() => {
@@ -555,8 +564,11 @@ export default function Sidebar({
 
   const coverage = seriesCoverage?.ticker === seriesTicker ? seriesCoverage.last : null;
   const closeLastIdx = coverage?.get("close");
+  // A fundamental transform ("Revenue (Q) YoY %") is covered exactly when its
+  // base series is (coverage is computed for the stored names only).
+  const coverageKey = (m: string): string => { const f = fundamentalInfo(m); return f?.kind === "transform" ? f.base : m; };
   const isStaleSeries = useCallback((m: string): boolean => {
-    const idx = coverage?.get(m);
+    const idx = coverage?.get(coverageKey(m));
     if (idx === undefined || closeLastIdx === undefined) return false;
     return !isFreshAt(m, idx, closeLastIdx);
   }, [coverage, closeLastIdx]);
@@ -567,7 +579,7 @@ export default function Sidebar({
     let stale = 0;
     for (const [cat, ms] of Object.entries(metricCategories)) {
       const keep = ms.filter((m) => {
-        if (!coverage.has(m)) return false;
+        if (!coverage.has(coverageKey(m))) return false;
         if (!isStaleSeries(m)) return true;
         stale++;
         return showStaleSeries;
@@ -1259,6 +1271,16 @@ export default function Sidebar({
                       {showStaleSeries ? "Hide" : "Show"} {staleSeriesCount} stale series
                     </button>
                   )}
+                  {hasFundamentals && (
+                    <button
+                      className="text-[10px] text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
+                      onClick={() => setShowTransforms(!showTransforms)}
+                      title="List the QoQ / YoY / 2Y × % / Δpts / Δbps variants under every fundamental, here and in every other metric picker"
+                      data-testid="toggle-transforms"
+                    >
+                      {showTransforms ? "Hide" : "Show"} fundamental transforms
+                    </button>
+                  )}
                   <div className="space-y-1 max-h-[400px] overflow-y-auto">
                     {Object.entries(filteredMetrics).map(([cat, metrics]) => {
                       const catCollapsed = collapsedMetricCats.has(cat) && !metricSearch;
@@ -1284,10 +1306,13 @@ export default function Sidebar({
                           );
                           const stale = isStaleSeries(m);
                           const lastIdx = coverage?.get(m);
+                          // Parsed fundamentals get a ƒ trailer: QoQ / YoY / 2Y
+                          // × % / Δpts / Δbps as a new series (docs/fundamentals-parser-plan.md).
+                          const isFundamental = fundamentalInfo(m)?.kind === "fundamental";
                           return (
+                            <div key={m} className="flex items-center gap-0.5">
                             <button
-                              key={m}
-                              className={`flex items-center w-full text-left px-2 py-0.5 text-xs rounded ${
+                              className={`flex items-center flex-1 min-w-0 text-left px-2 py-0.5 text-xs rounded ${
                                 plottedCount > 0
                                   ? "bg-primary/10 text-primary"
                                   : "hover:bg-accent"
@@ -1317,6 +1342,27 @@ export default function Sidebar({
                                 </span>
                               )}
                             </button>
+                            {isFundamental && (
+                              <Popover open={transformFor === m} onOpenChange={(o) => setTransformFor(o ? m : null)}>
+                                <PopoverTrigger asChild>
+                                  <button
+                                    className={`flex-shrink-0 w-5 h-5 rounded text-[11px] font-serif italic ${transformFor === m ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground hover:bg-accent"}`}
+                                    title="Derive QoQ / YoY / 2Y change (%, Δpts, Δbps)"
+                                    disabled={loading}
+                                    data-testid={`metric-transform-${m}`}
+                                  >
+                                    ƒ
+                                  </button>
+                                </PopoverTrigger>
+                                <PopoverContent className="w-auto p-0" align="end">
+                                  <TransformPicker
+                                    metric={m}
+                                    onApply={(name) => { setTransformFor(null); addMetricForTicker(seriesTicker, name); }}
+                                  />
+                                </PopoverContent>
+                              </Popover>
+                            )}
+                            </div>
                           );
                         })}
                       </div>

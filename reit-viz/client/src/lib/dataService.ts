@@ -13,6 +13,8 @@ import { parseMultipleMetric } from "@/lib/tickerData";
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
 import { makeSlimLoader } from "@/lib/slimBatch";
 import { derivedPairs, derivedSeriesSources, isHVMetric, DERIVED_SERIES_NAMES, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
+import { parseFundamentalName, parseTransformName, transformVariants, companionSeriesName } from "@shared/fundamentalTransforms";
+import { fundamentalInfo, catalogIsPercent, loadMetricCatalog, clearMetricCatalog } from "@/lib/metricCatalog";
 import { SI_DELTA_NAMES, SI_DELTA_REPORTS, siDeltaAt, siDeltaSeries } from "@shared/siDelta";
 
 // ---- Types ----
@@ -176,21 +178,31 @@ function lazyRaw(c: CompactTicker): RawTickerData {
   // Derived picker metrics (HV nD, Volume alias — shared/derivedMetrics.ts):
   // NON-enumerable so key listings and spreads don't build them; any
   // `raw[metric]` read resolves them like a stored series.
-  for (const m of DERIVED_SERIES_NAMES) {
-    if (m in c) continue;
+  const defineDerived = (m: string) => {
     let built = false;
     let t: RawMetricData | undefined;
     Object.defineProperty(out, m, {
       enumerable: false,
       configurable: true,
       get() {
-        if (!built) { t = derivedPairs(m, (s) => (s in c ? out[s] : undefined)); built = true; }
+        if (!built) { t = derivedPairs(m, (s) => (s in c ? out[s] : undefined), { isPercentUnit: catalogIsPercent }); built = true; }
         return t;
       },
       set(this: RawTickerData, val: RawMetricData) {
         Object.defineProperty(this, m, { value: val, enumerable: true, configurable: true, writable: true });
       },
     });
+  };
+  for (const m of DERIVED_SERIES_NAMES) {
+    if (m in c) continue;
+    defineDerived(m);
+  }
+  // Parsed fundamentals ("<row> (Q)" / "(FY)", shared/fundamentalTransforms):
+  // every transform variant of each stored base resolves like a stored series
+  // ("Revenue (Q) YoY %"), computed from the base + its period-end companion.
+  for (const m of Object.keys(c)) {
+    if (m.startsWith("__") || !parseFundamentalName(m)) continue;
+    for (const v of transformVariants(m)) if (!(v in c)) defineDerived(v);
   }
   lazyViews.set(c, out);
   return out;
@@ -261,6 +273,8 @@ export function clearAllCaches() {
   tickersCache = null;
   datesCache = null;
   eventsCache = null;
+  clearMetricCatalog();
+  void import("@/lib/fundamentalPeriods").then(({ clearFundamentalPeriodCache }) => clearFundamentalPeriodCache()).catch(() => {});
   tickerDataCache.clear();
   compactCache.clear();
   slimCache.clear();
@@ -302,6 +316,8 @@ const DECIMAL_TO_PERCENT_METRICS = new Set([
 // Percentages already stored in PERCENT units (e.g. 7.2 = 7.2%): only get a "%"
 // suffix, never re-scaled.
 function isPercentStoredMetric(metric: string): boolean {
+  const f = fundamentalInfo(metric); // parsed fundamentals: the catalog decides
+  if (f) return f.isPercent && f.multiplier === 1;
   return metric.includes("Chg%") || metric.includes("Interest%") || SI_DELTA_METRICS.has(metric)
     || metric.includes("@Issue vs Cons%") // guidance-at-issuance gap, already in pp
     || isHVMetric(metric) // realized vol, computed in percent
@@ -314,6 +330,8 @@ function isPercentStoredMetric(metric: string): boolean {
 // and the bull/bear sentiment split — is handled automatically instead of any
 // new/uncovered member silently rendering as a bare decimal (0.20 vs 20%).
 function isDecimalPercentMetric(metric: string): boolean {
+  const f = fundamentalInfo(metric);
+  if (f) return f.isPercent && f.multiplier === 100;
   if (isPercentStoredMetric(metric)) return false; // already in percent units
   if (DECIMAL_TO_PERCENT_METRICS.has(metric)) return true;
   return /growth\b/i.test(metric)
@@ -336,6 +354,8 @@ function isDecimalPercentMetric(metric: string): boolean {
  * values, multiples and ratios 2.
  */
 export function metricDecimals(metric: string): number {
+  const f = fundamentalInfo(metric);
+  if (f) return f.decimals;
   if (isPercentMetric(metric)) return 2;
   if (/volume|shares|\(\$\)|ratings\b|^Enterprise Value$|\$m\)/i.test(metric)) return 0;
   if (!/per share|\/|^EPS|^FFO|^AFFO|^Dividend|^Book value|^NAV per|days to cover/i.test(metric)
@@ -365,6 +385,8 @@ export function formatMetricDisplay(scaled: number | null | undefined, metric: s
   // Values that round to zero print unsigned ("0.00%", not "-0.00%").
   const v = Math.abs(scaled) < 0.5 * 10 ** -d ? 0 : scaled;
   const s = v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+  const f = fundamentalInfo(metric);
+  if (f) return s + f.suffix; // "%", " bps", " pts" or nothing, from the catalog
   return isPercentMetric(metric) ? s + "%" : s;
 }
 
@@ -509,7 +531,13 @@ export async function getTickers(): Promise<TickerMeta[]> {
   if (tickersInFlight) return tickersInFlight;
   tickersInFlight = (async () => {
     try {
-      tickersCache = await fetchWithApiFallback<TickerMeta[]>("/api/tickers", "tickers.json");
+      // The fundamentals metric catalog rides along: anything derived from
+      // the ticker list (picker groups, units) then already sees it.
+      const [list] = await Promise.all([
+        fetchWithApiFallback<TickerMeta[]>("/api/tickers", "tickers.json"),
+        loadMetricCatalog().catch(() => null),
+      ]);
+      tickersCache = list;
       setClassTaxonomyFrom(tickersCache as any[]);
       return tickersCache;
     } finally {
@@ -796,6 +824,9 @@ function metricSeriesInputs(metric: string): string[] {
     out.add(s);
     for (const s2 of derivedSeriesSources(s) ?? []) out.add(s2);
   }
+  // A fundamental transform needs the base's period-end companion too.
+  const t = parseTransformName(metric);
+  if (t) out.add(companionSeriesName(t.cadence));
   const pm = parseMultipleMetric(metric);
   if (pm) out.add(pm.estimateMetric);
   return [...out];
@@ -1862,7 +1893,9 @@ function metricSets(): Set<string>[] | null {
 function isBackedIn(set: Set<string>, meta: TickerMeta, metric: string): boolean {
   if (set.has(canonicalMetric(metric))) return true;
   const src = derivedSources(metric, meta);
-  return !!src && src.every((s) => set.has(s));
+  // "__…" companions are written next to every projected fundamental but are
+  // kept out of tickers.json metrics[] (never a picker entry).
+  return !!src && src.every((s) => s.startsWith("__") || set.has(s));
 }
 
 /** True when this ticker stores `metric` or every series it derives from. */

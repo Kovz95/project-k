@@ -71,7 +71,7 @@ export async function computeSeriesAudit(dataDir: string): Promise<SeriesAudit> 
     if (closeIdx < 0) continue;
     if (globalLast - closeIdx > 5) staleTickers.push({ ticker: t.ticker, lastDate: dates[closeIdx] ?? "?" });
     for (const [m, enc] of Object.entries(raw)) {
-      if (!Array.isArray(enc)) continue;
+      if (!Array.isArray(enc) || m.startsWith("__")) continue; // "__…" = companion series, not a metric
       const li = lastIndex(enc);
       if (li < 0 || closeIdx - li <= maxStaleLag(m)) continue;
       (staleSeries[m] ??= []).push({ ticker: t.ticker, lastDate: dates[li] ?? "?" });

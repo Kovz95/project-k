@@ -4,15 +4,16 @@ FROM node:22-bookworm
 
 WORKDIR /app
 
-# The workbook parser (scripts/parse-workbook.py) shells out to python3 (present in
-# the base image) and needs python-calamine (.xlsx/.xlsm) and pyxlsb (.xlsb). The
-# base image has no pip, so install it and the parser wheels (prebuilt manylinux,
-# no Rust toolchain needed). --break-system-packages: bookworm marks the system
-# env externally-managed (PEP 668).
+# The workbook parsers shell out to python3 (present in the base image):
+# scripts/parse-workbook.py needs python-calamine (.xlsx/.xlsm) and pyxlsb
+# (.xlsb); scripts/parse_fundamentals.py needs openpyxl (cell indent / number
+# formats). The base image has no pip, so install it and the parser wheels
+# (prebuilt manylinux, no Rust toolchain needed). --break-system-packages:
+# bookworm marks the system env externally-managed (PEP 668).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3-pip \
  && rm -rf /var/lib/apt/lists/* \
- && pip3 install --no-cache-dir --break-system-packages python-calamine pyxlsb
+ && pip3 install --no-cache-dir --break-system-packages python-calamine pyxlsb openpyxl
 
 COPY package.json package-lock.json ./
 RUN npm ci

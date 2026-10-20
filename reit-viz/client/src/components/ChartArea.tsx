@@ -3315,6 +3315,7 @@ export default function ChartArea({
                     });
                   }}
                   onDuplicateSeries={onDuplicateSeries}
+                  onChangeSeriesMetric={onChangeSeriesMetric}
                   onRemovePane={onRemovePane}
                   onMovePaneUp={(() => {
                     const i = panes.findIndex((p) => p.id === pane.id);
