@@ -87,10 +87,12 @@ function stampFor(p: Period, cadence: Cadence, earnings: string[]): { date: stri
 const yyyymmdd = (iso: string) => parseInt(iso.slice(0, 4) + iso.slice(5, 7) + iso.slice(8, 10), 10);
 
 /**
- * Rebuild the projection for one mode folder. Caller holds the data-write
- * lock. Safe on an empty mode (no dates / tickers): nothing is written.
+ * Rebuild the projection for one mode folder from the SHARED period tables
+ * (data/fundamentals/ — one upload serves both modes). Caller holds the
+ * data-write lock. Safe on an empty mode (no dates / tickers): nothing is
+ * written.
  */
-export async function projectFundamentals(dataDir: string): Promise<ProjectionStats> {
+export async function projectFundamentals(dataDir: string, sharedDir: string = dataDir): Promise<ProjectionStats> {
   const stats: ProjectionStats = {
     tickersProjected: 0, seriesWritten: 0, points: 0,
     stampedBy: { row: 0, earnings: 0, lag: 0 }, skippedPreHistory: 0, skippedFuture: 0, waitingForMarketData: [],
@@ -101,7 +103,7 @@ export async function projectFundamentals(dataDir: string): Promise<ProjectionSt
   const metas: any[] = readJSON(tickersFile, []);
   const tickerDir = path.join(dataDir, "tickers");
   const prev = readProjectionManifest(dataDir);
-  const tables = listTables(dataDir);
+  const tables = listTables(sharedDir);
   const next: ProjectionManifest = { updatedAt: new Date().toISOString(), keys: {} };
 
   // Tickers to touch: those with a table now, plus those projected last time.
@@ -112,7 +114,7 @@ export async function projectFundamentals(dataDir: string): Promise<ProjectionSt
   for (const ticker of touch) {
     await yieldToLoop();
     const file = path.join(tickerDir, `${ticker}.json`);
-    const table = tables.includes(ticker) ? readTable(dataDir, ticker) : null;
+    const table = tables.includes(ticker) ? readTable(sharedDir, ticker) : null;
     if (!fs.existsSync(file)) {
       if (table) stats.waitingForMarketData.push(ticker);
       continue;

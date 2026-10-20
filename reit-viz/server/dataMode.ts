@@ -24,8 +24,9 @@ export const PER_MODE_ENTRIES = [
   "tickers", "tickers.json", "dates.json", "events.json", "sources.json", ".ingest-manifest.json",
   "classification-overrides.json", "classification-overrides.json.bak", "excluded-tickers.json",
   "price-extension.json", "audit", "yield-corr",
-  // parsed fundamentals (server/fundamentals/): period tables, catalog, upload log, projection manifest
-  "fundamentals", "metric-catalog.json", "fundamentals-sources.json", "fundamentals-projection.json",
+  // parsed fundamentals (server/fundamentals/): the tables / catalog / upload log are SHARED
+  // (data/fundamentals/ …); only the projection manifest is per mode.
+  "fundamentals-projection.json",
 ];
 
 export const isDataMode = (v: unknown): v is DataMode => (DATA_MODES as readonly string[]).includes(v as string);

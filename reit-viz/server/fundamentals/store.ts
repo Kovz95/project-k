@@ -1,14 +1,16 @@
 /**
- * Parsed fundamentals — on-disk store per data mode (docs/fundamentals-parser-plan.md).
+ * Parsed fundamentals — on-disk store SHARED by both data modes
+ * (docs/fundamentals-parser-plan.md). A fundamentals workbook is vendor-neutral,
+ * so one upload serves Bloomberg and FactSet alike; only the projection onto
+ * each mode's own daily axis is per mode (project.ts).
  *
- *   data/modes/<mode>/fundamentals/<T>.json        period table per company (source of truth)
- *   data/modes/<mode>/metric-catalog.json          workbook-wide metric metadata
- *   data/modes/<mode>/fundamentals-sources.json    upload log
+ *   data/fundamentals/<T>.json        period table per company (source of truth)
+ *   data/metric-catalog.json          workbook-wide metric metadata
+ *   data/fundamentals-sources.json    upload log
  *
  * The tables are what scripts/parse_fundamentals.py writes; this module merges
  * or replaces them, keeps the catalog in step, and re-dates periods when the
- * user overrides a company's fiscal year end in the preview. Projection onto
- * the daily axis lives in project.ts.
+ * user overrides a company's fiscal year end in the preview.
  */
 import fs from "fs";
 import path from "path";
@@ -298,7 +300,41 @@ export function applyParsedFundamentals(dataDir: string, parsedDir: string, opts
   return { tickers, metrics: Object.keys(catalog.metrics).length, mergeMode: opts.mergeMode, overridden };
 }
 
-/** Remove every stored fundamental for the mode (tables, catalog, upload log). Caller holds the lock. */
+/**
+ * One-time move of per-mode stores (the first build kept them under
+ * data/modes/<mode>/) into the shared folder: tables merged by ticker,
+ * catalogs merged (first mode wins per metric), upload logs concatenated.
+ * The per-mode projection manifests stay where they are. Returns the modes
+ * that had something to move.
+ */
+export function migrateModeFundamentalsToShared(sharedDir: string, modeDirs: string[]): string[] {
+  const moved: string[] = [];
+  for (const dir of modeDirs) {
+    if (dir === sharedDir || !fs.existsSync(tablesDir(dir))) continue;
+    for (const t of listTables(dir)) {
+      const incoming = readTable(dir, t);
+      if (!incoming) continue;
+      const existing = readTable(sharedDir, t);
+      writeTable(sharedDir, existing ? mergeTables(existing, incoming) : incoming);
+    }
+    const prev = readCatalog(sharedDir);
+    const inc = readJSON<Catalog>(catalogFile(dir), EMPTY_CATALOG);
+    const merged: Catalog = { ...prev, metrics: { ...prev.metrics } };
+    const maxOrder = Object.values(prev.metrics).reduce((m, e) => Math.max(m, e.order), -1);
+    for (const [name, e] of Object.entries(inc.metrics ?? {})) if (!merged.metrics[name]) merged.metrics[name] = { ...e, order: maxOrder + 1 + e.order };
+    writeJSON(catalogFile(sharedDir), recountCatalog(sharedDir, merged), true);
+    const s = readSources(sharedDir), si = readSources(dir);
+    s.uploads = [...si.uploads, ...s.uploads].slice(0, 20);
+    s.byTicker = { ...si.byTicker, ...s.byTicker };
+    writeJSON(sourcesFile(sharedDir), s, true);
+    fs.rmSync(tablesDir(dir), { recursive: true, force: true });
+    for (const f of [catalogFile(dir), sourcesFile(dir)]) { try { fs.unlinkSync(f); } catch { /* absent */ } }
+    moved.push(dir);
+  }
+  return moved;
+}
+
+/** Remove every stored fundamental (tables, catalog, upload log). Caller holds the lock. */
 export function wipeFundamentals(dataDir: string): void {
   fs.rmSync(tablesDir(dataDir), { recursive: true, force: true });
   for (const f of [catalogFile(dataDir), sourcesFile(dataDir)]) {

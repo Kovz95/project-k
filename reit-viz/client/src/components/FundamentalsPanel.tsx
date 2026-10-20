@@ -4,9 +4,10 @@
  * Preview first (the server parses into a temp dir and writes nothing): the
  * company sheets it found with their fiscal year ends (overridable), the
  * category › sub-category › metric tree with units and sources, warnings,
- * skipped sheets. Apply stores the tables in the chosen data mode, projects
- * them onto that mode's daily axis and switches the app to the mode like a
- * market-data upload does. Server: server/fundamentals/routes.ts.
+ * skipped sheets. Apply stores the tables in the SHARED store and projects
+ * them onto both modes' daily axes — a fundamentals workbook is
+ * vendor-neutral, so the upload mode does not matter. Server:
+ * server/fundamentals/routes.ts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, FileSpreadsheet, Loader2, Trash2, Upload } from "lucide-react";
@@ -15,7 +16,7 @@ import { API_BASE, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useUpload } from "@/lib/uploadContext";
 import { clearAllCaches } from "@/lib/dataService";
-import { DATA_MODE_LABEL, followServerDataMode, type DataMode } from "@/lib/dataMode";
+import { DATA_MODES, DATA_MODE_LABEL, type DataMode } from "@/lib/dataMode";
 import { useShowTransforms, setShowTransforms, type MetricCatalog } from "@/lib/metricCatalog";
 
 interface PreviewTicker {
@@ -28,12 +29,14 @@ interface Preview {
   skippedSheets: { sheet: string; reason: string }[]; conflicts: any[];
   duplicates: { ticker: string; name: string; key: string }[]; warnings: string[];
   dataMode: DataMode; tempPath: string; workbookName: string; fileSize: number; waitingForMarketData: string[];
+  waitingByMode?: Record<DataMode, string[]>;
 }
-interface Status {
+interface ModeProjection { projectedTickers: number; projectedAt: string | null; waitingForMarketData: string[] }
+interface Status extends ModeProjection {
   dataMode: DataMode; tickers: number; metrics: number; categories: number;
   firstPeriod: string | null; lastPeriod: string | null;
   lastUpload: { workbook: string; uploadedAt: string; mergeMode: string; tickers: string[] } | null;
-  projectedTickers: number; projectedAt: string | null; waitingForMarketData: string[];
+  modes?: Record<DataMode, ModeProjection>;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -98,8 +101,7 @@ function CatalogTree({ catalog }: { catalog: MetricCatalog }) {
 
 export default function FundamentalsPanel({ onApplied }: { onApplied?: () => void }) {
   const { toast } = useToast();
-  const { uploadDataMode, activeJob } = useUpload();
-  const mode: DataMode = uploadDataMode ?? "bloomberg";
+  const { activeJob } = useUpload();
   const marketBusy = activeJob != null && activeJob.status !== "complete" && activeJob.status !== "error";
 
   const [status, setStatus] = useState<Status | null>(null);
@@ -114,10 +116,10 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
 
   const loadStatus = useCallback(async () => {
     try {
-      const j = await readJson(await fetch(`${API_BASE || ""}/api/fundamentals/status?mode=${mode}`));
+      const j = await readJson(await fetch(`${API_BASE || ""}/api/fundamentals/status`));
       setStatus(j);
     } catch { setStatus(null); }
-  }, [mode]);
+  }, []);
   useEffect(() => { loadStatus(); }, [loadStatus, result]);
 
   const onFile = async (file: File | null) => {
@@ -126,7 +128,6 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
     setBusy("preview");
     try {
       const fd = new FormData();
-      fd.append("dataMode", mode);
       fd.append("workbook", file, file.name);
       const j: Preview = await readJson(await fetch(`${API_BASE || ""}/api/data/fundamentals/preview`, { method: "POST", body: fd }));
       setPreview(j);
@@ -145,16 +146,15 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
     try {
       const j = await readJson(await fetch(`${API_BASE || ""}/api/data/fundamentals/apply`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tempPath: preview.tempPath, dataMode: mode, mergeMode, fyeOverrides: overrides, workbookName: preview.workbookName, fileSize: preview.fileSize }),
+        body: JSON.stringify({ tempPath: preview.tempPath, mergeMode, fyeOverrides: overrides, workbookName: preview.workbookName, fileSize: preview.fileSize }),
       }));
       setResult(j); setPreview(null);
       clearAllCaches();
       queryClient.invalidateQueries();
       onApplied?.();
-      const s = await followServerDataMode();
       toast({
         title: `Fundamentals applied (${j.tickers.length} names, ${j.metrics} series)`,
-        description: s ? `Now in ${DATA_MODE_LABEL[s.active]} mode — reloading…` : "Pickers and charts pick them up on the next load.",
+        description: "Available in both Bloomberg and FactSet; pickers and charts pick them up on the next load.",
       });
     } catch (e: any) {
       setError(e?.message ?? String(e));
@@ -162,15 +162,15 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
   };
 
   const doRemove = async () => {
-    if (!window.confirm(`Remove every parsed fundamental from ${DATA_MODE_LABEL[mode]}? Market data is untouched.`)) return;
+    if (!window.confirm("Remove every parsed fundamental (from both Bloomberg and FactSet)? Market data is untouched.")) return;
     setBusy("remove"); setError(null);
     try {
-      const j = await readJson(await fetch(`${API_BASE || ""}/api/data/fundamentals?mode=${mode}`, { method: "DELETE" }));
+      const j = await readJson(await fetch(`${API_BASE || ""}/api/data/fundamentals`, { method: "DELETE" }));
       setResult(j); setPreview(null);
       clearAllCaches();
       queryClient.invalidateQueries();
       onApplied?.();
-      toast({ title: `Removed fundamentals for ${j.removedTickers} names from ${DATA_MODE_LABEL[mode]}` });
+      toast({ title: `Removed fundamentals for ${j.removedTickers} names` });
     } catch (e: any) {
       setError(e?.message ?? String(e));
     } finally { setBusy(null); }
@@ -186,17 +186,20 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
         <span className="ml-auto text-[11px] font-normal text-muted-foreground" data-testid="fund-status-line">
           {status
             ? status.tickers
-              ? `${DATA_MODE_LABEL[mode]}: ${status.tickers} names · ${status.metrics} series · ${status.firstPeriod ?? "?"} → ${status.lastPeriod ?? "?"}`
-                + (status.waitingForMarketData.length ? ` · ${status.waitingForMarketData.length} waiting for market data` : "")
-              : `${DATA_MODE_LABEL[mode]}: no fundamentals yet`
+              ? `${status.tickers} names · ${status.metrics} series · ${status.firstPeriod ?? "?"} → ${status.lastPeriod ?? "?"}`
+                + (status.modes
+                  ? " · " + DATA_MODES.map((m) => `${DATA_MODE_LABEL[m]} ${status.modes![m].projectedTickers}` + (status.modes![m].waitingForMarketData.length ? ` (+${status.modes![m].waitingForMarketData.length} waiting)` : "")).join(", ")
+                  : "")
+              : "no fundamentals yet"
             : ""}
         </span>
       </div>
       <div className="text-[11px] text-muted-foreground leading-relaxed">
         One sheet per company: metric names in column A (category rows un-indented, sub-category rows indented), units in B,
         source in C, quarters then fiscal years from column D (<code>1Q24 … FY24</code>), a <code>Report date</code> row and a
-        <code> Fiscal year end</code> cell. Values land on their report dates in the {DATA_MODE_LABEL[mode]} dataset; every
-        series then gets QoQ / YoY / 2Y transforms in % / Δpts / Δbps.
+        <code> Fiscal year end</code> cell. The upload is shared by Bloomberg and FactSet: values land on their report dates
+        in both datasets, for every name that has market data there; every series then gets QoQ / YoY / 2Y transforms in
+        % / Δpts / Δbps.
       </div>
 
       <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer select-none" title="Pickers on other pages re-group when they next open">
@@ -217,7 +220,7 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
             <Button size="sm" variant="ghost" className="h-7 text-xs gap-1 text-destructive" disabled={busy != null || marketBusy}
               onClick={doRemove} data-testid="fund-remove-btn">
               {busy === "remove" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-              Remove fundamentals ({DATA_MODE_LABEL[mode]})
+              Remove fundamentals
             </Button>
           ) : null}
           {marketBusy && <span className="text-[11px] text-muted-foreground">Wait for the market-data upload to finish.</span>}
@@ -231,9 +234,12 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
           <div className="text-[11px]">
             <strong>{preview.workbookName}</strong> — {preview.tickers.length} companies, {Object.keys(preview.catalog.metrics).length} series,
             layout {preview.layout === "QQQQ QQQQ YY" ? "quarters then years" : <span className="text-amber-400">unusual column order</span>}.
-            {preview.waitingForMarketData.length > 0 && (
-              <span className="text-amber-400"> {preview.waitingForMarketData.length} name(s) have no market data in {DATA_MODE_LABEL[mode]} yet ({preview.waitingForMarketData.join(", ")}): stored, charted once their prices arrive.</span>
-            )}
+            {DATA_MODES.map((m) => {
+              const w = preview.waitingByMode?.[m] ?? [];
+              return w.length ? (
+                <span key={m} className="text-amber-400"> {DATA_MODE_LABEL[m]}: {w.length} name(s) without market data ({w.slice(0, 8).join(", ")}{w.length > 8 ? ", …" : ""}) — stored, charted there once their prices arrive.</span>
+              ) : null;
+            })}
           </div>
           <div className="max-h-48 overflow-auto rounded border border-border">
             <table className="w-full text-[11px]">
@@ -301,14 +307,14 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
               {(["merge", "replace"] as const).map((m) => (
                 <button key={m} className={`px-2 py-1 ${mergeMode === m ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground"}`}
                   onClick={() => setMergeMode(m)} data-testid={`fund-merge-${m}`}
-                  title={m === "merge" ? "Overwrite the same periods, add new periods and metrics, keep everything else" : `Drop every stored fundamental in ${DATA_MODE_LABEL[mode]} first`}>
+                  title={m === "merge" ? "Overwrite the same periods, add new periods and metrics, keep everything else" : "Drop every stored fundamental first"}>
                   {m === "merge" ? "Merge" : "Replace fundamentals"}
                 </button>
               ))}
             </div>
             <Button size="sm" className="h-7 text-xs gap-1" disabled={busy != null || marketBusy} onClick={doApply} data-testid="fund-apply-btn">
               {busy === "apply" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-              Apply into {DATA_MODE_LABEL[mode]}
+              Apply (both modes)
             </Button>
             <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={busy != null} onClick={cancelPreview} data-testid="fund-cancel-btn">Cancel</Button>
           </div>
@@ -321,11 +327,14 @@ export default function FundamentalsPanel({ onApplied }: { onApplied?: () => voi
             ? `Removed ${result.removedTickers} names / ${result.removedMetrics} series.`
             : <>
                 Applied {result.tickers?.length} names ({result.mergeMode}); {result.metrics} series in the catalog.
-                {result.projection && <> Projected {result.projection.seriesWritten} series / {result.projection.points} points onto {result.projection.tickersProjected} names
-                  (stamped by report date {result.projection.stampedBy.row}, earnings date {result.projection.stampedBy.earnings}, lag {result.projection.stampedBy.lag}
-                  {result.projection.skippedPreHistory ? `; ${result.projection.skippedPreHistory} before the axis` : ""}
-                  {result.projection.skippedFuture ? `; ${result.projection.skippedFuture} after the last date` : ""}).
-                  {result.projection.waitingForMarketData?.length ? ` Waiting for market data: ${result.projection.waitingForMarketData.join(", ")}.` : ""}</>}
+                {DATA_MODES.map((m) => {
+                  const p = result.projectionByMode?.[m] ?? (m === result.dataMode ? result.projection : null);
+                  if (!p) return null;
+                  return <span key={m}> {DATA_MODE_LABEL[m]}: {p.seriesWritten} series / {p.points} points onto {p.tickersProjected} names
+                    (by report date {p.stampedBy.row}, earnings date {p.stampedBy.earnings}, lag {p.stampedBy.lag}
+                    {p.skippedPreHistory ? `; ${p.skippedPreHistory} before the axis` : ""}{p.skippedFuture ? `; ${p.skippedFuture} after the last date` : ""})
+                    {p.waitingForMarketData?.length ? `, ${p.waitingForMarketData.length} waiting for market data` : ""}.</span>;
+                })}
                 {result.overridden?.length ? ` FYE overridden for ${result.overridden.join(", ")}.` : ""}
               </>}
         </div>

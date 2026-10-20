@@ -69,6 +69,9 @@ wb.save(sys.argv[2])`, WB_FUND, WB_FUND2], { stdio: "inherit", env: PYENV });
 
 // Legacy (pre-modes) FactSet dataset under data/ — the server migrates it into modes/factset and activates it.
 execFileSync("python3", [path.join(REPO, "scripts", "parse-workbook.py"), WB_FS, DATA], { env: { ...PYENV, DATA_SOURCE: "factset" }, stdio: ["ignore", "ignore", "inherit"] });
+// The same market dataset under modes/bloomberg too, so one fundamentals apply must project into BOTH modes.
+fs.mkdirSync(path.join(DATA, "modes", "bloomberg"), { recursive: true });
+execFileSync("python3", [path.join(REPO, "scripts", "parse-workbook.py"), WB_FS, path.join(DATA, "modes", "bloomberg")], { env: { ...PYENV, DATA_SOURCE: "factset" }, stdio: ["ignore", "ignore", "inherit"] });
 fs.writeFileSync(path.join(DATA, "baskets.json"), "[]");
 
 // ── server control ────────────────────────────────────────────────────────
@@ -182,11 +185,18 @@ try {
   check("projection: 2 tickers, stamped by the report-date row", ap.json.projection.tickersProjected === 2 && ap.json.projection.stampedBy.row > 0 && ap.json.projection.stampedBy.lag === 0, ap.json.projection);
   check("projection: BBB's pre-2023 periods skipped as pre-history", ap.json.projection.skippedPreHistory > 0, ap.json.projection);
   check("temp dir removed after apply", !fs.existsSync(pv.json.tempPath));
-  check("bloomberg folder untouched", dirHash(modeDir("bloomberg")) === h0.b);
+  check("store is SHARED (data/fundamentals, data/metric-catalog.json), not per mode",
+    fs.existsSync(path.join(DATA, "fundamentals", "AAA.json")) && fs.existsSync(path.join(DATA, "metric-catalog.json"))
+    && !fs.existsSync(path.join(modeDir("factset"), "fundamentals")) && !fs.existsSync(path.join(modeDir("factset"), "metric-catalog.json")));
+  check("ONE apply projected into BOTH modes (bloomberg too, no mode switch)", ap.json.projectionByMode?.bloomberg?.tickersProjected === 2
+    && ap.json.projectionByMode?.factset?.tickersProjected === 2 && "Total revenue (Q)" in tickerFile("bloomberg", "AAA"), ap.json.projectionByMode);
+  check("active mode unchanged by the apply", (await getJ("/api/data-mode")).json.active === "factset");
 
   // store + catalog
   const st1 = (await getJ("/api/fundamentals/status")).json;
-  check("status after apply", st1.tickers === 2 && st1.metrics === 28 && st1.projectedTickers === 2 && st1.lastUpload?.workbook === "fundamentals.xlsx" && st1.fiscalYearEnds?.BBB?.month === 6, st1);
+  check("status after apply (shared + per-mode projection)", st1.shared === true && st1.tickers === 2 && st1.metrics === 28 && st1.projectedTickers === 2
+    && st1.modes?.factset?.projectedTickers === 2 && st1.modes?.bloomberg?.projectedTickers === 2 && st1.modes?.bloomberg?.waitingForMarketData?.length === 0
+    && st1.lastUpload?.workbook === "fundamentals.xlsx" && st1.fiscalYearEnds?.BBB?.month === 6, st1);
   const cat1 = (await getJ("/api/metric-catalog")).json;
   check("catalog entry fields", cat1.metrics["NOI margin (Q)"]?.unit === "pct" && cat1.metrics["NOI margin (Q)"].category === "Income Statement" && cat1.metrics["NOI margin (Q)"].subcategory === "Margins" && cat1.metrics["NOI margin (Q)"].tickers === 2, cat1.metrics["NOI margin (Q)"]);
   check("catalog categories tree", cat1.categories.map((c) => c.name).join("|") === "Income Statement|Balance Sheet", cat1.categories);
@@ -294,28 +304,33 @@ try {
   await apply(pv4.json, "replace", "factset");
   check("replace resets the override (back to Dec from the cell)", (await getJ("/api/fundamentals/AAA")).json.fiscalYearEndMonth === 12);
 
-  // Mode isolation: apply into the empty bloomberg mode
-  const hF = dirHash(modeDir("factset"));
+  // Shared across modes: the same tables, catalog and projection in bloomberg mode
   const pv5 = await preview(WB_FUND, "bloomberg");
-  check("preview into an empty mode flags every name as waiting for market data", pv5.json.waitingForMarketData.length === 2, pv5.json.waitingForMarketData);
-  const ap5 = await apply(pv5.json, "merge", "bloomberg");
-  check("apply into bloomberg ok, nothing projected, 2 waiting", ap5.json?.ok && ap5.json.projection.tickersProjected === 0 && ap5.json.projection.waitingForMarketData.length === 2, ap5.json?.projection);
-  check("apply switched the active mode to bloomberg", (await getJ("/api/data-mode")).json.active === "bloomberg");
+  check("preview reports waiting names per mode (none in either)", pv5.json.waitingByMode?.factset?.length === 0 && pv5.json.waitingByMode?.bloomberg?.length === 0, pv5.json.waitingByMode);
+  try { fs.rmSync(pv5.json.tempPath, { recursive: true, force: true }); } catch { /* ignore */ }
+  await post("/api/data-mode", { mode: "bloomberg" });
+  check("catalog is the same in bloomberg mode (28 series)", Object.keys((await getJ("/api/metric-catalog")).json.metrics).length === 28);
   const stB = (await getJ("/api/fundamentals/status")).json;
-  check("bloomberg status: 2 tables, 0 projected, 2 waiting", stB.tickers === 2 && stB.projectedTickers === 0 && stB.waitingForMarketData.length === 2, stB);
-  check("factset folder untouched by the bloomberg apply", dirHash(modeDir("factset")) === hF);
-  check("metric-catalog?mode=factset still answers while bloomberg is active", Object.keys((await getJ("/api/metric-catalog?mode=factset")).json.metrics).length === 28);
+  check("bloomberg status: 2 tables, 2 projected, 0 waiting", stB.tickers === 2 && stB.projectedTickers === 2 && stB.waitingForMarketData.length === 0, stB);
+  check("period table served in bloomberg mode too", (await getJ("/api/fundamentals/AAA")).json?.ticker === "AAA");
+  check("tickers.json metrics[] in bloomberg lists the fundamentals", tickersMeta("bloomberg").find((t) => t.ticker === "AAA").metrics.includes("Total revenue (Q)"));
+  const yoyB = (await series("AAA", "Total revenue (Q) YoY %")).json;
+  check("transform resolves in bloomberg mode (1Q24 = 12.0)", near(at(yoyB, "2024-05-08"), 12.0), yoyB);
+  const bbBps = (await series("AAA", "NOI margin (Q) YoY Δbps")).json;
+  check("catalog units apply in bloomberg mode (Δbps = 40)", near(at(bbBps, "2024-05-08"), 40, 1e-6), at(bbBps, "2024-05-08"));
   await post("/api/data-mode", { mode: "factset" });
+  check("factset still projected", "Total revenue (Q)" in tickerFile("factset", "AAA"));
 
-  // Wipe
-  const dl = await del("/api/data/fundamentals?mode=factset");
+  // Wipe (both modes at once)
+  const dl = await del("/api/data/fundamentals");
   check("wipe ok", dl.status === 200 && dl.json?.ok && dl.json.removedTickers === 2, dl.json);
   const aaa3 = tickerFile("factset", "AAA");
   check("projected keys stripped from the ticker file, close kept", !("Total revenue (Q)" in aaa3) && !("__fiscal_period_end (Q)" in aaa3) && "close" in aaa3, Object.keys(aaa3));
   check("tickers.json metrics[] cleaned", !tickersMeta("factset").find((t) => t.ticker === "AAA").metrics.some((m) => m.endsWith("(Q)") || m.endsWith("(FY)")));
+  check("bloomberg's projection stripped too", !("Total revenue (Q)" in tickerFile("bloomberg", "AAA")));
   check("catalog empty after wipe", Object.keys((await getJ("/api/metric-catalog")).json.metrics).length === 0);
   check("transform 404 after wipe", (await series("AAA", "Total revenue (Q) YoY %")).status === 404);
-  check("bloomberg tables survive the factset wipe", (await getJ("/api/fundamentals/status?mode=bloomberg")).json.tickers === 2);
+  check("shared store removed", !fs.existsSync(path.join(DATA, "fundamentals")) && !fs.existsSync(path.join(DATA, "metric-catalog.json")));
 
   // bad input
   const bad = await preview(WB_FS, "factset");
@@ -325,10 +340,19 @@ try {
   check("nothing was stored by the refused apply", (await getJ("/api/fundamentals/status")).json.tickers === 0);
   check("apply with a bogus tempPath is refused", (await post("/api/data/fundamentals/apply", { tempPath: "C:/nope", mergeMode: "merge" })).status === 400);
 
-  // restart persistence
+  // restart persistence (+ the per-mode → shared migration on boot)
+  const pv6 = await preview(WB_FUND, "factset");
+  await apply(pv6.json, "replace", "factset");
   await stopServer();
+  // simulate a store left under a mode folder by the first build: it must be moved into data/ on boot
+  fs.mkdirSync(path.join(modeDir("bloomberg"), "fundamentals"), { recursive: true });
+  const legacy = JSON.parse(fs.readFileSync(path.join(DATA, "fundamentals", "AAA.json"), "utf8"));
+  legacy.ticker = "ZZZ"; legacy.sheet = "ZZZ";
+  fs.writeFileSync(path.join(modeDir("bloomberg"), "fundamentals", "ZZZ.json"), JSON.stringify(legacy));
   await startServer();
-  check("bloomberg fundamentals persist across a restart", (await getJ("/api/fundamentals/status?mode=bloomberg")).json.tickers === 2);
+  const stR = (await getJ("/api/fundamentals/status")).json;
+  check("fundamentals persist across a restart and are visible from both modes", stR.tickers === 3 && stR.modes?.factset?.projectedTickers === 2 && stR.modes?.bloomberg?.projectedTickers === 2, stR);
+  check("legacy per-mode store migrated into the shared folder on boot", fs.existsSync(path.join(DATA, "fundamentals", "ZZZ.json")) && !fs.existsSync(path.join(modeDir("bloomberg"), "fundamentals")));
 } catch (e) {
   fail++;
   failures.push(`suite crashed: ${e?.stack ?? e}`);

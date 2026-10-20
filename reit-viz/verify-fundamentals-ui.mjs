@@ -135,7 +135,7 @@ try {
   await waitFor('[data-testid="fund-result"]', 60000);
   await sleep(1500);
   const res = await text('[data-testid="fund-result"]');
-  check("apply result: 2 names, 28 series, projected", /Applied 2 names/.test(res) && /28 series/.test(res) && /Projected/.test(res), res);
+  check("apply result: 2 names, 28 series, projected into FactSet, Bloomberg waiting", /Applied 2 names/.test(res) && /28 series/.test(res) && /FactSet: \d+ series \/ \d+ points onto 2 names/.test(res) && /Bloomberg: .*2 waiting/.test(res), res);
   check("status line updates", /2 names · 28 series/.test((await text('[data-testid="fund-status-line"]')) ?? ""), await text('[data-testid="fund-status-line"]'));
   check("still in factset (no reload needed)", (await getJ("/api/data-mode")).active === "factset");
   check("server catalog has 28 series", Object.keys((await getJ("/api/metric-catalog")).metrics).length === 28);

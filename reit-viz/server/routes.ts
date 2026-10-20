@@ -289,11 +289,11 @@ const DATA_READ_ROUTE = /^\/api\/(ticker|tickers|dates|events|batch-[a-z-]+|perf
 // file mtime so the batch endpoints don't re-read it per ticker.
 let catalogCache: { file: string; mtime: number; catalog: FundamentalsCatalog } | null = null;
 function activeCatalog(): FundamentalsCatalog {
-  const file = fundamentalsCatalogFile(modeDataDir());
+  const file = fundamentalsCatalogFile(sharedDataDir());
   let mtime = -1;
   try { mtime = fs.statSync(file).mtimeMs; } catch { /* no catalog */ }
   if (!catalogCache || catalogCache.file !== file || catalogCache.mtime !== mtime) {
-    catalogCache = { file, mtime, catalog: readCatalog(modeDataDir()) };
+    catalogCache = { file, mtime, catalog: readCatalog(sharedDataDir()) };
   }
   return catalogCache.catalog;
 }
@@ -3897,7 +3897,7 @@ export async function registerRoutes(server: Server, app: Express) {
               try {
                 await swapInParsedDataset(replaceDir, dataDir);
                 fs.writeFileSync(path.join(dataDir, "sources.json"), JSON.stringify(sources, null, 2));
-                await projectFundamentals(dataDir);
+                await projectFundamentals(dataDir, sharedDataDir());
                 datesCache = null;
               } finally {
                 releaseWrite();
@@ -4019,7 +4019,7 @@ export async function registerRoutes(server: Server, app: Express) {
               totalDates = mergedDates.length;
               totalEvents = Object.keys(existingEvents).length;
               (job as any).batchResults.push({ workbookName: file.originalname, tickers: result.tickers.length, status: "ok" });
-              await projectFundamentals(dataDir);
+              await projectFundamentals(dataDir, sharedDataDir());
               datesCache = null;
               } finally {
                 releaseWrite();
@@ -4164,7 +4164,7 @@ export async function registerRoutes(server: Server, app: Express) {
           try {
             await swapInParsedDataset(replaceDir, dataDir);
             fs.writeFileSync(path.join(dataDir, "sources.json"), JSON.stringify(sources, null, 2));
-            await projectFundamentals(dataDir);
+            await projectFundamentals(dataDir, sharedDataDir());
             datesCache = null;
           } finally {
             releaseWrite();
@@ -4303,7 +4303,7 @@ export async function registerRoutes(server: Server, app: Express) {
 
           try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (_) {}
 
-          await projectFundamentals(dataDir);
+          await projectFundamentals(dataDir, sharedDataDir());
           datesCache = null;
           job.status = "complete";
           job.result = {
@@ -4418,7 +4418,7 @@ export async function registerRoutes(server: Server, app: Express) {
           try {
             await swapInParsedDataset(replaceDir, dataDir);
             fs.writeFileSync(path.join(dataDir, "sources.json"), JSON.stringify(sources, null, 2));
-            await projectFundamentals(dataDir);
+            await projectFundamentals(dataDir, sharedDataDir());
             datesCache = null;
           } finally {
             releaseWrite();
@@ -4514,7 +4514,7 @@ export async function registerRoutes(server: Server, app: Express) {
           // Cleanup temp dir
           try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (_) {}
           
-          await projectFundamentals(dataDir);
+          await projectFundamentals(dataDir, sharedDataDir());
           datesCache = null;
           res.json({
             ok: true,
@@ -4816,7 +4816,7 @@ export async function registerRoutes(server: Server, app: Express) {
       // Cleanup temp directory
       try { fs.rmSync(tempPath, { recursive: true, force: true }); } catch (_) {}
 
-      await projectFundamentals(dataDir);
+      await projectFundamentals(dataDir, sharedDataDir());
       datesCache = null;
       releaseWrite();
 
@@ -5032,7 +5032,7 @@ export async function registerRoutes(server: Server, app: Express) {
       fs.writeFileSync(path.join(modeDataDir(), "events.json"), JSON.stringify(finalEvents));
 
       // Invalidate caches
-      await projectFundamentals(modeDataDir());
+      await projectFundamentals(modeDataDir(), sharedDataDir());
       datesCache = null;
       releaseWrite();
       try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch (_) {}
@@ -5094,7 +5094,7 @@ export async function registerRoutes(server: Server, app: Express) {
         }
       }
       fs.writeFileSync(datesFile, JSON.stringify(newDates));
-      await projectFundamentals(modeDataDir());
+      await projectFundamentals(modeDataDir(), sharedDataDir());
       datesCache = null;
       console.log(`[remove-date] Removed ${date} (idx ${idx}); rewrote ${changed} tickers; dropped ${nonNullDropped} non-null values`);
       res.json({ ok: true, removed: date, index: idx, tickers: changed, nonNullValuesDropped: nonNullDropped, dates: newDates.length });
@@ -5322,7 +5322,7 @@ export async function registerRoutes(server: Server, app: Express) {
       // Note: we don't touch dates.json — the global date array can stay as-is.
       // Removing dates that other tickers might use would be error-prone.
 
-      await projectFundamentals(modeDataDir());
+      await projectFundamentals(modeDataDir(), sharedDataDir());
       datesCache = null;
 
       console.log(`[wipe-workbook] Removed ${tickersToRemove.length} tickers from "${workbookName}"`);
@@ -5374,7 +5374,7 @@ export async function registerRoutes(server: Server, app: Express) {
 
       // Clear the in-memory dates cache (the fundamentals projection has nothing
       // to land on now; the tables stay for the next upload)
-      await projectFundamentals(modeDataDir());
+      await projectFundamentals(modeDataDir(), sharedDataDir());
       datesCache = null;
 
       res.json({ success: true, message: "All ticker data has been wiped." });

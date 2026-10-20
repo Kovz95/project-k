@@ -28,9 +28,11 @@ makes every row a first-class series in the app:
   Δ pts or Δ bps (3 × 3 = 9 variants). "Apply YoY % to Revenue" yields a
   series `Revenue (Q) YoY %` that works everywhere a metric name works
   (Charts, screeners, scatter, heatmap, formulas, presets).
-- **One parser for both data modes.** The upload goes into the chosen mode
-  (Bloomberg or FactSet, same picker as market-data uploads), is stamped on
-  that mode's date axis and earnings dates, and never mixes modes.
+- **One parser, one store for both data modes.** A fundamentals workbook is
+  vendor-neutral, so the upload mode does not matter: the tables are stored
+  once (shared) and projected onto each mode's own date axis and earnings
+  dates, for every name that mode has market data for. (Changed 2026-10-20
+  from the per-mode store the first build had; see Data model.)
 
 ## Input format (what the user told us + assumptions)
 
@@ -140,15 +142,28 @@ Python and fixes the rest. Do **not** re-add `Fund: ` or `xl:` names.
 
 ## Data model
 
+**Changed 2026-10-20 (user decision): the store is SHARED by both modes.** A
+fundamentals workbook is vendor-neutral, so one upload serves Bloomberg and
+FactSet; only the projection is per mode (each mode has its own tickers and
+date axis). Applying never switches the active mode.
+
 ```
-data/modes/<mode>/
-  fundamentals/<T>.json          ← SOURCE OF TRUTH per ticker (period table)
-  metric-catalog.json            ← workbook-wide metric metadata (catalog)
-  fundamentals-sources.json      ← upload records (workbook, when, counts)
-  tickers/<T>.json               ← projection: "<Metric> (Q)", "<Metric> (FY)",
+data/
+  fundamentals/<T>.json          ← SOURCE OF TRUTH per ticker (period table), shared
+  metric-catalog.json            ← workbook-wide metric metadata (catalog), shared
+  fundamentals-sources.json      ← upload records (workbook, when, counts), shared
+  modes/<mode>/
+    tickers/<T>.json             ← projection: "<Metric> (Q)", "<Metric> (FY)",
                                    "__fiscal_period_end (Q)", "__fiscal_period_end (FY)"
-  tickers.json                   ← metrics[] gains the projected names
+    tickers.json                 ← metrics[] gains the projected names
+    fundamentals-projection.json ← what was projected here last time (per mode)
 ```
+
+A first-build store left under `data/modes/<mode>/` is moved into `data/`
+on boot (`migrateModeFundamentalsToShared`). `/api/fundamentals/status`
+returns the shared counts plus a `modes` map with each mode's projected and
+waiting names; the preview returns `waitingByMode`; apply and wipe return
+`projectionByMode`.
 
 ### `fundamentals/<T>.json` (period table)
 
@@ -813,8 +828,8 @@ fundamentals section, 0 page errors.
 
 Next for the user: upload a real fundamentals workbook through Data
 Management → Fundamentals workbook (preview first, check the FYE column and
-the tree, then Apply). Pick the mode the market data is in (FactSet today)
-so the series project onto it.
+the tree, then Apply). The upload mode does not matter: the series project
+onto both Bloomberg and FactSet for every name that has market data there.
 
 ## Non-goals
 
