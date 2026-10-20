@@ -36,6 +36,7 @@ import { Download, ChevronDown, ChevronRight, ArrowUpDown, ExternalLink } from "
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
+import { fundamentalInfo } from "@/lib/metricCatalog";
 import PeriodChip from "@/components/PeriodChip";
 
 const METRIC_GROUPS_BASE: Record<string, string[]> = {
@@ -330,9 +331,12 @@ export default function Valuation() {
     queryFn: () => getMetricTrailingAllTickers(metric, lookback),
   });
 
+  // A daily metric needs 20+ bars for the stats; a parsed fundamental prints
+  // once a quarter / year, so a year of prints (4) is enough to rank it.
+  const minPoints = fundamentalInfo(metric) ? 4 : 21;
   const enrichedRows = useMemo<ValuationRow[]>(() => {
     return rawData
-      .filter((row) => row.values.length > 20)
+      .filter((row) => row.values.length >= minPoints)
       .map((row) => {
         const { mean, std } = calcStats(row.values);
         const current = row.current;
@@ -363,7 +367,7 @@ export default function Valuation() {
           dates: row.dates,
         };
       });
-  }, [rawData]);
+  }, [rawData, minPoints]);
 
   const geo = useGeoFilter(enrichedRows, "val-geo");
 
