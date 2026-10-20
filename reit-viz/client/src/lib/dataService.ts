@@ -274,140 +274,6 @@ export function getTickersCacheSync(): TickerMeta[] | null {
   return tickersCache;
 }
 
-// ---- Fundamental upload injection ----
-// Tracks custom metrics injected from fundamental Excel uploads so other tabs
-// (Screener, Ranking, etc.) can discover them.
-let _customFundamentalMetrics: string[] = [];
-
-/** Returns the list of custom fundamental metric names injected from uploads */
-export function getCustomFundamentalMetrics(): string[] {
-  return _customFundamentalMetrics;
-}
-
-/**
- * Merge uploaded fundamental series into the ticker data cache so they're
- * accessible via getMetricSeries / getTickerRaw from any tab.
- * 
- * Each sheet maps to a ticker. Metrics are merged into the existing cache
- * entry (if any) so server-loaded data is preserved alongside custom uploads.
- * Date strings are converted to date indices using the global dates array.
- */
-// Normalize quarter/annual strings to yyyy-mm-dd dates
-function normalizeQuarterDate(dateStr: string): string {
-  // Annual FY format: 2014FY, FY2014 → year-end 12-31
-  let m = dateStr.match(/^(\d{4})\s*FY$/i);
-  if (m) return `${m[1]}-12-31`;
-  m = dateStr.match(/^FY\s*(\d{4})$/i);
-  if (m) return `${m[1]}-12-31`;
-  // Quarterly formats
-  const qEnd: Record<number, string> = { 1: "03-31", 2: "06-30", 3: "09-30", 4: "12-31" };
-  // 2013Q2, 2013-Q2, FY2013Q2
-  m = dateStr.match(/^(?:FY)?\s*(\d{4})[\s\-]?Q([1-4])$/i);
-  if (m) return `${m[1]}-${qEnd[parseInt(m[2])]}`;
-  // Q2-2013, Q2 2013
-  m = dateStr.match(/^Q([1-4])[\s\-]?(\d{4})$/i);
-  if (m) return `${m[2]}-${qEnd[parseInt(m[1])]}`;
-  // 2Q2013
-  m = dateStr.match(/^([1-4])Q(\d{4})$/i);
-  if (m) return `${m[2]}-${qEnd[parseInt(m[1])]}`;
-  return dateStr;
-}
-
-export async function injectFundamentalSheets(
-  sheets: { sheetName: string; metrics: { name: string; data: { time: string; value: number }[] }[] }[]
-) {
-  const dates = await getDates();
-  if (!dates.length) return;
-
-  // Build a fast date → index lookup
-  const dateToIdx = new Map<string, number>();
-  for (let i = 0; i < dates.length; i++) dateToIdx.set(dates[i], i);
-
-  // Helper: find nearest date index (snap to closest trading date)
-  // Used for quarterly data where end-of-quarter may fall on a weekend
-  function findNearestIdx(dateStr: string): number | undefined {
-    const exact = dateToIdx.get(dateStr);
-    if (exact !== undefined) return exact;
-    // Binary search for nearest date
-    let lo = 0, hi = dates.length - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (dates[mid] < dateStr) lo = mid + 1;
-      else if (dates[mid] > dateStr) hi = mid - 1;
-      else return mid;
-    }
-    // lo is the insertion point; check lo and lo-1 for nearest
-    const candidates: number[] = [];
-    if (lo < dates.length) candidates.push(lo);
-    if (lo - 1 >= 0) candidates.push(lo - 1);
-    if (candidates.length === 0) return undefined;
-    // Pick the closest by date difference, preferring earlier date (last trading day of quarter)
-    let best = candidates[0];
-    let bestDiff = Math.abs(new Date(dates[best]).getTime() - new Date(dateStr).getTime());
-    for (let i = 1; i < candidates.length; i++) {
-      const diff = Math.abs(new Date(dates[candidates[i]]).getTime() - new Date(dateStr).getTime());
-      if (diff < bestDiff || (diff === bestDiff && dates[candidates[i]] <= dateStr)) {
-        best = candidates[i]; bestDiff = diff;
-      }
-    }
-    // Only snap within 5 days to avoid matching wildly wrong dates
-    if (bestDiff > 5 * 86400000) return undefined;
-    return best;
-  }
-
-  const newMetricNames = new Set<string>();
-
-  for (const sheet of sheets) {
-    // Strip common exchange suffixes (e.g. PSA-US → PSA, CUBE-US → CUBE)
-    const symbol = sheet.sheetName.toUpperCase().replace(/-US$/i, "");
-
-    // Get existing data (if already loaded) to merge with
-    let existing: RawTickerData = {};
-    if (tickerDataCache.has(symbol)) {
-      existing = { ...tickerDataCache.get(symbol)! };
-    } else if (compactCache.has(symbol)) {
-      // Fetched base data lives compactly — materialise it into the pinned record.
-      existing = { ...lazyRaw(compactCache.get(symbol)!) };
-    }
-
-    for (const metric of sheet.metrics) {
-      // Convert {time, value} array to [dateIdx, value] tuples
-      const tuples: [number, number][] = [];
-      for (const pt of metric.data) {
-        const normalized = normalizeQuarterDate(pt.time);
-        const idx = findNearestIdx(normalized);
-        if (idx !== undefined) {
-          tuples.push([idx, pt.value]);
-        }
-      }
-      if (tuples.length > 0) {
-        // Prefix with "Fund:" to namespace and avoid collision with built-in metrics
-        const metricKey = `Fund: ${metric.name}`;
-        existing[metricKey] = tuples;
-        newMetricNames.add(metricKey);
-      }
-    }
-
-    // Uploaded fundamentals have no server source — pin so eviction skips them.
-    pinnedTickerData.add(symbol);
-    tickerDataCache.set(symbol, existing);
-
-    // Also update the ticker's metric list in tickersCache
-    if (tickersCache) {
-      const meta = tickersCache.find(t => t.ticker === symbol);
-      if (meta) {
-        const existingMetrics = new Set(meta.metrics);
-        for (const name of newMetricNames) existingMetrics.add(name);
-        meta.metrics = [...existingMetrics];
-      }
-    }
-  }
-
-  // Update global list of custom fundamental metrics
-  const combined = new Set([..._customFundamentalMetrics, ...newMetricNames]);
-  _customFundamentalMetrics = [...combined].sort();
-}
-
 import {
   isDefaultMetricName,
   referencedMetricsFor,
@@ -436,10 +302,6 @@ const DECIMAL_TO_PERCENT_METRICS = new Set([
 // Percentages already stored in PERCENT units (e.g. 7.2 = 7.2%): only get a "%"
 // suffix, never re-scaled.
 function isPercentStoredMetric(metric: string): boolean {
-  // Uploaded fundamentals (and their derived YoY%/Accel/Surprise% series) are
-  // stored exactly as entered/computed — percent-point units when the name
-  // carries a "%". They get the suffix but must NEVER be ×100-rescaled.
-  if (metric.startsWith("Fund: ")) return metric.includes("%");
   return metric.includes("Chg%") || metric.includes("Interest%") || SI_DELTA_METRICS.has(metric)
     || metric.includes("@Issue vs Cons%") // guidance-at-issuance gap, already in pp
     || isHVMetric(metric) // realized vol, computed in percent
@@ -453,9 +315,6 @@ function isPercentStoredMetric(metric: string): boolean {
 // new/uncovered member silently rendering as a bare decimal (0.20 vs 20%).
 function isDecimalPercentMetric(metric: string): boolean {
   if (isPercentStoredMetric(metric)) return false; // already in percent units
-  // Uploaded fundamentals keep their as-entered scale — a user metric named
-  // "Fund: NOI Growth (Q)" must not be caught by the /growth/ heuristic below.
-  if (metric.startsWith("Fund: ")) return false;
   if (DECIMAL_TO_PERCENT_METRICS.has(metric)) return true;
   return /growth\b/i.test(metric)
     || /\byield\b/i.test(metric)
@@ -1975,8 +1834,8 @@ function computedRatioFor(rawData: RawTickerData, metric: string) {
 // ---- Series availability (docs/series-availability-plan.md) ----
 // A picker metric is offered only when it's backed: stored for the ticker, or
 // derived from series the ticker stores. Synthetic namespaces (attribution
-// series, uploaded sheets) have no ticker rows and are always allowed.
-const SYNTHETIC_METRIC_PREFIXES = ["Attr: ", "xl:", "__"];
+// series) have no ticker rows and are always allowed.
+const SYNTHETIC_METRIC_PREFIXES = ["Attr: ", "__"];
 
 /** Stored series a derived metric needs for one ticker; null when not derived. */
 export function derivedSources(metric: string, meta?: TickerMeta): string[] | null {

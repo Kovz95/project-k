@@ -21,7 +21,7 @@ import { fetchOhlcSeries } from "@/lib/fetchOhlcSeries";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { getMetricSeries } from "@/lib/dataService";
 import { maxStaleLag } from "@shared/derivedMetrics";
-import { isFundPattern, resolveFundPattern, GUIDANCE_SLOT, fetchGuidanceIssuePts } from "@/lib/fundMetrics";
+import { GUIDANCE_SLOT, fetchGuidanceIssuePts } from "@/lib/guidanceMetrics";
 import {
   signalsForBundle,
   requiredValuationMetrics,
@@ -91,7 +91,7 @@ export const BAR_MODE_DEFAULTS: Record<
   monthly: { cooldown: 1, firingLookbackBars: 2, freqFloorPerYear: 0.25, valuationFreqFloorPerYear: 0.25, minOccurrences: 5 },
 };
 
-/** Fundamental print-grain signals fire ≤ ~4/yr (FY surprise: 1/yr) — their
+/** Guidance print-grain signals fire only a few times a year — their
  *  frequency floor caps well below the valuation family's. */
 const FUND_FREQ_FLOOR = 0.3;
 
@@ -233,21 +233,14 @@ async function buildSingleBundle(
     const fetched = await Promise.all(
       valuationMetrics.map(async (m) => {
         try {
-          // "Fund:* <kind>" patterns resolve per ticker to the best concrete
-          // uploaded-fundamentals key; the guidance SLOT resolves to the first
-          // guidance family with data. Either way the series is stored under
-          // the SLOT/PATTERN key so signals can look it up uniformly.
-          let pts: { time: string; value: number }[] | null;
-          let lagKey = m;
-          if (m === GUIDANCE_SLOT) {
-            pts = await fetchGuidanceIssuePts(ticker);
-          } else {
-            const actual = isFundPattern(m) ? await resolveFundPattern(ticker, m) : m;
-            if (actual) lagKey = actual;
-            pts = actual ? await getMetricSeries(ticker, actual, { slim: true }) : null;
-          }
+          // The guidance SLOT resolves per ticker to the first guidance family
+          // with data; the series is stored under the SLOT key so signals can
+          // look it up uniformly.
+          const pts = m === GUIDANCE_SLOT
+            ? await fetchGuidanceIssuePts(ticker)
+            : await getMetricSeries(ticker, m, { slim: true });
           if (!pts) return [m, null] as const;
-          return [m, alignMetricToDates(pts, dates, maxStaleLag(lagKey))] as const;
+          return [m, alignMetricToDates(pts, dates, maxStaleLag(m))] as const;
         } catch {
           return [m, null] as const;
         }
@@ -445,8 +438,8 @@ export async function evaluateBundle(bundle: SeriesBundle, settings: SweepSettin
           sig.family === "valuation"
             ? settings.valuationFreqFloorPerYear
             : sig.family === "fundamental"
-              // Print-grain signals fire at most ~4/yr (quarterly reports; FY
-              // surprise once a year) — the valuation floor would kill them.
+              // Guidance prints fire a few times a year at most — the
+              // valuation floor would kill them.
               ? Math.min(settings.valuationFreqFloorPerYear, FUND_FREQ_FLOOR)
               : settings.freqFloorPerYear;
         if (freqPerYear < freqFloor) continue;

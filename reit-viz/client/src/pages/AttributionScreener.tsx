@@ -63,7 +63,7 @@ const HORIZONS = [
 const LOOKBACKS = [
   { key: "5y", label: "5Y", years: 5 }, { key: "10y", label: "10Y", years: 10 }, { key: "all", label: "All", years: null as number | null },
 ];
-const PERIODS = BASIS_PERIODS.filter((p) => p !== "ACT");
+const PERIODS = BASIS_PERIODS;
 const winLabel = (d: number) => WINDOWS.find((w) => w.days === d)?.label ?? `${d}d`;
 const horLabel = (d: number) => HORIZONS.find((w) => w.days === d)?.label ?? `${d}d`;
 

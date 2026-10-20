@@ -3,7 +3,7 @@ import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getMultiMetricForAllTickers, getMetricTrailing, getMetricTrailingForTickers, formatMetricDisplay, formatMetricValue, metricDecimals, getRevisionMomentumAll, getCustomFundamentalMetrics, getTickersCacheSync, getTickers, getMetricSeries } from "@/lib/dataService";
+import { getMultiMetricForAllTickers, getMetricTrailing, getMetricTrailingForTickers, formatMetricDisplay, formatMetricValue, metricDecimals, getRevisionMomentumAll, getTickersCacheSync, getTickers, getMetricSeries } from "@/lib/dataService";
 import { ratioSeries, unorderedPairs } from "@/lib/pairValuation";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import {
@@ -1525,12 +1525,6 @@ export default function Ranking() {
                     ))}
                   </div>
                 ))}
-                {(() => { const cm = getCustomFundamentalMetrics().filter(m => !metrics.includes(m)); return cm.length > 0 ? (
-                  <div>
-                    <div className="px-2 py-1 text-[10px] font-semibold text-emerald-400 uppercase tracking-wider">Uploaded Fundamental</div>
-                    {cm.map(m => <SelectItem key={m} value={m}>{m}</SelectItem>)}
-                  </div>
-                ) : null; })()}
               </SelectContent>
             </Select>
             <Button

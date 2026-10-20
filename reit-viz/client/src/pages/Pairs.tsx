@@ -9,7 +9,7 @@ import {
   type PairsHandoff,
 } from "@/lib/navigateToPairs";
 import { useQuery } from "@tanstack/react-query";
-import { getTickers, getPairsData, getCustomFundamentalMetrics, getTickersCacheSync, formatMetricValue } from "@/lib/dataService";
+import { getTickers, getPairsData, getTickersCacheSync, formatMetricValue } from "@/lib/dataService";
 import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
 import {
   createChart,
@@ -4914,7 +4914,6 @@ function MetricPicker({
   /** The leg's ticker: offer only metrics it has current data for. */
   symbol?: string;
 }) {
-  const customMetrics = getCustomFundamentalMetrics();
   // Warm the tickers cache so the list below recomputes once it resolves.
   const { data: tickersMetaAll } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers });
   // Union curated metrics + the loaded universe's metrics + derived, grouped.
@@ -4944,12 +4943,6 @@ function MetricPicker({
             ))}
           </div>
         ))}
-        {customMetrics.length > 0 && (
-          <div>
-            <div className="px-2 py-1 text-[10px] font-semibold text-emerald-400 uppercase tracking-wider">Uploaded Fundamental</div>
-            {customMetrics.map(m => <SelectItem key={m} value={m}>{m}</SelectItem>)}
-          </div>
-        )}
       </SelectContent>
     </Select>
   );

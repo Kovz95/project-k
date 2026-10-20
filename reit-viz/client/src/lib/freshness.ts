@@ -62,7 +62,7 @@ export function useFreshnessAxis(): string[] {
 /** For a single-series/pair header: the date of the series' last point when
  *  that point is STALE (callers show "—" + "data ends <date>" instead of a
  *  "Now" value), or null when it's current / unknown. `metric` picks the
- *  window (guidance/Fund: get the long one); pass "" for a generic series. */
+ *  window (guidance gets the long one); pass "" for a generic series. */
 export function staleSince(series: readonly Pt[] | null | undefined, metric: string, dates: readonly string[]): string | null {
   if (!series?.length) return null;
   for (let i = series.length - 1; i >= 0; i--) {

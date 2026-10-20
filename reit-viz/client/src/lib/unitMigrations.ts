@@ -30,7 +30,7 @@ export function metricUnitsChanged(metric: unknown): boolean {
   const m = metric.trim();
   if (!(/^FCF\/P\b/.test(m) || m.startsWith("Guidance vs consensus - "))) return false;
   // Percent-stored names (suffix only, never rescaled) — unchanged.
-  if (m.startsWith("Fund: ") || /Chg%|Interest%|@Issue vs Cons%/.test(m) || /^Return on /i.test(m)) return false;
+  if (/Chg%|Interest%|@Issue vs Cons%/.test(m) || /^Return on /i.test(m)) return false;
   // Already ×100 under the pre-v2 rules — unchanged.
   if (/growth\b|\byield\b|\bpayout\b|cap\s*rate|%\s*off\b|%\s*change/i.test(m)) return false;
   return true;

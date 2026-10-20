@@ -2,8 +2,7 @@
 //
 // Faithful reconstruction of the production chunk driverScan-BlD7pNfH.js.
 // De-minified back into TypeScript. The engine:
-//   - Builds a factor catalog from the macro catalog (cached series only) plus
-//     the ticker's uploaded fundamental ("Fund: …") metrics.
+//   - Builds a factor catalog from the macro catalog (cached series only).
 //   - Loads each factor's time series (macro JSON or per-ticker metric series).
 //   - For each factor, scans every SCAN_WINDOWS lookback × SCAN_LAGS lead/lag,
 //     finds the window/lag that maximizes |Pearson r| against the target series,
@@ -14,7 +13,7 @@
 // Data is fetched through the same lib functions the bundle imported from the
 // shared chunk (see mapping in the comments next to each import).
 
-import { getMetricSeries, getTickersCacheSync, getTickers } from "./dataService";
+import { getMetricSeries } from "./dataService";
 import { fetchMacroCatalog, fetchStaticSeries } from "./macroStatic";
 
 // ── Shared point type used throughout the scan ──
@@ -237,13 +236,11 @@ export interface RunDriverScanOptions {
   ticker: string;
   targetMode: string;
   includeMacro?: boolean;
-  includeFund?: boolean;
   minObs?: number;
   signal?: AbortSignal;
   onProgress?: (done: number, total: number, phase: string) => void;
   /** Pre-resolved target price series (e.g. a basket's aggregate close) —
-   *  used instead of fetching `ticker`'s close. Fund factors still key off
-   *  `ticker`, so callers passing a synthetic target should disable them. */
+   *  used instead of fetching `ticker`'s close. */
   priceOverride?: Point[];
   /** Extra pre-resolved factors appended to the catalog (e.g. basket
    *  aggregates as candidate drivers). Empty-data entries are dropped. */
@@ -335,18 +332,13 @@ function scanFactor(
 // ════════════════════════════════════════════════════════════════════════
 
 /**
- * Build the factor catalog for a ticker and load each factor's time series.
+ * Build the factor catalog and load each factor's time series.
  *   Macro factors: every cached series in the macro catalog (spec "MACRO:<id>").
- *   Fundamental factors: the ticker's uploaded "Fund: …" metrics (spec
- *     "FUND:Fund: …"), discovered from the in-memory ticker cache (sync) or,
- *     as a fallback, the async ticker list.
  * Data is fetched in batches of 8 with a yield between batches so the UI stays
  * responsive and progress can be reported. Only factors with data are kept.
  */
 async function loadFactors(
-  ticker: string,
   includeMacro: boolean,
-  includeFund: boolean,
   onProgress?: (done: number, total: number) => void
 ): Promise<Factor[]> {
   const factors: Factor[] = [];
@@ -365,44 +357,6 @@ async function loadFactors(
     }
   }
 
-  if (includeFund) {
-    const sync = getTickersCacheSync();
-    if (sync) {
-      const meta = sync.find((t) => t.ticker === ticker);
-      if (meta) {
-        for (const metric of meta.metrics) {
-          if (metric.startsWith("Fund: ")) {
-            factors.push({
-              spec: `FUND:${metric}`,
-              label: metric.replace(/^Fund:\s*/, ""),
-              category: "Fundamentals",
-              data: [],
-            });
-          }
-        }
-      }
-    } else {
-      try {
-        const all = await getTickers();
-        const meta = all.find((t) => t.ticker === ticker);
-        if (meta) {
-          for (const metric of meta.metrics) {
-            if (metric.startsWith("Fund: ")) {
-              factors.push({
-                spec: `FUND:${metric}`,
-                label: metric.replace(/^Fund:\s*/, ""),
-                category: "Fundamentals",
-                data: [],
-              });
-            }
-          }
-        }
-      } catch {
-        // ignore — no fundamentals available
-      }
-    }
-  }
-
   const total = factors.length;
   let done = 0;
   const batchSize = 8;
@@ -414,9 +368,6 @@ async function loadFactors(
           if (f.spec.startsWith("MACRO:")) {
             const id = f.spec.replace("MACRO:", "");
             f.data = await fetchStaticSeries(id);
-          } else if (f.spec.startsWith("FUND:")) {
-            const metric = f.spec.replace("FUND:", "");
-            f.data = await getMetricSeries(ticker, metric, { slim: true });
           }
         } catch {
           f.data = [];
@@ -436,8 +387,8 @@ async function loadFactors(
 // ════════════════════════════════════════════════════════════════════════
 
 /**
- * Run the driver / factor scan for one ticker against the macro + fundamental
- * factor catalog across SCAN_WINDOWS and SCAN_LAGS. Honors the AbortSignal and
+ * Run the driver / factor scan for one ticker against the macro factor
+ * catalog across SCAN_WINDOWS and SCAN_LAGS. Honors the AbortSignal and
  * reports progress through onProgress(done, total, phase) where phase is
  * "load" (loading factor data) then "scan" (correlating).
  */
@@ -449,7 +400,6 @@ export async function runDriverScan(
     ticker,
     targetMode,
     includeMacro = true,
-    includeFund = true,
     minObs = 60,
     onProgress,
     signal,
@@ -469,9 +419,7 @@ export async function runDriverScan(
 
   const factors = [
     ...(await loadFactors(
-      ticker,
       includeMacro,
-      includeFund,
       (done, total) => onProgress?.(done, total, "load")
     )),
     ...extraFactors.filter((f) => f.data.length > 0),

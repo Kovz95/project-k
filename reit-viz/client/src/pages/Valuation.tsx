@@ -8,7 +8,6 @@ import {
   emptyClassFilters,
   serializeClassFilters,
   deserializeClassFilters,
-  getCustomFundamentalMetrics,
   getMetricTrailingAllTickers,
   getTickers,
   getTickersCacheSync,
@@ -306,7 +305,6 @@ export default function Valuation() {
   usePageState("valuation", getState, restoreState);
 
   // Built-in metrics (curated + universe + derived) grouped by category.
-  // Uploaded fundamental columns remain a separate group in the picker.
   const [dataMetrics, setDataMetrics] = useState<string[]>(() => {
     const c = getTickersCacheSync();
     return c ? [...new Set(c.flatMap((t) => t.metrics || []))] : [];
@@ -631,21 +629,6 @@ export default function Valuation() {
                 ))}
               </div>
             ))}
-            {(() => {
-              const customMetrics = getCustomFundamentalMetrics();
-              return customMetrics.length > 0 ? (
-                <React.Fragment>
-                  <div className="px-2 py-1 text-[10px] font-semibold text-emerald-400 uppercase tracking-wider">
-                    Uploaded Fundamental
-                  </div>
-                  {customMetrics.map((m: string) => (
-                    <SelectItem key={m} value={m}>
-                      {m}
-                    </SelectItem>
-                  ))}
-                </React.Fragment>
-              ) : null;
-            })()}
           </SelectContent>
         </Select>
 

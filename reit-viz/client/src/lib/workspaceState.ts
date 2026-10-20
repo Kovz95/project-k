@@ -1,10 +1,8 @@
 // Hand-written from call-site inference
 // useWorkspaceState: saves/restores per-key page state in the active workspace.
 // useWorkspaceStateEx: extended version (currently same interface; reserved for richer options).
-// useUploadedMetricColumns: reads uploaded custom metric column names from the upload context.
 
 import { useEffect, useCallback, useRef } from "react";
-import { useUpload } from "@/lib/uploadContext";
 
 const WORKSPACE_STORAGE_PREFIX = "reit-viz:workspace:";
 
@@ -80,22 +78,4 @@ export function useWorkspaceStateEx(
   opts?: { universeSig?: string; resultFields?: string[] }
 ): void {
   return useWorkspaceState(key, getState, setState, opts);
-}
-
-// ─── useUploadedMetricColumns ─────────────────────────────────────────────────
-
-/**
- * Returns the list of custom metric column names from the current workbook upload.
- */
-export function useUploadedMetricColumns(): string[] {
-  const upload = useUpload();
-  const sheets = (upload as any)?.sheets ?? upload?.fundamentalSheets ?? [];
-  if (!sheets || !sheets.length) return [];
-  const cols = new Set<string>();
-  for (const sheet of sheets) {
-    for (const metric of sheet.metrics ?? []) {
-      if (metric?.name) cols.add(metric.name);
-    }
-  }
-  return Array.from(cols);
 }

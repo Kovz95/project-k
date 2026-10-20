@@ -28,7 +28,7 @@ export const CONTEXT_YEARS = 5;
 export function barsPerYear(freq: AttrFreq) { return freq === "weekly" ? 52 : freq === "monthly" ? 12 : 252; }
 export function multipleName(basisLabel: string, period: BasisPeriod): string {
   const fam = basisLabel.split(" × ")[0];
-  return period === "ACT" ? `${fam} TTM` : `${fam} ${period}`;
+  return `${fam} ${period}`;
 }
 export function multipleContext(view: AlignedData | null, startIdx: number, freq: AttrFreq, name: string): MultipleContext | null {
   if (!view || view.multiple.length < 20) return null;

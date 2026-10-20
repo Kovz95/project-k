@@ -147,7 +147,7 @@ export function alignIntradayToAxis(bars: IntradayBar[], axis: IntradayBar[]): a
  * Re-stamp a series' points onto the shared weekly/monthly axis: each point
  * moves to the first axis date ≥ its time (its containing period bar). Dense
  * series already sit on period-end axis dates and pass through unchanged;
- * SPARSE series (report-date-stamped fundamentals prints) would otherwise
+ * SPARSE series (print-stamped guidance series) would otherwise
  * keep mid-week dates that don't exist on the axis — LWC then inserts extra
  * time slots on that pane and the logical-range pane sync drifts. Points past
  * the last axis date clamp to it; collisions keep the later point.

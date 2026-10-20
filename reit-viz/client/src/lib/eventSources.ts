@@ -17,21 +17,19 @@
 
 import { mean, stdDev, type EventBundle } from "./eventStudy";
 import { getTickerEvents, getMacroEventDates } from "./dataService";
-import { printIndices } from "./fundMetrics";
+import { printIndices } from "./guidanceMetrics";
 
 export type TechnicalConditionType = "sigma" | "high52" | "low52" | "gap";
 export type CalendarEventType = "earnings" | "ex_dividend" | "CPI" | "NFP" | "FOMC" | "GDP";
 export type CalendarConditionType = CalendarEventType | "month" | "window";
+/** "fundamental" = a guidance print: the workbook's guidance-at-issuance gap
+ *  (the type name is kept so saved studies keep loading). */
 export type StudyConditionType = TechnicalConditionType | CalendarConditionType | "fundamental";
 
-/** Derived series a "fundamental" condition can gate on: uploaded-fundamentals
- *  prints, or the workbook's guidance-at-issuance gap (no upload needed). */
-export type FundConditionKind = "Surprise%" | "YoY%" | "Accel" | "Guidance";
-export const FUND_CONDITION_KINDS: FundConditionKind[] = ["Surprise%", "YoY%", "Accel", "Guidance"];
+/** Sparse print series a "fundamental" condition gates on. */
+export type FundConditionKind = "Guidance";
+export const FUND_CONDITION_KINDS: FundConditionKind[] = ["Guidance"];
 export const FUND_KIND_LABELS: Record<FundConditionKind, string> = {
-  "Surprise%": "FY surprise vs consensus",
-  "YoY%": "YoY growth print",
-  "Accel": "Growth acceleration print",
   "Guidance": "Guidance vs consensus @ issuance",
 };
 
@@ -54,9 +52,9 @@ export interface StudyCondition {
   month: number;
   /** "MM-DD" anchors for type "window": fires on the first bar at/after startMMDD each year. */
   startMMDD: string;
-  // fundamental-print params (type "fundamental"): fires on report-date bars
-  // where the resolved uploaded-fundamentals derived series prints a value
-  // passing the comparator. The series arrives via opts.fundSeries.
+  // guidance-print params (type "fundamental"): fires on issuance/revision
+  // bars where the guidance-vs-consensus gap prints a value passing the
+  // comparator. The series arrives via opts.fundSeries.
   fundKind: FundConditionKind;
   fundOp: "gte" | "lte";
   fundThreshold: number;
@@ -78,7 +76,7 @@ export function newStudyCondition(type: StudyConditionType = "sigma"): StudyCond
     sigma: 2, sigmaWindow: 60, sigmaDirection: "either", sigmaBasis: "rolling",
     gapPct: 2, gapDirection: "either",
     month: new Date().getMonth() + 1, startMMDD: "01-01",
-    fundKind: "Surprise%", fundOp: "gte", fundThreshold: 2,
+    fundKind: "Guidance", fundOp: "gte", fundThreshold: 0,
     withinBars: 0,
   };
 }
@@ -194,8 +192,8 @@ function dailyReturns(closes: (number | null)[]): (number | null)[] {
  *  move is unavailable). */
 export interface StudyMaskOpts {
   extremeWindow?: number;
-  /** Uploaded-fundamentals derived series (forward-filled onto the bundle's
-   *  bars), keyed by kind — required for type "fundamental" conditions. */
+  /** Guidance print series (forward-filled onto the bundle's bars), keyed by
+   *  kind — required for type "fundamental" conditions. */
   fundSeries?: Partial<Record<FundConditionKind, (number | null)[]>>;
 }
 
@@ -284,9 +282,9 @@ export function computeStudyMask(
       if (fire) { mask[i] = true; value[i] = gap; }
     }
   } else if (cond.type === "fundamental") {
-    // Fires on report-date bars (prints of the forward-filled derived series)
-    // that pass the comparator; the trigger value is the print itself, so the
-    // study's trigger-value column reads as surprise/growth magnitude.
+    // Fires on print bars (value changes of the forward-filled series) that
+    // pass the comparator; the trigger value is the print itself, so the
+    // study's trigger-value column reads as the guidance gap.
     const series = opts?.fundSeries?.[cond.fundKind];
     if (series && series.length === n) {
       for (const i of printIndices(series)) {
@@ -334,7 +332,7 @@ export function warmupFor(cond: StudyCondition, extremeWindow = 252): number {
   if (cond.type === "sigma") return cond.sigmaBasis === "full" ? 30 : cond.sigmaWindow + 2;
   if (cond.type === "high52" || cond.type === "low52") return extremeWindow + 1;
   if (cond.type === "gap") return 2;
-  return 1; // calendar + fundamental prints need only the prior bar's close
+  return 1; // calendar + guidance prints need only the prior bar's close
 }
 
 /** Smear a mask forward: out[i] fires if mask fired anywhere in [i-within, i]. */

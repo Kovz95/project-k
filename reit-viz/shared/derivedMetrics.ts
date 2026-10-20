@@ -54,11 +54,11 @@ export function isDerivedSeriesMetric(metric: string): boolean {
 // ── Freshness (docs/series-availability-plan.md) ──
 // A value counts as CURRENT at a date only if its last data point is at most
 // this many trading days earlier: ~3 months for daily series, ~18 months for
-// event series that print rarely (guidance, quarterly fundamentals). Older
+// event series that print rarely (guidance). Older
 // values are stale — pickers hide them and as-of lookups return nothing
 // instead of passing a years-old number off as today's.
 export function maxStaleLag(metric: string): number {
-  return /guidance|@Issue|^Fund: /i.test(metric) ? 378 : 63;
+  return /guidance|@Issue/i.test(metric) ? 378 : 63;
 }
 
 /** True when a value stamped at `valueIdx` is still current at `targetIdx`. */

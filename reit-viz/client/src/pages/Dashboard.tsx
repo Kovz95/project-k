@@ -9,7 +9,6 @@ import { emptyClassFilters, applyClassFilters, type ClassFilters } from "@/compo
 import { CLASSIFICATION_KEYS } from "@/lib/classificationKeys";
 import type { TickerMeta } from "@shared/schema";
 import Sidebar from "@/components/Sidebar";
-import { useUpload } from "@/lib/uploadContext";
 import ChartArea from "@/components/ChartArea";
 import type { GridLayout } from "@/components/GridLayoutPicker";
 import DataTable from "@/components/DataTable";
@@ -47,7 +46,7 @@ export interface PlottedSeries {
   lineStyle?: number;    // 0=Solid, 1=Dotted, 2=Dashed, 3=LargeDashed, 4=SparseDotted
   /** "area" renders a zero-anchored shaded baseline area instead of a line.
    *  "step" renders a staircase (LWC lineType WithSteps) — the natural shape
-   *  for sparse report-date-stamped series. "Fund: " metrics step by default
+   *  for sparse print-stamped series. Guidance @Issue metrics step by default
    *  even without this flag (see ChartPane). */
   seriesType?: "line" | "area" | "step";
   /** Keep on the pane's main (right) price scale even when 2+ series would
@@ -472,14 +471,13 @@ const SYNTHETIC_TICKERS = new Set([
 ]);
 
 // Drop series data that a load/restore re-fetches (refetchSeriesData), keeping
-// it inline only for uploaded series and derived (synthetic / BASKET:) series,
-// which have no server source. Used by the workspace save AND the custom-chart
-// autosave so neither serialises ~6.5k-bar arrays per series.
+// it inline only for derived (synthetic / BASKET:) series, which have no
+// server source. Used by the workspace save AND the custom-chart autosave so
+// neither serialises ~6.5k-bar arrays per series.
 function stripRefetchableData(series: PlottedSeries[]): PlottedSeries[] {
   return series.map((s) => {
-    const isUploaded = s.id.startsWith("uploaded:") || s.metric.startsWith("xl:");
     const isDerived = SYNTHETIC_TICKERS.has(s.ticker) || isBasketTicker(s.ticker);
-    return (isUploaded || isDerived) ? s : { ...s, data: [] };
+    return isDerived ? s : { ...s, data: [] };
   });
 }
 
@@ -525,8 +523,6 @@ export default function Dashboard() {
       return next;
     });
   }, [ohlcCache, activeTicker, panes, plottedSeries]);
-  // Fundamental sheets from upload context
-  const { fundamentalSheets, setFundamentalSheets } = useUpload();
   // Force-open sidebar section (for macro overlay quick access)
   const [forceOpenSection, setForceOpenSection] = useState<string | null>(null);
   // Universe context (for workspace save/load)
@@ -659,7 +655,6 @@ export default function Dashboard() {
       activeTicker,
       chartConfig,
       activeView,
-      uploadedSheets: fundamentalSheets,
       nextPaneId,
       customChartViews: memChartViews,
       layoutMode,
@@ -668,7 +663,7 @@ export default function Dashboard() {
       // Only panes that still exist — a reused pane id must not inherit old drawings.
       drawings: Object.fromEntries(Object.entries(paneDrawings).filter(([id]) => panes.some((p) => String(p.id) === id))),
     };
-  }, [plottedSeries, panes, activeTicker, chartConfig, activeView, fundamentalSheets, memChartViews, layoutMode, indicatorsMap, colorByMap, paneDrawings]);
+  }, [plottedSeries, panes, activeTicker, chartConfig, activeView, memChartViews, layoutMode, indicatorsMap, colorByMap, paneDrawings]);
 
   const refetchSeriesData = useCallback((stateSeries: PlottedSeries[]) => {
     // Per-call cache so a basket's OHLC is fetched once even if it backs both
@@ -700,7 +695,7 @@ export default function Dashboard() {
     // but line/L+Dot panes and the Data Table read the series' own data, so a
     // restored workspace in line mode stays blank until these are refilled.
     const seriesToFetch = stateSeries.filter(
-      (s: any) => !s.id.startsWith("uploaded:") && !s.metric.startsWith("xl:") && !SYNTHETIC_TICKERS.has(s.ticker) && (!s.data || s.data.length === 0)
+      (s: any) => !SYNTHETIC_TICKERS.has(s.ticker) && (!s.data || s.data.length === 0)
     );
     for (const s of seriesToFetch) {
       if (s.id.startsWith("macro:")) {
@@ -797,9 +792,6 @@ export default function Dashboard() {
       }
     }
     if (state.chartConfig) setChartConfig(state.chartConfig);
-    if (state.uploadedSheets) {
-      setFundamentalSheets(state.uploadedSheets);
-    }
     if (state.customChartViews) setMemChartViews(state.customChartViews);
     if (state.layoutMode) setLayoutMode(state.layoutMode);
     if (state.indicatorsMap) setIndicatorsMap(state.indicatorsMap);
@@ -832,7 +824,7 @@ export default function Dashboard() {
 
   // Workspace-facing restore/serialize: while a research view is pending or up,
   // park the user's layout instead of applying it (only the non-layout parts —
-  // chart prefs, uploaded sheets, custom view templates — apply), and save the
+  // chart prefs, custom view templates — apply), and save the
   // parked layout instead of the research view. A restore that arrives well
   // after the research view opened is a deliberate workspace load: leave the
   // research view and apply it.
@@ -842,7 +834,6 @@ export default function Dashboard() {
       if (!state) return;
       researchSavedLayoutRef.current = state;
       if (state.chartConfig) setChartConfig(state.chartConfig);
-      if (state.uploadedSheets) setFundamentalSheets(state.uploadedSheets);
       if (state.customChartViews) setMemChartViews(state.customChartViews);
       return;
     }
@@ -852,7 +843,7 @@ export default function Dashboard() {
       setResearchView(null);
     }
     restoreCharts(state);
-  }, [restoreCharts, setFundamentalSheets]);
+  }, [restoreCharts]);
   const serializeChartsForWorkspace = useCallback(() => {
     if (researchView || researchPendingRef.current) return researchSavedLayoutRef.current;
     return serializeCharts();
@@ -1307,10 +1298,7 @@ export default function Dashboard() {
       setActiveTicker(newTicker);
 
       // Series that belong to the old company AND can be refetched by metric.
-      const belongsToOld = (s: PlottedSeries) =>
-        s.ticker === oldTicker &&
-        !s.id.startsWith("uploaded:") &&
-        !s.metric.startsWith("xl:");
+      const belongsToOld = (s: PlottedSeries) => s.ticker === oldTicker;
 
       const oldName = tickerDisplayName(oldTicker);
       const newName = tickerDisplayName(newTicker);

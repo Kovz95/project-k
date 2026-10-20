@@ -14,7 +14,6 @@ import { registerChatRoute } from "./chatRoute";
 import macroEventsJson from "./macro-events.json";
 import { toRatioSource, compareRatiosWithLive, type RatioSource, type RatioReport } from "./ratioCompare";
 import { realignTickerData, realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, dropStrayDuplicates, rleDecode, rleEncode, type RleArray } from "./realign";
-import { ingestFundamentalsWorkbook, wipeFundamentals } from "./fundamentals";
 import { computeRvVerdictBatch } from "./rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
 import { fetchYahooPrices, clearCache, yahooFetchStats } from "./yahooPrices";
@@ -29,7 +28,7 @@ import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { SI_DELTA_REPORTS, siDeltaAt } from "@shared/siDelta";
 import { periodStartDate } from "@shared/periodStart";
-import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, withDataWrite, onDataWritten } from "./dataWriteLock";
+import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, onDataWritten } from "./dataWriteLock";
 import { modeDataDir, sharedDataDir, getActiveMode, setActiveMode, isDataMode, dataModeStatus, onDataModeChanged, type DataMode } from "./dataMode";
 
 // Ticker data lives in the active mode's folder (data/modes/<mode>/, server/dataMode.ts); shared caches in data/.
@@ -71,7 +70,7 @@ function readTickersMeta(): any[] {
 
 const SCAN_SIG_FILES = [
   "dates.json", "tickers.json", "events.json", "sources.json", "data.json",
-  "classification-overrides.json", "excluded-tickers.json", "fundamentals-meta.json", "caprate-meta.json",
+  "classification-overrides.json", "excluded-tickers.json",
 ];
 
 function tickerDataSignature(tickerDir: string, files: string[]): string {
@@ -5191,200 +5190,6 @@ export async function registerRoutes(server: Server, app: Express) {
       res.status(500).json({ error: e?.message ?? "series audit failed" });
     }
   }));
-  app.get("/api/data/caprate-meta", (req, res) => {
-    const capMetaFile = path.join(modeDataDir(), "caprate-meta.json");
-    if (!fs.existsSync(capMetaFile)) {
-      return res.json({ loaded: false });
-    }
-    try {
-      const meta = readJSON(capMetaFile);
-      return res.json({ loaded: true, ...meta });
-    } catch {
-      return res.json({ loaded: false });
-    }
-  });
-
-  // Save cap rate metadata (from client-side upload)
-  app.post("/api/data/caprate-meta", (req, res) => {
-    const capMetaFile = path.join(modeDataDir(), "caprate-meta.json");
-    const { workbook, tickersUpdated, totalPoints } = req.body;
-    const meta = {
-      workbook: workbook || "Unknown",
-      uploadedAt: new Date().toISOString(),
-      tickersUpdated: tickersUpdated || 0,
-      totalPoints: totalPoints || 0,
-      fileSize: 0,
-    };
-    fs.writeFileSync(capMetaFile, JSON.stringify(meta, null, 2));
-    res.json({ ok: true });
-  });
-
-  // ── Upload implied cap rate workbook ──
-  app.post("/api/data/caprate-upload", safeUploadSingle("workbook"), async (req, res) => {
-    if (!req.file) {
-      return res.status(400).json({ error: "No file uploaded" });
-    }
-    const uploadedPath = req.file.path;
-    const workbookName = req.file.originalname;
-    try {
-      console.log(`[caprate-upload] Parsing ${workbookName} (${(req.file.size / 1024 / 1024).toFixed(1)} MB)...`);
-      const scriptPath = path.join(process.cwd(), "scripts", "parse-cap-rates.py");
-      // The script rewrites ticker files in data/ itself. Run it async — execSync
-      // froze the whole server for the run — under the data-write lock.
-      const output = await withDataWrite("caprate-upload", () => new Promise<string>((resolve, reject) => {
-        execFile("python3", [scriptPath, uploadedPath, modeDataDir()], { maxBuffer: 50 * 1024 * 1024, timeout: 120000 }, (err, stdout, stderr) => {
-          if (err) { (err as any).stderr = stderr; reject(err); } else resolve(String(stdout));
-        });
-      }));
-      console.log(`[caprate-upload] Output:\n${output}`);
-
-      // Parse the output for stats
-      const updatedMatch = output.match(/(\d+) tickers updated/);
-      const skippedFileMatch = output.match(/(\d+) skipped \(no file\)/);
-      const skippedDataMatch = output.match(/(\d+) skipped \(no data\)/);
-      const pointsMatch = output.match(/Total cap rate data points: (\d+)/);
-
-      // Clear datesCache so API serves fresh data
-      datesCache = null;
-
-      const updatedCount = parseInt(updatedMatch?.[1] || "0");
-      const totalPts = parseInt(pointsMatch?.[1] || "0");
-
-      // Persist cap rate workbook metadata
-      const capMetaFile = path.join(modeDataDir(), "caprate-meta.json");
-      const capMeta = {
-        workbook: workbookName,
-        uploadedAt: new Date().toISOString(),
-        tickersUpdated: updatedCount,
-        totalPoints: totalPts,
-        fileSize: req.file!.size,
-      };
-      fs.writeFileSync(capMetaFile, JSON.stringify(capMeta, null, 2));
-
-      res.json({
-        success: true,
-        workbook: workbookName,
-        updated: updatedCount,
-        skippedNoFile: parseInt(skippedFileMatch?.[1] || "0"),
-        skippedNoData: parseInt(skippedDataMatch?.[1] || "0"),
-        totalPoints: totalPts,
-        output,
-      });
-    } catch (e: any) {
-      console.error("[caprate-upload] Error:", e);
-      res.status(500).json({ error: e.message, stderr: e.stderr?.toString() });
-    } finally {
-      try { fs.unlinkSync(uploadedPath); } catch (_) {}
-    }
-  });
-
-  // ── Wipe the implied cap rate data layer ──
-  app.post("/api/data/wipe-caprate", async (_req, res) => {
-    let releaseWrite: (() => void) | null = null;
-    try {
-      releaseWrite = await beginDataWrite("wipe-caprate");
-      const tickersDir = path.join(modeDataDir(), "tickers");
-      const tickersFile = path.join(modeDataDir(), "tickers.json");
-      const capMetaFile = path.join(modeDataDir(), "caprate-meta.json");
-
-      let strippedFiles = 0;
-      let totalChecked = 0;
-      if (fs.existsSync(tickersDir)) {
-        const files = fs.readdirSync(tickersDir).filter((f) => f.endsWith(".json"));
-        totalChecked = files.length;
-        for (const f of files) {
-          await yieldToLoop();
-          const p = path.join(tickersDir, f);
-          try {
-            const data = readJSON(p);
-            if (data && Object.prototype.hasOwnProperty.call(data, "Implied Cap Rate")) {
-              delete data["Implied Cap Rate"];
-              fs.writeFileSync(p, JSON.stringify(data));
-              strippedFiles++;
-            }
-          } catch (_) { /* skip unreadable file */ }
-        }
-      }
-
-      // Remove "Implied Cap Rate" from each ticker's metrics list
-      let metaUpdated = 0;
-      if (fs.existsSync(tickersFile)) {
-        try {
-          const tickers: any[] = readJSON(tickersFile);
-          for (const t of tickers) {
-            if (Array.isArray(t.metrics)) {
-              const before = t.metrics.length;
-              t.metrics = t.metrics.filter((m: string) => m !== "Implied Cap Rate");
-              if (t.metrics.length !== before) metaUpdated++;
-            }
-          }
-          fs.writeFileSync(tickersFile, JSON.stringify(tickers, null, 2));
-        } catch (_) { /* leave tickers.json alone if unreadable */ }
-      }
-
-      // Drop the meta record so the UI card disappears
-      if (fs.existsSync(capMetaFile)) {
-        try { fs.unlinkSync(capMetaFile); } catch (_) {}
-      }
-
-      datesCache = null;
-      res.json({ ok: true, strippedFiles, totalChecked, metaUpdated });
-    } catch (e: any) {
-      res.status(500).json({ error: e.message });
-    } finally {
-      releaseWrite?.();
-    }
-  });
-
-  // ── Historical fundamentals metadata ──
-  app.get("/api/data/fundamentals-meta", (_req, res) => {
-    const metaFile = path.join(modeDataDir(), "fundamentals-meta.json");
-    if (!fs.existsSync(metaFile)) {
-      return res.json({ loaded: false });
-    }
-    try {
-      const meta = readJSON(metaFile);
-      return res.json({ loaded: true, ...meta });
-    } catch {
-      return res.json({ loaded: false });
-    }
-  });
-
-  // ── Upload a historical-fundamentals workbook (one sheet per ticker,
-  //    metrics in column A, Q/H/FY periods across the header row) ──
-  app.post("/api/data/fundamentals-upload", safeUploadSingle("workbook"), async (req, res) => {
-    if (!req.file) {
-      return res.status(400).json({ error: "No file uploaded" });
-    }
-    const uploadedPath = req.file.path;
-    const workbookName = req.file.originalname;
-    try {
-      console.log(`[fundamentals-upload] Parsing ${workbookName} (${(req.file.size / 1024 / 1024).toFixed(1)} MB)...`);
-      const fileSize = req.file.size;
-      const stats = await withDataWrite("fundamentals-upload", () => ingestFundamentalsWorkbook(uploadedPath, modeDataDir(), workbookName, fileSize));
-      console.log(
-        `[fundamentals-upload] ${stats.tickersUpdated} tickers, ${stats.metricKeys} metric keys, ` +
-        `${stats.totalPoints} points (${stats.reportStamped} report-dated, ${stats.fallbackStamped} fallback-lagged)`,
-      );
-      res.json({ success: true, ...stats });
-    } catch (e: any) {
-      console.error("[fundamentals-upload] Error:", e);
-      res.status(500).json({ error: e.message });
-    } finally {
-      try { fs.unlinkSync(uploadedPath); } catch (_) {}
-    }
-  });
-
-  // ── Wipe the historical-fundamentals data layer (all "Fund: " keys) ──
-  app.post("/api/data/wipe-fundamentals", async (_req, res) => {
-    try {
-      const result = await withDataWrite("wipe-fundamentals", () => wipeFundamentals(modeDataDir()));
-      res.json({ ok: true, ...result });
-    } catch (e: any) {
-      res.status(500).json({ error: e.message });
-    }
-  });
-
   // ── Wipe a specific workbook's tickers ──
   // Set display names for existing tickers — body: { names: { TICKER: "Name" } }.
   // Restores names a workbook without a Tickerlist replaced with online look-ups.

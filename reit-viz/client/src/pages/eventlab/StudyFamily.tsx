@@ -48,12 +48,11 @@ import {
 } from "@/lib/eventStudy";
 import {
   newStudyCondition, studyConditionLabel, combineConditions, isCalendarType,
-  fetchCalendarDates, FUND_CONDITION_KINDS, FUND_KIND_LABELS,
+  fetchCalendarDates, FUND_KIND_LABELS,
   type StudyCondition, type StudyConditionType, type CalendarDates,
   type FundConditionKind,
 } from "@/lib/eventSources";
-import { resolveFundPattern, fundPattern, forwardFillOnDates, fetchGuidanceIssuePts, type FundKind } from "@/lib/fundMetrics";
-import { getMetricSeries } from "@/lib/dataService";
+import { forwardFillOnDates, fetchGuidanceIssuePts } from "@/lib/guidanceMetrics";
 import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
@@ -106,7 +105,7 @@ function barWord(mode: StudyBarMode, n: number): string {
 }
 
 // ── Study wrapper over the shared libs ─────────────────────────────────────────
-/** Sparse fundamentals prints per kind — forward-filled onto the (possibly
+/** Sparse guidance prints per kind — forward-filled onto the (possibly
  *  resampled) bar axis inside computeStudy, so coarse bar modes stay correct. */
 type FundPts = Partial<Record<FundConditionKind, { time: string; value: number }[]>>;
 
@@ -141,30 +140,16 @@ function needsCalendar(conditions: StudyCondition[]): boolean {
   return conditions.some(c => isCalendarType(c.type));
 }
 
-/** Fetch the sparse prints of every fundamentals kind the conditions gate on
- *  (resolved per symbol from the uploaded "Fund: " metrics; null when the
- *  study has no fundamental condition or the symbol has no matching upload). */
+/** Fetch the sparse guidance prints the conditions gate on (the workbook's
+ *  guidance-at-issuance gap, resolved to the first guidance family with data;
+ *  null when the study has no guidance condition or the symbol has none). */
 async function fetchFundPts(symbol: string, conditions: StudyCondition[]): Promise<FundPts | null> {
-  const kinds = [...new Set(
-    conditions.filter(c => c?.type === "fundamental").map(c => c.fundKind),
-  )] as FundConditionKind[];
-  if (kinds.length === 0) return null;
+  if (!conditions.some(c => c?.type === "fundamental")) return null;
   const out: FundPts = {};
-  await Promise.all(kinds.map(async (kind) => {
-    try {
-      if (kind === "Guidance") {
-        // Workbook guidance-at-issuance gap — resolved to the first guidance
-        // family with data, no upload required.
-        const pts = await fetchGuidanceIssuePts(symbol);
-        if (pts && pts.length > 0) out[kind] = pts;
-        return;
-      }
-      const metric = await resolveFundPattern(symbol, fundPattern(kind as FundKind));
-      if (!metric) return;
-      const pts = await getMetricSeries(symbol, metric, { slim: true });
-      if (pts && pts.length > 0) out[kind] = pts;
-    } catch { /* symbol has no matching fundamentals — condition yields no events */ }
-  }));
+  try {
+    const pts = await fetchGuidanceIssuePts(symbol);
+    if (pts && pts.length > 0) out.Guidance = pts;
+  } catch { /* symbol has no guidance series — condition yields no events */ }
   return out;
 }
 
@@ -246,7 +231,7 @@ function ConditionEditor({ cond, onChange, onRemove, canRemove }: {
             <SelectItem value="GDP">GDP</SelectItem>
             <SelectItem value="month">Start of month</SelectItem>
             <SelectItem value="window">Yearly window</SelectItem>
-            <SelectItem value="fundamental">Fundamental print</SelectItem>
+            <SelectItem value="fundamental">Guidance print</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -330,14 +315,9 @@ function ConditionEditor({ cond, onChange, onRemove, canRemove }: {
         <>
           <div className="flex flex-col gap-1 w-[190px]">
             <Label className="text-xs text-muted-foreground">Series</Label>
-            <Select value={cond.fundKind ?? "Surprise%"} onValueChange={v => set("fundKind", v as FundConditionKind)}>
-              <SelectTrigger className="h-8" data-testid="select-fund-kind"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {FUND_CONDITION_KINDS.map(k => (
-                  <SelectItem key={k} value={k}>{FUND_KIND_LABELS[k]}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="h-8 flex items-center text-xs text-muted-foreground" data-testid="fund-kind-label">
+              {FUND_KIND_LABELS[(cond.fundKind ?? "Guidance") as FundConditionKind] ?? FUND_KIND_LABELS.Guidance}
+            </div>
           </div>
           <div className="flex flex-col gap-1 w-[80px]">
             <Label className="text-xs text-muted-foreground">Op</Label>
@@ -354,7 +334,7 @@ function ConditionEditor({ cond, onChange, onRemove, canRemove }: {
             <Input type="number" step="0.5" value={cond.fundThreshold ?? 2}
               onChange={e => set("fundThreshold", parseFloat(e.target.value) || 0)} className="h-8"
               data-testid="input-fund-threshold"
-              title="Percent for Surprise%/YoY%, percentage points for Accel. Fires on report-date prints of the uploaded fundamentals (Data Manager → Historical Fundamentals)." />
+              title="Percentage points of guidance vs consensus. Fires on the days the workbook's guidance is issued or revised." />
           </div>
         </>
       )}
@@ -740,7 +720,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
         loadAnySeries(runConfig.symbol),
         loadAnySeries(runConfig.symbolB),
         needsCalendar(runConfig.conditions) ? fetchCalendarDates(runConfig.symbol) : Promise.resolve(null),
-        // Like the calendar, fundamentals come from leg A.
+        // Like the calendar, guidance prints come from leg A.
         fetchFundPts(runConfig.symbol, runConfig.conditions),
       ]);
       return { a, b, calendar, fundPts };

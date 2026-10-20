@@ -138,7 +138,7 @@ const FAMILY_LABELS: Record<SignalFamily, string> = {
   technical: "Technical",
   event: "Events",
   valuation: "Valuation",
-  fundamental: "Fundamentals",
+  fundamental: "Guidance",
   pair: "Pairs",
 };
 

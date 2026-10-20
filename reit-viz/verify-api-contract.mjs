@@ -36,7 +36,7 @@ for (const u of [
   `/api/pairs?a=${T}&b=${T2}&metricA=close&metricB=close&zscore=60`, "/api/events", `/api/events/${T}`,
   "/api/macro/catalog", "/api/macro/series?ids=DGS10", "/api/macro/status",
   "/api/earnings-calendar", "/api/stalls?limit=5", "/api/data/status", "/api/data/sources", "/api/source-health",
-  "/api/series-audit", "/api/data/caprate-meta", "/api/data/fundamentals-meta", `/api/intraday/${T}?interval=60m&days=30`,
+  "/api/series-audit", `/api/intraday/${T}?interval=60m&days=30`,
   `/api/yahoo-prices/${T}`, "/api/liquidity/adv-bulk?window=60", "/api/yahoo-search?q=prologis",
   "/api/classification-overrides", "/api/excluded-tickers/workbook", "/api/excluded-tickers/global", "/api/baskets",
   `/api/peer-relative?ticker=${T}&metric=${enc("P/FFO FY2")}&dimension=subindustry`, "/api/global-universe",

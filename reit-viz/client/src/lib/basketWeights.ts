@@ -109,12 +109,7 @@ export async function fetchMarketCap(
   ticker: string,
   fetcher: MetricFetcher,
 ): Promise<number | null> {
-  const sources = [
-    "Fund: Market Cap",
-    "Market Cap",
-    "Fund: Enterprise Value",
-    "Enterprise Value",
-  ];
+  const sources = ["Market Cap", "Enterprise Value"];
   for (const source of sources) {
     try {
       const series = await fetcher(ticker, source);

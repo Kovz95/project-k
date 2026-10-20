@@ -3,14 +3,14 @@
 // the name has data for it AND its last point is current (shared isFreshAt:
 // within 63 trading days of the name's own last close, 378 for event series
 // such as guidance). Pair symbols ("A/B") need both legs; baskets and
-// synthetic series ("Attr: …", "xl:…") are always allowed. While the coverage
+// synthetic series ("Attr: …") are always allowed. While the coverage
 // is loading (or with no name chosen), everything is allowed, so pickers never
 // flash empty.
 import { useEffect, useMemo, useState } from "react";
 import { getSeriesCoverage } from "@/lib/dataService";
 import { isFreshAt } from "@shared/derivedMetrics";
 
-const ALWAYS = [/^Attr: /, /^xl:/, /^__/];
+const ALWAYS = [/^Attr: /, /^__/];
 
 function legsOf(symbol: string): string[] {
   return symbol.split("/").map((s) => s.trim().toUpperCase()).filter((s) => s && !s.startsWith("BASKET:"));

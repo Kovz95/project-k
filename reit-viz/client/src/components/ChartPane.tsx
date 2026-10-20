@@ -3844,15 +3844,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           seriesMapRef.current.set(ps.id, as as any);
           continue;
         }
-        // Sparse report-date-stamped fundamentals render as a staircase
+        // Sparse print-stamped series (guidance @Issue) render as a staircase
         // (lineType 1 = WithSteps) with persistent dots on the actual prints.
-        // The daily P/TTM derived multiple is a continuous series → plain line.
         // Print dots only when the series is actually sparse — the same metric
         // forward-filled onto the hourly axis becomes dense and would dot
         // every bar (150 ≈ 30+ years of quarterly prints).
-        const isStep = ps.seriesType === "step" ||
-          (ps.metric.startsWith("Fund: ") && !/ P\/TTM \(/.test(ps.metric)) ||
-          ps.metric.includes("@Issue vs Cons%");
+        const isStep = ps.seriesType === "step" || ps.metric.includes("@Issue vs Cons%");
         const stepDots = isStep && (ps.data?.length ?? 0) <= 150;
         const ls = chart.addSeries(LineSeries, {
           color: ps.color,
@@ -3895,9 +3892,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         // chart-type change actually toggles the dots (otherwise the markers
         // keep whatever state they had when the series was first created).
         const existing = seriesMapRef.current.get(ps.id)!;
-        const isStepUpd = ps.seriesType === "step" ||
-          (ps.metric.startsWith("Fund: ") && !/ P\/TTM \(/.test(ps.metric)) ||
-          ps.metric.includes("@Issue vs Cons%");
+        const isStepUpd = ps.seriesType === "step" || ps.metric.includes("@Issue vs Cons%");
         const stepDotsUpd = isStepUpd && (ps.data?.length ?? 0) <= 150;
         try {
           existing.applyOptions({

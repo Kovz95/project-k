@@ -49,7 +49,6 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { CanvasDownloadButton } from "@/lib/exportMenu";
 import { fetchScatterData } from "@/lib/fetchWorkbookData";
-import { useUploadedMetricColumns } from "@/lib/workspaceState";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -508,7 +507,6 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
     return () => { cancelled = true; };
   }, []);
   // Built-in metrics (curated + universe + derived), grouped by category.
-  // Uploaded fundamental columns are kept as a separate group in the picker.
   const metricGroups = useMemo(
     () => groupMetricsByCategory([...new Set([...Object.values(METRIC_GROUPS_BASE).flat(), ...DERIVED_METRICS, ...dataMetrics])]),
     [dataMetrics],
@@ -1921,7 +1919,6 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
     URL.revokeObjectURL(url);
   };
 
-  const uploadedColumns = useUploadedMetricColumns();
 
   return (
     <div className="flex flex-col h-full bg-background" data-testid="scatter-page">
@@ -1987,9 +1984,9 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
         </DropdownMenu>
         <div className="h-5 w-px bg-border" />
         <span className="text-xs font-semibold text-muted-foreground">X</span>
-        <MetricPicker value={metricX} onChange={setMetricX} testId="scatter-x" uploadedColumns={uploadedColumns} groups={metricGroups} />
+        <MetricPicker value={metricX} onChange={setMetricX} testId="scatter-x" groups={metricGroups} />
         <span className="text-xs font-semibold text-muted-foreground">Y</span>
-        <MetricPicker value={metricY} onChange={setMetricY} testId="scatter-y" uploadedColumns={uploadedColumns} groups={metricGroups} />
+        <MetricPicker value={metricY} onChange={setMetricY} testId="scatter-y" groups={metricGroups} />
         <span className="text-xs font-semibold text-muted-foreground">Size</span>
         <Select value={metricZ} onValueChange={setMetricZ}>
           <SelectTrigger className="h-6 text-[11px] w-[180px]" data-testid="scatter-z">
@@ -2003,15 +2000,6 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
                 {metrics.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
               </div>
             ))}
-            {(() => {
-              const cols = uploadedColumns;
-              return cols.length > 0 ? (
-                <div>
-                  <div className="px-2 py-1 text-[10px] font-semibold text-emerald-400 uppercase tracking-wider">Uploaded Fundamental</div>
-                  {cols.map((c: string) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-                </div>
-              ) : null;
-            })()}
           </SelectContent>
         </Select>
         <div className="h-5 w-px bg-border mx-0.5" />
@@ -2037,7 +2025,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
             </SelectContent>
           </Select>
         ) : (
-          <MetricPicker value={colorMetric} onChange={setColorMetric} testId="scatter-color-metric" uploadedColumns={uploadedColumns} groups={metricGroups} />
+          <MetricPicker value={colorMetric} onChange={setColorMetric} testId="scatter-color-metric" groups={metricGroups} />
         )}
         <div className="h-5 w-px bg-border mx-0.5" />
         <span className="text-xs font-semibold text-muted-foreground">Date</span>
@@ -2621,11 +2609,10 @@ interface MetricPickerProps {
   value: string;
   onChange: (v: string) => void;
   testId?: string;
-  uploadedColumns: string[];
   groups: Array<{ category: string; metrics: string[] }>;
 }
 
-function MetricPicker({ value, onChange, testId, uploadedColumns, groups }: MetricPickerProps) {
+function MetricPicker({ value, onChange, testId, groups }: MetricPickerProps) {
   return (
     <Select value={value} onValueChange={onChange}>
       <SelectTrigger className="h-6 text-[11px] w-[180px]" data-testid={testId}>
@@ -2639,12 +2626,6 @@ function MetricPicker({ value, onChange, testId, uploadedColumns, groups }: Metr
             {metrics.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
           </div>
         ))}
-        {uploadedColumns.length > 0 && (
-          <div>
-            <div className="px-2 py-1 text-[10px] font-semibold text-emerald-400 uppercase tracking-wider">Uploaded Fundamental</div>
-            {uploadedColumns.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-          </div>
-        )}
       </SelectContent>
     </Select>
   );

@@ -1290,7 +1290,7 @@ export default function ChartArea({
         sbp[Number(pid)] = (list as PlottedSeries[]).map((s) => ({
           ...s,
           // Downsample to period bars, then snap onto the shared axis — sparse
-          // report-date series (fundamentals prints) keep mid-week dates that
+          // print-stamped series (guidance prints) keep mid-week dates that
           // would otherwise add off-axis time slots and skew pane sync.
           data: snapSeriesToAxisDates(downsampleSeries(s.data as any, frequency), axisDates) as any,
         }));

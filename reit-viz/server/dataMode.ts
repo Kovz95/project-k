@@ -23,7 +23,7 @@ const ACTIVE_FILE = path.join(ROOT, "active-mode.json");
 export const PER_MODE_ENTRIES = [
   "tickers", "tickers.json", "dates.json", "events.json", "sources.json", ".ingest-manifest.json",
   "classification-overrides.json", "classification-overrides.json.bak", "excluded-tickers.json",
-  "fundamentals-meta.json", "caprate-meta.json", "price-extension.json", "audit", "yield-corr",
+  "price-extension.json", "audit", "yield-corr",
 ];
 
 export const isDataMode = (v: unknown): v is DataMode => (DATA_MODES as readonly string[]).includes(v as string);

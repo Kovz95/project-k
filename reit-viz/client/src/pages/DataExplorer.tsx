@@ -1688,7 +1688,7 @@ export default function DataExplorer() {
 
         <label
           className="flex items-center gap-1 cursor-pointer select-none text-muted-foreground hover:text-foreground"
-          title="Hide metric columns whose last value trails this ticker's last close by more than ~3 months (daily series) or ~18 months (guidance / quarterly fundamentals). Pinned columns stay visible."
+          title="Hide metric columns whose last value trails this ticker's last close by more than ~3 months (daily series) or ~18 months (guidance). Pinned columns stay visible."
         >
           <input
             type="checkbox"

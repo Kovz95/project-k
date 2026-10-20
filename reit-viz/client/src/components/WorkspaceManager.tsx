@@ -37,7 +37,6 @@ import { apiRequest, API_BASE } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useWorkspaceContext } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
-import { useUpload } from "@/lib/uploadContext";
 import { loadWalls } from "@/lib/walls";
 import { WORKSPACE_VERSION, normalizeWorkspaceState, requestWorkspaceLoad, slimTabs, getCachedWorkspaceList, setCachedWorkspaceList } from "@/lib/workspaceIO";
 import { DataModeSwitch } from "@/components/DataModeSwitch";
@@ -98,7 +97,6 @@ export default function WorkspaceManager({
 }: WorkspaceManagerProps) {
   const { serializeAll, restoreAll } = useWorkspaceContext();
   const universe = useUniverse();
-  const { serializeFundamental } = useUpload();
   const [activeIdLocal, setActiveIdLocal] = useState<number | null>(readActiveId);
   const activeWorkspaceId = activeIdProp !== undefined ? activeIdProp : activeIdLocal;
   const onSetActiveWorkspaceId = (id: number | null) => {
@@ -111,13 +109,11 @@ export default function WorkspaceManager({
   const onSave = async (): Promise<any> => {
     if (onSaveProp) return onSaveProp();
     const { tabs } = slimTabs(serializeAll());
-    const fundamentalSheets = serializeFundamental();
     const walls = await loadWalls().catch(() => undefined);
     return {
       v: WORKSPACE_VERSION,
       tabs,
       universe: universe.serialize(),
-      ...(fundamentalSheets.length > 0 ? { fundamentalSheets } : {}),
       ...(walls ? { walls } : {}),
     };
   };

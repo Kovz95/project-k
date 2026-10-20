@@ -36,7 +36,6 @@ import {
   type PairsCorrPreset,
 } from "@/lib/leadLag";
 import LeadLagChart from "./LeadLagChart";
-import { useUpload } from "@/lib/uploadContext";
 import { groupMetricsRecord, DERIVED_METRICS } from "@/lib/metricCategories";
 import { getSeriesColor } from "@/lib/chartColors";
 import ChartsComparePanel from "./ChartsComparePanel";
@@ -69,7 +68,6 @@ import {
   ChevronsDownUp,
   Globe,
   Upload,
-  FileSpreadsheet,
   GripVertical,
   Palette,
   Minus,
@@ -157,9 +155,6 @@ interface SidebarProps {
   onForceOpenHandled?: () => void;
 }
 
-// Re-export from uploadContext for backward compatibility
-export type { UploadedSheet } from "@/lib/uploadContext";
-
 type ClassificationKey = "economy" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
 
 const GROUPING_OPTIONS: { key: ClassificationKey; label: string }[] = [
@@ -215,10 +210,6 @@ export default function Sidebar({
   forceOpenSection,
   onForceOpenHandled,
 }: SidebarProps) {
-  const { fundamentalSheets, removeFundamentalWorkbook } = useUpload();
-  const uploadedSheets = fundamentalSheets;
-  const onRemoveWorkbook = removeFundamentalWorkbook;
-
   // Current Layout: drag-drop pane reordering (native HTML5 DnD).
   const [dragPaneId, setDragPaneId] = useState<number | null>(null);
   const [dragOverPaneId, setDragOverPaneId] = useState<number | null>(null);
@@ -430,47 +421,6 @@ export default function Sidebar({
   const [tickerAPopoverOpen, setTickerAPopoverOpen] = useState(false);
   const [tickerBPopoverOpen, setTickerBPopoverOpen] = useState(false);
 
-  // Fundamental series state (data comes from upload context)
-  const [fundTicker, setFundTicker] = useState<string>("");
-  const [fundTickerOpen, setFundTickerOpen] = useState(false);
-  const [fundMetricSearch, setFundMetricSearch] = useState("");
-
-  // Available fundamental tickers (from uploaded sheets)
-  const fundTickers = useMemo(() => uploadedSheets.map(s => s.sheetName).sort(), [uploadedSheets]);
-
-  // Group sheets by workbook for the loaded-workbooks display
-  const loadedWorkbooks = useMemo(() => {
-    const map: Record<string, { name: string; sheetCount: number; metricCount: number }> = {};
-    for (const s of uploadedSheets) {
-      const wb = s.workbook || "unknown";
-      if (!map[wb]) map[wb] = { name: wb, sheetCount: 0, metricCount: 0 };
-      map[wb].sheetCount++;
-      map[wb].metricCount += s.metrics.length;
-    }
-    return Object.values(map);
-  }, [uploadedSheets]);
-
-  // Auto-select first fundamental ticker when sheets are uploaded
-  useEffect(() => {
-    if (fundTickers.length > 0 && !fundTickers.includes(fundTicker)) {
-      setFundTicker(fundTickers[0]);
-    }
-  }, [fundTickers]);
-
-  // Metrics for the selected fundamental ticker
-  const fundMetrics = useMemo(() => {
-    if (!fundTicker) return [];
-    const sheet = uploadedSheets.find(s => s.sheetName === fundTicker);
-    return sheet?.metrics || [];
-  }, [fundTicker, uploadedSheets]);
-
-  // Filter fundamental metrics by search
-  const filteredFundMetrics = useMemo(() => {
-    if (!fundMetricSearch) return fundMetrics;
-    const q = fundMetricSearch.toLowerCase();
-    return fundMetrics.filter(m => m.name.toLowerCase().includes(q));
-  }, [fundMetrics, fundMetricSearch]);
-
   // Macro overlay state
   const [macroOverlaySearch, setMacroOverlaySearch] = useState("");
   const [macroOverlayLoading, setMacroOverlayLoading] = useState(false);
@@ -575,8 +525,8 @@ export default function Sidebar({
   // Per-ticker availability (docs/series-availability-plan.md): Pick Series
   // offers only metrics the selected ticker has data for. A series whose last
   // point trails the ticker's OWN last close by more than maxStaleLag (shared) is stale
-  // and hidden behind a toggle (event series — guidance, quarterly
-  // fundamentals — print rarely, so they get a longer window). Baskets keep
+  // and hidden behind a toggle (event series — guidance — print rarely, so
+  // they get a longer window). Baskets keep
   // the universe list (their metrics aggregate across members).
   const [seriesCoverage, setSeriesCoverage] = useState<{ ticker: string; last: Map<string, number> } | null>(null);
   const [showStaleSeries, setShowStaleSeries] = useState(false);
@@ -632,12 +582,7 @@ export default function Sidebar({
     ? axisDates[closeLastIdx] : null;
 
   const filteredMetrics = useMemo(() => {
-    if (!metricSearch) {
-      // Special-purpose period-end fundamentals twins stay out of the browse
-      // list (they'd double the fundamentals rows) — searchable only.
-      const { "Fundamentals (Period-End)": _pe, ...rest } = seriesMetricCategories;
-      return rest;
-    }
+    if (!metricSearch) return seriesMetricCategories;
     const q = metricSearch.toLowerCase();
     const result: Record<string, string[]> = {};
     for (const [cat, metrics] of Object.entries(seriesMetricCategories)) {
@@ -784,7 +729,7 @@ export default function Sidebar({
             size="sm"
             onClick={() => {
               const all = [
-                "charttype", "tickers", "series", "fundamental",
+                "charttype", "tickers", "series",
                 "layout", "macro", "baskets", "compare", "pairs",
               ];
               setOpenSections(prev =>
@@ -794,14 +739,14 @@ export default function Sidebar({
             className="h-7 w-7 p-0"
             data-testid="toggle-all-sections"
             title={
-              ["charttype", "tickers", "series", "fundamental", "layout",
+              ["charttype", "tickers", "series", "layout",
                "macro", "baskets", "compare", "pairs"]
                 .every(s => openSections.has(s))
                 ? "Collapse all sections"
                 : "Expand all sections"
             }
           >
-            {["charttype", "tickers", "series", "fundamental", "layout",
+            {["charttype", "tickers", "series", "layout",
               "macro", "baskets", "compare", "pairs"]
               .every(s => openSections.has(s))
               ? <ChevronsDownUp className="w-4 h-4" />
@@ -1382,191 +1327,6 @@ export default function Sidebar({
               ) : (
                 <div className="text-xs text-muted-foreground py-4 text-center">
                   Select a ticker above to browse metrics
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Fundamental Series — from uploaded Excel */}
-          <SectionHeader
-            title="Fundamental Series"
-            icon={<FileSpreadsheet className="w-3.5 h-3.5" />}
-            section="fundamental"
-            isOpen={openSections.has("fundamental")}
-            onToggle={() => toggleSection("fundamental")}
-          />
-          {openSections.has("fundamental") && (
-            <div className="px-2 pb-2 space-y-2">
-              {uploadedSheets.length > 0 && (
-                <div className="text-[11px] text-muted-foreground">
-                  {uploadedSheets.length} sheets, {uploadedSheets.reduce((s, sh) => s + sh.metrics.length, 0)} metrics loaded.
-                </div>
-              )}
-
-              {/* Loaded workbooks list */}
-              {loadedWorkbooks.length > 0 && (
-                <div className="space-y-1">
-                  <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Loaded Workbooks</div>
-                  {loadedWorkbooks.map(wb => (
-                    <div key={wb.name} className="flex items-center gap-1.5 px-2 py-1 rounded bg-accent/30 border border-border/50 text-[11px]">
-                      <FileSpreadsheet className="w-3 h-3 text-emerald-400 flex-shrink-0" />
-                      <span className="truncate flex-1 text-muted-foreground" title={wb.name}>{wb.name}</span>
-                      <span className="text-[9px] text-muted-foreground/60 flex-shrink-0">{wb.sheetCount}sh / {wb.metricCount}m</span>
-                      {onRemoveWorkbook && (
-                        <button
-                          className="text-muted-foreground/50 hover:text-red-400 transition-colors flex-shrink-0"
-                          onClick={() => onRemoveWorkbook(wb.name)}
-                          title={`Remove ${wb.name}`}
-                          data-testid={`remove-wb-${wb.name}`}
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {fundTickers.length > 0 ? (
-                <>
-                  {/* Fundamental ticker picker */}
-                  <Popover open={fundTickerOpen} onOpenChange={setFundTickerOpen}>
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="w-full h-7 justify-between px-2 text-[11px] font-mono"
-                        data-testid="fund-ticker-picker"
-                      >
-                        {fundTicker || "Select ticker"}
-                        <ChevronsUpDown className="w-3 h-3 ml-1 opacity-50" />
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-[260px] p-0" align="start">
-                      <Command>
-                        <CommandInput placeholder="Search uploaded ticker..." className="h-8 text-xs" />
-                        <CommandList className="max-h-[250px]">
-                          <CommandEmpty>No ticker found.</CommandEmpty>
-                          <CommandGroup>
-                            {fundTickers.map(t => (
-                              <CommandItem
-                                key={t}
-                                value={t}
-                                onSelect={() => {
-                                  setFundTicker(t);
-                                  setFundTickerOpen(false);
-                                }}
-                                className="text-xs"
-                              >
-                                <Check className={`w-3 h-3 mr-1.5 flex-shrink-0 ${fundTicker === t ? "opacity-100" : "opacity-0"}`} />
-                                <span className="font-mono font-semibold">{t}</span>
-                              </CommandItem>
-                            ))}
-                          </CommandGroup>
-                        </CommandList>
-                      </Command>
-                    </PopoverContent>
-                  </Popover>
-
-                  {/* Add mode controls (shared with Pick Series) */}
-                  <div className="space-y-1.5 p-2 rounded bg-accent/30 border border-border/50">
-                    <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
-                      Add mode
-                    </div>
-                    <Select
-                      value={addMode}
-                      onValueChange={(v) => setAddMode(v as AddMode)}
-                    >
-                      <SelectTrigger className="h-6 text-[11px]" data-testid="fund-add-mode">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="new-each">New pane per series</SelectItem>
-                        <SelectItem value="new-all">New pane (all together)</SelectItem>
-                        <SelectItem value="overlay">Overlay on pane</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    {addMode === "overlay" && panes.length > 0 && (
-                      <Select value={targetPane} onValueChange={setTargetPane}>
-                        <SelectTrigger className="h-6 text-[11px]" data-testid="fund-target-pane">
-                          <SelectValue placeholder="Target pane" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {panes.map((p) => (
-                            <SelectItem key={p.id} value={String(p.id)}>{p.label}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-                  </div>
-
-                  {/* Metric search */}
-                  <div className="relative">
-                    <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-                    <Input
-                      placeholder="Search metrics..."
-                      value={fundMetricSearch}
-                      onChange={(e) => setFundMetricSearch(e.target.value)}
-                      className="h-7 text-xs pl-7 bg-background"
-                      data-testid="fund-metric-search"
-                    />
-                  </div>
-                  <div className="text-[10px] text-muted-foreground">
-                    Click to add/remove series for <span className="font-mono font-semibold text-emerald-400">{fundTicker}</span>
-                  </div>
-
-                  {/* Metric list */}
-                  <div className="space-y-0.5 max-h-[400px] overflow-y-auto">
-                    {filteredFundMetrics.map((m) => {
-                      const seriesId = `uploaded:${fundTicker}:${m.name}`;
-                      const isPlotted = plottedSeries.some(s => s.id === seriesId);
-                      const plottedItem = plottedSeries.find(s => s.id === seriesId);
-                      return (
-                        <button
-                          key={m.name}
-                          className={`flex items-center w-full text-left px-2 py-0.5 text-xs rounded ${
-                            isPlotted ? "bg-emerald-500/10 text-emerald-400" : "hover:bg-accent"
-                          }`}
-                          onClick={() => {
-                            if (isPlotted) {
-                              onRemoveSeries(seriesId);
-                            } else {
-                              const colorIdx = plottedSeries.length;
-                              const series: PlottedSeries = {
-                                id: seriesId,
-                                ticker: fundTicker,
-                                metric: `xl:${m.name}`,
-                                color: getSeriesColor(colorIdx),
-                                paneIndex: 0,
-                                data: m.data,
-                                visible: true,
-                                label: `${fundTicker} - ${m.name}`,
-                              };
-                              const tgtPaneId = targetPane !== "auto" ? parseInt(targetPane) : undefined;
-                              onAddSeriesWithMode([series], addMode, tgtPaneId);
-                            }
-                          }}
-                          data-testid={`fund-metric-${m.name}`}
-                        >
-                          {isPlotted ? (
-                            <span
-                              className="w-2 h-2 rounded-full mr-2 flex-shrink-0"
-                              style={{ backgroundColor: plottedItem?.color }}
-                            />
-                          ) : (
-                            <Plus className="w-3 h-3 mr-2 flex-shrink-0 opacity-30" />
-                          )}
-                          <span className="truncate">{m.name}</span>
-                          <span className="ml-auto text-[9px] text-muted-foreground/50 pl-1">{m.data.length}pts</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
-              ) : (
-                <div className="text-[10px] text-muted-foreground text-center py-2">
-                  No fundamental data loaded.<br />
-                  Upload via <span className="font-semibold">Data Management</span> panel.
                 </div>
               )}
             </div>

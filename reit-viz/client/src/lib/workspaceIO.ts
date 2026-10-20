@@ -1,6 +1,6 @@
 // Workspace payload format + load hand-off (docs/workspaces-verify-plan.md).
 //
-// A workspace is `{ v, tabs, universe, fundamentalSheets?, walls? }`:
+// A workspace is `{ v, tabs, universe, walls? }`:
 //   tabs      — every page's useWorkspaceTab snapshot (incl. "charts")
 //   universe  — the shared universe filters
 //   walls     — a SNAPSHOT of the global Chart Walls (named workspaces only);
@@ -22,14 +22,13 @@ export interface WorkspaceState {
   v: number;
   tabs: Record<string, any>;
   universe?: any;
-  fundamentalSheets?: any[];
   walls?: Wall[];
 }
 
 // Pre-v2 named saves duplicated the Charts fields at the top level (and very
 // old ones had no `tabs` at all). Fold them into tabs.charts.
 const LEGACY_CHART_FIELDS = [
-  "plottedSeries", "panes", "activeTicker", "chartConfig", "activeView", "uploadedSheets",
+  "plottedSeries", "panes", "activeTicker", "chartConfig", "activeView",
   "nextPaneId", "customChartViews", "layoutMode", "indicatorsMap", "colorByMap",
 ] as const;
 
@@ -45,7 +44,6 @@ export function normalizeWorkspaceState(raw: any): WorkspaceState | null {
     v: WORKSPACE_VERSION,
     tabs,
     universe: raw.universe,
-    fundamentalSheets: Array.isArray(raw.fundamentalSheets) ? raw.fundamentalSheets : undefined,
     walls: Array.isArray(raw.walls) ? raw.walls : undefined,
   };
 }

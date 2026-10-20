@@ -13,7 +13,6 @@ import PairBacktestModal from "@/components/PairBacktestModal";
 import { hrpCluster } from "@/lib/hrp";
 import { createSweepPool } from "@/lib/sweepPool";
 import { PENDING_DISLOC_PRESET_KEY, PENDING_PAIR_TEMPLATE_KEY } from "@/components/CommandPalette";
-import { getCustomFundamentalMetrics } from "@/lib/dataService";
 import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
 import { fetchMacroCatalog, resolveSeriesDataStatic } from "@/lib/macroStatic";
 import { PairDetailCharts } from "@/pages/PairRatios";
@@ -567,7 +566,6 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
   const [ticker, setTicker] = useState("SPG");
   const [targetMode, setTargetMode] = useState("1d");
   const [includeMacro, setIncludeMacro] = useState(true);
-  const [includeFund, setIncludeFund] = useState(true);
   const [includeBaskets, setIncludeBaskets] = useState(false);
   const [minObs, setMinObs] = useState(60);
   const [scanning, setScanning] = useState(false);
@@ -577,7 +575,6 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
   const [showAll, setShowAll] = useState(false);
   const driverCf = useColumnFilters(DRIVER_FILTER_COLUMNS, { persistKey: "corr-drivers" });
   const abortRef = useRef<AbortController | null>(null);
-  const hasFund = getCustomFundamentalMetrics().length > 0;
 
   const isBasketTarget = targetSource === "basket";
   const targetBasket = isBasketTarget ? baskets.find((b) => b.id === basketId) ?? null : null;
@@ -634,7 +631,6 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
         ticker: isBasketTarget ? `${BASKET_SPEC_PREFIX}${targetBasket!.id}` : ticker,
         targetMode,
         includeMacro,
-        includeFund: includeFund && hasFund && !isBasketTarget,
         minObs,
         signal: controller.signal,
         priceOverride,
@@ -651,7 +647,7 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
       setProgress(null);
       abortRef.current = null;
     }
-  }, [ticker, targetMode, includeMacro, includeFund, hasFund, minObs, scanning, isBasketTarget, targetBasket, includeBaskets, baskets]);
+  }, [ticker, targetMode, includeMacro, minObs, scanning, isBasketTarget, targetBasket, includeBaskets, baskets]);
 
   const exportCSV = useCallback(() => {
     if (!result) return;
@@ -666,15 +662,7 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
   }, [result, driverCf.apply]);
 
   const handlePin = useCallback((row: any) => {
-    let spec: string;
-    if (row.spec.startsWith("MACRO:")) {
-      spec = row.spec;
-    } else if (row.spec.startsWith("FUND:")) {
-      const m = row.spec.replace("FUND:", "");
-      spec = `${ticker}:${m}`;
-    } else {
-      spec = row.spec;
-    }
+    const spec: string = row.spec;
     const targetSpec = isBasketTarget && targetBasket ? `${BASKET_SPEC_PREFIX}${targetBasket.id}` : `${ticker}:close`;
     onPin?.(targetSpec, spec, row.bestWindow);
   }, [ticker, onPin, isBasketTarget, targetBasket]);
@@ -758,14 +746,6 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
               Macro
             </button>
             <button
-              onClick={() => setIncludeFund(v => !v)}
-              disabled={isBasketTarget}
-              title={isBasketTarget ? "Fundamental factors key off a single ticker's workbook metrics — unavailable for basket targets" : undefined}
-              className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${isBasketTarget ? "border-border/40 text-muted-foreground/30 cursor-not-allowed" : includeFund ? "bg-emerald-500/20 border-emerald-500/50 text-emerald-300" : "border-border/40 text-muted-foreground/50 hover:bg-accent"}`}
-            >
-              Fundamentals
-            </button>
-            <button
               onClick={() => setIncludeBaskets(v => !v)}
               title="Scan every saved + auto basket's weighted aggregate close as a candidate driver"
               className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${includeBaskets ? "bg-amber-500/20 border-amber-500/50 text-amber-300" : "border-border/40 text-muted-foreground/50 hover:bg-accent"}`}
@@ -811,11 +791,6 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
       </div>
 
       <div className="flex-1 overflow-auto p-3 space-y-3 min-h-0">
-        {!hasFund && (
-          <div className="border border-sky-500/30 bg-sky-500/5 rounded px-3 py-2 text-[11px] text-sky-400">
-            Upload a fundamental workbook in the Sidebar to include fundamental/consensus factors in the scan.
-          </div>
-        )}
         {scanning && progress && <ScanProgress done={progress.done} total={progress.total} phase={progress.phase} />}
         {scanning && !progress && (
           <div className="text-[11px] text-muted-foreground font-mono animate-pulse">Initializing scan for {isBasketTarget ? targetBasket?.name ?? "basket" : ticker}…</div>
@@ -827,7 +802,7 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
           <div className="flex flex-col items-center justify-center h-48 gap-2 text-center text-muted-foreground">
             <div className="text-[13px] font-semibold">Auto Driver Scan</div>
             <div className="text-[11px] max-w-xs">
-              Pick a ticker, select a target (price level or N-day return), and click "Run Driver Scan" to discover which macro series and fundamental factors are most correlated with the stock — optimized over lookback window and lead/lag.
+              Pick a ticker, select a target (price level or N-day return), and click "Run Driver Scan" to discover which macro series are most correlated with the stock — optimized over lookback window and lead/lag.
             </div>
           </div>
         )}
@@ -2858,7 +2833,6 @@ function MetricSelect({
   const allNames = useMemo(() => allGroups.flatMap((g) => g.metrics), [allGroups]);
   const cov = useMetricCoverage(symbols ?? [], allNames);
   const metricGroups = useMemo(() => filterGroupsByCoverage(allGroups, cov, value), [allGroups, cov, value]);
-  const customMetrics = getCustomFundamentalMetrics();
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -2887,21 +2861,6 @@ function MetricSelect({
                 ))}
               </CommandGroup>
             ))}
-            {customMetrics.length > 0 && (
-              <CommandGroup heading="Uploaded Fundamental">
-                {customMetrics.map((m) => (
-                  <CommandItem
-                    key={m}
-                    value={`${m} uploaded`}
-                    onSelect={() => { onChange(m); setOpen(false); }}
-                    className="text-xs text-emerald-400"
-                  >
-                    <Check className={`w-3 h-3 mr-1.5 flex-shrink-0 ${value === m ? "opacity-100" : "opacity-0"}`} />
-                    <span className="whitespace-nowrap">{m}</span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
           </CommandList>
         </Command>
       </PopoverContent>
@@ -3067,7 +3026,7 @@ function SeriesPicker({
     } else if (sourceType === "basket") {
       if (basketId) onChange(`${BASKET_SPEC_PREFIX}${basketId}`);
     } else {
-      const resolvedMetric = (STOCK_METRICS_SET.has(metric) || tickers.some(t => ((t as any).metrics || []).includes(metric)) || getCustomFundamentalMetrics().includes(metric)) ? metric : "close";
+      const resolvedMetric = (STOCK_METRICS_SET.has(metric) || tickers.some(t => ((t as any).metrics || []).includes(metric))) ? metric : "close";
       if (ticker) onChange(`${ticker}:${resolvedMetric}`);
     }
     if (onTransformChange) {
@@ -4082,7 +4041,7 @@ export default function Correlation() {
                 <div className="text-[9px] text-muted-foreground leading-snug">
                   60-min bars from the server's intraday store — up to ~5y with the FMP feed, ~2y on the
                   Yahoo fallback; history is cached permanently and grows over time. Windows are in bars.
-                  Daily series (macro, fundamentals) forward-fill with a strict 1-day lag.
+                  Daily series (macro, workbook metrics) forward-fill with a strict 1-day lag.
                 </div>
               )}
               {corrFreq === "weekly" && (

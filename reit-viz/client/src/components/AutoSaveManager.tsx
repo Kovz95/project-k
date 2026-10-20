@@ -8,7 +8,7 @@
  * applied to the fresh app; otherwise the newest __autosave__ row is. Either
  * way every page then restores from the cache when it mounts.
  *
- * Save: a 3 s poll writes { v, tabs, universe, fundamentalSheets } when the tab
+ * Save: a 3 s poll writes { v, tabs, universe } when the tab
  * cache, the universe filters or the uploaded sheets changed. Only the browser
  * tab the user last focused autosaves, so two open tabs can't overwrite each
  * other's work every 3 s.
@@ -16,7 +16,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useWorkspaceContext } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
-import { useUpload } from "@/lib/uploadContext";
 import { apiRequest, API_BASE } from "@/lib/queryClient";
 import { toast } from "@/hooks/use-toast";
 import {
@@ -82,23 +81,18 @@ bootLoad?.catch(() => { /* handled where it is awaited */ });
 export default function AutoSaveManager() {
   const { serializeAll, restoreAll, getCacheVersion } = useWorkspaceContext();
   const universe = useUniverse();
-  const { serializeFundamental, restoreFundamental } = useUpload();
 
   // Track readiness as React state so effects re-run when it changes
   const [ready, setReady] = useState(false);
   const lastSavedVersionRef = useRef(-1);
   const lastUniverseRef = useRef<string | null>(null);
-  // serializeFundamental returns the sheets state array itself → identity = changed
-  const lastFundRef = useRef<unknown>(null);
   const savingRef = useRef(false);
   const failuresRef = useRef(0);
   const warnedRef = useRef({ failing: false, size: false });
-  // The save loop runs in one long-lived interval: read the live universe /
-  // fundamentals through refs (a closure would keep the boot-time values).
+  // The save loop runs in one long-lived interval: read the live universe
+  // through a ref (a closure would keep the boot-time value).
   const universeRef = useRef(universe);
   universeRef.current = universe;
-  const serializeFundRef = useRef(serializeFundamental);
-  serializeFundRef.current = serializeFundamental;
 
   // Debug hook for the workspace probes (like window.__ws): the live universe context.
   (window as any).__universe = universe;
@@ -128,7 +122,6 @@ export default function AutoSaveManager() {
         const state = normalizeWorkspaceState(raw);
         if (state) {
           if (state.universe) universe.restore(state.universe);
-          if (state.fundamentalSheets && state.fundamentalSheets.length > 0) restoreFundamental(state.fundamentalSheets);
           restoreAll(state.tabs);
           if (pending) {
             // A named load replaces the autosave on the first save tick
@@ -148,7 +141,7 @@ export default function AutoSaveManager() {
         setReady(true);
       }
     })();
-  }, [restoreAll, restoreFundamental, universe]);
+  }, [restoreAll, universe]);
 
   // ── Auto-save via polling interval (every 3s) ──────────────────────
   // Using an interval instead of a cacheVersion-dependent effect avoids the
@@ -162,11 +155,9 @@ export default function AutoSaveManager() {
       const currentVersion = getCacheVersion();
       const universeState = universeRef.current.serialize();
       const universeJson = JSON.stringify(universeState ?? null);
-      const fundSheets = serializeFundRef.current();
       if (
         currentVersion === lastSavedVersionRef.current &&
-        universeJson === lastUniverseRef.current &&
-        fundSheets === lastFundRef.current
+        universeJson === lastUniverseRef.current
       ) return;
 
       // Automated browsers (headless test suites: navigator.webdriver) never
@@ -180,11 +171,10 @@ export default function AutoSaveManager() {
       savingRef.current = true;
       try {
         const { tabs, slimmed } = slimTabs(serializeAll());
-        const hasData = Object.keys(tabs).length > 0 || fundSheets.length > 0;
+        const hasData = Object.keys(tabs).length > 0;
         if (!hasData) return;
 
         const state: Record<string, any> = { v: WORKSPACE_VERSION, tabs, universe: universeState };
-        if (fundSheets.length > 0) state.fundamentalSheets = fundSheets;
         const stateStr = JSON.stringify(state);
         if (stateStr.length > SIZE_WARN_BYTES && !warnedRef.current.size) {
           warnedRef.current.size = true;
@@ -200,7 +190,6 @@ export default function AutoSaveManager() {
         }
         lastSavedVersionRef.current = currentVersion;
         lastUniverseRef.current = universeJson;
-        lastFundRef.current = fundSheets;
         failuresRef.current = 0;
         warnedRef.current.failing = false;
       } catch (e) {

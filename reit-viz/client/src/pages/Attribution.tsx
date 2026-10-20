@@ -1709,7 +1709,7 @@ export default function Attribution() {
     if (c?.mode === "single" || c?.mode === "compare" || c?.mode === "runs" || c?.mode === "basket" || c?.mode === "table") setModeRaw(c.mode);
     if (Array.isArray(c?.runs)) setRuns(sanitizeRuns(c.runs));
     if (typeof c?.basisMode === "string" && c.basisMode) setBasisMode(c.basisMode);
-    if (typeof c?.basisPeriod === "string" && c.basisPeriod) setBasisPeriod(c.basisPeriod);
+    if (BASIS_PERIODS.includes(c?.basisPeriod)) setBasisPeriod(c.basisPeriod);
     if (Number.isFinite(c?.windowDays)) setWindowDays(c.windowDays);
     if (Number.isFinite(c?.rollingDays)) setRollingDays(c.rollingDays);
     if (c?.attrFreq === "daily" || c?.attrFreq === "weekly" || c?.attrFreq === "monthly") setAttrFreq(c.attrFreq);

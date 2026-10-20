@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getTickers, getMetricSeries, formatMetricDisplay, getCustomFundamentalMetrics, getTradingDates, getTickersCacheSync } from "@/lib/dataService";
+import { getTickers, getMetricSeries, formatMetricDisplay, getTradingDates, getTickersCacheSync } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
 import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
 import type { TickerMeta } from "@/lib/dataService";
@@ -275,7 +275,6 @@ function MetricSelect({
   onChange: (v: string) => void;
   width?: number;
 }) {
-  const customMetrics = getCustomFundamentalMetrics();
   // Warm the tickers cache so the list below recomputes once it resolves.
   const { data: tickersMetaAll } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers });
   // Union curated metrics + the loaded universe's metrics + derived, grouped.
@@ -306,18 +305,6 @@ function MetricSelect({
             ))}
           </div>
         ))}
-        {customMetrics.length > 0 && (
-          <div>
-            <div className="px-2 py-1 text-[10px] font-semibold text-emerald-400 uppercase tracking-wider">
-              Uploaded Fundamental
-            </div>
-            {customMetrics.map((m) => (
-              <SelectItem key={m} value={m} className="text-xs py-1 pl-4">
-                {m}
-              </SelectItem>
-            ))}
-          </div>
-        )}
       </SelectContent>
     </Select>
   );
