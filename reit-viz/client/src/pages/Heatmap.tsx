@@ -1,11 +1,16 @@
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import React, { useState, useMemo, useCallback, useDeferredValue } from "react";
-import { isMetricUnavailable } from "@/lib/metricCategories";
+import { isMetricUnavailable, groupMetricsByCategory } from "@/lib/metricCategories";
+import { usePersistedState } from "@/lib/persistedState";
+import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
+import PeriodChip from "@/components/PeriodChip";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
 import {
   getMultiMetricForAllTickers,
   getOhlcData,
+  getTickers,
+  getDates,
   formatMetricDisplay,
   metricDecimals,
   type ClassifiedBase,
@@ -45,6 +50,7 @@ import {
   Grid3X3,
   ChevronLeft,
   ExternalLink,
+  X,
 } from "lucide-react";
 import { PairDetailCharts } from "@/pages/PairRatios";
 import type { ActiveIndicators } from "@/components/ChartPane";
@@ -66,7 +72,38 @@ export default function Heatmap() {
   const { universeTickers } = useUniverse();
   // Columns whose metric no loaded ticker backs (e.g. Implied Cap Rate before
   // a cap-rate upload) are dropped — shadows the module list for the page body.
-  const COLUMNS = useMemo(() => ALL_COLUMNS.filter((c) => !isMetricUnavailable(c.metric)), [universeTickers]);
+  // User-added columns ("Add column…"): any picker metric — parsed fundamentals
+  // and their transforms included — appended after the built-ins. Persisted
+  // per browser and in the workspace; orientation flips from the header.
+  const [extraCols, setExtraCols] = usePersistedState<ColDef[]>("reit-viz:heatmap:extra-cols-v1", []);
+  const COLUMNS = useMemo(
+    () => [...ALL_COLUMNS.filter((c) => !isMetricUnavailable(c.metric)), ...extraCols],
+    [universeTickers, extraCols],
+  );
+  const extraMetrics = useMemo(() => extraCols.map((c) => c.metric), [extraCols]);
+  const addExtraCol = useCallback((metric: string) => {
+    if (!metric || ALL_METRICS.includes(metric)) return;
+    setExtraCols((prev) => prev.some((c) => c.metric === metric) ? prev : [...prev, {
+      key: `x:${metric}`, label: metric, metric,
+      // "DLR · NOI margin (Q)" → "NOI margin (Q)" keeps the header short
+      short: metric.includes(" · ") ? metric.slice(metric.indexOf(" · ") + 3) : metric,
+      lowerIsGreen: false,
+    }]);
+  }, [setExtraCols]);
+  const removeExtraCol = useCallback((key: string) => setExtraCols((prev) => prev.filter((c) => c.key !== key)), [setExtraCols]);
+  const flipExtraCol = useCallback((key: string) => setExtraCols((prev) => prev.map((c) => (c.key === key ? { ...c, lowerIsGreen: !c.lowerIsGreen } : c))), [setExtraCols]);
+  // Picker list: every loaded ticker's metrics, grouped (fundamentals under
+  // "TICKER › Category › Sub"; transforms too when that setting is on).
+  const { data: tickersMeta } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers, staleTime: 5 * 60_000 });
+  const addableGroups = useMemo(() => {
+    const s = new Set<string>();
+    for (const t of tickersMeta ?? []) for (const m of t.metrics ?? []) s.add(m);
+    const have = new Set(COLUMNS.map((c) => c.metric));
+    return groupMetricsByCategory([...s].filter((m) => !have.has(m)).sort());
+  }, [tickersMeta, COLUMNS]);
+  // Parsed fundamentals: "2Q26" chip after the raw value (as-of aware).
+  const fundPeriods = useFundamentalPeriods();
+  const { data: axisDates } = useQuery({ queryKey: ["heatmap-dates"], queryFn: getDates, staleTime: Infinity });
   const basketScope = useBasketScope("reit-viz:basket-scope:heatmap");
   const [viewMode, setViewMode] = useState<ViewMode>("metrics");
   const [search, setSearch] = useState("");
@@ -128,7 +165,8 @@ export default function Heatmap() {
     trailingDays, peerScope, minZ, asOfOffset,
     matrixIndicators,
     colFilters: cf.filters,
-  }), [viewMode, sortCol, sortDir, reference, displayMode, groupBy, classFilters, manualTickers, trailingDays, peerScope, minZ, asOfOffset, matrixIndicators, cf.filters]);
+    extraCols,
+  }), [viewMode, sortCol, sortDir, reference, displayMode, groupBy, classFilters, manualTickers, trailingDays, peerScope, minZ, asOfOffset, matrixIndicators, cf.filters, extraCols]);
 
   const restoreHeatmap = useCallback((state: any) => {
     // Whitelist: the render branches are "matrix" and "metrics", so an unknown value
@@ -152,7 +190,8 @@ export default function Heatmap() {
     if (typeof state.asOfOffset === "number") setAsOfOffset(state.asOfOffset);
     if (state.matrixIndicators !== undefined) setMatrixIndicators(state.matrixIndicators);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
-  }, [cf.setAll]);
+    if (Array.isArray(state.extraCols)) setExtraCols(state.extraCols.filter((c: any) => c && typeof c.metric === "string" && typeof c.key === "string"));
+  }, [cf.setAll, setExtraCols]);
 
   useWorkspaceTab("heatmap", serializeHeatmap, restoreHeatmap);
   useAlertApply("page:heatmap", restoreHeatmap);
@@ -160,17 +199,19 @@ export default function Heatmap() {
   // Fetch current snapshot (raw latest values for all metrics). It used to ask
   // for 5-day AVERAGES (avgDays 5) with no label, so every Heatmap value
   // disagreed with the rest of the app (PLD 1M chg −6.90% vs −6.19%).
+  const snapshotMetrics = useMemo(() => [...ALL_METRICS, ...extraMetrics], [extraMetrics]);
   const { data: snapshot, isLoading: loadingSnapshot } = useQuery({
-    queryKey: ["heatmap-snapshot-latest", ALL_METRICS],
-    queryFn: () => getMultiMetricForAllTickers(ALL_METRICS),
+    queryKey: ["heatmap-snapshot-latest", snapshotMetrics],
+    queryFn: () => getMultiMetricForAllTickers(snapshotMetrics),
     staleTime: 5 * 60_000,
   });
 
   // Fetch trailing data for ALL metrics via the multi-metric batch endpoint
   // (only needed for "history" reference, but fetch proactively so switching is instant)
+  const trailingMetrics = useMemo(() => [...TRAILING_METRICS, ...extraMetrics.filter((m) => !COMPUTED_METRICS.has(m))], [extraMetrics]);
   const { data: trailingMulti, isLoading: loadingTrailing } = useQuery({
-    queryKey: ["heatmap-trailing-multi", TRAILING_METRICS, trailingDays],
-    queryFn: () => fetchHeatmapTrailing(trailingDays),
+    queryKey: ["heatmap-trailing-multi", trailingMetrics, trailingDays],
+    queryFn: () => fetchHeatmapTrailing(trailingDays, trailingMetrics),
     staleTime: 5 * 60_000,
   });
 
@@ -582,6 +623,13 @@ export default function Heatmap() {
             onClick={() => openInCharts(r.ticker, col.metric)}
           >
             {cellText}
+            {displayMode === "raw" && v != null && (
+              <PeriodChip
+                period={periodLabelFor(fundPeriods, col.metric, null, asOfOffset > 0 && axisDates?.length ? axisDates[Math.max(0, axisDates.length - 1 - asOfOffset)] : null)}
+                className="ml-1"
+                testId={`heatmap-period-${r.ticker}-${col.key}`}
+              />
+            )}
           </td>
         );
       })}
@@ -814,6 +862,22 @@ export default function Heatmap() {
             onClick={() => grpCollapse.toggleAll([...grouped.keys()])} data-testid="heatmap-collapse-all">
             {grpCollapse.allCollapsed([...grouped.keys()]) ? "Expand all" : "Collapse all"}
           </Button>
+        )}
+
+        {viewMode === "metrics" && (
+          <Select value="" onValueChange={addExtraCol}>
+            <SelectTrigger className="h-6 text-[11px] w-[150px]" title="Add any metric as a column — parsed fundamentals included" data-testid="heatmap-add-col">
+              <SelectValue placeholder="Add column…" />
+            </SelectTrigger>
+            <SelectContent className="max-h-80">
+              {addableGroups.map(({ category, metrics: ms }) => (
+                <div key={category}>
+                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{category}</div>
+                  {ms.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
+                </div>
+              ))}
+            </SelectContent>
+          </Select>
         )}
 
         <div className="flex-1" />
@@ -1104,6 +1168,24 @@ export default function Heatmap() {
                       {col.short}
                       <SortIcon colKey={col.key} />
                       <ColumnFilterButton cf={cf} columnKey={col.key} rows={baseRows} />
+                      {col.key.startsWith("x:") && (
+                        <>
+                          <button
+                            type="button"
+                            className="text-muted-foreground/70 hover:text-foreground font-mono normal-case"
+                            onClick={(e) => { e.stopPropagation(); flipExtraCol(col.key); }}
+                            title={col.lowerIsGreen ? "Lower = green (cheap). Click: higher = green" : "Higher = green. Click: lower = green (cheap)"}
+                            data-testid={`heatmap-flip-${col.key}`}
+                          >{col.lowerIsGreen ? "↓g" : "↑g"}</button>
+                          <button
+                            type="button"
+                            className="text-muted-foreground/70 hover:text-destructive"
+                            onClick={(e) => { e.stopPropagation(); removeExtraCol(col.key); }}
+                            title={`Remove column ${col.label}`}
+                            data-testid={`heatmap-remove-${col.key}`}
+                          ><X className="w-3 h-3" /></button>
+                        </>
+                      )}
                     </div>
                   </th>
                 ))}

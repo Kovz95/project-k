@@ -229,9 +229,9 @@ export type HeatmapTrailing = Record<string, Record<string, { current: number | 
 export const fetchHeatmapSnapshot = () => getMultiMetricForAllTickers(ALL_METRICS);
 
 /** Trailing values for every trailing-capable metric (one batch request). */
-export async function fetchHeatmapTrailing(trailingDays: number): Promise<HeatmapTrailing> {
+export async function fetchHeatmapTrailing(trailingDays: number, metrics: string[] = TRAILING_METRICS): Promise<HeatmapTrailing> {
   const resp = await apiRequest("POST", "/api/batch-trailing-multi", {
-    metrics: TRAILING_METRICS,
+    metrics,
     trailingDays,
   });
   if (!resp.ok) throw new Error("Failed to fetch trailing data");
