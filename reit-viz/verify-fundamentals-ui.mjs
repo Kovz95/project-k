@@ -357,6 +357,15 @@ try {
     return { hasHeader, cells };
   });
   check("the column renders percent values from the catalog units (11.01% for 4Q24 among them)", colVals.hasHeader && colVals.cells.includes("11.01%"), colVals);
+  // Period chip: column header names the latest print's fiscal period; the
+  // Current stat row carries it after the value.
+  let colPeriod = null;
+  for (let i = 0; i < 20 && !colPeriod; i++) { colPeriod = await text('[data-testid="dx-col-period-AAA · Total revenue (Q) YoY %"]'); if (!colPeriod) await sleep(500); }
+  check("column header shows the latest print's period chip (4Q24)", colPeriod === "4Q24", colPeriod);
+  check("…with ends/reported on hover", /ends 2024-12-31 · reported 2025-02-07/.test((await page.$eval('[data-testid="dx-col-period-AAA · Total revenue (Q) YoY %"]', (e) => e.title).catch(() => "")) ?? ""));
+  if (!(await exists('[data-testid="data-stat-row-current"]'))) { await page.click('[data-testid="data-stats-toggle-row"]'); await sleep(500); }
+  const curRow = await text('[data-testid="data-stat-row-current"]');
+  check("Current stat row reads '11.01% · 4Q24'", /11\.01% · 4Q24/.test(curRow ?? ""), curRow);
   await shot("c2-explorer-transform");
 
   // ── D. Remove ─────────────────────────────────────────────────────────

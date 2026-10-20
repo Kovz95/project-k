@@ -13,7 +13,8 @@ import { isFreshAt } from "@shared/derivedMetrics";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import FundamentalsTable from "@/components/FundamentalsTable";
 import { fundamentalInfo, useShowTransforms } from "@/lib/metricCatalog";
-import { transformVariants } from "@shared/fundamentalTransforms";
+import { transformVariants, type Cadence } from "@shared/fundamentalTransforms";
+import { fundamentalPeriodTexts } from "@/lib/fundamentalPeriods";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -213,6 +214,8 @@ interface ColumnStat {
   // Latest value in the full series and where it ranks (0–100) within the
   // lookback window — recomputed whenever the ticker or window changes.
   current: number | null;
+  /** Global date index of `current` (-1 when none) — fundamentals name its period. */
+  currentIdx: number;
   percentile: number | null;
 }
 
@@ -851,10 +854,33 @@ export default function DataExplorer() {
         p25: quantile(vals, 0.25),
         p75: quantile(vals, 0.75),
         current,
+        currentIdx: curIdx,
         percentile,
       };
     });
   }, [displayMetrics, rawData, dates, lookbackKey, customValue, customUnit]);
+
+  // Parsed fundamentals: the fiscal period of each column's latest print
+  // ("2Q26"), from the ticker's period table (lib/fundamentalPeriods) — shown
+  // as a chip in the column header and after the Current value.
+  const [periodTexts, setPeriodTexts] = useState<Record<Cadence, Map<string, string>> | null>(null);
+  const hasFundamentalCols = displayMetrics.some((m) => !!fundamentalInfo(m));
+  useEffect(() => {
+    setPeriodTexts(null);
+    if (!hasFundamentalCols) return;
+    let alive = true;
+    fundamentalPeriodTexts(activeTicker)
+      .then((t) => { if (alive) setPeriodTexts(t); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [activeTicker, hasFundamentalCols]);
+  const latestPeriodOf = useCallback((m: string, idx: number): { label: string; full: string } | null => {
+    if (!periodTexts || idx < 0) return null;
+    const info = fundamentalInfo(m);
+    if (!info) return null;
+    const full = periodTexts[info.entry.cadence].get(dates[idx] ?? "");
+    return full ? { label: full.split(" · ")[0], full } : null;
+  }, [periodTexts, dates]);
 
   // Short label for the active window, shown on the Stats row and in tooltips
   // (e.g. "1Y", "All", or a custom "18M" / "3Y").
@@ -1011,8 +1037,9 @@ export default function DataExplorer() {
             Date
           </th>
           {colWindow.leftPad > 0 && <td aria-hidden className="bg-card border-b border-border" style={{ width: colWindow.leftPad }} />}
-          {colWindow.cols.map(({ m, w }) => {
+          {colWindow.cols.map(({ m, idx, w }) => {
             const staleLast = staleCols.get(m);
+            const period = latestPeriodOf(m, columnStats[idx]?.currentIdx ?? -1);
             return (
             <th
               key={m}
@@ -1034,6 +1061,15 @@ export default function DataExplorer() {
                   )}
                 </button>
                 <span className={`text-[10px] leading-tight whitespace-normal break-words min-w-0 ${staleLast ? "opacity-50" : ""}`}>{m}</span>
+                {period && (
+                  <span
+                    className="flex-shrink-0 text-[9px] font-mono font-normal text-muted-foreground/80 bg-muted px-1 rounded"
+                    title={`Latest print — ${period.full}`}
+                    data-testid={`dx-col-period-${m}`}
+                  >
+                    {period.label}
+                  </span>
+                )}
               </div>
             </th>
             );
@@ -1220,6 +1256,10 @@ export default function DataExplorer() {
                           }
                         >
                           {s ? formatStat(s, sr.key, m) : ""}
+                          {isCurrent && s && (() => {
+                            const period = latestPeriodOf(m, s.currentIdx);
+                            return period ? <span className="font-normal text-muted-foreground/80" title={`Latest print — ${period.full}`} data-testid={`dx-current-period-${m}`}> · {period.label}</span> : null;
+                          })()}
                         </td>
                       );
                     })}
