@@ -2115,6 +2115,28 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     })();
     return () => { cancelled = true; };
   }, [fundamentalSeriesKey]);
+  // Pane header chip per parsed fundamental: its latest print as "28.86% ·
+  // 2Q26" (value only while the pane is in raw units; a transformed pane
+  // names just the period), with the full "ends … · reported …" on hover.
+  const fundamentalLatest = useMemo(() => {
+    const out: { id: string; label: string; text: string; title: string }[] = [];
+    for (const s of paneSeries) {
+      if (!fundamentalInfo(s.metric)) continue;
+      const data = (s.data ?? []) as { time: unknown; value?: number | null }[];
+      let lastPt: { time: unknown; value?: number | null } | undefined;
+      for (let i = data.length - 1; i >= 0; i--) {
+        const v = data[i]?.value;
+        if (v != null && Number.isFinite(v)) { lastPt = data[i]; break; }
+      }
+      if (!lastPt) continue;
+      const full = periodTextByLabel.get(s.label)?.get(String(lastPt.time).slice(0, 10));
+      const period = full?.split(" · ")[0];
+      if (!period) continue;
+      const valueText = dataTransform === "raw" ? formatSeriesValue(lastPt.value as number, seriesUnitMetric(s)) : null;
+      out.push({ id: s.id, label: s.label, text: valueText ? `${valueText} · ${period}` : period, title: `Latest print — ${full}` });
+    }
+    return out;
+  }, [paneSeries, periodTextByLabel, dataTransform]);
   // Pane menu: which series' transform picker is open.
   const [transformMenuFor, setTransformMenuFor] = useState<string | null>(null);
   // Visible series with ZERO points (e.g. a saved layout's metric that isn't
@@ -5698,6 +5720,16 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
             {paneSeries.length} series
           </span>
         )}
+        {fundamentalLatest.map((f) => (
+          <span
+            key={f.id}
+            className="text-[10px] font-mono text-muted-foreground/80 bg-background/80 px-1.5 py-0.5 rounded whitespace-nowrap max-w-[18rem] truncate"
+            title={f.title}
+            data-testid={`chart-pane-${paneId}-period`}
+          >
+            {fundamentalLatest.length > 1 ? `${f.label}: ` : ""}{f.text}
+          </span>
+        ))}
         {noDataSeries.map((s) => (
           <span
             key={s.id}

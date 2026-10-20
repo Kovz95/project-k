@@ -183,6 +183,12 @@ try {
   check("NOI margin (Q) plotted as a staircase with 8 prints, last 68.9 (×100 from the catalog)", !!noi && noi.lineType === 1 && Math.abs(noi.last - 68.9) < 1e-6, seriesInfo);
   const legend = await page.evaluate(() => document.body.innerText);
   check("pane legend shows the series name", /NOI margin \(Q\)/.test(legend));
+  // Pane header chip: the latest print's value + fiscal period (period table
+  // fetch is async — wait for it).
+  let periodChip = null;
+  for (let i = 0; i < 20 && !periodChip; i++) { periodChip = await text('[data-testid^="chart-pane-"][data-testid$="-period"]'); if (!periodChip) await sleep(500); }
+  check("pane header chip shows the latest print as '68.90% · 4Q24'", periodChip === "68.90% · 4Q24", periodChip);
+  check("…with ends/reported on hover", /ends 2024-12-31 · reported 2025-02-07/.test((await page.$eval('[data-testid^="chart-pane-"][data-testid$="-period"]', (e) => e.title).catch(() => "")) ?? ""));
 
   // ── B2. Transform popover (ƒ), pane menu Transform…, readout period ──
   console.log("B2 transforms");
