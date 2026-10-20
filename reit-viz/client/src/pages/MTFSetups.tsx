@@ -266,7 +266,10 @@ export default function MTFSetups() {
     // Single-name scope waits for the universe list so the default name has been
     // checked against it (see the fallback effect above): no fetch for a name
     // this data mode doesn't have.
-    if (scope === "single" && !workbookTickers.length) { setBundleLoading(false); return; }
+    if (scope === "single" && !workbookTickers.some((t: any) => String(t?.ticker ?? t).toUpperCase() === ticker.toUpperCase())) {
+      setBundleLoading(false); // not (yet) in this universe — the fallback effect picks a name
+      return;
+    }
     setBundleLoading(true);
     (scope === "pair" ? buildPairMtfBundle(pairA, pairB) : buildMtfBundle(ticker))
       .then((b) => { if (active) setBundle(b); })
