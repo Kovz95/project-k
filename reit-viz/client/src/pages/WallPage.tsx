@@ -221,7 +221,9 @@ export default function WallPage() {
             paneIndex: i + 1,
             data: pts as any,
             visible: true,
-            label: `${tk} ${metric}`,
+            // Per-company fundamentals are already "DLR · NOI margin (Q)" —
+            // don't prefix the ticker twice ("DLR DLR · …") on the tag/readout.
+            label: metric.startsWith(`${tk} · `) ? metric : `${tk} ${metric}`,
           });
         } catch (e: any) {
           error = e?.message ?? String(e);
