@@ -17,8 +17,15 @@ import { useSyncExternalStore } from "react";
 import { API_BASE } from "@/lib/queryClient";
 import { parseTransformName, parseFundamentalName, type TransformOutput } from "@shared/fundamentalTransforms";
 
+/** One entry per company × row × cadence: the series is "<TICKER> · <row> (Q|FY)",
+ *  so the same row name on two companies is two series with their own
+ *  category, units and source. */
 export interface CatalogEntry {
+  /** "<TICKER> · <row>" */
   base: string;
+  ticker: string;
+  /** the sheet's row name */
+  row: string;
   cadence: "Q" | "FY";
   kind: "fundamental";
   category: string;
@@ -36,8 +43,11 @@ export interface MetricCatalog {
   version: number;
   updatedAt: string;
   metrics: Record<string, CatalogEntry>;
-  categories: { name: string; order: number; subcategories: string[] }[];
+  /** per company, in sheet order */
+  categories: { ticker: string; name: string; order: number; subcategories: string[] }[];
 }
+
+export const TICKER_SEP = " · ";
 
 export const EMPTY_METRIC_CATALOG: MetricCatalog = { version: 1, updatedAt: "", metrics: {}, categories: [] };
 
@@ -110,10 +120,11 @@ export function useShowTransforms(): boolean {
   return getShowTransforms();
 }
 
-/** Picker group label for a catalog entry: "Category › Sub-category". */
-export function catalogCategoryLabel(e: Pick<CatalogEntry, "category" | "subcategory">): string {
+/** Picker group label for a catalog entry: "TICKER › Category › Sub-category". */
+export function catalogCategoryLabel(e: Pick<CatalogEntry, "ticker" | "category" | "subcategory">): string {
   const cat = e.category || "Fundamentals";
-  return e.subcategory ? `${cat} › ${e.subcategory}` : cat;
+  const head = e.ticker ? `${e.ticker} › ${cat}` : cat;
+  return e.subcategory ? `${head} › ${e.subcategory}` : head;
 }
 
 export interface FundamentalInfo {
@@ -159,11 +170,14 @@ export const catalogIsPercent = (base: string): boolean => catalog?.metrics[base
 /** "Revenue (Q)" → true when the catalog lists it (a projected fundamental). */
 export const isCatalogFundamental = (name: string): boolean => !!catalog?.metrics[name] && !!parseFundamentalName(name);
 
-/** Sort position of a catalog group label (category order, then sub-category order); null for non-catalog labels. */
+/** Sort position of a catalog group label "TICKER › Category › Sub" (company
+ *  sheet order, then category order, then sub-category order); null for
+ *  non-catalog labels. */
 export function catalogGroupOrder(label: string): [number, number] | null {
   if (!catalog) return null;
-  const [cat, sub] = label.split(" › ");
-  const c = catalog.categories.find((x) => (x.name || "Fundamentals") === cat);
+  const parts = label.split(" › ");
+  const [ticker, cat, sub] = parts.length >= 2 ? parts : ["", parts[0], undefined];
+  const c = catalog.categories.find((x) => (x.ticker ?? "") === ticker && (x.name || "Fundamentals") === cat);
   if (!c) return null;
   return [c.order, sub ? Math.max(0, c.subcategories.indexOf(sub)) + 1 : 0];
 }

@@ -17,8 +17,11 @@ will be parsed by an automated tool. Follow every rule below exactly.
    or `WELL-US`. No other text in the sheet name.
 2. Do not add cover, notes, index or summary sheets unless necessary. If you
    do, name them `Cover`, `Notes`, `Index` or `Summary` so they are skipped.
-3. Every company sheet uses the same metric names, same categories and same
-   row order, so the data lines up across companies.
+3. Each company keeps its own metric set: a row is stored as `TICKER · row
+   name`, so the same row name on two companies is two different series
+   with their own category, units and source. Sheets do not need to share
+   names, categories or row order; name rows the way that company reports
+   them.
 
 ### Columns
 

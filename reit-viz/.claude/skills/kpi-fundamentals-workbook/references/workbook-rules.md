@@ -7,9 +7,10 @@ Kept in sync by hand; the parser is reit-viz/scripts/parse_fundamentals.py.
 
 - One sheet per company, named with the ticker only (`WELL` or `WELL-US`).
   The parser takes the ticker from the sheet name.
-- Every company sheet uses the same metric names, headers and row order. The
-  catalog is workbook-wide and the first sheet defines each metric's category
-  and units, so sheets that disagree get flagged as conflicts.
+- Each company keeps its own metric set: a row is stored as
+  `TICKER · row name`, so `NOI margin` on DLR and on EQIX are two different
+  series with their own category, units and source. Sheets do not need to
+  share names or row order; name rows the way that company reports them.
 - Non-company sheets, if unavoidable, are named `Cover`, `Notes`, `Index` or
   `Summary` so they are skipped on name.
 

@@ -51,44 +51,55 @@ async function readJson(r: Response): Promise<any> {
 
 function CatalogTree({ catalog }: { catalog: MetricCatalog }) {
   const [open, setOpen] = useState(true);
+  // company → category → sub-category → rows (one row per metric; "(Q)" and "(FY)" collapse)
   const tree = useMemo(() => {
-    const byCat = new Map<string, Map<string, { name: string; unit: string; source: string; tickers: number }[]>>();
+    const byTicker = new Map<string, Map<string, Map<string, { name: string; unit: string; source: string; cadences: string[] }[]>>>();
     const entries = Object.entries(catalog.metrics).sort((a, b) => a[1].order - b[1].order);
-    for (const [name, e] of entries) {
-      if (e.cadence !== "Q" && !entries.some(([n, x]) => x.base === e.base && x.cadence === "Q" && n !== name)) { /* FY-only row: keep */ }
-      else if (e.cadence === "FY") continue; // one row per metric; "(Q)" stands for both cadences
+    for (const [, e] of entries) {
+      const ticker = e.ticker ?? "";
+      if (!byTicker.has(ticker)) byTicker.set(ticker, new Map());
+      const byCat = byTicker.get(ticker)!;
       const cat = e.category || "(top level)";
       if (!byCat.has(cat)) byCat.set(cat, new Map());
       const subs = byCat.get(cat)!;
       if (!subs.has(e.subcategory)) subs.set(e.subcategory, []);
-      subs.get(e.subcategory)!.push({ name: e.base, unit: e.unitLabel || e.unit, source: e.source, tickers: e.tickers });
+      const rows = subs.get(e.subcategory)!;
+      const row = e.row ?? e.base;
+      const existing = rows.find((r) => r.name === row);
+      if (existing) existing.cadences.push(e.cadence);
+      else rows.push({ name: row, unit: e.unitLabel || e.unit, source: e.source, cadences: [e.cadence] });
     }
-    return byCat;
+    return byTicker;
   }, [catalog]);
   return (
     <div className="text-[11px]" data-testid="fund-preview-tree">
       <button className="flex items-center gap-1 text-muted-foreground hover:text-foreground" onClick={() => setOpen((o) => !o)}>
         {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-        Categories and metrics ({Object.keys(catalog.metrics).length} series)
+        Companies, categories and metrics ({Object.keys(catalog.metrics).length} series)
       </button>
       {open && (
-        <div className="mt-1 max-h-72 overflow-auto rounded border border-border px-2 py-1 space-y-1">
-          {[...tree.entries()].map(([cat, subs]) => (
-            <div key={cat} data-testid={`fund-tree-cat-${cat}`}>
-              <div className="font-medium">{cat}</div>
-              {[...subs.entries()].map(([sub, rows]) => (
-                <div key={sub || "_"} className="pl-3">
-                  {sub && <div className="italic text-muted-foreground">{sub}</div>}
-                  <div className={sub ? "pl-3" : ""}>
-                    {rows.map((r) => (
-                      <div key={r.name} className="flex gap-2 whitespace-nowrap" data-testid={`fund-tree-metric-${r.name}`}>
-                        <span>{r.name}</span>
-                        <span className="text-muted-foreground">{r.unit}</span>
-                        {r.source && <span className="text-muted-foreground/70">[{r.source}]</span>}
-                        <span className="text-muted-foreground/70 ml-auto tabular-nums">{r.tickers} names</span>
+        <div className="mt-1 max-h-72 overflow-auto rounded border border-border px-2 py-1 space-y-1.5">
+          {[...tree.entries()].map(([ticker, byCat]) => (
+            <div key={ticker} data-testid={`fund-tree-ticker-${ticker}`}>
+              <div className="font-mono font-semibold">{ticker}</div>
+              {[...byCat.entries()].map(([cat, subs]) => (
+                <div key={cat} className="pl-3" data-testid={`fund-tree-cat-${ticker}-${cat}`}>
+                  <div className="font-medium">{cat}</div>
+                  {[...subs.entries()].map(([sub, rows]) => (
+                    <div key={sub || "_"} className="pl-3">
+                      {sub && <div className="italic text-muted-foreground">{sub}</div>}
+                      <div className={sub ? "pl-3" : ""}>
+                        {rows.map((r) => (
+                          <div key={r.name} className="flex gap-2 whitespace-nowrap" data-testid={`fund-tree-metric-${ticker}-${r.name}`}>
+                            <span>{r.name}</span>
+                            <span className="text-muted-foreground">{r.unit}</span>
+                            {r.source && <span className="text-muted-foreground/70">[{r.source}]</span>}
+                            <span className="text-muted-foreground/70 ml-auto">{r.cadences.join(" + ")}</span>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
+                    </div>
+                  ))}
                 </div>
               ))}
             </div>

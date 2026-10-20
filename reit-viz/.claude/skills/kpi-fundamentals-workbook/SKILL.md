@@ -66,9 +66,11 @@ Write the manifest as `manifest.json` (shape in
 `references/manifest-and-values.md`). Each metric row carries the
 company's own name, a unit from the allowed list, the source, the
 cheat-sheet definition in one line, and the Daloopa series name once found.
-For multi-company workbooks, rows the translation table maps across
-companies get ONE shared name; company-specific KPIs go in that company's
-`extraRows` under the same category.
+Every company gets its own metric set in reit-viz (series are stored as
+`TICKER · row`), so for multi-company workbooks the shared manifest rows are
+only a convenience for metrics several companies report the same way;
+anything company-specific goes in that company's `extraRows`, named the way
+that company reports it. Nothing merges across companies.
 
 ### 3. Pull the history from Daloopa
 

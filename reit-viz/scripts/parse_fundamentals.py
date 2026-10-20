@@ -703,60 +703,62 @@ def parse_sheet(sheet, events, warnings):
 
 
 # ─── catalog ───
+TICKER_SEP = " · "
+
+
 def build_catalog(records, warnings):
-    metrics, conflicts = {}, []
-    categories = {}  # name → {"order": i, "subcategories": [..]}
+    """One entry per company × row × cadence: the stored series is
+    "<TICKER> · <row> (Q|FY)". Every company keeps its own metric set, so the
+    same row name on two sheets is two series (no cross-sheet merging, hence
+    no unit conflicts). The server rebuilds the same catalog from the stored
+    tables after an apply (server/fundamentals/store.ts buildCatalog)."""
+    metrics = {}
+    categories = []
     order_counter = 0
     for rec in records:
+        cats = {}
         for key in rec["order"]:
             u = rec["units"][key]
             cat = u["category"]
-            if cat not in categories:
-                categories[cat] = {"name": cat, "order": len(categories), "subcategories": []}
-            if u["subcategory"] and u["subcategory"] not in categories[cat]["subcategories"]:
-                categories[cat]["subcategories"].append(u["subcategory"])
+            if cat not in cats:
+                cats[cat] = {"ticker": rec["ticker"], "name": cat, "order": len(categories) + len(cats), "subcategories": []}
+            if u["subcategory"] and u["subcategory"] not in cats[cat]["subcategories"]:
+                cats[cat]["subcategories"].append(u["subcategory"])
             for cad in ("Q", "FY"):
                 if not any(v is not None for v in rec["values"][key][cad]):
                     continue
-                name = f"{key} ({cad})"
-                entry = metrics.get(name)
-                if entry is None:
-                    metrics[name] = {
-                        "base": key, "cadence": cad, "kind": "fundamental",
-                        "category": cat, "subcategory": u["subcategory"],
-                        "unit": u["unit"], "unitLabel": u["unitLabel"], "source": u["source"],
-                        "decimals": UNIT_DECIMALS.get(u["unit"], 2),
-                        "tickers": 1, "order": order_counter,
-                    }
-                    order_counter += 1
-                else:
-                    entry["tickers"] += 1
-                    if entry["unit"] != u["unit"]:
-                        conflicts.append({"metric": name, "ticker": rec["ticker"], "unit": u["unit"], "catalogUnit": entry["unit"]})
-                    if not entry["source"] and u["source"]:
-                        entry["source"] = u["source"]
-    for c in conflicts:
-        warnings.append(f"{c['ticker']}: unit for '{c['metric']}' is {c['unit']} but the catalog has {c['catalogUnit']} (first sheet wins)")
+                base = f"{rec['ticker']}{TICKER_SEP}{key}"
+                metrics[f"{base} ({cad})"] = {
+                    "base": base, "ticker": rec["ticker"], "row": key, "cadence": cad, "kind": "fundamental",
+                    "category": cat, "subcategory": u["subcategory"],
+                    "unit": u["unit"], "unitLabel": u["unitLabel"], "source": u["source"],
+                    "decimals": UNIT_DECIMALS.get(u["unit"], 2),
+                    "tickers": 1, "order": order_counter,
+                }
+                order_counter += 1
+        categories.extend(cats.values())
     return {
-        "version": 1,
+        "version": 2,
         "updatedAt": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
         "metrics": metrics,
-        "categories": sorted(categories.values(), key=lambda c: c["order"]),
-    }, conflicts
+        "categories": categories,
+    }, []
 
 
 def print_tree(catalog, stream=sys.stderr):
-    by_cat = {}
+    tree = {}
     for name, e in sorted(catalog["metrics"].items(), key=lambda kv: kv[1]["order"]):
-        by_cat.setdefault(e["category"], {}).setdefault(e["subcategory"], []).append((name, e))
-    for cat in catalog["categories"]:
-        print(cat["name"] or "(top level)", file=stream)
-        for sub, items in by_cat.get(cat["name"], {}).items():
-            if sub:
-                print(f"  {sub}", file=stream)
-            for name, e in items:
-                src = f"  [{e['source']}]" if e["source"] else ""
-                print(f"    {'  ' if sub else ''}{name:<48} {e['unitLabel'] or e['unit']:<10} {e['tickers']} names{src}", file=stream)
+        tree.setdefault(e["ticker"], {}).setdefault(e["category"], {}).setdefault(e["subcategory"], []).append((name, e))
+    for ticker, by_cat in tree.items():
+        print(ticker, file=stream)
+        for cat, subs in by_cat.items():
+            print(f"  {cat or '(top level)'}", file=stream)
+            for sub, items in subs.items():
+                if sub:
+                    print(f"    {sub}", file=stream)
+                for name, e in items:
+                    src = f"  [{e['source']}]" if e["source"] else ""
+                    print(f"      {'  ' if sub else ''}{e['row'] + ' (' + e['cadence'] + ')':<48} {e['unitLabel'] or e['unit']:<10}{src}", file=stream)
 
 
 # ─── main ───

@@ -2,8 +2,9 @@
  * Projection of the fundamentals period tables onto the mode's daily axis
  * (docs/fundamentals-parser-plan.md, "Projection into ticker files").
  *
- * Every stored row becomes "<row> (Q)" / "<row> (FY)" in data/modes/<mode>/
- * tickers/<T>.json with one point per period, stamped on the first trading
+ * Every stored row becomes "<TICKER> · <row> (Q)" / "(FY)" in data/modes/<mode>/
+ * tickers/<T>.json (a per-company series: the same row name on two companies
+ * is two series) with one point per period, stamped on the first trading
  * day ON OR AFTER the date the market learned the number:
  *   1. the sheet's report-date row,
  *   2. else the first earnings date in events.json within 180 days after the
@@ -26,7 +27,7 @@ import path from "path";
 import { rleDecode, rleEncode, type RleArray } from "../realign";
 import { yieldToLoop } from "../dataWriteLock";
 import { companionSeriesName, type Cadence } from "@shared/fundamentalTransforms";
-import { listTables, readTable, type Period } from "./store";
+import { listTables, readTable, seriesName, type Period } from "./store";
 
 const MAX_REPORT_LAG_DAYS = 180;
 const FALLBACK_LAG_DAYS: Record<Cadence, number> = { Q: 60, FY: 75 };
@@ -161,7 +162,7 @@ export async function projectFundamentals(dataDir: string, sharedDir: string = d
             n++;
           }
           if (!n) continue;
-          const name = `${metric} (${cad})`;
+          const name = seriesName(table.ticker, metric, cad); // "<TICKER> · <row> (Q)": per-company series
           raw[name] = rleEncode(dense);
           written.push(name);
           stats.points += n;

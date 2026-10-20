@@ -46,8 +46,17 @@ export interface PeriodTable {
   order: string[];
 }
 
+/**
+ * Every company has its own metric set (a fundamentals sheet is bespoke per
+ * name): the stored series is "<TICKER> · <row> (Q|FY)", so "NOI margin" on
+ * DLR and on EQIX are two series with their own category, units and source.
+ */
 export interface CatalogEntry {
+  /** stored base series, "<TICKER> · <row>" (the metric is base + " (Q)" / " (FY)") */
   base: string;
+  ticker: string;
+  /** the sheet's row name */
+  row: string;
   cadence: Cadence;
   kind: "fundamental";
   category: string;
@@ -56,16 +65,24 @@ export interface CatalogEntry {
   unitLabel: string;
   source: string;
   decimals: number;
+  /** always 1 — kept for the client's older readers */
   tickers: number;
   order: number;
 }
 
 export interface Catalog {
-  version: 1;
+  version: 2;
   updatedAt: string;
   metrics: Record<string, CatalogEntry>;
-  categories: { name: string; order: number; subcategories: string[] }[];
+  /** per company, in sheet order */
+  categories: { ticker: string; name: string; order: number; subcategories: string[] }[];
 }
+
+export const CATALOG_VERSION = 2;
+export const TICKER_SEP = " · ";
+export const seriesBase = (ticker: string, row: string): string => `${ticker}${TICKER_SEP}${row}`;
+export const seriesName = (ticker: string, row: string, cadence: Cadence): string => `${seriesBase(ticker, row)} (${cadence})`;
+const UNIT_DECIMALS: Record<string, number> = { usd_m: 1, usd: 2, pct: 2, bps: 0, mult: 2, count: 0, shares_m: 1, area: 0, duration: 1, raw: 2 };
 
 export interface UploadRecord {
   workbook: string;
@@ -83,7 +100,7 @@ export interface SourcesFile {
   byTicker: Record<string, { workbook: string; uploadedAt: string }>;
 }
 
-export const EMPTY_CATALOG: Catalog = { version: 1, updatedAt: "", metrics: {}, categories: [] };
+export const EMPTY_CATALOG: Catalog = { version: 2, updatedAt: "", metrics: {}, categories: [] };
 
 export const tablesDir = (dataDir: string) => path.join(dataDir, "fundamentals");
 export const catalogFile = (dataDir: string) => path.join(dataDir, "metric-catalog.json");
@@ -191,33 +208,58 @@ export function mergeTables(existing: PeriodTable, incoming: PeriodTable): Perio
   return out;
 }
 
-/** Rebuild the catalog's per-metric ticker counts and category tree from the stored tables. */
-export function recountCatalog(dataDir: string, catalog: Catalog): Catalog {
-  const counts = new Map<string, number>();
+/**
+ * The catalog is derived entirely from the stored tables: one entry per
+ * company × row × cadence (where values exist), in sheet order, with the
+ * row's own category / sub-category / unit / source. No merging across
+ * companies.
+ */
+export function buildCatalog(dataDir: string): Catalog {
+  const metrics: Record<string, CatalogEntry> = {};
+  const categories: Catalog["categories"] = [];
+  let order = 0;
   for (const t of listTables(dataDir)) {
     const table = readTable(dataDir, t);
     if (!table) continue;
-    for (const [metric, byCad] of Object.entries(table.values)) {
+    const cats = new Map<string, { ticker: string; name: string; order: number; subcategories: string[] }>();
+    for (const row of table.order) {
+      const meta = table.metricMeta[row];
+      const vals = table.values[row];
+      if (!meta || !vals) continue;
+      const cat = meta.category || "";
+      if (!cats.has(cat)) cats.set(cat, { ticker: table.ticker, name: cat, order: categories.length + cats.size, subcategories: [] });
+      const c = cats.get(cat)!;
+      if (meta.subcategory && !c.subcategories.includes(meta.subcategory)) c.subcategories.push(meta.subcategory);
       for (const cad of ["Q", "FY"] as Cadence[]) {
-        if (byCad[cad]?.some((v) => v != null)) {
-          const name = `${metric} (${cad})`;
-          counts.set(name, (counts.get(name) ?? 0) + 1);
-        }
+        if (!vals[cad]?.some((v) => v != null)) continue;
+        metrics[seriesName(table.ticker, row, cad)] = {
+          base: seriesBase(table.ticker, row), ticker: table.ticker, row, cadence: cad, kind: "fundamental",
+          category: cat, subcategory: meta.subcategory || "", unit: meta.unit, unitLabel: meta.unitLabel, source: meta.source,
+          decimals: UNIT_DECIMALS[meta.unit] ?? 2, tickers: 1, order: order++,
+        };
       }
     }
+    categories.push(...cats.values());
   }
-  const metrics: Record<string, CatalogEntry> = {};
-  for (const [name, e] of Object.entries(catalog.metrics)) {
-    const n = counts.get(name) ?? 0;
-    if (n > 0) metrics[name] = { ...e, tickers: n };
-  }
-  const cats = new Map<string, { name: string; order: number; subcategories: string[] }>();
-  for (const e of Object.values(metrics).sort((a, b) => a.order - b.order)) {
-    if (!cats.has(e.category)) cats.set(e.category, { name: e.category, order: cats.size, subcategories: [] });
-    const c = cats.get(e.category)!;
-    if (e.subcategory && !c.subcategories.includes(e.subcategory)) c.subcategories.push(e.subcategory);
-  }
-  return { version: 1, updatedAt: new Date().toISOString(), metrics, categories: [...cats.values()] };
+  return { version: 2, updatedAt: new Date().toISOString(), metrics, categories };
+}
+
+/** Rebuild the catalog file from the tables (after any table write). */
+export function writeCatalog(dataDir: string): Catalog {
+  const c = buildCatalog(dataDir);
+  if (listTables(dataDir).length) writeJSON(catalogFile(dataDir), c, true);
+  else { try { fs.unlinkSync(catalogFile(dataDir)); } catch { /* absent */ } }
+  return c;
+}
+
+/** True when the stored catalog predates the per-company namespace (then the
+ *  catalog is rebuilt and the caller must re-project every mode). */
+export function ensureCatalogVersion(dataDir: string): boolean {
+  if (!listTables(dataDir).length) return false;
+  const c = readJSON<any>(catalogFile(dataDir), null);
+  if (c && c.version === CATALOG_VERSION) return false;
+  writeCatalog(dataDir);
+  return true;
 }
 
 export interface ApplyOptions {
@@ -240,7 +282,6 @@ export interface ApplyResult {
  */
 export function applyParsedFundamentals(dataDir: string, parsedDir: string, opts: ApplyOptions): ApplyResult {
   const parsedTables = tablesDir(parsedDir);
-  const incomingCatalog = readJSON<Catalog>(catalogFile(parsedDir), EMPTY_CATALOG);
   const names = fs.existsSync(parsedTables) ? fs.readdirSync(parsedTables).filter((f) => f.endsWith(".json")) : [];
   if (names.length === 0) throw new Error("the parsed workbook holds no company sheets");
 
@@ -272,25 +313,18 @@ export function applyParsedFundamentals(dataDir: string, parsedDir: string, opts
     tickers.push(incoming.ticker);
   }
 
-  const prev = opts.mergeMode === "merge" ? readCatalog(dataDir) : EMPTY_CATALOG;
-  const merged: Catalog = { ...prev, metrics: { ...prev.metrics } };
-  // incoming entries win (category / unit / source from the newest workbook);
-  // their order continues after the existing ones so sheet order survives.
-  const maxOrder = Object.values(prev.metrics).reduce((m, e) => Math.max(m, e.order), -1);
-  for (const [name, e] of Object.entries(incomingCatalog.metrics ?? {})) {
-    const old = merged.metrics[name];
-    merged.metrics[name] = { ...e, order: old ? old.order : maxOrder + 1 + e.order };
-  }
-  const catalog = recountCatalog(dataDir, merged);
-  writeJSON(catalogFile(dataDir), catalog, true);
+  // The catalog is derived from the tables (per company; the newest table of
+  // a company carries its category / unit / source).
+  const catalog = writeCatalog(dataDir);
 
   const sources = opts.mergeMode === "replace" ? { uploads: [], byTicker: {} } : readSources(dataDir);
   const ts = new Date().toISOString();
   const tables = tickers.map((t) => readTable(dataDir, t)!).filter(Boolean);
   const allPeriods = tables.flatMap((t) => [...t.periods.Q, ...t.periods.FY]).sort((a, b) => a.end.localeCompare(b.end));
+  const uploadedSeries = Object.values(catalog.metrics).filter((e) => tickers.includes(e.ticker)).length;
   sources.uploads.unshift({
     workbook: opts.workbook, uploadedAt: ts, mergeMode: opts.mergeMode, fileSize: opts.fileSize,
-    tickers, metrics: Object.keys(incomingCatalog.metrics ?? {}).length,
+    tickers, metrics: uploadedSeries,
     firstPeriod: allPeriods[0]?.label ?? null, lastPeriod: allPeriods[allPeriods.length - 1]?.label ?? null,
   });
   sources.uploads = sources.uploads.slice(0, 20);
@@ -317,12 +351,7 @@ export function migrateModeFundamentalsToShared(sharedDir: string, modeDirs: str
       const existing = readTable(sharedDir, t);
       writeTable(sharedDir, existing ? mergeTables(existing, incoming) : incoming);
     }
-    const prev = readCatalog(sharedDir);
-    const inc = readJSON<Catalog>(catalogFile(dir), EMPTY_CATALOG);
-    const merged: Catalog = { ...prev, metrics: { ...prev.metrics } };
-    const maxOrder = Object.values(prev.metrics).reduce((m, e) => Math.max(m, e.order), -1);
-    for (const [name, e] of Object.entries(inc.metrics ?? {})) if (!merged.metrics[name]) merged.metrics[name] = { ...e, order: maxOrder + 1 + e.order };
-    writeJSON(catalogFile(sharedDir), recountCatalog(sharedDir, merged), true);
+    writeCatalog(sharedDir);
     const s = readSources(sharedDir), si = readSources(dir);
     s.uploads = [...si.uploads, ...s.uploads].slice(0, 20);
     s.byTicker = { ...si.byTicker, ...s.byTicker };

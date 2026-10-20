@@ -95,14 +95,18 @@ def main():
         with open(os.path.join(out, "metric-catalog.json"), encoding="utf-8") as f:
             cat = json.load(f)
         mets = cat["metrics"]
-        check("catalog has (Q) and (FY) entries", "Total revenue (Q)" in mets and "Total revenue (FY)" in mets and len(mets) == 28, len(mets))
-        e = mets["NOI margin (Q)"]
-        check("catalog entry fields", e["base"] == "NOI margin" and e["cadence"] == "Q" and e["kind"] == "fundamental" and e["unit"] == "pct"
-              and e["category"] == "Income Statement" and e["subcategory"] == "Margins" and e["decimals"] == 2 and e["tickers"] == 2, e)
-        check("catalog order follows the sheet", mets["Total revenue (Q)"]["order"] < mets["NOI margin (Q)"]["order"] < mets["Net debt (Q)"]["order"])
-        check("catalog categories tree", [c["name"] for c in cat["categories"]] == ["Income Statement", "Balance Sheet"]
+        check("catalog: per-company (Q)/(FY) entries, 2 companies × 14 rows × 2", "AAA · Total revenue (Q)" in mets and "AAA · Total revenue (FY)" in mets
+              and "BBB · Total revenue (Q)" in mets and "Total revenue (Q)" not in mets and len(mets) == 56, len(mets))
+        e = mets["AAA · NOI margin (Q)"]
+        check("catalog entry fields", e["base"] == "AAA · NOI margin" and e["ticker"] == "AAA" and e["row"] == "NOI margin" and e["cadence"] == "Q"
+              and e["kind"] == "fundamental" and e["unit"] == "pct" and e["category"] == "Income Statement" and e["subcategory"] == "Margins"
+              and e["decimals"] == 2 and e["tickers"] == 1, e)
+        check("catalog order follows the sheet, company by company", mets["AAA · Total revenue (Q)"]["order"] < mets["AAA · NOI margin (Q)"]["order"]
+              < mets["AAA · Net debt (Q)"]["order"] < mets["BBB · Total revenue (Q)"]["order"])
+        check("catalog categories per company", [(c["ticker"], c["name"]) for c in cat["categories"]]
+              == [("AAA", "Income Statement"), ("AAA", "Balance Sheet"), ("BBB", "Income Statement"), ("BBB", "Balance Sheet")]
               and cat["categories"][0]["subcategories"] == ["Revenue", "Margins"] and cat["categories"][1]["subcategories"] == ["Operating"], cat["categories"])
-        check("no unit conflicts", res["conflicts"] == [])
+        check("no unit conflicts (companies never merge)", res["conflicts"] == [])
         check("result catalog == file catalog", res["catalog"]["metrics"] == mets)
         check("BBB FYE warning names the neighbour months", any("BBB: fiscal year end inferred as Jun" in w for w in res["warnings"]), res["warnings"])
     finally:

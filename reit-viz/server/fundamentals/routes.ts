@@ -17,10 +17,10 @@ import type { Express } from "express";
 import express from "express";
 import fs from "fs";
 import path from "path";
-import { beginDataWrite } from "../dataWriteLock";
+import { beginDataWrite, withDataWrite } from "../dataWriteLock";
 import { modeDataDir, sharedDataDir, getActiveMode, DATA_MODES, type DataMode } from "../dataMode";
 import { runFundamentalsParser } from "./parse";
-import { applyParsedFundamentals, wipeFundamentals, readCatalog, readTable, fundamentalsStatus, migrateModeFundamentalsToShared } from "./store";
+import { applyParsedFundamentals, wipeFundamentals, readCatalog, readTable, fundamentalsStatus, migrateModeFundamentalsToShared, ensureCatalogVersion } from "./store";
 import { projectFundamentals, readProjectionManifest, type ProjectionStats } from "./project";
 
 export interface FundamentalsRouteDeps {
@@ -56,6 +56,18 @@ export function registerFundamentalsRoutes(app: Express, deps: FundamentalsRoute
     if (moved.length) console.log(`[fundamentals] moved per-mode stores into data/ (shared): ${moved.map((d) => path.basename(d)).join(", ")}`);
   } catch (e: any) {
     console.warn(`[fundamentals] store migration failed: ${e?.message ?? e}`);
+  }
+  // First boot after series became per company ("<TICKER> · <row> (Q)"): the
+  // catalog is rebuilt from the tables and every mode re-projected (the old
+  // unprefixed keys are stripped through the projection manifests).
+  try {
+    if (ensureCatalogVersion(sharedDataDir())) {
+      console.log("[fundamentals] catalog rebuilt per company — re-projecting both modes");
+      withDataWrite("fundamentals catalog migration", async () => { await projectAllModes(); deps.invalidate(); })
+        .catch((e) => console.warn(`[fundamentals] re-projection failed: ${e?.message ?? e}`));
+    }
+  } catch (e: any) {
+    console.warn(`[fundamentals] catalog migration failed: ${e?.message ?? e}`);
   }
 
   app.post("/api/data/fundamentals/preview", deps.uploadSingle("workbook"), async (req: any, res) => {

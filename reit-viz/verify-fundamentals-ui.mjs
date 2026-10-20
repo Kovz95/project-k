@@ -126,7 +126,7 @@ try {
   check("BBB FYE pre-selected as Jun (6)", (await page.$eval('[data-testid="fund-fye-BBB"]', (e) => e.value)) === "6", await page.$eval('[data-testid="fund-fye-BBB"]', (e) => e.value));
   check("AAA FYE from the cell", (await text('[data-testid="fund-preview-row-AAA"]'))?.includes("cell"));
   const tree = await text('[data-testid="fund-preview-tree"]');
-  check("tree shows Income Statement › Revenue › Total revenue with units", /Income Statement/.test(tree) && /Revenue/.test(tree) && /Total revenue\s+\$m/.test(tree), tree?.slice(0, 200));
+  check("tree shows AAA › Income Statement › Revenue › Total revenue with units", /^AAA$/m.test(tree) && /Income Statement/.test(tree) && /Revenue/.test(tree) && /Total revenue\s+\$m/.test(tree), tree?.slice(0, 200));
   check("tree shows Balance Sheet", /Balance Sheet/.test(tree));
   check("tree metric order follows the sheet", tree.indexOf("Total revenue") < tree.indexOf("Rental revenue") && tree.indexOf("Rental revenue") < tree.indexOf("NOI margin"));
   const warn = await text('[data-testid="fund-preview-warnings"]');
@@ -135,10 +135,10 @@ try {
   await waitFor('[data-testid="fund-result"]', 60000);
   await sleep(1500);
   const res = await text('[data-testid="fund-result"]');
-  check("apply result: 2 names, 28 series, projected into FactSet, Bloomberg waiting", /Applied 2 names/.test(res) && /28 series/.test(res) && /FactSet: \d+ series \/ \d+ points onto 2 names/.test(res) && /Bloomberg: .*2 waiting/.test(res), res);
-  check("status line updates", /2 names · 28 series/.test((await text('[data-testid="fund-status-line"]')) ?? ""), await text('[data-testid="fund-status-line"]'));
+  check("apply result: 2 names, 28 series, projected into FactSet, Bloomberg waiting", /Applied 2 names/.test(res) && /56 series/.test(res) && /FactSet: \d+ series \/ \d+ points onto 2 names/.test(res) && /Bloomberg: .*2 waiting/.test(res), res);
+  check("status line updates", /2 names · 56 series/.test((await text('[data-testid="fund-status-line"]')) ?? ""), await text('[data-testid="fund-status-line"]'));
   check("still in factset (no reload needed)", (await getJ("/api/data-mode")).active === "factset");
-  check("server catalog has 28 series", Object.keys((await getJ("/api/metric-catalog")).metrics).length === 28);
+  check("server catalog has 56 series", Object.keys((await getJ("/api/metric-catalog")).metrics).length === 56);
   check("show-transforms setting checkbox present and off", (await page.$eval('[data-testid="fund-show-transforms"]', (e) => e.checked)) === false);
   await shot("a2-applied");
 
@@ -156,15 +156,15 @@ try {
   await sleep(2500);
   // group labels come from the data-testid (innerText is upper-cased by CSS)
   const cats = await page.$$eval('[data-testid^="metric-cat-"]', (els) => els.map((e) => e.getAttribute("data-testid").slice("metric-cat-".length)));
-  check("picker has catalog groups 'Income Statement › Revenue' and 'Balance Sheet'", cats.includes("Income Statement › Revenue") && cats.includes("Balance Sheet") && cats.includes("Balance Sheet › Operating"), cats);
-  check("catalog groups come after the built-in ones, in workbook order", cats.indexOf("Price") < cats.indexOf("Income Statement › Revenue")
-    && cats.indexOf("Income Statement › Revenue") < cats.indexOf("Income Statement › Margins") && cats.indexOf("Income Statement › Margins") < cats.indexOf("Balance Sheet"), cats);
+  check("picker has per-company catalog groups 'AAA › Income Statement › Revenue' and 'AAA › Balance Sheet'", cats.includes("AAA › Income Statement › Revenue") && cats.includes("AAA › Balance Sheet") && cats.includes("AAA › Balance Sheet › Operating"), cats);
+  check("catalog groups come after the built-in ones, in workbook order", cats.indexOf("Price") < cats.indexOf("AAA › Income Statement › Revenue")
+    && cats.indexOf("AAA › Income Statement › Revenue") < cats.indexOf("AAA › Income Statement › Margins") && cats.indexOf("AAA › Income Statement › Margins") < cats.indexOf("AAA › Balance Sheet"), cats);
   const revGroupMetrics = await page.$$eval('[data-testid^="metric-"]', (els) => els.map((e) => e.getAttribute("data-testid")));
-  const idx = (n) => revGroupMetrics.indexOf(`metric-${n}`);
+  const idx = (n) => revGroupMetrics.indexOf(`metric-AAA · ${n}`);
   check("fundamentals listed as (Q)/(FY) series in sheet order", idx("Total revenue (Q)") >= 0 && idx("Total revenue (Q)") < idx("Rental revenue (Q)") && idx("Rental revenue (Q)") < idx("Other (Q)"), revGroupMetrics.filter((m) => /\((Q|FY)\)/.test(m)).slice(0, 8));
   check("companion series never listed", !revGroupMetrics.some((m) => m.includes("__fiscal_period_end")));
-  check("fundamentals not marked stale (378-bar window)", (await page.$eval('[data-testid="metric-Total revenue (Q)"]', (e) => e.getAttribute("data-stale"))) === null);
-  await page.click('[data-testid="metric-NOI margin (Q)"]');
+  check("fundamentals not marked stale (378-bar window)", (await page.$eval('[data-testid="metric-AAA · Total revenue (Q)"]', (e) => e.getAttribute("data-stale"))) === null);
+  await page.click('[data-testid="metric-AAA · NOI margin (Q)"]');
   await sleep(3000);
   await shot("b1-noi-margin");
   const seriesInfo = await page.evaluate(() => {
@@ -190,11 +190,11 @@ try {
     }
     return out;
   });
-  await page.click('[data-testid="metric-transform-Total revenue (Q)"]');
+  await page.click('[data-testid="metric-transform-AAA · Total revenue (Q)"]');
   await waitFor('[data-testid="transform-picker"]');
-  check("ƒ popover defaults to YoY % for a $m base", (await text('[data-testid="transform-name"]')) === "Total revenue (Q) YoY %", await text('[data-testid="transform-name"]'));
+  check("ƒ popover defaults to YoY % for a $m base", (await text('[data-testid="transform-name"]')) === "AAA · Total revenue (Q) YoY %", await text('[data-testid="transform-name"]'));
   await page.click('[data-testid="transform-comp-QoQ"]');
-  check("picking QoQ renames the preview", (await text('[data-testid="transform-name"]')) === "Total revenue (Q) QoQ %");
+  check("picking QoQ renames the preview", (await text('[data-testid="transform-name"]')) === "AAA · Total revenue (Q) QoQ %");
   await page.click('[data-testid="transform-comp-YoY"]');
   await page.click('[data-testid="transform-apply"]');
   await sleep(3500);
@@ -251,24 +251,24 @@ try {
 
   // ── B3. "Show fundamental transforms" lists the variants under each base ──
   console.log("B3 show transforms");
-  check("transforms hidden from the list by default", !(await exists('[data-testid="metric-Total revenue (Q) YoY %"]')));
+  check("transforms hidden from the list by default", !(await exists('[data-testid="metric-AAA · Total revenue (Q) YoY %"]')));
   await page.click('[data-testid="toggle-transforms"]');
   await sleep(800);
   const ids = (await page.$$eval('[data-testid^="metric-"]', (els) => els.map((e) => e.getAttribute("data-testid"))))
     .filter((i) => !i.startsWith("metric-transform-") && !i.startsWith("metric-cat-") && !i.startsWith("metric-search"));
-  const at2 = (n) => ids.indexOf(`metric-${n}`);
+  const at2 = (n) => ids.indexOf(`metric-AAA · ${n}`);
   check("variants listed right after their base, in variant order", at2("Total revenue (Q)") >= 0 && at2("Total revenue (Q) QoQ %") === at2("Total revenue (Q)") + 1
     && at2("Total revenue (Q) 2Y Δbps") === at2("Total revenue (Q)") + 9 && at2("Total revenue (FY)") === at2("Total revenue (Q)") + 10
-    && at2("Total revenue (FY) YoY %") === at2("Total revenue (FY)") + 1 && at2("Rental revenue (Q)") === at2("Total revenue (FY)") + 7, ids.filter((i) => i.includes("Total revenue")));
+    && at2("Total revenue (FY) YoY %") === at2("Total revenue (FY)") + 1 && at2("Rental revenue (Q)") === at2("Total revenue (FY)") + 7, ids.filter((i) => i.includes("AAA · Total revenue")));
   check("no QoQ variant on an annual base", at2("Total revenue (FY) YoY %") >= 0 && at2("Total revenue (FY) QoQ %") < 0);
-  check("variants carry no ƒ trailer of their own", !(await exists('[data-testid="metric-transform-Total revenue (Q) YoY %"]')));
-  await page.click('[data-testid="metric-NOI margin (Q) YoY Δbps"]');
+  check("variants carry no ƒ trailer of their own", !(await exists('[data-testid="metric-transform-AAA · Total revenue (Q) YoY %"]')));
+  await page.click('[data-testid="metric-AAA · NOI margin (Q) YoY Δbps"]');
   await sleep(3500);
   ss = await chartSeries();
   check("a listed variant plots like any metric (NOI margin YoY Δbps: 4 prints, last 40)", ss.some((s) => s.type === "Line" && s.n === 4 && Math.abs(s.last - 40) < 1e-6), ss.filter((s) => s.n === 4));
   await page.click('[data-testid="toggle-transforms"]');
   await sleep(500);
-  check("toggle off hides them again", !(await exists('[data-testid="metric-Total revenue (Q) YoY %"]')));
+  check("toggle off hides them again", !(await exists('[data-testid="metric-AAA · Total revenue (Q) YoY %"]')));
 
   // ── C. Data Explorer: period table with catalog units ─────────────────
   console.log("C Data Explorer");
@@ -309,14 +309,14 @@ try {
   await sleep(400);
   // the table is column-virtualised: narrow it to the new column first
   await page.click('[data-testid="data-metric-filter"]');
-  await page.type('[data-testid="data-metric-filter"]', "Total revenue (Q) YoY %");
+  await page.type('[data-testid="data-metric-filter"]', "AAA · Total revenue (Q) YoY %");
   await sleep(800);
   // read the new column's rendered cells (columns AND rows are virtualised: the
   // filter leaves just this column, the newest rows are in view)
   // With the filter leaving only that column, every percent-shaped cell is one of its values
   // (data rows carry spacer cells for the virtualised columns, so index by text, not position).
   const colVals = await page.evaluate(() => {
-    const hasHeader = [...document.querySelectorAll("th")].some((th) => th.innerText.includes("Total revenue (Q) YoY %"));
+    const hasHeader = [...document.querySelectorAll("th")].some((th) => th.innerText.includes("AAA · Total revenue (Q) YoY %"));
     const cells = [...document.querySelectorAll("tbody td")].map((td) => td.innerText.trim()).filter((t) => /^-?\d+\.\d\d%$/.test(t));
     return { hasHeader, cells };
   });

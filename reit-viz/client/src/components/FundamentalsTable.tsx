@@ -119,7 +119,8 @@ export default function FundamentalsTable({ ticker }: { ticker: string }) {
                 const name = r.name;
                 const m = table.metricMeta[name];
                 const v = table.values[name];
-                const fmt = (x: number | null, cad: "Q" | "FY") => (x == null ? "" : formatMetricValue(x, `${name} (${cad})`));
+                // the stored series is per company: "<TICKER> · <row> (Q)"
+                const fmt = (x: number | null, cad: "Q" | "FY") => (x == null ? "" : formatMetricValue(x, `${table.ticker} · ${name} (${cad})`));
                 return (
                   <tr key={i} className="border-t border-border/40 hover:bg-accent/40" data-testid={`dx-fund-row-${name}`}>
                     <td className="sticky left-0 bg-card px-2 pl-6 py-0.5">{name}</td>

@@ -181,7 +181,7 @@ try {
   // apply (merge into an empty store)
   const ap = await apply(pv.json, "merge", "factset");
   check("apply ok", ap.status === 200 && ap.json?.ok === true, ap.json?.error ?? ap.status);
-  check("apply reports 2 tickers / 28 catalog metrics", ap.json.tickers.length === 2 && ap.json.metrics === 28, ap.json);
+  check("apply reports 2 tickers / 56 catalog series (per company)", ap.json.tickers.length === 2 && ap.json.metrics === 56, ap.json);
   check("projection: 2 tickers, stamped by the report-date row", ap.json.projection.tickersProjected === 2 && ap.json.projection.stampedBy.row > 0 && ap.json.projection.stampedBy.lag === 0, ap.json.projection);
   check("projection: BBB's pre-2023 periods skipped as pre-history", ap.json.projection.skippedPreHistory > 0, ap.json.projection);
   check("temp dir removed after apply", !fs.existsSync(pv.json.tempPath));
@@ -189,33 +189,33 @@ try {
     fs.existsSync(path.join(DATA, "fundamentals", "AAA.json")) && fs.existsSync(path.join(DATA, "metric-catalog.json"))
     && !fs.existsSync(path.join(modeDir("factset"), "fundamentals")) && !fs.existsSync(path.join(modeDir("factset"), "metric-catalog.json")));
   check("ONE apply projected into BOTH modes (bloomberg too, no mode switch)", ap.json.projectionByMode?.bloomberg?.tickersProjected === 2
-    && ap.json.projectionByMode?.factset?.tickersProjected === 2 && "Total revenue (Q)" in tickerFile("bloomberg", "AAA"), ap.json.projectionByMode);
+    && ap.json.projectionByMode?.factset?.tickersProjected === 2 && "AAA · Total revenue (Q)" in tickerFile("bloomberg", "AAA"), ap.json.projectionByMode);
   check("active mode unchanged by the apply", (await getJ("/api/data-mode")).json.active === "factset");
 
   // store + catalog
   const st1 = (await getJ("/api/fundamentals/status")).json;
-  check("status after apply (shared + per-mode projection)", st1.shared === true && st1.tickers === 2 && st1.metrics === 28 && st1.projectedTickers === 2
+  check("status after apply (shared + per-mode projection)", st1.shared === true && st1.tickers === 2 && st1.metrics === 56 && st1.projectedTickers === 2
     && st1.modes?.factset?.projectedTickers === 2 && st1.modes?.bloomberg?.projectedTickers === 2 && st1.modes?.bloomberg?.waitingForMarketData?.length === 0
     && st1.lastUpload?.workbook === "fundamentals.xlsx" && st1.fiscalYearEnds?.BBB?.month === 6, st1);
   const cat1 = (await getJ("/api/metric-catalog")).json;
-  check("catalog entry fields", cat1.metrics["NOI margin (Q)"]?.unit === "pct" && cat1.metrics["NOI margin (Q)"].category === "Income Statement" && cat1.metrics["NOI margin (Q)"].subcategory === "Margins" && cat1.metrics["NOI margin (Q)"].tickers === 2, cat1.metrics["NOI margin (Q)"]);
-  check("catalog categories tree", cat1.categories.map((c) => c.name).join("|") === "Income Statement|Balance Sheet", cat1.categories);
+  check("catalog entry fields", cat1.metrics["AAA · NOI margin (Q)"]?.unit === "pct" && cat1.metrics["AAA · NOI margin (Q)"].category === "Income Statement" && cat1.metrics["AAA · NOI margin (Q)"].subcategory === "Margins" && cat1.metrics["AAA · NOI margin (Q)"].tickers === 1, cat1.metrics["AAA · NOI margin (Q)"]);
+  check("catalog categories per company", cat1.categories.map((c) => `${c.ticker}:${c.name}`).join("|") === "AAA:Income Statement|AAA:Balance Sheet|BBB:Income Statement|BBB:Balance Sheet", cat1.categories);
   const tbl = (await getJ("/api/fundamentals/BBB")).json;
   check("period table served (BBB fiscal 1Q24 ends 2023-09-30)", tbl.periods?.Q?.find((p) => p.label === "1Q24")?.end === "2023-09-30", tbl.periods?.Q?.slice(0, 2));
 
   // projected keys + tickers.json
   const aaa = tickerFile("factset", "AAA");
-  check("ticker file has (Q)/(FY) keys + companions", "Total revenue (Q)" in aaa && "Total revenue (FY)" in aaa && "__fiscal_period_end (Q)" in aaa && "__fiscal_period_end (FY)" in aaa, Object.keys(aaa).filter((k) => k.includes("(")).slice(0, 6));
+  check("ticker file has (Q)/(FY) keys + companions", "AAA · Total revenue (Q)" in aaa && "AAA · Total revenue (FY)" in aaa && "__fiscal_period_end (Q)" in aaa && "__fiscal_period_end (FY)" in aaa, Object.keys(aaa).filter((k) => k.includes("(")).slice(0, 6));
   const metaA = tickersMeta("factset").find((t) => t.ticker === "AAA");
-  check("tickers.json metrics[] lists fundamentals, not companions", metaA.metrics.includes("Total revenue (Q)") && metaA.metrics.includes("NOI margin (FY)") && !metaA.metrics.some((m) => m.startsWith("__")), metaA.metrics.filter((m) => m.includes("(Q)")).length);
+  check("tickers.json metrics[] lists fundamentals, not companions", metaA.metrics.includes("AAA · Total revenue (Q)") && metaA.metrics.includes("AAA · NOI margin (FY)") && !metaA.metrics.some((m) => m.startsWith("__")), metaA.metrics.filter((m) => m.includes("(Q)")).length);
   check("close still present after projection", "close" in aaa);
 
   // stamping
-  const rev = (await series("AAA", "Total revenue (Q)")).json;
+  const rev = (await series("AAA", "AAA · Total revenue (Q)")).json;
   check("AAA 1Q23 stamped on its report date 2023-05-08 = 400", rev[0]?.time === "2023-05-08" && rev[0]?.value === 400, rev[0]);
   check("AAA 4Q24 stamped 2025-02-07 = 484", rev[rev.length - 1]?.time === "2025-02-07" && rev[rev.length - 1]?.value === 484, rev[rev.length - 1]);
   check("8 quarterly prints", rev.length === 8, rev.length);
-  const revFY = (await series("AAA", "Total revenue (FY)")).json;
+  const revFY = (await series("AAA", "AAA · Total revenue (FY)")).json;
   check("FY prints on 2024-02-21 / 2025-02-21", revFY.length === 2 && revFY[0].time === "2024-02-21" && revFY[1].value === 1864, revFY);
   const comp = (await getJ("/api/ticker/AAA?m=__fiscal_period_end (Q)")).json;
   const compVals = comp.metrics["__fiscal_period_end (Q)"];
@@ -223,7 +223,7 @@ try {
   // BBB (June FYE): fiscal 1Q23 ends 2022-09-30 (reported 2022-11-07, before the
   // axis), 2Q23 ends 2022-12-31 (reported 2023-02-07) … 1Q24 ends 2023-09-30
   // (reported 2023-11-07), 3Q24 ends 2024-03-31 (reported 2024-05-08).
-  const bbb = (await series("BBB", "Total revenue (Q)")).json;
+  const bbb = (await series("BBB", "BBB · Total revenue (Q)")).json;
   check("BBB (June FYE): fiscal 1Q24 → reported 2023-11-07 = 134.4", near(at(bbb, "2023-11-07"), 134.4), bbb.slice(0, 3));
   check("BBB fiscal 2Q23 (calendar Q4 2022) → reported 2023-02-07 = 123.6", near(at(bbb, "2023-02-07"), 123.6), bbb.map((p) => p.time));
   check("BBB 1Q23 (pre-history) absent → 7 prints", !bbb.some((p) => p.time < "2023-01-02") && bbb.length === 7, bbb.length);
@@ -231,67 +231,67 @@ try {
   check("BBB companion carries the calendar end 20230930 for fiscal 1Q24", bbbComp[dates.indexOf("2023-11-07")] === 20230930, bbbComp[dates.indexOf("2023-11-07")]);
 
   // transforms
-  const yoy = (await series("AAA", "Total revenue (Q) YoY %")).json;
+  const yoy = (await series("AAA", "AAA · Total revenue (Q) YoY %")).json;
   check("YoY % 1Q24 vs 1Q23 = 12.0", near(at(yoy, "2024-05-08"), 12.0), at(yoy, "2024-05-08"));
   check("YoY % 4Q24 vs 4Q23 = 11.0092", near(at(yoy, "2025-02-07"), (484 / 436 - 1) * 100), at(yoy, "2025-02-07"));
   check("YoY has 4 points (no comparator for 2023 quarters)", yoy.length === 4, yoy.length);
-  const qoq = (await series("AAA", "Total revenue (Q) QoQ %")).json;
+  const qoq = (await series("AAA", "AAA · Total revenue (Q) QoQ %")).json;
   check("QoQ % 2Q23 vs 1Q23 = 3.0", near(at(qoq, "2023-08-07"), 3.0) && qoq.length === 7, [at(qoq, "2023-08-07"), qoq.length]);
-  check("2Y on a 2-year FY history yields nothing (404)", (await series("AAA", "Total revenue (FY) 2Y %")).status === 404);
-  const twoYQ = (await series("AAA", "Total revenue (Q) 2Y %")).json;
+  check("2Y on a 2-year FY history yields nothing (404)", (await series("AAA", "AAA · Total revenue (FY) 2Y %")).status === 404);
+  const twoYQ = (await series("AAA", "AAA · Total revenue (Q) 2Y %")).json;
   check("2Y on quarters needs 8 quarters back → none in a 2-year fixture (404)", twoYQ?.error != null || twoYQ.length === 0, twoYQ);
-  const fyYoy = (await series("AAA", "Total revenue (FY) YoY %")).json;
+  const fyYoy = (await series("AAA", "AAA · Total revenue (FY) YoY %")).json;
   check("FY YoY % FY24 vs FY23 = 11.483", near(at(fyYoy, "2025-02-21"), (1864 / 1672 - 1) * 100), fyYoy);
-  check("QoQ is not offered on annual series", (await series("AAA", "Total revenue (FY) QoQ %")).status === 404);
-  const nd = (await series("AAA", "Net debt (Q) YoY %")).json;
+  check("QoQ is not offered on annual series", (await series("AAA", "AAA · Total revenue (FY) QoQ %")).status === 404);
+  const nd = (await series("AAA", "AAA · Net debt (Q) YoY %")).json;
   check("missing 3Q23 → no YoY at 3Q24, YoY at 4Q24 = 2.454", at(nd, "2024-11-07") === undefined && near(at(nd, "2025-02-07"), (1670 / 1630 - 1) * 100), nd);
-  const ndq = (await series("AAA", "Net debt (Q) QoQ %")).json;
+  const ndq = (await series("AAA", "AAA · Net debt (Q) QoQ %")).json;
   check("missing 3Q23 → no QoQ at 3Q23 or 4Q23", at(ndq, "2023-11-07") === undefined && at(ndq, "2024-02-07") === undefined && near(at(ndq, "2024-05-08"), (1640 / 1630 - 1) * 100), ndq);
-  const bps = (await series("AAA", "NOI margin (Q) YoY Δbps")).json;
+  const bps = (await series("AAA", "AAA · NOI margin (Q) YoY Δbps")).json;
   check("NOI margin YoY Δbps 1Q24 = 40 (pct base → points × 100)", near(at(bps, "2024-05-08"), 40, 1e-6), at(bps, "2024-05-08"));
-  const pts = (await series("AAA", "NOI margin (Q) YoY Δpts")).json;
+  const pts = (await series("AAA", "AAA · NOI margin (Q) YoY Δpts")).json;
   check("NOI margin YoY Δpts 1Q24 = 0.4", near(at(pts, "2024-05-08"), 0.4, 1e-6), at(pts, "2024-05-08"));
-  const ptsUsd = (await series("AAA", "Total revenue (Q) YoY Δpts")).json;
+  const ptsUsd = (await series("AAA", "AAA · Total revenue (Q) YoY Δpts")).json;
   check("$m base Δpts is the raw $m change (48)", near(at(ptsUsd, "2024-05-08"), 48), at(ptsUsd, "2024-05-08"));
-  const bbbYoy = (await series("BBB", "Total revenue (Q) YoY %")).json;
+  const bbbYoy = (await series("BBB", "BBB · Total revenue (Q) YoY %")).json;
   check("BBB YoY pairs fiscal 3Q24 (2024-05-08) with 3Q23 = 11.32, and has nothing for 1Q24 (comparator pre-history)",
     near(at(bbbYoy, "2024-05-08"), (141.6 / 127.2 - 1) * 100) && at(bbbYoy, "2023-11-07") === undefined && bbbYoy.length === 3, bbbYoy);
 
   // units: batch-metrics returns RAW stored values (the client scales), while
   // batch-trailing applies the display multiplier server-side (catalog-first)
-  const bm = await post("/api/batch-metrics", { metrics: ["NOI margin (Q)", "Total revenue (Q)", "Total revenue (Q) YoY %", "NOI margin (Q) YoY Δbps"], dateIdx: dates.length - 1 });
+  const bm = await post("/api/batch-metrics", { metrics: ["AAA · NOI margin (Q)", "AAA · Total revenue (Q)", "AAA · Total revenue (Q) YoY %", "AAA · NOI margin (Q) YoY Δbps"], dateIdx: dates.length - 1 });
   const bmA = bm.json?.data?.AAA ?? {};
   check("batch-metrics resolves fundamentals + transforms (raw: 0.689, 484, 11.009, 40)",
-    near(bmA["NOI margin (Q)"], 0.689) && bmA["Total revenue (Q)"] === 484 && near(bmA["Total revenue (Q) YoY %"], (484 / 436 - 1) * 100) && near(bmA["NOI margin (Q) YoY Δbps"], 40), bmA);
-  const btPct = await post("/api/batch-trailing", { metric: "NOI margin (Q)", trailingDays: 10 });
+    near(bmA["AAA · NOI margin (Q)"], 0.689) && bmA["AAA · Total revenue (Q)"] === 484 && near(bmA["AAA · Total revenue (Q) YoY %"], (484 / 436 - 1) * 100) && near(bmA["AAA · NOI margin (Q) YoY Δbps"], 40), bmA);
+  const btPct = await post("/api/batch-trailing", { metric: "AAA · NOI margin (Q)", trailingDays: 10 });
   check("batch-trailing scales a pct fundamental ×100 from the catalog (68.9)", near(btPct.json?.data?.AAA?.current, 68.9), btPct.json?.data?.AAA?.current);
-  const btUsd = await post("/api/batch-trailing", { metric: "Total revenue (Q)", trailingDays: 10 });
+  const btUsd = await post("/api/batch-trailing", { metric: "AAA · Total revenue (Q)", trailingDays: 10 });
   check("batch-trailing leaves a $m fundamental as-is (484)", btUsd.json?.data?.AAA?.current === 484, btUsd.json?.data?.AAA?.current);
-  const bt = await post("/api/batch-trailing", { metric: "Total revenue (Q) YoY %", trailingDays: 10 });
+  const bt = await post("/api/batch-trailing", { metric: "AAA · Total revenue (Q) YoY %", trailingDays: 10 });
   check("batch-trailing resolves a transform unscaled", bt.json?.data?.AAA?.values?.length === 4 && near(bt.json.data.AAA.current, (484 / 436 - 1) * 100), bt.json?.data?.AAA);
 
   // audit + coverage hide the companion
   const audit = (await getJ("/api/series-audit")).json;
   check("series-audit never names the companion", !JSON.stringify(audit).includes("__fiscal_period_end"));
   const cov = (await getJ("/api/ticker/AAA/coverage")).json;
-  check("coverage lists the fundamental with its last index", cov.last["Total revenue (Q)"] === dates.indexOf("2025-02-07"), cov.last["Total revenue (Q)"]);
+  check("coverage lists the fundamental with its last index", cov.last["AAA · Total revenue (Q)"] === dates.indexOf("2025-02-07"), cov.last["AAA · Total revenue (Q)"]);
 
   // Replace market upload → projection rebuilt
   const rj = await marketUpload(WB_FS, "replace", "factset");
   check("market Replace completes", rj.status === "complete", rj.error);
   const aaa2 = tickerFile("factset", "AAA");
-  check("fundamentals re-projected after the Replace", "Total revenue (Q)" in aaa2 && "__fiscal_period_end (Q)" in aaa2 && "close" in aaa2, Object.keys(aaa2).length);
-  check("tickers.json metrics[] still lists fundamentals after Replace", tickersMeta("factset").find((t) => t.ticker === "AAA").metrics.includes("Total revenue (Q)"));
-  const yoy2 = (await series("AAA", "Total revenue (Q) YoY %")).json;
+  check("fundamentals re-projected after the Replace", "AAA · Total revenue (Q)" in aaa2 && "__fiscal_period_end (Q)" in aaa2 && "close" in aaa2, Object.keys(aaa2).length);
+  check("tickers.json metrics[] still lists fundamentals after Replace", tickersMeta("factset").find((t) => t.ticker === "AAA").metrics.includes("AAA · Total revenue (Q)"));
+  const yoy2 = (await series("AAA", "AAA · Total revenue (Q) YoY %")).json;
   check("transform unchanged after Replace", near(at(yoy2, "2025-02-07"), (484 / 436 - 1) * 100), yoy2?.length);
 
   // Merge a second workbook: one period overwritten, the rest intact
   const pv2 = await preview(WB_FUND2, "factset");
   const ap2 = await apply(pv2.json, "merge", "factset");
   check("second workbook merged", ap2.status === 200 && ap2.json.ok, ap2.json?.error);
-  const rev2 = (await series("AAA", "Total revenue (Q)")).json;
+  const rev2 = (await series("AAA", "AAA · Total revenue (Q)")).json;
   check("merge overwrote 1Q24 only (999), 2Q24 intact (460)", at(rev2, "2024-05-08") === 999 && at(rev2, "2024-08-07") === 460 && rev2.length === 8, rev2);
-  check("catalog still 28 metrics after merge", Object.keys((await getJ("/api/metric-catalog")).json.metrics).length === 28);
+  check("catalog still 56 series after merge", Object.keys((await getJ("/api/metric-catalog")).json.metrics).length === 56);
   check("upload log has 2 entries", (await getJ("/api/fundamentals/status")).json.lastUpload?.workbook === "fundamentals-v2.xlsx");
 
   // FYE override at apply time
@@ -309,27 +309,27 @@ try {
   check("preview reports waiting names per mode (none in either)", pv5.json.waitingByMode?.factset?.length === 0 && pv5.json.waitingByMode?.bloomberg?.length === 0, pv5.json.waitingByMode);
   try { fs.rmSync(pv5.json.tempPath, { recursive: true, force: true }); } catch { /* ignore */ }
   await post("/api/data-mode", { mode: "bloomberg" });
-  check("catalog is the same in bloomberg mode (28 series)", Object.keys((await getJ("/api/metric-catalog")).json.metrics).length === 28);
+  check("catalog is the same in bloomberg mode (56 series)", Object.keys((await getJ("/api/metric-catalog")).json.metrics).length === 56);
   const stB = (await getJ("/api/fundamentals/status")).json;
   check("bloomberg status: 2 tables, 2 projected, 0 waiting", stB.tickers === 2 && stB.projectedTickers === 2 && stB.waitingForMarketData.length === 0, stB);
   check("period table served in bloomberg mode too", (await getJ("/api/fundamentals/AAA")).json?.ticker === "AAA");
-  check("tickers.json metrics[] in bloomberg lists the fundamentals", tickersMeta("bloomberg").find((t) => t.ticker === "AAA").metrics.includes("Total revenue (Q)"));
-  const yoyB = (await series("AAA", "Total revenue (Q) YoY %")).json;
+  check("tickers.json metrics[] in bloomberg lists the fundamentals", tickersMeta("bloomberg").find((t) => t.ticker === "AAA").metrics.includes("AAA · Total revenue (Q)"));
+  const yoyB = (await series("AAA", "AAA · Total revenue (Q) YoY %")).json;
   check("transform resolves in bloomberg mode (1Q24 = 12.0)", near(at(yoyB, "2024-05-08"), 12.0), yoyB);
-  const bbBps = (await series("AAA", "NOI margin (Q) YoY Δbps")).json;
+  const bbBps = (await series("AAA", "AAA · NOI margin (Q) YoY Δbps")).json;
   check("catalog units apply in bloomberg mode (Δbps = 40)", near(at(bbBps, "2024-05-08"), 40, 1e-6), at(bbBps, "2024-05-08"));
   await post("/api/data-mode", { mode: "factset" });
-  check("factset still projected", "Total revenue (Q)" in tickerFile("factset", "AAA"));
+  check("factset still projected", "AAA · Total revenue (Q)" in tickerFile("factset", "AAA"));
 
   // Wipe (both modes at once)
   const dl = await del("/api/data/fundamentals");
   check("wipe ok", dl.status === 200 && dl.json?.ok && dl.json.removedTickers === 2, dl.json);
   const aaa3 = tickerFile("factset", "AAA");
-  check("projected keys stripped from the ticker file, close kept", !("Total revenue (Q)" in aaa3) && !("__fiscal_period_end (Q)" in aaa3) && "close" in aaa3, Object.keys(aaa3));
+  check("projected keys stripped from the ticker file, close kept", !("AAA · Total revenue (Q)" in aaa3) && !("__fiscal_period_end (Q)" in aaa3) && "close" in aaa3, Object.keys(aaa3));
   check("tickers.json metrics[] cleaned", !tickersMeta("factset").find((t) => t.ticker === "AAA").metrics.some((m) => m.endsWith("(Q)") || m.endsWith("(FY)")));
-  check("bloomberg's projection stripped too", !("Total revenue (Q)" in tickerFile("bloomberg", "AAA")));
+  check("bloomberg's projection stripped too", !("AAA · Total revenue (Q)" in tickerFile("bloomberg", "AAA")));
   check("catalog empty after wipe", Object.keys((await getJ("/api/metric-catalog")).json.metrics).length === 0);
-  check("transform 404 after wipe", (await series("AAA", "Total revenue (Q) YoY %")).status === 404);
+  check("transform 404 after wipe", (await series("AAA", "AAA · Total revenue (Q) YoY %")).status === 404);
   check("shared store removed", !fs.existsSync(path.join(DATA, "fundamentals")) && !fs.existsSync(path.join(DATA, "metric-catalog.json")));
 
   // bad input
