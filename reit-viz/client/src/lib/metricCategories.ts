@@ -181,6 +181,60 @@ export function groupMetricsByCategory(
   }));
 }
 
+// ── Families: a coarse split ABOVE the categories ──
+// Pickers that list hundreds of parsed-fundamental groups next to the price /
+// multiple / estimate groups let the user scope the list to one family.
+//   market       — anything that moves with the tape: price, volume, multiples,
+//                  yields, performance, volatility, ratings/short interest
+//   fundamental  — company reported / estimated figures: parsed workbook rows
+//                  (and their transforms), estimates, guidance, reported LTM,
+//                  growth, dividends, NAV / leverage, returns, bank & insurance
+//                  rows, plus the per-ticker "(Default)" estimate pseudo-metrics
+//   other        — whatever no rule recognised
+export type MetricFamily = "market" | "fundamental" | "other";
+export const METRIC_FAMILIES: Array<{ key: MetricFamily; label: string }> = [
+  { key: "market", label: "Market" },
+  { key: "fundamental", label: "Fundamentals" },
+  { key: "other", label: "Other" },
+];
+const MARKET_CATEGORIES = new Set<string>([
+  "Price",
+  "Volume & Liquidity",
+  "Valuation",
+  "Valuation (Bloomberg adj. EPS / EV)",
+  "Yields",
+  "Price Performance",
+  "Ratings & Sentiment",
+  "Volatility",
+]);
+const FUNDAMENTAL_CATEGORIES = new Set<string>([
+  "Default",
+  "Growth",
+  "Estimates (FY1/FY2)",
+  "Estimates (Next Qtr)",
+  "Guidance",
+  "Reported (LTM / FY0)",
+  "REIT / NAV & Leverage",
+  "Returns & Book Value",
+  "Banks",
+  "Insurance",
+  "Dividends",
+]);
+
+/** Family of a picker group label (a CATEGORY_ORDER name or a catalog
+ *  "TICKER › Category › Sub" label — every catalog group is fundamental). */
+export function categoryFamily(category: string): MetricFamily {
+  if (MARKET_CATEGORIES.has(category)) return "market";
+  if (FUNDAMENTAL_CATEGORIES.has(category)) return "fundamental";
+  if (category.includes(" › ") || catalogGroupOrder(category)) return "fundamental";
+  return "other";
+}
+
+/** Family of a single metric name. */
+export function metricFamily(name: string): MetricFamily {
+  return categoryFamily(categorizeMetric(name));
+}
+
 /** Convenience: a category->metrics object (insertion order preserved) for callers that want a Record. */
 export function groupMetricsRecord(metrics: string[]): Record<string, string[]> {
   const out: Record<string, string[]> = {};

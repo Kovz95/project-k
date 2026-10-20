@@ -36,7 +36,7 @@ import {
   type PairsCorrPreset,
 } from "@/lib/leadLag";
 import LeadLagChart from "./LeadLagChart";
-import { groupMetricsRecord, DERIVED_METRICS } from "@/lib/metricCategories";
+import { groupMetricsRecord, DERIVED_METRICS, METRIC_FAMILIES, categoryFamily, type MetricFamily } from "@/lib/metricCategories";
 import { fundamentalInfo, useShowTransforms, setShowTransforms, useMetricCatalogVersion } from "@/lib/metricCatalog";
 import TransformPicker from "@/components/TransformPicker";
 import { getSeriesColor } from "@/lib/chartColors";
@@ -593,7 +593,10 @@ export default function Sidebar({
   const tickerDataEnds = closeLastIdx !== undefined && axisDates.length - 1 - closeLastIdx > 5
     ? axisDates[closeLastIdx] : null;
 
-  const filteredMetrics = useMemo(() => {
+  // Search first (across every family), then scope to the chosen family. The
+  // counts on the family tabs reflect the search so a query that only hits
+  // fundamentals is still visible from the Market tab.
+  const searchedMetrics = useMemo(() => {
     if (!metricSearch) return seriesMetricCategories;
     const q = metricSearch.toLowerCase();
     const result: Record<string, string[]> = {};
@@ -603,6 +606,44 @@ export default function Sidebar({
     }
     return result;
   }, [metricSearch, seriesMetricCategories]);
+
+  // Pick Series family scope: All | Market | Fundamentals | Other (persisted).
+  // Splits the parsed-fundamental groups (one per company × category × sub)
+  // from the price / multiple / estimate groups — see categoryFamily().
+  const METRIC_FAMILY_LS_KEY = "reit-viz.sidebarMetricFamily.v1";
+  const [metricFamilyScope, setMetricFamilyScope] = useState<MetricFamily | "all">(() => {
+    try {
+      const raw = localStorage.getItem(METRIC_FAMILY_LS_KEY);
+      if (raw === "market" || raw === "fundamental" || raw === "other") return raw;
+    } catch {}
+    return "all";
+  });
+  const pickMetricFamily = useCallback((f: MetricFamily | "all") => {
+    setMetricFamilyScope(f);
+    try { localStorage.setItem(METRIC_FAMILY_LS_KEY, f); } catch {}
+  }, []);
+  const countFamilies = (cats: Record<string, string[]>) => {
+    const counts: Record<MetricFamily | "all", number> = { all: 0, market: 0, fundamental: 0, other: 0 };
+    for (const [cat, ms] of Object.entries(cats)) {
+      counts[categoryFamily(cat)] += ms.length;
+      counts.all += ms.length;
+    }
+    return counts;
+  };
+  const familyCounts = useMemo(() => countFamilies(searchedMetrics), [searchedMetrics]);
+  // Families with nothing for this ticker (no fundamentals uploaded, no
+  // "Other") hide their tab — judged on the UNSEARCHED list so the row stays
+  // put while typing; a persisted scope that is now empty still shows.
+  const familyTotals = useMemo(() => countFamilies(seriesMetricCategories), [seriesMetricCategories]);
+  const familyTabs = useMemo(() => METRIC_FAMILIES.filter((f) => familyTotals[f.key] > 0 || f.key === metricFamilyScope), [familyTotals, metricFamilyScope]);
+  const filteredMetrics = useMemo(() => {
+    if (metricFamilyScope === "all") return searchedMetrics;
+    const result: Record<string, string[]> = {};
+    for (const [cat, ms] of Object.entries(searchedMetrics)) {
+      if (categoryFamily(cat) === metricFamilyScope) result[cat] = ms;
+    }
+    return result;
+  }, [metricFamilyScope, searchedMetrics]);
 
   // Collapsible category headers for the Pick Series list (persisted). While
   // a search is active every match shows regardless of collapse state.
@@ -1254,6 +1295,40 @@ export default function Sidebar({
                       data-testid="metric-search"
                     />
                   </div>
+                  {(familyTabs.length > 1 || metricFamilyScope !== "all") && (
+                    <div className="flex items-center gap-0.5 rounded-md border border-border bg-muted/40 p-0.5" data-testid="metric-family-tabs">
+                      {([{ key: "all" as const, label: "All" }, ...familyTabs]).map((f) => {
+                        const active = metricFamilyScope === f.key;
+                        const n = familyCounts[f.key];
+                        return (
+                          <button
+                            key={f.key}
+                            className={`flex-auto min-w-0 flex items-center justify-center gap-1 h-6 px-1.5 rounded text-[10px] font-semibold uppercase tracking-wide transition-colors ${
+                              active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+                            }`}
+                            onClick={() => pickMetricFamily(f.key)}
+                            title={
+                              f.key === "market" ? "Price, volume, multiples, yields, performance, volatility, ratings"
+                              : f.key === "fundamental" ? "Parsed fundamentals, estimates, guidance, reported, growth, dividends, NAV / leverage"
+                              : f.key === "other" ? "Metrics no rule recognised"
+                              : "Every metric"
+                            }
+                            data-testid={`metric-family-${f.key}`}
+                            data-active={active ? "1" : undefined}
+                          >
+                            <span className="truncate">{f.label}</span>
+                            <span className={`font-mono text-[9px] ${active ? "opacity-70" : "opacity-50"}`}>{n}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {metricFamilyScope !== "all" && familyCounts[metricFamilyScope] === 0 && (
+                    <div className="text-[10px] text-muted-foreground" data-testid="metric-family-empty">
+                      No {METRIC_FAMILIES.find((f) => f.key === metricFamilyScope)?.label.toLowerCase()} series{metricSearch ? " match" : ` for ${tickerDisplayName(seriesTicker)}`} —{" "}
+                      <button className="underline underline-offset-2 hover:text-foreground" onClick={() => pickMetricFamily("all")}>show all</button>
+                    </div>
+                  )}
                   <div className="text-[10px] text-muted-foreground">
                     Click to add/remove series for <span className="font-mono font-semibold text-primary">{tickerDisplayName(seriesTicker)}</span>
                   </div>

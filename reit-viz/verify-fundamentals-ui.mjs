@@ -297,7 +297,7 @@ try {
   await page.click('[data-testid="toggle-transforms"]');
   await sleep(800);
   const ids = (await page.$$eval('[data-testid^="metric-"]', (els) => els.map((e) => e.getAttribute("data-testid"))))
-    .filter((i) => !i.startsWith("metric-transform-") && !i.startsWith("metric-cat-") && !i.startsWith("metric-search"));
+    .filter((i) => !i.startsWith("metric-transform-") && !i.startsWith("metric-cat-") && !i.startsWith("metric-search") && !i.startsWith("metric-family-"));
   const at2 = (n) => ids.indexOf(`metric-AAA · ${n}`);
   check("variants listed right after their base, in variant order", at2("Total revenue (Q)") >= 0 && at2("Total revenue (Q) QoQ %") === at2("Total revenue (Q)") + 1
     && at2("Total revenue (Q) 2Y Δbps") === at2("Total revenue (Q)") + 9 && at2("Total revenue (FY)") === at2("Total revenue (Q)") + 10
@@ -311,6 +311,62 @@ try {
   await page.click('[data-testid="toggle-transforms"]');
   await sleep(500);
   check("toggle off hides them again", !(await exists('[data-testid="metric-AAA · Total revenue (Q) YoY %"]')));
+
+  // ── B4. Family tabs: All | Market | Fundamentals (| Other) scope the list ──
+  console.log("B4 family tabs");
+  const catIds = () => page.$$eval('[data-testid^="metric-cat-"]', (els) => els.map((e) => e.getAttribute("data-testid").slice("metric-cat-".length)));
+  const tabCount = (k) => page.$eval(`[data-testid="metric-family-${k}"] span:last-child`, (e) => parseInt(e.textContent, 10)).catch(() => null);
+  const activeTab = () => page.$eval('[data-testid="metric-family-tabs"] [data-active="1"]', (e) => e.getAttribute("data-testid")).catch(() => null);
+  check("family tabs render with All / Market / Fundamentals", (await exists('[data-testid="metric-family-all"]')) && (await exists('[data-testid="metric-family-market"]')) && (await exists('[data-testid="metric-family-fundamental"]')));
+  check("All is the default scope", (await activeTab()) === "metric-family-all");
+  const nAll = await tabCount("all"), nMkt = await tabCount("market"), nFund = await tabCount("fundamental"), nOther = (await tabCount("other")) ?? 0;
+  check("tab counts add up (All = Market + Fundamentals + Other)", nAll > 0 && nMkt > 0 && nFund > 0 && nAll === nMkt + nFund + nOther, { nAll, nMkt, nFund, nOther });
+  const catsAll = await catIds();
+  await page.click('[data-testid="metric-family-fundamental"]');
+  await sleep(400);
+  const catsFund = await catIds();
+  check("Fundamentals scope: every parsed-fundamental group, no price / multiple groups", catsFund.includes("AAA › Income Statement › Revenue") && catsFund.includes("AAA › Balance Sheet")
+    && !catsFund.includes("Price") && !catsFund.includes("Valuation") && catsFund.every((c) => c.includes(" › ") || /^(Default|Growth|Estimates|Guidance|Reported|REIT|Returns|Banks|Insurance|Dividends)/.test(c)), catsFund);
+  check("…fundamental series still clickable there", await exists('[data-testid="metric-AAA · Total revenue (Q)"]'));
+  await page.click('[data-testid="metric-family-market"]');
+  await sleep(400);
+  const catsMkt = await catIds();
+  check("Market scope: price / multiple groups only, no parsed-fundamental groups", catsMkt.includes("Price") && !catsMkt.some((c) => c.includes(" › ")) && !(await exists('[data-testid="metric-AAA · Total revenue (Q)"]')), catsMkt);
+  let catsOther = [];
+  if (nOther) { await page.click('[data-testid="metric-family-other"]'); await sleep(300); catsOther = await catIds(); await page.click('[data-testid="metric-family-market"]'); await sleep(300); }
+  const union = new Set([...catsMkt, ...catsFund, ...catsOther]);
+  check("scopes partition the All list (no overlap, nothing lost)", union.size === catsMkt.length + catsFund.length + catsOther.length && union.size === catsAll.length && catsAll.every((c) => union.has(c)), { all: catsAll.length, mkt: catsMkt.length, fund: catsFund.length, other: catsOther.length });
+  // Search runs across every family: a fundamentals-only query from the
+  // Market tab shows the empty hint, and the Fundamentals count still says how many hit.
+  await page.type('[data-testid="metric-search"]', "Total revenue");
+  await sleep(500);
+  check("search from Market tab: no rows, empty hint shown", (await catIds()).length === 0 && (await exists('[data-testid="metric-family-empty"]')));
+  check("…while the Fundamentals tab count reports the matches", (await tabCount("fundamental")) >= 2 && (await tabCount("market")) === 0, { f: await tabCount("fundamental"), m: await tabCount("market") });
+  const hintText = await text('[data-testid="metric-family-empty"]');
+  const clickedShowAll = await clickText('[data-testid="metric-family-empty"] button', "show all");
+  await sleep(600);
+  check("'show all' in the hint switches back to All with the matches listed", (await activeTab()) === "metric-family-all" && (await exists('[data-testid="metric-AAA · Total revenue (Q)"]')),
+    { hintText, clickedShowAll, active: await activeTab(), listed: await exists('[data-testid="metric-AAA · Total revenue (Q)"]'), cats: await catIds() });
+  await page.$eval('[data-testid="metric-search"]', (e) => { const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; s.call(e, ""); e.dispatchEvent(new Event("input", { bubbles: true })); });
+  await sleep(400);
+  // Persisted: the chosen scope survives a reload (same tab — boot() opens a
+  // fresh tab and clears localStorage).
+  await page.click('[data-testid="metric-family-fundamental"]');
+  await sleep(300);
+  check("scope written to localStorage", (await page.evaluate(() => localStorage.getItem("reit-viz.sidebarMetricFamily.v1"))) === "fundamental");
+  await page.reload({ waitUntil: "networkidle2", timeout: 120000 });
+  await page.waitForSelector('[data-testid="data-mode-switch"]', { timeout: 60000 });
+  await sleep(1500);
+  if (!(await exists('[data-testid="series-ticker-picker"]'))) await clickText("button", "Pick Series");
+  await waitFor('[data-testid="series-ticker-picker"]');
+  if (!(await exists('[data-testid="metric-family-tabs"]'))) {
+    await page.click('[data-testid="series-ticker-picker"]'); await waitFor("[cmdk-input]"); await page.type("[cmdk-input]", "AAA"); await sleep(300); await clickText("[cmdk-item]", "AAA"); await sleep(2500);
+  }
+  await waitFor('[data-testid="metric-family-tabs"]');
+  check("family scope persists across reload", (await activeTab()) === "metric-family-fundamental");
+  await shot("b4-family-fundamentals");
+  await page.click('[data-testid="metric-family-all"]');
+  await sleep(300);
 
   // ── C. Data Explorer: period table with catalog units ─────────────────
   console.log("C Data Explorer");
