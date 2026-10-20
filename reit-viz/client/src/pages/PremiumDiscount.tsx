@@ -3,7 +3,7 @@ import { syncChartsByTime } from "@/lib/chartView";
 import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
 import { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } from "react";
 import * as React from "react";
-import { isMetricUnavailable } from "@/lib/metricCategories";
+import MetricPicker, { inCategories, VALUATION_CATEGORIES } from "@/components/MetricPicker";
 import { createLucideIcon } from "@/lib/createLucideIcon";
 import { createChart, ColorType, CrosshairMode, AreaSeries, LineSeries, HistogramSeries, BarSeries } from "lightweight-charts";
 import { usePersistedState } from "@/lib/persistedState";
@@ -94,6 +94,14 @@ const GROWTH_METRICS = [
   { id: "FY2 EBITDA Growth", label: "FY2 EBITDA Growth" },
   { id: "Sales LTM YoY%", label: "Sales LTM YoY %" },
 ];
+
+// Picker helpers: the curated lists stay pinned ("Common") on top of the
+// category-complete, searchable pickers; the Default pseudo-metrics keep their
+// own "Default" group. Labels come from the curated entries where they differ.
+const PD_LABELS: Record<string, string> = Object.fromEntries([...VALUATION_METRICS, ...GROWTH_METRICS].map((m) => [m.id, m.label]));
+const pdMetricLabel = (m: string) => PD_LABELS[m] ?? m;
+const valCommonGroups = [{ category: "Common", metrics: VALUATION_METRICS.map((m) => m.id) }];
+const growthCommonGroups = [{ category: "Common", metrics: GROWTH_METRICS.filter((m) => !/\(Default\)$/.test(m.id)).map((m) => m.id) }];
 
 const DIMENSION_LABELS: Record<string, string> = taxonomyLabelMap({
   economy: "Economy",
@@ -2278,22 +2286,31 @@ export default function PremiumDiscount() {
           {/* Valuation metric */}
           <div className="flex flex-col gap-0.5">
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Valuation</label>
-            <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[170px]" value={valMetric} onChange={(e) => { valMetricOverrideRef.current = true; setValMetric(e.target.value); }} data-testid="select-val-metric">
-              {VALUATION_METRICS.filter((m) => !isMetricUnavailable(m.id)).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-            </select>
+            {/* Searchable (All | Market | Fundamentals): the classic multiples
+                pinned under "Common", every other Valuation / Yields metric below. */}
+            <MetricPicker
+              value={valMetric}
+              onChange={(m) => { valMetricOverrideRef.current = true; setValMetric(m); }}
+              testId="select-val-metric"
+              include={inCategories(...VALUATION_CATEGORIES)}
+              frontGroups={valCommonGroups}
+              labelOf={pdMetricLabel}
+              triggerClassName="h-7 text-xs font-mono w-[190px]"
+            />
           </div>
 
           {/* Growth metric */}
           <div className="flex flex-col gap-0.5">
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Growth</label>
-            <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[230px]" value={growthMetric} onChange={(e) => { growthMetricOverrideRef.current = true; setGrowthMetric(e.target.value); }} data-testid="select-growth-metric">
-              <optgroup label="Default">
-                {GROWTH_METRICS.filter((m) => /\(Default\)$/.test(m.id) && !isMetricUnavailable(m.id)).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-              </optgroup>
-              <optgroup label="Growth">
-                {GROWTH_METRICS.filter((m) => !/\(Default\)$/.test(m.id) && !isMetricUnavailable(m.id)).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-              </optgroup>
-            </select>
+            <MetricPicker
+              value={growthMetric}
+              onChange={(m) => { growthMetricOverrideRef.current = true; setGrowthMetric(m); }}
+              testId="select-growth-metric"
+              include={(m, c) => c === "Growth" || (c === "Default" && /growth/i.test(m))}
+              frontGroups={growthCommonGroups}
+              labelOf={pdMetricLabel}
+              triggerClassName="h-7 text-xs font-mono w-[230px]"
+            />
           </div>
 
         </div>

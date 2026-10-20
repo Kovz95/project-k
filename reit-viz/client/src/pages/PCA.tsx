@@ -38,6 +38,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { usePersistedState } from "@/lib/persistedState";
 import { useGridColor } from "@/lib/gridPref";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
+import MetricPicker from "@/components/MetricPicker";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -1055,6 +1056,17 @@ export default function PCA() {
       {mode === "fundamentals" && (
         <div className="flex-shrink-0 px-4 py-1.5 border-b border-border/50 bg-background flex flex-wrap items-center gap-1.5">
           <span className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider mr-1">Metrics</span>
+          {/* Shared searchable multi-picker; the chips stay as the quick toggles. */}
+          <MetricPicker
+            mode="multi"
+            selected={selectedMetrics}
+            onChangeMany={setSelectedMetrics}
+            metrics={availableMetrics}
+            testId="pca-metrics"
+            placeholder="Pick metrics…"
+            triggerClassName="h-6 text-[10px] font-mono"
+            panelClassName="w-[320px]"
+          />
           {availableMetrics.map((m) => {
             const on = selectedMetrics.includes(m);
             return (

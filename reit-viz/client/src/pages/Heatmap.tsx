@@ -1,6 +1,7 @@
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import React, { useState, useMemo, useCallback, useDeferredValue } from "react";
-import { isMetricUnavailable, groupMetricsByCategory } from "@/lib/metricCategories";
+import { isMetricUnavailable } from "@/lib/metricCategories";
+import MetricPicker from "@/components/MetricPicker";
 import { usePersistedState } from "@/lib/persistedState";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
@@ -9,7 +10,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   getMultiMetricForAllTickers,
   getOhlcData,
-  getTickers,
   getDates,
   formatMetricDisplay,
   metricDecimals,
@@ -59,7 +59,6 @@ import { fixedNoNegZero } from "@/lib/dataService";
 import { ALL_COLUMNS, ALL_METRICS, CONVICTION_KEYS, COMPUTED_METRICS, TRAILING_METRICS, MATRIX_CAP, zScoresForColumn, peerPercentilesForColumn, zColor, pctColor, historicalPercentile, meanReversionHalfLife, historicalZScore, fmtVal, shortSubindustry, GROUP_LEVELS, groupByLevel, type ColDef, type ViewMode, type Reference, type DisplayMode, type HeatmapRow, type GroupLevel, fetchHeatmapTrailing, buildTrailingMap, buildHeatmapRows, enrichHeatmapRows } from "@/lib/heatmapEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 
-
 // ── Lookback presets ──
 const LOOKBACK_PRESETS = [
   { label: "6M", days: 125 },
@@ -92,15 +91,10 @@ export default function Heatmap() {
   }, [setExtraCols]);
   const removeExtraCol = useCallback((key: string) => setExtraCols((prev) => prev.filter((c) => c.key !== key)), [setExtraCols]);
   const flipExtraCol = useCallback((key: string) => setExtraCols((prev) => prev.map((c) => (c.key === key ? { ...c, lowerIsGreen: !c.lowerIsGreen } : c))), [setExtraCols]);
-  // Picker list: every loaded ticker's metrics, grouped (fundamentals under
-  // "TICKER › Category › Sub"; transforms too when that setting is on).
-  const { data: tickersMeta } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers, staleTime: 5 * 60_000 });
-  const addableGroups = useMemo(() => {
-    const s = new Set<string>();
-    for (const t of tickersMeta ?? []) for (const m of t.metrics ?? []) s.add(m);
-    const have = new Set(COLUMNS.map((c) => c.metric));
-    return groupMetricsByCategory([...s].filter((m) => !have.has(m)).sort());
-  }, [tickersMeta, COLUMNS]);
+  // "Add column…" offers the app-wide metric universe (fundamentals under
+  // "TICKER › Category › Sub"; transforms too when that setting is on) minus
+  // the built-in columns.
+  const builtinMetricKeys = useMemo(() => COLUMNS.map((c) => c.metric), [COLUMNS]);
   // Parsed fundamentals: "2Q26" chip after the raw value (as-of aware).
   const fundPeriods = useFundamentalPeriods();
   const { data: axisDates } = useQuery({ queryKey: ["heatmap-dates"], queryFn: getDates, staleTime: Infinity });
@@ -865,19 +859,15 @@ export default function Heatmap() {
         )}
 
         {viewMode === "metrics" && (
-          <Select value="" onValueChange={addExtraCol}>
-            <SelectTrigger className="h-6 text-[11px] w-[150px]" title="Add any metric as a column — parsed fundamentals included" data-testid="heatmap-add-col">
-              <SelectValue placeholder="Add column…" />
-            </SelectTrigger>
-            <SelectContent className="max-h-80">
-              {addableGroups.map(({ category, metrics: ms }) => (
-                <div key={category}>
-                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{category}</div>
-                  {ms.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
-                </div>
-              ))}
-            </SelectContent>
-          </Select>
+          <MetricPicker
+            mode="add"
+            onAdd={addExtraCol}
+            exclude={builtinMetricKeys}
+            testId="heatmap-add-col"
+            placeholder="Add column…"
+            title="Add any metric as a column — parsed fundamentals included"
+            triggerClassName="h-6 text-[11px] w-[150px]"
+          />
         )}
 
         <div className="flex-1" />

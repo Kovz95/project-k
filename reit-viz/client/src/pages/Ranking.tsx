@@ -18,6 +18,7 @@ import {
 } from "@/lib/attribution";
 import { useRollAdjust } from "@/lib/useRollAdjust";
 import { groupMetricsByCategory, DERIVED_METRICS, isMetricUnavailable } from "@/lib/metricCategories";
+import MetricPicker from "@/components/MetricPicker";
 import type { RevisionData, ClassifiedBase, TimeValue } from "@/lib/dataService";
 import ClassificationFilters, {
   emptyClassFilters,
@@ -37,9 +38,7 @@ import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelec
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -52,7 +51,6 @@ import {
   ArrowDown,
   Download,
   ExternalLink,
-  Plus,
   X,
   BarChart3,
   LayoutTemplate,
@@ -493,7 +491,6 @@ function Sparkline({ values, currentValue, width = 80, height = 24 }: {
   return <canvas ref={canvasRef} style={{ width, height }} />;
 }
 
-
 // Percentile rank (0-100)
 function computePercentileRank(value: number, allValues: number[]): number {
   if (allValues.length <= 1) return 50;
@@ -528,7 +525,6 @@ export default function Ranking() {
   const { universeTickers } = useUniverse();
   const basketScope = useBasketScope("reit-viz:basket-scope:ranking");
   const [metrics, setMetrics] = useState<string[]>(["P/FFO FY2"]);
-  const [pendingMetric, setPendingMetric] = useState("");
   // Warm the tickers cache so the metric list below can enumerate every metric
   // in the workbook (not just the curated defaults available at cold-start).
   const { data: tickersMetaAll } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers });
@@ -555,6 +551,12 @@ export default function Ranking() {
         .filter((m) => !/growth/i.test(m))
         .sort(),
     [metricCategoriesDyn],
+  );
+  // One flat list for the (grouped, searchable) revision picker: the Default
+  // pseudo-metrics land in their own "Default" group, the rest under Estimates.
+  const revisionPickerMetrics = useMemo(
+    () => [...new Set([...revisionDefaultOptions, ...revisionMetricOptions])],
+    [revisionDefaultOptions, revisionMetricOptions],
   );
   const [newTemplateName, setNewTemplateName] = useState("");
   const [showSaveInput, setShowSaveInput] = useState(false);
@@ -1222,11 +1224,8 @@ export default function Ranking() {
     setCollapsedGroups(new Set());
   }, [groupBy]);
 
-  const addMetric = () => {
-    if (pendingMetric && !metrics.includes(pendingMetric)) {
-      setMetrics((prev) => [...prev, pendingMetric]);
-      setPendingMetric("");
-    }
+  const addMetric = (m: string) => {
+    if (m) setMetrics((prev) => (prev.includes(m) ? prev : [...prev, m]));
   };
 
   const removeMetric = (m: string) => {
@@ -1514,33 +1513,16 @@ export default function Ranking() {
           <div className="flex items-center gap-0.5">
             {rankMode !== "pairs" && (
             <React.Fragment>
-            <Select value={pendingMetric} onValueChange={setPendingMetric}>
-              <SelectTrigger className="h-6 text-[11px] w-[180px]" data-testid="add-metric-select">
-                <SelectValue placeholder="Add metric..." />
-              </SelectTrigger>
-              <SelectContent>
-                {metricCategoriesDyn.map(({ category, metrics: ms }) => (
-                  <div key={category}>
-                    <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      {category}
-                    </div>
-                    {ms.filter((m) => !metrics.includes(m)).map((m) => (
-                      <SelectItem key={m} value={m}>{m}</SelectItem>
-                    ))}
-                  </div>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-6 w-6 p-0"
-              onClick={addMetric}
-              disabled={!pendingMetric}
-              data-testid="add-metric-btn"
-            >
-              <Plus className="w-3 h-3" />
-            </Button>
+            {/* Searchable (All | Market | Fundamentals) — picking adds the
+                column straight away; already-ranked metrics are hidden. */}
+            <MetricPicker
+              mode="add"
+              onAdd={addMetric}
+              exclude={metrics}
+              testId="add-metric-select"
+              placeholder="Add metric..."
+              triggerClassName="h-6 text-[11px] w-[180px]"
+            />
             </React.Fragment>
             )}
             {activeMetrics.length > 1 && (
@@ -1660,24 +1642,14 @@ export default function Ranking() {
         </Button>
 
         {showRevisions && (
-          <Select value={revMetric} onValueChange={setRevMetric}>
-            <SelectTrigger className="h-6 text-[11px] w-auto min-w-[110px]" data-testid="rev-metric-select">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="max-h-[320px]">
-              {revisionDefaultOptions.length > 0 && (
-                <SelectGroup>
-                  <SelectLabel className="text-[10px]">Default</SelectLabel>
-                  {revisionDefaultOptions.map((m) => (
-                    <SelectItem key={m} value={m}>{m}</SelectItem>
-                  ))}
-                </SelectGroup>
-              )}
-              {revisionMetricOptions.filter((m) => !revisionDefaultOptions.includes(m)).map((m) => (
-                <SelectItem key={m} value={m}>{m}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <MetricPicker
+            value={revMetric}
+            onChange={setRevMetric}
+            metrics={revisionPickerMetrics}
+            testId="rev-metric-select"
+            triggerClassName="h-6 text-[11px] min-w-[110px]"
+            panelClassName="w-[320px]"
+          />
         )}
 
         <div className="h-5 w-px bg-border mx-1" />

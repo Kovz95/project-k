@@ -12,10 +12,25 @@ import {
   SelectValue,
   SelectContent,
   SelectItem,
-  SelectGroup,
-  SelectLabel,
 } from "@/components/ui/select";
-import { groupMetricsByCategory } from "@/lib/metricCategories";
+import MetricPicker from "@/components/MetricPicker";
+
+// Shared searchable picker (All | Market | Fundamentals) over the workbook's
+// own metrics (no derived pseudo-metrics: a Default must resolve to a stored
+// row). Module-level on purpose: an inline component would remount (and close
+// its popover) every time the panel re-renders.
+function MetricSelect({ value, onChange, metrics, testId }: { value: string; onChange: (v: string) => void; metrics: string[]; testId?: string }) {
+  return (
+    <MetricPicker
+      value={value || ""}
+      onChange={onChange}
+      metrics={metrics}
+      testId={testId ?? "default-metric-select"}
+      placeholder="metric…"
+      triggerClassName="h-6 text-[11px] w-[280px]"
+    />
+  );
+}
 import { ChevronDown, ChevronUp, Plus, X, Calculator } from "lucide-react";
 import { getTickers } from "@/lib/dataService";
 import {
@@ -43,10 +58,6 @@ export default function DefaultEpsPanel() {
     () => [...new Set(metas.flatMap((t) => t.metrics || []))].sort() as string[],
     [metas]
   );
-  // Grouped by the shared metric categorizer (same grouping as the other
-  // metric pickers across the app) so the dropdown isn't one long flat list.
-  const groupedMetrics = useMemo(() => groupMetricsByCategory(allMetrics), [allMetrics]);
-
   const valuesFor = (field: string): string[] => {
     if (field === "ticker") return metas.map((t) => t.ticker).sort();
     if (field === "region") return [...new Set(metas.map((t) => tickerRegion(t.ticker)))].sort();
@@ -61,28 +72,54 @@ export default function DefaultEpsPanel() {
     setDefaultMetricConfigs(next);
   };
 
-  const MetricSelect = ({ value, onChange, testId }: { value: string; onChange: (v: string) => void; testId?: string }) => (
-    <Select value={value || undefined} onValueChange={onChange}>
-      <SelectTrigger className="h-6 text-[11px] w-[280px]" data-testid={testId}>
-        <SelectValue placeholder="metric…" />
-      </SelectTrigger>
-      <SelectContent className="max-h-[320px]">
-        {groupedMetrics.map(({ category, metrics }) => (
-          <SelectGroup key={category}>
-            <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground/80">
-              {category}
-            </SelectLabel>
-            {metrics.map((m) => (
-              <SelectItem key={m} value={m}>{m}</SelectItem>
-            ))}
-          </SelectGroup>
-        ))}
-      </SelectContent>
-    </Select>
+  return (
+    <div className="rounded border border-border bg-card/50" data-testid="default-eps-panel">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full flex items-center gap-2 px-2 py-1 text-[11px] hover:bg-muted/40"
+        title="Configure which earnings and growth metrics the EPS (Default) / EPS Growth (Default) pseudo-metrics resolve to per company"
+        data-testid="default-eps-toggle"
+      >
+        <Calculator className="w-3 h-3 text-sky-500/80" />
+        <span className="font-medium">Default metrics</span>
+        {totalRules > 0 && (
+          <span className="px-1.5 py-px rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400 font-mono text-[10px]">
+            {totalRules} rule{totalRules === 1 ? "" : "s"}
+          </span>
+        )}
+        <span className="text-muted-foreground">
+          per-company EPS + growth metric — pick “EPS (Default)” / “EPS Growth (Default)” anywhere
+        </span>
+        {open ? <ChevronUp className="w-3 h-3 ml-auto" /> : <ChevronDown className="w-3 h-3 ml-auto" />}
+      </button>
+      {open && (
+        <div className="px-2 py-2 border-t border-border space-y-3">
+          <p className="text-[10px] text-muted-foreground">
+            Rules are checked top-down per company; the first match decides its metric. Rules can
+            target a single Ticker (per-company override), Region (ticker suffix, e.g. GB vs US),
+            or any classification level. Metric pickers across the app then offer the pseudo-metrics,
+            each resolving per company.
+          </p>
+          {DEFAULT_SLOT_KEYS.map((slot) => (
+            <SlotEditor key={slot} slot={slot} cfg={cfgs[slot]} metas={metas} allMetrics={allMetrics} valuesFor={valuesFor} save={save} />
+          ))}
+        </div>
+      )}
+    </div>
   );
+}
 
-  const SlotEditor = ({ slot }: { slot: DefaultSlot }) => {
-    const cfg = cfgs[slot];
+// Module-level on purpose (an inline component would remount — and close any
+// open picker — every time the panel re-renders, e.g. when the ticker list arrives).
+function SlotEditor({ slot, cfg, metas, allMetrics, valuesFor, save }: {
+  slot: DefaultSlot;
+  cfg: DefaultMetricConfig;
+  metas: any[];
+  allMetrics: string[];
+  valuesFor: (field: string) => string[];
+  save: (slot: DefaultSlot, cfg: DefaultMetricConfig) => void;
+}) {
     const def = DEFAULT_METRIC_SLOTS[slot];
     const summary = useMemo(() => {
       if (metas.length === 0) return [];
@@ -93,7 +130,7 @@ export default function DefaultEpsPanel() {
       }
       return [...counts.entries()].sort((a, b) => b[1] - a[1]);
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [metas, cfgs]);
+    }, [metas, cfg]);
 
     return (
       <div className="space-y-2 border-t border-border/50 pt-2 first:border-t-0 first:pt-0" data-testid={`default-metric-slot-${slot}`}>
@@ -143,6 +180,7 @@ export default function DefaultEpsPanel() {
                 rules[i] = { ...rules[i], metric };
                 save(slot, { ...cfg, rules });
               }}
+              metrics={allMetrics}
               testId={`default-${slot}-rule-${i}-metric`}
             />
             <button
@@ -170,6 +208,7 @@ export default function DefaultEpsPanel() {
           <MetricSelect
             value={cfg.fallback}
             onChange={(fallback) => save(slot, { ...cfg, fallback })}
+            metrics={allMetrics}
             testId={`default-${slot}-fallback`}
           />
         </div>
@@ -180,42 +219,4 @@ export default function DefaultEpsPanel() {
         )}
       </div>
     );
-  };
-
-  return (
-    <div className="rounded border border-border bg-card/50" data-testid="default-eps-panel">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center gap-2 px-2 py-1 text-[11px] hover:bg-muted/40"
-        title="Configure which earnings and growth metrics the EPS (Default) / EPS Growth (Default) pseudo-metrics resolve to per company"
-        data-testid="default-eps-toggle"
-      >
-        <Calculator className="w-3 h-3 text-sky-500/80" />
-        <span className="font-medium">Default metrics</span>
-        {totalRules > 0 && (
-          <span className="px-1.5 py-px rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400 font-mono text-[10px]">
-            {totalRules} rule{totalRules === 1 ? "" : "s"}
-          </span>
-        )}
-        <span className="text-muted-foreground">
-          per-company EPS + growth metric — pick “EPS (Default)” / “EPS Growth (Default)” anywhere
-        </span>
-        {open ? <ChevronUp className="w-3 h-3 ml-auto" /> : <ChevronDown className="w-3 h-3 ml-auto" />}
-      </button>
-      {open && (
-        <div className="px-2 py-2 border-t border-border space-y-3">
-          <p className="text-[10px] text-muted-foreground">
-            Rules are checked top-down per company; the first match decides its metric. Rules can
-            target a single Ticker (per-company override), Region (ticker suffix, e.g. GB vs US),
-            or any classification level. Metric pickers across the app then offer the pseudo-metrics,
-            each resolving per company.
-          </p>
-          {DEFAULT_SLOT_KEYS.map((slot) => (
-            <SlotEditor key={slot} slot={slot} />
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }

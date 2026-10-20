@@ -25,6 +25,7 @@ import { TARGET_RETURN_OPTIONS } from "@/lib/optimizerConstants";
 import { filterByDateRange, isBasketTicker } from "@/lib/optimizerInputSeries";
 import { getTickers, getDates, getTickerRaw, refreshTickerData } from "@/lib/dataService";
 import { groupMetricsByCategory } from "@/lib/metricCategories";
+import MetricPicker from "@/components/MetricPicker";
 import { availableDefaultPseudoMetrics } from "@/lib/defaultEarningsMetric";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
@@ -1218,18 +1219,14 @@ export default function MomentumOptimizer() {
                 <>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Rev Metric</label>
-                    <select
-                      className="text-[11px] font-mono bg-background border border-border rounded px-2 py-1 text-foreground min-w-[100px]"
+                    <MetricPicker
                       value={evalRevMetric}
-                      onChange={e => setEvalRevMetric(e.target.value)}
-                    >
-                      <optgroup label="Default">
-                        {availableRevMetrics.filter(m => /\(Default\)$/.test(m)).map(m => <option key={m} value={m}>{m}</option>)}
-                      </optgroup>
-                      <optgroup label="Estimates">
-                        {availableRevMetrics.filter(m => !/\(Default\)$/.test(m)).map(m => <option key={m} value={m}>{m}</option>)}
-                      </optgroup>
-                    </select>
+                      onChange={setEvalRevMetric}
+                      metrics={availableRevMetrics}
+                      testId="mom-eval-rev-metric"
+                      triggerClassName="h-7 text-[11px] font-mono min-w-[100px]"
+                      panelClassName="w-[320px]"
+                    />
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Rev Lookback</label>
@@ -1430,19 +1427,15 @@ export default function MomentumOptimizer() {
               {/* Revision Metric */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Revision Metric</label>
-                <select
-                  className="text-xs font-mono bg-background border border-border rounded px-2 py-1 min-w-[110px]"
+                <MetricPicker
                   value={selectedRevMetric}
-                  onChange={e => setSelectedRevMetric(e.target.value)}
+                  onChange={setSelectedRevMetric}
+                  metrics={availableRevMetrics}
                   disabled={running}
-                >
-                  <optgroup label="Default">
-                    {availableRevMetrics.filter(m => /\(Default\)$/.test(m)).map(m => <option key={m} value={m}>{m}</option>)}
-                  </optgroup>
-                  <optgroup label="Estimates">
-                    {availableRevMetrics.filter(m => !/\(Default\)$/.test(m)).map(m => <option key={m} value={m}>{m}</option>)}
-                  </optgroup>
-                </select>
+                  testId="mom-rev-metric"
+                  triggerClassName="h-7 text-xs font-mono min-w-[110px]"
+                  panelClassName="w-[320px]"
+                />
               </div>
               {frequencyUI}
               {/* Mode */}

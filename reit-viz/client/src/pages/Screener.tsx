@@ -1,8 +1,18 @@
 import { useState, useMemo, useCallback, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getTickers, getMetricSeries, formatMetricDisplay, getTradingDates, getTickersCacheSync } from "@/lib/dataService";
+import { getTickers, getMetricSeries, formatMetricDisplay, getTradingDates } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
-import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
+import MetricPicker, { inCategories, VALUATION_CATEGORIES } from "@/components/MetricPicker";
+
+// Relative Value panel: the classic choices stay pinned at the top of the
+// (now searchable, category-complete) valuation / growth pickers.
+const RV_VAL_COMMON = [{ category: "Common", metrics: [
+  "P/FFO FY2", "P/FFO LTM", "P/AFFO FY2", "EV/EBITDA FY2", "EV/EBITDA LTM", "P/E FY2", "P/E LTM",
+  "Dividend Yield", "FFO Yield FY2", "AFFO Yield FY2",
+] }];
+const RV_GROWTH_COMMON = [{ category: "Common", metrics: [
+  "FY1 FFO Growth", "FY2 FFO Growth", "FY2 AFFO Growth", "FY1 EPS Growth", "FY2 EPS Growth", "FY2 EBITDA Growth", "Sales LTM YoY%",
+] }];
 import type { TickerMeta } from "@/lib/dataService";
 import {
   computeSMA,
@@ -93,7 +103,6 @@ import { AlertMeButton } from "@/components/AlertMeButton";
 import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
-
 
 function IndicatorPicker({
   value,
@@ -268,47 +277,28 @@ function pairsExtrasRequest(rel: PairsRelCfg, ma: PairsMaCfg) {
 // ─────────────────────────────────────────────
 // Sub-component: MetricSelect
 // ─────────────────────────────────────────────
+// The app-wide searchable picker (All | Market | Fundamentals scope) over the
+// shared metric universe. `testId` defaults to the historical "select-metric"
+// (the first condition's left metric); the other slots pass their own.
 function MetricSelect({
   value,
   onChange,
   width = 150,
+  testId = "select-metric",
 }: {
   value: string;
   onChange: (v: string) => void;
   width?: number;
+  testId?: string;
 }) {
-  // Warm the tickers cache so the list below recomputes once it resolves.
-  const { data: tickersMetaAll } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers });
-  // Union curated metrics + the loaded universe's metrics + derived, grouped.
-  const metricGroups = useMemo(() => {
-    const s = new Set<string>([...Object.values(METRIC_OPTIONS).flat(), ...DERIVED_METRICS]);
-    for (const t of tickersMetaAll || getTickersCacheSync() || []) for (const m of t.metrics || []) s.add(m);
-    return groupMetricsByCategory([...s]);
-  }, [tickersMetaAll]);
   return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger
-        className="h-7 text-[11px] border-border bg-muted/20 focus:ring-0 focus:ring-offset-0 truncate"
-        style={{ width }}
-        data-testid="select-metric"
-      >
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent className="text-xs max-h-72">
-        {metricGroups.map(({ category, metrics }) => (
-          <div key={category}>
-            <div className="px-2 py-1 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-              {category}
-            </div>
-            {metrics.map((m) => (
-              <SelectItem key={m} value={m} className="text-xs py-1 pl-4">
-                {m}
-              </SelectItem>
-            ))}
-          </div>
-        ))}
-      </SelectContent>
-    </Select>
+    <MetricPicker
+      value={value}
+      onChange={onChange}
+      testId={testId}
+      triggerClassName="h-7 text-[11px] border-border bg-muted/20"
+      triggerStyle={{ width }}
+    />
   );
 }
 
@@ -523,6 +513,7 @@ function ConditionRow({
             value={c.sourceMetric2 ?? "close"}
             onChange={(v) => patch({ sourceMetric2: v })}
             width={120}
+            testId="select-metric-2"
           />
           <div className="flex items-center gap-0.5">
             <span className="text-[10px] text-muted-foreground">win</span>
@@ -609,6 +600,7 @@ function ConditionRow({
             value={c.rightMetric ?? DEFAULT_METRIC}
             onChange={(v) => patch({ rightMetric: v })}
             width={148}
+            testId="select-metric-right"
           />
           <IndicatorPicker
             value={c.rightIndicator}
@@ -1698,40 +1690,28 @@ export default function Screener() {
                 </div>
                 <div>
                   <div className="text-[10px] text-muted-foreground mb-1">Valuation metric</div>
-                  <Select value={rvValMetric} onValueChange={setRvValMetric}>
-                    <SelectTrigger className="h-7 text-[11px]" data-testid="select-rv-val">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="P/FFO FY2">P/FFO FY2</SelectItem>
-                      <SelectItem value="P/FFO LTM">P/FFO LTM</SelectItem>
-                      <SelectItem value="P/AFFO FY2">P/AFFO FY2</SelectItem>
-                      <SelectItem value="EV/EBITDA FY2">EV/EBITDA FY2</SelectItem>
-                      <SelectItem value="EV/EBITDA LTM">EV/EBITDA LTM</SelectItem>
-                      <SelectItem value="P/E FY2">P/E FY2</SelectItem>
-                      <SelectItem value="P/E LTM">P/E LTM</SelectItem>
-                      <SelectItem value="Dividend Yield">Dividend Yield</SelectItem>
-                      <SelectItem value="FFO Yield FY2">FFO Yield FY2</SelectItem>
-                      <SelectItem value="AFFO Yield FY2">AFFO Yield FY2</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  {/* Common multiples / yields pinned on top; every other
+                      Valuation / Yields metric (parsed fundamentals included)
+                      is searchable below. */}
+                  <MetricPicker
+                    value={rvValMetric}
+                    onChange={setRvValMetric}
+                    testId="select-rv-val"
+                    include={inCategories(...VALUATION_CATEGORIES)}
+                    frontGroups={RV_VAL_COMMON}
+                    triggerClassName="h-7 text-[11px] w-full"
+                  />
                 </div>
                 <div>
                   <div className="text-[10px] text-muted-foreground mb-1">Growth metric</div>
-                  <Select value={rvGrowthMetric} onValueChange={setRvGrowthMetric}>
-                    <SelectTrigger className="h-7 text-[11px]" data-testid="select-rv-growth">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="FY1 FFO Growth">FY1 FFO Growth</SelectItem>
-                      <SelectItem value="FY2 FFO Growth">FY2 FFO Growth</SelectItem>
-                      <SelectItem value="FY2 AFFO Growth">FY2 AFFO Growth</SelectItem>
-                      <SelectItem value="FY1 EPS Growth">FY1 EPS Growth</SelectItem>
-                      <SelectItem value="FY2 EPS Growth">FY2 EPS Growth</SelectItem>
-                      <SelectItem value="FY2 EBITDA Growth">FY2 EBITDA Growth</SelectItem>
-                      <SelectItem value="Sales LTM YoY%">Sales LTM YoY%</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <MetricPicker
+                    value={rvGrowthMetric}
+                    onChange={setRvGrowthMetric}
+                    testId="select-rv-growth"
+                    include={(m, c) => c === "Growth" || (c === "Default" && /growth/i.test(m))}
+                    frontGroups={RV_GROWTH_COMMON}
+                    triggerClassName="h-7 text-[11px] w-full"
+                  />
                 </div>
                 <div>
                   <div className="text-[10px] text-muted-foreground mb-1">
@@ -2236,11 +2216,11 @@ export default function Screener() {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <div className="flex items-center gap-1.5">
                 <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Metric A</span>
-                <MetricSelect value={pairsMetricA} onChange={setPairsMetricA} width={138} />
+                <MetricSelect value={pairsMetricA} onChange={setPairsMetricA} width={138} testId="select-metric-pair-a" />
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Metric B</span>
-                <MetricSelect value={pairsMetricB} onChange={setPairsMetricB} width={138} />
+                <MetricSelect value={pairsMetricB} onChange={setPairsMetricB} width={138} testId="select-metric-pair-b" />
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Z-Window</span>
@@ -2356,7 +2336,7 @@ export default function Screener() {
                 <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Rel Multiple</span>
               </label>
               <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 ${pairsRel.enabled ? "" : "opacity-40 pointer-events-none"}`}>
-                <MetricSelect value={pairsRel.metric} onChange={(v) => setPairsRel((c) => ({ ...c, metric: v }))} width={138} />
+                <MetricSelect value={pairsRel.metric} onChange={(v) => setPairsRel((c) => ({ ...c, metric: v }))} width={138} testId="select-metric-relmult" />
                 <div className="flex rounded overflow-hidden border border-border/60 h-7" title="History window the relative multiple is z-scored against">
                   {REL_LOOKBACKS.map((lb) => (
                     <button

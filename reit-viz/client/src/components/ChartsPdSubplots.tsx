@@ -35,7 +35,7 @@ import {
   computePremiumDiffAbs,
 } from "@/lib/premiumDiscount";
 import { getCapWeightedBasketSeries } from "@/lib/basketAggregation";
-import { categorizeMetric, isMetricUnavailable } from "@/lib/metricCategories";
+import MetricPicker, { inCategories, VALUATION_CATEGORIES } from "@/components/MetricPicker";
 
 // Peer / group fetcher: one series per name — slim, not the full record.
 const slimMetricSeries = (ticker: string, metric: string) => getMetricSeries(ticker, metric, { slim: true });
@@ -76,18 +76,12 @@ const GROWTH_METRICS_BASE = [
 
 // Union the curated base with data metrics whose category matches (Valuation /
 // Yields for "Val", Growth for "Growth"), so new workbook metrics show up.
-function unionMetricOptions(
-  base: { id: string; label: string }[],
-  dataMetrics: string[],
-  categories: string[],
-): { id: string; label: string }[] {
-  const seen = new Set(base.map((b) => b.id));
-  const extra = dataMetrics
-    .filter((m) => !seen.has(m) && categories.includes(categorizeMetric(m)))
-    .sort((a, b) => a.localeCompare(b))
-    .map((m) => ({ id: m, label: m }));
-  return [...base.filter((b) => !isMetricUnavailable(b.id)), ...extra];
-}
+// Picker helpers: curated entries pinned as "Common" above the shared picker's
+// category-complete list; labels from the curated entries where they differ.
+const PD_LABELS: Record<string, string> = Object.fromEntries([...VAL_METRICS_BASE, ...GROWTH_METRICS_BASE].map((m) => [m.id, m.label]));
+const pdLabel = (m: string) => PD_LABELS[m] ?? m;
+const PD_VAL_COMMON = [{ category: "Common", metrics: VAL_METRICS_BASE.map((m) => m.id) }];
+const PD_GROWTH_COMMON = [{ category: "Common", metrics: GROWTH_METRICS_BASE.filter((m) => !/\(Default\)$/.test(m.id)).map((m) => m.id) }];
 
 const DIMENSION_KEYS = CLASSIFICATION_DIMENSIONS;
 const DIMENSION_LABELS: Record<string, string> = taxonomyLabelMap({
@@ -312,23 +306,6 @@ export default function ChartsPdSubplots({
 
   const patchState = useCallback((patch: Partial<PdSubplotsState>) => onStateChange(patch), [onStateChange]);
 
-  // Metrics present across the loaded universe, used to extend the curated lists.
-  const dataMetrics = useMemo(() => {
-    const s = new Set<string>();
-    for (const t of allTickers) {
-      const ms = (t as any).metrics;
-      if (Array.isArray(ms)) for (const m of ms) s.add(m);
-    }
-    return [...s];
-  }, [allTickers]);
-  const valMetricOptions = useMemo(
-    () => unionMetricOptions(VAL_METRICS_BASE, dataMetrics, ["Valuation", "Yields"]),
-    [dataMetrics],
-  );
-  const growthMetricOptions = useMemo(
-    () => unionMetricOptions(GROWTH_METRICS_BASE, dataMetrics, ["Growth"]),
-    [dataMetrics],
-  );
 
   // Basket-metric fetcher honoring the aggregation toggle (cap-weighted vs median).
   const fetchBasketMetric = useCallback(
@@ -930,40 +907,29 @@ export default function ChartsPdSubplots({
         <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-wide mr-1">PD</span>
         <label className="flex items-center gap-1 text-[10px] font-mono text-muted-foreground">
           Val
-          <select
+          {/* Shared searchable picker: curated multiples pinned ("Common"),
+              every other Valuation / Yields metric below. */}
+          <MetricPicker
             value={valMetric}
-            onChange={(e) => patchState({ valMetric: e.target.value })}
-            className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5 text-foreground"
-          >
-            {valMetricOptions.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
+            onChange={(m) => patchState({ valMetric: m })}
+            testId="pd-val-metric"
+            include={inCategories(...VALUATION_CATEGORIES)}
+            frontGroups={PD_VAL_COMMON}
+            labelOf={pdLabel}
+            triggerClassName="h-6 text-[10px] font-mono max-w-[200px]"
+          />
         </label>
         <label className="flex items-center gap-1 text-[10px] font-mono text-muted-foreground">
           Growth
-          <select
+          <MetricPicker
             value={growthMetric}
-            onChange={(e) => patchState({ growthMetric: e.target.value })}
-            className="text-[10px] font-mono bg-background border border-border rounded px-1 py-0.5 text-foreground"
-          >
-            <optgroup label="Default">
-              {growthMetricOptions.filter((m) => /\(Default\)$/.test(m.id)).map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Growth">
-              {growthMetricOptions.filter((m) => !/\(Default\)$/.test(m.id)).map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </optgroup>
-          </select>
+            onChange={(m) => patchState({ growthMetric: m })}
+            testId="pd-growth-metric"
+            include={(m, c) => c === "Growth" || (c === "Default" && /growth/i.test(m))}
+            frontGroups={PD_GROWTH_COMMON}
+            labelOf={pdLabel}
+            triggerClassName="h-6 text-[10px] font-mono max-w-[220px]"
+          />
         </label>
         <label className="flex items-center gap-1 text-[10px] font-mono text-muted-foreground">
           Compare

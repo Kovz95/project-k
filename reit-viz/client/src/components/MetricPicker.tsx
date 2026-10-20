@@ -21,12 +21,12 @@
 // Test ids: trigger = `testId`; panel `${testId}-panel`; search
 // `${testId}-search`; tabs `${testId}-family-${key}`; category headers
 // `${testId}-cat-${category}`; rows `${testId}-opt-${metric}`.
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Command, CommandInput, CommandList, CommandItem } from "@/components/ui/command";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Check, ChevronDown, ChevronsUpDown } from "lucide-react";
-import { groupMetricsByCategory } from "@/lib/metricCategories";
+import { groupMetricsByCategory, isMetricUnavailable } from "@/lib/metricCategories";
 import { useMetricCatalogVersion, useShowTransforms } from "@/lib/metricCatalog";
 import { useMetricUniverse } from "@/lib/metricUniverse";
 import { useMetricCoverage, filterGroupsByCoverage } from "@/lib/useMetricCoverage";
@@ -38,6 +38,11 @@ import MetricFamilyTabs from "@/components/MetricFamilyTabs";
 import { cn } from "@/lib/utils";
 
 export type MetricPickerMode = "single" | "multi" | "add";
+
+/** `include` helper: keep only metrics in these categories (CATEGORY_ORDER names). */
+export const inCategories = (...cats: string[]) => { const s = new Set(cats); return (_m: string, c: string) => s.has(c); };
+/** Multiples + yields (the "valuation" subset several pages offer). */
+export const VALUATION_CATEGORIES = ["Valuation", "Valuation (Bloomberg adj. EPS / EV)", "Yields"];
 
 export interface MetricPickerListProps {
   /** Pre-grouped list (wins over `metrics`). */
@@ -59,6 +64,8 @@ export interface MetricPickerListProps {
   renderItem?: (metric: string) => ReactNode;
   /** Show the family tabs (default true; off for tiny curated lists). */
   families?: boolean;
+  /** Categories to list first (valuation-centric pages: Default, Valuation, Yields). */
+  frontCategories?: readonly string[];
   /** A "none" row at the top; picking it calls onChange(""). */
   allowEmpty?: string | false;
 }
@@ -76,6 +83,7 @@ export interface MetricPickerProps extends MetricPickerListProps {
   placeholder?: string;
   disabled?: boolean;
   triggerClassName?: string;
+  triggerStyle?: CSSProperties;
   /** Tailwind width class for the panel (default w-[380px]). */
   panelClassName?: string;
   align?: "start" | "center" | "end";
@@ -83,6 +91,9 @@ export interface MetricPickerProps extends MetricPickerListProps {
   /** Trigger text override (multi mode summarises by default). */
   triggerLabel?: ReactNode;
   title?: string;
+  /** Custom trigger element (icon buttons). It must carry its own data-testid
+   *  (= `testId`) — the panel's inner ids still derive from `testId`. */
+  renderTrigger?: (state: { open: boolean }) => ReactElement;
 }
 
 const COLLAPSED_LS_KEY = "reit-viz.metricPicker.collapsedCats.v1";
@@ -109,16 +120,26 @@ function useMetricPickerModel(p: MetricPickerListProps & { keep?: string | null;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const baseGroups = useMemo<MetricGroup[]>(() => (p.groups ? [...p.groups] : groupMetricsByCategory([...(flat ?? [])])), [p.groups, flatKey, catalogVersion, showTransforms]);
   const include = p.include, exclude = p.exclude;
+  // Front-group metrics are pinned above the list, so they leave the
+  // category groups (no duplicate rows / test ids).
+  const frontKey = p.frontGroups ? p.frontGroups.flatMap((g) => g.metrics).join("\u0001") : "";
   const narrowed = useMemo(() => {
-    if (!include && !(exclude && exclude.length)) return baseGroups;
-    const ex = new Set(exclude ?? []);
+    if (!include && !(exclude && exclude.length) && !frontKey) return baseGroups;
+    const ex = new Set([...(exclude ?? []), ...frontKey.split("\u0001").filter(Boolean)]);
     return baseGroups
       .map((g) => ({ ...g, metrics: g.metrics.filter((m) => (!include || include(m, g.category)) && !ex.has(m)) }))
       .filter((g) => g.metrics.length > 0);
-  }, [baseGroups, include, exclude]);
+  }, [baseGroups, include, exclude, frontKey]);
   const allNames = useMemo(() => narrowed.flatMap((g) => g.metrics), [narrowed]);
   const cov = useMetricCoverage([...(p.symbols ?? [])], allNames, p.coverageMode ?? "all");
-  const covered = useMemo(() => (p.symbols && p.symbols.some(Boolean) ? filterGroupsByCoverage(narrowed, cov, p.keep) : narrowed), [narrowed, cov, p.symbols, p.keep]);
+  const coveredRaw = useMemo(() => (p.symbols && p.symbols.some(Boolean) ? filterGroupsByCoverage(narrowed, cov, p.keep) : narrowed), [narrowed, cov, p.symbols, p.keep]);
+  const frontCatKey = p.frontCategories ? p.frontCategories.join("\u0001") : "";
+  const covered = useMemo(() => {
+    if (!frontCatKey) return coveredRaw;
+    const order = frontCatKey.split("\u0001");
+    const idx = (c: string) => { const i = order.indexOf(c); return i < 0 ? order.length : i; };
+    return [...coveredRaw].sort((a, b) => idx(a.category) - idx(b.category));
+  }, [coveredRaw, frontCatKey]);
 
   const [scope, setScope] = useMetricFamilyScope();
   const familiesOn = p.families !== false;
@@ -128,7 +149,16 @@ function useMetricPickerModel(p: MetricPickerListProps & { keep?: string | null;
   const searched = useMemo(() => searchGroups(covered, p.query, p.labelOf), [covered, p.query, p.labelOf]);
   const counts = useMemo(() => countFamilies(searched), [searched]);
   const scoped = useMemo(() => scopeGroups(searched, effectiveScope), [searched, effectiveScope]);
-  const front = useMemo(() => (p.frontGroups ? searchGroups(p.frontGroups, p.query, p.labelOf) : []), [p.frontGroups, p.query, p.labelOf]);
+  // Pinned groups obey the same availability rule as the list (a curated
+  // multiple no loaded name backs is hidden), except the current value.
+  const front = useMemo(() => {
+    if (!p.frontGroups) return [];
+    const avail = p.frontGroups
+      .map((g) => ({ ...g, metrics: g.metrics.filter((m) => m === p.keep || !isMetricUnavailable(m)) }))
+      .filter((g) => g.metrics.length > 0);
+    return searchGroups(avail, p.query, p.labelOf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.frontGroups, p.query, p.labelOf, p.keep, catalogVersion]);
   // Current value no longer offered (coverage, data mode, stale list): keep
   // it reachable so the control never shows a value it cannot re-select.
   const keepMissing = useMemo(() => {
@@ -260,7 +290,7 @@ export function MetricPickerPanel(props: MetricPickerProps & { onClose?: () => v
 export default function MetricPicker(props: MetricPickerProps) {
   const {
     mode = "single", value, selected = [], labelOf, testId, placeholder = "Select metric…",
-    disabled, triggerClassName, panelClassName = "w-[380px]", align = "start", side, triggerLabel, title,
+    disabled, triggerClassName, triggerStyle, panelClassName = "w-[380px]", align = "start", side, triggerLabel, title, renderTrigger,
   } = props;
   const [open, setOpen] = useState(false);
   const label = (m: string) => (labelOf ? labelOf(m) : m);
@@ -273,11 +303,13 @@ export default function MetricPicker(props: MetricPickerProps) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
+        {renderTrigger ? renderTrigger({ open }) : (
         <button
           type="button"
           role="combobox"
           aria-expanded={open}
           disabled={disabled}
+          style={triggerStyle}
           data-testid={testId}
           data-value={mode === "single" ? value ?? "" : undefined}
           title={title ?? (mode === "multi" ? selected.map(label).join(", ") : typeof text === "string" ? text : undefined)}
@@ -290,6 +322,7 @@ export default function MetricPicker(props: MetricPickerProps) {
           <span className="truncate">{text}</span>
           <ChevronsUpDown className="w-3 h-3 opacity-50 flex-shrink-0" />
         </button>
+        )}
       </PopoverTrigger>
       <PopoverContent className={cn("p-0", panelClassName)} align={align} side={side}>
         {open && <MetricPickerPanel {...props} mode={mode} onClose={() => setOpen(false)} />}

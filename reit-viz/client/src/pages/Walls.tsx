@@ -14,7 +14,7 @@ import { loadServerPref } from "@/lib/serverPrefs";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { Button } from "@/components/ui/button";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
-import { groupMetricsByCategory } from "@/lib/metricCategories";
+import MetricPicker from "@/components/MetricPicker";
 import { useBaskets } from "@/lib/useBaskets";
 import { isAutoBasketId } from "@/lib/autoBaskets";
 import { parseGrid, type GridLayout } from "@/components/GridLayoutPicker";
@@ -38,11 +38,6 @@ export default function Walls() {
   const { baskets } = useBaskets();
   const [metas, setMetas] = useState<TickerMeta[]>([]);
   useEffect(() => { getTickers().then(setMetas).catch(() => setMetas([])); }, []);
-  const metricGroups = useMemo(() => {
-    const set = new Set<string>();
-    metas.forEach((m) => m.metrics?.forEach((x) => set.add(x)));
-    return groupMetricsByCategory([...set].sort());
-  }, [metas]);
   const userBaskets = useMemo(() => baskets.filter((b) => !isAutoBasketId(b.id)), [baskets]);
   const templates = useWallTemplates();
 
@@ -90,7 +85,7 @@ export default function Walls() {
       {ready && walls.length === 0 && <div className="text-xs text-muted-foreground">No walls yet.</div>}
       <OtherModeToggle count={walls.filter((w) => foreignModeLabel(w.dataMode)).length} />
       {walls.filter((w) => modeFilter.keep(w.dataMode)).map((w) => (
-        <WallCard key={w.id} wall={w} metas={metas} metricGroups={metricGroups} baskets={userBaskets} templates={templates}
+        <WallCard key={w.id} wall={w} metas={metas} baskets={userBaskets} templates={templates}
           arrange={arrangeIds.includes(w.id)} onArrangeChange={(on) => setArrangeFor(w.id, on)} />
       ))}
     </div>
@@ -126,26 +121,20 @@ function TemplatesBar({ templates, wallCount }: { templates: WallTemplate[]; wal
   );
 }
 
-function MetricSelect({ value, onChange, groups, testId, allowEmpty }: {
-  value: string; onChange: (m: string) => void; groups: { category: string; metrics: string[] }[]; testId?: string; allowEmpty?: string;
+// Shared searchable picker over the app-wide metric universe. A value no
+// loaded name backs stays selectable (listed under "Current").
+function MetricSelect({ value, onChange, testId, allowEmpty }: {
+  value: string; onChange: (m: string) => void; testId?: string; allowEmpty?: string;
 }) {
-  const known = groups.some((g) => g.metrics.includes(value));
   return (
-    <select
-      className={`h-7 px-1 bg-background border rounded text-xs max-w-[13rem] ${known || !value ? "border-border" : "border-amber-500"}`}
+    <MetricPicker
       value={value}
-      onChange={(e) => onChange(e.target.value)}
-      data-testid={testId}
-      title={known || !value ? "" : "Metric not in the workbook (kept as typed)"}
-    >
-      {allowEmpty !== undefined && <option value="">{allowEmpty}</option>}
-      {!known && value && <option value={value}>{value}</option>}
-      {groups.map((g) => (
-        <optgroup key={g.category} label={g.category}>
-          {g.metrics.map((m) => <option key={m} value={m}>{m}</option>)}
-        </optgroup>
-      ))}
-    </select>
+      onChange={onChange}
+      allowEmpty={allowEmpty}
+      placeholder={allowEmpty}
+      testId={testId ?? "wall-metric"}
+      triggerClassName="h-7 text-xs max-w-[13rem]"
+    />
   );
 }
 
@@ -185,7 +174,7 @@ function IndicatorsRow({ wall }: { wall: Wall }) {
 
 // Per-ticker metric overrides (a name without FFO shows P/AFFO, …): list the
 // current ones with a clear button, and add one from a ticker + metric pick.
-function TileOverridesRow({ wall, tickers, metricGroups }: { wall: Wall; tickers: string[]; metricGroups: { category: string; metrics: string[] }[] }) {
+function TileOverridesRow({ wall, tickers }: { wall: Wall; tickers: string[] }) {
   const entries = Object.entries(wall.tileOverrides ?? {});
   const [addTk, setAddTk] = useState("");
   const [addMetric, setAddMetric] = useState("");
@@ -208,7 +197,7 @@ function TileOverridesRow({ wall, tickers, metricGroups }: { wall: Wall; tickers
         <option value="">ticker…</option>
         {tickers.map((t) => <option key={t} value={t}>{t}</option>)}
       </select>
-      <MetricSelect value={addMetric} onChange={setAddMetric} groups={metricGroups} allowEmpty="metric…" testId={`wall-override-metric-${wall.id}`} />
+      <MetricSelect value={addMetric} onChange={setAddMetric} allowEmpty="metric…" testId={`wall-override-metric-${wall.id}`} />
       <Button size="sm" variant="ghost" className="h-6 text-[11px]" disabled={!addTk || !addMetric} onClick={add} data-testid={`wall-override-add-${wall.id}`}>Set</Button>
     </div>
   );
@@ -331,8 +320,8 @@ function PairsSourceNote({ wall, pairCount, onRestore }: { wall: Wall; pairCount
   );
 }
 
-function WallCard({ wall, metas, baskets, metricGroups, templates, arrange, onArrangeChange }: {
-  wall: Wall; metas: TickerMeta[]; templates: WallTemplate[]; baskets: { id: string; name: string; tickers: string[] }[]; metricGroups: { category: string; metrics: string[] }[];
+function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange }: {
+  wall: Wall; metas: TickerMeta[]; templates: WallTemplate[]; baskets: { id: string; name: string; tickers: string[] }[];
   arrange: boolean; onArrangeChange: (on: boolean) => void;
 }) {
   const { tickers, pages } = useWallTickers(wall);
@@ -407,7 +396,7 @@ function WallCard({ wall, metas, baskets, metricGroups, templates, arrange, onAr
         </label>
         <label className="flex items-center gap-1 text-muted-foreground">
           tile
-          <MetricSelect value={metric} onChange={(m) => patchTemplate({ metrics: [m] })} groups={metricGroups} testId={`wall-metric-${wall.id}`} />
+          <MetricSelect value={metric} onChange={(m) => patchTemplate({ metrics: [m] })} testId={`wall-metric-${wall.id}`} />
         </label>
         <label className="flex items-center gap-1 text-muted-foreground">
           <input type="checkbox" checked={!!wall.template.overlayClose} onChange={(e) => patchTemplate({ overlayClose: e.target.checked })} data-testid={`wall-overlay-${wall.id}`} /> + close
@@ -451,7 +440,6 @@ function WallCard({ wall, metas, baskets, metricGroups, templates, arrange, onAr
             <MetricSelect
               value={wall.sort.metric ?? ""}
               onChange={(m) => { if (confirmReflow("Changing the sort metric")) patch({ sort: { ...wall.sort!, metric: m || undefined }, slots: undefined }); }}
-              groups={metricGroups}
               allowEmpty={`= tile (${metric})`}
               testId={`wall-sort-metric-${wall.id}`}
             />
@@ -503,7 +491,7 @@ function WallCard({ wall, metas, baskets, metricGroups, templates, arrange, onAr
       {src.kind === "pairs" && <PairsSourceNote wall={wall} pairCount={tickers.length} onRestore={(k) => patch({ source: { ...src, excluded: (src.excluded ?? []).filter((x) => x !== k) }, slots: undefined })} />}
       <WallLauncher wall={wall} pages={pages} />
       <IndicatorsRow wall={wall} />
-      <TileOverridesRow wall={wall} tickers={tickers} metricGroups={metricGroups} />
+      <TileOverridesRow wall={wall} tickers={tickers} />
       {arrange && (
         <div className="space-y-2 pt-1 border-t border-border/40" data-testid={`wall-arranger-${wall.id}`}>
           <div className="flex items-center gap-2 text-[11px] text-muted-foreground">

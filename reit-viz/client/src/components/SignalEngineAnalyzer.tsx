@@ -22,7 +22,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getMetricSeries, getTickersCacheSync, formatMetricDisplay } from "@/lib/dataService";
-import { groupMetricsByCategory, categorizeMetric } from "@/lib/metricCategories";
+import { categorizeMetric } from "@/lib/metricCategories";
+import MetricPicker from "@/components/MetricPicker";
 import { fundamentalInfo } from "@/lib/metricCatalog";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
@@ -1567,23 +1568,16 @@ function ResultView({
 
       <div className="flex items-center gap-2 text-[11px]">
         <span className="text-muted-foreground">Workbook metric:</span>
-        <select
-          className="bg-card/50 border border-border/40 rounded px-2 py-1 text-[11px] text-foreground hover:border-border max-w-[280px]"
+        {/* Shared searchable picker over the probed (available + fresh) set. */}
+        <MetricPicker
           value={workbookMetric ?? ""}
-          onChange={(e) => setWorkbookMetric(e.target.value || null)}
-          data-testid="signal-engine-wb-metric"
-        >
-          <option value="">— none —</option>
-          {groupMetricsByCategory(availableWbMetrics).map(({ category, metrics }) => (
-            <optgroup label={category} key={category}>
-              {metrics.map((metric) => (
-                <option value={metric} key={metric}>
-                  {metric}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
+          onChange={(m) => setWorkbookMetric(m || null)}
+          metrics={availableWbMetrics}
+          allowEmpty="— none —"
+          placeholder="— none —"
+          testId="signal-engine-wb-metric"
+          triggerClassName="h-7 text-[11px] max-w-[280px] bg-card/50"
+        />
         {workbookMetric && workbookLatest && (
           <span className="font-mono text-foreground/80" data-testid="signal-engine-wb-latest">
             {formatMetricDisplay(workbookLatest.value, workbookMetric)}

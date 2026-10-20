@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type ReactNode } from "react";
+import { useState, useEffect, useMemo, useRef, type ReactNode } from "react";
 
 import { ResizableSidebar } from "@/components/ResizableSidebar";
 import { X, TrendingUp, Copy, ChevronsDownUp, ChevronsUpDown, ChevronDown, Palette, RotateCcw, Plus, Layers, Eye, EyeOff } from "lucide-react";
@@ -23,6 +23,7 @@ import type { HASmoothType, HASmoothConfig } from "@/lib/indicators";
 import { computeAcfSweep, type AcfSweepEntry, type OhlcBar } from "@/lib/indicators";
 import { loadMaInput, type FindBestMaInput } from "@/lib/findBestMA";
 import { getTickers } from "@/lib/dataService";
+import MetricPicker from "@/components/MetricPicker";
 import {
   ALL_REGISTRY_INDICATORS,
   PANE_INDICATORS,
@@ -947,6 +948,8 @@ export function AutocorrBestLagPanel({
       .catch(() => {});
     return () => { alive = false; };
   }, [ticker]);
+  // Shared picker list: price first, then this ticker's own metrics.
+  const autocorrMetricList = useMemo(() => ["close", ...metrics], [metrics]);
 
   // Effective compute frequency: the per-indicator override wins; otherwise
   // follow the chart (hourly charts sweep on daily bars — no intraday here).
@@ -1009,16 +1012,15 @@ export function AutocorrBestLagPanel({
           {running ? "Scanning…" : "Find best lag"}
         </Button>
         {metrics.length > 0 && (
-          <select
-            className="h-6 text-[10px] px-1 rounded-md border border-input bg-background max-w-[9rem]"
+          <MetricPicker
             value={metric}
-            onChange={(e) => setMetric(e.target.value)}
+            onChange={setMetric}
+            metrics={autocorrMetricList}
+            labelOf={(m) => (m === "close" ? "Price (close)" : m)}
             title="Series to sweep — match it to what this pane plots"
-            data-testid="autocorr-best-lag-metric"
-          >
-            <option value="close">Price (close)</option>
-            {metrics.map((m) => <option key={m} value={m}>{m}</option>)}
-          </select>
+            testId="autocorr-best-lag-metric"
+            triggerClassName="h-6 text-[10px] max-w-[9rem]"
+          />
         )}
         <span className="text-[9px] text-muted-foreground">
           {srcLabel} · {effFreq}

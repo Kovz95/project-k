@@ -1,5 +1,5 @@
 // Reconstructed from recovered-bundle/ZScoreOptimizer-Dl9PXr46.js on 2026-06-16
-import { isMetricUnavailable } from "@/lib/metricCategories";
+import MetricPicker from "@/components/MetricPicker";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { yieldMain } from "@/lib/yieldMain";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
@@ -107,6 +107,8 @@ const METRICS = [
   "Implied Cap Rate",
   "Short Interest%",
 ];
+// Pinned on top of the shared picker (unavailable ones are hidden there).
+const ZSCORE_COMMON = [{ category: "Common", metrics: METRICS }];
 
 // ── Index-chunk locals not available as matching shared exports (see sharedLibIssues) ──
 
@@ -1304,16 +1306,18 @@ export default function ZScoreOptimizer() {
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Metric</label>
-                <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary min-w-[140px]" value={selectedMetric} onChange={(e) => setSelectedMetric(e.target.value)} disabled={running} data-testid="optimizer-metric">
-                  {defaultMetricOptions.length > 0 && (
-                    <optgroup label="Default">
-                      {defaultMetricOptions.map((e) => <option key={e} value={e}>{e}</option>)}
-                    </optgroup>
-                  )}
-                  <optgroup label="Metrics">
-                    {METRICS.filter((e) => !isMetricUnavailable(e)).map((e) => <option key={e} value={e}>{e}</option>)}
-                  </optgroup>
-                </select>
+                {/* Shared searchable picker: the classic multiples pinned
+                    ("Common"), the Default pseudo-metrics in their group, and
+                    the whole universe searchable below. */}
+                <MetricPicker
+                  value={selectedMetric}
+                  onChange={setSelectedMetric}
+                  extraMetrics={defaultMetricOptions}
+                  frontGroups={ZSCORE_COMMON}
+                  disabled={running}
+                  testId="optimizer-metric"
+                  triggerClassName="h-7 text-xs font-mono min-w-[140px]"
+                />
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Transform</label>

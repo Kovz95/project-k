@@ -6,9 +6,9 @@
  * correlate a ticker's rolling multiple-share % against its own price rate
  * (Attr: Total Δ) or any stored metric.
  */
-import { useMetricCoverage, filterGroupsByCoverage } from "@/lib/useMetricCoverage";
+import MetricPicker from "@/components/MetricPicker";
 import { useBasisFamilies } from "@/lib/useBasisFamilies";
-import { useState, useMemo, useCallback } from "react";
+import { useState, useCallback } from "react";
 
 import { ResizableSidebar } from "@/components/ResizableSidebar";
 import { X, LineChart, Loader2 } from "lucide-react";
@@ -16,7 +16,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from "@/components/ui/select";
 import {
   Popover, PopoverContent, PopoverTrigger,
@@ -30,25 +34,10 @@ import { getMetricSeries } from "@/lib/dataService";
 import {
   alignSeries, computeRollingCorrelation, nextDerivedColor,
 } from "@/lib/pairMath";
-import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
 import {
   BASIS_FAMILIES, BASIS_PERIODS, loadBasisAlignedAny, buildRollingPath,
   type BasisMode, type BasisPeriod,
 } from "@/lib/attribution";
-
-// Curated metrics that should always be offered even if absent from the data.
-const METRIC_OPTIONS_BASE = [
-  "close",
-  "P/FFO LTM", "P/FFO FY2", "P/AFFO LTM", "P/AFFO FY2",
-  "P/E LTM", "P/E FY2", "P/S LTM", "P/S FY2",
-  "EV/EBITDA LTM", "EV/EBITDA FY2", "Implied Cap Rate",
-  "EPS (Default)", "EPS FY1 (Default)", "EPS Growth (Default)", "EPS Growth FY1 (Default)",
-  "FFO Yield LTM", "FFO Yield FY2", "AFFO Yield LTM", "AFFO Yield FY2",
-  "Dividend Yield",
-  "EPS FY1", "EPS FY2", "FFO FY1", "FFO FY2", "AFFO FY1", "AFFO FY2",
-  "Short Interest%",
-  "1Y Price Chg%", "6M Price Chg%", "3M Price Chg%", "1M Price Chg%",
-];
 
 // Computed attribution pseudo-metrics: the trailing attr-window decomposition
 // (Δln P = Δln M + Δln E, log-%) rolled over time. "Total Δ" IS the rolling
@@ -61,6 +50,8 @@ const ATTR_METRICS = [
   "Attr: Estimate share %",
 ];
 const isAttrMetric = (m: string) => m.startsWith("Attr: ");
+// Pinned above the family tabs in both leg pickers.
+const ATTR_GROUPS = [{ category: "Attribution (computed)", metrics: ATTR_METRICS }];
 
 interface CorrelationPickerPanelProps {
   tickerList: TickerMeta[];
@@ -87,23 +78,9 @@ export default function CorrelationPickerPanel({
   const [attrBasis, setAttrBasis] = useState<BasisMode>("auto");
   const [attrPeriod, setAttrPeriod] = useState<BasisPeriod>("FY2");
 
-  // Union curated metrics + everything the loaded universe exposes + derived,
-  // grouped by category for the picker. Attribution pseudo-metrics lead.
-  const metricGroups = useMemo(() => {
-    const s = new Set<string>([...METRIC_OPTIONS_BASE, ...DERIVED_METRICS]);
-    for (const t of tickerList) for (const m of t.metrics || []) s.add(m);
-    return [{ category: "Attribution (computed)", metrics: ATTR_METRICS }, ...groupMetricsByCategory([...s])];
-  }, [tickerList]);
-
   const anyAttr = isAttrMetric(metricA) || isAttrMetric(metricB);
   // Same ticker is fine as long as the two series differ (e.g. WELL multiple
   // share % vs WELL price rate).
-  // Each leg offers only metrics its own ticker has current data for.
-  const allMetricNames = useMemo(() => metricGroups.flatMap((g) => g.metrics), [metricGroups]);
-  const covA = useMetricCoverage([tickerA], allMetricNames);
-  const covB = useMetricCoverage([tickerB], allMetricNames);
-  const groupsA = useMemo(() => filterGroupsByCoverage(metricGroups, covA, metricA), [metricGroups, covA, metricA]);
-  const groupsB = useMemo(() => filterGroupsByCoverage(metricGroups, covB, metricB), [metricGroups, covB, metricB]);
   const canPlot = tickerA && tickerB && (tickerA !== tickerB || metricA !== metricB);
 
   const loadLeg = useCallback(async (ticker: string, metric: string): Promise<Array<{ time: string; value: number }> | null> => {
@@ -201,7 +178,10 @@ export default function CorrelationPickerPanel({
               onOpenChange={setPopA}
               testId="corrpick-ticker-a"
             />
-            <MetricPicker value={metricA} onChange={setMetricA} groups={groupsA} />
+            {/* Shared searchable picker: the computed attribution legs pinned
+                on top, then the app-wide universe scoped to what this ticker
+                has current data for. */}
+            <MetricPicker value={metricA} onChange={setMetricA} frontGroups={ATTR_GROUPS} symbols={[tickerA]} testId="corrpick-metric-a" triggerClassName="h-7 text-xs flex-1 min-w-0" />
           </div>
         </div>
 
@@ -217,7 +197,7 @@ export default function CorrelationPickerPanel({
               onOpenChange={setPopB}
               testId="corrpick-ticker-b"
             />
-            <MetricPicker value={metricB} onChange={setMetricB} groups={groupsB} />
+            <MetricPicker value={metricB} onChange={setMetricB} frontGroups={ATTR_GROUPS} symbols={[tickerB]} testId="corrpick-metric-b" triggerClassName="h-7 text-xs flex-1 min-w-0" />
           </div>
         </div>
 
@@ -371,27 +351,3 @@ function TickerPicker({
   );
 }
 
-function MetricPicker({
-  value, onChange, groups,
-}: {
-  value: string; onChange: (v: string) => void;
-  groups: Array<{ category: string; metrics: string[] }>;
-}) {
-  return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger className="h-7 text-xs flex-1 min-w-0">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {groups.map(({ category, metrics }) => (
-          <SelectGroup key={category}>
-            <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">{category}</SelectLabel>
-            {metrics.map((m) => (
-              <SelectItem key={m} value={m} className="text-xs">{m}</SelectItem>
-            ))}
-          </SelectGroup>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}

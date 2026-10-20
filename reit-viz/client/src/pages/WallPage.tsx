@@ -20,7 +20,7 @@ import { getDates, getMetricSeries, formatMetricDisplay, type TimeValue } from "
 import { freshLast } from "@/lib/freshness";
 import { fundamentalInfo } from "@/lib/metricCatalog";
 import { loadFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
-import { groupMetricsByCategory } from "@/lib/metricCategories";
+import { MetricPickerPanel } from "@/components/MetricPicker";
 import { useGridProminence, useChartChrome } from "@/lib/gridPref";
 import { useBaskets } from "@/lib/useBaskets";
 import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
@@ -307,11 +307,6 @@ export default function WallPage() {
 
   // ── per-tile metric picker (from the tile menu) ──
   const [metricPicker, setMetricPicker] = useState<{ ticker: string; x: number; y: number } | null>(null);
-  const metricGroups = useMemo(() => {
-    const set = new Set<string>();
-    metas.forEach((m) => m.metrics?.forEach((x) => set.add(x)));
-    return groupMetricsByCategory([...set].sort());
-  }, [metas]);
   useEffect(() => {
     if (!metricPicker) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMetricPicker(null); };
@@ -965,10 +960,9 @@ export default function WallPage() {
       {metricPicker && wall && (() => {
         const tk = metricPicker.ticker;
         const eff = effectiveTileTemplate(wall, tk);
-        const known = metricGroups.some((g) => g.metrics.includes(eff.metrics[0]));
         return (
           <div
-            className="rounded border border-border bg-popover shadow-lg text-xs p-2 space-y-1.5 w-64"
+            className="rounded border border-border bg-popover shadow-lg text-xs p-2 space-y-1.5 w-80"
             style={{ position: "fixed", left: Math.min(metricPicker.x, window.innerWidth - 270), top: Math.min(metricPicker.y, window.innerHeight - 140), zIndex: 70 }}
             onMouseDown={(e) => e.stopPropagation()}
             data-testid="wall-metric-picker"
@@ -977,19 +971,16 @@ export default function WallPage() {
               <span className="font-mono text-foreground">{tk}</span> metric for this tile
               <button className="ml-auto hover:text-foreground" onClick={() => setMetricPicker(null)} title="Close"><X className="w-3 h-3" /></button>
             </div>
-            <select
-              className="w-full h-7 px-1 bg-background border border-border rounded text-xs"
-              value={eff.metrics[0]}
-              onChange={(e) => setOverride(tk, { metrics: [e.target.value] })}
-              data-testid="wall-metric-picker-select"
-            >
-              {!known && <option value={eff.metrics[0]}>{eff.metrics[0]}</option>}
-              {metricGroups.map((g) => (
-                <optgroup key={g.category} label={g.category}>
-                  {g.metrics.map((m) => <option key={m} value={m}>{m}</option>)}
-                </optgroup>
-              ))}
-            </select>
+            {/* Shared picker panel inline (this menu is already a floating
+                layer): search + All | Market | Fundamentals over the universe. */}
+            <div className="rounded border border-border bg-background" data-testid="wall-metric-picker-select" data-value={eff.metrics[0]}>
+              <MetricPickerPanel
+                value={eff.metrics[0]}
+                onChange={(m) => setOverride(tk, { metrics: [m] })}
+                testId="wall-metric-picker-select"
+                autoFocus
+              />
+            </div>
             <label className="flex items-center gap-1 text-muted-foreground">
               <input type="checkbox" checked={eff.overlayClose} onChange={(e) => setOverride(tk, { overlayClose: e.target.checked })} data-testid="wall-metric-picker-close" /> + close overlay
             </label>

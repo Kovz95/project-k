@@ -1,7 +1,7 @@
 // Reconstructed from recovered-bundle/FactorBacktest-DTdYrgz4.js on 2026-06-11
 import { yieldMain } from "@/lib/yieldMain";
 import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useUniverse } from "@/lib/universeContext";
 import { useTableSort, SortHeader, type TableSort } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn, type ColumnFilters, type ColumnFilterState } from "@/lib/columnFilters";
@@ -14,8 +14,7 @@ import { fetchMetricSeries } from "@/lib/signalUtils";
 import { fetchTradingDates } from "@/lib/fetchTradingDates";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { isPercentMetric } from "@/lib/metricUtils";
-import { getWorkbookMetrics } from "@/lib/workbookMetrics";
-import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
+import MetricPicker from "@/components/MetricPicker";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import DateInput from "@/components/DateInput";
@@ -94,15 +93,6 @@ const HORIZONS = [
 ];
 
 const HORIZON_LABELS = HORIZONS.map(h => h.label);
-
-const METRIC_GROUPS_BASE: Record<string, string[]> = {
-  Valuation:   ["P/E LTM", "P/E FY2", "P/S LTM", "P/S FY2", "EV/EBITDA LTM", "EV/EBITDA FY2", "P/FFO LTM", "P/FFO FY2", "P/AFFO LTM", "P/AFFO FY2"],
-  Yields:      ["FFO Yield LTM", "FFO Yield FY2", "AFFO Yield LTM", "AFFO Yield FY2", "Dividend Yield"],
-  Growth:      ["EPS Growth (Default)", "EPS Growth FY1 (Default)", "FY1 FFO Growth", "FY2 FFO Growth", "FY1 AFFO Growth", "FY2 AFFO Growth", "FY1 EPS Growth", "FY2 EPS Growth"],
-  Performance: ["1Y Price Chg%", "6M Price Chg%", "3M Price Chg%", "1M Price Chg%", "% off 52wk High", "% off 52wk Low"],
-  Estimates:   ["EPS (Default)", "EPS FY1 (Default)", "EPS FY2", "FFO FY2", "AFFO FY2", "EBITDA FY2"],
-  Other:       ["close", "Enterprise Value", "Dividend Yield"],
-};
 
 const REBALANCE_PERIODS = [
   { label: "Monthly (21d)",     days: 21  },
@@ -477,35 +467,6 @@ export default function FactorBacktest() {
     }
   }, [tradingDates.length, startDate, endDate]);
 
-  // Build workbook metrics (async: derived from the tickers metadata)
-  const [workbookMetrics, setWorkbookMetrics] = useState<string[]>([]);
-  useEffect(() => {
-    let alive = true;
-    getWorkbookMetrics()
-      .then((m) => {
-        if (!alive) return;
-        setWorkbookMetrics(
-          (Array.isArray(m) ? m : [])
-            .map((x: { key?: string } | string) => (typeof x === "string" ? x : x.key ?? ""))
-            .filter(Boolean)
-        );
-      })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [tickersQuery.dataUpdatedAt]);
-
-  const metricGroups = useMemo(() => {
-    // Union curated metrics + the loaded universe's metrics + workbook + derived,
-    // grouped by the shared categorizer.
-    const s = new Set<string>([
-      ...Object.values(METRIC_GROUPS_BASE).flat(),
-      ...workbookMetrics,
-      ...DERIVED_METRICS,
-    ]);
-    for (const t of allTickersMeta) for (const m of ((t as any).metrics || [])) s.add(m);
-    return groupMetricsByCategory([...s]).map(({ category, metrics }) => ({ group: category, metrics }));
-  }, [workbookMetrics, allTickersMeta]);
-
   // Global universe (Universe tab) narrowing, mirroring the optimizer pages.
   const { universeTickers: globalUniverseSet, isFiltered } = useUniverse();
   const filteredByUniverse = useMemo(
@@ -770,31 +731,11 @@ export default function FactorBacktest() {
       <div className="border-b border-border bg-card/40 px-3 py-2 flex flex-wrap items-center gap-2 text-xs">
         <div className="flex items-center gap-1">
           <span className="text-muted-foreground">Y (Multiple):</span>
-          <Select value={metricY} onValueChange={setMetricY}>
-            <SelectTrigger className="h-7 w-auto min-w-[200px] text-xs"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {metricGroups.map(g => (
-                <div key={g.group}>
-                  <div className="px-2 py-1 text-[10px] uppercase text-muted-foreground">{g.group}</div>
-                  {g.metrics.map(m => <SelectItem key={m} value={m} className="text-xs">{m}</SelectItem>)}
-                </div>
-              ))}
-            </SelectContent>
-          </Select>
+          <MetricPicker value={metricY} onChange={setMetricY} testId="fb-metric-y" triggerClassName="h-7 min-w-[200px] text-xs" />
         </div>
         <div className="flex items-center gap-1">
           <span className="text-muted-foreground">X (Growth):</span>
-          <Select value={metricX} onValueChange={setMetricX}>
-            <SelectTrigger className="h-7 w-auto min-w-[200px] text-xs"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {metricGroups.map(g => (
-                <div key={g.group}>
-                  <div className="px-2 py-1 text-[10px] uppercase text-muted-foreground">{g.group}</div>
-                  {g.metrics.map(m => <SelectItem key={m} value={m} className="text-xs">{m}</SelectItem>)}
-                </div>
-              ))}
-            </SelectContent>
-          </Select>
+          <MetricPicker value={metricX} onChange={setMetricX} testId="fb-metric-x" triggerClassName="h-7 min-w-[200px] text-xs" />
         </div>
         <div className="flex items-center gap-1">
           <span className="text-muted-foreground">Range:</span>

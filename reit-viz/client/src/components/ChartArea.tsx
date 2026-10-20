@@ -124,7 +124,8 @@ import {
 import { getTickers } from "@/lib/dataService";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
-import { groupMetricsByCategory, DERIVED_METRICS, isMetricUnavailable } from "@/lib/metricCategories";
+import { isMetricUnavailable } from "@/lib/metricCategories";
+import MetricPicker from "@/components/MetricPicker";
 import { ModeChip, OtherModeToggle, useModeItemFilter } from "@/components/ModeTag";
 import { foreignModeLabel, DATA_MODE_LABEL } from "@/lib/dataMode";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
@@ -695,8 +696,6 @@ export default function ChartArea({
   // paneId → { data: Map<time, normalisedValue>, range: {min, max} }
   const [colorByDataMap, setColorByDataMap] = useState<Record<number, { data: Map<string, number>; range: { min: number; max: number } }>>({});
   // Popover open state per pane
-  const [colorByPopoverOpen, setColorByPopoverOpen] = useState<number | null>(null);
-  const [metricSwapOpen, setMetricSwapOpen] = useState<number | null>(null);
 
   // ── Annotations data (bundle gc/bs/hl + Ws/dl/Xu mutations) ──
   const queryClient = useQueryClient();
@@ -1125,15 +1124,9 @@ export default function ChartArea({
     });
   }, [colorByMap]);
 
-  // Build the metric list for the color-by picker: union of currently-plotted
-  // metrics, every metric the loaded universe exposes, and the client-derived
-  // ones — grouped by the shared categorizer so new metrics appear automatically.
-  const colorByMetricGroups = useMemo(() => {
-    const uniqueMetrics = new Set<string>(DERIVED_METRICS);
-    for (const s of plottedSeries) uniqueMetrics.add(s.metric);
-    for (const t of tickerList) for (const m of t.metrics || []) uniqueMetrics.add(m);
-    return groupMetricsByCategory([...uniqueMetrics]);
-  }, [plottedSeries, tickerList]);
+  // Metric swap / color-by pickers offer the app-wide universe (shared
+  // MetricPicker) plus whatever is currently plotted (formula / synthetic ids).
+  const plottedMetricNames = useMemo(() => [...new Set(plottedSeries.map((s) => s.metric))], [plottedSeries]);
 
   // Reset pane offset when panes change or visibility changes
   useEffect(() => {
@@ -3331,8 +3324,14 @@ export default function ChartArea({
                 {/* Per-pane metric-swap button (single-series panes): change the
                     metric in place without remove + re-add. */}
                 {onChangeSeriesMetric && paneSeriesView.length === 1 && (
-                  <Popover open={metricSwapOpen === pane.id} onOpenChange={(open) => setMetricSwapOpen(open ? pane.id : null)}>
-                    <PopoverTrigger asChild>
+                  <MetricPicker
+                    value={paneSeriesView[0].metric}
+                    onChange={(m) => onChangeSeriesMetric(paneSeriesView[0].id, m)}
+                    extraMetrics={plottedMetricNames}
+                    testId={`metric-swap-${pane.id}`}
+                    align="end"
+                    panelClassName="w-[420px]"
+                    renderTrigger={() => (
                       <button
                         className={`absolute top-1 z-10 p-0.5 rounded bg-background/80 hover:bg-accent transition-colors text-muted-foreground hover:text-foreground ${panes.length > 1 ? "right-14" : "right-8"}`}
                         title="Change this pane's metric"
@@ -3340,34 +3339,23 @@ export default function ChartArea({
                       >
                         <Repeat className="w-3 h-3" />
                       </button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto min-w-[16rem] max-w-[30rem] p-0" align="end">
-                      <Command>
-                        <CommandInput placeholder="Change metric..." className="h-8" />
-                        <CommandList className="max-h-[min(70vh,560px)]">
-                          <CommandEmpty>No metric found.</CommandEmpty>
-                          {colorByMetricGroups.map(({ category, metrics }) => (
-                            <CommandGroup key={category} heading={category}>
-                              {metrics.map((m) => (
-                                <CommandItem
-                                  key={m}
-                                  onSelect={() => { onChangeSeriesMetric(paneSeriesView[0].id, m); setMetricSwapOpen(null); }}
-                                  data-testid={`metric-swap-opt-${pane.id}-${m}`}
-                                >
-                                  {paneSeriesView[0].metric === m && <Check className="w-3 h-3 mr-1.5" />}
-                                  <span className="text-xs whitespace-nowrap">{m}</span>
-                                </CommandItem>
-                              ))}
-                            </CommandGroup>
-                          ))}
-                        </CommandList>
-                      </Command>
-                    </PopoverContent>
-                  </Popover>
+                    )}
+                  />
                 )}
                 {/* Per-pane color-by picker button */}
-                <Popover open={colorByPopoverOpen === pane.id} onOpenChange={(open) => setColorByPopoverOpen(open ? pane.id : null)}>
-                  <PopoverTrigger asChild>
+                <MetricPicker
+                  value={colorByMap[pane.id] ?? ""}
+                  onChange={(m) => setColorByMap(prev => {
+                    const next = { ...prev };
+                    if (m) next[pane.id] = m; else delete next[pane.id];
+                    return next;
+                  })}
+                  extraMetrics={plottedMetricNames}
+                  allowEmpty={colorByMap[pane.id] ? "Clear color-by" : false}
+                  testId={`colorby-pane-${pane.id}`}
+                  align="end"
+                  panelClassName="w-[420px]"
+                  renderTrigger={() => (
                     <button
                       className={`absolute top-1 z-10 p-0.5 rounded transition-colors ${
                         panes.length > 1 ? "right-8" : "right-2"
@@ -3381,50 +3369,8 @@ export default function ChartArea({
                     >
                       <Palette className="w-3 h-3" />
                     </button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-auto min-w-[16rem] max-w-[30rem] p-0" align="end">
-                    <Command>
-                      <CommandInput placeholder="Search metric..." className="h-8" />
-                      <CommandList className="max-h-[min(70vh,560px)]">
-                        <CommandEmpty>No metric found.</CommandEmpty>
-                        {colorByMap[pane.id] && (
-                          <CommandGroup>
-                            <CommandItem
-                              onSelect={() => {
-                                setColorByMap(prev => {
-                                  const next = { ...prev };
-                                  delete next[pane.id];
-                                  return next;
-                                });
-                                setColorByPopoverOpen(null);
-                              }}
-                              className="text-muted-foreground"
-                            >
-                              <X className="w-3 h-3 mr-1.5" />
-                              Clear color-by
-                            </CommandItem>
-                          </CommandGroup>
-                        )}
-                        {colorByMetricGroups.map(({ category, metrics }) => (
-                          <CommandGroup key={category} heading={category}>
-                            {metrics.map(m => (
-                              <CommandItem
-                                key={m}
-                                onSelect={() => {
-                                  setColorByMap(prev => ({ ...prev, [pane.id]: m }));
-                                  setColorByPopoverOpen(null);
-                                }}
-                              >
-                                {colorByMap[pane.id] === m && <Check className="w-3 h-3 mr-1.5" />}
-                                <span className="text-xs whitespace-nowrap">{m}</span>
-                              </CommandItem>
-                            ))}
-                          </CommandGroup>
-                        ))}
-                      </CommandList>
-                    </Command>
-                  </PopoverContent>
-                </Popover>
+                  )}
+                />
                 {/* Per-pane expand/collapse button (only show when >1 pane) */}
                 {panes.length > 1 && (
                   <button

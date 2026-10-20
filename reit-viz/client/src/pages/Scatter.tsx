@@ -40,8 +40,9 @@ import {
 } from "lucide-react";
 import { navigateToTicker } from "@/lib/navigateToPairs";
 import { isPercentMetric } from "@/lib/metricHelpers";
-import { getTickers, getTickersCacheSync, getDates, metricMultiplier, formatMetricDisplay } from "@/lib/dataService";
-import { groupMetricsByCategory, DERIVED_METRICS, allMetricsAvailable } from "@/lib/metricCategories";
+import { getDates, metricMultiplier, formatMetricDisplay } from "@/lib/dataService";
+import { allMetricsAvailable } from "@/lib/metricCategories";
+import MetricPicker from "@/components/MetricPicker";
 import { filterScatterPoints } from "@/lib/filterHelpers";
 import { defaultClassFilters, serializeClassFilters, deserializeClassFilters } from "@/lib/filterHelpers";
 import { ClassificationFiltersWithSource } from "@/lib/filterHelpers";
@@ -96,19 +97,6 @@ interface RegressionResult {
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
-const METRIC_GROUPS_BASE: Record<string, string[]> = {
-  Valuation: ["P/E LTM", "P/E FY2", "P/S LTM", "P/S FY2", "EV/EBITDA LTM", "EV/EBITDA FY2",
-    "P/FFO LTM", "P/FFO FY2", "P/AFFO LTM", "P/AFFO FY2"],
-  Yields: ["FFO Yield LTM", "FFO Yield FY2", "AFFO Yield LTM", "AFFO Yield FY2", "Dividend Yield"],
-  Growth: ["FY1 FFO Growth", "FY2 FFO Growth", "FY1 AFFO Growth", "FY2 AFFO Growth",
-    "FY1 EPS Growth", "FY2 EPS Growth"],
-  Performance: ["1Y Price Chg%", "6M Price Chg%", "3M Price Chg%", "1M Price Chg%",
-    "% off 52wk High", "% off 52wk Low"],
-  Estimates: ["EPS FY2", "FFO FY2", "AFFO FY2", "EBITDA FY2"],
-  "Short Interest": ["Short Interest%", "SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M"],
-  Other: ["close", "Enterprise Value", "Buy Ratings"],
-};
-
 const COLOR_BY_OPTIONS = [
   { label: "Subindustry", field: "subindustry" },
   { label: "Industry", field: "industry" },
@@ -496,22 +484,6 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
   const [metricX, setMetricX] = useState("P/FFO FY2");
   const [metricY, setMetricY] = useState("Dividend Yield");
   const [metricZ, setMetricZ] = useState("none");
-  const [dataMetrics, setDataMetrics] = useState<string[]>(() => {
-    const c = getTickersCacheSync();
-    return c ? [...new Set(c.flatMap((t) => t.metrics || []))] : [];
-  });
-  useEffect(() => {
-    let cancelled = false;
-    getTickers()
-      .then((ts) => { if (!cancelled) setDataMetrics([...new Set(ts.flatMap((t) => t.metrics || []))]); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, []);
-  // Built-in metrics (curated + universe + derived), grouped by category.
-  const metricGroups = useMemo(
-    () => groupMetricsByCategory([...new Set([...Object.values(METRIC_GROUPS_BASE).flat(), ...DERIVED_METRICS, ...dataMetrics])]),
-    [dataMetrics],
-  );
   const [searchText, setSearchText] = useState("");
   const [hoveredTicker, setHoveredTicker] = useState<string | null>(null);
   // Parsed fundamentals' period labels for the hover tooltip (a ref so the
@@ -1991,24 +1963,18 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
         </DropdownMenu>
         <div className="h-5 w-px bg-border" />
         <span className="text-xs font-semibold text-muted-foreground">X</span>
-        <MetricPicker value={metricX} onChange={setMetricX} testId="scatter-x" groups={metricGroups} />
+        <MetricPicker value={metricX} onChange={setMetricX} testId="scatter-x" triggerClassName="h-6 text-[11px] w-[180px]" />
         <span className="text-xs font-semibold text-muted-foreground">Y</span>
-        <MetricPicker value={metricY} onChange={setMetricY} testId="scatter-y" groups={metricGroups} />
+        <MetricPicker value={metricY} onChange={setMetricY} testId="scatter-y" triggerClassName="h-6 text-[11px] w-[180px]" />
         <span className="text-xs font-semibold text-muted-foreground">Size</span>
-        <Select value={metricZ} onValueChange={setMetricZ}>
-          <SelectTrigger className="h-6 text-[11px] w-[180px]" data-testid="scatter-z">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="none">None (uniform)</SelectItem>
-            {metricGroups.map(({ category, metrics }) => (
-              <div key={category}>
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{category}</div>
-                {metrics.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
-              </div>
-            ))}
-          </SelectContent>
-        </Select>
+        <MetricPicker
+          value={metricZ === "none" ? "" : metricZ}
+          onChange={(m) => setMetricZ(m || "none")}
+          allowEmpty="None (uniform)"
+          placeholder="None (uniform)"
+          testId="scatter-z"
+          triggerClassName="h-6 text-[11px] w-[180px]"
+        />
         <div className="h-5 w-px bg-border mx-0.5" />
         <span className="text-xs font-semibold text-muted-foreground">Color</span>
         <Select value={colorMode} onValueChange={setColorMode}>
@@ -2032,7 +1998,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
             </SelectContent>
           </Select>
         ) : (
-          <MetricPicker value={colorMetric} onChange={setColorMetric} testId="scatter-color-metric" groups={metricGroups} />
+          <MetricPicker value={colorMetric} onChange={setColorMetric} testId="scatter-color-metric" triggerClassName="h-6 text-[11px] w-[180px]" />
         )}
         <div className="h-5 w-px bg-border mx-0.5" />
         <span className="text-xs font-semibold text-muted-foreground">Date</span>
@@ -2609,31 +2575,3 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
   );
 }
 
-// ---------------------------------------------------------------------------
-// MetricPicker sub-component
-// ---------------------------------------------------------------------------
-interface MetricPickerProps {
-  value: string;
-  onChange: (v: string) => void;
-  testId?: string;
-  groups: Array<{ category: string; metrics: string[] }>;
-}
-
-function MetricPicker({ value, onChange, testId, groups }: MetricPickerProps) {
-  return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger className="h-6 text-[11px] w-[180px]" data-testid={testId}>
-        <SelectValue />
-      </SelectTrigger>
-      {/* No max-h cap: fill the available viewport height below the trigger */}
-      <SelectContent>
-        {groups.map(({ category, metrics }) => (
-          <div key={category}>
-            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{category}</div>
-            {metrics.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
-          </div>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}

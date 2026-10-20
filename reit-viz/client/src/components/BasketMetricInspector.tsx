@@ -15,24 +15,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import MetricPicker from "@/components/MetricPicker";
 import DateInput from "@/components/DateInput";
 import { Button } from "@/components/ui/button";
 import { fetchMetricSeries } from "@/lib/fetchMetricSeries";
 import { computeBasketWeights, fetchBasketWeights } from "@/lib/basketWeights";
-import { getTickers, getTickersCacheSync, formatMetricValue, metricMultiplier, getDates } from "@/lib/dataService";
+import { formatMetricValue, metricMultiplier, getDates } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
-import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -135,44 +126,6 @@ function isSumMetric(metric: string): boolean {
 }
 
 // Metric list shown in the picker (bundle nke).
-// Curated metrics that should always be offered even if absent from the data;
-// unioned at runtime with the loaded universe's metrics + derived ones.
-const METRIC_OPTIONS_BASE = [
-  "close",
-  "Volume",
-  "P/E LTM",
-  "P/E FY2",
-  "P/S LTM",
-  "P/S FY2",
-  "EV/EBITDA LTM",
-  "EV/EBITDA FY2",
-  "P/FFO LTM",
-  "P/FFO FY2",
-  "P/AFFO LTM",
-  "P/AFFO FY2",
-  "FFO Yield LTM",
-  "FFO Yield FY2",
-  "AFFO Yield LTM",
-  "AFFO Yield FY2",
-  "Implied Cap Rate",
-  "Dividend Yield",
-  "Short Interest%",
-  "FY1 EPS Growth",
-  "FY2 EPS Growth",
-  "FY1 FFO Growth",
-  "FY2 FFO Growth",
-  "FY1 AFFO Growth",
-  "FY2 AFFO Growth",
-  "FY2 EBITDA Growth",
-  "Sales growth (FY2)",
-  "1M Price Chg%",
-  "3M Price Chg%",
-  "6M Price Chg%",
-  "1Y Price Chg%",
-  "% off 52wk High",
-  "% off 52wk Low",
-];
-
 // ---------------------------------------------------------------------------
 // Formatters (bundle Kf/sD)
 // ---------------------------------------------------------------------------
@@ -226,26 +179,6 @@ export function BasketMetricInspector({
   const [asOfInput, setAsOfInput] = useState("");
   const [snapshotDate, setSnapshotDate] = useState<string | null>(null);
   const [availableDates, setAvailableDates] = useState<string[]>([]);
-  const [dataMetrics, setDataMetrics] = useState<string[]>(() => {
-    const c = getTickersCacheSync();
-    return c ? [...new Set(c.flatMap((t) => t.metrics || []))] : [];
-  });
-
-  // Load the loaded universe's metric set so newly added metrics are selectable.
-  useEffect(() => {
-    let cancelled = false;
-    getTickers()
-      .then((ts) => { if (!cancelled) setDataMetrics([...new Set(ts.flatMap((t) => t.metrics || []))]); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, []);
-
-  // Union curated + data + derived metrics, grouped by category for the picker.
-  const metricGroups = useMemo(
-    () => groupMetricsByCategory([...new Set([...METRIC_OPTIONS_BASE, ...DERIVED_METRICS, ...dataMetrics])]),
-    [dataMetrics],
-  );
-
   const aggregationKind = getAggregationKind(metric);
 
   // Click-to-sort for the constituent table ("" = keep computed order until clicked).
@@ -538,32 +471,23 @@ export function BasketMetricInspector({
           <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
             Metric
           </span>
-          <Select value={metric} onValueChange={setMetric}>
-            <SelectTrigger
-              className="h-7 w-[200px] text-xs"
-              data-testid="basket-math-metric"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {metricGroups.map(({ category, metrics }) => (
-                <SelectGroup key={category}>
-                  <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">{category}</SelectLabel>
-                  {metrics.map((option) => (
-                    <SelectItem key={option} value={option} className="text-xs">
-                      {option}
-                      {isHarmonicMetric(option) && (
-                        <span className="ml-2 text-[9px] text-amber-400">harmonic</span>
-                      )}
-                      {isSumMetric(option) && (
-                        <span className="ml-2 text-[9px] text-sky-400">sum</span>
-                      )}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              ))}
-            </SelectContent>
-          </Select>
+          <MetricPicker
+            value={metric}
+            onChange={setMetric}
+            testId="basket-math-metric"
+            triggerClassName="h-7 w-[220px] text-xs"
+            renderItem={(option) => (
+              <span className="truncate">
+                {option}
+                {isHarmonicMetric(option) && (
+                  <span className="ml-2 text-[9px] text-amber-400">harmonic</span>
+                )}
+                {isSumMetric(option) && (
+                  <span className="ml-2 text-[9px] text-sky-400">sum</span>
+                )}
+              </span>
+            )}
+          />
           </>)}
           <span className={`text-[10px] font-mono uppercase tracking-wider text-muted-foreground ${view === "metric" ? "ml-2" : ""}`}>
             As of

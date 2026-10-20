@@ -7,6 +7,7 @@ import { useState, useMemo, useCallback, useEffect } from "react";
 import { Sparkles, ChevronUp, ChevronDown, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getTickers } from "@/lib/dataService";
+import MetricPicker from "@/components/MetricPicker";
 import { getMaLines, setMaLines } from "@/components/ChartPane";
 import type { ActiveIndicators, MaKey } from "@/components/ChartPane";
 import {
@@ -77,6 +78,7 @@ export function FindBestMAPanel({
       alive = false;
     };
   }, [ticker]);
+  const findBestMaMetricList = useMemo(() => ["close", ...metrics], [metrics]);
 
   const ranked = useMemo(
     () => (candidates ? rankCandidates(candidates, mode).slice(0, 10) : []),
@@ -155,23 +157,17 @@ export function FindBestMAPanel({
         <>
           <div className="space-y-1">
             <span className="text-[10px] text-muted-foreground">Metric</span>
-            <select
-              value={input.kind === "close" ? "close" : `wb:${input.metric}`}
-              onChange={(e) => {
-                const v = e.target.value;
-                setInput(v === "close" ? { kind: "close" } : { kind: "workbook", metric: v.slice(3) });
-              }}
+            {/* Shared searchable picker; "close" = the Yahoo-adjusted close,
+                anything else = a workbook metric of this ticker. */}
+            <MetricPicker
+              value={input.kind === "close" ? "close" : input.metric}
+              onChange={(m) => setInput(m === "close" ? { kind: "close" } : { kind: "workbook", metric: m })}
+              metrics={findBestMaMetricList}
+              labelOf={(m) => (m === "close" ? "Close (Yahoo adjusted)" : m)}
               disabled={running}
-              className="w-full text-xs font-mono bg-background border border-border rounded px-2 py-1"
-              data-testid="find-best-ma-metric"
-            >
-              <option value="close">Close (Yahoo adjusted)</option>
-              {metrics.map((m) => (
-                <option key={m} value={`wb:${m}`}>
-                  {m}
-                </option>
-              ))}
-            </select>
+              testId="find-best-ma-metric"
+              triggerClassName="w-full text-xs font-mono"
+            />
           </div>
 
           <div className="space-y-1">

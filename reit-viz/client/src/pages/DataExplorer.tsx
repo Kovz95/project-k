@@ -8,7 +8,10 @@ import { getTickers } from "@/lib/dataService";
 import { getDates } from "@/lib/dataService";
 import { getTickerRaw } from "@/lib/dataService";
 import { metricMultiplier, formatMetricValue } from "@/lib/dataService";
-import { categorizeMetric, groupMetricsByCategory } from "@/lib/metricCategories";
+import { categorizeMetric, groupMetricsByCategory, categoryFamily } from "@/lib/metricCategories";
+import { useMetricFamilyScope, countFamilies, visibleFamilyTabs, familyLabel } from "@/lib/useMetricFamilyScope";
+import MetricFamilyTabs from "@/components/MetricFamilyTabs";
+import MetricPicker from "@/components/MetricPicker";
 import { isFreshAt } from "@shared/derivedMetrics";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import FundamentalsTable from "@/components/FundamentalsTable";
@@ -593,7 +596,7 @@ export default function DataExplorer() {
   // The column picker defaults to the active group filter's category, so you
   // toggle within the group you're actually viewing (with "All groups" in the
   // picker to see everything).
-  const groupedMetrics = useMemo<[string, string[]][]>(() => {
+  const groupedAll = useMemo<[string, string[]][]>(() => {
     const q = columnSearch.trim().toLowerCase();
     const matchQ = (m: string) => !q || m.toLowerCase().includes(q);
     const scoped = groupFilter
@@ -603,6 +606,19 @@ export default function DataExplorer() {
       .map(({ category, metrics }) => [category, metrics.filter(matchQ)] as [string, string[]])
       .filter(([, ms]) => ms.length > 0);
   }, [availableGroups, columnSearch, groupFilter]);
+  // All | Market | Fundamentals scope (the app-wide persisted one every metric
+  // picker shares) on top of the group filter + search.
+  const [colFamily, setColFamily] = useMetricFamilyScope();
+  const colFamilyCounts = useMemo(() => countFamilies(groupedAll.map(([category, metrics]) => ({ category, metrics }))), [groupedAll]);
+  const colFamilyTotals = useMemo(
+    () => countFamilies((groupFilter ? availableGroups.filter((g) => g.category === groupFilter) : availableGroups)),
+    [availableGroups, groupFilter],
+  );
+  const colFamilyTabs = useMemo(() => visibleFamilyTabs(colFamilyTotals, colFamily), [colFamilyTotals, colFamily]);
+  const groupedMetrics = useMemo<[string, string[]][]>(
+    () => (colFamily === "all" ? groupedAll : groupedAll.filter(([c]) => categoryFamily(c) === colFamily)),
+    [groupedAll, colFamily],
+  );
 
   // Latest date this ticker actually has data for — the anchor for the range
   // presets (a stale ticker's "1M" should mean its last month, not today's).
@@ -1487,9 +1503,15 @@ export default function DataExplorer() {
                 Show all
               </button>
             </div>
+            <MetricFamilyTabs scope={colFamily} onChange={setColFamily} counts={colFamilyCounts} tabs={colFamilyTabs} testIdPrefix="data-column-family" className="mx-2 mt-1.5" />
             <div className="max-h-[420px] overflow-y-auto py-1">
               {groupedMetrics.length === 0 && (
-                <div className="px-3 py-2 text-xs text-muted-foreground">No columns match.</div>
+                <div className="px-3 py-2 text-xs text-muted-foreground" data-testid="data-column-empty">
+                  No {colFamily === "all" ? "" : `${familyLabel(colFamily)} `}columns match.
+                  {colFamily !== "all" && (
+                    <>{" "}<button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => setColFamily("all")}>show all</button></>
+                  )}
+                </div>
               )}
               {groupedMetrics.map(([group, cols]) => (
                 <div key={group}>
@@ -1737,20 +1759,16 @@ export default function DataExplorer() {
 
         <label className="flex items-center gap-1 text-muted-foreground" title="Keep only rows where this column has a value">
           Only rows where
-          <select
+          <MetricPicker
             value={requireCol}
-            onChange={(e) => setRequireCol(e.target.value)}
-            className={`h-6 max-w-[220px] rounded border border-border bg-card px-1 text-[10px] ${requireIdx >= 0 ? "text-primary" : "text-foreground"}`}
-            data-testid="dx-require-col"
-          >
-            <option value="">(any)</option>
-            {requireCol && requireIdx < 0 && (
-              <option value={requireCol}>{requireCol} (not shown)</option>
-            )}
-            {displayMetrics.map((m) => (
-              <option key={m} value={m}>{m}</option>
-            ))}
-          </select>
+            onChange={setRequireCol}
+            metrics={displayMetrics}
+            allowEmpty="(any)"
+            placeholder="(any)"
+            labelOf={(m) => (m === requireCol && requireIdx < 0 ? `${m} (not shown)` : m)}
+            testId="dx-require-col"
+            triggerClassName={`h-6 max-w-[220px] bg-card text-[10px] ${requireIdx >= 0 ? "text-primary" : ""}`}
+          />
           is set
         </label>
 

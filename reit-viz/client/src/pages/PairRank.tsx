@@ -47,6 +47,7 @@ import { PairRankTriangle, type TrianglePair } from "@/components/pairRank/PairR
 import { PairRankMatrix } from "@/components/pairRank/PairRankMatrix";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import MetricPicker from "@/components/MetricPicker";
 import { Swords, Play, Square, Download, ExternalLink, X, AlertTriangle, Check, ChevronDown, ChevronRight, Trophy, Repeat, Trash2, Plus, Loader2, GitCompareArrows } from "lucide-react";
 
 // ─── Constants / types ──────────────────────────────────────────────────────
@@ -66,6 +67,9 @@ const BASIS_OPTIONS: { value: string; label: string }[] = [
   { value: "P/E (FY1)", label: "P/E FY1" },
   { value: "EV/EBITDA (FY1)", label: "EV/EBITDA FY1" },
 ];
+
+const BASIS_METRICS = BASIS_OPTIONS.map((b) => b.value);
+const BASIS_LABELS: Record<string, string> = Object.fromEntries(BASIS_OPTIONS.map((b) => [b.value, b.label]));
 
 type GroupLevel = "none" | "economy" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
 const GROUP_LEVELS: Array<{ value: GroupLevel; label: string }> = [
@@ -655,9 +659,16 @@ export default function PairRank() {
           ))}
         </div>
         <label className="text-[11px] text-muted-foreground flex items-center gap-1">basis
-          <select value={cfg.basis} onChange={(e) => patch({ basis: e.target.value })} className="h-7 bg-background border border-border rounded px-1 text-xs" data-testid="prk-basis">
-            {BASIS_OPTIONS.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
-          </select>
+          <MetricPicker
+            value={cfg.basis}
+            onChange={(m) => patch({ basis: m })}
+            metrics={BASIS_METRICS}
+            labelOf={(m) => BASIS_LABELS[m] ?? m}
+            families={false}
+            testId="prk-basis"
+            triggerClassName="h-7 text-xs"
+            panelClassName="w-[260px]"
+          />
         </label>
         <label className="text-[11px] text-muted-foreground flex items-center gap-1">looking for
           <select value={cfg.presetId} onChange={(e) => choosePreset(e.target.value)} className="h-7 bg-background border border-border rounded px-1 text-xs max-w-[190px]" data-testid="prk-preset">

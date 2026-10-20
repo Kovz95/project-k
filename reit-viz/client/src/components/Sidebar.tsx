@@ -1674,6 +1674,7 @@ export default function Sidebar({
                       className="h-6 text-[10px] px-1.5"
                       onClick={() => setInspectBasketId(b.id)}
                       title="Inspect this basket: metric math and weights breakdown"
+                      data-testid={`basket-inspect-${b.id}`}
                     >
                       Inspect
                     </Button>

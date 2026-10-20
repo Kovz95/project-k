@@ -17,6 +17,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { formatMetricDisplay, metricDecimals, isPercentMetric, fixedNoNegZero, getTickersCacheSync } from "@/lib/dataService";
 import { fundamentalInfo } from "@/lib/metricCatalog";
 import { groupMetricsByCategory } from "@/lib/metricCategories";
+import MetricPicker from "@/components/MetricPicker";
 import { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult } from "@/lib/backtestResult";
 import { wilderRSI } from "@/lib/rsi";
 export { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult };
@@ -2061,20 +2062,15 @@ function HitConditionsTable({
         {(addableFundamentals.length > 0 || extraMetrics.length > 0) && (
           <label className="flex items-center gap-1">
             <span className="text-muted-foreground">Fundamental</span>
-            <select
-              className="bg-background border border-border rounded px-1 py-0.5 max-w-[220px]"
-              value=""
-              onChange={(e) => { if (e.target.value) addExtraFeatureMetric(e.target.value); }}
+            <MetricPicker
+              mode="add"
+              onAdd={addExtraFeatureMetric}
+              groups={addableFundamentals}
+              testId="hit-conditions-add-fundamental"
+              placeholder="Add fundamental…"
               title="Add one of this company's parsed fundamentals as a feature (latest print at each signal date)"
-              data-testid="hit-conditions-add-fundamental"
-            >
-              <option value="">Add fundamental…</option>
-              {addableFundamentals.map(({ category, metrics }) => (
-                <optgroup key={category} label={category}>
-                  {metrics.map((m) => <option key={m} value={m}>{m}</option>)}
-                </optgroup>
-              ))}
-            </select>
+              triggerClassName="h-6 text-[11px] max-w-[220px]"
+            />
             {extraMetrics.map((m) => (
               <span key={m} className="inline-flex items-center gap-0.5 px-1 rounded bg-muted text-foreground/80" data-testid={`hit-conditions-extra-${m}`}>
                 {m.includes(" · ") ? m.slice(m.indexOf(" · ") + 3) : m}

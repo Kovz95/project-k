@@ -2,7 +2,7 @@
 import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
 import { listedBaskets } from "@/lib/autoBaskets";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { isMetricUnavailable } from "@/lib/metricCategories";
+
 import { useBaskets } from "@/lib/useBaskets";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -32,7 +32,7 @@ import ClassificationFilters, {
 } from "@/components/ClassificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import { Filter, ChevronUp, ChevronDown, X, Loader2, Search, ExternalLink } from "lucide-react";
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectGroup, SelectItem, SelectLabel } from "@/components/ui/select";
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { P as PlayIcon } from "@/lib/play";
@@ -42,8 +42,13 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { isFreshTime } from "@/lib/freshness";
 
 import { VALUATION_METRICS, GROWTH_METRICS, CLASSIFICATION_LABELS, PD_NAN_FIELDS, revivePdRow, PD_COLUMNS, pdScreenRow } from "@/lib/pdScreenEngine";
-import { AlertMeButton } from "@/components/AlertMeButton";
+import MetricPicker, { inCategories, VALUATION_CATEGORIES } from "@/components/MetricPicker";
 
+const PDS_LABELS: Record<string, string> = Object.fromEntries([...VALUATION_METRICS, ...GROWTH_METRICS].map((m) => [m.id, m.label]));
+const pdsMetricLabel = (m: string) => PDS_LABELS[m] ?? m;
+const PDS_VAL_COMMON = [{ category: "Common", metrics: VALUATION_METRICS.map((m) => m.id) }];
+const PDS_GROWTH_COMMON = [{ category: "Common", metrics: GROWTH_METRICS.map((m) => m.id) }];
+import { AlertMeButton } from "@/components/AlertMeButton";
 
 function verdictScore(verdict: string): number {
   if (verdict === "Attractive") return 2;
@@ -375,28 +380,28 @@ export default function PremiumDiscountScreener() {
           )}
           <div className="h-5 w-px bg-border" />
           <span className="text-muted-foreground">Valuation</span>
-          <Select value={valuationMetricSel} onValueChange={v => { valLockedRef.current = true; setValuationMetricSel(v); }}>
-            <SelectTrigger className="h-7 w-auto min-w-[165px] text-[11px]"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {VALUATION_METRICS.filter(m => !isMetricUnavailable(m.id)).map(m => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          {/* Searchable (All | Market | Fundamentals): the curated lists stay
+              pinned under "Common"; every other Valuation / Yields (or Growth +
+              Default growth) metric is below. */}
+          <MetricPicker
+            value={valuationMetricSel}
+            onChange={v => { valLockedRef.current = true; setValuationMetricSel(v); }}
+            testId="pds-val-metric"
+            include={inCategories(...VALUATION_CATEGORIES)}
+            frontGroups={PDS_VAL_COMMON}
+            labelOf={pdsMetricLabel}
+            triggerClassName="h-7 min-w-[165px] text-[11px]"
+          />
           <span className="text-muted-foreground">Growth</span>
-          <Select value={growthMetricSel} onValueChange={v => { growthLockedRef.current = true; setGrowthMetricSel(v); }}>
-            <SelectTrigger className="h-7 w-auto min-w-[265px] text-[11px]"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {defaultGrowthOptions.length > 0 && (
-                <SelectGroup>
-                  <SelectLabel className="text-[10px]">Default</SelectLabel>
-                  {defaultGrowthOptions.map(m => <SelectItem key={m} value={m}>{m}</SelectItem>)}
-                </SelectGroup>
-              )}
-              <SelectGroup>
-                <SelectLabel className="text-[10px]">Growth</SelectLabel>
-                {GROWTH_METRICS.filter(m => !isMetricUnavailable(m.id)).map(m => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+          <MetricPicker
+            value={growthMetricSel}
+            onChange={v => { growthLockedRef.current = true; setGrowthMetricSel(v); }}
+            testId="pds-growth-metric"
+            include={(m, c) => c === "Growth" || (c === "Default" && /growth/i.test(m))}
+            frontGroups={PDS_GROWTH_COMMON}
+            labelOf={pdsMetricLabel}
+            triggerClassName="h-7 min-w-[265px] text-[11px]"
+          />
           <span className="text-muted-foreground">Peers by</span>
           <Select value={peerDimension} onValueChange={setPeerDimension}>
             <SelectTrigger className="h-7 w-auto min-w-[165px] text-[11px]"><SelectValue /></SelectTrigger>

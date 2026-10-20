@@ -13,9 +13,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { Settings, Loader2, Download, LineChart } from "lucide-react";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
-import { formatMetricValue, getTickers } from "@/lib/dataService";
-import { useQuery } from "@tanstack/react-query";
-import { groupMetricsByCategory } from "@/lib/metricCategories";
+import { formatMetricValue } from "@/lib/dataService";
+import MetricPicker from "@/components/MetricPicker";
 import { fundamentalInfo } from "@/lib/metricCatalog";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
@@ -1007,15 +1006,12 @@ export default function RelativeStrength() {
   const [isRunning, setIsRunning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [progressMsg, setProgressMsg] = useState("");
-  // "Add metric…" options: every loaded ticker's metrics (grouped like the
-  // other pickers) minus the ones already in the framework.
-  const { data: tickersMeta } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers, staleTime: 5 * 60_000 });
-  const addableGroups = useMemo(() => {
-    const s = new Set<string>();
-    for (const t of tickersMeta ?? []) for (const m of t.metrics ?? []) s.add(m);
-    const have = new Set([...METRIC_DEFS.map(d => d.key), ...(config.extraDefs ?? []).map(d => d.key)]);
-    return groupMetricsByCategory([...s].filter(m => !have.has(m)).sort());
-  }, [tickersMeta, config.extraDefs]);
+  // "Add metric…" offers the app-wide metric universe (shared picker) minus
+  // the metrics already in the framework.
+  const frameworkMetricKeys = useMemo(
+    () => [...METRIC_DEFS.map(d => d.key), ...(config.extraDefs ?? []).map(d => d.key)],
+    [config.extraDefs],
+  );
 
   useWorkspaceTab("relative-strength",
     () => ({ mode, cfg: config, pairA, pairB, singleTicker, doBacktest, hitThreshold, rebalanceBars, nBuckets }),
@@ -1181,27 +1177,20 @@ export default function RelativeStrength() {
                 {family === "custom" && (
                   // Any picker metric (parsed fundamentals included) joins the
                   // framework with its own direction; starts checked, weight 1.
-                  <select
-                    className="w-full h-6 bg-background border border-border rounded px-1 text-xs"
-                    value=""
-                    onChange={e => {
-                      const key = e.target.value;
-                      if (!key) return;
+                  <MetricPicker
+                    mode="add"
+                    exclude={frameworkMetricKeys}
+                    onAdd={(key) => {
                       setConfig((prev: RseConfig) => {
                         if ((prev.extraDefs ?? []).some(d => d.key === key) || METRIC_MAP[key]) return prev;
                         const def: MetricDef = { key, label: key.includes(" · ") ? key.slice(key.indexOf(" · ") + 3) : key, family: "custom", direction: 1 };
                         return { ...prev, extraDefs: [...(prev.extraDefs ?? []), def], metrics: [...prev.metrics, key], weights: { ...prev.weights, [key]: 1 } };
                       });
                     }}
-                    data-testid="rse-add-metric"
-                  >
-                    <option value="">Add metric…</option>
-                    {addableGroups.map(({ category, metrics: ms }) => (
-                      <optgroup key={category} label={category}>
-                        {ms.map(m => <option key={m} value={m}>{m}</option>)}
-                      </optgroup>
-                    ))}
-                  </select>
+                    testId="rse-add-metric"
+                    placeholder="Add metric…"
+                    triggerClassName="w-full h-6 text-xs"
+                  />
                 )}
                 {familyMetrics.map(metaDef => {
                   const checked = config.metrics.includes(metaDef.key);

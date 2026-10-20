@@ -9,6 +9,7 @@ import { useAppContext } from "@/lib/appContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { availableDefaultPseudoMetrics } from "@/lib/defaultEarningsMetric";
+import MetricPicker from "@/components/MetricPicker";
 import { fetchWorkbookData } from "@/lib/fetchWorkbookData";
 import { isMetricBacked } from "@shared/derivedMetrics";
 import { getMetricScalar, getMetricInverseFlag } from "@/lib/metricHelpers";
@@ -154,6 +155,7 @@ export default function PairOptimizer() {
 
   const effectiveTickers = mode === "scan" ? scanFilteredTickers : filteredTickers;
   const [availableMetrics, setAvailableMetrics] = useState<string[]>(DEFAULT_METRICS);
+  const pairOptCommon = useMemo(() => [{ category: "Common", metrics: availableMetrics.filter((m) => !/\(Default\)$/.test(m)) }], [availableMetrics]);
 
   useEffect(() => {
     fetchWorkbookTickers().then((tickers: any[]) => {
@@ -489,23 +491,18 @@ export default function PairOptimizer() {
           {/* Metric */}
           <div className="flex flex-col gap-0.5">
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Metric</label>
-            <select
-              className="text-xs font-mono bg-background border border-border rounded px-2 py-1 min-w-[140px]"
+            {/* Shared searchable picker: the probed curated multiples pinned
+                ("Common"), Default pseudo-metrics in their group, the whole
+                universe searchable below. */}
+            <MetricPicker
               value={selectedMetric}
-              onChange={(e) => setSelectedMetric(e.target.value)}
+              onChange={setSelectedMetric}
+              extraMetrics={availableMetrics}
+              frontGroups={pairOptCommon}
               disabled={showLoading}
-            >
-              <optgroup label="Default">
-                {availableMetrics.filter((m) => /\(Default\)$/.test(m)).map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
-              </optgroup>
-              <optgroup label="Metrics">
-                {availableMetrics.filter((m) => !/\(Default\)$/.test(m)).map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
-              </optgroup>
-            </select>
+              testId="pair-opt-metric"
+              triggerClassName="h-7 text-xs font-mono min-w-[140px]"
+            />
           </div>
 
           {/* Mode */}
