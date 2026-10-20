@@ -76,6 +76,12 @@ export function recordScanRequests(paths: string[], lastIdx: () => number | null
   const set = new Set(paths);
   return (req: any, _res: any, next: () => void) => {
     if (set.has(req.path) && !req.headers[PREWARM_HEADER] && (req.method === "GET" || req.method === "POST")) {
+      // A tab still showing the previous data mode keeps sending its requests
+      // for ~1.5 s after a switch; a dateIdx past this mode's axis is one of
+      // those and would only replay as a 400.
+      const last = lastIdx();
+      const idx = req.method === "POST" ? req.body?.dateIdx : undefined;
+      if (typeof idx === "number" && last != null && idx > last) return next();
       const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
       const e: Entry = {
         method: req.method,

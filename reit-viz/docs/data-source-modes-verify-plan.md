@@ -263,9 +263,32 @@ With it, locally:
   rerun of /walls,/alerts,/scatter settled in 0.8 s (see F8). A second full crawl on the
   warm server: 72 routes, all settled, 0 errors, 0 failed requests. server-diag confirms the
   newest deploy backup tar (2026-10-19 23:08 UTC) contains `data/modes/` (103 entries).
-- **Not run (need the user):** Phase C (real FactSet data), D2 (prod switch round trip),
-  D3 (first FactSet upload). The backup-tar check (`data/modes/` present) needs a read-only
-  `tar -tzf` on the server; not yet added to server-diag.yml.
+- **2026-10-20 Phase D3 + C on prod (the user uploaded `D_D_REITS.xlsm`, 76 names, via
+  Merge → apply into FactSet; 28 GB total source size reported by sources.json).** The server
+  switched itself to FactSet; the Bloomberg record still shows 77 names, last written
+  2026-10-06. Server log: merge-apply 1.0 s, mode switch, prewarm "warmed 12/20 scans in 91 s"
+  (8 replays were 400: Bloomberg-mode dateIdx recorded from the old tab during the 1.5 s before
+  it reloaded → F9, fixed), price extension clean (the workbook already runs to 2026-10-19),
+  yield corr rebuilt for FactSet (77 names incl. VNQ, 37 s), market caps warmed 76/76.
+  - Classification (C2): no classSource → six FactSet levels; economy/sector/subsector/
+    industryGroup/industry have 2 distinct values each (REITs + a Utilities row), subindustry
+    16. Universe table shows the six columns; Charts sidebar groups by Economy; Global
+    Universe fetched `global-universe.factset.json` (9,414 rows, six RBICS columns).
+  - Metric names (C3): 158 metrics; P/FFO comes as `P/FFO LTM`, `P/FFO FY2`, `P/FFO (FY0)`,
+    `P/FFO (FY1)` — the canonical FY0/FY1 names, so views/presets resolve in both modes.
+  - Universe overlap: 75 of 76 names are also in Bloomberg; FactSet has EQR, Bloomberg has
+    VMRK + JAN.
+  - Feeds (C4): earnings calendar 74 prints for FactSet names, Series Health "· FactSet
+    data", source-health mode factset, Yahoo tail fetches running.
+  - Full read-only crawl in FactSet mode: 72 routes, 0 page/console errors. Flags: `/` Charts
+    unsettled at 75 s (cold); /weekly-ranks and /pair-rank tried to POST the new per-mode
+    `weekly-ranks:lists@factset` (first visit creates the FactSet copy; the crawler blocks
+    writes); /mtf-setups 404 on VMRK (F10).
+  - First-visit notes for the user: FactSet exclusions start empty (AVB/NSA show as stale
+    until excluded there too); Series Health counts everything as "new since last upload"
+    on a mode's first audit; the Weekly Ranks "My Book" list starts empty in FactSet mode.
+- **Not run:** D2 (planned switch round trip) — superseded by D3; the switch happened as part
+  of the upload and the Bloomberg record is intact.
 
 ## How to run the suites
 ```
@@ -288,4 +311,6 @@ openpyxl + python-calamine, Chrome, and puppeteer-core in the global npm prefix.
 | F5 | A5 storage | Still shared and untagged by decision: universal saved screens, correlation pair templates/matrix lists, disloc presets, walls/wall templates, scatter presets, pairs-corr presets, indicator sets, mtf... (settings/specs). `reit-viz-default-eps-config` legacy key is read once for migration. | info | decided: leave |
 | F6 | dataModeBoot comment | Comment said per-tab page state "survives the switch reload"; it is per mode (each mode keeps its own). | info | fixed (comment) |
 | F8 | D1 crawl | One cold post-deploy crawl caught /scatter at 75 s still mid-load with "REIT Workbook (0)" and FactSet-style empty-pool filter labels (scratchpad `crawl-d1/shots/scatter.png`). Not reproduced: fresh-profile load 4.8 s / 73 names / BICS labels; crawl rerun settled 0.8 s; a local empty-Bloomberg mode shows BICS labels on Universe and Scatter. | low | closed: warm-server full crawl clean (72/72 settled, 0 errors); cold-load artefact |
+| F9 | D3 prewarm | After a switch, scan requests from the tab still showing the old mode (≈1.5 s before it reloads) were recorded into the new mode's prewarm list with the old axis's dateIdx; the replay answered 400 for 8 of 20 entries. | low | fixed: recorder skips a dateIdx past the current axis |
+| F10 | C crawl | MTF Setups defaults to VMRK, which exists only in the Bloomberg universe → 404s in FactSet mode. | low | fixed: falls back to the first universe name |
 | F7 | B parser | In FactSet mode a workbook that also contains Bloomberg BQL sheets parses the `_mktdata` sheets and silently ignores the BQL ones (no mixing; no warning either). | low | decided: leave, documented |

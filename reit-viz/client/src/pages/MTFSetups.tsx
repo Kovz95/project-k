@@ -162,6 +162,15 @@ export default function MTFSetups() {
   }, []);
 
   const [ticker, setTicker] = useState("VMRK");
+  // The default name may not exist in the loaded dataset (VMRK is Bloomberg-only;
+  // FactSet mode still has EQR/AVB): fall back to the first universe name.
+  useEffect(() => {
+    if (!workbookTickers.length) return;
+    if (!workbookTickers.some((t: any) => String(t?.ticker ?? t).toUpperCase() === ticker.toUpperCase())) {
+      setTicker(String(workbookTickers[0]?.ticker ?? workbookTickers[0]));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workbookTickers]);
 
   // ── Scan scope ─────────────────────────────────────────────────────────────
   const [scope, setScope] = useState<ScanScope>("single");
