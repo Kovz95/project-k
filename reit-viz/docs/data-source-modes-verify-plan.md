@@ -290,6 +290,17 @@ With it, locally:
 - **Not run:** D2 (planned switch round trip) — superseded by D3; the switch happened as part
   of the upload and the Bloomberg record is intact.
 
+- **2026-10-20 decisions taken with the user (after the first FactSet upload):**
+  - Nightly price extension + yield-corr rebuild run for BOTH modes (active last), so an
+    inactive mode no longer goes stale. `POST /api/price-extension/run {mode}` for a manual run.
+  - Open tabs follow a switch made elsewhere: re-check on focus/visibility and every 5 min,
+    reload into the server's mode unless mid-upload (closes E1).
+  - Walls are tagged like workspaces (they hold names); templates that hold only settings
+    stay shared and untagged.
+  - FactSet exclusions set on prod: AVB, NSA, FRMI. Weekly Ranks "My Book" left empty in
+    FactSet (user's choice).
+  - Auto-exclusion of delisted names: see F11.
+
 ## How to run the suites
 ```
 cd reit-viz
@@ -313,4 +324,5 @@ openpyxl + python-calamine, Chrome, and puppeteer-core in the global npm prefix.
 | F8 | D1 crawl | One cold post-deploy crawl caught /scatter at 75 s still mid-load with "REIT Workbook (0)" and FactSet-style empty-pool filter labels (scratchpad `crawl-d1/shots/scatter.png`). Not reproduced: fresh-profile load 4.8 s / 73 names / BICS labels; crawl rerun settled 0.8 s; a local empty-Bloomberg mode shows BICS labels on Universe and Scatter. | low | closed: warm-server full crawl clean (72/72 settled, 0 errors); cold-load artefact |
 | F9 | D3 prewarm | After a switch, scan requests from the tab still showing the old mode (≈1.5 s before it reloads) were recorded into the new mode's prewarm list with the old axis's dateIdx; the replay answered 400 for 8 of 20 entries. | low | fixed: recorder skips a dateIdx past the current axis |
 | F10 | C crawl | MTF Setups defaults to VMRK, which exists only in the Bloomberg universe → 404s in FactSet mode. | low | fixed: falls back to the first universe name |
+| F11 | auto-exclusion | Nothing excluded stale/delisted names automatically. Now: the nightly price extension (per mode) hides a name when Yahoo says "No data found, symbol may be delisted" AND its workbook closes stopped ≥ 20 trading days ago; reason recorded in `price-extension.json.autoExcluded`, shown in Series Health as "hidden automatically". Less certain cases (closes stopped but Yahoo answers, failed sheet refresh, bad price ratio) keep a Series Health flag with an Exclude button. Yahoo's "No price data returned" (unknown symbol / empty answer) is deliberately not enough. | — | built |
 | F7 | B parser | In FactSet mode a workbook that also contains Bloomberg BQL sheets parses the `_mktdata` sheets and silently ignores the BQL ones (no mixing; no warning either). | low | decided: leave, documented |
