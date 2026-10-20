@@ -263,13 +263,17 @@ export default function MTFSetups() {
     setScan(null);
     if (scope !== "single" && scope !== "pair") { setBundleLoading(false); return; }
     if (scope === "pair" && (!pairA || !pairB || pairA === pairB)) { setBundleLoading(false); return; }
+    // Single-name scope waits for the universe list so the default name has been
+    // checked against it (see the fallback effect above): no fetch for a name
+    // this data mode doesn't have.
+    if (scope === "single" && !workbookTickers.length) { setBundleLoading(false); return; }
     setBundleLoading(true);
     (scope === "pair" ? buildPairMtfBundle(pairA, pairB) : buildMtfBundle(ticker))
       .then((b) => { if (active) setBundle(b); })
       .catch((e) => { if (active) setBundleErr(String(e?.message ?? e)); })
       .finally(() => { if (active) setBundleLoading(false); });
     return () => { active = false; };
-  }, [ticker, scope, pairA, pairB]);
+  }, [ticker, scope, pairA, pairB, workbookTickers.length > 0]);
 
   const effectiveBase: "H" | "D" | "M" = settings.baseTf === "H" && bundle && !bundle.hourly ? "D" : settings.baseTf;
 
