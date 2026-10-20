@@ -100,14 +100,14 @@ import { downsampleSeries } from "@/lib/chartFrequency";
 import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
 import { getPatternSettings } from "@/lib/patternSettings";
 import type { DataTransform } from "@/lib/transforms";
-import { applySubChartTransform, SubTransformToggle, withSubTransform, type SubTransformSetting, indicatorPeriods, getMaLines, setSeriesAxisLabels, attachHoverAxisLabels, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, MA_KEYS, chartBarsPerIndicatorBar } from "@/components/ChartPane";
+import { applySubChartTransform, SubTransformToggle, withSubTransform, type SubTransformSetting, indicatorPeriods, getMaLines, setSeriesAxisLabels, attachHoverChrome, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, MA_KEYS, chartBarsPerIndicatorBar } from "@/components/ChartPane";
 import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindowPrimitive";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { FIB_RETRACEMENTS, FIB_EXTENSIONS, computeFibSwing } from "@/lib/fibAnalysis";
 import type { IndicatorOverlay } from "@/components/ChartPane";
-import { useChartChrome, cycleLabelsMode, labelsModeLabel, labelsModeTitle } from "@/lib/gridPref";
+import { useChartChrome, cycleLabelsMode, labelsModeLabel, labelsModeTitle, priceLinesModeLabel, priceLinesModeTitle, chromeModeName } from "@/lib/gridPref";
 import { ALL_REGISTRY_INDICATORS, getIndicatorDef, resolveParams, resolveParamList, resampleIndicatorBars, type RegistryIndicatorState } from "@/lib/indicatorRegistry";
 import ExportMenu from "@/components/ExportMenu";
 import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
@@ -1520,10 +1520,9 @@ function PairsSubIndicatorChart({
     // instance stays hidden; re-enabling rebuilds the chart (instances is in
     // the effect deps). Charts-tab parity (see ChartPane applyInstChrome).
     const applyInstChrome = (sr: ISeriesApi<any>, inst: IndicatorInstance) => {
-      if (inst.labelsOff) labelsOffSeries.add(sr);
-      if (inst.labelsOff || inst.priceLineOff) {
-        setSeriesAxisLabels(sr, chrome.axisLabels === true && !inst.labelsOff, inst.priceLineOff ? false : undefined);
-      }
+      if (inst.labelsOff) { labelsOffSeries.add(sr); setSeriesAxisLabels(sr, false); }
+      // written straight onto the series so the hover-mode "restore" lands back on off
+      if (inst.priceLineOff) { try { sr.applyOptions({ priceLineVisible: false }); } catch {} }
     };
 
     // Invisible spacer spanning the parent's FULL axis: indicator series are
@@ -2067,12 +2066,12 @@ function PairsSubIndicatorChart({
     // Global Labels/Px-line preference — only the OFF state is applied; the
     // chart is recreated with originals when toggled back on (chrome in deps).
     // "hover" starts off and comes on while the pointer is over this chart.
-    if (chrome.axisLabels !== true || !chrome.priceLines) {
+    if (chrome.axisLabels !== true || chrome.priceLines !== true) {
       for (const s of createdSeries) {
-        setSeriesAxisLabels(s, chrome.axisLabels === true, chrome.priceLines ? undefined : false);
+        setSeriesAxisLabels(s, chrome.axisLabels === true, chrome.priceLines === true ? undefined : false);
       }
     }
-    const detachHoverLabels = chrome.axisLabels === "hover" ? attachHoverAxisLabels(el, () => createdSeries, (s) => labelsOffSeries.has(s)) : () => {};
+    const detachHoverLabels = attachHoverChrome(el, () => createdSeries, { labels: chrome.axisLabels === "hover", priceLines: chrome.priceLines === "hover", skipLabels: (s) => labelsOffSeries.has(s) });
 
     return () => {
       detachHoverLabels();
@@ -2678,10 +2677,9 @@ export function MiniChart({
       // indicators — creation-time application (the global chrome pass below
       // is off-only, so this survives it; Charts parity).
       const applyOvlChrome = (sr: ISeriesApi<any>, inst2: IndicatorInstance) => {
-        if (inst2.labelsOff) labelsOffSeries.add(sr);
-        if (inst2.labelsOff || inst2.priceLineOff) {
-          setSeriesAxisLabels(sr, chrome.axisLabels === true && !inst2.labelsOff, inst2.priceLineOff ? false : undefined);
-        }
+        if (inst2.labelsOff) { labelsOffSeries.add(sr); setSeriesAxisLabels(sr, false); }
+        // written straight onto the series so the hover-mode "restore" lands back on off
+        if (inst2.priceLineOff) { try { sr.applyOptions({ priceLineVisible: false }); } catch {} }
       };
       getInstances(activeIndicators, "bollinger").forEach((inst, bi) => {
         const bbP = typeof inst.params.period === "number" ? inst.params.period : 20;
@@ -3081,12 +3079,12 @@ export function MiniChart({
     // Global Labels/Px-line preference — OFF state only; toggling back on
     // recreates the chart with original options (chrome in deps).
     // "hover" starts off and comes on while the pointer is over this chart.
-    if (chrome.axisLabels !== true || !chrome.priceLines) {
+    if (chrome.axisLabels !== true || chrome.priceLines !== true) {
       for (const s of createdSeries) {
-        setSeriesAxisLabels(s, chrome.axisLabels === true, chrome.priceLines ? undefined : false);
+        setSeriesAxisLabels(s, chrome.axisLabels === true, chrome.priceLines === true ? undefined : false);
       }
     }
-    const detachHoverLabels = chrome.axisLabels === "hover" ? attachHoverAxisLabels(el, () => createdSeries, (s) => labelsOffSeries.has(s)) : () => {};
+    const detachHoverLabels = attachHoverChrome(el, () => createdSeries, { labels: chrome.axisLabels === "hover", priceLines: chrome.priceLines === "hover", skipLabels: (s) => labelsOffSeries.has(s) });
 
     const ro = new ResizeObserver(() => {
       // clientWidth is 0 while a sub-pane is expanded (main plot display:none) —
@@ -4283,12 +4281,13 @@ export default function Pairs() {
         </Button>
         <Button
           variant="ghost" size="sm"
-          className={`h-7 gap-1 text-xs ${!pageChrome.priceLines ? "text-muted-foreground/50" : ""}`}
-          onClick={() => setPageChrome({ priceLines: !pageChrome.priceLines })}
-          title={pageChrome.priceLines ? "Hide the dashed current-value lines" : "Show the dashed current-value lines"}
+          className={`h-7 gap-1 text-xs ${pageChrome.priceLines === false ? "text-muted-foreground/50" : pageChrome.priceLines === "hover" ? "text-primary" : ""}`}
+          onClick={() => setPageChrome({ priceLines: cycleLabelsMode(pageChrome.priceLines) })}
+          title={priceLinesModeTitle(pageChrome.priceLines)}
           data-testid="pairs-toggle-price-lines"
+          data-mode={chromeModeName(pageChrome.priceLines)}
         >
-          Px line
+          {priceLinesModeLabel(pageChrome.priceLines)}
         </Button>
 
         <Button variant="outline" size="sm" className="h-7 gap-1 text-xs"

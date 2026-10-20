@@ -79,8 +79,9 @@ export interface ChartConfig {
    *  is over that pane. */
   axisLabels?: import("@/lib/gridPref").LabelsMode;
   /** Show the dashed full-width line at each series' current value. Default
-   *  true; separate from axisLabels so the line can extend (or not) on its own. */
-  priceLines?: boolean;
+   *  true; separate from axisLabels so the line can extend (or not) on its own.
+   *  "hover" = only while the pointer is over that pane. */
+  priceLines?: import("@/lib/gridPref").ChromeMode;
 }
 
 export interface PaneInfo {

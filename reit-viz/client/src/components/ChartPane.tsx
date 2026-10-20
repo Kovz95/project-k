@@ -167,21 +167,37 @@ function shadeHex(color: string, idx: number): string {
 // lastValueVisible, so hiding labels must also blank the title. The original
 // is stashed on the series object; every readout builder goes through
 // readSeriesTitle so hover values keep their names while labels are hidden.
-/** priceLinesOn: true/false forces the dashed current-value line on/off;
+/** labelsOn: true/false shows/hides the axis badge + title chip; undefined
+ *  leaves labels untouched (price-line-only passes).
+ *  priceLinesOn: true/false forces the dashed current-value line on/off;
  *  undefined leaves the series' own setting untouched (sub-charts use that so
- *  re-showing never forces lines onto series designed without one). */
-export function setSeriesAxisLabels(s: any, labelsOn: boolean, priceLinesOn?: boolean): void {
+ *  re-showing never forces lines onto series designed without one);
+ *  "restore" puts back whatever the series had before an earlier `false`
+ *  (stashed on the series object) — the "hover" price-lines mode uses it so
+ *  reference lines designed without a price line never gain one. */
+export function setSeriesAxisLabels(s: any, labelsOn: boolean | undefined, priceLinesOn?: boolean | "restore"): void {
   try {
     const o = s.options();
-    if (!labelsOn) {
+    if (labelsOn === false) {
       if (o.title) s.__labelsOffTitle = o.title;
       s.applyOptions({ title: "", lastValueVisible: false });
-    } else {
+    } else if (labelsOn === true) {
       const saved = s.__labelsOffTitle;
       s.applyOptions({ lastValueVisible: true, ...(saved ? { title: saved } : {}) });
       delete s.__labelsOffTitle;
     }
-    if (priceLinesOn !== undefined) s.applyOptions({ priceLineVisible: priceLinesOn });
+    if (priceLinesOn === false) {
+      if (s.__pxLineOrig === undefined) s.__pxLineOrig = o.priceLineVisible !== false;
+      s.applyOptions({ priceLineVisible: false });
+    } else if (priceLinesOn === true) {
+      delete s.__pxLineOrig;
+      s.applyOptions({ priceLineVisible: true });
+    } else if (priceLinesOn === "restore") {
+      if (s.__pxLineOrig !== undefined) {
+        s.applyOptions({ priceLineVisible: s.__pxLineOrig });
+        delete s.__pxLineOrig;
+      }
+    }
   } catch {}
 }
 export function readSeriesTitle(s: any): string {
@@ -192,18 +208,35 @@ export function readSeriesTitle(s: any): string {
   }
 }
 
-/** Labels mode "hover" for charts built outside ChartPane (Pairs, Attribution):
- *  the right-axis labels of `series()` come on while the pointer is over
- *  `el` and go off when it leaves. `skip` keeps per-instance "labels off"
- *  series hidden. Returns the detach function (call it in the effect cleanup). */
-export function attachHoverAxisLabels(el: HTMLElement | null, series: () => Iterable<any>, skip?: (s: any) => boolean): () => void {
-  if (!el) return () => {};
-  const apply = (on: boolean) => { for (const s of series()) if (!skip?.(s)) setSeriesAxisLabels(s, on); };
+/** Chrome mode "hover" for charts built outside ChartPane (Pairs, Attribution):
+ *  the right-axis labels (`labels`) and/or dashed current-value lines
+ *  (`priceLines`) of `series()` come on while the pointer is over `el` and go
+ *  off when it leaves. `skipLabels` keeps per-instance "labels off" series
+ *  hidden (per-instance price-line offs are set straight on the series at
+ *  creation, so the "restore" pass puts them back to off by itself). Returns
+ *  the detach function (call it in the effect cleanup). */
+export function attachHoverChrome(
+  el: HTMLElement | null,
+  series: () => Iterable<any>,
+  opts: { labels: boolean; priceLines: boolean; skipLabels?: (s: any) => boolean },
+): () => void {
+  if (!el || (!opts.labels && !opts.priceLines)) return () => {};
+  const apply = (on: boolean) => {
+    for (const s of series()) {
+      const labels = opts.labels && !opts.skipLabels?.(s) ? on : undefined;
+      const px = opts.priceLines ? (on ? "restore" : false) : undefined;
+      setSeriesAxisLabels(s, labels, px);
+    }
+  };
   const enter = () => apply(true);
   const leave = () => apply(false);
   el.addEventListener("pointerenter", enter);
   el.addEventListener("pointerleave", leave);
   return () => { el.removeEventListener("pointerenter", enter); el.removeEventListener("pointerleave", leave); };
+}
+/** Labels-only form of attachHoverChrome (Attribution has no price lines). */
+export function attachHoverAxisLabels(el: HTMLElement | null, series: () => Iterable<any>, skip?: (s: any) => boolean): () => void {
+  return attachHoverChrome(el, series, { labels: true, priceLines: false, skipLabels: skip });
 }
 
 // ── Step-series hover carry-forward ──
@@ -909,6 +942,13 @@ function SubIndicatorChart({
   const chartRef = useRef<IChartApi | null>(null);
   const syncingRef = useRef(false);
   const { colors: IC } = useIndicatorColors();
+  // Toolbar Labels / Px-line state, read through refs by the creation effect
+  // so flipping them (incl. every hover enter/leave in "hover" mode) applies
+  // to the live series below instead of rebuilding the chart.
+  const chromeFlagsRef = useRef({ labels: axisLabelsVisible, px: priceLinesVisible });
+  chromeFlagsRef.current = { labels: axisLabelsVisible, px: priceLinesVisible };
+  const subSeriesRef = useRef<any[]>([]);
+  const subLabelsOffRef = useRef<Set<any>>(new Set());
   // Header Raw / Z / % / SymLog toggle (same control as the main panes).
   const [localTransform, setLocalTransform] = useState<SubTransformSetting>({ t: "raw", w: 0 });
   const txSetting = onTransformSetting ? (transformSetting ?? { t: "raw" as DataTransform, w: 0 }) : localTransform;
@@ -964,14 +1004,18 @@ function SubIndicatorChart({
     let firstSubSeries: any = null;
     // Collect all named series in this sub-chart for value extraction
     const subSeriesList: any[] = [];
+    subSeriesRef.current = subSeriesList;
+    const { labels: axisLabelsVisible, px: priceLinesVisible } = chromeFlagsRef.current;
     // Per-instance labels/px-line overrides, applied AT CREATION: the global
     // pass at the end of this effect only ever turns chrome OFF, so a hidden
-    // instance stays hidden while the rest of the pane keeps its labels;
-    // re-enabling rebuilds this chart (instances is in the effect deps).
+    // instance stays hidden while the rest of the pane keeps its labels. The
+    // toggle effect below skips labels-off series; a px-line off is written
+    // straight onto the series so the global "restore" lands back on off.
+    const labelsOffSet = new Set<any>();
+    subLabelsOffRef.current = labelsOffSet;
     const applyInstChrome = (s: any, inst: IndicatorInstance) => {
-      if (inst.labelsOff || inst.priceLineOff) {
-        setSeriesAxisLabels(s, axisLabelsVisible && !inst.labelsOff, inst.priceLineOff ? false : undefined);
-      }
+      if (inst.labelsOff) { labelsOffSet.add(s); setSeriesAxisLabels(s, false); }
+      if (inst.priceLineOff) { try { s.applyOptions({ priceLineVisible: false }); } catch {} }
     };
 
     // Invisible spacer spanning the full global date axis — identical to the one
@@ -1573,8 +1617,8 @@ function SubIndicatorChart({
 
     // Toolbar "Labels"/"Px line" toggles — strip the axis badges/title chips
     // and current-value lines from every sub-chart series too. Only the OFF
-    // state is applied here; toggling back on recreates this chart with the
-    // original options (both flags are in this effect's deps).
+    // state is applied here; toggling back on (or hovering in "hover" mode)
+    // is the toggle effect below, which restores the original options.
     if (!axisLabelsVisible || !priceLinesVisible) {
       for (const s of subSeriesList) {
         setSeriesAxisLabels(s, axisLabelsVisible, priceLinesVisible ? undefined : false);
@@ -1790,7 +1834,18 @@ function SubIndicatorChart({
       chartRef.current = null;
       try { chart.remove(); } catch {}
     };
-  }, [closeData, ohlcBars, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, axisLabelsVisible, priceLinesVisible, parentChart, IC, gridColor, frequency, overlayDef, sourceData, onPrimaryData, subTransform, subTransformWindow]);
+  }, [closeData, ohlcBars, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, frequency, overlayDef, sourceData, onPrimaryData, subTransform, subTransformWindow]);
+
+  // Toolbar "Labels"/"Px line" state applied to the LIVE series (no rebuild):
+  // runs after the creation effect (definition order) so a fresh chart gets
+  // it too. "restore" puts price lines back exactly as the series had them —
+  // reference lines designed without one never gain one. Per-instance
+  // labels-off series stay hidden.
+  useEffect(() => {
+    for (const s of subSeriesRef.current) {
+      setSeriesAxisLabels(s, axisLabelsVisible && !subLabelsOffRef.current.has(s), priceLinesVisible ? "restore" : false);
+    }
+  }, [axisLabelsVisible, priceLinesVisible, closeData, activeIndicators, instances, overlayDef, sourceData, subTransform, subTransformWindow]);
 
   // Resize — mount-once; reads the live chart via ref so recreations are
   // covered without re-running (the creation effect sizes new charts itself).
@@ -4888,7 +4943,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     // flag as a real boolean forces it onto ALL lines (indicators included).
     {
       const labelsOn = labelsOnFor((chartConfig as { axisLabels?: LabelsMode }).axisLabels, paneHoveredRef.current);
-      const pxLinesOn = (chartConfig as { priceLines?: boolean }).priceLines !== false;
+      const pxLinesOn = labelsOnFor((chartConfig as { priceLines?: LabelsMode }).priceLines, paneHoveredRef.current);
       for (const [key, s] of seriesMapRef.current) {
         if (key.endsWith(":markers")) continue;
         setSeriesAxisLabels(s, labelsOn, pxLinesOn);
@@ -4911,10 +4966,10 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // above (definition order) so freshly recreated series get the state too.
   // Marker-carrier series (":markers" keys) are permanently badge-less — skip
   // them so re-showing doesn't surface badges that never existed.
-  // "hover" mode: labels only while the pointer is over THIS pane (sub-charts
-  // sit inside the same root, so they follow).
+  // "hover" mode: labels / price lines only while the pointer is over THIS
+  // pane (sub-charts sit inside the same root, so they follow).
   const axisLabelsOn = labelsOnFor((chartConfig as { axisLabels?: LabelsMode }).axisLabels, paneHovered);
-  const priceLinesOn = (chartConfig as { priceLines?: boolean }).priceLines !== false;
+  const priceLinesOn = labelsOnFor((chartConfig as { priceLines?: LabelsMode }).priceLines, paneHovered);
   useEffect(() => {
     if (!chartReady) return;
     for (const [key, s] of seriesMapRef.current) {

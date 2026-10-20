@@ -33,7 +33,7 @@ import AttributionPickerPanel from "./AttributionPickerPanel";
 import QuickAnalyzePanel from "./QuickAnalyzePanel";
 import { ResizableSidebar } from "@/components/ResizableSidebar";
 import SignalEngineAnalyzer from "./SignalEngineAnalyzer";
-import { cycleLabelsMode, labelsModeLabel, labelsModeTitle } from "@/lib/gridPref";
+import { cycleLabelsMode, labelsModeLabel, labelsModeTitle, priceLinesModeLabel, priceLinesModeTitle, chromeModeName } from "@/lib/gridPref";
 import { SeededOverlaysManager } from "./SeededOverlaysManager";
 import { ChartsSimilarSetupsPanel } from "./ChartsSimilarSetupsPanel";
 import ChartsPdSubplots, { type PdSubplotsState } from "./ChartsPdSubplots";
@@ -3132,15 +3132,15 @@ export default function ChartArea({
         <Button
           variant="ghost"
           size="sm"
-          className={`h-7 px-2 text-[10px] font-mono font-semibold ${chartConfig.priceLines === false ? "text-muted-foreground/50" : ""}`}
-          onClick={() => onChartConfigChange?.({ ...chartConfig, priceLines: chartConfig.priceLines === false ? undefined : false })}
-          title={chartConfig.priceLines === false
-            ? "Show the dashed current-value line that extends across the chart"
-            : "Hide the dashed current-value line (the one extending all the way left)"}
+          className={`h-7 px-2 text-[10px] font-mono font-semibold ${chartConfig.priceLines === false ? "text-muted-foreground/50" : chartConfig.priceLines === "hover" ? "text-primary" : ""}`}
+          // on → hover (lines only while the pointer is over a pane) → off → on
+          onClick={() => { const next = cycleLabelsMode(chartConfig.priceLines); onChartConfigChange?.({ ...chartConfig, priceLines: next === true ? undefined : next }); }}
+          title={priceLinesModeTitle(chartConfig.priceLines)}
           data-testid="toggle-price-lines"
+          data-mode={chromeModeName(chartConfig.priceLines)}
         >
-          <Minus className="w-3 h-3 mr-1" />
-          Px line
+          {chartConfig.priceLines === "hover" ? <MousePointer2 className="w-3 h-3 mr-1" /> : <Minus className="w-3 h-3 mr-1" />}
+          {priceLinesModeLabel(chartConfig.priceLines)}
         </Button>
 
         {/* Auto-size: reset all pane sizes (fit content) to defaults */}

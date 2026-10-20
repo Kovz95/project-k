@@ -24,7 +24,7 @@ import { deleteIndicatorBadge, getInstances, setInstances } from "@/lib/indicato
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import type { PaneInfo, PlottedSeries } from "@/pages/Dashboard";
 import { FilterDropdown, emptyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters } from "@/components/ClassificationFilters";
-import { useGridProminence, useChartChrome, cycleLabelsMode, labelsModeLabel, labelsModeTitle } from "@/lib/gridPref";
+import { useGridProminence, useChartChrome, cycleLabelsMode, labelsModeLabel, labelsModeTitle, priceLinesModeLabel, priceLinesModeTitle, chromeModeName } from "@/lib/gridPref";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { useUniverse } from "@/lib/universeContext";
 import { useUniverseSignature } from "@/lib/universeSignature";
@@ -5486,14 +5486,13 @@ function PairwiseView({
             <Button
               variant="ghost"
               size="sm"
-              className={`h-6 px-2 text-[10px] gap-1 ${!chartChrome.priceLines ? "text-muted-foreground/50" : ""}`}
-              onClick={() => setChartChrome({ priceLines: !chartChrome.priceLines })}
-              title={chartChrome.priceLines
-                ? "Hide the dashed current-value line extending across the chart"
-                : "Show the dashed current-value line"}
+              className={`h-6 px-2 text-[10px] gap-1 ${chartChrome.priceLines === false ? "text-muted-foreground/50" : chartChrome.priceLines === "hover" ? "text-primary" : ""}`}
+              onClick={() => setChartChrome({ priceLines: cycleLabelsMode(chartChrome.priceLines) })}
+              title={priceLinesModeTitle(chartChrome.priceLines)}
               data-testid="corr-toggle-price-lines"
+              data-mode={chromeModeName(chartChrome.priceLines)}
             >
-              Px line
+              {priceLinesModeLabel(chartChrome.priceLines)}
             </Button>
           </>
         )}

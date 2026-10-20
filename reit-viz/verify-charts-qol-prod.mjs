@@ -129,8 +129,14 @@ check(!!sma200() && !!sma50(), 'SMA 200 + 50 plotted on the active pane');
 // The restored chart config may have the GLOBAL Labels/Px-line toggles off
 // (they're the master switches) — normalize both to ON before testing the
 // per-line overrides.
-if (sma50() && sma50().shownTitle === '') { await click('toggle-axis-labels'); await settle(1200); }
-if (sma50() && sma50().priceLineVisible === false) { await click('toggle-price-lines'); await settle(1200); }
+// Both toggles cycle on → hover → off; click until the button reads "on".
+for (const t of ['toggle-axis-labels', 'toggle-price-lines']) {
+  for (let i = 0; i < 3; i++) {
+    const mode = await page.$eval(`[data-testid="${t}"]`, (e) => e.getAttribute('data-mode')).catch(() => 'on');
+    if (mode === 'on') break;
+    await click(t); await settle(1200);
+  }
+}
 fs = await firstChartSeries();
 check(sma50()?.shownTitle !== '' && sma50()?.priceLineVisible === true, 'globals normalized ON');
 await click('ma-labels-sma-0');
