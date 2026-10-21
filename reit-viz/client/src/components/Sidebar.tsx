@@ -36,7 +36,8 @@ import {
   type PairsCorrPreset,
 } from "@/lib/leadLag";
 import LeadLagChart from "./LeadLagChart";
-import { groupMetricsRecord, DERIVED_METRICS } from "@/lib/metricCategories";
+import { groupMetricsRecord } from "@/lib/metricCategories";
+import { metricUniverseFrom } from "@/lib/metricUniverse";
 import { useMetricFamilyScope, countFamilies, scopeGroups, visibleFamilyTabs, familyLabel } from "@/lib/useMetricFamilyScope";
 import MetricFamilyTabs from "@/components/MetricFamilyTabs";
 import MetricPicker from "@/components/MetricPicker";
@@ -500,15 +501,10 @@ export default function Sidebar({
     }
   };
 
-  // Union of every metric the loaded universe exposes, plus the client-derived
-  // ones (Volume, SI Δ, HV…). This is the single source for all metric pickers.
-  const availableMetrics = useMemo(() => {
-    const s = new Set<string>(DERIVED_METRICS);
-    for (const t of tickers) {
-      for (const m of t.metrics || []) s.add(m);
-    }
-    return [...s];
-  }, [tickers]);
+  // The app-wide metric universe (lib/metricUniverse): every metric the loaded
+  // universe exposes + the client-derived ones (Volume, SI Δ, HV…) + the
+  // curated base — the same list every metric picker offers.
+  const availableMetrics = useMemo(() => metricUniverseFrom(tickers), [tickers]);
 
   // Grouped by category for the categorized picker. Re-grouped when the
   // metric catalog or the "Show transforms" setting changes.

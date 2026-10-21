@@ -121,22 +121,9 @@ function TemplatesBar({ templates, wallCount }: { templates: WallTemplate[]; wal
   );
 }
 
-// Shared searchable picker over the app-wide metric universe. A value no
-// loaded name backs stays selectable (listed under "Current").
-function MetricSelect({ value, onChange, testId, allowEmpty }: {
-  value: string; onChange: (m: string) => void; testId?: string; allowEmpty?: string;
-}) {
-  return (
-    <MetricPicker
-      value={value}
-      onChange={onChange}
-      allowEmpty={allowEmpty}
-      placeholder={allowEmpty}
-      testId={testId ?? "wall-metric"}
-      triggerClassName="h-7 text-xs max-w-[13rem]"
-    />
-  );
-}
+// Wall metric pickers: the shared searchable picker over the app-wide metric
+// universe. A value no loaded name backs stays selectable (listed under "Current").
+const WALL_METRIC_TRIGGER = "h-7 text-xs max-w-[13rem]";
 
 // Wall-default indicators: summary + apply a saved Indicator Set (the same
 // sets every Indicators panel in the app saves) + clear. Per-tile edits live on
@@ -197,7 +184,7 @@ function TileOverridesRow({ wall, tickers }: { wall: Wall; tickers: string[] }) 
         <option value="">ticker…</option>
         {tickers.map((t) => <option key={t} value={t}>{t}</option>)}
       </select>
-      <MetricSelect value={addMetric} onChange={setAddMetric} allowEmpty="metric…" testId={`wall-override-metric-${wall.id}`} />
+      <MetricPicker value={addMetric} onChange={setAddMetric} allowEmpty="metric…" placeholder="metric…" testId={`wall-override-metric-${wall.id}`} triggerClassName={WALL_METRIC_TRIGGER} />
       <Button size="sm" variant="ghost" className="h-6 text-[11px]" disabled={!addTk || !addMetric} onClick={add} data-testid={`wall-override-add-${wall.id}`}>Set</Button>
     </div>
   );
@@ -396,7 +383,7 @@ function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange }:
         </label>
         <label className="flex items-center gap-1 text-muted-foreground">
           tile
-          <MetricSelect value={metric} onChange={(m) => patchTemplate({ metrics: [m] })} testId={`wall-metric-${wall.id}`} />
+          <MetricPicker value={metric} onChange={(m) => patchTemplate({ metrics: [m] })} testId={`wall-metric-${wall.id}`} triggerClassName={WALL_METRIC_TRIGGER} />
         </label>
         <label className="flex items-center gap-1 text-muted-foreground">
           <input type="checkbox" checked={!!wall.template.overlayClose} onChange={(e) => patchTemplate({ overlayClose: e.target.checked })} data-testid={`wall-overlay-${wall.id}`} /> + close
@@ -437,11 +424,13 @@ function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange }:
             <option value="metric:desc">metric ↓ (high first)</option>
           </select>
           {wall.sort?.by === "metric" && (
-            <MetricSelect
+            <MetricPicker
               value={wall.sort.metric ?? ""}
               onChange={(m) => { if (confirmReflow("Changing the sort metric")) patch({ sort: { ...wall.sort!, metric: m || undefined }, slots: undefined }); }}
               allowEmpty={`= tile (${metric})`}
+              placeholder={`= tile (${metric})`}
               testId={`wall-sort-metric-${wall.id}`}
+              triggerClassName={WALL_METRIC_TRIGGER}
             />
           )}
         </label>

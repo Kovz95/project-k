@@ -1,4 +1,4 @@
-import SharedMetricPicker from "@/components/MetricPicker";
+import MetricPicker from "@/components/MetricPicker";
 import { useState, useEffect, useRef, useMemo, useCallback, type MouseEvent as ReactMouseEvent } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import {
@@ -3974,10 +3974,10 @@ export default function Pairs() {
         <div className="h-5 w-px bg-border mx-0.5" />
 
         <span className="text-xs font-semibold text-muted-foreground">Metric A</span>
-        <MetricPicker value={metricA} onChange={setMetricA} testId="pairs-metric-a" symbol={tickerA} />
+        <MetricPicker value={metricA} onChange={setMetricA} testId="pairs-metric-a" symbols={[tickerA]} triggerClassName={LEG_METRIC_TRIGGER} />
 
         <span className="text-xs font-semibold text-muted-foreground">Metric B</span>
-        <MetricPicker value={metricB} onChange={setMetricB} testId="pairs-metric-b" symbol={tickerB} />
+        <MetricPicker value={metricB} onChange={setMetricB} testId="pairs-metric-b" symbols={[tickerB]} triggerClassName={LEG_METRIC_TRIGGER} />
 
         <div className="h-5 w-px bg-border mx-1" />
 
@@ -4134,7 +4134,8 @@ export default function Pairs() {
                           setExtraOlsZPlots((prev) => prev.map((p) => (p.id === row.id ? { ...p, metricA: v } : p)))
                         }
                         testId={`pairs-extra-olsz-${u}-a`}
-                        symbol={tickerA}
+                        symbols={[tickerA]}
+                        triggerClassName={LEG_METRIC_TRIGGER}
                       />
                       <span className="text-[9px] text-muted-foreground">/</span>
                       <MetricPicker
@@ -4143,7 +4144,8 @@ export default function Pairs() {
                           setExtraOlsZPlots((prev) => prev.map((p) => (p.id === row.id ? { ...p, metricB: v } : p)))
                         }
                         testId={`pairs-extra-olsz-${u}-b`}
-                        symbol={tickerB}
+                        symbols={[tickerB]}
+                        triggerClassName={LEG_METRIC_TRIGGER}
                       />
                       <Button
                         variant="ghost"
@@ -4888,31 +4890,9 @@ function TickerPicker({
   );
 }
 
-// Metric picker — the app-wide searchable picker (components/MetricPicker:
-// All | Market | Fundamentals scope, category groups), offering only the
-// metrics the leg has current data for.
-function MetricPicker({
-  value,
-  onChange,
-  testId,
-  symbol,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  testId: string;
-  /** The leg's ticker: offer only metrics it has current data for. */
-  symbol?: string;
-}) {
-  return (
-    <SharedMetricPicker
-      value={value}
-      onChange={onChange}
-      testId={testId}
-      symbols={[symbol]}
-      triggerClassName="h-7 text-xs min-w-[180px] max-w-[280px]"
-    />
-  );
-}
+// Leg metric pickers: the app-wide searchable picker (components/MetricPicker),
+// scoped to the metrics the leg has current data for.
+const LEG_METRIC_TRIGGER = "h-7 text-xs min-w-[180px] max-w-[280px]";
 
 // Stat chip
 function StatChip({

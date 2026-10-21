@@ -15,22 +15,10 @@ import {
 } from "@/components/ui/select";
 import MetricPicker from "@/components/MetricPicker";
 
-// Shared searchable picker (All | Market | Fundamentals) over the workbook's
-// own metrics (no derived pseudo-metrics: a Default must resolve to a stored
-// row). Module-level on purpose: an inline component would remount (and close
-// its popover) every time the panel re-renders.
-function MetricSelect({ value, onChange, metrics, testId }: { value: string; onChange: (v: string) => void; metrics: string[]; testId?: string }) {
-  return (
-    <MetricPicker
-      value={value || ""}
-      onChange={onChange}
-      metrics={metrics}
-      testId={testId ?? "default-metric-select"}
-      placeholder="metric…"
-      triggerClassName="h-6 text-[11px] w-[280px]"
-    />
-  );
-}
+// Rule / fallback metric pickers: the shared searchable picker over the
+// workbook's own metrics (no derived pseudo-metrics: a Default must resolve to
+// a stored row).
+const RULE_METRIC_TRIGGER = "h-6 text-[11px] w-[280px]";
 import { ChevronDown, ChevronUp, Plus, X, Calculator } from "lucide-react";
 import { getTickers } from "@/lib/dataService";
 import {
@@ -173,15 +161,17 @@ function SlotEditor({ slot, cfg, metas, allMetrics, valuesFor, save }: {
               </SelectContent>
             </Select>
             <span className="text-[10px] text-muted-foreground">→</span>
-            <MetricSelect
-              value={r.metric}
+            <MetricPicker
+              value={r.metric || ""}
               onChange={(metric) => {
                 const rules = [...cfg.rules];
                 rules[i] = { ...rules[i], metric };
                 save(slot, { ...cfg, rules });
               }}
               metrics={allMetrics}
+              placeholder="metric…"
               testId={`default-${slot}-rule-${i}-metric`}
+              triggerClassName={RULE_METRIC_TRIGGER}
             />
             <button
               className="text-muted-foreground hover:text-red-400"
@@ -205,11 +195,13 @@ function SlotEditor({ slot, cfg, metas, allMetrics, valuesFor, save }: {
             Add rule
           </Button>
           <span className="text-[11px] text-muted-foreground ml-2">Fallback (no rule matches):</span>
-          <MetricSelect
-            value={cfg.fallback}
+          <MetricPicker
+            value={cfg.fallback || ""}
             onChange={(fallback) => save(slot, { ...cfg, fallback })}
             metrics={allMetrics}
+            placeholder="metric…"
             testId={`default-${slot}-fallback`}
+            triggerClassName={RULE_METRIC_TRIGGER}
           />
         </div>
         {summary.length > 0 && (

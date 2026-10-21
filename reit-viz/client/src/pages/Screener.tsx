@@ -98,7 +98,7 @@ import type { ScreenerPreset } from "@shared/schema";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
-import { METRIC_OPTIONS, ALL_METRICS, DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
+import { DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
@@ -277,30 +277,8 @@ function pairsExtrasRequest(rel: PairsRelCfg, ma: PairsMaCfg) {
 // ─────────────────────────────────────────────
 // Sub-component: MetricSelect
 // ─────────────────────────────────────────────
-// The app-wide searchable picker (All | Market | Fundamentals scope) over the
-// shared metric universe. `testId` defaults to the historical "select-metric"
-// (the first condition's left metric); the other slots pass their own.
-function MetricSelect({
-  value,
-  onChange,
-  width = 150,
-  testId = "select-metric",
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  width?: number;
-  testId?: string;
-}) {
-  return (
-    <MetricPicker
-      value={value}
-      onChange={onChange}
-      testId={testId}
-      triggerClassName="h-7 text-[11px] border-border bg-muted/20"
-      triggerStyle={{ width }}
-    />
-  );
-}
+// Trigger look shared by every metric picker in a condition row.
+const COND_METRIC_TRIGGER = "h-7 text-[11px] border-border bg-muted/20";
 
 // ─────────────────────────────────────────────
 // Sub-component: TickerSelect (for second ticker in corr/derived)
@@ -493,10 +471,13 @@ function ConditionRow({
       </div>
 
       {/* LEFT SIDE — Metric 1 (always shown) */}
-      <MetricSelect
+      {/* App-wide searchable picker; "select-metric" is the historical id of the left metric */}
+      <MetricPicker
         value={c.leftMetric}
         onChange={(v) => patch({ leftMetric: v })}
-        width={148}
+        testId="select-metric"
+        triggerClassName={COND_METRIC_TRIGGER}
+        triggerStyle={{ width: 148 }}
       />
 
       {/* Correlation / Derived: show Ticker 2 + Metric 2 + Window */}
@@ -509,11 +490,12 @@ function ConditionRow({
             tickers={tickers}
             width={90}
           />
-          <MetricSelect
+          <MetricPicker
             value={c.sourceMetric2 ?? "close"}
             onChange={(v) => patch({ sourceMetric2: v })}
-            width={120}
             testId="select-metric-2"
+            triggerClassName={COND_METRIC_TRIGGER}
+            triggerStyle={{ width: 120 }}
           />
           <div className="flex items-center gap-0.5">
             <span className="text-[10px] text-muted-foreground">win</span>
@@ -596,11 +578,12 @@ function ConditionRow({
 
       {c.rightType === "metric" && (
         <>
-          <MetricSelect
+          <MetricPicker
             value={c.rightMetric ?? DEFAULT_METRIC}
             onChange={(v) => patch({ rightMetric: v })}
-            width={148}
             testId="select-metric-right"
+            triggerClassName={COND_METRIC_TRIGGER}
+            triggerStyle={{ width: 148 }}
           />
           <IndicatorPicker
             value={c.rightIndicator}
@@ -2216,11 +2199,11 @@ export default function Screener() {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <div className="flex items-center gap-1.5">
                 <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Metric A</span>
-                <MetricSelect value={pairsMetricA} onChange={setPairsMetricA} width={138} testId="select-metric-pair-a" />
+                <MetricPicker value={pairsMetricA} onChange={setPairsMetricA} testId="select-metric-pair-a" triggerClassName={COND_METRIC_TRIGGER} triggerStyle={{ width: 138 }} />
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Metric B</span>
-                <MetricSelect value={pairsMetricB} onChange={setPairsMetricB} width={138} testId="select-metric-pair-b" />
+                <MetricPicker value={pairsMetricB} onChange={setPairsMetricB} testId="select-metric-pair-b" triggerClassName={COND_METRIC_TRIGGER} triggerStyle={{ width: 138 }} />
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Z-Window</span>
@@ -2336,7 +2319,7 @@ export default function Screener() {
                 <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Rel Multiple</span>
               </label>
               <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 ${pairsRel.enabled ? "" : "opacity-40 pointer-events-none"}`}>
-                <MetricSelect value={pairsRel.metric} onChange={(v) => setPairsRel((c) => ({ ...c, metric: v }))} width={138} testId="select-metric-relmult" />
+                <MetricPicker value={pairsRel.metric} onChange={(v) => setPairsRel((c) => ({ ...c, metric: v }))} testId="select-metric-relmult" triggerClassName={COND_METRIC_TRIGGER} triggerStyle={{ width: 138 }} />
                 <div className="flex rounded overflow-hidden border border-border/60 h-7" title="History window the relative multiple is z-scored against">
                   {REL_LOOKBACKS.map((lb) => (
                     <button

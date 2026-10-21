@@ -13,7 +13,7 @@ import PairBacktestModal from "@/components/PairBacktestModal";
 import { hrpCluster } from "@/lib/hrp";
 import { createSweepPool } from "@/lib/sweepPool";
 import { PENDING_DISLOC_PRESET_KEY, PENDING_PAIR_TEMPLATE_KEY } from "@/components/CommandPalette";
-import { groupMetricsByCategory, DERIVED_METRICS } from "@/lib/metricCategories";
+import { metricUniverseFrom } from "@/lib/metricUniverse";
 import { fetchMacroCatalog, resolveSeriesDataStatic } from "@/lib/macroStatic";
 import { PairDetailCharts } from "@/pages/PairRatios";
 import { fetchPairwiseCorrelation, fetchMatrixCorrelation } from "@/lib/correlationEngine";
@@ -157,34 +157,6 @@ interface MatrixResult {
   dateRange: { from: string; to: string };
   mode: string;
 }
-
-const STOCK_METRICS_BASE = [
-  "close", "open", "high", "low",
-  "EPS FY1", "EPS FY2", "EPS LTM",
-  "FFO FY1", "FFO FY2", "FFO LTM",
-  "AFFO FY1", "AFFO FY2", "AFFO LTM",
-  "Dividend", "Dividend Yield",
-  "P/E LTM", "P/E FY2",
-  "EV/EBITDA LTM", "EV/EBITDA FY2",
-  "P/FFO LTM", "P/FFO FY2",
-  "P/AFFO LTM", "P/AFFO FY2",
-  "FFO Yield LTM", "FFO Yield FY2",
-  "AFFO Yield LTM", "AFFO Yield FY2",
-  "FY1 FFO Growth", "FY2 FFO Growth",
-  "FY1 AFFO Growth", "FY2 AFFO Growth",
-  "FY1 EPS Growth", "FY2 EPS Growth",
-  "EPS (Default)", "EPS FY1 (Default)", "EPS Growth (Default)", "EPS Growth FY1 (Default)",
-  "Implied Cap Rate",
-  "P/S LTM", "P/S FY2",
-  "Enterprise Value",
-  "EBITDA LTM", "EBITDA FY1", "EBITDA FY2",
-  "Sales LTM", "Sales FY1", "Sales FY2",
-  "Short Interest%", "SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M",
-  "1Y Price Chg%", "6M Price Chg%", "3M Price Chg%", "1M Price Chg%",
-  "% off 52wk High", "% off 52wk Low",
-  "Bull%", "Bear%",
-];
-const STOCK_METRICS_SET = new Set(STOCK_METRICS_BASE);
 
 // Max series in the universe matrix — mirrors Heatmap's MATRIX_CAP. The N×N
 // table plus the O(n²) stat panels must stay bounded or the tab hard-locks.
@@ -2812,38 +2784,6 @@ function TickerClassSelect({
   );
 }
 
-// ── Searchable grouped metric picker (Command-based, wide, nothing truncated) ──
-function MetricSelect({
-  value,
-  onChange,
-  metricGroups: allGroups,
-  testId,
-  triggerClass = "h-7",
-  symbols,
-}: {
-  value: string;
-  onChange: (m: string) => void;
-  metricGroups: { category: string; metrics: string[] }[];
-  testId: string;
-  triggerClass?: string;
-  /** Ticker(s) the metric is for: offer only metrics they have current data for. */
-  symbols?: (string | null | undefined)[];
-}) {
-  // The app-wide searchable picker (All | Market | Fundamentals scope),
-  // scoped to the metrics the leg(s) have current data for.
-  return (
-    <MetricPicker
-      value={value}
-      onChange={onChange}
-      groups={allGroups}
-      symbols={symbols}
-      testId={testId}
-      triggerClassName={`w-full ${triggerClass} font-mono text-[11px]`}
-      panelClassName="w-[440px]"
-    />
-  );
-}
-
 // ── Inline transform picker (matrix/universe tabs — applies to every series) ──
 function TransformControl({
   value,
@@ -2989,20 +2929,14 @@ function SeriesPicker({
     return map;
   }, [macroCatalog]);
 
-  // Union curated metrics + the loaded universe's metrics + derived, grouped.
-  const metricGroups = useMemo(() => {
-    const s = new Set<string>([...STOCK_METRICS_BASE, ...DERIVED_METRICS]);
-    for (const t of tickers) for (const m of ((t as any).metrics || [])) s.add(m);
-    return groupMetricsByCategory([...s]);
-  }, [tickers]);
-
   const handleApply = useCallback(() => {
     if (sourceType === "macro") {
       if (metric) onChange(`MACRO:${metric}`);
     } else if (sourceType === "basket") {
       if (basketId) onChange(`${BASKET_SPEC_PREFIX}${basketId}`);
     } else {
-      const resolvedMetric = (STOCK_METRICS_SET.has(metric) || tickers.some(t => ((t as any).metrics || []).includes(metric))) ? metric : "close";
+      // A handed-off metric the universe doesn't know falls back to close.
+      const resolvedMetric = metricUniverseFrom(tickers as Array<{ metrics?: string[] }>).includes(metric) ? metric : "close";
       if (ticker) onChange(`${ticker}:${resolvedMetric}`);
     }
     if (onTransformChange) {
@@ -3068,13 +3002,14 @@ function SeriesPicker({
                 tickers={tickers}
                 testId={`${testId}-ticker`}
               />
-              {/* Metric picker — searchable, grouped, wide */}
-              <MetricSelect
+              {/* App-wide searchable picker, scoped to what this name has current data for */}
+              <MetricPicker
                 value={metric}
                 onChange={setMetric}
-                metricGroups={metricGroups}
-                testId={`${testId}-metric`}
                 symbols={[ticker]}
+                testId={`${testId}-metric`}
+                triggerClassName="w-full h-7 font-mono text-[11px]"
+                panelClassName="w-[440px]"
               />
             </>
           ) : sourceType === "basket" ? (
@@ -3662,13 +3597,6 @@ export default function Correlation() {
     return getTickers();
   } });
   const { data: macroCatalog = [] } = useQuery<MacroSeriesMeta[]>({ queryKey: ["macro-catalog"], queryFn: fetchMacroCatalog });
-
-  // Grouped metric list for the univariate-correlation picker.
-  const uniMetricGroups = useMemo(() => {
-    const s = new Set<string>([...STOCK_METRICS_BASE, ...DERIVED_METRICS]);
-    for (const t of tickers) for (const m of ((t as any).metrics || [])) s.add(m);
-    return groupMetricsByCategory([...s]);
-  }, [tickers]);
 
   // Base list from the global universe (respects the Universe page's filter),
   // then narrowed further by this tab's local classification/geo chips.
@@ -4497,12 +4425,12 @@ export default function Correlation() {
             {uniScope !== "custom" && (
             <div className="space-y-1">
               <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Metric</div>
-              <MetricSelect
+              <MetricPicker
                 value={uniMetric}
                 onChange={setUniMetric}
-                metricGroups={uniMetricGroups}
                 testId="uni-corr-metric"
-                triggerClass="h-6"
+                triggerClassName="w-full h-6 font-mono text-[11px]"
+                panelClassName="w-[440px]"
               />
             </div>
             )}

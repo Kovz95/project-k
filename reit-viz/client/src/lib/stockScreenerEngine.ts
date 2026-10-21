@@ -26,43 +26,7 @@ import {
 import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator, HandoffSeries } from "@/lib/chartIndicatorHandoff";
 
-// ─────────────────────────────────────────────
-// Metric options (mirror Ranking.tsx exactly)
-// ─────────────────────────────────────────────
-export const METRIC_OPTIONS: Record<string, string[]> = {
-  Valuation: [
-    "P/E LTM", "P/E FY2", "P/S LTM", "P/S FY2",
-    "EV/EBITDA LTM", "EV/EBITDA FY2", "P/FFO LTM", "P/FFO FY2",
-    "P/AFFO LTM", "P/AFFO FY2", "Implied Cap Rate",
-  ],
-  "Company Defaults": ["EPS (Default)", "EPS FY1 (Default)", "EPS Growth (Default)", "EPS Growth FY1 (Default)"],
-  Yields: [
-    "FFO Yield LTM", "FFO Yield FY2", "AFFO Yield LTM", "AFFO Yield FY2",
-    "Dividend Yield",
-  ],
-  Estimates: [
-    "EPS FY1", "EPS FY2", "FFO FY1", "FFO FY2",
-    "AFFO FY1", "AFFO FY2", "EBITDA FY1", "EBITDA FY2",
-  ],
-  Growth: [
-    "FY1 EPS Growth", "FY2 EPS Growth",
-    "FY1 FFO Growth", "FY2 FFO Growth",
-    "FY1 AFFO Growth", "FY2 AFFO Growth",
-  ],
-  Performance: [
-    "1Y Price Chg%", "6M Price Chg%", "3M Price Chg%", "1M Price Chg%",
-    "% off 52wk High", "% off 52wk Low",
-  ],
-  "Short Interest": [
-    "Short Interest%", "SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M",
-  ],
-  Other: [
-    "close", "Enterprise Value", "Dividend",
-    "Buy Ratings", "Hold Ratings", "Sell Ratings",
-  ],
-};
-
-export const ALL_METRICS = Object.values(METRIC_OPTIONS).flat();
+// Picker metric lists live in lib/metricUniverse (shared by every page).
 export const DEFAULT_METRIC = "P/FFO FY2";
 
 export const INDICATOR_TYPES = [

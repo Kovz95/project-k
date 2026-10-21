@@ -12,7 +12,7 @@
  */
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { getTickers, getTickersCacheSync, type TickerMeta } from "@/lib/dataService";
+import { getTickers, getTickersCacheSync } from "@/lib/dataService";
 import { DERIVED_METRICS } from "@/lib/metricCategories";
 
 /** Union of the former page-local curated lists (Pairs, Ranking, Screener,
@@ -47,7 +47,9 @@ export const CURATED_BASE_METRICS: readonly string[] = [
 ];
 
 /** Pure union: curated base + derived + every ticker's metrics (+ extras). */
-export function metricUniverseFrom(tickers: readonly TickerMeta[] | null | undefined, extra?: readonly string[]): string[] {
+/** Structural ticker shape: both TickerMeta flavours (dataService / @shared/schema) fit. */
+type HasMetrics = { metrics?: readonly string[] | null };
+export function metricUniverseFrom(tickers: readonly HasMetrics[] | null | undefined, extra?: readonly string[]): string[] {
   const s = new Set<string>([...CURATED_BASE_METRICS, ...DERIVED_METRICS, ...(extra ?? [])]);
   for (const t of tickers ?? []) for (const m of t.metrics || []) s.add(m);
   return [...s];
