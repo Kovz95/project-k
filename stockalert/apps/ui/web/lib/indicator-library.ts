@@ -15,6 +15,11 @@ import {
   ALL_CONDITIONS,
   type SearchableEntry,
 } from "@/app/alerts/add/_components/conditionCatalog";
+import {
+  CATEGORY_GROUP,
+  INDICATOR_GROUP_ORDER,
+} from "@/app/alerts/add/_components/conditionGroups";
+import type { ConditionCategory } from "@/app/alerts/add/_components/types";
 
 export type IndicatorSignal = {
   /** Internal condition-type value, e.g. "rsi_oversold". */
@@ -1143,16 +1148,18 @@ export const ZSCORE_NOTE =
 function buildDerivedLibrary(): IndicatorGroup[] {
   const OTHER_GROUP = "Other";
 
+  // Group placement comes from the shared CATEGORY_GROUP map (the same one
+  // that orders the builder's "Indicator type" dropdown); the `group` strings
+  // on CURATED_LIBRARY only organise this file for authoring.
   const curatedEntry = new Map<string, IndicatorEntry>();
   const curatedGroup = new Map<string, string>();
-  const groupOrder: string[] = [];
   for (const g of CURATED_LIBRARY) {
-    if (!groupOrder.includes(g.group)) groupOrder.push(g.group);
     for (const e of g.indicators) {
       curatedEntry.set(e.key, e);
-      curatedGroup.set(e.key, g.group);
+      curatedGroup.set(e.key, CATEGORY_GROUP[e.key as ConditionCategory] ?? g.group);
     }
   }
+  const groupOrder: string[] = [...INDICATOR_GROUP_ORDER];
   const curatedExample = new Map<string, string>(); // `${key}::${value}` -> example
   for (const e of curatedEntry.values()) {
     for (const s of e.signals) curatedExample.set(`${e.key}::${s.value}`, s.example);
@@ -1178,7 +1185,7 @@ function buildDerivedLibrary(): IndicatorGroup[] {
   for (const cat of catOrder) {
     const conds = byCat.get(cat)!;
     const curated = curatedEntry.get(cat);
-    pushEntry(curatedGroup.get(cat) ?? OTHER_GROUP, {
+    pushEntry(CATEGORY_GROUP[cat as ConditionCategory] ?? curatedGroup.get(cat) ?? OTHER_GROUP, {
       key: cat,
       name: curated?.name ?? conds[0].categoryLabel,
       description: curated?.description ?? "",
@@ -1200,7 +1207,11 @@ function buildDerivedLibrary(): IndicatorGroup[] {
   const out: IndicatorGroup[] = [];
   for (const g of order) {
     const inds = entriesByGroup.get(g);
-    if (inds && inds.length) out.push({ group: g, indicators: inds });
+    if (inds && inds.length) {
+      // Alphabetical within a group, matching the builder's dropdown.
+      inds.sort((a, b) => a.name.localeCompare(b.name));
+      out.push({ group: g, indicators: inds });
+    }
   }
   return out;
 }

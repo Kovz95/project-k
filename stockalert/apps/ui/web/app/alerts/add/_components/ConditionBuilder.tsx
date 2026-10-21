@@ -32,12 +32,41 @@ import {
   type MaInputSource,
 } from "@/lib/indicator-library";
 import {
+  Combobox,
+  ComboboxCollection,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxLabel,
+  ComboboxList,
+} from "@/components/ui/combobox";
+import {
   ALL_CONDITIONS,
   CATEGORY_OPTIONS,
+  GROUPED_CATEGORY_OPTIONS,
+  type CategoryGroup,
+  type CategoryOption,
   type SearchableEntry,
 } from "./conditionCatalog";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+// "Indicator type" dropdown: grouped items for the searchable combobox.
+const COMBOBOX_GROUPS: { value: string; items: CategoryOption[] }[] =
+  GROUPED_CATEGORY_OPTIONS.map((g: CategoryGroup) => ({
+    value: g.group,
+    items: g.options,
+  }));
+
+// Match on the category label OR any of its signal labels, so typing "stoch"
+// finds Stochastic / Slow Stoch / Kalman ROC and "response" finds Indicator
+// Response. Every whitespace-separated term must match.
+function categoryFilter(o: CategoryOption, query: string): boolean {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return terms.every((t) => o.keywords.includes(t));
+}
 
 const INDICATOR_OPERATORS: { value: string; label: string }[] = [
   { value: ">", label: "> (greater than)" },
@@ -927,6 +956,10 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
     () => ALL_CONDITIONS.filter((e) => e.category === category),
     [category]
   );
+  const selectedCategoryOption = useMemo(
+    () => CATEGORY_OPTIONS.find((o) => o.value === category) ?? null,
+    [category]
+  );
 
   function selectCategory(newCategory: ConditionCategory) {
     setCategory(newCategory);
@@ -968,21 +1001,40 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
         <Field>
           <FieldLabel>Indicator type</FieldLabel>
           <FieldContent>
-            <Select
-              value={category}
-              onValueChange={(v) => selectCategory(v as ConditionCategory)}
+            <Combobox<CategoryOption>
+              items={COMBOBOX_GROUPS}
+              value={selectedCategoryOption}
+              onValueChange={(v) => {
+                const opt = Array.isArray(v) ? v[0] : v;
+                if (opt) selectCategory(opt.value);
+              }}
+              itemToStringLabel={(o) => o.label}
+              isItemEqualToValue={(a, b) => a?.value === b?.value}
+              filter={categoryFilter}
+              openOnInputClick
             >
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder="Select indicator type" />
-              </SelectTrigger>
-              <SelectContent>
-                {CATEGORY_OPTIONS.map((c) => (
-                  <SelectItem key={c.value} value={c.value}>
-                    {c.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              <ComboboxInput
+                className="w-full"
+                placeholder="Search or pick an indicator type"
+              />
+              <ComboboxContent>
+                <ComboboxEmpty>No indicator matches.</ComboboxEmpty>
+                <ComboboxList>
+                  {(group: { value: string; items: CategoryOption[] }) => (
+                    <ComboboxGroup key={group.value} items={group.items}>
+                      <ComboboxLabel>{group.value}</ComboboxLabel>
+                      <ComboboxCollection>
+                        {(o: CategoryOption) => (
+                          <ComboboxItem key={o.value} value={o}>
+                            {o.label}
+                          </ComboboxItem>
+                        )}
+                      </ComboboxCollection>
+                    </ComboboxGroup>
+                  )}
+                </ComboboxList>
+              </ComboboxContent>
+            </Combobox>
           </FieldContent>
         </Field>
 

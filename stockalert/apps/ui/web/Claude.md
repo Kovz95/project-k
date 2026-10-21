@@ -693,14 +693,24 @@ const presetCategories: ConditionCategory[] = [
 ];
 ```
 
-### Step 4 — `ConditionBuilder.tsx`: add to category dropdown
+### Step 4 — `conditionCatalog.ts` + `conditionGroups.ts`: add to the dropdown
+
+Add the signal rows to `ALL_CONDITIONS` in `conditionCatalog.ts` (the
+`categoryLabel` is the dropdown text), then place the category in
+`CATEGORY_GROUP` in `conditionGroups.ts`:
 
 ```typescript
-const CATEGORY_OPTIONS = [
+export const CATEGORY_GROUP: Record<ConditionCategory, IndicatorGroupName> = {
   ... existing ...,
-  { value: "my_new_indicator" as ConditionCategory, label: "My New Indicator" },
-];
+  my_new_indicator: "Momentum & Oscillators",
+};
 ```
+
+`CATEGORY_GROUP` is a `Record` over the whole `ConditionCategory` union, so
+forgetting this step is a type error. The "Indicator type" combobox
+(`GROUPED_CATEGORY_OPTIONS`, grouped + alphabetical, searchable by category
+and signal labels) and the `/indicators` page both derive from it — there is no
+hand-maintained dropdown list.
 
 ### Step 5 — `ConditionBuilder.tsx`: add UI fields
 

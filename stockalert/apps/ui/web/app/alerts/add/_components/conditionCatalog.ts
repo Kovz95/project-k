@@ -7,6 +7,12 @@
  * two can never drift. Add or rename a condition here and both update.
  */
 import type { ConditionCategory } from "./types";
+import {
+  CATEGORY_GROUP,
+  INDICATOR_GROUP_ORDER,
+  groupRank,
+  type IndicatorGroupName,
+} from "./conditionGroups";
 
 export interface SearchableEntry {
   category: ConditionCategory;
@@ -471,15 +477,47 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "td_combo", type: "sell_combo_reaches", label: "Sell Combo Reaches N",      categoryLabel: "TD Combo" },
 ];
 
-// Distinct indicator categories in first-seen order, for the type dropdown.
-export const CATEGORY_OPTIONS: { value: ConditionCategory; label: string }[] = (() => {
-  const seen = new Set<string>();
-  const out: { value: ConditionCategory; label: string }[] = [];
+export interface CategoryOption {
+  value: ConditionCategory;
+  label: string;
+  /** Group heading from `conditionGroups.ts`. */
+  group: IndicatorGroupName;
+  /** Lower-cased search text: the label plus every signal label in the category. */
+  keywords: string;
+}
+
+export interface CategoryGroup {
+  group: IndicatorGroupName;
+  options: CategoryOption[];
+}
+
+// Distinct indicator categories, ordered by group (see INDICATOR_GROUP_ORDER)
+// and then alphabetically by label, for the "Indicator type" dropdown.
+export const CATEGORY_OPTIONS: CategoryOption[] = (() => {
+  const byCat = new Map<ConditionCategory, CategoryOption>();
   for (const e of ALL_CONDITIONS) {
-    if (!seen.has(e.category)) {
-      seen.add(e.category);
-      out.push({ value: e.category, label: e.categoryLabel });
+    const opt = byCat.get(e.category);
+    if (opt) {
+      opt.keywords += ` ${e.label.toLowerCase()}`;
+    } else {
+      byCat.set(e.category, {
+        value: e.category,
+        label: e.categoryLabel,
+        group: CATEGORY_GROUP[e.category],
+        keywords: `${e.categoryLabel} ${e.label}`.toLowerCase(),
+      });
     }
   }
-  return out;
+  return [...byCat.values()].sort(
+    (a, b) =>
+      groupRank(a.group) - groupRank(b.group) || a.label.localeCompare(b.label)
+  );
 })();
+
+// The same options bucketed by group, in display order; empty groups omitted.
+export const GROUPED_CATEGORY_OPTIONS: CategoryGroup[] = INDICATOR_GROUP_ORDER
+  .map((group) => ({
+    group,
+    options: CATEGORY_OPTIONS.filter((o) => o.group === group),
+  }))
+  .filter((g) => g.options.length > 0);
