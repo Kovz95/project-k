@@ -238,4 +238,10 @@ export const INDICATOR_COLORS = {
   hmm_bear: '#ef4444',
   hmm_chop: '#64748b',
   hmm_bull: '#22c55e',
+  // Indicator Response (price-response-vs-own-history) pane + legs overlay
+  indresp_line: '#f97316',
+  indresp_ref: 'rgba(239, 68, 68, 0.4)',
+  indresp_analog: '#f59e0b',
+  indresp_sample: '#38bdf8',
+  indresp_current: '#a855f7',
 };

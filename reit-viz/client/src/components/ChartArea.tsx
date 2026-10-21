@@ -36,6 +36,7 @@ import SignalEngineAnalyzer from "./SignalEngineAnalyzer";
 import { cycleLabelsMode, labelsModeLabel, labelsModeTitle, priceLinesModeLabel, priceLinesModeTitle, chromeModeName } from "@/lib/gridPref";
 import { SeededOverlaysManager } from "./SeededOverlaysManager";
 import { ChartsSimilarSetupsPanel } from "./ChartsSimilarSetupsPanel";
+import { ResponseLegsPanel } from "./ResponseLegsPanel";
 import ChartsPdSubplots, { type PdSubplotsState } from "./ChartsPdSubplots";
 import {
   PanelLeftOpen,
@@ -638,6 +639,7 @@ export default function ChartArea({
   const [showSignalAnalyzer, setShowSignalAnalyzer] = useState(false);
   const [showQuickAnalyze, setShowQuickAnalyze] = useState(false);
   const [showSimilarSetups, setShowSimilarSetups] = useState(false);
+  const [showResponseLegs, setShowResponseLegs] = useState(false);
   const [showPDRatio, setShowPDRatio] = useState(false);
   const [showPremCorr, setShowPremCorr] = useState(false);
   // ── Annotations popover state (bundle yi/$i/ys/ru/nu/ni) ──
@@ -648,7 +650,7 @@ export default function ChartArea({
   const [editingAnnId, setEditingAnnId] = useState<string | number | null>(null);
   const [annotationsVisible, setAnnotationsVisible] = useState(true);
   // ── Maximized side-panel enum for the in-Charts quant panels (bundle Ie) ──
-  const [maximizedSidePanel, setMaximizedSidePanel] = useState<"similar" | "pd" | null>(null);
+  const [maximizedSidePanel, setMaximizedSidePanel] = useState<"similar" | "pd" | "legs" | null>(null);
   const [earningsDates, setEarningsDates] = useState<string[]>([]);
   const [exDivDates, setExDivDates] = useState<string[]>([]);
   // Macro event vertical line toggles
@@ -3103,6 +3105,14 @@ export default function ChartArea({
         >
           Similar Setups
         </button>
+        <button
+          onClick={() => setShowResponseLegs(v => !v)}
+          className={`flex items-center gap-1 text-[10px] font-mono px-2 py-1 border rounded transition-colors ${showResponseLegs ? "border-orange-500 bg-orange-500/15 text-orange-300" : "border-border hover:bg-accent text-muted-foreground hover:text-foreground"}`}
+          data-testid="toggle-response-legs"
+          title="Show/hide Response Legs panel (the past comparable indicator legs behind the Indicator Response value)"
+        >
+          Response Legs
+        </button>
 
         {/* Axis labels: hide/show the right-axis series badges + price lines
             (long series titles crowd the scale; hover readout keeps the values). */}
@@ -3476,7 +3486,7 @@ export default function ChartArea({
           These panels are authored as full-width strips (border-t, no width),
           so they live below the charts, not inside the horizontal panes row.
           When one is maximized, the charts row above is hidden and this fills. */}
-      {((showPDRatio || showPremCorr || showSimilarSetups) && activeTicker) && (
+      {((showPDRatio || showPremCorr || showSimilarSetups || showResponseLegs) && activeTicker) && (
         <div
           className={
             maximizedSidePanel
@@ -3485,7 +3495,7 @@ export default function ChartArea({
           }
           data-testid="charts-bottom-strip"
         >
-          {(showPDRatio || showPremCorr) && maximizedSidePanel !== "similar" && (
+          {(showPDRatio || showPremCorr) && maximizedSidePanel !== "similar" && maximizedSidePanel !== "legs" && (
             <ChartsPdSubplots
               mode="single"
               symbol={activeTicker ?? ""}
@@ -3498,12 +3508,35 @@ export default function ChartArea({
               gridColor={gridColorFor(chartConfig.gridProminence)}
             />
           )}
-          {showSimilarSetups && maximizedSidePanel !== "pd" && (
+          {showSimilarSetups && maximizedSidePanel !== "pd" && maximizedSidePanel !== "legs" && (
             <ChartsSimilarSetupsPanel
               ticker={activeTicker}
               ohlcData={activeTicker ? ohlcCache[activeTicker] : undefined}
               maximized={maximizedSidePanel === "similar"}
               onMaximizeChange={(m) => setMaximizedSidePanel(m ? "similar" : null)}
+            />
+          )}
+          {showResponseLegs && maximizedSidePanel !== "pd" && maximizedSidePanel !== "similar" && (
+            <ResponseLegsPanel
+              ticker={activeTicker}
+              ohlcData={activeTicker ? ohlcCache[activeTicker] : undefined}
+              // Follow the active pane's Indicator Response instance when one is
+              // on; otherwise the panel's own header controls drive it.
+              params={(() => {
+                const paneId = indicatorPaneId ?? (panes.length > 0 ? panes[0].id : null);
+                const ind = paneId != null ? indicatorsMap[paneId] : undefined;
+                const inst = ind ? getInstances(ind, "indresp")[0] ?? getInstances(ind, "indresplegs")[0] : undefined;
+                if (!inst) return null;
+                const n = (k: string) => { const v = inst.params[k]; return Array.isArray(v) ? v[0] : v; };
+                return { source: n("source"), period: n("period"), history: n("history"), reversal: n("reversal"), tol: n("tol"), minAnalogs: n("minAnalogs") };
+              })()}
+              maximized={maximizedSidePanel === "legs"}
+              onMaximizeChange={(m) => setMaximizedSidePanel(m ? "legs" : null)}
+              onFocusRange={(from, to) => {
+                paneRefs.current.forEach((r) => {
+                  try { r?.getChart?.()?.timeScale().setVisibleRange({ from: from as any, to: to as any }); } catch {}
+                });
+              }}
             />
           )}
         </div>

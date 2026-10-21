@@ -28,6 +28,7 @@ import {
 } from "@/lib/indicators";
 import { computeFracDiff, computeRobustZScore, computeMinMaxNorm, computeRegResidual, computeRollingPercentile, computePctBandPosition, computeWinsorizedZScore, computeIqrPosition, computeRankRoc, computePersistence, computePctileDispersion, computeTDSequential, computeDeMarker, computeTDREI } from "@/lib/quantIndicators";
 import { printIndices, GUIDANCE_SLOT } from "@/lib/guidanceMetrics";
+import { computeResponseAnalogOnBars } from "@/lib/responseAnalog";
 import { walkForwardBreaks, type BreakKind } from "@/lib/keyTechnicals";
 
 // Walk-forward break events are direction-agnostic and expensive — compute once
@@ -763,6 +764,40 @@ const technicalSignals: CatalogSignal[] = [
       return dir === "long"
         ? detectCrossings(kAligned, (v) => v >= os)
         : detectCrossings(kAligned, (v) => v <= ob);
+    },
+  },
+  {
+    // Price is responding LESS to the current indicator leg than it did on this
+    // stock's own comparable past legs (lib/responseAnalog). Long = indicator
+    // is in a DOWN-leg and price refuses to fall with it (bullish divergence);
+    // short = indicator in an UP-leg and price isn't rallying.
+    id: "tech.ind_response",
+    family: "technical",
+    label: "Indicator Response (price lagging)",
+    mode: "single",
+    directions: ["long", "short"],
+    requires: {},
+    paramPresets: [
+      { id: "rsi14_h500_p20", label: "RSI14 · 2y · pctile<20", params: { source: 0, period: 14, history: 500, pct: 20, minMove: 10, minAnalogs: 5 } },
+      { id: "rsi14_h1250_p20", label: "RSI14 · 5y · pctile<20", params: { source: 0, period: 14, history: 1250, pct: 20, minMove: 10, minAnalogs: 5 } },
+      { id: "rsi14_h1250_p10", label: "RSI14 · 5y · pctile<10", params: { source: 0, period: 14, history: 1250, pct: 10, minMove: 10, minAnalogs: 5 } },
+      { id: "harsi14_h1250_p20", label: "HARSI14 · 5y · pctile<20", params: { source: 1, period: 14, history: 1250, pct: 20, minMove: 10, minAnalogs: 5 } },
+    ],
+    detect: (b, p, dir) => {
+      const bars = toBars(b) ?? closeBars(b);
+      const out = computeResponseAnalogOnBars(bars, Number(p.source ?? 0), Number(p.period ?? 14), {
+        history: Number(p.history ?? 500), reversal: Number(p.reversal ?? 0), minAnalogs: Number(p.minAnalogs ?? 3),
+      });
+      const wantDir = dir === "long" ? -1 : 1;
+      const pct = Number(p.pct ?? 20), minMove = Number(p.minMove ?? 0);
+      // Zone = under-responding on a leg of the wanted direction that is big
+      // enough to mean something; the cross into the zone is the firing.
+      const zone: (number | null)[] = out.pctile.map((v, i) => {
+        if (v == null) return null;
+        const ok = out.legDir[i] === wantDir && (out.legMove[i] ?? 0) >= minMove && v < pct;
+        return ok ? 1 : 0;
+      });
+      return detectCrossings(zone, (v) => v === 1);
     },
   },
   {

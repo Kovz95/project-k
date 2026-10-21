@@ -24,6 +24,14 @@ import { MA_TYPES } from "./maEngine";
 import { computeMaSlopeSeries, defaultMaSlopeParams } from "./maSlope";
 import { IchimokuCloudPrimitive, type CloudPoint } from "./ichimokuCloudPrimitive";
 import {
+  RESPONSE_SOURCES,
+  computeResponseAnalogOnBars,
+  resolveResponseInput,
+  responseAnalogDetailAt,
+  responseSourceLabel,
+  type ResponseAnalogOut,
+} from "./responseAnalog";
+import {
   computeADX,
   computeCCI,
   computeWilliamsR,
@@ -1731,12 +1739,147 @@ const TD_REI: IndicatorDef = {
   ),
 };
 
+// ─────────────────────────────────────────────────────────────────────────
+// Indicator Response — price response vs this stock's own comparable legs
+// (lib/responseAnalog.ts; see docs/indicator-response-plan.md)
+// ─────────────────────────────────────────────────────────────────────────
+
+const INDRESP_SOURCE_PARAM: IndicatorParam = {
+  key: "source", label: "Input", default: 0, min: 0, max: 6,
+  options: RESPONSE_SOURCES.map((s) => ({ value: s.value, label: s.label })),
+};
+const INDRESP_SHARED_PARAMS: IndicatorParam[] = [
+  INDRESP_SOURCE_PARAM,
+  { key: "period", label: "Period", default: 14, min: 2, max: 200 },
+  { key: "history", label: "History (bars)", default: 500, min: 50, max: 5000, defaultByFrequency: { weekly: 250, monthly: 60 } },
+  { key: "reversal", label: "Reversal (0=auto)", default: 0, min: 0, max: 1000, step: 0.5 },
+  { key: "tol", label: "Size tol", default: 0.2, min: 0, max: 0.9, step: 0.05 },
+  { key: "minAnalogs", label: "Min analogs", default: 3, min: 1, max: 50 },
+];
+const indrespParams = (p: Record<string, number>) => ({
+  history: p.history, reversal: p.reversal, tol: p.tol, minAnalogs: p.minAnalogs,
+});
+
+const INDRESP_SHOW: { value: number; label: string; key: keyof ResponseAnalogOut; refs: { level: number; colorKey?: string }[] }[] = [
+  { value: 0, label: "Response percentile (0–100)", key: "pctile", refs: [{ level: 20, colorKey: "indresp_ref" }, { level: 50 }, { level: 80, colorKey: "indresp_ref" }] },
+  { value: 1, label: "Response ratio (cur ÷ median)", key: "ratio", refs: [{ level: 1 }, { level: 0.5, colorKey: "indresp_ref" }, { level: 1.5, colorKey: "indresp_ref" }] },
+  { value: 2, label: "Price move this leg (%)", key: "pricePct", refs: [{ level: 0 }] },
+  { value: 3, label: "Indicator move this leg", key: "legMove", refs: [] },
+  { value: 4, label: "Analog legs found", key: "analogs", refs: [{ level: 3, colorKey: "indresp_ref" }] },
+];
+
+const IND_RESPONSE: IndicatorDef = {
+  id: "indresp",
+  label: "Indicator Response",
+  category: "Transforms",
+  renderTarget: "pane",
+  worksOnCloseOnly: true,
+  multiInstanceParam: "history",
+  params: [
+    ...INDRESP_SHARED_PARAMS,
+    { key: "show", label: "Plot", default: 0, min: 0, max: 4, options: INDRESP_SHOW.map((s) => ({ value: s.value, label: s.label })) },
+  ],
+  colorKeys: ["indresp_line", "indresp_ref"],
+  renderPane: (ctx, bars, p) => {
+    const out = computeResponseAnalogOnBars(bars, p.source, p.period, indrespParams(p));
+    const show = INDRESP_SHOW.find((s) => s.value === p.show) ?? INDRESP_SHOW[0];
+    const series = out[show.key] as (number | null)[];
+    const data: { time: string; value: number }[] = [];
+    bars.forEach((b, i) => { const v = series[i]; if (v != null && Number.isFinite(v)) data.push({ time: b.time, value: v }); });
+    if (!data.length) return;
+    const s = ctx.chart.addSeries(LineSeries, {
+      color: ctx.colors.indresp_line,
+      lineWidth: 1,
+      title: `Resp ${show.key} ${responseSourceLabel(p.source, p.period)} h${p.history}${ctx.baseLabel}`,
+    });
+    s.setData(asLine(data));
+    ctx.register(s);
+    if (data.length >= 2) {
+      const f = data[0].time, l = data[data.length - 1].time;
+      for (const r of show.refs) ctx.refLine(r.level, r.colorKey ? ctx.colors[r.colorKey] : "rgba(255,255,255,0.15)", f, l);
+    }
+  },
+};
+
+const IND_RESPONSE_LEGS: IndicatorDef = {
+  id: "indresplegs",
+  label: "Indicator Response — past legs",
+  category: "Transforms",
+  renderTarget: "overlay",
+  worksOnCloseOnly: true,
+  params: INDRESP_SHARED_PARAMS,
+  colorKeys: ["indresp_analog", "indresp_sample", "indresp_current"],
+  components: [
+    { key: "starts", label: "Leg starts", colorKey: "indresp_analog" },
+    { key: "samples", label: "Match points", colorKey: "indresp_sample" },
+    { key: "paths", label: "Price paths", colorKey: "indresp_analog" },
+  ],
+  renderOverlay: (ctx, bars, p) => {
+    const closes = bars.map((b) => b.close);
+    const d = responseAnalogDetailAt(resolveResponseInput(bars, p.source, p.period), closes, indrespParams(p));
+    if (!d || d.dir === 0 || d.legStart < 0) return;
+    const hidden = ctx.hiddenParts ?? new Set<string>();
+    const up = d.dir > 0;
+    // Invisible carrier at the closes so markers pin to price bars.
+    const carrier = ctx.chart.addSeries(LineSeries, {
+      color: "rgba(0,0,0,0)", lineVisible: false, title: "",
+      lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
+    });
+    carrier.setData(asLine(barsToCloses(bars)));
+    ctx.register(carrier);
+    const markers: SeriesMarker<Time>[] = [];
+    d.analogs.forEach((a, i) => {
+      if (!hidden.has("starts")) {
+        markers.push({
+          time: bars[a.start].time as unknown as Time,
+          position: up ? "belowBar" : "aboveBar", shape: up ? "arrowUp" : "arrowDown",
+          color: ctx.colors.indresp_analog, text: `A${i + 1}`, size: 1,
+        });
+      }
+      if (!hidden.has("samples")) {
+        markers.push({
+          time: bars[a.sample].time as unknown as Time,
+          position: up ? "aboveBar" : "belowBar", shape: "circle",
+          color: ctx.colors.indresp_sample, text: `${a.respPct >= 0 ? "+" : ""}${a.respPct.toFixed(1)}%`, size: 0,
+        });
+      }
+      if (!hidden.has("paths")) {
+        const path = ctx.chart.addSeries(LineSeries, {
+          color: hexA(ctx.colors.indresp_analog, 0.6), lineWidth: 2, lineStyle: LineStyle.Dashed,
+          title: "", lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
+        });
+        path.setData([
+          { time: bars[a.start].time as unknown as Time, value: closes[a.start] },
+          { time: bars[a.sample].time as unknown as Time, value: closes[a.sample] },
+        ]);
+        ctx.register(path);
+      }
+    });
+    markers.push({
+      time: bars[d.legStart].time as unknown as Time,
+      position: up ? "belowBar" : "aboveBar", shape: up ? "arrowUp" : "arrowDown",
+      color: ctx.colors.indresp_current, text: "leg", size: 1,
+    });
+    const cur = ctx.chart.addSeries(LineSeries, {
+      color: ctx.colors.indresp_current, lineWidth: 2, lineStyle: LineStyle.Dashed,
+      title: "", lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
+    });
+    cur.setData([
+      { time: bars[d.legStart].time as unknown as Time, value: closes[d.legStart] },
+      { time: bars[d.bar].time as unknown as Time, value: closes[d.bar] },
+    ]);
+    ctx.register(cur);
+    markers.sort((a, b) => (String(a.time) < String(b.time) ? -1 : String(a.time) > String(b.time) ? 1 : 0));
+    createSeriesMarkers(carrier, markers);
+  },
+};
+
 export const PANE_INDICATORS: IndicatorDef[] = [
   ADX, CCI, WILLIAMS_R, SLOW_STOCH, AROON, MA_DIST, MA_SLOPE, CHOPPINESS, VHF, VORTEX, TTM_SQUEEZE, AUTOCORR,
   ZSCORE, PCTRANK, ROBUST_Z, MINMAX, REG_RESID, FRACDIFF, WINSOR_Z, IQR_POS, PERSISTENCE, RANK_ROC, PCTL_DISP, PRPCTL, REALIZED_VOL, DRAWDOWN, BB_PCTB, BB_WIDTH, HALF_LIFE, HURST, EFF_RATIO, REG_SLOPE,
-  SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI,
+  SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE,
 ];
-export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST];
+export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, IND_RESPONSE_LEGS];
 export const ALL_REGISTRY_INDICATORS: IndicatorDef[] = [...PANE_INDICATORS, ...OVERLAY_INDICATORS];
 
 const BY_ID = new Map(ALL_REGISTRY_INDICATORS.map((d) => [d.id, d]));

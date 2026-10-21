@@ -58,6 +58,13 @@ export function universalChartConfig(signalId: string, presetId: string, subject
       return { indicators: [{ kind: "builtin", key: "roc", params: { period: num(p.period, 21) } }] };
     case "tech.slow_stoch":
       return { indicators: [{ kind: "registry", id: "slowstoch", params: { kPeriod: num(p.k, 14), dPeriod: num(p.d, 3), slowing: num(p.slowing, 3) } }] };
+    case "tech.ind_response": {
+      const shared = { source: Number(p.source) || 0, period: num(p.period, 14), history: num(p.history, 500), reversal: 0, tol: 0.2, minAnalogs: num(p.minAnalogs, 3) };
+      return { indicators: [
+        { kind: "registry", id: "indresp", params: { ...shared, show: 0 } },
+        { kind: "registry", id: "indresplegs", params: shared },
+      ] };
+    }
     case "tech.bollinger_touch":
       return { indicators: [{ kind: "builtin", key: "bollinger", params: { period: num(p.period, 20), mult: num(p.mult, 2) } }] };
     case "tech.macd_cross":
