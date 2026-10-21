@@ -1,5 +1,6 @@
 import type { ColumnDef, FilterFn } from "@tanstack/react-table";
 import type { ScanMatch } from "../../../../../../gen/ts/price/v1/price";
+import { matchConditionValues, shortValueLabel, valueColumnId } from "./conditionValues";
 
 const facetedFilterFn: FilterFn<ScanMatch> = (row, columnId, filterValue: string[]) => {
   if (!filterValue || filterValue.length === 0) return true;
@@ -33,7 +34,7 @@ function formatMatchDate(value: unknown): string {
 
 export function getScannerColumns(
   hasMatchDates: boolean,
-  hasConditionValues: boolean,
+  valueLabels: string[],
   hasTicker2: boolean
 ): ColumnDef<ScanMatch>[] {
   const columns: ColumnDef<ScanMatch>[] = [
@@ -119,18 +120,40 @@ export function getScannerColumns(
     },
   );
 
-  if (hasConditionValues) {
+  // One sortable numeric column per indicator operand in the scan (parsed out
+  // of the server's "label=value, …" display string), so results can be ranked
+  // by e.g. ind_response_ratio or rsi(14) by clicking the header.
+  for (const label of valueLabels) {
+    const short = shortValueLabel(label);
     columns.push({
-      accessorKey: "conditionValues",
-      header: "Values",
-      enableSorting: false,
+      id: valueColumnId(label),
+      accessorFn: (row) => matchConditionValues(row)[label],
+      header: () => (
+        <span className="font-mono text-[10px] leading-tight break-all" title={label}>
+          {short}
+        </span>
+      ),
+      enableSorting: true,
       enableColumnFilter: false,
+      sortingFn: "basic",
+      sortUndefined: "last",
       cell: ({ getValue }) => {
         const v = getValue();
-        return typeof v === "string" && v !== "" ? v : "—";
+        return typeof v === "number" ? (
+          <span className="tabular-nums">{formatConditionValue(v)}</span>
+        ) : (
+          "—"
+        );
       },
     });
   }
 
   return columns;
+}
+
+/** Same rendering rule as the server: 2 decimals for ordinary magnitudes, trailing zeros trimmed. */
+function formatConditionValue(v: number): string {
+  const abs = Math.abs(v);
+  if (abs !== 0 && (abs < 0.01 || abs >= 1e7)) return v.toPrecision(4).replace(/\.?0+(e|$)/, "$1");
+  return v.toFixed(2).replace(/\.?0+$/, "");
 }

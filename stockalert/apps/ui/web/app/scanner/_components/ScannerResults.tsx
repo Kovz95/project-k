@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import type { ScanMatch } from "../../../../../../gen/ts/price/v1/price";
 import { getScannerColumns } from "./scannerResultsColumns";
+import { conditionValueLabels, matchConditionValues } from "./conditionValues";
 import { ScannerResultsToolbar } from "./ScannerResultsToolbar";
 
 type ScannerResultsProps = {
@@ -18,10 +19,7 @@ type ScannerResultsProps = {
 
 function ScannerResultsComponent({ matches, onDownloadCsv, onCreateAlerts, scanning, scanProgress, onRowClick }: ScannerResultsProps) {
   const hasMatchDates = React.useMemo(() => matches.some((m) => m.matchDate), [matches]);
-  const hasConditionValues = React.useMemo(
-    () => matches.some((m) => m.conditionValues),
-    [matches]
-  );
+  const valueLabels = React.useMemo(() => conditionValueLabels(matches), [matches]);
   const hasTicker2 = React.useMemo(
     () => matches.some((m) => m.isRatio || m.ticker2),
     [matches]
@@ -39,8 +37,8 @@ function ScannerResultsComponent({ matches, onDownloadCsv, onCreateAlerts, scann
   }, [matches, hasMatchDates]);
 
   const columns = React.useMemo(
-    () => getScannerColumns(hasMatchDates, hasConditionValues, hasTicker2),
-    [hasMatchDates, hasConditionValues, hasTicker2]
+    () => getScannerColumns(hasMatchDates, valueLabels, hasTicker2),
+    [hasMatchDates, valueLabels, hasTicker2]
   );
 
   const statusLine =
@@ -94,7 +92,10 @@ export const ScannerResults = React.memo(ScannerResultsComponent);
 export function scanMatchesToCsv(matches: ScanMatch[]): string {
   const hasMatchDates = matches.some((m) => m.matchDate);
   const hasConditionValues = matches.some((m) => m.conditionValues);
+  const valueLabels = conditionValueLabels(matches);
   const hasTicker2 = matches.some((m) => m.isRatio || m.ticker2);
+  const csvCell = (s: string) =>
+    s.includes(",") || s.includes('"') || s.includes("\n") ? `"${s.replace(/"/g, '""')}"` : s;
   const headers = [
     "ticker",
     ...(hasTicker2 ? ["ticker2"] : []),
@@ -112,14 +113,20 @@ export function scanMatchesToCsv(matches: ScanMatch[]): string {
     "rbicsSubindustry",
     ...(hasConditionValues ? ["conditionValues"] : []),
   ];
-  const rows = matches.map((m) =>
-    headers
-      .map((h) => {
+  // One numeric column per indicator value after the fixed fields.
+  const allHeaders = [...headers, ...valueLabels];
+  const rows = matches.map((m) => {
+    const values = matchConditionValues(m);
+    return allHeaders
+      .map((h, i) => {
+        if (i >= headers.length) {
+          const v = values[h];
+          return v === undefined ? "" : String(v);
+        }
         const v = (m as unknown as Record<string, unknown>)[h];
-        const s = v == null ? "" : String(v);
-        return s.includes(",") || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s;
+        return csvCell(v == null ? "" : String(v));
       })
-      .join(",")
-  );
-  return [headers.join(","), ...rows].join("\r\n");
+      .join(",");
+  });
+  return [allHeaders.map(csvCell).join(","), ...rows].join("\r\n");
 }
