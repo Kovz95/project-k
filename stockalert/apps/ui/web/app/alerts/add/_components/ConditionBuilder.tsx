@@ -878,6 +878,23 @@ function resolveParamsForAdd(
     p.arithLevel = p.arithLevel ?? 0;
     if (p.arithCmpOperator === "between") p.arithLevel2 = p.arithLevel2 ?? 0;
   }
+  if (category === "indicator_response") {
+    p.irInd = p.irInd ?? "HARSI RSI";
+    p.irPeriod = p.irPeriod ?? 14;
+    p.irHistory = p.irHistory ?? 500;
+    p.irReversal = p.irReversal ?? 0;
+    const dflt: Record<string, [string, number]> = {
+      response_pctile: ["<", 20],
+      response_ratio: ["<", 0.5],
+      leg_price_pct: ["<", 0],
+      leg_move: [">", 10],
+      leg_analogs: [">=", 5],
+    };
+    const [op, level] = dflt[type] ?? ["<", 0];
+    p.irOperator = p.irOperator ?? op;
+    p.irLevel = p.irLevel ?? level;
+    if (p.irOperator === "between") p.irLevel2 = p.irLevel2 ?? level;
+  }
   if (category === "event_timing") {
     p.etLeftInd = p.etLeftInd ?? "RSI";
     p.etLeftPeriod = p.etLeftPeriod ?? 14;
@@ -5532,6 +5549,29 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                   <OperandPicker indKey="arithRightInd" periodKey="arithRightPeriod" params={params} setParams={setParams} label="Right indicator" defaultInd="SMA" defaultPeriod={20} />
                 )}
                 <LevelCompareField operatorKey="arithCmpOperator" levelKey="arithLevel" level2Key="arithLevel2" params={params} setParams={setParams} step="0.01" lowerLabel="Compare to" defaultLevel={0} />
+              </>
+            )}
+
+            {category === "indicator_response" && (
+              <>
+                <OperandPicker indKey="irInd" periodKey="irPeriod" params={params} setParams={setParams} label="Indicator" defaultInd="HARSI RSI" defaultPeriod={14} />
+                <NumberField paramKey="irHistory" label="History (bars)" params={params} setParams={setParams} min={50} max={5000} defaultValue={500} />
+                <NumberField paramKey="irReversal" label="Reversal (indicator units, 0 = auto)" params={params} setParams={setParams} min={0} max={100000} step="0.5" defaultValue={0} />
+                {type === "response_pctile" && (
+                  <LevelCompareField operatorKey="irOperator" levelKey="irLevel" level2Key="irLevel2" params={params} setParams={setParams} step="1" lowerLabel="Percentile (0–100)" defaultLevel={20} />
+                )}
+                {type === "response_ratio" && (
+                  <LevelCompareField operatorKey="irOperator" levelKey="irLevel" level2Key="irLevel2" params={params} setParams={setParams} step="0.05" lowerLabel="Ratio (1 = usual)" defaultLevel={0.5} />
+                )}
+                {type === "leg_price_pct" && (
+                  <LevelCompareField operatorKey="irOperator" levelKey="irLevel" level2Key="irLevel2" params={params} setParams={setParams} step="0.1" lowerLabel="Price move %" defaultLevel={0} />
+                )}
+                {type === "leg_move" && (
+                  <LevelCompareField operatorKey="irOperator" levelKey="irLevel" level2Key="irLevel2" params={params} setParams={setParams} step="0.5" lowerLabel="Indicator move" defaultLevel={10} />
+                )}
+                {type === "leg_analogs" && (
+                  <LevelCompareField operatorKey="irOperator" levelKey="irLevel" level2Key="irLevel2" params={params} setParams={setParams} step="1" lowerLabel="Analog count" defaultLevel={5} />
+                )}
               </>
             )}
 

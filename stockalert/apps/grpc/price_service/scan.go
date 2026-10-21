@@ -132,6 +132,12 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 
 	mixedParams := scanParamsToAlertParams(req.GetMixedTimeframeParams())
 
+	// History-aware operands (ind_response_* / ind_leg_*) need more bars than
+	// the per-timeframe defaults; carry the deepest request to the loaders.
+	if bars := scanRequiredHistoryBars(req, mixedParams); bars > 0 {
+		ctx = context.WithValue(ctx, scanHistoryBarsKey{}, bars)
+	}
+
 	// Pair mode: scan ratio (ticker1/ticker2) series instead of single symbols.
 	if len(req.GetPairs()) > 0 {
 		return s.runPairScan(ctx, req, metaBySymbol, legacyEval, mixedEval, combinationLogic, lookbackDays, mixedParams), nil
@@ -926,8 +932,37 @@ func parseSeriesTimes(dates []string, timeframeKey string) ([]time.Time, bool) {
 	return times, true
 }
 
+// scanHistoryBarsKey carries the deepest `history` (bars) any condition in
+// the request asks for, so the per-timeframe loaders can widen their lookback.
+type scanHistoryBarsKey struct{}
+
+// scanRequiredHistoryBars is the largest history any plain or mixed-group
+// condition in the request references; 0 when none do.
+func scanRequiredHistoryBars(req *pricev1.RunScanRequest, mixed *alertpkg.MixedTimeframeParams) int {
+	bars := expr.RequiredHistoryBars(req.GetConditions())
+	if mixed != nil {
+		for _, g := range mixed.TimeframeGroups {
+			if b := expr.RequiredHistoryBars(g.Conditions); b > bars {
+				bars = b
+			}
+		}
+	}
+	return bars
+}
+
+// scanSince is the query start date for a timeframe: its default lookback,
+// widened when the request's conditions need deeper history.
+func scanSince(ctx context.Context, tf string, defaultDays int) time.Time {
+	now := time.Now()
+	since := now.AddDate(0, 0, -defaultDays)
+	if bars, ok := ctx.Value(scanHistoryBarsKey{}).(int); ok && bars > 0 {
+		since = alertpkg.EarliestSince(since, alertpkg.SinceForHistoryBars(now, tf, bars))
+	}
+	return since
+}
+
 func (s *Server) loadDailyOHLCV(ctx context.Context, q *db.Queries, ticker string) *indicator.OHLCV {
-	since := time.Now().AddDate(0, 0, -scanLookbackDaysDaily)
+	since := scanSince(ctx, "daily", scanLookbackDaysDaily)
 	rows, err := q.GetDailyPricesBatch(ctx, db.GetDailyPricesBatchParams{
 		Tickers:   []string{ticker},
 		SinceDate: pgtype.Date{Time: since, Valid: true},
@@ -939,7 +974,7 @@ func (s *Server) loadDailyOHLCV(ctx context.Context, q *db.Queries, ticker strin
 }
 
 func (s *Server) loadHourlyOHLCV(ctx context.Context, q *db.Queries, ticker string) *indicator.OHLCV {
-	since := time.Now().AddDate(0, 0, -scanLookbackDaysHourly)
+	since := scanSince(ctx, "hourly", scanLookbackDaysHourly)
 	rows, err := q.GetHourlyPricesBatch(ctx, db.GetHourlyPricesBatchParams{
 		Tickers: []string{ticker},
 		SinceTs: pgtype.Timestamptz{Time: since, Valid: true},
@@ -951,7 +986,7 @@ func (s *Server) loadHourlyOHLCV(ctx context.Context, q *db.Queries, ticker stri
 }
 
 func (s *Server) loadWeeklyOHLCV(ctx context.Context, q *db.Queries, ticker string) *indicator.OHLCV {
-	since := time.Now().AddDate(0, 0, -scanLookbackDaysWeekly)
+	since := scanSince(ctx, "weekly", scanLookbackDaysWeekly)
 	rows, err := q.GetWeeklyPricesBatch(ctx, db.GetWeeklyPricesBatchParams{
 		Tickers:   []string{ticker},
 		SinceDate: pgtype.Date{Time: since, Valid: true},
@@ -975,7 +1010,7 @@ func (s *Server) loadWeeklyOHLCV(ctx context.Context, q *db.Queries, ticker stri
 }
 
 func (s *Server) loadMonthlyOHLCV(ctx context.Context, q *db.Queries, ticker string) *indicator.OHLCV {
-	since := time.Now().AddDate(0, 0, -scanLookbackDaysMonthly)
+	since := scanSince(ctx, "monthly", scanLookbackDaysMonthly)
 	rows, err := q.GetMonthlyPricesBatch(ctx, db.GetMonthlyPricesBatchParams{
 		Tickers:   []string{ticker},
 		SinceDate: pgtype.Date{Time: since, Valid: true},

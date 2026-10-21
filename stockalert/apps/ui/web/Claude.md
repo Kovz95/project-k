@@ -573,6 +573,7 @@ Close[-1] > High[-2] and Volume[-1] > Volume[-2] * 1.5
 | `vortex` | Vortex Indicator | `bullish_cross`, `bearish_cross`, `plus_above_minus`, `minus_above_plus` |
 | `volume` | Volume spikes | `volume_above_average`, `volume_spike` |
 | `zscore` | Standalone rolling z-score of a chosen source | `zscore_compare`, `zscore_cross_above`, `zscore_cross_below` |
+| `indicator_response` | Price response to the indicator's current leg vs the stock's own comparable past legs (`ind_response_*` / `ind_leg_*`; any `TRANSFORM_INDICATORS` source, default HARSI RSI) | `response_pctile`, `response_ratio`, `leg_price_pct`, `leg_move`, `leg_analogs`, `leg_up`, `leg_down` |
 
 ### MA types supported
 

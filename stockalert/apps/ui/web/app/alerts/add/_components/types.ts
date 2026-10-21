@@ -68,6 +68,7 @@ export type ConditionCategory =
   | "indicator_trend"
   | "arithmetic"
   | "event_timing"
+  | "indicator_response"
   | "td_demarker"
   | "td_rei"
   | "td_sequential"
@@ -815,6 +816,14 @@ export type ConditionParams = {
   arithCmpOperator?: string;
   arithLevel?: number;
   arithLevel2?: number; // upper bound when arithCmpOperator is "between"
+  // Indicator Response (price response vs the stock's own history)
+  irInd?: string;
+  irPeriod?: number;
+  irHistory?: number; // bars of history to search for analog legs
+  irReversal?: number; // zigzag reversal in indicator units; 0 = auto (1 std dev)
+  irOperator?: string;
+  irLevel?: number;
+  irLevel2?: number; // upper bound when irOperator is "between"
   // Event Timing (bars since / streak)
   etLeftInd?: string;
   etLeftPeriod?: number;
@@ -918,6 +927,7 @@ function buildTfOperand(
 export const TRANSFORM_INDICATORS = [
   "Close", "Open", "High", "Low", "Volume",
   "RSI", "SMA", "EMA", "WMA", "HMA", "ROC", "ATR", "OBV", "CCI", "VWAP", "MFI", "ADX",
+  "HARSI RSI", "HARSI", "Stoch %K", "Williams %R", "CMO",
 ] as const;
 
 /** Whether a transform operand takes a period parameter (columns / OBV do not). */
@@ -946,6 +956,11 @@ export function buildTransformOperand(indicator: string, period?: number): strin
     case "VWAP": return `vwap(${period ?? 20})`;
     case "MFI": return `mfi(${period ?? 14})`;
     case "ADX": return `adx(${period ?? 14})`;
+    case "HARSI RSI": return `harsi_rsi(${period ?? 14})`;
+    case "HARSI": return `harsi_close(${period ?? 14})`;
+    case "Stoch %K": return `stoch_k(${period ?? 14})`;
+    case "Williams %R": return `willr(${period ?? 14})`;
+    case "CMO": return `cmo(${period ?? 14})`;
     default: return indicator;
   }
 }
@@ -2781,6 +2796,39 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
         return buildBetweenExpr(spread, level, params.arithLevel2 ?? level);
       return `${spread} ${cmp} ${level}`;
     }
+    case "indicator_response": {
+      // ind_*(input, history, reversal): how price is responding to the
+      // indicator's current leg versus comparable past legs of the same stock.
+      const src = buildTransformOperand(params.irInd ?? "HARSI RSI", params.irPeriod);
+      const history = params.irHistory ?? 500;
+      const reversal = params.irReversal ?? 0;
+      const args = reversal > 0 ? `${src}, ${history}, ${reversal}` : `${src}, ${history}`;
+      const op = params.irOperator ?? "<";
+      const cmp = (expr: string, dflt: number) => {
+        const level = params.irLevel ?? dflt;
+        return op === BETWEEN_OPERATOR
+          ? buildBetweenExpr(expr, level, params.irLevel2 ?? level)
+          : `${expr} ${op} ${level}`;
+      };
+      switch (type) {
+        case "response_pctile":
+          return cmp(`ind_response_pctile(${args})[-1]`, 20);
+        case "response_ratio":
+          return cmp(`ind_response_ratio(${args})[-1]`, 0.5);
+        case "leg_price_pct":
+          return cmp(`ind_leg_price_pct(${args})[-1]`, 0);
+        case "leg_move":
+          return cmp(`ind_leg_move(${args})[-1]`, 10);
+        case "leg_analogs":
+          return cmp(`ind_leg_analogs(${args})[-1]`, 5);
+        case "leg_up":
+          return `ind_leg_dir(${args})[-1] == 1`;
+        case "leg_down":
+          return `ind_leg_dir(${args})[-1] == -1`;
+        default:
+          return "";
+      }
+    }
     case "event_timing": {
       const left = buildTransformOperand(params.etLeftInd ?? "RSI", params.etLeftPeriod);
       const op = params.etOperator ?? "<";
@@ -2858,6 +2906,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "rolling_median", "mad", "robust_zscore", "skew", "kurtosis", "winsor_zscore", "entropy",
     "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
     "indicator_cross", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
+    "indicator_response",
     "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo",
   ];
   if (presetCategories.includes(entry.category)) {

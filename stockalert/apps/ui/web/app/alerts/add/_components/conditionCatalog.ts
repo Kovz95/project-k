@@ -426,6 +426,14 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "event_timing", type: "bars_since_cross_below", label: "Bars Since Cross Below", categoryLabel: "Event Timing" },
   { category: "event_timing", type: "streak_rising",          label: "Consecutive Up Bars",    categoryLabel: "Event Timing" },
   { category: "event_timing", type: "streak_falling",         label: "Consecutive Down Bars",  categoryLabel: "Event Timing" },
+  // Indicator Response (price response to the indicator's current leg vs the stock's own past legs)
+  { category: "indicator_response", type: "response_pctile", label: "Price Response Percentile", categoryLabel: "Indicator Response" },
+  { category: "indicator_response", type: "response_ratio",  label: "Price Response Ratio",      categoryLabel: "Indicator Response" },
+  { category: "indicator_response", type: "leg_price_pct",   label: "Price Move This Leg (%)",   categoryLabel: "Indicator Response" },
+  { category: "indicator_response", type: "leg_move",        label: "Indicator Move This Leg",   categoryLabel: "Indicator Response" },
+  { category: "indicator_response", type: "leg_analogs",     label: "Analog Legs Found",         categoryLabel: "Indicator Response" },
+  { category: "indicator_response", type: "leg_up",          label: "Indicator Leg Is Up",       categoryLabel: "Indicator Response" },
+  { category: "indicator_response", type: "leg_down",        label: "Indicator Leg Is Down",     categoryLabel: "Indicator Response" },
   // Tom DeMark — DeMarker oscillator (0..1)
   { category: "td_demarker", type: "overbought", label: "Overbought",                  categoryLabel: "TD DeMarker" },
   { category: "td_demarker", type: "oversold",   label: "Oversold",                    categoryLabel: "TD DeMarker" },

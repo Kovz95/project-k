@@ -240,6 +240,15 @@ func NewDefaultRegistry() *Registry {
 	r.Register("bars_since", BarsSince)
 	r.Register("streak", Streak)
 
+	// Price response vs the stock's own history (response_analog.go)
+	r.Register("ind_response_pctile", IndResponsePctile)
+	r.Register("ind_response_ratio", IndResponseRatio)
+	r.Register("ind_leg_price_pct", IndLegPricePct)
+	r.Register("ind_leg_move", IndLegMove)
+	r.Register("ind_leg_bars", IndLegBars)
+	r.Register("ind_leg_dir", IndLegDir)
+	r.Register("ind_leg_analogs", IndLegAnalogs)
+
 	// Tier-3 base indicators (tier3_indicators.go)
 	r.Register("coppock", Coppock)
 	r.Register("elder_bull", ElderBull)

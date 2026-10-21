@@ -880,6 +880,21 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "streak_falling", label: "Consecutive Down Bars", example: "streak(falling(Close, 1))[-1] > 5" },
         ],
       },
+      {
+        key: "indicator_response",
+        name: "Indicator Response",
+        description:
+          "Is price responding to the indicator's current move the way it did on this stock's own comparable past moves? Legs are defined by the indicator's own reversals (no overbought/oversold levels, no fixed window); analogs are same-direction past legs within `history` bars, with price sampled where each had covered the same distance. Percentile < 20 = price under-responding vs its history; > 80 = over-responding. Works on any indicator (HARSI RSI, RSI, Stochastic, CMO, …).",
+        signals: [
+          { value: "response_pctile", label: "Price Response Percentile", example: "ind_response_pctile(harsi_rsi(14), 500)[-1] < 20" },
+          { value: "response_ratio", label: "Price Response Ratio", example: "ind_response_ratio(harsi_rsi(14), 500)[-1] < 0.5" },
+          { value: "leg_price_pct", label: "Price Move This Leg (%)", example: "ind_leg_price_pct(harsi_rsi(14), 500)[-1] < 1" },
+          { value: "leg_move", label: "Indicator Move This Leg", example: "ind_leg_move(harsi_rsi(14), 500)[-1] > 10" },
+          { value: "leg_analogs", label: "Analog Legs Found", example: "ind_leg_analogs(harsi_rsi(14), 500)[-1] >= 5" },
+          { value: "leg_up", label: "Indicator Leg Is Up", example: "ind_leg_dir(harsi_rsi(14), 500)[-1] == 1" },
+          { value: "leg_down", label: "Indicator Leg Is Down", example: "ind_leg_dir(harsi_rsi(14), 500)[-1] == -1" },
+        ],
+      },
     ],
   },
   {

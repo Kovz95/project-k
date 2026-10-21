@@ -169,6 +169,11 @@ The recurring engine, separate from the gRPC services:
   DST-correct `ProcessAt` times (dedup window ~12h daily/weekly, ~1h hourly).
 - Handlers fetch prices from **FMP**, upsert to Postgres, run `alert.Checker`,
   and route triggered alerts to Discord via the accumulator.
+- **History-aware operands** (`ind_response_*` / `ind_leg_*`, see
+  `expr/CLAUDE.md`) ask for up to `history` bars of their own series. The
+  checker's `PreWarmCache` and the scanner's loaders widen their price query
+  with `expr.RequiredHistoryBars` + `alert.SinceForHistoryBars` instead of the
+  usual ~1 year (alerts) / 400 days (scanner) daily lookback.
 - **Scheduling rule (by design):** daily/weekly runs fire at the exchange's
   **real session close + 40 minutes** (e.g. NYSE 4:40 PM ET) to allow data to
   settle. See `calendar.GetNextDailyRunTime`.

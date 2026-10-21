@@ -220,6 +220,13 @@ func (ch *Checker) CheckAlerts(
 func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timeframe string, sinceDate time.Time) error {
 	normalizedTF := NormalizeTimeframe(timeframe)
 
+	// History-aware operands (ind_response_* / ind_leg_*) look back over up to
+	// `history` bars of their own series; the caller's sinceDate is sized for
+	// ordinary indicators, so widen it when any alert asks for more.
+	if bars := RequiredHistoryBars(alerts); bars > 0 {
+		sinceDate = EarliestSince(sinceDate, SinceForHistoryBars(time.Now().UTC(), normalizedTF, bars))
+	}
+
 	// Collect unique tickers
 	seen := make(map[string]bool)
 	var tickers []string

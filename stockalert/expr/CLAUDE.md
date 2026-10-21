@@ -257,6 +257,32 @@ bars_since(crossover(ema(10), ema(50)))[-1] < 5
 streak(rising(Close, 1))[-1] >= 10
 ```
 
+### Indicator response vs the stock's own history (`ind_response_*` / `ind_leg_*`)
+
+"Is price responding to this indicator move the way it did the last times this
+stock's indicator made a comparable move in the same direction?" No
+overbought/oversold levels, no fixed window: a causal zigzag on the input
+defines *legs* (pivot to pivot); the leg in progress is compared against
+same-direction completed legs within `history` bars, with each analog's price
+move sampled where it had covered the same indicator distance the current leg
+has now. Price moves are % and signed in the leg's direction.
+
+```
+ind_response_pctile(harsi_rsi(14), 500)[-1] < 20   # price under-responding vs 80% of past comparable legs
+ind_response_ratio(harsi_rsi(14), 1250)[-1] < 0.5  # price moved < half the median past response
+ind_leg_move(harsi_rsi(14), 500)[-1] > 10          # only when the leg is meaningful (indicator units)
+ind_leg_analogs(harsi_rsi(14), 500)[-1] >= 5       # enough analogs to trust the percentile
+ind_leg_dir(harsi_rsi(14), 500)[-1] == 1           # up-legs only
+ind_leg_price_pct / ind_leg_bars                   # the raw price move and leg length
+```
+
+Positional args: `(input, history, reversal)`. Keyword-only: `reversal_mult`
+(auto reversal = this × the input's std dev, default 1.0), `tol` (an analog
+must have reached (1-tol) × the current leg size, default 0.2), `min_analogs`
+(pctile/ratio are NaN below this, default 3). The alert checker and scanner
+read `history` via `expr.RequiredHistoryBars` and widen their price query so
+the bars are actually loaded (`alert.SinceForHistoryBars`).
+
 ### Comparison operators
 
 ```
@@ -361,6 +387,10 @@ These are registered in `indicator/registry.go`. Use any of these names in an ex
 **Transforms (compose over any operand):**
 `crossover`, `crossunder`, `cross`, `rising`, `falling`, `change`, `highest`,
 `lowest`, `slope`, `bars_since`, `streak`
+
+**Indicator response vs history (compose over any operand; see section above):**
+`ind_response_pctile`, `ind_response_ratio`, `ind_leg_price_pct`, `ind_leg_move`,
+`ind_leg_bars`, `ind_leg_dir`, `ind_leg_analogs`
 
 **Tier-3 base indicators:**
 `coppock`, `elder_bull`, `elder_bear`, `klinger`, `klinger_signal`, `hist_vol`,

@@ -726,6 +726,22 @@ func remapPositionalParams(op *Operand) {
 			op.Params["input"] = v
 			delete(op.Params, "period")
 		}
+	case "ind_response_pctile", "ind_response_ratio", "ind_leg_price_pct",
+		"ind_leg_move", "ind_leg_bars", "ind_leg_dir", "ind_leg_analogs":
+		// ind_*(input, history, reversal): first operand → "input"
+		// (nested/column), then history (bars) and reversal (indicator units).
+		if v, ok := op.Params["period"]; ok {
+			op.Params["input"] = v
+			delete(op.Params, "period")
+		}
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["history"] = v
+			delete(op.Params, "_pos_1")
+		}
+		if v, ok := op.Params["_pos_2"]; ok {
+			op.Params["reversal"] = v
+			delete(op.Params, "_pos_2")
+		}
 	case "coppock":
 		// coppock(wma_period, roc1, roc2)
 		if v, ok := op.Params["period"]; ok {
