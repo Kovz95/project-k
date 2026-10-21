@@ -1,19 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CheckIcon, ChevronRightIcon, ChevronsUpDownIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import {
-  Combobox,
-  ComboboxCollection,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxGroup,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxLabel,
-  ComboboxList,
-} from "@/components/ui/combobox";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   CATEGORY_OPTIONS,
   GROUPED_CATEGORY_OPTIONS,
@@ -23,19 +15,19 @@ import type { ConditionCategory } from "./types";
 
 /**
  * "Indicator type" picker for the condition builder: a click-through menu of
- * indicator groups (Price, Moving Averages, Momentum & Oscillators, …) where
- * each group expands on click to list its categories, plus a search box that
- * flattens everything to the matching categories across all groups.
+ * indicator groups (Price, Moving Averages, Momentum & Oscillators, …). Each
+ * group heading expands on click to list its categories; the search box at the
+ * top flattens the menu to the matching categories across every group.
  *
- * Built on the base-ui Combobox. We hand it the already-expanded / already-
- * filtered groups as `items` (instead of using its internal filter), which is
- * what lets collapsed groups keep their heading with zero rows underneath.
+ * Deliberately NOT built on the base-ui Combobox: it drops any group with zero
+ * rows, which makes collapsed groups disappear. This is a plain popover with
+ * our own rows, so every heading is always rendered.
  */
 
-type MenuGroup = { value: string; items: CategoryOption[]; total: number };
+type MenuGroup = { name: string; items: CategoryOption[]; total: number };
 
 const ALL_GROUPS: MenuGroup[] = GROUPED_CATEGORY_OPTIONS.map((g) => ({
-  value: g.group,
+  name: g.group,
   items: g.options,
   total: g.options.length,
 }));
@@ -60,10 +52,9 @@ export function IndicatorTypePicker({
     [value]
   );
 
-  // Text the user has actually typed since opening (not the selected label
-  // base-ui writes into the input on open / select).
-  const [typed, setTyped] = useState("");
-  const query = typed.trim().toLowerCase();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
 
   // Groups the user has clicked open; the selected category's group starts open.
   const [expanded, setExpanded] = useState<Set<string>>(
@@ -77,89 +68,172 @@ export function IndicatorTypePicker({
       return next;
     });
 
+  // Searching ignores expansion: show every matching category under its group
+  // heading and drop groups with no match. Browsing shows every heading.
   const groups = useMemo<MenuGroup[]>(() => {
-    if (query) {
-      // Searching: ignore expansion, show every matching category under its
-      // group heading, drop groups with no match.
-      return ALL_GROUPS.map((g) => ({
-        ...g,
-        items: g.items.filter((o) => matchesQuery(o, query)),
-      })).filter((g) => g.items.length > 0);
-    }
-    // Browsing: every heading, rows only for open groups.
+    if (!q) return ALL_GROUPS;
     return ALL_GROUPS.map((g) => ({
       ...g,
-      items: expanded.has(g.value) ? g.items : [],
-    }));
-  }, [query, expanded]);
+      items: g.items.filter((o) => matchesQuery(o, q)),
+    })).filter((g) => g.items.length > 0);
+  }, [q]);
+  const isGroupOpen = (g: MenuGroup) => Boolean(q) || expanded.has(g.name);
+
+  // Keyboard: ↑/↓ move through the visible category rows, Enter picks.
+  const visibleItems = useMemo(
+    () => groups.flatMap((g) => (isGroupOpen(g) ? g.items : [])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [groups, expanded, q]
+  );
+  const [active, setActive] = useState<string | null>(null);
+  useEffect(() => {
+    setActive(q ? (visibleItems[0]?.value ?? null) : null);
+  }, [q, visibleItems]);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!active) return;
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-value="${active}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+
+  const pick = (o: CategoryOption) => {
+    onChange(o.value);
+    setExpanded((prev) => new Set(prev).add(o.group));
+    setOpen(false);
+  };
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (visibleItems.length === 0) return;
+      const i = visibleItems.findIndex((o) => o.value === active);
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      const next =
+        i === -1
+          ? step === 1
+            ? 0
+            : visibleItems.length - 1
+          : (i + step + visibleItems.length) % visibleItems.length;
+      setActive(visibleItems[next].value);
+    } else if (e.key === "Enter") {
+      const o = visibleItems.find((x) => x.value === active) ?? visibleItems[0];
+      if (o) {
+        e.preventDefault();
+        pick(o);
+      }
+    }
+  };
 
   return (
-    <Combobox<CategoryOption>
-      items={groups}
-      value={selected}
-      onValueChange={(v) => {
-        const opt = Array.isArray(v) ? v[0] : v;
-        if (!opt) return;
-        onChange(opt.value);
-        setExpanded((prev) => new Set(prev).add(opt.group));
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) {
+          setQuery("");
+          if (selected) setExpanded((prev) => new Set(prev).add(selected.group));
+        }
       }}
-      onInputValueChange={(v, details) =>
-        setTyped(details.reason === "input-change" ? v : "")
-      }
-      onOpenChange={(open) => {
-        if (open) setTyped("");
-      }}
-      itemToStringLabel={(o) => o.label}
-      isItemEqualToValue={(a, b) => a?.value === b?.value}
-      // `items` is already filtered above; keep base-ui from filtering again.
-      filter={() => true}
-      openOnInputClick
     >
-      <ComboboxInput
-        className="w-full"
-        placeholder="Pick a group, or type to search"
-      />
-      <ComboboxContent>
-        <ComboboxEmpty>No indicator matches.</ComboboxEmpty>
-        <ComboboxList className="max-h-[min(75vh,calc(var(--available-height)-2.5rem))]">
-          {(group: MenuGroup) => {
-            const open = Boolean(query) || expanded.has(group.value);
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          role="combobox"
+          aria-expanded={open}
+          className="w-full justify-between font-normal"
+        >
+          <span className="truncate">{selected?.label ?? "Select indicator type"}</span>
+          {selected && (
+            <span className="text-muted-foreground ml-2 hidden truncate text-xs sm:inline">
+              {selected.group}
+            </span>
+          )}
+          <ChevronsUpDownIcon className="ml-auto size-3.5 shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        className="w-(--radix-popover-trigger-width) min-w-64 p-0"
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          inputRef.current?.focus();
+        }}
+      >
+        <div className="border-b p-1">
+          <Input
+            ref={inputRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={onInputKeyDown}
+            placeholder="Click a group below, or type to search all"
+            className="h-8 border-none bg-transparent text-xs shadow-none focus-visible:ring-0"
+          />
+        </div>
+        <div
+          ref={listRef}
+          className="max-h-[min(70vh,calc(var(--radix-popover-content-available-height)-3rem))] overflow-y-auto overscroll-contain p-1"
+        >
+          {groups.length === 0 && (
+            <p className="text-muted-foreground py-4 text-center text-xs">
+              No indicator matches.
+            </p>
+          )}
+          {groups.map((g) => {
+            const isOpen = isGroupOpen(g);
             return (
-              <ComboboxGroup key={group.value} items={group.items}>
-                <ComboboxLabel
-                  className={cn(
-                    "bg-popover text-foreground sticky top-0 z-10 flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium",
-                    !query && "hover:bg-accent cursor-pointer select-none"
-                  )}
-                  // Keep focus in the search input so the popup stays open.
-                  onMouseDown={(e) => e.preventDefault()}
+              <div key={g.name}>
+                <button
+                  type="button"
                   onClick={() => {
-                    if (!query) toggleGroup(group.value);
+                    if (!q) toggleGroup(g.name);
                   }}
+                  aria-expanded={isOpen}
+                  className={cn(
+                    "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium",
+                    q ? "cursor-default" : "hover:bg-accent hover:text-accent-foreground"
+                  )}
                 >
                   <ChevronRightIcon
                     className={cn(
-                      "text-muted-foreground size-3.5 transition-transform",
-                      open && "rotate-90"
+                      "text-muted-foreground size-3.5 shrink-0 transition-transform",
+                      isOpen && "rotate-90"
                     )}
                   />
-                  {group.value}
+                  {g.name}
                   <span className="text-muted-foreground ml-auto tabular-nums">
-                    {query ? `${group.items.length}/${group.total}` : group.total}
+                    {q ? `${g.items.length}/${g.total}` : g.total}
                   </span>
-                </ComboboxLabel>
-                <ComboboxCollection>
-                  {(o: CategoryOption) => (
-                    <ComboboxItem key={o.value} value={o} className="pl-7">
-                      {o.label}
-                    </ComboboxItem>
-                  )}
-                </ComboboxCollection>
-              </ComboboxGroup>
+                </button>
+                {isOpen &&
+                  g.items.map((o) => {
+                    const isSelected = o.value === value;
+                    const isActive = o.value === active;
+                    return (
+                      <button
+                        type="button"
+                        key={o.value}
+                        data-value={o.value}
+                        onClick={() => pick(o)}
+                        onMouseMove={() => setActive(o.value)}
+                        className={cn(
+                          "flex w-full items-center rounded-md py-1 pr-2 pl-7 text-left text-xs/relaxed",
+                          "hover:bg-accent hover:text-accent-foreground",
+                          isActive && "bg-accent text-accent-foreground",
+                          isSelected && "font-medium"
+                        )}
+                      >
+                        {o.label}
+                        {isSelected && <CheckIcon className="ml-auto size-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+              </div>
             );
-          }}
-        </ComboboxList>
-      </ComboboxContent>
-    </Combobox>
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
