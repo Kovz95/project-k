@@ -17,7 +17,8 @@ import {
   type BasisPeriod,
 } from "@/lib/attribution";
 import { useRollAdjust } from "@/lib/useRollAdjust";
-import { groupMetricsByCategory, DERIVED_METRICS, isMetricUnavailable } from "@/lib/metricCategories";
+import { groupMetricsByCategory, isMetricUnavailable } from "@/lib/metricCategories";
+import { useMetricUniverse } from "@/lib/metricUniverse";
 import MetricPicker from "@/components/MetricPicker";
 import type { RevisionData, ClassifiedBase, TimeValue } from "@/lib/dataService";
 import ClassificationFilters, {
@@ -170,40 +171,6 @@ const RANKING_TEMPLATES: RankingTemplate[] = [
     metrics: ["1M Price Chg%", "3M Price Chg%", "6M Price Chg%", "1Y Price Chg%", "% off 52wk High"],
   },
 ];
-
-const METRIC_OPTIONS: Record<string, string[]> = {
-  Volume: ["Volume"],
-  Valuation: [
-    "P/E LTM", "P/E FY2", "P/S LTM", "P/S FY2",
-    "EV/EBITDA LTM", "EV/EBITDA FY2", "P/FFO LTM", "P/FFO FY2",
-    "P/AFFO LTM", "P/AFFO FY2", "Implied Cap Rate",
-  ],
-  "Company Defaults": ["EPS (Default)", "EPS FY1 (Default)", "EPS Growth (Default)", "EPS Growth FY1 (Default)"],
-  Yields: [
-    "FFO Yield LTM", "FFO Yield FY2", "AFFO Yield LTM", "AFFO Yield FY2",
-    "Dividend Yield",
-  ],
-  Estimates: [
-    "EPS FY1", "EPS FY2", "FFO FY1", "FFO FY2",
-    "AFFO FY1", "AFFO FY2", "EBITDA FY1", "EBITDA FY2",
-  ],
-  Growth: [
-    "FY1 EPS Growth", "FY2 EPS Growth",
-    "FY1 FFO Growth", "FY2 FFO Growth",
-    "FY1 AFFO Growth", "FY2 AFFO Growth",
-  ],
-  Performance: [
-    "1Y Price Chg%", "6M Price Chg%", "3M Price Chg%", "1M Price Chg%",
-    "% off 52wk High", "% off 52wk Low",
-  ],
-  "Short Interest": [
-    "Short Interest%", "SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M",
-  ],
-  Other: [
-    "close", "Enterprise Value", "Dividend",
-    "Buy Ratings", "Hold Ratings", "Sell Ratings",
-  ],
-};
 
 const REVISION_METRICS = [
   "FFO FY2", "FFO FY1", "EPS FY2", "EPS FY1", "AFFO FY2", "AFFO FY1",
@@ -528,13 +495,10 @@ export default function Ranking() {
   // Warm the tickers cache so the metric list below can enumerate every metric
   // in the workbook (not just the curated defaults available at cold-start).
   const { data: tickersMetaAll } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers });
-  // Curated metrics + the loaded universe's metrics + derived, grouped by category.
-  // Recomputes once the ticker cache resolves so newly-discovered metrics appear.
-  const metricCategoriesDyn = useMemo(() => {
-    const s = new Set<string>([...Object.values(METRIC_OPTIONS).flat(), ...DERIVED_METRICS]);
-    for (const t of tickersMetaAll || getTickersCacheSync() || []) for (const m of t.metrics || []) s.add(m);
-    return groupMetricsByCategory([...s]);
-  }, [tickersMetaAll]);
+  // The app-wide metric universe (lib/metricUniverse), grouped by category —
+  // feeds the revision-metric choices below (the pickers use it directly).
+  const metricUniverse = useMetricUniverse();
+  const metricCategoriesDyn = useMemo(() => groupMetricsByCategory(metricUniverse), [metricUniverse]);
 
   // Estimate-revision metric choices: every FY1/FY2 estimate line available in the
   // data (FFO/AFFO/EPS/EBITDA/…), not just a hardcoded handful. Falls back to the

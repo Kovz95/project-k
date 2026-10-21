@@ -117,7 +117,7 @@ const text = (sel) => page.$eval(sel, (e) => e.innerText.trim()).catch(() => nul
 const exists = (sel) => page.$(sel).then((h) => !!h);
 async function clickText(selector, needle) {
   const hs = await page.$$(selector);
-  for (const h of hs) { const t = await h.evaluate((e) => e.innerText || ""); if (t.includes(needle)) { await h.click(); return true; } }
+  for (const h of hs) { const t = await h.evaluate((e) => e.innerText || ""); if (t.includes(needle)) { try { await h.click(); } catch { await h.evaluate((e) => e.click()); } return true; } }
   return false;
 }
 async function waitFor(sel, ms = 30000) { await page.waitForSelector(sel, { timeout: ms }); }
@@ -181,7 +181,7 @@ async function drivePicker(site) {
     await sleep(300);
     const first = (await pickable())[0] ?? null;
     if (first) {
-      await page.click(`${panel} ${q(`${T}-opt-${first}`)}`);
+      await clickSel(`${panel} ${q(`${T}-opt-${first}`)}`);
       await waitGone(panel);
       check(`${site.id}: pick closes and the trigger shows it`, (await page.$eval(q(T), (e) => e.getAttribute("data-value"))) === first, { first, label: await text(q(T)) });
     } else {
@@ -194,13 +194,13 @@ async function drivePicker(site) {
   check(`${site.id}: counts add up`, nAll > 0 && nMkt > 0 && nFund > 0 && nAll === nMkt + nFund + nOther, { nAll, nMkt, nFund, nOther });
   await shot(`${site.id}-open`);
   // Fundamentals scope
-  await page.click(q(`${T}-family-fundamental`));
+  await clickSel(q(`${T}-family-fundamental`));
   await sleep(400);
   const catsFund = await catIds();
   check(`${site.id}: Fundamentals scope shows parsed groups and no Price / Valuation`, catsFund.some((c) => c.includes(" › ")) && !catsFund.includes("Price") && !catsFund.includes("Valuation"), catsFund.slice(0, 8));
   check(`${site.id}: parsed fundamental row offered there`, await optExists(site.fundItem ?? FUND_ITEM));
   // Market scope
-  await page.click(q(`${T}-family-market`));
+  await clickSel(q(`${T}-family-market`));
   await sleep(400);
   const catsMkt = await catIds();
   check(`${site.id}: Market scope has no parsed groups and offers ${site.marketPick}`, !catsMkt.some((c) => c.includes(" › ")) && (await optExists(site.marketPick)), catsMkt);
@@ -217,7 +217,7 @@ async function drivePicker(site) {
   await setInput(q(`${T}-search`), "");
   await sleep(300);
   // Pick
-  await page.click(`${panel} ${q(`${T}-opt-${site.marketPick}`)}`);
+  await clickSel(`${panel} ${q(`${T}-opt-${site.marketPick}`)}`);
   if (site.mode === "multi") {
     await sleep(300);
     check(`${site.id}: multi pick keeps the panel open and checks the row`, (await exists(panel)) && (await page.$eval(`${panel} ${q(`${T}-opt-${site.marketPick}`)}`, (e) => e.getAttribute("data-selected-metric"))) === "1");
@@ -243,17 +243,17 @@ async function drivePicker(site) {
   // Scope persistence (app-wide key)
   await clickSel(q(T));
   await waitFor(panel);
-  await page.click(q(`${T}-family-fundamental`));
+  await clickSel(q(`${T}-family-fundamental`));
   await sleep(200);
   check(`${site.id}: scope persisted under the app-wide key`, (await page.evaluate(() => localStorage.getItem("reit-viz.metricFamily.v1"))) === "fundamental");
-  await page.click(q(`${T}-family-all`));
+  await clickSel(q(`${T}-family-all`));
   await page.keyboard.press("Escape");
   await waitGone(panel).catch(() => {});
 }
 
 // ── sites converted so far (one row per rollout phase entry) ──────────────
-const pickTicker = async (trigger, tk) => { await page.click(q(trigger)); await waitFor("[cmdk-input]"); await page.type("[cmdk-input]", tk); await sleep(300); await clickText("[cmdk-item]", tk); await sleep(1500); };
-const openSidebarSection = async (section, probe) => { if (!(await exists(q(probe)))) { await page.click(q(`section-${section}`)); await waitFor(q(probe)); } };
+const pickTicker = async (trigger, tk) => { await clickSel(q(trigger)); await waitFor("[cmdk-input]"); await page.type("[cmdk-input]", tk); await sleep(300); await clickText("[cmdk-item]", tk); await sleep(1500); };
+const openSidebarSection = async (section, probe) => { if (!(await exists(q(probe)))) { await clickSel(q(`section-${section}`)); await waitFor(q(probe)); } };
 const SITES = [
   // Phase 0 pilot
   { id: "valuation", route: "#/valuation", testId: "val-metric-select", mode: "single", marketPick: "close",
@@ -270,16 +270,16 @@ const SITES = [
   { id: "corr-series-a", route: "#/correlation", testId: "corr-series-a-metric", mode: "single", marketPick: "low",
     // The default Series A name (SPG) is not in the synthetic universe, so
     // coverage would leave only the current metric: pick AAA first.
-    setup: async () => { await page.click(q("tab-pairwise")); await sleep(300); await page.click(q("corr-series-a")); await waitFor(q("corr-series-a-ticker")); await pickTicker("corr-series-a-ticker", TK_A); await waitFor(q("corr-series-a-metric")); } },
+    setup: async () => { await clickSel(q("tab-pairwise")); await sleep(300); await clickSel(q("corr-series-a")); await waitFor(q("corr-series-a-ticker")); await pickTicker("corr-series-a-ticker", TK_A); await waitFor(q("corr-series-a-metric")); } },
   { id: "corr-universe", route: "#/correlation", testId: "uni-corr-metric", mode: "single", marketPick: "low",
-    setup: async () => { await page.click(q("tab-matrix")); await waitFor(q("uni-corr-metric")); } },
+    setup: async () => { await clickSel(q("tab-matrix")); await waitFor(q("uni-corr-metric")); } },
   // Phase 2 — screening / ranking / cross-section pages
   { id: "screener-cond", route: "#/screener", testId: "select-metric", mode: "single", marketPick: "close", optional: true },
   { id: "screener-rv-val", route: "#/screener", testId: "select-rv-val", mode: "single", lite: true, optional: true },
   { id: "ranking-add", route: "#/ranking", testId: "add-metric-select", mode: "add", marketPick: "close",
     after: async (p) => { await sleep(800); check("ranking: picked metric became a column chip", (await p.$$eval("span", (els) => els.map((e) => e.innerText.trim()))).includes("close")); } },
   { id: "ranking-rev", route: "#/ranking", testId: "rev-metric-select", mode: "single", lite: true, query: "EPS",
-    setup: async () => { await page.click(q("toggle-revisions")); await waitFor(q("rev-metric-select")); } },
+    setup: async () => { await clickSel(q("toggle-revisions")); await waitFor(q("rev-metric-select")); } },
   { id: "scatter-x", route: "#/scatter", testId: "scatter-x", mode: "single", marketPick: "close" },
   { id: "scatter-size", route: "#/scatter", testId: "scatter-z", mode: "single", marketPick: "close",
     after: async (p) => { await p.click(q("scatter-z")); await waitFor(q("scatter-z-panel")); await p.click(`${q("scatter-z-panel")} ${q("scatter-z-opt-")}`); await waitGone(q("scatter-z-panel")); check("scatter: Size back to None (uniform)", /None/.test((await text(q("scatter-z"))) ?? "")); } },
@@ -291,7 +291,11 @@ const SITES = [
   { id: "pd-screener-val", route: "#/pd-screener", testId: "pds-val-metric", mode: "single", lite: true, optional: true },
   // Inside a shadcn Dialog (popover z-order check)
   { id: "basket-inspector", route: "#/", testId: "basket-math-metric", mode: "single", marketPick: "close", optional: true,
-    setup: async () => { await openSidebarSection("baskets", "section-baskets"); const b = await page.$('[data-testid^="basket-inspect-"]'); if (b) { await b.click(); await waitFor(q("basket-math-metric")).catch(() => {}); } } },
+    setup: async () => {
+      if (!(await exists('[data-testid^="basket-inspect-"]'))) { await clickSel(q("section-baskets")).catch(() => {}); await page.waitForSelector('[data-testid^="basket-inspect-"]', { timeout: 8000 }).catch(() => null); }
+      const b = await page.$('[data-testid^="basket-inspect-"]');
+      if (b) { await b.evaluate((e) => { e.scrollIntoView({ block: "center" }); e.click(); }); await waitFor(q("basket-math-metric")).catch(() => {}); }
+    } },
   // Phase 3 — Charts internals, optimizers, walls, data
   { id: "charts-metric-swap", route: "#/", testId: { prefix: "metric-swap-" }, mode: "single", marketPick: "low", iconTrigger: true },
   { id: "charts-color-by", route: "#/", testId: { prefix: "colorby-pane-" }, mode: "single", marketPick: "low", iconTrigger: true },
@@ -324,13 +328,13 @@ async function driveDataColumns() {
   const count = (k) => page.$eval(`${q(`data-column-family-${k}`)} span:last-child`, (e) => parseInt(e.textContent, 10)).catch(() => null);
   const nAll = await count("all"), nMkt = await count("market"), nFund = await count("fundamental"), nOther = (await count("other")) ?? 0;
   check("data-columns: family tabs with counts that add up", nAll > 0 && nMkt > 0 && nFund > 0 && nAll === nMkt + nFund + nOther, { nAll, nMkt, nFund, nOther });
-  await page.click(q("data-column-family-fundamental"));
+  await clickSel(q("data-column-family-fundamental"));
   await sleep(300);
   // Group headers are the bold uppercase dividers inside the list (the family
   // tabs use tracking-wide, the headers tracking-wider).
   const groupHeads = await page.$$eval("[data-radix-popper-content-wrapper] div.font-semibold.uppercase.tracking-wider", (els) => els.map((e) => e.textContent.trim()));
   check("data-columns: Fundamentals scope lists only parsed / fundamental groups", groupHeads.length > 0 && groupHeads.every((h) => h.includes("›") || /^(DEFAULT|GROWTH|ESTIMATES|GUIDANCE|REPORTED|REIT|RETURNS|BANKS|INSURANCE|DIVIDENDS)/i.test(h)), groupHeads.slice(0, 6));
-  await page.click(q("data-column-family-all"));
+  await clickSel(q("data-column-family-all"));
   await page.keyboard.press("Escape");
   await sleep(300);
 }
@@ -357,7 +361,7 @@ try {
     // ── Seed fundamentals through the Data Manager (direct upload) ───────
     console.log("seed fundamentals");
     await boot("#/");
-    await page.click(q("data-manager-btn"));
+    await clickSel(q("data-manager-btn"));
     await waitFor(q("fundamentals-panel"));
     const input = await page.$(q("fund-file-input"));
     await input.uploadFile(WB_FUND);
@@ -372,15 +376,15 @@ try {
   if (!(await exists(q("series-ticker-picker")))) await clickText("button", "Pick Series");
   await waitFor(q("series-ticker-picker"));
   if (!(await exists(q("metric-family-tabs"))) || !(await page.$eval(q("series-ticker-picker"), (e, t) => e.innerText.includes(t), TK_A).catch(() => false))) {
-    await page.click(q("series-ticker-picker")); await waitFor("[cmdk-input]"); await page.type("[cmdk-input]", TK_A); await sleep(300); await clickText("[cmdk-item]", TK_A); await sleep(2500);
+    await clickSel(q("series-ticker-picker")); await waitFor("[cmdk-input]"); await page.type("[cmdk-input]", TK_A); await sleep(300); await clickText("[cmdk-item]", TK_A); await sleep(2500);
   }
   await waitFor(q("metric-family-tabs"));
   check("sidebar: family tabs render", (await exists(q("metric-family-market"))) && (await exists(q("metric-family-fundamental"))));
-  await page.click(q("metric-family-fundamental"));
+  await clickSel(q("metric-family-fundamental"));
   await sleep(300);
   check("sidebar: Fundamentals scope lists the parsed row", await exists(`[data-testid="metric-${FUND_ITEM}"]`));
   check("sidebar: scope written to the app-wide key (legacy key gone)", (await page.evaluate(() => [localStorage.getItem("reit-viz.metricFamily.v1"), localStorage.getItem("reit-viz.sidebarMetricFamily.v1")])).join("|") === "fundamental|");
-  await page.click(q("metric-family-all"));
+  await clickSel(q("metric-family-all"));
 
   for (const site of SITES) {
     if (ONLY && site.id !== ONLY && site.testId !== ONLY && site.testId?.prefix !== ONLY) continue;
