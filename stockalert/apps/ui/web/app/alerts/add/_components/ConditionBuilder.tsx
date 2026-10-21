@@ -1019,10 +1019,15 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
               />
               <ComboboxContent>
                 <ComboboxEmpty>No indicator matches.</ComboboxEmpty>
-                <ComboboxList>
+                {/* Taller than the primitive's ~250px default: the catalog has
+                    68 categories, so show as much as the viewport allows, with
+                    the group heading pinned while that group scrolls by. */}
+                <ComboboxList className="max-h-[min(75vh,calc(var(--available-height)-2.5rem))]">
                   {(group: { value: string; items: CategoryOption[] }) => (
                     <ComboboxGroup key={group.value} items={group.items}>
-                      <ComboboxLabel>{group.value}</ComboboxLabel>
+                      <ComboboxLabel className="bg-popover sticky top-0 z-10 font-medium">
+                        {group.value}
+                      </ComboboxLabel>
                       <ComboboxCollection>
                         {(o: CategoryOption) => (
                           <ComboboxItem key={o.value} value={o}>
