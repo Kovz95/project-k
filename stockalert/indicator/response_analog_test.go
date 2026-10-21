@@ -152,3 +152,41 @@ func TestResponseAnalog_Registered(t *testing.T) {
 		t.Fatalf("short input: err=%v len=%d", err, len(out))
 	}
 }
+
+func TestResponseAnalogDetailAt_MatchesSeries(t *testing.T) {
+	d, x := synthLegs(4, 10, 20, []float64{4, 5, 6, 7}, 0.5)
+	params := map[string]interface{}{"_computed_input": x, "history": 1000, "reversal": 5.0}
+	det := ResponseAnalogDetailAt(d, params, -1)
+	if det == nil {
+		t.Fatal("nil detail")
+	}
+	last := len(x) - 1
+	if det.Bar != last || det.Dir != 1 || det.LegStart != last-5 {
+		t.Fatalf("bar/dir/legStart = %d/%d/%d, want %d/1/%d", det.Bar, det.Dir, det.LegStart, last, last-5)
+	}
+	if len(det.Analogs) != 4 {
+		t.Fatalf("analogs = %d, want 4", len(det.Analogs))
+	}
+	// Analog responses at the matched distance: half of 4/5/6/7 %.
+	for i, want := range []float64{2, 2.5, 3, 3.5} {
+		a := det.Analogs[i]
+		if !approx(a.RespPct, want) {
+			t.Errorf("analog %d RespPct = %v, want %v", i, a.RespPct, want)
+		}
+		// A flat bar at the pivot can lengthen a leg by one; the sample is always 5 bars before the end.
+		if !approx(a.IndMove, 20) || a.End-a.Start < 10 || a.End-a.Start > 11 || a.End-a.Sample != 5 {
+			t.Errorf("analog %d shape: move=%v bars=%d sampleBars=%d", i, a.IndMove, a.End-a.Start, a.Sample-a.Start)
+		}
+		if !approx(a.FullPct, []float64{4, 5, 6, 7}[i]) {
+			t.Errorf("analog %d FullPct = %v", i, a.FullPct)
+		}
+	}
+	if !approx(det.Median, 2.75) || det.Pctile != 0 || !approx(det.PricePct, 0.5) || !approx(det.Move, 10) {
+		t.Errorf("median/pctile/pricePct/move = %v/%v/%v/%v", det.Median, det.Pctile, det.PricePct, det.Move)
+	}
+	// Must agree with the series outputs at the same bar.
+	out := computeResponseAnalog(d, params)
+	if !approx(out.pctile[last], det.Pctile) || !approx(out.ratio[last], det.Ratio) {
+		t.Errorf("detail disagrees with series: pctile %v vs %v, ratio %v vs %v", det.Pctile, out.pctile[last], det.Ratio, out.ratio[last])
+	}
+}

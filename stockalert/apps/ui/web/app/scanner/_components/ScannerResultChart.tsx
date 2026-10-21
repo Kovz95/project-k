@@ -54,21 +54,35 @@ function resolveCssColor(cssColor: string): string {
   return computed && /^rgb/.test(computed) ? computed : "rgb(113, 113, 122)";
 }
 
+/** An extra marker to draw on the candles at a given bar (ISO time). */
+export type ChartMarker = {
+  time: string;
+  text: string;
+  color: string;
+  position: "aboveBar" | "belowBar";
+  shape: "circle" | "square" | "arrowUp" | "arrowDown";
+};
+
 type Props = {
   ticker: string;
   timeframe: Timeframe;
   conditions: string[];
   matchDate: string | null;
   enabled: boolean;
+  /** Trailing bars to fetch; omit for the server default (~3 years daily). */
+  maxBars?: number;
+  /** Additional markers (e.g. analog legs) drawn on the price candles. */
+  markers?: ChartMarker[];
 };
 
-export function ScannerResultChart({ ticker, timeframe, conditions, matchDate, enabled }: Props) {
-  const { data, isPending, error } = useIndicatorSeries({ ticker, timeframe, conditions, enabled });
+export function ScannerResultChart({ ticker, timeframe, conditions, matchDate, enabled, maxBars, markers }: Props) {
+  const { data, isPending, error } = useIndicatorSeries({ ticker, timeframe, conditions, enabled, maxBars });
 
   const chartRef = React.useRef<HTMLDivElement>(null);
   const chartInstance = React.useRef<IChartApi | null>(null);
   const timesRef = React.useRef<Time[]>([]);
   const barsRef = React.useRef<ChartBar[]>([]);
+  const markersApiRef = React.useRef<ReturnType<typeof createSeriesMarkers<Time>> | null>(null);
   const isIntraday = timeframe === Timeframe.TIMEFRAME_HOURLY;
 
   const defaultRange = isIntraday ? 3 : timeframe === Timeframe.TIMEFRAME_WEEKLY ? null : 12;
@@ -182,24 +196,11 @@ export function ScannerResultChart({ ticker, timeframe, conditions, matchDate, e
       panes.forEach((p, i) => p.setStretchFactor(i === 0 ? 3 : 1));
     } catch { /* older API: ignore */ }
 
-    // Marker on the bar the scan matched.
-    if (matchDate) {
-      const target = matchDate.slice(0, 10);
-      const idx = bars.findIndex((b) => b.time && b.time.slice(0, 10) === target);
-      if (idx >= 0) {
-        try {
-          createSeriesMarkers(candleSeries, [
-            {
-              time: times[idx],
-              position: "aboveBar",
-              color: "#2962FF",
-              shape: "arrowDown",
-              text: "scan match",
-            },
-          ]);
-        } catch { /* markers API differs: skip */ }
-      }
-    }
+    // Markers plugin (scan-match arrow + any extra markers); populated by the
+    // effect below so markers that arrive after the chart is built still show.
+    try {
+      markersApiRef.current = createSeriesMarkers(candleSeries, []);
+    } catch { /* markers API differs: skip */ }
 
     applyRange(range);
 
@@ -213,11 +214,48 @@ export function ScannerResultChart({ ticker, timeframe, conditions, matchDate, e
 
     return () => {
       ro.disconnect();
+      markersApiRef.current = null;
       chart.remove();
       chartInstance.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result, isIntraday]);
+
+  // Markers: the scan-match arrow plus any caller-supplied markers, each
+  // snapped to the bar whose date matches (markers on unknown bars are skipped).
+  React.useEffect(() => {
+    const api = markersApiRef.current;
+    const bars = barsRef.current;
+    const times = timesRef.current;
+    if (!api || bars.length === 0) return;
+    const indexOfDate = (iso: string) => {
+      if (isIntraday) return bars.findIndex((b) => b.time === iso);
+      const target = iso.slice(0, 10);
+      return bars.findIndex((b) => b.time && b.time.slice(0, 10) === target);
+    };
+    const out: {
+      time: Time;
+      position: "aboveBar" | "belowBar";
+      color: string;
+      shape: "circle" | "square" | "arrowUp" | "arrowDown";
+      text: string;
+    }[] = [];
+    if (matchDate) {
+      const idx = indexOfDate(matchDate);
+      if (idx >= 0) {
+        out.push({ time: times[idx], position: "aboveBar", color: "#2962FF", shape: "arrowDown", text: "scan match" });
+      }
+    }
+    for (const m of markers ?? []) {
+      const idx = indexOfDate(m.time);
+      if (idx >= 0) out.push({ time: times[idx], position: m.position, color: m.color, shape: m.shape, text: m.text });
+    }
+    // lightweight-charts requires markers in ascending time order.
+    out.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+    try {
+      api.setMarkers(out);
+    } catch { /* ignore */ }
+  }, [result, matchDate, markers, isIntraday]);
 
   // Re-apply the visible range when the user changes it (without rebuilding).
   React.useEffect(() => {

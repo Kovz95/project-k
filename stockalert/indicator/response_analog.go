@@ -94,7 +94,58 @@ func stdDevNaN(x []float64) float64 {
 	return math.Sqrt(ss / cnt)
 }
 
+// AnalogLegDetail describes one historical leg that qualified as an analog of
+// the current leg at the bar a ResponseAnalogDetail was taken for.
+type AnalogLegDetail struct {
+	Start, End, Sample int     // bar indices: leg pivots and the sample bar
+	IndMove            float64 // full size of the leg (indicator units)
+	RespPct            float64 // price % start->sample, signed in the leg's direction
+	FullPct            float64 // price % start->end, signed in the leg's direction
+}
+
+// ResponseAnalogDetail is the full comparison behind the ind_response_* /
+// ind_leg_* values at one bar: the current leg, the analog legs, and the
+// derived statistics. Produced by ResponseAnalogDetailAt.
+type ResponseAnalogDetail struct {
+	Bar        int     // the bar the detail was taken at
+	Reversal   float64 // leg-reversal threshold used (indicator units)
+	History    int
+	MinAnalogs int
+	Dir        int // +1 / -1; 0 when no leg is established yet
+	LegStart   int // pivot index of the current leg (-1 when Dir == 0)
+	Move       float64
+	Bars       int
+	PricePct   float64
+	Pctile     float64 // NaN below MinAnalogs
+	Ratio      float64 // NaN when median <= 0 or below MinAnalogs
+	Median     float64 // NaN when there are no analogs
+	Analogs    []AnalogLegDetail
+}
+
+// ResponseAnalogDetailAt runs the same computation as the ind_response_* /
+// ind_leg_* indicators and returns the comparison behind bar `at` (negative =
+// the last bar). The input series is resolved exactly as for the indicators
+// (params["_computed_input"] or an OHLCV column named by params["input"]).
+func ResponseAnalogDetailAt(data *OHLCV, params map[string]interface{}, at int) *ResponseAnalogDetail {
+	n := data.Len()
+	if n == 0 {
+		return nil
+	}
+	if at < 0 || at >= n {
+		at = n - 1
+	}
+	_, d := runResponseAnalog(data, params, at)
+	return d
+}
+
 func computeResponseAnalog(data *OHLCV, params map[string]interface{}) responseAnalogOut {
+	out, _ := runResponseAnalog(data, params, -1)
+	return out
+}
+
+// runResponseAnalog is the shared engine. detailAt >= 0 asks for a
+// ResponseAnalogDetail snapshot at that bar (nil when the bar has no leg).
+func runResponseAnalog(data *OHLCV, params map[string]interface{}, detailAt int) (responseAnalogOut, *ResponseAnalogDetail) {
 	x := resolveInput(data, params)
 	closes := data.Close
 	n := len(closes)
@@ -103,8 +154,9 @@ func computeResponseAnalog(data *OHLCV, params map[string]interface{}) responseA
 		legMove: nanSeries(n), legBars: nanSeries(n), legDir: nanSeries(n),
 		analogs: nanSeries(n),
 	}
+	var detail *ResponseAnalogDetail
 	if len(x) != n || n == 0 {
-		return out
+		return out, nil
 	}
 
 	history := paramInt(params, "history", 500)
@@ -131,7 +183,14 @@ func computeResponseAnalog(data *OHLCV, params map[string]interface{}) responseA
 		reversal = mult * stdDevNaN(x)
 	}
 	if reversal <= 0 || math.IsNaN(reversal) {
-		return out
+		return out, nil
+	}
+	if detailAt >= 0 && detailAt < n {
+		detail = &ResponseAnalogDetail{
+			Bar: detailAt, Reversal: reversal, History: history, MinAnalogs: minAnalogs,
+			LegStart: -1, Move: math.NaN(), PricePct: math.NaN(),
+			Pctile: math.NaN(), Ratio: math.NaN(), Median: math.NaN(),
+		}
 	}
 
 	valid := func(i int) bool {
@@ -194,12 +253,19 @@ func computeResponseAnalog(data *OHLCV, params map[string]interface{}) responseA
 		move := (v - x[pivotIdx]) * fd // leg size so far, in indicator units
 		out.legDir[i] = fd
 		out.legBars[i] = float64(i - pivotIdx)
+		wantDetail := detail != nil && i == detailAt
+		if wantDetail {
+			detail.Dir, detail.LegStart, detail.Bars = dir, pivotIdx, i-pivotIdx
+		}
 		if move <= 0 {
 			continue
 		}
 		out.legMove[i] = move
 		cur := (closes[i]/closes[pivotIdx] - 1) * 100 * fd
 		out.pricePct[i] = cur
+		if wantDetail {
+			detail.Move, detail.PricePct = move, cur
+		}
 
 		// Collect analog responses: same-direction completed legs inside the
 		// history window that covered at least (1-tol)*move.
@@ -226,9 +292,26 @@ func computeResponseAnalog(data *OHLCV, params map[string]interface{}) responseA
 					break
 				}
 			}
-			resp = append(resp, (closes[k]/closes[lg.start]-1)*100*fd)
+			r := (closes[k]/closes[lg.start] - 1) * 100 * fd
+			resp = append(resp, r)
+			if wantDetail {
+				detail.Analogs = append(detail.Analogs, AnalogLegDetail{
+					Start: lg.start, End: lg.end, Sample: k,
+					IndMove: total, RespPct: r,
+					FullPct: (closes[lg.end]/closes[lg.start] - 1) * 100 * fd,
+				})
+			}
 		}
 		out.analogs[i] = float64(len(resp))
+		if wantDetail && len(resp) > 0 {
+			sortedD := append([]float64(nil), resp...)
+			sort.Float64s(sortedD)
+			if m := len(sortedD); m%2 == 1 {
+				detail.Median = sortedD[m/2]
+			} else {
+				detail.Median = (sortedD[m/2-1] + sortedD[m/2]) / 2
+			}
+		}
 		if len(resp) < minAnalogs {
 			continue
 		}
@@ -256,8 +339,11 @@ func computeResponseAnalog(data *OHLCV, params map[string]interface{}) responseA
 		if median > 0 {
 			out.ratio[i] = cur / median
 		}
+		if wantDetail {
+			detail.Pctile, detail.Ratio = out.pctile[i], out.ratio[i]
+		}
 	}
-	return out
+	return out, detail
 }
 
 // IndResponsePctile: percentile (0..100) of the current price response among

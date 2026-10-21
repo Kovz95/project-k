@@ -290,6 +290,50 @@ message GetIndicatorSeriesResponse {
   string error_message = 3;        // set if the request failed
 }
 
+// --- Response-analog detail (the past legs behind an ind_response_* value) ---
+
+// GetResponseAnalogsRequest asks, for one ticker and one condition that uses an
+// ind_response_* / ind_leg_* operand, which historical indicator legs were the
+// analogs behind the latest bar's value, and how price responded in each.
+message GetResponseAnalogsRequest {
+  string ticker = 1;
+  Timeframe timeframe = 2;
+  string condition = 3;            // serialized expression containing the ind_response_*/ind_leg_* operand
+}
+
+// AnalogLeg is one completed historical leg of the input indicator that was
+// comparable to the current leg (same direction, within `history`, reached at
+// least (1-tol) x the current leg's size).
+message AnalogLeg {
+  google.protobuf.Timestamp start_time = 1;   // leg's starting pivot bar
+  google.protobuf.Timestamp end_time = 2;     // leg's ending pivot bar
+  google.protobuf.Timestamp sample_time = 3;  // bar where the leg had covered the current leg's distance
+  double indicator_move = 4;                  // full size of this leg (indicator units)
+  int32 bars = 5;                             // end - start
+  int32 sample_bars = 6;                      // sample - start
+  double response_pct = 7;                    // price % from start to sample bar, signed in the leg's direction
+  double full_pct = 8;                        // price % from start to end bar, signed in the leg's direction
+}
+
+message GetResponseAnalogsResponse {
+  string error_message = 1;                   // set if the request failed
+  string label = 2;                           // the ind_* operand label, e.g. ind_response_pctile(history=1250, input=harsi_rsi(14))
+  string input_label = 3;                     // the input indicator label, e.g. harsi_rsi(14)
+  double reversal = 4;                        // leg-reversal threshold actually used (indicator units)
+  int32 history = 5;                          // history window (bars)
+  int32 direction = 6;                        // +1 up-leg, -1 down-leg, 0 = no leg yet
+  google.protobuf.Timestamp leg_start_time = 7; // current leg's pivot bar
+  google.protobuf.Timestamp bar_time = 8;       // the bar evaluated (latest)
+  double indicator_move = 9;                  // current leg size so far
+  int32 bars = 10;                            // bars since the pivot
+  double price_pct = 11;                      // current price response (signed %)
+  double pctile = 12;                         // NaN when below min_analogs
+  double ratio = 13;                          // NaN when median <= 0 or below min_analogs
+  double median_response = 14;                // median analog response_pct (NaN when no analogs)
+  int32 min_analogs = 15;
+  repeated AnalogLeg analogs = 16;            // in chronological order
+}
+
 // --- On-demand price update (streaming progress) ---
 
 // UpdatePricesRequest requests a price update for the given exchanges and optional tickers.
@@ -391,6 +435,7 @@ service PriceService {
   rpc GetHourlyDataQuality(GetHourlyDataQualityRequest) returns (GetHourlyDataQualityResponse);
   rpc RunScan(RunScanRequest) returns (RunScanResponse);
   rpc GetIndicatorSeries(GetIndicatorSeriesRequest) returns (GetIndicatorSeriesResponse);
+  rpc GetResponseAnalogs(GetResponseAnalogsRequest) returns (GetResponseAnalogsResponse);
   rpc UpdatePrices(UpdatePricesRequest) returns (stream UpdatePricesProgress);
   rpc PreviewDeleteTicker(PreviewDeleteTickerRequest) returns (PreviewDeleteTickerResponse);
   rpc DeleteTicker(DeleteTickerRequest) returns (DeleteTickerResponse);

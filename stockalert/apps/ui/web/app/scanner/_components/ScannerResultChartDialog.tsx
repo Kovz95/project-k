@@ -11,7 +11,9 @@ import {
 import { ExternalLinkIcon } from "lucide-react";
 import type { ScanMatch } from "../../../../../../gen/ts/price/v1/price";
 import { Timeframe } from "../../../../../../gen/ts/price/v1/price";
-import { ScannerResultChart } from "./ScannerResultChart";
+import { ScannerResultChart, type ChartMarker } from "./ScannerResultChart";
+import { ResponseAnalogPanel } from "./ResponseAnalogPanel";
+import { isResponseAnalogCondition, useResponseAnalogs } from "@/lib/hooks/useResponseAnalogs";
 
 function timeframeLabel(tf: Timeframe): string {
   switch (tf) {
@@ -36,6 +38,55 @@ export function ScannerResultChartDialog({ match, conditions, timeframe, onOpenC
   const tvUrl = match
     ? `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(match.ticker)}`
     : "#";
+
+  // If the scan used an ind_response_* / ind_leg_* condition, also fetch the
+  // analog legs behind it (all such operands in one scan share one input, so
+  // the first is representative).
+  const analogCondition = React.useMemo(
+    () => conditions.find(isResponseAnalogCondition) ?? null,
+    [conditions]
+  );
+  const analogs = useResponseAnalogs({
+    ticker: match?.ticker ?? null,
+    timeframe,
+    condition: analogCondition,
+    enabled: open,
+  });
+  const analogData = analogs.data && "data" in analogs.data ? analogs.data.data : null;
+  const analogError =
+    analogs.data && "error" in analogs.data ? analogs.data.error : analogs.error ? String(analogs.error) : null;
+
+  // Mark each analog's start on the candles (A1, A2, …) and the current leg's start.
+  const markers = React.useMemo<ChartMarker[]>(() => {
+    if (!analogData) return [];
+    const up = analogData.direction > 0;
+    const out: ChartMarker[] = analogData.analogs.flatMap((a, i) =>
+      a.startTime
+        ? [
+            {
+              time: a.startTime,
+              text: `A${i + 1}`,
+              color: "#FF6D00",
+              position: up ? "belowBar" : "aboveBar",
+              shape: up ? "arrowUp" : "arrowDown",
+            } as ChartMarker,
+          ]
+        : []
+    );
+    if (analogData.legStartTime) {
+      out.push({
+        time: analogData.legStartTime,
+        text: "leg start",
+        color: "#AA00FF",
+        position: up ? "belowBar" : "aboveBar",
+        shape: up ? "arrowUp" : "arrowDown",
+      });
+    }
+    return out;
+  }, [analogData]);
+
+  // Fetch enough bars for the analogs' window to be chartable.
+  const maxBars = analogCondition && analogData ? analogData.history + 50 : undefined;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -71,13 +122,20 @@ export function ScannerResultChartDialog({ match, conditions, timeframe, onOpenC
                 </a>
               </DialogDescription>
             </DialogHeader>
-            <ScannerResultChart
-              ticker={match.ticker}
-              timeframe={timeframe}
-              conditions={conditions}
-              matchDate={match.matchDate || null}
-              enabled={open}
-            />
+            <div className="max-h-[80vh] space-y-3 overflow-y-auto">
+              <ScannerResultChart
+                ticker={match.ticker}
+                timeframe={timeframe}
+                conditions={conditions}
+                matchDate={match.matchDate || null}
+                enabled={open}
+                maxBars={maxBars}
+                markers={markers}
+              />
+              {analogCondition && (
+                <ResponseAnalogPanel data={analogData} isPending={analogs.isPending} error={analogError} />
+              )}
+            </div>
           </>
         )}
       </DialogContent>

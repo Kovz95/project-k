@@ -76,6 +76,89 @@ export async function getIndicatorSeries(request: {
   }
 }
 
+export type AnalogLegData = {
+  startTime: string | null; // ISO
+  endTime: string | null;
+  sampleTime: string | null;
+  indicatorMove: number;
+  bars: number;
+  sampleBars: number;
+  responsePct: number;
+  fullPct: number;
+};
+
+export type ResponseAnalogsData = {
+  label: string;
+  inputLabel: string;
+  reversal: number;
+  history: number;
+  direction: number; // +1 / -1 / 0
+  legStartTime: string | null;
+  barTime: string | null;
+  indicatorMove: number | null;
+  bars: number;
+  pricePct: number | null;
+  pctile: number | null;
+  ratio: number | null;
+  medianResponse: number | null;
+  minAnalogs: number;
+  analogs: AnalogLegData[];
+};
+
+export type ResponseAnalogsResult = { data: ResponseAnalogsData } | { error: string };
+
+const finiteOrNull = (v: number) => (Number.isFinite(v) ? v : null);
+
+/**
+ * For one ticker and one ind_response_* / ind_leg_* condition, fetch the
+ * historical analog legs behind the latest bar's value plus the current leg.
+ */
+export async function getResponseAnalogs(request: {
+  ticker: string;
+  timeframe: Timeframe;
+  condition: string;
+}): Promise<ResponseAnalogsResult> {
+  try {
+    const res = await priceClient.getResponseAnalogs({
+      ticker: request.ticker,
+      timeframe: request.timeframe,
+      condition: request.condition,
+    });
+    if (res.errorMessage) return { error: res.errorMessage };
+    const iso = (d: Date | undefined) => (d ? d.toISOString() : null);
+    return {
+      data: {
+        label: res.label,
+        inputLabel: res.inputLabel,
+        reversal: res.reversal,
+        history: res.history,
+        direction: res.direction,
+        legStartTime: iso(res.legStartTime),
+        barTime: iso(res.barTime),
+        indicatorMove: finiteOrNull(res.indicatorMove),
+        bars: res.bars,
+        pricePct: finiteOrNull(res.pricePct),
+        pctile: finiteOrNull(res.pctile),
+        ratio: finiteOrNull(res.ratio),
+        medianResponse: finiteOrNull(res.medianResponse),
+        minAnalogs: res.minAnalogs,
+        analogs: res.analogs.map((a) => ({
+          startTime: iso(a.startTime),
+          endTime: iso(a.endTime),
+          sampleTime: iso(a.sampleTime),
+          indicatorMove: a.indicatorMove,
+          bars: a.bars,
+          sampleBars: a.sampleBars,
+          responsePct: a.responsePct,
+          fullPct: a.fullPct,
+        })),
+      },
+    };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 const RUN_SCAN_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
 
 export async function runScan(request: {

@@ -420,6 +420,86 @@ export interface GetIndicatorSeriesResponse {
   errorMessage: string;
 }
 
+/**
+ * GetResponseAnalogsRequest asks, for one ticker and one condition that uses an
+ * ind_response_* / ind_leg_* operand, which historical indicator legs were the
+ * analogs behind the latest bar's value, and how price responded in each.
+ */
+export interface GetResponseAnalogsRequest {
+  ticker: string;
+  timeframe: Timeframe;
+  /** serialized expression containing the ind_response_* /ind_leg_* operand */
+  condition: string;
+}
+
+/**
+ * AnalogLeg is one completed historical leg of the input indicator that was
+ * comparable to the current leg (same direction, within `history`, reached at
+ * least (1-tol) x the current leg's size).
+ */
+export interface AnalogLeg {
+  /** leg's starting pivot bar */
+  startTime?:
+    | Date
+    | undefined;
+  /** leg's ending pivot bar */
+  endTime?:
+    | Date
+    | undefined;
+  /** bar where the leg had covered the current leg's distance */
+  sampleTime?:
+    | Date
+    | undefined;
+  /** full size of this leg (indicator units) */
+  indicatorMove: number;
+  /** end - start */
+  bars: number;
+  /** sample - start */
+  sampleBars: number;
+  /** price % from start to sample bar, signed in the leg's direction */
+  responsePct: number;
+  /** price % from start to end bar, signed in the leg's direction */
+  fullPct: number;
+}
+
+export interface GetResponseAnalogsResponse {
+  /** set if the request failed */
+  errorMessage: string;
+  /** the ind_* operand label, e.g. ind_response_pctile(history=1250, input=harsi_rsi(14)) */
+  label: string;
+  /** the input indicator label, e.g. harsi_rsi(14) */
+  inputLabel: string;
+  /** leg-reversal threshold actually used (indicator units) */
+  reversal: number;
+  /** history window (bars) */
+  history: number;
+  /** +1 up-leg, -1 down-leg, 0 = no leg yet */
+  direction: number;
+  /** current leg's pivot bar */
+  legStartTime?:
+    | Date
+    | undefined;
+  /** the bar evaluated (latest) */
+  barTime?:
+    | Date
+    | undefined;
+  /** current leg size so far */
+  indicatorMove: number;
+  /** bars since the pivot */
+  bars: number;
+  /** current price response (signed %) */
+  pricePct: number;
+  /** NaN when below min_analogs */
+  pctile: number;
+  /** NaN when median <= 0 or below min_analogs */
+  ratio: number;
+  /** median analog response_pct (NaN when no analogs) */
+  medianResponse: number;
+  minAnalogs: number;
+  /** in chronological order */
+  analogs: AnalogLeg[];
+}
+
 /** UpdatePricesRequest requests a price update for the given exchanges and optional tickers. */
 export interface UpdatePricesRequest {
   /** at least one required */
@@ -4662,6 +4742,658 @@ export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> 
   },
 };
 
+function createBaseGetResponseAnalogsRequest(): GetResponseAnalogsRequest {
+  return { ticker: "", timeframe: 0, condition: "" };
+}
+
+export const GetResponseAnalogsRequest: MessageFns<GetResponseAnalogsRequest> = {
+  encode(message: GetResponseAnalogsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    if (message.timeframe !== 0) {
+      writer.uint32(16).int32(message.timeframe);
+    }
+    if (message.condition !== "") {
+      writer.uint32(26).string(message.condition);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetResponseAnalogsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetResponseAnalogsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.timeframe = reader.int32() as any;
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.condition = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetResponseAnalogsRequest {
+    return {
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      timeframe: isSet(object.timeframe) ? timeframeFromJSON(object.timeframe) : 0,
+      condition: isSet(object.condition) ? globalThis.String(object.condition) : "",
+    };
+  },
+
+  toJSON(message: GetResponseAnalogsRequest): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.timeframe !== 0) {
+      obj.timeframe = timeframeToJSON(message.timeframe);
+    }
+    if (message.condition !== "") {
+      obj.condition = message.condition;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetResponseAnalogsRequest>, I>>(base?: I): GetResponseAnalogsRequest {
+    return GetResponseAnalogsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetResponseAnalogsRequest>, I>>(object: I): GetResponseAnalogsRequest {
+    const message = createBaseGetResponseAnalogsRequest();
+    message.ticker = object.ticker ?? "";
+    message.timeframe = object.timeframe ?? 0;
+    message.condition = object.condition ?? "";
+    return message;
+  },
+};
+
+function createBaseAnalogLeg(): AnalogLeg {
+  return {
+    startTime: undefined,
+    endTime: undefined,
+    sampleTime: undefined,
+    indicatorMove: 0,
+    bars: 0,
+    sampleBars: 0,
+    responsePct: 0,
+    fullPct: 0,
+  };
+}
+
+export const AnalogLeg: MessageFns<AnalogLeg> = {
+  encode(message: AnalogLeg, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.startTime !== undefined) {
+      Timestamp.encode(toTimestamp(message.startTime), writer.uint32(10).fork()).join();
+    }
+    if (message.endTime !== undefined) {
+      Timestamp.encode(toTimestamp(message.endTime), writer.uint32(18).fork()).join();
+    }
+    if (message.sampleTime !== undefined) {
+      Timestamp.encode(toTimestamp(message.sampleTime), writer.uint32(26).fork()).join();
+    }
+    if (message.indicatorMove !== 0) {
+      writer.uint32(33).double(message.indicatorMove);
+    }
+    if (message.bars !== 0) {
+      writer.uint32(40).int32(message.bars);
+    }
+    if (message.sampleBars !== 0) {
+      writer.uint32(48).int32(message.sampleBars);
+    }
+    if (message.responsePct !== 0) {
+      writer.uint32(57).double(message.responsePct);
+    }
+    if (message.fullPct !== 0) {
+      writer.uint32(65).double(message.fullPct);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AnalogLeg {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseAnalogLeg();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.startTime = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.endTime = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.sampleTime = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 4: {
+          if (tag !== 33) {
+            break;
+          }
+
+          message.indicatorMove = reader.double();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.bars = reader.int32();
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.sampleBars = reader.int32();
+          continue;
+        }
+        case 7: {
+          if (tag !== 57) {
+            break;
+          }
+
+          message.responsePct = reader.double();
+          continue;
+        }
+        case 8: {
+          if (tag !== 65) {
+            break;
+          }
+
+          message.fullPct = reader.double();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): AnalogLeg {
+    return {
+      startTime: isSet(object.startTime)
+        ? fromJsonTimestamp(object.startTime)
+        : isSet(object.start_time)
+        ? fromJsonTimestamp(object.start_time)
+        : undefined,
+      endTime: isSet(object.endTime)
+        ? fromJsonTimestamp(object.endTime)
+        : isSet(object.end_time)
+        ? fromJsonTimestamp(object.end_time)
+        : undefined,
+      sampleTime: isSet(object.sampleTime)
+        ? fromJsonTimestamp(object.sampleTime)
+        : isSet(object.sample_time)
+        ? fromJsonTimestamp(object.sample_time)
+        : undefined,
+      indicatorMove: isSet(object.indicatorMove)
+        ? globalThis.Number(object.indicatorMove)
+        : isSet(object.indicator_move)
+        ? globalThis.Number(object.indicator_move)
+        : 0,
+      bars: isSet(object.bars) ? globalThis.Number(object.bars) : 0,
+      sampleBars: isSet(object.sampleBars)
+        ? globalThis.Number(object.sampleBars)
+        : isSet(object.sample_bars)
+        ? globalThis.Number(object.sample_bars)
+        : 0,
+      responsePct: isSet(object.responsePct)
+        ? globalThis.Number(object.responsePct)
+        : isSet(object.response_pct)
+        ? globalThis.Number(object.response_pct)
+        : 0,
+      fullPct: isSet(object.fullPct)
+        ? globalThis.Number(object.fullPct)
+        : isSet(object.full_pct)
+        ? globalThis.Number(object.full_pct)
+        : 0,
+    };
+  },
+
+  toJSON(message: AnalogLeg): unknown {
+    const obj: any = {};
+    if (message.startTime !== undefined) {
+      obj.startTime = message.startTime.toISOString();
+    }
+    if (message.endTime !== undefined) {
+      obj.endTime = message.endTime.toISOString();
+    }
+    if (message.sampleTime !== undefined) {
+      obj.sampleTime = message.sampleTime.toISOString();
+    }
+    if (message.indicatorMove !== 0) {
+      obj.indicatorMove = message.indicatorMove;
+    }
+    if (message.bars !== 0) {
+      obj.bars = Math.round(message.bars);
+    }
+    if (message.sampleBars !== 0) {
+      obj.sampleBars = Math.round(message.sampleBars);
+    }
+    if (message.responsePct !== 0) {
+      obj.responsePct = message.responsePct;
+    }
+    if (message.fullPct !== 0) {
+      obj.fullPct = message.fullPct;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AnalogLeg>, I>>(base?: I): AnalogLeg {
+    return AnalogLeg.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AnalogLeg>, I>>(object: I): AnalogLeg {
+    const message = createBaseAnalogLeg();
+    message.startTime = object.startTime ?? undefined;
+    message.endTime = object.endTime ?? undefined;
+    message.sampleTime = object.sampleTime ?? undefined;
+    message.indicatorMove = object.indicatorMove ?? 0;
+    message.bars = object.bars ?? 0;
+    message.sampleBars = object.sampleBars ?? 0;
+    message.responsePct = object.responsePct ?? 0;
+    message.fullPct = object.fullPct ?? 0;
+    return message;
+  },
+};
+
+function createBaseGetResponseAnalogsResponse(): GetResponseAnalogsResponse {
+  return {
+    errorMessage: "",
+    label: "",
+    inputLabel: "",
+    reversal: 0,
+    history: 0,
+    direction: 0,
+    legStartTime: undefined,
+    barTime: undefined,
+    indicatorMove: 0,
+    bars: 0,
+    pricePct: 0,
+    pctile: 0,
+    ratio: 0,
+    medianResponse: 0,
+    minAnalogs: 0,
+    analogs: [],
+  };
+}
+
+export const GetResponseAnalogsResponse: MessageFns<GetResponseAnalogsResponse> = {
+  encode(message: GetResponseAnalogsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.errorMessage !== "") {
+      writer.uint32(10).string(message.errorMessage);
+    }
+    if (message.label !== "") {
+      writer.uint32(18).string(message.label);
+    }
+    if (message.inputLabel !== "") {
+      writer.uint32(26).string(message.inputLabel);
+    }
+    if (message.reversal !== 0) {
+      writer.uint32(33).double(message.reversal);
+    }
+    if (message.history !== 0) {
+      writer.uint32(40).int32(message.history);
+    }
+    if (message.direction !== 0) {
+      writer.uint32(48).int32(message.direction);
+    }
+    if (message.legStartTime !== undefined) {
+      Timestamp.encode(toTimestamp(message.legStartTime), writer.uint32(58).fork()).join();
+    }
+    if (message.barTime !== undefined) {
+      Timestamp.encode(toTimestamp(message.barTime), writer.uint32(66).fork()).join();
+    }
+    if (message.indicatorMove !== 0) {
+      writer.uint32(73).double(message.indicatorMove);
+    }
+    if (message.bars !== 0) {
+      writer.uint32(80).int32(message.bars);
+    }
+    if (message.pricePct !== 0) {
+      writer.uint32(89).double(message.pricePct);
+    }
+    if (message.pctile !== 0) {
+      writer.uint32(97).double(message.pctile);
+    }
+    if (message.ratio !== 0) {
+      writer.uint32(105).double(message.ratio);
+    }
+    if (message.medianResponse !== 0) {
+      writer.uint32(113).double(message.medianResponse);
+    }
+    if (message.minAnalogs !== 0) {
+      writer.uint32(120).int32(message.minAnalogs);
+    }
+    for (const v of message.analogs) {
+      AnalogLeg.encode(v!, writer.uint32(130).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetResponseAnalogsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetResponseAnalogsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.errorMessage = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.label = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.inputLabel = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 33) {
+            break;
+          }
+
+          message.reversal = reader.double();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.history = reader.int32();
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.direction = reader.int32();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.legStartTime = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.barTime = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 9: {
+          if (tag !== 73) {
+            break;
+          }
+
+          message.indicatorMove = reader.double();
+          continue;
+        }
+        case 10: {
+          if (tag !== 80) {
+            break;
+          }
+
+          message.bars = reader.int32();
+          continue;
+        }
+        case 11: {
+          if (tag !== 89) {
+            break;
+          }
+
+          message.pricePct = reader.double();
+          continue;
+        }
+        case 12: {
+          if (tag !== 97) {
+            break;
+          }
+
+          message.pctile = reader.double();
+          continue;
+        }
+        case 13: {
+          if (tag !== 105) {
+            break;
+          }
+
+          message.ratio = reader.double();
+          continue;
+        }
+        case 14: {
+          if (tag !== 113) {
+            break;
+          }
+
+          message.medianResponse = reader.double();
+          continue;
+        }
+        case 15: {
+          if (tag !== 120) {
+            break;
+          }
+
+          message.minAnalogs = reader.int32();
+          continue;
+        }
+        case 16: {
+          if (tag !== 130) {
+            break;
+          }
+
+          message.analogs.push(AnalogLeg.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetResponseAnalogsResponse {
+    return {
+      errorMessage: isSet(object.errorMessage)
+        ? globalThis.String(object.errorMessage)
+        : isSet(object.error_message)
+        ? globalThis.String(object.error_message)
+        : "",
+      label: isSet(object.label) ? globalThis.String(object.label) : "",
+      inputLabel: isSet(object.inputLabel)
+        ? globalThis.String(object.inputLabel)
+        : isSet(object.input_label)
+        ? globalThis.String(object.input_label)
+        : "",
+      reversal: isSet(object.reversal) ? globalThis.Number(object.reversal) : 0,
+      history: isSet(object.history) ? globalThis.Number(object.history) : 0,
+      direction: isSet(object.direction) ? globalThis.Number(object.direction) : 0,
+      legStartTime: isSet(object.legStartTime)
+        ? fromJsonTimestamp(object.legStartTime)
+        : isSet(object.leg_start_time)
+        ? fromJsonTimestamp(object.leg_start_time)
+        : undefined,
+      barTime: isSet(object.barTime)
+        ? fromJsonTimestamp(object.barTime)
+        : isSet(object.bar_time)
+        ? fromJsonTimestamp(object.bar_time)
+        : undefined,
+      indicatorMove: isSet(object.indicatorMove)
+        ? globalThis.Number(object.indicatorMove)
+        : isSet(object.indicator_move)
+        ? globalThis.Number(object.indicator_move)
+        : 0,
+      bars: isSet(object.bars) ? globalThis.Number(object.bars) : 0,
+      pricePct: isSet(object.pricePct)
+        ? globalThis.Number(object.pricePct)
+        : isSet(object.price_pct)
+        ? globalThis.Number(object.price_pct)
+        : 0,
+      pctile: isSet(object.pctile) ? globalThis.Number(object.pctile) : 0,
+      ratio: isSet(object.ratio) ? globalThis.Number(object.ratio) : 0,
+      medianResponse: isSet(object.medianResponse)
+        ? globalThis.Number(object.medianResponse)
+        : isSet(object.median_response)
+        ? globalThis.Number(object.median_response)
+        : 0,
+      minAnalogs: isSet(object.minAnalogs)
+        ? globalThis.Number(object.minAnalogs)
+        : isSet(object.min_analogs)
+        ? globalThis.Number(object.min_analogs)
+        : 0,
+      analogs: globalThis.Array.isArray(object?.analogs)
+        ? object.analogs.map((e: any) => AnalogLeg.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: GetResponseAnalogsResponse): unknown {
+    const obj: any = {};
+    if (message.errorMessage !== "") {
+      obj.errorMessage = message.errorMessage;
+    }
+    if (message.label !== "") {
+      obj.label = message.label;
+    }
+    if (message.inputLabel !== "") {
+      obj.inputLabel = message.inputLabel;
+    }
+    if (message.reversal !== 0) {
+      obj.reversal = message.reversal;
+    }
+    if (message.history !== 0) {
+      obj.history = Math.round(message.history);
+    }
+    if (message.direction !== 0) {
+      obj.direction = Math.round(message.direction);
+    }
+    if (message.legStartTime !== undefined) {
+      obj.legStartTime = message.legStartTime.toISOString();
+    }
+    if (message.barTime !== undefined) {
+      obj.barTime = message.barTime.toISOString();
+    }
+    if (message.indicatorMove !== 0) {
+      obj.indicatorMove = message.indicatorMove;
+    }
+    if (message.bars !== 0) {
+      obj.bars = Math.round(message.bars);
+    }
+    if (message.pricePct !== 0) {
+      obj.pricePct = message.pricePct;
+    }
+    if (message.pctile !== 0) {
+      obj.pctile = message.pctile;
+    }
+    if (message.ratio !== 0) {
+      obj.ratio = message.ratio;
+    }
+    if (message.medianResponse !== 0) {
+      obj.medianResponse = message.medianResponse;
+    }
+    if (message.minAnalogs !== 0) {
+      obj.minAnalogs = Math.round(message.minAnalogs);
+    }
+    if (message.analogs?.length) {
+      obj.analogs = message.analogs.map((e) => AnalogLeg.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetResponseAnalogsResponse>, I>>(base?: I): GetResponseAnalogsResponse {
+    return GetResponseAnalogsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetResponseAnalogsResponse>, I>>(object: I): GetResponseAnalogsResponse {
+    const message = createBaseGetResponseAnalogsResponse();
+    message.errorMessage = object.errorMessage ?? "";
+    message.label = object.label ?? "";
+    message.inputLabel = object.inputLabel ?? "";
+    message.reversal = object.reversal ?? 0;
+    message.history = object.history ?? 0;
+    message.direction = object.direction ?? 0;
+    message.legStartTime = object.legStartTime ?? undefined;
+    message.barTime = object.barTime ?? undefined;
+    message.indicatorMove = object.indicatorMove ?? 0;
+    message.bars = object.bars ?? 0;
+    message.pricePct = object.pricePct ?? 0;
+    message.pctile = object.pctile ?? 0;
+    message.ratio = object.ratio ?? 0;
+    message.medianResponse = object.medianResponse ?? 0;
+    message.minAnalogs = object.minAnalogs ?? 0;
+    message.analogs = object.analogs?.map((e) => AnalogLeg.fromPartial(e)) || [];
+    return message;
+  },
+};
+
 function createBaseUpdatePricesRequest(): UpdatePricesRequest {
   return { exchanges: [], tickers: [], timeframe: 0 };
 }
@@ -6137,6 +6869,14 @@ export const PriceServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    getResponseAnalogs: {
+      name: "GetResponseAnalogs",
+      requestType: GetResponseAnalogsRequest,
+      requestStream: false,
+      responseType: GetResponseAnalogsResponse,
+      responseStream: false,
+      options: {},
+    },
     updatePrices: {
       name: "UpdatePrices",
       requestType: UpdatePricesRequest,
@@ -6230,6 +6970,10 @@ export interface PriceServiceImplementation<CallContextExt = {}> {
     request: GetIndicatorSeriesRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<GetIndicatorSeriesResponse>>;
+  getResponseAnalogs(
+    request: GetResponseAnalogsRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<GetResponseAnalogsResponse>>;
   updatePrices(
     request: UpdatePricesRequest,
     context: CallContext & CallContextExt,
@@ -6298,6 +7042,10 @@ export interface PriceServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<GetIndicatorSeriesRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<GetIndicatorSeriesResponse>;
+  getResponseAnalogs(
+    request: DeepPartial<GetResponseAnalogsRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<GetResponseAnalogsResponse>;
   updatePrices(
     request: DeepPartial<UpdatePricesRequest>,
     options?: CallOptions & CallOptionsExt,
