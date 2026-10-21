@@ -31,42 +31,10 @@ import {
   MA_SOURCE_OVER_TYPES,
   type MaInputSource,
 } from "@/lib/indicator-library";
-import {
-  Combobox,
-  ComboboxCollection,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxGroup,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxLabel,
-  ComboboxList,
-} from "@/components/ui/combobox";
-import {
-  ALL_CONDITIONS,
-  CATEGORY_OPTIONS,
-  GROUPED_CATEGORY_OPTIONS,
-  type CategoryGroup,
-  type CategoryOption,
-  type SearchableEntry,
-} from "./conditionCatalog";
+import { IndicatorTypePicker } from "./IndicatorTypePicker";
+import { ALL_CONDITIONS, type SearchableEntry } from "./conditionCatalog";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-// "Indicator type" dropdown: grouped items for the searchable combobox.
-const COMBOBOX_GROUPS: { value: string; items: CategoryOption[] }[] =
-  GROUPED_CATEGORY_OPTIONS.map((g: CategoryGroup) => ({
-    value: g.group,
-    items: g.options,
-  }));
-
-// Match on the category label OR any of its signal labels, so typing "stoch"
-// finds Stochastic / Slow Stoch / Kalman ROC and "response" finds Indicator
-// Response. Every whitespace-separated term must match.
-function categoryFilter(o: CategoryOption, query: string): boolean {
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return terms.every((t) => o.keywords.includes(t));
-}
 
 const INDICATOR_OPERATORS: { value: string; label: string }[] = [
   { value: ">", label: "> (greater than)" },
@@ -956,10 +924,6 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
     () => ALL_CONDITIONS.filter((e) => e.category === category),
     [category]
   );
-  const selectedCategoryOption = useMemo(
-    () => CATEGORY_OPTIONS.find((o) => o.value === category) ?? null,
-    [category]
-  );
 
   function selectCategory(newCategory: ConditionCategory) {
     setCategory(newCategory);
@@ -1001,45 +965,7 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
         <Field>
           <FieldLabel>Indicator type</FieldLabel>
           <FieldContent>
-            <Combobox<CategoryOption>
-              items={COMBOBOX_GROUPS}
-              value={selectedCategoryOption}
-              onValueChange={(v) => {
-                const opt = Array.isArray(v) ? v[0] : v;
-                if (opt) selectCategory(opt.value);
-              }}
-              itemToStringLabel={(o) => o.label}
-              isItemEqualToValue={(a, b) => a?.value === b?.value}
-              filter={categoryFilter}
-              openOnInputClick
-            >
-              <ComboboxInput
-                className="w-full"
-                placeholder="Search or pick an indicator type"
-              />
-              <ComboboxContent>
-                <ComboboxEmpty>No indicator matches.</ComboboxEmpty>
-                {/* Taller than the primitive's ~250px default: the catalog has
-                    68 categories, so show as much as the viewport allows, with
-                    the group heading pinned while that group scrolls by. */}
-                <ComboboxList className="max-h-[min(75vh,calc(var(--available-height)-2.5rem))]">
-                  {(group: { value: string; items: CategoryOption[] }) => (
-                    <ComboboxGroup key={group.value} items={group.items}>
-                      <ComboboxLabel className="bg-popover sticky top-0 z-10 font-medium">
-                        {group.value}
-                      </ComboboxLabel>
-                      <ComboboxCollection>
-                        {(o: CategoryOption) => (
-                          <ComboboxItem key={o.value} value={o}>
-                            {o.label}
-                          </ComboboxItem>
-                        )}
-                      </ComboboxCollection>
-                    </ComboboxGroup>
-                  )}
-                </ComboboxList>
-              </ComboboxContent>
-            </Combobox>
+            <IndicatorTypePicker value={category} onChange={selectCategory} />
           </FieldContent>
         </Field>
 
