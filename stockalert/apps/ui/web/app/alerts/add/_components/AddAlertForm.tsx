@@ -30,17 +30,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import {
-  Combobox,
-  ComboboxChips,
-  ComboboxChip,
-  ComboboxChipsInput,
-  ComboboxContent,
-  ComboboxList,
-  ComboboxItem,
-  ComboboxEmpty,
-  useComboboxAnchor,
-} from "@/components/ui/combobox";
-import {
   AlertTickerSection,
   parseGroupTickers,
   unorderedPairs,
@@ -58,6 +47,9 @@ import {
 } from "./types";
 import type { ConditionEntry, AssetType } from "./types";
 import { TIMEFRAMES, EXCHANGES, COUNTRIES, COUNTRY_CODE_TO_NAME } from "./constants";
+import { GroupedMultiSelect } from "@/components/ui/grouped-multi-select";
+import { groupByRegion, regionOfCountry, regionOfExchange } from "@/lib/geo-groups";
+import { useFullStockMetadata } from "@/lib/hooks/useStockDatabase";
 import { cn } from "@/lib/utils";
 import {
   addAlertNameAtom,
@@ -332,7 +324,26 @@ function CompactSettings() {
       ? generateAlertNameFromConditions(conditions, combinationLogic)
       : "";
 
-  const exchangeAnchor = useComboboxAnchor();
+  // Exchange / country menus: grouped by region, options from the loaded
+  // universe (falling back to the static list until metadata arrives).
+  const { data: stockMetadata } = useFullStockMetadata();
+  const exchangeGroups = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of stockMetadata ?? []) if (r.exchange) counts.set(r.exchange, (counts.get(r.exchange) ?? 0) + 1);
+    const values = counts.size > 0 ? [...counts.keys()] : EXCHANGES.filter((e) => e !== "All");
+    return groupByRegion(values, regionOfExchange, counts.size > 0 ? counts : undefined);
+  }, [stockMetadata]);
+  const countryGroups = React.useMemo(() => {
+    const byName = new Map<string, number>();
+    for (const r of stockMetadata ?? []) if (r.country) byName.set(r.country.toUpperCase(), (byName.get(r.country.toUpperCase()) ?? 0) + 1);
+    const codes = COUNTRIES.filter((c) => c !== "All");
+    const counts = new Map<string, number>();
+    for (const code of codes) {
+      const n = byName.get((COUNTRY_CODE_TO_NAME[code] ?? "").toUpperCase()) ?? byName.get(code);
+      if (n) counts.set(code, n);
+    }
+    return groupByRegion(codes, regionOfCountry, counts.size > 0 ? counts : undefined, (code) => COUNTRY_CODE_TO_NAME[code] ?? code);
+  }, [stockMetadata]);
 
   return (
     <CollapsibleSection title="Settings" defaultOpen>
@@ -373,57 +384,37 @@ function CompactSettings() {
         </Select>
       </div>
 
-      {/* Exchanges */}
+      {/* Exchanges — grouped by region; options from the live universe, with
+          the static list as a fallback while metadata loads. */}
       <div className="space-y-1">
         <label className="text-xs font-medium text-muted-foreground">
           Exchange(s)
         </label>
-        <Combobox
-          value={exchanges}
-          onValueChange={(v) => {
-            if (Array.isArray(v)) setExchanges(v);
-            else if (v) setExchanges([v]);
-            else setExchanges([]);
-          }}
-          items={EXCHANGES.map((ex) => ({ value: ex, label: ex }))}
-          multiple
-        >
-          <ComboboxChips ref={exchangeAnchor} className="w-full">
-            {exchanges.map((ex) => (
-              <ComboboxChip key={ex}>{ex}</ComboboxChip>
-            ))}
-            <ComboboxChipsInput placeholder="Select exchanges..." />
-          </ComboboxChips>
-          <ComboboxContent anchor={exchangeAnchor.current}>
-            <ComboboxList>
-              {EXCHANGES.map((ex) => (
-                <ComboboxItem key={ex} value={ex}>
-                  {ex}
-                </ComboboxItem>
-              ))}
-              <ComboboxEmpty>No exchanges found</ComboboxEmpty>
-            </ComboboxList>
-          </ComboboxContent>
-        </Combobox>
+        <GroupedMultiSelect
+          label="Exchange"
+          groups={exchangeGroups}
+          selected={exchanges.filter((e) => e !== "All")}
+          onChange={setExchanges}
+          chips
+          placeholder="All exchanges"
+        />
       </div>
 
-      {/* Country */}
+      {/* Country — single pick, grouped by region; stores the 2-letter code. */}
       <div className="space-y-1">
         <label className="text-xs font-medium text-muted-foreground">
           Country
         </label>
-        <Select value={country} onValueChange={setCountry}>
-          <SelectTrigger className="h-8 w-full text-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {COUNTRIES.map((code) => (
-              <SelectItem key={code} value={code}>
-                {COUNTRY_CODE_TO_NAME[code] ?? code} ({code})
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <GroupedMultiSelect
+          label="Country"
+          groups={countryGroups}
+          selected={country === "All" ? [] : [country]}
+          onChange={(v) => setCountry(v[0] ?? "All")}
+          single
+          placeholder="All countries"
+          labelOf={(code) => `${COUNTRY_CODE_TO_NAME[code] ?? code} (${code})`}
+          className="w-full"
+        />
       </div>
 
       {/* Asset type */}

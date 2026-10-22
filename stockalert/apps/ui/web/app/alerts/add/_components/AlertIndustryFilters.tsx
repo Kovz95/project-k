@@ -1,29 +1,13 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useMemo } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
-import {
-  Field,
-  FieldGroup,
-  FieldLegend,
-  FieldContent,
-} from "@/components/ui/field";
-import {
-  Combobox,
-  ComboboxChips,
-  ComboboxChip,
-  ComboboxChipsInput,
-  ComboboxContent,
-  ComboboxList,
-  ComboboxItem,
-  ComboboxEmpty,
-  useComboboxAnchor,
-} from "@/components/ui/combobox";
-import {
-  getIndustryFilterOptions,
-  type IndustryFilterOptions,
-  type IndustryFilterValues,
-} from "@/actions/stock-database-actions";
+import { Field, FieldGroup, FieldLegend, FieldContent } from "@/components/ui/field";
+import { GroupedMultiSelect } from "@/components/ui/grouped-multi-select";
+import { buildCascadingOptions, type HierarchyLevel } from "@/lib/hierarchy-groups";
+import type { FullStockMetadataRow } from "@/actions/stock-database-actions";
+import { useFullStockMetadata } from "@/lib/hooks/useStockDatabase";
+import { COUNTRY_CODE_TO_NAME } from "./constants";
 import type { IndustryFilters } from "./types";
 import {
   addAlertExchangesAtom,
@@ -33,95 +17,53 @@ import {
 
 type FilterLevel = keyof IndustryFilters;
 
-const FILTER_LEVELS: { key: FilterLevel; label: string }[] = [
-  { key: "economies", label: "Economy" },
-  { key: "sectors", label: "Sector" },
-  { key: "subsectors", label: "Subsector" },
-  { key: "industryGroups", label: "Industry Group" },
-  { key: "industries", label: "Industry" },
-  { key: "subindustries", label: "Subindustry" },
+const LEVELS: HierarchyLevel<FullStockMetadataRow, FilterLevel>[] = [
+  { key: "economies", label: "Economy", get: (r) => r.rbicsEconomy },
+  { key: "sectors", label: "Sector", get: (r) => r.rbicsSector },
+  { key: "subsectors", label: "Subsector", get: (r) => r.rbicsSubsector },
+  { key: "industryGroups", label: "Industry Group", get: (r) => r.rbicsIndustryGroup },
+  { key: "industries", label: "Industry", get: (r) => r.rbicsIndustry },
+  { key: "subindustries", label: "Subindustry", get: (r) => r.rbicsSubindustry },
 ];
 
-const EMPTY_OPTIONS: IndustryFilterOptions = {
-  economies: [],
-  sectors: [],
-  subsectors: [],
-  industryGroups: [],
-  industries: [],
-  subindustries: [],
-};
+/**
+ * Rows passing the form's exchange / country choice — the same matching the
+ * `countSymbols` server action applies (exchange "All" is a no-op; country is
+ * a code the metadata may store as either the code or the display name).
+ */
+export function applyAddAlertBaseFilters(
+  rows: FullStockMetadataRow[],
+  exchanges: string[],
+  country: string
+): FullStockMetadataRow[] {
+  let out = rows;
+  const ex = exchanges.filter((e) => e !== "All");
+  if (ex.length > 0) out = out.filter((r) => ex.includes(r.exchange));
+  if (country && country !== "All") {
+    const name = COUNTRY_CODE_TO_NAME[country];
+    const upper = name?.toUpperCase();
+    out = out.filter((r) => r.country === country || r.country === name || r.country.toUpperCase() === upper);
+  }
+  return out;
+}
 
 export function AlertIndustryFilters() {
   const exchanges = useAtomValue(addAlertExchangesAtom);
   const country = useAtomValue(addAlertCountryAtom);
   const filters = useAtomValue(addAlertIndustryFiltersAtom);
   const setFilters = useSetAtom(addAlertIndustryFiltersAtom);
+  const { data: metadata, isLoading } = useFullStockMetadata();
 
-  const [options, setOptions] = useState<IndustryFilterOptions>(EMPTY_OPTIONS);
-  const [loading, setLoading] = useState(false);
-  const fetchIdRef = useRef(0);
+  const rows = useMemo(() => {
+    const all = (metadata ?? []).filter((r) => !r.assetType || r.assetType.toLowerCase() !== "etf");
+    return applyAddAlertBaseFilters(all, exchanges, country);
+  }, [metadata, exchanges, country]);
 
-  const economyAnchor = useComboboxAnchor();
-  const sectorAnchor = useComboboxAnchor();
-  const subsectorAnchor = useComboboxAnchor();
-  const industryGroupAnchor = useComboboxAnchor();
-  const industryAnchor = useComboboxAnchor();
-  const subindustryAnchor = useComboboxAnchor();
+  // Every level cascades on all the others (not just its parents), grouped
+  // under the parent level's value.
+  const options = useMemo(() => buildCascadingOptions(rows, LEVELS, filters), [rows, filters]);
 
-  const anchors: Record<FilterLevel, React.RefObject<HTMLDivElement | null>> = {
-    economies: economyAnchor,
-    sectors: sectorAnchor,
-    subsectors: subsectorAnchor,
-    industryGroups: industryGroupAnchor,
-    industries: industryAnchor,
-    subindustries: subindustryAnchor,
-  };
-
-  const fetchOptions = useCallback(async () => {
-    const id = ++fetchIdRef.current;
-    setLoading(true);
-    try {
-      const selected: IndustryFilterValues = {
-        economies: filters.economies,
-        sectors: filters.sectors,
-        subsectors: filters.subsectors,
-        industryGroups: filters.industryGroups,
-        industries: filters.industries,
-        subindustries: filters.subindustries,
-      };
-      const result = await getIndustryFilterOptions(
-        { exchanges, country },
-        selected
-      );
-      if (id === fetchIdRef.current) {
-        setOptions(result);
-      }
-    } catch {
-      // keep stale options on error
-    } finally {
-      if (id === fetchIdRef.current) setLoading(false);
-    }
-  }, [exchanges, country, filters]);
-
-  useEffect(() => {
-    fetchOptions();
-  }, [fetchOptions]);
-
-  const handleChange = (level: FilterLevel, value: string | string[] | null) => {
-    const newValues = Array.isArray(value) ? value : value ? [value] : [];
-    const levelIndex = FILTER_LEVELS.findIndex((l) => l.key === level);
-
-    const updated = { ...filters, [level]: newValues };
-
-    // Clear all child levels when a parent changes
-    for (let i = levelIndex + 1; i < FILTER_LEVELS.length; i++) {
-      updated[FILTER_LEVELS[i].key] = [];
-    }
-
-    setFilters(updated);
-  };
-
-  const hasAnyFilter = FILTER_LEVELS.some((l) => filters[l.key].length > 0);
+  const hasAnyFilter = LEVELS.some((l) => filters[l.key].length > 0);
 
   return (
     <FieldGroup>
@@ -147,52 +89,29 @@ export function AlertIndustryFilters() {
         )}
       </div>
 
-      {FILTER_LEVELS.map(({ key, label }) => {
-        const levelOptions = options[key] ?? [];
-        const selected = filters[key];
-        const anchor = anchors[key];
-
-        return (
-          <Field key={key}>
-            <FieldLegend>{label}</FieldLegend>
-            <FieldContent>
-              <Combobox
-                value={selected}
-                onValueChange={(v) => handleChange(key, v)}
-                items={levelOptions}
-                multiple
-              >
-                <ComboboxChips ref={anchor} className="w-full">
-                  {selected.map((v) => (
-                    <ComboboxChip key={v}>{v}</ComboboxChip>
-                  ))}
-                  <ComboboxChipsInput
-                    placeholder={
-                      loading
-                        ? "Loading..."
-                        : levelOptions.length === 0
-                          ? "No options available"
-                          : `Select ${label.toLowerCase()}...`
-                    }
-                  />
-                </ComboboxChips>
-                <ComboboxContent anchor={anchor.current}>
-                  <ComboboxEmpty>No {label.toLowerCase()} found</ComboboxEmpty>
-                  {/* Render prop receives the items left after the typed filter;
-                      mapping levelOptions here instead would never narrow. */}
-                  <ComboboxList>
-                    {(item: string) => (
-                      <ComboboxItem key={item} value={item}>
-                        {item}
-                      </ComboboxItem>
-                    )}
-                  </ComboboxList>
-                </ComboboxContent>
-              </Combobox>
-            </FieldContent>
-          </Field>
-        );
-      })}
+      {LEVELS.map(({ key, label }) => (
+        <Field key={key}>
+          <FieldLegend>{label}</FieldLegend>
+          <FieldContent>
+            <GroupedMultiSelect
+              label={label}
+              groups={options[key].groups}
+              stale={options[key].stale}
+              selected={filters[key]}
+              onChange={(v) => setFilters({ ...filters, [key]: v })}
+              chips
+              placeholder={
+                isLoading
+                  ? "Loading…"
+                  : options[key].groups.length === 0
+                    ? "No options available"
+                    : `Select ${label.toLowerCase()}…`
+              }
+              disabled={isLoading}
+            />
+          </FieldContent>
+        </Field>
+      ))}
     </FieldGroup>
   );
 }

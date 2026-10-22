@@ -5,6 +5,7 @@ import {
   type ColumnDef,
   type SortingState,
   type ColumnFiltersState,
+  type VisibilityState,
   type Table,
   flexRender,
   getCoreRowModel,
@@ -38,6 +39,8 @@ interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
   data: TData[];
   initialSorting?: SortingState;
+  /** Column ids mapped to false start hidden (still filterable / exportable). */
+  initialColumnVisibility?: VisibilityState;
   toolbar?: (table: Table<TData>) => React.ReactNode;
   onRowClick?: (row: TData) => void;
 }
@@ -46,18 +49,23 @@ export function DataTable<TData, TValue>({
   columns,
   data,
   initialSorting = [],
+  initialColumnVisibility,
   toolbar,
   onRowClick,
 }: DataTableProps<TData, TValue>) {
   const [sorting, setSorting] = React.useState<SortingState>(initialSorting);
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([]);
+  const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>(
+    initialColumnVisibility ?? {}
+  );
 
   const table = useReactTable({
     data,
     columns,
-    state: { sorting, columnFilters },
+    state: { sorting, columnFilters, columnVisibility },
     onSortingChange: setSorting,
     onColumnFiltersChange: setColumnFilters,
+    onColumnVisibilityChange: setColumnVisibility,
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -128,7 +136,7 @@ export function DataTable<TData, TValue>({
             ) : (
               <TableRow>
                 <TableCell
-                  colSpan={columns.length}
+                  colSpan={table.getVisibleLeafColumns().length}
                   className="py-4 text-center text-muted-foreground"
                 >
                   No results.

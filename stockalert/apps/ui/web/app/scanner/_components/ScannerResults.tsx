@@ -4,7 +4,7 @@ import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import type { ScanMatch } from "../../../../../../gen/ts/price/v1/price";
-import { getScannerColumns } from "./scannerResultsColumns";
+import { getScannerColumns, HIDDEN_SCANNER_COLUMNS } from "./scannerResultsColumns";
 import { conditionValueLabels, matchConditionValues } from "./conditionValues";
 import { ScannerResultsToolbar } from "./ScannerResultsToolbar";
 
@@ -80,6 +80,7 @@ function ScannerResultsComponent({ matches, onDownloadCsv, onCreateAlerts, scann
         columns={columns}
         data={sorted}
         initialSorting={hasMatchDates ? [{ id: "matchDate", desc: true }] : []}
+        initialColumnVisibility={HIDDEN_SCANNER_COLUMNS}
         toolbar={(table) => <ScannerResultsToolbar table={table} />}
         onRowClick={onRowClick}
       />

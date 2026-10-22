@@ -9,7 +9,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { MultiSelectCombobox } from "@/components/ui/multi-select-combobox";
+import { GroupedMultiSelect } from "@/components/ui/grouped-multi-select";
+import { buildCascadingOptions, type HierarchyLevel, type OptionGroup } from "@/lib/hierarchy-groups";
+import { groupByRegion, regionOfCountry, regionOfExchange } from "@/lib/geo-groups";
 import type { FullStockMetadataRow } from "@/actions/stock-database-actions";
 import type {
   StockDatabaseFiltersState,
@@ -19,9 +21,11 @@ import type {
 /**
  * Shared market-data / RBICS / ETF filter controls, used by every page that
  * narrows the stock universe: the Scanner, the Stock Database, and the Alerts /
- * Delete-Alerts sidebars. It owns the cascading option derivation (each level
- * narrows the next) and renders searchable multi-selects, so all four pages get
- * an identical filter experience from one implementation.
+ * Delete-Alerts sidebars. Every field is a click-through group menu (Country
+ * and Exchange grouped by region, each RBICS / ETF level grouped under its
+ * parent level) and every option list cascades on all the other selections:
+ * pick a European exchange and Country only lists European countries; pick a
+ * subindustry and Economy narrows to the one it belongs to.
  *
  * Generic over `T extends StockDatabaseFiltersState`: callers pass their full
  * filter state (e.g. AlertFiltersState) and the merge `{ ...filters, ...patch }`
@@ -29,6 +33,35 @@ import type {
  * fields only — no card, header, or Clear button — so each consumer supplies its
  * own chrome.
  */
+
+type RbicsKey = "economies" | "sectors" | "subsectors" | "industryGroups" | "industries" | "subindustries";
+const RBICS_LEVELS: HierarchyLevel<FullStockMetadataRow, RbicsKey>[] = [
+  { key: "economies", label: "Economy", get: (r) => r.rbicsEconomy },
+  { key: "sectors", label: "Sector", get: (r) => r.rbicsSector },
+  { key: "subsectors", label: "Subsector", get: (r) => r.rbicsSubsector },
+  { key: "industryGroups", label: "Industry group", get: (r) => r.rbicsIndustryGroup },
+  { key: "industries", label: "Industry", get: (r) => r.rbicsIndustry },
+  { key: "subindustries", label: "Subindustry", get: (r) => r.rbicsSubindustry },
+];
+
+type EtfKey = "issuers" | "assetClasses" | "focuses" | "niches";
+const ETF_LEVELS: HierarchyLevel<FullStockMetadataRow, EtfKey>[] = [
+  { key: "issuers", label: "Issuer", get: (r) => r.etfIssuer },
+  { key: "assetClasses", label: "Asset class", get: (r) => r.etfAssetClass },
+  { key: "focuses", label: "Focus", get: (r) => r.etfFocus },
+  { key: "niches", label: "Niche", get: (r) => r.etfNiche },
+];
+
+function countBy(rows: FullStockMetadataRow[], get: (r: FullStockMetadataRow) => string): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const r of rows) {
+    const v = get(r);
+    if (!v) continue;
+    m.set(v, (m.get(v) ?? 0) + 1);
+  }
+  return m;
+}
+
 export function MarketDataFilters<T extends StockDatabaseFiltersState>({
   data,
   filters,
@@ -38,106 +71,96 @@ export function MarketDataFilters<T extends StockDatabaseFiltersState>({
   filters: T;
   onFiltersChange: (next: T) => void;
 }) {
-  const stocksOnly = React.useMemo(
-    () => data.filter((r) => r.assetType === "Stock" || (r.rbicsEconomy && !r.etfIssuer)),
-    [data]
+  const isEtf = (r: FullStockMetadataRow) => r.assetType === "ETF" || !!r.etfIssuer;
+  const isStock = (r: FullStockMetadataRow) => r.assetType === "Stock" || (!!r.rbicsEconomy && !r.etfIssuer);
+
+  // Rows passing the asset-type choice (the geography and classification
+  // menus all cascade on it).
+  const typed = React.useMemo(() => {
+    if (filters.assetType === "Stocks") return data.filter(isStock);
+    if (filters.assetType === "ETFs") return data.filter(isEtf);
+    return data;
+  }, [data, filters.assetType]);
+
+  // Country options from rows passing Exchange; Exchange options from rows
+  // passing Country — so each narrows the other.
+  const countryGroups = React.useMemo(() => {
+    const rows =
+      filters.exchanges.length > 0 ? typed.filter((r) => filters.exchanges.includes(r.exchange)) : typed;
+    const counts = countBy(rows, (r) => r.country);
+    return groupByRegion([...counts.keys()], regionOfCountry, counts);
+  }, [typed, filters.exchanges]);
+  const exchangeGroups = React.useMemo(() => {
+    const rows =
+      filters.countries.length > 0 ? typed.filter((r) => filters.countries.includes(r.country)) : typed;
+    const counts = countBy(rows, (r) => r.exchange);
+    return groupByRegion([...counts.keys()], regionOfExchange, counts);
+  }, [typed, filters.countries]);
+
+  // Classification menus cascade on geography too.
+  const geoRows = React.useMemo(
+    () =>
+      typed.filter(
+        (r) =>
+          (filters.countries.length === 0 || filters.countries.includes(r.country)) &&
+          (filters.exchanges.length === 0 || filters.exchanges.includes(r.exchange))
+      ),
+    [typed, filters.countries, filters.exchanges]
   );
-  const etfsOnly = React.useMemo(
-    () => data.filter((r) => r.assetType === "ETF" || !!r.etfIssuer),
-    [data]
+  const stocksOnly = React.useMemo(() => geoRows.filter(isStock), [geoRows]);
+  const etfsOnly = React.useMemo(() => geoRows.filter(isEtf), [geoRows]);
+
+  const rbics = React.useMemo(
+    () =>
+      buildCascadingOptions(stocksOnly, RBICS_LEVELS, {
+        economies: filters.economies,
+        sectors: filters.sectors,
+        subsectors: filters.subsectors,
+        industryGroups: filters.industryGroups,
+        industries: filters.industries,
+        subindustries: filters.subindustries,
+      }),
+    [
+      stocksOnly,
+      filters.economies,
+      filters.sectors,
+      filters.subsectors,
+      filters.industryGroups,
+      filters.industries,
+      filters.subindustries,
+    ]
   );
-
-  const countries = React.useMemo(() => uniqueSorted(data.map((r) => r.country)), [data]);
-  const exchanges = React.useMemo(() => {
-    let list = data.map((r) => r.exchange);
-    if (filters.countries.length > 0) {
-      list = data.filter((r) => r.country && filters.countries.includes(r.country)).map((r) => r.exchange);
-    }
-    return uniqueSorted(list);
-  }, [data, filters.countries]);
-
-  const economies = React.useMemo(() => uniqueSorted(stocksOnly.map((r) => r.rbicsEconomy)), [stocksOnly]);
-  const sectors = React.useMemo(() => {
-    let list = stocksOnly.map((r) => r.rbicsSector);
-    if (filters.economies.length > 0) {
-      list = stocksOnly.filter((r) => r.rbicsEconomy && filters.economies.includes(r.rbicsEconomy)).map((r) => r.rbicsSector);
-    }
-    return uniqueSorted(list);
-  }, [stocksOnly, filters.economies]);
-  const subsectors = React.useMemo(() => {
-    let list = stocksOnly.map((r) => r.rbicsSubsector);
-    if (filters.sectors.length > 0) {
-      list = stocksOnly.filter((r) => r.rbicsSector && filters.sectors.includes(r.rbicsSector)).map((r) => r.rbicsSubsector);
-    }
-    return uniqueSorted(list);
-  }, [stocksOnly, filters.sectors]);
-  const industryGroups = React.useMemo(() => {
-    let list = stocksOnly.map((r) => r.rbicsIndustryGroup);
-    if (filters.subsectors.length > 0) {
-      list = stocksOnly.filter((r) => r.rbicsSubsector && filters.subsectors.includes(r.rbicsSubsector)).map((r) => r.rbicsIndustryGroup);
-    }
-    return uniqueSorted(list);
-  }, [stocksOnly, filters.subsectors]);
-  const industries = React.useMemo(() => {
-    let list = stocksOnly.map((r) => r.rbicsIndustry);
-    if (filters.industryGroups.length > 0) {
-      list = stocksOnly.filter((r) => r.rbicsIndustryGroup && filters.industryGroups.includes(r.rbicsIndustryGroup)).map((r) => r.rbicsIndustry);
-    }
-    return uniqueSorted(list);
-  }, [stocksOnly, filters.industryGroups]);
-  const subindustries = React.useMemo(() => {
-    let list = stocksOnly.map((r) => r.rbicsSubindustry);
-    if (filters.industries.length > 0) {
-      list = stocksOnly.filter((r) => r.rbicsIndustry && filters.industries.includes(r.rbicsIndustry)).map((r) => r.rbicsSubindustry);
-    }
-    return uniqueSorted(list);
-  }, [stocksOnly, filters.industries]);
-
-  const issuers = React.useMemo(() => uniqueSorted(etfsOnly.map((r) => r.etfIssuer)), [etfsOnly]);
-  const assetClasses = React.useMemo(() => {
-    let list = etfsOnly.map((r) => r.etfAssetClass);
-    if (filters.issuers.length > 0) {
-      list = etfsOnly.filter((r) => r.etfIssuer && filters.issuers.includes(r.etfIssuer)).map((r) => r.etfAssetClass);
-    }
-    return uniqueSorted(list);
-  }, [etfsOnly, filters.issuers]);
-  const focuses = React.useMemo(() => {
-    let list = etfsOnly.map((r) => r.etfFocus);
-    if (filters.assetClasses.length > 0) {
-      list = etfsOnly.filter((r) => r.etfAssetClass && filters.assetClasses.includes(r.etfAssetClass)).map((r) => r.etfFocus);
-    } else if (filters.issuers.length > 0) {
-      list = etfsOnly.filter((r) => r.etfIssuer && filters.issuers.includes(r.etfIssuer)).map((r) => r.etfFocus);
-    }
-    return uniqueSorted(list);
-  }, [etfsOnly, filters.assetClasses, filters.issuers]);
-  const niches = React.useMemo(() => {
-    let list = etfsOnly.map((r) => r.etfNiche);
-    if (filters.focuses.length > 0) {
-      list = etfsOnly.filter((r) => r.etfFocus && filters.focuses.includes(r.etfFocus)).map((r) => r.etfNiche);
-    } else if (filters.assetClasses.length > 0) {
-      list = etfsOnly.filter((r) => r.etfAssetClass && filters.assetClasses.includes(r.etfAssetClass)).map((r) => r.etfNiche);
-    } else if (filters.issuers.length > 0) {
-      list = etfsOnly.filter((r) => r.etfIssuer && filters.issuers.includes(r.etfIssuer)).map((r) => r.etfNiche);
-    }
-    return uniqueSorted(list);
-  }, [etfsOnly, filters.focuses, filters.assetClasses, filters.issuers]);
+  const etf = React.useMemo(
+    () =>
+      buildCascadingOptions(etfsOnly, ETF_LEVELS, {
+        issuers: filters.issuers,
+        assetClasses: filters.assetClasses,
+        focuses: filters.focuses,
+        niches: filters.niches,
+      }),
+    [etfsOnly, filters.issuers, filters.assetClasses, filters.focuses, filters.niches]
+  );
 
   const update = (patch: Partial<StockDatabaseFiltersState>) => {
     onFiltersChange({ ...filters, ...patch });
   };
 
-  const multi = (
+  const field = (
     label: string,
-    options: string[],
+    groups: OptionGroup[],
     selected: string[],
-    onChange: (v: string[]) => void
+    onChange: (v: string[]) => void,
+    stale?: string[]
   ) => (
     <div className="space-y-1">
       <Label className="text-xs">{label}</Label>
-      <MultiSelectCombobox
-        options={options}
+      <GroupedMultiSelect
+        label={label}
+        groups={groups}
         selected={selected}
         onChange={onChange}
+        chips
+        stale={stale}
         placeholder={`All ${label.toLowerCase()}`}
       />
     </div>
@@ -145,25 +168,8 @@ export function MarketDataFilters<T extends StockDatabaseFiltersState>({
 
   return (
     <>
-      <div className="space-y-2">
-        <Label className="text-xs">Country</Label>
-        <MultiSelectCombobox
-          options={countries}
-          selected={filters.countries}
-          onChange={(v) => update({ countries: v })}
-          placeholder="All countries"
-        />
-      </div>
-
-      <div className="space-y-2">
-        <Label className="text-xs">Exchange</Label>
-        <MultiSelectCombobox
-          options={exchanges}
-          selected={filters.exchanges}
-          onChange={(v) => update({ exchanges: v })}
-          placeholder="All exchanges"
-        />
-      </div>
+      {field("Country", countryGroups, filters.countries, (v) => update({ countries: v }))}
+      {field("Exchange", exchangeGroups, filters.exchanges, (v) => update({ exchanges: v }))}
 
       <div className="space-y-2">
         <Label className="text-xs">Asset type</Label>
@@ -187,12 +193,11 @@ export function MarketDataFilters<T extends StockDatabaseFiltersState>({
           <div className="border-t pt-2 mt-2">
             <Label className="text-xs font-medium text-muted-foreground">Stock (RBICS)</Label>
           </div>
-          {multi("Economy", economies, filters.economies, (v) => update({ economies: v }))}
-          {multi("Sector", sectors, filters.sectors, (v) => update({ sectors: v }))}
-          {multi("Subsector", subsectors, filters.subsectors, (v) => update({ subsectors: v }))}
-          {multi("Industry group", industryGroups, filters.industryGroups, (v) => update({ industryGroups: v }))}
-          {multi("Industry", industries, filters.industries, (v) => update({ industries: v }))}
-          {multi("Subindustry", subindustries, filters.subindustries, (v) => update({ subindustries: v }))}
+          {RBICS_LEVELS.map((l) =>
+            <React.Fragment key={l.key}>
+              {field(l.label, rbics[l.key].groups, filters[l.key], (v) => update({ [l.key]: v }), rbics[l.key].stale)}
+            </React.Fragment>
+          )}
         </>
       )}
 
@@ -201,17 +206,13 @@ export function MarketDataFilters<T extends StockDatabaseFiltersState>({
           <div className="border-t pt-2 mt-2">
             <Label className="text-xs font-medium text-muted-foreground">ETF</Label>
           </div>
-          {multi("Issuer", issuers, filters.issuers, (v) => update({ issuers: v }))}
-          {multi("Asset class", assetClasses, filters.assetClasses, (v) => update({ assetClasses: v }))}
-          {multi("Focus", focuses, filters.focuses, (v) => update({ focuses: v }))}
-          {multi("Niche", niches, filters.niches, (v) => update({ niches: v }))}
+          {ETF_LEVELS.map((l) =>
+            <React.Fragment key={l.key}>
+              {field(l.label, etf[l.key].groups, filters[l.key], (v) => update({ [l.key]: v }), etf[l.key].stale)}
+            </React.Fragment>
+          )}
         </>
       )}
     </>
   );
-}
-
-function uniqueSorted(arr: (string | undefined)[]): string[] {
-  const set = new Set(arr.filter((x): x is string => !!x));
-  return Array.from(set).sort();
 }

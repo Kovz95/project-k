@@ -32,6 +32,14 @@ function formatMatchDate(value: unknown): string {
   return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")} ${get("dayPeriod")} ET`;
 }
 
+/** Columns present (filterable, exportable) but hidden from the grid by default. */
+export const HIDDEN_SCANNER_COLUMNS: Record<string, boolean> = {
+  rbicsEconomy: false,
+  rbicsSubsector: false,
+  rbicsIndustryGroup: false,
+  rbicsSubindustry: false,
+};
+
 export function getScannerColumns(
   hasMatchDates: boolean,
   valueLabels: string[],
@@ -104,6 +112,16 @@ export function getScannerColumns(
         return typeof v === "number" ? v.toFixed(2) : String(v ?? "");
       },
     },
+    // All six RBICS levels are filterable from the toolbar; only Sector and
+    // Industry are visible by default (see HIDDEN_SCANNER_COLUMNS) so the
+    // grid does not widen. The CSV export carries all six regardless.
+    {
+      accessorKey: "rbicsEconomy",
+      header: "RBICS Economy",
+      enableSorting: true,
+      enableColumnFilter: true,
+      filterFn: facetedFilterFn,
+    },
     {
       accessorKey: "rbicsSector",
       header: "RBICS Sector",
@@ -112,8 +130,29 @@ export function getScannerColumns(
       filterFn: facetedFilterFn,
     },
     {
+      accessorKey: "rbicsSubsector",
+      header: "RBICS Subsector",
+      enableSorting: true,
+      enableColumnFilter: true,
+      filterFn: facetedFilterFn,
+    },
+    {
+      accessorKey: "rbicsIndustryGroup",
+      header: "RBICS Industry Group",
+      enableSorting: true,
+      enableColumnFilter: true,
+      filterFn: facetedFilterFn,
+    },
+    {
       accessorKey: "rbicsIndustry",
       header: "RBICS Industry",
+      enableSorting: true,
+      enableColumnFilter: true,
+      filterFn: facetedFilterFn,
+    },
+    {
+      accessorKey: "rbicsSubindustry",
+      header: "RBICS Subindustry",
       enableSorting: true,
       enableColumnFilter: true,
       filterFn: facetedFilterFn,
