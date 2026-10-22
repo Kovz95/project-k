@@ -4,6 +4,8 @@
 // Mirrors indicator/response_analog_test.go in Stock-market-alert-app: the two
 // engines must agree on the same synthetic input.
 import { computeResponseAnalog, responseAnalogDetailAt, resolveResponseInput } from "@/lib/responseAnalog";
+import { computeWilliamsR } from "@/lib/indicators";
+import { computeWilliamsR } from "@/lib/indicators";
 import { getIndicatorDef, resolveParams } from "@/lib/indicatorRegistry";
 import { getCatalogSignal } from "@/lib/universalSignalCatalog";
 
@@ -76,7 +78,7 @@ function synthLegs(cycles: number, half: number, amp: number, responses: number[
       if (a === null || b === null || Math.abs(a - b) > 1e-9) repaints++;
     }
   }
-  check(repaints === 0, "P-4 no repainting", `${repaints} mismatches`);
+  check(repaints === 0, "P-4 no repainting (explicit reversal; auto reversal is a whole-series scale by design)", `${repaints} mismatches`);
 }
 
 // P-5 detail snapshot agrees with the series and exposes the analogs
@@ -105,6 +107,12 @@ function synthLegs(cycles: number, half: number, amp: number, responses: number[
     const s = resolveResponseInput(bars, src, 14);
     check(s.length === n && s.some((v) => v != null), `P-6 source ${src} resolves`);
   }
+  // Alignment: Williams %R from the resolver must equal the direct compute at the same bar time.
+  const direct = computeWilliamsR(bars, 14);
+  const wr = resolveResponseInput(bars, 4, 14);
+  const idx = new Map(bars.map((b, i) => [b.time, i]));
+  const misaligned = direct.filter((d) => Math.abs((wr[idx.get(d.time)!] ?? NaN) - d.value) > 1e-9).length;
+  check(direct.length > 50 && misaligned === 0, "P-6 Williams %R aligned by bar time", `${misaligned} misaligned of ${direct.length}`);
 }
 
 // P-7 registry + catalog wiring
@@ -120,8 +128,14 @@ function synthLegs(cycles: number, half: number, amp: number, responses: number[
   const { x, closes } = synthLegs(6, 10, 20, [4, 5, 6, 7, 6, 5], 0.5);
   void x;
   const ds2 = Array.from({ length: closes.length }, (_, i) => `2021-${String(1 + Math.floor(i / 28)).padStart(2, "0")}-${String(1 + (i % 28)).padStart(2, "0")}`);
-  const fired = sig ? sig.detect({ subject: "T", dates: ds2, closes }, { source: 6, period: 14, history: 1000, pct: 50, minMove: 0, minAnalogs: 1 }, "long") : [];
-  check(Array.isArray(fired), "P-7 catalog detect runs on a close-only bundle", `${fired.length} firings`);
+  const prm = { source: 6, period: 14, history: 1000, reversal: 5, pct: 50, minMove: 0, minAnalogs: 1 };
+  const fired = sig ? sig.detect({ subject: "T", dates: ds2, closes }, prm, "long") : [];
+  const outL = computeResponseAnalog(closes, closes, { history: 1000, reversal: 5, minAnalogs: 1 });
+  const inZone = (i: number) => outL.legDir[i] === -1 && (outL.pctile[i] ?? 100) < 50;
+  const onEntry = fired.every((i) => inZone(i) && (i === 0 || !inZone(i - 1)));
+  check(fired.length > 0 && onEntry, "P-7 catalog long fires on ENTRY into an under-responding DOWN-leg", `${fired.length} firings`);
+  const firedS = sig ? sig.detect({ subject: "T", dates: ds2, closes }, prm, "short") : [];
+  check(firedS.length > 0 && firedS.every((i) => outL.legDir[i] === 1), "P-7 catalog short fires on UP-legs only", `${firedS.length} firings`);
 }
 
 // P-8 (Phase 4) detail at a PAST bar equals the series at that bar (causal replay)
@@ -141,5 +155,29 @@ function synthLegs(cycles: number, half: number, amp: number, responses: number[
   check(!!legs && legs.params.some((p) => p.key === "barsAgo"), "P-8 legs overlay has barsAgo param");
 }
 
-console.log(`\n${pass} passed, ${fail} failed (incl. P-8)`);
+// must not change earlier values (a whole-series std-dev would re-segment legs).
+{
+  const a = synthLegs(6, 10, 20, [4, 5, 6, 7, 6, 5], 0.5);
+  const b = synthLegs(4, 10, 60, [9, 9, 9, 9], 1);
+  const x = [...a.x, ...b.x], closes = [...a.closes, ...b.closes.map((c) => (c / b.closes[0]) * a.closes[a.closes.length - 1])];
+  const prm = { history: 60, reversal: 0 };
+  const short = computeResponseAnalog(a.x, a.closes, prm);
+  const full = computeResponseAnalog(x, closes, prm);
+  let diffs = 0;
+  for (let i = 0; i < a.x.length; i++) {
+    for (const k of ["pctile", "legDir", "legMove", "analogs"] as const) {
+      const p = short[k][i], q = full[k][i];
+      if (p === null && q === null) continue;
+      if (p === null || q === null || Math.abs(p - q) > 1e-9) diffs++;
+    }
+  }
+  check(diffs === 0, "P-9 auto reversal does not repaint across a regime change", `${diffs} diffs`);
+  const d = responseAnalogDetailAt(a.x, a.closes, prm);
+  check(!!d && d.dir !== 0 && d.reversal > 0, "P-9 auto reversal establishes legs after warm-up", d ? `rev=${d.reversal.toFixed(2)}` : "null");
+  const early = responseAnalogDetailAt(a.x, a.closes, prm, 10);
+  check(!early || early.dir === 0, "P-9 no leg before the auto threshold warms up");
+}
+
+console.log(`
+${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

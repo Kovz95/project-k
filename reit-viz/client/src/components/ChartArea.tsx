@@ -3516,56 +3516,75 @@ export default function ChartArea({
               onMaximizeChange={(m) => setMaximizedSidePanel(m ? "similar" : null)}
             />
           )}
-          {showResponseLegs && maximizedSidePanel !== "pd" && maximizedSidePanel !== "similar" && (
-            <ResponseLegsPanel
-              ticker={activeTicker}
-              ohlcData={activeTicker ? ohlcCache[activeTicker] : undefined}
-              // Follow the active pane's Indicator Response instance when one is
-              // on; otherwise the panel's own header controls drive it.
-              params={(() => {
-                const paneId = indicatorPaneId ?? (panes.length > 0 ? panes[0].id : null);
-                const ind = paneId != null ? indicatorsMap[paneId] : undefined;
-                const inst = ind ? getInstances(ind, "indresp")[0] ?? getInstances(ind, "indresplegs")[0] : undefined;
-                if (!inst) return null;
-                const n = (k: string) => { const v = inst.params[k]; return Array.isArray(v) ? v[0] : v; };
-                return { source: n("source"), period: n("period"), history: n("history"), reversal: n("reversal"), tol: n("tol"), minAnalogs: n("minAnalogs") };
-              })()}
-              maximized={maximizedSidePanel === "legs"}
-              onMaximizeChange={(m) => setMaximizedSidePanel(m ? "legs" : null)}
-              onFocusRange={(from, to) => {
-                paneRefs.current.forEach((r) => {
-                  try { r?.getChart?.()?.timeScale().setVisibleRange({ from: from as any, to: to as any }); } catch {}
-                });
-              }}
-              hoverTime={crosshairData?.time ?? null}
-              overlayBarsAgo={(() => {
-                const paneId = indicatorPaneId ?? (panes.length > 0 ? panes[0].id : null);
-                const ind = paneId != null ? indicatorsMap[paneId] : undefined;
-                const inst = ind ? getInstances(ind, "indresplegs")[0] : undefined;
-                if (!inst) return null;
-                const v = inst.params.barsAgo;
-                return Array.isArray(v) ? v[0] ?? 0 : v ?? 0;
-              })()}
-              onShowOnChart={(barsAgo) => {
-                // Point the legs overlay on the active pane at this bar, adding
-                // the overlay (with the panel's params) if it isn't on yet.
-                const paneId = indicatorPaneId ?? (panes.length > 0 ? panes[0].id : null);
-                if (paneId == null) return;
-                setIndicatorsMap((prev) => {
-                  const ind = prev[paneId] ?? EMPTY_INDICATORS;
-                  const list = getInstances(ind, "indresplegs");
-                  const base = list[0] ?? getInstances(ind, "indresp")[0];
-                  const params: Record<string, number | number[]> = { ...(base?.params ?? {}) };
-                  delete params.show;
-                  params.barsAgo = barsAgo;
-                  const next = list.length
-                    ? list.map((inst, i) => (i === 0 ? { ...inst, params } : inst))
-                    : [{ iid: nextIid([]), params }];
-                  return { ...prev, [paneId]: setInstances(ind, "indresplegs", next) };
-                });
-              }}
-            />
-          )}
+          {showResponseLegs && maximizedSidePanel !== "pd" && maximizedSidePanel !== "similar" && (() => {
+              // The panel must see exactly the bars the pane's Indicator
+              // Response instance computes on: the pane's own OHLC (already
+              // weekly/monthly in a frequency view) plus the instance's compute
+              // frequency, which the panel resamples the way the overlay does.
+              const paneId = indicatorPaneId ?? (panes.length > 0 ? panes[0].id : null);
+              const pane = paneId != null ? panes.find((pp) => pp.id === paneId) : undefined;
+              const paneTicker = pane?.ticker || (pane ? (seriesByPane[pane.id] || []).find((s) => s.metric === "close")?.ticker : undefined) || activeTicker;
+              const paneOhlcDaily = paneTicker ? ohlcCache[paneTicker] : ohlcData;
+              const paneOhlc = getPaneOhlc(paneOhlcDaily, paneTicker);
+              const ind = paneId != null ? indicatorsMap[paneId] : undefined;
+              const respInst = ind ? getInstances(ind, "indresp")[0] : undefined;
+              const legsInst = ind ? getInstances(ind, "indresplegs")[0] : undefined;
+              const driver = respInst ?? legsInst;
+              const numOf = (inst: typeof driver, k: string): number | undefined => {
+                const v = inst?.params[k];
+                const n = Array.isArray(v) ? v[0] : v;
+                return typeof n === "number" && Number.isFinite(n) ? n : undefined;
+              };
+              const instFreq = (inst: typeof driver): "weekly" | "monthly" | undefined =>
+                inst?.freq === "weekly" || inst?.freq === "monthly" ? inst.freq : undefined;
+              // Only keys the instance actually has — undefined must not override the panel defaults.
+              const params = driver
+                ? Object.fromEntries(
+                    (["source", "period", "history", "reversal", "tol", "minAnalogs"] as const)
+                      .map((k) => [k, numOf(driver, k)] as const)
+                      .filter(([, v]) => v !== undefined),
+                  )
+                : null;
+              return (
+                <ResponseLegsPanel
+                  ticker={paneTicker}
+                  ohlcData={paneOhlc ?? undefined}
+                  params={params}
+                  freq={instFreq(driver)}
+                  maximized={maximizedSidePanel === "legs"}
+                  onMaximizeChange={(m) => setMaximizedSidePanel(m ? "legs" : null)}
+                  onFocusRange={(from, to) => {
+                    paneRefs.current.forEach((r) => {
+                      try { r?.getChart?.()?.timeScale().setVisibleRange({ from: from as any, to: to as any }); } catch {}
+                    });
+                  }}
+                  hoverTime={crosshairData?.time ?? null}
+                  // The overlay's barsAgo is only comparable when it computes on
+                  // the same bars (same compute frequency) as the panel.
+                  overlayBarsAgo={legsInst && instFreq(legsInst) === instFreq(driver) ? numOf(legsInst, "barsAgo") ?? 0 : null}
+                  onShowOnChart={(barsAgo) => {
+                    // Point the legs overlay on the active pane at this bar, adding
+                    // it if absent. Params (and compute frequency) always come from
+                    // the pane indicator the panel is following, so markers and
+                    // table rows are built from the same inputs.
+                    if (paneId == null) return;
+                    setIndicatorsMap((prev) => {
+                      const cur = prev[paneId] ?? EMPTY_INDICATORS;
+                      const list = getInstances(cur, "indresplegs");
+                      const src = getInstances(cur, "indresp")[0] ?? list[0];
+                      const nextParams: Record<string, number | number[]> = { ...(src?.params ?? {}) };
+                      delete nextParams.show;
+                      nextParams.barsAgo = barsAgo;
+                      const freq = src?.freq;
+                      const next = list.length
+                        ? list.map((inst, i) => (i === 0 ? { ...inst, params: nextParams, ...(freq ? { freq } : {}) } : inst))
+                        : [{ iid: nextIid([]), params: nextParams, ...(freq ? { freq } : {}) }];
+                      return { ...prev, [paneId]: setInstances(cur, "indresplegs", next) };
+                    });
+                  }}
+                />
+              );
+            })()}
         </div>
       )}
 

@@ -95,14 +95,28 @@ export interface ResponseAnalogDetail {
 
 const isNum = (v: number | null | undefined): v is number => typeof v === "number" && Number.isFinite(v);
 
-function stdDev(x: Series): number {
-  let sum = 0, cnt = 0;
-  for (const v of x) if (isNum(v)) { sum += v; cnt++; }
-  if (cnt < 2) return 0;
-  const mean = sum / cnt;
-  let ss = 0;
-  for (const v of x) if (isNum(v)) ss += (v - mean) ** 2;
-  return Math.sqrt(ss / cnt);
+/** Minimum valid bars inside the trailing window before the auto reversal
+ *  threshold counts as warmed up (mirrors Go's autoReversalMinBars). */
+export const AUTO_REVERSAL_MIN_BARS = 30;
+
+/** Per-bar population std-dev of the non-null entries of x over the trailing
+ *  `window` bars ending at that bar; null until minCount valid entries. Causal. */
+function trailingStdDev(x: Series, window: number, minCount: number): Series {
+  const n = x.length;
+  const out: Series = new Array<number | null>(n).fill(null);
+  const w = Math.max(1, Math.floor(window));
+  let sum = 0, sumSq = 0, cnt = 0;
+  for (let i = 0; i < n; i++) {
+    const v = x[i];
+    if (isNum(v)) { sum += v; sumSq += v * v; cnt++; }
+    const j = i - w;
+    if (j >= 0) { const u = x[j]; if (isNum(u)) { sum -= u; sumSq -= u * u; cnt--; } }
+    if (cnt >= minCount && cnt >= 2) {
+      const mean = sum / cnt;
+      out[i] = Math.sqrt(Math.max(0, sumSq / cnt - mean * mean));
+    }
+  }
+  return out;
 }
 
 function median(sorted: number[]): number {
@@ -129,17 +143,22 @@ function run(
   const history = Math.max(1, Math.floor(p.history || 500));
   const tol = Math.min(0.95, Math.max(0, p.tol ?? 0.2));
   const minAnalogs = Math.max(1, Math.floor(p.minAnalogs ?? 3));
-  let reversal = p.reversal;
-  if (!(reversal > 0)) {
+  // Leg-reversal threshold per bar: an explicit `reversal` is a constant; auto
+  // (reversal <= 0) is reversalMult × the trailing-`history`-bar std-dev of the
+  // input ending at bar i — causal (no repaint) and the same on every surface
+  // once ≥ history bars are loaded. Mirrors the Go engine.
+  const fixed = p.reversal;
+  let thr: Series | null = null;
+  if (!(fixed > 0)) {
     const mult = p.reversalMult && p.reversalMult > 0 ? p.reversalMult : 1;
-    reversal = mult * stdDev(x);
+    thr = trailingStdDev(x, history, AUTO_REVERSAL_MIN_BARS).map((v) => (v == null ? null : v * mult));
   }
-  if (!(reversal > 0)) return { out, detail: null };
-  out.reversal = reversal;
+  const rev = (i: number): number | null => (thr ? thr[i] : fixed);
+  out.reversal = rev(n - 1) ?? 0;
 
   const detail: ResponseAnalogDetail | null =
     detailAt >= 0 && detailAt < n
-      ? { bar: detailAt, reversal, history, minAnalogs, dir: 0, legStart: -1, move: null, bars: 0, pricePct: null, pctile: null, ratio: null, median: null, analogs: [] }
+      ? { bar: detailAt, reversal: rev(detailAt) ?? 0, history, minAnalogs, dir: 0, legStart: -1, move: null, bars: 0, pricePct: null, pctile: null, ratio: null, median: null, analogs: [] }
       : null;
 
   const valid = (i: number) => isNum(x[i]) && Number.isFinite(closes[i]) && closes[i] > 0;
@@ -152,6 +171,8 @@ function run(
 
   for (let i = 0; i < n; i++) {
     if (!valid(i)) continue;
+    const reversal = rev(i);
+    if (reversal == null || !(reversal > 0)) continue; // auto threshold not warmed up yet
     const v = x[i] as number;
 
     if (dir === 0) {

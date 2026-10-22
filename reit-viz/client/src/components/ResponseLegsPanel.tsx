@@ -21,6 +21,7 @@ import {
   type ResponseAnalogDetail,
 } from "@/lib/responseAnalog";
 import type { OhlcBar } from "@/lib/indicators";
+import { resampleIndicatorBars } from "@/lib/indicatorRegistry";
 
 export interface ResponseLegsParams {
   source: number;
@@ -41,6 +42,10 @@ interface Props {
   /** Params of the pane's active `indresp` instance; null = panel defaults
    *  (editable in the header). */
   params?: Partial<ResponseLegsParams> | null;
+  /** The driving instance's compute frequency: bars are resampled to weekly /
+   *  monthly period-end bars exactly as the pane indicator / legs overlay do,
+   *  so legs, bar counts and `barsAgo` line up. */
+  freq?: "weekly" | "monthly";
   maximized?: boolean;
   onMaximizeChange?: (next: boolean) => void;
   /** Row click: focus the chart on that leg (start → end bar times). */
@@ -66,7 +71,7 @@ const chipOn = "border-orange-500 bg-orange-500/15 text-orange-300";
 const chipOff = "border-border text-muted-foreground hover:bg-accent hover:text-foreground";
 
 export function ResponseLegsPanel({
-  ticker, ohlcData, params, maximized, onMaximizeChange, onFocusRange, hoverTime, overlayBarsAgo, onShowOnChart,
+  ticker, ohlcData, params, freq, maximized, onMaximizeChange, onFocusRange, hoverTime, overlayBarsAgo, onShowOnChart,
 }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const [localMax, setLocalMax] = useState(false);
@@ -82,20 +87,26 @@ export function ResponseLegsPanel({
   const [pinnedTime, setPinnedTime] = useState<string | null>(null);
   useEffect(() => { setPinnedTime(null); }, [ticker]);
 
-  const bars = useMemo<OhlcBar[]>(
-    () => (ohlcData ?? []).map((b) => ({ time: String(b.time), open: b.open, high: b.high, low: b.low, close: b.close })),
-    [ohlcData],
-  );
+  const bars = useMemo<OhlcBar[]>(() => {
+    const raw = (ohlcData ?? []).map((b) => ({ time: String(b.time), open: b.open, high: b.high, low: b.low, close: b.close }));
+    return freq ? resampleIndicatorBars(raw, freq) : raw;
+  }, [ohlcData, freq]);
   const input = useMemo(() => (bars.length >= 30 ? resolveResponseInput(bars, p.source, p.period) : null), [bars, p.source, p.period]);
 
   const evalIdx = useMemo(() => {
     if (!bars.length) return -1;
+    // Bar times are "YYYY-MM-DD" on daily/weekly/monthly axes and epoch-second
+    // strings on hourly ones; compare like with like (both forms sort lexically
+    // within their own kind) and never mix a date with an epoch.
+    const isDate = (s: string) => /^\d{4}-\d{2}/.test(s);
+    const barsAreDates = bars.length > 0 && isDate(bars[0].time);
+    const keyOf = (s: string) => (isDate(s) ? s.slice(0, 10) : s);
     const find = (t: string | null | undefined) => {
-      if (!t) return -1;
-      const key = t.slice(0, 10);
-      // Exact match first, else the last bar on/before the hovered date.
+      if (!t || isDate(t) !== barsAreDates) return -1;
+      const key = keyOf(t);
+      // Exact match first, else the last bar on/before the hovered time.
       let lo = 0, hi = bars.length - 1, ans = -1;
-      while (lo <= hi) { const mid = (lo + hi) >> 1; if (bars[mid].time.slice(0, 10) <= key) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+      while (lo <= hi) { const mid = (lo + hi) >> 1; if (keyOf(bars[mid].time) <= key) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
       return ans;
     };
     const pinned = find(pinnedTime);

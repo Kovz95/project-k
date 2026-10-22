@@ -59,7 +59,8 @@ export function universalChartConfig(signalId: string, presetId: string, subject
     case "tech.slow_stoch":
       return { indicators: [{ kind: "registry", id: "slowstoch", params: { kPeriod: num(p.k, 14), dPeriod: num(p.d, 3), slowing: num(p.slowing, 3) } }] };
     case "tech.ind_response": {
-      const shared = { source: Number(p.source) || 0, period: num(p.period, 14), history: num(p.history, 500), reversal: 0, tol: 0.2, minAnalogs: num(p.minAnalogs, 3) };
+      // reversal rides along so the chart shows the same legs the backtest fired on.
+      const shared = { source: Number(p.source) || 0, period: num(p.period, 14), history: num(p.history, 500), reversal: num(p.reversal, 0), tol: 0.2, minAnalogs: num(p.minAnalogs, 3) };
       return { indicators: [
         { kind: "registry", id: "indresp", params: { ...shared, show: 0 } },
         { kind: "registry", id: "indresplegs", params: shared },

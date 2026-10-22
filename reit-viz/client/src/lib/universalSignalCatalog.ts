@@ -777,11 +777,15 @@ const technicalSignals: CatalogSignal[] = [
     mode: "single",
     directions: ["long", "short"],
     requires: {},
+    // Presets pin an explicit `reversal` (indicator units: ~0.8 σ of RSI−50,
+    // ~1.3× that for HARSI's ±80 scale) so the backtest is strictly causal —
+    // the auto threshold (reversal 0) is a whole-series std-dev, which would let
+    // future bars decide which past legs count.
     paramPresets: [
-      { id: "rsi14_h500_p20", label: "RSI14 · 2y · pctile<20", params: { source: 0, period: 14, history: 500, pct: 20, minMove: 10, minAnalogs: 5 } },
-      { id: "rsi14_h1250_p20", label: "RSI14 · 5y · pctile<20", params: { source: 0, period: 14, history: 1250, pct: 20, minMove: 10, minAnalogs: 5 } },
-      { id: "rsi14_h1250_p10", label: "RSI14 · 5y · pctile<10", params: { source: 0, period: 14, history: 1250, pct: 10, minMove: 10, minAnalogs: 5 } },
-      { id: "harsi14_h1250_p20", label: "HARSI14 · 5y · pctile<20", params: { source: 1, period: 14, history: 1250, pct: 20, minMove: 10, minAnalogs: 5 } },
+      { id: "rsi14_h500_p20", label: "RSI14 · 2y · pctile<20", params: { source: 0, period: 14, history: 500, reversal: 10, pct: 20, minMove: 10, minAnalogs: 5 } },
+      { id: "rsi14_h1250_p20", label: "RSI14 · 5y · pctile<20", params: { source: 0, period: 14, history: 1250, reversal: 10, pct: 20, minMove: 10, minAnalogs: 5 } },
+      { id: "rsi14_h1250_p10", label: "RSI14 · 5y · pctile<10", params: { source: 0, period: 14, history: 1250, reversal: 10, pct: 10, minMove: 10, minAnalogs: 5 } },
+      { id: "harsi14_h1250_p20", label: "HARSI14 · 5y · pctile<20", params: { source: 1, period: 14, history: 1250, reversal: 16, pct: 20, minMove: 16, minAnalogs: 5 } },
     ],
     detect: (b, p, dir) => {
       const bars = toBars(b) ?? closeBars(b);
@@ -791,9 +795,11 @@ const technicalSignals: CatalogSignal[] = [
       const wantDir = dir === "long" ? -1 : 1;
       const pct = Number(p.pct ?? 20), minMove = Number(p.minMove ?? 0);
       // Zone = under-responding on a leg of the wanted direction that is big
-      // enough to mean something; the cross into the zone is the firing.
-      const zone: (number | null)[] = out.pctile.map((v, i) => {
-        if (v == null) return null;
+      // enough to mean something; the cross into the zone is the firing. A bar
+      // without a percentile (too few analogs yet, warm-up) is OUT of the zone
+      // — not a gap — so the first qualifying bar of a leg still fires.
+      const zone: number[] = out.pctile.map((v, i) => {
+        if (v == null) return 0;
         const ok = out.legDir[i] === wantDir && (out.legMove[i] ?? 0) >= minMove && v < pct;
         return ok ? 1 : 0;
       });
