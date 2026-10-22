@@ -1151,7 +1151,12 @@ func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicat
 	q := db.New(conn)
 
 	// Load full history so indicators warm up correctly; we trim to the
-	// requested trailing window only at the end.
+	// requested trailing window only at the end. History-aware operands
+	// (ind_response_* / ind_leg_*) widen the load the same way RunScan does, so
+	// the plotted line is computed on the same bars the scan evaluated.
+	if bars := expr.RequiredHistoryBars(req.GetConditions()); bars > 0 {
+		ctx = context.WithValue(ctx, scanHistoryBarsKey{}, bars)
+	}
 	data := s.loadOHLCVForKey(ctx, q, ticker, key)
 	if data == nil || data.Len() == 0 {
 		return &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "no price data for " + ticker}, nil

@@ -299,6 +299,7 @@ message GetResponseAnalogsRequest {
   string ticker = 1;
   Timeframe timeframe = 2;
   string condition = 3;            // serialized expression containing the ind_response_*/ind_leg_* operand
+  string bar_time = 4;             // optional: explain this bar (YYYY-MM-DD, or RFC3339 for hourly) instead of the latest
 }
 
 // AnalogLeg is one completed historical leg of the input indicator that was

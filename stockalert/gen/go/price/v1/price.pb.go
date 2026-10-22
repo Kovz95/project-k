@@ -2498,7 +2498,8 @@ type GetResponseAnalogsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ticker        string                 `protobuf:"bytes,1,opt,name=ticker,proto3" json:"ticker,omitempty"`
 	Timeframe     Timeframe              `protobuf:"varint,2,opt,name=timeframe,proto3,enum=stockalert.price.v1.Timeframe" json:"timeframe,omitempty"`
-	Condition     string                 `protobuf:"bytes,3,opt,name=condition,proto3" json:"condition,omitempty"` // serialized expression containing the ind_response_*/ind_leg_* operand
+	Condition     string                 `protobuf:"bytes,3,opt,name=condition,proto3" json:"condition,omitempty"`            // serialized expression containing the ind_response_*/ind_leg_* operand
+	BarTime       string                 `protobuf:"bytes,4,opt,name=bar_time,json=barTime,proto3" json:"bar_time,omitempty"` // optional: explain this bar (YYYY-MM-DD, or RFC3339 for hourly) instead of the latest
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2550,6 +2551,13 @@ func (x *GetResponseAnalogsRequest) GetTimeframe() Timeframe {
 func (x *GetResponseAnalogsRequest) GetCondition() string {
 	if x != nil {
 		return x.Condition
+	}
+	return ""
+}
+
+func (x *GetResponseAnalogsRequest) GetBarTime() string {
+	if x != nil {
+		return x.BarTime
 	}
 	return ""
 }
@@ -3871,11 +3879,12 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\x1aGetIndicatorSeriesResponse\x121\n" +
 	"\x04bars\x18\x01 \x03(\v2\x1d.stockalert.price.v1.PriceRowR\x04bars\x12<\n" +
 	"\x06series\x18\x02 \x03(\v2$.stockalert.price.v1.IndicatorSeriesR\x06series\x12#\n" +
-	"\rerror_message\x18\x03 \x01(\tR\ferrorMessage\"\x8f\x01\n" +
+	"\rerror_message\x18\x03 \x01(\tR\ferrorMessage\"\xaa\x01\n" +
 	"\x19GetResponseAnalogsRequest\x12\x16\n" +
 	"\x06ticker\x18\x01 \x01(\tR\x06ticker\x12<\n" +
 	"\ttimeframe\x18\x02 \x01(\x0e2\x1e.stockalert.price.v1.TimeframeR\ttimeframe\x12\x1c\n" +
-	"\tcondition\x18\x03 \x01(\tR\tcondition\"\xd4\x02\n" +
+	"\tcondition\x18\x03 \x01(\tR\tcondition\x12\x19\n" +
+	"\bbar_time\x18\x04 \x01(\tR\abarTime\"\xd4\x02\n" +
 	"\tAnalogLeg\x129\n" +
 	"\n" +
 	"start_time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\tstartTime\x125\n" +

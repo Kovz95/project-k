@@ -430,6 +430,8 @@ export interface GetResponseAnalogsRequest {
   timeframe: Timeframe;
   /** serialized expression containing the ind_response_* /ind_leg_* operand */
   condition: string;
+  /** optional: explain this bar (YYYY-MM-DD, or RFC3339 for hourly) instead of the latest */
+  barTime: string;
 }
 
 /**
@@ -4743,7 +4745,7 @@ export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> 
 };
 
 function createBaseGetResponseAnalogsRequest(): GetResponseAnalogsRequest {
-  return { ticker: "", timeframe: 0, condition: "" };
+  return { ticker: "", timeframe: 0, condition: "", barTime: "" };
 }
 
 export const GetResponseAnalogsRequest: MessageFns<GetResponseAnalogsRequest> = {
@@ -4756,6 +4758,9 @@ export const GetResponseAnalogsRequest: MessageFns<GetResponseAnalogsRequest> = 
     }
     if (message.condition !== "") {
       writer.uint32(26).string(message.condition);
+    }
+    if (message.barTime !== "") {
+      writer.uint32(34).string(message.barTime);
     }
     return writer;
   },
@@ -4791,6 +4796,14 @@ export const GetResponseAnalogsRequest: MessageFns<GetResponseAnalogsRequest> = 
           message.condition = reader.string();
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.barTime = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4805,6 +4818,11 @@ export const GetResponseAnalogsRequest: MessageFns<GetResponseAnalogsRequest> = 
       ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
       timeframe: isSet(object.timeframe) ? timeframeFromJSON(object.timeframe) : 0,
       condition: isSet(object.condition) ? globalThis.String(object.condition) : "",
+      barTime: isSet(object.barTime)
+        ? globalThis.String(object.barTime)
+        : isSet(object.bar_time)
+        ? globalThis.String(object.bar_time)
+        : "",
     };
   },
 
@@ -4819,6 +4837,9 @@ export const GetResponseAnalogsRequest: MessageFns<GetResponseAnalogsRequest> = 
     if (message.condition !== "") {
       obj.condition = message.condition;
     }
+    if (message.barTime !== "") {
+      obj.barTime = message.barTime;
+    }
     return obj;
   },
 
@@ -4830,6 +4851,7 @@ export const GetResponseAnalogsRequest: MessageFns<GetResponseAnalogsRequest> = 
     message.ticker = object.ticker ?? "";
     message.timeframe = object.timeframe ?? 0;
     message.condition = object.condition ?? "";
+    message.barTime = object.barTime ?? "";
     return message;
   },
 };

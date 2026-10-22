@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"strings"
+	"time"
 
 	db "stockalert/database/generated"
 	"stockalert/expr"
@@ -106,7 +107,16 @@ func (s *Server) GetResponseAnalogs(ctx context.Context, req *pricev1.GetRespons
 		}
 	}
 
-	d := indicator.ResponseAnalogDetailAt(data, params, -1)
+	// Explain the requested bar (the scan's match date) rather than the latest
+	// one, so a lookback match is explained at the bar it matched on.
+	at := -1
+	if want := strings.TrimSpace(req.GetBarTime()); want != "" {
+		at = barIndexForTime(data.Dates, want, key)
+		if at < 0 {
+			return &pricev1.GetResponseAnalogsResponse{ErrorMessage: "no bar on or before " + want + " for " + ticker}, nil
+		}
+	}
+	d := indicator.ResponseAnalogDetailAt(data, params, at)
 	if d == nil {
 		return &pricev1.GetResponseAnalogsResponse{ErrorMessage: "not enough data to establish an indicator leg for " + ticker}, nil
 	}
@@ -147,4 +157,32 @@ func (s *Server) GetResponseAnalogs(ctx context.Context, req *pricev1.GetRespons
 		})
 	}
 	return out, nil
+}
+
+// barIndexForTime resolves a requested bar time to an index into dates (the
+// last bar on or before it): date-only comparison for daily/weekly/monthly,
+// exact instant for hourly. Returns -1 when no bar is on or before the time.
+func barIndexForTime(dates []string, want, timeframeKey string) int {
+	if len(dates) == 0 {
+		return -1
+	}
+	norm := func(s string) string {
+		if timeframeKey == "hourly" {
+			if t, err := time.Parse(time.RFC3339, s); err == nil {
+				return t.UTC().Format(time.RFC3339)
+			}
+			return s
+		}
+		if len(s) >= 10 {
+			return s[:10]
+		}
+		return s
+	}
+	w := norm(want)
+	for i := len(dates) - 1; i >= 0; i-- {
+		if norm(dates[i]) <= w {
+			return i
+		}
+	}
+	return -1
 }

@@ -229,7 +229,12 @@ export function ScannerResultChart({ ticker, timeframe, conditions, matchDate, e
     const times = timesRef.current;
     if (!api || bars.length === 0) return;
     const indexOfDate = (iso: string) => {
-      if (isIntraday) return bars.findIndex((b) => b.time === iso);
+      if (isIntraday) {
+        // matchDate is RFC3339 without millis, bar times are toISOString():
+        // compare instants, not strings.
+        const ms = Date.parse(iso);
+        return Number.isNaN(ms) ? -1 : bars.findIndex((b) => b.time && Date.parse(b.time) === ms);
+      }
       const target = iso.slice(0, 10);
       return bars.findIndex((b) => b.time && b.time.slice(0, 10) === target);
     };

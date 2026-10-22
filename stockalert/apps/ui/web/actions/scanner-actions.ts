@@ -117,12 +117,15 @@ export async function getResponseAnalogs(request: {
   ticker: string;
   timeframe: Timeframe;
   condition: string;
+  /** Bar to explain (YYYY-MM-DD, or RFC3339 for hourly); omit for the latest. */
+  barTime?: string;
 }): Promise<ResponseAnalogsResult> {
   try {
     const res = await priceClient.getResponseAnalogs({
       ticker: request.ticker,
       timeframe: request.timeframe,
       condition: request.condition,
+      barTime: request.barTime ?? "",
     });
     if (res.errorMessage) return { error: res.errorMessage };
     const iso = (d: Date | undefined) => (d ? d.toISOString() : null);

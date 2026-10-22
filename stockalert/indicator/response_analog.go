@@ -38,13 +38,15 @@
 //
 // Params: input (nested indicator or column), history (bars, default 500),
 // reversal (indicator units; 0 = auto), reversal_mult (auto = this x the input's
-// standard deviation, default 1.0), tol (default 0.2), min_analogs (default 3;
-// pctile/ratio are NaN below this).
+// standard deviation over the trailing `history` bars, default 1.0), tol
+// (default 0.2), min_analogs (default 3; pctile/ratio are NaN below this).
 //
-// Causality: at bar i only pivots confirmed on or before bar i are used, so the
-// series never repaints and alert/scanner evaluation at [-k] is honest. The one
-// whole-series quantity is the auto reversal threshold (a scale, not a signal);
-// pass reversal= explicitly to remove even that.
+// Causality: at bar i only pivots confirmed on or before bar i are used, and the
+// auto reversal threshold at bar i is a trailing-window statistic, so nothing
+// repaints when later bars arrive and alert/scanner evaluation at [-k] is
+// honest. The threshold is also independent of how much EARLIER data a caller
+// loaded once at least `history` bars are present, so the scanner, the chart
+// and the alert checker agree bar for bar.
 package indicator
 
 import (
@@ -71,27 +73,44 @@ func nanSeries(n int) []float64 {
 	return out
 }
 
-// stdDevNaN is the population standard deviation of the non-NaN entries of x.
-func stdDevNaN(x []float64) float64 {
-	var sum, cnt float64
-	for _, v := range x {
-		if !math.IsNaN(v) {
+// autoReversalMinBars is the minimum number of valid input bars inside the
+// trailing window before an auto reversal threshold is considered warmed up.
+const autoReversalMinBars = 30
+
+// trailingStdDev returns, per bar, the population standard deviation of the
+// non-NaN entries of x over the trailing `window` bars ending at that bar
+// (NaN until at least minCount valid entries are in the window). Causal.
+func trailingStdDev(x []float64, window, minCount int) []float64 {
+	n := len(x)
+	out := nanSeries(n)
+	if window < 1 {
+		window = 1
+	}
+	var sum, sumSq float64
+	cnt := 0
+	for i := 0; i < n; i++ {
+		if v := x[i]; !math.IsNaN(v) {
 			sum += v
+			sumSq += v * v
 			cnt++
 		}
-	}
-	if cnt < 2 {
-		return 0
-	}
-	mean := sum / cnt
-	var ss float64
-	for _, v := range x {
-		if !math.IsNaN(v) {
-			d := v - mean
-			ss += d * d
+		if j := i - window; j >= 0 {
+			if v := x[j]; !math.IsNaN(v) {
+				sum -= v
+				sumSq -= v * v
+				cnt--
+			}
+		}
+		if cnt >= minCount && cnt >= 2 {
+			mean := sum / float64(cnt)
+			variance := sumSq/float64(cnt) - mean*mean
+			if variance < 0 {
+				variance = 0 // floating-point noise
+			}
+			out[i] = math.Sqrt(variance)
 		}
 	}
-	return math.Sqrt(ss / cnt)
+	return out
 }
 
 // AnalogLegDetail describes one historical leg that qualified as an analog of
@@ -174,20 +193,32 @@ func runResponseAnalog(data *OHLCV, params map[string]interface{}, detailAt int)
 	if minAnalogs < 1 {
 		minAnalogs = 1
 	}
-	reversal := paramFloat(params, "reversal", 0)
-	if reversal <= 0 {
+	// Leg-reversal threshold per bar. Explicit `reversal` is a constant; auto
+	// (reversal <= 0) is reversal_mult × the population std-dev of the input over
+	// the trailing `history` bars ending at bar i. Trailing, not whole-series, so
+	// the threshold at bar i never depends on later bars (no repainting) and is
+	// the same on every surface once at least `history` bars are loaded.
+	reversalFixed := paramFloat(params, "reversal", 0)
+	var thr []float64
+	if reversalFixed <= 0 || math.IsNaN(reversalFixed) {
 		mult := paramFloat(params, "reversal_mult", 1.0)
 		if mult <= 0 {
 			mult = 1.0
 		}
-		reversal = mult * stdDevNaN(x)
+		thr = trailingStdDev(x, history, autoReversalMinBars)
+		for i := range thr {
+			thr[i] *= mult
+		}
 	}
-	if reversal <= 0 || math.IsNaN(reversal) {
-		return out, nil
+	rev := func(i int) float64 {
+		if thr == nil {
+			return reversalFixed
+		}
+		return thr[i]
 	}
 	if detailAt >= 0 && detailAt < n {
 		detail = &ResponseAnalogDetail{
-			Bar: detailAt, Reversal: reversal, History: history, MinAnalogs: minAnalogs,
+			Bar: detailAt, Reversal: rev(detailAt), History: history, MinAnalogs: minAnalogs,
 			LegStart: -1, Move: math.NaN(), PricePct: math.NaN(),
 			Pctile: math.NaN(), Ratio: math.NaN(), Median: math.NaN(),
 		}
@@ -211,6 +242,10 @@ func runResponseAnalog(data *OHLCV, params map[string]interface{}, detailAt int)
 	for i := 0; i < n; i++ {
 		if !valid(i) {
 			continue
+		}
+		reversal := rev(i)
+		if reversal <= 0 || math.IsNaN(reversal) {
+			continue // auto threshold not warmed up yet
 		}
 		v := x[i]
 

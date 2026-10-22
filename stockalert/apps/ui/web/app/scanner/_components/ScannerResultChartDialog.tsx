@@ -21,6 +21,8 @@ function timeframeLabel(tf: Timeframe): string {
       return "Hourly";
     case Timeframe.TIMEFRAME_WEEKLY:
       return "Weekly";
+    case Timeframe.TIMEFRAME_MONTHLY:
+      return "Monthly";
     default:
       return "Daily";
   }
@@ -50,6 +52,8 @@ export function ScannerResultChartDialog({ match, conditions, timeframe, onOpenC
     ticker: match?.ticker ?? null,
     timeframe,
     condition: analogCondition,
+    // Explain the bar the scan matched on (lookback scans match past bars).
+    barTime: match?.matchDate || null,
     enabled: open,
   });
   const analogData = analogs.data && "data" in analogs.data ? analogs.data.data : null;
@@ -85,8 +89,9 @@ export function ScannerResultChartDialog({ match, conditions, timeframe, onOpenC
     return out;
   }, [analogData]);
 
-  // Fetch enough bars for the analogs' window to be chartable.
-  const maxBars = analogCondition && analogData ? analogData.history + 50 : undefined;
+  // Fetch enough bars for the analogs' window to be chartable (never fewer
+  // than the chart's normal window).
+  const maxBars = analogCondition && analogData ? Math.max(750, analogData.history + 50) : undefined;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

@@ -277,7 +277,7 @@ ind_leg_price_pct / ind_leg_bars                   # the raw price move and leg 
 ```
 
 Positional args: `(input, history, reversal)`. Keyword-only: `reversal_mult`
-(auto reversal = this × the input's std dev, default 1.0), `tol` (an analog
+(auto reversal = this × the input's std dev over the trailing `history` bars — causal, no repainting; default 1.0), `tol` (an analog
 must have reached (1-tol) × the current leg size, default 0.2), `min_analogs`
 (pctile/ratio are NaN below this, default 3). The alert checker and scanner
 read `history` via `expr.RequiredHistoryBars` and widen their price query so

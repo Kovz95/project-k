@@ -118,7 +118,10 @@ export function IndicatorTypePicker({
           : (i + step + visibleItems.length) % visibleItems.length;
       setActive(visibleItems[next].value);
     } else if (e.key === "Enter") {
-      const o = visibleItems.find((x) => x.value === active) ?? visibleItems[0];
+      // Enter picks the highlighted row, or the first match while searching.
+      // With nothing typed and nothing highlighted it must NOT silently pick
+      // the first row of the open group (that would change the category).
+      const o = visibleItems.find((x) => x.value === active) ?? (q ? visibleItems[0] : undefined);
       if (o) {
         e.preventDefault();
         pick(o);

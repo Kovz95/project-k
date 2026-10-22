@@ -355,6 +355,11 @@ func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timefram
 			ch.cache.Delete(t, tf)
 		}
 		sinceDate := secondaryLookback(tf)
+		// History-aware operands in a mixed group need `history` bars of the
+		// secondary timeframe too, not just the fixed secondary lookback.
+		if bars := RequiredHistoryBars(alerts); bars > 0 {
+			sinceDate = EarliestSince(sinceDate, SinceForHistoryBars(time.Now().UTC(), tf, bars))
+		}
 		var queryErr error
 		switch tf {
 		case "daily":

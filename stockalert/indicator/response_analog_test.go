@@ -190,3 +190,45 @@ func TestResponseAnalogDetailAt_MatchesSeries(t *testing.T) {
 		t.Errorf("detail disagrees with series: pctile %v vs %v, ratio %v vs %v", det.Pctile, out.pctile[last], det.Ratio, out.ratio[last])
 	}
 }
+
+func TestResponseAnalog_AutoReversalIsCausal(t *testing.T) {
+	// Auto reversal (reversal=0) must be a trailing-window statistic: values at
+	// bar i must not change when later bars are appended, even across a
+	// volatility regime change that would move a whole-series std-dev.
+	d, x := synthLegs(6, 10, 20, []float64{4, 5, 6, 7, 6, 5}, 0.5)
+	// Append a high-amplitude regime so the whole-series std would jump.
+	d2, x2 := synthLegs(4, 10, 60, []float64{9, 9, 9, 9}, 1)
+	full := &OHLCV{
+		Open: append(append([]float64(nil), d.Open...), d2.Open...), High: append(append([]float64(nil), d.High...), d2.High...),
+		Low: append(append([]float64(nil), d.Low...), d2.Low...), Close: append(append([]float64(nil), d.Close...), d2.Close...),
+		Volume: make([]float64, d.Len()+d2.Len()),
+	}
+	xf := append(append([]float64(nil), x...), x2...)
+	params := func(in []float64) map[string]interface{} {
+		return map[string]interface{}{"_computed_input": in, "history": 60}
+	}
+	a := computeResponseAnalog(d, params(x))
+	b := computeResponseAnalog(full, params(xf))
+	cut := d.Len()
+	for i := 0; i < cut; i++ {
+		for name, pair := range map[string][2][]float64{
+			"pctile": {a.pctile, b.pctile}, "legDir": {a.legDir, b.legDir}, "legMove": {a.legMove, b.legMove}, "analogs": {a.analogs, b.analogs},
+		} {
+			p, q := pair[0][i], pair[1][i]
+			if math.IsNaN(p) && math.IsNaN(q) {
+				continue
+			}
+			if !approx(p, q) {
+				t.Fatalf("%s[%d] repaints under auto reversal: %v vs %v", name, i, p, q)
+			}
+		}
+	}
+	// And the threshold warms up: early bars carry no leg, later bars do.
+	det := ResponseAnalogDetailAt(d, params(x), -1)
+	if det == nil || det.Dir == 0 || !(det.Reversal > 0) {
+		t.Fatalf("auto reversal did not establish a leg: %+v", det)
+	}
+	if early := ResponseAnalogDetailAt(d, params(x), 10); early != nil && early.Dir != 0 {
+		t.Errorf("leg established before the auto threshold warmed up (bar 10): dir=%d", early.Dir)
+	}
+}

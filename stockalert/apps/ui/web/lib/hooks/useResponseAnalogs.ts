@@ -19,13 +19,15 @@ export function useResponseAnalogs(params: {
   ticker: string | null;
   timeframe: Timeframe;
   condition: string | null;
+  /** Bar to explain (the scan's match date); null = latest. */
+  barTime?: string | null;
   enabled: boolean;
 }) {
-  const { ticker, timeframe, condition, enabled } = params;
+  const { ticker, timeframe, condition, barTime, enabled } = params;
   return useQuery({
-    queryKey: ["response-analogs", ticker, timeframe, condition],
+    queryKey: ["response-analogs", ticker, timeframe, condition, barTime ?? ""],
     queryFn: () =>
-      getResponseAnalogs({ ticker: ticker as string, timeframe, condition: condition as string }),
+      getResponseAnalogs({ ticker: ticker as string, timeframe, condition: condition as string, barTime: barTime ?? undefined }),
     enabled: enabled && !!ticker && !!condition,
     staleTime: 5 * 60 * 1000,
   });
