@@ -4,9 +4,14 @@
 // price did afterwards. Companion to the `indresp` pane indicator and the
 // `indresplegs` price overlay (lib/indicatorRegistry.ts); see
 // docs/indicator-response-plan.md.
+//
+// Phase 4: the panel can follow the chart crosshair ("what were the analogs
+// THEN?") — the engine is causal, so evaluating at a past bar is exact. A bar
+// can be pinned, and "Show on chart" writes that bar into the legs overlay's
+// `barsAgo` param so the markers re-point to it.
 
-import { useMemo, useState } from "react";
-import { Route, ChevronDown, ChevronUp, Maximize2, Minimize2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Route, ChevronDown, ChevronUp, Maximize2, Minimize2, Crosshair, Pin, PinOff, Eye } from "lucide-react";
 import type { OhlcPoint } from "@/lib/dataService";
 import {
   responseAnalogDetailAt,
@@ -40,17 +45,29 @@ interface Props {
   onMaximizeChange?: (next: boolean) => void;
   /** Row click: focus the chart on that leg (start → end bar times). */
   onFocusRange?: (from: string, to: string) => void;
+  /** Chart crosshair time (bar being hovered), for "follow cursor". */
+  hoverTime?: string | null;
+  /** The legs overlay's current `barsAgo` (0 = latest) when it is on the pane. */
+  overlayBarsAgo?: number | null;
+  /** "Show on chart": set the legs overlay to evaluate as of N bars ago
+   *  (0 = back to latest). Absent = the button is hidden. */
+  onShowOnChart?: (barsAgo: number) => void;
 }
 
 type Row =
   | { kind: "analog"; n: number; start: string; end: string; sample: string; indMove: number; sampleBars: number; bars: number; resp: number; full: number; fwd1M: number; fwd3M: number; fwd6M: number }
-  | { kind: "current"; start: string; end: string; indMove: number; bars: number; resp: number };
+  | { kind: "current"; start: string; end: string; indMove: number; bars: number; resp: number; fwd1M: number; fwd3M: number; fwd6M: number };
 
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(d)}%`);
 const num = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const cls = (v: number) => (!Number.isFinite(v) ? "text-muted-foreground" : v > 0 ? "text-green-400" : v < 0 ? "text-red-400" : "");
+const chip = "flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.5 border rounded transition-colors";
+const chipOn = "border-orange-500 bg-orange-500/15 text-orange-300";
+const chipOff = "border-border text-muted-foreground hover:bg-accent hover:text-foreground";
 
-export function ResponseLegsPanel({ ticker, ohlcData, params, maximized, onMaximizeChange, onFocusRange }: Props) {
+export function ResponseLegsPanel({
+  ticker, ohlcData, params, maximized, onMaximizeChange, onFocusRange, hoverTime, overlayBarsAgo, onShowOnChart,
+}: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const [localMax, setLocalMax] = useState(false);
   const isMax = maximized ?? localMax;
@@ -60,12 +77,40 @@ export function ResponseLegsPanel({ ticker, ohlcData, params, maximized, onMaxim
   const p: ResponseLegsParams = useMemo(() => ({ ...DEFAULT_RESPONSE_LEGS_PARAMS, ...(params ?? local) }), [params, local]);
   const driven = !!params;
 
-  const { detail, rows, bars } = useMemo(() => {
-    const bars: OhlcBar[] = (ohlcData ?? []).map((b) => ({ time: String(b.time), open: b.open, high: b.high, low: b.low, close: b.close }));
-    if (bars.length < 30) return { detail: null as ResponseAnalogDetail | null, rows: [] as Row[], bars };
+  // Which bar to evaluate at: pinned > hovered (when following) > latest.
+  const [follow, setFollow] = useState(true);
+  const [pinnedTime, setPinnedTime] = useState<string | null>(null);
+  useEffect(() => { setPinnedTime(null); }, [ticker]);
+
+  const bars = useMemo<OhlcBar[]>(
+    () => (ohlcData ?? []).map((b) => ({ time: String(b.time), open: b.open, high: b.high, low: b.low, close: b.close })),
+    [ohlcData],
+  );
+  const input = useMemo(() => (bars.length >= 30 ? resolveResponseInput(bars, p.source, p.period) : null), [bars, p.source, p.period]);
+
+  const evalIdx = useMemo(() => {
+    if (!bars.length) return -1;
+    const find = (t: string | null | undefined) => {
+      if (!t) return -1;
+      const key = t.slice(0, 10);
+      // Exact match first, else the last bar on/before the hovered date.
+      let lo = 0, hi = bars.length - 1, ans = -1;
+      while (lo <= hi) { const mid = (lo + hi) >> 1; if (bars[mid].time.slice(0, 10) <= key) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+      return ans;
+    };
+    const pinned = find(pinnedTime);
+    if (pinned >= 0) return pinned;
+    if (follow) { const h = find(hoverTime); if (h >= 0) return h; }
+    return bars.length - 1;
+  }, [bars, pinnedTime, follow, hoverTime]);
+  const mode: "latest" | "hover" | "pinned" = pinnedTime ? "pinned" : follow && hoverTime && evalIdx < bars.length - 1 ? "hover" : "latest";
+  const barsAgo = bars.length ? bars.length - 1 - evalIdx : 0;
+
+  const { detail, rows } = useMemo(() => {
+    if (!input || evalIdx < 0) return { detail: null as ResponseAnalogDetail | null, rows: [] as Row[] };
     const closes = bars.map((b) => b.close);
-    const detail = responseAnalogDetailAt(resolveResponseInput(bars, p.source, p.period), closes, p);
-    if (!detail || detail.dir === 0) return { detail, rows: [] as Row[], bars };
+    const detail = responseAnalogDetailAt(input, closes, p, evalIdx);
+    if (!detail || detail.dir === 0) return { detail, rows: [] as Row[] };
     const fwd = (i: number, off: number) => (i + off < closes.length && closes[i] > 0 ? (closes[i + off] / closes[i] - 1) * 100 : NaN);
     const rows: Row[] = detail.analogs.map((a, i) => ({
       kind: "analog", n: i + 1,
@@ -75,16 +120,24 @@ export function ResponseLegsPanel({ ticker, ohlcData, params, maximized, onMaxim
       fwd1M: fwd(a.sample, 21), fwd3M: fwd(a.sample, 63), fwd6M: fwd(a.sample, 126),
     }));
     if (detail.pricePct != null && detail.move != null) {
-      rows.push({ kind: "current", start: bars[detail.legStart].time, end: bars[detail.bar].time, indMove: detail.move, bars: detail.bars, resp: detail.pricePct });
+      rows.push({
+        kind: "current", start: bars[detail.legStart].time, end: bars[detail.bar].time,
+        indMove: detail.move, bars: detail.bars, resp: detail.pricePct,
+        // When evaluating a past bar, what price did AFTER it is known too.
+        fwd1M: fwd(detail.bar, 21), fwd3M: fwd(detail.bar, 63), fwd6M: fwd(detail.bar, 126),
+      });
     }
     // Weakest response first — the order the percentile ranks by.
     rows.sort((a, b) => a.resp - b.resp);
-    return { detail, rows, bars };
-  }, [ohlcData, p]);
+    return { detail, rows };
+  }, [input, bars, p, evalIdx]);
 
   const n = detail?.analogs.length ?? 0;
   const dirWord = detail ? (detail.dir > 0 ? "up" : detail.dir < 0 ? "down" : "no") : "no";
   const srcLabel = responseSourceLabel(p.source, p.period);
+  const asOf = evalIdx >= 0 && bars[evalIdx] ? bars[evalIdx].time : null;
+  const onChart = overlayBarsAgo != null;
+  const chartMatches = onChart && (overlayBarsAgo ?? 0) === barsAgo;
 
   return (
     <div
@@ -107,6 +160,46 @@ export function ResponseLegsPanel({ ticker, ohlcData, params, maximized, onMaxim
           </span>
         )}
         <div className="flex-1" />
+        {!collapsed && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {/* As-of controls */}
+            <span className="text-[9px] font-mono text-muted-foreground" data-testid="response-legs-asof">
+              as of {asOf ?? "—"}{mode === "hover" ? " (cursor)" : mode === "pinned" ? " (pinned)" : " (latest)"}
+            </span>
+            <button
+              onClick={() => setFollow((v) => !v)}
+              className={`${chip} ${follow ? chipOn : chipOff}`}
+              title="Follow the chart crosshair: evaluate the comparison as of the hovered bar"
+              data-testid="response-legs-follow"
+            >
+              <Crosshair className="w-3 h-3" /> Follow cursor
+            </button>
+            <button
+              onClick={() => setPinnedTime(pinnedTime ? null : asOf)}
+              className={`${chip} ${pinnedTime ? chipOn : chipOff}`}
+              title={pinnedTime ? "Unpin (back to cursor / latest)" : "Pin the panel to this bar"}
+              data-testid="response-legs-pin"
+            >
+              {pinnedTime ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />} {pinnedTime ? "Unpin" : "Pin"}
+            </button>
+            {onShowOnChart && (
+              <button
+                onClick={() => onShowOnChart(chartMatches && barsAgo > 0 ? 0 : barsAgo)}
+                className={`${chip} ${chartMatches && barsAgo > 0 ? chipOn : chipOff}`}
+                title={
+                  chartMatches && barsAgo > 0
+                    ? "The legs overlay is showing this bar — click to return it to the latest bar"
+                    : onChart
+                      ? "Point the legs overlay (A1, A2… markers) at this bar"
+                      : "Add the legs overlay to the pane, pointed at this bar"
+                }
+                data-testid="response-legs-show-on-chart"
+              >
+                <Eye className="w-3 h-3" /> {chartMatches && barsAgo > 0 ? "On chart ✓" : "Show on chart"}
+              </button>
+            )}
+          </div>
+        )}
         {!collapsed && !driven && (
           <div className="flex items-center gap-2 flex-wrap">
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input</label>
@@ -154,16 +247,16 @@ export function ResponseLegsPanel({ ticker, ohlcData, params, maximized, onMaxim
           {!ticker || bars.length < 30 ? (
             <p className="text-[10px] font-mono text-muted-foreground">Not enough price history to establish indicator legs.</p>
           ) : !detail || detail.dir === 0 ? (
-            <p className="text-[10px] font-mono text-muted-foreground">No indicator leg is established yet (not enough history to confirm a reversal).</p>
+            <p className="text-[10px] font-mono text-muted-foreground">No indicator leg is established as of {asOf ?? "this bar"} (not enough history to confirm a reversal).</p>
           ) : (
             <>
               <p className="text-[10px] font-mono leading-relaxed">
-                <span className="text-foreground font-semibold">Current {dirWord}-leg</span> since {bars[detail.legStart].time} ({detail.bars} bars):{" "}
+                <span className="text-foreground font-semibold">{mode === "latest" ? "Current" : `As of ${asOf}:`} {dirWord}-leg</span> since {bars[detail.legStart].time} ({detail.bars} bars):{" "}
                 {srcLabel} moved <span className="text-foreground font-semibold">{num(detail.move)}</span>, price moved{" "}
                 <span className={`font-semibold ${cls(detail.pricePct ?? NaN)}`}>{pct(detail.pricePct)}</span> in the indicator&apos;s direction.
                 {n > 0 ? (
                   <>
-                    {" "}Across <span className="text-foreground font-semibold">{n}</span> past {dirWord}-leg{n === 1 ? "" : "s"} of at least that size, price had typically moved{" "}
+                    {" "}Across <span className="text-foreground font-semibold">{n}</span> earlier {dirWord}-leg{n === 1 ? "" : "s"} of at least that size, price had typically moved{" "}
                     <span className="text-foreground font-semibold">{pct(detail.median)}</span> by the same point.
                     {n >= detail.minAnalogs ? (
                       <> Percentile <span className="text-foreground font-semibold">{num(detail.pctile, 0)}</span>, ratio <span className="text-foreground font-semibold">{num(detail.ratio, 2)}</span>.</>
@@ -172,7 +265,7 @@ export function ResponseLegsPanel({ ticker, ohlcData, params, maximized, onMaxim
                     )}
                   </>
                 ) : (
-                  <> No past leg in the window reached this size, so there is nothing to compare against.</>
+                  <> No earlier leg in the window reached this size, so there is nothing to compare against.</>
                 )}
               </p>
 
@@ -196,17 +289,21 @@ export function ResponseLegsPanel({ ticker, ohlcData, params, maximized, onMaxim
                     <tbody>
                       {rows.map((r) =>
                         r.kind === "current" ? (
-                          <tr key="current" className="bg-purple-500/15 font-semibold">
+                          <tr
+                            key="current"
+                            className={`bg-purple-500/15 font-semibold ${onFocusRange ? "cursor-pointer hover:bg-purple-500/25" : ""}`}
+                            onClick={() => onFocusRange?.(r.start, r.end)}
+                          >
                             <td className="px-2 py-1">★</td>
                             <td className="px-2 py-1">{r.start}</td>
-                            <td className="px-2 py-1">now ({r.end})</td>
+                            <td className="px-2 py-1">{mode === "latest" ? `now (${r.end})` : r.end}</td>
                             <td className="px-2 py-1 text-right">{num(r.indMove)} so far</td>
                             <td className="px-2 py-1 text-right">{r.bars}</td>
                             <td className={`px-2 py-1 text-right ${cls(r.resp)}`}>{pct(r.resp)}</td>
                             <td className="px-2 py-1 text-right">—</td>
-                            <td className="px-2 py-1 text-right">—</td>
-                            <td className="px-2 py-1 text-right">—</td>
-                            <td className="px-2 py-1 text-right">—</td>
+                            <td className={`px-2 py-1 text-right ${cls(r.fwd1M)}`}>{pct(r.fwd1M)}</td>
+                            <td className={`px-2 py-1 text-right ${cls(r.fwd3M)}`}>{pct(r.fwd3M)}</td>
+                            <td className={`px-2 py-1 text-right ${cls(r.fwd6M)}`}>{pct(r.fwd6M)}</td>
                           </tr>
                         ) : (
                           <tr
@@ -233,9 +330,10 @@ export function ResponseLegsPanel({ ticker, ohlcData, params, maximized, onMaxim
                 </div>
               )}
               <p className="text-[9px] font-mono text-muted-foreground/70">
-                Rows sorted weakest response first (the percentile&apos;s order); ★ = current leg. &quot;Price @ match&quot; = price&apos;s move by the bar
-                where that leg had covered the distance the current leg has now; Fwd = price after that bar. A1, A2… match the markers of the
-                &quot;Indicator Response — past legs&quot; overlay.
+                Rows sorted weakest response first (the percentile&apos;s order); ★ = the leg in progress as of the evaluated bar. &quot;Price @ match&quot; =
+                price&apos;s move by the bar where that leg had covered the distance the ★ leg had; Fwd = price after that bar (for ★, after the evaluated
+                bar). Hover the chart with &quot;Follow cursor&quot; on to replay any past date; Pin to hold it; &quot;Show on chart&quot; points the A1, A2…
+                markers at it.
               </p>
             </>
           )}

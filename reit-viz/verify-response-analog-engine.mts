@@ -124,5 +124,22 @@ function synthLegs(cycles: number, half: number, amp: number, responses: number[
   check(Array.isArray(fired), "P-7 catalog detect runs on a close-only bundle", `${fired.length} firings`);
 }
 
-console.log(`\n${pass} passed, ${fail} failed`);
+// P-8 (Phase 4) detail at a PAST bar equals the series at that bar (causal replay)
+{
+  const { x, closes } = synthLegs(6, 10, 20, [4, 5, 6, 7, 6, 5], 0.5);
+  const out = computeResponseAnalog(x, closes, { history: 1000, reversal: 5 });
+  let agree = 0, checked = 0;
+  for (let at = 40; at < x.length; at += 7) {
+    const d = responseAnalogDetailAt(x, closes, { history: 1000, reversal: 5 }, at);
+    if (!d) continue;
+    checked++;
+    const same = (a: number | null, b: number | null) => (a === null && b === null) || (a !== null && b !== null && Math.abs(a - b) < 1e-9);
+    if (d.bar === at && same(d.pctile, out.pctile[at]) && same(d.ratio, out.ratio[at]) && d.analogs.length === (out.analogs[at] ?? 0)) agree++;
+  }
+  check(checked > 5 && agree === checked, "P-8 past-bar detail matches series", `${agree}/${checked}`);
+  const legs = getIndicatorDef("indresplegs");
+  check(!!legs && legs.params.some((p) => p.key === "barsAgo"), "P-8 legs overlay has barsAgo param");
+}
+
+console.log(`\n${pass} passed, ${fail} failed (incl. P-8)`);
 if (fail) process.exit(1);

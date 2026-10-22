@@ -3537,6 +3537,33 @@ export default function ChartArea({
                   try { r?.getChart?.()?.timeScale().setVisibleRange({ from: from as any, to: to as any }); } catch {}
                 });
               }}
+              hoverTime={crosshairData?.time ?? null}
+              overlayBarsAgo={(() => {
+                const paneId = indicatorPaneId ?? (panes.length > 0 ? panes[0].id : null);
+                const ind = paneId != null ? indicatorsMap[paneId] : undefined;
+                const inst = ind ? getInstances(ind, "indresplegs")[0] : undefined;
+                if (!inst) return null;
+                const v = inst.params.barsAgo;
+                return Array.isArray(v) ? v[0] ?? 0 : v ?? 0;
+              })()}
+              onShowOnChart={(barsAgo) => {
+                // Point the legs overlay on the active pane at this bar, adding
+                // the overlay (with the panel's params) if it isn't on yet.
+                const paneId = indicatorPaneId ?? (panes.length > 0 ? panes[0].id : null);
+                if (paneId == null) return;
+                setIndicatorsMap((prev) => {
+                  const ind = prev[paneId] ?? EMPTY_INDICATORS;
+                  const list = getInstances(ind, "indresplegs");
+                  const base = list[0] ?? getInstances(ind, "indresp")[0];
+                  const params: Record<string, number | number[]> = { ...(base?.params ?? {}) };
+                  delete params.show;
+                  params.barsAgo = barsAgo;
+                  const next = list.length
+                    ? list.map((inst, i) => (i === 0 ? { ...inst, params } : inst))
+                    : [{ iid: nextIid([]), params }];
+                  return { ...prev, [paneId]: setInstances(ind, "indresplegs", next) };
+                });
+              }}
             />
           )}
         </div>

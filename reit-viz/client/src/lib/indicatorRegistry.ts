@@ -1807,7 +1807,12 @@ const IND_RESPONSE_LEGS: IndicatorDef = {
   category: "Transforms",
   renderTarget: "overlay",
   worksOnCloseOnly: true,
-  params: INDRESP_SHARED_PARAMS,
+  params: [
+    ...INDRESP_SHARED_PARAMS,
+    // Evaluate the comparison as of N bars ago ("what were the analogs then?").
+    // The Response Legs panel's "Show on chart" button writes this.
+    { key: "barsAgo", label: "As of (bars ago)", default: 0, min: 0, max: 5000 },
+  ],
   colorKeys: ["indresp_analog", "indresp_sample", "indresp_current"],
   components: [
     { key: "starts", label: "Leg starts", colorKey: "indresp_analog" },
@@ -1816,7 +1821,8 @@ const IND_RESPONSE_LEGS: IndicatorDef = {
   ],
   renderOverlay: (ctx, bars, p) => {
     const closes = bars.map((b) => b.close);
-    const d = responseAnalogDetailAt(resolveResponseInput(bars, p.source, p.period), closes, indrespParams(p));
+    const at = Math.max(0, bars.length - 1 - Math.max(0, Math.floor(p.barsAgo || 0)));
+    const d = responseAnalogDetailAt(resolveResponseInput(bars, p.source, p.period), closes, indrespParams(p), at);
     if (!d || d.dir === 0 || d.legStart < 0) return;
     const hidden = ctx.hiddenParts ?? new Set<string>();
     const up = d.dir > 0;
@@ -1860,6 +1866,14 @@ const IND_RESPONSE_LEGS: IndicatorDef = {
       position: up ? "belowBar" : "aboveBar", shape: up ? "arrowUp" : "arrowDown",
       color: ctx.colors.indresp_current, text: "leg", size: 1,
     });
+    if (at < bars.length - 1) {
+      // Evaluated as of a past bar: mark it so the reader knows where "now" is.
+      markers.push({
+        time: bars[at].time as unknown as Time,
+        position: up ? "aboveBar" : "belowBar", shape: "square",
+        color: ctx.colors.indresp_current, text: `as of ${d.pctile != null ? `p${d.pctile.toFixed(0)}` : "—"}`, size: 1,
+      });
+    }
     const cur = ctx.chart.addSeries(LineSeries, {
       color: ctx.colors.indresp_current, lineWidth: 2, lineStyle: LineStyle.Dashed,
       title: "", lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
