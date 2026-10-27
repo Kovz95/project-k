@@ -46,7 +46,8 @@ import GridProminenceToggle from "@/components/GridProminenceToggle";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
 import type { ActiveIndicators } from "@/components/ChartPane";
-import { TrendingUp } from "lucide-react";
+import { Anchor, TrendingUp } from "lucide-react";
+import DateInput from "@/components/DateInput";
 import { detectChartPatterns } from "@/lib/detectChartPatterns";
 import { patternBreakouts, KEY_DEFAULTS, lastCross, selectKeyLevels, selectKeyPatterns, patternBounds, patternTrigger } from "@/lib/keyTechnicals";
 import {
@@ -164,11 +165,17 @@ interface CombinedChartProps {
   /** Canonical indicators-panel config for this chart — rendered via the
    *  shared band renderer (lib/bandIndicators, same as Macro). */
   activeIndicators?: ActiveIndicators;
+  /** "As-of anchor" pick mode (Charts-tab parity): a bar click reports its date. */
+  anchorPickActive?: boolean;
+  onAnchorPick?: (date: string) => void;
 }
 
-function CombinedChart({ bars, levels, lines, ticker, height = 480, futureBars = 60, activeIndicators }: CombinedChartProps) {
+function CombinedChart({ bars, levels, lines, ticker, height = 480, futureBars = 60, activeIndicators, anchorPickActive, onAnchorPick }: CombinedChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<any>(null);
+  // Read by the click handler through a ref so arming pick mode never rebuilds the chart.
+  const anchorPickRef = useRef({ active: !!anchorPickActive, onPick: onAnchorPick });
+  anchorPickRef.current = { active: !!anchorPickActive, onPick: onAnchorPick };
   const candleSeriesRef = useRef<any>(null);
   const priceLineRefs = useRef<any[]>([]);
   const lineSeriesRefs = useRef<any[]>([]);
@@ -192,6 +199,10 @@ function CombinedChart({ bars, levels, lines, ticker, height = 480, futureBars =
     chartRef.current = chart;
     const cs = chart.addSeries(CandlestickSeries, { upColor: "#22c55e", downColor: "#ef4444", borderVisible: false, wickUpColor: "#22c55e", wickDownColor: "#ef4444", priceFormat: { type: "price", precision: 2, minMove: 0.01 } } as any);
     candleSeriesRef.current = cs;
+    chart.subscribeClick((param: any) => {
+      const pick = anchorPickRef.current;
+      if (pick.active && param?.time != null) pick.onPick?.(String(param.time));
+    });
     const ro = new ResizeObserver(() => { if (containerRef.current && chartRef.current) chartRef.current.applyOptions({ width: containerRef.current.clientWidth }); });
     ro.observe(el);
     return () => { ro.disconnect(); chart.remove(); chartRef.current = null; candleSeriesRef.current = null; priceLineRefs.current = []; lineSeriesRefs.current = []; indicatorSeriesRefs.current = []; };
@@ -416,6 +427,16 @@ export default function LevelsAndTrendlines() {
 
   const [datePreset, setDatePreset] = useState("3y");
   const [dateRange, setDateRange] = useState(() => getDateRangeFromPreset("3y"));
+  // "As of": run the detectors on the bars up to this date (the preset's span
+  // ending there), so the screen shows what it would have shown that day.
+  // Empty = today. Nightly alerts can't take it (they run on each night's data).
+  const [asOfDate, setAsOfDate] = useState("");
+  const scanDateRange = useMemo(() => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(asOfDate)) return dateRange;
+    const end = new Date(asOfDate + "T23:59:59Z");
+    const span = Math.max(1, dateRange.end.getTime() - dateRange.start.getTime());
+    return { start: new Date(end.getTime() - span), end };
+  }, [asOfDate, dateRange]);
   const [timeframe, setTimeframe] = useState("daily");
 
   // ── Method toggles ──
@@ -517,6 +538,20 @@ export default function LevelsAndTrendlines() {
   // Canonical indicators panel: per-ticker indicator configs for the merged
   // chart (rendered via the shared band renderer inside CombinedChart).
   const [indicatorsMap, setIndicatorsMap] = useState<Record<string, ActiveIndicators>>({});
+  // "As-of anchor" pick mode (Charts-tab parity): the next bar click on the
+  // expanded chart anchors its Fractal Trendlines (auto-enabled, n 10 daily)
+  // and, when on, its Trendlines v2 at that date.
+  const [anchorPick, setAnchorPick] = useState(false);
+  const handleAnchorPick = useCallback((chartId: string, date: string) => {
+    setIndicatorsMap((prev) => {
+      const cur = prev[chartId] || {};
+      const fl = cur.fractalLines ?? { n: 10, timeframe: "daily" as const };
+      const next: ActiveIndicators = { ...cur, fractalLines: { ...fl, anchorDate: date } };
+      if (cur.autoTrendlines) next.autoTrendlineCfg = { ...(cur.autoTrendlineCfg ?? {}), anchorDate: date };
+      return { ...prev, [chartId]: next };
+    });
+    setAnchorPick(false);
+  }, []);
   const [showIndicators, setShowIndicators] = useState(false);
   const [detectorCollapsed, setDetectorCollapsed] = useState(false);
   const [screenerCollapsed, setScreenerCollapsed] = useState(false);
@@ -710,7 +745,7 @@ export default function LevelsAndTrendlines() {
           industryGroup: Array.from(pcFilters.industryGroup), industry: Array.from(pcFilters.industry), subindustry: Array.from(pcFilters.subindustry),
         },
         pcClassSearch, pcManualTickersSer: Array.from(pcManualTickers), pcSource,
-        datePreset, dateRange, timeframe,
+        datePreset, dateRange, asOfDate, timeframe,
         scanHorizontal, scanMA, scanFib, scanTrendlines,
         scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, minVolX,
         lookback, minScore, topN, futureBars,
@@ -751,6 +786,7 @@ export default function LevelsAndTrendlines() {
     if (typeof state.pcSource === "string") setPcSource(state.pcSource);
     if (typeof state.datePreset === "string") setDatePreset(state.datePreset);
     if (state.dateRange) setDateRange(state.dateRange);
+    if (typeof state.asOfDate === "string") setAsOfDate(state.asOfDate);
     if (state.timeframe) setTimeframe(state.timeframe);
     if (typeof state.scanHorizontal === "boolean") setScanHorizontal(state.scanHorizontal);
     if (typeof state.scanMA === "boolean") setScanMA(state.scanMA);
@@ -849,7 +885,7 @@ export default function LevelsAndTrendlines() {
 
     const scanParams: LevelsScanParams = {
       anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi,
-      includeCurrent, scanHorizontal, lookback, dateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source,
+      includeCurrent, scanHorizontal, lookback, dateRange: scanDateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source,
     };
     for (let i = 0; i < tickerList.length && !cancelRef.current; i++) {
       const item = tickerList[i];
@@ -876,7 +912,7 @@ export default function LevelsAndTrendlines() {
     setSelectedLevelIdxs(Object.fromEntries(detRows.map((r) => [r.ticker, new Set([0])])));
     setSelectedLineIdxs(Object.fromEntries(detRows.map((r) => [r.ticker, new Set([0])])));
     setRunning(false);
-  }, [anyDetector, anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, scanHorizontal, tickerList, lookback, dateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source, baskets]);
+  }, [anyDetector, anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, scanHorizontal, tickerList, lookback, scanDateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source, baskets]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   const handleStop = useCallback(() => { cancelRef.current = true; }, []);
@@ -889,7 +925,8 @@ export default function LevelsAndTrendlines() {
       ticker: isPair ? `${pairA!.toUpperCase()}/${pairB!.toUpperCase()}` : primary,
       label,
       source: "research:levels",
-      indicators: [],
+      // With an as-of date, Charts shows Trendlines v2 as of the same day (the page's pivot knobs).
+      indicators: asOfDate && scanTrendlines ? [{ kind: "autoTrendlines", pivotPeriod: tlTvPeriod, pivotCount: tlTvCount, anchorDate: asOfDate }] : [],
     });
   };
 
@@ -1059,6 +1096,15 @@ export default function LevelsAndTrendlines() {
         >
           <TrendingUp className="w-3 h-3" /> Indicators
         </button>
+        <button
+          type="button"
+          onClick={() => setAnchorPick((v) => !v)}
+          className={`shrink-0 flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded border ${anchorPick ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
+          title="As-of anchor: click a bar on the expanded chart to replay its Fractal Trendlines and Trendlines v2 as of that date (clear the date in the Indicators panel or press Latest to go live)."
+          data-testid="levels-asof-anchor"
+        >
+          <Anchor className="w-3 h-3" /> {anchorPick ? "click a bar…" : "As-of anchor"}
+        </button>
         </div>
 
         {/* Source picker */}
@@ -1140,6 +1186,13 @@ export default function LevelsAndTrendlines() {
             </select>
           </div>
           <div className="flex flex-col">
+            <label className="text-[9px] uppercase text-muted-foreground tracking-wider" title="Run the detectors as of this date: the preset's span ending there, breaks within the lookback measured from it, and the expanded chart / Charts hand-off anchored to it. Empty = today.">As of</label>
+            <div className="flex items-center gap-1 mt-0.5">
+              <DateInput className="h-6 text-[11px] px-1.5 w-28" value={asOfDate} onChange={(v) => setAsOfDate(v || "")} data-testid="cs-asof" />
+              {asOfDate && (<button type="button" className="text-[10px] text-muted-foreground hover:text-foreground" onClick={() => setAsOfDate("")} title="Back to today" data-testid="cs-asof-clear">Latest</button>)}
+            </div>
+          </div>
+          <div className="flex flex-col">
             <label className="text-[9px] uppercase text-muted-foreground tracking-wider">Timeframe</label>
             <select value={timeframe} onChange={(e) => setTimeframe(e.target.value)} className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 mt-0.5" data-testid="cs-timeframe">
               <option value="daily">Daily</option>
@@ -1210,8 +1263,8 @@ export default function LevelsAndTrendlines() {
               screenId="levels-breakouts"
               route="/levels"
               defaultName={trendlinesOnly ? `Trendline breaks · ${scopeLabel}` : levelsOnly ? `Level breaks · ${scopeLabel}` : `Levels breakouts · ${scopeLabel}`}
-              getSpec={() => (!anyDetector || tickerList.length === 0)
-                ? { error: !anyDetector ? "Select at least one detector method first." : "No names in scope." }
+              getSpec={() => (!anyDetector || tickerList.length === 0 || asOfDate)
+                ? { error: !anyDetector ? "Select at least one detector method first." : asOfDate ? "Clear the as-of date first — a nightly alert runs on each night's data." : "No names in scope." }
                 : {
                     spec: {
                       items: tickerList,
@@ -1575,7 +1628,7 @@ export default function LevelsAndTrendlines() {
                         )}
 
                         {/* Merged chart */}
-                        <CombinedChart ticker={item.ticker} bars={item.bars} levels={selectedLevels} lines={selectedLines} height={480} futureBars={futureBars} activeIndicators={indicatorsMap[item.ticker]} />
+                        <CombinedChart ticker={item.ticker} bars={item.bars} levels={selectedLevels} lines={selectedLines} height={480} futureBars={futureBars} activeIndicators={indicatorsMap[item.ticker]} anchorPickActive={anchorPick} onAnchorPick={(date) => handleAnchorPick(item.ticker, date)} />
                       </div>
                     )}
                   </div>
