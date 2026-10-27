@@ -672,6 +672,7 @@ export default function LevelsAndTrendlines() {
   // alert is named. Geo / liquidity narrowing can't be replayed in the worker,
   // so those universes stay frozen lists.
   const trendlinesOnly = scanTrendlines && !anyLevelScan && !scanDonchian && !scanSqueeze && !scanPatterns;
+  const levelsOnly = scanHorizontal && !scanMA && !scanFib && !scanTrendlines && !scanDonchian && !scanSqueeze && !scanPatterns;
   const alertUniverse = useMemo<AlertUniverse>(() => {
     if (source === "basket" && basketId && getBasket(basketId)) return { kind: "basket", id: basketId };
     if (source === "universe" && nationFilter.size === 0 && exchangeFilter.size === 0 && !advFilter) {
@@ -1182,10 +1183,24 @@ export default function LevelsAndTrendlines() {
             >
               Watch trendlines
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                // One click: horizontal S/R levels only (lib/srLevels pivot clusters), both directions, last candle.
+                setScanHorizontal(true); setScanMA(false); setScanFib(false);
+                setScanTrendlines(false); setScanDonchian(false); setScanSqueeze(false); setScanPatterns(false);
+                setLookback(1); setIncludeCurrent(false);
+              }}
+              className="text-[11px] px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground"
+              title="Set up a levels watch: horizontal support / resistance only (clustered pivot levels), breaks in either direction on the last candle. Then click Run, or 'Alert me' to get new breaks nightly."
+              data-testid="levels-watch-levels"
+            >
+              Watch levels
+            </button>
             <AlertMeButton
               screenId="levels-breakouts"
               route="/levels"
-              defaultName={trendlinesOnly ? `Trendline breaks · ${scopeLabel}` : `Levels breakouts · ${scopeLabel}`}
+              defaultName={trendlinesOnly ? `Trendline breaks · ${scopeLabel}` : levelsOnly ? `Level breaks · ${scopeLabel}` : `Levels breakouts · ${scopeLabel}`}
               getSpec={() => (!anyDetector || tickerList.length === 0)
                 ? { error: !anyDetector ? "Select at least one detector method first." : "No names in scope." }
                 : {
@@ -1203,6 +1218,8 @@ export default function LevelsAndTrendlines() {
                     },
                     summary: trendlinesOnly
                       ? `Every night: re-draw the TradingView trendlines on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (live membership, ${tickerList.length} today)`} and report NEW breaks — support lines broken down, resistance lines broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
+                      : levelsOnly
+                      ? `Every night: re-detect the horizontal support / resistance levels on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (live membership, ${tickerList.length} today)`} and report NEW breaks — support broken down, resistance broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
                       : `Every night: run these detectors on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (live membership, ${tickerList.length} today)`} and report NEW breaks (levels, trendlines, Donchian / squeeze breakouts, pattern breakouts) within ${lookback} bars.`,
                   }}
               testIdPrefix="levels-alert"
