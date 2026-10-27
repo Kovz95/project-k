@@ -304,3 +304,16 @@ the workspace; the nightly-alert button refuses while set. "View" → `navigateT
 (auto-enabled) + Trendlines v2 when on at that date on arrival. Prod probe: scratchpad
 `pairscreener-asof-prod.mjs` (9/9; Office pair combo, 10 pairs: every statistic differs between the latest and
 the 2025-10-27 run; View → CDP/CUZ with "Fractal R/S (n10) @ 2025-10-27").
+
+## 15. Universal Screener "As of" (2026-10-27, b7c6040)
+
+`SweepSettings.asOf`: `universalSweep.truncateBundle` cuts every subject's bundle (dates, closes, OHLC,
+volumes, bench, valuation series, pair legs) after the date BEFORE detection (both `runUniversalSweep` and
+`refreshFiringStatus`), so hit rates / occurrences / "firing now" are what they were that day. Page: "As of"
+next to Lookback (`uhs-asof`, Latest = `uhs-asof-clear`); it lives in `settings` so it is saved with the
+screen settings / libraries; the nightly-alert button refuses while set. Charts hand-off:
+`universalChartHandoff` now maps `tech.trendline_break` → `{ kind: "autoTrendlines" }` and `openOnChart` adds
+`anchorDate` (label "@ date") when an as-of is set; other signals' overlays have no anchor. Prod probe:
+scratchpad `universal-asof-prod.mjs` (as-of 2025-10-27: 440–500 setups in ~35 s, every row's latest date ≤
+the as-of; no trendline-break row qualified in that run, so the hand-off was checked locally with
+`universal-handoff-check.mts` + the ChartArea consumer proven by the Levels probe).
