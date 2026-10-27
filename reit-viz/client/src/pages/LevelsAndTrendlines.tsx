@@ -691,7 +691,7 @@ export default function LevelsAndTrendlines() {
     if (source === "pair") return tickerList[0]?.ticker ?? "pair";
     if (source === "pairCombo") {
       const chips = Object.values(pcFilters as Record<string, Set<string>>).flatMap((s) => Array.from(s));
-      const legs = chips.length ? chips.slice(0, 2).join(", ") + (chips.length > 2 ? ` +${chips.length - 2}` : "") : `${pcLegs.length} legs`;
+      const legs = chips.length ? chips.slice(0, 2).join(", ") + (chips.length > 2 ? ` +${chips.length - 2}` : "") : `${pcLegs.length}-leg`;
       return `${legs} pairs (${tickerList.length})`;
     }
     const chips = Object.values(filters as Record<string, Set<string>>).flatMap((s) => Array.from(s));
@@ -1226,7 +1226,7 @@ export default function LevelsAndTrendlines() {
                       },
                     },
                     summary: trendlinesOnly
-                      ? `Every night: re-draw the TradingView trendlines on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${tickerList.length} today)`} and report NEW breaks — support lines broken down, resistance lines broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
+                      ? `Every night: re-draw the Trendlines v2 lines on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${tickerList.length} today)`} and report NEW breaks — support lines broken down, resistance lines broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
                       : levelsOnly
                       ? `Every night: re-detect the horizontal support / resistance levels on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${tickerList.length} today)`} and report NEW breaks — support broken down, resistance broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
                       : `Every night: run these detectors on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${tickerList.length} today)`} and report NEW breaks (levels, trendlines, Donchian / squeeze breakouts, pattern breakouts) within ${lookback} bars.`,
