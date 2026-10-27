@@ -14,7 +14,7 @@ const CLASS_DIMS = [
 /**
  * Returns tickers that match every non-empty classification dimension AND the
  * search text; tickers named in manualTickers are always included (union).
- * With no active criteria at all, returns the full list (callers gate on
+ * With no criteria at all, returns the full list (callers gate on
  * "no filters" themselves when they want an empty default).
  */
 export function filterTickersByClassification(
@@ -33,7 +33,12 @@ export function filterTickersByClassification(
     (d) => classFilters?.[d] instanceof Set && (classFilters[d] as Set<string>).size > 0
   );
 
-  if (activeDims.length === 0 && !search && manual.size === 0) return list;
+  if (activeDims.length === 0 && !search) {
+    // No class chips and no search: nothing to union the manual names with —
+    // manual-only means just those names (not the whole list, which would turn
+    // a 3-leg pair combo into every pair in the universe).
+    return manual.size === 0 ? list : list.filter((t) => manual.has(String(t?.ticker ?? "").toUpperCase()));
+  }
 
   const matched = list.filter((t) => {
     if (!t) return false;

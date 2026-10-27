@@ -257,12 +257,58 @@ const levelsBreakouts: Adapter = async (spec) => {
   return hits;
 };
 
+/** Hidden names of an exclusions namespace ("workbook" | "global"), upper-cased. */
+async function hiddenTickers(namespace: string): Promise<Set<string>> {
+  return fetch(`/api/excluded-tickers/${namespace}`).then((r) => r.json()).then((j: any) => new Set<string>((j?.tickers ?? []).map((t: string) => String(t).toUpperCase()))).catch(() => new Set<string>());
+}
+
+/** The global universe as the client reads it (lib/globalUniverse
+ *  loadGlobalRecords): the active data mode's static file, else the API route,
+ *  minus the names hidden in the Global Universe explorer. */
+async function globalUniverseMetas(): Promise<any[]> {
+  const mode = await fetch("/api/data-mode").then((r) => r.json()).then((j: any) => j?.active).catch(() => null);
+  const tryFetch = async (url: string): Promise<any[] | null> => {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const text = await res.text();
+      if (!text || text.trimStart().startsWith("<")) return null;
+      const data = JSON.parse(text);
+      return Array.isArray(data) ? data : (data.records ?? data.tickers ?? []);
+    } catch { return null; }
+  };
+  const recs = (await tryFetch(`/data/${mode === "factset" ? "global-universe.factset.json" : "global-universe.json"}`)) ?? (await tryFetch("/api/global-universe")) ?? [];
+  const hidden = await hiddenTickers("global");
+  return hidden.size ? recs.filter((r: any) => !hidden.has(String(r?.ticker ?? "").toUpperCase())) : recs;
+}
+
 /** The Levels alert's names: a basket's or a classification universe's LIVE
- *  membership (spec.universe), else the list frozen when the alert was made. */
+ *  membership (spec.universe), the Pair-combo legs re-filtered and re-paired,
+ *  else the list frozen when the alert was made. */
 async function resolveLevelsItems(spec: any, baskets: any[]): Promise<{ ticker: string; name?: string; pairA?: string; pairB?: string }[]> {
   const u = spec.universe as AlertUniverse | undefined;
   const frozen = (spec.items ?? []) as { ticker: string; name?: string; pairA?: string; pairB?: string }[];
   if (!u || u.kind === "list") return frozen;
+  if (u.kind === "pairCombo") {
+    // Exactly the page's pcLegs → tickerList: filterTickersByClassification over
+    // the workbook tickers (minus hidden) or the global universe, unordered A/B
+    // pairs in leg order, capped like the page.
+    const [{ filterTickersByClassification }, { deserializeClassFilters }] = await Promise.all([import("@/lib/filterTickersByClassification"), import("@/lib/classFilterCore")]);
+    const pool: any[] = u.source === "global" ? await globalUniverseMetas() : await (await import("@/lib/fetchWorkbookTickers")).fetchWorkbookTickers();
+    const legs: string[] = filterTickersByClassification(pool, deserializeClassFilters(u.filters), u.search ?? "", new Set(u.manualTickers ?? []))
+      .map((t: any) => String(t.ticker).toUpperCase())
+      .filter((t: string, i: number, arr: string[]) => arr.indexOf(t) === i);
+    if (legs.length < 2) throw new Error(`the alert's pair-combo legs resolve to ${legs.length} name${legs.length === 1 ? "" : "s"} (need 2+)`);
+    const cap = Math.max(1, Math.floor(u.maxPairs ?? 500));
+    const pairs: { ticker: string; name?: string; pairA?: string; pairB?: string }[] = [];
+    for (let i = 0; i < legs.length && pairs.length < cap; i++) {
+      for (let j = i + 1; j < legs.length && pairs.length < cap; j++) {
+        const label = `${legs[i]}/${legs[j]}`;
+        pairs.push({ ticker: label, name: label, pairA: legs[i], pairB: legs[j] });
+      }
+    }
+    return pairs;
+  }
   const ds = await import("@/lib/dataService");
   const metas: any[] = await ds.getTickers();
   const nameOf = new Map(metas.map((m) => [String(m.ticker).toUpperCase(), m.name as string]));
@@ -280,7 +326,7 @@ async function resolveLevelsItems(spec: any, baskets: any[]): Promise<{ ticker: 
     pool = pool.filter((m) => set.has(String(m.ticker).toUpperCase()));
   }
   let rows = applyClassFilters(pool, deserializeClassFilters(u.filters), u.search ?? "", new Set(u.manualTickers ?? []));
-  const hidden = await fetch("/api/excluded-tickers/workbook").then((r) => r.json()).then((j: any) => new Set((j?.tickers ?? []).map((t: string) => t.toUpperCase()))).catch(() => new Set<string>());
+  const hidden = await hiddenTickers("workbook");
   if (hidden.size) rows = rows.filter((m) => !hidden.has(String(m.ticker).toUpperCase()));
   if (!rows.length) throw new Error("the alert's universe resolves to no names");
   return rows.map((m) => ({ ticker: m.ticker, name: m.name }));

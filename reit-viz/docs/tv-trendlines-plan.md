@@ -229,3 +229,18 @@ state keys (`fractalLines`, `autoTrendlines`, `autoTrendlineCfg`), test ids (`to
 
 Seeds popover header "Auto Trendline Indicator" → "Trendline seeds" (single = Fractal Trendlines, multi = Trendlines v2 + S/R).
 Chart series titles stay `Fractal R/S (n…)` (suite C-4 matches `/^Fractal/`).
+
+## 9. Live auto-pairs alert scope (2026-10-27)
+
+User ask: "make the auto pairs alert scope live too". `AlertUniverse` gained
+`{ kind: "pairCombo", filters, search, manualTickers, source: "workbook" | "global", maxPairs }`.
+The Levels page emits it for Pair-combo scope whenever the legs are not geo-narrowed (geo stays a
+frozen list, as for universes); the server's `resolveLevelsItems` re-runs the page's own leg
+filter (`lib/filterTickersByClassification` over the workbook tickers minus hidden names, or the
+global universe file of the active data mode minus Global-explorer exclusions) and regenerates the
+unordered A/B pairs in pool order, capped like the page (500). Alert summary says
+"legs re-filtered nightly, N today". Side fix: `filterTickersByClassification` with manual names
+and no chips/search now returns just those names (it returned the whole list, so a 3-leg manual
+pair combo was every pair in the universe). Harness: scratchpad `paircombo-adapter.mts` runs the
+adapter in-process against prod (8 checks: sub-industry legs → 10 pairs, cap, global + manual,
+1-leg error, frozen-vs-live parity).

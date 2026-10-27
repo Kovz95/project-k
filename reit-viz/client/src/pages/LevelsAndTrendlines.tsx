@@ -670,7 +670,9 @@ export default function LevelsAndTrendlines() {
 
   // ── Nightly-alert scope: what the server re-resolves each night, and how the
   // alert is named. Geo / liquidity narrowing can't be replayed in the worker,
-  // so those universes stay frozen lists.
+  // so those universes stay frozen lists. Pair combo: the legs' class filter is
+  // re-applied nightly and the unordered pairs regenerated (server
+  // resolveLevelsItems), unless the legs were geo-narrowed.
   const trendlinesOnly = scanTrendlines && !anyLevelScan && !scanDonchian && !scanSqueeze && !scanPatterns;
   const levelsOnly = scanHorizontal && !scanMA && !scanFib && !scanTrendlines && !scanDonchian && !scanSqueeze && !scanPatterns;
   const alertUniverse = useMemo<AlertUniverse>(() => {
@@ -678,17 +680,24 @@ export default function LevelsAndTrendlines() {
     if (source === "universe" && nationFilter.size === 0 && exchangeFilter.size === 0 && !advFilter) {
       return { kind: "class", filters: serializeClassFilters(filters), search, manualTickers: Array.from(manualTickers), basketId: universeBasketId || null };
     }
+    if (source === "pairCombo" && !pcGeo.hasActiveGeo && pcLegs.length >= 2) {
+      return { kind: "pairCombo", filters: serializeClassFilters(pcFilters), search: pcClassSearch, manualTickers: Array.from(pcManualTickers), source: pcSource === "global" ? "global" : "workbook", maxPairs: PC_MAX_PAIRS };
+    }
     return { kind: "list" };
-  }, [source, basketId, getBasket, nationFilter, exchangeFilter, advFilter, filters, search, manualTickers, universeBasketId]);
+  }, [source, basketId, getBasket, nationFilter, exchangeFilter, advFilter, filters, search, manualTickers, universeBasketId, pcGeo.hasActiveGeo, pcLegs.length, pcFilters, pcClassSearch, pcManualTickers, pcSource, PC_MAX_PAIRS]);
   const scopeLabel = useMemo(() => {
     if (source === "basket") return getBasket(basketId)?.name ?? "basket";
     if (source === "single") return tickerList[0]?.ticker ?? "name";
     if (source === "pair") return tickerList[0]?.ticker ?? "pair";
-    if (source === "pairCombo") return `${tickerList.length} pairs`;
+    if (source === "pairCombo") {
+      const chips = Object.values(pcFilters as Record<string, Set<string>>).flatMap((s) => Array.from(s));
+      const legs = chips.length ? chips.slice(0, 2).join(", ") + (chips.length > 2 ? ` +${chips.length - 2}` : "") : `${pcLegs.length} legs`;
+      return `${legs} pairs (${tickerList.length})`;
+    }
     const chips = Object.values(filters as Record<string, Set<string>>).flatMap((s) => Array.from(s));
     const base = chips.length ? chips.slice(0, 2).join(", ") + (chips.length > 2 ? ` +${chips.length - 2}` : "") : "universe";
     return `${base} (${tickerList.length})`;
-  }, [source, basketId, getBasket, tickerList, filters]);
+  }, [source, basketId, getBasket, tickerList, filters, pcFilters, pcLegs.length]);
 
   // ── Workspace state (one consolidated key) ──
   const serializeState = useCallback(
@@ -1217,10 +1226,10 @@ export default function LevelsAndTrendlines() {
                       },
                     },
                     summary: trendlinesOnly
-                      ? `Every night: re-draw the TradingView trendlines on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (live membership, ${tickerList.length} today)`} and report NEW breaks — support lines broken down, resistance lines broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
+                      ? `Every night: re-draw the TradingView trendlines on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${tickerList.length} today)`} and report NEW breaks — support lines broken down, resistance lines broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
                       : levelsOnly
-                      ? `Every night: re-detect the horizontal support / resistance levels on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (live membership, ${tickerList.length} today)`} and report NEW breaks — support broken down, resistance broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
-                      : `Every night: run these detectors on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (live membership, ${tickerList.length} today)`} and report NEW breaks (levels, trendlines, Donchian / squeeze breakouts, pattern breakouts) within ${lookback} bars.`,
+                      ? `Every night: re-detect the horizontal support / resistance levels on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${tickerList.length} today)`} and report NEW breaks — support broken down, resistance broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
+                      : `Every night: run these detectors on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${tickerList.length} today)`} and report NEW breaks (levels, trendlines, Donchian / squeeze breakouts, pattern breakouts) within ${lookback} bars.`,
                   }}
               testIdPrefix="levels-alert"
             />

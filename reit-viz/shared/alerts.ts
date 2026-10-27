@@ -60,11 +60,16 @@ export interface AlertInboxHit extends AlertHit {
  *  re-resolved at run time so the alert follows its membership; a "class"
  *  universe (classification chips + search + manual names, optionally inside a
  *  universe basket) is re-resolved the same way, so a sub-sector alert follows
- *  the sub-sector. Geo / liquidity-narrowed universes stay frozen lists. */
+ *  the sub-sector. A "pairCombo" universe (the Levels page's Pair-combo legs: class
+ *  chips + search + manual names over the workbook or the global universe) is
+ *  re-filtered nightly and the unordered A/B pairs regenerated, so an auto-pairs
+ *  alert follows its sub-sector too. Geo / liquidity-narrowed universes stay
+ *  frozen lists. */
 export type AlertUniverse =
   | { kind: "list" }
   | { kind: "basket"; id: string }
-  | { kind: "class"; filters: Record<string, string[]>; search?: string; manualTickers?: string[]; basketId?: string | null };
+  | { kind: "class"; filters: Record<string, string[]>; search?: string; manualTickers?: string[]; basketId?: string | null }
+  | { kind: "pairCombo"; filters: Record<string, string[]>; search?: string; manualTickers?: string[]; source?: "workbook" | "global"; maxPairs?: number };
 
 export const ALERT_RETENTION_DAYS = 90;
 /** ≈ 5 trading days. */
