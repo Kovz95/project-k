@@ -4648,15 +4648,18 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     // ── Fractal trendlines (DojiEmoji auto-trendline) ──
     // Operates on raw OHLC highs/lows. Connects the last two confirmed fractal
     // pivots into resistance/support lines, projected forward to the as-of bar.
+    // Close-only hosts (wall tiles, value-metric panes): pivots on the pane's
+    // primary series with high = low = close, like the band renderer.
     if (
       activeIndicators.fractalLines &&
-      Array.isArray(paneOhlcData) &&
-      paneOhlcData.length > 0
+      ((Array.isArray(paneOhlcData) && paneOhlcData.length > 0) || (detectorOhlc != null && detectorOhlc.closes.length > 0))
     ) {
       const { n, anchorDate, timeframe } = activeIndicators.fractalLines;
-      const daily = (paneOhlcData as any[])
-        .filter((b) => b && typeof b.time === "string")
-        .map((b) => ({ time: b.time as string, high: Number(b.high), low: Number(b.low) }));
+      const daily = Array.isArray(paneOhlcData) && paneOhlcData.length > 0
+        ? (paneOhlcData as any[])
+            .filter((b) => b && typeof b.time === "string")
+            .map((b) => ({ time: b.time as string, high: Number(b.high), low: Number(b.low) }))
+        : detectorOhlc!.dates.map((d, i) => ({ time: d, high: detectorOhlc!.highs[i], low: detectorOhlc!.lows[i] }));
       // Weekly/Monthly: collapse each period's daily bars into one (high=max,
       // low=min), dated to the period's last bar (a real chart date) so pivots
       // detect weekly/monthly swings.

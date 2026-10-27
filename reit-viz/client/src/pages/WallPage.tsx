@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import { LineSeries, LineStyle, createSeriesMarkers, type IChartApi, type ISeriesApi } from "lightweight-charts";
-import { ChevronLeft, ChevronRight, Maximize2, Minimize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Sigma, TrendingUp, ScanSearch, Info } from "lucide-react";
+import { Anchor, ChevronLeft, ChevronRight, Maximize2, Minimize2, LayoutGrid, MoreHorizontal, Settings2, ExternalLink, Trash2, Eraser, X, Grid2x2, Sigma, TrendingUp, ScanSearch, Info } from "lucide-react";
 import ChartPane, { withSubTransform } from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import IndicatorsPanel, { cloneIndicators, type PanelPane } from "@/components/IndicatorsPanel";
@@ -280,6 +280,32 @@ export default function WallPage() {
     const cur = wall.tileOverrides?.[tk] ?? {};
     upsertWall(setTileOverride(wall, tk, { ...cur, indicators: ind }));
   }, [wall, pageTickers]);
+  // "As-of anchor" pick mode (Charts-tab parity): the next bar click on a tile
+  // anchors that tile's Fractal Trendlines (auto-enabled, n 10 daily) and, when
+  // on, its Trendlines v2 at that date. "All tiles" writes the wall template
+  // (and every tile override that carries its own indicators) instead.
+  const [anchorPick, setAnchorPick] = useState<"off" | "tile" | "all">("off");
+  const anchorIndicators = (ind: ActiveIndicators, date: string): ActiveIndicators => {
+    const fl = ind.fractalLines ?? { n: 10, timeframe: "daily" as const };
+    const next: ActiveIndicators = { ...ind, fractalLines: { ...fl, anchorDate: date } };
+    if (ind.autoTrendlines) next.autoTrendlineCfg = { ...(ind.autoTrendlineCfg ?? {}), anchorDate: date };
+    return next;
+  };
+  const handleAnchorPick = useCallback((paneId: number, date: string) => {
+    if (!wall) return;
+    if (anchorPick === "all") {
+      const tileOverrides = wall.tileOverrides
+        ? Object.fromEntries(Object.entries(wall.tileOverrides).map(([tk, o]) => [tk, o.indicators ? { ...o, indicators: anchorIndicators(o.indicators, date) } : o]))
+        : undefined;
+      upsertWall({ ...wall, template: { ...wall.template, indicators: anchorIndicators(wall.template.indicators ?? {}, date) }, tileOverrides });
+    } else {
+      const tk = pageTickers[paneId - 1];
+      if (!tk) return;
+      const cur = wall.tileOverrides?.[tk] ?? {};
+      upsertWall(setTileOverride(wall, tk, { ...cur, indicators: anchorIndicators(effectiveTileTemplate(wall, tk).indicators, date) }));
+    }
+    setAnchorPick("off");
+  }, [wall, pageTickers, anchorPick]);
   const applyIndicatorsToAll = useCallback((ind: ActiveIndicators) => {
     if (!wall) return;
     const overrides: Record<string, TileOverrideT> = {};
@@ -764,6 +790,16 @@ export default function WallPage() {
         <button className={`px-1 hover:text-foreground ${showIndicators ? "text-primary" : "text-muted-foreground"}`} onClick={() => setShowIndicators((s) => !s)} title="Indicators (wall default or per tile)" data-testid="wall-indicators-btn">
           <TrendingUp className="w-3 h-3" />
         </button>
+        {/* As-of anchor (Charts-tab parity): off → this tile → all tiles → off */}
+        <button
+          className={`px-1 flex items-center gap-1 hover:text-foreground ${anchorPick !== "off" ? "text-primary" : "text-muted-foreground"}`}
+          onClick={() => setAnchorPick((m) => (m === "off" ? "tile" : m === "tile" ? "all" : "off"))}
+          title="As-of anchor: click a bar on a tile to replay its Fractal Trendlines and Trendlines v2 as of that date. Click again for 'all tiles' (writes the wall default), again to cancel. Clear the date in the Indicators panel or press Latest to go live."
+          data-testid="wall-asof-anchor"
+        >
+          <Anchor className="w-3 h-3" />
+          {anchorPick !== "off" && <span className="text-[10px]">{anchorPick === "all" ? "click a bar · all tiles" : "click a bar · this tile"}</span>}
+        </button>
         <a href={wallOverviewUrl(wallId, isKiosk)} target={`reit-viz-wall-${wallId}-overview`} className="px-1 text-muted-foreground hover:text-foreground" title="Overview: every name of this wall as thumbnails" data-testid="wall-overview-link">
           <Grid2x2 className="w-3 h-3" />
         </a>
@@ -881,7 +917,8 @@ export default function WallPage() {
                   onSubTransformChange={(type, s) => setTileIndicators(paneId, withSubTransform(indicatorsMap[paneId] ?? {}, type, s))}
                   timeRange={sync ? "host" : rangeView}
                   minBarSpacing={TILE_MIN_BAR_SPACING}
-                  activeTool="none"
+                  activeTool={anchorPick !== "off" ? "fractal-anchor" : "none"}
+                  onFractalAnchorPick={(date) => handleAnchorPick(paneId, date)}
                   drawColor="#f59e0b"
                   onChartReady={onChartReady}
                   onChartDestroyed={onChartDestroyed}
