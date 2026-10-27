@@ -572,7 +572,8 @@ if (await has('seeded-overlays-manager')) {
   await click('atl-overlay-run'); await settle(3000);
   const tlS = await storeFor('reit-viz-trendline-persistent-v1'), srS = await storeFor('reit-viz-srlevel-persistent-v1');
   const multi = { tl: tlS.arr.filter((x) => x.source === 'auto-trendline-multi').length, sr: srS.arr.filter((x) => x.source === 'auto-trendline-multi').length, single: tlS.arr.filter((x) => x.source === 'auto-trendline-single').length };
-  check(multi.tl >= 1 && multi.tl <= 8 && multi.sr <= 6 && multi.single === 0, 'C-18 multi: ≤4 diagonals/side + ≤3 horizontals/side, single seeds replaced', JSON.stringify(multi));
+  // multi = TradingView lines live on the last bar (0 is valid at n=5 when the name has none) + srLevels horizontals
+  check(multi.tl + multi.sr >= 1 && multi.tl <= 8 && multi.sr <= 6 && multi.single === 0, 'C-18 multi: ≤4 TradingView lines/side + ≤3 S/R levels/side, single seeds replaced', JSON.stringify(multi));
   await click('atl-overlay-clear'); await settle(1000);
   const cleared = (await storeFor('reit-viz-trendline-persistent-v1')).arr.length + (await storeFor('reit-viz-srlevel-persistent-v1')).arr.length;
   check(cleared === 0, 'C-18 atl-overlay-clear strips auto-trendline-* seeds', `${cleared} left`);
