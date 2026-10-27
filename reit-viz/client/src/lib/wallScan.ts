@@ -10,7 +10,7 @@
 import { detectChartPatterns, type PatternBar } from "@/lib/detectChartPatterns";
 import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
-import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, patternBreakouts, patternBounds, lastCross, trendlineValueAt } from "@/lib/keyTechnicals";
+import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, patternBreakouts, patternBounds, lastCross, lineBreak, trendlineValueAt } from "@/lib/keyTechnicals";
 
 export type WallScanKind = "pattern" | "tl-near" | "tl-break" | "sr-break" | "tl-intact" | "sr-intact";
 
@@ -169,7 +169,7 @@ export function scanSeries(ticker: string, pts: { time: string; value: number }[
     let near = 0, broke = 0;
     for (const l of lines) {
       const line = l.kind === "support" ? "support" : "resistance";
-      const x = lastCross(closes, (i) => trendlineValueAt(l, i), l.i2, lb);
+      const x = lineBreak(l, closes, lb);
       const tlGeom = (breakIdx?: number, dir?: "up" | "down"): WallScanGeom => ({
         lines: [{ pts: sample(dates, (i) => trendlineValueAt(l, i), l.i1, n - 1), role: "line" }],
         ...(breakIdx != null ? { breakTime: dates[breakIdx], breakDir: dir } : {}),

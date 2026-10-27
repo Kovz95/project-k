@@ -11,12 +11,14 @@
  *
  * Pure + worker-safe (no React / DOM).
  */
-import { detectTrendlines, TrendlinesPanel, type TrendlineResult, type TrendlineConfig } from "@/lib/trendlines";
+import { detectTrendlines, TrendlinesPanel, tvConfigOf, type TrendlineResult, type TrendlineConfig } from "@/lib/trendlines";
+import { computeTvTrendlines } from "@/lib/tvTrendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG, type SRLevel } from "@/lib/srLevels";
 import { detectChartPatterns, type DetectedPattern } from "@/lib/detectChartPatterns";
 
 export const KEY_DEFAULTS = {
-  /** Charts budget (approved): 3 diagonals, 2 support + 2 resistance, 2 patterns. */
+  /** Charts budget: diagonals PER SIDE (the TradingView engine's `maxline`, so
+   *  up to 3 support + 3 resistance), 2 support + 2 resistance levels, 2 patterns. */
   maxDiagonals: 3,
   levelsPerSide: 2,
   maxPatterns: 2,
@@ -142,9 +144,29 @@ export function lastCross(
 
 const clamp01 = (x: number) => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0);
 
+/**
+ * The most recent break of a diagonal within the last `lookback` bars. Lines
+ * from the TradingView engine carry their own break (`breakDir` +
+ * `brokenAtIndex`: the bar a close crossed a drawn line), which is authoritative;
+ * older-method lines fall back to the hysteresis cross from the second anchor.
+ */
+export function lineBreak(
+  tl: Pick<TrendlineResult, "slope" | "i1" | "i2" | "price1" | "broken" | "brokenAtIndex" | "breakDir">,
+  closes: number[],
+  lookback: number,
+  breakPct: number = KEY_DEFAULTS.breakPct,
+): { idx: number; direction: BreakDir } | null {
+  if (tl.breakDir !== undefined) {
+    if (!tl.broken || tl.brokenAtIndex == null || !tl.breakDir) return null;
+    const last = closes.length - 1;
+    return tl.brokenAtIndex >= last - Math.max(1, Math.floor(lookback)) + 1 ? { idx: tl.brokenAtIndex, direction: tl.breakDir } : null;
+  }
+  return lastCross(closes, (i) => trendlineValueAt(tl, i), tl.i2, lookback, breakPct);
+}
+
 // ─── selection ──────────────────────────────────────────────────────────────
 
-/** Top diagonals by score: unbroken lines, or lines that broke within the window. */
+/** Top diagonals by score, `max` PER SIDE: unbroken lines, or lines that broke within the window. */
 export function selectKeyDiagonals(
   lines: TrendlineResult[],
   lastIdx: number,
@@ -152,10 +174,13 @@ export function selectKeyDiagonals(
 ): TrendlineResult[] {
   const max = opts.max ?? KEY_DEFAULTS.maxDiagonals;
   const lb = opts.lookbackBars ?? KEY_DEFAULTS.lookbackBars;
-  return lines
+  const live = lines
     .filter((l) => !l.broken || (l.brokenAtIndex != null && l.brokenAtIndex >= lastIdx - lb + 1))
-    .sort((a, b) => b.compositeScore - a.compositeScore)
-    .slice(0, max);
+    .sort((a, b) => b.compositeScore - a.compositeScore);
+  return [
+    ...live.filter((l) => l.kind === "support").slice(0, max),
+    ...live.filter((l) => l.kind === "resistance").slice(0, max),
+  ].sort((a, b) => b.compositeScore - a.compositeScore);
 }
 
 /** Strongest horizontal levels near price, split by side of the last close. */
@@ -309,7 +334,7 @@ export function patternBreakouts(
 export function walkForwardBreaks(
   bars: KeyBars,
   kind: BreakKind,
-  opts: { step?: number; window?: number; startIdx?: number; patternSensitivity?: number } = {},
+  opts: { step?: number; window?: number; startIdx?: number; patternSensitivity?: number; trendlineConfig?: Partial<TrendlineConfig> } = {},
 ): { idx: number; direction: BreakDir }[] {
   const { dates, closes } = bars;
   const n = closes.length;
@@ -320,6 +345,14 @@ export function walkForwardBreaks(
   const opens = bars.opens && bars.opens.length === n ? bars.opens : closes;
   const out = new Map<number, BreakDir>();
   const record = (t: number, d: BreakDir) => { if (!out.has(t)) out.set(t, d); };
+  // TradingView engine: its break stream is bar-exact and uses only pivots
+  // confirmed by each bar, so it IS the walk-forward history (one event per bar).
+  const tlCfg = { ...TrendlinesPanel, ...(opts.trendlineConfig ?? {}) };
+  if (kind === "trendline" && (tlCfg.method ?? "tv-pivots") === "tv-pivots") {
+    const start = opts.startIdx ?? 0;
+    for (const b of computeTvTrendlines({ closes, highs, lows }, tvConfigOf(tlCfg)).breaks) if (b.idx >= start) record(b.idx, b.direction);
+    return [...out.entries()].map(([idx, direction]) => ({ idx, direction })).sort((a, b) => a.idx - b.idx);
+  }
   for (let t0 = Math.max(opts.startIdx ?? 250, 60); t0 < n - 1; t0 += step) {
     const lo = Math.max(0, t0 - window + 1);
     const sl = { dates: dates.slice(lo, t0 + 1), closes: closes.slice(lo, t0 + 1), highs: highs.slice(lo, t0 + 1), lows: lows.slice(lo, t0 + 1) };
@@ -327,7 +360,8 @@ export function walkForwardBreaks(
     const tEnd = Math.min(n - 1, t0 + step);
     try {
       if (kind === "trendline") {
-        const all = detectTrendlines(sl, TrendlinesPanel);
+        // (older methods only — the TradingView engine's own stream is handled above)
+        const all = detectTrendlines(sl, { ...TrendlinesPanel, ...(opts.trendlineConfig ?? {}) });
         for (const tl of selectKeyDiagonals(all.filter((l) => !l.broken), lastLocal)) {
           const e = bandCrosses(closes, (i) => trendlineValueAt(tl, i - lo), lo + tl.i2, tEnd).find((x) => x.idx > t0);
           if (e) record(e.idx, e.direction);
@@ -407,7 +441,7 @@ export function computeKeyTechnicals(bars: KeyBars, opts: KeyTechnicalsOptions =
     const all = detectTrendlines({ dates, closes, highs, lows }, { ...TrendlinesPanel, ...(opts.trendlineConfig ?? {}) });
     diagonals = selectKeyDiagonals(all, last, { max: opts.maxDiagonals, lookbackBars: lb });
     for (const tl of diagonals) {
-      const x = lastCross(closes, (i) => trendlineValueAt(tl, i), tl.i2, lb);
+      const x = lineBreak(tl, closes, lb);
       if (x) push({ kind: "trendline", direction: x.direction, idx: x.idx, label: `${tl.kind === "support" ? "Support" : "Resistance"} trendline`, lineValue: trendlineValueAt(tl, x.idx), strength: clamp01(tl.compositeScore), ref: tl });
     }
   }

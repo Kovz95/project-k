@@ -308,12 +308,15 @@ const keysOf = (ps: { key: string }[]) => Array.from(new Set(ps.map((p) => p.key
   const closes = [...base, ...line];
   const bars = toBars(closes, 0.001, 4);
   const o = ohlcOf(bars);
-  const res = detectTrendlines(o, { ...DEFAULT_TRENDLINE_CONFIG, filterBrokenLines: false, minTouchCount: 2, topN: 20 });
+  // The legacy pivot-pairs method (the default is now tv-pivots — see verify-tv-trendlines.mts).
+  const res = detectTrendlines(o, { ...DEFAULT_TRENDLINE_CONFIG, method: "pivot-pairs", filterBrokenLines: false, minTouchCount: 2, topN: 20 });
   const broken = res.filter((r) => r.broken);
   check(res.length > 0, "P0-6 detectTrendlines returns lines", `${res.length} lines, ${broken.length} broken`);
   check(broken.every((r) => r.brokenAtDate != null && r.brokenAtIndex != null), "P0-6 broken lines carry brokenAtDate/Index");
-  const filtered = detectTrendlines(o, { ...DEFAULT_TRENDLINE_CONFIG, filterBrokenLines: true, minTouchCount: 2, topN: 20 });
+  const filtered = detectTrendlines(o, { ...DEFAULT_TRENDLINE_CONFIG, method: "pivot-pairs", filterBrokenLines: true, minTouchCount: 2, topN: 20 });
   check(filtered.every((r) => !r.broken), "P0-6 filterBrokenLines drops broken lines");
+  const tv = detectTrendlines(o, { ...DEFAULT_TRENDLINE_CONFIG, tvPivotPeriod: 5 });
+  check(DEFAULT_TRENDLINE_CONFIG.method === "tv-pivots" && tv.every((r) => r.engine === "tv-pivots" && (r.kind === "support" ? r.slope > 0 : r.slope < 0)), "P0-6 default tv-pivots: rising support / falling resistance only", `${tv.length} lines`);
 }
 
 // ── P0-7 computeAutoTrendlines crosses (walk-forward) ────────────────────

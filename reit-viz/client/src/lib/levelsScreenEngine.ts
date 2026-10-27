@@ -13,7 +13,7 @@ import { d as detectSRLevels } from "@/components/SupportResistance";
 import { d as detectTrendlines } from "@/lib/trendlines";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { detectChartPatterns } from "@/lib/detectChartPatterns";
-import { patternBreakouts, lastCross, selectKeyLevels, selectKeyPatterns, patternBounds, patternTrigger } from "@/lib/keyTechnicals";
+import { patternBreakouts, lastCross, lineBreak, selectKeyLevels, selectKeyPatterns, patternBounds, patternTrigger } from "@/lib/keyTechnicals";
 
 export const MIN_BARS = 100;
 
@@ -328,8 +328,9 @@ export async function scanLevelsItem(
         if (tl.compositeScore < minScore) continue;
         const currentTlVal = getTrendlineValue(tl, barCount - 1);
         if (!Number.isFinite(currentTlVal)) continue;
-        // Only after the line exists (its second anchor) — earlier bars are a backward projection.
-        const x = lastCross(closes, (i) => getTrendlineValue(tl, i), tl.i2 ?? tl.i1 ?? 0, effectiveLookback, breakPctUi / 100);
+        // TradingView lines carry their own break; older methods: only after the
+        // line exists (its second anchor) — earlier bars are a backward projection.
+        const x = lineBreak(tl, closes, effectiveLookback, breakPctUi / 100);
         if (x) {
           const idxCurr = x.idx;
           const vc = getTrendlineValue(tl, idxCurr);

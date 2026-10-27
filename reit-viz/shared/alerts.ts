@@ -57,8 +57,14 @@ export interface AlertInboxHit extends AlertHit {
 }
 
 /** Base universe a spec's frozen ticker list came from: a basket is
- *  re-resolved at run time so the alert follows its membership. */
-export type AlertUniverse = { kind: "list" } | { kind: "basket"; id: string };
+ *  re-resolved at run time so the alert follows its membership; a "class"
+ *  universe (classification chips + search + manual names, optionally inside a
+ *  universe basket) is re-resolved the same way, so a sub-sector alert follows
+ *  the sub-sector. Geo / liquidity-narrowed universes stay frozen lists. */
+export type AlertUniverse =
+  | { kind: "list" }
+  | { kind: "basket"; id: string }
+  | { kind: "class"; filters: Record<string, string[]>; search?: string; manualTickers?: string[]; basketId?: string | null };
 
 export const ALERT_RETENTION_DAYS = 90;
 /** ≈ 5 trading days. */

@@ -2878,7 +2878,10 @@ export function MiniChart({
       // Diagonal support/resistance trendlines (top few by score)
       if (activeIndicators.autoTrendlines && detOhlc && detOhlc.closes.length >= 40) {
         let tls: ReturnType<typeof detectTrendlines> = [];
-        try { tls = detectTrendlines(detOhlc, TRENDLINE_CFG).slice(0, 6); } catch {}
+        try {
+          const c = activeIndicators.autoTrendlineCfg;
+          tls = detectTrendlines(detOhlc, { ...TRENDLINE_CFG, ...(c?.pivotPeriod ? { tvPivotPeriod: c.pivotPeriod } : {}), ...(c?.pivotCount ? { tvPivotCount: c.pivotCount } : {}) }).slice(0, 6);
+        } catch {}
         const lastDate = detOhlc.dates[detOhlc.dates.length - 1];
         for (const tl of tls) {
           if (!(tl.date1 <= lastDate)) continue;

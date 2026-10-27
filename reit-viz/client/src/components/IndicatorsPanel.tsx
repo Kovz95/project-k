@@ -1877,7 +1877,7 @@ export default function IndicatorsPanel<Id extends number | string>({
             <div>
               <Label className="text-xs font-medium">Main lines only</Label>
               <p className="text-[10px] text-muted-foreground mt-0.5" title="Applies to Auto Trendlines, S/R Levels and Pattern Recognition. Off = show every detected line (up to 6 + 6) and patterns per the Pattern panel's max.">
-                3 trendlines · 2 <span className="text-green-400">S</span> + 2 <span className="text-red-400">R</span> near price · 2 patterns, with ▲/▼ at breaks in the last {activeIndicators.keyLookbackBars ?? 20} bars
+                Up to 3 <span className="text-green-400">S</span> + 3 <span className="text-red-400">R</span> trendlines · 2 <span className="text-green-400">S</span> + 2 <span className="text-red-400">R</span> levels near price · 2 patterns, with ▲/▼ at breaks in the last {activeIndicators.keyLookbackBars ?? 20} bars
               </p>
               {activeIndicators.keyLinesOnly !== false && (
                 <label className="flex items-center gap-1 mt-1 text-[10px] text-muted-foreground" title="How many recent bars count as a 'recent break' (markers + keeping recently broken lines/patterns on the chart). 1 = last candle only.">
@@ -1908,13 +1908,35 @@ export default function IndicatorsPanel<Id extends number | string>({
             Scan all stocks for breaks →
           </button>
 
-          {/* Auto Trendlines (pivot-pair detection) */}
+          {/* Auto Trendlines — TradingView "Trend Lines v2" (lib/tvTrendlines) */}
           <div className="flex items-center justify-between mt-3">
             <div>
               <Label className="text-xs font-medium">Auto Trendlines</Label>
-              <p className="text-[10px] text-muted-foreground mt-0.5">
-                Diagonal <span className="text-red-400">R</span> / <span className="text-green-400">S</span> lines from pivot pairs
+              <p className="text-[10px] text-muted-foreground mt-0.5" title="TradingView 'Trend Lines v2': rising support / falling resistance lines through the last few pivots, kept only while no close has crossed them. A broken line stays as a dashed stub with a ▲/▼ marker for the 'breaks in last N bars' window.">
+                TradingView Trend Lines v2 — rising <span className="text-green-400">S</span> / falling <span className="text-red-400">R</span> through the last {activeIndicators.autoTrendlineCfg?.pivotCount ?? 3} pivots
               </p>
+              {activeIndicators.autoTrendlines && (
+                <div className="flex items-center gap-3 mt-1 text-[10px] text-muted-foreground">
+                  <label className="flex items-center gap-1" title="Pine 'Pivot Period': a pivot is the extreme of this many bars on each side (10–50; 20 = the indicator default).">
+                    Pivot period
+                    <BarsInput
+                      value={activeIndicators.autoTrendlineCfg?.pivotPeriod ?? 20}
+                      min={2} max={100}
+                      onCommit={(v) => setActiveIndicators({ ...activeIndicators, autoTrendlineCfg: { ...(activeIndicators.autoTrendlineCfg ?? {}), pivotPeriod: v === 20 ? undefined : v } })}
+                      testId="auto-tl-pivot-period"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1" title="Pine 'Number of Pivot Points to check' (2–6): lines are drawn between the last N pivots per side.">
+                    Pivots
+                    <BarsInput
+                      value={activeIndicators.autoTrendlineCfg?.pivotCount ?? 3}
+                      min={2} max={6}
+                      onCommit={(v) => setActiveIndicators({ ...activeIndicators, autoTrendlineCfg: { ...(activeIndicators.autoTrendlineCfg ?? {}), pivotCount: v === 3 ? undefined : v } })}
+                      testId="auto-tl-pivot-count"
+                    />
+                  </label>
+                </div>
+              )}
             </div>
             <Switch
               checked={!!activeIndicators.autoTrendlines}

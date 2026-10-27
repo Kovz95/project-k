@@ -9,6 +9,13 @@
 // bundle reconstruction — unrouted, zero call sites — and was removed
 // (shell 2026-08-04, chart 2026-08-21); the live surface is /levels.
 
+//
+// 2026-10-27: the DEFAULT method is "tv-pivots" — a port of TradingView's
+// "Trend Lines v2" (lib/tvTrendlines.ts; docs/tv-trendlines-plan.md). The older
+// pivot-pairs / fractals / RANSAC methods stay selectable for comparison.
+
+import { computeTvTrendlines, tvLineValueAt, type TvLine, type TvTrendlineConfig } from "@/lib/tvTrendlines";
+
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 interface Touch {
@@ -41,10 +48,25 @@ export interface TrendlineResult {
   daysSinceLastTouch: number | null;
   currentProjection: number;
   compositeScore: number;
+  /** Engine-defined break direction ("tv-pivots" lines): the line's own break
+   *  event is authoritative — consumers use lineBreak() instead of re-deriving a
+   *  cross with the hysteresis band. Absent for the older methods. */
+  breakDir?: "up" | "down" | null;
+  /** Which detector produced the line. */
+  engine?: "tv-pivots" | "pivot-pairs" | "fractals" | "ransac";
 }
 
 export interface TrendlineConfig {
+  /** "tv-pivots" (default) | "pivot-pairs" | "fractals" | "ransac". */
   method: string;
+  /** tv-pivots: Pine `prd` (20), `PPnum` (3), `maxline` (3), tolerance (0 = faithful). */
+  tvPivotPeriod?: number;
+  tvPivotCount?: number;
+  tvMaxLines?: number;
+  tvTolPct?: number;
+  /** tv-pivots: lines broken within this many bars of the last bar are still
+   *  returned (as `broken`, for break markers / screens); older breaks are dropped. */
+  tvKeepBrokenBars?: number;
   pivotLeft: number;
   pivotRight: number;
   tolerancePct: number;
@@ -74,7 +96,12 @@ interface OhlcData {
 // ── Default trendline detection config ──────────────────────────────────────────
 
 export const TrendlinesPanel: TrendlineConfig = {
-  method: "pivot-pairs",
+  method: "tv-pivots",
+  tvPivotPeriod: 20,
+  tvPivotCount: 3,
+  tvMaxLines: 3,
+  tvTolPct: 0,
+  tvKeepBrokenBars: 250,
   pivotLeft: 5,
   pivotRight: 5,
   tolerancePct: 0.005,
@@ -293,13 +320,74 @@ function mulberry32(seed: number) {
   };
 }
 
+// ── tv-pivots adapter ────────────────────────────────────────────────────────────
+
+/** The TradingView config carried by a TrendlineConfig (defaults when absent). */
+export function tvConfigOf(cfg: Partial<TrendlineConfig> | undefined | null): Partial<TvTrendlineConfig> {
+  return {
+    pivotPeriod: cfg?.tvPivotPeriod ?? TrendlinesPanel.tvPivotPeriod,
+    pivotCount: cfg?.tvPivotCount ?? TrendlinesPanel.tvPivotCount,
+    maxLines: cfg?.tvMaxLines ?? TrendlinesPanel.tvMaxLines,
+    tolPct: cfg?.tvTolPct ?? TrendlinesPanel.tvTolPct,
+  };
+}
+
+/**
+ * TradingView lines in the app's TrendlineResult shape: the lines drawn on the
+ * last bar (unbroken) plus lines broken within `tvKeepBrokenBars`. Score = span
+ * (longer = stronger), ×0.7 and decaying with age once broken, so the existing
+ * "top by score" consumers keep working; touches = the two anchors.
+ */
+function tvToTrendlineResults(ohlc: OhlcData, cfg: TrendlineConfig): TrendlineResult[] {
+  const { dates, closes, highs, lows } = ohlc;
+  const n = closes.length;
+  const last = n - 1;
+  const res = computeTvTrendlines({ closes, highs, lows }, tvConfigOf(cfg));
+  const keep = Math.max(0, Math.floor(cfg.tvKeepBrokenBars ?? TrendlinesPanel.tvKeepBrokenBars ?? 250));
+  const today = todayStr();
+  const toResult = (l: TvLine): TrendlineResult => {
+    const spanBars = l.i2 - l.i1;
+    const broken = l.brokenAt != null;
+    const age = broken ? last - (l.brokenAt as number) : 0;
+    const base = Math.min(1, spanBars / 252);
+    const score = broken ? base * 0.7 * Math.max(0.1, 1 - age / Math.max(1, keep)) : base;
+    const touches: Touch[] = [
+      { date: dates[l.i1], index: l.i1, priceAtTouch: l.price1, projectedValue: l.price1, deviationPct: 0 },
+      { date: dates[l.i2], index: l.i2, priceAtTouch: l.price2, projectedValue: l.price2, deviationPct: 0 },
+    ];
+    return {
+      kind: l.kind,
+      i1: l.i1, i2: l.i2,
+      date1: dates[l.i1], date2: dates[l.i2],
+      price1: l.price1, price2: l.price2,
+      slope: l.slope,
+      slopePctPerYear: l.price1 > 0 ? (l.slope * 252) / l.price1 : 0,
+      touches, touchCount: 2,
+      firstTouchIndex: l.i1, lastTouchIndex: l.i2,
+      spanBars,
+      broken, brokenAtIndex: l.brokenAt, brokenAtDate: l.brokenAt != null ? dates[l.brokenAt] : null,
+      rSquared: 1,
+      daysSinceLastTouch: daysBetween(dates[l.i2], today),
+      currentProjection: tvLineValueAt(l, last),
+      compositeScore: Math.max(0, Math.min(1, score)),
+      breakDir: l.breakDir,
+      engine: "tv-pivots",
+    };
+  };
+  const out = res.lines.map(toResult);
+  if (!cfg.filterBrokenLines) for (const b of res.breaks) if (b.idx >= last - keep + 1) out.push(toResult(b.line));
+  out.sort((a, b) => b.compositeScore - a.compositeScore);
+  return out;
+}
+
 // ── detectTrendlines ─────────────────────────────────────────────────────────────
 
 export function detectTrendlines(ohlc: OhlcData, cfg: TrendlineConfig = DEFAULT_CONFIG): TrendlineResult[] {
   const { dates, closes, highs, lows } = ohlc;
   const n = closes.length;
   if (n < 40) return [];
-  const method = cfg.method ?? "pivot-pairs";
+  const method = cfg.method ?? "tv-pivots";
+  if (method === "tv-pivots") return tvToTrendlineResults(ohlc, cfg);
   const swingHighs = method === "fractals" ? findFractalHighs(highs) : findSwingHighs(highs, cfg.pivotLeft, cfg.pivotRight);
   const swingLows = method === "fractals" ? findFractalLows(lows) : findSwingLows(lows, cfg.pivotLeft, cfg.pivotRight);
   const atr = cfg.useAtrTolerance ? computeAtr(ohlc, cfg.atrPeriod) : null;

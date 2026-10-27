@@ -10,6 +10,9 @@
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useAppContext } from "@/lib/appContext";
+import { useUniverse } from "@/lib/universeContext";
+import { serializeClassFilters } from "@/lib/classFilterCore";
+import type { AlertUniverse } from "@shared/alerts";
 import { useBaskets } from "@/lib/baskets";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { getDateRangeFromPreset } from "@/lib/datePresets";
@@ -379,6 +382,8 @@ export default function LevelsAndTrendlines() {
     filteredCount,
     totalCount,
   } = useAppContext();
+  // Universe narrowing the nightly alert can't re-resolve (geo / liquidity) → frozen list.
+  const { nationFilter, exchangeFilter, advFilter, universeBasketId } = useUniverse();
   const { baskets, getBasket } = useBaskets();
 
   useEffect(() => {
@@ -462,7 +467,11 @@ export default function LevelsAndTrendlines() {
   const toggleMaPeriod = (p: number) => setMaPeriodsList((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p].sort((a, b) => a - b)));
 
   // ── Trendline detection knobs ──
-  const [tlMethod, setTlMethod] = useState("pivot-pairs");
+  const [tlMethod, setTlMethod] = useState("tv-pivots");
+  // TradingView "Trend Lines v2" knobs (lib/tvTrendlines): pivot period, pivots to check, tolerance %.
+  const [tlTvPeriod, setTlTvPeriod] = useState(20);
+  const [tlTvCount, setTlTvCount] = useState(3);
+  const [tlTvTolPct, setTlTvTolPct] = useState(0);
   const [tlTolerancePct, setTlTolerancePct] = useState(0.5);
   const [tlBreakTolerancePct, setTlBreakTolerancePct] = useState(1.5);
   const [tlMinTouchCount, setTlMinTouchCount] = useState(3);
@@ -498,6 +507,9 @@ export default function LevelsAndTrendlines() {
     () => ({
       ...(DEFAULT_TRENDLINE_CONFIG as any),
       method: tlMethod,
+      tvPivotPeriod: tlTvPeriod,
+      tvPivotCount: tlTvCount,
+      tvTolPct: tlTvTolPct / 100,
       tolerancePct: tlTolerancePct / 100,
       useAtrTolerance: tlUseAtr,
       atrToleranceMultiplier: tlAtrMultiplier,
@@ -512,7 +524,7 @@ export default function LevelsAndTrendlines() {
       topN,
       filterBrokenLines: tlFilterBroken,
     }),
-    [tlMethod, tlTolerancePct, tlUseAtr, tlAtrMultiplier, tlBreakTolerancePct, tlMinTouchCount, tlMinSpanBars, tlMaxAnchorGapBars, tlPivotLR, tlRansacIters, tlRansacMinInliers, topN, tlFilterBroken]
+    [tlMethod, tlTvPeriod, tlTvCount, tlTvTolPct, tlTolerancePct, tlUseAtr, tlAtrMultiplier, tlBreakTolerancePct, tlMinTouchCount, tlMinSpanBars, tlMaxAnchorGapBars, tlPivotLR, tlRansacIters, tlRansacMinInliers, topN, tlFilterBroken]
   );
 
   // ── Run state ──
@@ -679,6 +691,27 @@ export default function LevelsAndTrendlines() {
     return universeTickers ? allTickers.filter((t) => universeTickers.has(t.ticker)) : allTickers;
   }, [source, basketId, singleTicker, pairTickerA, pairTickerB, pcLegs, getBasket, universeTickers, allTickers, baskets]);
 
+  // ── Nightly-alert scope: what the server re-resolves each night, and how the
+  // alert is named. Geo / liquidity narrowing can't be replayed in the worker,
+  // so those universes stay frozen lists.
+  const trendlinesOnly = scanTrendlines && !anyLevelScan && !scanDonchian && !scanSqueeze && !scanPatterns;
+  const alertUniverse = useMemo<AlertUniverse>(() => {
+    if (source === "basket" && basketId && getBasket(basketId)) return { kind: "basket", id: basketId };
+    if (source === "universe" && nationFilter.size === 0 && exchangeFilter.size === 0 && !advFilter) {
+      return { kind: "class", filters: serializeClassFilters(filters), search, manualTickers: Array.from(manualTickers), basketId: universeBasketId || null };
+    }
+    return { kind: "list" };
+  }, [source, basketId, getBasket, nationFilter, exchangeFilter, advFilter, filters, search, manualTickers, universeBasketId]);
+  const scopeLabel = useMemo(() => {
+    if (source === "basket") return getBasket(basketId)?.name ?? "basket";
+    if (source === "single") return tickerList[0]?.ticker ?? "name";
+    if (source === "pair") return tickerList[0]?.ticker ?? "pair";
+    if (source === "pairCombo") return `${tickerList.length} pairs`;
+    const chips = Object.values(filters as Record<string, Set<string>>).flatMap((s) => Array.from(s));
+    const base = chips.length ? chips.slice(0, 2).join(", ") + (chips.length > 2 ? ` +${chips.length - 2}` : "") : "universe";
+    return `${base} (${tickerList.length})`;
+  }, [source, basketId, getBasket, tickerList, filters]);
+
   // ── Workspace state (one consolidated key) ──
   const serializeState = useCallback(
     () => {
@@ -695,7 +728,7 @@ export default function LevelsAndTrendlines() {
         scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, minVolX,
         lookback, minScore, topN, futureBars,
         srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList,
-        tlMethod, tlTolerancePct, tlBreakTolerancePct, tlMinTouchCount, tlMinSpanBars, tlMaxAnchorGapBars, tlPivotLR, tlUseAtr, tlAtrMultiplier, tlRansacIters, tlRansacMinInliers, tlFilterBroken,
+        tlMethod, tlTvPeriod, tlTvCount, tlTvTolPct, tlTolerancePct, tlBreakTolerancePct, tlMinTouchCount, tlMinSpanBars, tlMaxAnchorGapBars, tlPivotLR, tlUseAtr, tlAtrMultiplier, tlRansacIters, tlRansacMinInliers, tlFilterBroken,
         rows: results, detRows: detResults, skipped, expandedTicker,
         detectorCollapsed, screenerCollapsed,
         selLevels: serSel(selectedLevelIdxs), selLines: serSel(selectedLineIdxs),
@@ -759,6 +792,9 @@ export default function LevelsAndTrendlines() {
     if (Array.isArray(state.maTypesList)) setMaTypesList(state.maTypesList);
     if (Array.isArray(state.maPeriodsList)) setMaPeriodsList(state.maPeriodsList);
     if (typeof state.tlMethod === "string") setTlMethod(state.tlMethod);
+    if (typeof state.tlTvPeriod === "number") setTlTvPeriod(state.tlTvPeriod);
+    if (typeof state.tlTvCount === "number") setTlTvCount(state.tlTvCount);
+    if (typeof state.tlTvTolPct === "number") setTlTvTolPct(state.tlTvTolPct);
     if (typeof state.tlTolerancePct === "number") setTlTolerancePct(state.tlTolerancePct);
     if (typeof state.tlBreakTolerancePct === "number") setTlBreakTolerancePct(state.tlBreakTolerancePct);
     if (typeof state.tlMinTouchCount === "number") setTlMinTouchCount(state.tlMinTouchCount);
@@ -1166,15 +1202,32 @@ export default function LevelsAndTrendlines() {
               title="Backtest the breakout events in the Universal Hit-Rate screener: key trendline and support/resistance breaks (the same lines as this page and Charts' Main lines), chart-pattern, Donchian and channel breakouts — detected walk-forward, no lookahead" />
             <PagePresets storageKey="reit-viz:levels:presets" capture={serializeWorkspace} apply={restoreWorkspace} testIdPrefix="levels-presets" />
             <GridProminenceToggle />
+            <button
+              type="button"
+              onClick={() => {
+                // One click: trendlines only (TradingView engine), both directions, last candle.
+                setScanHorizontal(false); setScanMA(false); setScanFib(false);
+                setScanDonchian(false); setScanSqueeze(false); setScanPatterns(false);
+                setScanTrendlines(true); setTlMethod("tv-pivots"); setLookback(1); setIncludeCurrent(false);
+              }}
+              className="text-[11px] px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground"
+              title="Set up a trendline watch: diagonal trendlines only (TradingView Trend Lines v2), breaks in either direction on the last candle. Then click Run, or 'Alert me' to get new breaks nightly."
+              data-testid="levels-watch-trendlines"
+            >
+              Watch trendlines
+            </button>
             <AlertMeButton
               screenId="levels-breakouts"
               route="/levels"
-              defaultName={`Levels breakouts · ${tickerList.length} name${tickerList.length === 1 ? "" : "s"}`}
+              defaultName={trendlinesOnly ? `Trendline breaks · ${scopeLabel}` : `Levels breakouts · ${scopeLabel}`}
               getSpec={() => (!anyDetector || tickerList.length === 0)
                 ? { error: !anyDetector ? "Select at least one detector method first." : "No names in scope." }
                 : {
                     spec: {
                       items: tickerList,
+                      // A basket, or a classification-filtered universe, is re-resolved every night
+                      // (the alert follows the membership); anything else keeps today's names.
+                      universe: alertUniverse,
                       // A preset range (3Y, 5Y…) is re-measured from each night's date; a custom one is kept.
                       datePreset, dateRange: datePreset === "custom" ? dateRange : null,
                       params: {
@@ -1182,7 +1235,9 @@ export default function LevelsAndTrendlines() {
                         includeCurrent: false, scanHorizontal, lookback, timeframe, srConfig, trendlineConfig, topN, minScore, source,
                       },
                     },
-                    summary: `Every night: run these detectors on ${tickerList.length} name${tickerList.length === 1 ? "" : "s"} and report NEW breaks (levels, trendlines, Donchian / squeeze breakouts, pattern breakouts) within ${lookback} bars.`,
+                    summary: trendlinesOnly
+                      ? `Every night: re-draw the TradingView trendlines on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (live membership, ${tickerList.length} today)`} and report NEW breaks — support lines broken down, resistance lines broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
+                      : `Every night: run these detectors on ${alertUniverse.kind === "list" ? `${tickerList.length} name${tickerList.length === 1 ? "" : "s"}` : `${scopeLabel} (live membership, ${tickerList.length} today)`} and report NEW breaks (levels, trendlines, Donchian / squeeze breakouts, pattern breakouts) within ${lookback} bars.`,
                   }}
               testIdPrefix="levels-alert"
             />
@@ -1280,12 +1335,30 @@ export default function LevelsAndTrendlines() {
               <span className="text-[9px] uppercase text-muted-foreground tracking-wider self-center">Trendlines</span>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Detection methodology.">Method</label>
-                <select data-testid="tl-method" value={tlMethod} onChange={(e) => setTlMethod(e.target.value)} className="w-32 px-1 py-0.5 text-[10px] bg-background border border-border rounded">
+                <select data-testid="tl-method" value={tlMethod} onChange={(e) => setTlMethod(e.target.value)} className="w-36 px-1 py-0.5 text-[10px] bg-background border border-border rounded">
+                  <option value="tv-pivots">TradingView pivots</option>
                   <option value="pivot-pairs">Pivot Pairs</option>
                   <option value="fractals">Fractals (5-bar)</option>
                   <option value="ransac">RANSAC</option>
                 </select>
               </div>
+              {tlMethod === "tv-pivots" && (
+                <>
+                  <div className="flex flex-col gap-0.5">
+                    <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Pine 'Pivot Period' (10–50): a pivot is the extreme of this many bars on each side; it is confirmed that many bars later.">Pivot Period</label>
+                    <input type="number" data-testid="tl-tv-period" value={tlTvPeriod} min={2} max={100} step={1} onChange={(e) => setTlTvPeriod(Math.max(2, parseInt(e.target.value) || 20))} className="w-14 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Pine 'Number of Pivot Points to check' (2–6): lines run between the last N pivots per side (rising support / falling resistance), up to 3 per side.">Pivots</label>
+                    <input type="number" data-testid="tl-tv-count" value={tlTvCount} min={2} max={6} step={1} onChange={(e) => setTlTvCount(Math.min(6, Math.max(2, parseInt(e.target.value) || 3)))} className="w-12 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="0 = the indicator (any close across the line breaks it). Higher = a close must be this % beyond the line to count, for validity and the break alike.">TV Tol %</label>
+                    <input type="number" data-testid="tl-tv-tol" value={tlTvTolPct} min={0} step={0.1} onChange={(e) => setTlTvTolPct(Math.max(0, Number(e.target.value) || 0))} className="w-14 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
+                  </div>
+                </>
+              )}
+              {tlMethod !== "tv-pivots" && (<>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="If on, the touch tolerance band is k×ATR(14) instead of a fixed %.">ATR Tolerance</label>
                 <label className="flex items-center gap-1 text-[10px]"><input type="checkbox" data-testid="tl-use-atr" checked={tlUseAtr} onChange={(e) => setTlUseAtr(e.target.checked)} />Use ATR</label>
@@ -1336,6 +1409,7 @@ export default function LevelsAndTrendlines() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="If checked, broken trendlines are filtered out entirely.">Broken Lines</label>
                 <label className="flex items-center gap-1 text-[10px]"><input type="checkbox" data-testid="tl-filter-broken" checked={tlFilterBroken} onChange={(e) => setTlFilterBroken(e.target.checked)} />Hide broken</label>
               </div>
+              </>)}
             </div>
           )}
         </div>

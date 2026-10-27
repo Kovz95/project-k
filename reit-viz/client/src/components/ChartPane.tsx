@@ -82,7 +82,7 @@ import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendl
 import { d as detectSRLevels, D as DEFAULT_SR_CFG } from "@/components/SupportResistance";
 import { FIB_RETRACEMENTS, FIB_EXTENSIONS, computeFibSwing } from "@/lib/fibAnalysis";
 import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
-import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, lastCross, trendlineValueAt } from "@/lib/keyTechnicals";
+import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, lastCross, lineBreak, trendlineValueAt } from "@/lib/keyTechnicals";
 import { getPatternSettings } from "@/lib/patternSettings";
 import ExportMenu from "@/components/ExportMenu";
 import { panePairOf, seedFitsPane } from "@/lib/seedPane";
@@ -400,8 +400,12 @@ export interface ActiveIndicators {
   /** DojiEmoji fractal trendlines. n = fractal period; anchorDate = "as-of" replay date (undefined = latest bar);
    *  timeframe = bar granularity pivots are detected on ("weekly"/"monthly" resample daily bars first; default "daily"). */
   fractalLines?: { n: number; anchorDate?: string; timeframe?: "daily" | "weekly" | "monthly" };
-  /** Auto-detected diagonal support/resistance trendlines (pivot-pair RANSAC). */
+  /** Auto-detected diagonal support/resistance trendlines — TradingView "Trend
+   *  Lines v2" (lib/tvTrendlines): rising support / falling resistance through the
+   *  last few pivots, valid only while no close has crossed them. */
   autoTrendlines?: boolean;
+  /** Its knobs: Pine `prd` pivot period (default 20) and `PPnum` pivots to check (3). */
+  autoTrendlineCfg?: { pivotPeriod?: number; pivotCount?: number };
   /** Auto-detected horizontal support/resistance levels. */
   srLevels?: boolean;
   /** Main lines only (default ON): 3 diagonals, 2 support + 2 resistance near price,
@@ -2411,13 +2415,15 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   const keyLb = Math.max(1, Math.floor(activeIndicators.keyLookbackBars ?? KEY_DEFAULTS.lookbackBars));
 
   // Diagonal support/resistance trendlines.
+  const tvPivotPeriod = activeIndicators.autoTrendlineCfg?.pivotPeriod;
+  const tvPivotCount = activeIndicators.autoTrendlineCfg?.pivotCount;
   const autoTrendlineResults = useMemo(() => {
     if (!activeIndicators.autoTrendlines || !detectorOhlc || detectorOhlc.closes.length < 40) return [];
     try {
-      const all = detectTrendlines(detectorOhlc, TRENDLINE_CFG);
+      const all = detectTrendlines(detectorOhlc, { ...TRENDLINE_CFG, ...(tvPivotPeriod ? { tvPivotPeriod } : {}), ...(tvPivotCount ? { tvPivotCount } : {}) });
       return keyLinesOnly ? selectKeyDiagonals(all, detectorOhlc.closes.length - 1, { lookbackBars: keyLb }) : all.slice(0, 6);
     } catch { return []; }
-  }, [activeIndicators.autoTrendlines, detectorOhlc, keyLinesOnly, keyLb]);
+  }, [activeIndicators.autoTrendlines, tvPivotPeriod, tvPivotCount, detectorOhlc, keyLinesOnly, keyLb]);
 
   // Horizontal support/resistance levels (side = relative to the last close).
   const srLevelResults = useMemo((): any[] => {
@@ -2550,7 +2556,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     if (detectorOhlc) {
       const { closes, dates } = detectorOhlc;
       for (const tl of autoTrendlineResults as any[]) {
-        const x = lastCross(closes, (i) => trendlineValueAt(tl, i), tl.i2, lb);
+        const x = lineBreak(tl, closes, lb);
         if (x) out.push({ time: dates[x.idx], value: closes[x.idx], up: x.direction === "up", text: `${tl.kind === "support" ? "S" : "R"} trendline break` });
       }
       for (const lv of srLevelResults as any[]) {

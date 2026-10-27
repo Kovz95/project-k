@@ -234,25 +234,57 @@ const levelsBreakouts: Adapter = async (spec) => {
   const baskets = (await fetch("/api/baskets").then((r) => r.json()).catch(() => null))?.baskets ?? [];
   let globalDates: string[] = [];
   if (p.source === "pair" || p.source === "pairCombo") { try { globalDates = await fetchGlobalDates(); } catch { /* as the page */ } }
+  const items = await resolveLevelsItems(spec, baskets);
   const hits: AlertHit[] = [];
-  for (const item of spec.items as { ticker: string; name?: string; pairA?: string; pairB?: string }[]) {
+  for (const item of items) {
     const r = await scanLevelsItem(item, { ...p, includeCurrent: false, dateRange }, { globalDates, baskets });
     for (const x of r.crossRows) {
       if (x.status !== "broke" && x.status !== "failed") continue;
       if (!x.crossDate || !(await isRecent(x.crossDate, p.timeframe === "weekly" ? "weekly" : p.timeframe === "monthly" ? "monthly" : "daily", p.lookback))) continue;
       const dir = x.direction === "up" ? 1 : x.direction === "down" ? -1 : 0;
+      const tl = x.trendline as { date1?: string; date2?: string } | undefined;
+      const lineBits = x.kind === "trendline" && tl?.date1 && tl?.date2 ? ` · pivots ${tl.date1} → ${tl.date2}` : "";
       hits.push({
         key: `${item.ticker}|${x.kind}|${x.subtype}|${x.direction}|${x.crossDate}`,
         subject: item.pairA && item.pairB ? `${item.pairA}/${item.pairB}` : item.ticker,
         label: `${dir > 0 ? "▲" : dir < 0 ? "▼" : "•"} ${x.status === "failed" ? "failed " : ""}${x.subtype}${x.kind === "breakout" || x.kind === "pattern" ? "" : " break"}`,
         direction: dir as 1 | -1 | 0,
         date: x.crossDate,
-        detail: `level ${Number.isFinite(x.levelValueAtCross) ? x.levelValueAtCross.toFixed(2) : "–"} · now ${(x.distancePct * 100).toFixed(1)}% away · score ${x.score.toFixed(2)}${x.volRatio != null ? ` · vol ${x.volRatio.toFixed(1)}×` : ""}`,
+        detail: `${x.kind === "trendline" ? "line" : "level"} ${Number.isFinite(x.levelValueAtCross) ? x.levelValueAtCross.toFixed(2) : "–"} · close ${Number.isFinite(x.closeAtCross) ? x.closeAtCross.toFixed(2) : "–"}${lineBits} · now ${(x.distancePct * 100).toFixed(1)}% away · score ${x.score.toFixed(2)}${x.volRatio != null ? ` · vol ${x.volRatio.toFixed(1)}×` : ""}`,
       });
     }
   }
   return hits;
 };
+
+/** The Levels alert's names: a basket's or a classification universe's LIVE
+ *  membership (spec.universe), else the list frozen when the alert was made. */
+async function resolveLevelsItems(spec: any, baskets: any[]): Promise<{ ticker: string; name?: string; pairA?: string; pairB?: string }[]> {
+  const u = spec.universe as AlertUniverse | undefined;
+  const frozen = (spec.items ?? []) as { ticker: string; name?: string; pairA?: string; pairB?: string }[];
+  if (!u || u.kind === "list") return frozen;
+  const ds = await import("@/lib/dataService");
+  const metas: any[] = await ds.getTickers();
+  const nameOf = new Map(metas.map((m) => [String(m.ticker).toUpperCase(), m.name as string]));
+  if (u.kind === "basket") {
+    const tickers = await resolveTargets(undefined, u);
+    return tickers.map((t) => ({ ticker: t, name: nameOf.get(t) ?? t }));
+  }
+  // "class": the Universe tab's own filter over the workbook tickers (minus hidden names).
+  const { applyClassFilters, deserializeClassFilters } = await import("@/lib/classFilterCore");
+  let pool = metas;
+  if (u.basketId) {
+    const b = baskets.find((x: any) => x?.id === u.basketId) ?? baskets.find((x: any) => x?.name === u.basketId);
+    if (!b) throw new Error(`universe basket "${u.basketId}" no longer exists`);
+    const set = new Set((b.tickers as string[]).map((t) => String(t).toUpperCase()));
+    pool = pool.filter((m) => set.has(String(m.ticker).toUpperCase()));
+  }
+  let rows = applyClassFilters(pool, deserializeClassFilters(u.filters), u.search ?? "", new Set(u.manualTickers ?? []));
+  const hidden = await fetch("/api/excluded-tickers/workbook").then((r) => r.json()).then((j: any) => new Set((j?.tickers ?? []).map((t: string) => t.toUpperCase()))).catch(() => new Set<string>());
+  if (hidden.size) rows = rows.filter((m) => !hidden.has(String(m.ticker).toUpperCase()));
+  if (!rows.length) throw new Error("the alert's universe resolves to no names");
+  return rows.map((m) => ({ ticker: m.ticker, name: m.name }));
+}
 
 // ── MA Crossover optimizer "Screen this config" (/ma-crossover) —
 // lib/maCrossEngine runMaCrossItem (the page's own per-name run) + runMaSweep,
