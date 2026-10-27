@@ -280,3 +280,16 @@ kinds `fractalLines` {n, timeframe, anchorDate} and `autoTrendlines` {pivotPerio
 applied in ChartArea's consumer with the usual toast), so the pane's own Fractal Trendlines indicator is on
 and anchored ("Fractal R (n10) @ date"). Prod probe: scratchpad `atl-asof-prod.mjs` (FR row, last cross
 2026-09-01 → toast "Fractal TL n10 @ 2026-09-01", 2 titled series, panel As-of = date, 2 persisted seeds).
+
+## 13. Levels page "As of" (2026-10-27, ab0bcfd + aab5bc0)
+
+Toolbar "As of" (`cs-asof`, Latest = `cs-asof-clear`): the scan runs on `scanDateRange` = the preset's span
+ending on that date, so the breakouts screen and the detector results show what they showed that day
+(breaks within the lookback are measured from it). Saved with the workspace (`asOfDate`). The nightly-alert
+button refuses while set ("Clear the as-of date first…") because alerts run on each night's data. The expanded
+row's merged chart (CombinedChart) gets a bar pick: `levels-asof-anchor` arms it, the click anchors the row's
+Fractal Trendlines (auto-enabled) and Trendlines v2 when on — the panel's "As of" fields already applied.
+A row's "→ Charts" with an as-of date also turns on Trendlines v2 on Charts anchored to that day with the page's
+pivot knobs (HandoffIndicator `autoTrendlines`). Gotcha fixed in aab5bc0: the three send callbacks are
+`useCallback([futureBars])` and captured a stale `openLevelsView` — it is now a useCallback they depend on.
+Prod probe: scratchpad `levels-asof-prod.mjs` (15/15; ASOF env = 2025-10-27 → 61 rows all ≤ the date).
