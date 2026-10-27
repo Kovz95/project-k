@@ -1866,8 +1866,8 @@ export default function IndicatorsPanel<Id extends number | string>({
               </div>
 
               <p className="text-[10px] text-muted-foreground">
-                Tip: pick the <span className="font-medium">Fractal Anchor</span> draw tool,
-                then click a candle to set the as-of date.
+                Tip: pick the <span className="font-medium">As-of Anchor</span> draw tool,
+                then click a candle to set the as-of date (also anchors Trendlines v2 when it is on).
               </p>
             </>)}
           </div>
@@ -1935,6 +1935,29 @@ export default function IndicatorsPanel<Id extends number | string>({
                       testId="auto-tl-pivot-count"
                     />
                   </label>
+                </div>
+              )}
+              {activeIndicators.autoTrendlines && (
+                <div className="flex gap-1 items-center mt-1" title="As-of replay: the lines the indicator drew on this date (pivots confirmed by then), projected forward; a later close across one ends the solid part and marks the break. Empty = latest bar.">
+                  <span className="text-[10px] text-muted-foreground w-12">As of</span>
+                  <DateInput
+                    wrapperClassName="flex-1"
+                    className="h-6 text-[10px] px-1.5 flex-1"
+                    value={activeIndicators.autoTrendlineCfg?.anchorDate ?? ""}
+                    onChange={(v) => setActiveIndicators({ ...activeIndicators, autoTrendlineCfg: { ...(activeIndicators.autoTrendlineCfg ?? {}), anchorDate: v || undefined } })}
+                    data-testid="auto-tl-anchor-date"
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="h-6 px-2 text-[10px]"
+                    onClick={() => setActiveIndicators({ ...activeIndicators, autoTrendlineCfg: { ...(activeIndicators.autoTrendlineCfg ?? {}), anchorDate: undefined } })}
+                    title="Use the latest bar (live)"
+                    disabled={!activeIndicators.autoTrendlineCfg?.anchorDate}
+                    data-testid="auto-tl-anchor-latest"
+                  >
+                    Latest
+                  </Button>
                 </div>
               )}
             </div>

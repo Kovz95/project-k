@@ -18,7 +18,7 @@ import { INDICATOR_COLORS } from "@/lib/chartColors";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import type { OhlcBar } from "@/lib/indicators";
 import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
-import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
+import { detectTrendlines, detectTrendlinesAsOf, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { FIB_RETRACEMENTS, FIB_EXTENSIONS, computeFibSwing } from "@/lib/fibAnalysis";
 import {
@@ -766,15 +766,27 @@ export function renderBandIndicators(
           }
 
           if (activeIndicators.autoTrendlines && closes.length >= 40) {
-            let tls: ReturnType<typeof detectTrendlines> = [];
+            // As-of anchor (parity with ChartPane): the lines drawn on that day,
+            // solid to the first later close across them, dashed after.
+            let tls: (ReturnType<typeof detectTrendlines>[number] & { postBreakIdx?: number | null })[] = [];
+            const c = activeIndicators.autoTrendlineCfg;
             try {
-              const c = activeIndicators.autoTrendlineCfg;
-              tls = detectTrendlines(detOhlc, { ...TRENDLINE_CFG, ...(c?.pivotPeriod ? { tvPivotPeriod: c.pivotPeriod } : {}), ...(c?.pivotCount ? { tvPivotCount: c.pivotCount } : {}) }).slice(0, 6);
+              const cfg = { ...TRENDLINE_CFG, ...(c?.pivotPeriod ? { tvPivotPeriod: c.pivotPeriod } : {}), ...(c?.pivotCount ? { tvPivotCount: c.pivotCount } : {}) };
+              tls = (c?.anchorDate ? detectTrendlinesAsOf(detOhlc, cfg, c.anchorDate)?.lines ?? [] : detectTrendlines(detOhlc, cfg)).slice(0, 6);
             } catch {}
+            const title = c?.anchorDate ? `v2 @ ${c.anchorDate}` : "";
             for (const tl of tls) {
               if (!(tl.date1 <= lastDate)) continue;
+              const color = tl.kind === "resistance" ? "#ef5350" : "#26a69a";
+              const pb = tl.postBreakIdx ?? null;
+              if (!tl.broken && pb != null && pb < detOhlc.dates.length - 1) {
+                const vb = tl.price1 + tl.slope * (pb - tl.i1);
+                addDet({ color, lineWidth: 2 as LineWidth, lineStyle: LineStyle.Solid, lastValueVisible: false, title }, [{ time: tl.date1, value: tl.price1 }, { time: detOhlc.dates[pb], value: vb }]);
+                addDet({ color, lineWidth: 2 as LineWidth, lineStyle: LineStyle.Dashed, lastValueVisible: false }, [{ time: detOhlc.dates[pb], value: vb }, { time: lastDate, value: tl.currentProjection }]);
+                continue;
+              }
               addDet(
-                { color: tl.kind === "resistance" ? "#ef5350" : "#26a69a", lineWidth: 2 as LineWidth, lineStyle: tl.broken ? LineStyle.Dashed : LineStyle.Solid, lastValueVisible: false },
+                { color, lineWidth: 2 as LineWidth, lineStyle: tl.broken ? LineStyle.Dashed : LineStyle.Solid, lastValueVisible: false, title },
                 [{ time: tl.date1, value: tl.price1 }, { time: lastDate, value: tl.currentProjection }],
               );
             }

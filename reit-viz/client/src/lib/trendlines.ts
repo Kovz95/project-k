@@ -168,3 +168,48 @@ export function detectTrendlines(ohlc: OhlcData, cfg: Partial<TrendlineConfig> =
 
 // Alias: LevelsAndTrendlines imports `d as detectTrendlines`
 export { detectTrendlines as d };
+
+// ── As-of replay ─────────────────────────────────────────────────────────────────
+
+export interface TrendlineAsOfResult extends TrendlineResult {
+  /** For a line that was live on the anchor day: the first LATER bar whose close
+   *  crossed the projected line (support below, resistance above; `tvTolPct`
+   *  applied), or null while it has held. Null for lines already broken by then. */
+  postBreakIdx: number | null;
+}
+
+/**
+ * The lines as the indicator drew them on `anchorDate` (the last bar on or
+ * before it), then walked forward over the bars after it. Everything is in
+ * FULL-series indices; `broken` / `brokenAtIndex` are the anchor-day state and
+ * `currentProjection` is the line's value on the chart's last bar, so a
+ * consumer draws `date1 → last bar` and reads `postBreakIdx` for what happened
+ * after the as-of date. Null when the date is before the first 40 bars.
+ */
+export function detectTrendlinesAsOf(
+  ohlc: OhlcData,
+  cfg: Partial<TrendlineConfig> = DEFAULT_CONFIG,
+  anchorDate: string,
+): { anchorIdx: number; lines: TrendlineAsOfResult[] } | null {
+  const { dates, closes, highs, lows } = ohlc;
+  let anchorIdx = -1;
+  for (let i = dates.length - 1; i >= 0; i--) if (dates[i] <= anchorDate) { anchorIdx = i; break; }
+  if (anchorIdx < 39) return null;
+  const end = anchorIdx + 1;
+  const asOf = detectTrendlines({ dates: dates.slice(0, end), closes: closes.slice(0, end), highs: highs.slice(0, end), lows: lows.slice(0, end) }, cfg);
+  const last = closes.length - 1;
+  const tol = cfg.tvTolPct ?? TrendlinesPanel.tvTolPct;
+  const lines = asOf.map((tl): TrendlineAsOfResult => {
+    let postBreakIdx: number | null = null;
+    if (!tl.broken) {
+      for (let i = anchorIdx + 1; i <= last; i++) {
+        const v = tl.price1 + tl.slope * (i - tl.i1);
+        const c = closes[i];
+        if (!Number.isFinite(c)) continue;
+        if (tl.kind === "support" ? c < v * (1 - tol) : c > v * (1 + tol)) { postBreakIdx = i; break; }
+      }
+    }
+    return { ...tl, currentProjection: tl.price1 + tl.slope * (last - tl.i1), postBreakIdx };
+  });
+  return { anchorIdx, lines };
+}

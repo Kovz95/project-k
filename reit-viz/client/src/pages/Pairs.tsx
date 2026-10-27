@@ -102,7 +102,7 @@ import type { DataTransform } from "@/lib/transforms";
 import { applySubChartTransform, SubTransformToggle, withSubTransform, type SubTransformSetting, indicatorPeriods, getMaLines, setSeriesAxisLabels, attachHoverChrome, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, MA_KEYS, chartBarsPerIndicatorBar } from "@/components/ChartPane";
 import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindowPrimitive";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
-import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
+import { detectTrendlines, detectTrendlinesAsOf, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { FIB_RETRACEMENTS, FIB_EXTENSIONS, computeFibSwing } from "@/lib/fibAnalysis";
 import type { IndicatorOverlay } from "@/components/ChartPane";
@@ -2877,17 +2877,34 @@ export function MiniChart({
       } as const;
       // Diagonal support/resistance trendlines (top few by score)
       if (activeIndicators.autoTrendlines && detOhlc && detOhlc.closes.length >= 40) {
-        let tls: ReturnType<typeof detectTrendlines> = [];
+        // As-of anchor (parity with ChartPane): the lines drawn on that day,
+        // solid to the first later close across them, dashed after.
+        let tls: (ReturnType<typeof detectTrendlines>[number] & { postBreakIdx?: number | null })[] = [];
+        const c = activeIndicators.autoTrendlineCfg;
         try {
-          const c = activeIndicators.autoTrendlineCfg;
-          tls = detectTrendlines(detOhlc, { ...TRENDLINE_CFG, ...(c?.pivotPeriod ? { tvPivotPeriod: c.pivotPeriod } : {}), ...(c?.pivotCount ? { tvPivotCount: c.pivotCount } : {}) }).slice(0, 6);
+          const cfg = { ...TRENDLINE_CFG, ...(c?.pivotPeriod ? { tvPivotPeriod: c.pivotPeriod } : {}), ...(c?.pivotCount ? { tvPivotCount: c.pivotCount } : {}) };
+          tls = (c?.anchorDate ? detectTrendlinesAsOf(detOhlc, cfg, c.anchorDate)?.lines ?? [] : detectTrendlines(detOhlc, cfg)).slice(0, 6);
         } catch {}
         const lastDate = detOhlc.dates[detOhlc.dates.length - 1];
+        const anchorTitle = c?.anchorDate ? `v2 @ ${c.anchorDate}` : "";
         for (const tl of tls) {
           if (!(tl.date1 <= lastDate)) continue;
+          const color = tl.kind === "resistance" ? "#ef5350" : "#26a69a";
+          const pb = tl.postBreakIdx ?? null;
+          const seg = (dashed: boolean, title: string, d1: string, v1: number, d2: string, v2: number) => {
+            const s2 = chart.addSeries(LineSeries, { ...detLineOpts, title, color, lineWidth: 2 as LineWidth, lineStyle: dashed ? LineStyle.Dashed : LineStyle.Solid, lastValueVisible: false });
+            s2.setData([{ time: d1 as Time, value: v1 }, { time: d2 as Time, value: v2 }]);
+          };
+          if (!tl.broken && pb != null && pb < detOhlc.dates.length - 1) {
+            const vb = tl.price1 + tl.slope * (pb - tl.i1);
+            seg(false, anchorTitle, tl.date1, tl.price1, detOhlc.dates[pb], vb);
+            seg(true, "", detOhlc.dates[pb], vb, lastDate, tl.currentProjection);
+            continue;
+          }
           const s = chart.addSeries(LineSeries, {
             ...detLineOpts,
-            color: tl.kind === "resistance" ? "#ef5350" : "#26a69a",
+            title: anchorTitle,
+            color,
             lineWidth: 2 as LineWidth,
             lineStyle: tl.broken ? LineStyle.Dashed : LineStyle.Solid,
             lastValueVisible: false,

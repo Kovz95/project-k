@@ -268,7 +268,7 @@ phase = 'C-5';
 // ── C-5 fractal toolbar tool ──
 if (!(await has('fractal-toolbar'))) {
   await click('draw-menu').catch(() => {}); await settle(600);
-  const item = await page.$$(`xpath/.//*[@role="option" and contains(normalize-space(.),"Fractal Anchor")]`);
+  const item = await page.$$(`xpath/.//*[@role="option" and contains(normalize-space(.),"As-of Anchor")]`);
   if (item.length) { const r = await item[0].boundingBox(); await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2); await settle(700); } else await page.keyboard.press('Escape');
 }
 if (await has('fractal-toolbar')) {
@@ -289,7 +289,7 @@ if (await has('fractal-toolbar')) {
   const none = await page.$$(`xpath/.//*[@role="option" and contains(normalize-space(.),"No tool")]`);
   if (none.length) { const r = await none[0].boundingBox(); await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2); } else await page.keyboard.press('Escape');
   await settle(400);
-} else check(false, 'C-5 fractal-toolbar visible after choosing Fractal Anchor in the draw menu');
+} else check(false, 'C-5 fractal-toolbar visible after choosing As-of Anchor in the draw menu');
 
 phase = 'C-6..C-9';
 // ── C-6..C-9 Pattern Recognition ──

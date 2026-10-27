@@ -244,3 +244,15 @@ and no chips/search now returns just those names (it returned the whole list, so
 pair combo was every pair in the universe). Harness: scratchpad `paircombo-adapter.mts` runs the
 adapter in-process against prod (8 checks: sub-industry legs → 10 pairs, cap, global + manual,
 1-leg error, frozen-vs-live parity).
+
+## 10. Trendlines v2 as-of replay (2026-10-27)
+
+User ask: "can you do the same [as-of date] for trendlines v2". `lib/trendlines.ts detectTrendlinesAsOf(ohlc, cfg, anchorDate)`
+= `detectTrendlines` on the bars up to the last bar <= the date (anchor-day `broken` state), each line's
+`currentProjection` moved to the chart's last bar, plus `postBreakIdx` = the first later close across a line that
+was live on the anchor day (tol applied). Charts: `activeIndicators.autoTrendlineCfg.anchorDate` (panel "As of"
+DateInput `auto-tl-anchor-date` + "Latest" `auto-tl-anchor-latest`); the draw tool is now "As-of Anchor" and a
+candle click anchors Fractal Trendlines AND Trendlines v2 (when on). Rendering (ChartPane, bandIndicators, Pairs):
+broken-at-anchor lines keep the dashed stub (Main-lines stub measured from the anchor bar); live lines are solid
+to `postBreakIdx` then dashed to the end; series title "S v2 @ date" / "R v2 @ date"; Main-lines markers use the
+anchor-relative window and add "(after as-of)" markers at post-anchor crosses. Suite: verify-detect-engines P0-11.

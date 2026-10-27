@@ -9,7 +9,7 @@ import { computeFibAnalysis, computeFibSwing, FIB_RETRACEMENTS, FIB_EXTENSIONS }
 import { computeFractalTrendlines, resampleWeekly } from "@/lib/fractalTrendlines";
 import { detectPatterns } from "@/lib/computeAutoTrendlines";
 import { computeFractalCrosses } from "@/lib/fractalTrendlines";
-import { d as detectTrendlines, D as DEFAULT_TRENDLINE_CONFIG } from "@/lib/trendlines";
+import { d as detectTrendlines, D as DEFAULT_TRENDLINE_CONFIG, detectTrendlinesAsOf } from "@/lib/trendlines";
 import { computeTDSequential, computeTDST } from "@/lib/quantIndicators";
 import { computeMaByType, MA_TYPES } from "@/lib/maEngine";
 import { computeMA as sweepMA } from "@/lib/maSweep";
@@ -384,5 +384,38 @@ const keysOf = (ps: { key: string }[]) => Array.from(new Set(ps.map((p) => p.key
   check(JSON.stringify(earlyFull.map((e) => [e.idx, e.direction, e.kind])) === JSON.stringify(earlyHalf.map((e) => [e.idx, e.direction, e.kind])), "P0-10 truncation invariance (events before the cut identical)", `${earlyFull.length} vs ${earlyHalf.length}`);
 }
 
+
+// ── P0-11 detectTrendlinesAsOf (Trendlines v2 as-of replay) ─────────────
+{
+  const n = 700;
+  const closes = randomWalk(n, 0.012, 31);
+  const highs = closes.map((c, i) => c * (1 + 0.004 * ((i * 7) % 5)));
+  const lows = closes.map((c, i) => c * (1 - 0.004 * ((i * 3) % 5)));
+  const dates = Array.from({ length: n }, (_, i) => { const d = new Date(Date.UTC(2023, 0, 2) + i * 86400000); return d.toISOString().slice(0, 10); });
+  const ohlc = { dates, closes, highs, lows };
+  const cfg = { ...DEFAULT_TRENDLINE_CONFIG, tvPivotPeriod: 5 };
+  const anchorIdx = 450;
+  const r = detectTrendlinesAsOf(ohlc, cfg, dates[anchorIdx]);
+  check(!!r && r.anchorIdx === anchorIdx, "P0-11 anchor resolves to the bar on the date", String(r?.anchorIdx));
+  const sliced = detectTrendlines({ dates: dates.slice(0, anchorIdx + 1), closes: closes.slice(0, anchorIdx + 1), highs: highs.slice(0, anchorIdx + 1), lows: lows.slice(0, anchorIdx + 1) }, cfg);
+  const key = (l: any) => `${l.kind}|${l.i1}|${l.i2}|${l.broken}|${l.brokenAtIndex}`;
+  check(!!r && r.lines.length === sliced.length && r.lines.every((l, i) => key(l) === key(sliced[i])), `P0-11 as-of lines ≡ detectTrendlines on the bars up to the anchor (${sliced.length} lines)`);
+  check(!!r && r.lines.length > 0 && r.lines.every((l) => Math.abs(l.currentProjection - (l.price1 + l.slope * (n - 1 - l.i1))) < 1e-9), "P0-11 currentProjection = line value on the chart's last bar");
+  // post-anchor break by brute force
+  let okPb = true, nLive = 0, nBroke = 0;
+  for (const l of r?.lines ?? []) {
+    if (l.broken) { if (l.postBreakIdx != null) okPb = false; continue; }
+    nLive++;
+    let exp: number | null = null;
+    for (let i = anchorIdx + 1; i < n; i++) { const v = l.price1 + l.slope * (i - l.i1); if (l.kind === "support" ? closes[i] < v : closes[i] > v) { exp = i; break; } }
+    if (exp !== l.postBreakIdx) okPb = false;
+    if (exp != null) nBroke++;
+  }
+  check(okPb && nLive > 0, `P0-11 postBreakIdx = first later close across the projected line (${nBroke}/${nLive} live lines broke after the anchor)`);
+  // a date between bars snaps to the previous bar; too early → null
+  const between = detectTrendlinesAsOf(ohlc, cfg, dates[anchorIdx] + "T12");
+  check(!!between && between.anchorIdx === anchorIdx, "P0-11 a date with no bar snaps to the last bar before it");
+  check(detectTrendlinesAsOf(ohlc, cfg, dates[10]) === null, "P0-11 anchor inside the first 40 bars → null");
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -78,7 +78,7 @@ import { VerticalLinePrimitive } from "@/lib/verticalLinePrimitive";
 import { MeasurePrimitive } from "@/lib/measurePrimitive";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindowPrimitive";
-import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
+import { detectTrendlines, detectTrendlinesAsOf, TrendlinesPanel as TRENDLINE_CFG, type TrendlineResult } from "@/lib/trendlines";
 import { d as detectSRLevels, D as DEFAULT_SR_CFG } from "@/components/SupportResistance";
 import { FIB_RETRACEMENTS, FIB_EXTENSIONS, computeFibSwing } from "@/lib/fibAnalysis";
 import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
@@ -405,7 +405,8 @@ export interface ActiveIndicators {
    *  last few pivots, valid only while no close has crossed them. */
   autoTrendlines?: boolean;
   /** Its knobs: Pine `prd` pivot period (default 20) and `PPnum` pivots to check (3). */
-  autoTrendlineCfg?: { pivotPeriod?: number; pivotCount?: number };
+  /** Trendlines v2 knobs; `anchorDate` = as-of replay date (the lines drawn that day, projected forward). */
+  autoTrendlineCfg?: { pivotPeriod?: number; pivotCount?: number; anchorDate?: string };
   /** Auto-detected horizontal support/resistance levels. */
   srLevels?: boolean;
   /** Main lines only (default ON): 3 diagonals, 2 support + 2 resistance near price,
@@ -2414,16 +2415,28 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   const keyLinesOnly = activeIndicators.keyLinesOnly !== false;
   const keyLb = Math.max(1, Math.floor(activeIndicators.keyLookbackBars ?? KEY_DEFAULTS.lookbackBars));
 
-  // Diagonal support/resistance trendlines.
+  // Diagonal support/resistance trendlines (Trendlines v2). With an as-of
+  // anchor date the lines are the ones drawn on that day, projected to the
+  // chart's last bar, and `postBreakIdx` marks the first later close across them.
   const tvPivotPeriod = activeIndicators.autoTrendlineCfg?.pivotPeriod;
   const tvPivotCount = activeIndicators.autoTrendlineCfg?.pivotCount;
-  const autoTrendlineResults = useMemo(() => {
-    if (!activeIndicators.autoTrendlines || !detectorOhlc || detectorOhlc.closes.length < 40) return [];
+  const tvAnchorDate = activeIndicators.autoTrendlineCfg?.anchorDate || undefined;
+  const autoTrendlineRun = useMemo((): { anchorIdx: number | null; lines: (TrendlineResult & { postBreakIdx?: number | null })[] } => {
+    const none = { anchorIdx: null, lines: [] };
+    if (!activeIndicators.autoTrendlines || !detectorOhlc || detectorOhlc.closes.length < 40) return none;
     try {
-      const all = detectTrendlines(detectorOhlc, { ...TRENDLINE_CFG, ...(tvPivotPeriod ? { tvPivotPeriod } : {}), ...(tvPivotCount ? { tvPivotCount } : {}) });
-      return keyLinesOnly ? selectKeyDiagonals(all, detectorOhlc.closes.length - 1, { lookbackBars: keyLb }) : all.slice(0, 6);
-    } catch { return []; }
-  }, [activeIndicators.autoTrendlines, tvPivotPeriod, tvPivotCount, detectorOhlc, keyLinesOnly, keyLb]);
+      const cfg = { ...TRENDLINE_CFG, ...(tvPivotPeriod ? { tvPivotPeriod } : {}), ...(tvPivotCount ? { tvPivotCount } : {}) };
+      if (tvAnchorDate) {
+        const r = detectTrendlinesAsOf(detectorOhlc, cfg, tvAnchorDate);
+        if (!r) return none;
+        return { anchorIdx: r.anchorIdx, lines: keyLinesOnly ? selectKeyDiagonals(r.lines, r.anchorIdx, { lookbackBars: keyLb }) : r.lines.slice(0, 6) };
+      }
+      const all = detectTrendlines(detectorOhlc, cfg);
+      return { anchorIdx: null, lines: keyLinesOnly ? selectKeyDiagonals(all, detectorOhlc.closes.length - 1, { lookbackBars: keyLb }) : all.slice(0, 6) };
+    } catch { return none; }
+  }, [activeIndicators.autoTrendlines, tvPivotPeriod, tvPivotCount, tvAnchorDate, detectorOhlc, keyLinesOnly, keyLb]);
+  const autoTrendlineResults = autoTrendlineRun.lines;
+  const tvAnchorIdx = autoTrendlineRun.anchorIdx;
 
   // Horizontal support/resistance levels (side = relative to the last close).
   const srLevelResults = useMemo((): any[] => {
@@ -2556,8 +2569,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     if (detectorOhlc) {
       const { closes, dates } = detectorOhlc;
       for (const tl of autoTrendlineResults as any[]) {
-        const x = lineBreak(tl, closes, lb);
+        // As-of mode: the anchor-day break window is measured from the anchor
+        // bar, and a line that was live then gets its marker where a later
+        // close crossed the projection.
+        const x = lineBreak(tl, tvAnchorIdx != null ? closes.slice(0, tvAnchorIdx + 1) : closes, lb);
         if (x) out.push({ time: dates[x.idx], value: closes[x.idx], up: x.direction === "up", text: `${tl.kind === "support" ? "S" : "R"} trendline break` });
+        else if (tvAnchorIdx != null && tl.postBreakIdx != null) out.push({ time: dates[tl.postBreakIdx], value: closes[tl.postBreakIdx], up: tl.kind === "resistance", text: `${tl.kind === "support" ? "S" : "R"} trendline break (after as-of)` });
       }
       for (const lv of srLevelResults as any[]) {
         const x = lastCross(closes, () => lv.price, 0, lb);
@@ -2573,7 +2590,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       }
     }
     return out.sort((a, b) => a.time.localeCompare(b.time));
-  }, [keyLinesOnly, keyLb, detectorOhlc, autoTrendlineResults, srLevelResults, patternResults]);
+  }, [keyLinesOnly, keyLb, detectorOhlc, autoTrendlineResults, tvAnchorIdx, srLevelResults, patternResults]);
 
   // Publish results to the PatternsPanel (badge count + most-relevant list).
   // Keyed by the SCOPED key so the panel (which uses the same scope) matches.
@@ -4679,31 +4696,46 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     // ── Trendlines v2 (TradingView Trend Lines v2 port, lib/trendlines) ──
     if (activeIndicators.autoTrendlines && detectorOhlc && autoTrendlineResults.length) {
       const lastDate = detectorOhlc.dates[detectorOhlc.dates.length - 1];
-      for (const tl of autoTrendlineResults) {
-        if (!(tl.date1 <= lastDate)) continue;
-        const color = tl.kind === "resistance" ? "#ef5350" : "#26a69a";
-        // Main-lines mode: a broken line stops ~5 bars after its break instead of
-        // being projected to today.
-        const lastI = detectorOhlc.dates.length - 1;
-        const endIdx = keyLinesOnly && tl.broken && tl.brokenAtIndex != null ? Math.min(lastI, tl.brokenAtIndex + 5) : lastI;
-        const endDate = detectorOhlc.dates[endIdx];
-        const endVal = endIdx === lastI ? tl.currentProjection : trendlineValueAt(tl, endIdx);
-        if (!(tl.date1 < endDate)) continue;
+      const lastI = detectorOhlc.dates.length - 1;
+      // As-of mode: "today" for the broken-line stub is the anchor bar; a line
+      // live on the anchor day is projected solid to the first later close that
+      // crossed it, then dashed to the chart's end (so the break is visible).
+      const refI = tvAnchorIdx ?? lastI;
+      const anchorTitle = tvAnchorDate ? ` v2 @ ${tvAnchorDate}` : "";
+      const addSeg = (color: string, dashed: boolean, title: string, d1: string, v1: number, d2: string, v2: number) => {
+        if (!(d1 < d2)) return;
         const s = chart.addSeries(LineSeries, {
           color,
           lineWidth: 2,
-          lineStyle: tl.broken ? LineStyle.Dashed : LineStyle.Solid,
-          title: "",
+          lineStyle: dashed ? LineStyle.Dashed : LineStyle.Solid,
+          title,
           crosshairMarkerVisible: false,
           lastValueVisible: false,
           priceLineVisible: false,
           autoscaleInfoProvider: () => null,
         });
-        s.setData([
-          { time: tl.date1 as Time, value: tl.price1 },
-          { time: endDate as Time, value: endVal },
-        ]);
+        s.setData([{ time: d1 as Time, value: v1 }, { time: d2 as Time, value: v2 }]);
         indicatorSeriesRef.current.push(s);
+      };
+      for (const tl of autoTrendlineResults) {
+        if (!(tl.date1 <= lastDate)) continue;
+        const color = tl.kind === "resistance" ? "#ef5350" : "#26a69a";
+        const title = anchorTitle ? `${tl.kind === "support" ? "S" : "R"}${anchorTitle}` : "";
+        if (tl.broken) {
+          // Main-lines mode: a broken line stops ~5 bars after its break instead of
+          // being projected to today (the anchor day in as-of mode).
+          const endIdx = keyLinesOnly && tl.brokenAtIndex != null ? Math.min(refI, tl.brokenAtIndex + 5) : refI;
+          addSeg(color, true, title, tl.date1, tl.price1, detectorOhlc.dates[endIdx], endIdx === lastI ? tl.currentProjection : trendlineValueAt(tl, endIdx));
+          continue;
+        }
+        const pb = tvAnchorIdx != null ? tl.postBreakIdx ?? null : null;
+        if (pb != null && pb < lastI) {
+          const vb = trendlineValueAt(tl, pb);
+          addSeg(color, false, title, tl.date1, tl.price1, detectorOhlc.dates[pb], vb);
+          addSeg(color, true, "", detectorOhlc.dates[pb], vb, lastDate, tl.currentProjection);
+        } else {
+          addSeg(color, false, title, tl.date1, tl.price1, lastDate, tl.currentProjection);
+        }
       }
     }
 
@@ -4965,7 +4997,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
     // Notify parent about current series map for crosshair sync
     onSeriesMapUpdate?.(paneId, seriesMapRef.current);
-  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, chartConfig, activeIndicators, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, dataTransform, zScoreWindow, showQuarterShading, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
+  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, chartConfig, activeIndicators, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, dataTransform, zScoreWindow, showQuarterShading, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
 
   // Toolbar "Labels" toggle: hide/show the right-axis last-value badges +
   // price lines on every series in this pane. Runs AFTER the render effect

@@ -1486,14 +1486,15 @@ export default function ChartArea({
     { id: "measure", label: "Measure" },
     { id: "freehand", label: "Freehand" },
     { id: "eraser", label: "Eraser" },
-    { id: "fractal-anchor", label: "Fractal Anchor" },
+    { id: "fractal-anchor", label: "As-of Anchor" },
   ];
 
-  // Click a candle (with the Fractal Anchor tool active) to set the as-of date for
-  // that pane's fractal lines. Auto-enables the indicator if it isn't on yet, using
-  // the period + timeframe currently selected in the toolbar.
+  // Click a candle (with the As-of Anchor tool active) to set the as-of date for
+  // that pane's Fractal Trendlines (auto-enabled if off, using the period +
+  // timeframe selected in the toolbar) and, when Trendlines v2 is on, its
+  // as-of date too.
   const handleFractalAnchorPick = useCallback((paneId: number, date: string) => {
-    // "All panes" mode: anchor every pane's fractals at the same as-of date.
+    // "All panes" mode: anchor every pane's lines at the same as-of date.
     const ids = drawAllRef.current ? Array.from(paneRefs.current.keys()) : [paneId];
     setIndicatorsMap((prev) => {
       const next = { ...prev };
@@ -1501,6 +1502,7 @@ export default function ChartArea({
         const cur = next[id] || {};
         const fl = cur.fractalLines ?? { n: fractalN, timeframe: fractalTimeframe };
         next[id] = { ...cur, fractalLines: { ...fl, anchorDate: date } };
+        if (cur.autoTrendlines) next[id].autoTrendlineCfg = { ...(cur.autoTrendlineCfg ?? {}), anchorDate: date };
       }
       return next;
     });
