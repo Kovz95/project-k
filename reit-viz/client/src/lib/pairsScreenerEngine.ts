@@ -246,12 +246,14 @@ export const ROWS_RENDER_CAP = 500;
 export interface PairScreenSettings {
   betaLookback: number; olsResidWindow: number; verifyDays: number; model: string;
   absZMin: number; btResidMode: string; btRollingWindow: number;
+  /** As-of replay (YYYY-MM-DD): screen on the bars up to this date. */
+  asOf?: string;
 }
 
 /** One pair's row as handleRun builds it (null = no result). */
 export async function screenPair(A: string, B: string, st: PairScreenSettings): Promise<PairResult | null> {
-  const { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow } = st;
-    const data = await (getPairsData as any)(A, B, "close", "close", MIN_HISTORY, betaLookback, SPREAD_Z_WINDOW, olsResidWindow);
+  const { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, asOf } = st;
+    const data = await (getPairsData as any)(A, B, "close", "close", MIN_HISTORY, betaLookback, SPREAD_Z_WINDOW, olsResidWindow, undefined, asOf || null);
     const entryZ = absZMin > 0 ? absZMin : 1.5;
     const stopZ = 3, exitZ = 0;
 

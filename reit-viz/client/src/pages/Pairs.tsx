@@ -3647,6 +3647,18 @@ export default function Pairs() {
       if (d.tickerB) setTickerB(d.tickerB);
       if (d.metricA) setMetricA(d.metricA);
       if (d.metricB) setMetricB(d.metricB);
+      // As-of hand-off (Pairs Screener "As of"): anchor the ratio chart's Fractal
+      // Trendlines (auto-enabled) and, when on, its Trendlines v2 at that date.
+      if (d.anchorDate && /^\d{4}-\d{2}-\d{2}$/.test(d.anchorDate)) {
+        const date = d.anchorDate;
+        setIndicatorsMap((prev) => {
+          const cur = prev.ratio || {};
+          const fl = cur.fractalLines ?? { n: 10, timeframe: "daily" as const };
+          const next: ActiveIndicators = { ...cur, fractalLines: { ...fl, anchorDate: date } };
+          if (cur.autoTrendlines) next.autoTrendlineCfg = { ...(cur.autoTrendlineCfg ?? {}), anchorDate: date };
+          return { ...prev, ratio: next };
+        });
+      }
     };
     apply(takePairsHandoff());
     const onHandoff = (e: Event) => {

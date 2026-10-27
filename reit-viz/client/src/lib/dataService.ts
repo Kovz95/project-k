@@ -1377,7 +1377,10 @@ export async function getPairsData(
   overrides?: {
     a?: { dates: string[]; values: number[] } | null;
     b?: { dates: string[]; values: number[] } | null;
-  }
+  },
+  /** As-of replay: ignore bars after this date (YYYY-MM-DD), so z-scores,
+   *  cointegration and backtests are what they would have been that day. */
+  endDate?: string | null,
 ): Promise<PairsData> {
   // Default pseudo-metrics resolve per LEG: each ticker uses its own
   // company-default metric (e.g. GB leg → EPRA EPS, US leg → FFO FY2).
@@ -1428,6 +1431,7 @@ export async function getPairsData(
   const spread: TimeValue[] = [];
 
   for (let i = 0; i < dates.length; i++) {
+    if (endDate && dates[i] > endDate) break;
     const a = mapA.get(i);
     const b = mapB.get(i);
     if (a !== undefined && b !== undefined && b !== 0 && a > 0 && b > 0) {

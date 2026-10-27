@@ -30,6 +30,7 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { PAIR_SCREENER_COLUMNS, emptyClassFiltersLocal, MIN_HISTORY, MIN_WEEKLY, BATCH_SIZE, SPREAD_Z_WINDOW, MAX_PAIR_COMBO, adfTest, computeOlsResiduals, computeRatioResiduals, computeOlsResidualsSingle, computeZScore, runBacktest, ROWS_RENDER_CAP, screenPair, pairPassesFilters, type PairResult, type ClassFilters } from "@/lib/pairsScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import DateInput from "@/components/DateInput";
 
 
 export default function PairsScreener() {
@@ -58,6 +59,10 @@ export default function PairsScreener() {
   const [btResidMode, setBtResidMode] = useState<"rolling" | "insample">("rolling");
   const [btRollingWindow, setBtRollingWindow] = useState(252);
 
+  // "As of": screen on the bars up to this date (what the screen would have
+  // shown that day); "View" then opens /pairs with the ratio chart's trendlines
+  // anchored there. Empty = today. Nightly alerts can't take it.
+  const [asOf, setAsOf] = useState("");
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [allResults, setAllResults] = useState<PairResult[]>([]);
@@ -89,12 +94,14 @@ export default function PairsScreener() {
     olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin,
     stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir,
     colFilters: cf.filters,
+    asOf,
     allResults: resultsForSave,
-  }), [model, scope, classFilters, classSearch, manualTickers, olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir, cf.filters, resultsForSave]);
+  }), [model, scope, asOf, classFilters, classSearch, manualTickers, olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir, cf.filters, resultsForSave]);
 
   const restoreWorkspaceState = useCallback((state: any) => {
     if (!state) return;
     if (state.model === "ols" || state.model === "ratio") setModel(state.model);
+    if (typeof state.asOf === "string") setAsOf(state.asOf);
     if (state.scope === "universe" || state.scope === "pairCombo") setScope(state.scope);
     if (state.pcFiltersSer && typeof state.pcFiltersSer === "object") {
       const s = state.pcFiltersSer;
@@ -173,7 +180,7 @@ export default function PairsScreener() {
       const batch = pairs.slice(i, i + BATCH_SIZE);
       const batchResults = await Promise.all(batch.map(async ([A, B]) => {
         try {
-          return await screenPair(A, B, { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow });
+          return await screenPair(A, B, { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, asOf: /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : undefined });
         } catch {
           return null;
         }
@@ -186,7 +193,7 @@ export default function PairsScreener() {
     }
     setAllResults([...results]);
     setRunning(false);
-  }, [tickerList, betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, scope]);
+  }, [tickerList, betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, scope, asOf]);
 
   const handleCancel = useCallback(() => { cancelRef.current = true; }, []);
 
@@ -235,8 +242,8 @@ export default function PairsScreener() {
     // `useWorkspaceTab` is a hook, not a store — the old `(useWorkspaceTab as any)
     // .getCachedState?.()/pushState?.()` calls were undefined no-ops, so "View"
     // landed on /pairs showing the previous pair. Use the shared hand-off.
-    navigateToPairs(tickerA, tickerB, "close");
-  }, []);
+    navigateToPairs(tickerA, tickerB, "close", /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? { anchorDate: asOf } : undefined);
+  }, [asOf]);
 
   const handleExportCsv = useCallback(() => {
     const header = `Ticker A,Ticker B,Model,Coint p (full),ADF (full),Coint p (recent),ADF (recent),Half-Life (d),Half-Life Recent (d),Hedge Ratio,${model === "ols" ? "Current OLS Z" : "Current Ratio Z"},Stable,BT Trades,BT Win%,BT Avg P&L (bps)`;
@@ -321,6 +328,11 @@ export default function PairsScreener() {
 
         <div className="flex-1" />
 
+        <label className="flex items-center gap-1 text-[10px] text-muted-foreground uppercase tracking-wider" title="As of: screen on the bars up to this date (cointegration, z-scores and the backtest as they stood that day); 'View' then opens the pair with its Fractal Trendlines / Trendlines v2 anchored there. Empty = today.">
+          As of
+          <DateInput className="h-7 w-28 text-xs" value={asOf} onChange={(v) => setAsOf(v || "")} data-testid="screener-asof" />
+          {asOf && (<button type="button" className="normal-case text-[10px] text-muted-foreground hover:text-foreground" onClick={() => setAsOf("")} title="Back to today" data-testid="screener-asof-clear">Latest</button>)}
+        </label>
         <label className="flex items-center gap-1 text-[10px] text-muted-foreground uppercase tracking-wider">
           Basket
           <BasketScopeSelect scope={basketScope} className="h-7 w-[150px] text-xs" />
@@ -337,6 +349,7 @@ export default function PairsScreener() {
             defaultName={`Pair Screener · ${model.toUpperCase()} · ${tickerList.length} names`}
             getSpec={() => {
               if (tickerList.length < 2) return { error: "Need at least 2 names in scope." };
+              if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 spec: {
                   tickers: tickerList, maxPairs: scope === "pairCombo" ? MAX_PAIR_COMBO : null,

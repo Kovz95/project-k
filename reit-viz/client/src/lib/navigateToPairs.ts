@@ -42,6 +42,9 @@ export interface PairsHandoff {
   tickerB: string;
   metricA: string;
   metricB: string;
+  /** As-of replay: /pairs anchors the ratio chart's Fractal Trendlines (and
+   *  Trendlines v2 when on) at this date on arrival. */
+  anchorDate?: string;
 }
 
 // A hand-off has to outrank workspace restore: /pairs unmounts on navigation, so it
@@ -63,12 +66,13 @@ export function takePairsHandoff(): PairsHandoff | null {
 }
 
 /** Pushes pair state and navigates to /pairs via hash navigation. */
-export function navigateToPairs(tickerA: string, tickerB: string, metric?: string): void {
+export function navigateToPairs(tickerA: string, tickerB: string, metric?: string, opts?: { anchorDate?: string }): void {
   const payload: PairsHandoff = {
     tickerA,
     tickerB,
     metricA: metric ?? "close",
     metricB: metric ?? "close",
+    ...(opts?.anchorDate ? { anchorDate: opts.anchorDate } : {}),
   };
   _stateCache["pairs"] = payload;
   _pairsWrites++;
