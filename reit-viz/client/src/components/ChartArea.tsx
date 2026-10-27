@@ -1241,6 +1241,21 @@ export default function ChartArea({
           ind = setMaLines(ind, key, lines);
           labels.push(`${key.toUpperCase()} ${d.period}${f === "chart" ? "" : f === "weekly" ? "W" : "M"}`);
           applied++;
+        } else if (d.kind === "fractalLines") {
+          // Fractal Trendline Backtest row → the pane's Fractal Trendlines, optionally as of the row's cross date.
+          const n = Number.isFinite(d.n) && d.n >= 2 && d.n <= 100 ? Math.round(d.n) : 10;
+          const timeframe = d.timeframe === "weekly" || d.timeframe === "monthly" ? d.timeframe : "daily";
+          ind = { ...ind, fractalLines: { n, timeframe, ...(d.anchorDate ? { anchorDate: d.anchorDate } : {}) } };
+          labels.push(`Fractal TL n${n}${timeframe === "daily" ? "" : timeframe === "weekly" ? " W" : " M"}${d.anchorDate ? ` @ ${d.anchorDate}` : ""}`);
+          applied++;
+        } else if (d.kind === "autoTrendlines") {
+          const cfg = { ...(ind.autoTrendlineCfg ?? {}) };
+          if (d.pivotPeriod && d.pivotPeriod !== 20) cfg.pivotPeriod = d.pivotPeriod;
+          if (d.pivotCount && d.pivotCount !== 3) cfg.pivotCount = d.pivotCount;
+          if (d.anchorDate) cfg.anchorDate = d.anchorDate; else delete cfg.anchorDate;
+          ind = { ...ind, autoTrendlines: true, autoTrendlineCfg: Object.keys(cfg).length ? cfg : undefined };
+          labels.push(`Trendlines v2${d.anchorDate ? ` @ ${d.anchorDate}` : ""}`);
+          applied++;
         } else {
           const key = d.kind === "builtin" ? d.key : d.id;
           const params: Record<string, number> = {};

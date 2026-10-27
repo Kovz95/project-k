@@ -177,6 +177,8 @@ interface ComputeSingleArgs {
   n: number;
   timeframe: string;
   futureBars: number;
+  /** As-of replay: seed the lines the indicator drew on this date (pivots confirmed by then). */
+  anchorDate?: string;
 }
 
 interface ComputeMultiArgs extends ComputeSingleArgs {
@@ -250,7 +252,7 @@ async function computeSingle(args: ComputeSingleArgs): Promise<ComputeResult> {
   if (!bars || bars.dates.length < args.n * 2 + 2) {
     return { success: false, message: "not enough price history" };
   }
-  const fr = computeFractalTrendlines(bars.dates.map((time, i) => ({ time, high: bars.highs[i], low: bars.lows[i] })), args.n);
+  const fr = computeFractalTrendlines(bars.dates.map((time, i) => ({ time, high: bars.highs[i], low: bars.lows[i] })), args.n, args.anchorDate);
   const seeds: SeededTrendline[] = [];
   for (const line of [fr.resistance, fr.support]) {
     if (!line) continue;
@@ -540,15 +542,16 @@ export function SeededOverlaysManager({
     const n = typeof p.n === "number" && Number.isFinite(p.n) && p.n >= 2 && p.n <= 50 ? Math.round(p.n) : atlN;
     const tf = p.timeframe === "weekly" || p.timeframe === "monthly" ? p.timeframe : "daily";
     const futureBars = typeof p.futureBars === "number" && p.futureBars > 0 ? p.futureBars : 60;
+    const anchorDate = typeof p.anchorDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.anchorDate) ? p.anchorDate : undefined;
     setAtlN(n);
     setTimeframe(tf);
     setRunning(true);
-    setStatus("Drawing backtest trendlines…");
+    setStatus(anchorDate ? `Drawing backtest trendlines as of ${anchorDate}…` : "Drawing backtest trendlines…");
     (async () => {
       try {
         clearAutoTrendlines(ticker);
-        const r = await computeSingle({ ticker, n, timeframe: tf, futureBars });
-        setStatus(r.message);
+        const r = await computeSingle({ ticker, n, timeframe: tf, futureBars, anchorDate });
+        setStatus(anchorDate && r.success ? `${r.message} as of ${anchorDate}` : r.message);
         notifySeedsRestored();
         forceRefresh();
       } catch (err: any) {

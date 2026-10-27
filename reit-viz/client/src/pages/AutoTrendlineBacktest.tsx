@@ -2,6 +2,7 @@
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import DateInput from "@/components/DateInput";
 import { useAppContext } from "@/lib/appContext";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { usePersistedState } from "@/lib/persistedState";
@@ -344,6 +345,15 @@ export default function AutoTrendlineBacktest() {
   }, []);
 
   // ── Navigate to charts ──
+  // "Overlay as of": the Charts hand-off replays the row's Fractal Trendlines as
+  // of its last cross bar (default), a chosen date, or live ("latest").
+  const [asOfMode, setAsOfMode] = useState<"lastCross" | "date" | "latest">("lastCross");
+  const [asOfDate, setAsOfDate] = useState("");
+  const anchorFor = useCallback((row: BacktestRow): string | undefined => {
+    if (asOfMode === "lastCross") return /^\d{4}-\d{2}-\d{2}$/.test(row.lastSignalDate || "") ? row.lastSignalDate : undefined;
+    if (asOfMode === "date") return /^\d{4}-\d{2}-\d{2}$/.test(asOfDate) ? asOfDate : undefined;
+    return undefined;
+  }, [asOfMode, asOfDate]);
   const handleRowToCharts = useCallback(
     async (row: BacktestRow) => {
       if (row.pairA && row.pairB) {
@@ -354,6 +364,8 @@ export default function AutoTrendlineBacktest() {
         scopeMode === "single" && inputSelection.kind === "workbook" && inputSelection.metric
           ? inputSelection.metric
           : "close";
+      const anchorDate = anchorFor(row);
+      const tf = lastRunTimeframe === "weekly" || lastRunTimeframe === "monthly" ? lastRunTimeframe : "daily";
       try {
         const result = await sendAutoTrendlineToCharts({
           ticker: row.ticker,
@@ -361,6 +373,7 @@ export default function AutoTrendlineBacktest() {
           timeframe: lastRunTimeframe,
           futureBars: 60,
           metric,
+          anchorDate,
         });
         if (!result.success) {
           console.warn(`[AutoTrendlineBacktest] ${row.ticker}: ${result.message}`);
@@ -368,15 +381,17 @@ export default function AutoTrendlineBacktest() {
       } catch (err) {
         console.error("[AutoTrendlineBacktest] sendRowToCharts failed", err);
       }
+      // The pane's own Fractal Trendlines indicator too (titled "@ date" when anchored),
+      // so the as-of view survives seed clearing and follows the panel's Latest/As-of controls.
       sendConfigToCharts({
         ticker: row.ticker,
         series: metric === "close" ? undefined : { kind: "metric", metric },
-        label: `Fractal trendlines n=${row.n}`,
+        label: `Fractal trendlines n=${row.n}${anchorDate ? ` @ ${anchorDate}` : ""}`,
         source: "research:autotl",
-        indicators: [],
+        indicators: [{ kind: "fractalLines", n: row.n, timeframe: tf, ...(anchorDate ? { anchorDate } : {}) }],
       });
     },
-    [lastRunTimeframe, scopeMode, inputSelection]
+    [lastRunTimeframe, scopeMode, inputSelection, anchorFor]
   );
 
   // ── Filtered & sorted rows ──
@@ -678,6 +693,36 @@ export default function AutoTrendlineBacktest() {
                 title="Fractal period (DojiEmoji default 10)."
               />
             )}
+          </div>
+
+          {/* Overlay as of: what the row's "→ Charts" replays (Charts/Pairs/walls as-of parity) */}
+          <div className="flex flex-col gap-0.5">
+            <label
+              className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"
+              title="When a row is sent to Charts, its Fractal Trendlines are replayed as of: the row's last cross bar (the lines that produced the cross, projected forward), a chosen date, or live (latest bar)."
+            >
+              Overlay as of
+            </label>
+            <div className="flex items-center gap-1">
+              <select
+                value={asOfMode}
+                onChange={(e) => setAsOfMode(e.target.value as "lastCross" | "date" | "latest")}
+                className="px-1 py-0.5 text-[10px] bg-background border border-border rounded"
+                data-testid="atl-asof-mode"
+              >
+                <option value="lastCross">Last cross</option>
+                <option value="date">Date…</option>
+                <option value="latest">Latest</option>
+              </select>
+              {asOfMode === "date" && (
+                <DateInput
+                  className="h-6 text-[10px] px-1.5 w-28"
+                  value={asOfDate}
+                  onChange={(v) => setAsOfDate(v || "")}
+                  data-testid="atl-asof-date"
+                />
+              )}
+            </div>
           </div>
 
           {/* Min Signals */}
@@ -1031,7 +1076,7 @@ export default function AutoTrendlineBacktest() {
                 ))}
                 <th
                   className="text-center px-2 py-1.5"
-                  title="Send auto-trendline overlay to Charts and open it."
+                  title="Open the name in Charts with its Fractal Trendlines (seeds + the pane indicator), replayed per 'Overlay as of'."
                 >
                   →
                 </th>
@@ -1113,7 +1158,7 @@ export default function AutoTrendlineBacktest() {
                       title={
                         row.pairA && row.pairB
                           ? `Open ${row.pairA}/${row.pairB} ratio in Charts (overlay skipped — ratio is unitless)`
-                          : `Send auto-trendline overlay (n=${row.n}, ${lastRunTimeframe}) to Charts and open ${row.ticker}`
+                          : `Open ${row.ticker} in Charts with its Fractal Trendlines (n=${row.n}, ${lastRunTimeframe})${anchorFor(row) ? ` as of ${anchorFor(row)}` : ""} — seeds + the pane indicator`
                       }
                       onClick={() => handleRowToCharts(row)}
                       data-testid={`atl-row-overlay-${idx}`}

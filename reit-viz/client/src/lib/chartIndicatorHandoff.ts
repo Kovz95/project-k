@@ -29,7 +29,11 @@ export type HandoffFreq = "chart" | "weekly" | "monthly";
 export type HandoffIndicator =
   | { kind: "ma"; maType: string; period: number; freq?: HandoffFreq }
   | { kind: "builtin"; key: "rsi" | "macd" | "atr" | "roc" | "stochastic" | "obv" | "bollinger"; params: Record<string, number>; freq?: HandoffFreq }
-  | { kind: "registry"; id: string; params: Record<string, number>; freq?: HandoffFreq };
+  | { kind: "registry"; id: string; params: Record<string, number>; freq?: HandoffFreq }
+  /** Charts "Fractal Trendlines" overlay (period n, pivot timeframe, optional as-of anchor). */
+  | { kind: "fractalLines"; n: number; timeframe?: "daily" | "weekly" | "monthly"; anchorDate?: string; freq?: HandoffFreq }
+  /** Charts "Trendlines v2" overlay (optional pivot knobs + as-of anchor). */
+  | { kind: "autoTrendlines"; pivotPeriod?: number; pivotCount?: number; anchorDate?: string; freq?: HandoffFreq };
 
 /** The series the research ran on — Charts plots exactly this, alone. */
 export type HandoffSeries =
