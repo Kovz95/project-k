@@ -268,3 +268,15 @@ Trendlines on close-only hosts (wall tiles, value-metric panes) from the pane's 
 close), as the band renderer does. A tile whose history starts after the anchor date draws nothing (nothing
 existed as of then). Prod probes: scratchpad `pairs-asof-prod.mjs` (11/11), `wall-asof-prod.mjs` (13/13;
 uses `window.__wallCharts`, seeded "coverage" wall with prefs blocked).
+
+## 12. Fractal Trendline Backtest "Overlay as of" (2026-10-27, 6af045d)
+
+Toolbar "Overlay as of" (`atl-asof-mode`: Last cross / Date… (`atl-asof-date`) / Latest). A row's "→ Charts"
+carries the anchor two ways: (1) the seeds hand-off (`sendAutoTrendlineToCharts` payload `anchorDate` →
+SeededOverlaysManager `computeSingle` → `computeFractalTrendlines(bars, n, anchorDate)`), so the seeded pair is
+the one the indicator drew on that day (ChartPane then moves them to the persistent store — "Applied N trendline
+seed(s) … persistent retained"); (2) the research hand-off (`chartIndicatorHandoff` new `HandoffIndicator`
+kinds `fractalLines` {n, timeframe, anchorDate} and `autoTrendlines` {pivotPeriod, pivotCount, anchorDate},
+applied in ChartArea's consumer with the usual toast), so the pane's own Fractal Trendlines indicator is on
+and anchored ("Fractal R (n10) @ date"). Prod probe: scratchpad `atl-asof-prod.mjs` (FR row, last cross
+2026-09-01 → toast "Fractal TL n10 @ 2026-09-01", 2 titled series, panel As-of = date, 2 persisted seeds).
