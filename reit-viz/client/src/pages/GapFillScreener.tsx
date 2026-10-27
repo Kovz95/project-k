@@ -12,7 +12,8 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
-import { DATE_PRESETS, getDateRangeFromPreset, sliceDateRange } from "@/lib/datePresets";
+import { DATE_PRESETS, getDateRangeFromPreset, sliceDateRange, dateRangeAsOf } from "@/lib/datePresets";
+import DateInput from "@/components/DateInput";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -104,6 +105,8 @@ export default function GapFillScreener() {
 
   // ── Run state
   const [running, setRunning] = useState(false);
+  // "As of": scan the preset's span ending on this date (what the screen showed that day). Empty = today.
+  const [asOf, setAsOf] = useState("");
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [results, setResults] = useState<GapRow[]>([]);
   const [skipped, setSkipped] = useState<SkippedEntry[]>([]);
@@ -118,6 +121,7 @@ export default function GapFillScreener() {
       search,
       manualTickers: [...manualTickers],
       datePreset,
+      asOf,
       minGapPct,
       dirFilter,
       includeFilled,
@@ -125,7 +129,7 @@ export default function GapFillScreener() {
       rows: results,
       skipped,
     }),
-    [classFilters, search, manualTickers, datePreset, minGapPct, dirFilter, includeFilled, cf.filters, results, skipped],
+    [classFilters, search, manualTickers, datePreset, asOf, minGapPct, dirFilter, includeFilled, cf.filters, results, skipped],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -133,6 +137,7 @@ export default function GapFillScreener() {
     if (typeof state.search === "string") setSearch(state.search);
     if (Array.isArray(state.manualTickers)) setManualTickers(new Set(state.manualTickers.filter((t: any) => typeof t === "string")));
     if (typeof state.datePreset === "string" && DATE_PRESETS.some((p) => p.key === state.datePreset)) setDatePreset(state.datePreset);
+    if (typeof state.asOf === "string") setAsOf(state.asOf);
     if (typeof state.minGapPct === "number" && Number.isFinite(state.minGapPct)) setMinGapPct(state.minGapPct);
     if (state.dirFilter === "both" || state.dirFilter === "up" || state.dirFilter === "down") setDirFilter(state.dirFilter);
     if (typeof state.includeFilled === "boolean") setIncludeFilled(state.includeFilled);
@@ -151,7 +156,7 @@ export default function GapFillScreener() {
     setResults([]);
     setSkipped([]);
     setProgress({ current: 0, total: scanPool.length });
-    const dateRange = getDateRangeFromPreset(datePreset);
+    const dateRange = dateRangeAsOf(getDateRangeFromPreset(datePreset), asOf);
     const rows: GapRow[] = [];
     const resultSkipped: SkippedEntry[] = [];
 
@@ -174,7 +179,7 @@ export default function GapFillScreener() {
     setResults(rows);
     setSkipped(resultSkipped);
     setRunning(false);
-  }, [scanPool, datePreset, minGapPct, dirFilter, includeFilled]);
+  }, [scanPool, datePreset, asOf, minGapPct, dirFilter, includeFilled]);
 
   // ── Sortable results
   const sort = useTableSort<GapRow>("", "desc", "desc", "gapfill");
@@ -344,6 +349,13 @@ export default function GapFillScreener() {
             </select>
           </div>
           <div className="flex flex-col">
+            <label className="text-[9px] uppercase text-muted-foreground tracking-wider" title="Scan as of this date: the preset's span ending there, so the screen shows what it showed that day. Empty = today.">As of</label>
+            <div className="flex items-center gap-1 mt-0.5">
+              <DateInput className="h-7 text-[11px] px-1.5 w-28" value={asOf} onChange={(v) => setAsOf(v || "")} data-testid="gapfill-asof" />
+              {asOf && (<button type="button" className="text-[10px] text-muted-foreground hover:text-foreground" onClick={() => setAsOf("")} title="Back to today" data-testid="gapfill-asof-clear">Latest</button>)}
+            </div>
+          </div>
+          <div className="flex flex-col">
             <label className="text-[9px] uppercase text-muted-foreground tracking-wider" title="Minimum gap size (low-to-prior-high distance) as % of the prior extreme">Min gap %</label>
             <input type="number" min={0} step={0.1} value={minGapPct}
               onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v) && v >= 0) setMinGapPct(v); }}
@@ -382,6 +394,7 @@ export default function GapFillScreener() {
             defaultName={`Gap Fill · ${dirFilter === "both" ? "gaps" : `${dirFilter} gaps`} ≥ ${minGapPct}%`}
             getSpec={() => {
               if (scanPool.length === 0) return { error: "Nothing in scope to scan." };
+              if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 spec: { items: scanPool.map((t: any) => ({ ticker: t.ticker, name: t.name })), datePreset, minGapPct, dirFilter },
                 summary: `Every night: scan ${scanPool.length} names and report each new open ${dirFilter === "both" ? "" : `${dirFilter} `}gap of ≥ ${minGapPct}%.`,

@@ -144,6 +144,17 @@ export async function loadOhlcData(ticker: string): Promise<{ times: string[]; c
   return { times, closes, highs, lows, opens, volumes, hasVolume };
 }
 
+/** OHLC cut after `asOf` (YYYY-MM-DD) — the "As of" replay; untouched when empty. */
+export function cutOhlcAsOf<T extends { times: string[] }>(o: T, asOf?: string | null): T {
+  if (!asOf || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return o;
+  let n = o.times.length;
+  while (n > 0 && o.times[n - 1] > asOf) n--;
+  if (n === o.times.length) return o;
+  const out: any = { ...o };
+  for (const k of Object.keys(o)) if (Array.isArray((o as any)[k])) out[k] = (o as any)[k].slice(0, n);
+  return out as T;
+}
+
 export async function analyzeOneTicker(params: {
   ticker: string;
   benchDates: string[];
@@ -153,10 +164,12 @@ export async function analyzeOneTicker(params: {
   algoParams: { n: number; dtwWindow: number; kernelH: number; regimeK: number };
   exclusion: number;
   preFetched?: ReturnType<typeof loadOhlcData> extends Promise<infer T> ? T : never;
+  /** As-of replay (YYYY-MM-DD): analyze the bars up to this date. */
+  asOf?: string;
 }): Promise<TickerResult> {
   const result: TickerResult = { ticker: params.ticker, status: "pending" };
   try {
-    const ohlc = params.preFetched ?? await loadOhlcData(params.ticker);
+    const ohlc = cutOhlcAsOf(params.preFetched ?? await loadOhlcData(params.ticker), params.asOf);
     const { times, closes, highs, lows, opens, volumes, hasVolume } = ohlc;
 
     if (closes.length < 252) { result.status = "skipped"; result.errorMsg = `only ${closes.length} bars`; return result; }
@@ -241,10 +254,12 @@ export async function analyzeConsensus(params: {
   algoParams: { n: number; dtwWindow: number; kernelH: number; regimeK: number };
   exclusion: number;
   presets: Record<string, string[]>;
+  /** As-of replay (YYYY-MM-DD): analyze the bars up to this date. */
+  asOf?: string;
 }): Promise<TickerResult> {
   const result: TickerResult = { ticker: params.ticker, status: "pending" };
   try {
-    const ohlc = await loadOhlcData(params.ticker);
+    const ohlc = cutOhlcAsOf(await loadOhlcData(params.ticker), params.asOf);
     if (ohlc.closes.length < 252) { result.status = "skipped"; result.errorMsg = `only ${ohlc.closes.length} bars`; return result; }
 
     const presetKeys = Object.keys(params.presets);

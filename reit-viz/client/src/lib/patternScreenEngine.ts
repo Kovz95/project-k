@@ -239,6 +239,15 @@ export async function loadPatternItem(src: PatternItemSource): Promise<LoadedIte
   return { ohlcLike: null, series, bars };
 }
 
+/** The loaded item cut after `asOf` (YYYY-MM-DD) — the "As of" replay; the
+ *  item is returned untouched when the date is empty or past the last bar. */
+export function cutLoadedItemAsOf(loaded: LoadedItem, asOf?: string | null): LoadedItem {
+  if (!asOf || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return loaded;
+  const series = loaded.series.filter((p) => p.time <= asOf);
+  if (series.length === loaded.series.length) return loaded;
+  return { ohlcLike: null, series, bars: (loaded.bars as any[]).filter((b) => b.time <= asOf) as LoadedItem["bars"] };
+}
+
 /** Patterns + channels on one loaded item (hits sorted by confidence, best
  *  first). "skipped" = fewer bars than the detectors need. */
 export function scanPatternItem(

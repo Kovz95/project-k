@@ -138,13 +138,29 @@ export async function fetchDailyAnySymbol(ticker: string): Promise<DailySeriesIn
   return p;
 }
 
-export async function buildMtfBundle(ticker: string): Promise<MtfBundle> {
+/** Daily + hourly inputs cut after `asOf` (YYYY-MM-DD) — the "As of" replay. */
+function cutMtfInputsAsOf(daily: DailySeriesInput, hourly: IntradayBar[], asOf?: string | null): { daily: DailySeriesInput; hourly: IntradayBar[] } {
+  if (!asOf || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return { daily, hourly };
+  let n = daily.dates.length;
+  while (n > 0 && daily.dates[n - 1] > asOf) n--;
+  const cut = <T,>(a: T[] | undefined): T[] | undefined => (a ? a.slice(0, n) : a);
+  const d: DailySeriesInput = { ...daily, dates: daily.dates.slice(0, n), opens: cut(daily.opens)!, highs: cut(daily.highs)!, lows: cut(daily.lows)!, closes: daily.closes.slice(0, n), adjCloses: cut(daily.adjCloses)!, volumes: cut(daily.volumes) };
+  const dayOf = (t: unknown): string => {
+    const num = typeof t === "number" ? t : /^\d{9,}$/.test(String(t)) ? Number(t) : NaN;
+    return Number.isFinite(num) ? new Date(num * 1000).toISOString().slice(0, 10) : String(t).slice(0, 10);
+  };
+  return { daily: d, hourly: hourly.filter((b) => dayOf((b as any).time) <= asOf) };
+}
+
+export async function buildMtfBundle(ticker: string, asOf?: string): Promise<MtfBundle> {
   const [daily0, hourlyBars] = await Promise.all([
     fetchDailyAnySymbol(ticker),
     fetchIntradayBars(ticker, "60m", MAX_HOURLY_DAYS).catch(() => [] as IntradayBar[]),
   ]);
   if (!daily0 || !daily0.dates.length) throw new Error(`No daily data for ${ticker} (workbook or Yahoo)`);
-  return assembleBundle(ticker.toUpperCase(), daily0, hourlyBars);
+  const cut = cutMtfInputsAsOf(daily0, hourlyBars, asOf);
+  if (!cut.daily.dates.length) throw new Error(`No daily data for ${ticker} on or before ${asOf}`);
+  return assembleBundle(ticker.toUpperCase(), cut.daily, cut.hourly);
 }
 
 /**
@@ -154,7 +170,7 @@ export async function buildMtfBundle(ticker: string): Promise<MtfBundle> {
  * envelope of open/close/high-ratio/low-ratio — only the stochastic-style
  * conditions read them, where a small level offset is immaterial.
  */
-export async function buildPairMtfBundle(a: string, b: string): Promise<MtfBundle> {
+export async function buildPairMtfBundle(a: string, b: string, asOf?: string): Promise<MtfBundle> {
   const [dA, dB, hA, hB] = await Promise.all([
     fetchDailyAnySymbol(a),
     fetchDailyAnySymbol(b),
@@ -189,16 +205,18 @@ export async function buildPairMtfBundle(a: string, b: string): Promise<MtfBundl
   if (daily.dates.length < 60) throw new Error(`Insufficient overlapping daily history for ${label}`);
 
   const barB = new Map(hB.map((bar) => [bar.time, bar]));
-  const hourly: IntradayBar[] = [];
+  const hourly0: IntradayBar[] = [];
   for (const bar of hA) {
     const o = barB.get(bar.time);
     if (!o) continue;
     const r = ratioOhlc(bar.open, bar.high, bar.low, bar.close, o.open, o.high, o.low, o.close);
     if (!r) continue;
-    hourly.push({ time: bar.time, open: r.o, high: r.h, low: r.l, close: r.c, volume: 0 });
+    hourly0.push({ time: bar.time, open: r.o, high: r.h, low: r.l, close: r.c, volume: 0 });
   }
 
-  return assembleBundle(label, daily, hourly);
+  const cut = cutMtfInputsAsOf(daily, hourly0, asOf);
+  if (cut.daily.dates.length < 60) throw new Error(`Insufficient overlapping daily history for ${label} on or before ${asOf}`);
+  return assembleBundle(label, cut.daily, cut.hourly);
 }
 
 /** True when no Mon–Fri calendar day of the bar's month remains after it —

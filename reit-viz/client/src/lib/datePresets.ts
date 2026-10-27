@@ -36,6 +36,15 @@ export function getDateRangeFromPreset(preset: string): DateRange {
   return { start, end };
 }
 
+/** The same span as `range`, ending on `asOf` (YYYY-MM-DD) instead of today —
+ *  the "As of" replay the screeners share. An empty / malformed date returns `range`. */
+export function dateRangeAsOf(range: DateRange, asOf?: string | null): DateRange {
+  if (!asOf || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return range;
+  const end = new Date(asOf + "T23:59:59Z");
+  const span = Math.max(1, range.end.getTime() - range.start.getTime());
+  return { start: new Date(end.getTime() - span), end };
+}
+
 export interface SlicedResult {
   dates: string[];
   closes: number[];

@@ -40,6 +40,8 @@ import {
 } from "@/lib/patternScreenEngine";
 import { PagePresets } from "@/components/PagePresets";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import DateInput from "@/components/DateInput";
+import { cutLoadedItemAsOf } from "@/lib/patternScreenEngine";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useRunResultsState } from "@/lib/runResultsState";
@@ -186,6 +188,8 @@ export default function PatternScreener() {
   const { results: rows, setResults: setRows, persistResults } =
     useRunResultsState<ScreenerRow>("pattern-screener:rows", (r) => r);
   const [isRunning, setIsRunning] = useState(false);
+  // "As of": detect on the bars up to this date (what the screen showed that day). Empty = today.
+  const [asOf, setAsOf] = useState("");
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const cancelRef = useRef(false);
@@ -293,7 +297,7 @@ export default function PatternScreener() {
         });
 
         try {
-          const loaded = await loadPatternItem(item.source);
+          const loaded = cutLoadedItemAsOf(await loadPatternItem(item.source), asOf);
           const res = scanPatternItem(item.key, item.label, loaded, config, patternOpts, channelOpts);
           if (res.status === "skipped") {
             setRows((prev) => {
@@ -328,7 +332,7 @@ export default function PatternScreener() {
     );
     await Promise.all(workers);
     setIsRunning(false);
-  }, [workItems, config]);
+  }, [workItems, config, asOf]);
 
   const handleStop = useCallback(() => {
     cancelRef.current = true;
@@ -375,8 +379,9 @@ export default function PatternScreener() {
     geoExchanges: [...geo.state.exchanges],
     basketScopeId: basketScope.basketId,
     sortColumn, sortDir,
+    asOf,
     colFilters: cf.filters,
-  }), [scope, displayMode, config, singleTicker, pairTickerA, pairTickerB, selectedBasketId, pairComboHook.serialize, clfFilters, clfSearch, clfManualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId, sortColumn, sortDir, cf.filters]);
+  }), [scope, displayMode, config, asOf, singleTicker, pairTickerA, pairTickerB, selectedBasketId, pairComboHook.serialize, clfFilters, clfSearch, clfManualTickers, geo.state.nations, geo.state.exchanges, basketScope.basketId, sortColumn, sortDir, cf.filters]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     if (["single", "universe", "pair", "pairCombo", "basket"].includes(s.scope)) setScope(s.scope);
@@ -395,6 +400,7 @@ export default function PatternScreener() {
     if (typeof s.basketScopeId === "string") basketScope.setBasketId(s.basketScopeId);
     if (typeof s.sortColumn === "string") setSortColumn(s.sortColumn);
     if (s.sortDir === "asc" || s.sortDir === "desc") setSortDir(s.sortDir);
+    if (typeof s.asOf === "string") setAsOf(s.asOf);
     if (s.colFilters !== undefined) cf.setAll(s.colFilters);
   }, [pairComboHook.hydrate, geo.setNations, geo.setExchanges, basketScope.setBasketId, cf.setAll]);
   useWorkspaceTab("pattern-screener", serializeWorkspace, restoreWorkspace);
@@ -520,8 +526,8 @@ export default function PatternScreener() {
             route="/pattern-screener"
             presetKey="reit-viz:pattern-screener:presets"
             defaultName={`Patterns · ${scope === "basket" ? "basket" : scope === "universe" ? `${workItems.length} names` : workItems[0]?.label ?? scope}`}
-            getSpec={() => workItems.length === 0
-              ? { error: "No items in the selected scope." }
+            getSpec={() => workItems.length === 0 || asOf
+              ? { error: workItems.length === 0 ? "No items in the selected scope." : "Clear the as-of date first — a nightly alert runs on each night's data." }
               : {
                   spec: { items: workItems.map((w: any) => ({ key: w.key, label: w.label, source: w.source })), config, displayMode },
                   summary: `Every night: run the pattern + channel detectors on these ${workItems.length} item${workItems.length === 1 ? "" : "s"} and report new hits (confidence ≥ ${Math.round(config.minConfidence * 100)}%, ${config.directionFilter === "any" ? "any direction" : config.directionFilter}).`,
@@ -826,6 +832,13 @@ export default function PatternScreener() {
                     <option value="weekly">Weekly</option>
                     <option value="monthly">Monthly</option>
                   </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2 items-center">
+                  <Label className="text-[10px]" title="Detect on the bars up to this date, so the screen shows what it showed that day. Empty = today.">As of</Label>
+                  <div className="flex items-center gap-1">
+                    <DateInput className="h-7 text-xs px-1.5 flex-1" value={asOf} onChange={(v) => setAsOf(v || "")} data-testid="pattern-asof" />
+                    {asOf && (<button type="button" className="text-[10px] text-muted-foreground hover:text-foreground" onClick={() => setAsOf("")} title="Back to today" data-testid="pattern-asof-clear">Latest</button>)}
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2 items-center">
                   <Label className="text-[10px]">Max age (bars)</Label>

@@ -8,7 +8,8 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
-import { DATE_PRESETS, getDateRangeFromPreset, sliceDateRange } from "@/lib/datePresets";
+import { DATE_PRESETS, getDateRangeFromPreset, sliceDateRange, dateRangeAsOf } from "@/lib/datePresets";
+import DateInput from "@/components/DateInput";
 import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
@@ -121,6 +122,8 @@ export default function FibScreener() {
 
   // ── Run state
   const [running, setRunning] = useState(false);
+  // "As of": scan the preset's span ending on this date (what the screen showed that day). Empty = today.
+  const [asOf, setAsOf] = useState("");
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [results, setResults] = useState<FibRow[]>([]);
   const [skipped, setSkipped] = useState<SkippedEntry[]>([]);
@@ -149,14 +152,14 @@ export default function FibScreener() {
       classFiltersSer: serializeClassFilters(classFilters),
       search,
       manualTickers: [...manualTickers],
-      mode, freq, datePreset, lookbackBars,
+      mode, freq, datePreset, asOf, lookbackBars,
       tolPct, bounceThreshPct, bounceLookahead, holdBars, recentBounceBars,
       maxAbsDistPct, minTouchesFilter, onlyRecentBounces, levelKind,
       colFilters: cf.filters,
       rows: results,
       skipped,
     }),
-    [classFilters, search, manualTickers, mode, freq, datePreset, lookbackBars, tolPct,
+    [classFilters, search, manualTickers, mode, freq, datePreset, asOf, lookbackBars, tolPct,
      bounceThreshPct, bounceLookahead, holdBars, recentBounceBars, maxAbsDistPct,
      minTouchesFilter, onlyRecentBounces, levelKind, cf.filters, results, skipped],
   );
@@ -168,6 +171,7 @@ export default function FibScreener() {
     if (state.mode === "tickers" || state.mode === "pairs") setMode(state.mode);
     if (state.freq === "daily" || state.freq === "weekly" || state.freq === "monthly") setFreq(state.freq);
     if (typeof state.datePreset === "string" && DATE_PRESETS.some((p) => p.key === state.datePreset)) setDatePreset(state.datePreset);
+    if (typeof state.asOf === "string") setAsOf(state.asOf);
     const num = (v: any) => typeof v === "number" && Number.isFinite(v);
     if (num(state.lookbackBars) && state.lookbackBars >= 10) setLookbackBars(state.lookbackBars);
     if (num(state.tolPct) && state.tolPct > 0) setTolPct(state.tolPct);
@@ -194,7 +198,7 @@ export default function FibScreener() {
     setResults([]);
     setSkipped([]);
     setProgress({ current: 0, total: targets.length });
-    const dateRange = getDateRangeFromPreset(datePreset);
+    const dateRange = dateRangeAsOf(getDateRangeFromPreset(datePreset), asOf);
     const fibCfg: Partial<FibConfig> = {
       lookbackBars,
       tolerancePct: tolPct / 100,
@@ -231,7 +235,7 @@ export default function FibScreener() {
     setResults(rows);
     setSkipped(resultSkipped);
     setRunning(false);
-  }, [targets, mode, freq, datePreset, lookbackBars, tolPct, bounceThreshPct, bounceLookahead, holdBars, recentBounceBars]);
+  }, [targets, mode, freq, datePreset, asOf, lookbackBars, tolPct, bounceThreshPct, bounceLookahead, holdBars, recentBounceBars]);
 
   // ── Display rows: nearest level per kind filter, then row filters
   const displayRows = useMemo<FibDisplayRow[]>(() => {
@@ -502,6 +506,13 @@ export default function FibScreener() {
             </select>
           </div>
           <div className="flex flex-col">
+            <label className={lblCls} title="Screen as of this date: the preset's span ending there, so the ladder is what it was that day. Empty = today.">As of</label>
+            <div className="flex items-center gap-1 mt-0.5">
+              <DateInput className="h-7 text-[11px] px-1.5 w-28" value={asOf} onChange={(v) => setAsOf(v || "")} data-testid="fib-asof" />
+              {asOf && (<button type="button" className="text-[10px] text-muted-foreground hover:text-foreground" onClick={() => setAsOf("")} title="Back to today" data-testid="fib-asof-clear">Latest</button>)}
+            </div>
+          </div>
+          <div className="flex flex-col">
             <label className={lblCls} title="Swing search window, in bars of the selected frequency">Lookback bars</label>
             <input type="number" min={10} step={1} value={lookbackBars}
               onChange={(e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v >= 10) setLookbackBars(v); }}
@@ -559,6 +570,7 @@ export default function FibScreener() {
             defaultName={`Fib · ${mode === "pairs" ? "pairs" : "names"} · ${freq} · within ${maxAbsDistPct}%`}
             getSpec={() => {
               if (targets.length === 0) return { error: "Nothing in scope to screen." };
+              if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 spec: {
                   targets, datePreset, freq,

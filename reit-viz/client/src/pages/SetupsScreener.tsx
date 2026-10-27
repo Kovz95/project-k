@@ -38,6 +38,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 import { normalizeZ, computeWeightedStats, alignBenchCloses, loadOhlcData, analyzeOneTicker, analyzeConsensus, getHorizonStats, compositeScore, SETUPS_NON_NUMERIC_KEYS, SETUPS_STATUSES, reviveSetupsRow, STATUS_LABEL, fin, setupsColumns, allSetupsColumns, type AlgoKey, type Horizon, type SortDir, type UniverseMode, type TickerRow, type HorizonStats, type TickerResult } from "@/lib/setupsScreenEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import DateInput from "@/components/DateInput";
 
 
 // ─── TopSetupsList mini-component ─────────────────────────────────────────────
@@ -126,6 +127,8 @@ export default function SetupsScreener() {
 
   // Run state
   const [isRunning, setIsRunning] = useState(false);
+  // "As of": analyze the bars up to this date (what the screen showed that day). Empty = today.
+  const [asOf, setAsOf] = useState("");
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [results, setResults] = useState<TickerResult[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -261,8 +264,8 @@ export default function SetupsScreener() {
       setResults(prev => prev.map(r => inBatch.has(r.ticker) ? { ...r, status: "running" } : r));
       const batchResults = await Promise.all(batch.map(ticker =>
         consensusMode
-          ? analyzeConsensus({ ticker, benchDates, benchClosesArr: benchCloses, algo, algoParams, exclusion, presets: presetsMap })
-          : analyzeOneTicker({ ticker, benchDates, benchClosesArr: benchCloses, enabled: enabledFeatures, algo, algoParams, exclusion })
+          ? analyzeConsensus({ ticker, benchDates, benchClosesArr: benchCloses, algo, algoParams, exclusion, presets: presetsMap, asOf: asOf || undefined })
+          : analyzeOneTicker({ ticker, benchDates, benchClosesArr: benchCloses, enabled: enabledFeatures, algo, algoParams, exclusion, asOf: asOf || undefined })
       ));
       done += batchResults.length;
       setProgress({ done, total: universeTickers.length });
@@ -292,16 +295,18 @@ export default function SetupsScreener() {
     selectedHorizon, consensusMode,
     consensusPresets: [...consensusPresets],
     sortCol, sortDir,
+    asOf,
     classFilters: serializeClassFilters(classFilters),
     classSearch,
     manualTickers: [...manualTickers],
     geoNations: [...geo.state.nations],
     geoExchanges: [...geo.state.exchanges],
     colFilters: cf.filters,
-  }), [universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, algo, dtwWindow, kernelH, regimeK, nNeighbors, exclusion, enabledFeatures, selectedHorizon, consensusMode, consensusPresets, sortCol, sortDir, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
+  }), [asOf, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, algo, dtwWindow, kernelH, regimeK, nNeighbors, exclusion, enabledFeatures, selectedHorizon, consensusMode, consensusPresets, sortCol, sortDir, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     const num = (v: any) => typeof v === "number" && Number.isFinite(v);
+    if (typeof s.asOf === "string") setAsOf(s.asOf);
     if (s.universeMode === "all" || s.universeMode === "classification" || s.universeMode === "basket" || s.universeMode === "global") setUniverseMode(s.universeMode);
     if (typeof s.classifyDim === "string") setClassifyDim(visibleClassKey(s.classifyDim));
     if (typeof s.classifyVal === "string") setClassifyVal(s.classifyVal);
@@ -560,6 +565,11 @@ export default function SetupsScreener() {
           {Object.keys(featurePresets as object).map(k => <option key={k} value={k}>{k}</option>)}
         </select>
 
+        <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider flex items-center gap-1" title="Analyze the bars up to this date, so the screen shows what it showed that day. Empty = today.">
+          As of
+          <DateInput className="h-6 w-28 text-[10px] px-1" value={asOf} onChange={(v) => setAsOf(v || "")} data-testid="setups-asof" />
+          {asOf && (<button type="button" className="normal-case text-[10px] hover:text-foreground" onClick={() => setAsOf("")} title="Back to today" data-testid="setups-asof-clear">Latest</button>)}
+        </label>
         <div className="flex-1" />
         {isRunning ? (
           <button onClick={handleCancel} className="text-[11px] font-mono px-3 py-1 rounded bg-red-500/15 text-red-300 border border-red-500/60 hover:bg-red-500/25 flex items-center gap-1">
@@ -577,6 +587,7 @@ export default function SetupsScreener() {
           presetKey="reit-viz:setups-screener:presets"
           defaultName={`Setups · ${consensusMode ? "consensus" : algo} · ${selectedHorizon}${cf.active.length ? " · filtered" : " · top 10"}`}
           getSpec={() => {
+            if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
             if (universeTickers.length === 0) return { error: "Universe is empty" };
             const presets: Record<string, string[]> = {};
             if (consensusMode) {

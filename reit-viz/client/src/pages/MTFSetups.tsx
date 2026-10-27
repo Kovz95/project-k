@@ -52,6 +52,7 @@ import {
 import { Play, Loader2, Layers, LineChart, ChevronDown, ChevronRight, Flame } from "lucide-react";
 import { PagePresets } from "@/components/PagePresets";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import DateInput from "@/components/DateInput";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
@@ -283,6 +284,9 @@ export default function MTFSetups() {
   // ── Scan ───────────────────────────────────────────────────────────────────
   const [scan, setScan] = useState<MtfScanResult | null>(null);
   const [scanning, setScanning] = useState(false);
+  // "As of": scan the bars up to this date (what the scan showed that day); the
+  // ambient bundle is rebuilt as-of for the run. Empty = today.
+  const [asOf, setAsOf] = useState("");
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [progressLabel, setProgressLabel] = useState("");
   const [scanNote, setScanNote] = useState<string | null>(null);
@@ -308,8 +312,8 @@ export default function MTFSetups() {
         let b: MtfBundle;
         try {
           b = t.kind === "ticker"
-            ? scope === "single" && bundle ? bundle : await buildMtfBundle(t.ticker)
-            : scope === "pair" && bundle ? bundle : await buildPairMtfBundle(t.a, t.b);
+            ? scope === "single" && bundle && !asOf ? bundle : await buildMtfBundle(t.ticker, asOf || undefined)
+            : scope === "pair" && bundle && !asOf ? bundle : await buildPairMtfBundle(t.a, t.b, asOf || undefined);
         } catch {
           failures++;
           continue;
@@ -591,10 +595,12 @@ export default function MTFSetups() {
     basketId: basketScope.basketId,
     sortKey: sort.sortKey,
     sortDir: sort.sortDir,
-  }), [ticker, settings, customLegs, customDir, onlyActive, gridOpen, scope, listTickers, pairA, pairB, classFilters, comboSerialize, cf.filters, geo.state.nations, geo.state.exchanges, basketScope.basketId, sort.sortKey, sort.sortDir]);
+    asOf,
+  }), [asOf, ticker, settings, customLegs, customDir, onlyActive, gridOpen, scope, listTickers, pairA, pairB, classFilters, comboSerialize, cf.filters, geo.state.nations, geo.state.exchanges, basketScope.basketId, sort.sortKey, sort.sortDir]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     hydrate(s);
+    if (typeof s.asOf === "string") setAsOf(s.asOf);
     if (Array.isArray(s.geoNations)) geo.setNations(new Set(s.geoNations));
     if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges));
     if (typeof s.basketId === "string") basketScope.setBasketId(s.basketId);
@@ -695,6 +701,11 @@ export default function MTFSetups() {
             <input type="number" min={0} step={1} value={settings.cooldownBars} className={inputCls}
               onChange={(e) => set("cooldownBars", Math.max(0, Math.round(parseFloat(e.target.value) || 0)))} />
           </label>
+          <label className="flex items-center gap-1 text-muted-foreground" title="Scan the bars up to this date (hourly, daily, weekly, monthly all cut there), so the scan shows what it showed that day. Empty = today.">
+            As of
+            <DateInput className="h-6 w-28 text-[11px] px-1" value={asOf} onChange={(v) => setAsOf(v || "")} data-testid="mtf-asof" />
+            {asOf && (<button type="button" className="text-[10px] hover:text-foreground" onClick={() => setAsOf("")} title="Back to today" data-testid="mtf-asof-clear">Latest</button>)}
+          </label>
           <label className="flex items-center gap-1 text-muted-foreground" title="Second pass: extend qualified pairs with a third leg">
             <input type="checkbox" checked={settings.deepScan} onChange={(e) => set("deepScan", e.target.checked)} />
             Deep scan (3 legs)
@@ -717,6 +728,7 @@ export default function MTFSetups() {
             defaultName={`MTF Setups · ${SCOPE_LABEL[scope]}${scanTargets.length === 1 ? ` · ${scanTargets[0].kind === "ticker" ? scanTargets[0].ticker : `${scanTargets[0].a}/${scanTargets[0].b}`}` : ""}`}
             getSpec={() => {
               if (scanTargets.length === 0) return { error: "Nothing in scope to scan." };
+              if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 spec: { targets: scanTargets, settings },
                 summary: `Every night: re-run the MTF scan on ${scanTargets.length} symbol${scanTargets.length === 1 ? "" : "s"} and report names where qualified setups (hit rate ≥ ${Math.round(settings.hitRateThreshold * 100)}%) fire on the latest bar.`,
