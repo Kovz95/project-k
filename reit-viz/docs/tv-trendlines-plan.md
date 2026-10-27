@@ -256,3 +256,15 @@ candle click anchors Fractal Trendlines AND Trendlines v2 (when on). Rendering (
 broken-at-anchor lines keep the dashed stub (Main-lines stub measured from the anchor bar); live lines are solid
 to `postBreakIdx` then dashed to the end; series title "S v2 @ date" / "R v2 @ date"; Main-lines markers use the
 anchor-relative window and add "(after as-of)" markers at post-anchor crosses. Suite: verify-detect-engines P0-11.
+
+## 11. As-of anchor on Pairs and chart walls (2026-10-27)
+
+Pairs (e1b8a97): toolbar toggle `pairs-asof-anchor` arms a bar pick on any Pairs chart (MiniChart
+`anchorPickActive` / `onAnchorPick`, chart.subscribeClick read through a ref); the pick anchors that chart's
+Fractal Trendlines (auto-enabled n 10 daily) and Trendlines v2 when on. Walls (6bf427d): `wall-asof-anchor`
+cycles off → this tile (tile override) → all tiles (wall template + every override carrying indicators) → off;
+tiles pass `activeTool="fractal-anchor"` + `onFractalAnchorPick` to ChartPane. ChartPane now draws Fractal
+Trendlines on close-only hosts (wall tiles, value-metric panes) from the pane's primary series (high = low =
+close), as the band renderer does. A tile whose history starts after the anchor date draws nothing (nothing
+existed as of then). Prod probes: scratchpad `pairs-asof-prod.mjs` (11/11), `wall-asof-prod.mjs` (13/13;
+uses `window.__wallCharts`, seeded "coverage" wall with prefs blocked).
