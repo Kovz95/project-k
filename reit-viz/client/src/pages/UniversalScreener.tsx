@@ -58,6 +58,7 @@ import {
 } from "@/lib/universalScreenerCache";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import DateInput from "@/components/DateInput";
 import { universalChartConfig } from "@/lib/universalChartHandoff";
 import { Play, Loader2, Flame, LineChart, ExternalLink, ChevronDown, ChevronRight, Bookmark } from "lucide-react";
 import { useAlertApply } from "@/lib/alerts";
@@ -783,13 +784,16 @@ export default function UniversalScreener() {
       subject = `${legs[0]}/${legs[1]}`;
     }
     const cfg = universalChartConfig(r.signalId, r.presetId, subject, r.mode);
-    const label = `${r.mode === "pair" ? `Pair ${subject} · ` : ""}${r.signalLabel} ${r.paramsLabel} (${r.direction})`;
+    // As-of run: Trendlines v2 on Charts replays the same day (other overlays have no anchor).
+    const asOf = resolvedSettings.asOf;
+    const indicators = asOf ? cfg.indicators.map((d) => (d.kind === "autoTrendlines" ? { ...d, anchorDate: asOf } : d)) : cfg.indicators;
+    const label = `${r.mode === "pair" ? `Pair ${subject} · ` : ""}${r.signalLabel} ${r.paramsLabel} (${r.direction})${asOf ? ` @ ${asOf}` : ""}`;
     sendConfigToCharts({
       ticker: subject,
       series: cfg.series,
       label,
       source: "research:universal",
-      indicators: cfg.indicators,
+      indicators,
       signals: r.recentSignalDates.map((date) => ({ date, direction: r.direction === "long" ? "up" : "down", label: r.signalLabel })),
     });
   };
@@ -972,6 +976,11 @@ export default function UniversalScreener() {
             <input type="number" min={1} step={1} value={settings.firingLookbackBars}
               onChange={(e) => set("firingLookbackBars", Math.max(1, Math.round(parseFloat(e.target.value) || 1)))}
               className="w-12 bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-lookback" />
+          </label>
+          <label className="flex items-center gap-1 text-muted-foreground" title="As of: every subject's series is cut after this date before detection, so hit rates, 'firing now' and the Charts hand-off are what they were that day. Empty = today. Nightly alerts can't take it.">
+            As of
+            <DateInput className="h-6 w-28 text-[11px] px-1" value={settings.asOf ?? ""} onChange={(v) => set("asOf", (v || undefined) as any)} data-testid="uhs-asof" />
+            {settings.asOf && (<button type="button" className="text-[10px] hover:text-foreground" onClick={() => set("asOf", undefined as any)} title="Back to today" data-testid="uhs-asof-clear">Latest</button>)}
           </label>
           {signalHandoff && (
             <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded border border-primary/40 bg-primary/10 text-primary" data-testid="uhs-handoff-chip"
@@ -1160,6 +1169,7 @@ export default function UniversalScreener() {
               getSpec={() => {
                 const lib = cf.apply(rows);
                 if (lib.length === 0) return { error: "No qualified setups in view — run the sweep (or loosen the column filters)." };
+                if (settings.asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
                 if (lib.length > 10000) return { error: `${lib.length} setups in view — narrow it to ≤ 10,000 with column filters first.` };
                 return {
                   spec: {

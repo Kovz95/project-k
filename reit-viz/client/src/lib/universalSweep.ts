@@ -59,6 +59,9 @@ export interface SweepSettings {
   cooldown: number;
   /** "Firing now" = last signal within this many bars of the series end. */
   firingLookbackBars: number;
+  /** As-of replay (YYYY-MM-DD): every subject's series is cut after this date
+   *  before detection, so hit rates and "firing now" are what they were that day. */
+  asOf?: string;
   families: SignalFamily[];
   enabledSignalIds: string[];
   /** "none" = every pair in the universe (capped), no shared-classification requirement. */
@@ -183,6 +186,20 @@ function alignMetricToDates(
     out[i] = i - lastIdx <= maxLag ? last : null;
   }
   return out;
+}
+
+/** The bundle cut after `asOf` (last bar ≤ the date); null when too short. */
+function truncateBundle(b: SeriesBundle, asOf: string, minBars: number): SeriesBundle | null {
+  let n = b.dates.length;
+  while (n > 0 && b.dates[n - 1] > asOf) n--;
+  if (n === b.dates.length) return b;
+  if (n < Math.max(2, minBars)) return null;
+  const cut = <T,>(a: T[] | undefined): T[] | undefined => (a ? a.slice(0, n) : a);
+  const valuation = b.valuation
+    ? Object.fromEntries(Object.entries(b.valuation).map(([k, v]) => [k, v.slice(0, n)]))
+    : b.valuation;
+  const pair = b.pair ? { aCloses: b.pair.aCloses.slice(0, n), bCloses: b.pair.bCloses.slice(0, n) } : b.pair;
+  return { ...b, dates: b.dates.slice(0, n), closes: b.closes.slice(0, n), opens: cut(b.opens), highs: cut(b.highs), lows: cut(b.lows), volumes: cut(b.volumes), benchCloses: cut(b.benchCloses), valuation, pair };
 }
 
 async function buildSingleBundle(
@@ -528,7 +545,8 @@ export async function runUniversalSweep(opts: {
       ? await buildSingleBundle(s.ticker, minBars, valMetrics)
       : await buildPairBundle(s.a, s.b, minBars);
     if (cancelRef.current) return;
-    const bundle = bundle0 && settings.barMode && settings.barMode !== "daily" ? resampleBundle(bundle0, settings.barMode) : bundle0;
+    const bundleA = bundle0 && settings.asOf ? truncateBundle(bundle0, settings.asOf, minBars) : bundle0;
+    const bundle = bundleA && settings.barMode && settings.barMode !== "daily" ? resampleBundle(bundleA, settings.barMode) : bundleA;
     if (bundle) {
       const rows = (await pool.run<QualifiedSetup[]>(
         { type: "run", payload: { bundle, settings } },
@@ -591,7 +609,8 @@ export async function refreshFiringStatus(
     const bundle0 = isPair
       ? await buildPairBundle(subject.split("/")[0], subject.split("/")[1], minBars)
       : await buildSingleBundle(subject, minBars, valMetrics);
-    const bundle = bundle0 && settings.barMode && settings.barMode !== "daily" ? resampleBundle(bundle0, settings.barMode) : bundle0;
+    const bundleA = bundle0 && settings.asOf ? truncateBundle(bundle0, settings.asOf, minBars) : bundle0;
+    const bundle = bundleA && settings.barMode && settings.barMode !== "daily" ? resampleBundle(bundleA, settings.barMode) : bundleA;
 
     for (const r of subjectRows) {
       if (!bundle) {

@@ -25,6 +25,9 @@ export function universalChartConfig(signalId: string, presetId: string, subject
   const zscore = (w: number): HandoffIndicator => ({ kind: "registry", id: "zscore", params: { window: w } });
 
   switch (signalId) {
+    // ── Trendlines v2 break: show the engine's lines (the page adds the as-of anchor) ──
+    case "tech.trendline_break":
+      return { indicators: [{ kind: "autoTrendlines" }] };
     // ── Valuation: the multiple / yield itself + its rolling z ──
     case "val.pffo_z":
     case "val.ev_ebitda_z":
