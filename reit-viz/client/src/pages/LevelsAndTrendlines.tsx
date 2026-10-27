@@ -919,7 +919,7 @@ export default function LevelsAndTrendlines() {
 
   // Research view on Charts: the ticker's price, or the pair's A/B ratio (its
   // pane anchors on leg A, which is where the seeds above are keyed).
-  const openLevelsView = (primary: string, pairA?: string, pairB?: string, label = "Levels & Trendlines") => {
+  const openLevelsView = useCallback((primary: string, pairA?: string, pairB?: string, label = "Levels & Trendlines") => {
     const isPair = !!(pairA && pairB);
     sendConfigToCharts({
       ticker: isPair ? `${pairA!.toUpperCase()}/${pairB!.toUpperCase()}` : primary,
@@ -928,7 +928,7 @@ export default function LevelsAndTrendlines() {
       // With an as-of date, Charts shows Trendlines v2 as of the same day (the page's pivot knobs).
       indicators: asOfDate && scanTrendlines ? [{ kind: "autoTrendlines", pivotPeriod: tlTvPeriod, pivotCount: tlTvCount, anchorDate: asOfDate }] : [],
     });
-  };
+  }, [asOfDate, scanTrendlines, tlTvPeriod, tlTvCount]);
 
   // ── Send levels to Charts (price direct; SR seed keys) ──
   const sendLevelsToCharts = useCallback((ticker: string, levels: any[], pairA?: string, pairB?: string) => {
@@ -953,7 +953,7 @@ export default function LevelsAndTrendlines() {
       setTimeout(() => toast.remove(), 2500);
       openLevelsView(primary, pairA, pairB, `${levels.length} S/R level${levels.length === 1 ? "" : "s"}`);
     } catch (err) { console.error("[LevelsAndTrendlines] send levels failed", err); }
-  }, [futureBars]);
+  }, [futureBars, openLevelsView]);
 
   // ── Send trendlines to Charts (adj→raw conversion; trendline seed keys) ──
   const sendLinesToCharts = useCallback((det: DetectorResult, lines: any[]) => {
@@ -994,7 +994,7 @@ export default function LevelsAndTrendlines() {
       setTimeout(() => toast.remove(), 2500);
       openLevelsView(primary, det.pairA, det.pairB, "Levels & Trendlines");
     } catch (err) { console.error("[LevelsAndTrendlines] send lines failed", err); }
-  }, [futureBars]);
+  }, [futureBars, openLevelsView]);
 
   // ── Send a chart pattern to Charts: its breakout line + its failure line as
   // trendline seeds (upper / lower boundary over the pattern's span, extended
@@ -1032,7 +1032,7 @@ export default function LevelsAndTrendlines() {
       setTimeout(() => toast.remove(), 2500);
       openLevelsView(primary, det.pairA, det.pairB, "Levels & Trendlines");
     } catch (err) { console.error("[LevelsAndTrendlines] send pattern failed", err); }
-  }, [futureBars]);
+  }, [futureBars, openLevelsView]);
 
   // ── Send a crossing row to Charts ──
   const handleSendCross = useCallback((row: CrossResult) => {
