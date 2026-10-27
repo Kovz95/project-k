@@ -467,21 +467,10 @@ export default function LevelsAndTrendlines() {
   const toggleMaPeriod = (p: number) => setMaPeriodsList((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p].sort((a, b) => a - b)));
 
   // ── Trendline detection knobs ──
-  const [tlMethod, setTlMethod] = useState("tv-pivots");
   // TradingView "Trend Lines v2" knobs (lib/tvTrendlines): pivot period, pivots to check, tolerance %.
   const [tlTvPeriod, setTlTvPeriod] = useState(20);
   const [tlTvCount, setTlTvCount] = useState(3);
   const [tlTvTolPct, setTlTvTolPct] = useState(0);
-  const [tlTolerancePct, setTlTolerancePct] = useState(0.5);
-  const [tlBreakTolerancePct, setTlBreakTolerancePct] = useState(1.5);
-  const [tlMinTouchCount, setTlMinTouchCount] = useState(3);
-  const [tlMinSpanBars, setTlMinSpanBars] = useState(20);
-  const [tlMaxAnchorGapBars, setTlMaxAnchorGapBars] = useState(250);
-  const [tlPivotLR, setTlPivotLR] = useState(5);
-  const [tlUseAtr, setTlUseAtr] = useState(false);
-  const [tlAtrMultiplier, setTlAtrMultiplier] = useState(0.5);
-  const [tlRansacIters, setTlRansacIters] = useState(500);
-  const [tlRansacMinInliers, setTlRansacMinInliers] = useState(4);
   const [tlFilterBroken, setTlFilterBroken] = useState(false);
 
   const srConfig = useMemo(
@@ -506,25 +495,13 @@ export default function LevelsAndTrendlines() {
   const trendlineConfig = useMemo(
     () => ({
       ...(DEFAULT_TRENDLINE_CONFIG as any),
-      method: tlMethod,
       tvPivotPeriod: tlTvPeriod,
       tvPivotCount: tlTvCount,
       tvTolPct: tlTvTolPct / 100,
-      tolerancePct: tlTolerancePct / 100,
-      useAtrTolerance: tlUseAtr,
-      atrToleranceMultiplier: tlAtrMultiplier,
-      breakTolerancePct: tlBreakTolerancePct / 100,
-      minTouchCount: tlMinTouchCount,
-      minSpanBars: tlMinSpanBars,
-      maxAnchorGapBars: tlMaxAnchorGapBars,
-      pivotLeft: tlPivotLR,
-      pivotRight: tlPivotLR,
-      ransacIterations: tlRansacIters,
-      ransacMinInliers: tlRansacMinInliers,
       topN,
       filterBrokenLines: tlFilterBroken,
     }),
-    [tlMethod, tlTvPeriod, tlTvCount, tlTvTolPct, tlTolerancePct, tlUseAtr, tlAtrMultiplier, tlBreakTolerancePct, tlMinTouchCount, tlMinSpanBars, tlMaxAnchorGapBars, tlPivotLR, tlRansacIters, tlRansacMinInliers, topN, tlFilterBroken]
+    [tlTvPeriod, tlTvCount, tlTvTolPct, topN, tlFilterBroken]
   );
 
   // ── Run state ──
@@ -728,7 +705,7 @@ export default function LevelsAndTrendlines() {
         scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, minVolX,
         lookback, minScore, topN, futureBars,
         srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList,
-        tlMethod, tlTvPeriod, tlTvCount, tlTvTolPct, tlTolerancePct, tlBreakTolerancePct, tlMinTouchCount, tlMinSpanBars, tlMaxAnchorGapBars, tlPivotLR, tlUseAtr, tlAtrMultiplier, tlRansacIters, tlRansacMinInliers, tlFilterBroken,
+        tlTvPeriod, tlTvCount, tlTvTolPct, tlFilterBroken,
         rows: results, detRows: detResults, skipped, expandedTicker,
         detectorCollapsed, screenerCollapsed,
         selLevels: serSel(selectedLevelIdxs), selLines: serSel(selectedLineIdxs),
@@ -737,7 +714,7 @@ export default function LevelsAndTrendlines() {
         colFiltersDet: cfDet.filters, colFiltersSr: cfSr.filters, colFiltersTl: cfTl.filters, colFiltersCross: cfCross.filters,
       };
     },
-    [source, basketId, singleTicker, pairTickerA, pairTickerB, pcFilters, pcClassSearch, pcManualTickers, pcSource, datePreset, dateRange, timeframe, scanHorizontal, scanMA, scanFib, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, minVolX, lookback, minScore, topN, futureBars, srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList, tlMethod, tlTolerancePct, tlBreakTolerancePct, tlMinTouchCount, tlMinSpanBars, tlMaxAnchorGapBars, tlPivotLR, tlUseAtr, tlAtrMultiplier, tlRansacIters, tlRansacMinInliers, tlFilterBroken, results, detResults, skipped, expandedTicker, detectorCollapsed, screenerCollapsed, selectedLevelIdxs, selectedLineIdxs, levelSort, lineSort, outerSort, indicatorsMap, showIndicators, cfDet.filters, cfSr.filters, cfTl.filters, cfCross.filters]
+    [source, basketId, singleTicker, pairTickerA, pairTickerB, pcFilters, pcClassSearch, pcManualTickers, pcSource, datePreset, dateRange, timeframe, scanHorizontal, scanMA, scanFib, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, minVolX, lookback, minScore, topN, futureBars, srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList, tlTvPeriod, tlTvCount, tlTvTolPct, tlFilterBroken, results, detResults, skipped, expandedTicker, detectorCollapsed, screenerCollapsed, selectedLevelIdxs, selectedLineIdxs, levelSort, lineSort, outerSort, indicatorsMap, showIndicators, cfDet.filters, cfSr.filters, cfTl.filters, cfCross.filters]
   );
 
   const hydrateState = useCallback((state: any) => {
@@ -791,20 +768,9 @@ export default function LevelsAndTrendlines() {
     if (typeof state.srPivotRight === "number") setSrPivotRight(state.srPivotRight);
     if (Array.isArray(state.maTypesList)) setMaTypesList(state.maTypesList);
     if (Array.isArray(state.maPeriodsList)) setMaPeriodsList(state.maPeriodsList);
-    if (typeof state.tlMethod === "string") setTlMethod(state.tlMethod);
     if (typeof state.tlTvPeriod === "number") setTlTvPeriod(state.tlTvPeriod);
     if (typeof state.tlTvCount === "number") setTlTvCount(state.tlTvCount);
     if (typeof state.tlTvTolPct === "number") setTlTvTolPct(state.tlTvTolPct);
-    if (typeof state.tlTolerancePct === "number") setTlTolerancePct(state.tlTolerancePct);
-    if (typeof state.tlBreakTolerancePct === "number") setTlBreakTolerancePct(state.tlBreakTolerancePct);
-    if (typeof state.tlMinTouchCount === "number") setTlMinTouchCount(state.tlMinTouchCount);
-    if (typeof state.tlMinSpanBars === "number") setTlMinSpanBars(state.tlMinSpanBars);
-    if (typeof state.tlMaxAnchorGapBars === "number") setTlMaxAnchorGapBars(state.tlMaxAnchorGapBars);
-    if (typeof state.tlPivotLR === "number") setTlPivotLR(state.tlPivotLR);
-    if (typeof state.tlUseAtr === "boolean") setTlUseAtr(state.tlUseAtr);
-    if (typeof state.tlAtrMultiplier === "number") setTlAtrMultiplier(state.tlAtrMultiplier);
-    if (typeof state.tlRansacIters === "number") setTlRansacIters(state.tlRansacIters);
-    if (typeof state.tlRansacMinInliers === "number") setTlRansacMinInliers(state.tlRansacMinInliers);
     if (typeof state.tlFilterBroken === "boolean") setTlFilterBroken(state.tlFilterBroken);
     if (Array.isArray(state.rows)) setResults(state.rows);
     if (Array.isArray(state.detRows)) setDetResults(state.detRows);
@@ -1208,7 +1174,7 @@ export default function LevelsAndTrendlines() {
                 // One click: trendlines only (TradingView engine), both directions, last candle.
                 setScanHorizontal(false); setScanMA(false); setScanFib(false);
                 setScanDonchian(false); setScanSqueeze(false); setScanPatterns(false);
-                setScanTrendlines(true); setTlMethod("tv-pivots"); setLookback(1); setIncludeCurrent(false);
+                setScanTrendlines(true); setLookback(1); setIncludeCurrent(false);
               }}
               className="text-[11px] px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground"
               title="Set up a trendline watch: diagonal trendlines only (TradingView Trend Lines v2), breaks in either direction on the last candle. Then click Run, or 'Alert me' to get new breaks nightly."
@@ -1334,82 +1300,22 @@ export default function LevelsAndTrendlines() {
             <div className="flex flex-wrap items-end gap-3 border-t border-border/50 pt-2">
               <span className="text-[9px] uppercase text-muted-foreground tracking-wider self-center">Trendlines</span>
               <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Detection methodology.">Method</label>
-                <select data-testid="tl-method" value={tlMethod} onChange={(e) => setTlMethod(e.target.value)} className="w-36 px-1 py-0.5 text-[10px] bg-background border border-border rounded">
-                  <option value="tv-pivots">TradingView pivots</option>
-                  <option value="pivot-pairs">Pivot Pairs</option>
-                  <option value="fractals">Fractals (5-bar)</option>
-                  <option value="ransac">RANSAC</option>
-                </select>
-              </div>
-              {tlMethod === "tv-pivots" && (
-                <>
-                  <div className="flex flex-col gap-0.5">
-                    <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Pine 'Pivot Period' (10–50): a pivot is the extreme of this many bars on each side; it is confirmed that many bars later.">Pivot Period</label>
-                    <input type="number" data-testid="tl-tv-period" value={tlTvPeriod} min={2} max={100} step={1} onChange={(e) => setTlTvPeriod(Math.max(2, parseInt(e.target.value) || 20))} className="w-14 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Pine 'Number of Pivot Points to check' (2–6): lines run between the last N pivots per side (rising support / falling resistance), up to 3 per side.">Pivots</label>
-                    <input type="number" data-testid="tl-tv-count" value={tlTvCount} min={2} max={6} step={1} onChange={(e) => setTlTvCount(Math.min(6, Math.max(2, parseInt(e.target.value) || 3)))} className="w-12 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="0 = the indicator (any close across the line breaks it). Higher = a close must be this % beyond the line to count, for validity and the break alike.">TV Tol %</label>
-                    <input type="number" data-testid="tl-tv-tol" value={tlTvTolPct} min={0} step={0.1} onChange={(e) => setTlTvTolPct(Math.max(0, Number(e.target.value) || 0))} className="w-14 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
-                  </div>
-                </>
-              )}
-              {tlMethod !== "tv-pivots" && (<>
-              <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="If on, the touch tolerance band is k×ATR(14) instead of a fixed %.">ATR Tolerance</label>
-                <label className="flex items-center gap-1 text-[10px]"><input type="checkbox" data-testid="tl-use-atr" checked={tlUseAtr} onChange={(e) => setTlUseAtr(e.target.checked)} />Use ATR</label>
-              </div>
-              {tlUseAtr && (
-                <div className="flex flex-col gap-0.5">
-                  <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="ATR multiplier k.">ATR Mult (k)</label>
-                  <input type="number" data-testid="tl-atr-mult" value={tlAtrMultiplier} step={0.1} min={0.1} onChange={(e) => setTlAtrMultiplier(Number(e.target.value))} className="w-16 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
-                </div>
-              )}
-              {tlMethod === "ransac" && (
-                <>
-                  <div className="flex flex-col gap-0.5">
-                    <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Number of random pivot pairs RANSAC samples.">RANSAC Iters</label>
-                    <input type="number" data-testid="tl-ransac-iters" value={tlRansacIters} step={50} min={50} onChange={(e) => setTlRansacIters(Number(e.target.value))} className="w-20 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Minimum pivots within tolerance for a line to be accepted.">Min Inliers</label>
-                    <input type="number" data-testid="tl-ransac-min-inliers" value={tlRansacMinInliers} min={2} onChange={(e) => setTlRansacMinInliers(Number(e.target.value))} className="w-14 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
-                  </div>
-                </>
-              )}
-              <div className={`flex flex-col gap-0.5 ${tlUseAtr ? "opacity-40" : ""}`}>
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title={tlUseAtr ? "Overridden by ATR Tolerance." : "% band around the projected trendline."}>{`Tolerance %${tlUseAtr ? " (off)" : ""}`}</label>
-                <input type="number" data-testid="tl-tolerance" value={tlTolerancePct} step={0.1} disabled={tlUseAtr} onChange={(e) => setTlTolerancePct(Number(e.target.value))} className="w-16 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Pine 'Pivot Period' (10–50): a pivot is the extreme of this many bars on each side; it is confirmed that many bars later.">Pivot Period</label>
+                <input type="number" data-testid="tl-tv-period" value={tlTvPeriod} min={2} max={100} step={1} onChange={(e) => setTlTvPeriod(Math.max(2, parseInt(e.target.value) || 20))} className="w-14 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
               </div>
               <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="% close-through beyond the line that counts as a break.">Break Tol %</label>
-                <input type="number" data-testid="tl-break-tolerance" value={tlBreakTolerancePct} step={0.25} onChange={(e) => setTlBreakTolerancePct(Number(e.target.value))} className="w-16 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Pine 'Number of Pivot Points to check' (2–6): lines run between the last N pivots per side (rising support / falling resistance), up to 3 per side.">Pivots</label>
+                <input type="number" data-testid="tl-tv-count" value={tlTvCount} min={2} max={6} step={1} onChange={(e) => setTlTvCount(Math.min(6, Math.max(2, parseInt(e.target.value) || 3)))} className="w-12 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
               </div>
               <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Discard trendlines with fewer than this many total touches.">Min Touches</label>
-                <input type="number" data-testid="tl-min-touches" value={tlMinTouchCount} onChange={(e) => setTlMinTouchCount(Number(e.target.value))} className="w-14 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="0 = the indicator (any close across the line breaks it). Higher = a close must be this % beyond the line to count, for validity and the break alike.">TV Tol %</label>
+                <input type="number" data-testid="tl-tv-tol" value={tlTvTolPct} min={0} step={0.1} onChange={(e) => setTlTvTolPct(Math.max(0, Number(e.target.value) || 0))} className="w-14 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
               </div>
               <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Line must persist at least this many bars between first and last touch.">Min Span (bars)</label>
-                <input type="number" data-testid="tl-min-span" value={tlMinSpanBars} onChange={(e) => setTlMinSpanBars(Number(e.target.value))} className="w-14 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="Max bars between the two anchor pivots.">Max Anchor Gap</label>
-                <input type="number" data-testid="tl-max-gap" value={tlMaxAnchorGapBars} onChange={(e) => setTlMaxAnchorGapBars(Number(e.target.value))} className="w-16 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
-              </div>
-              <div className={`flex flex-col gap-0.5 ${tlMethod === "fractals" ? "opacity-40" : ""}`}>
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title={tlMethod === "fractals" ? "Fixed at 2/2 for Williams fractals." : "Pivot detection window."}>{`Pivot L/R${tlMethod === "fractals" ? " (=2)" : ""}`}</label>
-                <input type="number" data-testid="tl-pivot-lr" value={tlMethod === "fractals" ? 2 : tlPivotLR} disabled={tlMethod === "fractals"} onChange={(e) => setTlPivotLR(Number(e.target.value))} className="w-14 px-1 py-0.5 text-[10px] bg-background border border-border rounded" />
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="If checked, broken trendlines are filtered out entirely.">Broken Lines</label>
+                <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="If checked, lines the indicator already erased (broken within the last 250 bars) are not listed.">Broken Lines</label>
                 <label className="flex items-center gap-1 text-[10px]"><input type="checkbox" data-testid="tl-filter-broken" checked={tlFilterBroken} onChange={(e) => setTlFilterBroken(e.target.checked)} />Hide broken</label>
               </div>
-              </>)}
+              <span className="text-[9px] text-muted-foreground self-center" title="TradingView 'Trend Lines v2': rising support / falling resistance through the last N confirmed pivots; a line is valid only while no close has crossed it.">TradingView Trend Lines v2</span>
             </div>
           )}
         </div>

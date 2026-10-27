@@ -1,7 +1,7 @@
 /**
  * Key technicals — ONE place that decides which auto lines/levels/patterns
  * "matter" and when price broke them. Detectors stay where they are
- * (Trendlines.tsx, srLevels.ts, detectChartPatterns.ts); this module only
+ * (trendlines.ts = TradingView Trend Lines v2, srLevels.ts, detectChartPatterns.ts); this module only
  * selects + derives break events, so Charts, the Breakouts screener and the
  * Universal Screener all agree on the same lines and the same dates.
  *
@@ -146,22 +146,19 @@ const clamp01 = (x: number) => (Number.isFinite(x) ? Math.max(0, Math.min(1, x))
 
 /**
  * The most recent break of a diagonal within the last `lookback` bars. Lines
- * from the TradingView engine carry their own break (`breakDir` +
- * `brokenAtIndex`: the bar a close crossed a drawn line), which is authoritative;
- * older-method lines fall back to the hysteresis cross from the second anchor.
+ * carry the TradingView engine's own break (`breakDir` + `brokenAtIndex`: the
+ * bar a close crossed a drawn line), which is authoritative — no hysteresis
+ * re-derivation (`breakPct` is accepted for call-site compatibility only).
  */
 export function lineBreak(
-  tl: Pick<TrendlineResult, "slope" | "i1" | "i2" | "price1" | "broken" | "brokenAtIndex" | "breakDir">,
+  tl: Pick<TrendlineResult, "broken" | "brokenAtIndex" | "breakDir">,
   closes: number[],
   lookback: number,
-  breakPct: number = KEY_DEFAULTS.breakPct,
+  _breakPct: number = KEY_DEFAULTS.breakPct,
 ): { idx: number; direction: BreakDir } | null {
-  if (tl.breakDir !== undefined) {
-    if (!tl.broken || tl.brokenAtIndex == null || !tl.breakDir) return null;
-    const last = closes.length - 1;
-    return tl.brokenAtIndex >= last - Math.max(1, Math.floor(lookback)) + 1 ? { idx: tl.brokenAtIndex, direction: tl.breakDir } : null;
-  }
-  return lastCross(closes, (i) => trendlineValueAt(tl, i), tl.i2, lookback, breakPct);
+  if (!tl.broken || tl.brokenAtIndex == null || !tl.breakDir) return null;
+  const last = closes.length - 1;
+  return tl.brokenAtIndex >= last - Math.max(1, Math.floor(lookback)) + 1 ? { idx: tl.brokenAtIndex, direction: tl.breakDir } : null;
 }
 
 // ─── selection ──────────────────────────────────────────────────────────────
@@ -345,10 +342,10 @@ export function walkForwardBreaks(
   const opens = bars.opens && bars.opens.length === n ? bars.opens : closes;
   const out = new Map<number, BreakDir>();
   const record = (t: number, d: BreakDir) => { if (!out.has(t)) out.set(t, d); };
-  // TradingView engine: its break stream is bar-exact and uses only pivots
-  // confirmed by each bar, so it IS the walk-forward history (one event per bar).
-  const tlCfg = { ...TrendlinesPanel, ...(opts.trendlineConfig ?? {}) };
-  if (kind === "trendline" && (tlCfg.method ?? "tv-pivots") === "tv-pivots") {
+  // Trendlines: the TradingView engine's break stream is bar-exact and uses only
+  // pivots confirmed by each bar, so it IS the walk-forward history.
+  if (kind === "trendline") {
+    const tlCfg = { ...TrendlinesPanel, ...(opts.trendlineConfig ?? {}) };
     const start = opts.startIdx ?? 0;
     for (const b of computeTvTrendlines({ closes, highs, lows }, tvConfigOf(tlCfg)).breaks) if (b.idx >= start) record(b.idx, b.direction);
     return [...out.entries()].map(([idx, direction]) => ({ idx, direction })).sort((a, b) => a.idx - b.idx);
@@ -359,14 +356,7 @@ export function walkForwardBreaks(
     const lastLocal = t0 - lo;
     const tEnd = Math.min(n - 1, t0 + step);
     try {
-      if (kind === "trendline") {
-        // (older methods only — the TradingView engine's own stream is handled above)
-        const all = detectTrendlines(sl, { ...TrendlinesPanel, ...(opts.trendlineConfig ?? {}) });
-        for (const tl of selectKeyDiagonals(all.filter((l) => !l.broken), lastLocal)) {
-          const e = bandCrosses(closes, (i) => trendlineValueAt(tl, i - lo), lo + tl.i2, tEnd).find((x) => x.idx > t0);
-          if (e) record(e.idx, e.direction);
-        }
-      } else if (kind === "level") {
+      if (kind === "level") {
         const all = detectSRLevels(sl, { ...DEFAULT_SR_CONFIG, enableMA: false, enableFib: false });
         const k = selectKeyLevels(all, closes[t0]);
         for (const lv of [...k.support, ...k.resistance]) {

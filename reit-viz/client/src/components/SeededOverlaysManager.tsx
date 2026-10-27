@@ -3,12 +3,12 @@
 // module-level helpers (P2/Mc/fd/$We/zWe/UWe) and the auto-trendline seed
 // compute/clear helpers (DWe/IWe/KW).
 //
-// The bundle's DWe (multi) / IWe (single) computations are deep AutoTrendline
-// cluster routines (Yahoo fetch + fractal detection + workbook re-anchoring) that
-// are not yet available in lib. They are stubbed here as self-contained seeding
-// functions that write auto-trendline seeds (source `auto-trendline-*`) into the
-// persistent + seed keys, and clearAutoTrendlines reproduces the bundle's KW logic
-// (strip entries whose source starts with `auto-trendline-` from all four keys).
+// The bundle's DWe (multi) / IWe (single) seeding routines are replaced by the
+// two kept trendline engines (2026-10-27): single = the Charts "Fractal Lines"
+// indicator (lib/fractalTrendlines), multi = TradingView "Trend Lines v2"
+// (lib/tvTrendlines) + the S/R level engine (lib/srLevels) for horizontals.
+// Seeds are written (source `auto-trendline-*`) into the persistent + seed keys;
+// clearAutoTrendlines reproduces the bundle's KW logic (strip those entries).
 
 import { useState, useEffect, useCallback } from "react";
 import {
@@ -19,6 +19,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Layers, Eye, EyeOff, Trash2, X, Anchor } from "lucide-react";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
+import { computeFractalTrendlines } from "@/lib/fractalTrendlines";
+import { computeTvTrendlines } from "@/lib/tvTrendlines";
+import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { peekAutoTrendlinePayload, consumeAutoTrendlinePayload } from "@/lib/sendAutoTrendlineToCharts";
 
 // localStorage keys (bundle: n1 / i1 / AT / TT)
@@ -186,38 +189,25 @@ interface ComputeResult {
   message: string;
 }
 
-// ── Fractal pivots + line scoring (shared by single/multi seeding) ───────────
+// ── Seeding engines ──────────────────────────────────────────────────────────
+// Single mode = the Charts "Fractal Lines" indicator (lib/fractalTrendlines):
+// the two most recent confirmed n-bar fractal pivots per side.
+// Multi mode  = TradingView "Trend Lines v2" (lib/tvTrendlines, n = pivot
+// period) for the diagonals + the app's S/R level engine (lib/srLevels) for
+// the horizontals. No separate seed-only pivot code.
 
-interface PivotBars {
+interface SeedBars {
   dates: string[];
   highs: number[];
   lows: number[];
   closes: number[];
 }
 
-async function loadPivotBars(ticker: string, timeframe: string): Promise<PivotBars | null> {
+async function loadSeedBars(ticker: string, timeframe: string): Promise<SeedBars | null> {
   const freq = timeframe === "weekly" || timeframe === "monthly" ? timeframe : "daily";
   const ohlcv = await fetchTickerOHLCV(ticker, { freq: freq as "daily" | "weekly" | "monthly" });
   if (!ohlcv?.dates?.length) return null;
   return { dates: ohlcv.dates, highs: ohlcv.highs, lows: ohlcv.lows, closes: ohlcv.closes };
-}
-
-function findPivots(bars: PivotBars, n: number): { highIdx: number[]; lowIdx: number[] } {
-  const len = bars.dates.length;
-  const highIdx: number[] = [];
-  const lowIdx: number[] = [];
-  for (let i = n; i < len - n; i++) {
-    let isHigh = true;
-    let isLow = true;
-    for (let j = i - n; j <= i + n && (isHigh || isLow); j++) {
-      if (j === i) continue;
-      if (bars.highs[j] > bars.highs[i]) isHigh = false;
-      if (bars.lows[j] < bars.lows[i]) isLow = false;
-    }
-    if (isHigh) highIdx.push(i);
-    if (isLow) lowIdx.push(i);
-  }
-  return { highIdx, lowIdx };
 }
 
 function daysBetween(d1: string, d2: string): number {
@@ -225,19 +215,12 @@ function daysBetween(d1: string, d2: string): number {
 }
 
 function makeTrendlineSeed(
-  bars: PivotBars,
-  i1: number,
-  i2: number,
   kind: "resistance" | "support",
+  d1: string, p1: number, d2: string, p2: number,
   futureBars: number,
   source: string,
   compositeScore?: number
 ): SeededTrendline {
-  const price = kind === "resistance" ? bars.highs : bars.lows;
-  const p1 = price[i1];
-  const p2 = price[i2];
-  const d1 = bars.dates[i1];
-  const d2 = bars.dates[i2];
   const slopePctPerYear = (p2 / p1 - 1) * (365 / daysBetween(d1, d2));
   return {
     kind,
@@ -255,117 +238,66 @@ function makeTrendlineSeed(
   };
 }
 
-/** Touch count minus violations for the line through (i1,p1)-(i2,p2). */
-function scoreLine(bars: PivotBars, i1: number, i2: number, kind: "resistance" | "support"): number {
-  const price = kind === "resistance" ? bars.highs : bars.lows;
-  const p1 = price[i1];
-  const p2 = price[i2];
-  if (!(p1 > 0) || !(p2 > 0)) return -Infinity;
-  const slope = (p2 - p1) / (i2 - i1);
-  const tol = 0.005;
-  let touches = 0;
-  let violations = 0;
-  for (let i = i1; i < bars.dates.length; i++) {
-    const lineVal = p1 + slope * (i - i1);
-    if (!(lineVal > 0)) continue;
-    const v = price[i];
-    const rel = (v - lineVal) / lineVal;
-    if (Math.abs(rel) <= tol) touches++;
-    else if (kind === "resistance" ? rel > tol : rel < -tol) violations++;
-  }
-  return touches - violations * 2;
+function writeTrendlineSeeds(key: string, seeds: SeededTrendline[]) {
+  writeSeeds(TL_SEEDS_KEY, key, [...loadSeeds<SeededTrendline>(TL_SEEDS_KEY, key), ...seeds]);
+  writeSeeds(TL_PERSISTENT_KEY, key, [...loadSeeds<SeededTrendline>(TL_PERSISTENT_KEY, key), ...seeds]);
 }
 
-// bundle: IWe — single-mode auto trendline seeding: join the two most recent
-// confirmed fractal highs (resistance) and lows (support).
+// bundle: IWe — single-mode seeding: the Fractal Lines indicator's resistance
+// (two most recent confirmed fractal highs) and support (two most recent lows).
 async function computeSingle(args: ComputeSingleArgs): Promise<ComputeResult> {
-  const bars = await loadPivotBars(args.ticker, args.timeframe);
+  const bars = await loadSeedBars(args.ticker, args.timeframe);
   if (!bars || bars.dates.length < args.n * 2 + 2) {
     return { success: false, message: "not enough price history" };
   }
-  const { highIdx, lowIdx } = findPivots(bars, args.n);
+  const fr = computeFractalTrendlines(bars.dates.map((time, i) => ({ time, high: bars.highs[i], low: bars.lows[i] })), args.n);
   const seeds: SeededTrendline[] = [];
-  if (highIdx.length >= 2) {
-    const [i1, i2] = highIdx.slice(-2);
-    seeds.push(makeTrendlineSeed(bars, i1, i2, "resistance", args.futureBars, "auto-trendline-single"));
-  }
-  if (lowIdx.length >= 2) {
-    const [i1, i2] = lowIdx.slice(-2);
-    seeds.push(makeTrendlineSeed(bars, i1, i2, "support", args.futureBars, "auto-trendline-single"));
+  for (const line of [fr.resistance, fr.support]) {
+    if (!line) continue;
+    const [a, b] = line.pivots;
+    seeds.push(makeTrendlineSeed(line.kind, a.time, a.value, b.time, b.value, args.futureBars, "auto-trendline-single"));
   }
   if (seeds.length === 0) {
     return { success: false, message: "no recent fractal pair found" };
   }
-  const key = args.ticker.toUpperCase();
-  writeSeeds(TL_SEEDS_KEY, key, [...loadSeeds<SeededTrendline>(TL_SEEDS_KEY, key), ...seeds]);
-  writeSeeds(TL_PERSISTENT_KEY, key, [...loadSeeds<SeededTrendline>(TL_PERSISTENT_KEY, key), ...seeds]);
+  writeTrendlineSeeds(args.ticker.toUpperCase(), seeds);
   return { success: true, message: `Seeded ${seeds.length} trendline${seeds.length === 1 ? "" : "s"} (n=${args.n})` };
 }
 
-// bundle: DWe — multi-mode seeding: rank candidate diagonals per side by
-// touch score, plus clustered horizontal pivot levels per side.
+// bundle: DWe — multi-mode seeding: the TradingView lines live on the last bar
+// (up to maxDiagonalPerSide per side, pivot period = n) plus the S/R engine's
+// horizontal levels (top maxHorizontalPerSide per side by touches).
 async function computeMulti(args: ComputeMultiArgs): Promise<ComputeResult> {
-  const bars = await loadPivotBars(args.ticker, args.timeframe);
+  const bars = await loadSeedBars(args.ticker, args.timeframe);
   if (!bars || bars.dates.length < args.n * 2 + 2) {
     return { success: false, message: "not enough price history" };
   }
-  const { highIdx, lowIdx } = findPivots(bars, args.n);
   const key = args.ticker.toUpperCase();
 
-  // Diagonals: score all pairs of the last 10 pivots per side.
-  const tlSeeds: SeededTrendline[] = [];
-  for (const [pivots, kind] of [
-    [highIdx.slice(-10), "resistance"],
-    [lowIdx.slice(-10), "support"],
-  ] as const) {
-    const cands: { i1: number; i2: number; score: number }[] = [];
-    for (let a = 0; a < pivots.length - 1; a++) {
-      for (let b = a + 1; b < pivots.length; b++) {
-        const score = scoreLine(bars, pivots[a], pivots[b], kind);
-        if (score > 0) cands.push({ i1: pivots[a], i2: pivots[b], score });
-      }
-    }
-    cands.sort((x, y) => y.score - x.score);
-    for (const c of cands.slice(0, args.maxDiagonalPerSide)) {
-      tlSeeds.push(makeTrendlineSeed(bars, c.i1, c.i2, kind, args.futureBars, "auto-trendline-multi", c.score));
-    }
-  }
+  const tv = computeTvTrendlines({ closes: bars.closes, highs: bars.highs, lows: bars.lows }, { pivotPeriod: args.n, maxLines: args.maxDiagonalPerSide });
+  const tlSeeds = tv.lines.map((l) =>
+    makeTrendlineSeed(l.kind, bars.dates[l.i1], l.price1, bars.dates[l.i2], l.price2, args.futureBars, "auto-trendline-multi", l.i2 - l.i1)
+  );
 
-  // Horizontals: cluster pivot prices (0.75% tolerance), rank by touch count.
-  const lastClose = bars.closes[bars.closes.length - 1];
   const srSeeds: SeededLevel[] = [];
-  for (const [pivots, price] of [
-    [highIdx, bars.highs],
-    [lowIdx, bars.lows],
-  ] as const) {
-    const clusters: { avg: number; count: number }[] = [];
-    for (const i of pivots) {
-      const p = price[i];
-      const hit = clusters.find((c) => Math.abs(p - c.avg) / c.avg <= 0.0075);
-      if (hit) { hit.avg = (hit.avg * hit.count + p) / (hit.count + 1); hit.count++; }
-      else clusters.push({ avg: p, count: 1 });
-    }
-    clusters.sort((x, y) => y.count - x.count);
-    for (const c of clusters.filter((cl) => cl.count >= 2).slice(0, args.maxHorizontalPerSide)) {
-      srSeeds.push({
-        type: "horizontal",
-        price: c.avg,
-        hidden: false,
-        createdAt: Date.now(),
-        source: "auto-trendline-multi",
-        compositeScore: c.count,
-        role: c.avg >= lastClose ? "resistance" : "support",
-      });
+  if (args.maxHorizontalPerSide > 0) {
+    const lastClose = bars.closes[bars.closes.length - 1];
+    const levels = detectSRLevels(bars, { ...DEFAULT_SR_CONFIG, enableMA: false, enableFib: false, pivotLeft: args.n, pivotRight: args.n });
+    for (const role of ["resistance", "support"] as const) {
+      const side = levels
+        .filter((lv) => lv.type === "horizontal" && (role === "resistance" ? lv.price >= lastClose : lv.price < lastClose))
+        .sort((a, b) => b.touchCount - a.touchCount)
+        .slice(0, args.maxHorizontalPerSide);
+      for (const lv of side) {
+        srSeeds.push({ type: "horizontal", price: lv.price, hidden: false, createdAt: Date.now(), source: "auto-trendline-multi", compositeScore: lv.touchCount, role });
+      }
     }
   }
 
   if (tlSeeds.length + srSeeds.length === 0) {
-    return { success: false, message: "no significant trendlines found" };
+    return { success: false, message: "no live TradingView lines or S/R levels found" };
   }
-  if (tlSeeds.length) {
-    writeSeeds(TL_SEEDS_KEY, key, [...loadSeeds<SeededTrendline>(TL_SEEDS_KEY, key), ...tlSeeds]);
-    writeSeeds(TL_PERSISTENT_KEY, key, [...loadSeeds<SeededTrendline>(TL_PERSISTENT_KEY, key), ...tlSeeds]);
-  }
+  if (tlSeeds.length) writeTrendlineSeeds(key, tlSeeds);
   if (srSeeds.length) {
     writeSeeds(SR_SEEDS_KEY, key, [...loadSeeds<SeededLevel>(SR_SEEDS_KEY, key), ...srSeeds]);
     writeSeeds(SR_PERSISTENT_KEY, key, [...loadSeeds<SeededLevel>(SR_PERSISTENT_KEY, key), ...srSeeds]);
@@ -597,7 +529,7 @@ export function SeededOverlaysManager({
 
   // Auto Trendline Backtest hand-off: a row's "overlay on Charts" writes a
   // pending payload (lib/sendAutoTrendlineToCharts) and navigates here. Once
-  // the active ticker matches, consume it and seed that row's fractal lines
+  // the active ticker matches, consume it and seed that row's Fractal Lines
   // (single mode, the backtest's n + timeframe). Peek first: Charts can mount
   // with the previous ticker before `?ticker=` is applied.
   useEffect(() => {
@@ -675,7 +607,7 @@ export function SeededOverlaysManager({
             <div className="flex flex-col gap-0.5">
               <label
                 className="text-[9px] uppercase tracking-wider text-muted-foreground"
-                title="Fractal period — pivot needs n bars on each side. DojiEmoji default: 10."
+                title="n — single mode: Fractal Lines period (a pivot needs n bars on each side; default 10). Multi mode: TradingView pivot period (indicator default 20)."
               >
                 n
               </label>
@@ -733,7 +665,7 @@ export function SeededOverlaysManager({
           <div className="flex items-center gap-2 mt-1.5 flex-wrap">
             <label
               className="flex items-center gap-1 text-[10px] cursor-pointer select-none"
-              title="Find all significant trendlines (ranked) and horizontal support/resistance levels — not just one resistance + one support."
+              title="Multi: TradingView Trend Lines v2 (the lines live on the last bar, up to N per side) + horizontal S/R levels from the Levels engine. Off: Fractal Lines — one resistance + one support through the two most recent fractal pivots."
             >
               <input
                 type="checkbox"
@@ -757,7 +689,7 @@ export function SeededOverlaysManager({
                 <div className="flex items-center gap-1">
                   <label
                     className="text-[9px] uppercase tracking-wider text-muted-foreground"
-                    title="Max diagonal trendlines per side (resistance / support)."
+                    title="Max TradingView lines per side (resistance / support)."
                   >
                     Diag/side
                   </label>
@@ -778,7 +710,7 @@ export function SeededOverlaysManager({
                 <div className="flex items-center gap-1">
                   <label
                     className="text-[9px] uppercase tracking-wider text-muted-foreground"
-                    title="Max horizontal S/R levels per side. Set 0 to disable horizontals."
+                    title="Max horizontal S/R levels per side (S/R engine, ranked by touches). Set 0 to disable horizontals."
                   >
                     Horiz/side
                   </label>

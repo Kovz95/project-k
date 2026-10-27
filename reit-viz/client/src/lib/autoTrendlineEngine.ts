@@ -1,4 +1,4 @@
-// Auto-Trendline backtest — per-name series load (ticker / pair ratio /
+// Auto-Trendline backtest (Fractal Lines engine, lib/fractalTrendlines) — per-name series load (ticker / pair ratio /
 // basket composite / workbook series), downsample, auto-trendline crosses and
 // forward stats per (n, cross kind), moved verbatim out of
 // pages/AutoTrendlineBacktest.tsx (handleRunScan) so the page and its nightly
@@ -7,7 +7,7 @@ import { fetchWorkbookSeriesForTicker } from "@/lib/fetchWorkbookSeriesForTicker
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
-import { computeAutoTrendlines } from "@/lib/computeAutoTrendlines";
+import { computeFractalCrosses } from "@/lib/fractalTrendlines";
 import { TRENDLINE_DIRECTION_MAP } from "@/lib/trendlineDirectionMap";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { isBasketTicker, extractBasketId } from "@/lib/basketUtils";
@@ -174,10 +174,10 @@ export async function atlScanItem(
 
   for (const nVal of nValues) {
     if (isCancelled()) return { rows: out };
-    const result = computeAutoTrendlines(candles, nVal);
+    const crosses = computeFractalCrosses(candles, nVal);
     const kindBuckets = new Map<CrossKind, any[]>();
     for (const kind of ALL_CROSS_KINDS) kindBuckets.set(kind, []);
-    for (const cross of result.crosses) {
+    for (const cross of crosses) {
       if (enabledKinds.has(cross.kind)) {
         kindBuckets.get(cross.kind)!.push(cross);
       }

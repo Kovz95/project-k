@@ -12,7 +12,6 @@ import { fetchWorkbookSeriesForTicker } from "@/lib/fetchWorkbookSeriesForTicker
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
-import { computeAutoTrendlines } from "@/lib/computeAutoTrendlines";
 import { TRENDLINE_DIRECTION_MAP } from "@/lib/trendlineDirectionMap";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { sendAutoTrendlineToCharts } from "@/lib/sendAutoTrendlineToCharts";

@@ -7,7 +7,8 @@ import { detectChartPatterns, rankRelevance, type PatternBar } from "@/lib/detec
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { computeFibAnalysis, computeFibSwing, FIB_RETRACEMENTS, FIB_EXTENSIONS } from "@/lib/fibAnalysis";
 import { computeFractalTrendlines, resampleWeekly } from "@/lib/fractalTrendlines";
-import { computeAutoTrendlines, detectPatterns } from "@/lib/computeAutoTrendlines";
+import { detectPatterns } from "@/lib/computeAutoTrendlines";
+import { computeFractalCrosses } from "@/lib/fractalTrendlines";
 import { d as detectTrendlines, D as DEFAULT_TRENDLINE_CONFIG } from "@/lib/trendlines";
 import { computeTDSequential, computeTDST } from "@/lib/quantIndicators";
 import { computeMaByType, MA_TYPES } from "@/lib/maEngine";
@@ -300,37 +301,35 @@ const keysOf = (ps: { key: string }[]) => Array.from(new Set(ps.map((p) => p.key
   check(wk.length < bars.length && wk.every((w) => bars.some((b) => b.time === w.time)), "P0-5 resampleWeekly dates are existing daily bar dates");
 }
 
-// ── P0-6 detectTrendlines broken flag ────────────────────────────────────
+// ── P0-6 detectTrendlines (TradingView Trend Lines v2 — the only screen engine) ──
 {
-  // resistance touched 3× then broken by +3%
-  const base = [...randomWalk(80, 0.003, 21, 95)];
-  const line = path([100, 102, 100.5, 102.7, 101, 103.4, 101.5, 104.1, 107.5, 108], 10);
-  const closes = [...base, ...line];
-  const bars = toBars(closes, 0.001, 4);
+  // A long random walk at a short pivot period: live lines + lines broken within the keep window.
+  const closes = [...randomWalk(600, 0.012, 7, 100)];
+  const bars = toBars(closes, 0.004, 11);
   const o = ohlcOf(bars);
-  // The legacy pivot-pairs method (the default is now tv-pivots — see verify-tv-trendlines.mts).
-  const res = detectTrendlines(o, { ...DEFAULT_TRENDLINE_CONFIG, method: "pivot-pairs", filterBrokenLines: false, minTouchCount: 2, topN: 20 });
+  const res = detectTrendlines(o, { ...DEFAULT_TRENDLINE_CONFIG, tvPivotPeriod: 5, filterBrokenLines: false });
   const broken = res.filter((r) => r.broken);
   check(res.length > 0, "P0-6 detectTrendlines returns lines", `${res.length} lines, ${broken.length} broken`);
-  check(broken.every((r) => r.brokenAtDate != null && r.brokenAtIndex != null), "P0-6 broken lines carry brokenAtDate/Index");
-  const filtered = detectTrendlines(o, { ...DEFAULT_TRENDLINE_CONFIG, method: "pivot-pairs", filterBrokenLines: true, minTouchCount: 2, topN: 20 });
-  check(filtered.every((r) => !r.broken), "P0-6 filterBrokenLines drops broken lines");
-  const tv = detectTrendlines(o, { ...DEFAULT_TRENDLINE_CONFIG, tvPivotPeriod: 5 });
-  check(DEFAULT_TRENDLINE_CONFIG.method === "tv-pivots" && tv.every((r) => r.engine === "tv-pivots" && (r.kind === "support" ? r.slope > 0 : r.slope < 0)), "P0-6 default tv-pivots: rising support / falling resistance only", `${tv.length} lines`);
+  check(res.every((r) => r.engine === "tv-pivots" && (r.kind === "support" ? r.slope > 0 : r.slope < 0)), "P0-6 rising support / falling resistance only");
+  check(broken.every((r) => r.brokenAtDate != null && r.brokenAtIndex != null && (r.kind === "support" ? r.breakDir === "down" : r.breakDir === "up")), "P0-6 broken lines carry brokenAtDate/Index + the engine's break direction");
+  check(res.filter((r) => !r.broken).every((r) => r.breakDir === null && r.brokenAtIndex === null), "P0-6 live lines have no break");
+  const filtered = detectTrendlines(o, { ...DEFAULT_TRENDLINE_CONFIG, tvPivotPeriod: 5, filterBrokenLines: true });
+  check(filtered.every((r) => !r.broken) && filtered.length === res.length - broken.length, "P0-6 filterBrokenLines drops exactly the broken lines");
+  check(!("method" in DEFAULT_TRENDLINE_CONFIG), "P0-6 no method switch remains on the trendline config");
 }
 
-// ── P0-7 computeAutoTrendlines crosses (walk-forward) ────────────────────
+// ── P0-7 computeFractalCrosses (Fractal Lines engine, walk-forward) ──────
 {
   const closes = [...path([100, 108, 101, 109, 102, 110, 103, 111, 104, 118], 8)];
-  const bars = toBars(closes, 0.002, 6).map((b) => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close }));
-  const r = computeAutoTrendlines(bars, 3);
-  const kinds = new Set(r.crosses.map((c) => c.kind));
-  check(r.crosses.length > 0 && r.crosses.every((c) => c.barIdx >= 3 * 2 + 2), "P0-7 crosses exist and none before the first two pivots can exist", `${[...kinds].join(",")} n=${r.crosses.length}`);
+  const bars = toBars(closes, 0.002, 6).map((b) => ({ high: b.high, low: b.low, close: b.close }));
+  const r = computeFractalCrosses(bars, 3);
+  const kinds = new Set(r.map((c) => c.kind));
+  check(r.length > 0 && r.every((c) => c.barIdx >= 3 * 2 + 2), "P0-7 crosses exist and none before the first two pivots can exist", `${[...kinds].join(",")} n=${r.length}`);
   check([...kinds].every((k) => /^cross_(above|below)_(upper|lower)$/.test(k)), "P0-7 cross kinds ∈ the 4 known kinds");
   // walk-forward: truncating the series must not change earlier crosses
-  const half = computeAutoTrendlines(bars.slice(0, 50), 3);
-  const early = r.crosses.filter((c) => c.barIdx < 50);
-  check(JSON.stringify(half.crosses) === JSON.stringify(early), "P0-7 truncation invariance (no lookahead)", `${half.crosses.length} vs ${early.length}`);
+  const half = computeFractalCrosses(bars.slice(0, 50), 3);
+  const early = r.filter((c) => c.barIdx < 50);
+  check(JSON.stringify(half) === JSON.stringify(early), "P0-7 truncation invariance (no lookahead)", `${half.length} vs ${early.length}`);
 }
 
 // ── P0-8 TD Sequential / TDST ────────────────────────────────────────────

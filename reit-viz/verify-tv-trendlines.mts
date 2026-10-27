@@ -180,7 +180,7 @@ function synth(lowsAt: Record<number, number>, base: (i: number) => number, n: n
   const n = 90;
   const bars = synth({ 20: 90, 40: 95 }, (i) => 100 + 0.25 * i, n, { 70: 95 });
   const ds = dates(n);
-  check(TrendlinesPanel.method === "tv-pivots", "default trendline method is tv-pivots");
+  check(!("method" in TrendlinesPanel) && TrendlinesPanel.tvPivotPeriod === 20, "TradingView is the only trendline engine (no method switch; pivot period 20)");
   const all = detectTrendlines({ dates: ds, ...bars }, { ...TrendlinesPanel, tvPivotPeriod: prd });
   const tl = all.find((l) => l.i1 === 20 && l.i2 === 40);
   check(!!tl && tl.broken && tl.brokenAtIndex === 70 && tl.breakDir === "down" && tl.engine === "tv-pivots", "detectTrendlines(tv-pivots) returns the broken line with breakDir/brokenAtIndex", JSON.stringify(all.map((l) => [l.kind, l.i1, l.i2, l.broken, l.brokenAtIndex])));

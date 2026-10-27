@@ -171,22 +171,11 @@ if (ONLY.includes('L')) {
   check(lf.length > 0 && fibLabels.every((l) => /^Fib (23\.6|38\.2|50\.0|61\.8|78\.6)%$/.test(l)), 'L-4 fib-only rows carry retracement ratios', fibLabels.join(','));
 
   phase = 'L-5';
-  const perMethod = {};
+  // TradingView Trend Lines v2 is the only trendline engine: no method select; the pivot period knob drives detection.
   await setCheckbox('cs-scan-trendlines', true); await settle(300);
-  for (const method of ['pivot-pairs', 'fractals', 'ransac']) {
-    await setControl('tl-method', method); await settle(200);
-    await setCheckbox('tl-filter-broken', false);
-    await runLevels(['trendlines']);
-    const rows = await lineRows();
-    perMethod[method] = rows.length;
-    if (method === 'ransac' && rows.length) {
-      const minInl = await page.$eval(sel('tl-ransac-min-inliers'), (el) => Number(el.value)).catch(() => 4);
-      const below = rows.filter((r) => parseInt(r.cells[4] || '0', 10) < minInl).length;
-      log(`L-5 note: RANSAC min-inliers ${minInl}; ${below}/${rows.length} rows show fewer post-hoc touches (${rows.map((r) => r.cells[4]).join(',')}) — inliers (ATR tol) ≠ touches (pct tol), informational`);
-    }
-  }
-  check(Object.values(perMethod).every((n) => n > 0), 'L-5 each trendline method returns rows', JSON.stringify(perMethod));
-  await setControl('tl-method', 'pivot-pairs'); await settle(200);
+  check(!(await page.$(sel('tl-method'))) && !!(await page.$(sel('tl-tv-period'))), 'L-5 no Method select; TradingView pivot-period knob present');
+  await setControl('tl-tv-period', 10); await settle(200);
+  await setCheckbox('tl-filter-broken', false);
   await runLevels(['trendlines']);
   const unfiltered = await lineRows();
   const brokenBefore = unfiltered.filter((r) => r.cells[r.cells.length - 2] === 'B' || /\bB\b/.test(r.cells.slice(-3).join(' '))).length;

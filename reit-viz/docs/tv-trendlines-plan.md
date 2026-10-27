@@ -197,3 +197,20 @@ screen dropdown already isolates Levels alerts) and email/push delivery.
 **Real-data note:** at the indicator's defaults (pivot period 20) lines are sparse on daily
 REIT data — see the universe counts in the session summary; the panel / Levels knobs lower the
 pivot period when more lines are wanted.
+
+## 7. Engine consolidation (2026-10-27, follow-up)
+
+User ask: keep only TradingView Trend Lines v2 and the Charts "Fractal Lines" indicator; remove
+every other trendline engine and re-point its users onto those two.
+
+| Removed | Replaced by | Surfaces |
+|---|---|---|
+| `lib/trendlines.ts` pivot-pairs / fractals (5-bar) / RANSAC methods (+ ATR tolerance, touch scoring, dedupe, `method` switch) | TradingView (`detectTrendlines` is now only the TV adapter; `TrendlineConfig` = `tvPivotPeriod / tvPivotCount / tvMaxLines / tvTolPct / tvKeepBrokenBars / topN / filterBrokenLines`) | Levels page (Method select + the old knobs removed; `tl-tv-period`, `tl-tv-count`, `tl-tv-tol`, `tl-filter-broken` always shown), nightly Levels alert, Charts Auto Trendlines, walls, Pairs, Universal |
+| `lib/computeAutoTrendlines.ts` `computeAutoTrendlines` (walk-forward two-pivot cross detector; non-strict pivots) | `lib/fractalTrendlines.ts` `computeFractalCrosses(bars, n)` — the Fractal Lines indicator replayed bar by bar (strict n-bar pivots, confirmed at i+n), same four cross kinds, no lookahead | `/auto-trendline-backtest` (`lib/autoTrendlineEngine.ts`) + its nightly alert; `computeAutoTrendlines.ts` keeps only `detectPatterns` / `detectChannels` for the Pattern Screener |
+| `SeededOverlaysManager` private `findPivots` / `scoreLine` (single: last-2 pivots; multi: pair scoring over the last 10 pivots + pivot-price clustering) | single = `computeFractalTrendlines` (identical lines to the Charts indicator); multi = `computeTvTrendlines` (pivot period = n, up to N lines/side) + `detectSRLevels` (horizontals, top N/side by touches) | Charts Seeds popover "Draw", Auto-Trendline backtest "overlay on Charts" handoff |
+
+`keyTechnicals.lineBreak()` is engine-only now (no hysteresis fallback); `walkForwardBreaks("trendline")`
+is the TV break stream unconditionally. Suites: `verify-tv-trendlines.mts` 23/23,
+`verify-detect-engines.mts` 104/104 (P0-6 = TV lines/breaks/filter, P0-7 = `computeFractalCrosses`);
+`verify-detect-pages.mjs` L-5 no longer loops methods. Old saved alert specs / workspace state that
+still carry `method` or the legacy knobs are ignored (unknown keys).

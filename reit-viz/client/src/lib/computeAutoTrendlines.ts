@@ -1,10 +1,9 @@
-// Auto pattern / channel / trendline detection used by PatternScreener and
-// AutoTrendlineBacktest.
+// Auto pattern / channel detection used by PatternScreener.
 //
 // Patterns delegate to lib/detectChartPatterns (the full geometric detector);
-// channels fit regression bands over rolling lookbacks; computeAutoTrendlines
-// runs a walk-forward pivot-trendline cross detector (pivots only become
-// "known" n bars after they form, so crosses carry no lookahead).
+// channels fit regression bands over rolling lookbacks. (The walk-forward
+// trendline-cross detector that used to live here was replaced 2026-10-27 by
+// lib/fractalTrendlines computeFractalCrosses — the Fractal Lines engine.)
 
 import { detectChartPatterns, type DetectedPattern } from "@/lib/detectChartPatterns";
 
@@ -61,26 +60,6 @@ export interface ChannelOptions {
   maxChannels?: number;
   lookbackBars?: number | number[];
   minBars?: number;
-  [key: string]: any;
-}
-
-export type TrendlineCrossKind =
-  | "cross_above_upper"
-  | "cross_below_upper"
-  | "cross_above_lower"
-  | "cross_below_lower";
-
-export interface TrendlineCross {
-  kind: TrendlineCrossKind;
-  barIdx: number;
-  price?: number;
-  line?: string;
-}
-
-export interface AutoTrendlineResult {
-  patterns?: PatternResult[];
-  channels?: ChannelResult[];
-  crosses: TrendlineCross[];
   [key: string]: any;
 }
 
@@ -303,98 +282,4 @@ export function detectChannels(
 
   out.sort((x, y) => (y.score ?? 0) - (x.score ?? 0));
   return out.slice(0, o.maxChannels ?? out.length);
-}
-
-/**
- * Walk-forward pivot-trendline crosses for AutoTrendlineBacktest.
- *
- * Pivot highs/lows use a symmetric window of n bars and only become active
- * n bars after they print. The "upper" line joins the last two known pivot
- * highs, the "lower" line the last two known pivot lows; each bar's close is
- * tested against both extrapolated lines for crossings.
- */
-export function computeAutoTrendlines(
-  candles: any[],
-  n?: number,
-  _opts?: PatternOptions
-): AutoTrendlineResult {
-  const bars = Array.isArray(candles) ? candles : [];
-  const len = bars.length;
-  const win = Math.max(2, Math.round(n ?? 5));
-  const crosses: TrendlineCross[] = [];
-  if (len < win * 2 + 2) return { patterns: [], channels: [], crosses };
-
-  const highOf = (b: any): number => (Number.isFinite(b?.high) ? b.high : b?.close ?? b?.value);
-  const lowOf = (b: any): number => (Number.isFinite(b?.low) ? b.low : b?.close ?? b?.value);
-  const closeOf = (b: any): number => (Number.isFinite(b?.close) ? b.close : b?.value);
-
-  const isPivotHigh = (i: number): boolean => {
-    const h = highOf(bars[i]);
-    if (!Number.isFinite(h)) return false;
-    for (let j = i - win; j <= i + win; j++) {
-      if (j === i || j < 0 || j >= len) continue;
-      if (highOf(bars[j]) > h) return false;
-    }
-    return true;
-  };
-  const isPivotLow = (i: number): boolean => {
-    const l = lowOf(bars[i]);
-    if (!Number.isFinite(l)) return false;
-    for (let j = i - win; j <= i + win; j++) {
-      if (j === i || j < 0 || j >= len) continue;
-      if (lowOf(bars[j]) < l) return false;
-    }
-    return true;
-  };
-
-  type Line = { x1: number; y1: number; x2: number; y2: number };
-  const valueAt = (line: Line, x: number): number =>
-    line.y1 + ((line.y2 - line.y1) / (line.x2 - line.x1)) * (x - line.x1);
-
-  let highPivots: number[] = [];
-  let lowPivots: number[] = [];
-  let upper: Line | null = null;
-  let lower: Line | null = null;
-
-  for (let t = 1; t < len; t++) {
-    // A pivot at index t-win is confirmed at bar t.
-    const confirmIdx = t - win;
-    if (confirmIdx >= win) {
-      if (isPivotHigh(confirmIdx)) {
-        highPivots.push(confirmIdx);
-        if (highPivots.length > 2) highPivots = highPivots.slice(-2);
-        if (highPivots.length === 2) {
-          const [p1, p2] = highPivots;
-          upper = { x1: p1, y1: highOf(bars[p1]), x2: p2, y2: highOf(bars[p2]) };
-        }
-      }
-      if (isPivotLow(confirmIdx)) {
-        lowPivots.push(confirmIdx);
-        if (lowPivots.length > 2) lowPivots = lowPivots.slice(-2);
-        if (lowPivots.length === 2) {
-          const [p1, p2] = lowPivots;
-          lower = { x1: p1, y1: lowOf(bars[p1]), x2: p2, y2: lowOf(bars[p2]) };
-        }
-      }
-    }
-
-    const cPrev = closeOf(bars[t - 1]);
-    const cCur = closeOf(bars[t]);
-    if (!Number.isFinite(cPrev) || !Number.isFinite(cCur)) continue;
-
-    if (upper && t > upper.x2) {
-      const vPrev = valueAt(upper, t - 1);
-      const vCur = valueAt(upper, t);
-      if (cPrev <= vPrev && cCur > vCur) crosses.push({ kind: "cross_above_upper", barIdx: t, price: cCur, line: "upper" });
-      else if (cPrev >= vPrev && cCur < vCur) crosses.push({ kind: "cross_below_upper", barIdx: t, price: cCur, line: "upper" });
-    }
-    if (lower && t > lower.x2) {
-      const vPrev = valueAt(lower, t - 1);
-      const vCur = valueAt(lower, t);
-      if (cPrev <= vPrev && cCur > vCur) crosses.push({ kind: "cross_above_lower", barIdx: t, price: cCur, line: "lower" });
-      else if (cPrev >= vPrev && cCur < vCur) crosses.push({ kind: "cross_below_lower", barIdx: t, price: cCur, line: "lower" });
-    }
-  }
-
-  return { patterns: [], channels: [], crosses };
 }

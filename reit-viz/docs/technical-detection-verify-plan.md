@@ -219,7 +219,7 @@ Pass criterion is stated per check. "series" = `__chartsPanes` introspection; "i
 | L-2 | Horizontal only (others off), `sr-min-touches` 3 → 5 | row count non-increasing; every `sr-level-row` price within the lookback range; colour rule: rows above last close red, below green (DOM class or ink) |
 | L-3 | MA levels: `sr-ma-type-sma` + `sr-ma-type-ema` only, `sr-ma-period-50` + `-200` | rows labelled `MA: SMA(50)…` only for the chosen 4 combos; chart draws the MA as a full `LineSeries` (not a flat price line); run time < 5 s single ticker |
 | L-4 | Fib only | rows with fibLevel ∈ {.236,.382,.5,.618,.786}; Dashed price lines |
-| L-5 | Trendlines: `tl-method` pivot-pairs → fractals → ransac, `tl-filter-broken` | each method returns rows; ransac rows have inliers ≥ `tl-ransac-min-inliers`; filter-broken hides `broken` rows; broken lines Dashed on chart |
+| L-5 | Trendlines: TradingView Trend Lines v2 only (no `tl-method` since 2026-10-27), `tl-tv-period` 10, `tl-filter-broken` | pivot-period knob present, rows returned; filter-broken hides `broken` rows; broken lines Dashed on chart |
 | L-6 | Donchian `cs-donchian-55` + squeeze `cs-squeeze-pctile` 20 | crossing screener rows of both kinds with dates ≤ today, score ∈ (0,1]; `lt-future-bars` 60 extends the dotted projection |
 | L-7 | `cs-timeframe` weekly, monthly | detection reruns on resampled bars, fewer rows, no errors |
 | L-8 | Sorts + collapse | every `sr-sort-*` / `tl-sort-*` header reorders; `cs-detector-collapse` / `cs-screener-collapse` toggle |

@@ -214,3 +214,87 @@ export function computeFractalTrendlines(
     n,
   };
 }
+
+// ── Walk-forward crosses ───────────────────────────────────────────────────────
+
+export type FractalCrossKind =
+  | "cross_above_upper"
+  | "cross_below_upper"
+  | "cross_above_lower"
+  | "cross_below_lower";
+
+export interface FractalCross {
+  kind: FractalCrossKind;
+  /** Bar of the crossing close. */
+  barIdx: number;
+  price: number;
+  line: "upper" | "lower";
+}
+
+export interface FractalCrossBar {
+  high: number;
+  low: number;
+  close: number;
+}
+
+/**
+ * The Fractal Lines indicator replayed bar by bar: the resistance ("upper")
+ * line is always the one through the two most recent CONFIRMED pivot highs,
+ * the support ("lower") line through the two most recent confirmed pivot lows
+ * (same strict n-bar pivot rule as computeFractalTrendlines — a pivot at i is
+ * known at bar i + n). A cross is the close changing side of the current line
+ * between consecutive bars. Pivots only become known n bars after they form,
+ * so the stream carries no lookahead (truncating the input never changes
+ * earlier crosses). Used by the Auto-Trendline backtest and its nightly alert.
+ */
+export function computeFractalCrosses(bars: FractalCrossBar[], n: number): FractalCross[] {
+  const len = Array.isArray(bars) ? bars.length : 0;
+  const win = Math.max(1, Math.round(Number.isFinite(n) ? n : 10));
+  const crosses: FractalCross[] = [];
+  if (len < win * 2 + 2) return crosses;
+
+  const isPivot = (i: number, side: "high" | "low"): boolean => {
+    const v = bars[i][side];
+    if (!Number.isFinite(v)) return false;
+    for (let k = 1; k <= win; k++) {
+      const a = bars[i - k][side], b = bars[i + k][side];
+      if (side === "high" ? !(v > a && v > b) : !(v < a && v < b)) return false;
+    }
+    return true;
+  };
+
+  type Line = { x1: number; y1: number; x2: number; y2: number };
+  const valueAt = (l: Line, x: number) => l.y1 + ((l.y2 - l.y1) / (l.x2 - l.x1)) * (x - l.x1);
+  let highPivots: number[] = [];
+  let lowPivots: number[] = [];
+  let upper: Line | null = null;
+  let lower: Line | null = null;
+
+  for (let t = 1; t < len; t++) {
+    // A pivot at index t - win is confirmed at bar t.
+    const c = t - win;
+    if (c >= win) {
+      if (isPivot(c, "high")) {
+        highPivots = [...highPivots.slice(-1), c];
+        if (highPivots.length === 2) upper = { x1: highPivots[0], y1: bars[highPivots[0]].high, x2: c, y2: bars[c].high };
+      }
+      if (isPivot(c, "low")) {
+        lowPivots = [...lowPivots.slice(-1), c];
+        if (lowPivots.length === 2) lower = { x1: lowPivots[0], y1: bars[lowPivots[0]].low, x2: c, y2: bars[c].low };
+      }
+    }
+    const cPrev = bars[t - 1].close, cCur = bars[t].close;
+    if (!Number.isFinite(cPrev) || !Number.isFinite(cCur)) continue;
+    if (upper && t > upper.x2) {
+      const vPrev = valueAt(upper, t - 1), vCur = valueAt(upper, t);
+      if (cPrev <= vPrev && cCur > vCur) crosses.push({ kind: "cross_above_upper", barIdx: t, price: cCur, line: "upper" });
+      else if (cPrev >= vPrev && cCur < vCur) crosses.push({ kind: "cross_below_upper", barIdx: t, price: cCur, line: "upper" });
+    }
+    if (lower && t > lower.x2) {
+      const vPrev = valueAt(lower, t - 1), vCur = valueAt(lower, t);
+      if (cPrev <= vPrev && cCur > vCur) crosses.push({ kind: "cross_above_lower", barIdx: t, price: cCur, line: "lower" });
+      else if (cPrev >= vPrev && cCur < vCur) crosses.push({ kind: "cross_below_lower", barIdx: t, price: cCur, line: "lower" });
+    }
+  }
+  return crosses;
+}
