@@ -293,3 +293,14 @@ A row's "→ Charts" with an as-of date also turns on Trendlines v2 on Charts an
 pivot knobs (HandoffIndicator `autoTrendlines`). Gotcha fixed in aab5bc0: the three send callbacks are
 `useCallback([futureBars])` and captured a stale `openLevelsView` — it is now a useCallback they depend on.
 Prod probe: scratchpad `levels-asof-prod.mjs` (15/15; ASOF env = 2025-10-27 → 61 rows all ≤ the date).
+
+## 14. Pairs Screener "As of" (2026-10-27, f197dda)
+
+`dataService.getPairsData(…, overrides?, endDate?)`: bars after `endDate` are ignored, so the ratio / z-scores /
+cointegration / OLS residual backtest are what they were that day. `pairsScreenerEngine.screenPair` passes
+`settings.asOf`. /pair-screener toolbar "As of" (`screener-asof`, Latest = `screener-asof-clear`), saved with
+the workspace; the nightly-alert button refuses while set. "View" → `navigateToPairs(A, B, "close",
+{ anchorDate })` (`PairsHandoff.anchorDate`), and /pairs anchors the ratio chart's Fractal Trendlines
+(auto-enabled) + Trendlines v2 when on at that date on arrival. Prod probe: scratchpad
+`pairscreener-asof-prod.mjs` (9/9; Office pair combo, 10 pairs: every statistic differs between the latest and
+the 2025-10-27 run; View → CDP/CUZ with "Fractal R/S (n10) @ 2025-10-27").
