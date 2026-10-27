@@ -1178,7 +1178,7 @@ export default function LevelsAndTrendlines() {
                 setScanTrendlines(true); setLookback(1); setIncludeCurrent(false);
               }}
               className="text-[11px] px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground"
-              title="Set up a trendline watch: diagonal trendlines only (TradingView Trend Lines v2), breaks in either direction on the last candle. Then click Run, or 'Alert me' to get new breaks nightly."
+              title="Set up a trendline watch: diagonal trendlines only (Trendlines v2), breaks in either direction on the last candle. Then click Run, or 'Alert me' to get new breaks nightly."
               data-testid="levels-watch-trendlines"
             >
               Watch trendlines
@@ -1239,7 +1239,7 @@ export default function LevelsAndTrendlines() {
             <label className="flex items-center gap-1 text-[11px]" title="Horizontal support / resistance pivots"><input type="checkbox" checked={scanHorizontal} onChange={(e) => setScanHorizontal(e.target.checked)} data-testid="cs-scan-horizontal" />Horizontal</label>
             <label className="flex items-center gap-1 text-[11px]" title="Moving-average bounce levels"><input type="checkbox" checked={scanMA} onChange={(e) => setScanMA(e.target.checked)} data-testid="cs-scan-ma" />Moving averages</label>
             <label className="flex items-center gap-1 text-[11px]" title="Fibonacci retracement levels"><input type="checkbox" checked={scanFib} onChange={(e) => setScanFib(e.target.checked)} data-testid="cs-scan-fib" />Fibonacci</label>
-            <label className="flex items-center gap-1 text-[11px]" title="Diagonal trendlines (pivot-pair, fractals, or RANSAC)"><input type="checkbox" checked={scanTrendlines} onChange={(e) => setScanTrendlines(e.target.checked)} data-testid="cs-scan-trendlines" />Diagonal trendlines</label>
+            <label className="flex items-center gap-1 text-[11px]" title="Diagonal trendlines (Trendlines v2)"><input type="checkbox" checked={scanTrendlines} onChange={(e) => setScanTrendlines(e.target.checked)} data-testid="cs-scan-trendlines" />Diagonal trendlines</label>
             <label className="flex items-center gap-1 text-[11px]" title="Donchian breakout: close breaks above the prior N-bar high (or below the prior N-bar low) as a fresh cross."><input type="checkbox" checked={scanDonchian} onChange={(e) => setScanDonchian(e.target.checked)} data-testid="cs-scan-donchian" />N-bar high/low</label>
             {scanDonchian && (
               <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
@@ -1332,7 +1332,7 @@ export default function LevelsAndTrendlines() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider" title="If checked, lines the indicator already erased (broken within the last 250 bars) are not listed.">Broken Lines</label>
                 <label className="flex items-center gap-1 text-[10px]"><input type="checkbox" data-testid="tl-filter-broken" checked={tlFilterBroken} onChange={(e) => setTlFilterBroken(e.target.checked)} />Hide broken</label>
               </div>
-              <span className="text-[9px] text-muted-foreground self-center" title="TradingView 'Trend Lines v2': rising support / falling resistance through the last N confirmed pivots; a line is valid only while no close has crossed it.">TradingView Trend Lines v2</span>
+              <span className="text-[9px] text-muted-foreground self-center" title="Trendlines v2 (port of TradingView 'Trend Lines v2'): rising support / falling resistance through the last N confirmed pivots; a line is valid only while no close has crossed it.">Trendlines v2</span>
             </div>
           )}
         </div>

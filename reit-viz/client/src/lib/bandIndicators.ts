@@ -716,7 +716,7 @@ export function renderBandIndicators(
       }
 
       // ── Trend-section auto-detection overlays (Charts/ChartPane + Pairs MiniChart
-      // parity): Fractal Lines, Auto Trendlines, S/R Levels, Fibonacci Levels.
+      // parity): Fractal Trendlines, Trendlines v2, S/R Levels, Fibonacci Levels.
       // Value series only, so the detectors get highs = lows = closes. Before
       // this block the panel's Trend switches were inert on every band host.
       if (

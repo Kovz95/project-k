@@ -371,7 +371,7 @@ export default function AutoTrendlineBacktest() {
       sendConfigToCharts({
         ticker: row.ticker,
         series: metric === "close" ? undefined : { kind: "metric", metric },
-        label: `Auto trendlines n=${row.n}`,
+        label: `Fractal trendlines n=${row.n}`,
         source: "research:autotl",
         indicators: [],
       });
@@ -506,10 +506,10 @@ export default function AutoTrendlineBacktest() {
       <div className="flex-shrink-0 border-b border-border bg-card px-4 py-3">
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div>
-            <h1 className="text-lg font-bold text-foreground">Auto Trendline Backtest</h1>
+            <h1 className="text-lg font-bold text-foreground">Fractal Trendline Backtest</h1>
             <p className="text-[11px] text-muted-foreground mt-0.5">
               Port of DojiEmoji's{" "}
-              <span className="font-mono">Auto Trendline</span> indicator. Detects pivot fractals
+              <span className="font-mono">Auto Trendline</span> indicator (the Charts <span className="font-mono">Fractal Trendlines</span> indicator). Detects pivot fractals
               (period <span className="font-mono">n</span>), draws trendlines through the most
               recent two up/down pivots, and backtests close-vs-line crosses. Hit = direction
               matches forward-return sign. Horizons are always in{" "}
@@ -545,7 +545,7 @@ export default function AutoTrendlineBacktest() {
                 route="/auto-trendline-backtest"
                 presetKey="page:auto-trendline"
                 getConfig={() => serializeState()}
-                defaultName={`Auto-TL · ${sweepMode ? `n ${nValues.join(",")}` : `n ${n}`} · ${timeframe}`}
+                defaultName={`Fractal TL · ${sweepMode ? `n ${nValues.join(",")}` : `n ${n}`} · ${timeframe}`}
                 getSpec={() => {
                   if (tickerList.length === 0) return { error: "Nothing in scope." };
                   const usedBaskets = (baskets as any[]).filter((b) => tickerList.some((t) => t.ticker === `BASKET:${b.id}` || t.ticker === `BASKET:${b.name}`));
@@ -555,7 +555,7 @@ export default function AutoTrendlineBacktest() {
                       settings: { minBars, nValues, minSignals, enabledKinds: [...enabledKinds], timeframe, scopeMode, inputSelection },
                       colFilters: cf.active.length ? cf.filters : null, primaryHorizon, firingBars: liveMaxBars,
                     },
-                    summary: `Every night: rerun the auto-trendline scan on ${tickerList.length} ${scopeMode === "pair" || scopeMode === "pairCombo" ? "pairs" : "names"} and report each new trendline cross (within ${liveMaxBars} bars)${cf.active.length ? ` on rows passing ${cf.active.length} column filter${cf.active.length === 1 ? "" : "s"}` : ""}.`,
+                    summary: `Every night: rerun the Fractal Trendlines scan on ${tickerList.length} ${scopeMode === "pair" || scopeMode === "pairCombo" ? "pairs" : "names"} and report each new trendline cross (within ${liveMaxBars} bars)${cf.active.length ? ` on rows passing ${cf.active.length} column filter${cf.active.length === 1 ? "" : "s"}` : ""}.`,
                   };
                 }}
                 testIdPrefix="atl-alert"

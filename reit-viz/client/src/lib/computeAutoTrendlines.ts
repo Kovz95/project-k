@@ -3,7 +3,7 @@
 // Patterns delegate to lib/detectChartPatterns (the full geometric detector);
 // channels fit regression bands over rolling lookbacks. (The walk-forward
 // trendline-cross detector that used to live here was replaced 2026-10-27 by
-// lib/fractalTrendlines computeFractalCrosses — the Fractal Lines engine.)
+// lib/fractalTrendlines computeFractalCrosses — the Fractal Trendlines engine.)
 
 import { detectChartPatterns, type DetectedPattern } from "@/lib/detectChartPatterns";
 

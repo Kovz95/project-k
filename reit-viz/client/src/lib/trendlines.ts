@@ -2,9 +2,9 @@
 // docs/tv-trendlines-plan.md) in the app's TrendlineResult shape.
 //
 // 2026-10-27: this is the ONLY diagonal engine for screens, alerts, walls and
-// the Charts "Auto Trendlines" overlay. The reconstructed pivot-pairs / fractals
+// the Charts "Trendlines v2" overlay. The reconstructed pivot-pairs / fractals
 // / RANSAC methods were removed; the other kept engine is the Charts "Fractal
-// Lines" indicator (lib/fractalTrendlines.ts — the two most recent fractal
+// Trendlines" indicator (lib/fractalTrendlines.ts — the two most recent fractal
 // pivots per side), which also feeds the Auto-Trendline backtest and seeds.
 //
 // Consumers: LevelsAndTrendlines (`d as detectTrendlines`, `D as TrendlinesPanel`),

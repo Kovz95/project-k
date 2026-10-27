@@ -76,7 +76,7 @@ export function indicatorBadges(ind?: ActiveIndicators, opts: BadgeOpts = {}): I
   subGroups("obv");
   if (ind.mean) out.push({ label: ind.mean.rolling ? `Mean ${ind.mean.period}` : "Mean", del: { kind: "flag", field: "mean" } });
   if ((ind as any).vwap) out.push({ label: "VWAP", del: { kind: "flag", field: "vwap" } });
-  if (ind.fractalLines) out.push({ label: "Fractals", del: { kind: "flag", field: "fractalLines" } });
+  if (ind.fractalLines) out.push({ label: "Fractal TL", del: { kind: "flag", field: "fractalLines" } });
   const regPrefix = opts.regPrefix ? "reg:" : "";
   for (const def of ALL_REGISTRY_INDICATORS) {
     if (def.renderTarget === "pane") subGroups(def.id, regPrefix);

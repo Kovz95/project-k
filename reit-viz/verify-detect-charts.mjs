@@ -192,7 +192,7 @@ const baseLines = lines(base).length;
 log('baseline series', base.length, 'lines', baseLines, 'types', [...new Set(base.map((s) => s.type))].join(','));
 
 phase = 'C-1';
-// ── C-1 Auto Trendlines ──
+// ── C-1 Trendlines v2 (Auto Trendlines switch) ──
 await openSection('Trend', 'toggle-auto-trendlines');
 await ensureOn('toggle-auto-trendlines'); await settle(1500);
 let fs = await firstSeries();

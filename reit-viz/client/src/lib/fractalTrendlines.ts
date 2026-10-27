@@ -1,4 +1,4 @@
-// DojiEmoji-style "Auto Trendline" fractal indicator.
+// DojiEmoji-style "Auto Trendline" fractal indicator — the Charts "Fractal Trendlines" indicator.
 //
 // Detects n-bar Williams fractal pivots (a pivot high is strictly higher than
 // the n bars on each side; a pivot low strictly lower), then connects the two
@@ -238,7 +238,7 @@ export interface FractalCrossBar {
 }
 
 /**
- * The Fractal Lines indicator replayed bar by bar: the resistance ("upper")
+ * The Fractal Trendlines indicator replayed bar by bar: the resistance ("upper")
  * line is always the one through the two most recent CONFIRMED pivot highs,
  * the support ("lower") line through the two most recent confirmed pivot lows
  * (same strict n-bar pivot rule as computeFractalTrendlines — a pivot at i is

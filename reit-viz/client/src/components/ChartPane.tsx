@@ -3806,7 +3806,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       // No drawing hit — fall back to the fractal indicator lines.
       if (pickFractalAt(px, py)) {
         e.preventDefault();
-        setDrawingMenu({ clientX: e.clientX, clientY: e.clientY, kind: "fractal", label: "fractal lines" });
+        setDrawingMenu({ clientX: e.clientX, clientY: e.clientY, kind: "fractal", label: "fractal trendlines" });
         return;
       }
       // Empty pane area — open the pane-management menu (duplicate/remove/move).
@@ -4676,7 +4676,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       drawLine(fr.support, IC.fractal_support, `Fractal S (n${fr.n}${tfLabel})${anchorLabel}`);
     }
 
-    // ── Auto trendlines (pivot-pair RANSAC) ──
+    // ── Trendlines v2 (TradingView Trend Lines v2 port, lib/trendlines) ──
     if (activeIndicators.autoTrendlines && detectorOhlc && autoTrendlineResults.length) {
       const lastDate = detectorOhlc.dates[detectorOhlc.dates.length - 1];
       for (const tl of autoTrendlineResults) {

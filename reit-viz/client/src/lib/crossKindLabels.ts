@@ -1,5 +1,5 @@
 // Hand-written from call-site inference (AutoTrendlineBacktest.tsx)
-// Cross kinds are the Fractal Lines cross events emitted by lib/fractalTrendlines computeFractalCrosses.
+// Cross kinds are the Fractal Trendlines cross events emitted by lib/fractalTrendlines computeFractalCrosses.
 
 export const CROSS_KIND_LABELS: Record<string, string> = {
   cross_above_upper: "Cross ↑ Upper (Breakout)",

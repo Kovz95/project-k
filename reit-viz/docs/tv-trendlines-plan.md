@@ -214,3 +214,18 @@ is the TV break stream unconditionally. Suites: `verify-tv-trendlines.mts` 23/23
 `verify-detect-engines.mts` 104/104 (P0-6 = TV lines/breaks/filter, P0-7 = `computeFractalCrosses`);
 `verify-detect-pages.mjs` L-5 no longer loops methods. Old saved alert specs / workspace state that
 still carry `method` or the legacy knobs are ignored (unknown keys).
+
+## 8. User-facing names (2026-10-27)
+
+User ask: "rename them throughout the app — fractal trendlines and trendlines v2". Display names only;
+state keys (`fractalLines`, `autoTrendlines`, `autoTrendlineCfg`), test ids (`toggle-fractal-lines`,
+`toggle-auto-trendlines`, `auto-tl-*`), routes (`/auto-trendline-backtest`) and alert kinds
+(`auto-trendline`) are unchanged so saved workspaces, alerts and suites keep working.
+
+| Engine | Old label(s) | New label |
+|---|---|---|
+| `lib/fractalTrendlines` | Charts "Fractal Lines", chip "Fractals", "Auto Trendline Backtest" page / nav / research tab "Auto Trendline BT", inbox kind "Auto-Trendline", alert default name "Auto-TL · …" | **Fractal Trendlines** (chip "Fractal TL"; page "Fractal Trendline Backtest", tab "Fractal Trendline BT", inbox "Fractal Trendline BT", alert "Fractal TL · …") |
+| `lib/tvTrendlines` via `lib/trendlines` | Charts "Auto Trendlines — TradingView Trend Lines v2", Levels "TradingView Trend Lines v2" span, Universal "Trendline break (TradingView Trend Lines v2)", wall "auto trendlines" | **Trendlines v2** (tooltips still say "port of TradingView 'Trend Lines v2'") |
+
+Seeds popover header "Auto Trendline Indicator" → "Trendline seeds" (single = Fractal Trendlines, multi = Trendlines v2 + S/R).
+Chart series titles stay `Fractal R/S (n…)` (suite C-4 matches `/^Fractal/`).

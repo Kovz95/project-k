@@ -727,7 +727,7 @@ const PAGES = [
   { path: "/tva-optimizer", label: "TVA Optimizer" },
   { path: "/pca", label: "PCA" },
   { path: "/levels", label: "Levels & Trendlines" },
-  { path: "/auto-trendline-backtest", label: "Auto Trendline Backtest" },
+  { path: "/auto-trendline-backtest", label: "Fractal Trendline Backtest" },
   { path: "/price-action", label: "Price Action" },
   { path: "/sigma-move", label: "Sigma Snapshot" },
   { path: "/attribution", label: "Attribution" },

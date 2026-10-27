@@ -1144,7 +1144,7 @@ const eventSignals: CatalogSignal[] = [
   {
     id: "tech.trendline_break",
     family: "technical",
-    label: "Trendline break (TradingView Trend Lines v2)",
+    label: "Trendline break (Trendlines v2)",
     mode: "single",
     directions: ["long", "short"],
     requires: {},

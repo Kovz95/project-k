@@ -157,7 +157,7 @@ export const RESEARCH_REGISTRY: ResearchEntry[] = [
     verbs: { screen: "full", evaluate: "partial" },
     blurb: "S/R, MA, fib, diagonal, Donchian, squeeze levels + crossing screener; sends levels/lines to Charts",
     Component: lazy(() => import("@/pages/LevelsAndTrendlines")) },
-  { key: "autotl", label: "Auto Trendline BT", route: "/auto-trendline-backtest", family: "geometry", legacy: "opt", runAll: true,
+  { key: "autotl", label: "Fractal Trendline BT", route: "/auto-trendline-backtest", family: "geometry", legacy: "opt", runAll: true,
     verbs: { screen: "partial", optimize: "partial", evaluate: "full" },
     blurb: "Fractal-pivot channel crossings backtest, n-list sweep",
     Component: lazy(() => import("@/pages/AutoTrendlineBacktest")) },

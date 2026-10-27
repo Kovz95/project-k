@@ -4,7 +4,7 @@
 // compute/clear helpers (DWe/IWe/KW).
 //
 // The bundle's DWe (multi) / IWe (single) seeding routines are replaced by the
-// two kept trendline engines (2026-10-27): single = the Charts "Fractal Lines"
+// two kept trendline engines (2026-10-27): single = the Charts "Fractal Trendlines"
 // indicator (lib/fractalTrendlines), multi = TradingView "Trend Lines v2"
 // (lib/tvTrendlines) + the S/R level engine (lib/srLevels) for horizontals.
 // Seeds are written (source `auto-trendline-*`) into the persistent + seed keys;
@@ -190,7 +190,7 @@ interface ComputeResult {
 }
 
 // ── Seeding engines ──────────────────────────────────────────────────────────
-// Single mode = the Charts "Fractal Lines" indicator (lib/fractalTrendlines):
+// Single mode = the Charts "Fractal Trendlines" indicator (lib/fractalTrendlines):
 // the two most recent confirmed n-bar fractal pivots per side.
 // Multi mode  = TradingView "Trend Lines v2" (lib/tvTrendlines, n = pivot
 // period) for the diagonals + the app's S/R level engine (lib/srLevels) for
@@ -243,7 +243,7 @@ function writeTrendlineSeeds(key: string, seeds: SeededTrendline[]) {
   writeSeeds(TL_PERSISTENT_KEY, key, [...loadSeeds<SeededTrendline>(TL_PERSISTENT_KEY, key), ...seeds]);
 }
 
-// bundle: IWe — single-mode seeding: the Fractal Lines indicator's resistance
+// bundle: IWe — single-mode seeding: the Fractal Trendlines indicator's resistance
 // (two most recent confirmed fractal highs) and support (two most recent lows).
 async function computeSingle(args: ComputeSingleArgs): Promise<ComputeResult> {
   const bars = await loadSeedBars(args.ticker, args.timeframe);
@@ -435,7 +435,7 @@ export function SeededOverlaysManager({
     }
   };
 
-  // ── Auto Trendline Indicator settings (read lazily from localStorage) ──
+  // ── Trendline seed settings (read lazily from localStorage) ──
   const [atlN, setAtlN] = useState<number>(() => {
     const v = Number(localStorage.getItem("reit-viz-atl-n"));
     return Number.isFinite(v) && v >= 2 && v <= 50 ? v : 10;
@@ -527,9 +527,9 @@ export function SeededOverlaysManager({
     }
   }, [ticker, atlN, timeframe, multi, maxDiag, maxHorz, running, forceRefresh]);
 
-  // Auto Trendline Backtest hand-off: a row's "overlay on Charts" writes a
+  // Fractal Trendline Backtest hand-off: a row's "overlay on Charts" writes a
   // pending payload (lib/sendAutoTrendlineToCharts) and navigates here. Once
-  // the active ticker matches, consume it and seed that row's Fractal Lines
+  // the active ticker matches, consume it and seed that row's Fractal Trendlines
   // (single mode, the backtest's n + timeframe). Peek first: Charts can mount
   // with the previous ticker before `?ticker=` is applied.
   useEffect(() => {
@@ -600,14 +600,14 @@ export function SeededOverlaysManager({
           <div className="flex items-center gap-1.5 mb-1.5">
             <Anchor className="w-3 h-3 text-cyan-400" />
             <span className="text-[11px] font-semibold">
-              Auto Trendline Indicator
+              Trendline seeds
             </span>
           </div>
           <div className="flex items-end gap-2 flex-wrap">
             <div className="flex flex-col gap-0.5">
               <label
                 className="text-[9px] uppercase tracking-wider text-muted-foreground"
-                title="n — single mode: Fractal Lines period (a pivot needs n bars on each side; default 10). Multi mode: TradingView pivot period (indicator default 20)."
+                title="n — single mode: Fractal Trendlines period (a pivot needs n bars on each side; default 10). Multi mode: Trendlines v2 pivot period (indicator default 20)."
               >
                 n
               </label>
@@ -665,7 +665,7 @@ export function SeededOverlaysManager({
           <div className="flex items-center gap-2 mt-1.5 flex-wrap">
             <label
               className="flex items-center gap-1 text-[10px] cursor-pointer select-none"
-              title="Multi: TradingView Trend Lines v2 (the lines live on the last bar, up to N per side) + horizontal S/R levels from the Levels engine. Off: Fractal Lines — one resistance + one support through the two most recent fractal pivots."
+              title="Multi: Trendlines v2 (the lines live on the last bar, up to N per side) + horizontal S/R levels from the Levels engine. Off: Fractal Trendlines — one resistance + one support through the two most recent fractal pivots."
             >
               <input
                 type="checkbox"

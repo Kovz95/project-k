@@ -1,4 +1,4 @@
-// Auto-Trendline backtest (Fractal Lines engine, lib/fractalTrendlines) — per-name series load (ticker / pair ratio /
+// Fractal Trendline backtest (Fractal Trendlines engine, lib/fractalTrendlines) — per-name series load (ticker / pair ratio /
 // basket composite / workbook series), downsample, auto-trendline crosses and
 // forward stats per (n, cross kind), moved verbatim out of
 // pages/AutoTrendlineBacktest.tsx (handleRunScan) so the page and its nightly

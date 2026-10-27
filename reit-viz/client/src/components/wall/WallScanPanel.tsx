@@ -123,7 +123,7 @@ export default function WallScanPanel(p: WallScanPanelProps) {
 
       <div className="p-2 space-y-2 border-b border-border/40">
         <div className="text-[10px] text-muted-foreground leading-snug">
-          Runs the tiles' own detectors (Pattern Recognition + auto trendlines) on every name and lists who is in a setup <i>now</i>.
+          Runs the tiles' own detectors (Pattern Recognition + Trendlines v2) on every name and lists who is in a setup <i>now</i>.
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <label className="flex items-center gap-1"><input type="checkbox" checked={opts.patterns} onChange={(e) => setOpts({ ...opts, patterns: e.target.checked })} data-testid="wall-scan-opt-patterns" /> chart patterns</label>
@@ -191,7 +191,7 @@ export default function WallScanPanel(p: WallScanPanelProps) {
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-border/30 text-[11px]">
           <span className="text-muted-foreground">draw on tiles</span>
-          <label className="flex items-center gap-1" title="Auto support/resistance trendlines on every tile (wall setting)"><input type="checkbox" checked={p.overlays.trendlines} onChange={(e) => p.onOverlays({ ...p.overlays, trendlines: e.target.checked })} data-testid="wall-scan-draw-trendlines" /> trendlines</label>
+          <label className="flex items-center gap-1" title="Trendlines v2 support/resistance lines on every tile (wall setting)"><input type="checkbox" checked={p.overlays.trendlines} onChange={(e) => p.onOverlays({ ...p.overlays, trendlines: e.target.checked })} data-testid="wall-scan-draw-trendlines" /> trendlines</label>
           <label className="flex items-center gap-1" title="Key support/resistance levels on every tile (wall setting; 2 S + 2 R near price in Main-lines mode)"><input type="checkbox" checked={p.overlays.levels} onChange={(e) => p.onOverlays({ ...p.overlays, levels: e.target.checked })} data-testid="wall-scan-draw-levels" /> S/R levels</label>
           <label className="flex items-center gap-1" title="Pattern Recognition overlays on every tile (this browser)"><input type="checkbox" checked={p.overlays.patterns} onChange={(e) => p.onOverlays({ ...p.overlays, patterns: e.target.checked })} data-testid="wall-scan-draw-patterns" /> patterns</label>
         </div>

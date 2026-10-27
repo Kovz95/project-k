@@ -46,7 +46,7 @@ const SCREEN_LABEL: Record<string, string> = {
   "setups-screener": "Setups Screener",
   "universal-screener": "Universal Screener",
   "range-bands": "Range Optimizer",
-  "auto-trendline": "Auto-Trendline",
+  "auto-trendline": "Fractal Trendline BT",
   "sentiment-pairs": "Sentiment Pairs",
   "ranking": "Ranking",
   "heatmap-conviction": "Heatmap conviction",
