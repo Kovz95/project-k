@@ -317,3 +317,20 @@ screen settings / libraries; the nightly-alert button refuses while set. Charts 
 scratchpad `universal-asof-prod.mjs` (as-of 2025-10-27: 440–500 setups in ~35 s, every row's latest date ≤
 the as-of; no trendline-break row qualified in that run, so the hand-off was checked locally with
 `universal-handoff-check.mts` + the ChartArea consumer proven by the Levels probe).
+
+## 16. "As of" on the remaining technical screeners (2026-10-27, 21b5adc)
+
+Gap Fill (`gapfill-asof`), Fib (`fib-asof`), Pattern (`pattern-asof`), Setups (`setups-asof`), MTF Setups
+(`mtf-asof`), each with a "Latest" clear (`…-asof-clear`), saved with the workspace, alert button refusing while
+set. Mechanics: Gap Fill / Fib → `lib/datePresets.dateRangeAsOf` (preset span ending on the date; same shape as
+Levels' scanDateRange); Pattern → `patternScreenEngine.cutLoadedItemAsOf` before `scanPatternItem`; Setups →
+`setupsScreenEngine.cutOhlcAsOf` inside `analyzeOneTicker` / `analyzeConsensus` (param `asOf`); MTF →
+`mtfData.buildMtfBundle(ticker, asOf)` / `buildPairMtfBundle(a, b, asOf)` cut the daily + hourly inputs before
+weekly/monthly assembly (the page rebuilds the ambient bundle as-of for the run). Prod probe: scratchpad
+`screeners-asof-prod.mjs` (27/28 — the one MTF miss was the probe's wait ending while the scan button still read
+"Cancel"); `mtf-asof-diag.mjs` shows the as-of scan ranks a different combo set (top row changes); Setups checked
+with `setups-asof-check.mts` (IRT: base 3050 → 2799 bars, median/hit stats differ). Not done (different shapes):
+/scanner, /screener (main), /ma-slope, and the optimizers (they already take custom date ranges whose end is the
+as-of); valuation screeners (P/D, Attribution) have no bar-replay concept. Chart surfaces that use the canonical
+IndicatorsPanel (Correlation, Macro, PairRatios, …) already expose both "As of" fields; only Charts, Pairs, walls
+and Levels have the bar-click pick.
