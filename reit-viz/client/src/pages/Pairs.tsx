@@ -31,7 +31,7 @@ import {
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { ArrowUp, ArrowDown, Search, Download, ArrowRightLeft, Maximize2, Minimize2, TrendingUp, X, Layers, ChevronsUpDown, Check, ChevronDown, ChevronLeft, ChevronRight, LayoutGrid, Eye, EyeOff, ListFilter, Filter, AlertTriangle, Info, Star, Plus } from "lucide-react";
+import { Anchor, ArrowUp, ArrowDown, Search, Download, ArrowRightLeft, Maximize2, Minimize2, TrendingUp, X, Layers, ChevronsUpDown, Check, ChevronDown, ChevronLeft, ChevronRight, LayoutGrid, Eye, EyeOff, ListFilter, Filter, AlertTriangle, Info, Star, Plus } from "lucide-react";
 import { analyzePairSignals, signalLabel, signalValueFormat, reversionDir } from "@/lib/pairSignalAnalyzer";
 import GridLayoutPicker, { gridContainerStyle, gridSlots, parseGrid } from "@/components/GridLayoutPicker";
 import type { GridLayout } from "@/components/GridLayoutPicker";
@@ -2212,6 +2212,8 @@ export function MiniChart({
   onChangeIndicators,
   freq: freqProp,
   onFreqChange,
+  anchorPickActive,
+  onAnchorPick,
 }: {
   data: { time: string; value: number | null }[];
   title: string;
@@ -2240,10 +2242,17 @@ export function MiniChart({
    *  Omitted → the chart keeps its own local state (legacy behavior). */
   freq?: PairChartFreq;
   onFreqChange?: (f: PairChartFreq) => void;
+  /** "As-of anchor" pick mode (Charts-tab parity): while active, clicking a bar
+   *  reports its date so the host can anchor Fractal Trendlines / Trendlines v2. */
+  anchorPickActive?: boolean;
+  onAnchorPick?: (date: string) => void;
 }) {
   const effectiveFlexHeight = useFlexHeight || isMaximized;
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  // Read by the click handler through a ref so toggling pick mode never rebuilds the chart.
+  const anchorPickRef = useRef({ active: !!anchorPickActive, onPick: onAnchorPick });
+  anchorPickRef.current = { active: !!anchorPickActive, onPick: onAnchorPick };
   const { colors: IC } = useIndicatorColors();
   const gridColor = useGridColor("rgba(255,255,255,0.04)");
   const mainSeriesRef = useRef<ISeriesApi<any> | null>(null);
@@ -2398,6 +2407,11 @@ export function MiniChart({
     chartRef.current = chart;
     onRegisterChart(id, chart, data.length);
     try { (((window as any).__pairsCharts ||= new Set()) as Set<unknown>).add(chart); } catch {} // e2e hook (same pattern as ChartArea's __chartsPanes)
+    // As-of anchor pick: a bar click (pick mode on) hands its date to the host.
+    chart.subscribeClick((param) => {
+      const pick = anchorPickRef.current;
+      if (pick.active && param?.time != null) pick.onPick?.(String(param.time));
+    });
 
     // Record every series created so the global Labels/Px-line preference can
     // be applied at the end without touching each addSeries site.
@@ -3393,6 +3407,8 @@ function ExtraOlsZChart({
   onCrosshairMove,
   onRemove,
   indicatorsForChart,
+  anchorPickActive,
+  onAnchorPick,
   onChangeIndicators,
   freq,
   onFreqChange,
@@ -3414,6 +3430,8 @@ function ExtraOlsZChart({
   onCrosshairMove?: (id: string, data: { time: string; values: Record<string, number> } | null) => void;
   onRemove: () => void;
   indicatorsForChart: ActiveIndicators;
+  anchorPickActive?: boolean;
+  onAnchorPick?: (date: string) => void;
   onChangeIndicators?: (i: ActiveIndicators) => void;
   freq?: PairChartFreq;
   onFreqChange?: (f: PairChartFreq) => void;
@@ -3510,6 +3528,8 @@ function ExtraOlsZChart({
       onCrosshairMove={onCrosshairMove}
       onRemove={onRemove}
       onChangeIndicators={onChangeIndicators}
+      anchorPickActive={anchorPickActive}
+      onAnchorPick={onAnchorPick}
       freq={freq}
       onFreqChange={onFreqChange}
     />
@@ -3541,6 +3561,19 @@ export default function Pairs() {
   const [search, setSearch] = useState("");
   const [maximizedChart, setMaximizedChart] = useState<string | null>(null);
   const [showIndicators, setShowIndicators] = useState(false);
+  // "As-of anchor" pick mode: the next bar click anchors that chart's Fractal
+  // Trendlines (auto-enabled, n 10 daily) and, when on, its Trendlines v2 (Charts-tab parity).
+  const [anchorPick, setAnchorPick] = useState(false);
+  const handleAnchorPick = useCallback((chartId: string, date: string) => {
+    setIndicatorsMap((prev) => {
+      const cur = prev[chartId] || {};
+      const fl = cur.fractalLines ?? { n: 10, timeframe: "daily" as const };
+      const next: ActiveIndicators = { ...cur, fractalLines: { ...fl, anchorDate: date } };
+      if (cur.autoTrendlines) next.autoTrendlineCfg = { ...(cur.autoTrendlineCfg ?? {}), anchorDate: date };
+      return { ...prev, [chartId]: next };
+    });
+    setAnchorPick(false);
+  }, []);
   const [pageChrome, setPageChrome] = useChartChrome();
   // Per-chart indicator state: chartId → ActiveIndicators
   const [indicatorsMap, setIndicatorsMap] = useState<Record<string, ActiveIndicators>>({});
@@ -4265,6 +4298,20 @@ export default function Pairs() {
           Indicators
         </Button>
 
+        {/* As-of anchor (Charts-tab "As-of Anchor" tool parity): click a bar on a
+            chart to anchor its Fractal Trendlines (auto-enabled) and, when on,
+            Trendlines v2 at that date. */}
+        <Button
+          variant={anchorPick ? "default" : "ghost"}
+          size="sm" className="h-7 gap-1 text-xs"
+          onClick={() => setAnchorPick((v) => !v)}
+          title="As-of anchor: click a bar on a chart to replay its Fractal Trendlines and Trendlines v2 as of that date (clear the date in the Indicators panel or press Latest to go live)."
+          data-testid="pairs-asof-anchor"
+        >
+          <Anchor className="w-3 h-3" />
+          {anchorPick ? "click a bar…" : "As-of anchor"}
+        </Button>
+
         {/* Axis labels + current-value lines (Charts parity — global pref) */}
         <Button
           variant="ghost" size="sm"
@@ -4468,6 +4515,8 @@ export default function Pairs() {
                       onChangeIndicators={(i) => setIndicatorsMap(prev => ({ ...prev, [c.id]: i }))}
                       freq={chartFreqs[c.id] ?? "chart"}
                       onFreqChange={(f) => setChartFreqs(prev => ({ ...prev, [c.id]: f }))}
+                      anchorPickActive={anchorPick}
+                      onAnchorPick={(date) => handleAnchorPick(c.id, date)}
                     />
                   ))}
                   {/* OLS Scatter chart */}
@@ -4529,6 +4578,8 @@ export default function Pairs() {
                         onCrosshairMove={handlePairsCrosshairMove}
                         onRemove={() => setExtraOlsZPlots((prev) => prev.filter((p) => p.id !== row.id))}
                         indicatorsForChart={indicatorsMap[extraId] || EMPTY_INDICATORS}
+                        anchorPickActive={anchorPick}
+                        onAnchorPick={(date) => handleAnchorPick(extraId, date)}
                         onChangeIndicators={(i) => setIndicatorsMap(prev => ({ ...prev, [extraId]: i }))}
                         freq={chartFreqs[extraId] ?? "chart"}
                         onFreqChange={(f) => setChartFreqs(prev => ({ ...prev, [extraId]: f }))}
