@@ -345,6 +345,8 @@ export interface ScanOpts {
   minEvents?: number;
   /** See SweepOpts.holdoutFrac. */
   holdoutFrac?: number;
+  /** As-of replay (YYYY-MM-DD): every series is loaded as of that day. */
+  asOf?: string;
   hourlyConcurrency?: number;
   onRow?: (row: ScanRow) => void;
   onProgress?: (done: number, total: number) => void;
@@ -355,8 +357,8 @@ async function scanOne(
   ticker: string,
   opts: ScanOpts,
 ): Promise<ScanRow> {
-  const { freq, mode, primaryHorizonBars, minEvents = 10, freshBars = 3, holdoutFrac = 0 } = opts;
-  const data = await loadSlopeSeries(ticker, freq).catch(() => null);
+  const { freq, mode, primaryHorizonBars, minEvents = 10, freshBars = 3, holdoutFrac = 0, asOf } = opts;
+  const data = await loadSlopeSeries(ticker, freq, asOf || undefined).catch(() => null);
   if (!data) return { ticker, status: freq === "hourly" ? "no-hourly" : "no-data", best: null, fresh: false };
 
   let best: ConfigEval | null = null;

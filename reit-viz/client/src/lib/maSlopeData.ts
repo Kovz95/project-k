@@ -137,12 +137,27 @@ async function loadHourlyBars(symbol: string): Promise<IntradayBar[]> {
   return out;
 }
 
-export async function loadSlopeSeries(symbol: string, freq: SlopeFreq): Promise<SlopeSeriesData | null> {
+/** As-of replay: a daily input cut after `asOf` (YYYY-MM-DD); empty = untouched. */
+export function cutDailyInputAsOf(d: DailySeriesInput, asOf?: string): DailySeriesInput {
+  if (!asOf) return d;
+  let n = d.dates.length;
+  while (n > 0 && d.dates[n - 1] > asOf) n--;
+  if (n === d.dates.length) return d;
+  const cut = <T,>(a: T[] | undefined): T[] | undefined => (a ? a.slice(0, n) : a);
+  return { ...d, dates: d.dates.slice(0, n), opens: d.opens.slice(0, n), highs: d.highs.slice(0, n), lows: d.lows.slice(0, n), closes: d.closes.slice(0, n), adjCloses: d.adjCloses.slice(0, n), volumes: cut(d.volumes) };
+}
+
+/** The slope series for `symbol` at `freq`; `asOf` (YYYY-MM-DD) replays the
+ *  load as of that day — daily input / hourly bars cut after it before the
+ *  weekly-monthly assembly (the trailing-partial rule then applies at the
+ *  as-of) and before the hourly minimum, so every bar is on or before it. */
+export async function loadSlopeSeries(symbol: string, freq: SlopeFreq, asOf?: string): Promise<SlopeSeriesData | null> {
   const pair = isPairSymbol(symbol) ? splitPairSymbol(symbol) : null;
   if (isPairSymbol(symbol) && !pair) return null;
 
   if (freq === "hourly") {
-    const bars = await loadHourlyBars(symbol);
+    const bars0 = await loadHourlyBars(symbol);
+    const bars = asOf ? bars0.filter((b) => dateOfTimestamp(b.time) <= asOf) : bars0;
     if (bars.length < MIN_HOURLY_BARS) return null;
     return {
       freq,
@@ -154,7 +169,8 @@ export async function loadSlopeSeries(symbol: string, freq: SlopeFreq): Promise<
     };
   }
 
-  const daily = pair ? await loadPairDaily(pair.a, pair.b) : await fetchDailyAnySymbol(symbol);
+  const daily0 = pair ? await loadPairDaily(pair.a, pair.b) : await fetchDailyAnySymbol(symbol);
+  const daily = daily0 ? cutDailyInputAsOf(daily0, asOf) : daily0;
   if (!daily || !daily.dates.length) return null;
   const adj = daily.adjCloses.length === daily.dates.length ? daily.adjCloses : daily.closes;
 

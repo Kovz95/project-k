@@ -36,6 +36,7 @@ import { splitPairSymbol } from "@/lib/pairSymbol";
 import { sendConfigToCharts, toChartMaType, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 import { PagePresets } from "@/components/PagePresets";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import DateInput from "@/components/DateInput";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
@@ -108,6 +109,9 @@ interface PageSettings {
   minEvents: number;
   /** Percent of the series (from the end) held out for the OOS check; 0 = off. */
   holdoutPct: number;
+  /** As-of replay (YYYY-MM-DD): scan / sweep / shootout load every series as
+   *  of that day (what the page showed then). "" = latest. */
+  asOf: string;
   ddTypes: MaType[];
   ddPeriods: number[];
   scanScope: ScanScope;
@@ -135,6 +139,7 @@ function defaultSettings(): PageSettings {
     freshBars: 3,
     minEvents: 10,
     holdoutPct: 30,
+    asOf: "",
     ddTypes: [...MA_TYPES],
     ddPeriods: [...DEFAULT_PERIODS],
     scanScope: "universe",
@@ -547,6 +552,7 @@ export default function MaSlope() {
   // keeps today's resolved names.
   const buildAlertSpec = () => {
     if (!targets.length) return { error: "Nothing to scan — pick a universe, list or pairs first." };
+    if (settings.asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
     const det = settings.det;
     const mode: ScanMode = settings.scanKind === "fixed"
       ? { kind: "fixed", params: { ...det, maType: settings.fixedType, period: settings.fixedPeriod } }
@@ -586,6 +592,7 @@ export default function MaSlope() {
         primaryHorizonBars: primaryH,
         minEvents: settings.minEvents,
         holdoutFrac: settings.holdoutPct / 100,
+        asOf: settings.asOf || undefined,
         onRow: (row) => { collected.push(row); setScanRows((rs) => [...rs, row]); },
         onProgress: (d, t) => setScanProgress([d, t]),
         cancelRef: scanCancel.current,
@@ -636,7 +643,7 @@ export default function MaSlope() {
     if (!signals.length) return;
     sendConfigToCharts({
       ticker: legs ? `${legs[0]}/${legs[1]}` : symbol,
-      label: `MA Slope ${symbol} ${configLabel(cfg.params)} ${freq} · ${signals.length} inflections`,
+      label: `MA Slope ${symbol} ${configLabel(cfg.params)} ${freq} · ${signals.length} inflections${settings.asOf ? ` @ ${settings.asOf}` : ""}`,
       source: "research:maslope",
       indicators: [],
       signals,
@@ -654,7 +661,7 @@ export default function MaSlope() {
       .map(({ e, date }) => ({ date, direction: e.direction, type: e.kind, label: `${e.direction === "up" ? "▲" : "▼"} ${e.kind}` }));
     sendConfigToCharts({
       ticker: sym,
-      label: `MA Slope ${configLabel(cfg.params)} ${freq}`,
+      label: `MA Slope ${configLabel(cfg.params)} ${freq}${settings.asOf ? ` @ ${settings.asOf}` : ""}`,
       source: "research:maslope",
       indicators: slopeHandoffIndicators(cfg.params, freq),
       signals: signals.length ? signals : undefined,
@@ -718,7 +725,7 @@ export default function MaSlope() {
     setDdSelectedKey(null);
     setDdProgress(null);
     try {
-      const data = await loadSlopeSeries(ticker, freq);
+      const data = await loadSlopeSeries(ticker, freq, settings.asOf || undefined);
       if (!data) {
         setDdError(
           freq === "hourly"
@@ -818,7 +825,7 @@ export default function MaSlope() {
     setDdResults([]);
     setDdSelectedKey(null);
     try {
-      const data = await loadSlopeSeries(ticker, freq);
+      const data = await loadSlopeSeries(ticker, freq, settings.asOf || undefined);
       if (!data) {
         setDdError(freq === "hourly" ? `No usable hourly data for ${ticker} (need ≥250 aligned bars).` : `No price data for ${ticker}.`);
         return;
@@ -1167,6 +1174,13 @@ export default function MaSlope() {
               <option value={30}>Last 30%</option>
               <option value={40}>Last 40%</option>
             </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="text-muted-foreground text-[10px]"
+              title="As of: the scan, the deep-dive sweep and the shootout load every series as of this date (daily cut there; weekly/monthly built from that cut, so a period still forming on the date is dropped; hourly bars after it dropped) — what the page showed that day. Empty = latest. Nightly alerts can't take it.">
+              As of{settings.asOf && (<button type="button" className="ml-1 hover:text-foreground" onClick={() => set("asOf", "")} title="Back to latest" data-testid="ma-slope-asof-clear">Latest</button>)}
+            </span>
+            <DateInput className="h-[26px] w-28 text-xs px-1" value={settings.asOf} onChange={(v) => set("asOf", v || "")} data-testid="ma-slope-asof" />
           </label>
           <div className="ml-auto flex items-center gap-2">
             {tab === "scan" ? (
