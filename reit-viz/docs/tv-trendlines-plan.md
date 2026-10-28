@@ -350,3 +350,16 @@ freshness rule is judged against that day; the RV verdict filter passes `asOf` i
 `{ anchorDate }` so /pairs anchors the ratio chart. Engine check `screener-asof-check.mts` (DLR/PLD/O: as-of "now"
 value = the close on the day; lookback match dates ≤ the day; RV as-of reads an earlier print, n 808 → 390); prod
 probe `screener-asof-prod.mjs`. Still not done: /scanner and /ma-slope (different shapes).
+
+## 18. Signal Scanner "As of" (2026-10-28, c7a59d2)
+
+`/scanner` gets "As of" (`scanner-asof`) + "Latest" (`scanner-asof-clear`) in the toolbar, saved with the
+workspace, templates and the alert config; the nightly-alert button refuses while it is set. Mechanics:
+`scannerEngine.loadScannerPrices(ticker, asOf)` cuts the close series after the day (`cutScannerPricesAsOf`)
+before the ≥250-bar rule, so every signal series, bucket table and "best now" row (singles and pairs) is what it
+was that day. The run remembers its date (`lastRunAsOf`, persisted with the results) so the floating
+single/pair drill panels cut their own price loads the same way and the pairs table's "Open pair in Pairs"
+passes `{ anchorDate }`; the progress line reads "Done — as of <date>". Singles' "Open in Charts" is a plain
+ticker navigation (no trendline overlay to anchor). Engine check `scanner-asof-check.mts` (DLR/PLD/O rows take
+that day's close and pick different signals/buckets; DLR/PLD pair ratio = that day's ratio); prod probe
+`scanner-asof-prod.mjs`. With this, every detection surface except /ma-slope has an as-of.
