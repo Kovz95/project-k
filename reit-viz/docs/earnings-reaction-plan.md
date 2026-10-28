@@ -1,6 +1,6 @@
 # Earnings Reaction plan — "how has this name moved after a print like this one?"
 
-Status: PLAN (2026-10-28). Nothing built yet.
+Status: BUILT 2026-10-28 (server 0124965 + client/adapter in the following commit; see §8 for what shipped and how it was verified).
 
 The question: *WELL is down 4% after the print — how has WELL historically moved 7 / 14 / 20
 trading days after a print where it fell like this?* And the two cousins: *it ran up X% into the
@@ -172,3 +172,41 @@ Total ≈ 5 days of work in this codebase's style (edit scripts, tsc, pure suite
 - Event Lab probes: use per-mode testids, never button text (top-nav "Earnings Cal" collides).
 - `runEventStudy` baselines sample every bar — pass the same horizon list to both the matched
   study and the all-prints baseline or the columns won't line up.
+
+## 8. What shipped (2026-10-28)
+
+- **Server** `server/earningsHistory.ts` + `GET /api/earnings-history/:symbol` (0124965): per-symbol FMP
+  history (dates + EPS/revenue actual vs. estimate, 24 h TTL, stale-served) and a per-DATE timing cache
+  (one calendar call per day covers every reporter that day; final once past; forward-calendar rows folded
+  in; 40-date budget per request). Prod: WELL 166 rows (1985 → next print 2027-02-09), 24 timed `amc`;
+  DLR 93 rows, 21 `amc` + 1 `bmo`. Read-only route (DATA_READ_ROUTE).
+- **Engine** `client/src/lib/earningsReaction.ts`: `buildPrintEvents` (reaction-bar rule; adjusted-close
+  returns, raw open gap; run-up 5/10/20; fwd 1/3/5/7/10/14/20/30/60; 60-day path; EPS/revenue surprise),
+  `matchPrints`, `summarizePrints` (stats + all-prints and all-days baselines + avg path, pooling = plain
+  concatenation), `verdictFor` (Follow / Fade / Noise), `reactionBand` (±pp, never crossing zero when the
+  move is at least a band wide), `loadPrintEvents` (daily series + workbook dates + FMP rows; **FMP dates
+  are authoritative inside their range** — the FactSet-mode workbook "earnings" row carries other
+  corporate events, e.g. DLR had 146 dates; workbook-only dates are de-duplicated at 21 calendar days;
+  prints after the series end become `nextPrintDate`; `asOf` cuts the series and the prints).
+  Check: scratchpad `earnings-engine-check.mts` — 13/13 (WELL 2025-10-27 AMC → reacts 2025-10-28; latest
+  print 2026-10-26 AMC → 2026-10-27 −5.77%, the print the user asked about).
+- **UI** Event Lab → **Earnings** tab (`pages/eventlab/EarningsFamily.tsx`, alias `/earnings-reaction`,
+  `?ticker=` deep link, palette entry): Playbook + Screen as planned (§4), plus "analyse this print" by
+  clicking a matched row, the live-quote reaction when the print happened after the series end
+  (`/api/quotes/live`), peer pooling (sub-sector / sector / whole scope), templates, workspace tab
+  `earnings-reaction`, screen rows persisted. Testids `earnings-*` (page, view-*, band, horizon, years,
+  pool, minn, surprise, runup-on, drift-on, asof(-clear), picker, current, n, verdict, chart-all,
+  stats-table / stat-<h>, path, matched-table / print-<T>-<date>, back-latest, run, cancel, window,
+  lastdays, alert(-error), screen-table / row-<T>, screen-empty).
+- **Alert** adapter `earnings-reaction` (server/alerts/adapters.ts) + inbox label; key = name|print|verdict.
+- Deviations from the plan: the Study family's Earnings condition was NOT switched to the reaction-bar
+  rule (kept verbatim — its users may rely on the report-date bar); FFO surprise still out of scope;
+  the Screen's "reports in the next N days" view uses the 10-day run-up band in place of the reaction band.
+- **Verification (2026-10-28):** `earnings-engine-check.mts` 13/13 on prod data; adapter parity via a
+  throwaway prod alert (`earnings-prod-alert.mjs`, whole workbook, minN 3, lastDays 90): server run
+  status ok, **26 hits = 26 expected** from the local reproduction (`earnings-adapter-local.mts`), every
+  hit a Follow/Fade with the stats in its detail; alert deleted afterwards (prod 0 alerts). With the
+  default spec (minN 10, pooling off) the ten largest names all come out Noise — e.g. WELL's −5.77% print
+  has 3 own matches (14d median +6.4%, 67% up) and 38 pooled (median +0.3%, 58% up), which is the honest
+  answer: history is thin and mixed. Deep links are `/?ticker=WELL#/earnings-reaction` (the hash router
+  carries no query — fixed after the first probe 404'd on `#/earnings-reaction?ticker=`).
