@@ -4,26 +4,29 @@
 //   performance → pages/eventlab/PerfFamily  (was /performance)
 //   study       → pages/eventlab/StudyFamily (was /price-action)   [phase 3]
 //   sigma       → pages/eventlab/SigmaFamily (was /sigma-move)     [phase 4]
+//   earnings    → pages/eventlab/EarningsFamily (/earnings-reaction; docs/earnings-reaction-plan.md)
 // Old routes become aliases passing initialFamily; that prop wins over the
 // workspace-restored family on mount only.
 import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { useWorkspaceTab, useWorkspaceContext } from "@/lib/workspaceContext";
-import { CalendarRange, FlaskConical, Activity } from "lucide-react";
+import { CalendarRange, FlaskConical, Activity, Megaphone } from "lucide-react";
 import type { StudyPreset } from "./StudyFamily";
 
 const PerfFamily = lazy(() => import("./PerfFamily"));
 const StudyFamily = lazy(() => import("./StudyFamily"));
 const SigmaFamily = lazy(() => import("./SigmaFamily"));
+const EarningsFamily = lazy(() => import("./EarningsFamily"));
 
-export type EventLabFamily = "performance" | "study" | "sigma";
+export type EventLabFamily = "performance" | "study" | "sigma" | "earnings";
 
 const FAMILY_TABS: Array<{ id: EventLabFamily; label: string; icon: typeof Activity; ready: boolean }> = [
   { id: "performance", label: "Performance", icon: CalendarRange, ready: true },
   { id: "study", label: "Event Study", icon: FlaskConical, ready: true },
   { id: "sigma", label: "Sigma", icon: Activity, ready: true },
+  { id: "earnings", label: "Earnings", icon: Megaphone, ready: true },
 ];
 
-export default function EventLab({ initialFamily }: { initialFamily?: EventLabFamily }) {
+export default function EventLab({ initialFamily, initialTicker }: { initialFamily?: EventLabFamily; initialTicker?: string }) {
   const [family, setFamily] = useState<EventLabFamily>(initialFamily ?? "performance");
   // Cross-family hand-off: Sigma rows open a preconfigured, auto-run study.
   const [studyPreset, setStudyPreset] = useState<StudyPreset | null>(null);
@@ -88,6 +91,7 @@ export default function EventLab({ initialFamily }: { initialFamily?: EventLabFa
           {active === "performance" && <PerfFamily />}
           {active === "study" && <StudyFamily preset={studyPreset} />}
           {active === "sigma" && <SigmaFamily onOpenStudy={openStudy} />}
+          {active === "earnings" && <EarningsFamily initialTicker={initialTicker} />}
         </Suspense>
       </div>
     </div>

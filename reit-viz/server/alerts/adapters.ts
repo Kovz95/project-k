@@ -841,6 +841,47 @@ const stockScreener: Adapter = async (spec) => {
   });
 };
 
+// ── Earnings Reaction (/earnings-reaction, Screen view) — lib/earningsReaction:
+// for each name that reported in the last `lastDays` trading days, match past
+// prints within ±band pp of the reaction (peer-pooled when thin) and post the
+// ones whose primary-horizon history says Follow or Fade. Key = name + print +
+// verdict, so a verdict change on the same print posts again.
+const earningsReaction: Adapter = async (spec) => {
+  const er = await import("@/lib/earningsReaction");
+  const tickers = (spec.tickers as string[]).map((t) => String(t).toUpperCase());
+  const groups: Record<string, string> = spec.groups ?? {};
+  const loaded = new Map<string, any>();
+  for (let i = 0; i < tickers.length; i += 6) {
+    const batch = await Promise.all(tickers.slice(i, i + 6).map(async (t) => [t, await er.loadPrintEvents(t).catch(() => null)] as const));
+    for (const [t, L] of batch) if (L && L.events.length) loaded.set(t, L);
+  }
+  const pool = spec.pool ?? "off";
+  const byGroup = new Map<string, any[]>();
+  if (pool !== "off") for (const [t, L] of loaded) { const g = pool === "scope" ? "*" : String(groups[t] ?? ""); byGroup.set(g, [...(byGroup.get(g) ?? []), ...L.events]); }
+  const hits: AlertHit[] = [];
+  for (const [t, L] of loaded) {
+    const e = L.events[L.events.length - 1];
+    const barsSince = L.closes.length - 1 - e.reactionIdx;
+    if (barsSince > (spec.lastDays ?? 5)) continue;
+    const f = { reaction: er.reactionBand(e.reactionRet, spec.band ?? 2), runUp: spec.runUp ?? null, surprise: spec.surprise ?? "any", years: spec.years ?? 0, excludeDate: e.reportDate, requireHorizon: spec.primaryH ?? 14 };
+    const own = er.matchPrints(L.events, f);
+    const g = pool === "scope" ? "*" : String(groups[t] ?? "");
+    const extra = pool !== "off" && own.length < (spec.minN ?? 10) ? er.matchPrints((byGroup.get(g) ?? []).filter((x: any) => x.ticker !== t), f) : [];
+    const s = er.summarizePrints([...own, ...extra], L.events, er.EARNINGS_HORIZONS).stats.find((x: any) => x.horizon === (spec.primaryH ?? 14));
+    const v = er.verdictFor(e.reactionRet, s, spec.minN ?? 10);
+    if (v === "noise" || !s) continue;
+    hits.push({
+      key: `${t}|${e.reportDate}|${v}`,
+      subject: t,
+      label: `${arrow(e.reactionRet >= 0 ? "up" : "down")} print ${fmt(e.reactionRet, 1)}% · ${v === "follow" ? "FOLLOW" : "FADE"} at ${spec.primaryH ?? 14}d`,
+      direction: (v === "follow") === (e.reactionRet >= 0) ? 1 : -1,
+      date: e.reactionDate,
+      detail: `reported ${e.reportDate} (${e.timing}) · ${spec.primaryH ?? 14}d median ${fmt(s.median)}% · hit ${fmt(s.pUp * 100, 0)}% · n ${s.count}${extra.length ? " (pooled)" : ""} · run-up 10d ${fmt(e.runUp[10], 1)}%`,
+    });
+  }
+  return hits;
+};
+
 // ── Signal Scanner (/scanner) — lib/scannerEngine: the page's price load and
 // per-name / per-pair best-signal row. A row fires when its current best
 // bucket is directional with n ≥ minN (the table's "hide small" view); key =
@@ -1255,6 +1296,7 @@ export const ADAPTERS: Record<string, Adapter> = {
   "pattern-screener": patternScreener,
   "ma-slope": maSlope,
   "wall-scan": wallScan,
+  "earnings-reaction": earningsReaction,
 };
 
 // Runner robustness tests only (never in a normal deploy): ALERTS_TEST_ADAPTERS=1.

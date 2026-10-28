@@ -730,6 +730,7 @@ const PAGES = [
   { path: "/auto-trendline-backtest", label: "Fractal Trendline Backtest" },
   { path: "/price-action", label: "Price Action" },
   { path: "/sigma-move", label: "Sigma Snapshot" },
+  { path: "/earnings-reaction", label: "Earnings Reaction" },
   { path: "/attribution", label: "Attribution" },
   { path: "/attribution-screener", label: "Attribution Screener" },
   { path: "/premium-discount", label: "Premium / Discount" },
@@ -887,6 +888,7 @@ function AppShell() {
               <Route path="/auto-trendline-backtest" component={AutoTrendlineBacktest} />
               <Route path="/price-action">{() => <EventLab initialFamily="study" />}</Route>
               <Route path="/sigma-move">{() => <EventLab initialFamily="sigma" />}</Route>
+              <Route path="/earnings-reaction">{() => <EventLab initialFamily="earnings" initialTicker={new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("ticker") ?? undefined} />}</Route>
               <Route path="/attribution" component={Attribution} />
               <Route path="/attribution-screener" component={AttributionScreener} />
               <Route path="/setups">{() => <Setups />}</Route>
