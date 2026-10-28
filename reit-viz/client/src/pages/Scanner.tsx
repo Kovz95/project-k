@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchWorkbookTickers } from "@/lib/queryClient";
 import { fetchOhlcSeries } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
+import DateInput from "@/components/DateInput";
 import {
   Select,
   SelectTrigger,
@@ -30,7 +31,7 @@ import {
   analyzePairSignals,
 } from "@/lib/pairSignalAnalyzer";
 
-import { Z_WINDOW, rollingZScore, rollingMean, computeRSI, computePercentile, computeHalfLife, ZSCORE_BINS, DIST200_BINS, RSI_BINS, PCT_BINS, HORIZON_DAYS, SIGNAL_TYPES, computeBuckets, analyzeTicker, signalLabel, reversionDir, signalValueFormat, SIGNAL_TYPES_LIST, HORIZON_LABELS, fmtAvg, fmtHit, fmtPrice, colorAvg, colorHit, loadScannerPrices, scannerSingleRow, scannerPairRow, scannerRowShown, type UniverseMode, type ScanMode, type SingleResult, type PairResult, type SignalType, type BucketRow, type SingleSignalResult } from "@/lib/scannerEngine";
+import { Z_WINDOW, rollingZScore, rollingMean, computeRSI, computePercentile, computeHalfLife, ZSCORE_BINS, DIST200_BINS, RSI_BINS, PCT_BINS, HORIZON_DAYS, SIGNAL_TYPES, computeBuckets, analyzeTicker, signalLabel, reversionDir, signalValueFormat, SIGNAL_TYPES_LIST, HORIZON_LABELS, fmtAvg, fmtHit, fmtPrice, colorAvg, colorHit, loadScannerPrices, cutScannerPricesAsOf, scannerSingleRow, scannerPairRow, scannerRowShown, type UniverseMode, type ScanMode, type SingleResult, type PairResult, type SignalType, type BucketRow, type SingleSignalResult } from "@/lib/scannerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 
 
@@ -63,9 +64,11 @@ interface SingleSignalAnalyzerProps {
   initialPrices?: Array<{ time: string; value: number }>;
   asFloating?: boolean;
   onClose?: () => void;
+  /** As-of replay: prices cut after this day (the scan's as-of). */
+  asOf?: string;
 }
 
-function SingleSignalAnalyzer({ ticker, initialPrices, asFloating = false, onClose }: SingleSignalAnalyzerProps) {
+function SingleSignalAnalyzer({ ticker, initialPrices, asFloating = false, onClose, asOf }: SingleSignalAnalyzerProps) {
   const [activeSignal, setActiveSignal] = useState<SignalType>("price_z");
   const [prices, setPrices] = useState<Array<{ time: string; value: number }> | null>(null);
   const [loading, setLoading] = useState(false);
@@ -73,15 +76,15 @@ function SingleSignalAnalyzer({ ticker, initialPrices, asFloating = false, onClo
 
   useEffect(() => {
     let cancelled = false;
-    if (initialPrices && initialPrices.length >= 250) { setPrices(initialPrices); return; }
+    if (initialPrices && initialPrices.length >= 250) { setPrices(cutScannerPricesAsOf(initialPrices, asOf)); return; }
     setLoading(true); setErr(null);
     fetchOhlcSeries(ticker).then(data => {
       if (cancelled) return;
-      const pts = data.dates.map((d: string, i: number) => ({ time: d, value: data.closes[i] })).filter((p: { time: string; value: number }) => p.value > 0 && isFinite(p.value));
+      const pts = cutScannerPricesAsOf(data.dates.map((d: string, i: number) => ({ time: d, value: data.closes[i] })).filter((p: { time: string; value: number }) => p.value > 0 && isFinite(p.value)), asOf);
       setPrices(pts); setLoading(false);
     }).catch((e: Error) => { if (!cancelled) { setErr(String(e?.message ?? e)); setLoading(false); } });
     return () => { cancelled = true; };
-  }, [ticker, initialPrices]);
+  }, [ticker, initialPrices, asOf]);
 
   const result = useMemo(() => {
     if (!prices || prices.length < 250) return null;
@@ -217,16 +220,16 @@ function PairMiniStat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function PairSignalAnalyzer({ tickerA, tickerB, onClose }: { tickerA: string; tickerB: string; onClose: () => void }) {
+function PairSignalAnalyzer({ tickerA, tickerB, onClose, asOf }: { tickerA: string; tickerB: string; onClose: () => void; asOf?: string }) {
   const [pricesA, setPricesA] = useState<Array<{ time: string; value: number }> | null>(null);
   const [pricesB, setPricesB] = useState<Array<{ time: string; value: number }> | null>(null);
 
   useEffect(() => {
     Promise.all([fetchOhlcSeries(tickerA), fetchOhlcSeries(tickerB)]).then(([a, b]) => {
-      setPricesA(a.dates.map((d: string, i: number) => ({ time: d, value: a.closes[i] })).filter((p: { time: string; value: number }) => p.value > 0));
-      setPricesB(b.dates.map((d: string, i: number) => ({ time: d, value: b.closes[i] })).filter((p: { time: string; value: number }) => p.value > 0));
+      setPricesA(cutScannerPricesAsOf(a.dates.map((d: string, i: number) => ({ time: d, value: a.closes[i] })).filter((p: { time: string; value: number }) => p.value > 0), asOf));
+      setPricesB(cutScannerPricesAsOf(b.dates.map((d: string, i: number) => ({ time: d, value: b.closes[i] })).filter((p: { time: string; value: number }) => p.value > 0), asOf));
     });
-  }, [tickerA, tickerB]);
+  }, [tickerA, tickerB, asOf]);
 
   const result = useMemo(() => {
     if (!pricesA || !pricesB || pricesA.length < 200 || pricesB.length < 200) return null;
@@ -391,7 +394,7 @@ function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill }: { rows: Si
 
 // ── PairsTable ────────────────────────────────────────────────────────────────
 
-function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill }: { rows: PairResult[]; baseRows: PairResult[]; cf: ColumnFilters<PairResult>; sort: SortState; setSort: (s: SortState) => void; onDrill: (a: string, b: string) => void }) {
+function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill, asOf }: { rows: PairResult[]; baseRows: PairResult[]; cf: ColumnFilters<PairResult>; sort: SortState; setSort: (s: SortState) => void; onDrill: (a: string, b: string) => void; asOf?: string }) {
   const fb = (k: string) => <ColumnFilterButton cf={cf} columnKey={k} rows={baseRows} />;
   return (
     <table className="w-full text-[10px] font-mono">
@@ -420,7 +423,7 @@ function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill }: { rows: Pair
           <tr key={`${t.tickerA}_${t.tickerB}`} className="border-t border-border/20 hover:bg-card/40 cursor-pointer" onClick={() => onDrill(t.tickerA, t.tickerB)} data-testid={`pairs-row-${t.tickerA}-${t.tickerB}`}>
             <td className="px-2 py-1 font-semibold text-foreground">
               <button type="button" className="hover:text-primary hover:underline" title="Open pair in Pairs" data-testid={`pairs-open-${t.tickerA}-${t.tickerB}`}
-                onClick={(e) => { e.stopPropagation(); navigateToPairs(t.tickerA.toUpperCase(), t.tickerB.toUpperCase()); }}>{t.tickerA}</button>
+                onClick={(e) => { e.stopPropagation(); navigateToPairs(t.tickerA.toUpperCase(), t.tickerB.toUpperCase(), undefined, asOf ? { anchorDate: asOf } : undefined); }}>{t.tickerA}</button>
             </td>
             <td className="px-2 py-1 font-semibold text-foreground">{t.tickerB}</td>
             <td className="px-2 py-1 text-right text-foreground/70">{isFinite(t.ratio) ? t.ratio.toFixed(4) : "—"}</td>
@@ -472,6 +475,10 @@ export default function Scanner() {
   const [minN, setMinN] = useState(20);
   const [filterQuery, setFilterQuery] = useState("");
   const [hideSmall, setHideSmall] = useState(false);
+  // "As of": scan the closes up to this date (what the scan ranked that day);
+  // the drill panels and the Pairs hand-off follow the last run's date.
+  const [asOf, setAsOf] = useState("");
+  const [lastRunAsOf, setLastRunAsOf] = useState("");
   const singlesCf = useColumnFilters(SINGLES_COLUMNS, { persistKey: "scanner-singles" });
   const pairsCf = useColumnFilters(PAIRS_COLUMNS, { persistKey: "scanner-pairs" });
 
@@ -486,12 +493,14 @@ export default function Scanner() {
       progress: scanning ? { done: 0, total: 0, currentTask: "" } : progress,
       singleResults: scanning ? [] : singleResults,
       pairResults: scanning ? [] : pairResults,
+      lastRunAsOf: scanning ? "" : lastRunAsOf,
     }),
-    [scanMode, scanning, progress, singleResults, pairResults],
+    [scanMode, scanning, progress, singleResults, pairResults, lastRunAsOf],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
     if (state.scanMode === "singles" || state.scanMode === "pairs") setScanMode(state.scanMode);
+    if (typeof state.lastRunAsOf === "string") setLastRunAsOf(state.lastRunAsOf);
     const p = state.progress;
     if (p && typeof p === "object" && Number.isFinite(p.done) && Number.isFinite(p.total)) {
       setProgress({ done: p.done, total: p.total, currentTask: typeof p.currentTask === "string" ? p.currentTask : "" });
@@ -514,9 +523,9 @@ export default function Scanner() {
   // Saved-workspace snapshot: settings only (scan results can be large).
   const serializeWorkspace = useCallback(() => ({
     universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort,
-    minN, filterQuery, hideSmall,
+    minN, filterQuery, hideSmall, asOf,
     colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters,
-  }), [universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort, minN, filterQuery, hideSmall, singlesCf.filters, pairsCf.filters]);
+  }), [universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort, minN, filterQuery, hideSmall, asOf, singlesCf.filters, pairsCf.filters]);
   const restoreWorkspace = useCallback((c: any) => {
     if (!c || typeof c !== "object") return;
     if (c.universeMode === "workbook" || c.universeMode === "basket" || c.universeMode === "classification") setUniverseMode(c.universeMode);
@@ -529,6 +538,7 @@ export default function Scanner() {
     if (Number.isFinite(c.minN)) setMinN(c.minN);
     if (typeof c.filterQuery === "string") setFilterQuery(c.filterQuery);
     if (typeof c.hideSmall === "boolean") setHideSmall(c.hideSmall);
+    if (typeof c.asOf === "string") setAsOf(c.asOf);
     if (c.colFiltersSingles !== undefined) singlesCf.setAll(c.colFiltersSingles);
     if (c.colFiltersPairs !== undefined) pairsCf.setAll(c.colFiltersPairs);
   }, [singlesCf.setAll, pairsCf.setAll]);
@@ -568,6 +578,7 @@ export default function Scanner() {
     if (activeTickers.length === 0) { setError("Universe is empty — pick a basket / classification with tickers."); return; }
     cancelRef.current = false;
     setScanning(true); setError(null); setSingleResults([]); setPairResults([]);
+    setLastRunAsOf(asOf);
     setProgress({ done: 0, total: 0, currentTask: "Loading prices…" });
     const CONCURRENCY = 8;
     const priceMap = new Map<string, Array<{ time: string; value: number }>>();
@@ -580,7 +591,7 @@ export default function Scanner() {
           if (cancelRef.current) return;
           const i = idx++, ticker = activeTickers[i];
           try {
-            const pts = await loadScannerPrices(ticker);
+            const pts = await loadScannerPrices(ticker, asOf || undefined);
             if (pts) priceMap.set(ticker, pts);
           } catch (e) { console.warn(`[Scanner] fetch failed for ${ticker}:`, e); }
           setProgress(prev => ({ ...prev, done: prev.done + 1, currentTask: `Loading prices (${i + 1}/${total}): ${ticker}` }));
@@ -616,7 +627,7 @@ export default function Scanner() {
       }
       setPairResults(results);
     }
-    setScanning(false); setProgress(prev => ({ ...prev, currentTask: "Done." }));
+    setScanning(false); setProgress(prev => ({ ...prev, currentTask: asOf ? `Done — as of ${asOf}.` : "Done." }));
   }
 
   function cancelScan() { cancelRef.current = true; }
@@ -664,7 +675,7 @@ export default function Scanner() {
             storageKey="reit-viz:scanner:presets"
             label="Templates"
             testIdPrefix="scanner-presets"
-            capture={() => ({ universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort, minN, filterQuery, hideSmall, colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters })}
+            capture={() => ({ universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort, minN, filterQuery, hideSmall, asOf, colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters })}
             apply={(c) => {
               if (c?.universeMode === "workbook" || c?.universeMode === "basket" || c?.universeMode === "classification") setUniverseMode(c.universeMode);
               if (typeof c?.selectedBasket === "string") setSelectedBasket(c.selectedBasket);
@@ -676,6 +687,7 @@ export default function Scanner() {
               if (Number.isFinite(c?.minN)) setMinN(c.minN);
               if (typeof c?.filterQuery === "string") setFilterQuery(c.filterQuery);
               if (typeof c?.hideSmall === "boolean") setHideSmall(c.hideSmall);
+              if (typeof c?.asOf === "string") setAsOf(c.asOf);
               if (c?.colFiltersSingles !== undefined) singlesCf.setAll(c.colFiltersSingles);
               if (c?.colFiltersPairs !== undefined) pairsCf.setAll(c.colFiltersPairs);
             }}
@@ -731,6 +743,11 @@ export default function Scanner() {
             {activeTickers.length === 0 && <span className="ml-2 text-rose-400">{universeMode === "basket" ? "— pick a basket above" : universeMode === "classification" ? `— pick a ${CLASS_LABELS[classField]}` : "— workbook is empty"}</span>}
             {scanMode === "pairs" && activeTickers.length === 1 && <span className="ml-2 text-amber-400">— need 2+ tickers for pairs</span>}
           </span>
+          <label className="flex items-center gap-1 text-[10px] text-muted-foreground ml-1" title="As of: every close series is cut after this date before the signals and buckets are computed, so the scan ranks what it would have that day (drill-downs and the Pairs hand-off follow). Empty = latest. Nightly alerts can't take it.">
+            As of
+            <DateInput className="h-6 w-28 text-[11px] px-1" value={asOf} onChange={(v) => setAsOf(v || "")} data-testid="scanner-asof" />
+            {asOf && (<button type="button" className="hover:text-foreground" onClick={() => setAsOf("")} title="Back to latest" data-testid="scanner-asof-clear">Latest</button>)}
+          </label>
           <div className="flex-1" />
           {scanning ? (
             <Button size="sm" variant="destructive" className="h-7 text-[11px]" onClick={cancelScan} data-testid="btn-cancel">
@@ -748,12 +765,13 @@ export default function Scanner() {
             defaultName={`Scanner · ${scanMode} · ${activeTickers.length} names`}
             getSpec={() => {
               if (activeTickers.length === 0 || (scanMode === "pairs" && activeTickers.length < 2)) return { error: "Universe is empty — pick a basket / classification with tickers." };
+              if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 spec: { tickers: activeTickers, mode: scanMode, minN },
                 summary: `Every night: scan ${scanMode === "pairs" ? `${(activeTickers.length * (activeTickers.length - 1)) / 2} pairs` : `${activeTickers.length} names`} and report ${scanMode === "pairs" ? "pairs" : "names"} that newly enter a long/short signal bucket (n ≥ ${minN}).`,
               };
             }}
-            getConfig={() => ({ universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort, minN, filterQuery, hideSmall, colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters })}
+            getConfig={() => ({ universeMode, selectedBasket, classField, classValue, scanMode, singleSort, pairSort, minN, filterQuery, hideSmall, asOf, colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters })}
             testIdPrefix="scanner-alert"
           />
         </div>
@@ -809,7 +827,7 @@ export default function Scanner() {
         ) : (
           <>
             <ColumnFilterBar cf={pairsCf} shown={sortedPairs.length} total={basePairs.length} className="px-2 py-1" />
-            <PairsTable rows={sortedPairs} baseRows={basePairs} cf={pairsCf} sort={pairSort} setSort={setPairSort} onDrill={(a, b) => setDrillPair({ a, b })} />
+            <PairsTable rows={sortedPairs} baseRows={basePairs} cf={pairsCf} sort={pairSort} setSort={setPairSort} onDrill={(a, b) => setDrillPair({ a, b })} asOf={lastRunAsOf || undefined} />
           </>
         )}
         {!scanning && singleResults.length === 0 && pairResults.length === 0 && (
@@ -826,8 +844,8 @@ export default function Scanner() {
       </div>
 
       {/* Floating drill-down analyzers */}
-      {drillTicker && <SingleSignalAnalyzer ticker={drillTicker} asFloating onClose={() => setDrillTicker(null)} />}
-      {drillPair && <PairSignalAnalyzer tickerA={drillPair.a} tickerB={drillPair.b} onClose={() => setDrillPair(null)} />}
+      {drillTicker && <SingleSignalAnalyzer ticker={drillTicker} asFloating onClose={() => setDrillTicker(null)} asOf={lastRunAsOf || undefined} />}
+      {drillPair && <PairSignalAnalyzer tickerA={drillPair.a} tickerB={drillPair.b} onClose={() => setDrillPair(null)} asOf={lastRunAsOf || undefined} />}
     </div>
   );
 }

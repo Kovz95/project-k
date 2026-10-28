@@ -333,10 +333,19 @@ export const fmtPrice = (v: number | null | undefined) => v == null || !isFinite
 export const colorAvg = (v: number | null | undefined) => v == null ? "text-muted-foreground" : v > 0.5 ? "text-emerald-400" : v < -0.5 ? "text-rose-400" : "text-muted-foreground";
 export const colorHit = (v: number | null | undefined) => v == null ? "text-muted-foreground" : v >= 65 ? "text-emerald-400 font-semibold" : v >= 55 ? "text-emerald-400/70" : v <= 35 ? "text-rose-400 font-semibold" : v <= 45 ? "text-rose-400/70" : "text-muted-foreground";
 
-/** Close series as runScan loads it (≥250 positive bars, else null). */
-export async function loadScannerPrices(ticker: string): Promise<Array<{ time: string; value: number }> | null> {
+/** A close series cut after `asOf` (YYYY-MM-DD) — as-of replay; empty = untouched. */
+export function cutScannerPricesAsOf<T extends { time: string }>(pts: T[], asOf?: string): T[] {
+  if (!asOf) return pts;
+  let n = pts.length;
+  while (n > 0 && pts[n - 1].time > asOf) n--;
+  return n === pts.length ? pts : pts.slice(0, n);
+}
+
+/** Close series as runScan loads it (≥250 positive bars, else null); `asOf`
+ *  cuts it after that day first, so the scan ranks what it would have that day. */
+export async function loadScannerPrices(ticker: string, asOf?: string): Promise<Array<{ time: string; value: number }> | null> {
   const data = await fetchOhlcSeries(ticker);
-  const pts = data.dates.map((d: string, j: number) => ({ time: d, value: data.closes[j] })).filter((p: any) => p.value > 0 && isFinite(p.value));
+  const pts = cutScannerPricesAsOf(data.dates.map((d: string, j: number) => ({ time: d, value: data.closes[j] })).filter((p: any) => p.value > 0 && isFinite(p.value)), asOf);
   return pts.length >= 250 ? pts : null;
 }
 
