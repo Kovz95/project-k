@@ -334,3 +334,19 @@ with `setups-asof-check.mts` (IRT: base 3050 → 2799 bars, median/hit stats dif
 as-of); valuation screeners (P/D, Attribution) have no bar-replay concept. Chart surfaces that use the canonical
 IndicatorsPanel (Correlation, Macro, PairRatios, …) already expose both "As of" fields; only Charts, Pairs, walls
 and Levels have the bar-click pick.
+
+## 17. Main Screener "As of" (2026-10-28, 21961eb)
+
+`/screener` (single / pairs / pair-combo) gets "As of" (`screener-asof`) + "Latest" (`screener-asof-clear`) next to
+the mode toggle, saved with the workspace, with the stale banner firing when the date changes after a run and the
+nightly-alert button refusing while it is set. Mechanics: single mode → `stockScreenerEngine.screenTicker(symbol,
+conditions, asOf)` → `evaluateCondition(…, asOf)` cuts the left series, the right series and the trading-date axis
+after the day (`cutSeriesAsOf` / `cutDatesAsOf`), so "now" is that day's print, lookback windows end there and the
+freshness rule is judged against that day; the RV verdict filter passes `asOf` into `rvVerdict.computeRvVerdict`
+(points and date axis cut, so the verdict judges that day's last joint print). Pairs / pair-combo → `POST
+/api/pairs-screen { …, asOf }`: the server walks the global date axis back to the day (`nDates`) and every stat
+(z, spread, OLS, corr, half-life, Engle-Granger, relMult, maState) runs on that prefix; response echoes `asOf` +
+`asOfDate`. Hand-offs: single rows' Charts label carries "@ date"; pairs rows' "Open in Pairs" passes
+`{ anchorDate }` so /pairs anchors the ratio chart. Engine check `screener-asof-check.mts` (DLR/PLD/O: as-of "now"
+value = the close on the day; lookback match dates ≤ the day; RV as-of reads an earlier print, n 808 → 390); prod
+probe `screener-asof-prod.mjs`. Still not done: /scanner and /ma-slope (different shapes).
