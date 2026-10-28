@@ -263,3 +263,13 @@ fiscal period, FactSet `FF_EPS`-style quarterly actuals) and, for FFO/AFFO, a ne
 item (`BEst FFO/sh NQ`); then surprise = actual − NQ consensus on the bar before the print. The
 engine's `consensus` input and `surpriseBasis` are shaped so an "actual" basis slots in beside
 "revision".
+
+**Prod verification (2026-10-28, 0e3cde8 + 4883c96):** UI probe `earnings-surprise-prod2.mjs` 14/14 —
+defaults Street revision / FFO / +3d; 12 metrics in the picker; the 2026-10-26 print shows "consensus
+known to 2026-10-19 — refresh the workbook"; as of 2025-11-30 the 2025-10-27 print reads FFO +1.4%
+and, after switching the metric, Revenue +5d +0.9%; Raised ≥ 1% cuts n 3 → 1 (the one match +2.3%);
+FMP basis hides the pickers; Screen has the Surprise column; alert preview names the filter. Alert
+parity via a throwaway prod alert (whole workbook, minN 3, lastDays 90, surprise Raised): status ok,
+**26 hits = 26 expected** from the local reproduction with the same filter (the filter does change the
+sets — e.g. MAC 42 → 24 own matches, WPC Noise → Fade — the equal total is coincidence), 22 of the 26
+details carry the revision (the other 4 are prints past the workbook date); alert deleted, prod 0 alerts.
