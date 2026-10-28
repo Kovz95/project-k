@@ -23,6 +23,7 @@ import { engleGranger } from "./cointegration";
 import { parseRelMultOpts, parseMaStateOpts, relMultipleZ, maSlopeState } from "./pairsScreenExtras";
 import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
 import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
+import { loadEarningsHistory } from "./earningsHistory";
 import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } from "./basketIndex";
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
@@ -280,7 +281,7 @@ async function swapInParsedDataset(parsedDir: string, dataDir: string): Promise<
 // While an upload / ingest / wipe is writing, these wait for it to finish
 // (see dataWriteLock.ts); everything else — workspaces, prefs, presets, job
 // progress polling — keeps answering.
-const DATA_READ_ROUTE = /^\/api\/(ticker|tickers|dates|events|batch-[a-z-]+|performance|metric|ohlcv|pairs|pairs-screen|peer-relative|correlation|scatter|scatter-backtest|rv-verdict-batch|cohort-backtest|formula|basket|liquidity|workbook|metric-catalog|fundamentals)(\/|$)/;
+const DATA_READ_ROUTE = /^\/api\/(ticker|tickers|dates|events|earnings-history|batch-[a-z-]+|performance|metric|ohlcv|pairs|pairs-screen|peer-relative|correlation|scatter|scatter-backtest|rv-verdict-batch|cohort-backtest|formula|basket|liquidity|workbook|metric-catalog|fundamentals)(\/|$)/;
 
 // ── Fundamentals metric catalog (server/fundamentals/store.ts) ──
 // Units of parsed fundamentals come from the catalog, not from the metric
@@ -2830,6 +2831,18 @@ export async function registerRoutes(server: Server, app: Express) {
       res.json(skipFilter ? rows : filterToUniverse(rows));
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "earnings-calendar failed" });
+    }
+  });
+
+  // ── GET /api/earnings-history/:symbol — PAST prints via FMP ──────────
+  // { symbol, fmpSymbol, rows: [{ date, time, epsActual, epsEstimated,
+  //   revenueActual, revenueEstimated }], timingPending, fetchedAt, noKey?, stale? }
+  // See server/earningsHistory.ts (per-symbol + per-date caches; docs/earnings-reaction-plan.md).
+  app.get("/api/earnings-history/:symbol", async (req, res) => {
+    try {
+      res.json(await loadEarningsHistory(String(req.params.symbol || "")));
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "earnings-history failed" });
     }
   });
 
