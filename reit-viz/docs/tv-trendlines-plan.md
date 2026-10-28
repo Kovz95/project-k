@@ -363,3 +363,17 @@ passes `{ anchorDate }`; the progress line reads "Done — as of <date>". Single
 ticker navigation (no trendline overlay to anchor). Engine check `scanner-asof-check.mts` (DLR/PLD/O rows take
 that day's close and pick different signals/buckets; DLR/PLD pair ratio = that day's ratio); prod probe
 `scanner-asof-prod.mjs`. With this, every detection surface except /ma-slope has an as-of.
+
+## 19. MA Slope "As of" (2026-10-28, fe89799)
+
+`/ma-slope` gets "As of" (`ma-slope-asof`) + "Latest" (`ma-slope-asof-clear`) next to Holdout, stored in the
+page settings (so it rides the settings localStorage, the workspace tab and templates); the nightly-alert button
+refuses while it is set. Mechanics: `maSlopeData.loadSlopeSeries(symbol, freq, asOf)` cuts the daily input
+(`cutDailyInputAsOf`) / hourly bars after the day BEFORE the weekly-monthly assembly — so the trailing-partial
+rule applies at the as-of (a week or month still forming on the date is dropped) — and before the hourly
+minimum. `maSlopeSweep.ScanOpts.asOf` reaches `scanOne`'s load; the page passes `settings.asOf` to the universe
+scan, the deep-dive sweep and the shootout; Charts hand-off labels carry "@ date". Engine check
+`maslope-asof-check.mts` (DLR daily 4231 → 3980 bars ending 2025-10-27; weekly ends on Friday 2025-10-24; monthly
+ends 2025-09-30 with October dropped; the fixed-EMA50 scan's last inflection moves from 2026-09 to 2025-09); prod
+probe `maslope-asof-prod.mjs`. With this, every detection screen and chart surface has an as-of; see
+`docs/earnings-reaction-plan.md` for the next feature plan.
