@@ -852,9 +852,10 @@ const earningsReaction: Adapter = async (spec) => {
   const groups: Record<string, string> = spec.groups ?? {};
   const loaded = new Map<string, any>();
   for (let i = 0; i < tickers.length; i += 6) {
-    const batch = await Promise.all(tickers.slice(i, i + 6).map(async (t) => [t, await er.loadPrintEvents(t).catch(() => null)] as const));
+    const batch = await Promise.all(tickers.slice(i, i + 6).map(async (t) => [t, await er.loadPrintEvents(t, { surprise: spec.surpriseCfg ?? null }).catch(() => null)] as const));
     for (const [t, L] of batch) if (L && L.events.length) loaded.set(t, L);
   }
+  const sLabel = er.surpriseLabel(spec.surpriseCfg ?? null);
   const pool = spec.pool ?? "off";
   const byGroup = new Map<string, any[]>();
   if (pool !== "off") for (const [t, L] of loaded) { const g = pool === "scope" ? "*" : String(groups[t] ?? ""); byGroup.set(g, [...(byGroup.get(g) ?? []), ...L.events]); }
@@ -863,7 +864,7 @@ const earningsReaction: Adapter = async (spec) => {
     const e = L.events[L.events.length - 1];
     const barsSince = L.closes.length - 1 - e.reactionIdx;
     if (barsSince > (spec.lastDays ?? 5)) continue;
-    const f = { reaction: er.reactionBand(e.reactionRet, spec.band ?? 2), runUp: spec.runUp ?? null, surprise: spec.surprise ?? "any", years: spec.years ?? 0, excludeDate: e.reportDate, requireHorizon: spec.primaryH ?? 14 };
+    const f = { reaction: er.reactionBand(e.reactionRet, spec.band ?? 2), runUp: spec.runUp ?? null, surprise: spec.surprise ?? "any", surpriseMin: spec.surpriseMin ?? 0, years: spec.years ?? 0, excludeDate: e.reportDate, requireHorizon: spec.primaryH ?? 14 };
     const own = er.matchPrints(L.events, f);
     const g = pool === "scope" ? "*" : String(groups[t] ?? "");
     const extra = pool !== "off" && own.length < (spec.minN ?? 10) ? er.matchPrints((byGroup.get(g) ?? []).filter((x: any) => x.ticker !== t), f) : [];
@@ -876,7 +877,7 @@ const earningsReaction: Adapter = async (spec) => {
       label: `${arrow(e.reactionRet >= 0 ? "up" : "down")} print ${fmt(e.reactionRet, 1)}% · ${v === "follow" ? "FOLLOW" : "FADE"} at ${spec.primaryH ?? 14}d`,
       direction: (v === "follow") === (e.reactionRet >= 0) ? 1 : -1,
       date: e.reactionDate,
-      detail: `reported ${e.reportDate} (${e.timing}) · ${spec.primaryH ?? 14}d median ${fmt(s.median)}% · hit ${fmt(s.pUp * 100, 0)}% · n ${s.count}${extra.length ? " (pooled)" : ""} · run-up 10d ${fmt(e.runUp[10], 1)}%`,
+      detail: `reported ${e.reportDate} (${e.timing}) · ${spec.primaryH ?? 14}d median ${fmt(s.median)}% · hit ${fmt(s.pUp * 100, 0)}% · n ${s.count}${extra.length ? " (pooled)" : ""} · run-up 10d ${fmt(e.runUp[10], 1)}%${e.surprisePct != null ? ` · ${sLabel} ${fmt(e.surprisePct, 1)}%` : ""}`,
     });
   }
   return hits;

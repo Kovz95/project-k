@@ -16,8 +16,53 @@ import { computeHorizonStats, type HorizonStats } from "@/lib/eventStudy";
 import { fetchDailyAnySymbol } from "@/lib/mtfData";
 import { getTickerEvents } from "@/lib/dataService";
 import { API_BASE } from "@/lib/queryClient";
+import { fetchMetricSeries, type MetricSeriesPoint } from "@/lib/fetchMetricSeries";
+import { detectFyRolls, fyRollsFromDates, type RollInfo } from "@/lib/attribution";
 
 export const EARNINGS_HORIZONS = [1, 3, 5, 7, 10, 14, 20, 30, 60] as const;
+
+// ── Surprise ─────────────────────────────────────────────────────────────────
+// The Bloomberg / FactSet workbooks carry CONSENSUS (FY1 / FY2 for many
+// metrics) but no reported quarterly actuals, so the workbook-based surprise
+// is the Street's revision across the print: the FY1 consensus for the chosen
+// metric `bars` trading days after the reaction bar vs. the bar before it,
+// chain-linked across the fiscal-year roll (a Q4 print rolls FY1 to the next
+// year the same day — the comparison is always the same fiscal year, so the
+// FY1→FY2 growth spread never reads as a "raise"). "fmp" keeps FMP's GAAP EPS
+// actual-vs-estimate beat as the basis.
+export type SurpriseBasis = "revision" | "fmp";
+export const SURPRISE_BARS = [1, 3, 5, 10] as const;
+export interface SurpriseMetricDef { key: string; label: string; fy1: string; fy2: string }
+/** Every consensus pair the workbooks carry (a name without the series → null surprise). */
+export const SURPRISE_METRICS: SurpriseMetricDef[] = [
+  { key: "auto", label: "Company default (FFO for REITs, else EPS)", fy1: "EPS FY1 (Default)", fy2: "EPS (Default)" },
+  { key: "FFO", label: "FFO / share", fy1: "FFO FY1", fy2: "FFO FY2" },
+  { key: "AFFO", label: "AFFO / share", fy1: "AFFO FY1", fy2: "AFFO FY2" },
+  { key: "EPS", label: "EPS", fy1: "EPS FY1", fy2: "EPS FY2" },
+  { key: "EPRA", label: "EPRA EPS", fy1: "EPRA Earnings per share (consensus FY1)", fy2: "EPRA Earnings per share (consensus FY2)" },
+  { key: "Sales", label: "Revenue", fy1: "Sales FY1", fy2: "Sales FY2" },
+  { key: "EBITDA", label: "EBITDA", fy1: "EBITDA FY1", fy2: "EBITDA FY2" },
+  { key: "OpInc", label: "Operating income", fy1: "Operating Income (consensus FY1)", fy2: "Operating Income (consensus FY2)" },
+  { key: "FCF", label: "Free cash flow", fy1: "Free cash flow (consensus FY1)", fy2: "Free cash flow (consensus FY2)" },
+  { key: "DPS", label: "Dividend / share", fy1: "Dividend per share (consensus FY1)", fy2: "Dividend per share (consensus FY2)" },
+  { key: "NAV", label: "NAV / share", fy1: "NAV per share (consensus FY1)", fy2: "NAV per share (consensus FY2)" },
+  { key: "BV", label: "Book value", fy1: "Book value (consensus FY1)", fy2: "Book value (consensus FY2)" },
+];
+export interface SurpriseConfig { basis: SurpriseBasis; metric: string; bars: number }
+export const DEFAULT_SURPRISE: SurpriseConfig = { basis: "revision", metric: "FFO", bars: 3 };
+export const surpriseMetricDef = (key: string): SurpriseMetricDef | undefined => SURPRISE_METRICS.find((m) => m.key === key);
+/** Cache / spec key of a surprise config. */
+export const surpriseKey = (c?: SurpriseConfig | null): string => {
+  const s = { ...DEFAULT_SURPRISE, ...(c ?? {}) };
+  return s.basis === "fmp" ? "fmp" : `rev|${s.metric}|${s.bars}`;
+};
+/** Short label for table headers / alert text. */
+export function surpriseLabel(c?: SurpriseConfig | null): string {
+  const s = { ...DEFAULT_SURPRISE, ...(c ?? {}) };
+  if (s.basis === "fmp") return "EPS beat (FMP)";
+  const d = surpriseMetricDef(s.metric);
+  return `${d ? (d.key === "auto" ? "Default" : d.label) : s.metric} FY1 revision +${s.bars}d`;
+}
 export const RUNUP_WINDOWS = [5, 10, 20] as const;
 export type RunUpBars = (typeof RUNUP_WINDOWS)[number];
 export type ReportTiming = "bmo" | "amc" | "unknown";
@@ -53,6 +98,14 @@ export interface PrintEvent {
   revSurprisePct: number | null;
   epsActual: number | null;
   epsEstimated: number | null;
+  /** Surprise on the configured basis (SurpriseConfig), %; null when unknown. */
+  surprisePct: number | null;
+  /** Revision basis: bars after the reaction bar actually measured (< the
+   *  config when the consensus series ends first — a print a day or two old). */
+  surpriseBars: number | null;
+  /** Revision basis: the consensus before / after (roll-adjusted). */
+  surprisePre: number | null;
+  surprisePost: number | null;
 }
 
 export interface PrintInputs {
@@ -65,6 +118,11 @@ export interface PrintInputs {
   opens?: number[];
   prints: Array<{ date: string; time: "bmo" | "amc" | "" | null; epsActual?: number | null; epsEstimated?: number | null; revenueActual?: number | null; revenueEstimated?: number | null }>;
   horizons?: readonly number[];
+  /** Roll-adjusted FY1 consensus aligned to `dates` (null = no value that
+   *  day) + how many bars after the reaction bar to measure the revision. */
+  consensus?: { values: Array<number | null>; bars: number } | null;
+  /** Which basis fills `surprisePct` (default: revision when `consensus` is given, else FMP). */
+  surpriseBasis?: SurpriseBasis;
 }
 
 export interface MatchFilter {
@@ -74,6 +132,8 @@ export interface MatchFilter {
   /** Drift after the print measured at `bars` (uses fwd[bars]). */
   drift?: { bars: number; lo: number; hi: number } | null;
   surprise?: "any" | "beat" | "miss";
+  /** With a surprise sign: only prints whose |surprise| ≥ this many % (default 0). */
+  surpriseMin?: number;
   /** Keep prints within the last N years (0/undefined = all). */
   years?: number;
   /** Exclude this print (the one being analysed). */
@@ -166,11 +226,28 @@ export function buildPrintEvents(input: PrintInputs): PrintEvent[] {
     for (let d = 0; d <= maxH; d++) path.push(r + d < n ? pct(closes[r + d], closes[r]) : NaN);
     const sp = (act: number | null | undefined, est: number | null | undefined) =>
       act != null && est != null && Number.isFinite(act) && Number.isFinite(est) && est !== 0 ? ((act - est) / Math.abs(est)) * 100 : null;
+    const epsSurprisePct = sp(p.epsActual, p.epsEstimated);
+    // Street revision: consensus on the bar before the reaction bar → the bar
+    // `bars` after it (or the last bar the series has, flagged by surpriseBars).
+    let surprisePct: number | null = null, surpriseBars: number | null = null, surprisePre: number | null = null, surprisePost: number | null = null;
+    const basis: SurpriseBasis = input.surpriseBasis ?? (input.consensus ? "revision" : "fmp");
+    if (basis === "fmp") surprisePct = epsSurprisePct;
+    else if (input.consensus && input.consensus.values.length === n) {
+      const cv = input.consensus.values;
+      const pre = cv[r - 1];
+      let j = Math.min(n - 1, r - 1 + Math.max(1, input.consensus.bars));
+      while (j >= r && cv[j] == null) j--;
+      const post = j >= r ? cv[j] : null;
+      if (pre != null && post != null && Number.isFinite(pre) && Number.isFinite(post) && Math.abs(pre) > 1e-9) {
+        surprisePct = ((post - pre) / Math.abs(pre)) * 100; surpriseBars = j - (r - 1); surprisePre = pre; surprisePost = post;
+      }
+    }
     out.push({
       ticker: input.ticker, reportDate: p.date, timing, timingInferred: inferred, reactionIdx: r, reactionDate: dates[r],
       reactionRet, gapRet: Number.isFinite(gapRet) ? gapRet : null, runUp, fwd, path,
-      epsSurprisePct: sp(p.epsActual, p.epsEstimated), revSurprisePct: sp(p.revenueActual, p.revenueEstimated),
+      epsSurprisePct, revSurprisePct: sp(p.revenueActual, p.revenueEstimated),
       epsActual: p.epsActual ?? null, epsEstimated: p.epsEstimated ?? null,
+      surprisePct, surpriseBars, surprisePre, surprisePost,
     });
   }
   return out;
@@ -186,9 +263,10 @@ export function matchPrints(events: PrintEvent[], f: MatchFilter): PrintEvent[] 
     if (f.runUp) { const v = e.runUp[f.runUp.bars]; if (v == null || v < f.runUp.lo || v > f.runUp.hi) return false; }
     if (f.drift) { const v = e.fwd[f.drift.bars]; if (v == null || v < f.drift.lo || v > f.drift.hi) return false; }
     if (f.surprise && f.surprise !== "any") {
-      const s = e.epsSurprisePct;
-      if (s == null) return false;
-      if (f.surprise === "beat" ? s < 0 : s >= 0) return false;
+      const s = e.surprisePct;
+      if (s == null || !Number.isFinite(s)) return false;
+      if (f.surprise === "beat" ? s <= 0 : s >= 0) return false;
+      if (Math.abs(s) < Math.max(0, f.surpriseMin ?? 0)) return false;
     }
     return true;
   });
@@ -270,6 +348,77 @@ export function fetchEarningsHistory(ticker: string): Promise<EarningsHistoryRow
   return p;
 }
 
+/** Roll-adjusted FY1 consensus for a metric (chain-linked across the
+ *  fiscal-year roll so the same fiscal year is compared on both sides of a
+ *  Q4 print). [] when the name lacks the series. Cached per ticker × metric. */
+const consCache = new Map<string, Promise<MetricSeriesPoint[]>>();
+let wbLastP: Promise<string | null> | null = null;
+/** Last date the workbook itself covers. Past it the price axis is Yahoo-
+ *  extended and every estimate series is CARRIED at its last workbook value
+ *  (server/priceExtension.ts), so consensus there is unknown, not unchanged. */
+export function workbookLastDate(): Promise<string | null> {
+  if (!wbLastP) {
+    wbLastP = (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/data/status`);
+        if (!res.ok || !(res.headers.get("content-type") || "").includes("application/json")) return null;
+        const j = await res.json();
+        return typeof j?.workbookLastDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(j.workbookLastDate) ? j.workbookLastDate : null;
+      } catch { return null; }
+    })();
+  }
+  return wbLastP;
+}
+export function loadConsensusSeries(ticker: string, def: SurpriseMetricDef, knownRolls?: string[]): Promise<MetricSeriesPoint[]> {
+  const key = `${ticker.toUpperCase()}|${def.key}`;
+  let p = consCache.get(key);
+  if (!p) {
+    p = (async () => {
+      const [s1, s2, wbLast] = await Promise.all([
+        fetchMetricSeries(ticker, def.fy1).catch(() => [] as MetricSeriesPoint[]),
+        fetchMetricSeries(ticker, def.fy2).catch(() => [] as MetricSeriesPoint[]),
+        workbookLastDate(),
+      ]);
+      const fy1 = s1.filter((x) => Number.isFinite(x.value) && (!wbLast || x.time.slice(0, 10) <= wbLast)).sort((a, b) => (a.time < b.time ? -1 : 1));
+      if (fy1.length < 2) return [];
+      let info: RollInfo | null = null;
+      if (s2.length >= 2) {
+        try { info = knownRolls && knownRolls.length ? fyRollsFromDates(fy1, s2, "FY1", knownRolls) : detectFyRolls(fy1, s2, "FY1"); } catch { info = null; }
+      }
+      if (!info || !info.dates.length) return fy1;
+      // Factor per FY1 date, forward-filled (E_adj = E × factor; latest values untouched).
+      const keys = [...info.factor.keys()].sort();
+      let k = 0, cur = keys.length ? info.factor.get(keys[0])! : 1;
+      return fy1.map((pt) => {
+        while (k < keys.length && keys[k] <= pt.time) { cur = info!.factor.get(keys[k])!; k++; }
+        return { time: pt.time, value: pt.value * cur };
+      });
+    })();
+    consCache.set(key, p);
+  }
+  return p;
+}
+
+/** Consensus onto the price axis: the latest value at/before each date,
+ *  carried over gaps of at most 7 calendar days and NEVER past the series'
+ *  last point (the Yahoo-extended tail past the workbook upload has no
+ *  consensus — carrying it would read as "no revision" instead of "unknown"). */
+export function alignConsensus(dates: string[], series: MetricSeriesPoint[]): Array<number | null> {
+  const out: Array<number | null> = new Array(dates.length).fill(null);
+  if (!series.length) return out;
+  const lastTime = series[series.length - 1].time.slice(0, 10);
+  let j = 0;
+  for (let i = 0; i < dates.length; i++) {
+    if (dates[i] > lastTime) break;
+    while (j + 1 < series.length && series[j + 1].time <= dates[i]) j++;
+    const pt = series[j];
+    if (pt.time > dates[i]) continue;
+    const age = (Date.parse(dates[i]) - Date.parse(pt.time.slice(0, 10))) / 86400000;
+    if (age <= 7) out[i] = pt.value;
+  }
+  return out;
+}
+
 export interface LoadedPrints {
   ticker: string;
   dates: string[];
@@ -280,18 +429,26 @@ export interface LoadedPrints {
   /** First known print after the series end (the next scheduled report), if any. */
   nextPrintDate: string | null;
   source: { workbookDates: number; fmpRows: number; timed: number };
+  /** The surprise basis the events carry + whether the consensus series existed. */
+  surprise: SurpriseConfig & { available: boolean; /** last date the consensus series is known (the workbook date) */ consensusTo: string | null };
 }
 
 /** Workbook earnings dates (authoritative for existence) + FMP rows (timing +
- *  surprise; adds prints the workbook doesn't have yet), onto the name's
- *  daily series. `asOf` cuts the series after that day. */
-export async function loadPrintEvents(ticker: string, opts?: { asOf?: string; horizons?: readonly number[] }): Promise<LoadedPrints | null> {
+ *  GAAP EPS surprise; adds prints the workbook doesn't have yet), onto the
+ *  name's daily series, with the configured surprise basis (default: FFO FY1
+ *  Street revision +3d from the workbook consensus). `asOf` cuts the series
+ *  after that day. */
+export async function loadPrintEvents(ticker: string, opts?: { asOf?: string; horizons?: readonly number[]; surprise?: SurpriseConfig | null }): Promise<LoadedPrints | null> {
   const t = ticker.toUpperCase();
+  const sc: SurpriseConfig = { ...DEFAULT_SURPRISE, ...(opts?.surprise ?? {}) };
+  const sDef = sc.basis === "revision" ? surpriseMetricDef(sc.metric) : undefined;
   const [daily, ev, fmp] = await Promise.all([
     fetchDailyAnySymbol(t).catch(() => null),
     getTickerEvents(t).catch(() => ({} as Record<string, any>)),
     fetchEarningsHistory(t),
   ]);
+  const knownRolls: string[] = Array.isArray((ev as any)?.fy_roll) ? (ev as any).fy_roll.filter((d: any) => typeof d === "string") : [];
+  const consSeries = sDef ? await loadConsensusSeries(t, sDef, knownRolls).catch(() => [] as MetricSeriesPoint[]) : [];
   if (!daily || !daily.dates.length) return null;
   let n = daily.dates.length;
   if (opts?.asOf) while (n > 0 && daily.dates[n - 1] > opts.asOf) n--;
@@ -332,11 +489,12 @@ export async function loadPrintEvents(ticker: string, opts?: { asOf?: string; ho
   }
   const asOfCut = opts?.asOf ?? "9999-12-31";
   const printsInRange = prints.filter((p) => p.date <= asOfCut);
-  const events = buildPrintEvents({ ticker: t, dates, closes, rawCloses: daily.closes.slice(0, n), opens: daily.opens.slice(0, n), prints: printsInRange, horizons: opts?.horizons });
+  const consensus = sc.basis === "revision" && consSeries.length ? { values: alignConsensus(dates, consSeries), bars: sc.bars } : null;
+  const events = buildPrintEvents({ ticker: t, dates, closes, rawCloses: daily.closes.slice(0, n), opens: daily.opens.slice(0, n), prints: printsInRange, horizons: opts?.horizons, consensus, surpriseBasis: sc.basis });
   const seriesEnd = dates[dates.length - 1];
   const past = printsInRange.map((p) => p.date).filter((d) => d <= seriesEnd).sort();
   const future = prints.map((p) => p.date).filter((d) => d > seriesEnd).sort();
-  return { ticker: t, dates, closes, events, lastPrintDate: past.length ? past[past.length - 1] : null, nextPrintDate: future[0] ?? null, source: { workbookDates: wb.length, fmpRows: fmp.length, timed } };
+  return { ticker: t, dates, closes, events, lastPrintDate: past.length ? past[past.length - 1] : null, nextPrintDate: future[0] ?? null, source: { workbookDates: wb.length, fmpRows: fmp.length, timed }, surprise: { ...sc, available: sc.basis === "fmp" ? fmp.length > 0 : consSeries.length > 0, consensusTo: consSeries.length ? consSeries[consSeries.length - 1].time.slice(0, 10) : null } };
 }
 
 function shift(iso: string, days: number): string {

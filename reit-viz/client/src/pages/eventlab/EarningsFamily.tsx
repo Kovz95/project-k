@@ -33,7 +33,8 @@ import { navigateToTicker } from "@/lib/navigateToTicker";
 import { apiRequest } from "@/lib/queryClient";
 import { Play, Loader2, LineChart as LineChartIcon } from "lucide-react";
 import {
-  EARNINGS_HORIZONS, RUNUP_WINDOWS, loadPrintEvents, matchPrints, summarizePrints, verdictFor, reactionBand, VERDICT_LABEL,
+  EARNINGS_HORIZONS, RUNUP_WINDOWS, SURPRISE_METRICS, SURPRISE_BARS, DEFAULT_SURPRISE, surpriseKey, surpriseLabel, loadPrintEvents, matchPrints, summarizePrints, verdictFor, reactionBand, VERDICT_LABEL,
+  type SurpriseBasis, type SurpriseConfig,
   type LoadedPrints, type PrintEvent, type MatchFilter, type RunUpBars, type Verdict,
 } from "@/lib/earningsReaction";
 
@@ -60,6 +61,10 @@ interface Settings {
   runUpOn: boolean; runUpBars: RunUpBars; runUpLo: number; runUpHi: number;
   driftOn: boolean; driftBars: number; driftLo: number; driftHi: number;
   surprise: Surprise;
+  /** Surprise basis: Street FY1 revision on the workbook consensus (metric + bars) or FMP's GAAP EPS beat. */
+  surpriseBasis: SurpriseBasis; surpriseMetric: string; surpriseBars: number;
+  /** With a surprise sign: only prints with |surprise| ≥ this many %. */
+  surpriseMin: number;
   pool: Pool;
   lastDays: number;
   upcoming: boolean;
@@ -69,8 +74,10 @@ const DEFAULTS: Settings = {
   band: 2, years: 0, primaryH: 14, minN: 10,
   runUpOn: false, runUpBars: 10, runUpLo: 3, runUpHi: 100,
   driftOn: false, driftBars: 5, driftLo: -100, driftHi: -2,
-  surprise: "any", pool: "off", lastDays: 5, upcoming: false, asOf: "",
+  surprise: "any", surpriseBasis: DEFAULT_SURPRISE.basis, surpriseMetric: DEFAULT_SURPRISE.metric, surpriseBars: DEFAULT_SURPRISE.bars, surpriseMin: 0,
+  pool: "off", lastDays: 5, upcoming: false, asOf: "",
 };
+const surpriseCfgOf = (s: Settings): SurpriseConfig => ({ basis: s.surpriseBasis, metric: s.surpriseMetric, bars: s.surpriseBars });
 
 function buildFilter(s: Settings, reactionRet: number, excludeDate: string | null, requireHorizon: number): MatchFilter {
   return {
@@ -78,6 +85,7 @@ function buildFilter(s: Settings, reactionRet: number, excludeDate: string | nul
     runUp: s.runUpOn ? { bars: s.runUpBars, lo: s.runUpLo, hi: s.runUpHi } : null,
     drift: s.driftOn ? { bars: s.driftBars, lo: s.driftLo, hi: s.driftHi } : null,
     surprise: s.surprise,
+    surpriseMin: s.surpriseMin,
     years: s.years,
     excludeDate: excludeDate ?? undefined,
     requireHorizon,
@@ -94,21 +102,21 @@ function peersOf(t: TickerMeta | undefined, all: TickerMeta[], pool: Pool, scope
   return all.filter((x) => x.ticker !== t.ticker && (x as any)[key] === v).map((x) => x.ticker);
 }
 
-/** Load many names' prints with bounded concurrency (cached per ticker+asOf). */
+/** Load many names' prints with bounded concurrency (cached per ticker + asOf + surprise basis). */
 const loadCache = new Map<string, Promise<LoadedPrints | null>>();
-function loadCached(ticker: string, asOf: string): Promise<LoadedPrints | null> {
-  const k = `${ticker}|${asOf}`;
+function loadCached(ticker: string, asOf: string, surprise: SurpriseConfig): Promise<LoadedPrints | null> {
+  const k = `${ticker}|${asOf}|${surpriseKey(surprise)}`;
   let p = loadCache.get(k);
-  if (!p) { p = loadPrintEvents(ticker, { asOf: asOf || undefined }).catch(() => null); loadCache.set(k, p); }
+  if (!p) { p = loadPrintEvents(ticker, { asOf: asOf || undefined, surprise }).catch(() => null); loadCache.set(k, p); }
   return p;
 }
-async function loadMany(tickers: string[], asOf: string, onProgress?: (done: number, total: number) => void, cancel?: { current: boolean }): Promise<Map<string, LoadedPrints>> {
+async function loadMany(tickers: string[], asOf: string, surprise: SurpriseConfig, onProgress?: (done: number, total: number) => void, cancel?: { current: boolean }): Promise<Map<string, LoadedPrints>> {
   const out = new Map<string, LoadedPrints>();
   let next = 0, done = 0;
   await Promise.all(Array.from({ length: 6 }, async () => {
     while (next < tickers.length && !cancel?.current) {
       const t = tickers[next++];
-      const L = await loadCached(t, asOf);
+      const L = await loadCached(t, asOf, surprise);
       if (L) out.set(t, L);
       done++; onProgress?.(done, tickers.length);
     }
@@ -120,7 +128,7 @@ interface ScreenRow {
   ticker: string; name: string; group: string;
   reportDate: string; timing: string; reactionDate: string;
   reactionRet: number; gapRet: number | null; runUp10: number | null; driftSoFar: number | null; barsSince: number;
-  epsSurprisePct: number | null;
+  surprisePct: number | null; surpriseBars: number | null;
   n: number; pooled: boolean; median: number | null; pUp: number | null; edge: number | null; verdict: Verdict;
   upcoming?: boolean; nextPrintDate?: string | null;
 }
@@ -132,6 +140,9 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
   const [view, setView] = useState<View>("playbook");
   const [settings, setSettings] = useState<Settings>(DEFAULTS);
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setSettings((s) => ({ ...s, [k]: v }));
+  const sCfg = useMemo(() => surpriseCfgOf(settings), [settings.surpriseBasis, settings.surpriseMetric, settings.surpriseBars]);
+  const sKey = surpriseKey(sCfg);
+  const sLabel = surpriseLabel(sCfg);
 
   // ── Scope (Screen view + "scope" pooling) ──
   const [classFilters, setClassFilters] = useState<ClassFilters>(emptyClassFilters);
@@ -162,7 +173,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     if (!ticker) return;
     let cancelled = false;
     setLoading(true); setErr(null); setLive(null); setSelectedPrint(null);
-    loadCached(ticker, settings.asOf).then((L) => {
+    loadCached(ticker, settings.asOf, sCfg).then((L) => {
       if (cancelled) return;
       setLoaded(L);
       if (!L) setErr(`No price history for ${ticker}.`);
@@ -170,7 +181,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
       setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [ticker, settings.asOf]);
+  }, [ticker, settings.asOf, sKey]);
 
   // A print after the series end (reported, reaction bar not in the data yet) → live quote.
   useEffect(() => {
@@ -193,9 +204,9 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     if (!peerTickers.length) { setPeerData(new Map()); setPeerProgress(null); return; }
     const cancel = { current: false };
     setPeerProgress([0, peerTickers.length]);
-    loadMany(peerTickers, settings.asOf, (d, t) => setPeerProgress([d, t]), cancel).then((m) => { if (!cancel.current) { setPeerData(m); setPeerProgress(null); } });
+    loadMany(peerTickers, settings.asOf, sCfg, (d, t) => setPeerProgress([d, t]), cancel).then((m) => { if (!cancel.current) { setPeerData(m); setPeerProgress(null); } });
     return () => { cancel.current = true; };
-  }, [peerTickers, settings.asOf]);
+  }, [peerTickers, settings.asOf, sKey]);
 
   // The print under analysis: a selected past print, else the live one, else the latest closed one.
   const current = useMemo(() => {
@@ -249,9 +260,9 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     { key: "reactionRet", type: "num", label: "Reaction %", get: (r) => r.reactionRet },
     { key: "gapRet", type: "num", label: "Gap %", get: (r) => r.gapRet },
     { key: "runUp10", type: "num", label: "Run-up 10d %", get: (r) => r.runUp[10] },
-    { key: "eps", type: "num", label: "EPS surprise %", get: (r) => r.epsSurprisePct },
+    { key: "surprise", type: "num", label: `${sLabel} %`, get: (r) => r.surprisePct },
     ...HORIZON_CHOICES.map((h) => ({ key: `f${h}`, type: "num" as const, label: `+${h}d %`, get: (r: PrintEvent) => r.fwd[h] })),
-  ], []);
+  ], [sLabel]);
   const cfMatched = useColumnFilters(matchedCols, { persistKey: "earnings-matched" });
   const sortMatched = useTableSort<PrintEvent>("reportDate", "desc", "desc", "earnings-matched");
   const matchedRows = useMemo(() => {
@@ -263,7 +274,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
       if (k === "reactionRet") return r.reactionRet;
       if (k === "gapRet") return r.gapRet;
       if (k === "runUp10") return r.runUp[10];
-      if (k === "eps") return r.epsSurprisePct;
+      if (k === "surprise") return r.surprisePct;
       const m = k.match(/^f(\d+)$/); return m ? r.fwd[Number(m[1])] : null;
     });
   }, [analysis, cfMatched.apply, sortMatched]);
@@ -303,7 +314,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     setRunning(true); setRows([]); setProgress([0, scoped.length]); setLastRunAsOf(settings.asOf);
     try {
       const tickers = scoped.map((t) => t.ticker);
-      const data = await loadMany(tickers, settings.asOf, (d, t) => setProgress([d, t]), cancelRef.current);
+      const data = await loadMany(tickers, settings.asOf, sCfg, (d, t) => setProgress([d, t]), cancelRef.current);
       const groupKey = settings.pool === "sector" ? "sector" : "subsector";
       const byGroup = new Map<string, PrintEvent[]>();
       if (settings.pool !== "off") for (const t of scoped) { const L = data.get(t.ticker); if (!L) continue; const g = settings.pool === "scope" ? "*" : String((t as any)[groupKey] ?? ""); byGroup.set(g, [...(byGroup.get(g) ?? []), ...L.events]); }
@@ -328,7 +339,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
           const use = pool.length ? [...own, ...pool] : own;
           const s = summarizePrints(use, L.events, EARNINGS_HORIZONS).stats.find((x) => x.horizon === settings.primaryH);
           const base = summarizePrints(L.events, L.events, EARNINGS_HORIZONS).baselinePrints.find((x) => x.horizon === settings.primaryH);
-          out.push({ ticker: t.ticker, name, group, reportDate: nd, timing: "", reactionDate: "", reactionRet: NaN, gapRet: null, runUp10: ru10, driftSoFar: null, barsSince: 0, epsSurprisePct: null,
+          out.push({ ticker: t.ticker, name, group, reportDate: nd, timing: "", reactionDate: "", reactionRet: NaN, gapRet: null, runUp10: ru10, driftSoFar: null, barsSince: 0, surprisePct: null, surpriseBars: null,
             n: s?.count ?? 0, pooled: pool.length > 0, median: s?.median ?? null, pUp: s?.pUp ?? null, edge: s && base && Number.isFinite(s.median) && Number.isFinite(base.median) ? s.median - base.median : null,
             verdict: verdictFor(ru10 ?? 0, s, settings.minN), upcoming: true, nextPrintDate: nd });
           continue;
@@ -346,12 +357,12 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
         const base = sum.baselinePrints.find((x) => x.horizon === settings.primaryH);
         const d = driftSoFar(e, L);
         out.push({ ticker: t.ticker, name, group, reportDate: e.reportDate, timing: e.timing + (e.timingInferred ? "*" : ""), reactionDate: e.reactionDate, reactionRet: e.reactionRet, gapRet: e.gapRet, runUp10: e.runUp[10], driftSoFar: d?.ret ?? null, barsSince,
-          epsSurprisePct: e.epsSurprisePct, n: s?.count ?? 0, pooled: pool.length > 0, median: s?.median ?? null, pUp: s?.pUp ?? null,
+          surprisePct: e.surprisePct, surpriseBars: e.surpriseBars, n: s?.count ?? 0, pooled: pool.length > 0, median: s?.median ?? null, pUp: s?.pUp ?? null,
           edge: s && base && Number.isFinite(s.median) && Number.isFinite(base.median) ? s.median - base.median : null, verdict: verdictFor(e.reactionRet, s, settings.minN) });
       }
       setRows(out);
     } finally { setRunning(false); setProgress(null); }
-  }, [running, scoped, settings]);
+  }, [running, scoped, settings, sCfg]);
 
   const screenCols = useMemo<FilterColumn<ScreenRow>[]>(() => [
     { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
@@ -363,20 +374,20 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
     { key: "gapRet", type: "num", label: "Gap %", get: (r) => r.gapRet },
     { key: "runUp10", type: "num", label: "Run-up 10d %", get: (r) => r.runUp10 },
     { key: "driftSoFar", type: "num", label: "Since %", get: (r) => r.driftSoFar },
-    { key: "epsSurprisePct", type: "num", label: "EPS surprise %", get: (r) => r.epsSurprisePct },
+    { key: "surprisePct", type: "num", label: `${sLabel} %`, get: (r) => r.surprisePct },
     { key: "n", type: "num", label: "n", get: (r) => r.n },
     { key: "median", type: "num", label: "Median", get: (r) => r.median },
     { key: "pUp", type: "num", label: "Hit", get: (r) => (r.pUp == null ? null : r.pUp * 100) },
     { key: "edge", type: "num", label: "Edge", get: (r) => r.edge },
     { key: "verdict", type: "cat", label: "Verdict", get: (r) => VERDICT_LABEL[r.verdict] },
-  ], []);
+  ], [sLabel]);
   const cfScreen = useColumnFilters(screenCols, { persistKey: "earnings-screen" });
   const sortScreen = useTableSort<ScreenRow>("reactionRet", "asc", "desc", "earnings-screen");
   const screenRows = useMemo(() => sortScreen.apply(cfScreen.apply(rows), (r, k) => {
     switch (k) {
       case "ticker": return r.ticker; case "name": return r.name; case "group": return r.group; case "reportDate": return r.reportDate; case "timing": return r.timing;
       case "reactionRet": return Number.isFinite(r.reactionRet) ? r.reactionRet : null; case "gapRet": return r.gapRet; case "runUp10": return r.runUp10; case "driftSoFar": return r.driftSoFar;
-      case "epsSurprisePct": return r.epsSurprisePct; case "n": return r.n; case "median": return r.median; case "pUp": return r.pUp; case "edge": return r.edge; case "verdict": return r.verdict === "follow" ? 2 : r.verdict === "fade" ? 1 : 0;
+      case "surprisePct": return r.surprisePct; case "n": return r.n; case "median": return r.median; case "pUp": return r.pUp; case "edge": return r.edge; case "verdict": return r.verdict === "follow" ? 2 : r.verdict === "fade" ? 1 : 0;
       default: return null;
     }
   }), [rows, cfScreen.apply, sortScreen]);
@@ -424,7 +435,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
             </button>
           ))}
         </div>
-        <span className="text-[10px] text-muted-foreground">How a name moved after prints like the current one — reaction-day band, run-up, drift, surprise; 7 / 14 / 20-day paths vs. its own print history.</span>
+        <span className="text-[10px] text-muted-foreground">How a name moved after prints like the current one — reaction-day band, run-up, drift, surprise (Street revision on the workbook consensus, any metric); 7 / 14 / 20-day paths vs. its own print history.</span>
         <div className="ml-auto flex items-center gap-2">
           <PagePresets storageKey="reit-viz:earnings-reaction:presets" label="Templates" testIdPrefix="earnings-presets" capture={presetConfig} apply={applyPreset} />
         </div>
@@ -441,8 +452,24 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
           <select className={selectCls} value={settings.pool} onChange={(e) => set("pool", e.target.value as Pool)} data-testid="earnings-pool"><option value="off">Off</option><option value="subsector">Sub-sector</option><option value="sector">Sector</option><option value="scope">Whole scope</option></select></div>
         <div className="flex flex-col"><span className={lbl}>Min n</span>
           <input type="number" min={3} className={inputCls} value={settings.minN} onChange={(e) => set("minN", Math.max(3, Number(e.target.value) || 10))} data-testid="earnings-minn" /></div>
-        <div className="flex flex-col"><span className={lbl} title="Only prints with this EPS surprise sign (GAAP EPS from FMP — a weak REIT signal; off by default)">EPS surprise</span>
-          <select className={selectCls} value={settings.surprise} onChange={(e) => set("surprise", e.target.value as Surprise)} data-testid="earnings-surprise"><option value="any">Any</option><option value="beat">Beat</option><option value="miss">Miss</option></select></div>
+        <div className="flex flex-col"><span className={lbl} title={settings.surpriseBasis === "revision"
+            ? "Surprise = the Street's FY1 consensus for this metric N trading days after the reaction bar vs. the bar before it (Bloomberg / FactSet workbook consensus, chain-linked across the fiscal-year roll). The workbooks carry no quarterly actuals, so this revision stands in for actual-vs-consensus."
+            : "Surprise = FMP's GAAP EPS actual vs. estimate (a weak REIT signal)."}>Surprise</span>
+          <span className="flex items-center gap-1">
+            <select className={selectCls} value={settings.surpriseBasis} onChange={(e) => set("surpriseBasis", e.target.value as SurpriseBasis)} data-testid="earnings-surprise-basis" title="Where the surprise comes from">
+              <option value="revision">Street revision (workbook consensus)</option><option value="fmp">EPS beat (FMP GAAP)</option></select>
+            {settings.surpriseBasis === "revision" && (
+              <>
+                <select className={selectCls} value={settings.surpriseMetric} onChange={(e) => set("surpriseMetric", e.target.value)} data-testid="earnings-surprise-metric" title="Consensus metric">
+                  {SURPRISE_METRICS.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}</select>
+                <select className={selectCls} value={settings.surpriseBars} onChange={(e) => set("surpriseBars", Number(e.target.value))} data-testid="earnings-surprise-bars" title="Trading days after the reaction bar the revision is measured over">
+                  {SURPRISE_BARS.map((b) => <option key={b} value={b}>+{b}d</option>)}</select>
+              </>
+            )}
+            <select className={selectCls} value={settings.surprise} onChange={(e) => set("surprise", e.target.value as Surprise)} data-testid="earnings-surprise" title="Only prints with this surprise sign (Any = no surprise filter)">
+              <option value="any">Any sign</option><option value="beat">{settings.surpriseBasis === "revision" ? "Raised" : "Beat"}</option><option value="miss">{settings.surpriseBasis === "revision" ? "Cut" : "Miss"}</option></select>
+            {settings.surprise !== "any" && <><span className="text-[10px] text-muted-foreground">≥</span><input type="number" step={0.5} min={0} className={inputCls} value={settings.surpriseMin} onChange={(e) => set("surpriseMin", Math.max(0, Number(e.target.value) || 0))} title="Minimum |surprise| %" data-testid="earnings-surprise-min" /><span className="text-[10px] text-muted-foreground">%</span></>}
+          </span></div>
         <label className="flex items-end gap-1 text-[11px]"><input type="checkbox" checked={settings.runUpOn} onChange={(e) => set("runUpOn", e.target.checked)} data-testid="earnings-runup-on" />
           <span className="flex flex-col"><span className={lbl}>Run-up into the print</span>
             <span className="flex items-center gap-1">
@@ -468,7 +495,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
             <div className="flex flex-col gap-1 min-w-[260px]" data-testid="earnings-picker">
               <UnifiedTickerPicker tickers={universeNarrowed as any} value={ticker} onChange={(t) => setTicker(t.toUpperCase())} label="Ticker" />
             </div>
-            {loaded && <span className="text-[10px] text-muted-foreground">{loaded.events.length} prints · {loaded.source.timed} timed by FMP · series to {loaded.dates[loaded.dates.length - 1]}{loaded.nextPrintDate ? ` · next print ${loaded.nextPrintDate}` : ""}</span>}
+            {loaded && <span className="text-[10px] text-muted-foreground" data-testid="earnings-source">{loaded.events.length} prints · {loaded.source.timed} timed by FMP · surprise: {sLabel}{loaded.surprise.available ? "" : " (no series for this name)"} · series to {loaded.dates[loaded.dates.length - 1]}{loaded.nextPrintDate ? ` · next print ${loaded.nextPrintDate}` : ""}</span>}
             {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground" />}
             {peerProgress && <span className="text-[10px] text-muted-foreground">pooling peers {peerProgress[0]}/{peerProgress[1]}…</span>}
             {err && <span className="text-xs text-destructive">{err}</span>}
@@ -488,7 +515,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
                   ) : (
                     <>
                       <span>Print <b>{current.e.reportDate}</b> ({current.e.timing}{current.e.timingInferred ? "*" : ""}) → reaction <b>{current.e.reactionDate}</b> <b className={signCls(current.e.reactionRet)}>{pct(current.e.reactionRet)}</b></span>
-                      <span className="text-muted-foreground">gap {pct(current.e.gapRet)} · run-up 10d {pct(current.e.runUp[10])} · EPS surprise {pct(current.e.epsSurprisePct, 0)}</span>
+                      <span className="text-muted-foreground" data-testid="earnings-current-surprise" title={current.e.surprisePre != null ? `consensus ${num(current.e.surprisePre, 3)} → ${num(current.e.surprisePost, 3)}` : undefined}>gap {pct(current.e.gapRet)} · run-up 10d {pct(current.e.runUp[10])} · {sLabel} <b className={signCls(current.e.surprisePct)}>{pct(current.e.surprisePct, 1)}</b>{current.e.surpriseBars != null && current.e.surpriseBars < settings.surpriseBars && settings.surpriseBasis === "revision" ? ` (${current.e.surpriseBars}d so far)` : ""}{current.e.surprisePct == null && settings.surpriseBasis === "revision" && loaded.surprise.available && loaded.surprise.consensusTo && current.e.reactionDate > loaded.surprise.consensusTo ? ` (consensus known to ${loaded.surprise.consensusTo} — refresh the workbook)` : ""}</span>
                       {curDrift && <span className="text-muted-foreground">since: <b className={signCls(curDrift.ret)}>{pct(curDrift.ret)}</b> over {curDrift.bars} bars</span>}
                       {selectedPrint && <button type="button" className="text-[10px] underline text-muted-foreground" onClick={() => setSelectedPrint(null)} data-testid="earnings-back-latest">back to latest print</button>}
                     </>
@@ -557,7 +584,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
                   <ColumnFilterBar cf={cfMatched} shown={matchedRows.length} total={analysis.matched.length} className="pb-1" />
                   <table className="w-full text-xs border-collapse" data-testid="earnings-matched-table">
                     <thead><tr className="text-left text-muted-foreground border-b border-border">
-                      {[["ticker", "Ticker"], ["reportDate", "Report"], ["timing", "Timing"], ["reactionRet", "Reaction"], ["gapRet", "Gap"], ["runUp10", "Run-up 10d"], ["eps", "EPS surp."], ...HORIZON_CHOICES.map((h) => [`f${h}`, `+${h}d`])].map(([k, l]) => (
+                      {[["ticker", "Ticker"], ["reportDate", "Report"], ["timing", "Timing"], ["reactionRet", "Reaction"], ["gapRet", "Gap"], ["runUp10", "Run-up 10d"], ["surprise", "Surprise"], ...HORIZON_CHOICES.map((h) => [`f${h}`, `+${h}d`])].map(([k, l]) => (
                         <th key={k} className="py-1 pr-2 font-medium"><SortHeader label={l} columnKey={k} sort={sortMatched} filter={<ColumnFilterButton cf={cfMatched} columnKey={k} rows={analysis.matched} />} /></th>
                       ))}
                     </tr></thead>
@@ -567,7 +594,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
                           <td className="py-1 pr-2 font-semibold"><button type="button" className="hover:underline text-primary" onClick={(ev) => { ev.stopPropagation(); chartPrint(e); }} title="Open in Charts with this print marked">{e.ticker}</button></td>
                           <td className="py-1 pr-2">{e.reportDate}</td><td className="py-1 pr-2 text-muted-foreground">{e.timing}{e.timingInferred ? "*" : ""}</td>
                           <td className={`py-1 pr-2 font-semibold ${signCls(e.reactionRet)}`}>{pct(e.reactionRet)}</td><td className={`py-1 pr-2 ${signCls(e.gapRet)}`}>{pct(e.gapRet)}</td>
-                          <td className={`py-1 pr-2 ${signCls(e.runUp[10])}`}>{pct(e.runUp[10])}</td><td className="py-1 pr-2 text-muted-foreground">{pct(e.epsSurprisePct, 0)}</td>
+                          <td className={`py-1 pr-2 ${signCls(e.runUp[10])}`}>{pct(e.runUp[10])}</td><td className={`py-1 pr-2 ${signCls(e.surprisePct)}`} title={sLabel}>{pct(e.surprisePct, 1)}</td>
                           {HORIZON_CHOICES.map((h) => <td key={h} className={`py-1 pr-2 ${signCls(e.fwd[h])} ${h === settings.primaryH ? "font-semibold" : ""}`}>{pct(e.fwd[h])}</td>)}
                         </tr>
                       ))}
@@ -609,8 +636,8 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
                   if (!scoped.length) return { error: "Nothing in scope — pick a universe or basket first." };
                   if (settings.asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
                   return {
-                    spec: { tickers: scoped.map((t) => t.ticker), groups: Object.fromEntries(scoped.map((t) => [t.ticker, String((t as any).subsector ?? (t as any).sector ?? "")])), band: settings.band, years: settings.years, primaryH: settings.primaryH, minN: settings.minN, pool: settings.pool, lastDays: settings.lastDays, surprise: settings.surprise, runUp: settings.runUpOn ? { bars: settings.runUpBars, lo: settings.runUpLo, hi: settings.runUpHi } : null },
-                    summary: `Every night: for the ${scoped.length} names that reported in the last ${settings.lastDays} trading days, match past prints within ±${settings.band} pp of the reaction and post the ones whose ${settings.primaryH}-day history says Follow or Fade (n ≥ ${settings.minN}).`,
+                    spec: { tickers: scoped.map((t) => t.ticker), groups: Object.fromEntries(scoped.map((t) => [t.ticker, String((t as any).subsector ?? (t as any).sector ?? "")])), band: settings.band, years: settings.years, primaryH: settings.primaryH, minN: settings.minN, pool: settings.pool, lastDays: settings.lastDays, surprise: settings.surprise, surpriseMin: settings.surpriseMin, surpriseCfg: sCfg, runUp: settings.runUpOn ? { bars: settings.runUpBars, lo: settings.runUpLo, hi: settings.runUpHi } : null },
+                    summary: `Every night: for the ${scoped.length} names that reported in the last ${settings.lastDays} trading days, match past prints within ±${settings.band} pp of the reaction${settings.surprise !== "any" ? ` with a ${settings.surprise === "beat" ? "positive" : "negative"} ${sLabel}${settings.surpriseMin > 0 ? ` of ≥ ${settings.surpriseMin}%` : ""}` : ""} and post the ones whose ${settings.primaryH}-day history says Follow or Fade (n ≥ ${settings.minN}).`,
                   };
                 }}
                 getConfig={presetConfig}
@@ -623,7 +650,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
           <div className="overflow-auto border border-border rounded">
             <table className="w-full text-xs border-collapse" data-testid="earnings-screen-table">
               <thead><tr className="text-left text-muted-foreground border-b border-border bg-card/60">
-                {[["ticker", "Ticker"], ["name", "Name"], ["group", "Group"], ["reportDate", settings.upcoming ? "Reports" : "Report"], ["timing", "Timing"], ["reactionRet", "Reaction"], ["gapRet", "Gap"], ["runUp10", "Run-up 10d"], ["driftSoFar", "Since"], ["epsSurprisePct", "EPS surp."], ["n", "n"], ["median", `Median ${settings.primaryH}d`], ["pUp", "Hit"], ["edge", "Edge"], ["verdict", "Verdict"]].map(([k, l]) => (
+                {[["ticker", "Ticker"], ["name", "Name"], ["group", "Group"], ["reportDate", settings.upcoming ? "Reports" : "Report"], ["timing", "Timing"], ["reactionRet", "Reaction"], ["gapRet", "Gap"], ["runUp10", "Run-up 10d"], ["driftSoFar", "Since"], ["surprisePct", "Surprise"], ["n", "n"], ["median", `Median ${settings.primaryH}d`], ["pUp", "Hit"], ["edge", "Edge"], ["verdict", "Verdict"]].map(([k, l]) => (
                   <th key={k} className="py-1 px-2 font-medium whitespace-nowrap"><SortHeader label={l} columnKey={k} sort={sortScreen} filter={<ColumnFilterButton cf={cfScreen} columnKey={k} rows={rows} />} /></th>
                 ))}
               </tr></thead>
@@ -634,7 +661,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
                     <td className="py-1 px-2">{r.reportDate}</td><td className="py-1 px-2 text-muted-foreground">{r.timing}</td>
                     <td className={`py-1 px-2 font-semibold ${signCls(r.reactionRet)}`}>{Number.isFinite(r.reactionRet) ? pct(r.reactionRet) : "—"}</td><td className={`py-1 px-2 ${signCls(r.gapRet)}`}>{pct(r.gapRet)}</td>
                     <td className={`py-1 px-2 ${signCls(r.runUp10)}`}>{pct(r.runUp10)}</td><td className={`py-1 px-2 ${signCls(r.driftSoFar)}`}>{r.driftSoFar == null ? "—" : `${pct(r.driftSoFar)} (${r.barsSince}b)`}</td>
-                    <td className="py-1 px-2 text-muted-foreground">{pct(r.epsSurprisePct, 0)}</td>
+                    <td className={`py-1 px-2 ${signCls(r.surprisePct)}`} title={sLabel}>{pct(r.surprisePct, 1)}{r.surpriseBars != null && settings.surpriseBasis === "revision" && r.surpriseBars < settings.surpriseBars ? <span className="ml-1 text-[9px] text-muted-foreground">{r.surpriseBars}d</span> : null}</td>
                     <td className="py-1 px-2">{r.n}{r.pooled ? <span className="ml-1 text-[9px] text-muted-foreground" title="Pooled with peers">pool</span> : null}</td>
                     <td className={`py-1 px-2 font-semibold ${signCls(r.median)}`}>{pct(r.median)}</td><td className="py-1 px-2">{hit(r.pUp)}</td><td className={`py-1 px-2 ${signCls(r.edge)}`}>{r.edge == null ? "—" : `${r.edge > 0 ? "+" : ""}${r.edge.toFixed(2)} pp`}</td>
                     <td className="py-1 px-2"><span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${verdictCls(r.verdict)}`}>{VERDICT_LABEL[r.verdict]}</span></td>

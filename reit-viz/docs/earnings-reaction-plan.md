@@ -210,3 +210,56 @@ Total ≈ 5 days of work in this codebase's style (edit scripts, tsc, pure suite
   has 3 own matches (14d median +6.4%, 67% up) and 38 pooled (median +0.3%, 58% up), which is the honest
   answer: history is thin and mixed. Deep links are `/?ticker=WELL#/earnings-reaction` (the hash router
   carries no query — fixed after the first probe 404'd on `#/earnings-reaction?ticker=`).
+
+## 9. Surprise from the workbook consensus (2026-10-28)
+
+**Ask:** pull consensus from the Bloomberg / FactSet workbooks instead of FMP and let the user pick the
+metric the surprise is calculated on.
+
+**Data fact that shaped it:** the market-data workbooks carry *consensus* — `FFO / AFFO / EPS / Sales /
+EBITDA FY1 + FY2`, `Operating Income / Free cash flow / Dividend per share / NAV per share / Book value
+(consensus FY1/FY2)`, `EPRA EPS (consensus FY1/FY2)`, plus next-quarter consensus for EPS / Sales /
+EBITDA / OpInc — but **no reported quarterly actuals**: the `… LTM` / `… FY0` series are stamped on the
+fiscal period END (e.g. WELL FFO LTM steps on 2025-09-30, before the 10-27 print), so neither the
+quarter's actual nor the year-ago quarter can be recovered from them, and the fundamentals store holds
+quarterly actuals for 3 uploaded names only. A true quarter actual-vs-consensus therefore isn't
+computable from what's in the workbooks today.
+
+**What shipped instead — "Street revision" surprise** (`lib/earningsReaction.ts`):
+- `SurpriseConfig { basis: "revision" | "fmp"; metric; bars }`, default `revision / FFO / +3d`.
+  `SURPRISE_METRICS` = every FY1/FY2 consensus pair above + `auto` ("Company default": the
+  `EPS FY1 (Default)` / `EPS (Default)` pseudo-metrics → FFO for REITs, EPRA for GB names, else EPS).
+- `surprisePct` = FY1 consensus of the metric `bars` trading days after the reaction bar vs. the bar
+  before it, as % of |before|. `loadConsensusSeries` chain-links FY1 across the fiscal-year roll with
+  the attribution lib's `fyRollsFromDates` (Bloomberg `fy_roll` events) / `detectFyRolls`, so a Q4
+  print — which rolls FY1 to the next year the same day — compares the SAME fiscal year (new FY1 vs.
+  old FY2) and the FY1→FY2 growth spread never reads as a raise (WELL 2025-02-11: +1.0% vs. a naive
+  +12.5%). `alignConsensus` carries a value over gaps ≤ 7 days but never past the series' last point:
+  the Yahoo-extended tail after the workbook upload has no consensus, and carrying it read as "0%
+  revision" instead of "unknown" (caught by the check); likewise `loadConsensusSeries` cuts the
+  series at `/api/data/status.workbookLastDate`, because the price extension CARRIES every estimate
+  series at its last workbook value past that date (the 2026-10-26 WELL print read "0.00%" until this;
+  the card now says "consensus known to 2026-10-19 — refresh the workbook"). `surpriseBars` = bars
+  actually measured (a print 1–2 days before the workbook date is partial and shows "(1d so far)");
+  `surprisePre/Post` back the tooltip.
+- `MatchFilter.surprise` ("beat" = raised / "miss" = cut) now reads `surprisePct` on the configured
+  basis, plus `surpriseMin` (|%| threshold). Basis `fmp` keeps FMP's GAAP EPS actual-vs-estimate.
+- **UI:** the "EPS surprise" control became a **Surprise** group — basis (Street revision / EPS beat
+  FMP), metric picker, +1/3/5/10d window, sign (Any / Raised / Cut), min |%|; testids
+  `earnings-surprise-basis / -metric / -bars / -surprise / -surprise-min`. The current-print card,
+  matched table and Screen table show the configured surprise (header titled with its label, e.g.
+  "FFO / share FY1 revision +3d"); the source line says which basis the loaded events carry and
+  whether the name has the series (`earnings-source`). Loads are cached per ticker × as-of × basis.
+- **Alert spec** carries `surpriseCfg` + `surpriseMin`; the adapter loads with the same basis and
+  appends the surprise to each hit's detail.
+- **Check** (scratchpad `earnings-surprise-check.mts`, 13/13 on prod data): WELL 2025-10-27 FFO FY1
+  5.131 → 5.204 = +1.43% over 3 bars; 26/26 non-roll prints equal a direct FY1 ratio; Q4 roll handled;
+  Revenue +5d and EPS +1d match the raw series; `auto` = FFO for WELL; FMP basis = GAAP EPS beat;
+  as-of the reaction day uses the 1 known bar (+0.76%); NAV (12 points) → null, never a stale carry.
+
+**Upgrade path to a true quarter surprise** (one workbook change, no code beyond a metric entry):
+add the quarter ACTUAL per metric to the BQL / FactSet pull (Bloomberg `IS_EPS` / `FFO_PER_SH` by
+fiscal period, FactSet `FF_EPS`-style quarterly actuals) and, for FFO/AFFO, a next-quarter consensus
+item (`BEst FFO/sh NQ`); then surprise = actual − NQ consensus on the bar before the print. The
+engine's `consensus` input and `surpriseBasis` are shaped so an "actual" basis slots in beside
+"revision".
