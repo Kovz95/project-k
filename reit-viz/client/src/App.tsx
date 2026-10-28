@@ -888,7 +888,7 @@ function AppShell() {
               <Route path="/auto-trendline-backtest" component={AutoTrendlineBacktest} />
               <Route path="/price-action">{() => <EventLab initialFamily="study" />}</Route>
               <Route path="/sigma-move">{() => <EventLab initialFamily="sigma" />}</Route>
-              <Route path="/earnings-reaction">{() => <EventLab initialFamily="earnings" initialTicker={new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("ticker") ?? undefined} />}</Route>
+              <Route path="/earnings-reaction">{() => <EventLab initialFamily="earnings" initialTicker={new URLSearchParams(window.location.search).get("ticker") ?? undefined} />}</Route>
               <Route path="/attribution" component={Attribution} />
               <Route path="/attribution-screener" component={AttributionScreener} />
               <Route path="/setups">{() => <Setups />}</Route>
