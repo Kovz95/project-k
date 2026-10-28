@@ -1627,7 +1627,8 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // ── Pairs screening: compute quick pair stats for many pairs at once ──
   // POST /api/pairs-screen { tickers, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow,
-  //   relMult?: { metric, lookback, orient }, maState?: { source, maType, period, slopeLookback } }
+  //   relMult?: { metric, lookback, orient }, maState?: { source, maType, period, slopeLookback }, asOf?: "YYYY-MM-DD" }
+  // asOf = as-of replay: every stat is computed on the date axis cut after that day.
   // relMult / maState are optional extras (server/pairsScreenExtras.ts).
   app.post("/api/pairs-screen", async (req, res) => {
     try {
@@ -1645,8 +1646,12 @@ export async function registerRoutes(server: Server, app: Express) {
       }
       const relMult = parseRelMultOpts(req.body.relMult);
       const maState = parseMaStateOpts(req.body.maState);
+      const asOf = typeof req.body.asOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.body.asOf) ? req.body.asOf : null;
 
       const dates = getDates();
+      // As-of replay: only axis slots on or before the day take part.
+      let nDates = dates.length;
+      if (asOf) while (nDates > 0 && dates[nDates - 1] > asOf) nDates--;
       // Load all ticker data for both metrics
       const tickerDataA: Map<string, Map<number, number>> = new Map();
       const tickerDataB: Map<string, Map<number, number>> = new Map();
@@ -1704,7 +1709,7 @@ export async function registerRoutes(server: Server, app: Express) {
           // flipped so A is the relatively cheap leg, and every stat below is
           // computed in that displayed orientation.
           let rel = relMult && relData.has(tA) && relData.has(tB)
-            ? relMultipleZ(relData.get(tA)!, relData.get(tB)!, dates.length, relMult.lookback)
+            ? relMultipleZ(relData.get(tA)!, relData.get(tB)!, nDates, relMult.lookback)
             : null;
           if (rel && relMult!.orient === "cheapFirst" && rel.z > 0) {
             [tA, tB] = [tB, tA];
@@ -1716,7 +1721,7 @@ export async function registerRoutes(server: Server, app: Express) {
           // Align on dates where both have values
           const valsA: number[] = [];
           const valsB: number[] = [];
-          for (let k = 0; k < dates.length; k++) {
+          for (let k = 0; k < nDates; k++) {
             const a = mapA.get(k);
             const b = mapB.get(k);
             if (a !== undefined && b !== undefined && a > 0 && b > 0) {
@@ -1935,7 +1940,7 @@ export async function registerRoutes(server: Server, app: Express) {
         }
       }
 
-      res.json({ results, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, relMult, maState });
+      res.json({ results, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, relMult, maState, asOf, asOfDate: asOf ? dates[nDates - 1] ?? null : null });
     } catch (e: any) {
       res.status(500).json({ error: e.message || "Failed to compute pairs screen" });
     }

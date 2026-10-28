@@ -163,6 +163,7 @@ export async function computeRvVerdict(
   valuationMetric: string,
   growthMetric: string,
   sigmaFactor: number,
+  asOf?: string,
 ): Promise<RvVerdictRow> {
   const nullRow = (rationale: string): RvVerdictRow => ({
     ticker, label: "—", premPctile: null, growthPctile: null, premGap: null, impliedPrem: null, lastP: null, lastG: null, rationale, n: 0,
@@ -172,7 +173,9 @@ export async function computeRvVerdict(
     fetchPeerRelative(ticker, dimension, peerClass, valuationMetric, "median", undefined, fetchGlobalDatesList),
     fetchPeerRelative(ticker, dimension, peerClass, growthMetric, "median", undefined, fetchGlobalDatesList),
   ]);
-  const dates: string[] = (valData as any).dates ?? (growthData as any).dates ?? [];
+  const dates0: string[] = (valData as any).dates ?? (growthData as any).dates ?? [];
+  // As-of replay: the verdict is judged on that day's last joint print.
+  const dates = asOf ? dates0.filter((d) => d <= asOf) : dates0;
   const gMult = metricMultiplier(growthMetric);
   const valDeltaArr = computePeerDelta(valData.targetSeries, valData.groupSeries, "pct");
   const growthDeltaArr = computePeerDelta(
@@ -183,7 +186,7 @@ export async function computeRvVerdict(
   const toPoints = (arr: number[], scale: number, src: { targetSeries: any[]; groupSeries: any[] }) =>
     arr
       .map((v, i) => ({ time: dates[i], value: v * scale, ok: src.targetSeries?.[i] != null && src.groupSeries?.[i] != null }))
-      .filter((pt) => pt.ok && pt.time && Number.isFinite(pt.value))
+      .filter((pt) => pt.ok && pt.time && Number.isFinite(pt.value) && (!asOf || pt.time <= asOf))
       .map(({ time, value }) => ({ time, value }));
   const premPts = toPoints(valDeltaArr, 100, valData);
   const growthPts = toPoints(growthDeltaArr, 1, growthData);
@@ -214,7 +217,7 @@ export async function computeRvVerdictBatch(
   valuationMetric: string,
   growthMetric: string,
   sigmaFactor: number,
-  opts: { concurrency?: number; onProgress?: (done: number, total: number) => void; isCancelled?: () => boolean } = {},
+  opts: { concurrency?: number; onProgress?: (done: number, total: number) => void; isCancelled?: () => boolean; asOf?: string } = {},
 ): Promise<RvVerdictRow[]> {
   const out: RvVerdictRow[] = new Array(rows.length);
   const conc = Math.max(1, opts.concurrency ?? 4);
@@ -225,7 +228,7 @@ export async function computeRvVerdictBatch(
       const i = next++;
       const { ticker, peerClass } = rows[i];
       try {
-        out[i] = await computeRvVerdict(ticker, dimension, peerClass, valuationMetric, growthMetric, sigmaFactor);
+        out[i] = await computeRvVerdict(ticker, dimension, peerClass, valuationMetric, growthMetric, sigmaFactor, opts.asOf);
       } catch (err: any) {
         out[i] = { ticker, label: "—", premPctile: null, growthPctile: null, premGap: null, impliedPrem: null, lastP: null, lastG: null, rationale: err?.message ? `error: ${err.message}` : "computation failed", n: 0 };
       }

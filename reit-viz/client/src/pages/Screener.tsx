@@ -98,7 +98,7 @@ import type { ScreenerPreset } from "@shared/schema";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
-import { DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
+import { DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, cutDatesAsOf, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
@@ -774,6 +774,10 @@ export default function Screener() {
   const [rvGrowthMetric, setRvGrowthMetric] = useState("FY2 FFO Growth");
   const [rvBand, setRvBand] = useState(0.5);
   const [lastRunConditions, setLastRunConditions] = useState<ScreenerCondition[] | null>(null);
+  // "As of": every mode screens the data up to this date (what the screen
+  // showed that day). Empty = latest. Alerts can't take it (they run nightly).
+  const [asOf, setAsOf] = useState("");
+  const [lastRunAsOf, setLastRunAsOf] = useState("");
   const [warnSource, setWarnSource] = useState<string | null>(null);
   const [pairsMetricA, setPairsMetricA] = useState("close");
   const [pairsMetricB, setPairsMetricB] = useState("close");
@@ -966,7 +970,8 @@ export default function Screener() {
     pairsRunExtras,
     colFilters: cf.filters,
     pairsColFilters: cfPairs.filters,
-  }), [conditions, results, hasRun, sort, screenMode, pairsMetricA, pairsMetricB, pairsZWindow, pairsBetaLookback, pairsSpreadZWindow, pairsOlsResidWindow, pairsMinCorr, pairsMaxHalfLife, pairsZFilter, pairsResults, pairsHasRun, pairsSort, pairsRel, pairsMa, pairsRunExtras, cf.filters, cfPairs.filters]);
+    asOf,
+  }), [asOf, conditions, results, hasRun, sort, screenMode, pairsMetricA, pairsMetricB, pairsZWindow, pairsBetaLookback, pairsSpreadZWindow, pairsOlsResidWindow, pairsMinCorr, pairsMaxHalfLife, pairsZFilter, pairsResults, pairsHasRun, pairsSort, pairsRel, pairsMa, pairsRunExtras, cf.filters, cfPairs.filters]);
 
   const restore = useCallback((saved: any) => {
     if (!saved) return;
@@ -1031,6 +1036,7 @@ export default function Screener() {
     if (saved.pairsRunExtras !== undefined) setPairsRunExtras(saved.pairsRunExtras ?? null);
     if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);
     if (saved.pairsColFilters !== undefined) cfPairs.setAll(saved.pairsColFilters);
+    if (typeof saved.asOf === "string") { setAsOf(saved.asOf); setLastRunAsOf(saved.asOf); }
   }, [cf.setAll, cfPairs.setAll]);
 
   useWorkspaceTab("screener", serialize, restore);
@@ -1070,7 +1076,7 @@ export default function Screener() {
     // Compute scan-window banner when any condition uses preset lookback
     try {
       if (conditions.some((c) => (c.lookbackMode ?? "now") === "preset")) {
-        const dates = await getTradingDates();
+        const dates = cutDatesAsOf(await getTradingDates(), asOf || undefined);
         const end = dates[dates.length - 1];
         const presetDays =
           conditions.find((c) => (c.lookbackMode ?? "now") === "preset")?.lookbackPresetDays ?? 21;
@@ -1089,7 +1095,7 @@ export default function Screener() {
         const batch = tickers.slice(b, b + BATCH);
 
         const batchResults = await Promise.all(
-          batch.map(async (ticker) => ({ ticker, ...(await screenTicker(ticker.ticker, conditions)) }))
+          batch.map(async (ticker) => ({ ticker, ...(await screenTicker(ticker.ticker, conditions, asOf || undefined)) }))
         );
 
         for (const r of batchResults) {
@@ -1127,6 +1133,7 @@ export default function Screener() {
               concurrency: 4,
               isCancelled: () => abortRef.current,
               onProgress: (done, total) => setScanProgress({ done, total }),
+              asOf: asOf || undefined,
             },
           );
           const rvMap = new Map<string, RvVerdict>();
@@ -1146,6 +1153,7 @@ export default function Screener() {
       setResults(finalResults);
       setHasRun(true);
       setLastRunConditions(JSON.parse(JSON.stringify(conditions)));
+      setLastRunAsOf(asOf);
     } catch (err: any) {
       setScanError(err?.message ?? "Scan failed");
     } finally {
@@ -1199,6 +1207,7 @@ export default function Screener() {
         spreadZWindow: pairsSpreadZWindow,
         olsResidWindow: pairsOlsResidWindow,
         ...extras,
+        ...(asOf ? { asOf } : {}),
       });
       const data = await resp.json();
 
@@ -1223,6 +1232,7 @@ export default function Screener() {
       setPairsResults(filtered);
       setPairsRunExtras(extras);
       setPairsHasRun(true);
+      setLastRunAsOf(asOf);
     } catch (err: any) {
       setScanError(err?.message ?? "Pairs scan failed");
     } finally {
@@ -1354,11 +1364,11 @@ export default function Screener() {
   const isStale = useMemo(() => {
     if (!hasRun || !lastRunConditions) return false;
     try {
-      return JSON.stringify(conditions) !== JSON.stringify(lastRunConditions);
+      return asOf !== lastRunAsOf || JSON.stringify(conditions) !== JSON.stringify(lastRunConditions);
     } catch {
       return false;
     }
-  }, [hasRun, conditions, lastRunConditions]);
+  }, [hasRun, conditions, lastRunConditions, asOf, lastRunAsOf]);
 
   // ── Export single-mode results to CSV ──
   function exportCsv() {
@@ -1478,6 +1488,13 @@ export default function Screener() {
             Pair Combo
           </button>
         </div>
+
+        {/* As-of replay (all modes) */}
+        <label className="flex items-center gap-1 text-[10px] text-muted-foreground ml-1" title="As of: screen the data up to this date — single mode evaluates every condition on that day's prints (lookbacks end there), pairs modes compute every stat on the date axis cut there. Empty = latest. Nightly alerts can't take it.">
+          As of
+          <DateInput className="h-6 w-28 text-[11px] px-1" value={asOf} onChange={(v) => setAsOf(v || "")} data-testid="screener-asof" />
+          {asOf && (<button type="button" className="hover:text-foreground" onClick={() => setAsOf("")} title="Back to latest" data-testid="screener-asof-clear">Latest</button>)}
+        </label>
 
         {/* Load screens dropdown (single mode only) */}
         {screenMode === "single" && (
@@ -1775,6 +1792,7 @@ export default function Screener() {
             getSpec={() => {
               if (conditions.length === 0) return { error: "Add at least one condition." };
               if (scopedTickers.length === 0) return { error: "Nothing in scope to screen." };
+              if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 spec: {
                   tickers: scopedTickers.map((t: any) => ({ ticker: t.ticker, [rvDimension]: t[rvDimension] })),
@@ -2063,7 +2081,7 @@ export default function Screener() {
                                     ticker: row.ticker,
                                     series: cfg.series,
                                     extraSeries: cfg.extraSeries,
-                                    label: `Screen · ${conditions.length} condition${conditions.length === 1 ? "" : "s"}`,
+                                    label: `Screen · ${conditions.length} condition${conditions.length === 1 ? "" : "s"}${lastRunAsOf ? ` @ ${lastRunAsOf}` : ""}`,
                                     source: "research:stock",
                                     indicators: cfg.indicators,
                                   });
@@ -2635,7 +2653,7 @@ export default function Screener() {
                               }`}
                               data-testid={`row-pair-${row.tickerA}-${row.tickerB}`}
                               title="Open in Pairs"
-                              onClick={() => navigateToPairs(String(row.tickerA).toUpperCase(), String(row.tickerB).toUpperCase(), pairsMetricA === pairsMetricB ? pairsMetricA : undefined)}
+                              onClick={() => navigateToPairs(String(row.tickerA).toUpperCase(), String(row.tickerB).toUpperCase(), pairsMetricA === pairsMetricB ? pairsMetricA : undefined, lastRunAsOf ? { anchorDate: lastRunAsOf } : undefined)}
                             >
                               <td className="px-1.5 py-1.5 whitespace-nowrap">
                                 <span className="font-mono font-semibold text-primary">{row.tickerA}</span>

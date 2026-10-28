@@ -441,6 +441,25 @@ export function compareOp(left: number, op: Operator, right: number, prevLeft?: 
 }
 
 // ─────────────────────────────────────────────
+// As-of replay: a series / the date axis cut after `asOf` (YYYY-MM-DD), so a
+// condition is evaluated exactly as it would have been on that day ("now" =
+// that day's last print; lookback windows end there; freshness is judged
+// against that day). Empty as-of = untouched.
+// ─────────────────────────────────────────────
+export function cutSeriesAsOf<T extends { time: string | number }>(series: T[], asOf?: string): T[] {
+  if (!asOf || series.length === 0) return series;
+  let n = series.length;
+  while (n > 0 && String(series[n - 1].time).slice(0, 10) > asOf) n--;
+  return n === series.length ? series : series.slice(0, n);
+}
+export function cutDatesAsOf(dates: string[], asOf?: string): string[] {
+  if (!asOf || dates.length === 0) return dates;
+  let n = dates.length;
+  while (n > 0 && dates[n - 1] > asOf) n--;
+  return n === dates.length ? dates : dates.slice(0, n);
+}
+
+// ─────────────────────────────────────────────
 // Compute the lookback window (start index) for a series
 // Returns { startIdx, endIdx } for the portion of the series to scan
 // ─────────────────────────────────────────────
@@ -496,10 +515,12 @@ export function getLookbackRange(
 // ─────────────────────────────────────────────
 export async function evaluateCondition(
   symbol: string,
-  cond: ScreenerCondition
+  cond: ScreenerCondition,
+  asOf?: string,
 ): Promise<{ leftVal: number | null; pass: boolean; matchDate: string | null }> {
-  // Resolve source series (single metric, correlation, or derived pair)
-  const leftRaw = await resolveSourceSeries(symbol, cond);
+  // Resolve source series (single metric, correlation, or derived pair);
+  // as-of replay cuts it after that day.
+  const leftRaw = cutSeriesAsOf(await resolveSourceSeries(symbol, cond), asOf);
   if (leftRaw.length === 0) return { leftVal: null, pass: false, matchDate: null };
 
   // Apply indicator on top of the source series
@@ -510,7 +531,7 @@ export async function evaluateCondition(
   // than the metric's stale window has NO current value — "—" and no match,
   // not a years-old number (lib/freshness, same rule as the server). Pair /
   // correlation sources must be current on both legs.
-  const dates = await getTradingDates().catch(() => [] as string[]);
+  const dates = cutDatesAsOf(await getTradingDates().catch(() => [] as string[]), asOf);
   const srcType = cond.sourceType ?? "metric";
   const leftLastTime = String(leftSeries[leftSeries.length - 1].time);
   const leftFresh = isFreshTime(cond.leftMetric, leftLastTime, dates)
@@ -525,7 +546,7 @@ export async function evaluateCondition(
   let rightFresh = true;
   if (cond.rightType === "metric") {
     const rightMetric = cond.rightMetric ?? DEFAULT_METRIC;
-    const rightRaw = await getMetricSeries(symbol, rightMetric, { slim: true });
+    const rightRaw = cutSeriesAsOf((await getMetricSeries(symbol, rightMetric, { slim: true })) as DataPoint[], asOf);
     if (rightRaw.length === 0) return { leftVal: latestLeft, pass: false, matchDate: null };
     rightSeries = applyIndicator(rightRaw as DataPoint[], cond.rightIndicator);
     if (rightSeries.length === 0) return { leftVal: latestLeft, pass: false, matchDate: null };
@@ -699,8 +720,8 @@ export const INDICATOR_GROUPS: { label: string; types: (typeof INDICATOR_TYPES[n
 
 /** One name through the screen: every condition must pass (AND), with each
  *  condition's left value and match date keyed by condition id. */
-export async function screenTicker(symbol: string, conditions: ScreenerCondition[]): Promise<{ allPass: boolean; values: Record<string, number | null>; matchDates: Record<string, string | null> }> {
-  const evalResults = await Promise.all(conditions.map((cond) => evaluateCondition(symbol, cond)));
+export async function screenTicker(symbol: string, conditions: ScreenerCondition[], asOf?: string): Promise<{ allPass: boolean; values: Record<string, number | null>; matchDates: Record<string, string | null> }> {
+  const evalResults = await Promise.all(conditions.map((cond) => evaluateCondition(symbol, cond, asOf)));
   const allPass = evalResults.every((r) => r.pass);
   const values: Record<string, number | null> = {};
   const matchDates: Record<string, string | null> = {};
