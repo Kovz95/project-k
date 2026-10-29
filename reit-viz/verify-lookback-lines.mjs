@@ -207,10 +207,15 @@ const subHits = (logical, hex, tol = 48) => page.evaluate((lg, hx, tl) => {
   return best;
 }, logical, hex, tol);
 check(await exists('toggle-lookback-mirror'), 'master row shows the "Also on indicator sub-panes" switch');
+const mirrorChecked = () => page.$eval(sel('toggle-lookback-mirror'), (el) => (el.getAttribute('aria-checked') ?? el.getAttribute('data-state')) === 'true' || el.getAttribute('data-state') === 'checked');
+check(await mirrorChecked(), 'mirror is ON by default (fresh profile)');
+// The RSI series itself is the same purple and crosses the sampled column, so the
+// sub-chart has a small non-zero floor — measure it with the mirror OFF and judge
+// the line RELATIVE to that floor.
+await page.click(sel('toggle-lookback-mirror'));
+await sleep(900);
 r = await hoverAndCount('charts', 14, RSI);
 const subBefore = await subHits(r.g.L - 14, RSI);
-// The RSI series itself is the same purple and crosses the sampled column, so the
-// sub-chart has a small non-zero floor — judge the line RELATIVE to that floor.
 check(subBefore >= 0 && subBefore <= 30, 'mirror off → RSI sub-chart has only its series pixels at L−14 (floor)', `subHits=${subBefore}`);
 await page.click(sel('toggle-lookback-mirror'));
 await sleep(900);
@@ -230,7 +235,9 @@ await page.click(sel('toggle-lookback-mirror'));
 await sleep(900);
 r = await hoverAndCount('charts', 14, RSI);
 const subOff = await subHits(r.g.L - 14, RSI);
-check(subOff <= subBefore + 6, 'mirror off again → sub-chart line gone', `subHits=${subOff} floor=${subBefore}`);
+check(subOff <= subBefore + 6, 'mirror off → sub-chart line gone', `subHits=${subOff} floor=${subBefore}`);
+await page.click(sel('toggle-lookback-mirror'));
+await sleep(400);
 // Built-in MACD now contributes [slow, slow+signal]
 if (!(await exists('inst-lookback-macd-0'))) { await page.click(sel('toggle-macd')); await waitFor('inst-lookback-macd-0', 10000); }
 check((await attr('inst-lookback-macd-0', 'data-lookback-bars')) === '26,35', 'built-in MACD declares two windows (26, 35)', String(await attr('inst-lookback-macd-0', 'data-lookback-bars')));
@@ -301,7 +308,11 @@ if (pairsReady) {
     check(pr.hits <= OFF, 'Pairs: W off → line gone', `hits=${pr.hits}`);
     await page.click(sel('inst-lookback-rsi-0'));
     await sleep(900);
-    // Mirror on the Pairs RSI sub-chart (PairsSubIndicatorChart lookbackEntries)
+    // Mirror on the Pairs RSI sub-chart (PairsSubIndicatorChart lookbackEntries) —
+    // on by default: measure the floor with it OFF, then back on.
+    check(await mirrorChecked(), 'Pairs: mirror is ON by default');
+    await page.click(sel('toggle-lookback-mirror'));
+    await sleep(1200);
     pr = await hoverAndCount('pairs', 14, RSI);
     const pFloor = await subHits(pr.g.L - 14, RSI);
     await page.click(sel('toggle-lookback-mirror'));
@@ -314,6 +325,7 @@ if (pairsReady) {
     pr = await hoverAndCount('pairs', 14, RSI);
     const pOff = await subHits(pr.g.L - 14, RSI);
     check(pOff <= pFloor + 6, 'Pairs: mirror off → sub-chart line gone', `subHits=${pOff} floor=${pFloor}`);
+    await page.click(sel('toggle-lookback-mirror'));
     await page.click(sel('toggle-rsi'));
   } else console.log('  (Pairs: no indicators toggle found — skipped)');
 } else console.log('  (Pairs chart never appeared — skipped)');

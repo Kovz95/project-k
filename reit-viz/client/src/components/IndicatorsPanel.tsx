@@ -1560,10 +1560,11 @@ export default function IndicatorsPanel<Id extends number | string>({
                   title="Also draw each sub-pane indicator's window on its own sub-chart (RSI 14 on the RSI pane), not just the price pane"
                 >
                   <Switch
-                    checked={!!activeIndicators.lookbackMirror}
+                    checked={activeIndicators.lookbackMirror !== false}
                     onCheckedChange={(on) => {
+                      // Default ON: absent = on, false = off (like the master switch).
                       const next = { ...activeIndicators };
-                      if (on) next.lookbackMirror = true; else delete next.lookbackMirror;
+                      if (on) delete next.lookbackMirror; else next.lookbackMirror = false;
                       setActiveIndicators(next);
                     }}
                     className="scale-75"

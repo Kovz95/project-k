@@ -363,7 +363,8 @@ export interface ActiveIndicators {
   meanLookbackOff?: boolean;
   /** Also draw each sub-pane indicator's hover lookback line on ITS OWN
    *  sub-chart (RSI's 14-bar window on the RSI pane), not just the price
-   *  pane. Default off. */
+   *  pane. Default ON (absent = on); set false to turn off — same convention
+   *  as showLookbackWindow. */
   lookbackMirror?: boolean;
   /** RSI compute frequency — weekly/monthly resample the closes first
    *  (weekly RSI on a daily chart). Default the chart's own bars. */
@@ -5928,7 +5929,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     // Mirror: every sub-pane indicator's window ALSO on its own sub-chart
     // (RSI 14 on the RSI pane). Same entries as the price pane — scaled by the
     // instance's compute frequency, per-instance W flags honoured.
-    if (activeIndicators.lookbackMirror) {
+    if (activeIndicators.lookbackMirror !== false) {
       const lbOpts: LookbackBuildOpts = {
         chartFreq: (chartConfig as { frequency?: string }).frequency,
         colors: IC as unknown as Record<string, string>,

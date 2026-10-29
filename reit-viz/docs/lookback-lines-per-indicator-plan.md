@@ -116,7 +116,7 @@ Size: P0 ≈ 120 lines, P1 ≈ 90, P2 ≈ 20. One deploy; prod-verify after per
 
 | Piece | Where |
 |---|---|
-| Flag | `ActiveIndicators.lookbackMirror?: boolean` (default off; autosaves with the pane). |
+| Flag | `ActiveIndicators.lookbackMirror?: boolean` — **default ON** since the user's follow-up (absent = on, `false` = off, same convention as `showLookbackWindow`; autosaves with the pane). Shipped as default-off first, flipped the same day. |
 | Charts | `subLookback` (ChartPane) adds, per base sub-pane desc, `lookbackEntriesForInstance(baseId, inst, {chartFreq, colors})` for every instance in that pane group (per-instance `lookbackOff` honoured, `ovl:` panes skipped) → `SubIndicatorChart lookbackEntries`; the parent crosshair already drives each sub-chart's primitive. |
 | Pairs | `PairsSubIndicatorChart` gains a `lookbackEntries` prop + its own `LookbackWindowPrimitive` on the first series, hover from `handleParentCrosshair` (`param.logical`, shared spacer axis) and its own crosshair; `pairsSubLookback` useMemo at page level keyed on the MEMOIZED `subPaneDescs` (not the per-render `subPanes` filter — a fresh array would rebuild every sub-chart each render). |
 | Panel | Switch "Also on indicator sub-panes" (`toggle-lookback-mirror`) under the master row, shown while the master is on. |
@@ -131,6 +131,9 @@ Pairs 14 → 49 → 14. Suite now **34 / 34** locally.
 Prod (commit 6290cc3, deploy run 40850202969 success, https://45.63.20.126, every non-GET /api
 aborted — 4 blocked, zero writes): **34 / 34**, identical hit counts (Charts sub-chart 18 → 91 → 18,
 Pairs 14 → 49 → 14).
+
+Default flipped to ON: probe now asserts the switch is checked on a fresh profile (Charts + Pairs)
+and measures the floor with the mirror turned OFF first — **36 / 36** locally; prod: _(below)_.
 
 ### 5.2 Verification
 

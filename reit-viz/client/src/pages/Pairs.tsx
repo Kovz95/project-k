@@ -3143,7 +3143,7 @@ export function MiniChart({
   // they aren't rendered, so that's harmless.
   const pairsSubLookback = useMemo(() => {
     const out: Record<string, LookbackEntry[]> = {};
-    if (!activeIndicators.lookbackMirror || activeIndicators.showLookbackWindow === false) return out;
+    if (activeIndicators.lookbackMirror === false || activeIndicators.showLookbackWindow === false) return out;
     const opts = { chartFreq: chartFreq === "chart" ? "daily" : chartFreq, colors: IC as unknown as Record<string, string> };
     for (const d of subPaneDescs) {
       if (d.subKey.startsWith("ovl:")) continue;
