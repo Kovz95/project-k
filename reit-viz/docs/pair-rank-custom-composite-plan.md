@@ -3,7 +3,7 @@
 _Drafted 2026-10-29. Status: **C0 SHIPPED cb6811b, prod-verified 2026-10-29** (per-judge series — §6);
 **C1 SHIPPED e1374f9, prod-verified 2026-10-29** (value + estimates judges — §7); per-judge rank
 columns SHIPPED 1b5733f (§8); **C4 per-judge Validate SHIPPED 3149954, prod-verified 2026-10-29**
-(§9; fitted weights not built); **C2 gates BUILT 2026-10-29** (§10); C3, C5, C6 pending.
+(§9; fitted weights not built); **C2 gates SHIPPED b0ec265, prod-verified 2026-10-29** (§10); C3, C5, C6 pending.
 Companion to `docs/pair-rank-plan.md` §4 and `docs/pair-rank-by-classification-plan.md`._
 
 ## 0. Ask (user's words)
@@ -284,7 +284,7 @@ with the original Validate finding. Probe: scratchpad `verify-pair-rank-valmembe
 10/10 with identical numbers; the within-pairing probe re-ran as a regression with
 `BLOCK_PREFS=1`.
 
-## 10. Gates — hedge quality + regime (C2, 2026-10-29)
+## 10. Gates — hedge quality + regime (C2, 2026-10-29, SHIPPED b0ec265, prod-verified)
 
 **Model.** A gate is a `JudgeDef` with `kind: "gate"` in the new `regime` family: its
 `score()` returns g ∈ [0,1] in `conf` (s is always 0) and it is an **even** function of x, so
@@ -322,6 +322,11 @@ to an inverted trend gate → reversion: member votes identical to the base run 
 the 999 changed verdicts moves toward the momentum vote; per-member Validate lists composite +
 2 voters, no gate row. Probe: scratchpad `verify-pair-rank-c2.mjs` (`PROD=1` read-only). tsc /
 vite build / golden tests clean.
+
+**Prod (b0ec265, deploy run 40924783872):** the same probe read-only against
+`https://45.63.20.126` (prefs / alerts / workspaces blocked; the Validate step is skipped on
+prod) — 16/16 with identical numbers (12 fully gated cells, 2,232 scaled, 999 changed toward
+momentum); the within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
 
 ## 5. Risks / decisions
 
