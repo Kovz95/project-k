@@ -677,6 +677,124 @@ export function strongestCalls(m: VerdictMatrix, tau: number, confMin: number, c
   return out.slice(0, cap);
 }
 
+// ─── Within-group tournaments (pair only names sharing a classification) ────
+//
+// "Pairing within <level>": the legs are partitioned by a classification value
+// and only intra-group pairs are scored. Scoring itself is the unchanged
+// scorePairChunk on a per-group sub-panel; the group results are stitched into
+// ONE N×N matrix whose cross-group cells are "no pair" (s = 0, conf = 0) so
+// every consumer keeps its shape. Aggregation then runs per group: Copeland
+// must normalise by n_g − 1 and Bradley–Terry is only identified per connected
+// component, so a fit on the stitched matrix would compare apples to oranges.
+// See docs/pair-rank-by-classification-plan.md.
+
+export type Pairing = { mode: "all" } | { mode: "within"; level: string; minGroup: number };
+export const DEFAULT_PAIRING: Pairing = { mode: "all" };
+/** Cross-group cells carry conf = 0; the confidence floor must stay above it so
+ *  they can never count as decided ties. */
+export const WITHIN_CONF_MIN = 0.01;
+
+export interface PairGroup { label: string; /** Ascending indices into the leg list. */ idx: number[] }
+export interface Partition {
+  groups: PairGroup[];
+  /** Names left out: in a group below minGroup, or with no value at the level. */
+  skipped: { small: string[]; unclassified: string[] };
+}
+
+/** Stable key of a pairing for hashes ("" in all-pairs mode so existing hashes are unchanged). */
+export function pairingKey(p: Pairing | undefined): string {
+  return !p || p.mode === "all" ? "" : `within:${p.level}:${p.minGroup}`;
+}
+
+/** Partition legs by group label (groups sorted by label, member indices ascending). */
+export function partitionLegs(legs: string[], groupOf: (leg: string) => string, minGroup: number): Partition {
+  const by = new Map<string, number[]>();
+  const unclassified: string[] = [];
+  legs.forEach((leg, i) => {
+    const g = (groupOf(leg) ?? "").trim();
+    if (!g) { unclassified.push(leg); return; }
+    const arr = by.get(g) ?? []; arr.push(i); by.set(g, arr);
+  });
+  const groups: PairGroup[] = []; const small: string[] = [];
+  for (const [label, idx] of [...by.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    if (idx.length < Math.max(2, minGroup)) { for (const i of idx) small.push(legs[i]); continue; }
+    groups.push({ label, idx });
+  }
+  return { groups, skipped: { small, unclassified } };
+}
+
+/** Σ C(n_g, 2). */
+export function groupPairCount(groups: PairGroup[]): number {
+  return groups.reduce((acc, g) => acc + pairCount(g.idx.length), 0);
+}
+
+/** The sub-matrix on a set of indices (row/col order = idx order). */
+export function subMatrix(m: VerdictMatrix, idx: number[]): VerdictMatrix {
+  const k = idx.length; const s = new Float32Array(k * k), conf = new Float32Array(k * k);
+  for (let a = 0; a < k; a++) for (let b = 0; b < k; b++) { s[a * k + b] = m.s[idx[a] * m.n + idx[b]]; conf[a * k + b] = m.conf[idx[a] * m.n + idx[b]]; }
+  return { n: k, s, conf };
+}
+
+/** Global canonical pair index of i<j (inverse of pairAt). */
+export function pairIndexOf(n: number, i: number, j: number): number {
+  return i < j ? i * n - (i * (i + 1)) / 2 + (j - i - 1) : j * n - (j * (j + 1)) / 2 + (i - j - 1);
+}
+
+/** Stitch per-group chunk results (scored on each group's own sub-panel, local
+ *  canonical pair order) into the global N×N matrix plus the global-pair-order
+ *  side arrays the page keeps (parts / whys / bars; unscored pairs = 0 / "" / 0). */
+export function stitchGroupChunks(
+  n: number, nSpecs: number, parts: Array<{ idx: number[]; chunks: ChunkResult[] }>,
+): { m: VerdictMatrix; parts: Float32Array; whys: string[]; bars: Int32Array } {
+  const P = pairCount(n);
+  const s = new Float32Array(n * n), conf = new Float32Array(n * n);
+  const outParts = new Float32Array(P * nSpecs), whys: string[] = new Array(P).fill(""), bars = new Int32Array(P);
+  for (const { idx, chunks } of parts) {
+    const ng = idx.length;
+    for (const ch of chunks) {
+      let [a, b] = pairAt(ng, ch.start);
+      for (let q = 0; q < ch.s.length; q++) {
+        // idx ascending and a<b ⇒ i<j: the local verdict's orientation IS the global one.
+        const i = idx[a], j = idx[b];
+        s[i * n + j] = ch.s[q]; s[j * n + i] = -ch.s[q];
+        conf[i * n + j] = ch.conf[q]; conf[j * n + i] = ch.conf[q];
+        const p = pairIndexOf(n, i, j);
+        if (ch.parts.length >= (q + 1) * nSpecs) for (let k = 0; k < nSpecs; k++) outParts[p * nSpecs + k] = ch.parts[q * nSpecs + k];
+        if (ch.whys.length > q) whys[p] = ch.whys[q];
+        if (ch.bars.length > q) bars[p] = ch.bars[q];
+        b++;
+        if (b >= ng) { a++; b = a + 1; }
+      }
+    }
+  }
+  return { m: { n, s, conf }, parts: outParts, whys, bars };
+}
+
+export interface GroupedAggregate {
+  /** Per-name score from its own group's tournament (0 for names in no group). */
+  scores: number[];
+  /** Display order: groups in label order, names ranked within each. */
+  order: number[];
+  groupOrders: number[][];
+  /** 1-based rank within the name's group (0 = in no group). */
+  groupRank: number[];
+}
+
+/** aggregate() per group on the stitched matrix. */
+export function aggregateGrouped(m: VerdictMatrix, groups: PairGroup[], labels: string[], method: Aggregation, tau: number, confMin: number): GroupedAggregate {
+  const scores = new Array<number>(m.n).fill(0), groupRank = new Array<number>(m.n).fill(0);
+  const order: number[] = []; const groupOrders: number[][] = [];
+  for (const g of groups) {
+    const sm = subMatrix(m, g.idx);
+    const sc = aggregate(sm, method, tau, Math.max(confMin, WITHIN_CONF_MIN));
+    const local = orderByScore(sc, g.idx.map((i) => labels[i]));
+    const glob = local.map((k) => g.idx[k]);
+    local.forEach((k, r) => { scores[g.idx[k]] = sc[k]; groupRank[g.idx[k]] = r + 1; });
+    groupOrders.push(glob); order.push(...glob);
+  }
+  return { scores, order, groupOrders, groupRank };
+}
+
 // ─── Presets ("what are you actually looking for?") ─────────────────────────
 
 export interface JudgePreset {
@@ -743,8 +861,10 @@ export function judgeHash(specs: JudgeSpec[], freq: Frequency, basis: string, mi
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
-export function scopeHash(legs: string[]): string {
-  const str = legs.slice().sort().join(",");
+/** Digest of the leg set; `pairing` (pairingKey) keeps "all pairs" and
+ *  "within <level>" runs on the same legs apart (empty = unchanged hash). */
+export function scopeHash(legs: string[], pairing = ""): string {
+  const str = legs.slice().sort().join(",") + (pairing ? `|${pairing}` : "");
   let h = 0x811c9dc5;
   for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return (h >>> 0).toString(16).padStart(8, "0");

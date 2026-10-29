@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { VerdictMatrix } from "@/lib/pairRank";
 
 export function PairRankMatrix({
-  m, order, legs, tau, confMin, overrideKeys, onCell,
+  m, order, legs, tau, confMin, overrideKeys, onCell, blocks,
 }: {
   m: VerdictMatrix;
   order: number[];
@@ -15,6 +15,9 @@ export function PairRankMatrix({
   /** "i:j" keys (both orientations) of overridden pairs. */
   overrideKeys: Set<string>;
   onCell: (i: number, j: number) => void;
+  /** Within-group run: group sizes in `order` sequence — draws block separators;
+   *  cells outside the diagonal blocks (conf 0 = never scored) render empty. */
+  blocks?: number[];
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hover, setHover] = useState<{ i: number; j: number; x: number; y: number } | null>(null);
@@ -39,12 +42,23 @@ export function PairRankMatrix({
         const x = LABEL + c * cell, y = LABEL + r * cell;
         if (i === j) { ctx.fillStyle = "rgba(148,163,184,0.15)"; ctx.fillRect(x, y, cell, cell); continue; }
         const k = i * n + j; const s = m.s[k]; const conf = m.conf[k];
+        if (blocks && conf === 0) continue; // not a scored pair (different group)
         const decided = conf >= confMin && Math.abs(s) >= tau;
         if (!decided) ctx.fillStyle = "rgba(148,163,184,0.10)";
         else if (s > 0) ctx.fillStyle = `rgba(16,185,129,${0.25 + 0.75 * Math.min(1, Math.abs(s))})`;
         else ctx.fillStyle = `rgba(244,63,94,${0.25 + 0.75 * Math.min(1, Math.abs(s))})`;
         ctx.fillRect(x, y, cell - 1, cell - 1);
         if (overrideKeys.has(`${i}:${j}`)) { ctx.strokeStyle = "#fbbf24"; ctx.lineWidth = 1.5; ctx.strokeRect(x + 1, y + 1, cell - 3, cell - 3); }
+      }
+    }
+    // Block separators (within-group runs).
+    if (blocks && blocks.length > 1) {
+      ctx.strokeStyle = "rgba(148,163,184,0.55)"; ctx.lineWidth = 1;
+      let acc = 0;
+      for (let b = 0; b < blocks.length - 1; b++) {
+        acc += blocks[b];
+        const p = LABEL + acc * cell - 0.5;
+        ctx.beginPath(); ctx.moveTo(LABEL, p); ctx.lineTo(W, p); ctx.moveTo(p, LABEL); ctx.lineTo(p, H); ctx.stroke();
       }
     }
     // Labels
@@ -63,7 +77,7 @@ export function PairRankMatrix({
         ctx.restore();
       }
     }
-  }, [m, order, legs, tau, confMin, overrideKeys, n, cell, W, H]);
+  }, [m, order, legs, tau, confMin, overrideKeys, n, cell, W, H, blocks]);
 
   const locate = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -74,7 +88,7 @@ export function PairRankMatrix({
     return { i: order[r], j: order[c], x: e.clientX - rect.left, y: e.clientY - rect.top };
   };
 
-  const hv = hover && hover.i !== hover.j ? hover : null;
+  const hv = hover && hover.i !== hover.j && !(blocks && m.conf[hover.i * n + hover.j] === 0) ? hover : null;
   return (
     <div className="relative inline-block" data-testid="prk-matrix">
       <canvas
@@ -82,7 +96,7 @@ export function PairRankMatrix({
         className="cursor-crosshair"
         onMouseMove={(e) => setHover(locate(e))}
         onMouseLeave={() => setHover(null)}
-        onClick={(e) => { const p = locate(e); if (p && p.i !== p.j) onCell(p.i, p.j); }}
+        onClick={(e) => { const p = locate(e); if (p && p.i !== p.j && !(blocks && m.conf[p.i * n + p.j] === 0)) onCell(p.i, p.j); }}
         data-testid="prk-matrix-canvas"
       />
       {hv && (

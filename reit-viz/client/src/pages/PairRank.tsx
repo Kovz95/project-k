@@ -38,9 +38,11 @@ import {
   JUDGES, JUDGE_PRESETS, getPreset, getJudge, buildPanel, pairCount, scorePairChunk, assembleMatrix, applyOverrides,
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
   monthEndIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval,
+  partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING,
   type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
-  type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult,
+  type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult, type Pairing, type PairGroup,
 } from "@/lib/pairRank";
+import { useClassTaxonomy, visibleClassKey, type ClassKey } from "@/lib/classLevels";
 import { PairLevelValidation } from "@/components/pairRank/PairLevelValidation";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { PairRankTriangle, type TrianglePair } from "@/components/pairRank/PairRankTriangle";
@@ -87,14 +89,22 @@ interface PairRankConfig {
   basis: string;
   minBars: number;
   groupBy: GroupLevel;
+  /** All pairs in scope, or only pairs sharing a classification value (docs/pair-rank-by-classification-plan.md). */
+  pairing: Pairing;
 }
 const DEFAULT_CFG: PairRankConfig = {
   presetId: "trend", customSpecs: JUDGE_PRESETS[0].specs, aggregation: "mean", tau: 0.1, confMin: 0.5, freq: "daily", basis: "close", minBars: 126, groupBy: "none",
+  pairing: DEFAULT_PAIRING,
 };
+const PAIRING_LEVELS = GROUP_LEVELS.filter((g) => g.value !== "none") as Array<{ value: ClassKey; label: string }>;
 
 interface RunResult {
   legs: string[];
   n: number;
+  /** Within-group run: the groups (indices into legs) and what was left out. */
+  pairing?: Pairing;
+  groups?: PairGroup[];
+  skipped?: { small: string[]; unclassified: string[] };
   s: number[];
   conf: number[];
   parts?: number[];
@@ -115,7 +125,8 @@ interface RunResult {
   dropped: string[];
 }
 
-interface Snapshot { id: string; date: string; key: string; presetLabel: string; order: string[]; scores: number[]; }
+/** `ranks` = within-group rank per name (within-pairing runs only; older snapshots fall back to position in `order`). */
+interface Snapshot { id: string; date: string; key: string; presetLabel: string; order: string[]; scores: number[]; ranks?: Record<string, number>; }
 
 type Tab = "rank" | "matrix" | "logic" | "calls" | "validate";
 const VAL_HORIZONS = [21, 63];
@@ -170,12 +181,47 @@ export default function PairRank() {
     const removed = new Set(legEdits.removed);
     return uniq([...filtered.map((t) => t.ticker), ...legEdits.extras]).filter((t) => !removed.has(t)).sort();
   }, [filtered, legEdits]);
-  const legs = useMemo(() => legsAll.slice(0, LEG_CAP), [legsAll]);
-  const truncated = legsAll.length - legs.length;
 
   // ── Config ───────────────────────────────────────────────────────────────
   const [cfg, setCfg] = usePersistedState<PairRankConfig>(CFG_KEY, DEFAULT_CFG);
   const patch = (p: Partial<PairRankConfig>) => setCfg((prev) => ({ ...DEFAULT_CFG, ...prev, ...p }));
+
+  // ── Pairing (all pairs vs within a classification level) ─────────────────
+  // The config key is shared across data modes, so a level saved under FactSet
+  // (6 RBICS levels) is mapped onto the loaded vendor's visible levels here
+  // (BICS: subsector → industryGroup, old "supersector" → broadest).
+  const tax = useClassTaxonomy();
+  const pairing: Pairing = useMemo(() => {
+    const p = cfg.pairing ?? DEFAULT_PAIRING;
+    if (p.mode !== "within") return DEFAULT_PAIRING;
+    return { mode: "within", level: visibleClassKey(p.level, tax), minGroup: Math.max(2, Math.floor(p.minGroup || 2)) };
+  }, [cfg.pairing, tax]);
+  const within = pairing.mode === "within";
+  const pairingLevel: ClassKey | null = within ? (pairing as { level: string }).level as ClassKey : null;
+  const groupOf = useCallback((t: string) => (pairingLevel ? String((metaMap.get(t) as any)?.[pairingLevel] ?? "") : ""), [metaMap, pairingLevel]);
+  // In within mode the leg cap applies per group (cost is Σ C(n_g,2), not C(N,2));
+  // names in groups below the minimum or without a value at the level are left out.
+  const scope = useMemo(() => {
+    if (!within) { const legs = legsAll.slice(0, LEG_CAP); return { legs, truncated: legsAll.length - legs.length, partition: null as ReturnType<typeof partitionLegs> | null }; }
+    const minGroup = (pairing as { minGroup: number }).minGroup;
+    const pre = partitionLegs(legsAll, groupOf, minGroup);
+    let truncated = 0;
+    const kept = pre.groups.flatMap((g) => { truncated += Math.max(0, g.idx.length - LEG_CAP); return g.idx.slice(0, LEG_CAP).map((i) => legsAll[i]); }).sort();
+    return { legs: kept, truncated, partition: partitionLegs(kept, groupOf, minGroup) };
+  }, [legsAll, within, pairing, groupOf]);
+  const legs = scope.legs;
+  const truncated = scope.truncated;
+  const scopeSkipped = useMemo(() => {
+    if (!within) return { small: [] as string[], unclassified: [] as string[] };
+    const inLegs = new Set(legs);
+    return { small: legsAll.filter((t) => !inLegs.has(t) && groupOf(t)), unclassified: legsAll.filter((t) => !groupOf(t)) };
+  }, [within, legs, legsAll, groupOf]);
+  const pairingLevelLabel = pairingLevel ? tax.label(pairingLevel) : "";
+  /** Confidence floor actually applied: cross-group "no pair" cells carry conf 0 and must never count as decided. */
+  const effConfMin = within ? Math.max(cfg.confMin, WITHIN_CONF_MIN) : cfg.confMin;
+  const groupCount = scope.partition?.groups.length ?? 0;
+  const P = within && scope.partition ? groupPairCount(scope.partition.groups) : pairCount(legs.length);
+  const canRun = within ? groupCount >= 1 : legs.length >= 3;
   const preset = getPreset(cfg.presetId);
   const activeSpecs: JudgeSpec[] = cfg.presetId === "custom" ? cfg.customSpecs : (preset?.specs ?? JUDGE_PRESETS[0].specs);
   const presetLabel = cfg.presetId === "custom" ? "Custom composite" : (preset?.label ?? "");
@@ -186,7 +232,7 @@ export default function PairRank() {
     patch({ presetId: id, tau: p.tau, confMin: p.confMin, basis: p.basis === "multiple" ? (cfg.basis === "close" ? "P/FFO (FY1)" : cfg.basis) : "close" });
   };
   const currentJudgeHash = judgeHash(activeSpecs, cfg.freq, cfg.basis, cfg.minBars);
-  const currentScopeHash = scopeHash(legs);
+  const currentScopeHash = scopeHash(legs, pairingKey(pairing));
 
   // ── Results (never through usePersistedState — see lib/runResultsState) ──
   const { results, setResults, persistResults } = useRunResultsState<RunResult>(RESULTS_KEY, (rows) =>
@@ -238,17 +284,33 @@ export default function PairRank() {
   }, [result, overrides]);
   const derived = useMemo(() => {
     if (!result || !matrix) return null;
-    const scores = aggregate(matrix, cfg.aggregation, cfg.tau, cfg.confMin);
-    const order = orderByScore(scores, result.legs);
-    const stats = nameStats(matrix, order, cfg.tau, cfg.confMin, scores);
-    const census = triangleCensus(matrix, cfg.tau, cfg.confMin, 300);
-    const conflicts = orderConflicts(matrix, order, cfg.tau, cfg.confMin, 500);
-    const calls = strongestCalls(matrix, cfg.tau, cfg.confMin, 400);
+    // Within-group run: aggregate per group (Copeland's n−1 and the Bradley–Terry
+    // fit are per tournament); the display order is groups in label order with
+    // names ranked inside each. Cross-group cells carry conf 0 so the census,
+    // conflicts and calls below only ever see intra-group pairs.
+    const grouped = result.groups ? aggregateGrouped(matrix, result.groups, result.legs, cfg.aggregation, cfg.tau, effConfMin) : null;
+    const scores = grouped ? grouped.scores : aggregate(matrix, cfg.aggregation, cfg.tau, effConfMin);
+    const order = grouped ? grouped.order : orderByScore(scores, result.legs);
+    const stats = nameStats(matrix, order, cfg.tau, effConfMin, scores);
+    const census = triangleCensus(matrix, cfg.tau, effConfMin, 300);
+    const conflicts = orderConflicts(matrix, order, cfg.tau, effConfMin, 500);
+    const calls = strongestCalls(matrix, cfg.tau, effConfMin, 400);
     const rank = new Array<number>(result.n); order.forEach((idx, r) => { rank[idx] = r + 1; });
+    /** Rank shown in the table: within the name's group in within mode, else the global rank. */
+    const groupRank = grouped ? grouped.groupRank : rank;
+    const groupOfIdx = new Array<string>(result.n).fill("");
+    const groupInfo = result.groups?.map((g) => {
+      g.idx.forEach((i) => { groupOfIdx[i] = g.label; });
+      const c = triangleCensus(subMatrix(matrix, g.idx), cfg.tau, effConfMin, 1);
+      return { label: g.label, size: g.idx.length, pairs: pairCount(g.idx.length), consistency: c.consistency, cyclic: c.cyclic, decided: c.decided };
+    }) ?? null;
     let neutralPairs = 0, decidedPairs = 0;
-    for (let i = 0; i < result.n; i++) for (let j = i + 1; j < result.n; j++) { if (matrix.conf[i * result.n + j] >= cfg.confMin && Math.abs(matrix.s[i * result.n + j]) >= cfg.tau) decidedPairs++; else neutralPairs++; }
-    return { scores, order, stats, census, conflicts, calls, rank, neutralPairs, decidedPairs };
-  }, [result, matrix, cfg.aggregation, cfg.tau, cfg.confMin]);
+    for (let i = 0; i < result.n; i++) for (let j = i + 1; j < result.n; j++) {
+      if (groupOfIdx[i] !== groupOfIdx[j]) continue; // not a scored pair
+      if (matrix.conf[i * result.n + j] >= effConfMin && Math.abs(matrix.s[i * result.n + j]) >= cfg.tau) decidedPairs++; else neutralPairs++;
+    }
+    return { scores, order, stats, census, conflicts, calls, rank, groupRank, groupOfIdx, groupInfo, neutralPairs, decidedPairs };
+  }, [result, matrix, cfg.aggregation, cfg.tau, effConfMin]);
 
   // Snapshot comparison: prior snapshot with the same key (or a chosen one).
   const mySnaps = useMemo(() => (result ? snapshots.filter((s) => s.key === resultKey).sort((a, b) => a.date.localeCompare(b.date)) : []), [snapshots, resultKey, result]);
@@ -258,7 +320,12 @@ export default function PairRank() {
     const prior = mySnaps.filter((s) => s.date < result.ranAt.slice(0, 10));
     return prior.length ? prior[prior.length - 1] : null;
   }, [mySnaps, compareId, result]);
-  const priorRank = useMemo(() => { const m = new Map<string, number>(); compareSnap?.order.forEach((t, i) => m.set(t, i + 1)); return m; }, [compareSnap]);
+  const priorRank = useMemo(() => {
+    const m = new Map<string, number>();
+    if (compareSnap?.ranks) for (const [t, r] of Object.entries(compareSnap.ranks)) m.set(t, r);
+    else compareSnap?.order.forEach((t, i) => m.set(t, i + 1));
+    return m;
+  }, [compareSnap]);
 
   // Weekly Ranks lists (read-only, for the compare panel).
   const [wrLists, setWrLists] = useState<Array<{ id: string; name: string; order: string[] }>>([]);
@@ -293,71 +360,102 @@ export default function PairRank() {
   }, []);
 
   const run = useCallback(async () => {
-    if (legs.length < 3) { setNote("Need at least 3 legs in scope."); return; }
+    if (!canRun) { setNote(within ? `No ${pairingLevelLabel} group has enough names.` : "Need at least 3 legs in scope."); return; }
     setBusy(true); cancelRef.current = false; setNote(null);
     const t0 = performance.now();
     try {
       setProgress({ phase: "load", done: 0, total: legs.length });
       const closes = await loadCloses(legs, cfg.basis, (done) => setProgress({ phase: "load", done, total: legs.length }));
       if (cancelRef.current) { setNote("Cancelled."); return; }
-      const usable = legs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
-      const dropped = legs.filter((l) => !usable.includes(l));
-      if (usable.length < 3) throw new Error(`Only ${usable.length} leg(s) have ≥${cfg.minBars} bars of "${cfg.basis}". Pick another basis or lower Min bars.`);
-      const panel = buildPanel(usable, closes);
-      const n = usable.length; const P = pairCount(n);
+      const withHistory = legs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
+      const dropped = legs.filter((l) => !withHistory.includes(l));
+      // Groups: one tournament per group. All-pairs mode is the single group
+      // covering every leg — same code path, identical result to the old one.
+      // Within mode re-partitions AFTER the history filter (a dropped name must
+      // not keep its group alive) and keeps only grouped names.
+      let usable: string[]; let groups: PairGroup[]; let skipped: RunResult["skipped"];
+      if (within) {
+        const minGroup = (pairing as { minGroup: number }).minGroup;
+        const pre = partitionLegs(withHistory, groupOf, minGroup);
+        usable = pre.groups.flatMap((g) => g.idx.map((i) => withHistory[i])).sort();
+        groups = partitionLegs(usable, groupOf, minGroup).groups;
+        skipped = pre.skipped;
+        if (!groups.length) throw new Error(`No ${pairingLevelLabel} group has ≥${minGroup} names with ≥${cfg.minBars} bars of "${cfg.basis}". Pick another level or basis, or lower Min bars.`);
+      } else {
+        usable = withHistory;
+        if (usable.length < 3) throw new Error(`Only ${usable.length} leg(s) have ≥${cfg.minBars} bars of "${cfg.basis}". Pick another basis or lower Min bars.`);
+        groups = [{ label: "", idx: usable.map((_, i) => i) }];
+        skipped = undefined;
+      }
+      const n = usable.length; const P = groupPairCount(groups);
       const specs = activeSpecs;
       const extra = specs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
       const pool = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
+      // One sub-panel per group; jobs are per-group pair ranges sized so the pool stays busy.
+      const panels = groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closes));
       const chunkCount = Math.max(1, Math.min(P, pool.size * 3));
-      const per = Math.ceil(P / chunkCount);
-      const chunks: ChunkResult[] = [];
+      const per = Math.max(1, Math.ceil(P / chunkCount));
+      const jobs: Array<{ g: number; start: number; end: number }> = [];
+      groups.forEach((g, gi) => { const Pg = pairCount(g.idx.length); for (let s = 0; s < Pg; s += per) jobs.push({ g: gi, start: s, end: Math.min(Pg, s + per) }); });
+      const chunksBy: ChunkResult[][] = groups.map(() => []);
       let next = 0, done = 0;
       setProgress({ phase: "score", done: 0, total: P });
       const lane = async () => {
         while (!cancelRef.current) {
-          const start = next; next += per;
-          if (start >= P) return;
-          const end = Math.min(P, start + per);
-          const payload: ChunkPayload = { dates: panel.dates, series: panel.series, specs, start, end, n, minBars: cfg.minBars, freq: cfg.freq };
+          const job = jobs[next++];
+          if (!job) return;
+          const panel = panels[job.g];
+          const payload: ChunkPayload = { dates: panel.dates, series: panel.series, specs, start: job.start, end: job.end, n: groups[job.g].idx.length, minBars: cfg.minBars, freq: cfg.freq };
           const r = await pool.run<ChunkResult>({ type: "run", payload }, async () => scorePairChunk(payload, extra));
-          if (r) chunks.push(r);
-          done += end - start;
+          if (r) chunksBy[job.g].push(r);
+          done += job.end - job.start;
           setProgress({ phase: "score", done, total: P });
         }
       };
       await Promise.all(Array.from({ length: pool.size }, lane));
       pool.terminate();
       if (cancelRef.current) { setNote("Cancelled."); return; }
-      const m = assembleMatrix(n, chunks);
-      const parts = new Float32Array(P * specs.length), whys: string[] = new Array(P).fill(""), bars = new Int32Array(P);
-      for (const ch of chunks) { parts.set(ch.parts, ch.start * specs.length); bars.set(ch.bars, ch.start); ch.whys.forEach((w, k) => { whys[ch.start + k] = w; }); }
+      const st = stitchGroupChunks(n, specs.length, groups.map((g, gi) => ({ idx: g.idx, chunks: chunksBy[gi] })));
+      const m = st.m;
+      const lastDate = panels.reduce((d, p) => { const x = p.dates[p.dates.length - 1] ?? ""; return x > d ? x : d; }, "");
       const res: RunResult = {
-        legs: usable, n, s: Array.from(m.s), conf: Array.from(m.conf), parts: Array.from(parts), whys, bars: Array.from(bars),
+        legs: usable, n, s: Array.from(m.s), conf: Array.from(m.conf), parts: Array.from(st.parts), whys: st.whys, bars: Array.from(st.bars),
         specs, presetId: cfg.presetId, presetLabel, freq: cfg.freq, basis: cfg.basis, minBars: cfg.minBars,
-        judgeHash: judgeHash(specs, cfg.freq, cfg.basis, cfg.minBars), scopeHash: scopeHash(legs),
-        ranAt: new Date().toISOString(), lastDate: panel.dates[panel.dates.length - 1] ?? "", dateCount: panel.dates.length,
+        judgeHash: judgeHash(specs, cfg.freq, cfg.basis, cfg.minBars), scopeHash: scopeHash(legs, pairingKey(pairing)),
+        pairing: within ? pairing : undefined, groups: within ? groups : undefined, skipped,
+        ranAt: new Date().toISOString(), lastDate, dateCount: Math.max(0, ...panels.map((p) => p.dates.length)),
         ms: Math.round(performance.now() - t0), dropped,
       };
       closesRef.current = closes; setClosesVersion((v) => v + 1);
       setResults([res]); persistResults([res]);
-      // Daily snapshot (replace same-day entry for this scope+judge).
+      // Daily snapshot (replace same-day entry for this scope+judge). Within
+      // mode also stores each name's rank inside its group — the Δ column
+      // compares those, never positions in the concatenated display order.
       const key = `${res.scopeHash}:${res.judgeHash}`;
-      const scores0 = aggregate(m, cfg.aggregation, cfg.tau, cfg.confMin);
-      const order0 = orderByScore(scores0, usable).map((i) => usable[i]);
-      const snap: Snapshot = { id: `ps-${Date.now().toString(36)}`, date: todayStr(), key, presetLabel, order: order0, scores: order0.map((t) => scores0[usable.indexOf(t)]) };
+      const ga = within ? aggregateGrouped(m, groups, usable, cfg.aggregation, cfg.tau, effConfMin) : null;
+      const scores0 = ga ? ga.scores : aggregate(m, cfg.aggregation, cfg.tau, effConfMin);
+      const order0 = (ga ? ga.order : orderByScore(scores0, usable)).map((i) => usable[i]);
+      const snap: Snapshot = {
+        id: `ps-${Date.now().toString(36)}`, date: todayStr(), key, presetLabel, order: order0, scores: order0.map((t) => scores0[usable.indexOf(t)]),
+        ranks: ga ? Object.fromEntries(usable.map((t, i) => [t, ga.groupRank[i]])) : undefined,
+      };
       setSnapshots((prev) => {
         const others = prev.filter((s) => !(s.key === key && s.date === snap.date));
         const mine = [...others.filter((s) => s.key === key), snap].sort((a, b) => a.date.localeCompare(b.date)).slice(-90);
         return [...others.filter((s) => s.key !== key), ...mine];
       });
       setCompareId("");
-      if (dropped.length) setNote(`${dropped.length} leg(s) dropped for insufficient "${cfg.basis}" history: ${dropped.slice(0, 8).join(", ")}${dropped.length > 8 ? "…" : ""}`);
+      const notes: string[] = [];
+      if (dropped.length) notes.push(`${dropped.length} leg(s) dropped for insufficient "${cfg.basis}" history: ${dropped.slice(0, 8).join(", ")}${dropped.length > 8 ? "…" : ""}`);
+      if (skipped?.small.length) notes.push(`${skipped.small.length} name(s) in ${pairingLevelLabel} groups under the minimum: ${skipped.small.slice(0, 8).join(", ")}${skipped.small.length > 8 ? "…" : ""}`);
+      if (skipped?.unclassified.length) notes.push(`${skipped.unclassified.length} name(s) without a ${pairingLevelLabel}: ${skipped.unclassified.slice(0, 8).join(", ")}${skipped.unclassified.length > 8 ? "…" : ""}`);
+      if (notes.length) setNote(notes.join(" · "));
     } catch (e: any) {
       setNote(e?.message ?? String(e));
     } finally {
       setBusy(false); setProgress(null);
     }
-  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, setResults, persistResults]);
+  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin]);
 
   const cancel = () => { cancelRef.current = true; };
 
@@ -399,8 +497,8 @@ export default function PairRank() {
       if (endIdxs.length < 6) throw new Error(`Only ${endIdxs.length} usable month-ends — not enough history for "${cfg.basis}" (need ≥${warm} bars before the first rebalance).`);
       const wantBasis = cfg.basis === "close" ? "close" : "multiple";
       const sets = valAll
-        ? JUDGE_PRESETS.filter((p) => p.basis === wantBasis).map((p) => ({ label: p.label, presetId: p.id, specs: p.specs, tau: p.tau, confMin: p.confMin }))
-        : [{ label: presetLabel, presetId: cfg.presetId, specs: activeSpecs, tau: cfg.tau, confMin: cfg.confMin }];
+        ? JUDGE_PRESETS.filter((p) => p.basis === wantBasis).map((p) => ({ label: p.label, presetId: p.id, specs: p.specs, tau: p.tau, confMin: within ? Math.max(p.confMin, WITHIN_CONF_MIN) : p.confMin }))
+        : [{ label: presetLabel, presetId: cfg.presetId, specs: activeSpecs, tau: cfg.tau, confMin: effConfMin }];
       const pool = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
       const entries: ValidationEntry[] = [];
       try {
@@ -439,7 +537,7 @@ export default function PairRank() {
     } catch (e: any) {
       setValNote(e?.message ?? String(e));
     } finally { setValBusy(false); setValProgress(null); }
-  }, [result?.legs, legs, cfg, valYears, valAll, presetLabel, activeSpecs, loadCloses]);
+  }, [result?.legs, legs, cfg, valYears, valAll, presetLabel, activeSpecs, loadCloses, within, effConfMin]);
 
   // ── Pair detail overlay ──────────────────────────────────────────────────
   const [detail, setDetail] = useState<{ a: string; b: string } | null>(null);
@@ -500,13 +598,19 @@ export default function PairRank() {
   const grpCollapse = useCollapsedGroups("reit-viz:pair-rank:collapsed-v1");
   const rows = useMemo(() => {
     if (!result || !derived) return [];
+    const grouped = !!result.groups;
+    const sizeOf = new Map((derived.groupInfo ?? []).map((g) => [g.label, g.size]));
     return derived.order.map((idx, r) => {
       const st = derived.stats[idx]; const t = result.legs[idx]; const meta = metaMap.get(t);
       const prior = priorRank.get(t) ?? null;
+      const group = grouped ? derived.groupOfIdx[idx] : cfg.groupBy === "none" ? "" : ((meta as any)?.[cfg.groupBy] || "— unclassified —");
+      const groupSize = grouped ? (sizeOf.get(group) ?? 0) : result.n;
+      const rank = grouped ? derived.groupRank[idx] : r + 1;
       return {
-        idx, ticker: t, rank: r + 1, name: meta?.name ?? "", group: cfg.groupBy === "none" ? "" : ((meta as any)?.[cfg.groupBy] || "— unclassified —"),
-        score: st.score, wins: st.wins, losses: st.losses, neutral: st.neutral, margin: st.avgMargin, agree: st.agreement,
-        best: st.bestPair, worst: st.worstPair, prior, delta: prior === null ? null : prior - (r + 1),
+        idx, ticker: t, rank, name: meta?.name ?? "", group, groupSize,
+        // Within mode: cross-group cells are "no pair", so neutral = group-mates not decided.
+        score: st.score, wins: st.wins, losses: st.losses, neutral: grouped ? Math.max(0, groupSize - 1 - st.wins - st.losses) : st.neutral, margin: st.avgMargin, agree: st.agreement,
+        best: st.bestPair, worst: st.worstPair, prior, delta: prior === null ? null : prior - rank,
         bestT: st.bestPair === null ? null : result.legs[st.bestPair], worstT: st.worstPair === null ? null : result.legs[st.worstPair],
       };
     });
@@ -521,13 +625,18 @@ export default function PairRank() {
       default: return row[key] as number | null;
     }
   }) : filteredRows, [filteredRows, sort, result]);
+  // Within-group runs are ALWAYS grouped by the pairing level (a within-group
+  // rank under any other grouping would be meaningless); otherwise the user's
+  // display grouping applies.
   const groups = useMemo(() => {
-    if (cfg.groupBy === "none") return null;
+    const grouped = !!result?.groups;
+    if (!grouped && cfg.groupBy === "none") return null;
     const m = new Map<string, typeof sortedRows>();
     for (const r of sortedRows) { const arr = m.get(r.group) ?? []; arr.push(r); m.set(r.group, arr); }
-    return [...m.entries()].map(([label, members]) => ({ label, members, best: Math.min(...members.map((x) => x.rank)), avg: members.reduce((s, x) => s + x.rank, 0) / members.length }))
-      .sort((a, b) => a.avg - b.avg);
-  }, [sortedRows, cfg.groupBy]);
+    const info = new Map((derived?.groupInfo ?? []).map((g) => [g.label, g]));
+    const out = [...m.entries()].map(([label, members]) => ({ label, members, best: Math.min(...members.map((x) => x.rank)), avg: members.reduce((s, x) => s + x.rank, 0) / members.length, info: info.get(label) ?? null }));
+    return grouped ? out.sort((a, b) => a.label.localeCompare(b.label)) : out.sort((a, b) => a.avg - b.avg);
+  }, [sortedRows, cfg.groupBy, result?.groups, derived?.groupInfo]);
 
   // ── Calls / hand-off ─────────────────────────────────────────────────────
   const [callMin, setCallMin] = useState(0.3);
@@ -535,6 +644,9 @@ export default function PairRank() {
   const callRows = useMemo(() => (derived ? derived.calls.filter((c) => c.s >= callMin).slice(0, callMax) : []), [derived, callMin, callMax]);
   const sendToWeeklyRanks = () => {
     if (!result || !derived) return;
+    // The concatenated display order of a within-group run is NOT a cross-group
+    // preference; per-group lists are plan phase P2.
+    if (result.groups) { setNote("Within-group runs hand off per group — not built yet (plan P2)."); return; }
     const order = derived.order.map((i) => result.legs[i]);
     const pins: Array<[string, string]> = []; let skipped = 0;
     for (const c of callRows) {
@@ -614,8 +726,8 @@ export default function PairRank() {
 
   const exportCsv = () => {
     if (!result) return;
-    const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta"];
-    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree.toFixed(3), r.prior ?? "", r.delta ?? ""].join(","));
+    const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta", "group", "group_size"];
+    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree.toFixed(3), r.prior ?? "", r.delta ?? "", JSON.stringify(r.group), r.groupSize].join(","));
     const blob = new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `pair_rank_${todayStr()}.csv`; a.click();
   };
@@ -633,8 +745,6 @@ export default function PairRank() {
   };
   const removeLeg = (t: string) => setLegEdits((prev) => ({ extras: prev.extras.filter((x) => x !== t), removed: uniq([...prev.removed, t]) }));
 
-  const P = pairCount(legs.length);
-
   // ─── Render ──────────────────────────────────────────────────────────────
   return (
     <div className="flex flex-col h-full bg-background overflow-hidden" data-testid="prk-root">
@@ -647,9 +757,27 @@ export default function PairRank() {
             placeholder="Add leg…" className="h-7 w-24 text-xs" data-testid="prk-add-input" />
           <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={addTicker} data-testid="prk-add-btn">Add</Button>
         </div>
+        <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="Which pairs are scored: every pair in scope, or only pairs of names that share a value at a classification level (one tournament per group)">pairs
+          <select
+            value={within ? `within:${pairingLevel}` : "all"}
+            onChange={(e) => { const v = e.target.value; patch({ pairing: v === "all" ? DEFAULT_PAIRING : { mode: "within", level: v.slice("within:".length), minGroup: within ? (pairing as { minGroup: number }).minGroup : 2 } }); }}
+            className="h-7 bg-background border border-border rounded px-1 text-xs" data-testid="prk-pairing">
+            <option value="all">All pairs in scope</option>
+            {visibleLevelsOf(PAIRING_LEVELS, "value").map((g) => <option key={g.value} value={`within:${g.value}`}>Within {g.label}</option>)}
+          </select>
+        </label>
+        {within && (
+          <label className="text-[11px] text-muted-foreground flex items-center gap-1" title="Groups with fewer names at this level are skipped (2 = a single pair still counts)">min group
+            <Input type="number" step="1" min={2} value={(pairing as { minGroup: number }).minGroup}
+              onChange={(e) => patch({ pairing: { mode: "within", level: pairingLevel as string, minGroup: Math.max(2, Math.floor(+e.target.value || 2)) } })}
+              className="h-7 w-14 text-xs" data-testid="prk-pairing-min" />
+          </label>
+        )}
         <span className="text-[11px] text-muted-foreground" data-testid="prk-scope-count">
-          <b className="text-foreground">{legs.length}</b> legs → <b className="text-foreground">{P.toLocaleString()}</b> pairs
-          {truncated > 0 && <span className="text-amber-400"> · {truncated} over the {LEG_CAP}-leg cap dropped</span>}
+          <b className="text-foreground">{legs.length}</b> legs{within && <> · <b className="text-foreground">{groupCount}</b> {groupCount === 1 ? "group" : "groups"}</>} → <b className="text-foreground">{P.toLocaleString()}</b> pairs
+          {truncated > 0 && <span className="text-amber-400"> · {truncated} over the {LEG_CAP}-leg{within ? " per-group" : ""} cap dropped</span>}
+          {within && scopeSkipped.small.length > 0 && <span className="text-amber-400" title={scopeSkipped.small.join(", ")}> · {scopeSkipped.small.length} in groups under the minimum</span>}
+          {within && scopeSkipped.unclassified.length > 0 && <span className="text-amber-400" title={scopeSkipped.unclassified.join(", ")}> · {scopeSkipped.unclassified.length} without a {pairingLevelLabel}</span>}
         </span>
         <div className="h-5 w-px bg-border mx-0.5" />
         <div className="inline-flex rounded border border-border overflow-hidden h-7" title="Compute frequency">
@@ -696,7 +824,7 @@ export default function PairRank() {
         {busy ? (
           <Button size="sm" variant="destructive" className="h-7 px-2 text-xs gap-1" onClick={cancel} data-testid="prk-cancel"><Square className="w-3 h-3" /> Cancel {progress ? `(${progress.phase === "load" ? "loading" : "scoring"} ${progress.done}/${progress.total})` : ""}</Button>
         ) : (
-          <Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void run()} disabled={legs.length < 3} data-testid="prk-run"><Play className="w-3 h-3" /> Run</Button>
+          <Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void run()} disabled={!canRun} data-testid="prk-run"><Play className="w-3 h-3" /> Run</Button>
         )}
         <div className="ml-auto flex items-center gap-1">
           <Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={exportCsv} disabled={!result} data-testid="prk-export"><Download className="w-3 h-3" />CSV</Button>
@@ -706,6 +834,7 @@ export default function PairRank() {
             presetKey="reit-viz:pair-rank:presets"
             defaultName={`Pair Rank · ${presetLabel} · ${legs.length} names`}
             getSpec={() => {
+              if (within) return { error: "Nightly alerts for within-group pairing are not built yet (plan P3) — switch pairs to \"All pairs in scope\"." };
               if (legs.length < 3) return { error: "Need at least 3 legs in scope." };
               const edge = Math.min(5, Math.floor(legs.length / 3));
               return {
@@ -783,7 +912,7 @@ export default function PairRank() {
           {result && derived && (
             <>
               <span className="text-muted-foreground" data-testid="prk-run-meta">
-                <b className="text-foreground">{result.presetLabel}</b> · {result.freq === "daily" ? "D" : "W"} · {result.basis === "close" ? "price" : result.basis} · {result.n} names / {pairCount(result.n).toLocaleString()} pairs · data to {result.lastDate} · ran {new Date(result.ranAt).toLocaleString()} in {(result.ms / 1000).toFixed(1)}s
+                <b className="text-foreground">{result.presetLabel}</b> · {result.freq === "daily" ? "D" : "W"} · {result.basis === "close" ? "price" : result.basis} · {result.n} names{result.groups ? <> in <b className="text-foreground">{result.groups.length}</b> {tax.label((result.pairing as { level: string }).level)} group{result.groups.length === 1 ? "" : "s"} / {groupPairCount(result.groups).toLocaleString()} pairs</> : <> / {pairCount(result.n).toLocaleString()} pairs</>} · data to {result.lastDate} · ran {new Date(result.ranAt).toLocaleString()} in {(result.ms / 1000).toFixed(1)}s
               </span>
               <span className={derived.census.consistency >= 0.9 ? "text-emerald-400" : derived.census.consistency >= 0.75 ? "text-amber-400" : "text-rose-400"} data-testid="prk-consistency" title="1 − cyclic/decided triangles (Kendall's coefficient of consistency)">
                 consistency <b>{(derived.census.consistency * 100).toFixed(1)}%</b> ({derived.census.cyclic.toLocaleString()} cyclic / {derived.census.decided.toLocaleString()} decided triangles)
@@ -808,7 +937,9 @@ export default function PairRank() {
         {tab === "rank" && (
           <div className="ml-auto flex items-center gap-2 text-[11px] text-muted-foreground">
             group by
-            <select value={cfg.groupBy} onChange={(e) => patch({ groupBy: e.target.value as GroupLevel })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-groupby">
+            <select value={result?.groups ? (result.pairing as { level: string }).level : cfg.groupBy} onChange={(e) => patch({ groupBy: e.target.value as GroupLevel })} disabled={!!result?.groups}
+              title={result?.groups ? "Grouped by the pairing level — names were only ranked within their group" : undefined}
+              className="h-6 bg-background border border-border rounded px-1 text-[11px] disabled:opacity-60" data-testid="prk-groupby">
               {visibleLevelsOf(GROUP_LEVELS, "value").map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
             </select>
             {groups && groups.length > 0 && (
@@ -833,7 +964,7 @@ export default function PairRank() {
         {!result && !busy && tab !== "validate" && (
           <div className="p-6 max-w-4xl mx-auto space-y-4" data-testid="prk-empty">
             <div className="text-base font-semibold">What makes a pair “good” for you?</div>
-            <div className="text-xs text-muted-foreground">Pair Rank scores every A/B chart in scope with the judge you pick, then folds {P.toLocaleString()} pair verdicts into one 1..{legs.length} ranking — and shows you where the pair logic doesn't add up.</div>
+            <div className="text-xs text-muted-foreground">Pair Rank scores every A/B chart in scope with the judge you pick, then folds {P.toLocaleString()} pair verdicts into {within ? <>one ranking per {pairingLevelLabel} group ({groupCount} {groupCount === 1 ? "group" : "groups"})</> : <>one 1..{legs.length} ranking</>} — and shows you where the pair logic doesn't add up.</div>
             <div className="grid grid-cols-2 gap-3">
               {JUDGE_PRESETS.map((p) => (
                 <button key={p.id} onClick={() => choosePreset(p.id)} data-testid={`prk-card-${p.id}`}
@@ -848,8 +979,8 @@ export default function PairRank() {
                 <div className="text-[11px] text-muted-foreground mt-1">Pick any judges, set weight and sign — like Ranking → Weights. Includes the Screener catalog signals run on the ratio.</div>
               </button>
             </div>
-            <Button onClick={() => void run()} disabled={legs.length < 3} className="gap-1" data-testid="prk-run-empty"><Play className="w-3.5 h-3.5" /> Run on {legs.length} legs ({P.toLocaleString()} pairs)</Button>
-            {legs.length < 3 && <div className="text-xs text-amber-400">Pick a basket or widen the universe — need at least 3 legs.</div>}
+            <Button onClick={() => void run()} disabled={!canRun} className="gap-1" data-testid="prk-run-empty"><Play className="w-3.5 h-3.5" /> Run on {legs.length} legs ({P.toLocaleString()} pairs{within ? `, ${groupCount} ${groupCount === 1 ? "group" : "groups"}` : ""})</Button>
+            {!canRun && <div className="text-xs text-amber-400">{within ? `No ${pairingLevelLabel} group has enough names — pick a broader level, lower the minimum, or widen the universe.` : "Pick a basket or widen the universe — need at least 3 legs."}</div>}
           </div>
         )}
         {busy && !result && (
@@ -862,7 +993,7 @@ export default function PairRank() {
           <table className="w-full text-xs border-collapse" data-testid="prk-rank-table">
             <thead className="sticky top-0 bg-card z-10 text-[10px] text-muted-foreground">
               <tr className="border-b border-border">
-                <th className="w-8 py-1 pr-1"><SortHeader label="#" columnKey="rank" sort={sort} align="right" /></th>
+                <th className="w-8 py-1 pr-1"><SortHeader label="#" columnKey="rank" sort={sort} align="right" title={result.groups ? "Rank within the name's group" : undefined} /></th>
                 <th className="w-10 py-1 pr-1"><SortHeader label="Δ" columnKey="delta" sort={sort} align="right" title="Rank change vs the comparison snapshot (+ = moved up)" filter={<ColumnFilterButton cf={cf} columnKey="delta" rows={rows} />} /></th>
                 <th className="w-6" />
                 <th className="text-left py-1"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={rows} />} /></th>
@@ -879,14 +1010,23 @@ export default function PairRank() {
               </tr>
             </thead>
             <tbody>
-              {(groups ?? [{ label: "", members: sortedRows, best: 0, avg: 0 }]).map((grp) => (
+              {(groups ?? [{ label: "", members: sortedRows, best: 0, avg: 0, info: null }]).map((grp) => (
                 <Fragment key={grp.label}>
                   {groups && (
                     <tr className="bg-card/70 border-y border-border cursor-pointer select-none hover:bg-card" onClick={() => grpCollapse.toggle(grp.label)} data-testid="prk-group-header">
                       <td colSpan={14} className="px-2 py-1 text-[10px]">
                         <span className="inline-block w-3">{grpCollapse.isCollapsed(grp.label) ? "▸" : "▾"}</span>
                         <span className="font-semibold text-foreground uppercase tracking-wide">{grp.label}</span>
-                        <span className="ml-2 text-muted-foreground">{grp.members.length} name{grp.members.length > 1 ? "s" : ""} · best #{grp.best} · avg #{grp.avg.toFixed(1)}</span>
+                        {grp.info ? (
+                          <span className="ml-2 text-muted-foreground" data-testid="prk-group-info">
+                            {grp.info.size} name{grp.info.size > 1 ? "s" : ""} · {grp.info.pairs.toLocaleString()} pair{grp.info.pairs === 1 ? "" : "s"} · consistency{" "}
+                            <b className={grp.info.consistency >= 0.9 ? "text-emerald-400" : grp.info.consistency >= 0.75 ? "text-amber-400" : "text-rose-400"}>{(grp.info.consistency * 100).toFixed(1)}%</b>
+                            {" "}({grp.info.cyclic} cyclic / {grp.info.decided} decided)
+                            {grp.members.length < grp.info.size && <> · {grp.members.length} shown</>}
+                          </span>
+                        ) : (
+                          <span className="ml-2 text-muted-foreground">{grp.members.length} name{grp.members.length > 1 ? "s" : ""} · best #{grp.best} · avg #{grp.avg.toFixed(1)}</span>
+                        )}
                       </td>
                     </tr>
                   )}
@@ -914,13 +1054,13 @@ export default function PairRank() {
                         {isOpen && (
                           <tr className="bg-card/30" data-testid={`prk-row-detail-${r.ticker}`}>
                             <td colSpan={14} className="px-4 py-2">
-                              <div className="text-[10px] text-muted-foreground mb-1">{r.ticker}'s {result.n - 1} pairs, strongest opinion first · W {st.wins} · L {st.losses} · N {st.neutral} · click a pair for its chart</div>
+                              <div className="text-[10px] text-muted-foreground mb-1">{r.ticker}'s {r.groupSize - 1} pairs{result.groups ? ` in ${r.group}` : ""}, strongest opinion first · W {r.wins} · L {r.losses} · N {r.neutral} · click a pair for its chart</div>
                               <div className="flex flex-wrap gap-1">
-                                {Array.from({ length: result.n }, (_, j) => j).filter((j) => j !== r.idx)
+                                {Array.from({ length: result.n }, (_, j) => j).filter((j) => j !== r.idx && (!result.groups || derived.groupOfIdx[j] === derived.groupOfIdx[r.idx]))
                                   .map((j) => ({ j, s: matrix.s[r.idx * result.n + j], conf: matrix.conf[r.idx * result.n + j] }))
                                   .sort((a, b) => Math.abs(b.s) - Math.abs(a.s))
                                   .map(({ j, s, conf }) => {
-                                    const decided = conf >= cfg.confMin && Math.abs(s) >= cfg.tau;
+                                    const decided = conf >= effConfMin && Math.abs(s) >= cfg.tau;
                                     const agrees = !decided || (s > 0) === (derived.rank[r.idx] < derived.rank[j]);
                                     return (
                                       <button key={j} onClick={() => setDetail({ a: r.ticker, b: result.legs[j] })}
@@ -946,8 +1086,9 @@ export default function PairRank() {
 
         {result && derived && matrix && tab === "matrix" && (
           <div className="p-3 space-y-2">
-            <div className="text-[11px] text-muted-foreground">Rows and columns in rank order. Green = row beats column, red = column beats row, grey = neutral, amber outline = override. A perfectly transitive judge is a clean green upper triangle; every red cell above the diagonal is a pair the order overrules. Click a cell for the pair chart.</div>
-            <PairRankMatrix m={matrix} order={derived.order} legs={result.legs} tau={cfg.tau} confMin={cfg.confMin}
+            <div className="text-[11px] text-muted-foreground">Rows and columns in rank order{result.groups ? ` — one block per ${tax.label((result.pairing as { level: string }).level)} group; cells outside the blocks were not scored` : ""}. Green = row beats column, red = column beats row, grey = neutral, amber outline = override. A perfectly transitive judge is a clean green upper triangle; every red cell above the diagonal is a pair the order overrules. Click a cell for the pair chart.</div>
+            <PairRankMatrix m={matrix} order={derived.order} legs={result.legs} tau={cfg.tau} confMin={effConfMin}
+              blocks={result.groups ? result.groups.map((g) => g.idx.length) : undefined}
               overrideKeys={new Set(overrides.flatMap((o) => { const i = result.legs.indexOf(o.a), j = result.legs.indexOf(o.b); return [`${i}:${j}`, `${j}:${i}`]; }))}
               onCell={(i, j) => setDetail({ a: result.legs[i], b: result.legs[j] })} />
           </div>
@@ -1041,6 +1182,7 @@ export default function PairRank() {
                 <Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void runValidation()} disabled={(result?.legs ?? legs).length < 5} data-testid="prk-val-run"><Play className="w-3 h-3" /> Run validation</Button>
               )}
               <span className="text-muted-foreground">judge: <b className="text-foreground">{valAll ? "all presets" : presetLabel}</b> · {cfg.freq === "daily" ? "D" : "W"} · {cfg.basis === "close" ? "price" : cfg.basis} · {cfg.aggregation === "mean" ? "mean margin" : cfg.aggregation === "copeland" ? "Copeland" : "Bradley–Terry"} · {(result?.legs ?? legs).length} legs</span>
+              {within && <span className="text-amber-300" data-testid="prk-val-within-note" title="Pair-level stats only trade intra-group pairs; the name-level IC still pools every name — ranking within groups is plan phase P3">within {pairingLevelLabel}: name-level IC pools across groups</span>}
               {valNote && <span className="text-amber-300" data-testid="prk-val-note">{valNote}</span>}
             </div>
             {valEntries.length > 1 && (
@@ -1160,7 +1302,8 @@ export default function PairRank() {
                 <label className="flex items-center gap-1 text-muted-foreground">min |s| <Input type="number" step="0.05" min={0} max={1} value={callMin} onChange={(e) => setCallMin(+e.target.value || 0)} className="h-6 w-16 text-[11px]" data-testid="prk-call-min" /></label>
                 <label className="flex items-center gap-1 text-muted-foreground">top <Input type="number" step="10" min={1} value={callMax} onChange={(e) => setCallMax(Math.max(1, +e.target.value || 1))} className="h-6 w-16 text-[11px]" data-testid="prk-call-max" /></label>
                 <span className="text-muted-foreground">{callRows.length} calls</span>
-                <Button size="sm" className="h-6 px-2 text-[11px] gap-1 ml-auto" onClick={sendToWeeklyRanks} disabled={!callRows.length} data-testid="prk-send-wr" title="Create a new Weekly Ranks list seeded with this order and these calls as pins">
+                <Button size="sm" className="h-6 px-2 text-[11px] gap-1 ml-auto" onClick={sendToWeeklyRanks} disabled={!callRows.length || !!result.groups} data-testid="prk-send-wr"
+                  title={result.groups ? "Within-group runs hand off one list per group — not built yet (plan P2)" : "Create a new Weekly Ranks list seeded with this order and these calls as pins"}>
                   <Trophy className="w-3 h-3" /> Send to Weekly Ranks
                 </Button>
                 <Button
@@ -1180,7 +1323,8 @@ export default function PairRank() {
                     <button className="hover:underline" onClick={() => setDetail({ a: result.legs[c.i], b: result.legs[c.j] })}>{result.legs[c.i]} ▸ {result.legs[c.j]}</button>
                     <span className="text-emerald-400">{fmtS(c.s)}</span>
                     <span className="text-muted-foreground">conf {Math.round(matrix.conf[c.i * result.n + c.j] * 100)}%</span>
-                    <span className="text-muted-foreground ml-auto">#{derived.rank[c.i]} / #{derived.rank[c.j]}</span>
+                    {result.groups && <span className="text-muted-foreground truncate max-w-[160px]" title={derived.groupOfIdx[c.i]}>{derived.groupOfIdx[c.i]}</span>}
+                    <span className="text-muted-foreground ml-auto">#{derived.groupRank[c.i]} / #{derived.groupRank[c.j]}</span>
                   </div>
                 ))}
               </div>

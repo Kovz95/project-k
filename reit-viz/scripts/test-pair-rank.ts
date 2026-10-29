@@ -5,6 +5,7 @@ import {
   type VerdictMatrix, type ChunkResult,
   monthEndIndices, scorePairsAtDates, walkForwardEval, spearman, quantileSpread, alignPanelTo,
   decomposeVerdicts, neweyWestT, pairWalkForwardEval, pickTopPairs,
+  partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, aggregateGrouped, pairIndexOf, scopeHash, pairingKey, WITHIN_CONF_MIN, isDecided,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -280,6 +281,86 @@ console.log("9. pair-level walk-forward");
     check(book.length === 10 && zeroUses === 3, `name cap 3: book of ${book.length}, dominant name used ${zeroUses}×`);
     check(pickTopPairs(ranked, n, 10, 100).every((r) => Math.floor(r.k / n) === 0), "no cap → book is all the dominant name");
   }
+}
+
+console.log("10. within-group tournament: partition, stitch, per-group aggregation");
+{
+  const n = 15; const T = 700; const r = rng(7);
+  const legs = Array.from({ length: n }, (_, i) => `G${String(i).padStart(2, "0")}`);
+  // Groups: A = 0..5 (6), B = 6..10 (5), C = 11..12 (2), singleton 13, unclassified 14.
+  const groupOf = (leg: string) => { const i = +leg.slice(1); return i <= 5 ? "A" : i <= 10 ? "B" : i <= 12 ? "C" : i === 13 ? "Solo" : ""; };
+  const part = partitionLegs(legs, groupOf, 2);
+  check(part.groups.map((g) => g.label).join(",") === "A,B,C", `groups in label order: ${part.groups.map((g) => `${g.label}(${g.idx.length})`).join(" ")}`);
+  check(part.skipped.small.join() === "G13" && part.skipped.unclassified.join() === "G14", "singleton and unclassified names skipped");
+  check(part.groups.every((g) => g.idx.every((v, k) => k === 0 || v > g.idx[k - 1])), "group indices ascending");
+  check(groupPairCount(part.groups) === 15 + 10 + 1, `Σ C(n_g,2) = ${groupPairCount(part.groups)}`);
+  check(partitionLegs(legs, groupOf, 3).groups.map((g) => g.label).join(",") === "A,B", "minGroup 3 drops the 2-name group");
+  const strength = legs.map(() => gauss(r) * 0.0015);
+  const dates = Array.from({ length: T }, (_, t) => { const d = new Date(Date.UTC(2023, 0, 2)); d.setUTCDate(d.getUTCDate() + Math.floor(t * 7 / 5)); return d.toISOString().slice(0, 10); });
+  const closes = new Map<string, { time: string; value: number }[]>();
+  legs.forEach((leg, i) => { const w = randomWalk(T, 300 + i, strength[i], 0.012); closes.set(leg, dates.map((d, t) => ({ time: d, value: 100 * Math.exp(w[t]) }))); });
+  const preset = JUDGE_PRESETS.find((p) => p.id === "trend")!;
+  const kept = part.groups.flatMap((g) => g.idx);
+  const keptLegs = kept.map((i) => legs[i]);
+  // Re-partition on the kept legs (what the page does after the history filter).
+  const part2 = partitionLegs(keptLegs, groupOf, 2);
+  const N = keptLegs.length;
+  const groupChunks = part2.groups.map((g) => {
+    const gl = g.idx.map((i) => keptLegs[i]);
+    const panel = buildPanel(gl, closes);
+    const P = pairCount(gl.length);
+    const chunks: ChunkResult[] = [];
+    for (let start = 0; start < P; start += 4) chunks.push(scorePairChunk({ dates: panel.dates, series: panel.series, specs: preset.specs, start, end: Math.min(P, start + 4), n: gl.length, minBars: 126, freq: "daily" }));
+    return { idx: g.idx, chunks };
+  });
+  const st = stitchGroupChunks(N, preset.specs.length, groupChunks);
+  const m = st.m;
+  let anti = true, crossZero = true, crossDecided = 0, intraFilled = true;
+  const grp = new Array<string>(N); part2.groups.forEach((g) => g.idx.forEach((i) => { grp[i] = g.label; }));
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    if (m.s[i * N + j] !== -m.s[j * N + i]) anti = false;
+    if (i === j) continue;
+    if (grp[i] !== grp[j]) { if (m.s[i * N + j] !== 0 || m.conf[i * N + j] !== 0) crossZero = false; if (isDecided(m, i, j, 0, WITHIN_CONF_MIN)) crossDecided++; }
+    else if (m.conf[i * N + j] === 0) intraFilled = false;
+  }
+  check(anti, "stitched matrix antisymmetric");
+  check(crossZero && crossDecided === 0, "cross-group cells are s=0/conf=0 and never decided at the within conf floor");
+  check(intraFilled, "every intra-group pair scored");
+  // Full-universe run on the same legs: intra-group verdicts must be identical (same series, same judge).
+  const full = assembleMatrix(N, [scorePairChunk({ dates: buildPanel(keptLegs, closes).dates, series: buildPanel(keptLegs, closes).series, specs: preset.specs, start: 0, end: pairCount(N), n: N, minBars: 126, freq: "daily" })]);
+  let sameVerdict = true;
+  for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) if (grp[i] === grp[j] && Math.abs(full.s[i * N + j] - m.s[i * N + j]) > 1e-6) sameVerdict = false;
+  check(sameVerdict, "intra-group verdicts equal the all-pairs run (panels dense, so alignment identical)");
+  // Side arrays land at the global canonical pair index.
+  let p = 0, okIdx = true; for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) { if (pairIndexOf(N, i, j) !== p++) okIdx = false; }
+  check(okIdx, "pairIndexOf is the inverse of pairAt");
+  let barsOk = true; for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) { const b = st.bars[pairIndexOf(N, i, j)]; if (grp[i] === grp[j] ? b <= 0 : b !== 0) barsOk = false; }
+  check(barsOk, "bars/parts/whys stitched at the global pair index (0 for unscored pairs)");
+  // Per-group aggregation: each group's order is its own tournament; global order = groups concatenated.
+  for (const method of ["mean", "copeland", "bt"] as const) {
+    const ga = aggregateGrouped(m, part2.groups, keptLegs, method, preset.tau, preset.confMin);
+    const concat = ga.groupOrders.flat();
+    const sameAsSub = part2.groups.every((g, gi) => {
+      const sc = aggregate(subMatrix(m, g.idx), method, preset.tau, preset.confMin);
+      const ord = orderByScore(sc, g.idx.map((i) => keptLegs[i])).map((k) => g.idx[k]);
+      return ord.join() === ga.groupOrders[gi].join();
+    });
+    const ranksOk = part2.groups.every((g) => { const rs = g.idx.map((i) => ga.groupRank[i]).sort((a, b) => a - b); return rs.every((v, k) => v === k + 1); });
+    check(ga.order.join() === concat.join() && sameAsSub && ranksOk, `${method}: order = concatenated per-group orders, groupRank is 1..n_g`);
+    // Spearman vs planted drift within the biggest group.
+    const g = part2.groups[0];
+    const truth = g.idx.slice().sort((a, b) => strength[kept[b]] - strength[kept[a]]);
+    const ra = new Map(truth.map((i, k) => [i, k])), rb = new Map(ga.groupOrders[0].map((i, k) => [i, k]));
+    let d2 = 0; for (const i of g.idx) d2 += (ra.get(i)! - rb.get(i)!) ** 2;
+    const rho = 1 - 6 * d2 / (g.idx.length * (g.idx.length ** 2 - 1));
+    check(rho > 0.7, `${method}: group A Spearman vs planted drift = ${rho.toFixed(3)}`);
+  }
+  // Group-level census only sees intra-group triples.
+  const censusA = triangleCensus(subMatrix(m, part2.groups[0].idx), preset.tau, preset.confMin);
+  check(censusA.triples === 20, `sub-matrix census enumerates C(6,3) = ${censusA.triples}`);
+  // Hash isolation.
+  check(scopeHash(keptLegs) === scopeHash(keptLegs, pairingKey({ mode: "all" })), "all-pairs scope hash unchanged by pairingKey");
+  check(scopeHash(keptLegs) !== scopeHash(keptLegs, pairingKey({ mode: "within", level: "subindustry", minGroup: 2 })), "within-mode scope hash differs");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");
