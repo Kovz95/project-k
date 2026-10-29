@@ -1554,6 +1554,24 @@ export default function IndicatorsPanel<Id extends number | string>({
                   </button>
                 </span>
               )}
+              {masterOn && (
+                <label
+                  className="flex items-center gap-1.5 cursor-pointer select-none basis-full pl-0.5"
+                  title="Also draw each sub-pane indicator's window on its own sub-chart (RSI 14 on the RSI pane), not just the price pane"
+                >
+                  <Switch
+                    checked={!!activeIndicators.lookbackMirror}
+                    onCheckedChange={(on) => {
+                      const next = { ...activeIndicators };
+                      if (on) next.lookbackMirror = true; else delete next.lookbackMirror;
+                      setActiveIndicators(next);
+                    }}
+                    className="scale-75"
+                    data-testid="toggle-lookback-mirror"
+                  />
+                  <span className="text-[10px] text-muted-foreground/80">Also on indicator sub-panes</span>
+                </label>
+              )}
             </div>
           );
         })()}

@@ -99,7 +99,7 @@ import { downsampleSeries } from "@/lib/chartFrequency";
 import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
 import { getPatternSettings } from "@/lib/patternSettings";
 import type { DataTransform } from "@/lib/transforms";
-import { applySubChartTransform, SubTransformToggle, withSubTransform, type SubTransformSetting, indicatorPeriods, getMaLines, setSeriesAxisLabels, attachHoverChrome, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, MA_KEYS, chartBarsPerIndicatorBar, buildLookbackEntries } from "@/components/ChartPane";
+import { applySubChartTransform, SubTransformToggle, withSubTransform, type SubTransformSetting, indicatorPeriods, getMaLines, setSeriesAxisLabels, attachHoverChrome, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, MA_KEYS, chartBarsPerIndicatorBar, buildLookbackEntries, lookbackEntriesForInstance } from "@/components/ChartPane";
 import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindowPrimitive";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import { detectTrendlines, detectTrendlinesAsOf, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
@@ -1382,8 +1382,12 @@ function PairsSubIndicatorChart({
   onReorder,
   height,
   onResizeStart,
+  lookbackEntries,
 }: {
   type: PairsSubChartType;
+  /** Hover lookback-window lines drawn on THIS sub-chart (mirror of the
+   *  pane's indicator windows — ActiveIndicators.lookbackMirror). */
+  lookbackEntries?: LookbackEntry[];
   /** Base indicator id this pane renders ("rsi", registry id) — `type` is
    *  the pane KEY ("rsi", "rsi#i2", "reg:adx#i2"). Empty for "ovl:" panes. */
   indKey?: string;
@@ -1935,8 +1939,18 @@ function PairsSubIndicatorChart({
     // Sync time scale with parent chart using TIME-based range (not logical range)
     // because indicator data may have fewer points than the parent (e.g. HA skips
     // the first data point), so logical indices don't map to the same calendar dates.
+    // Hover lookback-window lines on this sub-chart (see lookbackEntries prop).
+    let lbPrim: LookbackWindowPrimitive | null = null;
+    if (lookbackEntries?.length && firstSeries) {
+      try {
+        lbPrim = new LookbackWindowPrimitive();
+        (firstSeries as unknown as { attachPrimitive: (p: unknown) => void }).attachPrimitive(lbPrim);
+        lbPrim.setEntries(lookbackEntries);
+      } catch { lbPrim = null; }
+    }
     // In-plot readout: report this sub-pane's titled series at the crosshair.
     const readoutCb = (param: any) => {
+      lbPrim?.setHover(typeof param.logical === "number" ? param.logical : null);
       if (!param.time || !param.seriesData) { setHoverReadout(null); return; }
       const items: { label: string; value: number; color: string }[] = [];
       const seen = new Set<string>();
@@ -1995,6 +2009,10 @@ function PairsSubIndicatorChart({
       let handleParentCrosshair: ((param: any) => void) | null = null;
       if (firstSeries) {
         handleParentCrosshair = (param: any) => {
+          // Parent and sub share one spacer axis, so the parent's logical index
+          // drives the lookback lines directly (the mirrored crosshair below
+          // doesn't echo a logical).
+          lbPrim?.setHover(typeof param.logical === "number" ? param.logical : null);
           if (syncingRef.current) return;
           syncingRef.current = true;
           try {
@@ -2056,7 +2074,7 @@ function PairsSubIndicatorChart({
       setHoverReadout(null);
       try { chart.remove(); } catch {}
     };
-  }, [closeData, axisTimes, activeIndicators, type, indKey, instances, freqSources, parentChart, parentSeries, IC, gridColor, chrome, overlayDef, sourceData, onPrimaryData, subTransform, subTransformWindow]);
+  }, [closeData, axisTimes, activeIndicators, type, indKey, instances, freqSources, parentChart, parentSeries, IC, gridColor, chrome, overlayDef, sourceData, onPrimaryData, subTransform, subTransformWindow, lookbackEntries]);
 
   // Resize
   useEffect(() => {
@@ -3117,6 +3135,25 @@ export function MiniChart({
   const subPaneDescs = useMemo(() => getActiveSubPanes(activeIndicators), [activeIndicators]);
   const hiddenSubSet = new Set(activeIndicators.hiddenSubCharts ?? []);
   const subPanes = subPaneDescs.filter((d) => !hiddenSubSet.has(d.subKey));
+  // Mirror of the hover lookback-window lines on each indicator's own sub-pane
+  // (ActiveIndicators.lookbackMirror) — same entries as the ratio pane, per-
+  // instance W flags honoured. Memoized on the MEMOIZED subPaneDescs (subPanes
+  // is a fresh filter per render): a fresh array per render would rebuild
+  // every sub-chart on every Pairs render. Hidden panes get entries too —
+  // they aren't rendered, so that's harmless.
+  const pairsSubLookback = useMemo(() => {
+    const out: Record<string, LookbackEntry[]> = {};
+    if (!activeIndicators.lookbackMirror || activeIndicators.showLookbackWindow === false) return out;
+    const opts = { chartFreq: chartFreq === "chart" ? "daily" : chartFreq, colors: IC as unknown as Record<string, string> };
+    for (const d of subPaneDescs) {
+      if (d.subKey.startsWith("ovl:")) continue;
+      for (const inst of d.instances) {
+        const entries = lookbackEntriesForInstance(d.baseId, inst, opts);
+        if (entries.length) (out[d.subKey] ??= []).push(...entries);
+      }
+    }
+    return out;
+  }, [activeIndicators, subPaneDescs, chartFreq, IC]);
 
   // Shared per-frequency resample cache for every sub-pane instance (five
   // weekly indicators cost ONE weekly resample). Pairs plots are line data —
@@ -3324,6 +3361,7 @@ export function MiniChart({
               overlayDef={ovlDef}
               sourceData={ovlDef ? subPrimaryRef.current.get(ovlDef.source) : undefined}
               onPrimaryData={sc.startsWith("ovl:") ? undefined : handleSubPrimaryData}
+              lookbackEntries={pairsSubLookback[sc]}
               isMaximized={isMaxSub}
               onToggleMaximize={() => setMaxSub((cur) => (cur === sc ? null : sc))}
               onClose={onChangeIndicators ? () => { setMaxSub((cur) => (cur === sc ? null : cur)); closeSub(sc); } : undefined}

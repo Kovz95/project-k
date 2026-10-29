@@ -1,6 +1,6 @@
 # Lookback-window hover lines — per-indicator toggles (Charts tab) — plan
 
-_Drafted 2026-10-29 (HEAD da90471). Status: **EXECUTED 2026-10-29 — P0 + P1 + P2 built** (P3 mirror-on-own-pane not built). See §5._
+_Drafted 2026-10-29 (HEAD da90471). Status: **EXECUTED 2026-10-29 — P0 + P1 + P2 + P3 built**. See §5._
 
 ## 0. Ask (user's words)
 
@@ -112,7 +112,21 @@ Size: P0 ≈ 120 lines, P1 ≈ 90, P2 ≈ 20. One deploy; prod-verify after per
 | Coverage | `IndicatorDef.lookback?: (p) => LookbackSpec \| LookbackSpec[] \| null` (`LookbackSpec = number \| {bars,label?}`). Declared on `macdsr`/`macdsrosc` ([slow, slow+signal "sig"]), `ichimoku` (conv/base/spanB), `ttmsqueeze` (length), `slowstoch` (%K = kPeriod+slowing−1, %D adds dPeriod−1), `keltner` ([period, atrPeriod "ATR"] when they differ). Built-in MACD contributes [slow, slow+signal] (`MACD`, `MACD sig`). Multi-instance registry params now give one line per value. Weekly/monthly compute-freq instances get a ` W`/` M` label suffix. |
 | Panel | **W** button beside L / P in `MaRow` (`ma-lookback-<type>-<i>`) and `InstanceRows` (`inst-lookback-<key>-<i>`, `data-lookback-bars="26,35"`, disabled + "No lookback window" for OBV/PSAR/TD…); `mean-lookback` on the rolling Mean header; `ovl-lookback-<id>` on pane-overlay chips (RSI/ROC/MACD/autocorr/zscore/pctrank on an indicator). Master row (`lookback-window-row`, `data-lookback-shown/-total`) shows "· N of M" (`lookback-count`) and **all** / **none** links (`lookback-all` / `lookback-none`, hidden while the master is off). |
 
-Not built: P3 mirror-on-own-pane (routing only; the `SubIndicatorChart lookbackEntries` prop is there when wanted).
+### 5.1b P3 — mirror on own sub-pane (built on the user's follow-up go, same day)
+
+| Piece | Where |
+|---|---|
+| Flag | `ActiveIndicators.lookbackMirror?: boolean` (default off; autosaves with the pane). |
+| Charts | `subLookback` (ChartPane) adds, per base sub-pane desc, `lookbackEntriesForInstance(baseId, inst, {chartFreq, colors})` for every instance in that pane group (per-instance `lookbackOff` honoured, `ovl:` panes skipped) → `SubIndicatorChart lookbackEntries`; the parent crosshair already drives each sub-chart's primitive. |
+| Pairs | `PairsSubIndicatorChart` gains a `lookbackEntries` prop + its own `LookbackWindowPrimitive` on the first series, hover from `handleParentCrosshair` (`param.logical`, shared spacer axis) and its own crosshair; `pairsSubLookback` useMemo at page level keyed on the MEMOIZED `subPaneDescs` (not the per-render `subPanes` filter — a fresh array would rebuild every sub-chart each render). |
+| Panel | Switch "Also on indicator sub-panes" (`toggle-lookback-mirror`) under the master row, shown while the master is on. |
+| Shared | New `lookbackEntriesForInstance` + `lookbackColorFor` / `lookbackSuffix` helpers in ChartPane; `buildLookbackEntries` uses them. |
+
+Probe addition: hover the price pane, read the RSI sub-chart canvas (`window.__subCharts`, which
+Pairs sub-charts also register in) at L−14. The RSI series is the same purple and crosses the
+sampled column, so the sub-chart has a floor (~14–18 hits); the line is judged relative to it
+(on ≥ floor+30, off ≤ floor+6). Local: Charts 18 → 91 → 18 (W off also kills the mirror);
+Pairs 14 → 49 → 14. Suite now **34 / 34** locally.
 
 ### 5.2 Verification
 

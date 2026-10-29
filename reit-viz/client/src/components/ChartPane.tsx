@@ -361,6 +361,10 @@ export interface ActiveIndicators {
   showLookbackWindow?: boolean;
   /** Hide the rolling Mean band's hover lookback-window line. */
   meanLookbackOff?: boolean;
+  /** Also draw each sub-pane indicator's hover lookback line on ITS OWN
+   *  sub-chart (RSI's 14-bar window on the RSI pane), not just the price
+   *  pane. Default off. */
+  lookbackMirror?: boolean;
   /** RSI compute frequency — weekly/monthly resample the closes first
    *  (weekly RSI on a daily chart). Default the chart's own bars. */
   rsiFreq?: "chart" | "weekly" | "monthly";
@@ -584,6 +588,31 @@ export interface LookbackBuild {
   off: number;
 }
 
+/** Line colour for one instance indicator's lookback entries. */
+function lookbackColorFor(key: string, colors: Record<string, string>): string {
+  const bi = BUILTIN_LOOKBACK[key];
+  if (bi) return colors[bi.colorKey] ?? bi.fallback;
+  return colors[getIndicatorDef(key)?.colorKeys[0] ?? ""] ?? "#94a3b8";
+}
+// Weekly/monthly compute-freq instances count RESAMPLED bars — the suffix
+// keeps "RSI W −70" readable next to "RSI −14".
+const lookbackSuffix = (f: string | undefined, mult: number) => (mult > 1 ? (f === "weekly" ? " W" : f === "monthly" ? " M" : "") : "");
+
+/** Scaled, labelled, coloured entries for ONE instance — [] when the user
+ *  flagged it off or it has no window. Used by buildLookbackEntries and by the
+ *  sub-chart mirror (ActiveIndicators.lookbackMirror). */
+export function lookbackEntriesForInstance(key: string, inst: IndicatorInstance, opts: LookbackBuildOpts): LookbackEntry[] {
+  if (inst.lookbackOff) return [];
+  const mult = chartBarsPerIndicatorBar(opts.baseFreq ?? opts.chartFreq, inst.freq);
+  const paneBarMult = opts.paneBarMult ?? 1;
+  const color = lookbackColorFor(key, opts.colors);
+  return lookbackWindowsForInstance(key, inst, opts.chartFreq).map((w) => ({
+    bars: Math.round(w.bars * mult * paneBarMult),
+    color,
+    label: w.label + lookbackSuffix(inst.freq, mult),
+  }));
+}
+
 /** Build the hover lookback-window entries for one pane's indicators. Ignores
  *  the pane-wide master switch (callers gate on showLookbackWindow) so the
  *  panel can still show the count while the master is off. Autocorr on an RSI
@@ -602,14 +631,11 @@ export function buildLookbackEntries(ind: ActiveIndicators, opts: LookbackBuildO
     if (isOff) { off++; return; }
     entries.push({ bars: Math.round(bars * mult * paneBarMult), color, label });
   };
-  // Weekly/monthly compute-freq instances count RESAMPLED bars — the suffix
-  // keeps "RSI W −70" readable next to "RSI −14".
-  const sfx = (f: string | undefined, mult: number) => (mult > 1 ? (f === "weekly" ? " W" : f === "monthly" ? " M" : "") : "");
   for (const k of MA_KEYS) {
     for (const l of getMaLines(ind, k)) {
       const f = l.f === "chart" ? undefined : l.f;
       const mult = chartBarsPerIndicatorBar(baseFreq, f);
-      add(l.p, mult, colors[k] ?? "#94a3b8", k.toUpperCase() + sfx(f, mult), l.lookbackOff);
+      add(l.p, mult, colors[k] ?? "#94a3b8", k.toUpperCase() + lookbackSuffix(f, mult), l.lookbackOff);
     }
   }
   for (const key of lookbackInstanceKeys()) {
@@ -620,10 +646,9 @@ export function buildLookbackEntries(ind: ActiveIndicators, opts: LookbackBuildO
         if ((p.source ?? 0) !== 0) continue;
       }
       const mult = chartBarsPerIndicatorBar(baseFreq, inst.freq);
-      const bi = BUILTIN_LOOKBACK[key];
-      const color = bi ? (colors[bi.colorKey] ?? bi.fallback) : (colors[def?.colorKeys[0] ?? ""] ?? "#94a3b8");
+      const color = lookbackColorFor(key, colors);
       for (const w of lookbackWindowsForInstance(key, inst, opts.chartFreq)) {
-        add(w.bars, mult, color, w.label + sfx(inst.freq, mult), inst.lookbackOff);
+        add(w.bars, mult, color, w.label + lookbackSuffix(inst.freq, mult), inst.lookbackOff);
       }
     }
   }
@@ -5898,6 +5923,22 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           color: (IC as Record<string, string>).autocorr_line ?? "#e879f9",
           label: "AC",
         });
+      }
+    }
+    // Mirror: every sub-pane indicator's window ALSO on its own sub-chart
+    // (RSI 14 on the RSI pane). Same entries as the price pane — scaled by the
+    // instance's compute frequency, per-instance W flags honoured.
+    if (activeIndicators.lookbackMirror) {
+      const lbOpts: LookbackBuildOpts = {
+        chartFreq: (chartConfig as { frequency?: string }).frequency,
+        colors: IC as unknown as Record<string, string>,
+      };
+      for (const d of subPaneDescs) {
+        if (d.subKey.startsWith("ovl:")) continue;
+        for (const inst of d.instances) {
+          const entries = lookbackEntriesForInstance(d.baseId, inst, lbOpts);
+          if (entries.length) (out[d.subKey] ??= []).push(...entries);
+        }
       }
     }
     // Derived overlay panes window over their SOURCE indicator's values, so

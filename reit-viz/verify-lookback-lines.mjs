@@ -177,6 +177,60 @@ r = await hoverAndCount('charts', 14, RSI);
 check(r.hits <= OFF, 'master off → no RSI line', `hits=${r.hits}`);
 await page.click(sel('toggle-lookback-window'));
 await sleep(400);
+// Mirror on own sub-pane: RSI's 14-bar line also on the RSI sub-chart
+const subHits = (logical, hex, tol = 48) => page.evaluate((lg, hx, tl) => {
+  const subs = [...(window.__subCharts ?? [])];
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hx);
+  const [tr, tg, tb] = [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+  let best = -1;
+  for (const chart of subs) {
+    let x;
+    try { x = chart.timeScale().logicalToCoordinate(lg); } catch { continue; }
+    if (x === null) continue;
+    for (const c of chart.chartElement().querySelectorAll('canvas')) {
+      if (c.width < 100 || c.height < 30) continue;
+      const dpr = c.width / c.getBoundingClientRect().width;
+      const ctx = c.getContext('2d');
+      if (!ctx) continue;
+      const cx = Math.round(x * dpr);
+      let hits = 0;
+      try {
+        const img = ctx.getImageData(Math.max(0, cx - 1), 0, 3, c.height).data;
+        for (let i = 0; i < img.length; i += 4) {
+          if (img[i + 3] < 100) continue;
+          if (Math.abs(img[i] - tr) <= tl && Math.abs(img[i + 1] - tg) <= tl && Math.abs(img[i + 2] - tb) <= tl) hits++;
+        }
+      } catch { continue; }
+      best = Math.max(best, hits);
+    }
+  }
+  return best;
+}, logical, hex, tol);
+check(await exists('toggle-lookback-mirror'), 'master row shows the "Also on indicator sub-panes" switch');
+r = await hoverAndCount('charts', 14, RSI);
+const subBefore = await subHits(r.g.L - 14, RSI);
+// The RSI series itself is the same purple and crosses the sampled column, so the
+// sub-chart has a small non-zero floor — judge the line RELATIVE to that floor.
+check(subBefore >= 0 && subBefore <= 30, 'mirror off → RSI sub-chart has only its series pixels at L−14 (floor)', `subHits=${subBefore}`);
+await page.click(sel('toggle-lookback-mirror'));
+await sleep(900);
+r = await hoverAndCount('charts', 14, RSI);
+const subOn = await subHits(r.g.L - 14, RSI);
+// The RSI sub-chart is short, so a dashed 1px line yields fewer hits than the price pane.
+check(subOn >= subBefore + 30, 'mirror on → RSI sub-chart draws its own line at L−14 (parent hover drives it)', `subHits=${subOn} floor=${subBefore} priceHits=${r.hits}`);
+check(r.hits >= ON, 'price-pane line unchanged with mirror on', `hits=${r.hits}`);
+await page.screenshot({ path: `${SHOT_DIR}/lookback-mirror.png` });
+await page.click(sel('inst-lookback-rsi-0'));
+await sleep(900);
+r = await hoverAndCount('charts', 14, RSI);
+const subW = await subHits(r.g.L - 14, RSI);
+check(subW <= subBefore + 6 && r.hits <= OFF, 'RSI W off hides the mirrored line too', `subHits=${subW} floor=${subBefore} priceHits=${r.hits}`);
+await page.click(sel('inst-lookback-rsi-0'));
+await page.click(sel('toggle-lookback-mirror'));
+await sleep(900);
+r = await hoverAndCount('charts', 14, RSI);
+const subOff = await subHits(r.g.L - 14, RSI);
+check(subOff <= subBefore + 6, 'mirror off again → sub-chart line gone', `subHits=${subOff} floor=${subBefore}`);
 // Built-in MACD now contributes [slow, slow+signal]
 if (!(await exists('inst-lookback-macd-0'))) { await page.click(sel('toggle-macd')); await waitFor('inst-lookback-macd-0', 10000); }
 check((await attr('inst-lookback-macd-0', 'data-lookback-bars')) === '26,35', 'built-in MACD declares two windows (26, 35)', String(await attr('inst-lookback-macd-0', 'data-lookback-bars')));
@@ -246,6 +300,20 @@ if (pairsReady) {
     pr = await hoverAndCount('pairs', 14, RSI);
     check(pr.hits <= OFF, 'Pairs: W off → line gone', `hits=${pr.hits}`);
     await page.click(sel('inst-lookback-rsi-0'));
+    await sleep(900);
+    // Mirror on the Pairs RSI sub-chart (PairsSubIndicatorChart lookbackEntries)
+    pr = await hoverAndCount('pairs', 14, RSI);
+    const pFloor = await subHits(pr.g.L - 14, RSI);
+    await page.click(sel('toggle-lookback-mirror'));
+    await sleep(1200);
+    pr = await hoverAndCount('pairs', 14, RSI);
+    const pOn = await subHits(pr.g.L - 14, RSI);
+    check(pFloor >= 0 && pOn >= pFloor + 30, 'Pairs: mirror on → RSI sub-chart draws its own line at L−14', `subHits=${pOn} floor=${pFloor}`);
+    await page.click(sel('toggle-lookback-mirror'));
+    await sleep(1200);
+    pr = await hoverAndCount('pairs', 14, RSI);
+    const pOff = await subHits(pr.g.L - 14, RSI);
+    check(pOff <= pFloor + 6, 'Pairs: mirror off → sub-chart line gone', `subHits=${pOff} floor=${pFloor}`);
     await page.click(sel('toggle-rsi'));
   } else console.log('  (Pairs: no indicators toggle found — skipped)');
 } else console.log('  (Pairs chart never appeared — skipped)');
