@@ -39,7 +39,7 @@ import {
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
   monthEndIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
-  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, type JudgeSeries,
+  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, memberValidate, type JudgeSeries,
   type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
   type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult, type Pairing, type PairGroup,
 } from "@/lib/pairRank";
@@ -147,7 +147,13 @@ type Tab = "rank" | "matrix" | "logic" | "calls" | "validate";
 const VAL_HORIZONS = [21, 63];
 const VAL_TOP_KS = [10, 25];
 const VAL_NAME_CAP = 3;
-interface ValidationEntry { label: string; presetId: string; basis: string; aggregation: Aggregation; tau: number; confMin: number; wf: WalkForwardResult; pw: PairWFResult; n: number; ms: number; /** Within-group validation: group count + level label. */ groups?: number; level?: string; }
+interface ValidationEntry {
+  label: string; presetId: string; basis: string; aggregation: Aggregation; tau: number; confMin: number; wf: WalkForwardResult; pw: PairWFResult; n: number; ms: number;
+  /** Within-group validation: group count + level label. */
+  groups?: number; level?: string;
+  /** Per-member walk-forward (each judge's votes alone, same aggregation) — which member carries the signal. */
+  byJudge?: Array<{ label: string; series: string | null; weight: number; sign: 1 | -1; wf: WalkForwardResult }>;
+}
 const pct1 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
 const num2 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : v.toFixed(2));
 
@@ -647,7 +653,7 @@ export default function PairRank() {
               const k = nextJob++; const job = jobs[k];
               if (!job) return;
               const panelsFor = extraFull ? Object.fromEntries(Object.entries(extraFull).map(([k, arrs]) => [k, job.g.idx.map((i) => arrs[i])])) : undefined;
-              const payload: ValidatePayload = { dates: panel.dates, series: job.g.idx.map((i) => panel.series[i]), panels: panelsFor, specs: set.specs, n: job.g.idx.length, minBars: cfg.minBars, freq: cfg.freq, endIdxs: job.slice };
+              const payload: ValidatePayload = { dates: panel.dates, series: job.g.idx.map((i) => panel.series[i]), panels: panelsFor, specs: set.specs, n: job.g.idx.length, minBars: cfg.minBars, freq: cfg.freq, endIdxs: job.slice, keepParts: set.specs.length > 1 };
               const r = await pool.run<ValidateResult>({ type: "validate", payload }, async () => scorePairsAtDates(payload, extra, (d) => { doneBy[k] = d; report(); }), (msg) => { if (typeof msg?.done === "number") { doneBy[k] = msg.done; report(); } });
               outs.push({ gi: job.gi, r: r ?? null });
             }
@@ -655,16 +661,25 @@ export default function PairRank() {
           await Promise.all(Array.from({ length: pool.size }, lane));
           if (valCancelRef.current) break;
           const mergeDates = (rs: Array<ValidateResult | null>): ValidateResult => {
-            const flat: Array<{ e: number; s: Float32Array; c: Float32Array }> = [];
-            rs.forEach((r) => { if (r) r.endIdxs.forEach((e, k) => flat.push({ e, s: r.s[k], c: r.conf[k] })); });
+            const flat: Array<{ e: number; s: Float32Array; c: Float32Array; p?: Float32Array }> = [];
+            rs.forEach((r) => { if (r) r.endIdxs.forEach((e, k) => flat.push({ e, s: r.s[k], c: r.conf[k], p: r.parts?.[k] })); });
             flat.sort((a, b) => a.e - b.e);
-            return { endIdxs: flat.map((f) => f.e), s: flat.map((f) => f.s), conf: flat.map((f) => f.c) };
+            const allParts = flat.length > 0 && flat.every((f) => !!f.p);
+            return { endIdxs: flat.map((f) => f.e), s: flat.map((f) => f.s), conf: flat.map((f) => f.c), ...(allParts ? { parts: flat.map((f) => f.p!) } : {}) };
           };
           const perGroup = valGroups.map((g, gi) => ({ idx: g.idx, val: mergeDates(outs.filter((x) => x.gi === gi).map((x) => x.r)) }));
           const merged = within ? stitchValidateResults(usable.length, perGroup) : perGroup[0].val;
           const wf = walkForwardEval(panel, merged, VAL_HORIZONS, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined);
           const pw = pairWalkForwardEval(panel, merged, VAL_HORIZONS, set.tau, set.confMin, returnSeries, VAL_TOP_KS, VAL_NAME_CAP);
-          entries.push({ label: set.label, presetId: set.presetId, basis: cfg.basis, aggregation: cfg.aggregation, tau: set.tau, confMin: set.confMin, wf, pw, n: usable.length, ms: Math.round(performance.now() - t0), groups: within ? valGroups.length : undefined, level: within ? pairingLevelLabel : undefined });
+          // Per-member walk-forward: each judge's own votes (from the kept parts), same aggregation — which member carries the signal.
+          const cat = catalogJudges();
+          const byJudge = merged.parts && set.specs.length > 1
+            ? set.specs.map((sp, k) => ({
+              label: getJudge(sp.id, cat)?.label ?? sp.id, series: sp.series ? judgeSeriesKey(sp.series) : null, weight: sp.weight, sign: sp.sign,
+              wf: walkForwardEval(panel, memberValidate(merged, set.specs.length, k), VAL_HORIZONS, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined),
+            }))
+            : undefined;
+          entries.push({ label: set.label, presetId: set.presetId, basis: cfg.basis, aggregation: cfg.aggregation, tau: set.tau, confMin: set.confMin, wf, pw, n: usable.length, ms: Math.round(performance.now() - t0), groups: within ? valGroups.length : undefined, level: within ? pairingLevelLabel : undefined, byJudge });
           setValEntries(entries.slice());
         }
       } finally { pool.terminate(); }
@@ -1537,6 +1552,34 @@ export default function PairRank() {
                       </div>
                     ))}
                   </div>
+                  {en.byJudge && (
+                    <div className="px-3 pb-3" data-testid="prk-val-members">
+                      <div className="text-[11px] mb-1"><b>By member</b> <span className="text-muted-foreground">— each judge's votes alone, aggregated the same way; the composite row is the blend. Bold t = |t| ≥ 2.</span></div>
+                      <table className="text-[11px] w-full">
+                        <thead className="text-[10px] text-muted-foreground"><tr>
+                          <th className="text-left pr-2 py-0.5">Judge</th><th className="text-left pr-2">Series</th><th className="text-right pr-2">w</th>
+                          <th className="text-right pr-2">IC 1M</th><th className="text-right pr-2">t</th><th className="text-right pr-2">IC &gt; 0</th><th className="text-right pr-2">Q1−Q5 1M</th>
+                          <th className="text-right pr-2">IC 3M</th><th className="text-right pr-2">t</th><th className="text-right pr-2">Q1−Q5 3M</th>
+                        </tr></thead>
+                        <tbody>
+                          {[{ label: `Composite (${en.label})`, series: null as string | null, weight: null as number | null, sign: 1 as 1 | -1, wf: en.wf, composite: true }, ...en.byJudge.map((j) => ({ ...j, composite: false }))].map((j, k) => {
+                            const [a, b] = j.wf.summaries;
+                            const tone = (v: number | null | undefined) => ((v ?? 0) > 0 ? "text-emerald-400" : (v ?? 0) < 0 ? "text-rose-400" : "text-muted-foreground");
+                            const tcls = (t: number | null | undefined) => (Math.abs(t ?? 0) >= 2 ? "font-semibold text-foreground" : "text-muted-foreground");
+                            return (
+                              <tr key={k} className={`border-t border-border/40 font-mono ${j.composite ? "bg-card/60" : ""}`} data-testid={j.composite ? "prk-val-member-composite" : `prk-val-member-${k - 1}`}>
+                                <td className={`pr-2 py-0.5 font-sans ${j.composite ? "font-semibold" : ""}`}>{j.label}{j.sign < 0 ? " (flipped)" : ""}</td>
+                                <td className="pr-2 font-sans text-muted-foreground">{j.series ?? (j.composite ? "" : "run basis")}</td>
+                                <td className="text-right pr-2">{j.weight ?? ""}</td>
+                                <td className={`text-right pr-2 ${tone(a.meanIc)}`}>{num2(a.meanIc)}</td><td className={`text-right pr-2 ${tcls(a.icT)}`}>{num2(a.icT)}</td><td className="text-right pr-2">{pct1(a.hitRate)}</td><td className={`text-right pr-2 ${tone(a.meanSpread)}`}>{pct1(a.meanSpread)}</td>
+                                <td className={`text-right pr-2 ${tone(b?.meanIc)}`}>{num2(b?.meanIc)}</td><td className={`text-right pr-2 ${tcls(b?.icT)}`}>{num2(b?.icT)}</td><td className={`text-right pr-2 ${tone(b?.meanSpread)}`}>{pct1(b?.meanSpread)}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                   <div className="px-3 pb-2 text-[10px] text-muted-foreground">Cumulative top-minus-bottom quintile spread, 1M horizon, each month-end (log return, not compounded)</div>
                   <div className="px-3 pb-3"><svg width={W} height={H} className="block" data-testid="prk-val-spark">
                     <line x1={0} x2={W} y1={sy(0)} y2={sy(0)} stroke="rgba(148,163,184,0.35)" strokeDasharray="3 3" />

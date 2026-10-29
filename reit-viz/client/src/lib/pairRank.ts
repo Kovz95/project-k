@@ -84,6 +84,8 @@ export interface ChunkPayload {
   endIdx?: number;
   /** Skip the per-judge parts / explanation strings (validation runs). */
   lite?: boolean;
+  /** With `lite`: still keep the per-judge parts (per-member walk-forward), only the strings are skipped. */
+  keepParts?: boolean;
   /** Extra panels for judges with their own `series`, keyed by judgeSeriesKey,
    *  each ALIGNED to `dates` (same length; NaN where the metric has no point). */
   panels?: Record<string, Float64Array[]>;
@@ -588,7 +590,8 @@ export function scorePairChunk(payload: ChunkPayload, extra?: Record<string, Jud
   const specKey = specs.map((sp) => (sp.series ? judgeSeriesKey(sp.series) : ""));
   const cnt = Math.max(0, end - start);
   const s = new Float32Array(cnt), conf = new Float32Array(cnt), bars = new Int32Array(cnt);
-  const parts = new Float32Array(lite ? 0 : cnt * specs.length);
+  const wantParts = !lite || !!payload.keepParts;
+  const parts = new Float32Array(wantParts ? cnt * specs.length : 0);
   const whys: string[] = lite ? [] : new Array(cnt).fill("");
   const wk = freq === "weekly" ? Int32Array.from(dates.slice(0, endIdx), weekKey) : null;
   let [i, j] = pairAt(n, start);
@@ -604,7 +607,8 @@ export function scorePairChunk(payload: ChunkPayload, extra?: Record<string, Jud
       }
       const r = scoreSeries(x, specs, extra, xBySpec);
       s[p] = r.s; conf[p] = r.conf;
-      if (!lite) { whys[p] = r.why; for (let k = 0; k < specs.length; k++) parts[p * specs.length + k] = r.parts[k]; }
+      if (wantParts) for (let k = 0; k < specs.length; k++) parts[p * specs.length + k] = r.parts[k];
+      if (!lite) whys[p] = r.why;
     } else if (!lite) {
       whys[p] = `only ${x.length} aligned bars (min ${minBars})`;
     }
@@ -1024,12 +1028,27 @@ export interface ValidatePayload {
   endIdxs: number[];
   /** Extra per-judge panels aligned to `dates` (see ChunkPayload.panels). */
   panels?: Record<string, Float64Array[]>;
+  /** Also return the per-judge parts per date (per-member walk-forward). */
+  keepParts?: boolean;
 }
 
 export interface ValidateResult {
   endIdxs: number[];
   s: Float32Array[];
   conf: Float32Array[];
+  /** Per date: per-judge parts, row-major (pair, judge) — present when requested with keepParts. */
+  parts?: Float32Array[];
+}
+
+/** One member's own validation result from the composite's per-judge parts:
+ *  its signed vote per pair per date, with the composite's pair confidence. */
+export function memberValidate(val: ValidateResult, nSpecs: number, k: number): ValidateResult {
+  const s = val.endIdxs.map((_, d) => {
+    const pt = val.parts?.[d]; const P = val.s[d].length; const out = new Float32Array(P);
+    if (pt) for (let p = 0; p < P; p++) out[p] = pt[p * nSpecs + k];
+    return out;
+  });
+  return { endIdxs: val.endIdxs, s, conf: val.conf };
 }
 
 /** Worker body for validation: all pairs, one matrix (upper triangle) per date. */
@@ -1039,13 +1058,13 @@ export function scorePairsAtDates(
   onProgress?: (done: number) => void,
 ): ValidateResult {
   const P = pairCount(payload.n);
-  const s: Float32Array[] = [], conf: Float32Array[] = [];
+  const s: Float32Array[] = [], conf: Float32Array[] = [], parts: Float32Array[] = [];
   payload.endIdxs.forEach((endIdx, k) => {
-    const r = scorePairChunk({ dates: payload.dates, series: payload.series, panels: payload.panels, specs: payload.specs, start: 0, end: P, n: payload.n, minBars: payload.minBars, freq: payload.freq, endIdx, lite: true }, extra);
-    s.push(r.s); conf.push(r.conf);
+    const r = scorePairChunk({ dates: payload.dates, series: payload.series, panels: payload.panels, specs: payload.specs, start: 0, end: P, n: payload.n, minBars: payload.minBars, freq: payload.freq, endIdx, lite: true, keepParts: payload.keepParts }, extra);
+    s.push(r.s); conf.push(r.conf); if (payload.keepParts) parts.push(r.parts);
     onProgress?.(k + 1);
   });
-  return { endIdxs: payload.endIdxs, s, conf };
+  return { endIdxs: payload.endIdxs, s, conf, ...(payload.keepParts ? { parts } : {}) };
 }
 
 /** Within-group validation: per-group results (each scored on a sub-panel that
@@ -1054,16 +1073,21 @@ export function scorePairsAtDates(
 export function stitchValidateResults(n: number, parts: Array<{ idx: number[]; val: ValidateResult }>): ValidateResult {
   const P = pairCount(n);
   const endIdxs = parts[0]?.val.endIdxs ?? [];
-  const s: Float32Array[] = [], conf: Float32Array[] = [];
+  const hasParts = parts.length > 0 && parts.every(({ val }) => !!val.parts);
+  const K = hasParts && parts[0].idx.length > 1 ? Math.round(parts[0].val.parts![0].length / pairCount(parts[0].idx.length)) : 0;
+  const s: Float32Array[] = [], conf: Float32Array[] = [], outParts: Float32Array[] = [];
   endIdxs.forEach((_, k) => {
-    const sk = new Float32Array(P), ck = new Float32Array(P);
+    const sk = new Float32Array(P), ck = new Float32Array(P), pk = new Float32Array(K ? P * K : 0);
     for (const { idx, val } of parts) {
       const ng = idx.length; let q = 0;
-      for (let a = 0; a < ng; a++) for (let b = a + 1; b < ng; b++, q++) { const p = pairIndexOf(n, idx[a], idx[b]); sk[p] = val.s[k][q]; ck[p] = val.conf[k][q]; }
+      for (let a = 0; a < ng; a++) for (let b = a + 1; b < ng; b++, q++) {
+        const p = pairIndexOf(n, idx[a], idx[b]); sk[p] = val.s[k][q]; ck[p] = val.conf[k][q];
+        if (K) for (let j = 0; j < K; j++) pk[p * K + j] = val.parts![k][q * K + j];
+      }
     }
-    s.push(sk); conf.push(ck);
+    s.push(sk); conf.push(ck); if (K) outParts.push(pk);
   });
-  return { endIdxs, s, conf };
+  return { endIdxs, s, conf, ...(K ? { parts: outParts } : {}) };
 }
 
 /** Month-end bar indices of a date axis (last bar of each YYYY-MM). */

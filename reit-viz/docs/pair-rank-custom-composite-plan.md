@@ -1,7 +1,9 @@
 # Pair Rank — fleshing out the Custom composite — plan
 
 _Drafted 2026-10-29. Status: **C0 SHIPPED cb6811b, prod-verified 2026-10-29** (per-judge series — §6);
-**C1 SHIPPED e1374f9, prod-verified 2026-10-29** (value + estimates judges — §7); C2–C6 pending.
+**C1 SHIPPED e1374f9, prod-verified 2026-10-29** (value + estimates judges — §7); per-judge rank
+columns SHIPPED 1b5733f (§8); **C4 per-judge Validate BUILT 2026-10-29** (§9; fitted weights not
+built); C2, C3, C5, C6 pending.
 Companion to `docs/pair-rank-plan.md` §4 and `docs/pair-rank-by-classification-plan.md`._
 
 ## 0. Ask (user's words)
@@ -246,6 +248,36 @@ golden tests clean.
 **Prod (1b5733f, deploy run 40917659699):** the same probe read-only against
 `https://45.63.20.126` (prefs / alerts / workspaces blocked) — 13/13 with identical numbers; the
 within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
+
+## 9. Per-judge Validate (C4, backtest half — 2026-10-29)
+
+**Design.** The validation worker pass now keeps the per-judge parts per rebalance date
+(`ValidatePayload.keepParts` → `ChunkPayload.keepParts`: `lite` still skips the strings;
+`ValidateResult.parts[d]` is P × K). Nothing is scored twice: `memberValidate(val, K, k)` lifts
+one member's signed votes per date (with the composite's pair confidence) into a
+`ValidateResult`, and the existing `walkForwardEval` (grouped in within mode) runs on it.
+`stitchValidateResults` and the page's date merge carry the parts. Entry gets `byJudge`
+(label, series, weight, sign, wf); the Validate detail shows a **By member** table
+(`prk-val-members`; composite row `prk-val-member-composite` + `prk-val-member-<k>`): IC / t /
+IC>0 / Q1−Q5 at 1M and 3M per member, bold t = |t| ≥ 2. Only when the composite has ≥ 2
+members. The §2.4 "Fit weights" button is deliberately NOT built yet: on this universe every
+member's IC is ≈ 0 (see below), so a ridge fit would only fit noise — revisit once a member
+shows a real t.
+
+**Golden test §16:** kept parts have shape P × K and leave the composite s untouched; a member's
+validation equals a single-judge validation date by date; the within-group stitch carries parts
+(intra = all-pairs values, cross = 0); on drifting walks the momentum member carries the signal
+(IC 0.44) while the reversion member is its mirror (−0.44) and the blend lands between (0.19)
+— exactly the diagnosis the table is for.
+
+**Verified** (read-only proxy, prod FactSet data, 2y), 10/10: table renders with the composite
+row + 4 member rows in composite order, series "run basis" and weights; finite IC and t
+everywhere; composite row equals the summary card; a composite with a P/FFO (FY1) series member
+shows the series; a single-judge composite shows no table. Real-data readout (honest, as the
+panel is meant to be): trend preset composite 1M IC 0.00 (t −0.05); members 0.01 / 0.00 / −0.05
+(t −0.99) / 0.00 — no member carries a significant signal on the 72 REITs over 2y, consistent
+with the original Validate finding. Probe: scratchpad `verify-pair-rank-valmembers.mjs`
+(`PROD=1` read-only). tsc / vite build / golden tests clean.
 
 ## 5. Risks / decisions
 

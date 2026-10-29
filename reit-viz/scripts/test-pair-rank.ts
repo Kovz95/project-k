@@ -6,7 +6,7 @@ import {
   monthEndIndices, scorePairsAtDates, walkForwardEval, spearman, quantileSpread, alignPanelTo,
   decomposeVerdicts, neweyWestT, pairWalkForwardEval, pickTopPairs,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, aggregateGrouped, pairIndexOf, scopeHash, pairingKey, WITHIN_CONF_MIN, isDecided, stitchValidateResults,
-  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash, getJudge, memberMatrix,
+  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash, getJudge, memberMatrix, memberValidate,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -530,6 +530,36 @@ console.log("15. per-judge rank columns: each member's own matrix from the store
   // Composite order = weighted blend: equals what aggregate() gives on the full matrix (sanity that parts are the composite's inputs).
   const comp = orderByScore(aggregate(m, "mean", 0.1, 0.5), legs);
   check(comp.length === n, "composite order intact");
+}
+
+console.log("16. per-member walk-forward: kept parts → each judge's own validation");
+{
+  const n = 12; const T = 760; const r = rng(66);
+  const legs = Array.from({ length: n }, (_, i) => `W${String(i).padStart(2, "0")}`);
+  const strength = legs.map(() => gauss(r) * 0.0015);
+  const dates = Array.from({ length: T }, (_, t) => { const d = new Date(Date.UTC(2022, 0, 3)); d.setUTCDate(d.getUTCDate() + Math.floor(t * 7 / 5)); return d.toISOString().slice(0, 10); });
+  const closes = new Map<string, { time: string; value: number }[]>();
+  legs.forEach((leg, i) => { const w = randomWalk(T, 1700 + i, strength[i], 0.012); closes.set(leg, dates.map((d, t) => ({ time: d, value: 100 * Math.exp(w[t]) }))); });
+  const panel = buildPanel(legs, closes);
+  const specs = [{ id: "mom", weight: 1, sign: 1 as const }, { id: "zRev", weight: 1, sign: 1 as const, params: { gate: 0 } }];
+  const endIdxs = monthEndIndices(panel.dates).filter((i) => i + 1 >= 200 && i + 21 < T).map((i) => i + 1);
+  const val = scorePairsAtDates({ dates: panel.dates, series: panel.series, specs, n, minBars: 126, freq: "daily", endIdxs, keepParts: true });
+  check(!!val.parts && val.parts.length === endIdxs.length && val.parts[0].length === pairCount(n) * 2, "keepParts returns per-date parts (P × K)");
+  const lite = scorePairsAtDates({ dates: panel.dates, series: panel.series, specs, n, minBars: 126, freq: "daily", endIdxs });
+  check(!lite.parts && lite.s.every((sd, d) => sd.every((v, p) => v === val.s[d][p])), "composite s identical with or without kept parts");
+  // Member = single-judge validation, date by date.
+  const m0 = memberValidate(val, 2, 0), m1 = memberValidate(val, 2, 1);
+  const single1 = scorePairsAtDates({ dates: panel.dates, series: panel.series, specs: [specs[1]], n, minBars: 126, freq: "daily", endIdxs });
+  let eq = true; m1.s.forEach((sd, d) => sd.forEach((v, p) => { if (Math.abs(v - single1.s[d][p]) > 1e-6) eq = false; }));
+  check(eq, "zRev member validation = single-judge zRev validation, every date and pair");
+  // Within-group stitch carries parts too.
+  const groups = partitionLegs(legs, (l) => (+l.slice(1) < 6 ? "A" : "B"), 2).groups;
+  const stitched = stitchValidateResults(n, groups.map((g) => ({ idx: g.idx, val: scorePairsAtDates({ dates: panel.dates, series: g.idx.map((i) => panel.series[i]), specs, n: g.idx.length, minBars: 126, freq: "daily", endIdxs, keepParts: true }) })));
+  let stOk = !!stitched.parts; const grp = (i: number) => (i < 6 ? "A" : "B");
+  if (stitched.parts) { let p = 0; for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++, p++) { for (let d = 0; d < endIdxs.length; d++) { const a = stitched.parts[d][p * 2], b = val.parts![d][p * 2]; if (grp(i) === grp(j) ? Math.abs(a - b) > 1e-6 : a !== 0) stOk = false; } } }
+  check(stOk, "stitched within-group validation carries parts (intra = all-pairs values, cross = 0)");
+  const wfMom = walkForwardEval(panel, m0, [21], "mean", 0.1, 0.5), wfRev = walkForwardEval(panel, m1, [21], "mean", 0.1, 0.5), wfAll = walkForwardEval(panel, val, [21], "mean", 0.1, 0.5);
+  check((wfMom.summaries[0].meanIc ?? 0) > (wfRev.summaries[0].meanIc ?? 0) && (wfMom.summaries[0].meanIc ?? 0) > 0.1, `on drifting walks the momentum member carries the signal (IC ${(wfMom.summaries[0].meanIc ?? 0).toFixed(2)} vs reversion ${(wfRev.summaries[0].meanIc ?? 0).toFixed(2)}, composite ${(wfAll.summaries[0].meanIc ?? 0).toFixed(2)})`);
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");
