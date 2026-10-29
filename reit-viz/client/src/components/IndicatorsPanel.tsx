@@ -15,7 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { indicatorPeriods, getMaLines, setMaLines } from "./ChartPane";
+import { indicatorPeriods, getMaLines, setMaLines, buildLookbackEntries, setAllLookbackOff, lookbackWindowsForInstance, PANE_OVERLAY_TYPES } from "./ChartPane";
 import type { ActiveIndicators, IndicatorOverlay, MaLine, MaKey } from "./ChartPane";
 import { FindBestMAPanel } from "./FindBestMAPanel";
 import type { BadgeOpts } from "@/components/IndicatorChips";
@@ -464,6 +464,15 @@ export function MaRow({
               </button>
               <button
                 type="button"
+                onClick={() => setLine(i, { lookbackOff: l.lookbackOff ? undefined : true })}
+                className={`h-6 px-1 text-[9px] rounded border border-input ${l.lookbackOff ? "opacity-40 line-through" : "text-muted-foreground"}`}
+                title={l.lookbackOff ? `Show this line's hover lookback window (${l.p} bars)` : `Hide this line's hover lookback window (${l.p} bars)`}
+                data-testid={`ma-lookback-${colorKey}-${i}`}
+              >
+                W
+              </button>
+              <button
+                type="button"
                 onClick={() => removeLine(i)}
                 className="p-0.5 text-muted-foreground/60 hover:text-foreground"
                 title={`Remove this ${label} line`}
@@ -678,6 +687,25 @@ export function InstanceRows({
               >
                 P
               </button>
+              {(() => {
+                // Hover lookback-window line(s) — disabled when this indicator
+                // has no window (OBV, PSAR, TD …). Pane-wide switch stays master.
+                const wins = lookbackWindowsForInstance(indKey, inst, frequency);
+                const spans = wins.map((w) => `${w.label} ${w.bars}`).join(", ");
+                return (
+                  <button
+                    type="button"
+                    disabled={wins.length === 0}
+                    onClick={() => setInst(i, { lookbackOff: inst.lookbackOff ? undefined : true })}
+                    className={`h-6 px-1 text-[9px] rounded border border-input ${wins.length === 0 ? "opacity-25 cursor-not-allowed" : inst.lookbackOff ? "opacity-40 line-through" : "text-muted-foreground"}`}
+                    title={wins.length === 0 ? "No lookback window" : inst.lookbackOff ? `Show this instance's hover lookback window (${spans})` : `Hide this instance's hover lookback window (${spans})`}
+                    data-testid={`inst-lookback-${indKey}-${i}`}
+                    data-lookback-bars={wins.map((w) => w.bars).join(",")}
+                  >
+                    W
+                  </button>
+                );
+              })()}
               <button
                 type="button"
                 onClick={() => onChange([...instances, { ...inst, iid: nextIid(instances), pane: undefined }])}
@@ -1475,18 +1503,60 @@ export default function IndicatorsPanel<Id extends number | string>({
 
       <div className="p-3 space-y-4">
         {/* Hover lookback-window lines */}
-        <label
-          className="flex items-center gap-2 cursor-pointer select-none"
-          title="While hovering, draw a dashed line N bars behind the crosshair for every period indicator (RSI 14 shows the 14-bar window feeding the value under the cursor)"
-        >
-          <Switch
-            checked={activeIndicators.showLookbackWindow !== false}
-            onCheckedChange={(on) => setActiveIndicators({ ...activeIndicators, showLookbackWindow: on ? undefined : false })}
-            className="scale-90"
-            data-testid="toggle-lookback-window"
-          />
-          <span className="text-[10px] text-muted-foreground">Lookback window lines on hover</span>
-        </label>
+        {(() => {
+          // Live "N of M" — per-indicator W buttons (MA rows, instance rows,
+          // Mean, pane overlays) turn single lines off; all/none flip them all.
+          const lb = buildLookbackEntries(activeIndicators, { chartFreq: frequency, colors: {} });
+          const ovlTotal = (activeIndicators.indicatorOverlays ?? []).filter((o) => PANE_OVERLAY_TYPES.has(o.type)).length;
+          const ovlOff = (activeIndicators.indicatorOverlays ?? []).filter((o) => PANE_OVERLAY_TYPES.has(o.type) && o.lookbackOff).length;
+          const total = lb.total + ovlTotal;
+          const shown = total - lb.off - ovlOff;
+          const masterOn = activeIndicators.showLookbackWindow !== false;
+          return (
+            <div className="flex items-center gap-2 flex-wrap" data-testid="lookback-window-row" data-lookback-shown={shown} data-lookback-total={total}>
+              <label
+                className="flex items-center gap-2 cursor-pointer select-none"
+                title="While hovering, draw a dashed line N bars behind the crosshair for every period indicator (RSI 14 shows the 14-bar window feeding the value under the cursor). The W button on each indicator row hides just that indicator's line."
+              >
+                <Switch
+                  checked={masterOn}
+                  onCheckedChange={(on) => setActiveIndicators({ ...activeIndicators, showLookbackWindow: on ? undefined : false })}
+                  className="scale-90"
+                  data-testid="toggle-lookback-window"
+                />
+                <span className="text-[10px] text-muted-foreground">
+                  Lookback window lines on hover
+                  {total > 0 && <span className="ml-1 text-muted-foreground/70" data-testid="lookback-count">· {shown} of {total}</span>}
+                </span>
+              </label>
+              {total > 0 && masterOn && (
+                <span className="flex items-center gap-1 text-[9px] text-muted-foreground/70">
+                  <button
+                    type="button"
+                    className={`underline-offset-2 ${shown === total ? "opacity-40" : "hover:underline hover:text-foreground"}`}
+                    disabled={shown === total}
+                    onClick={() => setActiveIndicators(setAllLookbackOff(activeIndicators, false))}
+                    title="Show every indicator's hover lookback line"
+                    data-testid="lookback-all"
+                  >
+                    all
+                  </button>
+                  /
+                  <button
+                    type="button"
+                    className={`underline-offset-2 ${shown === 0 ? "opacity-40" : "hover:underline hover:text-foreground"}`}
+                    disabled={shown === 0}
+                    onClick={() => setActiveIndicators(setAllLookbackOff(activeIndicators, true))}
+                    title="Hide every indicator's hover lookback line (the master switch stays on)"
+                    data-testid="lookback-none"
+                  >
+                    none
+                  </button>
+                </span>
+              )}
+            </div>
+          );
+        })()}
 
         {/* ───── Indicator Sets ───── */}
         <SectionHeader
@@ -2063,11 +2133,28 @@ export default function IndicatorsPanel<Id extends number | string>({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <Label className="text-xs font-medium">Mean ± Std Bands</Label>
-              <Switch
-                checked={meanCfg !== undefined}
-                onCheckedChange={(on) => updateMean(on)}
-                data-testid="toggle-mean"
-              />
+              <div className="flex items-center gap-1">
+                {meanCfg?.rolling && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = { ...activeIndicators };
+                      if (activeIndicators.meanLookbackOff) delete next.meanLookbackOff; else next.meanLookbackOff = true;
+                      setActiveIndicators(next);
+                    }}
+                    className={`h-6 px-1 text-[9px] rounded border border-input ${activeIndicators.meanLookbackOff ? "opacity-40 line-through" : "text-muted-foreground"}`}
+                    title={activeIndicators.meanLookbackOff ? `Show the rolling mean's hover lookback window (${meanCfg.period} bars)` : `Hide the rolling mean's hover lookback window (${meanCfg.period} bars)`}
+                    data-testid="mean-lookback"
+                  >
+                    W
+                  </button>
+                )}
+                <Switch
+                  checked={meanCfg !== undefined}
+                  onCheckedChange={(on) => updateMean(on)}
+                  data-testid="toggle-mean"
+                />
+              </div>
             </div>
 
             {/* Rolling vs Static toggle */}
@@ -2321,6 +2408,26 @@ export function IndicatorOverlays({
                   {o.type === "autocorr" ? `,lag ${o.lag ?? 1}` : ""})
                   {(o.type === "bollinger" || o.type === "meanband") && o.mult !== undefined ? ` ${o.mult}σ` : ""} on{" "}
                   {sourceLabel(o.source)}
+                  {PANE_OVERLAY_TYPES.has(o.type) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeIndicators({
+                          ...activeIndicators,
+                          indicatorOverlays: overlays.map((x) => {
+                            if (x.id !== o.id) return x;
+                            const { lookbackOff: _drop, ...rest } = x;
+                            return o.lookbackOff ? rest : { ...rest, lookbackOff: true };
+                          }),
+                        })
+                      }
+                      className={`px-0.5 rounded border border-input ${o.lookbackOff ? "opacity-40 line-through" : ""}`}
+                      title={o.lookbackOff ? "Show this overlay's hover lookback window on its source pane" : "Hide this overlay's hover lookback window on its source pane"}
+                      data-testid={`ovl-lookback-${o.id}`}
+                    >
+                      W
+                    </button>
+                  )}
                   <button
                     onClick={() => removeOverlay(o.id)}
                     title="Remove overlay"

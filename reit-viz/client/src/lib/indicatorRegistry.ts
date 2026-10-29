@@ -211,7 +211,16 @@ export type IndicatorDef = {
    *  are passed to renderOverlay/renderPane via ctx.hiddenParts. `colorKey` (if
    *  given) tints the chip so it reads like the line it controls. */
   components?: { key: string; label: string; colorKey?: string }[];
+  /** The data window(s), in this indicator's OWN bars, that one value is
+   *  computed over — drives the hover lookback-window lines on every chart
+   *  surface (see ChartPane buildLookbackEntries). Return a bar count, a list
+   *  (one line each, optionally labelled: Ichimoku conv/base/spanB), or null
+   *  for no window. When absent, a `period` or `window` param is used. */
+  lookback?: (p: Record<string, number>) => LookbackSpec | LookbackSpec[] | null;
 };
+
+/** One declared lookback window: bars, or bars + a label suffix ("sig"). */
+export type LookbackSpec = number | { bars: number; label?: string };
 
 /** Resolve effective params for an indicator: state overrides, else the
  *  frequency-specific default (when the pane's bar frequency is known), else
@@ -337,6 +346,11 @@ const WILLIAMS_R: IndicatorDef = {
 const SLOW_STOCH: IndicatorDef = {
   id: "slowstoch",
   label: "Slow Stochastic",
+  // %K spans kPeriod bars then `slowing` more to smooth; %D adds dPeriod − 1.
+  lookback: (p) => [
+    { bars: p.kPeriod + Math.max(0, (p.slowing ?? 1) - 1), label: "%K" },
+    { bars: p.kPeriod + Math.max(0, (p.slowing ?? 1) - 1) + Math.max(0, (p.dPeriod ?? 1) - 1), label: "%D" },
+  ],
   category: "Oscillators",
   renderTarget: "pane",
   params: [
@@ -597,6 +611,7 @@ const PSAR: IndicatorDef = {
 const KELTNER: IndicatorDef = {
   id: "keltner",
   label: "Keltner Channels",
+  lookback: (p) => (p.atrPeriod && p.atrPeriod !== p.period ? [p.period, { bars: p.atrPeriod, label: "ATR" }] : p.period),
   category: "Volatility",
   renderTarget: "overlay",
   params: [
@@ -735,6 +750,12 @@ function futureWeekdays(last: string, count: number): string[] {
 const ICHIMOKU: IndicatorDef = {
   id: "ichimoku",
   label: "Ichimoku Cloud",
+  // Displacement shifts forward — not a lookback.
+  lookback: (p) => [
+    { bars: p.conv, label: "conv" },
+    { bars: p.base, label: "base" },
+    { bars: p.spanB, label: "spanB" },
+  ],
   category: "Trend",
   renderTarget: "overlay",
   params: [
@@ -1554,6 +1575,7 @@ const VORTEX: IndicatorDef = {
 const TTM_SQUEEZE: IndicatorDef = {
   id: "ttmsqueeze",
   label: "TTM Squeeze",
+  lookback: (p) => p.length,
   category: "Trend",
   renderTarget: "pane",
   worksOnCloseOnly: true,
@@ -1940,6 +1962,8 @@ export function macdSrConfigFromParams(p: Record<string, number>): Partial<MacdS
 const MACD_SR: IndicatorDef = {
   id: "macdsr",
   label: "MACD S/R levels",
+  // MACD = MA(slow) span; the signal line smooths `signal` more MACD values.
+  lookback: (p) => [p.slow, { bars: p.slow + p.signal, label: "sig" }],
   category: "Trend",
   renderTarget: "overlay",
   worksOnCloseOnly: true,
@@ -2041,6 +2065,7 @@ const MACD_SR: IndicatorDef = {
 const MACD_SR_OSC: IndicatorDef = {
   id: "macdsrosc",
   label: "MACD S/R oscillator",
+  lookback: (p) => [p.slow, { bars: p.slow + p.signal, label: "sig" }],
   category: "Trend",
   renderTarget: "pane",
   worksOnCloseOnly: true,

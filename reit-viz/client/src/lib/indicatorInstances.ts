@@ -47,6 +47,10 @@ export interface IndicatorInstance {
   /** Hide THIS instance's dashed current-value price line (same override-off
    *  semantics as labelsOff, vs the toolbar "Px line" toggle). */
   priceLineOff?: boolean;
+  /** Hide THIS instance's hover lookback-window line(s) (same override-off
+   *  semantics; the pane's "Lookback window lines on hover" switch stays the
+   *  master). See buildLookbackEntries in ChartPane. */
+  lookbackOff?: boolean;
 }
 
 export type InstanceParamSpec = { key: string; label: string; default: number; min?: number; step?: number };
@@ -141,6 +145,7 @@ function sanitize(list: IndicatorInstance[]): IndicatorInstance[] {
       ...(Array.isArray(i.hiddenParts) && i.hiddenParts.length ? { hiddenParts: i.hiddenParts.filter((p) => typeof p === "string") } : {}),
       ...(i.labelsOff ? { labelsOff: true } : {}),
       ...(i.priceLineOff ? { priceLineOff: true } : {}),
+      ...(i.lookbackOff ? { lookbackOff: true } : {}),
     });
   }
   return out;

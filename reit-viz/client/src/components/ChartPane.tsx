@@ -53,6 +53,7 @@ import { INDICATOR_COLORS } from "@/lib/chartColors";
 import {
   type IndicatorInstance,
   getInstances,
+  setInstances,
   paneGroups,
   subChartKeyFor,
   parseSubChartKey,
@@ -310,6 +311,8 @@ export interface IndicatorOverlay {
   signal?: number;
   /** Autocorrelation lag (period = trailing window). */
   lag?: number;
+  /** Hide this overlay's hover lookback-window line on its source sub-chart. */
+  lookbackOff?: boolean;
 }
 
 /** Overlay types that render as their OWN sub-chart pane (indicator-on-
@@ -343,16 +346,21 @@ export type MaFreqOpt = "chart" | "weekly" | "monthly";
  *  LIST of these per MA type is what lets the SAME period exist at more than one
  *  frequency at once (e.g. SMA 200 daily AND SMA 200 weekly on one chart).
  *  labelsOff/priceLineOff hide just this line's axis badge / current-value
- *  line (override-off vs the toolbar toggles — see chromeOverrides). */
-export type MaLine = { p: number; f?: MaFreqOpt; labelsOff?: boolean; priceLineOff?: boolean };
+ *  line (override-off vs the toolbar toggles — see chromeOverrides);
+ *  lookbackOff hides its hover lookback-window line (see buildLookbackEntries). */
+export type MaLine = { p: number; f?: MaFreqOpt; labelsOff?: boolean; priceLineOff?: boolean; lookbackOff?: boolean };
 /** The 12 moving-average overlay types (keys into ActiveIndicators). */
 export const MA_KEYS = ["sma", "ema", "hma", "wma", "dema", "tema", "kama", "frama", "t3", "alma", "lsma", "slsma"] as const;
 export type MaKey = typeof MA_KEYS[number];
 
 export interface ActiveIndicators {
   /** Hover lookback-window lines (dashed vline N bars behind the crosshair
-   *  per period indicator). Default ON; set false to hide. */
+   *  per period indicator). Default ON; set false to hide. Per-indicator
+   *  override-off flags: MaLine/IndicatorInstance/IndicatorOverlay.lookbackOff
+   *  and meanLookbackOff (see buildLookbackEntries). */
   showLookbackWindow?: boolean;
+  /** Hide the rolling Mean band's hover lookback-window line. */
+  meanLookbackOff?: boolean;
   /** RSI compute frequency — weekly/monthly resample the closes first
    *  (weekly RSI on a daily chart). Default the chart's own bars. */
   rsiFreq?: "chart" | "weekly" | "monthly";
@@ -456,6 +464,7 @@ export function getMaLines(ind: ActiveIndicators, key: MaKey): MaLine[] {
         f: l.f === "weekly" || l.f === "monthly" ? l.f : "chart",
         ...(l.labelsOff ? { labelsOff: true } : {}),
         ...(l.priceLineOff ? { priceLineOff: true } : {}),
+        ...(l.lookbackOff ? { lookbackOff: true } : {}),
       }));
   }
   const f: MaFreqOpt = ind.maFreq?.[key] ?? "chart";
@@ -474,6 +483,7 @@ export function setMaLines(ind: ActiveIndicators, key: MaKey, lines: MaLine[]): 
       ...(l.f && l.f !== "chart" ? { f: l.f } : {}),
       ...(l.labelsOff ? { labelsOff: true } : {}),
       ...(l.priceLineOff ? { priceLineOff: true } : {}),
+      ...(l.lookbackOff ? { lookbackOff: true } : {}),
     }));
   const next: ActiveIndicators = { ...ind };
   const periods = clean.map((l) => l.p);
@@ -485,6 +495,166 @@ export function setMaLines(ind: ActiveIndicators, key: MaKey, lines: MaLine[]): 
     const mf = { ...ind.maFreq };
     delete mf[key];
     next.maFreq = Object.keys(mf).length ? mf : undefined;
+  }
+  return next;
+}
+
+// ── Hover lookback-window entries ────────────────────────────────────────────
+// Shared by ChartPane, Pairs and the IndicatorsPanel ("N of M" count + all/none)
+// so every surface agrees on WHICH indicators draw a window line and how long.
+
+/** Label + colour for the built-in instance indicators that have a window. */
+const BUILTIN_LOOKBACK: Record<string, { label: string; colorKey: string; fallback: string }> = {
+  rsi: { label: "RSI", colorKey: "rsi", fallback: "#a855f7" },
+  bollinger: { label: "BB", colorKey: "bollinger_basis", fallback: "#f59e0b" },
+  atr: { label: "ATR", colorKey: "atr", fallback: "#f59e0b" },
+  roc: { label: "ROC", colorKey: "roc", fallback: "#38bdf8" },
+  stochastic: { label: "Stoch", colorKey: "stoch_k", fallback: "#22c55e" },
+  macd: { label: "MACD", colorKey: "macd_line", fallback: "#3b82f6" },
+};
+
+/** One window an indicator instance computes over, in its OWN bars. */
+export interface LookbackWindow { bars: number; label: string }
+
+/** Every instance indicator key that can carry a lookback window. */
+function lookbackInstanceKeys(): string[] {
+  return [...Object.keys(BUILTIN_LOOKBACK), ...ALL_REGISTRY_INDICATORS.map((d) => d.id)];
+}
+
+/** The window(s) one instance of `indKey` computes over — [] when it has none
+ *  (OBV, PSAR, TD …). Built-ins: RSI/BB/ATR/ROC period, Stoch %K, MACD slow +
+ *  slow+signal. Registry defs declare theirs (IndicatorDef.lookback), else a
+ *  `period`/`window` param (every value of a multi-instance param). */
+export function lookbackWindowsForInstance(indKey: string, inst: IndicatorInstance, chartFreq: string | undefined): LookbackWindow[] {
+  const out: LookbackWindow[] = [];
+  const push = (bars: unknown, label: string) => {
+    if (typeof bars === "number" && Number.isFinite(bars) && bars > 1) out.push({ bars, label });
+  };
+  const bi = BUILTIN_LOOKBACK[indKey];
+  if (bi) {
+    if (indKey === "macd") {
+      const num = (v: number | number[] | undefined, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+      const slow = num(inst.params.slow, 26);
+      push(slow, bi.label);
+      push(slow + num(inst.params.signal, 9), `${bi.label} sig`);
+    } else {
+      const key = indKey === "stochastic" ? "kPeriod" : "period";
+      for (const p of indicatorPeriods(inst.params[key] as number | number[] | undefined)) push(p, bi.label);
+    }
+    return out;
+  }
+  const def = getIndicatorDef(indKey);
+  if (!def) return out;
+  const st: RegistryIndicatorState = { enabled: true, params: inst.params };
+  const freq = chartFreq ?? "daily";
+  const p = resolveParams(def, st, freq);
+  const base = def.label.split(" ")[0];
+  if (def.lookback) {
+    const spec = def.lookback(p);
+    for (const s of spec === null ? [] : Array.isArray(spec) ? spec : [spec]) {
+      if (typeof s === "number") push(s, base);
+      else push(s.bars, s.label ? `${base} ${s.label}` : base);
+    }
+    return out;
+  }
+  const k = ["period", "window"].find((k2) => typeof p[k2] === "number" && p[k2] > 1);
+  if (!k) return out;
+  const values = def.multiInstanceParam === k ? resolveParamList(def, st, freq, k) : [p[k]];
+  for (const v of values) push(v, base);
+  return out;
+}
+
+export interface LookbackBuildOpts {
+  /** Chart axis frequency (resolves registry frequency defaults). */
+  chartFreq: string | undefined;
+  /** Frequency the indicator periods count bars at — ChartPane passes the
+   *  primary series' display frequency; defaults to chartFreq. */
+  baseFreq?: string;
+  /** Chart-axis bars per primary-series bar (per-series display freq); default 1. */
+  paneBarMult?: number;
+  /** Indicator colours (IC); a bare {} is fine for counting only. */
+  colors: Record<string, string>;
+}
+export interface LookbackBuild {
+  /** Entries to draw (flagged-off ones excluded). */
+  entries: LookbackEntry[];
+  /** Window lines the active indicators could draw. */
+  total: number;
+  /** …of which the user turned off (lookbackOff flags). */
+  off: number;
+}
+
+/** Build the hover lookback-window entries for one pane's indicators. Ignores
+ *  the pane-wide master switch (callers gate on showLookbackWindow) so the
+ *  panel can still show the count while the master is off. Autocorr on an RSI
+ *  source is skipped here — it windows over RSI values and draws on the RSI
+ *  sub-chart instead (ChartPane subLookback). */
+export function buildLookbackEntries(ind: ActiveIndicators, opts: LookbackBuildOpts): LookbackBuild {
+  const entries: LookbackEntry[] = [];
+  let total = 0;
+  let off = 0;
+  const colors = opts.colors;
+  const baseFreq = opts.baseFreq ?? opts.chartFreq;
+  const paneBarMult = opts.paneBarMult ?? 1;
+  const add = (bars: number, mult: number, color: string, label: string, isOff: boolean | undefined) => {
+    if (!(Number.isFinite(bars) && bars > 1)) return;
+    total++;
+    if (isOff) { off++; return; }
+    entries.push({ bars: Math.round(bars * mult * paneBarMult), color, label });
+  };
+  // Weekly/monthly compute-freq instances count RESAMPLED bars — the suffix
+  // keeps "RSI W −70" readable next to "RSI −14".
+  const sfx = (f: string | undefined, mult: number) => (mult > 1 ? (f === "weekly" ? " W" : f === "monthly" ? " M" : "") : "");
+  for (const k of MA_KEYS) {
+    for (const l of getMaLines(ind, k)) {
+      const f = l.f === "chart" ? undefined : l.f;
+      const mult = chartBarsPerIndicatorBar(baseFreq, f);
+      add(l.p, mult, colors[k] ?? "#94a3b8", k.toUpperCase() + sfx(f, mult), l.lookbackOff);
+    }
+  }
+  for (const key of lookbackInstanceKeys()) {
+    const def = BUILTIN_LOOKBACK[key] ? undefined : getIndicatorDef(key);
+    for (const inst of getInstances(ind, key)) {
+      if (key === "autocorr" && def) {
+        const p = resolveParams(def, { enabled: true, params: inst.params }, opts.chartFreq ?? "daily");
+        if ((p.source ?? 0) !== 0) continue;
+      }
+      const mult = chartBarsPerIndicatorBar(baseFreq, inst.freq);
+      const bi = BUILTIN_LOOKBACK[key];
+      const color = bi ? (colors[bi.colorKey] ?? bi.fallback) : (colors[def?.colorKeys[0] ?? ""] ?? "#94a3b8");
+      for (const w of lookbackWindowsForInstance(key, inst, opts.chartFreq)) {
+        add(w.bars, mult, color, w.label + sfx(inst.freq, mult), inst.lookbackOff);
+      }
+    }
+  }
+  if (ind.mean?.rolling) add(ind.mean.period, 1, colors.mean ?? "#94a3b8", "Mean", ind.meanLookbackOff);
+  return { entries, total, off };
+}
+
+/** Set (off=true) or clear (off=false) the lookbackOff flag on every current
+ *  MA line, indicator instance, rolling Mean and pane overlay — the panel's
+ *  "all" / "none" links. Returns a new ActiveIndicators. */
+export function setAllLookbackOff(ind: ActiveIndicators, off: boolean): ActiveIndicators {
+  let next = ind;
+  const flag = off ? { lookbackOff: true as const } : {};
+  const strip = <T extends { lookbackOff?: boolean }>(o: T): T => {
+    const { lookbackOff: _drop, ...rest } = o;
+    return { ...(rest as T), ...flag };
+  };
+  for (const k of MA_KEYS) {
+    const lines = getMaLines(next, k);
+    if (lines.length) next = setMaLines(next, k, lines.map(strip));
+  }
+  for (const key of lookbackInstanceKeys()) {
+    const list = getInstances(next, key);
+    if (list.length) next = setInstances(next, key, list.map(strip));
+  }
+  if (next.mean?.rolling) {
+    next = { ...next };
+    if (off) next.meanLookbackOff = true; else delete next.meanLookbackOff;
+  }
+  if (next.indicatorOverlays?.some((o) => PANE_OVERLAY_TYPES.has(o.type))) {
+    next = { ...next, indicatorOverlays: next.indicatorOverlays!.map((o) => (PANE_OVERLAY_TYPES.has(o.type) ? strip(o) : o)) };
   }
   return next;
 }
@@ -4443,56 +4613,19 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       lookbackPrimRef.current = null;
       lookbackAnchorRef.current = null;
       if (activeIndicators.showLookbackWindow !== false) {
-        const lbEntries: LookbackEntry[] = [];
         // Per-series/pane display frequency: indicator periods count the
         // primary series' bars, and one such bar spans paneBarMult chart-axis
         // bars — scale every span. Indicator compute-freq multipliers are
-        // then relative to that bar frequency, not the chart's.
+        // then relative to that bar frequency, not the chart's. Entries are
+        // built by the shared buildLookbackEntries (MA lines, built-in +
+        // registry instances, rolling Mean; per-indicator lookbackOff honoured).
         const paneBarMult = primaryFreqEff ? chartBarsPerIndicatorBar((chartConfig as { frequency?: string }).frequency, primaryFreqEff) : 1;
-        const lbBaseFreq = primaryFreqEff ?? (chartConfig as { frequency?: string }).frequency;
-        const pushLb = (bars: unknown, color: string, label: string) => {
-          if (typeof bars === "number" && Number.isFinite(bars) && bars > 1) {
-            lbEntries.push({ bars: Math.round(bars * paneBarMult), color, label });
-          }
-        };
-        for (const k of MA_KEYS) {
-          // A weekly/monthly MA line means the period counts RESAMPLED bars —
-          // scale each instance to chart bars so the line marks the real span.
-          for (const { p, f } of getMaLines(activeIndicators, k)) {
-            const maMult = chartBarsPerIndicatorBar(lbBaseFreq, f === "chart" ? undefined : f);
-            pushLb(p * maMult, (IC as any)[k] ?? "#94a3b8", k.toUpperCase());
-          }
-        }
-        // Instance-aware built-ins: each instance's period counts bars at ITS
-        // OWN compute frequency — scale per instance, not per indicator.
-        const lbInstances = (key: string, color: string, label: string, paramKey = "period") => {
-          for (const inst of getInstances(activeIndicators, key)) {
-            const mult = chartBarsPerIndicatorBar(lbBaseFreq, inst.freq);
-            for (const p of indicatorPeriods(inst.params[paramKey] as number | number[] | undefined)) {
-              pushLb(p * mult, color, label);
-            }
-          }
-        };
-        lbInstances("rsi", (IC as any).rsi ?? "#a855f7", "RSI");
-        lbInstances("bollinger", (IC as any).bollinger_basis ?? "#f59e0b", "BB");
-        lbInstances("atr", (IC as any).atr ?? "#f59e0b", "ATR");
-        lbInstances("roc", (IC as any).roc ?? "#38bdf8", "ROC");
-        lbInstances("stochastic", (IC as any).stoch_k ?? "#22c55e", "Stoch", "kPeriod");
-        if (activeIndicators.mean?.rolling) pushLb(activeIndicators.mean.period, (IC as any).mean ?? "#94a3b8", "Mean");
-        for (const def of ALL_REGISTRY_INDICATORS) {
-          for (const inst of getInstances(activeIndicators, def.id)) {
-            const regSt: RegistryIndicatorState = { enabled: true, params: inst.params };
-            const p = resolveParams(def, regSt, (chartConfig as { frequency?: string }).frequency ?? "daily");
-            // Autocorr on an RSI source windows over RSI values, not price — its
-            // line is drawn on the RSI/autocorr sub-chart instead (subLookback).
-            if (def.id === "autocorr" && (p.source ?? 0) !== 0) continue;
-            const barsKey = ["period", "window"].find((k2) => typeof p[k2] === "number" && p[k2] > 1);
-            // A weekly/monthly compute-freq override means period/window count
-            // RESAMPLED bars — scale to chart bars so the line marks the real span.
-            const mult = chartBarsPerIndicatorBar(lbBaseFreq, inst.freq);
-            if (barsKey) pushLb(p[barsKey] * mult, (IC as any)[def.colorKeys[0]] ?? "#94a3b8", def.label.split(" ")[0]);
-          }
-        }
+        const { entries: lbEntries } = buildLookbackEntries(activeIndicators, {
+          chartFreq: (chartConfig as { frequency?: string }).frequency,
+          baseFreq: primaryFreqEff ?? (chartConfig as { frequency?: string }).frequency,
+          paneBarMult,
+          colors: IC as unknown as Record<string, string>,
+        });
         const lbAnchor = seriesMapRef.current.values().next().value;
         if (lbEntries.length > 0 && lbAnchor) {
           const prim = new LookbackWindowPrimitive();
@@ -5746,31 +5879,32 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   const subLookback = useMemo(() => {
     const out: Record<string, LookbackEntry[]> = {};
     if (activeIndicators.showLookbackWindow === false) return out;
-    const acSt = activeIndicators.registry?.["autocorr"];
-    if (acSt?.enabled) {
-      const def = getIndicatorDef("autocorr");
-      if (def) {
-        const p = resolveParams(def, acSt, (chartConfig as { frequency?: string }).frequency ?? "daily");
-        if ((p.source ?? 0) !== 0 && typeof p.window === "number" && p.window > 1) {
-          // Route to the first RSI pane (any group), else autocorr's own pane.
-          const target =
-            subPaneDescs.find((d) => d.baseId === "rsi")?.subKey ??
-            subPaneDescs.find((d) => d.baseId === "autocorr")?.subKey ??
-            "autocorr";
-          const mult = chartBarsPerIndicatorBar((chartConfig as { frequency?: string }).frequency, acSt.freq);
-          out[target] = [{
-            bars: Math.round(p.window * mult),
-            color: (IC as Record<string, string>).autocorr_line ?? "#e879f9",
-            label: "AC",
-          }];
-        }
+    const acDef = getIndicatorDef("autocorr");
+    if (acDef) {
+      // Per instance (RSI-sourced autocorr only); the W button's lookbackOff
+      // hides just that instance's line.
+      for (const inst of getInstances(activeIndicators, "autocorr")) {
+        if (inst.lookbackOff) continue;
+        const p = resolveParams(acDef, { enabled: true, params: inst.params }, (chartConfig as { frequency?: string }).frequency ?? "daily");
+        if ((p.source ?? 0) === 0 || !(typeof p.window === "number" && p.window > 1)) continue;
+        // Route to the first RSI pane (any group), else autocorr's own pane.
+        const target =
+          subPaneDescs.find((d) => d.baseId === "rsi")?.subKey ??
+          subPaneDescs.find((d) => d.baseId === "autocorr")?.subKey ??
+          "autocorr";
+        const mult = chartBarsPerIndicatorBar((chartConfig as { frequency?: string }).frequency, inst.freq);
+        (out[target] ??= []).push({
+          bars: Math.round(p.window * mult),
+          color: (IC as Record<string, string>).autocorr_line ?? "#e879f9",
+          label: "AC",
+        });
       }
     }
     // Derived overlay panes window over their SOURCE indicator's values, so
     // their lookback lines belong on the source sub-chart (e.g. autocorr-on-
     // RSI's trailing window renders on the RSI pane).
     for (const o of activeIndicators.indicatorOverlays ?? []) {
-      if (!PANE_OVERLAY_TYPES.has(o.type)) continue;
+      if (!PANE_OVERLAY_TYPES.has(o.type) || o.lookbackOff) continue;
       const bars = o.type === "macd" ? (o.slow ?? 26) : o.period;
       if (!(bars > 1)) continue;
       // RSI sources may be resampled (weekly/monthly RSI on a daily chart) —

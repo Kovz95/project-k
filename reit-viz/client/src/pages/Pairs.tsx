@@ -99,7 +99,7 @@ import { downsampleSeries } from "@/lib/chartFrequency";
 import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
 import { getPatternSettings } from "@/lib/patternSettings";
 import type { DataTransform } from "@/lib/transforms";
-import { applySubChartTransform, SubTransformToggle, withSubTransform, type SubTransformSetting, indicatorPeriods, getMaLines, setSeriesAxisLabels, attachHoverChrome, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, MA_KEYS, chartBarsPerIndicatorBar } from "@/components/ChartPane";
+import { applySubChartTransform, SubTransformToggle, withSubTransform, type SubTransformSetting, indicatorPeriods, getMaLines, setSeriesAxisLabels, attachHoverChrome, PANE_OVERLAY_TYPES, subChartSourceLabel, overlayPaneLabel, MA_KEYS, chartBarsPerIndicatorBar, buildLookbackEntries } from "@/components/ChartPane";
 import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindowPrimitive";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import { detectTrendlines, detectTrendlinesAsOf, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
@@ -2988,45 +2988,14 @@ export function MiniChart({
     // the chart on rebuild, so no detach bookkeeping is needed.
     let lbPrim: LookbackWindowPrimitive | null = null;
     if (activeIndicators.showLookbackWindow !== false) {
-      const lbEntries: LookbackEntry[] = [];
       // This chart's bar frequency ("chart" = native daily); weekly/monthly
       // indicator instances count RESAMPLED bars, so scale to chart bars.
+      // Same shared builder as ChartPane — per-indicator lookbackOff honoured.
       const lbBaseFreq = chartFreq === "chart" ? "daily" : chartFreq;
-      const pushLb = (bars: unknown, lbColor: string, label: string) => {
-        if (typeof bars === "number" && Number.isFinite(bars) && bars > 1) {
-          lbEntries.push({ bars: Math.round(bars), color: lbColor, label });
-        }
-      };
-      for (const k of MA_KEYS) {
-        for (const { p, f } of getMaLines(activeIndicators, k)) {
-          const maMult = chartBarsPerIndicatorBar(lbBaseFreq, f === "chart" ? undefined : f);
-          pushLb(p * maMult, (IC as any)[k] ?? "#94a3b8", k.toUpperCase());
-        }
-      }
-      const lbInstances = (key: string, lbColor: string, label: string, paramKey = "period") => {
-        for (const inst of getInstances(activeIndicators, key)) {
-          const mult = chartBarsPerIndicatorBar(lbBaseFreq, inst.freq);
-          for (const p of indicatorPeriods(inst.params[paramKey] as number | number[] | undefined)) {
-            pushLb(p * mult, lbColor, label);
-          }
-        }
-      };
-      lbInstances("rsi", (IC as any).rsi ?? "#a855f7", "RSI");
-      lbInstances("bollinger", (IC as any).bollinger_basis ?? "#f59e0b", "BB");
-      lbInstances("atr", (IC as any).atr ?? "#f59e0b", "ATR");
-      lbInstances("roc", (IC as any).roc ?? "#38bdf8", "ROC");
-      lbInstances("stochastic", (IC as any).stoch_k ?? "#22c55e", "Stoch", "kPeriod");
-      if (activeIndicators.mean?.rolling) pushLb(activeIndicators.mean.period, (IC as any).mean ?? "#94a3b8", "Mean");
-      for (const def of ALL_REGISTRY_INDICATORS) {
-        for (const inst of getInstances(activeIndicators, def.id)) {
-          const regSt: RegistryIndicatorState = { enabled: true, params: inst.params };
-          const p = resolveParams(def, regSt, lbBaseFreq);
-          if (def.id === "autocorr" && ((p as Record<string, number>).source ?? 0) !== 0) continue;
-          const barsKey = ["period", "window"].find((k2) => typeof p[k2] === "number" && p[k2] > 1);
-          const mult = chartBarsPerIndicatorBar(lbBaseFreq, inst.freq);
-          if (barsKey) pushLb(p[barsKey] * mult, (IC as any)[def.colorKeys[0]] ?? "#94a3b8", def.label.split(" ")[0]);
-        }
-      }
+      const { entries: lbEntries } = buildLookbackEntries(activeIndicators, {
+        chartFreq: lbBaseFreq,
+        colors: IC as unknown as Record<string, string>,
+      });
       if (lbEntries.length > 0) {
         lbPrim = new LookbackWindowPrimitive();
         (mainSeries as unknown as { attachPrimitive: (p: unknown) => void }).attachPrimitive(lbPrim);

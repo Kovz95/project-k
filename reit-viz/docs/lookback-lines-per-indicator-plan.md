@@ -1,6 +1,6 @@
 # Lookback-window hover lines — per-indicator toggles (Charts tab) — plan
 
-_Drafted 2026-10-29 (HEAD da90471). Status: **PLAN — awaiting go**._
+_Drafted 2026-10-29 (HEAD da90471). Status: **EXECUTED 2026-10-29 — P0 + P1 + P2 built** (P3 mirror-on-own-pane not built). See §5._
 
 ## 0. Ask (user's words)
 
@@ -103,4 +103,31 @@ Size: P0 ≈ 120 lines, P1 ≈ 90, P2 ≈ 20. One deploy; prod-verify after per
 
 ## 5. Build log
 
-_(empty)_
+### 5.1 What was built (2026-10-29)
+
+| Piece | Where |
+|---|---|
+| State flags | `IndicatorInstance.lookbackOff` (lib/indicatorInstances.ts, kept by `sanitize`), `MaLine.lookbackOff` (getMaLines/setMaLines carry it), `ActiveIndicators.meanLookbackOff`, `IndicatorOverlay.lookbackOff` (ChartPane.tsx). All override-OFF, absent = shown, autosave with the indicators map; old saves unchanged. |
+| Shared builder | ChartPane.tsx exports `lookbackWindowsForInstance(indKey, inst, chartFreq)` → `{bars,label}[]`, `buildLookbackEntries(ind, {chartFreq, baseFreq?, paneBarMult?, colors})` → `{entries, total, off}`, `setAllLookbackOff(ind, off)`. ChartPane's main loop, `subLookback` (autocorr now per instance, overlays skip `lookbackOff`) and Pairs' block all call it — the three inline copies are gone. |
+| Coverage | `IndicatorDef.lookback?: (p) => LookbackSpec \| LookbackSpec[] \| null` (`LookbackSpec = number \| {bars,label?}`). Declared on `macdsr`/`macdsrosc` ([slow, slow+signal "sig"]), `ichimoku` (conv/base/spanB), `ttmsqueeze` (length), `slowstoch` (%K = kPeriod+slowing−1, %D adds dPeriod−1), `keltner` ([period, atrPeriod "ATR"] when they differ). Built-in MACD contributes [slow, slow+signal] (`MACD`, `MACD sig`). Multi-instance registry params now give one line per value. Weekly/monthly compute-freq instances get a ` W`/` M` label suffix. |
+| Panel | **W** button beside L / P in `MaRow` (`ma-lookback-<type>-<i>`) and `InstanceRows` (`inst-lookback-<key>-<i>`, `data-lookback-bars="26,35"`, disabled + "No lookback window" for OBV/PSAR/TD…); `mean-lookback` on the rolling Mean header; `ovl-lookback-<id>` on pane-overlay chips (RSI/ROC/MACD/autocorr/zscore/pctrank on an indicator). Master row (`lookback-window-row`, `data-lookback-shown/-total`) shows "· N of M" (`lookback-count`) and **all** / **none** links (`lookback-all` / `lookback-none`, hidden while the master is off). |
+
+Not built: P3 mirror-on-own-pane (routing only; the `SubIndicatorChart lookbackEntries` prop is there when wanted).
+
+### 5.2 Verification
+
+`verify-lookback-lines.mjs [BASE]` (prod-safe: every non-GET /api aborted). Pixel probe: hover the
+price pane at logical L (via `window.__chartsPanes` / `window.__pairsCharts`), read the pane canvas
+column at `logicalToCoordinate(L − bars)` for the indicator colour (dashed 1px line ⇒ ~h/2 hits;
+off ⇒ 0).
+
+Local (editable client on 5210 over the prod API, Docker 5001 down): **26 / 26**.
+RSI on → W button, bars 14, count 1 of 1, 178 colour hits at L−14; W off → line-through, 0 of 1,
+0 hits; SMA 50 line at L−50 (92 hits) while RSI stays off; none → 0 of 2 and SMA gone; all → 2 of 2
+and RSI back (171); master off hides all/none + lines; MACD built-in → bars 26,35 with both lines on
+the price pane (55 / 50 hits); Ichimoku 9,26,52; MACD S/R 26,35; OBV W disabled; Pairs: same row,
+RSI line 317 hits → W off 0 hits. Reload persistence is SKIPPED by the harness (nothing persists
+under `?kiosk=1` with writes blocked) — the flag rides the same instance object / `sanitize` path as
+the shipped `labelsOff`, so it serializes identically.
+
+Prod: _(see below after deploy)_
