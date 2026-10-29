@@ -8,8 +8,8 @@ import { loadServerPref } from "@/lib/serverPrefs";
 import { catalogJudges, CATALOG_JUDGE_PREFIX } from "@/lib/pairRankCatalog";
 import {
   buildPanel, pairCount, scorePairChunk, applyOverrides, aggregate, aggregateGrouped, orderByScore, judgeHash, scopeHash,
-  partitionLegs, stitchGroupChunks, pairingKey, WITHIN_CONF_MIN, basisKey,
-  type JudgeSpec, type Frequency, type Aggregation, type Override, type Pairing, type PairGroup, type BasisMode,
+  partitionLegs, stitchGroupChunks, pairingKey, WITHIN_CONF_MIN, basisKey, distinctJudgeSeries, judgeSeriesKey, extraPanelsFor,
+  type JudgeSpec, type Frequency, type Aggregation, type Override, type Pairing, type PairGroup, type BasisMode, type JudgeSeries,
 } from "@/lib/pairRank";
 
 /** Same key the page syncs overrides under (scope hash : judge hash → overrides). */
@@ -36,6 +36,15 @@ export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, spec
   for (const leg of legs) {
     try { closes.set(leg, (await getMetricSeries(leg, cfg.basis)).filter((p) => Number.isFinite(p.value) && (spread || p.value > 0))); } catch { /* skip leg */ }
   }
+  // Judges with their own series (plan C0): one closes map per distinct (metric, mode).
+  const extraCloses = new Map<string, { series: JudgeSeries; closes: Map<string, TimeValue[]> }>();
+  for (const sr of distinctJudgeSeries(specs)) {
+    const m = new Map<string, TimeValue[]>();
+    for (const leg of legs) {
+      try { m.set(leg, (await getMetricSeries(leg, sr.metric)).filter((p) => Number.isFinite(p.value) && (sr.mode === "spread" || p.value > 0))); } catch { /* skip leg */ }
+    }
+    extraCloses.set(judgeSeriesKey(sr), { series: sr, closes: m });
+  }
   const withHistory = legs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
   const dropped = legs.filter((l) => !withHistory.includes(l));
   // Same group discipline as the page's run: one tournament per group
@@ -60,7 +69,9 @@ export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, spec
   const panels = groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closes, !spread));
   const parts = groups.map((g, gi) => {
     const panel = panels[gi]; const ng = g.idx.length;
-    return { idx: g.idx, chunks: [scorePairChunk({ dates: panel.dates, series: panel.series, specs, start: 0, end: pairCount(ng), n: ng, minBars: cfg.minBars, freq: cfg.freq }, extra)] };
+    const gl = g.idx.map((i) => usable[i]);
+    const extraPanels = extraCloses.size ? extraPanelsFor(gl, panel.dates, extraCloses) : undefined;
+    return { idx: g.idx, chunks: [scorePairChunk({ dates: panel.dates, series: panel.series, panels: extraPanels, specs, start: 0, end: pairCount(ng), n: ng, minBars: cfg.minBars, freq: cfg.freq }, extra)] };
   });
   const m = stitchGroupChunks(n, specs.length, parts).m;
   const all = (await loadServerPref<Record<string, Override[]>>(PAIR_RANK_OVERRIDES_KEY)) ?? {};

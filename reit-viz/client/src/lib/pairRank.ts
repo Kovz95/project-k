@@ -41,12 +41,19 @@ export interface JudgeDef {
 }
 
 /** One member of a composite judge. */
+/** A judge's own pair series (docs/pair-rank-custom-composite-plan.md C0): the
+ *  pair built from THIS metric (ratio or spread) instead of the run's basis. */
+export interface JudgeSeries { metric: string; mode: "ratio" | "spread" }
+export const judgeSeriesKey = (s: JudgeSeries): string => (s.mode === "spread" ? `${s.metric} [spread]` : s.metric);
+
 export interface JudgeSpec {
   id: string;
   params?: Record<string, number>;
   weight: number;
   /** +1 = use the judge's natural reading, −1 = flip (e.g. fade RSI instead of ride it). */
   sign: 1 | -1;
+  /** Absent = score the run's basis series. */
+  series?: JudgeSeries;
 }
 
 export type Frequency = "daily" | "weekly";
@@ -72,6 +79,9 @@ export interface ChunkPayload {
   endIdx?: number;
   /** Skip the per-judge parts / explanation strings (validation runs). */
   lite?: boolean;
+  /** Extra panels for judges with their own `series`, keyed by judgeSeriesKey,
+   *  each ALIGNED to `dates` (same length; NaN where the metric has no point). */
+  panels?: Record<string, Float64Array[]>;
 }
 
 export interface ChunkResult {
@@ -409,22 +419,29 @@ export function scoreSeries(
   x: Float64Array,
   specs: JudgeSpec[],
   extra?: Record<string, JudgeDef>,
+  /** Per-spec series for judges with their own `series` (null = that series is
+   *  missing / too short for this pair → the judge abstains with conf 0);
+   *  undefined entries fall back to `x`. */
+  xBySpec?: Array<Float64Array | null | undefined>,
 ): { s: number; conf: number; parts: number[]; why: string } {
   let num = 0, wsum = 0, csum = 0, wall = 0;
   const parts: number[] = []; const whys: string[] = [];
-  for (const spec of specs) {
+  specs.forEach((spec, k) => {
     const def = getJudge(spec.id, extra);
     const w = spec.weight > 0 ? spec.weight : 0;
     wall += w;
-    if (!def || w === 0) { parts.push(0); continue; }
-    const r = def.score(x, { ...def.defaults, ...(spec.params ?? {}) });
+    if (!def || w === 0) { parts.push(0); return; }
+    const own = xBySpec?.[k];
+    const tag = spec.series ? ` @ ${judgeSeriesKey(spec.series)}` : "";
+    if (own === null) { parts.push(0); whys.push(`${def.label}${tag} [conf 0%]: no / too-short series for this pair`); return; }
+    const r = def.score(own ?? x, { ...def.defaults, ...(spec.params ?? {}) });
     const sv = spec.sign * (Number.isFinite(r.s) ? clamp(r.s, -1, 1) : 0);
     parts.push(sv);
     const cv = Number.isFinite(r.conf) ? clamp(r.conf, 0, 1) : 0;
     csum += w * cv;
     num += w * cv * sv; wsum += w * cv;
-    whys.push(`${def.label}${spec.sign < 0 ? " (flipped)" : ""}${cv < 1 ? ` [conf ${Math.round(cv * 100)}%]` : ""}: ${r.why}`);
-  }
+    whys.push(`${def.label}${tag}${spec.sign < 0 ? " (flipped)" : ""}${cv < 1 ? ` [conf ${Math.round(cv * 100)}%]` : ""}: ${r.why}`);
+  });
   return { s: wsum > 0 ? num / wsum : 0, conf: wall > 0 ? csum / wall : 0, parts, why: whys.join("\n") };
 }
 
@@ -447,6 +464,24 @@ export function buildPanel(legs: string[], closes: Map<string, { time: string; v
     return arr;
   });
   return { dates, legs, series };
+}
+
+/** Distinct judge series across a composite (first-appearance order). */
+export function distinctJudgeSeries(specs: JudgeSpec[]): JudgeSeries[] {
+  const seen = new Map<string, JudgeSeries>();
+  for (const sp of specs) if (sp.series) { const k = judgeSeriesKey(sp.series); if (!seen.has(k)) seen.set(k, sp.series); }
+  return [...seen.values()];
+}
+
+/** Extra per-judge panels for `legs`: each built from its own closes map (log for
+ *  ratio, raw for spread) and aligned to the run panel's `dates`. */
+export function extraPanelsFor(
+  legs: string[], dates: string[],
+  closesByKey: Map<string, { series: JudgeSeries; closes: Map<string, { time: string; value: number }[]> }>,
+): Record<string, Float64Array[]> {
+  const out: Record<string, Float64Array[]> = {};
+  for (const [key, { series, closes }] of closesByKey) out[key] = alignPanelTo(dates, buildPanel(legs, closes, series.mode !== "spread"));
+  return out;
 }
 
 export type BasisMode = "ratio" | "spread";
@@ -495,7 +530,14 @@ export function pairAt(n: number, p: number): [number, number] {
 export function scorePairChunk(payload: ChunkPayload, extra?: Record<string, JudgeDef>): ChunkResult {
   const { dates, specs, start, end, n, minBars, freq, lite } = payload;
   const endIdx = payload.endIdx !== undefined ? Math.max(0, Math.min(payload.endIdx, dates.length)) : dates.length;
-  const series = endIdx === dates.length ? payload.series : payload.series.map((a) => a.subarray(0, endIdx));
+  const cut = (arrs: Float64Array[]) => (endIdx === dates.length ? arrs : arrs.map((a) => a.subarray(0, endIdx)));
+  const series = cut(payload.series);
+  // Judges with their own series read extra panels ALIGNED to `dates` (same
+  // length, NaN where the metric has no point), keyed by judgeSeriesKey.
+  const extraKeys = [...new Set(specs.map((sp) => (sp.series ? judgeSeriesKey(sp.series) : "")).filter(Boolean))];
+  const extras = new Map<string, Float64Array[]>();
+  for (const k of extraKeys) { const pnl = payload.panels?.[k]; if (pnl) extras.set(k, cut(pnl)); }
+  const specKey = specs.map((sp) => (sp.series ? judgeSeriesKey(sp.series) : ""));
   const cnt = Math.max(0, end - start);
   const s = new Float32Array(cnt), conf = new Float32Array(cnt), bars = new Int32Array(cnt);
   const parts = new Float32Array(lite ? 0 : cnt * specs.length);
@@ -506,7 +548,13 @@ export function scorePairChunk(payload: ChunkPayload, extra?: Record<string, Jud
     const x = alignedLogRatio(series[i], series[j], wk);
     bars[p] = x.length;
     if (x.length >= minBars) {
-      const r = scoreSeries(x, specs, extra);
+      let xBySpec: Array<Float64Array | null | undefined> | undefined;
+      if (extraKeys.length) {
+        const xByKey = new Map<string, Float64Array | null>();
+        for (const k of extraKeys) { const pnl = extras.get(k); const xk = pnl ? alignedLogRatio(pnl[i], pnl[j], wk) : null; xByKey.set(k, xk && xk.length >= minBars ? xk : null); }
+        xBySpec = specKey.map((k) => (k ? xByKey.get(k) ?? null : undefined));
+      }
+      const r = scoreSeries(x, specs, extra, xBySpec);
       s[p] = r.s; conf[p] = r.conf;
       if (!lite) { whys[p] = r.why; for (let k = 0; k < specs.length; k++) parts[p * specs.length + k] = r.parts[k]; }
     } else if (!lite) {
@@ -878,7 +926,8 @@ export function getPreset(id: string): JudgePreset | undefined {
 
 /** Stable digest of a judge configuration (FNV-1a over stable JSON). */
 export function judgeHash(specs: JudgeSpec[], freq: Frequency, basis: string, minBars: number): string {
-  const norm = specs.map((s) => ({ id: s.id, sign: s.sign, weight: s.weight, params: Object.entries(s.params ?? {}).sort() }));
+  // `series` only enters the digest when set, so specs without one keep their historical hash.
+  const norm = specs.map((s) => ({ id: s.id, sign: s.sign, weight: s.weight, params: Object.entries(s.params ?? {}).sort(), ...(s.series ? { series: judgeSeriesKey(s.series) } : {}) }));
   const str = JSON.stringify({ norm, freq, basis, minBars });
   let h = 0x811c9dc5;
   for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
@@ -909,6 +958,8 @@ export interface ValidatePayload {
   freq: Frequency;
   /** Exclusive end indices (one per rebalance date). */
   endIdxs: number[];
+  /** Extra per-judge panels aligned to `dates` (see ChunkPayload.panels). */
+  panels?: Record<string, Float64Array[]>;
 }
 
 export interface ValidateResult {
@@ -926,7 +977,7 @@ export function scorePairsAtDates(
   const P = pairCount(payload.n);
   const s: Float32Array[] = [], conf: Float32Array[] = [];
   payload.endIdxs.forEach((endIdx, k) => {
-    const r = scorePairChunk({ dates: payload.dates, series: payload.series, specs: payload.specs, start: 0, end: P, n: payload.n, minBars: payload.minBars, freq: payload.freq, endIdx, lite: true }, extra);
+    const r = scorePairChunk({ dates: payload.dates, series: payload.series, panels: payload.panels, specs: payload.specs, start: 0, end: P, n: payload.n, minBars: payload.minBars, freq: payload.freq, endIdx, lite: true }, extra);
     s.push(r.s); conf.push(r.conf);
     onProgress?.(k + 1);
   });

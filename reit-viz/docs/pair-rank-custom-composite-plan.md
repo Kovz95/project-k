@@ -1,7 +1,7 @@
 # Pair Rank — fleshing out the Custom composite — plan
 
-_Drafted 2026-10-29. Status: **PLAN — not built**. Companion to `docs/pair-rank-plan.md` §4 and
-`docs/pair-rank-by-classification-plan.md`._
+_Drafted 2026-10-29. Status: **C0 BUILT 2026-10-29** (per-judge series — see §6); C1–C6 pending.
+Companion to `docs/pair-rank-plan.md` §4 and `docs/pair-rank-by-classification-plan.md`._
 
 ## 0. Ask (user's words)
 
@@ -140,6 +140,40 @@ composites trustworthy; C5–C6 are breadth and polish.
   populated; alert spec carries the series list.
 - Cost guard: a composite with k distinct series loads k×N legs — the scope readout says so
   ("3 series · 213 fetches"), and the leg cap stays per series.
+
+## 6. Build notes + verification — C0 per-judge series (2026-10-29)
+
+**Kernel (`lib/pairRank.ts`)**: `JudgeSeries {metric, mode}` + `judgeSeriesKey`; `JudgeSpec.series?`;
+`ChunkPayload.panels` / `ValidatePayload.panels` = extra panels keyed by series key, each
+**aligned to the run panel's dates** (`extraPanelsFor` = `buildPanel(log by mode)` +
+`alignPanelTo`, so a sparse metric just has NaN gaps and `endIdx` means the same date on every
+panel); `scorePairChunk` builds one aligned pair series per extra key per pair and hands
+`scoreSeries` a per-spec `xBySpec` (undefined = run basis, null = that series is missing or
+shorter than `minBars` for this pair → the member **abstains** with conf 0; the composite still
+scores from the others); `distinctJudgeSeries`; `judgeHash` includes `series` only when set so
+every existing spec keeps its hash. Golden test §13: aligned panels, antisymmetry, each member's
+verdict equals a single-judge run on its own series pair-for-pair (sparse axis, missing leg
+abstains), hash behaviour.
+
+**Page**: editor "Series" column per judge (MetricPicker `prk-judge-series-<k>` = run basis or
+any metric, mode select A/B · A−B `prk-judge-series-mode-<k>`, clear `prk-judge-series-clear-<k>`;
+new series default to spread for %-type metrics); `loadJudgeSeries` loads each distinct series
+for every leg (cached per series across runs, progress = legs × (1 + series)); run and Validate
+pass per-group extra panels; scope readout "+k judge series (N fetches)"; the detail breakdown
+tags members "@ <series>". **Alert engine** (`lib/pairRankAlert.ts`) loads the series and passes
+the panels, so a nightly alert on such a composite computes exactly what the page does.
+Catalog judges on a spread basis still see `exp(x)` (plan §5) — unchanged in C0.
+
+**Verified** (read-only proxy, prod FactSet data; composite = price momentum + P/FFO LTM ratio z
+(fade) + Dividend Yield spread momentum), 12/12: readout "+2 judge series (216 fetches)";
+editor mode selects only on the two series judges; result specs carry the series; 72-name
+composite antisymmetric and finite; detail breakdown tags "@ P/FFO LTM" and "@ Dividend Yield
+[spread]"; **the P/FFO member's verdict equals a single-judge run with P/FFO LTM as the run basis
+on all 2,415 pairs (max |Δ| 0)**, and abstains on the 141 pairs with a leg lacking P/FFO
+history; clearing a series drops the readout to +1; Validate (2y) runs with judge series. Real
+alert worker (`run-alert-local.mjs SERIES=1`) with the same composite: 44 hits over 14 groups,
+all keys and groups correct. Probe: scratchpad `verify-pair-rank-c0.mjs` (`PROD=1` read-only).
+tsc / vite build / golden tests clean.
 
 ## 5. Risks / decisions
 

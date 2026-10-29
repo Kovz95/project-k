@@ -6,6 +6,7 @@ import {
   monthEndIndices, scorePairsAtDates, walkForwardEval, spearman, quantileSpread, alignPanelTo,
   decomposeVerdicts, neweyWestT, pairWalkForwardEval, pickTopPairs,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, aggregateGrouped, pairIndexOf, scopeHash, pairingKey, WITHIN_CONF_MIN, isDecided, stitchValidateResults,
+  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -425,6 +426,56 @@ console.log("12. spread basis: raw-value panel (any sign) scores exactly antisym
   const sc = aggregate(m, "mean", preset.tau, preset.confMin);
   const order = orderByScore(sc, legs);
   check(order[0] === 4 && order[n - 1] === 0, `spread ranking recovers the planted drift order (top ${legs[order[0]]}, bottom ${legs[order[n - 1]]})`);
+}
+
+console.log("13. per-judge series (C0): a composite mixing the run basis with a judge on another metric");
+{
+  const T = 700; const r = rng(321);
+  const legs = ["M0", "M1", "M2", "M3", "M4", "M5"];
+  const dates = Array.from({ length: T }, (_, t) => { const d = new Date(Date.UTC(2023, 0, 2)); d.setUTCDate(d.getUTCDate() + Math.floor(t * 7 / 5)); return d.toISOString().slice(0, 10); });
+  const price = new Map<string, { time: string; value: number }[]>(), mult = new Map<string, { time: string; value: number }[]>(), yld = new Map<string, { time: string; value: number }[]>();
+  legs.forEach((leg, i) => {
+    const w = randomWalk(T, 900 + i, (i - 2.5) * 0.001, 0.012), v = randomWalk(T, 950 + i, -(i - 2.5) * 0.001, 0.01), y = randomWalk(T, 990 + i, 0, 0.02);
+    price.set(leg, dates.map((d, t) => ({ time: d, value: 100 * Math.exp(w[t]) })));
+    // Multiple: every other date only (sparser axis) — and leg M5 has none at all.
+    if (i < 5) mult.set(leg, dates.filter((_, t) => t % 2 === 0).map((d, t) => ({ time: d, value: 15 * Math.exp(v[2 * t]) })));
+    yld.set(leg, dates.map((d, t) => ({ time: d, value: 4 + y[t] })));
+  });
+  const n = legs.length, P = pairCount(n);
+  const panel = buildPanel(legs, price);
+  const momSpec = { id: "mom", weight: 1, sign: 1 as const };
+  const relSpec = { id: "zRev", weight: 1, sign: 1 as const, params: { gate: 0 }, series: { metric: "P/FFO", mode: "ratio" as const } };
+  const yldSpec = { id: "mom", weight: 0.5, sign: 1 as const, series: { metric: "Yield", mode: "spread" as const } };
+  const specs = [momSpec, relSpec, yldSpec];
+  const ds = distinctJudgeSeries(specs);
+  check(ds.length === 2 && judgeSeriesKey(ds[0]) === "P/FFO" && judgeSeriesKey(ds[1]) === "Yield [spread]", "distinct judge series + keys");
+  const closesByKey = new Map([["P/FFO", { series: ds[0], closes: mult }], ["Yield [spread]", { series: ds[1], closes: yld }]]);
+  const panels = extraPanelsFor(legs, panel.dates, closesByKey);
+  check(panels["P/FFO"].length === n && panels["P/FFO"][0].length === T && panels["P/FFO"][5].every(Number.isNaN) && panels["Yield [spread]"][0].every(Number.isFinite), "extra panels aligned to the run dates (sparse metric → NaN gaps, missing leg → all NaN)");
+  const chunk = scorePairChunk({ dates: panel.dates, series: panel.series, panels, specs, start: 0, end: P, n, minBars: 126, freq: "daily" });
+  const m = assembleMatrix(n, [chunk]);
+  let anti = true; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (m.s[i * n + j] !== -m.s[j * n + i]) anti = false;
+  check(anti, "multi-series composite antisymmetric");
+  // Member-by-member equality with single-judge runs on each judge's own basis.
+  const single = (spec: any, closes: Map<string, { time: string; value: number }[]>, log: boolean) => {
+    const pnl = buildPanel(legs, closes, log);
+    return scorePairChunk({ dates: pnl.dates, series: pnl.series, specs: [{ ...spec, series: undefined }], start: 0, end: P, n, minBars: 126, freq: "daily" });
+  };
+  const sMom = single(momSpec, price, true), sRel = single(relSpec, mult, true), sYld = single(yldSpec, yld, false);
+  let eq = true; let p = 0;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++, p++) {
+    const parts = [chunk.parts[p * 3], chunk.parts[p * 3 + 1], chunk.parts[p * 3 + 2]];
+    if (Math.abs(parts[0] - sMom.parts[p]) > 1e-6) eq = false;
+    if (Math.abs(parts[2] - sYld.parts[p]) > 1e-6) eq = false;
+    if (i === 5 || j === 5) { if (parts[1] !== 0) eq = false; } // no multiple for M5 → that judge abstains
+    else if (Math.abs(parts[1] - sRel.parts[p]) > 1e-6) eq = false;
+  }
+  check(eq, "each member's verdict equals a single-judge run on its own series (sparse axis handled; missing leg abstains)");
+  // Abstention lowers conf for M5's pairs but the composite still scores from the other judges.
+  const m5 = legs.indexOf("M5"), other = legs.indexOf("M0");
+  check(m.conf[m5 * n + other] > 0 && m.conf[m5 * n + other] < m.conf[1 * n + 2] + 1e-9 && Math.abs(m.s[m5 * n + other]) >= 0, `M5 pairs: composite still scores (conf ${m.conf[m5 * n + other].toFixed(2)} vs ${m.conf[1 * n + 2].toFixed(2)} for a full pair)`);
+  check(judgeHash(specs, "daily", "close", 126) !== judgeHash(specs.map((s) => ({ ...s, series: undefined })), "daily", "close", 126), "judge hash changes with series; specs without series keep their hash");
+  check(judgeHash([momSpec], "daily", "close", 126) === judgeHash([{ ...momSpec }], "daily", "close", 126), "hash stable for a spec without series");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

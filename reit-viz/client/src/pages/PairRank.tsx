@@ -39,6 +39,7 @@ import {
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
   monthEndIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
+  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, type JudgeSeries,
   type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
   type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult, type Pairing, type PairGroup,
 } from "@/lib/pairRank";
@@ -396,7 +397,10 @@ export default function PairRank() {
   }, []);
 
   // ── Run ──────────────────────────────────────────────────────────────────
-  const loadCloses = useCallback(async (syms: string[], basis: string, onProgress: (done: number) => void, mode: BasisMode = "ratio") => {
+  // Judges with their own series: one closes map per distinct (metric, mode), cached across runs.
+  const extraClosesRef = useRef<Map<string, { series: JudgeSeries; closes: Map<string, TimeValue[]> }>>(new Map());
+  const judgeSeries = useMemo(() => distinctJudgeSeries(activeSpecs), [activeSpecs]);
+  const loadCloses = useCallback(async (syms: string[], basis: string, onProgress: (done: number) => void, mode: BasisMode = "ratio", cache: Map<string, TimeValue[]> = closesRef.current) => {
     const map = new Map<string, TimeValue[]>();
     const cacheKey = `${basis}|${mode}`;
     let idx = 0, done = 0;
@@ -405,8 +409,8 @@ export default function PairRank() {
         const i = idx++;
         if (i >= syms.length) return;
         const leg = syms[i];
-        const cached = closesRef.current.get(leg);
-        if (cached && cacheKey === (closesRef.current as any).__basis) { map.set(leg, cached); }
+        const cached = cache.get(leg);
+        if (cached && cacheKey === (cache as any).__basis) { map.set(leg, cached); }
         else {
           // Ratio basis needs positive values (log); spread keeps any finite value.
           try { map.set(leg, (await getMetricSeries(leg, basis)).filter((p) => Number.isFinite(p.value) && (mode === "spread" || p.value > 0))); } catch { /* skip leg */ }
@@ -418,14 +422,31 @@ export default function PairRank() {
     (map as any).__basis = cacheKey;
     return map;
   }, []);
+  /** Load every judge-specific series for `syms` (after the basis), reporting progress past `base`. */
+  const loadJudgeSeries = useCallback(async (syms: string[], onProgress: (done: number) => void, base: number) => {
+    const out = new Map<string, { series: JudgeSeries; closes: Map<string, TimeValue[]> }>();
+    let offset = base;
+    for (const sr of judgeSeries) {
+      const key = judgeSeriesKey(sr);
+      const prev = extraClosesRef.current.get(key)?.closes ?? new Map<string, TimeValue[]>();
+      const closes = await loadCloses(syms, sr.metric, (d) => onProgress(offset + d), sr.mode, prev);
+      out.set(key, { series: sr, closes });
+      offset += syms.length;
+    }
+    extraClosesRef.current = out;
+    return out;
+  }, [judgeSeries, loadCloses]);
 
   const run = useCallback(async () => {
     if (!canRun) { setNote(within ? `No ${pairingLevelLabel} group has enough names.` : "Need at least 3 legs in scope."); return; }
     setBusy(true); cancelRef.current = false; setNote(null);
     const t0 = performance.now();
     try {
-      setProgress({ phase: "load", done: 0, total: legs.length });
-      const closes = await loadCloses(legs, cfg.basis, (done) => setProgress({ phase: "load", done, total: legs.length }), effBasisMode);
+      const loadTotal = legs.length * (1 + judgeSeries.length);
+      setProgress({ phase: "load", done: 0, total: loadTotal });
+      const closes = await loadCloses(legs, cfg.basis, (done) => setProgress({ phase: "load", done, total: loadTotal }), effBasisMode);
+      if (cancelRef.current) { setNote("Cancelled."); return; }
+      const extraCloses = await loadJudgeSeries(legs, (done) => setProgress({ phase: "load", done, total: loadTotal }), legs.length);
       if (cancelRef.current) { setNote("Cancelled."); return; }
       const withHistory = legs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
       const dropped = legs.filter((l) => !withHistory.includes(l));
@@ -453,6 +474,8 @@ export default function PairRank() {
       const pool = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
       // One sub-panel per group; jobs are per-group pair ranges sized so the pool stays busy.
       const panels = groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closes, effBasisMode !== "spread"));
+      // Judges with their own series: extra panels per group, aligned to that group's dates.
+      const extraPanels = groups.map((g, gi) => (extraCloses.size ? extraPanelsFor(g.idx.map((i) => usable[i]), panels[gi].dates, extraCloses) : undefined));
       const chunkCount = Math.max(1, Math.min(P, pool.size * 3));
       const per = Math.max(1, Math.ceil(P / chunkCount));
       const jobs: Array<{ g: number; start: number; end: number }> = [];
@@ -465,7 +488,7 @@ export default function PairRank() {
           const job = jobs[next++];
           if (!job) return;
           const panel = panels[job.g];
-          const payload: ChunkPayload = { dates: panel.dates, series: panel.series, specs, start: job.start, end: job.end, n: groups[job.g].idx.length, minBars: cfg.minBars, freq: cfg.freq };
+          const payload: ChunkPayload = { dates: panel.dates, series: panel.series, panels: extraPanels[job.g], specs, start: job.start, end: job.end, n: groups[job.g].idx.length, minBars: cfg.minBars, freq: cfg.freq };
           const r = await pool.run<ChunkResult>({ type: "run", payload }, async () => scorePairChunk(payload, extra));
           if (r) chunksBy[job.g].push(r);
           done += job.end - job.start;
@@ -516,7 +539,7 @@ export default function PairRank() {
     } finally {
       setBusy(false); setProgress(null);
     }
-  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin, effBasisMode]);
+  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, loadJudgeSeries, judgeSeries.length, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin, effBasisMode]);
 
   const cancel = () => { cancelRef.current = true; };
 
@@ -538,6 +561,7 @@ export default function PairRank() {
       setValProgress({ label: "loading legs", done: 0, total: useLegs.length });
       const closes = await loadCloses(useLegs, cfg.basis, (done) => setValProgress({ label: "loading legs", done, total: useLegs.length }), effBasisMode);
       closesRef.current = closes; setClosesVersion((v) => v + 1);
+      const extraCloses = await loadJudgeSeries(useLegs, (done) => setValProgress({ label: "loading judge series", done, total: useLegs.length * (1 + judgeSeries.length) }), useLegs.length);
       const withHistory = useLegs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
       // Same group discipline as the run: within mode re-partitions after the
       // history filter and validates each group as its own tournament.
@@ -554,6 +578,7 @@ export default function PairRank() {
         valGroups = [{ label: "", idx: usable.map((_, i) => i) }];
       }
       const panel = buildPanel(usable, closes, effBasisMode !== "spread");
+      const extraFull = extraCloses.size ? extraPanelsFor(usable, panel.dates, extraCloses) : null;
       // Forward returns are always PRICE returns: on a multiple basis load the
       // price series too and re-index them onto the multiple's date axis.
       let returnSeries = panel.series;
@@ -598,7 +623,8 @@ export default function PairRank() {
             while (!valCancelRef.current) {
               const k = nextJob++; const job = jobs[k];
               if (!job) return;
-              const payload: ValidatePayload = { dates: panel.dates, series: job.g.idx.map((i) => panel.series[i]), specs: set.specs, n: job.g.idx.length, minBars: cfg.minBars, freq: cfg.freq, endIdxs: job.slice };
+              const panelsFor = extraFull ? Object.fromEntries(Object.entries(extraFull).map(([k, arrs]) => [k, job.g.idx.map((i) => arrs[i])])) : undefined;
+              const payload: ValidatePayload = { dates: panel.dates, series: job.g.idx.map((i) => panel.series[i]), panels: panelsFor, specs: set.specs, n: job.g.idx.length, minBars: cfg.minBars, freq: cfg.freq, endIdxs: job.slice };
               const r = await pool.run<ValidateResult>({ type: "validate", payload }, async () => scorePairsAtDates(payload, extra, (d) => { doneBy[k] = d; report(); }), (msg) => { if (typeof msg?.done === "number") { doneBy[k] = msg.done; report(); } });
               outs.push({ gi: job.gi, r: r ?? null });
             }
@@ -627,7 +653,7 @@ export default function PairRank() {
     } catch (e: any) {
       setValNote(e?.message ?? String(e));
     } finally { setValBusy(false); setValProgress(null); }
-  }, [result?.legs, legs, cfg, valYears, valAll, presetLabel, activeSpecs, loadCloses, within, effConfMin, pairing, groupOf, pairingLevelLabel, effBasisMode]);
+  }, [result?.legs, legs, cfg, valYears, valAll, presetLabel, activeSpecs, loadCloses, loadJudgeSeries, judgeSeries.length, within, effConfMin, pairing, groupOf, pairingLevelLabel, effBasisMode]);
 
   // ── Pair detail overlay ──────────────────────────────────────────────────
   const [detail, setDetail] = useState<{ a: string; b: string } | null>(null);
@@ -923,6 +949,7 @@ export default function PairRank() {
         <span className="text-[11px] text-muted-foreground" data-testid="prk-scope-count">
           <b className="text-foreground">{legs.length}</b> legs{within && <> · <b className="text-foreground">{groupCount}</b> {groupCount === 1 ? "group" : "groups"}</>} → <b className="text-foreground">{P.toLocaleString()}</b> pairs
           {truncated > 0 && <span className="text-amber-400"> · {truncated} over the {LEG_CAP}-leg{within ? " per-group" : ""} cap dropped</span>}
+          {judgeSeries.length > 0 && <span title={judgeSeries.map(judgeSeriesKey).join(", ")} data-testid="prk-judge-series-count"> · +{judgeSeries.length} judge series ({(legs.length * (1 + judgeSeries.length)).toLocaleString()} fetches)</span>}
           {within && scopeSkipped.small.length > 0 && <span className="text-amber-400" title={scopeSkipped.small.join(", ")}> · {scopeSkipped.small.length} in groups under the minimum</span>}
           {within && scopeSkipped.unclassified.length > 0 && <span className="text-amber-400" title={scopeSkipped.unclassified.join(", ")}> · {scopeSkipped.unclassified.length} without a {pairingLevelLabel}</span>}
         </span>
@@ -1033,7 +1060,7 @@ export default function PairRank() {
             </select>
           </div>
           <table className="text-[11px]">
-            <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Judge</th><th className="text-left pr-3">Reads</th><th className="pr-3">Weight</th><th className="pr-3">Sign</th><th className="text-left pr-3">Params</th><th /></tr></thead>
+            <thead className="text-muted-foreground"><tr><th className="text-left pr-3">Judge</th><th className="text-left pr-3">Reads</th><th className="text-left pr-3" title="The pair series this judge scores: the run's basis, or its own metric (ratio A/B or spread A−B) — so one composite can mix price momentum with a valuation ratio and a growth spread">Series</th><th className="pr-3">Weight</th><th className="pr-3">Sign</th><th className="text-left pr-3">Params</th><th /></tr></thead>
             <tbody>
               {activeSpecs.map((sp, k) => {
                 const def = getJudge(sp.id, allJudgeDefs.reduce((acc, d) => { acc[d.id] = d; return acc; }, {} as Record<string, any>));
@@ -1042,6 +1069,27 @@ export default function PairRank() {
                   <tr key={k} className="border-t border-border/40" data-testid={`prk-judge-row-${k}`}>
                     <td className="pr-3 py-0.5 font-medium">{def?.label ?? sp.id}</td>
                     <td className="pr-3 text-muted-foreground max-w-[380px]">{def?.describe ?? ""}</td>
+                    <td className="pr-3">
+                      <div className="flex items-center gap-1">
+                        <MetricPicker
+                          value={sp.series?.metric ?? ""}
+                          onChange={(m) => updateSpec(k, { series: { metric: m, mode: sp.series?.mode ?? (isPercentMetric(m) ? "spread" : "ratio") } })}
+                          labelOf={(m) => (m ? (BASIS_LABELS[m] ?? m) : "run basis")}
+                          testId={`prk-judge-series-${k}`}
+                          triggerClassName="h-6 text-[11px] max-w-[170px]"
+                          panelClassName="w-[320px]"
+                        />
+                        {sp.series && (
+                          <>
+                            <select value={sp.series.mode} onChange={(e) => updateSpec(k, { series: { ...sp.series!, mode: e.target.value as BasisMode } })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid={`prk-judge-series-mode-${k}`}>
+                              <option value="ratio">A/B</option>
+                              <option value="spread">A−B</option>
+                            </select>
+                            <button onClick={() => updateSpec(k, { series: undefined })} className="text-muted-foreground hover:text-foreground" title="Back to the run's basis" data-testid={`prk-judge-series-clear-${k}`}><X className="w-3 h-3" /></button>
+                          </>
+                        )}
+                      </div>
+                    </td>
                     <td className="pr-3"><Input type="number" step="0.25" min={0} value={sp.weight} onChange={(e) => updateSpec(k, { weight: Math.max(0, +e.target.value || 0) })} className="h-6 w-16 text-[11px]" /></td>
                     <td className="pr-3">
                       <button onClick={() => updateSpec(k, { sign: sp.sign === 1 ? -1 : 1 })} className={`h-6 px-2 rounded border border-border ${sp.sign === 1 ? "text-emerald-400" : "text-rose-400"}`} title="Flip: − fades the judge's natural reading" data-testid={`prk-judge-sign-${k}`}>{sp.sign === 1 ? "+ ride" : "− fade"}</button>
