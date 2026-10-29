@@ -1,6 +1,6 @@
 # Dividend Spread → a metric inside Ranking — plan
 
-_Drafted 2026-10-29. Status: **D0–D2 BUILT and verified locally 2026-10-29** (§5); awaiting commit / push / prod verification._
+_Drafted 2026-10-29. Status: **SHIPPED 27a274c, prod-verified 2026-10-29** (§5)._
 Companion to `docs/ranking-validate-consolidation-plan.md` (same move: a standalone page folded into Ranking).
 
 ## 0. Ask (user's words)
@@ -98,3 +98,9 @@ bottom spread (MPT #1 at 9.70, bottom at −4.87), so the macro fetch shim + dyn
 **Observation:** cross-sectionally the 10Y and 2Y spreads are the same ranking (the rate is a common
 shift), so their XS z / IC columns are identical by construction; they differ only through history
 (Hist Z / Hist %, the TS blend in Validate) — which is the point of the metric.
+
+**Prod (27a274c, deploy run 40957893366):** the same probe read-only against `https://45.63.20.126`
+(`PROD=1`, stores blocked at the network level, `?kiosk=1`) — 14/14 with the same first row (MPT 9.70 %,
+Hist Z 1.51), 70 rows, both metrics in Weights, Validate on the spreads, `/spread` alias, no nav link;
+prod serves DGS10 (4,208 points). The Ranking › Validate probe re-ran on prod as a regression: 45/45.
+Zero page / console errors.
