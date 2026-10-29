@@ -244,4 +244,12 @@ export const INDICATOR_COLORS = {
   indresp_analog: '#f59e0b',
   indresp_sample: '#38bdf8',
   indresp_current: '#a855f7',
+  // MACD S/R levels (ChartPrime port) — overlay + oscillator pane
+  macdsr_support: '#2962FF',
+  macdsr_resistance: '#FF6D00',
+  macdsr_ghost: 'rgba(148, 163, 184, 0.75)',
+  macdsrosc_up: '#2962FF',
+  macdsrosc_dn: '#FF6D00',
+  macdsrosc_env: 'rgba(120, 123, 134, 0.7)',
+  macdsrosc_zero: 'rgba(120, 123, 134, 0.7)',
 };

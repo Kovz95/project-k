@@ -1468,6 +1468,7 @@ function SubIndicatorChart({
                 if (!firstSubSeries) firstSubSeries = s;
               },
               refLine: instIdx === 0 && iv === instValues[0] ? drawRefLine : () => {},
+              ...(regDef.components?.length ? { hiddenParts: new Set(inst.hiddenParts ?? []) } : {}),
             },
             regBars,
             p2,

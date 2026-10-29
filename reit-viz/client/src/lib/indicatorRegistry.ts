@@ -80,6 +80,18 @@ import {
   computeDeMarker,
   computeTDREI,
 } from "./quantIndicators";
+import {
+  computeMacdSr,
+  computeMacdSrMtf,
+  macdCrosses,
+  macdSrLevelsAt,
+  inferBarFrequency,
+  MACD_SR_TF_LABEL,
+  type MacdSrConfig,
+  type MacdSrLevel,
+  type MacdSrOut,
+  type MacdSrTf,
+} from "./macdSrLevels";
 
 export type IndicatorParam = {
   key: string;
@@ -160,6 +172,8 @@ export type PaneRenderCtx = {
   register: (s: ISeriesApi<any>) => void;
   /** Draw a flat dotted reference line (e.g. overbought/oversold levels). */
   refLine: (level: number, color: string, first: string, last: string) => void;
+  /** Component keys the user has hidden (see IndicatorDef.components). */
+  hiddenParts?: Set<string>;
 };
 
 /** Context handed to a price-chart overlay indicator's render fn. */
@@ -1888,12 +1902,226 @@ const IND_RESPONSE_LEGS: IndicatorDef = {
   },
 };
 
+// ─────────────────────────────────────────────────────────────────────────
+// MACD Support & Resistance (ChartPrime "MACD Support and Resistance MTF" port —
+// lib/macdSrLevels, docs/macd-sr-mtf-plan.md). Two defs share the MACD params:
+// `macdsr` draws the cross-anchored levels on price (with optional higher-
+// timeframe sets), `macdsrosc` is the script's MACD pane.
+// ─────────────────────────────────────────────────────────────────────────
+
+const MACDSR_MA_OPTIONS = [{ value: 0, label: "EMA" }, { value: 1, label: "SMA" }];
+const MACDSR_PARAMS: IndicatorParam[] = [
+  { key: "fast", label: "Fast", default: 12, min: 1, max: 200 },
+  { key: "slow", label: "Slow", default: 26, min: 1, max: 400 },
+  { key: "signal", label: "Signal", default: 9, min: 1, max: 100 },
+  { key: "oscMa", label: "Osc MA", default: 0, min: 0, max: 1, options: MACDSR_MA_OPTIONS },
+  { key: "sigMa", label: "Signal MA", default: 0, min: 0, max: 1, options: MACDSR_MA_OPTIONS },
+];
+const MACDSR_TF_OPTIONS = [
+  { value: 0, label: "Off" },
+  { value: 1, label: "Daily" },
+  { value: 2, label: "Weekly" },
+  { value: 3, label: "Monthly" },
+];
+export const MACDSR_TF_OF: Record<number, Exclude<MacdSrTf, "chart"> | null> = { 0: null, 1: "daily", 2: "weekly", 3: "monthly" };
+
+/** Registry params → engine config (shared by the overlay, the pane and the
+ *  research hand-off so one param vocabulary exists). */
+export function macdSrConfigFromParams(p: Record<string, number>): Partial<MacdSrConfig> {
+  return {
+    fast: p.fast, slow: p.slow, signal: p.signal,
+    oscMa: p.oscMa === 1 ? "SMA" : "EMA",
+    sigMa: p.sigMa === 1 ? "SMA" : "EMA",
+    maxLevels: p.maxLevels,
+    breakRule: p.breakRule === 1 ? "close" : "wick",
+  };
+}
+
+const MACD_SR: IndicatorDef = {
+  id: "macdsr",
+  label: "MACD S/R levels",
+  category: "Trend",
+  renderTarget: "overlay",
+  worksOnCloseOnly: true,
+  params: [
+    ...MACDSR_PARAMS,
+    { key: "maxLevels", label: "Max levels / TF", default: 20, min: 1, max: 50 },
+    { key: "breakRule", label: "Removed by", default: 0, min: 0, max: 1, options: [{ value: 0, label: "Wick through" }, { value: 1, label: "Close through" }] },
+    { key: "tf2", label: "Timeframe 2", default: 0, min: 0, max: 3, options: MACDSR_TF_OPTIONS },
+    { key: "tf3", label: "Timeframe 3", default: 0, min: 0, max: 3, options: MACDSR_TF_OPTIONS },
+    { key: "ghostBars", label: "Show broken for (bars)", default: 20, min: 0, max: 500 },
+    { key: "asOfBarsAgo", label: "As of (bars ago)", default: 0, min: 0, max: 5000 },
+  ],
+  colorKeys: ["macdsr_support", "macdsr_resistance", "macdsr_ghost"],
+  components: [
+    { key: "levels", label: "Levels", colorKey: "macdsr_support" },
+    { key: "anchors", label: "Anchors", colorKey: "macdsr_resistance" },
+    { key: "labels", label: "Price labels" },
+    { key: "ghosts", label: "Broken (recent)", colorKey: "macdsr_ghost" },
+    { key: "tf2", label: "TF 2 set" },
+    { key: "tf3", label: "TF 3 set" },
+  ],
+  renderOverlay: (ctx, bars, p) => {
+    const n = bars.length;
+    if (n < 8) return;
+    const hidden = ctx.hiddenParts ?? new Set<string>();
+    const cfg = macdSrConfigFromParams(p);
+    const times = bars.map((b) => b.time);
+    const sr = { highs: bars.map((b) => b.high), lows: bars.map((b) => b.low), closes: bars.map((b) => b.close) };
+    const last = n - 1;
+    const at = Math.max(0, last - Math.max(0, Math.floor(p.asOfBarsAgo || 0)));
+    const chartFreq = inferBarFrequency(times);
+    const tf2 = MACDSR_TF_OF[p.tf2] ?? null;
+    const tf3 = MACDSR_TF_OF[p.tf3] ?? null;
+    const sets: MacdSrOut[] = [computeMacdSr(sr, cfg, "chart")];
+    const wanted: Exclude<MacdSrTf, "chart">[] = [];
+    if (tf2 && !hidden.has("tf2")) wanted.push(tf2);
+    if (tf3 && !hidden.has("tf3") && tf3 !== tf2) wanted.push(tf3);
+    if (wanted.length) sets.push(...computeMacdSrMtf(times, sr, cfg, wanted, chartFreq));
+    const styleOf = (tf: MacdSrTf): { style: LineStyle; width: 1 | 2 } =>
+      tf === "chart" ? { style: LineStyle.Solid, width: 1 } : tf === tf2 ? { style: LineStyle.Dashed, width: 2 } : { style: LineStyle.Dotted, width: 2 };
+    const t = (i: number) => bars[Math.min(last, Math.max(0, i))].time as unknown as Time;
+    const colorOf = (l: MacdSrLevel) => (l.side === "support" ? ctx.colors.macdsr_support : ctx.colors.macdsr_resistance);
+    const markers: SeriesMarker<Time>[] = [];
+    const seg = (from: number, to: number, price: number, color: string, style: LineStyle, width: 1 | 2, title: string, label: boolean) => {
+      const s = ctx.chart.addSeries(LineSeries, {
+        color, lineWidth: width, lineStyle: style, title: label ? title : "",
+        lastValueVisible: label, priceLineVisible: false, crosshairMarkerVisible: false,
+        autoscaleInfoProvider: () => null,
+      });
+      s.setData(from < to ? [{ time: t(from), value: price }, { time: t(to), value: price }] : [{ time: t(to), value: price }]);
+      ctx.register(s);
+    };
+    const showLevels = !hidden.has("levels");
+    const showLabels = !hidden.has("labels");
+    const ghostBars = Math.max(0, Math.floor(p.ghostBars || 0));
+    for (const set of sets) {
+      const { style, width } = styleOf(set.tf);
+      const tfTxt = MACD_SR_TF_LABEL[set.tf];
+      const live = at === last ? set.live : macdSrLevelsAt(set, at);
+      for (const l of live) {
+        const color = colorOf(l);
+        const title = `MACD ${l.side === "support" ? "S" : "R"}${tfTxt ? ` ${tfTxt}` : ""}${at < last ? ` @${bars[at].time}` : ""}${ctx.baseLabel}`;
+        if (showLevels) {
+          const postBreak = at < last && l.endIdx != null && l.endReason === "break" ? l.endIdx : null;
+          if (postBreak != null) {
+            // As-of replay: solid while the level held after the anchor date, dashed once it broke.
+            seg(l.anchorIdx, postBreak, l.price, color, style, width, title, false);
+            seg(postBreak, last, l.price, hexA(color, 0.6), LineStyle.Dashed, 1, title, showLabels);
+            markers.push({ time: t(postBreak), position: l.side === "support" ? "belowBar" : "aboveBar", shape: l.side === "support" ? "arrowDown" : "arrowUp", color, size: 1, text: `${l.side === "support" ? "S" : "R"} broke` });
+          } else {
+            seg(l.anchorIdx, last, l.price, color, style, width, title, showLabels);
+          }
+        }
+        if (!hidden.has("anchors")) markers.push({ time: t(l.anchorIdx), position: "inBar", shape: "square", color, size: 0 });
+      }
+      // Recently broken levels (the Pine deletes them; a short ghost keeps the break readable).
+      if (at === last && ghostBars > 0 && !hidden.has("ghosts")) {
+        for (const l of set.history) {
+          if (l.endReason !== "break" || l.endIdx == null || l.endIdx <= last - ghostBars) continue;
+          seg(l.anchorIdx, l.endIdx, l.price, ctx.colors.macdsr_ghost, LineStyle.Dashed, 1, "", false);
+          markers.push({ time: t(l.endIdx), position: l.side === "support" ? "belowBar" : "aboveBar", shape: l.side === "support" ? "arrowDown" : "arrowUp", color: colorOf(l), size: 1, text: `MACD ${l.side === "support" ? "S" : "R"}${tfTxt ? ` ${tfTxt}` : ""} ↯` });
+        }
+      }
+    }
+    if (markers.length) {
+      const carrier = ctx.chart.addSeries(LineSeries, {
+        color: "rgba(0,0,0,0)", lineVisible: false, title: "",
+        lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
+        autoscaleInfoProvider: () => null,
+      });
+      carrier.setData(asLine(barsToCloses(bars)));
+      ctx.register(carrier);
+      markers.sort((a, b) => (String(a.time) < String(b.time) ? -1 : String(a.time) > String(b.time) ? 1 : 0));
+      createSeriesMarkers(carrier, markers);
+    }
+  },
+};
+
+const MACD_SR_OSC: IndicatorDef = {
+  id: "macdsrosc",
+  label: "MACD S/R oscillator",
+  category: "Trend",
+  renderTarget: "pane",
+  worksOnCloseOnly: true,
+  params: [
+    ...MACDSR_PARAMS,
+    { key: "envelope", label: "Envelope (bars)", default: 100, min: 2, max: 500 },
+  ],
+  colorKeys: ["macdsrosc_up", "macdsrosc_dn", "macdsrosc_env", "macdsrosc_zero"],
+  components: [
+    { key: "signal", label: "Signal", colorKey: "macdsrosc_up" },
+    { key: "macd", label: "MACD line", colorKey: "macdsrosc_dn" },
+    { key: "fill", label: "Fill" },
+    { key: "crosses", label: "Cross marks" },
+    { key: "envelope", label: "100-bar envelope", colorKey: "macdsrosc_env" },
+  ],
+  renderPane: (ctx, bars, p) => {
+    const hidden = ctx.hiddenParts ?? new Set<string>();
+    const closes = bars.map((b) => b.close);
+    const { macd, signal, crosses } = macdCrosses(closes, { ...macdSrConfigFromParams(p), swing: 6, maxLevels: 20, breakRule: "wick" } as MacdSrConfig);
+    const up = ctx.colors.macdsrosc_up, dn = ctx.colors.macdsrosc_dn;
+    const stateColor = (i: number) => (macd[i] > signal[i] ? up : dn);
+    const sigPts: { time: Time; value: number; color: string }[] = [];
+    const macdPts: { time: Time; value: number; color: string }[] = [];
+    for (let i = 0; i < bars.length; i++) {
+      if (!Number.isFinite(signal[i]) || !Number.isFinite(macd[i])) continue;
+      const c = stateColor(i);
+      sigPts.push({ time: bars[i].time as unknown as Time, value: signal[i], color: c });
+      macdPts.push({ time: bars[i].time as unknown as Time, value: macd[i], color: hexA(c, 0.45) });
+    }
+    if (sigPts.length < 2) return;
+    const sig = ctx.chart.addSeries(LineSeries, {
+      color: up, lineWidth: 2, title: `MACD S/R ${p.fast}/${p.slow}/${p.signal}${ctx.baseLabel}`,
+      priceLineVisible: false, lastValueVisible: !hidden.has("signal"), lineVisible: !hidden.has("signal"),
+    } as any);
+    sig.setData(sigPts);
+    ctx.register(sig);
+    if (!hidden.has("macd")) {
+      const m = ctx.chart.addSeries(LineSeries, { color: hexA(dn, 0.45), lineWidth: 1, title: "", priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+      m.setData(macdPts);
+      ctx.register(m);
+    }
+    if (!hidden.has("fill")) {
+      // Pine fill(pm, ps, macd_col @ 70% transparency): tinted where MACD ≥ signal (up) / below (down).
+      const cloud = new IchimokuCloudPrimitive(macdPts as unknown as CloudPoint[], sigPts as unknown as CloudPoint[], { up: hexA(up, 0.3), down: hexA(dn, 0.3) });
+      (sig as unknown as { attachPrimitive: (x: unknown) => void }).attachPrimitive(cloud);
+    }
+    if (!hidden.has("crosses") && crosses.length) {
+      const markers: SeriesMarker<Time>[] = crosses.map((x) => ({
+        time: bars[x.idx].time as unknown as Time, position: "inBar", shape: "square", size: 0,
+        color: x.dir === "up" ? up : dn,
+      }));
+      createSeriesMarkers(sig, markers);
+    }
+    const first = sigPts[0].time as unknown as string, lastT = sigPts[sigPts.length - 1].time as unknown as string;
+    ctx.refLine(0, ctx.colors.macdsrosc_zero, first, lastT);
+    if (!hidden.has("envelope")) {
+      const w = Math.max(2, Math.floor(p.envelope || 100));
+      const hi: LinePoint[] = [], lo: LinePoint[] = [];
+      for (let i = 0; i < bars.length; i++) {
+        if (!Number.isFinite(macd[i])) continue;
+        let h = -Infinity, l = Infinity;
+        for (let k = i; k > i - w && k >= 0; k--) { const v = macd[k]; if (!Number.isFinite(v)) continue; if (v > h) h = v; if (v < l) l = v; }
+        hi.push({ time: bars[i].time as unknown as Time, value: h });
+        lo.push({ time: bars[i].time as unknown as Time, value: l });
+      }
+      for (const [data, title] of [[hi, "Local high"], [lo, "Local low"]] as const) {
+        const s = ctx.chart.addSeries(LineSeries, { color: ctx.colors.macdsrosc_env, lineWidth: 1, lineStyle: LineStyle.Dotted, title: "", priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+        s.setData(data);
+        ctx.register(s);
+        void title;
+      }
+    }
+  },
+};
+
 export const PANE_INDICATORS: IndicatorDef[] = [
   ADX, CCI, WILLIAMS_R, SLOW_STOCH, AROON, MA_DIST, MA_SLOPE, CHOPPINESS, VHF, VORTEX, TTM_SQUEEZE, AUTOCORR,
   ZSCORE, PCTRANK, ROBUST_Z, MINMAX, REG_RESID, FRACDIFF, WINSOR_Z, IQR_POS, PERSISTENCE, RANK_ROC, PCTL_DISP, PRPCTL, REALIZED_VOL, DRAWDOWN, BB_PCTB, BB_WIDTH, HALF_LIFE, HURST, EFF_RATIO, REG_SLOPE,
-  SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE,
+  SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE, MACD_SR_OSC,
 ];
-export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, IND_RESPONSE_LEGS];
+export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, MACD_SR, IND_RESPONSE_LEGS];
 export const ALL_REGISTRY_INDICATORS: IndicatorDef[] = [...PANE_INDICATORS, ...OVERLAY_INDICATORS];
 
 const BY_ID = new Map(ALL_REGISTRY_INDICATORS.map((d) => [d.id, d]));
