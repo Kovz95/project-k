@@ -39,7 +39,7 @@ import {
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
   monthEndIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
-  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, type JudgeSeries,
+  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, type JudgeSeries,
   type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
   type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult, type Pairing, type PairGroup,
 } from "@/lib/pairRank";
@@ -102,10 +102,12 @@ interface PairRankConfig {
    *  (positive values), "spread" x = A − B (additive metrics, any sign), or
    *  "auto" = spread for %-type metrics, ratio otherwise. */
   basisMode: "auto" | BasisMode;
+  /** Rank tab: one extra column per composite member with that judge's OWN 1..N rank (from the stored per-judge votes). */
+  showJudgeRanks: boolean;
 }
 const DEFAULT_CFG: PairRankConfig = {
   presetId: "trend", customSpecs: JUDGE_PRESETS[0].specs, aggregation: "mean", tau: 0.1, confMin: 0.5, freq: "daily", basis: "close", minBars: 126, groupBy: "none",
-  pairing: DEFAULT_PAIRING, rankView: "group", rankColsLevel: "none", basisMode: "auto",
+  pairing: DEFAULT_PAIRING, rankView: "group", rankColsLevel: "none", basisMode: "auto", showJudgeRanks: false,
 };
 const PAIRING_LEVELS = GROUP_LEVELS.filter((g) => g.value !== "none") as Array<{ value: ClassKey; label: string }>;
 
@@ -363,7 +365,28 @@ export default function PairRank() {
   const pooledOrderIdx: number[] | null = result?.groups ? (derived?.pooledOrder ?? null) : (altRanks?.pooledOrder ?? null);
   const pooledLevelLabel = result?.groups ? tax.label((result.pairing as { level: string }).level) : rankColsLevel ? tax.label(rankColsLevel) : "";
   /** Extra rank-table columns: pooled view (Group / In group / Pct), rank-columns (Group / Group # / Pooled #), or within by-group (Pooled #). */
-  const extraCols = pooled ? 3 : altRanks ? 3 : result?.groups ? 1 : 0;
+  // Per-judge rank columns: every member's own verdict matrix comes straight
+  // out of the stored parts (memberMatrix), aggregated the same way as the
+  // composite — global rank in all-pairs mode, within-group (or pooled) rank
+  // in within mode. Unavailable on slimmed results (n > 90 drops the parts).
+  const judgeRanks = useMemo(() => {
+    if (!result || !result.parts || result.specs.length < 2 || result.parts.length !== pairCount(result.n) * result.specs.length) return null;
+    const cat = catalogJudges();
+    const labels = result.specs.map((sp) => { const def = getJudge(sp.id, cat); return { label: def?.label ?? sp.id, series: sp.series ? judgeSeriesKey(sp.series) : null, weight: sp.weight, sign: sp.sign }; });
+    const rank: number[][] = result.specs.map((_, k) => {
+      const m = memberMatrix(result.n, result.parts!, result.specs.length, k, result.conf);
+      if (result.groups) {
+        const ga = aggregateGrouped(m, result.groups, result.legs, cfg.aggregation, cfg.tau, effConfMin);
+        return pooled ? ga.pooledRank : ga.groupRank;
+      }
+      const sc = aggregate(m, cfg.aggregation, cfg.tau, effConfMin);
+      const r = new Array<number>(result.n).fill(0); orderByScore(sc, result.legs).forEach((i, pos) => { r[i] = pos + 1; });
+      return r;
+    });
+    return { labels, rank };
+  }, [result, cfg.aggregation, cfg.tau, effConfMin, pooled]);
+  const showJR = !!judgeRanks && !!cfg.showJudgeRanks;
+  const extraCols = (pooled ? 3 : altRanks ? 3 : result?.groups ? 1 : 0) + (showJR ? judgeRanks!.labels.length : 0);
 
   // Snapshot comparison: prior snapshot with the same key (or a chosen one).
   const mySnaps = useMemo(() => (result ? snapshots.filter((s) => s.key === resultKey).sort((a, b) => a.date.localeCompare(b.date)) : []), [snapshots, resultKey, result]);
@@ -739,13 +762,14 @@ export default function PairRank() {
         pct: derived.pct ? derived.pct[idx] : altIn ? altRanks!.pct[idx] : null,
         pooled: grouped ? derived.pooledRank[idx] : altIn ? altRanks!.pooledRank[idx] : null,
         altGroup: altRanks ? altRanks.labelOf[idx] : "", altSize: altRanks ? (altRanks.sizeOf.get(altRanks.labelOf[idx]) ?? 0) : 0,
+        ...(judgeRanks ? Object.fromEntries(judgeRanks.rank.map((arr, k) => [`j${k}`, arr[idx] || null])) : {}),
         // Within mode: cross-group cells are "no pair", so neutral = group-mates not decided.
         score: st.score, wins: st.wins, losses: st.losses, neutral: grouped ? Math.max(0, groupSize - 1 - st.wins - st.losses) : st.neutral, margin: st.avgMargin, agree: st.agreement,
         best: st.bestPair, worst: st.worstPair, prior, delta: prior === null ? null : prior - rank,
         bestT: st.bestPair === null ? null : result.legs[st.bestPair], worstT: st.worstPair === null ? null : result.legs[st.worstPair],
       };
     });
-  }, [result, derived, metaMap, priorRank, priorPooled, cfg.groupBy, pooled, altRanks]);
+  }, [result, derived, metaMap, priorRank, priorPooled, cfg.groupBy, pooled, altRanks, judgeRanks]);
   const cf = useColumnFilters(RANK_COLUMNS, { persistKey: "pair-rank" });
   const filteredRows = useMemo(() => cf.apply(rows), [cf.apply, rows]);
   const sortedRows = useMemo(() => sort.sortKey ? sort.apply(filteredRows, (row, key) => {
@@ -899,8 +923,9 @@ export default function PairRank() {
 
   const exportCsv = () => {
     if (!result) return;
-    const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta", "group", "group_size", "group_rank", "group_pct", "pooled_rank"];
-    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree.toFixed(3), r.prior ?? "", r.delta ?? "", JSON.stringify(r.group), r.groupSize, r.groupRank ?? "", r.pct == null ? "" : r.pct.toFixed(4), r.pooled ?? ""].join(","));
+    const jrHead = judgeRanks ? judgeRanks.labels.map((l, k) => JSON.stringify(`rank_judge${k + 1}_${l.label}${l.series ? ` @ ${l.series}` : ""}`)) : [];
+    const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta", "group", "group_size", "group_rank", "group_pct", "pooled_rank", ...jrHead];
+    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree.toFixed(3), r.prior ?? "", r.delta ?? "", JSON.stringify(r.group), r.groupSize, r.groupRank ?? "", r.pct == null ? "" : r.pct.toFixed(4), r.pooled ?? "", ...(judgeRanks ? judgeRanks.labels.map((_, k) => (r as any)[`j${k}`] ?? "") : [])].join(","));
     const blob = new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `pair_rank_${todayStr()}.csv`; a.click();
   };
@@ -1148,6 +1173,11 @@ export default function PairRank() {
         ))}
         {tab === "rank" && (
           <div className="ml-auto flex items-center gap-2 text-[11px] text-muted-foreground">
+            {judgeRanks && (
+              <label className="flex items-center gap-1 cursor-pointer" title="One column per composite member with that judge's OWN rank, computed from its votes alone — see where Trend, Value and Revisions disagree on a name">
+                <input type="checkbox" checked={!!cfg.showJudgeRanks} onChange={(e) => patch({ showJudgeRanks: e.target.checked })} data-testid="prk-judge-ranks" /> judge ranks ({judgeRanks.labels.length})
+              </label>
+            )}
             {result && !result.groups && (
               <label className="flex items-center gap-1" title="Also rank each name inside its classification group and pool those ranks — from this same run (every group's tournament is a sub-matrix of the full verdict matrix). Adds Group / Group # / Pooled # columns.">rank cols by
                 <select value={rankColsLevel ?? "none"} onChange={(e) => patch({ rankColsLevel: e.target.value as GroupLevel })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-rankcols">
@@ -1237,6 +1267,12 @@ export default function PairRank() {
                 <th className="text-right py-1 pr-2"><SortHeader label="N" columnKey="neutral" sort={sort} align="right" title="Neutral pairs (|s| < τ or conf below floor)" filter={<ColumnFilterButton cf={cf} columnKey="neutral" rows={rows} />} /></th>
                 <th className="text-right py-1 pr-2"><SortHeader label="Avg margin" columnKey="margin" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="margin" rows={rows} />} /></th>
                 <th className="text-right py-1 pr-2"><SortHeader label="Agree%" columnKey="agree" sort={sort} align="right" title="Share of this name's decided pairs whose chart agrees with the final order" filter={<ColumnFilterButton cf={cf} columnKey="agree" rows={rows} />} /></th>
+                {showJR && judgeRanks!.labels.map((l, k) => (
+                  <th key={k} className="text-right py-1 pr-2 border-l border-border/40" data-testid={`prk-jr-head-${k}`}>
+                    <SortHeader label={l.label.length > 14 ? `${l.label.slice(0, 13)}…` : l.label} columnKey={`j${k}`} sort={sort} align="right"
+                      title={`${l.label}${l.series ? ` @ ${l.series}` : ""} · weight ${l.weight}${l.sign < 0 ? " · flipped" : ""} — this judge's own ${pooled ? "pooled" : result.groups ? "within-group" : ""} rank from its votes alone; amber = far from the composite rank`} />
+                  </th>
+                ))}
                 <th className="text-left py-1 pl-2"><SortHeader label="Best pair" columnKey="best" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="best" rows={rows} />} /></th>
                 <th className="text-left py-1 pl-2"><SortHeader label="Worst pair" columnKey="worst" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="worst" rows={rows} />} /></th>
                 <th className="w-6" />
@@ -1290,6 +1326,11 @@ export default function PairRank() {
                           <td className="text-right pr-2 font-mono text-muted-foreground">{r.neutral}</td>
                           <td className="text-right pr-2 font-mono">{fmtS(r.margin)}</td>
                           <td className={`text-right pr-2 font-mono ${r.agree >= 0.9 ? "text-emerald-400" : r.agree >= 0.75 ? "text-amber-400" : "text-rose-400"}`}>{Math.round(r.agree * 100)}%</td>
+                          {showJR && judgeRanks!.labels.map((_, k) => {
+                            const jr = (r as any)[`j${k}`] as number | null;
+                            const far = jr !== null && Math.abs(jr - r.rank) > Math.max(2, r.groupSize / 4);
+                            return <td key={k} className={`text-right pr-2 font-mono border-l border-border/40 ${jr === null ? "text-muted-foreground" : far ? "text-amber-400" : ""}`} data-testid={`prk-jr-${k}-${r.ticker}`}>{jr ?? ""}</td>;
+                          })}
                           <td className="pl-2 font-mono">{r.best !== null && <button className="hover:underline text-emerald-300" onClick={(e) => { e.stopPropagation(); setDetail({ a: r.ticker, b: result.legs[r.best!] }); }}>{r.ticker}/{result.legs[r.best]} <span className="text-muted-foreground">{fmtS(matrix.s[r.idx * result.n + r.best])}</span></button>}</td>
                           <td className="pl-2 font-mono">{r.worst !== null && <button className="hover:underline text-rose-300" onClick={(e) => { e.stopPropagation(); setDetail({ a: r.ticker, b: result.legs[r.worst!] }); }}>{r.ticker}/{result.legs[r.worst]} <span className="text-muted-foreground">{fmtS(matrix.s[r.idx * result.n + r.worst])}</span></button>}</td>
                           <td><button className="text-muted-foreground hover:text-destructive" title="Remove this leg from scope" onClick={(e) => { e.stopPropagation(); removeLeg(r.ticker); }}><X className="w-3 h-3" /></button></td>

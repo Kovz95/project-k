@@ -614,6 +614,22 @@ export function scorePairChunk(payload: ChunkPayload, extra?: Record<string, Jud
   return { start, s, conf, parts, whys, bars };
 }
 
+/** One member's own verdict matrix from a run's per-judge parts (row-major
+ *  (pair, judge), canonical i<j order, each part already signed for i<j):
+ *  antisymmetric by construction. Confidence = the composite's pair conf (the
+ *  member abstained, part 0, where its own series was missing), so the same
+ *  aggregation yields that judge's own 1..N ranking with no extra scoring. */
+export function memberMatrix(n: number, parts: ArrayLike<number>, nSpecs: number, k: number, conf: ArrayLike<number>): VerdictMatrix {
+  const s = new Float32Array(n * n), c = new Float32Array(n * n);
+  let p = 0;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++, p++) {
+    const v = parts[p * nSpecs + k] ?? 0;
+    s[i * n + j] = v; s[j * n + i] = -v;
+    c[i * n + j] = conf[i * n + j]; c[j * n + i] = conf[i * n + j];
+  }
+  return { n, s, conf: c };
+}
+
 /** Assemble chunk results into the antisymmetric matrix. */
 export function assembleMatrix(n: number, chunks: ChunkResult[]): VerdictMatrix {
   const s = new Float32Array(n * n), conf = new Float32Array(n * n);

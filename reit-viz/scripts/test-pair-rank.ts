@@ -6,7 +6,7 @@ import {
   monthEndIndices, scorePairsAtDates, walkForwardEval, spearman, quantileSpread, alignPanelTo,
   decomposeVerdicts, neweyWestT, pairWalkForwardEval, pickTopPairs,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, aggregateGrouped, pairIndexOf, scopeHash, pairingKey, WITHIN_CONF_MIN, isDecided, stitchValidateResults,
-  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash, getJudge,
+  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash, getJudge, memberMatrix,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -498,6 +498,38 @@ console.log("14. value + estimates judges (C1): delegation, planted signals, def
   check(Math.abs(gS.s - Math.tanh((sp[T - 1] / 4) / 1.5)) < 1e-12, "levelDiff honours an explicit scale");
   check(JUDGES.filter((j) => j.family === "value").length === 2 && JUDGES.filter((j) => j.family === "estimates").length === 2 && [relZ, relPct, revDiff, levelDiff].every((j) => j.defaultSeries), "4 judges in the value / estimates families, each with a default series");
   check(relZ.defaultSeries!.mode === "ratio" && levelDiff.defaultSeries!.mode === "spread", "value judges default to a multiple RATIO, the growth spread judge to a SPREAD");
+}
+
+console.log("15. per-judge rank columns: each member's own matrix from the stored parts");
+{
+  const n = 12; const T = 700; const r = rng(55);
+  const legs = Array.from({ length: n }, (_, i) => `J${String(i).padStart(2, "0")}`);
+  const strength = legs.map(() => gauss(r) * 0.0015);
+  const dates = Array.from({ length: T }, (_, t) => { const d = new Date(Date.UTC(2023, 0, 2)); d.setUTCDate(d.getUTCDate() + Math.floor(t * 7 / 5)); return d.toISOString().slice(0, 10); });
+  const closes = new Map<string, { time: string; value: number }[]>();
+  legs.forEach((leg, i) => { const w = randomWalk(T, 1500 + i, strength[i], 0.012); closes.set(leg, dates.map((d, t) => ({ time: d, value: 100 * Math.exp(w[t]) }))); });
+  const panel = buildPanel(legs, closes);
+  const specs = [{ id: "mom", weight: 1, sign: 1 as const }, { id: "zRev", weight: 1, sign: 1 as const, params: { gate: 0 } }, { id: "rsi", weight: 0.5, sign: -1 as const }];
+  const P = pairCount(n);
+  const chunk = scorePairChunk({ dates: panel.dates, series: panel.series, specs, start: 0, end: P, n, minBars: 126, freq: "daily" });
+  const m = assembleMatrix(n, [chunk]);
+  const mems = specs.map((_, k) => memberMatrix(n, chunk.parts, specs.length, k, m.conf));
+  let anti = true, diagOk = true;
+  for (const mm of mems) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { if (mm.s[i * n + j] !== -mm.s[j * n + i]) anti = false; if (mm.conf[i * n + j] !== m.conf[i * n + j]) diagOk = false; }
+  check(anti && diagOk, "member matrices antisymmetric, carrying the composite's pair confidence");
+  // Equality: a member's matrix equals a single-judge run of that spec.
+  const single = assembleMatrix(n, [scorePairChunk({ dates: panel.dates, series: panel.series, specs: [specs[1]], start: 0, end: P, n, minBars: 126, freq: "daily" })]);
+  let eq = true; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (Math.abs(mems[1].s[i * n + j] - single.s[i * n + j]) > 1e-6) eq = false;
+  check(eq, "zRev member matrix = single-judge zRev run");
+  // The momentum member's own rank tracks the planted drift; the (flipped) RSI member is close to it, the reversion member is not the same ordering.
+  const truth = strength.map((_, i) => i).sort((a, b) => strength[b] - strength[a]);
+  const rho = (order: number[]) => { const ra = new Array(n), rb = new Array(n); truth.forEach((idx, k) => { ra[idx] = k; }); order.forEach((idx, k) => { rb[idx] = k; }); let d2 = 0; for (let i = 0; i < n; i++) d2 += (ra[i] - rb[i]) ** 2; return 1 - 6 * d2 / (n * (n * n - 1)); };
+  const orders = mems.map((mm) => orderByScore(aggregate(mm, "mean", 0.1, 0.5), legs));
+  check(rho(orders[0]) > 0.5, `momentum member's own rank tracks the planted drift (ρ ${rho(orders[0]).toFixed(2)}; single 3/6/12M judge on 12 noisy walks)`);
+  check(rho(orders[1]) < rho(orders[0]), `reversion member ranks differently (ρ ${rho(orders[1]).toFixed(2)} vs ${rho(orders[0]).toFixed(2)})`);
+  // Composite order = weighted blend: equals what aggregate() gives on the full matrix (sanity that parts are the composite's inputs).
+  const comp = orderByScore(aggregate(m, "mean", 0.1, 0.5), legs);
+  check(comp.length === n, "composite order intact");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

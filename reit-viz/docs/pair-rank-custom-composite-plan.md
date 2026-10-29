@@ -217,6 +217,32 @@ build / golden tests clean.
 `https://45.63.20.126` (prefs / alerts / workspaces blocked) — 10/10 with identical numbers; the
 within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
 
+## 8. Per-judge rank columns (2026-10-29, built after C1)
+
+**Ask:** "can you have multiple judges at once rank?" — read as: see each member's OWN ranking
+beside the composite. A run already stores every member's signed vote per pair (`parts`), so
+each judge's verdict matrix is `memberMatrix(n, parts, K, k, conf)` (antisymmetric by
+construction; confidence = the composite's pair conf, so an abstaining member stays neutral)
+and the same aggregation gives that judge's rank: global in all-pairs mode, within-group (or
+pooled) in within mode. No extra scoring. Rank tab: "judge ranks (K)" checkbox
+(`prk-judge-ranks`, persisted `cfg.showJudgeRanks`, shown when a result has parts and ≥ 2
+members — slimmed n > 90 results have no parts) adds one sortable column per member
+(`prk-jr-head-<k>`, cells `prk-jr-<k>-<ticker>`; header title = judge, series, weight, flip);
+amber when a member's rank is far from the composite's (> max(2, n/4)); CSV adds
+`rank_judge<k>_<label>` columns. Golden test §15: member matrices antisymmetric with the
+composite's conf, the zRev member equals a single-judge zRev run, the momentum member tracks
+planted drift while the reversion member orders differently. This is the live-ranking half of
+C4 (per-judge Validate is still pending).
+
+**Verified** (read-only proxy, prod FactSet data), 13/13: no toggle before a result; "judge
+ranks (4)" on the trend preset; columns hidden by default, 4 labelled columns when on; every
+column a permutation 1..72; each member's rank correlates with the composite (ρ 0.97 / 0.98 /
+0.79 / 0.96) yet the columns differ; a judge column sorts the table; **the momentum member's
+column equals a momentum-only run's rank (ρ 1.000 over 72 names)**; toggle hidden for a
+single-judge composite; within mode: every judge column is 1..n_g inside each of 14 groups.
+Probe: scratchpad `verify-pair-rank-judgeranks.mjs` (`PROD=1` read-only). tsc / vite build /
+golden tests clean.
+
 ## 5. Risks / decisions
 
 - **Antisymmetry is non-negotiable** — every addition is either a function of x (odd) or
