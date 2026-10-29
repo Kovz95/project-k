@@ -908,6 +908,12 @@ export async function getMetricSeries(symbol: string, metric: string, opts?: { s
     const metas = await getTickers();
     return getMetricSeries(symbol, resolveDefaultMetricFor(metric, metas.find((t) => t.ticker === symbol)), opts);
   }
+  // Client-derived event series (earnings drift): built from the name's prints +
+  // closes in lib/eventSeries (dynamic import — that module reaches back here).
+  if (metric === "Earnings drift (decayed)") {
+    const { eventSeries } = await import("@/lib/eventSeries");
+    return eventSeries(symbol, metric);
+  }
   const rawData = opts?.slim ? await getTickerRawSlim(symbol, metricSeriesInputs(metric)) : await getTickerRaw(symbol);
   return metricSeriesFromRaw(rawData, metric, await getDates());
 }

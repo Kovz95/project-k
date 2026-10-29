@@ -18,13 +18,29 @@
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-export type JudgeFamily = "trend" | "reversion" | "breakout" | "oscillator" | "value" | "estimates" | "regime" | "catalog";
+export type JudgeFamily = "trend" | "reversion" | "breakout" | "oscillator" | "value" | "estimates" | "event" | "regime" | "catalog";
 export const JUDGE_FAMILY_LABELS: Record<JudgeFamily, string> = {
-  trend: "Trend", reversion: "Reversion", breakout: "Breakout", oscillator: "Oscillator", value: "Relative value", estimates: "Estimates", regime: "Gates (confidence)", catalog: "Screener catalog",
+  trend: "Trend", reversion: "Reversion", breakout: "Breakout", oscillator: "Oscillator", value: "Relative value", estimates: "Estimates", event: "Events & flow", regime: "Gates (confidence)", catalog: "Screener catalog",
 };
 /** Which voters a gate scales: every member, or one family. */
 export type GateTarget = "all" | JudgeFamily;
-export const GATE_TARGETS: GateTarget[] = ["all", "trend", "reversion", "breakout", "oscillator", "value", "estimates", "catalog"];
+export const GATE_TARGETS: GateTarget[] = ["all", "trend", "reversion", "breakout", "oscillator", "value", "estimates", "event", "catalog"];
+
+/** Client-derived event series (lib/eventSeries.ts): the latest earnings reaction
+ *  (prior close → reaction close, %) decayed by bars since, per name. */
+export const EARNINGS_DRIFT_METRIC = "Earnings drift (decayed)";
+/** Decayed event series: at each bar, the most recent event's value × exp(−bars since / tau);
+ *  NaN before the first event. Pure — the golden test covers it. */
+export function decayedEventSeries(n: number, events: Array<{ idx: number; value: number }>, tau: number): Float64Array {
+  const out = new Float64Array(n).fill(NaN);
+  const ev = events.filter((e) => Number.isFinite(e.value) && e.idx >= 0 && e.idx < n).sort((a, b) => a.idx - b.idx);
+  let k = -1;
+  for (let t = 0; t < n; t++) {
+    while (k + 1 < ev.length && ev[k + 1].idx <= t) k++;
+    if (k >= 0) out[t] = ev[k].value * Math.exp(-(t - ev[k].idx) / Math.max(1e-9, tau));
+  }
+  return out;
+}
 
 export interface JudgeResult {
   /** Signed verdict, + = prefer the numerator leg (A over B). */
@@ -529,7 +545,41 @@ const volGate: JudgeDef = {
   },
 };
 
-export const JUDGES: JudgeDef[] = [momJudge, maTrendJudge, hhJudge, donchJudge, zRevJudge, pctRevJudge, rsiJudge, macdJudge, relZJudge, relPctJudge, revDiffJudge, levelDiffJudge, statGate, trendGate, volGate];
+// ── Events & flow judges (composite plan C5). Each scores a per-leg event /
+// flow series as a SPREAD (x = A − B), so they are the same odd functions of x
+// as every other judge; the series come from the metric layer (earnings drift
+// = lib/eventSeries.ts, Buy ratings share = shared/derivedMetrics, SI Δ and
+// HV = existing derived metrics).
+const earnDriftJudge: JudgeDef = {
+  id: "earnDrift", label: "Earnings drift A − B", family: "event",
+  describe: "Latest earnings reaction (prior close → reaction close, %) decayed by bars since (τ 21), A minus B, in units of the spread's own σ — prefers the leg with the fresher / stronger positive print (post-earnings drift). Default series: Earnings drift (decayed) spread.",
+  defaults: { win: 504, scale: 0, k: 1.5 },
+  defaultSeries: { metric: EARNINGS_DRIFT_METRIC, mode: "spread" },
+  score(x, p) { return levelDiffJudge.score(x, p); },
+};
+const ratingsDeltaJudge: JudgeDef = {
+  id: "ratingsDelta", label: "Ratings momentum A − B", family: "event",
+  describe: "Change of (Buy ÷ Total ratings)_A − (…)_B over 1/3M in σ units — prefers the leg the Street is upgrading relative to the other. Default series: Buy ratings share spread.",
+  defaults: { l1: 21, l2: 63, l3: 0, k: 1.5 },
+  defaultSeries: { metric: "Buy ratings share", mode: "spread" },
+  score(x, p) { return momJudge.score(x, p); },
+};
+const siDeltaJudge: JudgeDef = {
+  id: "siDelta", label: "Short-interest change A − B (fade)", family: "event",
+  describe: "Level of (SI Δ 1M)_A − (SI Δ 1M)_B in σ units, SIGN-FLIPPED: rising short interest is bearish, so it prefers the leg whose short interest is falling relative to the other. Default series: SI Δ 1M spread.",
+  defaults: { win: 504, scale: 0, k: 1.5 },
+  defaultSeries: { metric: "SI Δ 1M", mode: "spread" },
+  score(x, p) { const r = levelDiffJudge.score(x, p); return { ...r, s: -r.s }; },
+};
+const volDiffJudge: JudgeDef = {
+  id: "volDiff", label: "Realised vol A − B (prefer calm)", family: "event",
+  describe: "Level of (HV 60D)_A − (HV 60D)_B in σ units, SIGN-FLIPPED: prefers the calmer leg. Flip it to prefer the higher-vol leg. Default series: HV 60D spread.",
+  defaults: { win: 504, scale: 0, k: 1.5 },
+  defaultSeries: { metric: "HV 60D", mode: "spread" },
+  score(x, p) { const r = levelDiffJudge.score(x, p); return { ...r, s: -r.s }; },
+};
+
+export const JUDGES: JudgeDef[] = [momJudge, maTrendJudge, hhJudge, donchJudge, zRevJudge, pctRevJudge, rsiJudge, macdJudge, relZJudge, relPctJudge, revDiffJudge, levelDiffJudge, earnDriftJudge, ratingsDeltaJudge, siDeltaJudge, volDiffJudge, statGate, trendGate, volGate];
 export const isGateSpec = (spec: JudgeSpec, extra?: Record<string, JudgeDef>): boolean => getJudge(spec.id, extra)?.kind === "gate";
 const JUDGE_BY_ID = new Map(JUDGES.map((j) => [j.id, j]));
 
@@ -620,6 +670,41 @@ export function scoreSeries(
     if (share < minAgree) { ruleWhy.push(`agreement ${Math.round(share * 100)}% < ${Math.round(minAgree * 100)}% → 0`); s = 0; }
   }
   return { s, conf, parts, why: [...whys, ...gateWhy, ...ruleWhy].join("\n") };
+}
+
+// ── Antisymmetry self-check (composite plan C6) ──────────────────────────────
+export interface SelfCheckResult {
+  trials: number; bars: number;
+  /** max |s(x) + s(−x)| over the trials (0 = exactly antisymmetric). */
+  maxS: number;
+  /** max |conf(x) − conf(−x)|. */
+  maxConf: number;
+  byMember: Array<{ id: string; maxS: number }>;
+}
+/** Score a composite on random walks and their mirror images: a composite that
+ *  respects "order does not matter" returns exactly s(−x) = −s(x). Judges with
+ *  their own series get an independent random series (mirrored too). Pure and
+ *  deterministic (own PRNG), so it runs inline in the page. */
+export function selfCheckAntisymmetry(specs: JudgeSpec[], combine?: CombineCfg, extra?: Record<string, JudgeDef>, trials = 16, bars = 520): SelfCheckResult {
+  let seed = 0x9e3779b9 >>> 0;
+  const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const gauss = () => { const u = Math.max(rnd(), 1e-12), v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  const walk = (drift: number, vol: number, mr: number) => { const x = new Float64Array(bars); for (let i = 1; i < bars; i++) x[i] = x[i - 1] * (1 - mr) + drift + vol * gauss(); return x; };
+  const neg = (a: Float64Array) => a.map((v) => -v);
+  const keys = specs.map((sp) => (sp.series ? judgeSeriesKey(sp.series) : ""));
+  const distinct = [...new Set(keys.filter(Boolean))];
+  let maxS = 0, maxConf = 0;
+  const byMember = specs.map((sp) => ({ id: sp.id, maxS: 0 }));
+  for (let t = 0; t < trials; t++) {
+    const x = walk((rnd() - 0.5) * 0.004, 0.005 + rnd() * 0.02, t % 3 === 0 ? rnd() * 0.1 : 0);
+    const extras = new Map(distinct.map((k) => [k, walk((rnd() - 0.5) * 0.004, 0.005 + rnd() * 0.02, t % 2 ? rnd() * 0.05 : 0)]));
+    const xb = distinct.length ? specs.map((_, k) => (keys[k] ? extras.get(keys[k]) : undefined)) : undefined;
+    const xbN = xb ? xb.map((a) => (a ? neg(a) : undefined)) : undefined;
+    const a = scoreSeries(x, specs, extra, xb, combine), b = scoreSeries(neg(x), specs, extra, xbN, combine);
+    maxS = Math.max(maxS, Math.abs(a.s + b.s)); maxConf = Math.max(maxConf, Math.abs(a.conf - b.conf));
+    specs.forEach((_, k) => { byMember[k].maxS = Math.max(byMember[k].maxS, Math.abs((a.parts[k] ?? 0) + (b.parts[k] ?? 0))); });
+  }
+  return { trials, bars, maxS, maxConf, byMember };
 }
 
 /** Rank-average combination (plan C3), a post-pass over a run's assembled parts

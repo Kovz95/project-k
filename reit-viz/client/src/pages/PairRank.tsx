@@ -40,7 +40,7 @@ import {
   monthEndIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
   distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, memberValidate, GATE_TARGETS, isGateSpec, type JudgeSeries, type GateTarget,
-  COMBINE_RULES, DEFAULT_COMBINE, rankMeanFromParts, setMatrixFromPairs, type CombineCfg,
+  COMBINE_RULES, DEFAULT_COMBINE, rankMeanFromParts, setMatrixFromPairs, selfCheckAntisymmetry, type CombineCfg, type SelfCheckResult,
   type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
   type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult, type Pairing, type PairGroup,
 } from "@/lib/pairRank";
@@ -62,6 +62,9 @@ const LEGS_KEY = "reit-viz:pair-rank:legs-v1";
 const RESULTS_KEY = "reit-viz:pair-rank:results-v1";
 const OVERRIDES_KEY = "reit-viz:pair-rank:overrides";
 const SNAPSHOTS_KEY = "reit-viz:pair-rank:snapshots";
+/** Named custom composites (judges + combine rule), a server-pref library shared across scopes and devices (composite plan C6). */
+const COMPOSITES_KEY = "reit-viz:pair-rank:composites";
+interface SavedComposite { id: string; name: string; specs: JudgeSpec[]; combine?: CombineCfg; savedAt: string; }
 const WR_LISTS_KEY = "reit-viz:weekly-ranks:lists";
 
 const BASIS_OPTIONS: { value: string; label: string }[] = [
@@ -963,6 +966,29 @@ export default function PairRank() {
   const allJudgeDefs = useMemo(() => [...JUDGES, ...Object.values(catalogJudges())], []);
   const updateSpec = (k: number, p: Partial<JudgeSpec>) => patch({ presetId: "custom", customSpecs: activeSpecs.map((s, i) => (i === k ? { ...s, ...p } : s)) });
   const removeSpec = (k: number) => patch({ presetId: "custom", customSpecs: activeSpecs.filter((_, i) => i !== k) });
+  // ── Composites library (server pref) + antisymmetry self-check (plan C6) ──
+  const [composites, setComposites] = useState<SavedComposite[]>([]);
+  const compHydrated = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    void loadServerPref<{ composites: SavedComposite[] }>(COMPOSITES_KEY).then((v) => { if (!cancelled) { if (v && Array.isArray(v.composites)) setComposites(v.composites); compHydrated.current = true; } });
+    return () => { cancelled = true; };
+  }, []);
+  useEffect(() => { if (compHydrated.current) saveServerPref(COMPOSITES_KEY, { composites }); }, [composites]);
+  const [compName, setCompName] = useState("");
+  const saveComposite = () => {
+    const name = compName.trim(); if (!name) return;
+    const entry: SavedComposite = { id: `cmp-${Date.now().toString(36)}`, name, specs: activeSpecs.map((s) => ({ ...s, params: s.params ? { ...s.params } : undefined, series: s.series ? { ...s.series } : undefined })), combine: combineCfg, savedAt: new Date().toISOString() };
+    setComposites((prev) => { const i = prev.findIndex((c) => c.name === name); return i >= 0 ? prev.map((c, k) => (k === i ? { ...entry, id: c.id } : c)) : [...prev, entry]; });
+  };
+  const loadComposite = (c: SavedComposite) => { patch({ presetId: "custom", customSpecs: c.specs.map((s) => ({ ...s })), combine: { ...DEFAULT_COMBINE, ...(c.combine ?? {}) } }); setCompName(c.name); setShowJudgeEditor(true); };
+  const deleteComposite = () => { const name = compName.trim(); setComposites((prev) => prev.filter((c) => c.name !== name)); };
+  const [selfCheck, setSelfCheck] = useState<SelfCheckResult | null>(null);
+  const runSelfCheck = () => {
+    const extra = activeSpecs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
+    setSelfCheck(selfCheckAntisymmetry(activeSpecs, combineCfg, extra));
+  };
+  useEffect(() => { setSelfCheck(null); }, [currentJudgeHash]);
   // Value / estimates judges arrive with the series they were designed for (plan C1); the row's picker can change or clear it.
   const addSpec = (id: string) => {
     const def = allJudgeDefs.find((d) => d.id === id);
@@ -1121,10 +1147,31 @@ export default function PairRank() {
             <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title="|vote| below this counts as abstaining (vote rule, veto, min agree)">vote τ
               <Input type="number" step="0.05" min={0} max={1} value={combineCfg.voteTau} onChange={(e) => patch({ combine: { ...combineCfg, voteTau: Math.max(0, Math.min(1, +e.target.value || 0)) } })} className="h-6 w-14 text-[11px]" data-testid="prk-combine-votetau" />
             </label>
+            <div className="h-4 w-px bg-border mx-1" />
+            <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title="Named composites (judges + combine rule) saved on the server — shared across scopes and devices">composites
+              <select value="" onChange={(e) => { const c = composites.find((x) => x.id === e.target.value); if (c) loadComposite(c); }} className="h-6 bg-background border border-border rounded px-1 text-[11px] max-w-[160px]" data-testid="prk-comp-select">
+                <option value="">— load —</option>
+                {composites.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.specs.length})</option>)}
+              </select>
+            </label>
+            <Input value={compName} onChange={(e) => setCompName(e.target.value)} placeholder="name…" className="h-6 w-28 text-[11px]" data-testid="prk-comp-name" />
+            <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={saveComposite} disabled={!compName.trim()} title="Save the current judges + combine rule under this name (overwrites a same-named composite)" data-testid="prk-comp-save">Save</Button>
+            {composites.some((c) => c.name === compName.trim()) && (
+              <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] text-destructive" onClick={deleteComposite} data-testid="prk-comp-delete">Delete</Button>
+            )}
+            <div className="h-4 w-px bg-border mx-1" />
+            <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={runSelfCheck} title="Score this composite on random walks and their mirror images: a composite that respects 'order does not matter' returns exactly s(−x) = −s(x). Catches a judge (e.g. a screener signal with asymmetric long / short rules) that would make A/B disagree with B/A." data-testid="prk-selfcheck">Self-check</Button>
+            {selfCheck && (
+              <span className={`text-[11px] ${selfCheck.maxS < 1e-9 && selfCheck.maxConf < 1e-9 ? "text-emerald-400" : "text-rose-400"}`} data-testid="prk-selfcheck-result"
+                title={selfCheck.byMember.map((m) => `${m.id}: ${m.maxS.toExponential(1)}`).join("\n")}>
+                antisymmetry: max |s(x)+s(−x)| {selfCheck.maxS.toExponential(1)} · conf Δ {selfCheck.maxConf.toExponential(1)} over {selfCheck.trials} mirrored series
+                {selfCheck.maxS < 1e-9 && selfCheck.maxConf < 1e-9 ? " ✓" : ` — worst: ${selfCheck.byMember.slice().sort((a, b) => b.maxS - a.maxS)[0]?.id}`}
+              </span>
+            )}
             {cfg.presetId !== "custom" && <span className="text-[10px] text-muted-foreground">(editing any row makes this a Custom composite)</span>}
             <select value="" onChange={(e) => { if (e.target.value) addSpec(e.target.value); }} className="h-6 bg-background border border-border rounded px-1 text-[11px] ml-auto" data-testid="prk-judge-add">
               <option value="">+ add judge…</option>
-              {(["trend", "reversion", "breakout", "oscillator", "value", "estimates", "regime"] as const).map((fam) => (
+              {(["trend", "reversion", "breakout", "oscillator", "value", "estimates", "event", "regime"] as const).map((fam) => (
                 <optgroup key={fam} label={JUDGE_FAMILY_LABELS[fam]}>{JUDGES.filter((j) => j.family === fam).map((j) => <option key={j.id} value={j.id}>{j.label}{j.defaultSeries ? ` (on ${judgeSeriesKey(j.defaultSeries)})` : ""}</option>)}</optgroup>
               ))}
               <optgroup label="Screener catalog (on the ratio)">{catalogJudgeCandidates().map((s) => <option key={s.id} value={CATALOG_JUDGE_PREFIX + s.id}>{s.label}</option>)}</optgroup>

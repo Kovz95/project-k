@@ -47,6 +47,10 @@ export const DERIVED_METRICS = [
   "SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M",
   // Realized vol + Volume alias are resolved in shared/derivedMetrics.ts.
   "HV 30D", "HV 60D", "HV 90D", "HV 180D",
+  // Pair Rank events & flow judges (composite plan C5): Buy ÷ Total ratings
+  // (shared/derivedMetrics RATIO_METRICS) and the decayed earnings reaction
+  // (lib/eventSeries).
+  "Buy ratings share", "Earnings drift (decayed)",
   // Guidance vs consensus frozen at each issuance/revision print
   "FFO Guidance @Issue vs Cons%", "AFFO Guidance @Issue vs Cons%",
   "EBITDA Guidance @Issue vs Cons%", "EPS Guidance @Issue vs Cons%",

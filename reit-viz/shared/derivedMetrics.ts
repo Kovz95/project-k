@@ -37,6 +37,8 @@ export const RATIO_METRICS: Record<string, { num: string; den: string; minus1: b
   "FFO Yield FY2":  { num: "close", den: "FFO FY2",  minus1: false, invert: true },
   "AFFO Yield LTM": { num: "close", den: "AFFO LTM", minus1: false, invert: true },
   "AFFO Yield FY2": { num: "close", den: "AFFO FY2", minus1: false, invert: true },
+  // Sell-side stance as a share (0..1): Buy ÷ Total — the ratings-delta judge's series (Pair Rank composite plan C5).
+  "Buy ratings share": { num: "Buy Ratings", den: "Total ratings", minus1: false },
 };
 
 /** Trailing change of a stored series vs ~1 year (252 trading days) earlier, DECIMAL. */
@@ -88,6 +90,8 @@ export const RENAMED_METRICS: Record<string, string> = {
 /** Stored series `metric` is computed from, or null when it isn't derived here. */
 export function derivedSeriesSources(metric: string): string[] | null {
   if (metric in HV_WINDOWS) return ["close"];
+  // Client-built event series (reit-viz/client/src/lib/eventSeries.ts): the name's prints on its closes.
+  if (metric === "Earnings drift (decayed)") return ["close"];
   if (metric in METRIC_ALIASES) return [METRIC_ALIASES[metric]];
   const r = RATIO_METRICS[metric];
   if (r) return [r.num, r.den];

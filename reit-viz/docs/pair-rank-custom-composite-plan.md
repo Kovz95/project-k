@@ -4,7 +4,8 @@ _Drafted 2026-10-29. Status: **C0 SHIPPED cb6811b, prod-verified 2026-10-29** (p
 **C1 SHIPPED e1374f9, prod-verified 2026-10-29** (value + estimates judges — §7); per-judge rank
 columns SHIPPED 1b5733f (§8); **C4 per-judge Validate SHIPPED 3149954, prod-verified 2026-10-29**
 (§9; fitted weights not built); **C2 gates SHIPPED b0ec265, prod-verified 2026-10-29** (§10); **C3 combination rules SHIPPED
-5cf5568, prod-verified 2026-10-29** (§11); C5, C6 pending.
+5cf5568, prod-verified 2026-10-29** (§11); **C5 events & flow BUILT 2026-10-29** (§12); **C6 composites library + self-check BUILT
+2026-10-29** (§13). Every phase of this plan is now built._
 Companion to `docs/pair-rank-plan.md` §4 and `docs/pair-rank-by-classification-plan.md`._
 
 ## 0. Ask (user's words)
@@ -373,6 +374,76 @@ vite build / golden tests clean.
 `https://45.63.20.126` (prefs / alerts / workspaces blocked) — 13/13 with identical numbers (8
 unanimous, 2,444 dissenting, 2,125 floored, 964 vetoed); the within-pairing probe re-ran as a
 regression with `BLOCK_PREFS=1`.
+
+## 12. Events & flow (C5, 2026-10-29)
+
+**What changed from §2.2.** With C0's per-judge series every event / flow judge is a judge on a
+SPREAD of a per-leg series, so the work was mostly in the metric layer, not the kernel:
+
+| Series | Where | Note |
+|---|---|---|
+| `Earnings drift (decayed)` | new `lib/eventSeries.ts`, served by `getMetricSeries` through a dynamic import (earningsReaction imports dataService — cycle); `decayedEventSeries` (kernel, pure) | per name: latest print's reaction return (prior close → reaction close, %, the lib's reaction-bar rule via `loadPrintEvents` on the FMP basis — no consensus fetch) × exp(−bars since / 21); NaN before the first print; cached per ticker; registered in `DERIVED_METRICS` and `derivedSeriesSources` (["close"]) so the picker treats it as backed |
+| `Buy ratings share` | `shared/derivedMetrics.RATIO_METRICS` (Buy Ratings ÷ Total ratings) | materialises app-wide like the other ratio metrics; "Ratings & Sentiment" category |
+| `SI Δ 1M`, `HV 60D` | already existed | |
+
+| Judge (family **event** "Events & flow") | Score | Default series |
+|---|---|---|
+| `earnDrift` Earnings drift A − B | spread level (= `levelDiff`) — prefers the fresher / stronger positive print | Earnings drift (decayed) spread |
+| `ratingsDelta` Ratings momentum A − B | 1/3M momentum of the share spread (= `mom` 21/63) — prefers the leg being upgraded | Buy ratings share spread |
+| `siDelta` Short-interest change A − B (fade) | spread level, sign-flipped — prefers falling short interest | SI Δ 1M spread |
+| `volDiff` Realised vol A − B (prefer calm) | spread level, sign-flipped — prefers the calmer leg | HV 60D spread |
+
+Catalog bridge: close-only, non-costly **event** signals now qualify as judges (52-week break,
+capitulation, down-streak, drawdown extreme — 4; gap reversion / volume spike need OHLC or
+volume, channel break is costly). A pair has no OHLC bar of its own, so OHLC-only signals stay
+out by design; the OHLC half of §2.2 is covered where it matters by `volDiff` on realised vol.
+
+**Golden test §19:** decayed series (NaN before, value at, e-fold after τ, latest print wins,
+empty / out-of-range), the four judges' delegation and sign flips, family / default modes; the
+§1 antisymmetry sweep covers them (19 judges now).
+
+**Verified** (read-only proxy, prod FactSet data), 12/12: Events & flow group with the 4 judges
+naming their spread series; catalog group has the 4 event signals (29 total) and none of the
+OHLC / volume / costly ones; the basis picker lists Buy ratings share and Earnings drift
+(decayed); adding the four attaches spread series; readout "+4 judge series (360 fetches)"; the
+6-member composite (with a catalog 52-week-break judge) is antisymmetric and finite over 72
+names; the four members score on 2,556 / 2,328 / 2,556 / 2,556 of 2,556 pairs (ratings share is
+missing for a few names); detail breakdown lists each with its series; the vol member's vote is
+the flipped spread level. Real alert worker (`run-alert-local.mjs SERIES=2`: momentum +
+earnings drift + ratings momentum + vol gate): 44 hits over 14 groups, all keys / groups correct
+— the event series load inside the worker thread. tsc / vite build / golden tests clean.
+
+## 13. Composites library + antisymmetry self-check (C6, 2026-10-29)
+
+**Library.** Server pref `reit-viz:pair-rank:composites` = `{ composites: [{ id, name, specs,
+combine, savedAt }] }` — a composite is the judges (with params, series, gate targets, veto
+flags) plus the combine rule, independent of scope / basket / pairing, so it is shareable across
+scopes and devices. Editor header: `prk-comp-select` (load → `presetId: "custom"`, specs and
+combine applied), `prk-comp-name` + `prk-comp-save` (upsert by name), `prk-comp-delete` (shown
+when the typed name exists). Hydrate / save follow the overrides pattern (hydrated flag, so a
+blocked prefs endpoint never triggers a write).
+
+**Self-check.** `selfCheckAntisymmetry(specs, combine, extra, trials = 16, bars = 520)` (kernel,
+pure, own PRNG): scores the composite on random walks and their mirror images — judges with
+their own series get independent mirrored series — and reports max |s(x) + s(−x)|, max
+|conf(x) − conf(−x)| and the worst member. `prk-selfcheck` → `prk-selfcheck-result` (green ✓
+under 1e-9, red with the worst member otherwise; tooltip lists every member); the result
+clears whenever the judge hash changes. Rationale: screener-catalog signals are bridged through
+`exp(x)` and their long / short rules need not mirror, so a composite that includes one should
+be checked rather than assumed — this is the "order does not matter" invariant made testable
+from the UI.
+
+**Golden test §20:** all four presets antisymmetric to float noise (zRev / pctRev leave ~1e-16);
+series judges + a gate + the vote rule exactly 0 for every member; a deliberately biased test
+judge is caught (max 0.20) and named as the worst member while momentum stays at 0.
+
+**Verified** (read-only proxy, in-memory prefs), 11/11: trend preset ✓ with 0.0e+0 / 0.0e+0;
+result clears on a composite change; momentum + relZ@P/FFO + earnDrift@spread + trend gate
+under the vote rule ✓; a composite with a catalog 52-week-break judge reports a number (0 here);
+library: empty → save "Probe composite" (2 judges, series, geo rule persisted) → Delete appears
+→ change the composite → load restores 2 judges, the series and the geo rule → same-named save
+overwrites → delete empties it. Probe: scratchpad `verify-pair-rank-c6.mjs` (`PROD=1` = self-check
+only, prefs blocked). tsc / vite build / golden tests clean.
 
 ## 5. Risks / decisions
 

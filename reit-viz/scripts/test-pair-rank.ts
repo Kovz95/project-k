@@ -7,6 +7,7 @@ import {
   decomposeVerdicts, neweyWestT, pairWalkForwardEval, pickTopPairs,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, aggregateGrouped, pairIndexOf, scopeHash, pairingKey, WITHIN_CONF_MIN, isDecided, stitchValidateResults,
   distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash, getJudge, memberMatrix, memberValidate, isGateSpec, rankMeanFromParts, setMatrixFromPairs, DEFAULT_COMBINE,
+  decayedEventSeries, EARNINGS_DRIFT_METRIC, selfCheckAntisymmetry,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -646,6 +647,39 @@ console.log("18. combination rules (C3): vote / unanimous / rank-average / veto 
   check(rhoRm > 0.6, `rank-average still tracks the planted drift order despite the fade member (ρ ${rhoRm.toFixed(2)}, top ${legs[order[0]]})`);
   check(judgeHash(specs, "daily", "close", 126, { ...DEFAULT_COMBINE, rule: "vote" }) !== judgeHash(specs, "daily", "close", 126) && judgeHash(specs, "daily", "close", 126, DEFAULT_COMBINE) === judgeHash(specs, "daily", "close", 126), "combine enters the hash only when non-default; veto enters it");
   check(judgeHash([{ ...specs[0], veto: true }], "daily", "close", 126) !== judgeHash([specs[0]], "daily", "close", 126), "veto flag changes the hash");
+}
+
+console.log("19. events & flow (C5): decayed event series + the four spread judges");
+{
+  const n = 300;
+  const ev = decayedEventSeries(n, [{ idx: 50, value: 4 }, { idx: 150, value: -2 }], 21);
+  check(Number.isNaN(ev[49]) && ev[50] === 4 && Math.abs(ev[71] - 4 * Math.exp(-1)) < 1e-12 && ev[150] === -2 && Math.abs(ev[171] - -2 * Math.exp(-1)) < 1e-12, "decayed event series: NaN before the first print, value at the print, e-fold after τ, latest print wins");
+  check(decayedEventSeries(n, [], 21).every(Number.isNaN) && decayedEventSeries(n, [{ idx: 400, value: 1 }], 21).every(Number.isNaN), "no / out-of-range events → all NaN");
+  const T = 700; const r = rng(515);
+  const x = randomWalk(T, 91, 0.0005, 0.01);
+  const ed = getJudge("earnDrift")!, rd = getJudge("ratingsDelta")!, sd = getJudge("siDelta")!, vd = getJudge("volDiff")!, ld = getJudge("levelDiff")!, mom = getJudge("mom")!;
+  check([ed, rd, sd, vd].every((j) => j.family === "event" && j.defaultSeries?.mode === "spread") && ed.defaultSeries!.metric === EARNINGS_DRIFT_METRIC && rd.defaultSeries!.metric === "Buy ratings share" && sd.defaultSeries!.metric === "SI Δ 1M" && vd.defaultSeries!.metric === "HV 60D", "4 event / flow judges with spread default series");
+  const a = ed.score(x, ed.defaults), b = ld.score(x, ld.defaults);
+  check(a.s === b.s && a.conf === b.conf, `earnDrift = spread level (s ${a.s.toFixed(3)})`);
+  const c = rd.score(x, rd.defaults), d = mom.score(x, { l1: 21, l2: 63, l3: 0, k: 1.5 });
+  check(c.s === d.s && c.conf === d.conf, `ratingsDelta = 1/3M momentum of the share spread (s ${c.s.toFixed(3)})`);
+  const e = sd.score(x, sd.defaults), f = vd.score(x, vd.defaults);
+  check(e.s === -b.s && f.s === -b.s && e.conf === b.conf, "siDelta and volDiff are the spread level sign-flipped (prefer falling SI / the calmer leg)");
+  const sp = new Float64Array(T); for (let t = 0; t < T; t++) sp[t] = 3 + 0.5 * gauss(r);
+  check(sd.score(sp, sd.defaults).s < -0.5 && vd.score(sp, vd.defaults).s < -0.5, "a leg with persistently higher SI change / vol than its pair is disfavoured");
+}
+
+console.log("20. antisymmetry self-check (C6): presets pass exactly, an asymmetric judge is caught");
+{
+  for (const p of JUDGE_PRESETS) { const r = selfCheckAntisymmetry(p.specs); check(r.maxS < 1e-12 && r.maxConf < 1e-12, `${p.label}: max |s(x)+s(−x)| = ${r.maxS.toExponential(1)}, conf Δ ${r.maxConf.toExponential(1)} over ${r.trials} mirrored series (float noise only)`); }
+  const mixed = [{ id: "mom", weight: 1, sign: 1 as const }, { id: "relZ", weight: 1, sign: 1 as const, series: { metric: "P/FFO (FY1)", mode: "ratio" as const } }, { id: "gateVol", weight: 1, sign: 1 as const, gateTo: "all" as const }];
+  const rm = selfCheckAntisymmetry(mixed, { ...DEFAULT_COMBINE, rule: "vote" });
+  check(rm.maxS === 0 && rm.maxConf === 0 && rm.byMember.every((m) => m.maxS === 0), "per-judge series + a gate + the vote rule: exactly antisymmetric, every member 0");
+  // A deliberately asymmetric judge (long bias) is caught and named.
+  const bad = { id: "badBias", label: "Bad bias", family: "trend" as const, describe: "", defaults: {}, score: (x: Float64Array) => ({ s: Math.tanh(x[x.length - 1]) + 0.2, conf: 1, why: "" }) };
+  const rb = selfCheckAntisymmetry([{ id: "mom", weight: 1, sign: 1 as const }, { id: "badBias", weight: 1, sign: 1 as const }], undefined, { badBias: bad });
+  const worst = rb.byMember.slice().sort((a, b) => b.maxS - a.maxS)[0];
+  check(rb.maxS > 0.1 && worst.id === "badBias" && rb.byMember.find((m) => m.id === "mom")!.maxS === 0, `asymmetric judge caught: max ${rb.maxS.toFixed(2)}, worst member ${worst.id}, momentum member still 0`);
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

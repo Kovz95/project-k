@@ -10,11 +10,14 @@ import type { JudgeDef } from "@/lib/pairRank";
 
 export const CATALOG_JUDGE_PREFIX = "catalog:";
 
-/** Catalog signals usable as ratio judges (close-only, single mode, not costly). */
+/** Catalog signals usable as ratio judges (close-only, single mode, not costly).
+ *  Close-only "event" signals (52-week break, capitulation, down-streak,
+ *  drawdown extreme, channel break) qualify since composite plan C5; the ones
+ *  that need OHLC / volume stay out — a pair has no bar of its own. */
 export function catalogJudgeCandidates(): CatalogSignal[] {
   return UNIVERSAL_SIGNAL_CATALOG.filter(
     (s) => s.mode === "single" && !s.costly && !s.requires.ohlc && !s.requires.volume && !s.requires.valuation
-      && s.family !== "event" && s.family !== "fundamental",
+      && s.family !== "fundamental",
   );
 }
 
