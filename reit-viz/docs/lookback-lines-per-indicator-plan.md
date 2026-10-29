@@ -133,7 +133,8 @@ aborted — 4 blocked, zero writes): **34 / 34**, identical hit counts (Charts s
 Pairs 14 → 49 → 14).
 
 Default flipped to ON: probe now asserts the switch is checked on a fresh profile (Charts + Pairs)
-and measures the floor with the mirror turned OFF first — **36 / 36** locally; prod: _(below)_.
+and measures the floor with the mirror turned OFF first — **36 / 36** locally and **36 / 36** on prod
+(commit ca5b6aa, deploy run 40852066110 success, 4 blocked writes, zero writes).
 
 ### 5.2 Verification
 
