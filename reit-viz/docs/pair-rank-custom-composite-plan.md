@@ -3,7 +3,8 @@
 _Drafted 2026-10-29. Status: **C0 SHIPPED cb6811b, prod-verified 2026-10-29** (per-judge series — §6);
 **C1 SHIPPED e1374f9, prod-verified 2026-10-29** (value + estimates judges — §7); per-judge rank
 columns SHIPPED 1b5733f (§8); **C4 per-judge Validate SHIPPED 3149954, prod-verified 2026-10-29**
-(§9; fitted weights not built); **C2 gates SHIPPED b0ec265, prod-verified 2026-10-29** (§10); C3, C5, C6 pending.
+(§9; fitted weights not built); **C2 gates SHIPPED b0ec265, prod-verified 2026-10-29** (§10); **C3 combination rules BUILT
+2026-10-29** (§11); C5, C6 pending.
 Companion to `docs/pair-rank-plan.md` §4 and `docs/pair-rank-by-classification-plan.md`._
 
 ## 0. Ask (user's words)
@@ -327,6 +328,46 @@ vite build / golden tests clean.
 `https://45.63.20.126` (prefs / alerts / workspaces blocked; the Validate step is skipped on
 prod) — 16/16 with identical numbers (12 fully gated cells, 2,232 scaled, 999 changed toward
 momentum); the within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
+
+## 11. Combination rules (C3, 2026-10-29)
+
+**Model.** `CombineCfg { rule, minAgree, voteTau }` on the config (`cfg.combine`, default =
+weighted mean with no floor, which keeps every existing hash); `JudgeSpec.veto` per voter.
+`scoreSeries(…, combine)` applies, in order: the **rule**, then the **veto**, then the
+**agreement floor** — each on the gate-scaled votes, so C2 and C3 compose. All rules are odd in
+x (flipping every vote flips the result), so antisymmetry holds by construction.
+
+| Rule | s | Notes |
+|---|---|---|
+| Weighted mean (default) | Σ w·cv·vote ÷ Σ w·cv | unchanged |
+| Vote | Σ w·cv·sign(vote)·[|vote| ≥ voteTau] ÷ Σ w·cv | ±1 exactly when every voter leans one way |
+| Unanimous (geometric) | sign × exp(Σ w·cv·ln|vote| ÷ Σ w·cv) if every non-zero vote agrees, else 0 | rewards agreement, punishes any dissent |
+| Rank average | per voter: sign × percentile of |vote| among that voter's |votes| across the whole run, then the weight-mean | **post-pass** `rankMeanFromParts` on the assembled parts (needs the run's distribution): page run, Validate (per date, parts kept) and the alert engine all apply it; scale-free; gates / zero weights skipped |
+| Veto (per voter) | s → 0 when a veto voter opposes the verdict's sign by ≥ voteTau | |
+| Min agree | s → 0 when the weighted share of live votes (|vote| ≥ voteTau) on the verdict's side < minAgree | measured against the verdict's sign, so a light live vote outweighed by abstainers can still fail it |
+
+`judgeHash` gains `combine` (only when non-default) and `veto` (only when set). Editor header:
+`prk-combine` rule select (with hints), `prk-combine-minagree`, `prk-combine-votetau`; voter rows
+get a `prk-judge-veto-<k>` checkbox; the run meta tags a non-default rule / floor
+(`prk-run-combine`); the detail breakdown explains vote / unanimity / veto / agreement outcomes.
+Per-judge rank columns and per-member Validate still read the raw votes, so they are unchanged
+by the rule.
+
+**Golden test §18:** mean / vote / geo odd in x with even conf; default reproduces the plain
+mean; vote in [−1, 1]; geo = geometric mean when unanimous, 0 on dissent (a judge vs its flipped
+twin); veto zeroes an opposed verdict; min agree 100% → 0 on a split, 50% keeps it; rank-average
+matrix antisymmetric, in [−1, 1], scale-free (one member shrunk 100× changes nothing) and still
+tracks planted drift (ρ 0.90); hash behaviour for combine and veto.
+
+**Verified** (read-only proxy, prod FactSet data, one page session), 13/13: no tag on the mean;
+rule select with 4 rules; changing the rule flags stale; vote run has identical member votes and
+a new hash, antisymmetric, |s| ≤ 1 and exactly ±1 on the 8 unanimous pairs, meta "· Vote"; geo is
+0 on all 2,444 dissenting pairs and non-zero when unanimous; **rank-average equals the rank
+transform recomputed from the stored votes on every pair (max |Δ| 1.4e-8)**; judge-rank columns
+unchanged; min agree 100% sends 2,125 pairs with a live opposing vote to neutral and keeps the
+rest, meta "agree ≥ 100%"; veto on the z-score member neutralises exactly the 964 pairs where it
+opposes the verdict. Probe: scratchpad `verify-pair-rank-c3.mjs` (`PROD=1` read-only). tsc /
+vite build / golden tests clean.
 
 ## 5. Risks / decisions
 

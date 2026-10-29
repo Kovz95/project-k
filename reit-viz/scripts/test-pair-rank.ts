@@ -6,7 +6,7 @@ import {
   monthEndIndices, scorePairsAtDates, walkForwardEval, spearman, quantileSpread, alignPanelTo,
   decomposeVerdicts, neweyWestT, pairWalkForwardEval, pickTopPairs,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, aggregateGrouped, pairIndexOf, scopeHash, pairingKey, WITHIN_CONF_MIN, isDecided, stitchValidateResults,
-  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash, getJudge, memberMatrix, memberValidate, isGateSpec,
+  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash, getJudge, memberMatrix, memberValidate, isGateSpec, rankMeanFromParts, setMatrixFromPairs, DEFAULT_COMBINE,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -596,6 +596,56 @@ console.log("17. gates (C2): even confidence modifiers that never vote; family t
   check(Math.abs(withRev.s - expS) < 1e-9 && Math.abs(withRev.conf - expC) < 1e-9, `gate → reversion only: scales zRev's conf by ${gRev.toFixed(2)}, momentum untouched (s ${withRev.s.toFixed(3)})`);
   check(/gate → reversion ×/.test(withRev.why), "why text names the gate, its target and its factor");
   check(judgeHash([...voters, { id: "gateVol", weight: 1, sign: 1, gateTo: "trend" }], "daily", "close", 126) !== judgeHash([...voters, { id: "gateVol", weight: 1, sign: 1 }], "daily", "close", 126), "gateTo enters the judge hash");
+}
+
+console.log("18. combination rules (C3): vote / unanimous / rank-average / veto / min-agree — all antisymmetric");
+{
+  const T = 700; const r = rng(4040);
+  const x = randomWalk(T, 77, 0.0008, 0.01);
+  const specs = [{ id: "mom", weight: 1, sign: 1 as const }, { id: "zRev", weight: 1, sign: 1 as const, params: { gate: 0 } }, { id: "rsi", weight: 0.5, sign: 1 as const }];
+  const rules = ["mean", "vote", "geo"] as const;
+  let odd = true;
+  for (const rule of rules) { const a = scoreSeries(x, specs, undefined, undefined, { ...DEFAULT_COMBINE, rule }), b = scoreSeries(x.map((v) => -v), specs, undefined, undefined, { ...DEFAULT_COMBINE, rule }); if (Math.abs(a.s + b.s) > 1e-12 || Math.abs(a.conf - b.conf) > 1e-12) odd = false; }
+  check(odd, "mean / vote / geo rules: s(−x) = −s(x), conf even");
+  const mean = scoreSeries(x, specs), dflt = scoreSeries(x, specs, undefined, undefined, DEFAULT_COMBINE);
+  check(mean.s === dflt.s && mean.conf === dflt.conf, "DEFAULT_COMBINE reproduces the plain weighted mean");
+  const vote = scoreSeries(x, specs, undefined, undefined, { ...DEFAULT_COMBINE, rule: "vote" });
+  const signs = mean.parts.map((p) => (Math.abs(p) >= 0.1 ? Math.sign(p) : 0));
+  check(Math.abs(vote.s) <= 1 && (signs.every((s) => s >= 0) || signs.every((s) => s <= 0) ? Math.abs(Math.abs(vote.s) - 1) < 0.35 : Math.abs(vote.s) < 1), `vote rule in [−1, 1] (s ${vote.s.toFixed(2)}, signs ${signs.join("/")})`);
+  // Unanimous rule: agreeing votes → geometric mean of magnitudes; a dissenter → 0.
+  const agree = [{ id: "mom", weight: 1, sign: 1 as const }, { id: "rsi", weight: 1, sign: 1 as const }];
+  const g1 = scoreSeries(x, agree, undefined, undefined, { ...DEFAULT_COMBINE, rule: "geo" });
+  const p = g1.parts; const unanimous = Math.sign(p[0]) === Math.sign(p[1]) && p[0] !== 0 && p[1] !== 0;
+  check(unanimous ? Math.abs(Math.abs(g1.s) - Math.sqrt(Math.abs(p[0] * p[1]))) < 0.05 : g1.s === 0, `geo: ${unanimous ? "unanimous → geometric mean" : "dissent → 0"} (parts ${p.map((v) => v.toFixed(2)).join(", ")}, s ${g1.s.toFixed(2)})`);
+  const dissent = [{ id: "mom", weight: 1, sign: 1 as const }, { id: "mom", weight: 1, sign: -1 as const }];
+  check(scoreSeries(x, dissent, undefined, undefined, { ...DEFAULT_COMBINE, rule: "geo" }).s === 0 && scoreSeries(x, dissent).s === 0, "geo and mean both 0 when a judge and its flipped twin disagree");
+  // Veto: a flipped momentum twin with veto zeroes the verdict whenever it opposes.
+  const vetoed = scoreSeries(x, [{ id: "mom", weight: 2, sign: 1 as const }, { id: "rsi", weight: 1, sign: 1 as const }, { id: "mom", weight: 0.25, sign: -1 as const, veto: true }]);
+  const base3 = scoreSeries(x, [{ id: "mom", weight: 2, sign: 1 as const }, { id: "rsi", weight: 1, sign: 1 as const }, { id: "mom", weight: 0.25, sign: -1 as const }]);
+  check(Math.abs(base3.s) >= 0.1 ? vetoed.s === 0 && /vetoed/.test(vetoed.why) : true, `veto voter zeroes an opposed verdict (base s ${base3.s.toFixed(2)} → ${vetoed.s})`);
+  // Min agreement: with two voters that disagree, 100% agreement is impossible → 0; 0.5 keeps it.
+  const split = [{ id: "mom", weight: 1, sign: 1 as const }, { id: "mom", weight: 0.5, sign: -1 as const }];
+  const ma1 = scoreSeries(x, split, undefined, undefined, { ...DEFAULT_COMBINE, minAgree: 1 }), ma5 = scoreSeries(x, split, undefined, undefined, { ...DEFAULT_COMBINE, minAgree: 0.5 });
+  check(ma1.s === 0 && ma5.s !== 0, `min agree: 100% → 0, 50% → ${ma5.s.toFixed(2)}`);
+  // Rank-average post-pass on a run: antisymmetric fill, scale-free, in [−1, 1].
+  const n = 10; const legs = Array.from({ length: n }, (_, i) => `R${i}`);
+  const dates = Array.from({ length: T }, (_, t) => { const d = new Date(Date.UTC(2023, 0, 2)); d.setUTCDate(d.getUTCDate() + Math.floor(t * 7 / 5)); return d.toISOString().slice(0, 10); });
+  const closes = new Map<string, { time: string; value: number }[]>();
+  legs.forEach((leg, i) => { const w = randomWalk(T, 2100 + i, (i - 5) * 0.0008, 0.012); closes.set(leg, dates.map((d, t) => ({ time: d, value: 100 * Math.exp(w[t]) }))); });
+  const panel = buildPanel(legs, closes); const P = pairCount(n);
+  const chunk = scorePairChunk({ dates: panel.dates, series: panel.series, specs, start: 0, end: P, n, minBars: 126, freq: "daily" });
+  const rm = rankMeanFromParts(chunk.parts, P, specs);
+  const m = assembleMatrix(n, [chunk]); setMatrixFromPairs(m, rm);
+  let anti = true, inRange = true; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { if (m.s[i * n + j] !== -m.s[j * n + i]) anti = false; if (Math.abs(m.s[i * n + j]) > 1) inRange = false; }
+  check(anti && inRange, "rank-average matrix antisymmetric and within [−1, 1]");
+  const scaled = new Float32Array(chunk.parts); for (let q = 0; q < P; q++) scaled[q * 3] *= 0.01;   // shrink one member's scale 100×
+  const rm2 = rankMeanFromParts(scaled, P, specs);
+  check(rm.every((v, q) => Math.abs(v - rm2[q]) < 1e-6), "rank-average is scale-free (shrinking one member's votes 100× changes nothing)");
+  const sc = aggregate(m, "mean", 0.1, 0.5); const order = orderByScore(sc, legs);
+  const rhoRm = (() => { const ra = new Array(n), rb = new Array(n); for (let i = 0; i < n; i++) ra[i] = n - 1 - i; order.forEach((idx, k) => { rb[idx] = k; }); let d2 = 0; for (let i = 0; i < n; i++) d2 += (ra[i] - rb[i]) ** 2; return 1 - 6 * d2 / (n * (n * n - 1)); })();
+  check(rhoRm > 0.6, `rank-average still tracks the planted drift order despite the fade member (ρ ${rhoRm.toFixed(2)}, top ${legs[order[0]]})`);
+  check(judgeHash(specs, "daily", "close", 126, { ...DEFAULT_COMBINE, rule: "vote" }) !== judgeHash(specs, "daily", "close", 126) && judgeHash(specs, "daily", "close", 126, DEFAULT_COMBINE) === judgeHash(specs, "daily", "close", 126), "combine enters the hash only when non-default; veto enters it");
+  check(judgeHash([{ ...specs[0], veto: true }], "daily", "close", 126) !== judgeHash([specs[0]], "daily", "close", 126), "veto flag changes the hash");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

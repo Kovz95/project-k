@@ -69,7 +69,32 @@ export interface JudgeSpec {
   series?: JudgeSeries;
   /** Gates only: which voters this gate scales (default "all"). */
   gateTo?: GateTarget;
+  /** Voters only (plan C3): a veto voter that opposes the composite's sign by ≥ voteTau zeroes the verdict. */
+  veto?: boolean;
 }
+
+// ── Combination rules (composite plan C3) ────────────────────────────────────
+export type CombineRule = "mean" | "vote" | "geo" | "rankMean";
+export interface CombineCfg {
+  /** mean = confidence-weighted mean of votes (default); vote = weighted sign agreement
+   *  (|vote| < voteTau abstains); geo = signed geometric mean, 0 unless every voter agrees;
+   *  rankMean = each voter's vote rank-transformed across the run's pairs, then averaged
+   *  (scale-free — a post-pass on the assembled parts). */
+  rule: CombineRule;
+  /** 0..1: weighted share of non-abstaining voters that must agree with the composite's sign, else s = 0 (0 = off). */
+  minAgree: number;
+  /** |vote| below this counts as abstaining for vote / veto / minAgree. */
+  voteTau: number;
+}
+export const DEFAULT_COMBINE: CombineCfg = { rule: "mean", minAgree: 0, voteTau: 0.1 };
+export const COMBINE_RULES: Array<{ value: CombineRule; label: string; hint: string }> = [
+  { value: "mean", label: "Weighted mean", hint: "Confidence-weighted mean of the votes (the default)." },
+  { value: "vote", label: "Vote", hint: "Weighted share of voters agreeing in sign; |vote| below voteTau abstains. s = +1 when every voter leans A." },
+  { value: "geo", label: "Unanimous (geometric)", hint: "Signed geometric mean of |votes| — rewards agreement; any dissenting voter zeroes the verdict." },
+  { value: "rankMean", label: "Rank average", hint: "Each voter's vote rank-transformed across every pair in the run before averaging — immune to one member's scale." },
+];
+/** Hash key — empty for the default so existing hashes are unchanged. */
+export const combineKey = (c?: CombineCfg | null): string => (!c || (c.rule === "mean" && !(c.minAgree > 0)) ? "" : `${c.rule}|${c.minAgree}|${c.voteTau}`);
 
 export type Frequency = "daily" | "weekly";
 
@@ -96,6 +121,8 @@ export interface ChunkPayload {
   lite?: boolean;
   /** With `lite`: still keep the per-judge parts (per-member walk-forward), only the strings are skipped. */
   keepParts?: boolean;
+  /** Combination rule (plan C3); rankMean needs the post-pass on the assembled parts. */
+  combine?: CombineCfg;
   /** Extra panels for judges with their own `series`, keyed by judgeSeriesKey,
    *  each ALIGNED to `dates` (same length; NaN where the metric has no point). */
   panels?: Record<string, Float64Array[]>;
@@ -525,6 +552,9 @@ export function scoreSeries(
    *  missing / too short for this pair → the judge abstains with conf 0);
    *  undefined entries fall back to `x`. */
   xBySpec?: Array<Float64Array | null | undefined>,
+  /** Combination rule (plan C3); absent = confidence-weighted mean. rankMean is applied
+   *  as a post-pass over the assembled parts (rankMeanFromParts) — here it scores as mean. */
+  combine?: CombineCfg,
 ): { s: number; conf: number; parts: number[]; why: string } {
   const defs = specs.map((sp) => getJudge(sp.id, extra));
   // Gates (confidence modifiers, plan C2) first: each yields g ∈ [0,1] from its
@@ -546,6 +576,7 @@ export function scoreSeries(
   const gateFor = (fam: JudgeFamily) => gates.reduce((acc, gt) => (gt.to === "all" || gt.to === fam ? acc * gt.g : acc), 1);
   let num = 0, wsum = 0, csum = 0, wall = 0;
   const parts: number[] = []; const whys: string[] = [];
+  const votes: Array<{ w: number; cv: number; sv: number; veto: boolean }> = [];
   specs.forEach((spec, k) => {
     const def = defs[k];
     if (def?.kind === "gate") { parts.push(0); return; }
@@ -561,9 +592,59 @@ export function scoreSeries(
     const cv = (Number.isFinite(r.conf) ? clamp(r.conf, 0, 1) : 0) * gateFor(def.family);
     csum += w * cv;
     num += w * cv * sv; wsum += w * cv;
-    whys.push(`${def.label}${tag}${spec.sign < 0 ? " (flipped)" : ""}${cv < 1 ? ` [conf ${Math.round(cv * 100)}%]` : ""}: ${r.why}`);
+    votes.push({ w, cv, sv, veto: !!spec.veto });
+    whys.push(`${def.label}${tag}${spec.sign < 0 ? " (flipped)" : ""}${spec.veto ? " [veto]" : ""}${cv < 1 ? ` [conf ${Math.round(cv * 100)}%]` : ""}: ${r.why}`);
   });
-  return { s: wsum > 0 ? num / wsum : 0, conf: wall > 0 ? csum / wall : 0, parts, why: [...whys, ...gateWhy].join("\n") };
+  const conf = wall > 0 ? csum / wall : 0;
+  let s = wsum > 0 ? num / wsum : 0;
+  const rule = combine?.rule ?? "mean", vt = combine?.voteTau ?? DEFAULT_COMBINE.voteTau;
+  const live = votes.filter((v) => v.w * v.cv > 0 && Math.abs(v.sv) >= vt);
+  const ruleWhy: string[] = [];
+  if (rule === "vote") {
+    let vn = 0, vd = 0; for (const v of votes) { if (v.w * v.cv <= 0) continue; vd += v.w * v.cv; if (Math.abs(v.sv) >= vt) vn += v.w * v.cv * sgn(v.sv); }
+    s = vd > 0 ? vn / vd : 0;
+    ruleWhy.push(`vote: ${live.filter((v) => v.sv > 0).length} for A · ${live.filter((v) => v.sv < 0).length} for B · ${votes.length - live.length} abstain → ${r2(s)}`);
+  } else if (rule === "geo") {
+    const nz = votes.filter((v) => v.w * v.cv > 0 && v.sv !== 0);
+    if (!nz.length) s = 0;
+    else if (nz.every((v) => sgn(v.sv) === sgn(nz[0].sv))) { let lw = 0, ww = 0; for (const v of nz) { lw += v.w * v.cv * Math.log(Math.abs(v.sv)); ww += v.w * v.cv; } s = sgn(nz[0].sv) * Math.exp(lw / ww); ruleWhy.push(`unanimous → geometric mean ${r2(s)}`); }
+    else { s = 0; ruleWhy.push("not unanimous → 0"); }
+  }
+  // Veto: a veto voter that opposes the verdict's sign by ≥ voteTau zeroes it.
+  if (s !== 0) { const v = votes.find((v) => v.veto && v.w * v.cv > 0 && Math.abs(v.sv) >= vt && sgn(v.sv) !== sgn(s)); if (v) { s = 0; ruleWhy.push(`vetoed (opposing vote ${r2(v.sv)})`); } }
+  // Minimum agreement: weighted share of non-abstaining voters on the verdict's side.
+  const minAgree = combine?.minAgree ?? 0;
+  if (minAgree > 0 && s !== 0 && live.length) {
+    let agree = 0, tot = 0; for (const v of live) { tot += v.w * v.cv; if (sgn(v.sv) === sgn(s)) agree += v.w * v.cv; }
+    const share = tot > 0 ? agree / tot : 0;
+    if (share < minAgree) { ruleWhy.push(`agreement ${Math.round(share * 100)}% < ${Math.round(minAgree * 100)}% → 0`); s = 0; }
+  }
+  return { s, conf, parts, why: [...whys, ...gateWhy, ...ruleWhy].join("\n") };
+}
+
+/** Rank-average combination (plan C3), a post-pass over a run's assembled parts
+ *  (row-major (pair, judge), canonical i<j order): each voter's vote becomes
+ *  sign × percentile of |vote| among that voter's non-zero |votes| across every
+ *  pair, then the weighted mean — scale-free, and antisymmetric because flipping
+ *  every pair's orientation flips every sign. Gates / zero-weight / abstaining
+ *  (0) votes are skipped. Returns the composite s per pair. */
+export function rankMeanFromParts(parts: ArrayLike<number>, P: number, specs: JudgeSpec[], extra?: Record<string, JudgeDef>): Float32Array {
+  const K = specs.length;
+  const voters = specs.map((sp, k) => ({ k, w: sp.weight > 0 ? sp.weight : 0, gate: isGateSpec(sp, extra) })).filter((v) => !v.gate && v.w > 0);
+  const sorted = voters.map((v) => { const a: number[] = []; for (let p = 0; p < P; p++) { const s = parts[p * K + v.k]; if (s !== 0 && Number.isFinite(s)) a.push(Math.abs(s)); } a.sort((x, y) => x - y); return a; });
+  const pct = (arr: number[], v: number) => { let lo = 0, hi = arr.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] <= v) lo = mid + 1; else hi = mid; } return arr.length ? lo / arr.length : 0; };
+  const out = new Float32Array(P);
+  for (let p = 0; p < P; p++) {
+    let num = 0, wsum = 0;
+    voters.forEach((v, i) => { const s = parts[p * K + v.k]; if (s === 0 || !Number.isFinite(s)) return; num += v.w * sgn(s) * pct(sorted[i], Math.abs(s)); wsum += v.w; });
+    out[p] = wsum > 0 ? num / wsum : 0;
+  }
+  return out;
+}
+
+/** Overwrite a matrix's verdicts from per-pair values in canonical order (antisymmetric fill). */
+export function setMatrixFromPairs(m: VerdictMatrix, s: ArrayLike<number>): void {
+  let p = 0; for (let i = 0; i < m.n; i++) for (let j = i + 1; j < m.n; j++, p++) { m.s[i * m.n + j] = s[p]; m.s[j * m.n + i] = -s[p]; }
 }
 
 // ─── Panel / alignment ──────────────────────────────────────────────────────
@@ -676,7 +757,7 @@ export function scorePairChunk(payload: ChunkPayload, extra?: Record<string, Jud
         for (const k of extraKeys) { const pnl = extras.get(k); const xk = pnl ? alignedLogRatio(pnl[i], pnl[j], wk) : null; xByKey.set(k, xk && xk.length >= minBars ? xk : null); }
         xBySpec = specKey.map((k) => (k ? xByKey.get(k) ?? null : undefined));
       }
-      const r = scoreSeries(x, specs, extra, xBySpec);
+      const r = scoreSeries(x, specs, extra, xBySpec, payload.combine);
       s[p] = r.s; conf[p] = r.conf;
       if (wantParts) for (let k = 0; k < specs.length; k++) parts[p * specs.length + k] = r.parts[k];
       if (!lite) whys[p] = r.why;
@@ -1064,10 +1145,11 @@ export function getPreset(id: string): JudgePreset | undefined {
 }
 
 /** Stable digest of a judge configuration (FNV-1a over stable JSON). */
-export function judgeHash(specs: JudgeSpec[], freq: Frequency, basis: string, minBars: number): string {
-  // `series` only enters the digest when set, so specs without one keep their historical hash.
-  const norm = specs.map((s) => ({ id: s.id, sign: s.sign, weight: s.weight, params: Object.entries(s.params ?? {}).sort(), ...(s.series ? { series: judgeSeriesKey(s.series) } : {}), ...(s.gateTo ? { gateTo: s.gateTo } : {}) }));
-  const str = JSON.stringify({ norm, freq, basis, minBars });
+export function judgeHash(specs: JudgeSpec[], freq: Frequency, basis: string, minBars: number, combine?: CombineCfg | null): string {
+  // `series` / `gateTo` / `veto` / a non-default combine only enter the digest when set, so older specs keep their hash.
+  const norm = specs.map((s) => ({ id: s.id, sign: s.sign, weight: s.weight, params: Object.entries(s.params ?? {}).sort(), ...(s.series ? { series: judgeSeriesKey(s.series) } : {}), ...(s.gateTo ? { gateTo: s.gateTo } : {}), ...(s.veto ? { veto: true } : {}) }));
+  const ck = combineKey(combine);
+  const str = JSON.stringify({ norm, freq, basis, minBars, ...(ck ? { combine: ck } : {}) });
   let h = 0x811c9dc5;
   for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return (h >>> 0).toString(16).padStart(8, "0");
@@ -1101,6 +1183,7 @@ export interface ValidatePayload {
   panels?: Record<string, Float64Array[]>;
   /** Also return the per-judge parts per date (per-member walk-forward). */
   keepParts?: boolean;
+  combine?: CombineCfg;
 }
 
 export interface ValidateResult {
@@ -1131,7 +1214,7 @@ export function scorePairsAtDates(
   const P = pairCount(payload.n);
   const s: Float32Array[] = [], conf: Float32Array[] = [], parts: Float32Array[] = [];
   payload.endIdxs.forEach((endIdx, k) => {
-    const r = scorePairChunk({ dates: payload.dates, series: payload.series, panels: payload.panels, specs: payload.specs, start: 0, end: P, n: payload.n, minBars: payload.minBars, freq: payload.freq, endIdx, lite: true, keepParts: payload.keepParts }, extra);
+    const r = scorePairChunk({ dates: payload.dates, series: payload.series, panels: payload.panels, specs: payload.specs, start: 0, end: P, n: payload.n, minBars: payload.minBars, freq: payload.freq, endIdx, lite: true, keepParts: payload.keepParts, combine: payload.combine }, extra);
     s.push(r.s); conf.push(r.conf); if (payload.keepParts) parts.push(r.parts);
     onProgress?.(k + 1);
   });

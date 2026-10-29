@@ -9,7 +9,8 @@ import { catalogJudges, CATALOG_JUDGE_PREFIX } from "@/lib/pairRankCatalog";
 import {
   buildPanel, pairCount, scorePairChunk, applyOverrides, aggregate, aggregateGrouped, orderByScore, judgeHash, scopeHash,
   partitionLegs, stitchGroupChunks, pairingKey, WITHIN_CONF_MIN, basisKey, distinctJudgeSeries, judgeSeriesKey, extraPanelsFor,
-  type JudgeSpec, type Frequency, type Aggregation, type Override, type Pairing, type PairGroup, type BasisMode, type JudgeSeries,
+  rankMeanFromParts, setMatrixFromPairs,
+  type JudgeSpec, type Frequency, type Aggregation, type Override, type Pairing, type PairGroup, type BasisMode, type JudgeSeries, type CombineCfg,
 } from "@/lib/pairRank";
 
 /** Same key the page syncs overrides under (scope hash : judge hash → overrides). */
@@ -19,6 +20,8 @@ export interface PairRankRunCfg {
   aggregation: Aggregation; tau: number; confMin: number; freq: Frequency; basis: string; minBars: number;
   /** "spread" = x = A − B on raw values (additive metrics); default / absent = log ratio. */
   basisMode?: BasisMode;
+  /** Combination rule (plan C3); absent = weighted mean. */
+  combine?: CombineCfg;
 }
 
 /** A within-group alert stores its groups resolved at creation time (like `legs`). */
@@ -71,11 +74,13 @@ export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, spec
     const panel = panels[gi]; const ng = g.idx.length;
     const gl = g.idx.map((i) => usable[i]);
     const extraPanels = extraCloses.size ? extraPanelsFor(gl, panel.dates, extraCloses) : undefined;
-    return { idx: g.idx, chunks: [scorePairChunk({ dates: panel.dates, series: panel.series, panels: extraPanels, specs, start: 0, end: pairCount(ng), n: ng, minBars: cfg.minBars, freq: cfg.freq }, extra)] };
+    return { idx: g.idx, chunks: [scorePairChunk({ dates: panel.dates, series: panel.series, panels: extraPanels, specs, start: 0, end: pairCount(ng), n: ng, minBars: cfg.minBars, freq: cfg.freq, combine: cfg.combine }, extra)] };
   });
-  const m = stitchGroupChunks(n, specs.length, parts).m;
+  const st = stitchGroupChunks(n, specs.length, parts);
+  const m = st.m;
+  if (cfg.combine?.rule === "rankMean") setMatrixFromPairs(m, rankMeanFromParts(st.parts, pairCount(n), specs, extra));
   const all = (await loadServerPref<Record<string, Override[]>>(PAIR_RANK_OVERRIDES_KEY)) ?? {};
-  const overrides = all[`${scopeHash(legs, pairingKey(within ? pairing : undefined))}:${judgeHash(specs, cfg.freq, basisKey(cfg.basis, spread ? "spread" : "ratio"), cfg.minBars)}`] ?? [];
+  const overrides = all[`${scopeHash(legs, pairingKey(within ? pairing : undefined))}:${judgeHash(specs, cfg.freq, basisKey(cfg.basis, spread ? "spread" : "ratio"), cfg.minBars, cfg.combine)}`] ?? [];
   const matrix = applyOverrides(m, usable, overrides);
   const lastDate = panels.reduce((d, p) => { const x = p.dates[p.dates.length - 1] ?? ""; return x > d ? x : d; }, "");
   if (within) {

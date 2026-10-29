@@ -40,6 +40,7 @@ import {
   monthEndIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
   distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, memberValidate, GATE_TARGETS, isGateSpec, type JudgeSeries, type GateTarget,
+  COMBINE_RULES, DEFAULT_COMBINE, rankMeanFromParts, setMatrixFromPairs, type CombineCfg,
   type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
   type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult, type Pairing, type PairGroup,
 } from "@/lib/pairRank";
@@ -104,10 +105,12 @@ interface PairRankConfig {
   basisMode: "auto" | BasisMode;
   /** Rank tab: one extra column per composite member with that judge's OWN 1..N rank (from the stored per-judge votes). */
   showJudgeRanks: boolean;
+  /** How the members' votes combine (plan C3). */
+  combine: CombineCfg;
 }
 const DEFAULT_CFG: PairRankConfig = {
   presetId: "trend", customSpecs: JUDGE_PRESETS[0].specs, aggregation: "mean", tau: 0.1, confMin: 0.5, freq: "daily", basis: "close", minBars: 126, groupBy: "none",
-  pairing: DEFAULT_PAIRING, rankView: "group", rankColsLevel: "none", basisMode: "auto", showJudgeRanks: false,
+  pairing: DEFAULT_PAIRING, rankView: "group", rankColsLevel: "none", basisMode: "auto", showJudgeRanks: false, combine: DEFAULT_COMBINE,
 };
 const PAIRING_LEVELS = GROUP_LEVELS.filter((g) => g.value !== "none") as Array<{ value: ClassKey; label: string }>;
 
@@ -130,6 +133,8 @@ interface RunResult {
   basis: string;
   /** Absent on older results = ratio. */
   basisMode?: BasisMode;
+  /** Combination rule used (absent = weighted mean). */
+  combine?: CombineCfg;
   minBars: number;
   judgeHash: string;
   scopeHash: string;
@@ -263,7 +268,8 @@ export default function PairRank() {
   };
   // Ratio vs spread: auto = spread for %-type metrics (yields, growth, margins — any sign), ratio otherwise.
   const effBasisMode: BasisMode = cfg.basisMode === "ratio" || cfg.basisMode === "spread" ? cfg.basisMode : isPercentMetric(cfg.basis) ? "spread" : "ratio";
-  const currentJudgeHash = judgeHash(activeSpecs, cfg.freq, basisKey(cfg.basis, effBasisMode), cfg.minBars);
+  const combineCfg: CombineCfg = { ...DEFAULT_COMBINE, ...(cfg.combine ?? {}) };
+  const currentJudgeHash = judgeHash(activeSpecs, cfg.freq, basisKey(cfg.basis, effBasisMode), cfg.minBars, combineCfg);
   const currentScopeHash = scopeHash(legs, pairingKey(pairing));
 
   // ── Results (never through usePersistedState — see lib/runResultsState) ──
@@ -520,7 +526,7 @@ export default function PairRank() {
           const job = jobs[next++];
           if (!job) return;
           const panel = panels[job.g];
-          const payload: ChunkPayload = { dates: panel.dates, series: panel.series, panels: extraPanels[job.g], specs, start: job.start, end: job.end, n: groups[job.g].idx.length, minBars: cfg.minBars, freq: cfg.freq };
+          const payload: ChunkPayload = { dates: panel.dates, series: panel.series, panels: extraPanels[job.g], specs, start: job.start, end: job.end, n: groups[job.g].idx.length, minBars: cfg.minBars, freq: cfg.freq, combine: combineCfg };
           const r = await pool.run<ChunkResult>({ type: "run", payload }, async () => scorePairChunk(payload, extra));
           if (r) chunksBy[job.g].push(r);
           done += job.end - job.start;
@@ -532,11 +538,13 @@ export default function PairRank() {
       if (cancelRef.current) { setNote("Cancelled."); return; }
       const st = stitchGroupChunks(n, specs.length, groups.map((g, gi) => ({ idx: g.idx, chunks: chunksBy[gi] })));
       const m = st.m;
+      // Rank-average rule: a post-pass over every pair's votes (needs the whole run's distribution).
+      if (combineCfg.rule === "rankMean") setMatrixFromPairs(m, rankMeanFromParts(st.parts, P, specs, extra));
       const lastDate = panels.reduce((d, p) => { const x = p.dates[p.dates.length - 1] ?? ""; return x > d ? x : d; }, "");
       const res: RunResult = {
         legs: usable, n, s: Array.from(m.s), conf: Array.from(m.conf), parts: Array.from(st.parts), whys: st.whys, bars: Array.from(st.bars),
-        specs, presetId: cfg.presetId, presetLabel, freq: cfg.freq, basis: cfg.basis, basisMode: effBasisMode, minBars: cfg.minBars,
-        judgeHash: judgeHash(specs, cfg.freq, basisKey(cfg.basis, effBasisMode), cfg.minBars), scopeHash: scopeHash(legs, pairingKey(pairing)),
+        specs, presetId: cfg.presetId, presetLabel, freq: cfg.freq, basis: cfg.basis, basisMode: effBasisMode, combine: combineCfg, minBars: cfg.minBars,
+        judgeHash: judgeHash(specs, cfg.freq, basisKey(cfg.basis, effBasisMode), cfg.minBars, combineCfg), scopeHash: scopeHash(legs, pairingKey(pairing)),
         pairing: within ? pairing : undefined, groups: within ? groups : undefined, skipped,
         ranAt: new Date().toISOString(), lastDate, dateCount: Math.max(0, ...panels.map((p) => p.dates.length)),
         ms: Math.round(performance.now() - t0), dropped,
@@ -571,7 +579,7 @@ export default function PairRank() {
     } finally {
       setBusy(false); setProgress(null);
     }
-  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, loadJudgeSeries, judgeSeries.length, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin, effBasisMode]);
+  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, loadJudgeSeries, judgeSeries.length, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin, effBasisMode, combineCfg]);
 
   const cancel = () => { cancelRef.current = true; };
 
@@ -656,7 +664,7 @@ export default function PairRank() {
               const k = nextJob++; const job = jobs[k];
               if (!job) return;
               const panelsFor = extraFull ? Object.fromEntries(Object.entries(extraFull).map(([k, arrs]) => [k, job.g.idx.map((i) => arrs[i])])) : undefined;
-              const payload: ValidatePayload = { dates: panel.dates, series: job.g.idx.map((i) => panel.series[i]), panels: panelsFor, specs: set.specs, n: job.g.idx.length, minBars: cfg.minBars, freq: cfg.freq, endIdxs: job.slice, keepParts: set.specs.length > 1 };
+              const payload: ValidatePayload = { dates: panel.dates, series: job.g.idx.map((i) => panel.series[i]), panels: panelsFor, specs: set.specs, n: job.g.idx.length, minBars: cfg.minBars, freq: cfg.freq, endIdxs: job.slice, keepParts: set.specs.length > 1 || combineCfg.rule === "rankMean", combine: combineCfg };
               const r = await pool.run<ValidateResult>({ type: "validate", payload }, async () => scorePairsAtDates(payload, extra, (d) => { doneBy[k] = d; report(); }), (msg) => { if (typeof msg?.done === "number") { doneBy[k] = msg.done; report(); } });
               outs.push({ gi: job.gi, r: r ?? null });
             }
@@ -672,6 +680,8 @@ export default function PairRank() {
           };
           const perGroup = valGroups.map((g, gi) => ({ idx: g.idx, val: mergeDates(outs.filter((x) => x.gi === gi).map((x) => x.r)) }));
           const merged = within ? stitchValidateResults(usable.length, perGroup) : perGroup[0].val;
+          // Rank-average rule: post-pass per rebalance date over that date's votes.
+          if (combineCfg.rule === "rankMean" && merged.parts) merged.s = merged.parts.map((pt) => rankMeanFromParts(pt, pairCount(usable.length), set.specs, extra));
           const wf = walkForwardEval(panel, merged, VAL_HORIZONS, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined);
           const pw = pairWalkForwardEval(panel, merged, VAL_HORIZONS, set.tau, set.confMin, returnSeries, VAL_TOP_KS, VAL_NAME_CAP);
           // Per-member walk-forward: each judge's own votes (from the kept parts), same aggregation — which member carries the signal.
@@ -695,7 +705,7 @@ export default function PairRank() {
     } catch (e: any) {
       setValNote(e?.message ?? String(e));
     } finally { setValBusy(false); setValProgress(null); }
-  }, [result?.legs, legs, cfg, valYears, valAll, presetLabel, activeSpecs, loadCloses, loadJudgeSeries, judgeSeries.length, within, effConfMin, pairing, groupOf, pairingLevelLabel, effBasisMode]);
+  }, [result?.legs, legs, cfg, valYears, valAll, presetLabel, activeSpecs, loadCloses, loadJudgeSeries, judgeSeries.length, within, effConfMin, pairing, groupOf, pairingLevelLabel, effBasisMode, combineCfg]);
 
   // ── Pair detail overlay ──────────────────────────────────────────────────
   const [detail, setDetail] = useState<{ a: string; b: string } | null>(null);
@@ -1062,7 +1072,7 @@ export default function PairRank() {
             defaultName={`Pair Rank · ${presetLabel} · ${legs.length} names`}
             getSpec={() => {
               if (!canRun) return { error: within ? `No ${pairingLevelLabel} group has enough names.` : "Need at least 3 legs in scope." };
-              const runCfg = { aggregation: cfg.aggregation, tau: cfg.tau, confMin: effConfMin, freq: cfg.freq, basis: cfg.basis, basisMode: effBasisMode, minBars: cfg.minBars };
+              const runCfg = { aggregation: cfg.aggregation, tau: cfg.tau, confMin: effConfMin, freq: cfg.freq, basis: cfg.basis, basisMode: effBasisMode, minBars: cfg.minBars, combine: combineCfg };
               if (within && scope.partition) {
                 // Groups resolved now (like legs), so the nightly run never depends on live classification data.
                 const groups = scope.partition.groups.map((g) => ({ label: g.label, legs: g.idx.map((i) => legs[i]) }));
@@ -1100,6 +1110,17 @@ export default function PairRank() {
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-semibold">{presetLabel}</span>
             {preset && <span className="text-muted-foreground">{preset.question}</span>}
+            <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title={COMBINE_RULES.find((r) => r.value === combineCfg.rule)?.hint}>combine
+              <select value={combineCfg.rule} onChange={(e) => patch({ combine: { ...combineCfg, rule: e.target.value as CombineCfg["rule"] } })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-combine">
+                {COMBINE_RULES.map((r) => <option key={r.value} value={r.value} title={r.hint}>{r.label}</option>)}
+              </select>
+            </label>
+            <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title="Minimum weighted share of non-abstaining voters that must agree with the verdict's sign; below it the pair is neutral (0 = off)">min agree
+              <Input type="number" step="0.1" min={0} max={1} value={combineCfg.minAgree} onChange={(e) => patch({ combine: { ...combineCfg, minAgree: Math.max(0, Math.min(1, +e.target.value || 0)) } })} className="h-6 w-14 text-[11px]" data-testid="prk-combine-minagree" />
+            </label>
+            <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title="|vote| below this counts as abstaining (vote rule, veto, min agree)">vote τ
+              <Input type="number" step="0.05" min={0} max={1} value={combineCfg.voteTau} onChange={(e) => patch({ combine: { ...combineCfg, voteTau: Math.max(0, Math.min(1, +e.target.value || 0)) } })} className="h-6 w-14 text-[11px]" data-testid="prk-combine-votetau" />
+            </label>
             {cfg.presetId !== "custom" && <span className="text-[10px] text-muted-foreground">(editing any row makes this a Custom composite)</span>}
             <select value="" onChange={(e) => { if (e.target.value) addSpec(e.target.value); }} className="h-6 bg-background border border-border rounded px-1 text-[11px] ml-auto" data-testid="prk-judge-add">
               <option value="">+ add judge…</option>
@@ -1154,6 +1175,9 @@ export default function PairRank() {
                         <td className="pr-3"><Input type="number" step="0.25" min={0} value={sp.weight} onChange={(e) => updateSpec(k, { weight: Math.max(0, +e.target.value || 0) })} className="h-6 w-16 text-[11px]" /></td>
                         <td className="pr-3">
                           <button onClick={() => updateSpec(k, { sign: sp.sign === 1 ? -1 : 1 })} className={`h-6 px-2 rounded border border-border ${sp.sign === 1 ? "text-emerald-400" : "text-rose-400"}`} title="Flip: − fades the judge's natural reading" data-testid={`prk-judge-sign-${k}`}>{sp.sign === 1 ? "+ ride" : "− fade"}</button>
+                          <label className="ml-1 inline-flex items-center gap-0.5 text-[10px] text-muted-foreground cursor-pointer" title="Veto: if this voter opposes the verdict's sign by ≥ vote τ, the pair goes neutral">
+                            <input type="checkbox" checked={!!sp.veto} onChange={(e) => updateSpec(k, { veto: e.target.checked || undefined })} data-testid={`prk-judge-veto-${k}`} /> veto
+                          </label>
                         </td>
                       </>
                     )}
@@ -1181,7 +1205,7 @@ export default function PairRank() {
           {result && derived && (
             <>
               <span className="text-muted-foreground" data-testid="prk-run-meta">
-                <b className="text-foreground">{result.presetLabel}</b> · {result.freq === "daily" ? "D" : "W"} · {result.basis === "close" ? "price" : result.basis}{result.basisMode === "spread" ? " (spread A−B)" : ""} · {result.n} names{result.groups ? <> in <b className="text-foreground">{result.groups.length}</b> {tax.label((result.pairing as { level: string }).level)} group{result.groups.length === 1 ? "" : "s"} / {groupPairCount(result.groups).toLocaleString()} pairs</> : <> / {pairCount(result.n).toLocaleString()} pairs</>} · data to {result.lastDate} · ran {new Date(result.ranAt).toLocaleString()} in {(result.ms / 1000).toFixed(1)}s
+                <b className="text-foreground">{result.presetLabel}</b>{result.combine && (result.combine.rule !== "mean" || result.combine.minAgree > 0) ? <span data-testid="prk-run-combine"> · {COMBINE_RULES.find((r) => r.value === result.combine!.rule)?.label ?? result.combine.rule}{result.combine.minAgree > 0 ? ` · agree ≥ ${Math.round(result.combine.minAgree * 100)}%` : ""}</span> : null} · {result.freq === "daily" ? "D" : "W"} · {result.basis === "close" ? "price" : result.basis}{result.basisMode === "spread" ? " (spread A−B)" : ""} · {result.n} names{result.groups ? <> in <b className="text-foreground">{result.groups.length}</b> {tax.label((result.pairing as { level: string }).level)} group{result.groups.length === 1 ? "" : "s"} / {groupPairCount(result.groups).toLocaleString()} pairs</> : <> / {pairCount(result.n).toLocaleString()} pairs</>} · data to {result.lastDate} · ran {new Date(result.ranAt).toLocaleString()} in {(result.ms / 1000).toFixed(1)}s
               </span>
               <span className={derived.census.consistency >= 0.9 ? "text-emerald-400" : derived.census.consistency >= 0.75 ? "text-amber-400" : "text-rose-400"} data-testid="prk-consistency" title="1 − cyclic/decided triangles (Kendall's coefficient of consistency)">
                 consistency <b>{(derived.census.consistency * 100).toFixed(1)}%</b> ({derived.census.cyclic.toLocaleString()} cyclic / {derived.census.decided.toLocaleString()} decided triangles)
