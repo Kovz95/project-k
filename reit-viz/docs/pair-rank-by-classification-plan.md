@@ -1,8 +1,8 @@
 # Pair Rank — pair up names WITHIN a classification level — plan
 
-_Drafted 2026-10-29 (HEAD 2122df0). Status: **P0 + P1 BUILT 2026-10-29** (kernel helpers + golden
-test §10, page pairing mode, grouped table / matrix / calls, hashes, vendor-aware restore); P2–P4
-pending. Verification: §6._
+_Drafted 2026-10-29 (HEAD 2122df0). Status: **P0 + P1 SHIPPED 35f12ea, prod-verified 2026-10-29**
+(kernel helpers + golden test §10, page pairing mode, grouped table / matrix / calls, hashes,
+vendor-aware restore); P2–P4 pending. Verification: §6._
 
 ## 0. Ask (user's words)
 
@@ -233,6 +233,11 @@ Probe: scratchpad `verify-pair-rank-within.mjs` (`BASE=… EXPECT=factset|bics`)
 without `accept-encoding` (gunzip in the mock); the probe's ground truth must subtract
 `/api/excluded-tickers/workbook` (the page's default scope is the universe minus exclusions).
 `npx tsc -p .` clean; `npx vite build` clean.
+
+**Prod (35f12ea, deploy run 40885239965):** the same probe straight against
+`https://45.63.20.126` with `BLOCK_PREFS=1` (prefs/workspaces/custom-charts blocked at the
+network level so the run writes nothing) — 33/33 pass on the FactSet dataset; the snapshots pref
+and the Weekly Ranks lists pref were unchanged before/after (4 snapshot keys, no new list).
 
 ## 5. Risks / decisions already taken
 
