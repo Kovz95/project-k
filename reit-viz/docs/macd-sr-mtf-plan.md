@@ -307,3 +307,8 @@ Levels: "Watch MACD levels" leaves only the MACD method on, AVB lookback 250 + i
 signal == engine stream deduped one-event-per-bar (146 long / 124 short of 320 raw), cross signal
 == 171 up-crosses, keyTechnicals 18 events / 16 live, wall scan 11 hits of both kinds. Suites:
 tsc clean, verify-detect-engines 110/110, verify-screeners-engines 26/26, research registry 31/31.
+
+**Prod (45.63.20.126, deploy run 40806792823 after da90471):** `verify-macd-sr-ui.mjs
+https://45.63.20.126` **18/18** (the 6 module-import checks are dev-server only) — same CPT 5Y
+overlay / weekly set / as-of / pane results and the AVB Levels run (28 MACD rows), 0 page errors,
+4 write requests blocked (nothing persisted on prod).
