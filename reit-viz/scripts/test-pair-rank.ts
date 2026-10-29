@@ -7,7 +7,7 @@ import {
   decomposeVerdicts, neweyWestT, pairWalkForwardEval, pickTopPairs,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, aggregateGrouped, pairIndexOf, scopeHash, pairingKey, WITHIN_CONF_MIN, isDecided, stitchValidateResults,
   distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash, getJudge, memberMatrix, memberValidate, isGateSpec, rankMeanFromParts, setMatrixFromPairs, DEFAULT_COMBINE,
-  decayedEventSeries, EARNINGS_DRIFT_METRIC, selfCheckAntisymmetry,
+  decayedEventSeries, EARNINGS_DRIFT_METRIC, selfCheckAntisymmetry, buildFitRows, fitMemberWeights, ridgeSolve,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -680,6 +680,34 @@ console.log("20. antisymmetry self-check (C6): presets pass exactly, an asymmetr
   const rb = selfCheckAntisymmetry([{ id: "mom", weight: 1, sign: 1 as const }, { id: "badBias", weight: 1, sign: 1 as const }], undefined, { badBias: bad });
   const worst = rb.byMember.slice().sort((a, b) => b.maxS - a.maxS)[0];
   check(rb.maxS > 0.1 && worst.id === "badBias" && rb.byMember.find((m) => m.id === "mom")!.maxS === 0, `asymmetric judge caught: max ${rb.maxS.toFixed(2)}, worst member ${worst.id}, momentum member still 0`);
+}
+
+console.log("21. fitted weights (C4b): walk-forward ridge finds the member that carries the signal and flips an inverted one");
+{
+  // Synthetic rows: y = +signal from member 0, member 1 pure noise, member 2 = −member 0 (an inverted twin).
+  const r = rng(909); const rows: { d: number; x: number[]; y: number }[] = [];
+  for (let d = 0; d < 30; d++) for (let i = 0; i < 40; i++) { const sgnl = gauss(r); const noise = gauss(r); rows.push({ d, x: [sgnl, noise, -sgnl + 0.3 * gauss(r)], y: 0.02 * sgnl + 0.02 * gauss(r) }); }
+  const w = ridgeSolve(rows, 3, 0.1);
+  check(w[0] > 0 && Math.abs(w[1]) < Math.abs(w[0]) * 0.3, `ridge: signal member positive (${w[0].toExponential(2)}), noise member ≈ 0 (${w[1].toExponential(2)})`);
+  const fit = fitMemberWeights(rows, 3, 0.1)!;
+  check(!!fit && fit.weights[0] === 1 && fit.signs[2] === -1 && fit.weights[1] < 0.3, `proposal: member 0 weight 1, inverted twin flagged for a flip (sign ${fit.signs[2]}), noise ${fit.weights[1].toFixed(2)}`);
+  check((fit.oosIc ?? 0) > 0.4 && (fit.oosT ?? 0) > 3 && fit.oosPeriods === 30 - 6, `walk-forward OOS IC ${(fit.oosIc ?? 0).toFixed(2)} (t ${(fit.oosT ?? 0).toFixed(1)}) over ${fit.oosPeriods} periods`);
+  check(fitMemberWeights(rows.slice(0, 5), 3, 0.1) === null, "too few dates → no proposal");
+  // From a real validation: rows built from kept parts on drifting walks; the momentum member gets the weight, the fade member is flipped.
+  const n = 12; const T = 760; const r2 = rng(66);
+  const legs = Array.from({ length: n }, (_, i) => `F${String(i).padStart(2, "0")}`);
+  const strength = legs.map(() => gauss(r2) * 0.0015);
+  const dates = Array.from({ length: T }, (_, t) => { const d = new Date(Date.UTC(2022, 0, 3)); d.setUTCDate(d.getUTCDate() + Math.floor(t * 7 / 5)); return d.toISOString().slice(0, 10); });
+  const closes = new Map<string, { time: string; value: number }[]>();
+  legs.forEach((leg, i) => { const w = randomWalk(T, 1700 + i, strength[i], 0.012); closes.set(leg, dates.map((d, t) => ({ time: d, value: 100 * Math.exp(w[t]) }))); });
+  const panel = buildPanel(legs, closes);
+  const specs = [{ id: "mom", weight: 1, sign: 1 as const }, { id: "zRev", weight: 1, sign: 1 as const, params: { gate: 0 } }, { id: "gateVol", weight: 1, sign: 1 as const, gateTo: "all" as const }];
+  const endIdxs = monthEndIndices(panel.dates).filter((i) => i + 1 >= 200 && i + 21 < T).map((i) => i + 1);
+  const val = scorePairsAtDates({ dates: panel.dates, series: panel.series, specs, n, minBars: 126, freq: "daily", endIdxs, keepParts: true });
+  const fr = buildFitRows(panel, val, 3, [0, 1], "mean", 0.1, 0.5, panel.series, 21);
+  check(fr.length > 100 && fr.every((row) => row.x.length === 2), `fit rows from kept parts: ${fr.length} name-dates × 2 voters (gate excluded)`);
+  const f2 = fitMemberWeights(fr, 2, 0.1)!;
+  check(!!f2 && f2.signs[0] === 1 && f2.weights[0] === 1 && f2.signs[1] === -1, `on drifting walks: momentum keeps weight 1 / sign +, the fade member is proposed flipped (raw ${f2.raw.map((v) => v.toExponential(1)).join(", ")})`);
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

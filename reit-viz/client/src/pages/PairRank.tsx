@@ -40,7 +40,7 @@ import {
   monthEndIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
   distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, memberValidate, GATE_TARGETS, isGateSpec, type JudgeSeries, type GateTarget,
-  COMBINE_RULES, DEFAULT_COMBINE, rankMeanFromParts, setMatrixFromPairs, selfCheckAntisymmetry, type CombineCfg, type SelfCheckResult,
+  COMBINE_RULES, DEFAULT_COMBINE, rankMeanFromParts, setMatrixFromPairs, selfCheckAntisymmetry, buildFitRows, fitMemberWeights, type CombineCfg, type SelfCheckResult, type FitWeightsResult,
   type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
   type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult, type Pairing, type PairGroup,
 } from "@/lib/pairRank";
@@ -161,6 +161,8 @@ interface ValidationEntry {
   groups?: number; level?: string;
   /** Per-member walk-forward (each judge's votes alone, same aggregation) — which member carries the signal. */
   byJudge?: Array<{ label: string; series: string | null; weight: number; sign: 1 | -1; wf: WalkForwardResult }>;
+  /** Walk-forward ridge proposal for the voters' weights (plan C4): a suggestion with its own OOS IC, applied only on click. */
+  fit?: FitWeightsResult & { specs: JudgeSpec[]; voterIdx: number[] };
 }
 const pct1 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
 const num2 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : v.toFixed(2));
@@ -696,7 +698,15 @@ export default function PairRank() {
               wf: walkForwardEval(panel, memberValidate(merged, set.specs.length, k), VAL_HORIZONS, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined),
             }))
             : undefined;
-          entries.push({ label: set.label, presetId: set.presetId, basis: cfg.basis, aggregation: cfg.aggregation, tau: set.tau, confMin: set.confMin, wf, pw, n: usable.length, ms: Math.round(performance.now() - t0), groups: within ? valGroups.length : undefined, level: within ? pairingLevelLabel : undefined, byJudge });
+          // Fitted weights: walk-forward ridge of 1M forward returns on the voters' as-of scores (a proposal, applied only on click).
+          let fit: ValidationEntry["fit"];
+          if (byJudge && merged.parts) {
+            const voterIdx = voterSpecs.map(({ k }) => k);
+            const rowsFit = buildFitRows(panel, merged, set.specs.length, voterIdx, cfg.aggregation, set.tau, set.confMin, returnSeries, VAL_HORIZONS[0], within ? valGroups : undefined);
+            const f = fitMemberWeights(rowsFit, voterIdx.length, 0.1);
+            if (f) fit = { ...f, specs: set.specs, voterIdx };
+          }
+          entries.push({ label: set.label, presetId: set.presetId, basis: cfg.basis, aggregation: cfg.aggregation, tau: set.tau, confMin: set.confMin, wf, pw, n: usable.length, ms: Math.round(performance.now() - t0), groups: within ? valGroups.length : undefined, level: within ? pairingLevelLabel : undefined, byJudge, fit });
           setValEntries(entries.slice());
         }
       } finally { pool.terminate(); }
@@ -1640,6 +1650,34 @@ export default function PairRank() {
                       </div>
                     ))}
                   </div>
+                  {en.fit && en.byJudge && (() => {
+                    const f = en.fit;
+                    const proposed = f.voterIdx.map((k, vi) => ({ k, label: en.byJudge![vi].label, cur: f.specs[k], w: Math.round(f.weights[vi] * 100) / 100, flip: f.signs[vi] < 0 }));
+                    const apply = () => {
+                      const specs = f.specs.map((sp, k) => { const p = proposed.find((x) => x.k === k); return p ? { ...sp, weight: p.w < 0.05 ? 0 : p.w, sign: (p.flip ? -sp.sign : sp.sign) as 1 | -1 } : { ...sp }; });
+                      patch({ presetId: "custom", customSpecs: specs }); setShowJudgeEditor(true);
+                    };
+                    const good = (f.oosT ?? 0) >= 2 && (f.oosIc ?? 0) > 0;
+                    return (
+                      <div className="px-3 pb-2" data-testid="prk-fit">
+                        <div className="text-[11px] flex items-center gap-2 flex-wrap">
+                          <b>Fitted weights</b>
+                          <span className="text-muted-foreground">walk-forward ridge (λ {f.lambda}) of 1M forward returns on the voters' as-of scores · {f.rows.toLocaleString()} name-dates over {f.dates} month-ends · fits on earlier dates only:</span>
+                          <span className={`font-mono ${good ? "text-emerald-400" : "text-muted-foreground"}`} data-testid="prk-fit-oos">OOS IC {num2(f.oosIc)} (t {num2(f.oosT)}, {f.oosPeriods} periods)</span>
+                          <span className="text-muted-foreground">· in-sample {num2(f.inIc)} · composite as run {num2(en.wf.summaries[0].meanIc)}</span>
+                          <Button size="sm" variant={good ? "default" : "outline"} className="h-6 px-2 text-[11px]" onClick={apply} data-testid="prk-fit-apply" title="Replace the voters' weights / signs with the fitted proposal (becomes a Custom composite). A suggestion — read the OOS IC first.">Apply to composite</Button>
+                        </div>
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {proposed.map((p) => (
+                            <span key={p.k} className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${p.flip ? "border-rose-500/40" : "border-border"}`} data-testid={`prk-fit-weight-${p.k}`} title={`current weight ${p.cur.weight}${p.cur.sign < 0 ? " (flipped)" : ""} → proposed ${p.w}${p.flip ? " and flip the sign" : ""}; raw coefficient ${f.raw[f.voterIdx.indexOf(p.k)].toExponential(2)}`}>
+                              {p.label}: {p.cur.weight} → <b>{p.w}</b>{p.flip ? " ⇄ flip" : ""}
+                            </span>
+                          ))}
+                        </div>
+                        {!good && <div className="text-[10px] text-amber-300 mt-1" data-testid="prk-fit-warn">The fitted composite does not beat noise out of sample (|t| &lt; 2) — on this universe the weights would fit noise. Shown for completeness; apply with care.</div>}
+                      </div>
+                    );
+                  })()}
                   {en.byJudge && (
                     <div className="px-3 pb-3" data-testid="prk-val-members">
                       <div className="text-[11px] mb-1"><b>By member</b> <span className="text-muted-foreground">— each judge's votes alone, aggregated the same way; the composite row is the blend. Bold t = |t| ≥ 2.</span></div>

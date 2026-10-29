@@ -3,7 +3,7 @@
 _Drafted 2026-10-29. Status: **C0 SHIPPED cb6811b, prod-verified 2026-10-29** (per-judge series — §6);
 **C1 SHIPPED e1374f9, prod-verified 2026-10-29** (value + estimates judges — §7); per-judge rank
 columns SHIPPED 1b5733f (§8); **C4 per-judge Validate SHIPPED 3149954, prod-verified 2026-10-29**
-(§9; fitted weights not built); **C2 gates SHIPPED b0ec265, prod-verified 2026-10-29** (§10); **C3 combination rules SHIPPED
+(§9); **C4 fitted weights BUILT 2026-10-29** (§14); **C2 gates SHIPPED b0ec265, prod-verified 2026-10-29** (§10); **C3 combination rules SHIPPED
 5cf5568, prod-verified 2026-10-29** (§11); **C5 events & flow + C6 composites library / self-check SHIPPED 844e699, prod-verified
 2026-10-29** (§12–13). Every phase of this plan is now shipped._
 Companion to `docs/pair-rank-plan.md` §4 and `docs/pair-rank-by-classification-plan.md`._
@@ -453,6 +453,39 @@ only, prefs blocked). tsc / vite build / golden tests clean.
 **Prod (844e699):** self-check subset read-only against `https://45.63.20.126` — 4/4 (trend
 preset ✓, clears on change, series + gate + vote ✓, catalog-signal composite reports 0 ✓); the
 library was not exercised on prod (it writes a real server pref).
+
+## 14. Fitted weights (C4, second half — 2026-10-29)
+
+**Design.** From the same validation pass that feeds the By-member table: at every rebalance
+date each voter's as-of score per name (member matrix → the run's aggregation, grouped in
+within mode) becomes a column, cross-sectionally standardised; the target is the 1M forward
+log return, demeaned (per group in within mode). `buildFitRows` → `ridgeSolve` (normal
+equations, λ scaled by the row count) → `fitMemberWeights`: **walk-forward** — for each date
+after the first 6, fit on earlier dates only and take the Spearman of the prediction with the
+realised return (OOS IC, t, periods); the proposal is the full fit, reported as |coef| ÷ max
+(0..1) plus a sign (−1 = "flip this member"). Gates are excluded (their parts are 0).
+
+**UI.** A "Fitted weights" block above the By-member table (`prk-fit`): OOS IC / t / periods
+(`prk-fit-oos`), in-sample IC and the composite's own IC for comparison, one chip per voter
+"current → proposed (⇄ flip)" (`prk-fit-weight-<k>`), and **Apply to composite**
+(`prk-fit-apply`) which rewrites the voters' weights (|coef| ÷ max, < 0.05 → 0) and flips their
+signs where proposed, as a Custom composite, opening the editor — never applied on its own.
+When |OOS t| < 2 the button is outlined and a warning says the weights would fit noise
+(`prk-fit-warn`); it turns primary only when the fitted composite beats noise out of sample.
+
+**Golden test §21:** synthetic rows (signal / noise / inverted twin): ridge finds the signal
+member, zeroes the noise, flags the twin for a flip, OOS IC 0.67 (t 44) over 24 periods; too few
+dates → no proposal; from real kept parts on drifting walks: momentum keeps weight 1, the fade
+member is proposed flipped.
+
+**Verified** (read-only proxy, prod FactSet data, momentum + z-score + RSI + vol gate, 2y),
+11/11: block renders; OOS IC 0.01 (t 0.27, 18 periods) → correctly flagged as noise; 3 chips
+(none for the gate), weights in [0,1] with the strongest at 1 (RSI 0.5 → 1, momentum 1 → 0.48,
+z-score 1 → 0.55, no flips); Apply yields a 4-spec Custom composite with exactly those weights
+and signs, the gate untouched, the editor open showing 0.48 for judge 0. Probe: scratchpad
+`verify-pair-rank-fit.mjs` (`PROD=1` read-only — apply only changes localStorage). **Probe
+gotcha:** polling the DOM every 500 ms through puppeteer while Validate runs stalled the run;
+poll every ≥ 5 s. tsc / vite build / golden tests clean.
 
 ## 5. Risks / decisions
 

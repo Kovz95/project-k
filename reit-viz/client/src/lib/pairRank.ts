@@ -707,6 +707,103 @@ export function selfCheckAntisymmetry(specs: JudgeSpec[], combine?: CombineCfg, 
   return { trials, bars, maxS, maxConf, byMember };
 }
 
+// ── Fitted weights (composite plan C4, second half) ───────────────────────────
+//
+// Walk-forward ridge of forward returns on the members' as-of scores. Each
+// rebalance date contributes one row per name: x = the member scores
+// (cross-sectionally standardised that date), y = the forward log return
+// (cross-sectionally demeaned — within its group in within mode). The OOS IC
+// is the Spearman of the ridge prediction (fitted on EARLIER dates only) with
+// the realised return, date by date; the proposal is the fit on every date.
+// It is a suggestion the user applies, never something the page applies.
+export interface FitRow { d: number; x: number[]; y: number }
+export interface FitWeightsResult {
+  /** Raw ridge coefficients per voter. */
+  raw: number[];
+  /** |raw| ÷ max |raw| (0..1) — the proposed weight magnitudes. */
+  weights: number[];
+  /** sign(raw): −1 means "flip this member". */
+  signs: Array<1 | -1>;
+  oosIc: number | null; oosT: number | null; oosPeriods: number;
+  inIc: number | null;
+  rows: number; dates: number; lambda: number;
+}
+
+/** Per-date member scores → fit rows. `voters` = spec indices that vote (gates excluded). */
+export function buildFitRows(
+  panel: Panel, val: ValidateResult, nSpecs: number, voters: number[],
+  aggregation: Aggregation, tau: number, confMin: number, returnSeries: Float64Array[], horizon: number, groups?: PairGroup[],
+): FitRow[] {
+  const n = panel.legs.length, T = panel.dates.length;
+  const rows: FitRow[] = [];
+  if (!val.parts) return rows;
+  const grpOf = new Array<number>(n).fill(0);
+  if (groups) groups.forEach((g, gi) => g.idx.forEach((i) => { grpOf[i] = gi + 1; }));
+  val.endIdxs.forEach((endIdx, d) => {
+    const t = endIdx - 1;
+    if (t + horizon >= T) return;
+    const fwd = new Array<number>(n).fill(NaN);
+    for (let i = 0; i < n; i++) { const a = returnSeries[i][t], b = returnSeries[i][t + horizon]; if (Number.isFinite(a) && Number.isFinite(b)) fwd[i] = b - a; }
+    const scores = voters.map((k) => {
+      const m = memberMatrix(n, val.parts![d], nSpecs, k, val.conf[d]);
+      return groups ? aggregateGrouped(m, groups, panel.legs, aggregation, tau, confMin).scores : aggregate(m, aggregation, tau, confMin);
+    });
+    const active: number[] = []; for (let i = 0; i < n; i++) if (Number.isFinite(fwd[i]) && (!groups || grpOf[i] > 0)) active.push(i);
+    if (active.length < 5) return;
+    // Standardise each member cross-sectionally; demean y (per group in within mode).
+    const z = scores.map((sc) => { const v = active.map((i) => sc[i]); const mu = mean(v), sd = std(v); return active.map((i) => (sd > 0 ? (sc[i] - mu) / sd : 0)); });
+    const yv = active.map((i) => fwd[i]);
+    const yd = new Array<number>(active.length).fill(0);
+    const by = new Map<number, number[]>(); active.forEach((i, a) => { const g = groups ? grpOf[i] : 0; (by.get(g) ?? by.set(g, []).get(g)!).push(a); });
+    for (const members of by.values()) { const mu = mean(members.map((a) => yv[a])); for (const a of members) yd[a] = yv[a] - mu; }
+    active.forEach((_, a) => rows.push({ d, x: z.map((col) => col[a]), y: yd[a] }));
+  });
+  return rows;
+}
+
+/** Ridge via the normal equations (K is tiny). */
+export function ridgeSolve(rows: FitRow[], K: number, lambda: number): number[] {
+  const A = Array.from({ length: K }, () => new Array<number>(K).fill(0)), b = new Array<number>(K).fill(0);
+  for (const r of rows) for (let i = 0; i < K; i++) { b[i] += r.x[i] * r.y; for (let j = 0; j < K; j++) A[i][j] += r.x[i] * r.x[j]; }
+  const scale = Math.max(1, rows.length);
+  for (let i = 0; i < K; i++) A[i][i] += lambda * scale;
+  // Gaussian elimination with partial pivoting.
+  const M = A.map((row, i) => [...row, b[i]]);
+  for (let c = 0; c < K; c++) {
+    let p = c; for (let r = c + 1; r < K; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]];
+    if (Math.abs(M[c][c]) < 1e-12) continue;
+    for (let r = 0; r < K; r++) { if (r === c) continue; const f = M[r][c] / M[c][c]; for (let j = c; j <= K; j++) M[r][j] -= f * M[c][j]; }
+  }
+  return M.map((row, i) => (Math.abs(row[i]) < 1e-12 ? 0 : row[K] / row[i]));
+}
+
+/** Walk-forward ridge: OOS IC per date from fits on earlier dates, proposal from the full fit. */
+export function fitMemberWeights(rows: FitRow[], K: number, lambda = 0.1, minTrainDates = 6): FitWeightsResult | null {
+  const dates = [...new Set(rows.map((r) => r.d))].sort((a, b) => a - b);
+  if (rows.length < 10 || dates.length < minTrainDates + 2) return null;
+  const ics: number[] = [];
+  for (let di = minTrainDates; di < dates.length; di++) {
+    const d = dates[di];
+    const w = ridgeSolve(rows.filter((r) => r.d < d), K, lambda);
+    const test = rows.filter((r) => r.d === d);
+    const pred = test.map((r) => r.x.reduce((acc, v, k) => acc + v * w[k], 0));
+    const ic = spearman(pred, test.map((r) => r.y));
+    if (ic !== null) ics.push(ic);
+  }
+  const raw = ridgeSolve(rows, K, lambda);
+  const inPred = rows.map((r) => r.x.reduce((acc, v, k) => acc + v * raw[k], 0));
+  const inIc = spearman(inPred, rows.map((r) => r.y));
+  const mIc = ics.length ? mean(ics) : null;
+  const sdIc = ics.length > 2 ? std(ics) : NaN;
+  const maxAbs = Math.max(...raw.map((v) => Math.abs(v)), 1e-12);
+  return {
+    raw, weights: raw.map((v) => Math.abs(v) / maxAbs), signs: raw.map((v) => (v < 0 ? -1 : 1)),
+    oosIc: mIc, oosT: mIc !== null && sdIc > 0 ? mIc / (sdIc / Math.sqrt(ics.length)) : null, oosPeriods: ics.length,
+    inIc, rows: rows.length, dates: dates.length, lambda,
+  };
+}
+
 /** Rank-average combination (plan C3), a post-pass over a run's assembled parts
  *  (row-major (pair, judge), canonical i<j order): each voter's vote becomes
  *  sign × percentile of |vote| among that voter's non-zero |votes| across every
