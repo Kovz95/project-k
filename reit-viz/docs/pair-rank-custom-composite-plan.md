@@ -1,6 +1,6 @@
 # Pair Rank — fleshing out the Custom composite — plan
 
-_Drafted 2026-10-29. Status: **C0 BUILT 2026-10-29** (per-judge series — see §6); C1–C6 pending.
+_Drafted 2026-10-29. Status: **C0 SHIPPED cb6811b, prod-verified 2026-10-29** (per-judge series — see §6); C1–C6 pending.
 Companion to `docs/pair-rank-plan.md` §4 and `docs/pair-rank-by-classification-plan.md`._
 
 ## 0. Ask (user's words)
@@ -174,6 +174,11 @@ history; clearing a series drops the readout to +1; Validate (2y) runs with judg
 alert worker (`run-alert-local.mjs SERIES=1`) with the same composite: 44 hits over 14 groups,
 all keys and groups correct. Probe: scratchpad `verify-pair-rank-c0.mjs` (`PROD=1` read-only).
 tsc / vite build / golden tests clean.
+
+**Prod (cb6811b, deploy run 40911869148):** the same probe read-only against
+`https://45.63.20.126` (prefs / alerts / workspaces blocked; Validate step skipped on prod) —
+11/11 with identical numbers, incl. the pair-for-pair member equality on 2,415 pairs; the
+within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
 
 ## 5. Risks / decisions
 
