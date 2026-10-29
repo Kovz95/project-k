@@ -327,6 +327,33 @@ build / golden tests clean.
 `https://45.63.20.126` (prefs / alerts / workspaces blocked; Pooled list / wall buttons present,
 not clicked) — 14/14; the within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
 
+## 9. Rank columns on an all-pairs run + opaque pair detail (2026-10-29)
+
+**Ask:** "is there a way to do in scope pair ranks + individual list of ranks 1..N" — both at
+once. An all-pairs run already contains every group's tournament as a **sub-matrix** of the full
+verdict matrix, so `rank cols by <level>` (`prk-rankcols`, all-pairs results only) adds, from the
+same run and with no extra scoring: **Group (<level>)**, **Group #** (`r/n_g`, the group's own
+tournament via `aggregateGrouped` on `partitionLegs(result.legs, …, 2)`), **Pooled #** (percentile
+pooling as §8); names with a blank value or in a singleton group show "—". The `#` column stays
+the in-scope rank. Grouping the table by the same level puts pairs / consistency (and the
+per-group Weekly Ranks / Wall buttons, which use the group's tournament order) in the headers;
+the Calls tab's Pooled list / Pooled wall work on this result too. The within by-group view also
+gained a Pooled # column. Config `cfg.rankColsLevel` (restored through `visibleClassKey`).
+
+**Pair Matrix click-through:** the pair detail overlay (`prk-detail`) used `bg-background/95`,
+so the matrix bled through behind the charts; that was a backdrop choice, not a bug the user
+wanted — now `bg-background` (opaque).
+
+**Verified** (read-only proxy, in-memory prefs; 72 legs, 71 grouped in 14 Sub-Industry groups),
+19/19: selector absent on a within result / present on all-pairs; no extra columns until a level
+is chosen; `#` stays 1..72; **Group # and Pooled # equal the within-pairing run's ranks name for
+name** (same sub-matrices, same verdicts — 23 of 71 names rank differently inside their group than
+their in-scope order would suggest, which is the point); denominators = group sizes; ungrouped
+names blank; group headers carry pairs + consistency when grouped by the level; detail overlay
+background `rgb(14,17,21)` alpha 1 with chart canvases; pooled list in pooled order with 16
+intra-group pins. Probe: scratchpad `verify-pair-rank-rankcols.mjs` (`PROD=1` read-only). tsc /
+vite build clean.
+
 ## 5. Risks / decisions already taken
 
 - **Cross-group cells are "no pair", not "tie"** — encoded as `conf = 0` with a `confMin ≥ 0.01`
