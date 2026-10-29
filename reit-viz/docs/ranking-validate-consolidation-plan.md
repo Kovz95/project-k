@@ -1,6 +1,6 @@
 # Ranking → Validate tab — consolidating Factor Backtest, Relative Strength and Ridge Ranker — plan
 
-_Drafted 2026-10-29. Status: **V0–V3 BUILT and verified locally 2026-10-29** (§6); awaiting commit / push / prod verification._
+_Drafted 2026-10-29. Status: **SHIPPED 9da2738, prod-verified 2026-10-29** (§6)._
 Companion to `docs/pair-rank-custom-composite-plan.md` (the Pair Rank Validate tab this mirrors).
 
 ## 0. Ask (user's words)
@@ -143,3 +143,9 @@ members are ≈ 0; the fitted blend does not beat noise OOS. The cheap-multiple 
 now disables Run and shows `rk-val-loading` while the metric query is in flight; poll the DOM every
 5 s during a run; Radix Select options are picked by `[role="option"]` text; the Weights dropdown's
 slider value is `round(w · 50)`.
+
+**Prod (9da2738, deploy run 40954767796):** the same probe read-only against `https://45.63.20.126`
+(`PROD=1`: prefs / alerts / workspaces / kv / custom-charts / classification-overrides blocked at the
+network level, `?kiosk=1`) — 45/45 with identical numbers (36 rebalances, 1M IC 0.06 t 1.81, fit OOS
+IC 0.02 t 0.46 over 30 periods, flagged as noise; within Subindustry 15 groups; all three alias
+routes). Zero page / console errors.
