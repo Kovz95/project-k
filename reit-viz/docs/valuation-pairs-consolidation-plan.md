@@ -162,7 +162,7 @@ answers it (named).
 
 | Phase | Scope | Deletes | Est. |
 |---|---|---|---|
-| **X0** Shared chrome + library | move `MiniChart` & co, `PairDetailCharts`, `PairSeriesDetailOverlay`, `TickerSearchSelect` into `components/`; `lib/valuationContext.ts` with golden tests pinning the chosen convention against today's Valuation / Re-Rate / Distributions / Attribution numbers (documented deltas) | `lib/percentile.ts` (orphaned) | 1 cycle — **BUILT 2026-10-29, locally verified (§10); not yet committed** |
+| **X0** Shared chrome + library | move `MiniChart` & co, `PairDetailCharts`, `PairSeriesDetailOverlay`, `TickerSearchSelect` into `components/`; `lib/valuationContext.ts` with golden tests pinning the chosen convention against today's Valuation / Re-Rate / Distributions / Attribution numbers (documented deltas) | `lib/percentile.ts` (orphaned) | 1 cycle — **SHIPPED 3193111, prod-verified 2026-10-29 (§10)** |
 | **X1** Valuation → Re-Rate | Level columns (Mean / Std / Prem% / Trail), z-band quick chips, custom-day lookback, PagePresets + CSV on Re-Rate, "Valuation" template, `/valuation` alias | `pages/Valuation.tsx` | 1 cycle |
 | **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | 2 cycles |
 | **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles |
@@ -222,7 +222,7 @@ cross-page imports that any retirement must preserve are:
 
 ## 10. X0 build + verification record
 
-**Built 2026-10-29 (uncommitted).**
+**Built 2026-10-29. SHIPPED 3193111 (deploy run 40974726179), prod-verified the same day.**
 
 *Shared chrome out of page files* — a dependency-closure extractor (scratchpad `extract-chrome.py`:
 top-level declarations + the in-file identifiers they reference, comments / string literals ignored)
@@ -269,5 +269,10 @@ Distributions cards (pct, z) + pair card PLD/O → shared detail; Attribution st
 moved `TickerSearchSelect` (search "PL" → PLD), Compare › Valuation table on the shared convention; P/D
 History percentile 33% / Z-score −0.53. `PairSeriesDetailOverlay` (Fib / Oscillators pair rows only) is a
 thin wrapper over the verified stack — soft-skipped. Ranking regression `verify-div-spread.mjs` 15/15.
-**Prod verification pending the push.**
+**Prod (3193111):** the same probe read-only against `https://45.63.20.126` (`PROD=1`, stores blocked at the
+network level, `?kiosk=1`) — **26/26** (the dev-import ground truths are local-only) with identical numbers:
+GLPI z −2.60 / 2% / mean 12.17 / −24.1%; MPT Hist % 0%; APLE Re-Rate rich 99.3; Compare › Valuation APLE
++3.92 100th; P/D 33% / −0.53; all shared-component surfaces rendering 14 / 14 / 7 / 14 canvases. One
+probe-side gotcha: Ranking's Hist % / Trail columns land after the value rows (trailing batch), so the probe
+waits for the cell. Ranking regression `verify-div-spread.mjs` 14/14 on prod. Zero page / console errors.
 
