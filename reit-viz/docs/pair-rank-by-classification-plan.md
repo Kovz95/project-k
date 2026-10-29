@@ -297,7 +297,7 @@ alert summary describes per-group ranking. The P0/P1 probe re-ran on prod as a r
 (`BLOCK_PREFS=1`). The nightly worker itself was exercised locally against prod data (§7 table);
 on prod it runs with the nightly job.
 
-## 8. Pooled within-group individual ranking (2026-10-29, built after P3)
+## 8. Pooled within-group individual ranking (2026-10-29, SHIPPED 1e430b6, prod-verified)
 
 **Ask:** "can the pair ranking also rank the stocks individually?" — a single 1..N list while
 still only judging pairs inside a group.
@@ -322,6 +322,10 @@ disabled; By-group restores the headers; pooled list named "… · pooled within
 with order = table order and 60 intra-group pins; pooled wall in pooled order. Probe:
 scratchpad `verify-pair-rank-pooled.mjs` (`PROD=1` = read-only, no hand-off clicks). tsc / vite
 build / golden tests clean.
+
+**Prod (1e430b6, deploy run 40892850835):** the same probe read-only against
+`https://45.63.20.126` (prefs / alerts / workspaces blocked; Pooled list / wall buttons present,
+not clicked) — 14/14; the within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
 
 ## 5. Risks / decisions already taken
 
