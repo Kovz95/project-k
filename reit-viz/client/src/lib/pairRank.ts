@@ -778,21 +778,34 @@ export interface GroupedAggregate {
   groupOrders: number[][];
   /** 1-based rank within the name's group (0 = in no group). */
   groupRank: number[];
+  /** Within-group percentile, 0 = top of its group … 1 = bottom ((rank−1)/(n_g−1)); 1 for names in no group. */
+  pct: number[];
+  /** Pooled individual ranking across groups: by pct, then score (desc), then label. */
+  pooledOrder: number[];
+  /** 1-based pooled rank (0 = in no group). */
+  pooledRank: number[];
 }
 
-/** aggregate() per group on the stitched matrix. */
+/** aggregate() per group on the stitched matrix, plus the POOLED individual
+ *  ranking: every name placed by its percentile inside its own group (a name
+ *  that wins its group outranks one that loses its own, whatever the groups'
+ *  drift), ties broken by score then label. The pooled order preserves each
+ *  group's own order, so intra-group pins never contradict it. */
 export function aggregateGrouped(m: VerdictMatrix, groups: PairGroup[], labels: string[], method: Aggregation, tau: number, confMin: number): GroupedAggregate {
-  const scores = new Array<number>(m.n).fill(0), groupRank = new Array<number>(m.n).fill(0);
+  const scores = new Array<number>(m.n).fill(0), groupRank = new Array<number>(m.n).fill(0), pct = new Array<number>(m.n).fill(1), pooledRank = new Array<number>(m.n).fill(0);
   const order: number[] = []; const groupOrders: number[][] = [];
   for (const g of groups) {
     const sm = subMatrix(m, g.idx);
     const sc = aggregate(sm, method, tau, Math.max(confMin, WITHIN_CONF_MIN));
     const local = orderByScore(sc, g.idx.map((i) => labels[i]));
     const glob = local.map((k) => g.idx[k]);
-    local.forEach((k, r) => { scores[g.idx[k]] = sc[k]; groupRank[g.idx[k]] = r + 1; });
+    const den = Math.max(1, g.idx.length - 1);
+    local.forEach((k, r) => { scores[g.idx[k]] = sc[k]; groupRank[g.idx[k]] = r + 1; pct[g.idx[k]] = r / den; });
     groupOrders.push(glob); order.push(...glob);
   }
-  return { scores, order, groupOrders, groupRank };
+  const pooledOrder = order.slice().sort((a, b) => (pct[a] - pct[b]) || (scores[b] - scores[a]) || labels[a].localeCompare(labels[b]));
+  pooledOrder.forEach((i, r) => { pooledRank[i] = r + 1; });
+  return { scores, order, groupOrders, groupRank, pct, pooledOrder, pooledRank };
 }
 
 // ─── Presets ("what are you actually looking for?") ─────────────────────────

@@ -91,10 +91,12 @@ interface PairRankConfig {
   groupBy: GroupLevel;
   /** All pairs in scope, or only pairs sharing a classification value (docs/pair-rank-by-classification-plan.md). */
   pairing: Pairing;
+  /** Within-group result view: one block per group, or the POOLED individual ranking (by within-group percentile). */
+  rankView: "group" | "pooled";
 }
 const DEFAULT_CFG: PairRankConfig = {
   presetId: "trend", customSpecs: JUDGE_PRESETS[0].specs, aggregation: "mean", tau: 0.1, confMin: 0.5, freq: "daily", basis: "close", minBars: 126, groupBy: "none",
-  pairing: DEFAULT_PAIRING,
+  pairing: DEFAULT_PAIRING, rankView: "group",
 };
 const PAIRING_LEVELS = GROUP_LEVELS.filter((g) => g.value !== "none") as Array<{ value: ClassKey; label: string }>;
 
@@ -126,7 +128,7 @@ interface RunResult {
 }
 
 /** `ranks` = within-group rank per name (within-pairing runs only; older snapshots fall back to position in `order`). */
-interface Snapshot { id: string; date: string; key: string; presetLabel: string; order: string[]; scores: number[]; ranks?: Record<string, number>; }
+interface Snapshot { id: string; date: string; key: string; presetLabel: string; order: string[]; scores: number[]; ranks?: Record<string, number>; /** Pooled individual rank (within runs). */ pooled?: Record<string, number>; }
 
 type Tab = "rank" | "matrix" | "logic" | "calls" | "validate";
 const VAL_HORIZONS = [21, 63];
@@ -144,6 +146,10 @@ const RANK_COLUMNS: FilterColumn<any>[] = [
   { key: "delta", type: "num", label: "Δ", get: (r) => r.delta },
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
   { key: "name", type: "text", label: "Name", get: (r) => r.name },
+  // Within-group runs (pooled view): the name's group, its rank inside it and the percentile that pools the groups.
+  { key: "group", type: "text", label: "Group", get: (r) => r.group },
+  { key: "inGroup", type: "num", label: "In group", get: (r) => r.groupRank },
+  { key: "pct", type: "num", label: "Pct", get: (r) => (r.pct == null ? null : r.pct * 100) },
   { key: "score", type: "num", label: "Score", get: (r) => r.score },
   { key: "wins", type: "num", label: "W", get: (r) => r.wins },
   { key: "losses", type: "num", label: "L", get: (r) => r.losses },
@@ -309,8 +315,13 @@ export default function PairRank() {
       if (groupOfIdx[i] !== groupOfIdx[j]) continue; // not a scored pair
       if (matrix.conf[i * result.n + j] >= effConfMin && Math.abs(matrix.s[i * result.n + j]) >= cfg.tau) decidedPairs++; else neutralPairs++;
     }
-    return { scores, order, stats, census, conflicts, calls, rank, groupRank, groupOfIdx, groupInfo, neutralPairs, decidedPairs };
+    return {
+      scores, order, stats, census, conflicts, calls, rank, groupRank, groupOfIdx, groupInfo, neutralPairs, decidedPairs,
+      pct: grouped ? grouped.pct : null, pooledOrder: grouped ? grouped.pooledOrder : order, pooledRank: grouped ? grouped.pooledRank : rank,
+    };
   }, [result, matrix, cfg.aggregation, cfg.tau, effConfMin]);
+  /** Within-group result shown as the pooled individual ranking (by within-group percentile). */
+  const pooled = !!result?.groups && cfg.rankView === "pooled";
 
   // Snapshot comparison: prior snapshot with the same key (or a chosen one).
   const mySnaps = useMemo(() => (result ? snapshots.filter((s) => s.key === resultKey).sort((a, b) => a.date.localeCompare(b.date)) : []), [snapshots, resultKey, result]);
@@ -324,6 +335,12 @@ export default function PairRank() {
     const m = new Map<string, number>();
     if (compareSnap?.ranks) for (const [t, r] of Object.entries(compareSnap.ranks)) m.set(t, r);
     else compareSnap?.order.forEach((t, i) => m.set(t, i + 1));
+    return m;
+  }, [compareSnap]);
+  /** Prior POOLED rank (within snapshots only; absent on snapshots taken before the pooled view existed). */
+  const priorPooled = useMemo(() => {
+    const m = new Map<string, number>();
+    if (compareSnap?.pooled) for (const [t, r] of Object.entries(compareSnap.pooled)) m.set(t, r);
     return m;
   }, [compareSnap]);
 
@@ -438,6 +455,7 @@ export default function PairRank() {
       const snap: Snapshot = {
         id: `ps-${Date.now().toString(36)}`, date: todayStr(), key, presetLabel, order: order0, scores: order0.map((t) => scores0[usable.indexOf(t)]),
         ranks: ga ? Object.fromEntries(usable.map((t, i) => [t, ga.groupRank[i]])) : undefined,
+        pooled: ga ? Object.fromEntries(usable.map((t, i) => [t, ga.pooledRank[i]])) : undefined,
       };
       setSnapshots((prev) => {
         const others = prev.filter((s) => !(s.key === key && s.date === snap.date));
@@ -629,21 +647,23 @@ export default function PairRank() {
     if (!result || !derived) return [];
     const grouped = !!result.groups;
     const sizeOf = new Map((derived.groupInfo ?? []).map((g) => [g.label, g.size]));
-    return derived.order.map((idx, r) => {
+    // Pooled view lists every name by its within-group percentile (group winners first);
+    // the by-group view lists groups in label order with ranks inside each.
+    return (pooled ? derived.pooledOrder : derived.order).map((idx, r) => {
       const st = derived.stats[idx]; const t = result.legs[idx]; const meta = metaMap.get(t);
-      const prior = priorRank.get(t) ?? null;
+      const prior = (pooled ? priorPooled.get(t) : priorRank.get(t)) ?? null;
       const group = grouped ? derived.groupOfIdx[idx] : cfg.groupBy === "none" ? "" : ((meta as any)?.[cfg.groupBy] || "— unclassified —");
       const groupSize = grouped ? (sizeOf.get(group) ?? 0) : result.n;
-      const rank = grouped ? derived.groupRank[idx] : r + 1;
+      const rank = pooled ? derived.pooledRank[idx] : grouped ? derived.groupRank[idx] : r + 1;
       return {
-        idx, ticker: t, rank, name: meta?.name ?? "", group, groupSize,
+        idx, ticker: t, rank, name: meta?.name ?? "", group, groupSize, groupRank: grouped ? derived.groupRank[idx] : null, pct: derived.pct ? derived.pct[idx] : null,
         // Within mode: cross-group cells are "no pair", so neutral = group-mates not decided.
         score: st.score, wins: st.wins, losses: st.losses, neutral: grouped ? Math.max(0, groupSize - 1 - st.wins - st.losses) : st.neutral, margin: st.avgMargin, agree: st.agreement,
         best: st.bestPair, worst: st.worstPair, prior, delta: prior === null ? null : prior - rank,
         bestT: st.bestPair === null ? null : result.legs[st.bestPair], worstT: st.worstPair === null ? null : result.legs[st.worstPair],
       };
     });
-  }, [result, derived, metaMap, priorRank, cfg.groupBy]);
+  }, [result, derived, metaMap, priorRank, priorPooled, cfg.groupBy, pooled]);
   const cf = useColumnFilters(RANK_COLUMNS, { persistKey: "pair-rank" });
   const filteredRows = useMemo(() => cf.apply(rows), [cf.apply, rows]);
   const sortedRows = useMemo(() => sort.sortKey ? sort.apply(filteredRows, (row, key) => {
@@ -659,13 +679,14 @@ export default function PairRank() {
   // display grouping applies.
   const groups = useMemo(() => {
     const grouped = !!result?.groups;
+    if (pooled) return null; // one flat list
     if (!grouped && cfg.groupBy === "none") return null;
     const m = new Map<string, typeof sortedRows>();
     for (const r of sortedRows) { const arr = m.get(r.group) ?? []; arr.push(r); m.set(r.group, arr); }
     const info = new Map((derived?.groupInfo ?? []).map((g) => [g.label, g]));
     const out = [...m.entries()].map(([label, members]) => ({ label, members, best: Math.min(...members.map((x) => x.rank)), avg: members.reduce((s, x) => s + x.rank, 0) / members.length, info: info.get(label) ?? null }));
     return grouped ? out.sort((a, b) => a.label.localeCompare(b.label)) : out.sort((a, b) => a.avg - b.avg);
-  }, [sortedRows, cfg.groupBy, result?.groups, derived?.groupInfo]);
+  }, [sortedRows, cfg.groupBy, result?.groups, derived?.groupInfo, pooled]);
 
   // ── Calls / hand-off ─────────────────────────────────────────────────────
   const [callMin, setCallMin] = useState(0.3);
@@ -687,6 +708,19 @@ export default function PairRank() {
     return { name: `Pair Rank · ${result.presetLabel} · ${label} · ${todayStr()}`, legs: order, order, pins };
   };
   const sendGroupToWeeklyRanks = (label: string) => { const imp = groupImport(label); if (imp) stashWeeklyRanksImport(imp); };
+  /** The pooled individual ranking as ONE list. Pins stay intra-group (the only judged pairs);
+   *  they can never contradict the pooled order because it preserves each group's order. */
+  const pooledImport = (): WeeklyRanksImport | null => {
+    if (!result || !derived || !result.groups) return null;
+    const order = derived.pooledOrder.map((i) => result.legs[i]);
+    const pins: Array<[string, string]> = [];
+    for (const c of derived.calls.filter((x) => x.s >= callMin).slice(0, callMax)) {
+      const cand: Array<[string, string]> = [...pins, [result.legs[c.i], result.legs[c.j]]];
+      if (analyzeConviction({ order, pins: cand }).hasContradiction) continue;
+      pins.push([result.legs[c.i], result.legs[c.j]]);
+    }
+    return { name: `Pair Rank · ${result.presetLabel} · pooled within ${tax.label((result.pairing as { level: string }).level)} · ${todayStr()}`, legs: order, order, pins };
+  };
   const sendToWeeklyRanks = () => {
     if (!result || !derived) return;
     // The concatenated display order of a within-group run is NOT a cross-group
@@ -771,8 +805,8 @@ export default function PairRank() {
 
   const exportCsv = () => {
     if (!result) return;
-    const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta", "group", "group_size"];
-    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree.toFixed(3), r.prior ?? "", r.delta ?? "", JSON.stringify(r.group), r.groupSize].join(","));
+    const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta", "group", "group_size", "group_rank", "group_pct", "pooled_rank"];
+    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree.toFixed(3), r.prior ?? "", r.delta ?? "", JSON.stringify(r.group), r.groupSize, r.groupRank ?? "", r.pct == null ? "" : r.pct.toFixed(4), derived?.pooledRank?.[r.idx] ?? ""].join(","));
     const blob = new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `pair_rank_${todayStr()}.csv`; a.click();
   };
@@ -987,6 +1021,14 @@ export default function PairRank() {
         ))}
         {tab === "rank" && (
           <div className="ml-auto flex items-center gap-2 text-[11px] text-muted-foreground">
+            {result?.groups && (
+              <div className="inline-flex rounded border border-border overflow-hidden h-6" title="By group: one block per group, ranked inside. Pooled: every name by its percentile within its own group — a group winner outranks a group loser whatever the groups' drift (ties by score).">
+                {([["group", "By group"], ["pooled", "Pooled"]] as Array<["group" | "pooled", string]>).map(([v, label]) => (
+                  <button key={v} onClick={() => patch({ rankView: v })} data-testid={`prk-rank-view-${v}`}
+                    className={`px-2 text-[11px] ${v === "pooled" ? "border-l border-border" : ""} ${cfg.rankView === v ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>{label}</button>
+                ))}
+              </div>
+            )}
             group by
             <select value={result?.groups ? (result.pairing as { level: string }).level : cfg.groupBy} onChange={(e) => patch({ groupBy: e.target.value as GroupLevel })} disabled={!!result?.groups}
               title={result?.groups ? "Grouped by the pairing level — names were only ranked within their group" : undefined}
@@ -1049,6 +1091,9 @@ export default function PairRank() {
                 <th className="w-6" />
                 <th className="text-left py-1"><SortHeader label="Ticker" columnKey="ticker" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="ticker" rows={rows} />} /></th>
                 <th className="text-left py-1"><SortHeader label="Name" columnKey="name" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="name" rows={rows} />} /></th>
+                {pooled && <th className="text-left py-1 pl-2"><SortHeader label="Group" columnKey="group" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="group" rows={rows} />} /></th>}
+                {pooled && <th className="text-right py-1 pr-2"><SortHeader label="In group" columnKey="inGroup" sort={sort} align="right" title="Rank inside the name's own group" filter={<ColumnFilterButton cf={cf} columnKey="inGroup" rows={rows} />} /></th>}
+                {pooled && <th className="text-right py-1 pr-2"><SortHeader label="Pct" columnKey="pct" sort={sort} align="right" title="Within-group percentile: 0% = top of its group, 100% = bottom — the key that pools the groups" filter={<ColumnFilterButton cf={cf} columnKey="pct" rows={rows} />} /></th>}
                 <th className="text-right py-1 pr-2"><SortHeader label="Score" columnKey="score" sort={sort} align="right" title={cfg.aggregation === "mean" ? "Confidence-weighted mean margin over decided pairs" : cfg.aggregation === "copeland" ? "(wins − losses) / (n − 1)" : "Bradley–Terry log-strength"} filter={<ColumnFilterButton cf={cf} columnKey="score" rows={rows} />} /></th>
                 <th className="text-right py-1 pr-2"><SortHeader label="W" columnKey="wins" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="wins" rows={rows} />} /></th>
                 <th className="text-right py-1 pr-2"><SortHeader label="L" columnKey="losses" sort={sort} align="right" filter={<ColumnFilterButton cf={cf} columnKey="losses" rows={rows} />} /></th>
@@ -1096,6 +1141,9 @@ export default function PairRank() {
                           <td className="text-muted-foreground">{isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}</td>
                           <td className="font-mono font-semibold">{r.ticker}</td>
                           <td className="text-muted-foreground truncate max-w-[220px]">{r.name}</td>
+                          {pooled && <td className="pl-2 text-muted-foreground truncate max-w-[200px]" title={r.group} data-testid={`prk-pooled-group-${r.ticker}`}>{r.group}</td>}
+                          {pooled && <td className="text-right pr-2 font-mono" data-testid={`prk-pooled-ingroup-${r.ticker}`}>{r.groupRank}<span className="text-muted-foreground">/{r.groupSize}</span></td>}
+                          {pooled && <td className="text-right pr-2 font-mono text-muted-foreground" data-testid={`prk-pooled-pct-${r.ticker}`}>{r.pct == null ? "" : `${Math.round(r.pct * 100)}%`}</td>}
                           <td className={`text-right pr-2 font-mono ${r.score >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtS(r.score)}</td>
                           <td className="text-right pr-2 font-mono text-emerald-400/90">{r.wins}</td>
                           <td className="text-right pr-2 font-mono text-rose-400/90">{r.losses}</td>
@@ -1108,7 +1156,7 @@ export default function PairRank() {
                         </tr>
                         {isOpen && (
                           <tr className="bg-card/30" data-testid={`prk-row-detail-${r.ticker}`}>
-                            <td colSpan={14} className="px-4 py-2">
+                            <td colSpan={pooled ? 17 : 14} className="px-4 py-2">
                               <div className="text-[10px] text-muted-foreground mb-1">{r.ticker}'s {r.groupSize - 1} pairs{result.groups ? ` in ${r.group}` : ""}, strongest opinion first · W {r.wins} · L {r.losses} · N {r.neutral} · click a pair for its chart</div>
                               <div className="flex flex-wrap gap-1">
                                 {Array.from({ length: result.n }, (_, j) => j).filter((j) => j !== r.idx && (!result.groups || derived.groupOfIdx[j] === derived.groupOfIdx[r.idx]))
@@ -1375,6 +1423,18 @@ export default function PairRank() {
                 >
                   <WallIcon className="w-3 h-3" /> Wall
                 </Button>
+                {result.groups && (
+                  <>
+                    <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => { const imp = pooledImport(); if (imp) stashWeeklyRanksImport(imp); }} disabled={!callRows.length} data-testid="prk-send-wr-pooled"
+                      title="ONE Weekly Ranks list in the pooled individual order (by within-group percentile), intra-group calls as pins">
+                      <Trophy className="w-3 h-3" /> Pooled list
+                    </Button>
+                    <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={() => { if (!result || !derived) return; createWallFromTickers(`Pair Rank · ${result.presetLabel} · pooled`, derived.pooledOrder.map((i) => result.legs[i])); window.location.hash = "#/walls"; }} data-testid="prk-wall-pooled"
+                      title="One Chart Wall in the pooled individual order">
+                      <WallIcon className="w-3 h-3" /> Pooled wall
+                    </Button>
+                  </>
+                )}
               </div>
               <div className="max-h-[560px] overflow-auto">
                 {callRows.map((c, k) => (

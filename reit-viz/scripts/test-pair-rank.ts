@@ -347,6 +347,12 @@ console.log("10. within-group tournament: partition, stitch, per-group aggregati
     });
     const ranksOk = part2.groups.every((g) => { const rs = g.idx.map((i) => ga.groupRank[i]).sort((a, b) => a - b); return rs.every((v, k) => v === k + 1); });
     check(ga.order.join() === concat.join() && sameAsSub && ranksOk, `${method}: order = concatenated per-group orders, groupRank is 1..n_g`);
+    const pooledOk = ga.pooledOrder.length === N && ga.pooledOrder.every((i, r) => ga.pooledRank[i] === r + 1)
+      && ga.pooledOrder.every((i, r) => r === 0 || ga.pct[ga.pooledOrder[r - 1]] <= ga.pct[i])
+      && part2.groups.every((g) => { const byRank = g.idx.slice().sort((a, b) => ga.groupRank[a] - ga.groupRank[b]).map((i) => ga.pooledRank[i]); return byRank.every((v, k) => k === 0 || v > byRank[k - 1]); })
+      && part2.groups.every((g) => g.idx.every((i) => Math.abs(ga.pct[i] - (ga.groupRank[i] - 1) / (g.idx.length - 1)) < 1e-12))
+      && part2.groups.every((g) => g.idx.some((i) => ga.groupRank[i] === 1 && ga.pooledRank[i] <= part2.groups.length));
+    check(pooledOk, `${method}: pooled order by within-group pct is 1..N, preserves each group's order, group winners lead`);
     // Spearman vs planted drift within the biggest group.
     const g = part2.groups[0];
     const truth = g.idx.slice().sort((a, b) => strength[kept[b]] - strength[kept[a]]);

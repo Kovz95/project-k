@@ -297,6 +297,32 @@ alert summary describes per-group ranking. The P0/P1 probe re-ran on prod as a r
 (`BLOCK_PREFS=1`). The nightly worker itself was exercised locally against prod data (§7 table);
 on prod it runs with the nightly job.
 
+## 8. Pooled within-group individual ranking (2026-10-29, built after P3)
+
+**Ask:** "can the pair ranking also rank the stocks individually?" — a single 1..N list while
+still only judging pairs inside a group.
+
+**Design:** every name gets its **within-group percentile** `pct = (groupRank − 1)/(n_g − 1)`
+(0 = top of its group, 1 = bottom); the pooled order sorts by `pct`, then score (desc), then
+ticker. A group winner outranks a group loser whatever the groups' drift, and the pooled order
+preserves each group's own order, so intra-group pins can never contradict it. Kernel:
+`aggregateGrouped` now also returns `pct`, `pooledOrder`, `pooledRank` (golden test §10 asserts
+1..N, monotone pct, group order preserved, group winners in the top k). Page: `cfg.rankView`
+"group" | "pooled" toggle on the Rank tab (`prk-rank-view-*`, only on a within result); pooled
+view = one flat list with `#` = pooled rank and extra columns Group / In group (`r/n_g`) / Pct
+(sortable + filterable; `prk-pooled-*-<ticker>` testids); Δ compares pooled ranks (snapshots
+gain `pooled`); CSV adds `group_rank`, `group_pct`, `pooled_rank`; Calls tab gains **Pooled
+list** (ONE Weekly Ranks list in pooled order, intra-group calls as pins) and **Pooled wall**.
+
+**Verified** (read-only proxy, in-memory prefs, 71 names / 14 Sub-Industry groups): 18/18 —
+toggle absent on an all-pairs result; pooled view is one flat list 1..71 with no headers; Group
+column matches membership; In group reads `r/n`; Pct non-decreasing and equal to the formula;
+the 14 group winners hold the top 14 slots; every group's order preserved; group-by stays
+disabled; By-group restores the headers; pooled list named "… · pooled within Subindustry · date"
+with order = table order and 60 intra-group pins; pooled wall in pooled order. Probe:
+scratchpad `verify-pair-rank-pooled.mjs` (`PROD=1` = read-only, no hand-off clicks). tsc / vite
+build / golden tests clean.
+
 ## 5. Risks / decisions already taken
 
 - **Cross-group cells are "no pair", not "tie"** — encoded as `conf = 0` with a `confMin ≥ 0.01`
