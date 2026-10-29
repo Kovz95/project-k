@@ -327,7 +327,7 @@ build / golden tests clean.
 `https://45.63.20.126` (prefs / alerts / workspaces blocked; Pooled list / wall buttons present,
 not clicked) — 14/14; the within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
 
-## 9. Rank columns on an all-pairs run + opaque pair detail (2026-10-29)
+## 9. Rank columns on an all-pairs run + opaque pair detail (2026-10-29, SHIPPED 1227b9f, prod-verified)
 
 **Ask:** "is there a way to do in scope pair ranks + individual list of ranks 1..N" — both at
 once. An all-pairs run already contains every group's tournament as a **sub-matrix** of the full
@@ -353,6 +353,11 @@ names blank; group headers carry pairs + consistency when grouped by the level; 
 background `rgb(14,17,21)` alpha 1 with chart canvases; pooled list in pooled order with 16
 intra-group pins. Probe: scratchpad `verify-pair-rank-rankcols.mjs` (`PROD=1` read-only). tsc /
 vite build clean.
+
+**Prod (1227b9f, deploy run 40902373646):** the same probe read-only against
+`https://45.63.20.126` (prefs / alerts / workspaces blocked; hand-off buttons present, not
+clicked) — 17/17 incl. Group # = within run name-for-name and the opaque overlay; the
+within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
 
 ## 5. Risks / decisions already taken
 
