@@ -20,6 +20,7 @@ import { useRollAdjust } from "@/lib/useRollAdjust";
 import { groupMetricsByCategory, isMetricUnavailable } from "@/lib/metricCategories";
 import { useMetricUniverse } from "@/lib/metricUniverse";
 import MetricPicker from "@/components/MetricPicker";
+import RankingValidate from "@/components/ranking/RankingValidate";
 import type { RevisionData, ClassifiedBase, TimeValue } from "@/lib/dataService";
 import ClassificationFilters, {
   emptyClassFilters,
@@ -93,7 +94,12 @@ interface RankingTemplate {
   metrics: string[];
   showRevisions?: boolean;
   revMetric?: string;
+  /** Composite signs seeded by the template (−1 = lower is better). */
+  metricDirections?: Record<string, number>;
 }
+
+/** Table = today's cross-section; Validate = the composite walked forward (lib/rankValidate). */
+type RankingTab = "table" | "validate";
 
 interface CustomTemplate {
   id: number;
@@ -169,6 +175,21 @@ const RANKING_TEMPLATES: RankingTemplate[] = [
   {
     label: "Performance",
     metrics: ["1M Price Chg%", "3M Price Chg%", "6M Price Chg%", "1Y Price Chg%", "% off 52wk High"],
+  },
+  // The retired Relative Strength Engine's default framework (its XS/TS blend
+  // is the Validate tab's "XS share"); signs per its metric directions.
+  {
+    label: "Relative Strength",
+    metrics: ["P/AFFO FY2", "P/FFO FY2", "FY2 AFFO Growth", "Dividend Yield", "3M Price Chg%", "% off 52wk High"],
+    metricDirections: { "P/AFFO FY2": -1, "P/FFO FY2": -1 },
+  },
+  // The retired Ridge Ranker's features on workbook metrics (12-1M / 3M
+  // momentum, valuation richness, short-interest change; its 63d vol has no
+  // metric). Validate › Fitted weights is the ridge.
+  {
+    label: "Ridge Ranker",
+    metrics: ["1Y Price Chg%", "3M Price Chg%", "P/FFO FY2", "SI Δ 3M"],
+    metricDirections: { "P/FFO FY2": -1, "SI Δ 3M": -1 },
   },
 ];
 
@@ -487,7 +508,7 @@ interface CompositeRow extends ClassifiedBase {
   sparklineData: Record<string, number[]>;
 }
 
-export default function Ranking() {
+export default function Ranking({ initialTab = "table" }: { initialTab?: RankingTab } = {}) {
   const qc = useQueryClient();
   const { universeTickers } = useUniverse();
   const basketScope = useBasketScope("reit-viz:basket-scope:ranking");
@@ -620,6 +641,7 @@ export default function Ranking() {
   };
 
   const [rankMode, setRankMode] = useState<"tickers" | "pairs">("tickers");
+  const [tab, setTab] = useState<RankingTab>(initialTab);
   const [sortCol, setSortCol] = useState<string>("compositeZ");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [search, setSearch] = useState("");
@@ -727,6 +749,7 @@ export default function Ranking() {
 
   const serializeRanking = useCallback(() => ({
     rankMode,
+    tab,
     metrics,
     sortCol,
     sortDir,
@@ -749,10 +772,13 @@ export default function Ranking() {
     metricDirections,
     pairDetailIndicators,
     colFilters: cf.filters,
-  }), [rankMode, metrics, sortCol, sortDir, classFilters, manualTickers, avgDays, customDays, dateInput, sparklineLookback, showRevisions, revMetric, showAttribution, attrWindow, attrBasis, attrPeriod, memTemplates, colVis, groupBy, metricWeights, metricDirections, pairDetailIndicators, cf.filters]);
+  }), [rankMode, tab, metrics, sortCol, sortDir, classFilters, manualTickers, avgDays, customDays, dateInput, sparklineLookback, showRevisions, revMetric, showAttribution, attrWindow, attrBasis, attrPeriod, memTemplates, colVis, groupBy, metricWeights, metricDirections, pairDetailIndicators, cf.filters]);
 
   const restoreRanking = useCallback((state: any) => {
     if (state.rankMode !== undefined) setRankMode(state.rankMode);
+    // An alias entrance (/factor-backtest, /relative-strength, /ranker) asks for
+    // the Validate tab explicitly; otherwise the workspace's last tab wins.
+    if (initialTab === "table" && (state.tab === "table" || state.tab === "validate")) setTab(state.tab);
     if (state.metrics !== undefined) setMetrics(state.metrics);
     if (state.sortCol !== undefined) setSortCol(state.sortCol);
     if (state.sortDir !== undefined) setSortDir(state.sortDir);
@@ -775,7 +801,7 @@ export default function Ranking() {
     if (state.metricDirections !== undefined) setMetricDirections(state.metricDirections);
     if (state.pairDetailIndicators !== undefined) setPairDetailIndicators(state.pairDetailIndicators);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
-  }, [cf.setAll]);
+  }, [cf.setAll, initialTab]);
 
   useWorkspaceTab("ranking", serializeRanking, restoreRanking);
   useAlertApply("page:ranking", restoreRanking);
@@ -1161,6 +1187,13 @@ export default function Ranking() {
     });
   }, [filteredRows, sortCol, sortDir, revisionMap, showRevisions, attributionMap]);
 
+  // Validate tab inputs: the Table's scope (universe ∩ basket ∩ class filters ∩
+  // geo, before per-column filters) and the classification of each name.
+  const validateTickers = useMemo(() => baseRows.map((r) => r.ticker), [baseRows]);
+  const rowByTicker = useMemo(() => new Map(compositeRows.map((r) => [r.ticker, r])), [compositeRows]);
+  const groupOf = useCallback((t: string, lv: string) => (rowByTicker.get(t) as any)?.[lv] as string | undefined, [rowByTicker]);
+  const applyFitted = useCallback((w: Record<string, number>, d: Record<string, number>) => { setMetricWeights(w); setMetricDirections(d); }, []);
+
   const grouped = useMemo(() => {
     if (groupBy === "none") return null;
     const out: { name: string; rows: CompositeRow[]; avgCompositeZ: number | null }[] = [];
@@ -1331,9 +1364,9 @@ export default function Ranking() {
                   else setShowRevisions(false);
                   if (t.revMetric) setRevMetric(t.revMetric);
                   setMetricWeights({});
-                  setMetricDirections({});
+                  setMetricDirections(t.metricDirections ?? {});
                   setSortCol("compositeZ");
-                  setSortDir("asc");
+                  setSortDir(t.metricDirections ? "desc" : "asc");
                 }}
                 data-testid={`template-${t.label.replace(/\s+/g, "-").toLowerCase()}`}
               >
@@ -1426,6 +1459,25 @@ export default function Ranking() {
 
         <div className="h-5 w-px bg-border" />
 
+        <div className="inline-flex items-center rounded border border-border overflow-hidden" title="Table: today's cross-section. Validate: walk this composite forward through time — IC, bucket spreads, each member alone, fitted weights">
+          <button
+            className={`h-6 px-2 text-[11px] font-medium ${tab === "table" ? "bg-primary text-primary-foreground" : "bg-transparent text-muted-foreground hover:text-foreground"}`}
+            onClick={() => setTab("table")}
+            data-testid="rk-tab-table"
+          >
+            Table
+          </button>
+          <button
+            className={`h-6 px-2 text-[11px] font-medium ${tab === "validate" ? "bg-primary text-primary-foreground" : "bg-transparent text-muted-foreground hover:text-foreground"}`}
+            onClick={() => setTab("validate")}
+            data-testid="rk-tab-validate"
+          >
+            Validate
+          </button>
+        </div>
+
+        <div className="h-5 w-px bg-border" />
+
         <div className="inline-flex items-center rounded border border-border overflow-hidden" title="Rank single tickers, or A/B pairs scored on their price-ratio dislocation & momentum">
           <button
             className={`h-6 px-2 text-[11px] font-medium ${rankMode === "tickers" ? "bg-primary text-primary-foreground" : "bg-transparent text-muted-foreground hover:text-foreground"}`}
@@ -1465,10 +1517,11 @@ export default function Ranking() {
             <span
               key={m}
               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono ${rankMode === "pairs" ? "bg-purple-500/10 text-purple-400" : "bg-primary/10 text-primary"}`}
+              data-testid={`rank-metric-chip-${m}`}
             >
               {m}
               {rankMode !== "pairs" && metrics.length > 1 && (
-                <button onClick={() => removeMetric(m)} className="hover:text-destructive">
+                <button onClick={() => removeMetric(m)} className="hover:text-destructive" data-testid={`rank-metric-remove-${m}`}>
                   <X className="w-3 h-3" />
                 </button>
               )}
@@ -1957,7 +2010,21 @@ export default function Ranking() {
           />
         )}
       </div>
-      {/* Table */}
+      {tab === "validate" ? (
+        <div className="flex-1 min-h-0 flex flex-col">
+          <RankingValidate
+            tickers={validateTickers}
+            metrics={activeMetrics}
+            weights={metricWeights}
+            dirs={metricDirections}
+            groupOf={groupOf}
+            levels={visibleLevelsOf(CLASS_LEVELS)}
+            pairsMode={rankMode === "pairs"}
+            loading={rankMode === "pairs" ? pairClosesLoading : isLoading}
+            onApply={applyFitted}
+          />
+        </div>
+      ) : (
       <div className="flex-1 overflow-auto">
         {(rankMode === "pairs" ? pairClosesLoading : isLoading) ? (
           <div className="flex items-center justify-center h-64 text-muted-foreground text-sm">
@@ -2284,6 +2351,7 @@ export default function Ranking() {
           </table>
         )}
       </div>
+      )}
 
       <Dialog open={showBacktest} onOpenChange={setShowBacktest}>
         <DialogContent className="max-w-3xl">
@@ -2344,7 +2412,7 @@ export default function Ranking() {
                 </tbody>
               </table>
               <div className="text-[10px] text-muted-foreground pt-2">
-                Returns are log returns. Win% = share of names with positive log return at horizon. Win% Edge in percentage points (pp). This is a single-period point estimate; cohort changes day-to-day. For a rolling out-of-sample backtest, use the existing FactorBacktest page.
+                Returns are log returns. Win% = share of names with positive log return at horizon. Win% Edge in percentage points (pp). This is a single-period point estimate; cohort changes day-to-day. For a rolling out-of-sample backtest of the composite, use the Validate tab.
               </div>
             </div>
           )}

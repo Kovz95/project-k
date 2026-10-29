@@ -67,8 +67,6 @@ const Ranking = lazy(() => import("@/pages/Ranking"));
 const WeeklyRanks = lazy(() => import("@/pages/WeeklyRanks"));
 const PairRank = lazy(() => import("@/pages/PairRank"));
 const Scatter = lazy(() => import("@/pages/Scatter"));
-const FactorBacktest = lazy(() => import("@/pages/FactorBacktest"));
-const RelativeStrength = lazy(() => import("@/pages/RelativeStrength"));
 const Pairs = lazy(() => import("@/pages/Pairs"));
 const PairsScreener = lazy(() => import("@/pages/PairsScreener"));
 const Scanner = lazy(() => import("@/pages/Scanner"));
@@ -87,7 +85,6 @@ const DividendSpread = lazy(() => import("@/pages/DividendSpread"));
 const Heatmap = lazy(() => import("@/pages/Heatmap"));
 const EventLab = lazy(() => import("@/pages/eventlab/EventLab"));
 const EarningsCalendar = lazy(() => import("@/pages/EarningsCalendar"));
-const RidgeRanker = lazy(() => import("@/pages/RidgeRanker"));
 const Sentiment = lazy(() => import("@/pages/Sentiment"));
 const PairRatios = lazy(() => import("@/pages/PairRatios"));
 const Screener = lazy(() => import("@/pages/Screener"));
@@ -353,10 +350,7 @@ function NavBar() {
         { path: "/weekly-ranks", label: "Weekly Ranks", icon: Trophy },
         { path: "/pair-rank", label: "Pair Rank", icon: GitCompareArrows },
         { path: "/scatter", label: "XY Scatter", icon: ScatterChart },
-        { path: "/factor-backtest", label: "Factor Backtest", icon: TrendingUp },
-        { path: "/relative-strength", label: "Relative Strength", icon: TrendingUp },
         { path: "/correlation", label: "Correlation", icon: Link2 },
-        { path: "/ranker", label: "Ridge Ranker", icon: ListOrdered },
         { path: "/heatmap", label: "Heatmap", icon: Grid3X3 },
         { path: "/pca", label: "PCA", icon: ScatterChart },
       ],
@@ -687,8 +681,6 @@ const PAGES = [
   { path: "/weekly-ranks", label: "Weekly Ranks" },
   { path: "/pair-rank", label: "Pair Rank" },
   { path: "/scatter", label: "XY Scatter" },
-  { path: "/factor-backtest", label: "Factor Backtest" },
-  { path: "/relative-strength", label: "Relative Strength Engine" },
   { path: "/pairs", label: "Pairs" },
   { path: "/pair-screener", label: "Pair Screener" },
   { path: "/macro", label: "Macro" },
@@ -699,7 +691,6 @@ const PAGES = [
   { path: "/performance", label: "Performance" },
   { path: "/event-lab", label: "Event Lab" },
   { path: "/earnings-calendar", label: "Earnings Calendar" },
-  { path: "/ranker", label: "Ridge Ranker" },
   { path: "/sentiment", label: "Sentiment" },
   { path: "/short-interest", label: "Short Interest" },
   { path: "/pair-ratios", label: "Pair Ratios" },
@@ -816,7 +807,13 @@ function AppShell() {
               <Route path="/universe" component={Universe} />
               <Route path="/global-universe" component={GlobalUniverseExplorer} />
               <Route path="/baskets" component={Baskets} />
-              <Route path="/ranking" component={Ranking} />
+              <Route path="/ranking">{() => <Ranking />}</Route>
+              {/* Factor Backtest, Relative Strength Engine and Ridge Ranker were folded
+                  into Ranking › Validate (docs/ranking-validate-consolidation-plan.md);
+                  their routes land there so bookmarks and palette history keep working. */}
+              <Route path="/factor-backtest">{() => <Ranking initialTab="validate" />}</Route>
+              <Route path="/relative-strength">{() => <Ranking initialTab="validate" />}</Route>
+              <Route path="/ranker">{() => <Ranking initialTab="validate" />}</Route>
               <Route path="/weekly-ranks" component={WeeklyRanks} />
               <Route path="/pair-rank" component={PairRank} />
               <Route path="/walls" component={Walls} />
@@ -824,8 +821,6 @@ function AppShell() {
               <Route path="/wall/:wallId/overview" component={WallOverview} />
               <Route path="/wall/:wallId/:page" component={WallPage} />
               <Route path="/scatter" component={Scatter} />
-              <Route path="/factor-backtest" component={FactorBacktest} />
-              <Route path="/relative-strength" component={RelativeStrength} />
               <Route path="/pairs" component={Pairs} />
               <Route path="/pair-ratios" component={PairRatios} />
               <Route path="/pair-screener" component={PairsScreener} />
@@ -852,7 +847,6 @@ function AppShell() {
               <Route path="/event-lab">{() => <EventLab />}</Route>
               <Route path="/performance">{() => <EventLab initialFamily="performance" />}</Route>
               <Route path="/earnings-calendar" component={EarningsCalendar} />
-              <Route path="/ranker" component={RidgeRanker} />
               <Route path="/sentiment">{() => <Sentiment />}</Route>
               <Route path="/short-interest">{() => <Sentiment initialFamily="si" />}</Route>
               <Route path="/research">{() => <Research />}</Route>
