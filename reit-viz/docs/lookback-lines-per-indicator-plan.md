@@ -128,6 +128,10 @@ sampled column, so the sub-chart has a floor (~14–18 hits); the line is judged
 (on ≥ floor+30, off ≤ floor+6). Local: Charts 18 → 91 → 18 (W off also kills the mirror);
 Pairs 14 → 49 → 14. Suite now **34 / 34** locally.
 
+Prod (commit 6290cc3, deploy run 40850202969 success, https://45.63.20.126, every non-GET /api
+aborted — 4 blocked, zero writes): **34 / 34**, identical hit counts (Charts sub-chart 18 → 91 → 18,
+Pairs 14 → 49 → 14).
+
 ### 5.2 Verification
 
 `verify-lookback-lines.mjs [BASE]` (prod-safe: every non-GET /api aborted). Pixel probe: hover the
