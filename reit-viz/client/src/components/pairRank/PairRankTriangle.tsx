@@ -6,7 +6,7 @@
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { TrendingUp, Repeat } from "lucide-react";
-import { MiniChart, PairsHiddenSubPanes, usePairChartSync, pairPanelFrequency, type PairChartFreq } from "@/pages/Pairs";
+import { MiniChart, PairsHiddenSubPanes, usePairChartSync, pairPanelFrequency, type PairChartFreq } from "@/components/pairs/MiniChart";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { getInstances, setInstances } from "@/lib/indicatorInstances";
 import type { ActiveIndicators } from "@/components/ChartPane";

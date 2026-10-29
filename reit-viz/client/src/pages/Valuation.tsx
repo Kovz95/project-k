@@ -1,6 +1,7 @@
 // Reconstructed from recovered-bundle/Valuation-58qiOq4f.js on 2026-06-11
 
 import { getClassTaxonomy } from "@/lib/classTaxonomy";
+import { distStats, historyContext } from "@/lib/valuationContext";
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import React from "react";
 import { useUniverse } from "@/lib/universeContext";
@@ -66,17 +67,6 @@ const inZBand = (z: number | null, b: ZBand) =>
 const zBandLabel = (b: ZBand) =>
   b.zMin !== null && b.zMax !== null ? `${b.zMin} ≤ z ≤ ${b.zMax}` : b.zMax !== null ? `z ≤ ${b.zMax}` : `z ≥ ${b.zMin}`;
 
-interface ValuationStats {
-  mean: number;
-  std: number;
-}
-
-function calcStats(values: number[]): ValuationStats {
-  if (values.length === 0) return { mean: 0, std: 0 };
-  const mean = values.reduce((acc, v) => acc + v, 0) / values.length;
-  const variance = values.reduce((acc, v) => acc + (v - mean) ** 2, 0) / values.length;
-  return { mean, std: Math.sqrt(variance) };
-}
 
 interface SparklineProps {
   values: number[];
@@ -304,16 +294,17 @@ export default function Valuation() {
     return rawData
       .filter((row) => row.values.length >= minPoints)
       .map((row) => {
-        const { mean, std } = calcStats(row.values);
+        // One own-history convention app-wide (lib/valuationContext, phase X0):
+        // sample σ, percentile = strictly-below / (n−1). Before X0 this page
+        // used the population σ (z moved by √(n/(n−1)), the third decimal).
         const current = row.current;
-        const zScore = current !== null && std > 0 ? (current - mean) / std : null;
-        const histPctile =
-          current !== null && row.values.length > 1
-            ? (row.values.filter((v: number) => v < current).length / (row.values.length - 1)) * 100
-            : current !== null && row.values.length === 1
-            ? 50
-            : null;
-        const premium = current !== null && mean !== 0 ? ((current - mean) / mean) * 100 : null;
+        const stats = distStats(row.values);
+        const mean = stats?.mean ?? 0;
+        const std = stats?.std ?? 0;
+        const ctx = current !== null ? historyContext(row.values, current) : null;
+        const zScore = ctx && Number.isFinite(ctx.z) ? ctx.z : null;
+        const histPctile = ctx ? ctx.pct : null;
+        const premium = ctx && Number.isFinite(ctx.premiumPct) ? ctx.premiumPct : null;
         return {
           ticker: row.ticker,
           name: row.name,

@@ -8,13 +8,7 @@ import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ChevronLeft } from "lucide-react";
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from "@/components/ui/select";
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import MetricPicker from "@/components/MetricPicker";
 import { SlidersHorizontal, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -29,17 +23,15 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
-import { MiniChart, PairsHiddenSubPanes, usePairChartSync, pairPanelFrequency, type PairChartFreq } from "@/pages/Pairs";
-import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
-import { getInstances, setInstances } from "@/lib/indicatorInstances";
+
 import type { ActiveIndicators } from "@/components/ChartPane";
-import { TrendingUp, Star, Plus } from "lucide-react";
+import { Star, Plus } from "lucide-react";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { useBaskets } from "@/lib/useBaskets";
 import { listedBaskets, isAutoBasketId } from "@/lib/autoBaskets";
 import { getBasketMetricSeries } from "@/lib/basketMetricSeries";
 import { matchBasketsByName } from "@/lib/ratioLegSearch";
-import { useFreshnessAxis, staleSince } from "@/lib/freshness";
+import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -240,251 +232,6 @@ function computePairRatios(
     }
   }
   return results;
-}
-
-// ---------------------------------------------------------------------------
-// PairRatioChart component — the detail view's ratio + z charts are the SAME
-// MiniChart the Compare (/pairs) tab uses, so the full Charts-tab indicator
-// suite (panel, sub-panes with resize/maximize/hide/close, patterns, fractal,
-// registry overlays) works here too. Range/crosshair sync + pan/zoom
-// preservation come with MiniChart/usePairChartSync.
-// ---------------------------------------------------------------------------
-interface PairRatioChartProps {
-  ratioSeries: { time: string; value: number }[];
-  zScoreSeries: { time: string; value: number | null }[];
-  ratioTitle: string;
-  zScoreTitle: string;
-  /** Lifted to the page + persisted in the workspace (keys: pr-ratio / pr-z). */
-  indicatorsMap: Record<string, ActiveIndicators>;
-  onChangeIndicatorsMap: (updater: (prev: Record<string, ActiveIndicators>) => Record<string, ActiveIndicators>) => void;
-  /** Optional static guides on the TOP chart (e.g. Div Spread's mean/±σ/±2σ). */
-  ratioRefLines?: { value: number; color: string; style: number; label?: string }[];
-}
-
-const EMPTY_PR_INDICATORS: ActiveIndicators = {};
-
-// Same 0/±2σ dashed guides the old bespoke z chart drew.
-const Z_REF_LINES = [
-  { value: 0, color: "rgba(148,163,184,0.4)", style: 2 },
-  { value: 2, color: "rgba(239,68,68,0.3)", style: 2 },
-  { value: -2, color: "rgba(34,197,94,0.3)", style: 2 },
-];
-
-// ── Generic full-screen series detail overlay ──
-// Heading + Now/z chips + the PairDetailCharts stack, with the rolling-z
-// companion computed internally (population σ, min 30 obs; zWindow=Infinity →
-// expanding) and indicator picks persisted to localStorage. Lets pages whose
-// pair/derived series need the indicator suite (Oscillators, RS Engine) skip
-// the overlay plumbing entirely.
-export function PairSeriesDetailOverlay({ onBack, heading, subtitle, series, seriesTitle, zWindow = 252, zTitle = "Z-Score (rolling 1Y window)", refLines, storageKey, testid, fmt, metric = "" }: {
-  onBack: () => void;
-  heading: string;
-  subtitle?: string;
-  /** undefined = loading, [] = no data */
-  series: { time: string; value: number }[] | undefined;
-  seriesTitle: string;
-  zWindow?: number;
-  zTitle?: string;
-  refLines?: { value: number; color: string; style: number; label?: string }[];
-  storageKey: string;
-  testid: string;
-  fmt?: (v: number) => string;
-  /** Metric behind the series — picks the freshness window ("" = daily). */
-  metric?: string;
-}) {
-  const [indicators, setIndicators] = useState<Record<string, ActiveIndicators>>(() => {
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (raw) return JSON.parse(raw);
-    } catch {}
-    return {};
-  });
-  useEffect(() => {
-    try { localStorage.setItem(storageKey, JSON.stringify(indicators)); } catch {}
-  }, [storageKey, indicators]);
-
-  const zData = useMemo(() => {
-    const s = series ?? [];
-    const n = s.length;
-    if (n < 30) return { z: [] as { time: string; value: number | null }[], lastZ: null as number | null };
-    const pre = new Float64Array(n + 1);
-    const pre2 = new Float64Array(n + 1);
-    for (let i = 0; i < n; i++) {
-      pre[i + 1] = pre[i] + s[i].value;
-      pre2[i + 1] = pre2[i] + s[i].value * s[i].value;
-    }
-    const z = s.map((pt, i) => {
-      const lo = Number.isFinite(zWindow) ? Math.max(0, i - zWindow + 1) : 0;
-      const cnt = i - lo + 1;
-      if (cnt < 30) return { time: pt.time, value: null as number | null };
-      const mean = (pre[i + 1] - pre[lo]) / cnt;
-      const sd = Math.sqrt(Math.max(0, (pre2[i + 1] - pre2[lo]) / cnt - mean * mean));
-      if (sd < 1e-9) return { time: pt.time, value: null as number | null };
-      return { time: pt.time, value: (pt.value - mean) / sd };
-    });
-    let lastZ: number | null = null;
-    for (let i = z.length - 1; i >= 0; i--) {
-      if (z[i].value != null) { lastZ = z[i].value; break; }
-    }
-    return { z, lastZ };
-  }, [series, zWindow]);
-
-  // A stale last point isn't "Now" (shared freshness rule): show when the
-  // data ends instead of an old value and its z.
-  const freshAxis = useFreshnessAxis();
-  const dataEnds = useMemo(() => staleSince(series, metric, freshAxis), [series, metric, freshAxis]);
-  const now = series?.length && !dataEnds ? series[series.length - 1].value : null;
-  const fmtVal = fmt ?? ((v: number) => v.toFixed(4));
-  return (
-    <div className="fixed inset-0 z-[60] bg-background flex flex-col" data-testid={testid}>
-      <div className="flex items-center gap-3 px-3 py-2 border-b border-border flex-shrink-0">
-        <button
-          className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-muted-foreground hover:text-foreground hover:bg-accent"
-          onClick={onBack}
-          data-testid={`${testid}-back`}
-        >
-          <ChevronLeft className="w-3 h-3" /> Back
-        </button>
-        <div className="text-sm font-bold font-mono">{heading}</div>
-        {subtitle && <span className="text-xs text-muted-foreground">{subtitle}</span>}
-        <div className="flex items-center gap-2 ml-auto font-mono text-[10px]">
-          {dataEnds && (
-            <span className="border border-amber-500/30 rounded px-2 py-1 text-amber-400" title="The last data point is too old to count as current; the charts keep the history." data-testid={`${testid}-stale`}>
-              No current data · ends {dataEnds}
-            </span>
-          )}
-          {now != null && (
-            <span className="border border-border/30 rounded px-2 py-1">
-              <span className="text-muted-foreground">Now </span>
-              <span className="font-bold">{fmtVal(now)}</span>
-            </span>
-          )}
-          {zData.lastZ != null && !dataEnds && (
-            <span className="border border-border/30 rounded px-2 py-1">
-              <span className="text-muted-foreground">z </span>
-              <span className={`font-bold ${zData.lastZ >= 0 ? "text-red-400" : "text-emerald-400"}`}>
-                {zData.lastZ.toFixed(2)}
-              </span>
-            </span>
-          )}
-        </div>
-      </div>
-      {series === undefined ? (
-        <div className="flex items-center justify-center flex-1 text-muted-foreground text-sm">Loading…</div>
-      ) : series.length >= 30 ? (
-        <PairDetailCharts
-          ratioSeries={series}
-          zScoreSeries={zData.z}
-          ratioTitle={`${seriesTitle} (${series.length} pts)`}
-          zScoreTitle={zTitle}
-          ratioRefLines={refLines}
-          indicatorsMap={indicators}
-          onChangeIndicatorsMap={setIndicators}
-        />
-      ) : (
-        <div className="flex items-center justify-center flex-1 text-muted-foreground text-sm">
-          Insufficient overlapping history for this pair.
-        </div>
-      )}
-    </div>
-  );
-}
-
-// Exported for the Heatmap Pair Matrix detail overlay (same contract).
-export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScoreTitle, indicatorsMap, onChangeIndicatorsMap, ratioRefLines }: PairRatioChartProps) {
-  const { registerChart, unregisterChart, registerSeries } = usePairChartSync("pr-ratio", "__pairRatioCharts");
-  const setIndicatorsMap = onChangeIndicatorsMap;
-  const [indicatorChartId, setIndicatorChartId] = useState("pr-ratio");
-  const [showIndicators, setShowIndicators] = useState(false);
-  const [maximizedChart, setMaximizedChart] = useState<string | null>(null);
-  // Per-chart D/W/M display frequency, lifted so the indicators panel sees it.
-  const [chartFreqs, setChartFreqs] = useState<Record<string, PairChartFreq>>({});
-
-  const panelCharts = [
-    { id: "pr-ratio", title: "Ratio" },
-    { id: "pr-z", title: "Z-Score" },
-  ];
-  const chartProps = (id: string) => ({
-    id,
-    color: "#0ea5e9",
-    height: 300,
-    useFlexHeight: true,
-    activeIndicators: indicatorsMap[id] || EMPTY_PR_INDICATORS,
-    onMaximize: setMaximizedChart,
-    isMaximized: maximizedChart === id,
-    onRegisterChart: registerChart,
-    onUnregisterChart: unregisterChart,
-    onRegisterSeries: registerSeries,
-    onChangeIndicators: (i: ActiveIndicators) => setIndicatorsMap((prev) => ({ ...prev, [id]: i })),
-    freq: chartFreqs[id] ?? ("chart" as PairChartFreq),
-    onFreqChange: (f: PairChartFreq) => setChartFreqs((prev) => ({ ...prev, [id]: f })),
-  });
-
-  return (
-    <div className="flex flex-1 min-h-0 overflow-hidden">
-      <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
-        <div className="flex justify-end">
-          <Button
-            variant={showIndicators ? "default" : "outline"}
-            size="sm"
-            className="h-7 gap-1 text-xs"
-            onClick={() => setShowIndicators((v) => !v)}
-            data-testid="pair-ratios-indicators-toggle"
-          >
-            <TrendingUp className="w-3 h-3" /> Indicators
-          </Button>
-        </div>
-        <div className="border border-border/30 rounded overflow-hidden flex flex-col" style={{ height: 380 }}>
-          <MiniChart data={ratioSeries} title={ratioTitle} refLines={ratioRefLines} {...chartProps("pr-ratio")} />
-        </div>
-        <div className="border border-border/30 rounded overflow-hidden flex flex-col" style={{ height: 380 }}>
-          <MiniChart data={zScoreSeries} title={zScoreTitle} refLines={Z_REF_LINES} {...chartProps("pr-z")} />
-        </div>
-      </div>
-      {showIndicators && (
-        <IndicatorsPanel
-          panes={panelCharts.map((c) => ({ id: c.id, label: c.title }))}
-          indicatorsMap={indicatorsMap}
-          activePaneId={indicatorChartId}
-          onSelectPane={setIndicatorChartId}
-          onChangeIndicators={(chartId, indicators) =>
-            setIndicatorsMap((prev) => ({ ...prev, [chartId]: indicators }))
-          }
-          onApplyToAllPanes={(indicators) =>
-            // Single atomic write; deep-clone per chart (see cloneIndicators).
-            setIndicatorsMap((prev) => {
-              const next = { ...prev };
-              for (const c of panelCharts) next[c.id] = cloneIndicators(indicators);
-              return next;
-            })
-          }
-          onCopyIndicatorToPane={(defId, srcId, target) =>
-            // Same semantics as ChartArea: merge ONE indicator's full
-            // instance list into the target chart(s) atomically.
-            setIndicatorsMap((prev) => {
-              const src = getInstances(prev[srcId] || {}, defId);
-              if (!src.length) return prev;
-              const ids = target === "all" ? panelCharts.filter((c) => c.id !== srcId).map((c) => c.id) : [target];
-              const next = { ...prev };
-              for (const id of ids) {
-                next[id] = setInstances(next[id] || {}, defId, JSON.parse(JSON.stringify(src)));
-              }
-              return next;
-            })
-          }
-          onClose={() => setShowIndicators(false)}
-          frequency={pairPanelFrequency(chartFreqs[indicatorChartId])}
-          chipsOpts={{ regPrefix: true, haAsOverlay: true }}
-          extraSections={
-            <PairsHiddenSubPanes
-              ind={indicatorsMap[indicatorChartId] || EMPTY_PR_INDICATORS}
-              onChange={(i) => setIndicatorsMap((prev) => ({ ...prev, [indicatorChartId]: i }))}
-            />
-          }
-        />
-      )}
-    </div>
-  );
 }
 
 // ---------------------------------------------------------------------------

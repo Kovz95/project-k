@@ -27,7 +27,7 @@ import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { navigateToPairs } from "@/lib/navigateToPairs";
-import { PairDetailCharts } from "@/pages/PairRatios";
+import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { analyzeConviction, compareRankings } from "@/lib/convictionGraph";
 import { stashWeeklyRanksImport, type WeeklyRanksImport } from "@/lib/pairRankHandoff";

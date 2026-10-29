@@ -35,7 +35,7 @@ import {
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { ArrowUp, ArrowDown, ArrowUpDown, Info, LineChart, X, ChevronLeft } from "lucide-react";
-import { PairDetailCharts } from "@/pages/PairRatios";
+import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import {
   LOOKBACKS, getRerateMetric, buildRerateRow, computeCriticalLevels, impliedMoveToMultiple,

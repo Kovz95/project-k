@@ -31,7 +31,7 @@ import {
   type BasisMode, type BasisPeriod, type BasisFamily, type AlignedData, type AttributionBasketLike,
   type CumPoint, type RollingPoint,
 } from "@/lib/attribution";
-import { TickerSearchSelect, type TickerOption } from "@/pages/Attribution";
+import { TickerSearchSelect, type TickerOption } from "@/components/TickerSearchSelect";
 import {
   multipleContext, multipleName, richCheap, ordinal, lookbackLabel, MultipleRangeBar,
   type MultipleContext,

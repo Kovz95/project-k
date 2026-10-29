@@ -25,7 +25,7 @@ import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelec
 import { PagePresets } from "@/components/PagePresets";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { PairSeriesDetailOverlay } from "@/pages/PairRatios";
+import { PairSeriesDetailOverlay } from "@/components/pairs/PairDetailCharts";
 import { computeFibAnalysis, type FibConfig } from "@/lib/fibAnalysis";
 import { fibScanItem, fibDisplayRow, MIN_BARS, type FibRowLevel, type FibRow, type FibDisplayRow, type ScanTarget, type FibFreq } from "@/lib/fibScreenEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";

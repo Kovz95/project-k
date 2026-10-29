@@ -31,7 +31,7 @@ import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { refreshTickerData } from "@/lib/dataService";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
-import { PairSeriesDetailOverlay } from "@/pages/PairRatios";
+import { PairSeriesDetailOverlay } from "@/components/pairs/PairDetailCharts";
 import { PresetBar } from "@/components/PresetBar";
 import DateInput from "@/components/DateInput";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";

@@ -17,10 +17,11 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { P as PlayIcon } from "@/lib/play";
 import MetricPicker from "@/components/MetricPicker";
 import { inferRerateMetric } from "@/lib/valuationRerate";
+import { quantile, distStats, percentileRank, zScore, computeTailStats, type TailStats } from "@/lib/valuationContext";
 import { isCrossCalendar } from "@/lib/tickerMarket";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { ChevronLeft, ExternalLink } from "lucide-react";
-import { PairDetailCharts } from "@/pages/PairRatios";
+import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import type { ActiveIndicators } from "@/components/ChartPane";
 
 const WINDOW_YEARS: Record<string, number | null> = {
@@ -35,14 +36,6 @@ function sliceByYears(series: { time: string; value: number }[], years: number |
   let i = 0;
   while (i < series.length && new Date(series[i].time).getTime() < cutoff) i++;
   return series.slice(i);
-}
-
-function quantile(sorted: number[], q: number): number {
-  if (!sorted.length) return NaN;
-  const pos = (sorted.length - 1) * q;
-  const lo = Math.floor(pos);
-  const hi = Math.ceil(pos);
-  return lo === hi ? sorted[lo] : sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
 }
 
 interface DistResult {
@@ -62,7 +55,7 @@ interface DistResult {
   hist: number[];
   binEdges: number[];
   /** present only in Returns basis: skew / excess-kurt / VaR / CVaR / ann σ */
-  tail?: PairTailStats;
+  tail?: TailStats;
   /** true when `current`/values are log-returns shown as % (Returns basis) */
   isReturn?: boolean;
 }
@@ -81,16 +74,17 @@ function computeDistStats(
   const sorted = [...values].sort((a, b) => a - b);
   const min = sorted[0];
   const max = sorted[n - 1];
-  const mean = values.reduce((s, v) => s + v, 0) / n;
-  const variance = values.reduce((s, v) => s + (v - mean) ** 2, 0) / n;
-  const stdev = Math.sqrt(variance);
+  // One own-history convention app-wide (lib/valuationContext, phase X0):
+  // sample σ, percentile = strictly-below / (n−1). Before X0 this page used
+  // the population σ and "≤ current / n" (both move the third decimal).
+  const stats = distStats(values);
+  const mean = stats ? stats.mean : values.reduce((s, v) => s + v, 0) / n;
+  const stdev = stats ? stats.std : 0;
   const med = quantile(sorted, 0.5);
   const p25 = quantile(sorted, 0.25);
   const p75 = quantile(sorted, 0.75);
-  let countBelow = 0;
-  for (const v of values) if (v <= current) countBelow++;
-  const percentile = countBelow / n;
-  const z = stdev > 0 ? (current - mean) / stdev : 0;
+  const percentile = percentileRank(current, values) / 100;
+  const z = zScore(current, mean, stdev);
   const hist = new Array(bins).fill(0);
   const binEdges = new Array(bins + 1);
   const loEdge = binRange ? binRange[0] : min;
@@ -116,50 +110,18 @@ function computeDistStats(
 // Distribution of a pair ratio's DAILY LOG RETURNS: returns of closeA/closeB.
 // Helps size pair trades and judge tail risk.
 
-interface PairTailStats {
-  skew: number;      // population (method-of-moments) skewness, m3/sd^3
-  exKurt: number;    // excess kurtosis (0 = normal)
-  var5: number;      // 5% historical VaR (5th-percentile daily log return, typically < 0)
-  cvar5: number;     // 5% CVaR / expected shortfall (mean of returns at or below var5)
-  annVol: number;    // annualized sigma = daily stdev * sqrt(252)
-}
-
 interface PairResult {
   key: string;       // "A/B"
   a: string;
   b: string;
   dist?: DistResult; // computeDistStats over the log-return series
-  tail?: PairTailStats;
+  tail?: TailStats;
   asOf?: string;     // date of the last ratio observation (legs can end on different days)
   source?: string;   // "workbook" | "yahoo" — both legs always share one calendar
   crossCal?: boolean; // legs trade on different market calendars (US vs -GB, …) → noisy
   error?: string;    // "no data for <leg>" | "insufficient overlap" | "mixed price calendars…"
   /** FULL joined ratio series (pre window-slice) — feeds the in-page detail charts. */
   ratio?: { time: string; value: number }[];
-}
-
-function computeTailStats(returns: number[]): PairTailStats {
-  const n = returns.length;
-  const mean = returns.reduce((s, v) => s + v, 0) / n;
-  let m2 = 0, m3 = 0, m4 = 0;
-  for (const v of returns) {
-    const d = v - mean;
-    const d2 = d * d;
-    m2 += d2; m3 += d2 * d; m4 += d2 * d2;
-  }
-  m2 /= n; m3 /= n; m4 /= n;
-  const sd = Math.sqrt(m2);
-  const skew = sd > 0 ? m3 / (sd * sd * sd) : 0;
-  const exKurt = m2 > 0 ? m4 / (m2 * m2) - 3 : 0;
-  const sorted = [...returns].sort((a, b) => a - b);
-  const var5 = quantile(sorted, 0.05);
-  let sum = 0, cnt = 0;
-  for (const v of sorted) {
-    if (v <= var5) { sum += v; cnt++; } else break;
-  }
-  const cvar5 = cnt > 0 ? sum / cnt : var5;
-  const annVol = sd * Math.sqrt(252);
-  return { skew, exKurt, var5, cvar5, annVol };
 }
 
 // Period-over-period LOG returns of a series. Only defined on a strictly positive

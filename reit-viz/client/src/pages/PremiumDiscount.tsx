@@ -29,7 +29,7 @@ import { BasketEditorPanel } from "@/lib/basketEditorPanel";
 import { CLASSIFICATION_DIMENSIONS } from "@/lib/dataService";
 import { crossCorrelate } from "@/lib/crossCorrelation";
 import { findBestLag } from "@/lib/crossCorrelation";
-import { computePercentile } from "@/lib/percentile";
+import { percentileRank, historyContext } from "@/lib/valuationContext";
 import { computeStats } from "@/lib/computeStats";
 import { computeRollingCorr } from "@/lib/rollingCorr";
 import { useGridColor } from "@/lib/gridPref";
@@ -41,7 +41,7 @@ import { Loader2 } from "lucide-react";
 import { TrendingUp } from "lucide-react";
 import { TrendingDown } from "lucide-react";
 import { X, Calendar, Maximize2, Minimize2, CandlestickChart, ChevronLeft, LineChart } from "lucide-react";
-import { PairDetailCharts } from "@/pages/PairRatios";
+import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
@@ -973,15 +973,17 @@ export default function PremiumDiscount() {
   const summaryStats = useMemo(() => {
     const lastP = premiumSeries.length ? premiumSeries[premiumSeries.length - 1].value : NaN;
     const lastG = growthSeries.length ? growthSeries[growthSeries.length - 1].value : NaN;
-    const pctile = computePercentile(premiumSeries);
+    // One own-history convention app-wide (lib/valuationContext, phase X0):
+    // sample σ, percentile = strictly-below / (n−1). Before X0 this card used
+    // the population σ and a midpoint-ties / n percentile (third decimal).
+    const premVals: number[] = premiumSeries.map((p: any) => p.value).filter(Number.isFinite);
+    const pctile = premVals.length ? percentileRank(lastP, premVals) : NaN;
     const corr = computeStats(premiumSeries, growthSeries) as any as number;
     const corrRatioVsAB = computeStats(ratioSeries, rawRatioSeries) as any as number;
     let zscore = NaN;
     if (premiumSeries.length > 30) {
-      const vals = premiumSeries.map((p: any) => p.value).filter(Number.isFinite);
-      const mean = vals.reduce((s: number, v: number) => s + v, 0) / vals.length;
-      const std = Math.sqrt(vals.reduce((s: number, v: number) => s + (v - mean) ** 2, 0) / vals.length);
-      zscore = std > 0 ? (lastP - mean) / std : NaN;
+      const h = historyContext(premVals, lastP);
+      zscore = h ? h.z : NaN;
     }
     const relReturnSinceAnchor = relReturnSeries.length ? relReturnSeries[relReturnSeries.length - 1].value : NaN;
     let forwardRelReturn252 = NaN;

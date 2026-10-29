@@ -52,7 +52,7 @@ import {
   ExternalLink,
   X,
 } from "lucide-react";
-import { PairDetailCharts } from "@/pages/PairRatios";
+import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { fixedNoNegZero } from "@/lib/dataService";
 

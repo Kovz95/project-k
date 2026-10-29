@@ -15,7 +15,7 @@ import { createSweepPool } from "@/lib/sweepPool";
 import { PENDING_DISLOC_PRESET_KEY, PENDING_PAIR_TEMPLATE_KEY } from "@/components/CommandPalette";
 import { metricUniverseFrom } from "@/lib/metricUniverse";
 import { fetchMacroCatalog, resolveSeriesDataStatic } from "@/lib/macroStatic";
-import { PairDetailCharts } from "@/pages/PairRatios";
+import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import { fetchPairwiseCorrelation, fetchMatrixCorrelation } from "@/lib/correlationEngine";
 import type { CorrFrequency, LegTransform } from "@/lib/correlationEngine";
 import ChartPane, { withSubTransform } from "@/components/ChartPane";

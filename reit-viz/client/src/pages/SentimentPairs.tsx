@@ -13,7 +13,7 @@ import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
 import { X, Plus, ChevronLeft, ExternalLink } from "lucide-react";
 import { navigateToPairs } from "@/lib/navigateToPairs";
-import { PairDetailCharts } from "@/pages/PairRatios";
+import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import type { ActiveIndicators } from "@/components/ChartPane";
 
 const STORAGE_KEY = "reit-viz:sentiment-pairs";

@@ -67,7 +67,8 @@ import {
 } from "lucide-react";
 import { LayoutGrid as WallIcon } from "lucide-react";
 import { createWallFromTickers } from "@/lib/walls";
-import { PairDetailCharts } from "@/pages/PairRatios";
+import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
+import { historyContext } from "@/lib/valuationContext";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import {
   DropdownMenu,
@@ -501,14 +502,6 @@ function computePercentileRank(value: number, allValues: number[]): number {
   return (allValues.reduce((acc, v) => acc + (v < value ? 1 : 0), 0) / (allValues.length - 1)) * 100;
 }
 
-// Historical percentile: where does current value sit in its own trailing data
-// Uses (count strictly below) / (N - 1) which gives 0% at the min and 100% at
-// the max — consistent with Bloomberg / FactSet PERCENTRANK conventions.
-function histPercentile(currentValue: number, trailingValues: number[]): number {
-  if (trailingValues.length <= 1) return 50;
-  const below = trailingValues.filter((v) => v < currentValue).length;
-  return (below / (trailingValues.length - 1)) * 100;
-}
 
 interface CompositeRow extends ClassifiedBase {
   values: Record<string, number | null>;
@@ -962,12 +955,12 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
       const vals = r.map((p) => p.value);
       const n = vals.length;
       const cur = vals[n - 1];
-      const mean = vals.reduce((s, v) => s + v, 0) / n;
-      const std = Math.sqrt(vals.reduce((s, v) => s + (v - mean) ** 2, 0) / (n - 1));
-      const ratioZ = std > 0 ? (cur - mean) / std : 0;
+      // Same own-history convention (lib/valuationContext): sample σ, strictly-below / (n−1).
+      const h = historyContext(vals, cur);
+      const ratioZ = h && Number.isFinite(h.z) ? h.z : 0;
       const mom3 = n > 63 ? (cur / vals[n - 1 - 63] - 1) * 100 : null;
       const mom6 = n > 126 ? (cur / vals[n - 1 - 126] - 1) * 100 : null;
-      const pctile = histPercentile(cur, vals);
+      const pctile = h ? h.pct : 50;
       const ma = metaByTicker.get(a);
       rows.push({
         ticker: `${a}/${b}`,
@@ -1087,10 +1080,12 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
         const trailing = sparklineMap[r.ticker]?.[metric] || [];
         sparkData[metric] = trailing;
         if (val !== null && trailing.length > 5) {
-          histPctileMap[metric] = histPercentile(val, trailing);
-          const hMean = trailing.reduce((s, v) => s + v, 0) / trailing.length;
-          const hStd = trailing.length > 1 ? Math.sqrt(trailing.reduce((s, v) => s + (v - hMean) ** 2, 0) / (trailing.length - 1)) : 0;
-          histZScoreMap[metric] = hStd > 0 ? (val - hMean) / hStd : 0;
+          // Own-history convention shared app-wide (lib/valuationContext):
+          // sample σ, percentile = strictly-below / (n−1) — what this page
+          // always used, so nothing moves here.
+          const h = historyContext(trailing, val);
+          histPctileMap[metric] = h ? h.pct : null;
+          histZScoreMap[metric] = h && Number.isFinite(h.z) ? h.z : 0;
         } else {
           histPctileMap[metric] = null;
           histZScoreMap[metric] = null;

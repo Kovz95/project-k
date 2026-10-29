@@ -8,6 +8,7 @@
 // surfaces relative return potential for long/short.
 
 import { detectSRLevels } from "@/lib/srLevels";
+import { quantile, distStats, percentileRank, zScore, type DistStats } from "@/lib/valuationContext";
 import { canonicalMetric } from "@/lib/dataService";
 import type { SRLevel } from "@/lib/srLevels";
 
@@ -133,62 +134,10 @@ export function impliedMoveToMultiple(m0: number, target: number, dir: MultipleD
   return (f - 1) * 100;
 }
 
-export interface DistStats {
-  n: number;
-  mean: number;
-  std: number;
-  median: number;
-  p10: number;
-  p25: number;
-  p75: number;
-  p90: number;
-  min: number;
-  max: number;
-}
-
-/** Linear-interpolated quantile of a sorted-ascending array, q in [0,1]. */
-export function quantile(sortedAsc: number[], q: number): number {
-  const n = sortedAsc.length;
-  if (n === 0) return NaN;
-  if (n === 1) return sortedAsc[0];
-  const pos = (n - 1) * q;
-  const lo = Math.floor(pos);
-  const hi = Math.ceil(pos);
-  if (lo === hi) return sortedAsc[lo];
-  return sortedAsc[lo] + (sortedAsc[hi] - sortedAsc[lo]) * (pos - lo);
-}
-
-export function distStats(values: number[]): DistStats | null {
-  const v = values.filter((x) => Number.isFinite(x));
-  if (v.length < 2) return null;
-  const sorted = [...v].sort((a, b) => a - b);
-  const mean = v.reduce((s, x) => s + x, 0) / v.length;
-  const std = Math.sqrt(v.reduce((s, x) => s + (x - mean) ** 2, 0) / (v.length - 1));
-  return {
-    n: v.length,
-    mean,
-    std,
-    median: quantile(sorted, 0.5),
-    p10: quantile(sorted, 0.1),
-    p25: quantile(sorted, 0.25),
-    p75: quantile(sorted, 0.75),
-    p90: quantile(sorted, 0.9),
-    min: sorted[0],
-    max: sorted[sorted.length - 1],
-  };
-}
-
-/** Percentile rank (0–100) of `value` within `values` — count strictly below / (n-1). */
-export function percentileRank(value: number, values: number[]): number {
-  const v = values.filter((x) => Number.isFinite(x));
-  if (v.length <= 1) return 50;
-  const below = v.reduce((acc, x) => acc + (x < value ? 1 : 0), 0);
-  return (below / (v.length - 1)) * 100;
-}
-
-export function zScore(value: number, mean: number, std: number): number {
-  return std > 0 ? (value - mean) / std : 0;
-}
+// The own-history primitives (sample σ, strictly-below / (n−1) percentile,
+// quantiles) are the app-wide convention in lib/valuationContext (phase X0);
+// re-exported here so existing importers and the alert adapters are unchanged.
+export { quantile, distStats, percentileRank, zScore, type DistStats };
 
 /** The six classification levels each row carries, for group-by. */
 export interface RerateClassification {

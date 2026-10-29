@@ -1,0 +1,273 @@
+# Valuation + Pairs dropdowns — consolidation around Attribution — plan
+
+_Drafted 2026-10-29. Status: **plan only — nothing built**. Companions:
+`docs/ranking-validate-consolidation-plan.md`, `docs/dividend-spread-embed-plan.md` (the same move,
+smaller)._
+
+## 0. Ask (user's words)
+
+> "is there anything in pairs, the pairs dropdown, or the valuation dropdown that would make sense to
+> combine with attribution or attribution screener? … is there any way not just to combine them but
+> actually totally refactor some of them so that they're combined? … build a plan, go through each
+> tab, cross-check with other tabs … i don't want to lose any functionality"
+
+## 1. What is in the two dropdowns today (one line each; full inventories in §9)
+
+| Tab | Route | Lines | Question it answers | Alert |
+|---|---|---|---|---|
+| Pairs › Compare | `/pairs` | 5,012 | one A/B pair, deep: ratio / spread / 3 z-models / cointegration / β / residence / predictive signals + analogs, 15 charts, full indicator suite | no |
+| Pairs › Ratios | `/pair-ratios` | 1,564 | every pair in scope ranked by log-ratio z of one metric; basket legs; detail charts | no |
+| Valuation › Valuation | `/valuation` | 830 | one metric × universe: z / percentile / % vs own mean, z-band chips, sparklines | no |
+| Valuation › Premium / Discount | `/premium-discount` | 3,187 | one subject vs a comparison (peer median / ticker / group / basket): growth-adjusted premium, 9 synced charts, RV verdict + walk-forward track record, similar setups, scatter | via P/D Screener |
+| Valuation › Distributions | `/distributions` | 1,660 | shape of a metric's distribution per name (small multiples / overlay / box), own-history vs peers-now, returns tail stats, breadth strip; pinned pair return-distribution cards | no |
+| Valuation › Re-Rate + Residence | `/val-rerate` | 1,297 | per name × metric: richness 0–100, pro-forma (±X% / critical level / MA anchor), implied moves to anchors, band occupancy + tail forward returns; all-pairs ratio mode | yes |
+| Valuation › Attribution | `/attribution` | 2,444 | ΔlnP = ΔlnM + ΔlnE for a ticker / pair / basket / universe: single, compare, side-by-side, basket, table; valuation context; verdict backtest | no |
+| Valuation › Attribution Screener | `/attribution-screener` | 1,338 | the decomposition across the scope: state, unusualness vs history and peers, per-state forward returns; event Study | yes |
+| (Research hub) P/D Screener | `/pd-screener` | — | the P/D verdict across the scope | yes |
+
+## 2. Cross-check: where the same thing lives twice
+
+**A. "Where does this metric sit vs its own history" (z / percentile / richness) — FIVE places**
+Valuation (z, pctile, % vs mean), Re-Rate (Rich%, z, pro-forma), Distributions (z, pct, histogram),
+Ranking (Hist Z / Hist %, since today), Attribution's ValuationStrip + Compare › Valuation view
+(multiple vs 5Y avg, z, pctile), P/D stat cards (premium's own-history pct / z). With FOUR conventions:
+population vs sample σ, "≤ current" vs "strictly below / (n−1)", calendar-year vs trading-day windows,
+first year dropped or not. Same question, different numbers.
+
+**B. "A vs B" — THREE single-pair workbenches + FIVE all-pairs scans**
+Workbenches: Pairs › Compare (price/metric ratio technicals, cointegration), Attribution pair mode
+(ratio ΔlnM / ΔlnE), P/D › Ticker mode (growth-adjusted premium A vs B, rel return, rel strength).
+All-pairs scans: Pair Ratios (log-ratio z), Pair Rank (judges incl. the same z-fade, validated,
+within-group, alert), Ranking › Pairs mode (Ratio Z + momentum, 25-leg cap), Re-Rate › Pairs mode
+(ratio richness + residence, 90-leg cap), Heatmap › Pair Matrix (N×N z).
+
+**C. Single-subject chrome duplicated three times**
+Pairs, Attribution and P/D each own: synced lightweight-charts, maximize, earnings markers, an
+IndicatorsPanel, a per-series detail overlay (`PairDetailCharts` — which lives in `pages/PairRatios.tsx`
+and is imported by 8 pages), templates, CSV, a Charts hand-off.
+
+**D. Two single-subject verdict backtests on the same P = M × E identity**
+Attribution: six states on ΔM vs ΔE → forward returns (walk-forward, every 5 bars).
+P/D: Attractive / Neutral / Expensive on premium-vs-growth bands → forward relative return (walk-forward,
+every 5 bars). Different questions (time-series split vs cross-sectional richness) but the same
+machinery, the same subject, the same horizons.
+
+**E. Two screeners of the same shape** — Attribution Screener and P/D Screener both run a
+single-subject verdict over the scope, keep results, filter, alert nightly; both are already in the
+Research registry's `fundamental` family.
+
+**F. Distributions ≈ Ranking's cross-section + Re-Rate's own-history** — its "Peers now" view is
+Ranking with one metric (AllZ / SubI% columns); its own-history z/pct is Re-Rate's Level columns; only
+the *shape* views, the Returns-basis tail statistics and the breadth strip are new.
+
+## 3. The answer: what to combine, and what to leave alone
+
+Attribution is the right **centre** of the Valuation dropdown because it is the only page that
+works with the full identity P = M × E and already accepts tickers, pairs and baskets as subjects.
+Premium / Discount is the cross-sectional view of the same identity (M vs peers, E-growth vs peers).
+The history pages (Valuation, Distributions, Re-Rate) are one engine with three skins. Pairs › Compare
+is the technical twin of Attribution's pair mode. So:
+
+| # | Move | Why | Risk |
+|---|---|---|---|
+| 1 | **Valuation → Re-Rate + Residence** (as its default "Level" column set + a template + z-band chips + Prem/Disc % + sparkline) | Valuation is a strict subset of Re-Rate's Level columns on one metric; Re-Rate has the class cascade, grouping, geo, basket, alert and pairs Valuation lacks | low |
+| 2 | **Distributions → Re-Rate + Residence** as **view modes** (Table / Small multiples / Overlay / Box / Peers-now) over the same per-name series, with Returns basis + tail stats as a column family and the breadth strip above the table; its pair cards → Pairs › Compare gets a "Return distribution" panel (tail stats) and Re-Rate's pinned pairs get the same stats | the data is already loaded per name × metric; only rendering moves | medium |
+| 3 | **Attribution + Premium / Discount → one "Valuation Workbench"** with a shared header (Subject: ticker / A/B / basket · Compare to: none / peer median / ticker / group vs group / basket · Basis · Window · Freq · Earnings · Indicators · Labels · Fit · Templates · CSV · Charts) and lens tabs **Attribution** / **Premium ÷ Discount** / **Compare** / **Side by Side** / **Basket** / **Table**; one valuation-context block; both verdict backtests in one modal with two tabs | the two pages ask the time-series and the cross-sectional question of the same subject; today you re-pick the subject, basis and window to switch lens | high (P/D is 3,187 lines of bespoke chart code; it is hosted as a lens component, not rewritten) |
+| 4 | **Attribution Screener + P/D Screener → one "Valuation Screener"** (two tabs; shared scope / basis / period / roll-adjust / horizon; both alerts kept as-is) | same shape, same registry family, same scope controls | medium |
+| 5 | **Pairs › Compare** gains two charts from the valuation lens — "Ratio attribution (ΔlnM vs ΔlnE)" and "Premium vs growth diff (A − B)" — from `lib/attribution` and `lib/premiumDiscount`; **Ranking › Pairs mode retired** (its four columns are Pair Ratios' z + 30/90-day change and Pair Rank's judges, on a 25-leg cap) | makes Compare the one A-vs-B workbench without touching the Attribution pair mode (shared lib) | low |
+| 6 | **One history-statistics library** (`lib/valuationContext.ts`): own-history mean / σ / z / percentile / richness with ONE convention (sample σ, strictly-below / (n−1), trading-day windows), used by Re-Rate, the Workbench's valuation block, Ranking's Hist columns and the Screener | ends the four-convention problem; numbers will shift by rounding in places — deliberate, golden-tested, noted in the UI | low code / medium "numbers moved" |
+| 7 | **Shared chrome extracted**: `MiniChart`, `usePairChartSync`, `PairsHiddenSubPanes` out of `pages/Pairs.tsx`; `PairDetailCharts`, `PairSeriesDetailOverlay`, `TickerSearchSelect` out of page files into `components/` | 8 pages import chart components from page files; any retirement breaks them otherwise | low |
+
+**Leave alone:** Pairs › Ratios (the fast all-pairs scan; Pair Rank is the judged one, Re-Rate's pairs
+mode is the richness one — three different questions), Pair Rank, Weekly Ranks, Ranking.
+
+**Nav end state:** Valuation › [**Valuation Workbench**, **Valuation History** (Re-Rate + Residence +
+Valuation + Distributions), **Valuation Screener**]; Pairs › [Compare, Ratios]. Eight entries become
+five; `/valuation`, `/distributions`, `/premium-discount`, `/attribution`, `/attribution-screener`,
+`/pd-screener` stay routable as aliases that open the right tab / view / template.
+
+## 4. Functionality ledger (every feature → where it lives after)
+
+Legend: **kept** = moves verbatim (same component or same lib call); **merged** = re-implemented on
+the shared engine with a golden test proving the same numbers; **replaced** = a different surface
+answers it (named).
+
+### Valuation (`/valuation`)
+| Feature | After |
+|---|---|
+| metric picker, lookback 1/2/3/5/7/10Y/All + custom days | kept — Re-Rate History (adds 2Y/7Y/10Y + custom days input) |
+| Current (+ period chip), Mean, Std, Z, Pctile, Prem/Disc % vs mean, Trail sparkline | kept/merged — Re-Rate "Level" group gains Mean / Std / Prem% / Trail columns (toggle) |
+| Cheap / Fair / Rich chips + z-band presets + free min/max | kept — Re-Rate quick-filter row (writes the per-column z filter) |
+| group by level, avg z per group, collapse | kept — Re-Rate already has it |
+| class / search / manual / geo / basket scope | kept — Re-Rate already has it |
+| CSV `valuation_{metric}.csv` | kept — Re-Rate CSV (new) |
+| row → Charts | kept |
+| "Valuation" template (one metric, Level columns only, sort z asc) | new — alias `/valuation` opens it |
+
+### Distributions (`/distributions`)
+| Feature | After |
+|---|---|
+| Metric mode · Own-hist · Small multiples / Overlay / Box views, bins, sort row | kept — Re-Rate **View** control: Table / Small multiples / Overlay / Box (same SVG renderers moved to `components/valuation/DistributionViews.tsx`) over Re-Rate's loaded series |
+| Returns basis + tail stats (ann σ, skew, exKurt, VaR5, CVaR5) | kept — Re-Rate "Basis: Level / Returns" + a Tails column family; `computeTailStats` moves to `lib/valuationContext.ts` |
+| Peers-now cross-section histogram + sub-industry z + shortlist | kept — Re-Rate View "Peers now" (same renderer; z from the shared lib) |
+| Breadth regime strip | kept — above Re-Rate's table when Level basis |
+| LongsShorts shortlist | kept — in Overlay / Peers views |
+| Universe All / Basket / Class (own picker, ignores global universe) | replaced — Re-Rate's global universe + basket scope + class cascade (strictly more; the "ignore the universe filter" behaviour is dropped on purpose) |
+| window 1/3/5Y/All (calendar) | merged — trading-day lookbacks (1/3/5/Max + custom) |
+| CSV (own-history / peers) | kept — Re-Rate CSV gains the view's columns |
+| Templates (`reit-viz:distributions:presets`) | kept — Re-Rate gets PagePresets (new) |
+| Pair Ratio mode: pinned pairs, return-distribution cards, Yahoo fallback, cross-calendar flag, detail overlay | kept — Pairs › Compare "Return distribution" chart id (`returnDist`: histogram + tail stats of the ratio's daily log returns) + Re-Rate pinned pairs' detail gains tail stats; the Yahoo fallback and calendar rebasing already live in `getYahooPairsRatio` |
+| click-to-Charts with rerate overlay | kept |
+
+### Premium / Discount (`/premium-discount`)
+| Feature | After |
+|---|---|
+| target picker; Compare-to peer / ticker / group vs group / basket (+ cap-wtd / median aggregation, basket editor) | kept — Workbench header "Compare to" (the lens component reads it) |
+| val metric + growth metric pickers (Common lists) | kept — Workbench header, shown when the P/D lens is active (Attribution's basis family/period and P/D's metric pair are both kept; a "match basis" button fills the P/D val metric from the Attribution basis) |
+| 9 charts, chip toggles, maximize, hover, earnings, indicators, detail overlays, labels | kept — the whole chart grid moves into `components/valuation/PremiumDiscountLens.tsx` unchanged |
+| 8 stat cards, RV verdict panel (band select, track record, prem-given-growth, growth-given-prem) | kept |
+| Similar Setups (N, exclusion, min gap, cards, matched-dates table) | kept |
+| Growth × Premium scatter (heatmap / points, pin date, highlight range) | kept |
+| CSV, Charts hand-off (`pair-remap-to-charts` / `rerate-to-charts`) | kept |
+| Templates (`reit-viz:premium-discount:presets`) | merged — Workbench templates carry both lenses' state; old presets migrate on first load |
+| P/D Screener hand-off (`pd-screener-handoff`) | kept — opens the Workbench on the P/D lens |
+| Workspace tab `premium-discount` | merged — Workbench tab key with a one-time import of the old snapshot |
+
+### Attribution (`/attribution`)
+| Feature | After |
+|---|---|
+| Single (4 synced charts, stat cards, takeaway, ValuationStrip, earnings, indicators, fit, dividers, labels, backtest modal, CSV) | kept — the **Attribution lens** |
+| Compare (overlay / grid / heatmap / scatter / valuation views) | kept — Compare tab (unchanged component) |
+| Side by Side (runs A/B/C, comparison table) | kept |
+| Basket, Universe Table (+ Run on N, filters, CSV) | kept |
+| pair + basket subjects, `A/B` typing, daily/weekly/monthly, FY roll adjust, identity residual | kept |
+| Verdict backtest modal | kept — becomes tab 1 of the shared "Verdict backtests" modal (tab 2 = P/D track record) |
+| `reit-viz:attr-handoff` from the screener | kept |
+| Templates `reit-viz:attribution:presets`, workspace tab `attribution` | merged — Workbench templates / tab key, old snapshot imported |
+
+### Attribution Screener + P/D Screener
+| Feature | After |
+|---|---|
+| Screen tab (quick screens, table, stale toggle, CSV, Attr → / Chart →), Study tab (condition builder, headline, stats, path, histogram, firing now, breakdowns, events), alert `attribution-screener` | kept — Valuation Screener tab "Attribution" |
+| P/D screen (universe picker, metrics, σ band, verdict chips, table, open link), alert `pd-screener` | kept — tab "Premium ÷ Discount"; shared scope / basis / period / roll-adjust / horizon controls; its universe picker is replaced by the shared scope (strictly more) |
+| Research registry keys `attrscreen`, `pd` | kept — both keys render the same page on the right tab |
+
+### Pairs › Compare / Ratios
+| Feature | After |
+|---|---|
+| everything in both inventories (§9) | kept — the pages stay; Compare gains `attribution`, `premiumGrowth` and `returnDist` chart ids (off by default) |
+| Ranking › Pairs mode (Ratio Z, Mom 3M/6M, Ratio %ile, 25 legs, pair detail) | replaced — Pair Ratios (z, 30/90-day change, any scope) + Pair Rank (judged, within-group, validated); the pair detail overlay is the same `PairDetailCharts` |
+
+## 5. Phases (each ends with alias routes, tsc / build / golden tests, a read-only probe, prod verification)
+
+| Phase | Scope | Deletes | Est. |
+|---|---|---|---|
+| **X0** Shared chrome + library | move `MiniChart` & co, `PairDetailCharts`, `PairSeriesDetailOverlay`, `TickerSearchSelect` into `components/`; `lib/valuationContext.ts` with golden tests pinning the chosen convention against today's Valuation / Re-Rate / Distributions / Attribution numbers (documented deltas) | `lib/percentile.ts` (orphaned) | 1 cycle — **BUILT 2026-10-29, locally verified (§10); not yet committed** |
+| **X1** Valuation → Re-Rate | Level columns (Mean / Std / Prem% / Trail), z-band quick chips, custom-day lookback, PagePresets + CSV on Re-Rate, "Valuation" template, `/valuation` alias | `pages/Valuation.tsx` | 1 cycle |
+| **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | 2 cycles |
+| **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles |
+| **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles |
+| **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code | 1 cycle |
+
+X1, X2 and X5 are independent of X3/X4 and deliver most of the simplification on their own. X3 is the
+big refactor the ask names; it can be stopped after X0–X2 + X5 with no loss.
+
+## 6. Risks / decisions
+
+- **Numbers move once (X0).** Unifying the z / percentile convention changes the third decimal on
+  some pages (population → sample σ; "≤" → "strictly below / (n−1)"). The golden tests record the
+  before/after on fixtures, and the plan doc lists which page changed how. Decide: unify (recommended)
+  or keep per-page conventions behind the one library (option flags).
+- **Workbench templates / workspaces.** Attribution and P/D each have presets and a workspace tab
+  key; the Workbench imports both once (keyed by the old names) so nothing saved disappears. Alerts
+  reference `attribution-screener` / `pd-screener` screen ids — unchanged.
+- **P/D's "ignore the universe filter" scope and Distributions' own universe picker are dropped** in
+  favour of the global universe + basket scope + class cascade. Strictly more scope control, but a
+  behaviour change worth stating.
+- **Pairs › Compare size.** It is already 5,012 lines; the three new chart ids are small (they call
+  existing libs), and X0 shrinks the file by moving `MiniChart` out.
+- **Performance.** Re-Rate's view modes render over the series Re-Rate already holds per cell —
+  no extra fetch; the Overlay view is capped the way Distributions caps it (top-30 coloured).
+
+## 7. Recommendation
+
+Build **X0 → X1 → X2 → X5 first** (history engine + chrome; four cycles, three page files deleted,
+one shared convention). Then decide on **X3** (the Workbench) with the shell in hand — it is the
+highest-value and highest-risk step, and the X0 extraction makes it mechanical rather than a rewrite.
+**X4** is cheap once X3 exists.
+
+## 8. Verification plan (per phase)
+
+Probe per phase in the scratchpad (read-only on prod: stores blocked, `?kiosk=1`), asserting the
+ledger rows for that phase: every retired page's feature reached through its new home, alias routes
+landing on the right tab / view / template, and — where numbers moved — the documented delta and
+nothing else (golden fixtures through both the old and the new path during the phase).
+
+## 9. Inventories (as read 2026-10-29)
+
+Full per-page inventories (controls, sections, math, hand-offs, alerts, exports other files import)
+were produced for all eight pages and the P/D Screener and are summarised in §1–§4; the notable
+cross-page imports that any retirement must preserve are:
+
+- `pages/PairRatios.tsx` → `PairDetailCharts` (imported by Correlation, Distributions, Heatmap,
+  PairRank, PremiumDiscount, Ranking, SentimentPairs, ValuationRerateResidence) and
+  `PairSeriesDetailOverlay` (FibScreener, Oscillators);
+- `pages/Pairs.tsx` → `MiniChart`, `PairsHiddenSubPanes`, `usePairChartSync`, `pairPanelFrequency`,
+  `PairChartFreq` (PairRankTriangle, PairRatios);
+- `pages/Attribution.tsx` → `TickerSearchSelect`, `TickerOption` (AttributionCompare);
+- hand-off contracts: `reit-viz:attr-handoff`, `pd-screener-handoff`, `reit-viz:rerate-to-charts`,
+  `reit-viz:pair-to-charts`, `reit-viz:pair-remap-to-charts`, `navigateToPairs` (+ `PAIRS_HANDOFF_EVENT`),
+  `navigateToTicker`;
+- alerts: `attribution-screener`, `pd-screener`, `val-rerate` adapters and their screen ids.
+
+## 10. X0 build + verification record
+
+**Built 2026-10-29 (uncommitted).**
+
+*Shared chrome out of page files* — a dependency-closure extractor (scratchpad `extract-chrome.py`:
+top-level declarations + the in-file identifiers they reference, comments / string literals ignored)
+moved, with no hand edits to the chart code:
+
+| From | To | What moved | Lines |
+|---|---|---|---|
+| `pages/Pairs.tsx` (5,012 → 2,605) | `components/pairs/MiniChart.tsx` | `MiniChart`, `PairsHiddenSubPanes`, `usePairChartSync`, `pairPanelFrequency`, `PairChartFreq` + their private helpers (`PairsSubIndicatorChart`, `getActiveSubPanes`, `CHART_OPTIONS`, `DataPoint`, …) | 2,326 |
+| `pages/PairRatios.tsx` (1,564 → 1,311) | `components/pairs/PairDetailCharts.tsx` | `PairDetailCharts`, `PairSeriesDetailOverlay`, `PairRatioChartProps`, `Z_REF_LINES` | 245 |
+| `pages/Attribution.tsx` (2,444 → 2,318) | `components/TickerSearchSelect.tsx` | `TickerSearchSelect`, `TickerOption` | 99 |
+
+Thirteen importers re-pointed (Correlation, Distributions, Heatmap, PairRank, PremiumDiscount, Ranking,
+SentimentPairs, ValuationRerateResidence, FibScreener, Oscillators, PairRankTriangle, AttributionCompare,
+PairRatios). No page imports from another page file any more.
+
+*One own-history convention* — `lib/valuationContext.ts` (pure): `quantile`, `distStats` (sample σ),
+`percentileRank` (strictly below / (n−1)), `zScore`, `degenerateStd`, `historyContext(values, now)` →
+{n, mean, std, quantiles, min, max, now, z, pct, premiumPct}, plus `computeTailStats` (moved verbatim from
+Distributions — shape statistics keep population moments). `lib/valuationRerate.ts` now imports the
+primitives from it and re-exports them, so Re-Rate / Residence and the `val-rerate` alert adapter compute
+to the bit as before. Call sites:
+
+| Page | Before | After | Moved? |
+|---|---|---|---|
+| Re-Rate + Residence | sample σ, strictly-below / (n−1) | same (re-export) | no |
+| Ranking Hist % / Hist Z (+ pairs-mode ratio z) | sample σ, strictly-below / (n−1) (own copy) | `historyContext` | no — probe: identical |
+| Valuation | **population σ**, strictly-below / (n−1) | `historyContext` | z only, by √(n/(n−1)): GLPI P/FFO FY2 5Y z −2.6044 → −2.6034 |
+| Distributions cards (level + returns basis, incl. the universe card) | **population σ, "≤ current / n"** | `distStats` + `percentileRank` + `zScore` | z third decimal; pct by ≤ 1/(n−1) |
+| Attribution valuation strip / Compare › Valuation | **population σ, "≤ now / n"** | `historyContext` | same |
+| Premium / Discount stat cards | **population σ, midpoint-ties / n** (`lib/percentile`, deleted) | `historyContext` + `percentileRank` | same |
+
+Distributions keeps its calendar-year window slicing for now (it moves onto Re-Rate's trading-day
+windows in X2). Golden tests `scripts/test-valuation-context.ts` (33 checks): hand fixture, identity with
+the pre-X0 Re-Rate and Ranking formulas, the deltas vs the three retired conventions on a 1,260-point
+fixture (|Δz| 0.00045, |Δpct| ≤ 1/(n−1)), tail stats, edge cases. Existing suites unchanged (div-spread 7/7,
+rank-validate 34/34, pair-rank all pass); `tsc` and `vite build` clean.
+
+**Verified locally** (read-only Vite proxy → prod FactSet data, `verify-x0.mjs`, **32/32**, zero page /
+console errors): Valuation first row z / pct / mean / premium = `historyContext` on the page's own
+trailing rows (exact; the σ delta logged); Ranking Hist % = the legacy formula exactly; Re-Rate 72 rows,
+cell → detail modal, pair row PLD/O → Chart + Indicators → the shared `PairDetailCharts` (14 canvases);
+Pair Ratios detail (14 canvases) and Pairs › Compare (7) through `components/pairs/MiniChart`;
+Distributions cards (pct, z) + pair card PLD/O → shared detail; Attribution strip (z, percentile), the
+moved `TickerSearchSelect` (search "PL" → PLD), Compare › Valuation table on the shared convention; P/D
+History percentile 33% / Z-score −0.53. `PairSeriesDetailOverlay` (Fib / Oscillators pair rows only) is a
+thin wrapper over the verified stack — soft-skipped. Ranking regression `verify-div-spread.mjs` 15/15.
+**Prod verification pending the push.**
+

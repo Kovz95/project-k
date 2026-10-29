@@ -4,6 +4,7 @@
 // components/AttributionCompare.tsx.
 import type { AlignedData, BasisPeriod } from "@/lib/attribution";
 import { fixedNoNegZero, formatMetricValue, metricDecimals } from "@/lib/dataService";
+import { historyContext } from "@/lib/valuationContext";
 
 export type AttrFreq = "daily" | "weekly" | "monthly";
 
@@ -17,8 +18,8 @@ export interface MultipleContext {
   atStart: number;
   mean: number;
   sd: number;
-  z: number;             // (now − mean) / sd
-  pct: number;           // 0..100, share of lookback values ≤ now
+  z: number;             // (now − mean) / sample sd (lib/valuationContext)
+  pct: number;           // 0..100 percentile rank: strictly below / (n−1)
   min: number;
   max: number;
   since: string;         // first date of the lookback
@@ -37,13 +38,16 @@ export function multipleContext(view: AlignedData | null, startIdx: number, freq
   const vals = view.multiple.slice(n - look).filter((v) => Number.isFinite(v) && v > 0);
   if (vals.length < 20) return null;
   const now = view.multiple[n - 1];
-  const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
-  const sd = Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length);
+  // One own-history convention app-wide (lib/valuationContext, phase X0):
+  // sample σ, percentile = strictly-below / (n−1). Before X0 this strip used
+  // the population σ and "≤ now / n" (both move the third decimal).
+  const h = historyContext(vals, now);
+  if (!h) return null;
   return {
-    name, now, atStart: view.multiple[Math.max(0, Math.min(startIdx, n - 1))], mean, sd,
-    z: sd > 0 ? (now - mean) / sd : 0,
-    pct: (vals.filter((v) => v <= now).length / vals.length) * 100,
-    min: Math.min(...vals), max: Math.max(...vals),
+    name, now, atStart: view.multiple[Math.max(0, Math.min(startIdx, n - 1))], mean: h.mean, sd: h.std,
+    z: Number.isFinite(h.z) ? h.z : 0,
+    pct: h.pct,
+    min: h.min, max: h.max,
     since: view.dates[n - look], years: look / barsPerYear(freq),
   };
 }
