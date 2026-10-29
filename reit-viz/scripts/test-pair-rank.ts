@@ -404,5 +404,28 @@ console.log("11. within-group walk-forward: stitched per-group validation + pool
   check(wfG.rows.every((row) => row.spread[0] === null || Number.isFinite(row.spread[0])), "grouped Q1−Q5 spread finite");
 }
 
+console.log("12. spread basis: raw-value panel (any sign) scores exactly antisymmetric and finite");
+{
+  const T = 600; const r = rng(123);
+  const legs = ["Y0", "Y1", "Y2", "Y3", "Y4"];
+  const dates = Array.from({ length: T }, (_, t) => { const d = new Date(Date.UTC(2023, 0, 2)); d.setUTCDate(d.getUTCDate() + Math.floor(t * 7 / 5)); return d.toISOString().slice(0, 10); });
+  const closes = new Map<string, { time: string; value: number }[]>();
+  // Yield-like series around 0 (negative values included) — a log ratio would be undefined.
+  legs.forEach((leg, i) => { const w = randomWalk(T, 700 + i, (i - 2) * 0.004, 0.02); closes.set(leg, dates.map((d, t) => ({ time: d, value: w[t] - 0.5 }))); });
+  const panel = buildPanel(legs, closes, false);
+  const neg = panel.series.flatMap((s) => Array.from(s)).filter((v) => v < 0).length;
+  check(panel.dates.length === T && neg > 0 && panel.series.every((s) => s.every(Number.isFinite)), `raw panel keeps negative values (${neg} < 0)`);
+  check(buildPanel(legs, closes).series.some((s) => s.some((v) => Number.isNaN(v))), "log panel on the same data drops the non-positive points");
+  const preset = JUDGE_PRESETS.find((p) => p.id === "trend")!;
+  const n = legs.length, P = pairCount(n);
+  const m = assembleMatrix(n, [scorePairChunk({ dates: panel.dates, series: panel.series, specs: preset.specs, start: 0, end: P, n, minBars: 126, freq: "daily" })]);
+  let anti = true, finite = true, decided = 0;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { if (m.s[i * n + j] !== -m.s[j * n + i]) anti = false; if (!Number.isFinite(m.s[i * n + j])) finite = false; if (i < j && m.conf[i * n + j] > 0) decided++; }
+  check(anti && finite && decided === P, `spread verdicts antisymmetric, finite, every pair scored (${decided}/${P})`);
+  const sc = aggregate(m, "mean", preset.tau, preset.confMin);
+  const order = orderByScore(sc, legs);
+  check(order[0] === 4 && order[n - 1] === 0, `spread ranking recovers the planted drift order (top ${legs[order[0]]}, bottom ${legs[order[n - 1]]})`);
+}
+
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");
 process.exit(failures ? 1 : 0);

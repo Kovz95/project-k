@@ -430,18 +430,29 @@ export function scoreSeries(
 
 // ─── Panel / alignment ──────────────────────────────────────────────────────
 
-/** Build the shared-axis log panel from per-leg {time,value} series. */
-export function buildPanel(legs: string[], closes: Map<string, { time: string; value: number }[]>): Panel {
+/** Build the shared-axis panel from per-leg {time,value} series: LOG values
+ *  (ratio basis — pairs are then x = ln A − ln B = ln(A/B)), or with
+ *  `log = false` the raw values (spread basis for additive metrics such as
+ *  yields and growth rates, any sign — pairs are then x = A − B). Every judge
+ *  only ever differences / z-scores x, so both are exactly antisymmetric. */
+export function buildPanel(legs: string[], closes: Map<string, { time: string; value: number }[]>, log = true): Panel {
+  const ok = (v: number) => (log ? v > 0 : Number.isFinite(v));
   const dateSet = new Set<string>();
-  for (const leg of legs) for (const p of closes.get(leg) ?? []) if (p.value > 0) dateSet.add(p.time);
+  for (const leg of legs) for (const p of closes.get(leg) ?? []) if (ok(p.value)) dateSet.add(p.time);
   const dates = [...dateSet].sort();
   const idx = new Map(dates.map((d, i) => [d, i]));
   const series = legs.map((leg) => {
     const arr = new Float64Array(dates.length).fill(NaN);
-    for (const p of closes.get(leg) ?? []) if (p.value > 0) { const i = idx.get(p.time); if (i !== undefined) arr[i] = Math.log(p.value); }
+    for (const p of closes.get(leg) ?? []) if (ok(p.value)) { const i = idx.get(p.time); if (i !== undefined) arr[i] = log ? Math.log(p.value) : p.value; }
     return arr;
   });
   return { dates, legs, series };
+}
+
+export type BasisMode = "ratio" | "spread";
+/** Hash/label key of a basis + mode ("close" ratio stays "close" so existing hashes are unchanged). */
+export function basisKey(basis: string, mode: BasisMode): string {
+  return mode === "spread" ? `${basis} [spread]` : basis;
 }
 
 /** Monday-start week ordinal of a YYYY-MM-DD date string. */

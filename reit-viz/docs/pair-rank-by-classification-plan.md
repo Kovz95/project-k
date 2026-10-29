@@ -359,6 +359,33 @@ vite build clean.
 clicked) — 17/17 incl. Group # = within run name-for-name and the opaque overlay; the
 within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
 
+## 10. Any-metric basis + ratio/spread mode (2026-10-29)
+
+**Ask:** "can you make the basis be any available metric amongst the two stocks?"
+
+**Design:** the basis picker is the shared `MetricPicker` with no `metrics` subset — the
+app-wide metric universe (646 entries on prod: price, multiples, yields, growth, estimates,
+fundamentals, transforms). Legs without ≥ `minBars` of the series are dropped per run and
+listed in the note, as before. A metric can be non-positive (yields, growth, spreads), where a
+log ratio is undefined, so the pair series has a **mode**: `ratio` x = ln(A/B) (positive values
+only) or `spread` x = A − B (raw values, any sign); **auto** = spread for %-type metrics
+(`isPercentMetric`), ratio otherwise, with a manual override (`prk-basis-mode`). Every judge
+only differences / z-scores x, so both modes are exactly antisymmetric (golden test §12 on a
+raw panel with negative values). Kernel: `buildPanel(legs, closes, log)` + `basisKey(basis,
+mode)` (the hash key; "close" ratio is unchanged so old hashes still match). Page: `cfg.basisMode`,
+`effBasisMode`, `RunResult.basisMode`, closes cache keyed by basis+mode, run / validate /
+detail / triangle inspector / alert engine all mode-aware (the detail overlay and triangles
+chart A − B on a spread basis). Config read now merges the defaults so a config saved by an
+older build cannot leave a field undefined. Catalog judges see `exp(x)` — monotone-correct on a
+spread, scale-distorted (see `docs/pair-rank-custom-composite-plan.md` §5).
+
+**Verified** (read-only proxy, prod FactSet data), 14/14: price → "auto → ratio"; picker offers
+646 metrics incl. yields and multiples; Dividend Yield → "auto → spread", run scores 70 names
+(2 dropped for history), every verdict finite, matrix antisymmetric, run meta "(spread A−B)",
+detail overlay "Spread: MPT − COLD"; forcing ratio flags stale and re-runs under a different
+judge hash; P/FFO LTM → ratio, 70 names. Probe: scratchpad `verify-pair-rank-basis.mjs`
+(`PROD=1` read-only). tsc / vite build / golden tests clean.
+
 ## 5. Risks / decisions already taken
 
 - **Cross-group cells are "no pair", not "tie"** — encoded as `conf = 0` with a `confMin ≥ 0.01`

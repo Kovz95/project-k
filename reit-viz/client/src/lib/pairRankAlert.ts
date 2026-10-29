@@ -8,8 +8,8 @@ import { loadServerPref } from "@/lib/serverPrefs";
 import { catalogJudges, CATALOG_JUDGE_PREFIX } from "@/lib/pairRankCatalog";
 import {
   buildPanel, pairCount, scorePairChunk, applyOverrides, aggregate, aggregateGrouped, orderByScore, judgeHash, scopeHash,
-  partitionLegs, stitchGroupChunks, pairingKey, WITHIN_CONF_MIN,
-  type JudgeSpec, type Frequency, type Aggregation, type Override, type Pairing, type PairGroup,
+  partitionLegs, stitchGroupChunks, pairingKey, WITHIN_CONF_MIN, basisKey,
+  type JudgeSpec, type Frequency, type Aggregation, type Override, type Pairing, type PairGroup, type BasisMode,
 } from "@/lib/pairRank";
 
 /** Same key the page syncs overrides under (scope hash : judge hash → overrides). */
@@ -17,6 +17,8 @@ export const PAIR_RANK_OVERRIDES_KEY = "reit-viz:pair-rank:overrides";
 
 export interface PairRankRunCfg {
   aggregation: Aggregation; tau: number; confMin: number; freq: Frequency; basis: string; minBars: number;
+  /** "spread" = x = A − B on raw values (additive metrics); default / absent = log ratio. */
+  basisMode?: BasisMode;
 }
 
 /** A within-group alert stores its groups resolved at creation time (like `legs`). */
@@ -29,9 +31,10 @@ export interface PairRankOrderResult {
 }
 
 export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, specs: JudgeSpec[], pairing?: Pairing, alertGroups?: PairRankAlertGroup[]): Promise<PairRankOrderResult> {
+  const spread = cfg.basisMode === "spread";
   const closes = new Map<string, TimeValue[]>();
   for (const leg of legs) {
-    try { closes.set(leg, (await getMetricSeries(leg, cfg.basis)).filter((p) => Number.isFinite(p.value) && p.value > 0)); } catch { /* skip leg */ }
+    try { closes.set(leg, (await getMetricSeries(leg, cfg.basis)).filter((p) => Number.isFinite(p.value) && (spread || p.value > 0))); } catch { /* skip leg */ }
   }
   const withHistory = legs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
   const dropped = legs.filter((l) => !withHistory.includes(l));
@@ -54,14 +57,14 @@ export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, spec
   }
   const n = usable.length;
   const extra = specs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
-  const panels = groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closes));
+  const panels = groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closes, !spread));
   const parts = groups.map((g, gi) => {
     const panel = panels[gi]; const ng = g.idx.length;
     return { idx: g.idx, chunks: [scorePairChunk({ dates: panel.dates, series: panel.series, specs, start: 0, end: pairCount(ng), n: ng, minBars: cfg.minBars, freq: cfg.freq }, extra)] };
   });
   const m = stitchGroupChunks(n, specs.length, parts).m;
   const all = (await loadServerPref<Record<string, Override[]>>(PAIR_RANK_OVERRIDES_KEY)) ?? {};
-  const overrides = all[`${scopeHash(legs, pairingKey(within ? pairing : undefined))}:${judgeHash(specs, cfg.freq, cfg.basis, cfg.minBars)}`] ?? [];
+  const overrides = all[`${scopeHash(legs, pairingKey(within ? pairing : undefined))}:${judgeHash(specs, cfg.freq, basisKey(cfg.basis, spread ? "spread" : "ratio"), cfg.minBars)}`] ?? [];
   const matrix = applyOverrides(m, usable, overrides);
   const lastDate = panels.reduce((d, p) => { const x = p.dates[p.dates.length - 1] ?? ""; return x > d ? x : d; }, "");
   if (within) {

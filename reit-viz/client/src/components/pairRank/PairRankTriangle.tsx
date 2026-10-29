@@ -25,12 +25,22 @@ export interface TrianglePair {
   why: string;
 }
 
+/** top − bottom on shared dates (spread basis). */
+function spreadSeries(a: TimeValue[], b: TimeValue[]): TimeValue[] {
+  const bByTime = new Map<string, number>();
+  for (const p of b) if (Number.isFinite(p.value)) bByTime.set(p.time, p.value);
+  const out: TimeValue[] = [];
+  for (const p of a) { if (!Number.isFinite(p.value)) continue; const bv = bByTime.get(p.time); if (bv === undefined) continue; out.push({ time: p.time, value: p.value - bv }); }
+  return out;
+}
+
 export function PairRankTriangle({
   pairs,
   closes,
   onFlip,
   onOpenPair,
   compact,
+  spread,
 }: {
   /** Exactly three oriented pairs (a▸b, b▸c, c▸a). */
   pairs: TrianglePair[];
@@ -39,6 +49,8 @@ export function PairRankTriangle({
   onFlip: (top: string, bottom: string) => void;
   onOpenPair: (a: string, b: string) => void;
   compact?: boolean;
+  /** Spread basis: chart top − bottom instead of top / bottom. */
+  spread?: boolean;
 }) {
   const { registerChart, unregisterChart, registerSeries } = usePairChartSync("tri-0", "__pairRankTriCharts");
   const [indicatorsMap, setIndicatorsMap] = useState<Record<string, ActiveIndicators>>({});
@@ -48,10 +60,10 @@ export function PairRankTriangle({
   const [chartFreqs, setChartFreqs] = useState<Record<string, PairChartFreq>>({});
 
   const series = useMemo(
-    () => pairs.map((p) => ratioSeries(closes.get(p.top) ?? [], closes.get(p.bottom) ?? [])),
-    [pairs, closes],
+    () => pairs.map((p) => (spread ? spreadSeries : ratioSeries)(closes.get(p.top) ?? [], closes.get(p.bottom) ?? [])),
+    [pairs, closes, spread],
   );
-  const panes = pairs.map((p, i) => ({ id: `tri-${i}`, label: `${p.top}/${p.bottom}` }));
+  const panes = pairs.map((p, i) => ({ id: `tri-${i}`, label: `${p.top}${spread ? " − " : "/"}${p.bottom}` }));
 
   return (
     <div className="flex flex-1 min-h-0 overflow-hidden" data-testid="prk-triangle">

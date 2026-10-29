@@ -1,0 +1,153 @@
+# Pair Rank — fleshing out the Custom composite — plan
+
+_Drafted 2026-10-29. Status: **PLAN — not built**. Companion to `docs/pair-rank-plan.md` §4 and
+`docs/pair-rank-by-classification-plan.md`._
+
+## 0. Ask (user's words)
+
+> "can you also build a plan to flesh out the custom composite more? Is it comprehensive in what
+> you can score on or is there more that could be added"
+
+## 1. Honest answer first
+
+**Comprehensive on the pair chart's own technicals; thin everywhere else.** Today a composite
+is a weighted mean of judges that all look at ONE series — the pair's log-ratio (or, since
+2026-10-29, spread) of ONE basis metric — through a technical lens:
+
+| What you can score on today | Judges |
+|---|---|
+| Trend of the pair series | `mom` (3/6/12M in σ), `maTrend` (50/200 MA distance + slope), `hh` (higher highs/lows) |
+| Reversion of the pair series | `zRev` (rolling/expanding z, DF-gated), `pctRev` (trailing percentile, DF-gated) |
+| Breakout of the pair series | `donch` (fresh N-bar high/low, decayed) |
+| Oscillators of the pair series | `rsi`, `macdH` |
+| ~33 Universal Screener **technical** signals re-aimed at the pair series (`catalog:*`) | EMA/SMA crosses, z-extremes (plain/frac-diff/robust/winsorized), min-max, percentile rank/band, detrend residual, IQR fences, rank ROC, band persistence, dispersion regime, TD Setup/Countdown/DeMarker, … |
+
+Per judge: weight, sign (ride/fade), numeric params. Composite: `s = Σ w·sign·s_j / Σ w`,
+`conf = min(conf_j)`. One basis per run.
+
+**What is missing** (each is a real question an analyst asks of a pair that no judge can
+express today):
+
+1. **Fundamentals / relative value inside a composite.** You can run the whole tournament on
+   a multiple or a yield, but you cannot mix "ratio momentum on price" with "A's P/FFO z vs
+   B's" in one composite — every judge sees the same basis.
+2. **Hedge quality.** Nothing scores whether the pair is a *tradeable* pair: correlation,
+   cointegration (ADF/half-life — only `zRev`'s DF gate touches this), beta stability, relative
+   vol. The Pairs Screener computes all of it; Pair Rank ignores it.
+3. **Events / catalysts.** Earnings reactions, guidance changes, rating changes, short-interest
+   moves, estimate revisions — the catalog's `event` and `fundamental` families are explicitly
+   excluded from the judge bridge.
+4. **OHLC / volume.** Pairs are close-only, so ATR-normalised moves, gaps, volume-confirmed
+   breakouts (7 OHLC + 1 volume catalog signals) are excluded.
+5. **Regime gating.** Only `zRev`/`pctRev` have a stationarity gate. No trend-regime (ADX /
+   Choppiness / Hurst), no vol-regime, no "only trust reversion when the spread is stationary
+   AND calm".
+6. **How judges combine.** Weighted mean only. No rank-average, no vote / agreement requirement
+   ("≥2 of 3 must agree"), no veto judge, no non-linear combination, no learned weights.
+7. **Knowing what each judge contributes.** The pair detail shows per-judge parts, but
+   Validate reports only the composite's IC — you cannot see which member carries the signal.
+8. **Spread-basis awareness.** Catalog judges rebuild a "close" series as `exp(x)`, which is
+   right for a log-ratio and merely monotone-correct for a spread; `relVal`-style judges that
+   want the raw multiple ratio do not exist.
+
+## 2. Target design
+
+### 2.1 Per-judge series (the one change that unlocks fundamentals)
+
+`JudgeSpec` gains an optional **`series`**: `{ metric: string; mode: "ratio" | "spread" }`.
+A judge with no `series` scores the run's basis (today's behaviour). A judge with one scores
+the pair built from THAT metric. The run loads every distinct `(metric, mode)` the composite
+needs (N fetches per series, cached per leg as `closesRef` already is), builds one panel per
+series, and the chunk payload carries `seriesByKey`; `scorePairChunk` aligns each judge's
+series pair-wise exactly as now. Antisymmetry is untouched (each series is still x with
+x(B,A) = −x(A,B)). Validate scores each judge on its own series as-of each date — forward
+returns stay price returns.
+
+This alone makes these composites possible: "price momentum + P/FFO ratio z (fade) + FY1 FFO
+growth spread (ride)".
+
+### 2.2 New judge families
+
+| Family | Judge | Score on x (or on the two legs) | Needs |
+|---|---|---|---|
+| **value** | `relZ` | −tanh(z of the multiple ratio, rolling L / expanding) — the existing `zRev` without the DF gate, on a valuation series | §2.1 |
+| **value** | `relPct` | −(2·pct − 1) of the multiple ratio | §2.1 |
+| **estimates** | `revDiff` | tanh((rev_A − rev_B)/σ): 1/3M estimate-revision momentum of A minus B (workbook FY1/FY2 series, chain-linked across the FY roll like /attribution) | per-leg series, not a pair series |
+| **estimates** | `growthDiff` | tanh((g_A − g_B)/σ_xs): forward growth spread, cross-sectionally scaled | per-leg |
+| **hedge** | `coint` | **confidence modifier**: ADF/DF t-stat and half-life of the pair series → conf ∈ [0,1] (reuses `pairsScreenerEngine.adfTest`, `correlationDislocationScan`) | — |
+| **hedge** | `corrStab` | **confidence modifier**: rolling-ρ level and stability (e.g. ρ_63 vs ρ_252) | — |
+| **hedge** | `relVol` | optional tilt: prefer the leg with lower realised vol at equal signal (sign-flippable) | per-leg |
+| **event** | `earnDrift` | post-earnings drift: sign × decay of the last reaction-bar move of A minus B (lib/earningsReaction) | event dates |
+| **event** | `ratingsDelta` | net rating/PT changes A − B over 1M (Ratings engine) | per-leg |
+| **event** | `siDelta` | short-interest change A − B (SI Δ metrics already exist as series → §2.1 covers it) | §2.1 |
+| **regime** (modifiers) | `trendGate` | conf × f(ADX / Choppiness / Hurst of x): trend judges trust trending regimes, reversion judges trust choppy ones — a **per-judge** gate | indicator registry kernels |
+| **regime** | `volGate` | conf × f(realised vol of x vs its history) | — |
+| **ohlc** | `atrMove`, `gapBreak`, `volConfirm` | the 7 OHLC + 1 volume catalog signals, once the run can load OHLC per leg (lib/basketOhlc / fetchTickerOHLCV) | OHLC loader |
+
+"Per-leg" judges break the "one series x" contract: they score `f(A) − f(B)`, which is
+antisymmetric by construction. The kernel gets a second judge shape `scoreLegs(a, b, ctx)`;
+the golden antisymmetry test covers both shapes.
+
+### 2.3 Combination rules (composite `combine`)
+
+- `mean` (today), `rankMean` (each judge's s rank-transformed across the run's pairs before
+  averaging — immune to one judge's scale), `vote` (sign agreement: s = share of agreeing
+  judges, with `minAgree`), `veto` (any judge below −τ zeroes the composite), `geo` (signed
+  geometric mean — rewards unanimity).
+- **Modifiers vs voters.** `coint`, `corrStab`, `trendGate`, `volGate` multiply confidence;
+  they never vote. The editor shows them in a separate "Gates" block.
+- `conf` stays `min` by default with `mean` as an option.
+
+### 2.4 Seeing what carries the signal
+
+- Validate gains a **per-judge breakdown**: IC / t / hit per member (score each member alone
+  as-of each date — same worker pass, one matrix per judge; cost = judges × today's cost) and
+  the composite. Reuses the existing walk-forward; rows get `byJudge`.
+- A **"Fit weights"** button (walk-forward ridge on member scores → forward return, like
+  `/ranker`) proposes weights; the user applies them to the custom spec. Shown with the
+  out-of-sample IC so it is a suggestion, not a trap.
+
+### 2.5 Editor
+
+Grouped judge menu (Trend / Reversion / Breakout / Oscillator / Value / Estimates / Hedge /
+Event / Regime / Screener catalog), per-row series picker (MetricPicker + ratio/spread) when
+the judge supports it, "Gates" block, combine selector, **antisymmetry self-check** button
+(runs the golden test on random series for the current spec in the worker), save/load as
+named composites (PagePresets already captures `cfg`; add a dedicated "Composites" library in
+server prefs so they are shareable across scopes).
+
+## 3. Phases
+
+| Phase | Deliverable | Files |
+|---|---|---|
+| **C0 — per-judge series** | `JudgeSpec.series`, multi-series panel + payload, run / validate / alert loaders, editor series picker; golden test: a composite mixing price and a multiple is antisymmetric and equals the single-basis runs member-by-member | `lib/pairRank.ts`, `workers/pairRank.worker.ts`, `pages/PairRank.tsx`, `lib/pairRankAlert.ts` |
+| **C1 — value + estimates judges** | `relZ`, `relPct`, `revDiff`, `growthDiff` (per-leg shape) | `lib/pairRank.ts`, `lib/pairRankCatalog.ts` (series resolution) |
+| **C2 — hedge + regime gates** | `coint`, `corrStab`, `trendGate`, `volGate` as confidence modifiers; "Gates" editor block | `lib/pairRank.ts` (+ imports of adfTest / indicator kernels via the catalog bridge, kernel stays import-free) |
+| **C3 — combination rules** | `combine` + `minAgree` + veto; golden tests for each rule's antisymmetry | `lib/pairRank.ts`, editor |
+| **C4 — per-judge Validate + fitted weights** | member IC table, ridge fit button | `lib/pairRank.ts` (walkForwardEval byJudge), `pages/PairRank.tsx` |
+| **C5 — events + OHLC** | `earnDrift`, `ratingsDelta`, OHLC loader for pairs, the 8 excluded catalog signals | engines under lib/, `pairRankCatalog.ts` |
+| **C6 — composites library + self-check** | named composites in server prefs, antisymmetry self-check | `pages/PairRank.tsx`, `lib/serverPrefs` |
+
+C0 + C1 answer the user's question directly (fundamentals inside a composite); C2–C4 make
+composites trustworthy; C5–C6 are breadth and polish.
+
+## 4. Verify
+
+- Golden tests per phase (antisymmetry for every new judge and every combine rule; per-leg
+  judges: `score(A,B) = −score(B,A)` exactly; modifiers never change sign).
+- Headless probe on the read-only proxy: build a 3-member composite across two series, run,
+  assert the pair detail's per-judge parts match single-judge runs; Validate per-judge table
+  populated; alert spec carries the series list.
+- Cost guard: a composite with k distinct series loads k×N legs — the scope readout says so
+  ("3 series · 213 fetches"), and the leg cap stays per series.
+
+## 5. Risks / decisions
+
+- **Antisymmetry is non-negotiable** — every addition is either a function of x (odd) or
+  `f(A) − f(B)`; nothing cross-sectional sneaks in as a voter (cross-sectional context only
+  ever scales, never signs).
+- **Catalog judges on a spread basis** see `exp(x)`: monotone-correct, scale-distorted. C0
+  should give catalog judges their own `series` default of price-ratio so they stay on the
+  series they were designed for.
+- **Learned weights are shown, never silently applied** — the existing Validate finding (no
+  preset had |IC t| > 1.3 on the 75 REITs over 3y) is exactly why.
