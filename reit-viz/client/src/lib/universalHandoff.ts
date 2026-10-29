@@ -10,5 +10,5 @@ export interface UniversalSignalsHandoff {
 
 /** Catalog events matching each screen-only geometry page. */
 export const GAP_FILL_SIGNALS = ["event.gap_reversion"];
-export const LEVELS_SIGNALS = ["tech.trendline_break", "tech.sr_break", "tech.pattern_breakout", "tech.donchian_break", "event.channel_break"];
+export const LEVELS_SIGNALS = ["tech.trendline_break", "tech.sr_break", "tech.macdsr_break", "tech.pattern_breakout", "tech.donchian_break", "event.channel_break"];
 export const PATTERN_SIGNALS = ["tech.pattern_breakout"];

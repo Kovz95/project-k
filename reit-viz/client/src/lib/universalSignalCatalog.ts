@@ -30,6 +30,7 @@ import { computeFracDiff, computeRobustZScore, computeMinMaxNorm, computeRegResi
 import { printIndices, GUIDANCE_SLOT } from "@/lib/guidanceMetrics";
 import { computeResponseAnalogOnBars } from "@/lib/responseAnalog";
 import { walkForwardBreaks, type BreakKind } from "@/lib/keyTechnicals";
+import { macdCrosses, normalizeMacdSrConfig, type MacdSrConfig } from "@/lib/macdSrLevels";
 
 // Walk-forward break events are direction-agnostic and expensive — compute once
 // per bundle + kind, then each direction filters.
@@ -46,6 +47,39 @@ function bundleBreaks(b: SeriesBundle, kind: BreakKind): { idx: number; directio
 }
 const breakSignal = (kind: BreakKind) => (b: SeriesBundle, _p: Record<string, number | string>, dir: SignalDirection) =>
   bundleBreaks(b, kind).filter((e) => e.direction === (dir === "long" ? "up" : "down")).map((e) => e.idx);
+
+// MACD S/R (lib/macdSrLevels, ChartPrime port): engine knobs from a preset's
+// params (fast/slow/signal + MA types), memoized per bundle + config.
+export function macdSrConfigOfParams(p: Record<string, number | string>): Partial<MacdSrConfig> {
+  const n = (v: unknown, d: number) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : d; };
+  return {
+    fast: n(p.fast, 12), slow: n(p.slow, 26), signal: n(p.signal, 9),
+    oscMa: p.oscMa === "SMA" ? "SMA" : "EMA", sigMa: p.sigMa === "SMA" ? "SMA" : "EMA",
+    breakRule: p.breakRule === "close" ? "close" : "wick",
+  };
+}
+const macdSrMemo = new WeakMap<SeriesBundle, Map<string, { idx: number; direction: "up" | "down" }[]>>();
+const macdSrBreakSignal = (b: SeriesBundle, p: Record<string, number | string>, dir: SignalDirection) => {
+  const cfg = normalizeMacdSrConfig(macdSrConfigOfParams(p));
+  const key = JSON.stringify(cfg);
+  let m = macdSrMemo.get(b);
+  if (!m) { m = new Map(); macdSrMemo.set(b, m); }
+  let ev = m.get(key);
+  if (!ev) {
+    ev = walkForwardBreaks({ dates: b.dates, closes: b.closes, highs: b.highs, lows: b.lows, opens: b.opens }, "macdsr", { macdSrConfig: cfg });
+    m.set(key, ev);
+  }
+  return ev.filter((e) => e.direction === (dir === "long" ? "up" : "down")).map((e) => e.idx);
+};
+const macdSrCrossSignal = (b: SeriesBundle, p: Record<string, number | string>, dir: SignalDirection) => {
+  const cfg = normalizeMacdSrConfig(macdSrConfigOfParams(p));
+  return macdCrosses(b.closes, cfg).crosses.filter((x) => x.dir === (dir === "long" ? "up" : "down")).map((x) => x.idx);
+};
+const MACDSR_PRESETS: ParamPreset[] = [
+  { id: "ema12269", label: "12/26/9 EMA", params: { fast: 12, slow: 26, signal: 9, oscMa: "EMA", sigMa: "EMA" } },
+  { id: "sma12269", label: "12/26/9 SMA", params: { fast: 12, slow: 26, signal: 9, oscMa: "SMA", sigMa: "SMA" } },
+  { id: "fast5135", label: "5/13/5 EMA", params: { fast: 5, slow: 13, signal: 5, oscMa: "EMA", sigMa: "EMA" } },
+];
 
 export type SignalFamily = "technical" | "event" | "valuation" | "fundamental" | "pair";
 export type SignalDirection = "long" | "short";
@@ -1175,6 +1209,33 @@ const eventSignals: CatalogSignal[] = [
     optimizerRoute: "/levels",
     paramPresets: [{ id: "sens60", label: "sensitivity 60", params: {} }],
     detect: breakSignal("pattern"),
+  },
+  // ── MACD S/R levels (lib/macdSrLevels — ChartPrime "MACD Support and
+  // Resistance" port, same levels as the Charts "MACD S/R levels" overlay and
+  // the Levels screener's "MACD S/R" scan). Levels are created from past bars
+  // and removed by the bar that trades through them, so the stream is
+  // walk-forward by construction.
+  {
+    id: "tech.macdsr_break",
+    family: "technical",
+    label: "MACD S/R level break",
+    mode: "single",
+    directions: ["long", "short"],
+    requires: {},
+    optimizerRoute: "/levels",
+    paramPresets: MACDSR_PRESETS,
+    detect: macdSrBreakSignal,
+  },
+  {
+    id: "tech.macdsr_cross",
+    family: "technical",
+    label: "MACD cross (S/R level created)",
+    mode: "single",
+    directions: ["long", "short"],
+    requires: {},
+    optimizerRoute: "/levels",
+    paramPresets: MACDSR_PRESETS,
+    detect: macdSrCrossSignal,
   },
 ];
 

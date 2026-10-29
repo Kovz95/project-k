@@ -14,6 +14,7 @@ import { d as detectTrendlines } from "@/lib/trendlines";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { detectChartPatterns } from "@/lib/detectChartPatterns";
 import { patternBreakouts, lastCross, lineBreak, selectKeyLevels, selectKeyPatterns, patternBounds, patternTrigger } from "@/lib/keyTechnicals";
+import { computeMacdSr, macdSrLevelStrength, type MacdSrConfig, type MacdSrLevel } from "@/lib/macdSrLevels";
 
 export const MIN_BARS = 100;
 
@@ -181,6 +182,10 @@ export interface LevelsScanParams {
   breakPctUi: number;
   includeCurrent: boolean;
   scanHorizontal: boolean;
+  /** MACD-cross S/R levels (lib/macdSrLevels): "broke" rows on removal within the
+   *  lookback, "intact" rows for live levels when includeCurrent. Default off. */
+  scanMacdSr?: boolean;
+  macdSrConfig?: Partial<MacdSrConfig>;
   lookback: number;
   dateRange: any;
   timeframe: string;
@@ -200,7 +205,7 @@ export async function scanLevelsItem(
   ctx: { globalDates: string[]; baskets: any[] },
 ): Promise<LevelsItemResult> {
   const { anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi,
-    includeCurrent, scanHorizontal, lookback, dateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source } = params;
+    includeCurrent, scanHorizontal, scanMacdSr, macdSrConfig, lookback, dateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source } = params;
   const { globalDates, baskets } = ctx;
   const crossRows: CrossResult[] = [];
   try {
@@ -339,6 +344,22 @@ export async function scanLevelsItem(
       }
     }
 
+    // MACD-cross S/R levels (ChartPrime port): a level removed by price within
+    // the lookback is a "broke" row; the engine's rule (wick through by default)
+    // is authoritative — breakPctUi does not apply.
+    let macdSrLevels: MacdSrLevel[] = [];
+    if (scanMacdSr) {
+      const out = computeMacdSr({ highs, lows, closes }, macdSrConfig);
+      macdSrLevels = out.live;
+      for (const b of out.breaks) {
+        if (barCount - 1 - b.idx >= effectiveLookback) continue;
+        const lv = b.level;
+        const score = macdSrLevelStrength(lv, b.idx);
+        if (score < minScore) continue;
+        crossRows.push({ ticker: item.ticker, name: item.name || item.ticker, currentPrice, kind: "level", subtype: `MACD ${lv.side}`, status: "broke", direction: b.direction, candlesAgo: barCount - b.idx, crossDate: dates[b.idx], closeAtCross: closes[b.idx], levelValueAtCross: lv.price, distancePct: (currentPrice - lv.price) / lv.price, score, volRatio: volumeRatioAt(volumes, b.idx), scoreNote: `MACD-cross level (anchored ${dates[lv.anchorIdx] ?? "?"}, held ${b.idx - lv.createdIdx} bars); score = 0.5 + 0.5·min(1, bars held / 60)`, level: { ...lv, type: "macdsr", price: lv.price, compositeScore: score, anchorDate: dates[lv.anchorIdx], createdDate: dates[lv.createdIdx] }, pairA: item.pairA, pairB: item.pairB });
+      }
+    }
+
     // Donchian N-bar high/low breakouts (fresh crosses only)
     if (scanDonchian && donchianNs.length > 0) {
       for (const N of donchianNs) {
@@ -444,6 +465,14 @@ export async function scanLevelsItem(
             if (brokeRefs.has(lv)) continue;
             push({ kind: "level", subtype: `Horizontal ${side}`, status: "intact", direction: "none", levelValueAtCross: lv.price, distancePct: (currentPrice - lv.price) / lv.price, score: lv.compositeScore, scoreNote: "intact key level (2 support + 2 resistance within 15% of price); Level = the level now", level: lv });
           }
+        }
+      }
+      if (scanMacdSr) {
+        const lastIdx = barCount - 1;
+        for (const lv of macdSrLevels) {
+          const score = macdSrLevelStrength(lv, lastIdx);
+          if (score < minScore) continue;
+          push({ kind: "level", subtype: `MACD ${lv.side}`, status: "intact", direction: "none", levelValueAtCross: lv.price, distancePct: (currentPrice - lv.price) / lv.price, score, scoreNote: `live MACD-cross level (anchored ${dates[lv.anchorIdx] ?? "?"}, held ${lastIdx - lv.createdIdx} bars); Level = the level now`, level: { ...lv, type: "macdsr", compositeScore: score, anchorDate: dates[lv.anchorIdx], createdDate: dates[lv.createdIdx] } });
         }
       }
       if (scanTrendlines) {

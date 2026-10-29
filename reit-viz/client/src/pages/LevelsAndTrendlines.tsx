@@ -451,9 +451,19 @@ export default function LevelsAndTrendlines() {
   // Chart-pattern breakouts: close through the pattern's trigger (neckline / boundary).
   const [scanPatterns, setScanPatterns] = useState(true);
   const [patternSens, setPatternSens] = useState(KEY_DEFAULTS.patternSensitivity);
+  // MACD S/R levels (lib/macdSrLevels, ChartPrime port) — off by default so
+  // existing nightly Levels alerts keep their row counts.
+  const [scanMacdSr, setScanMacdSr] = useState(false);
+  const [macdSrFast, setMacdSrFast] = useState(12);
+  const [macdSrSlow, setMacdSrSlow] = useState(26);
+  const [macdSrSignal, setMacdSrSignal] = useState(9);
+  const [macdSrOscMa, setMacdSrOscMa] = useState<"EMA" | "SMA">("EMA");
+  const [macdSrSigMa, setMacdSrSigMa] = useState<"EMA" | "SMA">("EMA");
+  const [macdSrBreakRule, setMacdSrBreakRule] = useState<"wick" | "close">("wick");
+  const macdSrConfig = useMemo(() => ({ fast: macdSrFast, slow: macdSrSlow, signal: macdSrSignal, oscMa: macdSrOscMa, sigMa: macdSrSigMa, breakRule: macdSrBreakRule }), [macdSrFast, macdSrSlow, macdSrSignal, macdSrOscMa, macdSrSigMa, macdSrBreakRule]);
   const anyLevelScan = scanHorizontal || scanMA || scanFib;
   const anyBreakoutScan = (scanDonchian && donchianNs.length > 0) || scanSqueeze || scanPatterns;
-  const anyDetector = anyLevelScan || scanTrendlines || anyBreakoutScan;
+  const anyDetector = anyLevelScan || scanTrendlines || anyBreakoutScan || scanMacdSr;
   const toggleDonchianN = (n: number) => setDonchianNs((prev) => (prev.includes(n) ? prev.filter((x) => x !== n) : [...prev, n].sort((a, b) => a - b)));
 
   // ── Shared params ──
@@ -708,8 +718,9 @@ export default function LevelsAndTrendlines() {
   // so those universes stay frozen lists. Pair combo: the legs' class filter is
   // re-applied nightly and the unordered pairs regenerated (server
   // resolveLevelsItems), unless the legs were geo-narrowed.
-  const trendlinesOnly = scanTrendlines && !anyLevelScan && !scanDonchian && !scanSqueeze && !scanPatterns;
-  const levelsOnly = scanHorizontal && !scanMA && !scanFib && !scanTrendlines && !scanDonchian && !scanSqueeze && !scanPatterns;
+  const trendlinesOnly = scanTrendlines && !anyLevelScan && !scanDonchian && !scanSqueeze && !scanPatterns && !scanMacdSr;
+  const levelsOnly = scanHorizontal && !scanMA && !scanFib && !scanTrendlines && !scanDonchian && !scanSqueeze && !scanPatterns && !scanMacdSr;
+  const macdSrOnly = scanMacdSr && !anyLevelScan && !scanTrendlines && !scanDonchian && !scanSqueeze && !scanPatterns;
   const alertUniverse = useMemo<AlertUniverse>(() => {
     if (source === "basket" && basketId && getBasket(basketId)) return { kind: "basket", id: basketId };
     if (source === "universe" && nationFilter.size === 0 && exchangeFilter.size === 0 && !advFilter) {
@@ -747,6 +758,7 @@ export default function LevelsAndTrendlines() {
         pcClassSearch, pcManualTickersSer: Array.from(pcManualTickers), pcSource,
         datePreset, dateRange, asOfDate, timeframe,
         scanHorizontal, scanMA, scanFib, scanTrendlines,
+        scanMacdSr, macdSrFast, macdSrSlow, macdSrSignal, macdSrOscMa, macdSrSigMa, macdSrBreakRule,
         scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, minVolX,
         lookback, minScore, topN, futureBars,
         srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, maTypesList, maPeriodsList,
@@ -792,6 +804,13 @@ export default function LevelsAndTrendlines() {
     if (typeof state.scanMA === "boolean") setScanMA(state.scanMA);
     if (typeof state.scanFib === "boolean") setScanFib(state.scanFib);
     if (typeof state.scanTrendlines === "boolean") setScanTrendlines(state.scanTrendlines);
+    if (typeof state.scanMacdSr === "boolean") setScanMacdSr(state.scanMacdSr);
+    if (typeof state.macdSrFast === "number") setMacdSrFast(state.macdSrFast);
+    if (typeof state.macdSrSlow === "number") setMacdSrSlow(state.macdSrSlow);
+    if (typeof state.macdSrSignal === "number") setMacdSrSignal(state.macdSrSignal);
+    if (state.macdSrOscMa === "EMA" || state.macdSrOscMa === "SMA") setMacdSrOscMa(state.macdSrOscMa);
+    if (state.macdSrSigMa === "EMA" || state.macdSrSigMa === "SMA") setMacdSrSigMa(state.macdSrSigMa);
+    if (state.macdSrBreakRule === "wick" || state.macdSrBreakRule === "close") setMacdSrBreakRule(state.macdSrBreakRule);
     if (typeof state.scanDonchian === "boolean") setScanDonchian(state.scanDonchian);
     if (Array.isArray(state.donchianNs)) setDonchianNs(state.donchianNs.filter((n: any) => typeof n === "number"));
     if (typeof state.scanSqueeze === "boolean") setScanSqueeze(state.scanSqueeze);
@@ -885,7 +904,7 @@ export default function LevelsAndTrendlines() {
 
     const scanParams: LevelsScanParams = {
       anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi,
-      includeCurrent, scanHorizontal, lookback, dateRange: scanDateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source,
+      includeCurrent, scanHorizontal, scanMacdSr, macdSrConfig, lookback, dateRange: scanDateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source,
     };
     for (let i = 0; i < tickerList.length && !cancelRef.current; i++) {
       const item = tickerList[i];
@@ -912,7 +931,7 @@ export default function LevelsAndTrendlines() {
     setSelectedLevelIdxs(Object.fromEntries(detRows.map((r) => [r.ticker, new Set([0])])));
     setSelectedLineIdxs(Object.fromEntries(detRows.map((r) => [r.ticker, new Set([0])])));
     setRunning(false);
-  }, [anyDetector, anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, scanHorizontal, tickerList, lookback, scanDateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source, baskets]);
+  }, [anyDetector, anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi, includeCurrent, scanHorizontal, scanMacdSr, macdSrConfig, tickerList, lookback, scanDateRange, timeframe, srConfig, trendlineConfig, topN, minScore, source, baskets]);
   useOptimizerRunAll(handleRun); // unified /optimizers "Run selected" fan-out
 
   const handleStop = useCallback(() => { cancelRef.current = true; }, []);
@@ -926,9 +945,13 @@ export default function LevelsAndTrendlines() {
       label,
       source: "research:levels",
       // With an as-of date, Charts shows Trendlines v2 as of the same day (the page's pivot knobs).
-      indicators: asOfDate && scanTrendlines ? [{ kind: "autoTrendlines", pivotPeriod: tlTvPeriod, pivotCount: tlTvCount, anchorDate: asOfDate }] : [],
+      // The MACD S/R scan always travels: Charts draws the same levels (registry overlay).
+      indicators: [
+        ...(asOfDate && scanTrendlines ? [{ kind: "autoTrendlines" as const, pivotPeriod: tlTvPeriod, pivotCount: tlTvCount, anchorDate: asOfDate }] : []),
+        ...(scanMacdSr ? [{ kind: "registry" as const, id: "macdsr", params: { fast: macdSrConfig.fast, slow: macdSrConfig.slow, signal: macdSrConfig.signal, oscMa: macdSrConfig.oscMa === "SMA" ? 1 : 0, sigMa: macdSrConfig.sigMa === "SMA" ? 1 : 0, breakRule: macdSrConfig.breakRule === "close" ? 1 : 0 } }] : []),
+      ],
     });
-  }, [asOfDate, scanTrendlines, tlTvPeriod, tlTvCount]);
+  }, [asOfDate, scanTrendlines, tlTvPeriod, tlTvCount, scanMacdSr, macdSrConfig]);
 
   // ── Send levels to Charts (price direct; SR seed keys) ──
   const sendLevelsToCharts = useCallback((ticker: string, levels: any[], pairA?: string, pairB?: string) => {
@@ -1259,10 +1282,24 @@ export default function LevelsAndTrendlines() {
             >
               Watch levels
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                // One click: MACD S/R levels only (lib/macdSrLevels), removals in either direction on the last candle.
+                setScanHorizontal(false); setScanMA(false); setScanFib(false);
+                setScanTrendlines(false); setScanDonchian(false); setScanSqueeze(false); setScanPatterns(false);
+                setScanMacdSr(true); setLookback(1); setIncludeCurrent(false);
+              }}
+              className="text-[11px] px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground"
+              title="Set up a MACD S/R watch: only the levels set at the 6-bar swing high/low on each MACD cross (ChartPrime 'MACD Support and Resistance'), removed by price in either direction on the last candle. Then click Run, or 'Alert me' to get new breaks nightly."
+              data-testid="levels-watch-macdsr"
+            >
+              Watch MACD levels
+            </button>
             <AlertMeButton
               screenId="levels-breakouts"
               route="/levels"
-              defaultName={trendlinesOnly ? `Trendline breaks · ${scopeLabel}` : levelsOnly ? `Level breaks · ${scopeLabel}` : `Levels breakouts · ${scopeLabel}`}
+              defaultName={trendlinesOnly ? `Trendline breaks · ${scopeLabel}` : levelsOnly ? `Level breaks · ${scopeLabel}` : macdSrOnly ? `MACD S/R breaks · ${scopeLabel}` : `Levels breakouts · ${scopeLabel}`}
               getSpec={() => (!anyDetector || tickerList.length === 0 || asOfDate)
                 ? { error: !anyDetector ? "Select at least one detector method first." : asOfDate ? "Clear the as-of date first — a nightly alert runs on each night's data." : "No names in scope." }
                 : {
@@ -1275,7 +1312,7 @@ export default function LevelsAndTrendlines() {
                       datePreset, dateRange: datePreset === "custom" ? dateRange : null,
                       params: {
                         anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi,
-                        includeCurrent: false, scanHorizontal, lookback, timeframe, srConfig, trendlineConfig, topN, minScore, source,
+                        includeCurrent: false, scanHorizontal, scanMacdSr, macdSrConfig, lookback, timeframe, srConfig, trendlineConfig, topN, minScore, source,
                       },
                     },
                     summary: trendlinesOnly
@@ -1302,6 +1339,19 @@ export default function LevelsAndTrendlines() {
             <label className="flex items-center gap-1 text-[11px]" title="Moving-average bounce levels"><input type="checkbox" checked={scanMA} onChange={(e) => setScanMA(e.target.checked)} data-testid="cs-scan-ma" />Moving averages</label>
             <label className="flex items-center gap-1 text-[11px]" title="Fibonacci retracement levels"><input type="checkbox" checked={scanFib} onChange={(e) => setScanFib(e.target.checked)} data-testid="cs-scan-fib" />Fibonacci</label>
             <label className="flex items-center gap-1 text-[11px]" title="Diagonal trendlines (Trendlines v2)"><input type="checkbox" checked={scanTrendlines} onChange={(e) => setScanTrendlines(e.target.checked)} data-testid="cs-scan-trendlines" />Diagonal trendlines</label>
+            <label className="flex items-center gap-1 text-[11px]" title="MACD S/R levels (ChartPrime 'MACD Support and Resistance'): on each MACD/signal cross a level is set at the 6-bar swing high (cross down → resistance) or low (cross up → support) and removed when price trades through it. Same levels as the Charts 'MACD S/R levels' overlay."><input type="checkbox" checked={scanMacdSr} onChange={(e) => setScanMacdSr(e.target.checked)} data-testid="cs-scan-macdsr" />MACD S/R</label>
+            {scanMacdSr && (
+              <span className="flex items-center gap-1 text-[10px] text-muted-foreground" data-testid="cs-macdsr-config">
+                <input type="number" min={1} max={200} value={macdSrFast} onChange={(e) => setMacdSrFast(Math.max(1, Math.min(200, parseInt(e.target.value) || 12)))} className="w-10 text-[10px] bg-background border border-border rounded px-1 py-0.5" title="MACD fast length" data-testid="macdsr-fast" />
+                <span>/</span>
+                <input type="number" min={1} max={400} value={macdSrSlow} onChange={(e) => setMacdSrSlow(Math.max(1, Math.min(400, parseInt(e.target.value) || 26)))} className="w-10 text-[10px] bg-background border border-border rounded px-1 py-0.5" title="MACD slow length" data-testid="macdsr-slow" />
+                <span>/</span>
+                <input type="number" min={1} max={100} value={macdSrSignal} onChange={(e) => setMacdSrSignal(Math.max(1, Math.min(100, parseInt(e.target.value) || 9)))} className="w-10 text-[10px] bg-background border border-border rounded px-1 py-0.5" title="Signal smoothing" data-testid="macdsr-signal" />
+                <select value={macdSrOscMa} onChange={(e) => setMacdSrOscMa(e.target.value === "SMA" ? "SMA" : "EMA")} className="text-[10px] bg-background border border-border rounded px-1 py-0.5" title="Oscillator MA type" data-testid="macdsr-osc-ma"><option value="EMA">EMA</option><option value="SMA">SMA</option></select>
+                <select value={macdSrSigMa} onChange={(e) => setMacdSrSigMa(e.target.value === "SMA" ? "SMA" : "EMA")} className="text-[10px] bg-background border border-border rounded px-1 py-0.5" title="Signal line MA type" data-testid="macdsr-sig-ma"><option value="EMA">EMA</option><option value="SMA">SMA</option></select>
+                <select value={macdSrBreakRule} onChange={(e) => setMacdSrBreakRule(e.target.value === "close" ? "close" : "wick")} className="text-[10px] bg-background border border-border rounded px-1 py-0.5" title="How a level is removed: a wick through it (the script's rule) or a close through it" data-testid="macdsr-break-rule"><option value="wick">wick through</option><option value="close">close through</option></select>
+              </span>
+            )}
             <label className="flex items-center gap-1 text-[11px]" title="Donchian breakout: close breaks above the prior N-bar high (or below the prior N-bar low) as a fresh cross."><input type="checkbox" checked={scanDonchian} onChange={(e) => setScanDonchian(e.target.checked)} data-testid="cs-scan-donchian" />N-bar high/low</label>
             {scanDonchian && (
               <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">

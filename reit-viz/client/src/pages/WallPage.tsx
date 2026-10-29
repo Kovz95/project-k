@@ -600,7 +600,7 @@ export default function WallPage() {
     : wall?.source.kind === "pairs" && wall.source.basketId ? baskets.find((b) => b.id === (wall.source as { basketId: string }).basketId)?.name : undefined;
   // Per-ticker hits, actionable first (breaks / patterns / at-a-line); "intact"
   // listings trail and don't count as a setup on the scan button.
-  const isIntact = (h: WallScanHit) => h.kind === "tl-intact" || h.kind === "sr-intact";
+  const isIntact = (h: WallScanHit) => h.kind === "tl-intact" || h.kind === "sr-intact" || h.kind === "macdsr-intact";
   const hitsByTicker = useMemo(() => {
     const m = new Map<string, WallScanHit[]>();
     for (const h of scanHits ?? []) { const a = m.get(h.ticker); if (a) a.push(h); else m.set(h.ticker, [h]); }

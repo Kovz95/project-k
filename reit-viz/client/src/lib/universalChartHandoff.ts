@@ -28,6 +28,17 @@ export function universalChartConfig(signalId: string, presetId: string, subject
     // ── Trendlines v2 break: show the engine's lines (the page adds the as-of anchor) ──
     case "tech.trendline_break":
       return { indicators: [{ kind: "autoTrendlines" }] };
+    // ── MACD S/R: the levels overlay (+ the script's MACD pane for the cross signal) ──
+    case "tech.macdsr_break":
+    case "tech.macdsr_cross": {
+      const macdP = { fast: num(p.fast, 12), slow: num(p.slow, 26), signal: num(p.signal, 9), oscMa: p.oscMa === "SMA" ? 1 : 0, sigMa: p.sigMa === "SMA" ? 1 : 0 };
+      return {
+        indicators: [
+          { kind: "registry", id: "macdsr", params: { ...macdP, breakRule: p.breakRule === "close" ? 1 : 0 } },
+          ...(signalId === "tech.macdsr_cross" ? [{ kind: "registry" as const, id: "macdsrosc", params: macdP }] : []),
+        ],
+      };
+    }
     // ── Valuation: the multiple / yield itself + its rolling z ──
     case "val.pffo_z":
     case "val.ev_ebitda_z":

@@ -11,14 +11,17 @@ import { detectChartPatterns, type PatternBar } from "@/lib/detectChartPatterns"
 import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, patternBreakouts, patternBounds, lastCross, lineBreak, trendlineValueAt } from "@/lib/keyTechnicals";
+import { computeMacdSr, macdSrLevelStrength, type MacdSrLevel } from "@/lib/macdSrLevels";
 
-export type WallScanKind = "pattern" | "tl-near" | "tl-break" | "sr-break" | "tl-intact" | "sr-intact";
+export type WallScanKind = "pattern" | "tl-near" | "tl-break" | "sr-break" | "tl-intact" | "sr-intact" | "macdsr-break" | "macdsr-intact";
 
 export interface WallScanOptions {
   patterns: boolean;
   trendlines: boolean;
   /** Horizontal support/resistance level breaks. */
   levels?: boolean;
+  /** MACD-cross S/R levels (lib/macdSrLevels, ChartPrime port). Default off. */
+  macdSr?: boolean;
   /** Also list key trendlines / S/R levels that have NOT broken (with distance). */
   intact?: boolean;
   /** A pattern must END (or a line must BREAK) within this many bars of the last bar. */
@@ -262,6 +265,49 @@ export function scanSeries(ticker: string, pts: { time: string; value: number }[
       if (!best || hit.date > best.date) best = hit; // most recent level break
     }
     if (best) hits.push(best);
+  }
+
+  if (opts.macdSr) {
+    // MACD-cross S/R levels: close-only hosts (tiles) make the wick rule == close rule.
+    let out: ReturnType<typeof computeMacdSr> | null = null;
+    try { out = computeMacdSr({ highs: closes, lows: closes, closes }); } catch { /* none */ }
+    if (out) {
+      const last_i = n - 1;
+      const lvGeom = (lv: MacdSrLevel, endIdx: number, brk?: { idx: number; direction: "up" | "down" }): WallScanGeom => ({
+        lines: [{ pts: sample(dates, () => lv.price, lv.anchorIdx, endIdx), role: "line" }],
+        ...(brk ? { breakTime: dates[brk.idx], breakDir: brk.direction } : {}),
+      });
+      let best: WallScanHit | null = null;
+      for (const b of out.breaks) {
+        if (last_i - b.idx >= lb) continue;
+        const up = b.direction === "up";
+        const hit: WallScanHit = {
+          ticker, kind: "macdsr-break",
+          label: up ? `Broke above MACD resistance ${fmt(b.level.price)}` : `Broke below MACD support ${fmt(b.level.price)}`,
+          direction: up ? 1 : -1,
+          score: Math.min(1, 0.4 + 0.6 * macdSrLevelStrength(b.level, b.idx)),
+          date: dates[b.idx],
+          detail: `anchored ${dates[b.level.anchorIdx]} · held ${b.idx - b.level.createdIdx} bars · now ${(((last - b.level.price) / b.level.price) * 100).toFixed(1)}% from level`,
+          geom: lvGeom(b.level, b.idx, b),
+        };
+        if (!best || hit.date > best.date) best = hit;
+      }
+      if (best) hits.push(best);
+      if (opts.intact !== false) {
+        for (const lv of out.live) {
+          const dist = ((last - lv.price) / lv.price) * 100;
+          hits.push({
+            ticker, kind: "macdsr-intact",
+            label: `Intact MACD ${lv.side} ${fmt(lv.price)}`,
+            direction: lv.side === "support" ? 1 : -1,
+            score: Math.min(0.5, 0.3 * macdSrLevelStrength(lv, last_i) + 0.2 * Math.max(0, 1 - Math.abs(dist) / 15)),
+            date: lastDate,
+            detail: `${dist >= 0 ? "+" : ""}${dist.toFixed(1)}% from level · anchored ${dates[lv.anchorIdx]} · held ${last_i - lv.createdIdx} bars`,
+            geom: lvGeom(lv, n - 1),
+          });
+        }
+      }
+    }
   }
   return hits;
 }

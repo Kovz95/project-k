@@ -15,6 +15,7 @@ import { detectTrendlines, TrendlinesPanel, tvConfigOf, type TrendlineResult, ty
 import { computeTvTrendlines } from "@/lib/tvTrendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG, type SRLevel } from "@/lib/srLevels";
 import { detectChartPatterns, type DetectedPattern } from "@/lib/detectChartPatterns";
+import { computeMacdSr, macdSrLevelStrength, type MacdSrConfig, type MacdSrLevel } from "@/lib/macdSrLevels";
 
 export const KEY_DEFAULTS = {
   /** Charts budget: diagonals PER SIDE (the TradingView engine's `maxline`, so
@@ -45,7 +46,9 @@ export interface KeyBars {
   volumes?: number[];
 }
 
-export type BreakKind = "trendline" | "level" | "pattern";
+/** macdsr = MACD-cross anchored S/R levels (lib/macdSrLevels, ChartPrime port):
+ *  the engine's own removal stream is the break event (wick through by default). */
+export type BreakKind = "trendline" | "level" | "pattern" | "macdsr";
 export type BreakDir = "up" | "down";
 
 export interface BreakEvent {
@@ -331,7 +334,7 @@ export function patternBreakouts(
 export function walkForwardBreaks(
   bars: KeyBars,
   kind: BreakKind,
-  opts: { step?: number; window?: number; startIdx?: number; patternSensitivity?: number; trendlineConfig?: Partial<TrendlineConfig> } = {},
+  opts: { step?: number; window?: number; startIdx?: number; patternSensitivity?: number; trendlineConfig?: Partial<TrendlineConfig>; macdSrConfig?: Partial<MacdSrConfig> } = {},
 ): { idx: number; direction: BreakDir }[] {
   const { dates, closes } = bars;
   const n = closes.length;
@@ -348,6 +351,13 @@ export function walkForwardBreaks(
     const tlCfg = { ...TrendlinesPanel, ...(opts.trendlineConfig ?? {}) };
     const start = opts.startIdx ?? 0;
     for (const b of computeTvTrendlines({ closes, highs, lows }, tvConfigOf(tlCfg)).breaks) if (b.idx >= start) record(b.idx, b.direction);
+    return [...out.entries()].map(([idx, direction]) => ({ idx, direction })).sort((a, b) => a.idx - b.idx);
+  }
+  // MACD S/R: levels are created from past bars only and removed by the bar
+  // that trades through them, so the engine's break stream is walk-forward too.
+  if (kind === "macdsr") {
+    const start = opts.startIdx ?? 0;
+    for (const b of computeMacdSr({ highs, lows, closes }, opts.macdSrConfig).breaks) if (b.idx >= start) record(b.idx, b.direction);
     return [...out.entries()].map(([idx, direction]) => ({ idx, direction })).sort((a, b) => a.idx - b.idx);
   }
   for (let t0 = Math.max(opts.startIdx ?? 250, 60); t0 < n - 1; t0 += step) {
@@ -390,11 +400,15 @@ export interface KeyTechnicalsOptions {
   /** Which events to compute (default all). */
   kinds?: BreakKind[];
   trendlineConfig?: Partial<TrendlineConfig>;
+  /** MACD S/R engine knobs (kind "macdsr"); defaults = the ChartPrime script's. */
+  macdSrConfig?: Partial<MacdSrConfig>;
 }
 
 export interface KeyTechnicals {
   diagonals: TrendlineResult[];
   levels: { support: SRLevel[]; resistance: SRLevel[] };
+  /** Live MACD-cross levels (only when kinds includes "macdsr"). */
+  macdSrLevels: MacdSrLevel[];
   patterns: { pattern: DetectedPattern; trigger: PatternTrigger }[];
   /** Breaks within the lookback window, most recent first. */
   events: BreakEvent[];
@@ -403,7 +417,7 @@ export interface KeyTechnicals {
 export function computeKeyTechnicals(bars: KeyBars, opts: KeyTechnicalsOptions = {}): KeyTechnicals {
   const { dates, closes } = bars;
   const n = closes.length;
-  const empty: KeyTechnicals = { diagonals: [], levels: { support: [], resistance: [] }, patterns: [], events: [] };
+  const empty: KeyTechnicals = { diagonals: [], levels: { support: [], resistance: [] }, macdSrLevels: [], patterns: [], events: [] };
   if (n < 40) return empty;
   const highs = bars.highs && bars.highs.length === n ? bars.highs : closes;
   const lows = bars.lows && bars.lows.length === n ? bars.lows : closes;
@@ -464,6 +478,18 @@ export function computeKeyTechnicals(bars: KeyBars, opts: KeyTechnicalsOptions =
     }
   }
 
+  // MACD-cross S/R levels (opt-in kind). The engine removes a level the bar
+  // price trades through it — that removal IS the break event.
+  let macdSrLevels: MacdSrLevel[] = [];
+  if (kinds.has("macdsr")) {
+    const out = computeMacdSr({ highs, lows, closes }, opts.macdSrConfig);
+    macdSrLevels = out.live;
+    for (const b of out.breaks) {
+      if (last - b.idx >= lb) continue;
+      push({ kind: "macdsr", direction: b.direction, idx: b.idx, label: `MACD ${b.level.side === "support" ? "support" : "resistance"} ${b.level.price.toFixed(2)}`, lineValue: b.level.price, strength: macdSrLevelStrength(b.level, b.idx), ref: b.level });
+    }
+  }
+
   events.sort((a, b) => a.barsAgo - b.barsAgo || b.strength - a.strength);
-  return { diagonals, levels, patterns, events };
+  return { diagonals, levels, macdSrLevels, patterns, events };
 }
