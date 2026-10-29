@@ -359,7 +359,7 @@ vite build clean.
 clicked) — 17/17 incl. Group # = within run name-for-name and the opaque overlay; the
 within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
 
-## 10. Any-metric basis + ratio/spread mode (2026-10-29)
+## 10. Any-metric basis + ratio/spread mode (2026-10-29, SHIPPED b583fdc, prod-verified)
 
 **Ask:** "can you make the basis be any available metric amongst the two stocks?"
 
@@ -385,6 +385,10 @@ spread, scale-distorted (see `docs/pair-rank-custom-composite-plan.md` §5).
 detail overlay "Spread: MPT − COLD"; forcing ratio flags stale and re-runs under a different
 judge hash; P/FFO LTM → ratio, 70 names. Probe: scratchpad `verify-pair-rank-basis.mjs`
 (`PROD=1` read-only). tsc / vite build / golden tests clean.
+
+**Prod (b583fdc, deploy run 40908161015):** the same probe read-only against
+`https://45.63.20.126` (prefs / alerts / workspaces blocked) — 14/14, identical numbers; the
+within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
 
 ## 5. Risks / decisions already taken
 
