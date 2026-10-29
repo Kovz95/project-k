@@ -130,4 +130,6 @@ RSI line 317 hits → W off 0 hits. Reload persistence is SKIPPED by the harness
 under `?kiosk=1` with writes blocked) — the flag rides the same instance object / `sanitize` path as
 the shipped `labelsOff`, so it serializes identically.
 
-Prod: _(see below after deploy)_
+Prod (commit 9275492, deploy run 40848054762 success, https://45.63.20.126 with every non-GET /api
+aborted — 4 blocked, zero writes): **26 / 26**, identical hit counts to local (RSI 178 → 0, SMA 92,
+MACD 55 / 50, Pairs 317 → 0).
