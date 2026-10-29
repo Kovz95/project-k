@@ -81,7 +81,6 @@ const Valuation = lazy(() => import("@/pages/Valuation"));
 const PremiumDiscount = lazy(() => import("@/pages/PremiumDiscount"));
 const Distributions = lazy(() => import("@/pages/Distributions"));
 const ValuationRerateResidence = lazy(() => import("@/pages/ValuationRerateResidence"));
-const DividendSpread = lazy(() => import("@/pages/DividendSpread"));
 const Heatmap = lazy(() => import("@/pages/Heatmap"));
 const EventLab = lazy(() => import("@/pages/eventlab/EventLab"));
 const EarningsCalendar = lazy(() => import("@/pages/EarningsCalendar"));
@@ -389,7 +388,6 @@ function NavBar() {
         { path: "/val-rerate", label: "Re-Rate + Residence", icon: Percent },
         { path: "/attribution", label: "Attribution", icon: Activity },
         { path: "/attribution-screener", label: "Attribution Screener", icon: Activity },
-        { path: "/spread", label: "Div Spread", icon: Percent },
       ],
     },
     { path: "/event-lab", label: "Event Lab", icon: Activity, universeControlled: true },
@@ -687,7 +685,6 @@ const PAGES = [
   { path: "/regime", label: "Regime" },
   { path: "/correlation", label: "Correlation" },
   { path: "/valuation", label: "Valuation" },
-  { path: "/spread", label: "Div Spread" },
   { path: "/performance", label: "Performance" },
   { path: "/event-lab", label: "Event Lab" },
   { path: "/earnings-calendar", label: "Earnings Calendar" },
@@ -840,7 +837,9 @@ function AppShell() {
               <Route path="/val-rerate" component={ValuationRerateResidence} />
               {/* Old Residence bookmarks land on the merged page */}
               <Route path="/val-residence" component={ValuationRerateResidence} />
-              <Route path="/spread" component={DividendSpread} />
+              {/* Dividend Spread is a metric now (Dividend Yield − 10Y / 2Y Treasury,
+                  docs/dividend-spread-embed-plan.md); the old route opens Ranking on that template. */}
+              <Route path="/spread">{() => <Ranking initialTemplate="Dividend Spread" />}</Route>
               <Route path="/heatmap" component={Heatmap} />
               {/* Event Lab + aliases for the three retired tabs (bookmarks,
                   NUM_NAV digits, and palette entries keep working). */}

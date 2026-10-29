@@ -315,9 +315,20 @@ const DECIMAL_TO_PERCENT_METRICS = new Set([
 
 // Percentages already stored in PERCENT units (e.g. 7.2 = 7.2%): only get a "%"
 // suffix, never re-scaled.
+// Metrics built on the CLIENT from other series (no stored rows, no server
+// batch): the decayed earnings reaction (lib/eventSeries) and the dividend
+// spreads vs Treasuries (lib/divSpreadSeries). getMetricSeries serves them by
+// dynamic import; the value / trailing / panel loaders below go through it.
+export const DIV_SPREAD_METRIC_NAMES: readonly string[] = ["Dividend Yield − 10Y Treasury", "Dividend Yield − 2Y Treasury"];
+const CLIENT_SERIES_METRICS = new Set<string>(["Earnings drift (decayed)", ...DIV_SPREAD_METRIC_NAMES]);
+export function isClientSeriesMetric(metric: string): boolean {
+  return CLIENT_SERIES_METRICS.has(metric);
+}
+
 function isPercentStoredMetric(metric: string): boolean {
   const f = fundamentalInfo(metric); // parsed fundamentals: the catalog decides
   if (f) return f.isPercent && f.multiplier === 1;
+  if (DIV_SPREAD_METRIC_NAMES.includes(metric)) return true; // yield − rate, already in points
   return metric.includes("Chg%") || metric.includes("Interest%") || SI_DELTA_METRICS.has(metric)
     || metric.includes("@Issue vs Cons%") // guidance-at-issuance gap, already in pp
     || isHVMetric(metric) // realized vol, computed in percent
@@ -914,6 +925,11 @@ export async function getMetricSeries(symbol: string, metric: string, opts?: { s
     const { eventSeries } = await import("@/lib/eventSeries");
     return eventSeries(symbol, metric);
   }
+  // Dividend yield − Treasury tenor (lib/divSpreadSeries, same dynamic-import rule).
+  if (DIV_SPREAD_METRIC_NAMES.includes(metric)) {
+    const { divSpreadSeries } = await import("@/lib/divSpreadSeries");
+    return divSpreadSeries(symbol, metric);
+  }
   const rawData = opts?.slim ? await getTickerRawSlim(symbol, metricSeriesInputs(metric)) : await getTickerRaw(symbol);
   return metricSeriesFromRaw(rawData, metric, await getDates());
 }
@@ -972,7 +988,7 @@ export async function getMetricSeriesForTickers(
   metrics: string[],
 ): Promise<Record<string, Record<string, TimeValue[]>>> {
   const canon = metrics.map(canonicalMetric);
-  const derived = (m: string) => isDefaultMetricName(m) || !!SI_DELTA_DEFS[m] || !!GUIDANCE_ISSUE_DEFS[m];
+  const derived = (m: string) => isDefaultMetricName(m) || !!SI_DELTA_DEFS[m] || !!GUIDANCE_ISSUE_DEFS[m] || isClientSeriesMetric(m);
   const out: Record<string, Record<string, TimeValue[]>> = {};
   const stored = canon.filter((m) => !derived(m));
   const [batch, dates] = await Promise.all([stored.length ? batchGetMetricSeries(stored) : Promise.resolve(null), getDates()]);
@@ -1752,6 +1768,39 @@ export async function getMultiMetricForAllTickers(
     }
   }
 
+  // Client-series metrics: value at the as-of date from each name's series
+  // (mean of the last `avgDays` points on or before it when averaging), merged
+  // onto the rows of the stored metrics.
+  const clientMetrics = metrics.filter(isClientSeriesMetric);
+  if (clientMetrics.length > 0) {
+    const stored = metrics.filter((m) => !isClientSeriesMetric(m));
+    const rows = stored.length > 0
+      ? await getMultiMetricForAllTickers(stored, dateParam, avgDays)
+      : tickersMeta.map((t) => ({
+        ticker: t.ticker, name: t.name,
+        economy: t.economy || "", sector: t.sector || "",
+        subsector: t.subsector || "", industryGroup: t.industryGroup || "",
+        industry: t.industry || "", subindustry: t.subindustry || "",
+        values: {} as Record<string, number | null>,
+      }));
+    const asOf = dates[targetIdx];
+    const n = Math.max(1, Math.floor(avgDays ?? 0));
+    let i = 0;
+    await Promise.all(Array.from({ length: 8 }, async () => {
+      for (;;) {
+        const k = i++; const row = rows[k]; if (!row) return;
+        for (const m of clientMetrics) {
+          const series = await getMetricSeries(row.ticker, m).catch(() => [] as TimeValue[]);
+          const upTo = series.filter((p) => p.time <= asOf && Number.isFinite(p.value));
+          if (!upTo.length) { row.values[m] = null; continue; }
+          const tail = upTo.slice(-n);
+          row.values[m] = tail.reduce((s, p) => s + p.value, 0) / tail.length;
+        }
+      }
+    }));
+    return rows;
+  }
+
   // Separate SI delta metrics (need client-side computation) from direct metrics
   const directMetrics = metrics.filter(m => !SI_DELTA_DEFS[m]);
   const siDeltaMetrics = metrics.filter(m => SI_DELTA_DEFS[m]);
@@ -2063,6 +2112,10 @@ export async function getMetricTrailing(
     const metas = await getTickers();
     return getMetricTrailing(symbol, resolveDefaultMetricFor(metric, metas.find((t) => t.ticker === symbol)), trailingDays);
   }
+  if (isClientSeriesMetric(metric)) {
+    const series = await getMetricSeries(symbol, metric);
+    return series.filter((p) => Number.isFinite(p.value)).slice(-trailingDays).map((p) => p.value);
+  }
   const rawData = await getTickerRaw(symbol);
   const dates = await getDates();
 
@@ -2124,7 +2177,7 @@ export async function getMetricTrailingForTickers(
       for (const [t, v] of res) out[t] = v;
     }
   };
-  if (isDefaultMetricName(metric) || SI_DELTA_DEFS[metric] || GUIDANCE_ISSUE_DEFS[metric]) { await perTicker(tickers); return out; }
+  if (isDefaultMetricName(metric) || SI_DELTA_DEFS[metric] || GUIDANCE_ISSUE_DEFS[metric] || isClientSeriesMetric(metric)) { await perTicker(tickers); return out; }
   const rows = await getMetricTrailingAllTickers(metric, trailingDays);
   const byTicker = new Map(rows.map((r) => [r.ticker, r.values]));
   const missing: string[] = [];

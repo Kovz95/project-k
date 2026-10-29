@@ -92,6 +92,8 @@ export function derivedSeriesSources(metric: string): string[] | null {
   if (metric in HV_WINDOWS) return ["close"];
   // Client-built event series (reit-viz/client/src/lib/eventSeries.ts): the name's prints on its closes.
   if (metric === "Earnings drift (decayed)") return ["close"];
+  // Client-built dividend spreads vs Treasuries (reit-viz/client/src/lib/divSpreadSeries.ts).
+  if (metric === "Dividend Yield − 10Y Treasury" || metric === "Dividend Yield − 2Y Treasury") return ["Dividend Yield"];
   if (metric in METRIC_ALIASES) return [METRIC_ALIASES[metric]];
   const r = RATIO_METRICS[metric];
   if (r) return [r.num, r.den];

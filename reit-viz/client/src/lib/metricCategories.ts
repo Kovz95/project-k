@@ -51,6 +51,9 @@ export const DERIVED_METRICS = [
   // (shared/derivedMetrics RATIO_METRICS) and the decayed earnings reaction
   // (lib/eventSeries).
   "Buy ratings share", "Earnings drift (decayed)",
+  // Dividend yield − Treasury tenor (lib/divSpreadSeries) — the retired
+  // /spread page as a metric (docs/dividend-spread-embed-plan.md).
+  "Dividend Yield − 10Y Treasury", "Dividend Yield − 2Y Treasury",
   // Guidance vs consensus frozen at each issuance/revision print
   "FFO Guidance @Issue vs Cons%", "AFFO Guidance @Issue vs Cons%",
   "EBITDA Guidance @Issue vs Cons%", "EPS Guidance @Issue vs Cons%",

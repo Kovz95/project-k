@@ -96,6 +96,11 @@ interface RankingTemplate {
   revMetric?: string;
   /** Composite signs seeded by the template (−1 = lower is better). */
   metricDirections?: Record<string, number>;
+  /** Column toggles / sort / history window the template turns on. */
+  colVis?: Partial<Pick<ColumnVisibility, "value" | "zScore" | "histPctile" | "histZScore" | "sparkline">>;
+  sortCol?: string;
+  sortDir?: "asc" | "desc";
+  sparklineLookback?: number;
 }
 
 /** Table = today's cross-section; Validate = the composite walked forward (lib/rankValidate). */
@@ -190,6 +195,17 @@ const RANKING_TEMPLATES: RankingTemplate[] = [
     label: "Ridge Ranker",
     metrics: ["1Y Price Chg%", "3M Price Chg%", "P/FFO FY2", "SI Δ 3M"],
     metricDirections: { "P/FFO FY2": -1, "SI Δ 3M": -1 },
+  },
+  // The retired /spread page: Dividend Yield − Treasury as a metric
+  // (lib/divSpreadSeries). Value = spread, Hist Z / Hist % = its z-score and
+  // history percentile over the history window, sparkline = the trail.
+  {
+    label: "Dividend Spread",
+    metrics: ["Dividend Yield − 10Y Treasury", "Dividend Yield − 2Y Treasury"],
+    colVis: { histZScore: true, histPctile: true },
+    sortCol: "sub:hz::Dividend Yield − 10Y Treasury",
+    sortDir: "desc",
+    sparklineLookback: 1260,
   },
 ];
 
@@ -508,7 +524,7 @@ interface CompositeRow extends ClassifiedBase {
   sparklineData: Record<string, number[]>;
 }
 
-export default function Ranking({ initialTab = "table" }: { initialTab?: RankingTab } = {}) {
+export default function Ranking({ initialTab = "table", initialTemplate }: { initialTab?: RankingTab; initialTemplate?: string } = {}) {
   const qc = useQueryClient();
   const { universeTickers } = useUniverse();
   const basketScope = useBasketScope("reit-viz:basket-scope:ranking");
@@ -1225,6 +1241,26 @@ export default function Ranking({ initialTab = "table" }: { initialTab?: Ranking
     if (m) setMetrics((prev) => (prev.includes(m) ? prev : [...prev, m]));
   };
 
+  const applyTemplate = useCallback((t: RankingTemplate) => {
+    setMetrics(t.metrics.filter((m) => !isMetricUnavailable(m)));
+    if (t.showRevisions !== undefined) setShowRevisions(t.showRevisions);
+    else setShowRevisions(false);
+    if (t.revMetric) setRevMetric(t.revMetric);
+    setMetricWeights({});
+    setMetricDirections(t.metricDirections ?? {});
+    if (t.colVis) setColVis((prev) => ({ ...prev, ...t.colVis }));
+    if (t.sparklineLookback) setSparklineLookback(t.sparklineLookback);
+    setSortCol(t.sortCol ?? "compositeZ");
+    setSortDir(t.sortDir ?? (t.metricDirections ? "desc" : "asc"));
+  }, []);
+
+  // Alias entrances (/spread) open a template; applied after the workspace's
+  // mount-time restore so the template wins on that visit.
+  useEffect(() => {
+    const t = initialTemplate ? RANKING_TEMPLATES.find((x) => x.label === initialTemplate) : undefined;
+    if (t) applyTemplate(t);
+  }, [initialTemplate, applyTemplate]);
+
   const removeMetric = (m: string) => {
     setMetrics((prev) => prev.filter((x) => x !== m));
     if (sortCol === m || (sortCol.startsWith("sub:") && sortCol.split(":").slice(3).join(":") === m)) {
@@ -1362,11 +1398,7 @@ export default function Ranking({ initialTab = "table" }: { initialTab?: Ranking
                   setMetrics(t.metrics.filter((m) => !isMetricUnavailable(m)));
                   if (t.showRevisions !== undefined) setShowRevisions(t.showRevisions);
                   else setShowRevisions(false);
-                  if (t.revMetric) setRevMetric(t.revMetric);
-                  setMetricWeights({});
-                  setMetricDirections(t.metricDirections ?? {});
-                  setSortCol("compositeZ");
-                  setSortDir(t.metricDirections ? "desc" : "asc");
+                  applyTemplate(t);
                 }}
                 data-testid={`template-${t.label.replace(/\s+/g, "-").toLowerCase()}`}
               >
