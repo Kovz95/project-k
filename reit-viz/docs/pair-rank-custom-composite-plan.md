@@ -3,8 +3,8 @@
 _Drafted 2026-10-29. Status: **C0 SHIPPED cb6811b, prod-verified 2026-10-29** (per-judge series — §6);
 **C1 SHIPPED e1374f9, prod-verified 2026-10-29** (value + estimates judges — §7); per-judge rank
 columns SHIPPED 1b5733f (§8); **C4 per-judge Validate SHIPPED 3149954, prod-verified 2026-10-29**
-(§9; fitted weights not built); **C2 gates SHIPPED b0ec265, prod-verified 2026-10-29** (§10); **C3 combination rules BUILT
-2026-10-29** (§11); C5, C6 pending.
+(§9; fitted weights not built); **C2 gates SHIPPED b0ec265, prod-verified 2026-10-29** (§10); **C3 combination rules SHIPPED
+5cf5568, prod-verified 2026-10-29** (§11); C5, C6 pending.
 Companion to `docs/pair-rank-plan.md` §4 and `docs/pair-rank-by-classification-plan.md`._
 
 ## 0. Ask (user's words)
@@ -329,7 +329,7 @@ vite build / golden tests clean.
 prod) — 16/16 with identical numbers (12 fully gated cells, 2,232 scaled, 999 changed toward
 momentum); the within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
 
-## 11. Combination rules (C3, 2026-10-29)
+## 11. Combination rules (C3, 2026-10-29, SHIPPED 5cf5568, prod-verified)
 
 **Model.** `CombineCfg { rule, minAgree, voteTau }` on the config (`cfg.combine`, default =
 weighted mean with no floor, which keeps every existing hash); `JudgeSpec.veto` per voter.
@@ -368,6 +368,11 @@ unchanged; min agree 100% sends 2,125 pairs with a live opposing vote to neutral
 rest, meta "agree ≥ 100%"; veto on the z-score member neutralises exactly the 964 pairs where it
 opposes the verdict. Probe: scratchpad `verify-pair-rank-c3.mjs` (`PROD=1` read-only). tsc /
 vite build / golden tests clean.
+
+**Prod (5cf5568, deploy run 40927705734):** the same probe read-only against
+`https://45.63.20.126` (prefs / alerts / workspaces blocked) — 13/13 with identical numbers (8
+unanimous, 2,444 dissenting, 2,125 floored, 964 vetoed); the within-pairing probe re-ran as a
+regression with `BLOCK_PREFS=1`.
 
 ## 5. Risks / decisions
 
