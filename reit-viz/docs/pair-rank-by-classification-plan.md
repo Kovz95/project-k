@@ -2,7 +2,8 @@
 
 _Drafted 2026-10-29 (HEAD 2122df0). Status: **P0 + P1 SHIPPED 35f12ea, prod-verified 2026-10-29**
 (kernel helpers + golden test §10, page pairing mode, grouped table / matrix / calls, hashes,
-vendor-aware restore); P2–P4 pending. Verification: §6._
+vendor-aware restore). **P2 + P3 BUILT 2026-10-29** (per-group Weekly Ranks lists + walls,
+grouped Validate, per-group nightly alert) — see §7. P4 = this doc._
 
 ## 0. Ask (user's words)
 
@@ -238,6 +239,55 @@ without `accept-encoding` (gunzip in the mock); the probe's ground truth must su
 `https://45.63.20.126` with `BLOCK_PREFS=1` (prefs/workspaces/custom-charts blocked at the
 network level so the run writes nothing) — 33/33 pass on the FactSet dataset; the snapshots pref
 and the Weekly Ranks lists pref were unchanged before/after (4 snapshot keys, no new list).
+
+## 7. Build notes + verification (2026-10-29, P2 + P3)
+
+**P2 hand-offs.** `stashWeeklyRanksImport` takes one import or an array; `takeWeeklyRanksImport`
+returns the array and `WeeklyRanks.importList` runs once per entry (the last becomes active).
+Pair Rank: `groupImport(label)` = the group's ranked order + its strongest calls (`derived.calls`
+filtered to the group, `callMin`/`callMax`, greedy contradiction-free via `analyzeConviction`)
+as pins, named `Pair Rank · <preset> · <group> · <date>`. Group header buttons
+`prk-send-wr-group-<i>` / `prk-wall-group-<i>` (stopPropagation so the header still collapses);
+the Calls-tab Send reads "(k lists)" and makes one list per group; the global Wall makes one wall
+per group (`createWallFromTickers` has no sections). A concatenated cross-group order is never
+handed off.
+
+**P3 Validate.** `runValidation` partitions after the history filter (same as the run); jobs =
+group × round-robin date slice, pulled by `pool.size` lanes; each group's `ValidatePayload` is
+its sub-panel **on the full panel's date axis** (so `endIdxs` line up); `stitchValidateResults`
+puts the per-date results back in global pair order; `walkForwardEval(…, groups)` scores via
+`aggregateGrouped` and measures IC on **pooled within-group percentile ranks** (spread on
+group-demeaned returns; groups with <2 eligible names skipped per date). Entry text: "N legs in
+k <level> groups (IC on pooled within-group ranks)". Golden test §11: stitched validation equals
+the all-pairs verdicts on intra pairs, cross pairs 0/0, pooled n = every eligible name, and on
+two groups with opposite sector drift the all-pairs IC is 0.79 (drift) while the within IC is
+0.20 with t 3.8 (the real own-drift signal) — exactly the inflation this phase removes.
+
+**P3 alert.** Spec gains `pairing` + `groups` (resolved label → legs at creation, like `legs`)
+and `cfg.confMin` is the effective floor; `runPairRankOrder(legs, cfg, specs, pairing?, groups?)`
+re-partitions after the history filter, scores per-group sub-panels, stitches, applies the
+overrides keyed by `scopeHash(legs, pairingKey)` and returns per-group orders; the adapter fires
+`edge_g = max(1, min(edge, ⌊n_g/3⌋))` a side per group, key `name|end|group`, label
+`#i of n_g in <group> (top/bottom e)`.
+
+**Verified** (editable client on the read-only prod proxy, in-memory prefs — FactSet data, 72 legs
+→ 71 in 14 Sub-Industry groups):
+
+| Check | Result |
+|---|---|
+| Group header buttons | 14 Weekly Ranks + 14 Wall buttons |
+| One group → Weekly Ranks | new list `Pair Rank · Ride relative strength · Apartment Equity REITs · 2026-10-29`, order = group rank order (6), 9 pins all intra-group, list active |
+| Global Send | reads "(14 lists)", creates 14 lists, each = its group's own order |
+| Group wall / global Wall | wall holds the group's order; global makes 14 walls |
+| Validate (2y) | header "within Subindustry · 14 groups · IC on pooled within-group ranks"; entry labelled with the group count; table populated; no error |
+| Alert dialog | summary "re-rank these 71 names within their 14 Subindustry groups …"; create never clicked |
+| Real alert worker | scratchpad `run-alert-local.mjs` spawns `server/alerts/workerDev.mjs` with a within spec against the proxy: 44 hits, every key `name|end|group`, every hit in its own group, per-group edges correct for all 14 groups (e.g. NNN n=14 edge=4, Data Center n=2 edge=1) |
+| P0/P1 probe regression | re-run after P2/P3 (Send assertion flipped to "enabled, (k lists)") |
+
+Probes: scratchpad `verify-pair-rank-p23.mjs` (refuses non-local bases — it writes lists and
+walls), `run-alert-local.mjs`. Gotchas: server prefs are data-mode scoped (`<key>@factset`); the
+workspace autosave restores the tab you left on, so a probe must click `prk-tab-rank` after
+navigating back. `npx tsc -p .` clean; `npx vite build` clean; golden tests all pass.
 
 ## 5. Risks / decisions already taken
 

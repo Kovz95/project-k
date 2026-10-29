@@ -909,6 +909,24 @@ export function scorePairsAtDates(
   return { endIdxs: payload.endIdxs, s, conf };
 }
 
+/** Within-group validation: per-group results (each scored on a sub-panel that
+ *  shares the FULL panel's date axis, so every part has the same endIdxs)
+ *  stitched into global canonical pair order per date; unscored pairs 0/0. */
+export function stitchValidateResults(n: number, parts: Array<{ idx: number[]; val: ValidateResult }>): ValidateResult {
+  const P = pairCount(n);
+  const endIdxs = parts[0]?.val.endIdxs ?? [];
+  const s: Float32Array[] = [], conf: Float32Array[] = [];
+  endIdxs.forEach((_, k) => {
+    const sk = new Float32Array(P), ck = new Float32Array(P);
+    for (const { idx, val } of parts) {
+      const ng = idx.length; let q = 0;
+      for (let a = 0; a < ng; a++) for (let b = a + 1; b < ng; b++, q++) { const p = pairIndexOf(n, idx[a], idx[b]); sk[p] = val.s[k][q]; ck[p] = val.conf[k][q]; }
+    }
+    s.push(sk); conf.push(ck);
+  });
+  return { endIdxs, s, conf };
+}
+
 /** Month-end bar indices of a date axis (last bar of each YYYY-MM). */
 export function monthEndIndices(dates: string[]): number[] {
   const out: number[] = [];
@@ -1001,30 +1019,50 @@ export function walkForwardEval(
    *  (correct for the price basis — on a multiple basis pass the price panel
    *  so forward returns are returns, not changes in the multiple). */
   returnSeries: Float64Array[] = panel.series,
+  /** Within-group run: scores come from each group's own tournament, and IC /
+   *  Q1−Q5 are measured on POOLED within-group percentile ranks (returns
+   *  demeaned by group for the spread) — a cross-group comparison would only
+   *  measure sector drift, which the pairing never judged. Groups with fewer
+   *  than two eligible names at a date are skipped for that date. */
+  groups?: PairGroup[],
 ): WalkForwardResult {
   const n = panel.legs.length;
   const T = panel.dates.length;
   const rows: WalkForwardRow[] = [];
+  const pct = (v: number[]) => { const r = rankArray(v); let lo = Infinity, hi = -Infinity; for (const x of r) { if (x < lo) lo = x; if (x > hi) hi = x; } return r.map((x) => (hi > lo ? (x - lo) / (hi - lo) : 0.5)); };
   val.endIdxs.forEach((endIdx, k) => {
     const t = endIdx - 1;
     const m = assembleMatrix(n, [{ start: 0, s: val.s[k], conf: val.conf[k], parts: new Float32Array(0), whys: [], bars: new Int32Array(0) }]);
-    const scores = aggregate(m, aggregation, tau, confMin);
+    const scores = groups ? aggregateGrouped(m, groups, panel.legs, aggregation, tau, confMin).scores : aggregate(m, aggregation, tau, confMin);
     const active = new Array<boolean>(n).fill(false);
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (i !== j && isDecided(m, i, j, tau, confMin)) { active[i] = true; break; }
     const row: WalkForwardRow = { date: panel.dates[t], endIdx, n: [], ic: [], spread: [], top: [], bottom: [] };
     for (const h of horizons) {
-      const sc: number[] = [], fw: number[] = [];
+      // sc = score (or pooled within-group score percentile), fwR = forward
+      // return (or its within-group percentile) for the IC, fwD = forward
+      // return (group-demeaned in within mode) for the quantile spread.
+      const sc: number[] = [], fwR: number[] = [], fwD: number[] = [];
       if (t + h < T) {
-        for (let i = 0; i < n; i++) {
-          if (!active[i]) continue;
+        const eligible = (i: number): number | null => {
+          if (!active[i]) return null;
           const a = returnSeries[i][t], b = returnSeries[i][t + h];
-          if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
-          sc.push(scores[i]); fw.push(b - a);
+          return Number.isFinite(a) && Number.isFinite(b) ? b - a : null;
+        };
+        if (groups) {
+          for (const g of groups) {
+            const gs: number[] = [], gf: number[] = [];
+            for (const i of g.idx) { const f = eligible(i); if (f === null) continue; gs.push(scores[i]); gf.push(f); }
+            if (gs.length < 2) continue;
+            const ps = pct(gs), pf = pct(gf), mf = mean(gf);
+            for (let q = 0; q < gs.length; q++) { sc.push(ps[q]); fwR.push(pf[q]); fwD.push(gf[q] - mf); }
+          }
+        } else {
+          for (let i = 0; i < n; i++) { const f = eligible(i); if (f === null) continue; sc.push(scores[i]); fwR.push(f); fwD.push(f); }
         }
       }
       row.n.push(sc.length);
-      row.ic.push(spearman(sc, fw));
-      const q = quantileSpread(sc, fw);
+      row.ic.push(spearman(sc, fwR));
+      const q = quantileSpread(sc, fwD);
       row.spread.push(q ? q.spread : null); row.top.push(q ? q.top : null); row.bottom.push(q ? q.bottom : null);
     }
     rows.push(row);

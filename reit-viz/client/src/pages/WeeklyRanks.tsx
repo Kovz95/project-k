@@ -164,7 +164,8 @@ export default function WeeklyRanks() {
     setView("rank");
   }, [loadListIntoWorking]);
   useEffect(() => {
-    const tryTake = () => { if (!hydratedRef.current) return; const imp = takeWeeklyRanksImport(); if (imp) importList(imp); };
+    // One import per list; the last one imported becomes the active list.
+    const tryTake = () => { if (!hydratedRef.current) return; const imps = takeWeeklyRanksImport(); if (imps) for (const imp of imps) importList(imp); };
     const onEvt = () => tryTake();
     window.addEventListener(WEEKLY_RANKS_IMPORT_EVENT, onEvt);
     // Poll briefly until hydration lands (server pref load is async).

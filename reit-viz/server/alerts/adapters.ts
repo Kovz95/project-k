@@ -693,23 +693,30 @@ const fibLevels: Adapter = async (spec) => {
 // ── Pair Rank (/pair-rank) — lib/pairRankAlert: the page's run (closes → panel
 // → pairwise verdicts → saved overrides → aggregate → order). A name fires
 // when it sits in the top / bottom `edge` of the ranking; key = name + end.
+// A within-classification spec (spec.pairing + spec.groups resolved at creation)
+// ranks each group on its own and fires per-group edges (edge_g = min(edge,
+// floor(n_g/3)), at least 1); key = name + end + group.
 const pairRank: Adapter = async (spec) => {
   const eng = await import("@/lib/pairRankAlert");
-  const { order, scores, lastDate } = await eng.runPairRankOrder(spec.legs, spec.cfg, spec.specs);
-  const n = order.length, edge = spec.edge as number;
+  const r = await eng.runPairRankOrder(spec.legs, spec.cfg, spec.specs, spec.pairing, spec.groups);
   const hits: AlertHit[] = [];
-  order.forEach((t, i) => {
-    const end = i < edge ? "top" : i >= n - edge ? "bottom" : null;
-    if (!end) return;
-    hits.push({
-      key: `${t}|${end}`,
-      subject: t,
-      label: `${arrow(end === "top" ? "up" : "down")} #${i + 1} of ${n} (${end} ${edge}) · ${spec.presetLabel}`,
-      direction: end === "top" ? 1 : -1,
-      date: lastDate || undefined,
-      detail: `score ${fmt(scores[i])}`,
+  const rankings = r.groups ?? [{ label: "", order: r.order, scores: r.scores }];
+  for (const g of rankings) {
+    const n = g.order.length;
+    const edge = g.label ? Math.max(1, Math.min(spec.edge as number, Math.floor(n / 3))) : (spec.edge as number);
+    g.order.forEach((t, i) => {
+      const end = i < edge ? "top" : i >= n - edge ? "bottom" : null;
+      if (!end) return;
+      hits.push({
+        key: g.label ? `${t}|${end}|${g.label}` : `${t}|${end}`,
+        subject: t,
+        label: `${arrow(end === "top" ? "up" : "down")} #${i + 1} of ${n}${g.label ? ` in ${g.label}` : ""} (${end} ${edge}) · ${spec.presetLabel}`,
+        direction: end === "top" ? 1 : -1,
+        date: r.lastDate || undefined,
+        detail: `score ${fmt(g.scores[i])}`,
+      });
     });
-  });
+  }
   return hits;
 };
 

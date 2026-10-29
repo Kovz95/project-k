@@ -30,7 +30,7 @@ import { navigateToPairs } from "@/lib/navigateToPairs";
 import { PairDetailCharts } from "@/pages/PairRatios";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { analyzeConviction, compareRankings } from "@/lib/convictionGraph";
-import { stashWeeklyRanksImport } from "@/lib/pairRankHandoff";
+import { stashWeeklyRanksImport, type WeeklyRanksImport } from "@/lib/pairRankHandoff";
 import { createWallFromTickers } from "@/lib/walls";
 import { LayoutGrid as WallIcon } from "lucide-react";
 import { catalogJudges, catalogJudgeCandidates, CATALOG_JUDGE_PREFIX } from "@/lib/pairRankCatalog";
@@ -38,7 +38,7 @@ import {
   JUDGES, JUDGE_PRESETS, getPreset, getJudge, buildPanel, pairCount, scorePairChunk, assembleMatrix, applyOverrides,
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
   monthEndIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval,
-  partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING,
+  partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING,
   type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
   type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult, type Pairing, type PairGroup,
 } from "@/lib/pairRank";
@@ -132,7 +132,7 @@ type Tab = "rank" | "matrix" | "logic" | "calls" | "validate";
 const VAL_HORIZONS = [21, 63];
 const VAL_TOP_KS = [10, 25];
 const VAL_NAME_CAP = 3;
-interface ValidationEntry { label: string; presetId: string; basis: string; aggregation: Aggregation; tau: number; confMin: number; wf: WalkForwardResult; pw: PairWFResult; n: number; ms: number; }
+interface ValidationEntry { label: string; presetId: string; basis: string; aggregation: Aggregation; tau: number; confMin: number; wf: WalkForwardResult; pw: PairWFResult; n: number; ms: number; /** Within-group validation: group count + level label. */ groups?: number; level?: string; }
 const pct1 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
 const num2 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : v.toFixed(2));
 
@@ -477,8 +477,21 @@ export default function PairRank() {
       setValProgress({ label: "loading legs", done: 0, total: useLegs.length });
       const closes = await loadCloses(useLegs, cfg.basis, (done) => setValProgress({ label: "loading legs", done, total: useLegs.length }));
       closesRef.current = closes; setClosesVersion((v) => v + 1);
-      const usable = useLegs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
-      if (usable.length < 5) throw new Error(`Only ${usable.length} leg(s) have ≥${cfg.minBars} bars of "${cfg.basis}".`);
+      const withHistory = useLegs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
+      // Same group discipline as the run: within mode re-partitions after the
+      // history filter and validates each group as its own tournament.
+      let usable: string[]; let valGroups: PairGroup[];
+      if (within) {
+        const minGroup = (pairing as { minGroup: number }).minGroup;
+        const pre = partitionLegs(withHistory, groupOf, minGroup);
+        usable = pre.groups.flatMap((g) => g.idx.map((i) => withHistory[i])).sort();
+        valGroups = partitionLegs(usable, groupOf, minGroup).groups;
+        if (!valGroups.length || usable.length < 5) throw new Error(`Only ${usable.length} name(s) in ${pairingLevelLabel} groups with ≥${cfg.minBars} bars of "${cfg.basis}".`);
+      } else {
+        usable = withHistory;
+        if (usable.length < 5) throw new Error(`Only ${usable.length} leg(s) have ≥${cfg.minBars} bars of "${cfg.basis}".`);
+        valGroups = [{ label: "", idx: usable.map((_, i) => i) }];
+      }
       const panel = buildPanel(usable, closes);
       // Forward returns are always PRICE returns: on a multiple basis load the
       // price series too and re-index them onto the multiple's date axis.
@@ -506,26 +519,42 @@ export default function PairRank() {
           if (valCancelRef.current) break;
           const t0 = performance.now();
           const extra = set.specs.some((sp) => sp.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
-          // Round-robin the rebalance dates over the pool so each worker gets the panel once.
-          const groups: number[][] = Array.from({ length: Math.min(pool.size, endIdxs.length) }, () => []);
-          endIdxs.forEach((e, k) => groups[k % groups.length].push(e));
-          const doneBy = new Array<number>(groups.length).fill(0);
-          const report = () => setValProgress({ label: set.label, done: doneBy.reduce((a, b) => a + b, 0), total: endIdxs.length });
+          // Jobs = group × round-robin slice of the rebalance dates, pulled by
+          // pool.size lanes. All-pairs mode is the single group over every leg
+          // (one panel copy per worker, as before). Within mode scores each
+          // group's sub-panel ON THE FULL DATE AXIS so the endIdxs line up, then
+          // stitches the per-date results back into global pair order.
+          const dateSlices: number[][] = Array.from({ length: Math.min(pool.size, endIdxs.length) }, () => []);
+          endIdxs.forEach((e, k) => dateSlices[k % dateSlices.length].push(e));
+          const jobs = valGroups.flatMap((g, gi) => dateSlices.map((slice) => ({ gi, g, slice })));
+          const doneBy = new Array<number>(jobs.length).fill(0);
+          const total = endIdxs.length * valGroups.length;
+          const report = () => setValProgress({ label: set.label, done: doneBy.reduce((a, b) => a + b, 0), total });
           report();
-          const parts = await Promise.all(groups.map(async (g, gi) => {
-            const payload: ValidatePayload = { dates: panel.dates, series: panel.series, specs: set.specs, n: usable.length, minBars: cfg.minBars, freq: cfg.freq, endIdxs: g };
-            const r = await pool.run<ValidateResult>({ type: "validate", payload }, async () => scorePairsAtDates(payload, extra, (d) => { doneBy[gi] = d; report(); }), (msg) => { if (typeof msg?.done === "number") { doneBy[gi] = msg.done; report(); } });
-            return r;
-          }));
+          const outs: Array<{ gi: number; r: ValidateResult | null }> = [];
+          let nextJob = 0;
+          const lane = async () => {
+            while (!valCancelRef.current) {
+              const k = nextJob++; const job = jobs[k];
+              if (!job) return;
+              const payload: ValidatePayload = { dates: panel.dates, series: job.g.idx.map((i) => panel.series[i]), specs: set.specs, n: job.g.idx.length, minBars: cfg.minBars, freq: cfg.freq, endIdxs: job.slice };
+              const r = await pool.run<ValidateResult>({ type: "validate", payload }, async () => scorePairsAtDates(payload, extra, (d) => { doneBy[k] = d; report(); }), (msg) => { if (typeof msg?.done === "number") { doneBy[k] = msg.done; report(); } });
+              outs.push({ gi: job.gi, r: r ?? null });
+            }
+          };
+          await Promise.all(Array.from({ length: pool.size }, lane));
           if (valCancelRef.current) break;
-          const merged: ValidateResult = { endIdxs: [], s: [], conf: [] };
-          const flat: Array<{ e: number; s: Float32Array; c: Float32Array }> = [];
-          parts.forEach((r) => { if (r) r.endIdxs.forEach((e, k) => flat.push({ e, s: r.s[k], c: r.conf[k] })); });
-          flat.sort((a, b) => a.e - b.e);
-          for (const f of flat) { merged.endIdxs.push(f.e); merged.s.push(f.s); merged.conf.push(f.c); }
-          const wf = walkForwardEval(panel, merged, VAL_HORIZONS, cfg.aggregation, set.tau, set.confMin, returnSeries);
+          const mergeDates = (rs: Array<ValidateResult | null>): ValidateResult => {
+            const flat: Array<{ e: number; s: Float32Array; c: Float32Array }> = [];
+            rs.forEach((r) => { if (r) r.endIdxs.forEach((e, k) => flat.push({ e, s: r.s[k], c: r.conf[k] })); });
+            flat.sort((a, b) => a.e - b.e);
+            return { endIdxs: flat.map((f) => f.e), s: flat.map((f) => f.s), conf: flat.map((f) => f.c) };
+          };
+          const perGroup = valGroups.map((g, gi) => ({ idx: g.idx, val: mergeDates(outs.filter((x) => x.gi === gi).map((x) => x.r)) }));
+          const merged = within ? stitchValidateResults(usable.length, perGroup) : perGroup[0].val;
+          const wf = walkForwardEval(panel, merged, VAL_HORIZONS, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined);
           const pw = pairWalkForwardEval(panel, merged, VAL_HORIZONS, set.tau, set.confMin, returnSeries, VAL_TOP_KS, VAL_NAME_CAP);
-          entries.push({ label: set.label, presetId: set.presetId, basis: cfg.basis, aggregation: cfg.aggregation, tau: set.tau, confMin: set.confMin, wf, pw, n: usable.length, ms: Math.round(performance.now() - t0) });
+          entries.push({ label: set.label, presetId: set.presetId, basis: cfg.basis, aggregation: cfg.aggregation, tau: set.tau, confMin: set.confMin, wf, pw, n: usable.length, ms: Math.round(performance.now() - t0), groups: within ? valGroups.length : undefined, level: within ? pairingLevelLabel : undefined });
           setValEntries(entries.slice());
         }
       } finally { pool.terminate(); }
@@ -537,7 +566,7 @@ export default function PairRank() {
     } catch (e: any) {
       setValNote(e?.message ?? String(e));
     } finally { setValBusy(false); setValProgress(null); }
-  }, [result?.legs, legs, cfg, valYears, valAll, presetLabel, activeSpecs, loadCloses, within, effConfMin]);
+  }, [result?.legs, legs, cfg, valYears, valAll, presetLabel, activeSpecs, loadCloses, within, effConfMin, pairing, groupOf, pairingLevelLabel]);
 
   // ── Pair detail overlay ──────────────────────────────────────────────────
   const [detail, setDetail] = useState<{ a: string; b: string } | null>(null);
@@ -642,11 +671,27 @@ export default function PairRank() {
   const [callMin, setCallMin] = useState(0.3);
   const [callMax, setCallMax] = useState(60);
   const callRows = useMemo(() => (derived ? derived.calls.filter((c) => c.s >= callMin).slice(0, callMax) : []), [derived, callMin, callMax]);
+  /** Ranked members of one group of a within-group result (display order). */
+  const groupOrder = (label: string): string[] => (result && derived ? derived.order.filter((i) => derived.groupOfIdx[i] === label).map((i) => result.legs[i]) : []);
+  /** One Weekly Ranks list for one group: its order + its contradiction-free strongest calls as pins. */
+  const groupImport = (label: string): WeeklyRanksImport | null => {
+    if (!result || !derived) return null;
+    const order = groupOrder(label);
+    if (order.length < 2) return null;
+    const pins: Array<[string, string]> = [];
+    for (const c of derived.calls.filter((x) => x.s >= callMin && derived.groupOfIdx[x.i] === label).slice(0, callMax)) {
+      const cand: Array<[string, string]> = [...pins, [result.legs[c.i], result.legs[c.j]]];
+      if (analyzeConviction({ order, pins: cand }).hasContradiction) continue;
+      pins.push([result.legs[c.i], result.legs[c.j]]);
+    }
+    return { name: `Pair Rank · ${result.presetLabel} · ${label} · ${todayStr()}`, legs: order, order, pins };
+  };
+  const sendGroupToWeeklyRanks = (label: string) => { const imp = groupImport(label); if (imp) stashWeeklyRanksImport(imp); };
   const sendToWeeklyRanks = () => {
     if (!result || !derived) return;
     // The concatenated display order of a within-group run is NOT a cross-group
-    // preference; per-group lists are plan phase P2.
-    if (result.groups) { setNote("Within-group runs hand off per group — not built yet (plan P2)."); return; }
+    // preference: one list per group, never one list over all groups.
+    if (result.groups) { stashWeeklyRanksImport(result.groups.map((g) => groupImport(g.label)).filter((x): x is WeeklyRanksImport => !!x)); return; }
     const order = derived.order.map((i) => result.legs[i]);
     const pins: Array<[string, string]> = []; let skipped = 0;
     for (const c of callRows) {
@@ -834,14 +879,20 @@ export default function PairRank() {
             presetKey="reit-viz:pair-rank:presets"
             defaultName={`Pair Rank · ${presetLabel} · ${legs.length} names`}
             getSpec={() => {
-              if (within) return { error: "Nightly alerts for within-group pairing are not built yet (plan P3) — switch pairs to \"All pairs in scope\"." };
-              if (legs.length < 3) return { error: "Need at least 3 legs in scope." };
+              if (!canRun) return { error: within ? `No ${pairingLevelLabel} group has enough names.` : "Need at least 3 legs in scope." };
+              const runCfg = { aggregation: cfg.aggregation, tau: cfg.tau, confMin: effConfMin, freq: cfg.freq, basis: cfg.basis, minBars: cfg.minBars };
+              if (within && scope.partition) {
+                // Groups resolved now (like legs), so the nightly run never depends on live classification data.
+                const groups = scope.partition.groups.map((g) => ({ label: g.label, legs: g.idx.map((i) => legs[i]) }));
+                const edge = 5;
+                return {
+                  spec: { legs, specs: activeSpecs, presetLabel, edge, cfg: runCfg, pairing, groups },
+                  summary: `Every night: re-rank these ${legs.length} names within their ${groupCount} ${pairingLevelLabel} ${groupCount === 1 ? "group" : "groups"} with ${presetLabel} and report names that enter the top or bottom of their group (up to ${edge} a side, ⌊n/3⌋ for small groups).`,
+                };
+              }
               const edge = Math.min(5, Math.floor(legs.length / 3));
               return {
-                spec: {
-                  legs, specs: activeSpecs, presetLabel, edge,
-                  cfg: { aggregation: cfg.aggregation, tau: cfg.tau, confMin: cfg.confMin, freq: cfg.freq, basis: cfg.basis, minBars: cfg.minBars },
-                },
+                spec: { legs, specs: activeSpecs, presetLabel, edge, cfg: runCfg },
                 summary: `Every night: re-rank these ${legs.length} names with ${presetLabel} and report names that enter the top ${edge} or bottom ${edge}.`,
               };
             }}
@@ -1010,7 +1061,7 @@ export default function PairRank() {
               </tr>
             </thead>
             <tbody>
-              {(groups ?? [{ label: "", members: sortedRows, best: 0, avg: 0, info: null }]).map((grp) => (
+              {(groups ?? [{ label: "", members: sortedRows, best: 0, avg: 0, info: null }]).map((grp, gi) => (
                 <Fragment key={grp.label}>
                   {groups && (
                     <tr className="bg-card/70 border-y border-border cursor-pointer select-none hover:bg-card" onClick={() => grpCollapse.toggle(grp.label)} data-testid="prk-group-header">
@@ -1023,6 +1074,10 @@ export default function PairRank() {
                             <b className={grp.info.consistency >= 0.9 ? "text-emerald-400" : grp.info.consistency >= 0.75 ? "text-amber-400" : "text-rose-400"}>{(grp.info.consistency * 100).toFixed(1)}%</b>
                             {" "}({grp.info.cyclic} cyclic / {grp.info.decided} decided)
                             {grp.members.length < grp.info.size && <> · {grp.members.length} shown</>}
+                            <span className="ml-3 inline-flex items-center gap-1 align-middle" onClick={(e) => e.stopPropagation()}>
+                              <button className="h-5 px-1.5 rounded border border-border text-[10px] text-muted-foreground hover:text-foreground hover:bg-muted inline-flex items-center gap-1" title="New Weekly Ranks list for this group (its order + contradiction-free calls as pins)" onClick={() => sendGroupToWeeklyRanks(grp.label)} data-testid={`prk-send-wr-group-${gi}`}><Trophy className="w-2.5 h-2.5" /> Weekly Ranks</button>
+                              <button className="h-5 px-1.5 rounded border border-border text-[10px] text-muted-foreground hover:text-foreground hover:bg-muted inline-flex items-center gap-1" title="Chart Wall of this group in rank order" onClick={() => { if (!result) return; createWallFromTickers(`Pair Rank · ${result.presetLabel} · ${grp.label}`, groupOrder(grp.label)); window.location.hash = "#/walls"; }} data-testid={`prk-wall-group-${gi}`}><WallIcon className="w-2.5 h-2.5" /> Wall</button>
+                            </span>
                           </span>
                         ) : (
                           <span className="ml-2 text-muted-foreground">{grp.members.length} name{grp.members.length > 1 ? "s" : ""} · best #{grp.best} · avg #{grp.avg.toFixed(1)}</span>
@@ -1182,7 +1237,7 @@ export default function PairRank() {
                 <Button size="sm" className="h-7 px-3 text-xs gap-1" onClick={() => void runValidation()} disabled={(result?.legs ?? legs).length < 5} data-testid="prk-val-run"><Play className="w-3 h-3" /> Run validation</Button>
               )}
               <span className="text-muted-foreground">judge: <b className="text-foreground">{valAll ? "all presets" : presetLabel}</b> · {cfg.freq === "daily" ? "D" : "W"} · {cfg.basis === "close" ? "price" : cfg.basis} · {cfg.aggregation === "mean" ? "mean margin" : cfg.aggregation === "copeland" ? "Copeland" : "Bradley–Terry"} · {(result?.legs ?? legs).length} legs</span>
-              {within && <span className="text-amber-300" data-testid="prk-val-within-note" title="Pair-level stats only trade intra-group pairs; the name-level IC still pools every name — ranking within groups is plan phase P3">within {pairingLevelLabel}: name-level IC pools across groups</span>}
+              {within && <span className="text-muted-foreground" data-testid="prk-val-within-note" title="Each group is validated as its own tournament; IC and Q1−Q5 are measured on pooled within-group percentile ranks (returns demeaned by group), so sector drift cannot masquerade as pair skill">· within <b className="text-foreground">{pairingLevelLabel}</b> · {groupCount} {groupCount === 1 ? "group" : "groups"} · IC on pooled within-group ranks</span>}
               {valNote && <span className="text-amber-300" data-testid="prk-val-note">{valNote}</span>}
             </div>
             {valEntries.length > 1 && (
@@ -1236,7 +1291,7 @@ export default function PairRank() {
                 <div className="border border-border rounded" data-testid="prk-val-result">
                   <div className="px-2 py-1.5 border-b border-border text-[11px] flex items-center gap-3 flex-wrap">
                     <b>{en.label}</b>
-                    <span className="text-muted-foreground">{en.n} legs · {wf.rows.length} month-ends ({wf.rows[0]?.date} → {wf.rows[wf.rows.length - 1]?.date}) · {en.basis === "close" ? "price" : en.basis} · τ {en.tau} · conf≥{en.confMin} · {(en.ms / 1000).toFixed(1)}s</span>
+                    <span className="text-muted-foreground">{en.n} legs{en.groups ? <> in {en.groups} {en.level} groups (IC on pooled within-group ranks)</> : null} · {wf.rows.length} month-ends ({wf.rows[0]?.date} → {wf.rows[wf.rows.length - 1]?.date}) · {en.basis === "close" ? "price" : en.basis} · τ {en.tau} · conf≥{en.confMin} · {(en.ms / 1000).toFixed(1)}s</span>
                   </div>
                   <div className="grid grid-cols-2 gap-3 p-3">
                     {wf.summaries.map((sm) => (
@@ -1302,15 +1357,20 @@ export default function PairRank() {
                 <label className="flex items-center gap-1 text-muted-foreground">min |s| <Input type="number" step="0.05" min={0} max={1} value={callMin} onChange={(e) => setCallMin(+e.target.value || 0)} className="h-6 w-16 text-[11px]" data-testid="prk-call-min" /></label>
                 <label className="flex items-center gap-1 text-muted-foreground">top <Input type="number" step="10" min={1} value={callMax} onChange={(e) => setCallMax(Math.max(1, +e.target.value || 1))} className="h-6 w-16 text-[11px]" data-testid="prk-call-max" /></label>
                 <span className="text-muted-foreground">{callRows.length} calls</span>
-                <Button size="sm" className="h-6 px-2 text-[11px] gap-1 ml-auto" onClick={sendToWeeklyRanks} disabled={!callRows.length || !!result.groups} data-testid="prk-send-wr"
-                  title={result.groups ? "Within-group runs hand off one list per group — not built yet (plan P2)" : "Create a new Weekly Ranks list seeded with this order and these calls as pins"}>
-                  <Trophy className="w-3 h-3" /> Send to Weekly Ranks
+                <Button size="sm" className="h-6 px-2 text-[11px] gap-1 ml-auto" onClick={sendToWeeklyRanks} disabled={!callRows.length} data-testid="prk-send-wr"
+                  title={result.groups ? `Create one new Weekly Ranks list per ${tax.label((result.pairing as { level: string }).level)} group (its order + contradiction-free calls as pins)` : "Create a new Weekly Ranks list seeded with this order and these calls as pins"}>
+                  <Trophy className="w-3 h-3" /> Send to Weekly Ranks{result.groups ? ` (${result.groups.length} lists)` : ""}
                 </Button>
                 <Button
                   size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1"
                   disabled={!result || !derived}
-                  title="Create a Chart Wall in this ranked order"
-                  onClick={() => { if (!result || !derived) return; createWallFromTickers(`Pair Rank · ${result.presetLabel}`, derived.order.map((i) => result.legs[i])); window.location.hash = "#/walls"; }}
+                  title={result.groups ? "Create one Chart Wall per group, each in its ranked order" : "Create a Chart Wall in this ranked order"}
+                  onClick={() => {
+                    if (!result || !derived) return;
+                    if (result.groups) { for (const g of result.groups) createWallFromTickers(`Pair Rank · ${result.presetLabel} · ${g.label}`, groupOrder(g.label)); }
+                    else createWallFromTickers(`Pair Rank · ${result.presetLabel}`, derived.order.map((i) => result.legs[i]));
+                    window.location.hash = "#/walls";
+                  }}
                   data-testid="prk-open-wall"
                 >
                   <WallIcon className="w-3 h-3" /> Wall

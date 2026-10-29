@@ -7,8 +7,9 @@ import { getMetricSeries, type TimeValue } from "@/lib/dataService";
 import { loadServerPref } from "@/lib/serverPrefs";
 import { catalogJudges, CATALOG_JUDGE_PREFIX } from "@/lib/pairRankCatalog";
 import {
-  buildPanel, pairCount, scorePairChunk, assembleMatrix, applyOverrides, aggregate, orderByScore, judgeHash, scopeHash,
-  type JudgeSpec, type Frequency, type Aggregation, type Override,
+  buildPanel, pairCount, scorePairChunk, applyOverrides, aggregate, aggregateGrouped, orderByScore, judgeHash, scopeHash,
+  partitionLegs, stitchGroupChunks, pairingKey, WITHIN_CONF_MIN,
+  type JudgeSpec, type Frequency, type Aggregation, type Override, type Pairing, type PairGroup,
 } from "@/lib/pairRank";
 
 /** Same key the page syncs overrides under (scope hash : judge hash → overrides). */
@@ -18,24 +19,59 @@ export interface PairRankRunCfg {
   aggregation: Aggregation; tau: number; confMin: number; freq: Frequency; basis: string; minBars: number;
 }
 
-export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, specs: JudgeSpec[]): Promise<{ order: string[]; scores: number[]; dropped: string[]; lastDate: string }> {
+/** A within-group alert stores its groups resolved at creation time (like `legs`). */
+export interface PairRankAlertGroup { label: string; legs: string[] }
+
+export interface PairRankOrderResult {
+  order: string[]; scores: number[]; dropped: string[]; lastDate: string;
+  /** Within-group run: one ranking per group (label order). */
+  groups?: Array<{ label: string; order: string[]; scores: number[] }>;
+}
+
+export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, specs: JudgeSpec[], pairing?: Pairing, alertGroups?: PairRankAlertGroup[]): Promise<PairRankOrderResult> {
   const closes = new Map<string, TimeValue[]>();
   for (const leg of legs) {
     try { closes.set(leg, (await getMetricSeries(leg, cfg.basis)).filter((p) => Number.isFinite(p.value) && p.value > 0)); } catch { /* skip leg */ }
   }
-  const usable = legs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
-  const dropped = legs.filter((l) => !usable.includes(l));
-  if (usable.length < 3) throw new Error(`Only ${usable.length} leg(s) have ≥${cfg.minBars} bars of "${cfg.basis}". Pick another basis or lower Min bars.`);
-  const panel = buildPanel(usable, closes);
+  const withHistory = legs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
+  const dropped = legs.filter((l) => !withHistory.includes(l));
+  // Same group discipline as the page's run: one tournament per group
+  // (all-pairs = one group over every leg), re-partitioned after the history
+  // filter so a dropped name cannot keep its group alive.
+  const within = pairing?.mode === "within" && !!alertGroups?.length;
+  let usable: string[]; let groups: PairGroup[];
+  if (within) {
+    const labelOf = new Map<string, string>(); for (const g of alertGroups!) for (const t of g.legs) labelOf.set(t, g.label);
+    const minGroup = (pairing as { minGroup: number }).minGroup;
+    const pre = partitionLegs(withHistory, (t) => labelOf.get(t) ?? "", minGroup);
+    usable = pre.groups.flatMap((g) => g.idx.map((i) => withHistory[i])).sort();
+    groups = partitionLegs(usable, (t) => labelOf.get(t) ?? "", minGroup).groups;
+    if (!groups.length) throw new Error(`No group has ≥${minGroup} names with ≥${cfg.minBars} bars of "${cfg.basis}".`);
+  } else {
+    usable = withHistory;
+    if (usable.length < 3) throw new Error(`Only ${usable.length} leg(s) have ≥${cfg.minBars} bars of "${cfg.basis}". Pick another basis or lower Min bars.`);
+    groups = [{ label: "", idx: usable.map((_, i) => i) }];
+  }
   const n = usable.length;
-  const P = pairCount(n);
   const extra = specs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX)) ? catalogJudges() : undefined;
-  const chunk = scorePairChunk({ dates: panel.dates, series: panel.series, specs, start: 0, end: P, n, minBars: cfg.minBars, freq: cfg.freq }, extra);
-  const m = assembleMatrix(n, [chunk]);
+  const panels = groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closes));
+  const parts = groups.map((g, gi) => {
+    const panel = panels[gi]; const ng = g.idx.length;
+    return { idx: g.idx, chunks: [scorePairChunk({ dates: panel.dates, series: panel.series, specs, start: 0, end: pairCount(ng), n: ng, minBars: cfg.minBars, freq: cfg.freq }, extra)] };
+  });
+  const m = stitchGroupChunks(n, specs.length, parts).m;
   const all = (await loadServerPref<Record<string, Override[]>>(PAIR_RANK_OVERRIDES_KEY)) ?? {};
-  const overrides = all[`${scopeHash(legs)}:${judgeHash(specs, cfg.freq, cfg.basis, cfg.minBars)}`] ?? [];
+  const overrides = all[`${scopeHash(legs, pairingKey(within ? pairing : undefined))}:${judgeHash(specs, cfg.freq, cfg.basis, cfg.minBars)}`] ?? [];
   const matrix = applyOverrides(m, usable, overrides);
+  const lastDate = panels.reduce((d, p) => { const x = p.dates[p.dates.length - 1] ?? ""; return x > d ? x : d; }, "");
+  if (within) {
+    const ga = aggregateGrouped(matrix, groups, usable, cfg.aggregation, cfg.tau, Math.max(cfg.confMin, WITHIN_CONF_MIN));
+    return {
+      order: ga.order.map((i) => usable[i]), scores: ga.order.map((i) => ga.scores[i]), dropped, lastDate,
+      groups: groups.map((g, gi) => ({ label: g.label, order: ga.groupOrders[gi].map((i) => usable[i]), scores: ga.groupOrders[gi].map((i) => ga.scores[i]) })),
+    };
+  }
   const scores = aggregate(matrix, cfg.aggregation, cfg.tau, cfg.confMin);
   const orderIdx = orderByScore(scores, usable);
-  return { order: orderIdx.map((i) => usable[i]), scores: orderIdx.map((i) => scores[i]), dropped, lastDate: panel.dates[panel.dates.length - 1] ?? "" };
+  return { order: orderIdx.map((i) => usable[i]), scores: orderIdx.map((i) => scores[i]), dropped, lastDate };
 }

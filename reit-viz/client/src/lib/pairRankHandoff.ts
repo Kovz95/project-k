@@ -19,18 +19,22 @@ export interface WeeklyRanksImport {
 
 export const WEEKLY_RANKS_IMPORT_EVENT = "reit-viz:weekly-ranks-import";
 
-let pending: WeeklyRanksImport | null = null;
+let pending: WeeklyRanksImport[] | null = null;
 
-export function stashWeeklyRanksImport(imp: WeeklyRanksImport): void {
-  pending = imp;
+/** One list, or one list per classification group (a within-group Pair Rank
+ *  run) — each becomes its own NEW Weekly Ranks list. */
+export function stashWeeklyRanksImport(imp: WeeklyRanksImport | WeeklyRanksImport[]): void {
+  const list = Array.isArray(imp) ? imp : [imp];
+  if (!list.length) return;
+  pending = list;
   if (typeof window !== "undefined") {
     window.location.hash = "#/weekly-ranks";
-    window.dispatchEvent(new CustomEvent(WEEKLY_RANKS_IMPORT_EVENT, { detail: imp }));
+    window.dispatchEvent(new CustomEvent(WEEKLY_RANKS_IMPORT_EVENT, { detail: list }));
   }
 }
 
-/** Returns the pending import once. */
-export function takeWeeklyRanksImport(): WeeklyRanksImport | null {
+/** Returns the pending import(s) once. */
+export function takeWeeklyRanksImport(): WeeklyRanksImport[] | null {
   const p = pending;
   pending = null;
   return p;

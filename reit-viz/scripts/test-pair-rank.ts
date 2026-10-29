@@ -5,7 +5,7 @@ import {
   type VerdictMatrix, type ChunkResult,
   monthEndIndices, scorePairsAtDates, walkForwardEval, spearman, quantileSpread, alignPanelTo,
   decomposeVerdicts, neweyWestT, pairWalkForwardEval, pickTopPairs,
-  partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, aggregateGrouped, pairIndexOf, scopeHash, pairingKey, WITHIN_CONF_MIN, isDecided,
+  partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, aggregateGrouped, pairIndexOf, scopeHash, pairingKey, WITHIN_CONF_MIN, isDecided, stitchValidateResults,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -361,6 +361,41 @@ console.log("10. within-group tournament: partition, stitch, per-group aggregati
   // Hash isolation.
   check(scopeHash(keptLegs) === scopeHash(keptLegs, pairingKey({ mode: "all" })), "all-pairs scope hash unchanged by pairingKey");
   check(scopeHash(keptLegs) !== scopeHash(keptLegs, pairingKey({ mode: "within", level: "subindustry", minGroup: 2 })), "within-mode scope hash differs");
+}
+
+console.log("11. within-group walk-forward: stitched per-group validation + pooled within-group IC");
+{
+  // Two groups with opposite sector drift; inside each group names differ by a persistent drift.
+  const T = 700; const r = rng(99);
+  const legs = Array.from({ length: 12 }, (_, i) => `V${String(i).padStart(2, "0")}`);
+  const groupOf = (leg: string) => (+leg.slice(1) < 6 ? "A" : "B");
+  const sectorDrift = (i: number) => (i < 6 ? 0.004 : -0.004);
+  const own = legs.map(() => gauss(r) * 0.0015);
+  const dates = Array.from({ length: T }, (_, t) => { const d = new Date(Date.UTC(2023, 0, 2)); d.setUTCDate(d.getUTCDate() + Math.floor(t * 7 / 5)); return d.toISOString().slice(0, 10); });
+  const closes = new Map<string, { time: string; value: number }[]>();
+  legs.forEach((leg, i) => { const w = randomWalk(T, 500 + i, own[i] + sectorDrift(i), 0.012); closes.set(leg, dates.map((d, t) => ({ time: d, value: 100 * Math.exp(w[t]) }))); });
+  const panel = buildPanel(legs, closes);
+  const groups = partitionLegs(legs, groupOf, 2).groups;
+  const preset = JUDGE_PRESETS.find((p) => p.id === "trend")!;
+  const endIdxs = monthEndIndices(panel.dates).filter((i) => i + 1 >= 200 && i + 21 < T).map((i) => i + 1);
+  // Per-group validation on the FULL date axis, stitched; vs the all-pairs validation.
+  const parts = groups.map((g) => ({ idx: g.idx, val: scorePairsAtDates({ dates: panel.dates, series: g.idx.map((i) => panel.series[i]), specs: preset.specs, n: g.idx.length, minBars: 126, freq: "daily", endIdxs }) }));
+  const stitched = stitchValidateResults(legs.length, parts);
+  const full = scorePairsAtDates({ dates: panel.dates, series: panel.series, specs: preset.specs, n: legs.length, minBars: 126, freq: "daily", endIdxs });
+  let same = true, crossZero = true;
+  stitched.endIdxs.forEach((_, k) => { let p = 0; for (let i = 0; i < legs.length; i++) for (let j = i + 1; j < legs.length; j++, p++) {
+    if (groupOf(legs[i]) === groupOf(legs[j])) { if (Math.abs(stitched.s[k][p] - full.s[k][p]) > 1e-6) same = false; }
+    else if (stitched.s[k][p] !== 0 || stitched.conf[k][p] !== 0) crossZero = false;
+  } });
+  check(stitched.endIdxs.length === endIdxs.length && same, "stitched per-group validation equals the all-pairs verdicts on intra-group pairs");
+  check(crossZero, "stitched validation leaves cross-group pairs at 0/0");
+  const wfG = walkForwardEval(panel, stitched, [21], "mean", preset.tau, Math.max(preset.confMin, WITHIN_CONF_MIN), panel.series, groups);
+  const wfA = walkForwardEval(panel, full, [21], "mean", preset.tau, preset.confMin);
+  check(wfG.rows.every((row) => row.n[0] === 12), `grouped rows pool every eligible name (n = ${wfG.rows[0]?.n[0]})`);
+  check((wfG.summaries[0].meanIc ?? 0) > 0.1 && (wfG.summaries[0].icT ?? 0) > 2, `within-group IC on persistent own-drift = ${(wfG.summaries[0].meanIc ?? 0).toFixed(3)} (t ${(wfG.summaries[0].icT ?? 0).toFixed(1)}) — significant`);
+  check((wfA.summaries[0].meanIc ?? 0) > (wfG.summaries[0].meanIc ?? 0) - 0.5, `all-pairs IC ${(wfA.summaries[0].meanIc ?? 0).toFixed(3)} is sector-drift-inflated vs within ${(wfG.summaries[0].meanIc ?? 0).toFixed(3)} (informational)`);
+  // Pooled ranks are in [0,1] and the spread uses group-demeaned returns: the mean of top+bottom is ≈ 0 only if balanced; just check spread finite.
+  check(wfG.rows.every((row) => row.spread[0] === null || Number.isFinite(row.spread[0])), "grouped Q1−Q5 spread finite");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");
