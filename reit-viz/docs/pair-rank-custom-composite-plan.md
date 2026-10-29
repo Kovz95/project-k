@@ -1,6 +1,7 @@
 # Pair Rank — fleshing out the Custom composite — plan
 
-_Drafted 2026-10-29. Status: **C0 SHIPPED cb6811b, prod-verified 2026-10-29** (per-judge series — see §6); C1–C6 pending.
+_Drafted 2026-10-29. Status: **C0 SHIPPED cb6811b, prod-verified 2026-10-29** (per-judge series — §6);
+**C1 BUILT 2026-10-29** (value + estimates judges — §7); C2–C6 pending.
 Companion to `docs/pair-rank-plan.md` §4 and `docs/pair-rank-by-classification-plan.md`._
 
 ## 0. Ask (user's words)
@@ -179,6 +180,38 @@ tsc / vite build / golden tests clean.
 `https://45.63.20.126` (prefs / alerts / workspaces blocked; Validate step skipped on prod) —
 11/11 with identical numbers, incl. the pair-for-pair member equality on 2,415 pairs; the
 within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
+
+## 7. Build notes + verification — C1 value + estimates judges (2026-10-29)
+
+**What changed from the §2.2 table.** With C0 in place every "per-leg" judge in the table turns
+out to be a function of the right pair series, so no second judge shape was needed:
+estimate-revision momentum A − B is the 1/3/6M momentum of ln(est_A/est_B); a growth / yield /
+margin difference is the level of the spread x = A − B. All four stay odd functions of x and
+pass the §1 antisymmetry sweep untouched.
+
+| Judge | Family | Score | Default series (attached on add, editable) |
+|---|---|---|---|
+| `relZ` Relative value z (fade) | value | `zRev` with no DF gate: −tanh(mean z(6M, 12M, expanding)/k) | `P/FFO (FY1)` ratio |
+| `relPct` Relative value percentile (fade) | value | `pctRev` with no gate: −(2·pct − 1) over `win` | `P/FFO (FY1)` ratio |
+| `revDiff` Estimate revisions A − B | estimates | `mom` with l = 21/63/126: tanh of the σ-scaled change of ln(est_A/est_B) | `FFO FY1` ratio |
+| `levelDiff` Spread level (A − B) | estimates | tanh((x_last / scale)/k), scale = σ of x over `win` (or `scale` param); conf = min(1, n/win) | `FY1 FFO Growth` spread |
+
+Kernel: `JudgeFamily` + `JUDGE_FAMILY_LABELS`, `JudgeDef.defaultSeries`, the four judges in
+`JUDGES`. Page: the add menu is grouped by family (Trend / Reversion / Breakout / Oscillator /
+Relative value / Estimates / Screener catalog) and names each judge's default series;
+`addSpec` attaches `defaultSeries`, after which the row's series picker / mode / clear work as
+in C0. Golden test §14: delegation equalities (relZ ≡ zRev gate 0, relPct ≡ pctRev gate 0,
+revDiff ≡ mom 1/3/6M), levelDiff sign / oddness / explicit scale, family membership and modes.
+
+**Verified** (read-only proxy, prod FactSet data), 10/10: add menu shows Relative value (2) and
+Estimates (2) with "(on …)" series names; adding relZ / levelDiff / revDiff appends rows whose
+series modes read ratio / spread / ratio and whose pickers show the default series; readout
+"+3 judge series (288 fetches)"; the 7-member composite over 72 names is antisymmetric and
+finite and each added member scores on most pairs (2,556 / 2,415 / 2,556 of 2,556 — the growth
+spread abstains where a leg lacks the series); the detail breakdown lists all three with their
+series; **the relZ member equals a relZ-only run with P/FFO (FY1) as the run basis on all 2,556
+pairs (max |Δ| 0)**. Probe: scratchpad `verify-pair-rank-c1.mjs` (`PROD=1` read-only). tsc / vite
+build / golden tests clean.
 
 ## 5. Risks / decisions
 

@@ -18,7 +18,10 @@
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-export type JudgeFamily = "trend" | "reversion" | "breakout" | "oscillator" | "catalog";
+export type JudgeFamily = "trend" | "reversion" | "breakout" | "oscillator" | "value" | "estimates" | "catalog";
+export const JUDGE_FAMILY_LABELS: Record<JudgeFamily, string> = {
+  trend: "Trend", reversion: "Reversion", breakout: "Breakout", oscillator: "Oscillator", value: "Relative value", estimates: "Estimates", catalog: "Screener catalog",
+};
 
 export interface JudgeResult {
   /** Signed verdict, + = prefer the numerator leg (A over B). */
@@ -36,6 +39,8 @@ export interface JudgeDef {
   /** One-line description shown in the judge picker. */
   describe: string;
   defaults: Record<string, number>;
+  /** Series the judge is designed for (attached when it is added to a composite; the user can change or clear it). */
+  defaultSeries?: JudgeSeries;
   /** Which sign the judge's natural reading implies (+1 = prefers numerator when s>0). */
   score: (x: Float64Array, p: Record<string, number>) => JudgeResult;
 }
@@ -401,7 +406,50 @@ const macdJudge: JudgeDef = {
   },
 };
 
-export const JUDGES: JudgeDef[] = [momJudge, maTrendJudge, hhJudge, donchJudge, zRevJudge, pctRevJudge, rsiJudge, macdJudge];
+// ── Value + estimates judges (composite plan C1). They score the pair series
+// of a VALUATION / ESTIMATE / GROWTH metric (per-judge `series`, plan C0), so
+// a composite can mix them with price judges. Each is a function of x alone
+// (odd), hence exactly antisymmetric like every other judge.
+const relZJudge: JudgeDef = {
+  id: "relZ", label: "Relative value z (fade)", family: "value",
+  describe: "z of A's multiple ÷ B's multiple vs its own history (rolling 6M/12M + expanding), no stationarity gate — prefers the cheap leg. Default series P/FFO FY1 ratio.",
+  defaults: { l1: 126, l2: 252, k: 2 },
+  defaultSeries: { metric: "P/FFO (FY1)", mode: "ratio" },
+  score(x, p) { return zRevJudge.score(x, { ...p, gate: 0 }); },
+};
+const relPctJudge: JudgeDef = {
+  id: "relPct", label: "Relative value percentile (fade)", family: "value",
+  describe: "Where A's multiple ÷ B's multiple sits in its trailing range — prefers the cheap leg. Default series P/FFO FY1 ratio.",
+  defaults: { win: 252 },
+  defaultSeries: { metric: "P/FFO (FY1)", mode: "ratio" },
+  score(x, p) { return pctRevJudge.score(x, { ...p, gate: 0 }); },
+};
+const revDiffJudge: JudgeDef = {
+  id: "revDiff", label: "Estimate revisions A − B", family: "estimates",
+  describe: "Change of ln(est_A / est_B) over 1/3/6M in σ units — prefers the leg whose estimates are being revised up relative to the other's. Default series FFO FY1 ratio.",
+  defaults: { l1: 21, l2: 63, l3: 126, k: 1.5 },
+  defaultSeries: { metric: "FFO FY1", mode: "ratio" },
+  score(x, p) { return momJudge.score(x, p); },
+};
+const levelDiffJudge: JudgeDef = {
+  id: "levelDiff", label: "Spread level (A − B)", family: "estimates",
+  describe: "Today's level of the spread x = A − B (e.g. forward growth, yield, margin) in units of its own σ over `win` bars (or `scale` if set) — prefers the higher leg; flip to prefer the lower. Default series FY1 FFO Growth spread.",
+  defaults: { win: 504, scale: 0, k: 1.5 },
+  defaultSeries: { metric: "FY1 FFO Growth", mode: "spread" },
+  score(x, p) {
+    const n = x.length;
+    if (n < 30) return { s: 0, conf: 0, why: "short history" };
+    const last = x[n - 1];
+    if (!Number.isFinite(last)) return { s: 0, conf: 0, why: "no value" };
+    const win = Math.max(30, p.win | 0);
+    const scale = p.scale > 0 ? p.scale : std(x, Math.max(0, n - win), n);
+    if (!(scale > 0)) return { s: 0, conf: 0, why: "no σ" };
+    const z = last / scale;
+    return { s: tanh(z / p.k), conf: Math.min(1, n / win), why: `level ${r2(last)} (${z >= 0 ? "+" : ""}${r2(z)}σ)` };
+  },
+};
+
+export const JUDGES: JudgeDef[] = [momJudge, maTrendJudge, hhJudge, donchJudge, zRevJudge, pctRevJudge, rsiJudge, macdJudge, relZJudge, relPctJudge, revDiffJudge, levelDiffJudge];
 const JUDGE_BY_ID = new Map(JUDGES.map((j) => [j.id, j]));
 
 export function getJudge(id: string, extra?: Record<string, JudgeDef>): JudgeDef | undefined {

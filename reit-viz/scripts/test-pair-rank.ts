@@ -6,7 +6,7 @@ import {
   monthEndIndices, scorePairsAtDates, walkForwardEval, spearman, quantileSpread, alignPanelTo,
   decomposeVerdicts, neweyWestT, pairWalkForwardEval, pickTopPairs,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, aggregateGrouped, pairIndexOf, scopeHash, pairingKey, WITHIN_CONF_MIN, isDecided, stitchValidateResults,
-  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash,
+  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash, getJudge,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -476,6 +476,28 @@ console.log("13. per-judge series (C0): a composite mixing the run basis with a 
   check(m.conf[m5 * n + other] > 0 && m.conf[m5 * n + other] < m.conf[1 * n + 2] + 1e-9 && Math.abs(m.s[m5 * n + other]) >= 0, `M5 pairs: composite still scores (conf ${m.conf[m5 * n + other].toFixed(2)} vs ${m.conf[1 * n + 2].toFixed(2)} for a full pair)`);
   check(judgeHash(specs, "daily", "close", 126) !== judgeHash(specs.map((s) => ({ ...s, series: undefined })), "daily", "close", 126), "judge hash changes with series; specs without series keep their hash");
   check(judgeHash([momSpec], "daily", "close", 126) === judgeHash([{ ...momSpec }], "daily", "close", 126), "hash stable for a spec without series");
+}
+
+console.log("14. value + estimates judges (C1): delegation, planted signals, default series");
+{
+  const T = 700; const r = rng(777);
+  const x = randomWalk(T, 1234, 0.0005, 0.01, 0.02);
+  const relZ = getJudge("relZ")!, relPct = getJudge("relPct")!, revDiff = getJudge("revDiff")!, levelDiff = getJudge("levelDiff")!;
+  const zRev = getJudge("zRev")!, pctRev = getJudge("pctRev")!, mom = getJudge("mom")!;
+  const a = relZ.score(x, relZ.defaults), b = zRev.score(x, { ...zRev.defaults, gate: 0, l1: 126, l2: 252, k: 2 });
+  check(a.s === b.s && a.conf === b.conf, `relZ = zRev without the DF gate (s ${a.s.toFixed(3)})`);
+  const c = relPct.score(x, relPct.defaults), d = pctRev.score(x, { ...pctRev.defaults, gate: 0, win: 252 });
+  check(c.s === d.s && c.conf === d.conf, `relPct = pctRev without the gate (s ${c.s.toFixed(3)})`);
+  const e = revDiff.score(x, revDiff.defaults), f = mom.score(x, { l1: 21, l2: 63, l3: 126, k: 1.5 });
+  check(e.s === f.s && e.conf === f.conf, `revDiff = 1/3/6M momentum of the estimate ratio (s ${e.s.toFixed(3)})`);
+  // levelDiff: a positive spread level scores +, scaled by its own σ; antisymmetric; conf grows with history.
+  const sp = new Float64Array(T); for (let t = 0; t < T; t++) sp[t] = 2 + 0.5 * gauss(r);
+  const g = levelDiff.score(sp, levelDiff.defaults), gN = levelDiff.score(sp.map((v) => -v), levelDiff.defaults);
+  check(g.s > 0.5 && Math.abs(g.s + gN.s) < 1e-12 && g.conf === 1, `levelDiff: +2 spread at σ≈0.5 → s ${g.s.toFixed(3)}, exactly odd, conf 1`);
+  const gS = levelDiff.score(sp, { ...levelDiff.defaults, scale: 4 });
+  check(Math.abs(gS.s - Math.tanh((sp[T - 1] / 4) / 1.5)) < 1e-12, "levelDiff honours an explicit scale");
+  check(JUDGES.filter((j) => j.family === "value").length === 2 && JUDGES.filter((j) => j.family === "estimates").length === 2 && [relZ, relPct, revDiff, levelDiff].every((j) => j.defaultSeries), "4 judges in the value / estimates families, each with a default series");
+  check(relZ.defaultSeries!.mode === "ratio" && levelDiff.defaultSeries!.mode === "spread", "value judges default to a multiple RATIO, the growth spread judge to a SPREAD");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

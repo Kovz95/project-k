@@ -39,7 +39,7 @@ import {
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
   monthEndIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
-  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, type JudgeSeries,
+  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, type JudgeSeries,
   type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
   type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult, type Pairing, type PairGroup,
 } from "@/lib/pairRank";
@@ -909,7 +909,11 @@ export default function PairRank() {
   const allJudgeDefs = useMemo(() => [...JUDGES, ...Object.values(catalogJudges())], []);
   const updateSpec = (k: number, p: Partial<JudgeSpec>) => patch({ presetId: "custom", customSpecs: activeSpecs.map((s, i) => (i === k ? { ...s, ...p } : s)) });
   const removeSpec = (k: number) => patch({ presetId: "custom", customSpecs: activeSpecs.filter((_, i) => i !== k) });
-  const addSpec = (id: string) => patch({ presetId: "custom", customSpecs: [...activeSpecs, { id, weight: 1, sign: 1 }] });
+  // Value / estimates judges arrive with the series they were designed for (plan C1); the row's picker can change or clear it.
+  const addSpec = (id: string) => {
+    const def = allJudgeDefs.find((d) => d.id === id);
+    patch({ presetId: "custom", customSpecs: [...activeSpecs, { id, weight: 1, sign: 1, ...(def?.defaultSeries ? { series: { ...def.defaultSeries } } : {}) }] });
+  };
 
   const addTicker = () => {
     const t = addText.trim().toUpperCase(); if (!t) return;
@@ -1055,7 +1059,9 @@ export default function PairRank() {
             {cfg.presetId !== "custom" && <span className="text-[10px] text-muted-foreground">(editing any row makes this a Custom composite)</span>}
             <select value="" onChange={(e) => { if (e.target.value) addSpec(e.target.value); }} className="h-6 bg-background border border-border rounded px-1 text-[11px] ml-auto" data-testid="prk-judge-add">
               <option value="">+ add judge…</option>
-              <optgroup label="Built-in">{JUDGES.map((j) => <option key={j.id} value={j.id}>{j.label}</option>)}</optgroup>
+              {(["trend", "reversion", "breakout", "oscillator", "value", "estimates"] as const).map((fam) => (
+                <optgroup key={fam} label={JUDGE_FAMILY_LABELS[fam]}>{JUDGES.filter((j) => j.family === fam).map((j) => <option key={j.id} value={j.id}>{j.label}{j.defaultSeries ? ` (on ${judgeSeriesKey(j.defaultSeries)})` : ""}</option>)}</optgroup>
+              ))}
               <optgroup label="Screener catalog (on the ratio)">{catalogJudgeCandidates().map((s) => <option key={s.id} value={CATALOG_JUDGE_PREFIX + s.id}>{s.label}</option>)}</optgroup>
             </select>
           </div>
