@@ -39,7 +39,7 @@ import {
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
   monthEndIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
-  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, memberValidate, type JudgeSeries,
+  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, memberValidate, GATE_TARGETS, isGateSpec, type JudgeSeries, type GateTarget,
   type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle,
   type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult, type Pairing, type PairGroup,
 } from "@/lib/pairRank";
@@ -376,10 +376,13 @@ export default function PairRank() {
   // composite — global rank in all-pairs mode, within-group (or pooled) rank
   // in within mode. Unavailable on slimmed results (n > 90 drops the parts).
   const judgeRanks = useMemo(() => {
-    if (!result || !result.parts || result.specs.length < 2 || result.parts.length !== pairCount(result.n) * result.specs.length) return null;
+    if (!result || !result.parts || result.parts.length !== pairCount(result.n) * result.specs.length) return null;
     const cat = catalogJudges();
-    const labels = result.specs.map((sp) => { const def = getJudge(sp.id, cat); return { label: def?.label ?? sp.id, series: sp.series ? judgeSeriesKey(sp.series) : null, weight: sp.weight, sign: sp.sign }; });
-    const rank: number[][] = result.specs.map((_, k) => {
+    // Gates never vote (their parts are 0) — only the voters get a column.
+    const voters = result.specs.map((sp, k) => ({ sp, k })).filter(({ sp }) => !isGateSpec(sp, cat));
+    if (voters.length < 2) return null;
+    const labels = voters.map(({ sp }) => { const def = getJudge(sp.id, cat); return { label: def?.label ?? sp.id, series: sp.series ? judgeSeriesKey(sp.series) : null, weight: sp.weight, sign: sp.sign }; });
+    const rank: number[][] = voters.map(({ k }) => {
       const m = memberMatrix(result.n, result.parts!, result.specs.length, k, result.conf);
       if (result.groups) {
         const ga = aggregateGrouped(m, result.groups, result.legs, cfg.aggregation, cfg.tau, effConfMin);
@@ -673,8 +676,9 @@ export default function PairRank() {
           const pw = pairWalkForwardEval(panel, merged, VAL_HORIZONS, set.tau, set.confMin, returnSeries, VAL_TOP_KS, VAL_NAME_CAP);
           // Per-member walk-forward: each judge's own votes (from the kept parts), same aggregation — which member carries the signal.
           const cat = catalogJudges();
-          const byJudge = merged.parts && set.specs.length > 1
-            ? set.specs.map((sp, k) => ({
+          const voterSpecs = set.specs.map((sp, k) => ({ sp, k })).filter(({ sp }) => !isGateSpec(sp, cat));
+          const byJudge = merged.parts && voterSpecs.length > 1
+            ? voterSpecs.map(({ sp, k }) => ({
               label: getJudge(sp.id, cat)?.label ?? sp.id, series: sp.series ? judgeSeriesKey(sp.series) : null, weight: sp.weight, sign: sp.sign,
               wf: walkForwardEval(panel, memberValidate(merged, set.specs.length, k), VAL_HORIZONS, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined),
             }))
@@ -1099,7 +1103,7 @@ export default function PairRank() {
             {cfg.presetId !== "custom" && <span className="text-[10px] text-muted-foreground">(editing any row makes this a Custom composite)</span>}
             <select value="" onChange={(e) => { if (e.target.value) addSpec(e.target.value); }} className="h-6 bg-background border border-border rounded px-1 text-[11px] ml-auto" data-testid="prk-judge-add">
               <option value="">+ add judge…</option>
-              {(["trend", "reversion", "breakout", "oscillator", "value", "estimates"] as const).map((fam) => (
+              {(["trend", "reversion", "breakout", "oscillator", "value", "estimates", "regime"] as const).map((fam) => (
                 <optgroup key={fam} label={JUDGE_FAMILY_LABELS[fam]}>{JUDGES.filter((j) => j.family === fam).map((j) => <option key={j.id} value={j.id}>{j.label}{j.defaultSeries ? ` (on ${judgeSeriesKey(j.defaultSeries)})` : ""}</option>)}</optgroup>
               ))}
               <optgroup label="Screener catalog (on the ratio)">{catalogJudgeCandidates().map((s) => <option key={s.id} value={CATALOG_JUDGE_PREFIX + s.id}>{s.label}</option>)}</optgroup>
@@ -1136,10 +1140,23 @@ export default function PairRank() {
                         )}
                       </div>
                     </td>
-                    <td className="pr-3"><Input type="number" step="0.25" min={0} value={sp.weight} onChange={(e) => updateSpec(k, { weight: Math.max(0, +e.target.value || 0) })} className="h-6 w-16 text-[11px]" /></td>
-                    <td className="pr-3">
-                      <button onClick={() => updateSpec(k, { sign: sp.sign === 1 ? -1 : 1 })} className={`h-6 px-2 rounded border border-border ${sp.sign === 1 ? "text-emerald-400" : "text-rose-400"}`} title="Flip: − fades the judge's natural reading" data-testid={`prk-judge-sign-${k}`}>{sp.sign === 1 ? "+ ride" : "− fade"}</button>
-                    </td>
+                    {def?.kind === "gate" ? (
+                      <>
+                        <td className="pr-3 text-muted-foreground text-[10px]" title="A gate never votes — it scales the confidence of the voters it targets">gate</td>
+                        <td className="pr-3">
+                          <select value={sp.gateTo ?? def.defaultGateTo ?? "all"} onChange={(e) => updateSpec(k, { gateTo: e.target.value as GateTarget })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" title="Which voters this gate scales" data-testid={`prk-judge-gateto-${k}`}>
+                            {GATE_TARGETS.map((t) => <option key={t} value={t}>{t === "all" ? "→ all voters" : `→ ${JUDGE_FAMILY_LABELS[t]}`}</option>)}
+                          </select>
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="pr-3"><Input type="number" step="0.25" min={0} value={sp.weight} onChange={(e) => updateSpec(k, { weight: Math.max(0, +e.target.value || 0) })} className="h-6 w-16 text-[11px]" /></td>
+                        <td className="pr-3">
+                          <button onClick={() => updateSpec(k, { sign: sp.sign === 1 ? -1 : 1 })} className={`h-6 px-2 rounded border border-border ${sp.sign === 1 ? "text-emerald-400" : "text-rose-400"}`} title="Flip: − fades the judge's natural reading" data-testid={`prk-judge-sign-${k}`}>{sp.sign === 1 ? "+ ride" : "− fade"}</button>
+                        </td>
+                      </>
+                    )}
                     <td className="pr-3">
                       <div className="flex gap-1 flex-wrap">
                         {Object.keys(def?.defaults ?? {}).map((pk) => (

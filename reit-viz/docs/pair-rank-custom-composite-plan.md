@@ -3,7 +3,7 @@
 _Drafted 2026-10-29. Status: **C0 SHIPPED cb6811b, prod-verified 2026-10-29** (per-judge series — §6);
 **C1 SHIPPED e1374f9, prod-verified 2026-10-29** (value + estimates judges — §7); per-judge rank
 columns SHIPPED 1b5733f (§8); **C4 per-judge Validate SHIPPED 3149954, prod-verified 2026-10-29**
-(§9; fitted weights not built); C2, C3, C5, C6 pending.
+(§9; fitted weights not built); **C2 gates BUILT 2026-10-29** (§10); C3, C5, C6 pending.
 Companion to `docs/pair-rank-plan.md` §4 and `docs/pair-rank-by-classification-plan.md`._
 
 ## 0. Ask (user's words)
@@ -283,6 +283,45 @@ with the original Validate finding. Probe: scratchpad `verify-pair-rank-valmembe
 `https://45.63.20.126` (prefs / alerts / workspaces blocked; validation is compute-only) —
 10/10 with identical numbers; the within-pairing probe re-ran as a regression with
 `BLOCK_PREFS=1`.
+
+## 10. Gates — hedge quality + regime (C2, 2026-10-29)
+
+**Model.** A gate is a `JudgeDef` with `kind: "gate"` in the new `regime` family: its
+`score()` returns g ∈ [0,1] in `conf` (s is always 0) and it is an **even** function of x, so
+it can never break antisymmetry. In `scoreSeries` gates are evaluated first (on their own
+series if they have one), then each voter's confidence is multiplied by the product of the gates
+that target it — `JudgeSpec.gateTo` = "all" or one family (`GATE_TARGETS`), defaulting to the
+gate's `defaultGateTo`. Gates never vote: they leave 0 in `parts`, so per-judge rank columns
+and per-member Validate skip them (`isGateSpec`). A uniform gate cancels out of the
+confidence-weighted mean (s unchanged, conf scaled); where g = 0 the pair goes neutral.
+`gateTo` enters the judge hash. Editor: the add menu has a "Gates (confidence)" group; a gate
+row shows "gate" instead of weight and a target select (`prk-judge-gateto-<k>`) instead of the
+sign button; params as usual; the detail breakdown prints "<gate> gate → <target> ×g: <why>".
+
+| Gate | g | Default target | Reads |
+|---|---|---|---|
+| `gateStat` Stationarity | clamp((−DF_t − lo)/(hi − lo)) over `win` (504) bars; lo 1, hi 3 | reversion | the §2.2 `coint` gate without a half-life (DF t only) |
+| `gateTrend` Trend regime | Kaufman efficiency ratio ER = net move ÷ path length over `win` (126): ≤ lo (0.1) → 0, ≥ hi (0.4) → 1; `invert` 1 = 1 − g (trust CHOPPY regimes — point it at reversion) | trend | close-only stand-in for ADX / Choppiness |
+| `gateVol` Vol regime | σ(Δx, `short` 21) ÷ σ(Δx, `long` 252): ≤ 1 → 1, fading to 0 at 1 + `k` | all | the §2.2 `corrStab` / hedge-stability gate — a pair's own vol blow-out is what a correlation break looks like from x alone (ρ itself needs the two legs, not x; deferred) |
+
+**Golden test §17:** gates registered; s = 0 and g(x) = g(−x) exactly for all three on four
+series shapes; stationarity gate ×1.00 on an AR(1) vs ×0.49 on a drifting walk (DF reads drift
+as weak reversion — the gap is the point); trend gate line ×1 / chop ×0 / chop inverted ×1; vol
+gate steady ×0.94 / blow-out ×0; in a composite a gate → all leaves s unchanged and scales conf
+by g with part 0; gate → reversion scales only zRev's conf (closed-form check); why text;
+gateTo in the hash.
+
+**Verified** (read-only proxy, prod FactSet data), 17/17 — **all compared runs in one page
+session** (prod extends prices intraday, so a reload between runs refetches a changed last bar
+and breaks cross-run equality during market hours; the probe drives the editor instead):
+Gates group with the 3 gates; gate row = target select + no sign; vol gate → all, trend gate →
+Trend by default; adding a gate flags stale; gate → all: s unchanged where g > 0, 12 cells fully
+gated to neutral, 2,232 of 5,112 confidences scaled down, gate part 0, new judge hash, detail
+"Vol regime gate gate → all ×1: σ21/σ252 …"; judge-rank columns show the 2 voters only; swapping
+to an inverted trend gate → reversion: member votes identical to the base run and every one of
+the 999 changed verdicts moves toward the momentum vote; per-member Validate lists composite +
+2 voters, no gate row. Probe: scratchpad `verify-pair-rank-c2.mjs` (`PROD=1` read-only). tsc /
+vite build / golden tests clean.
 
 ## 5. Risks / decisions
 

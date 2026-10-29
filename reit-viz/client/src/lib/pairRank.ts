@@ -18,10 +18,13 @@
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-export type JudgeFamily = "trend" | "reversion" | "breakout" | "oscillator" | "value" | "estimates" | "catalog";
+export type JudgeFamily = "trend" | "reversion" | "breakout" | "oscillator" | "value" | "estimates" | "regime" | "catalog";
 export const JUDGE_FAMILY_LABELS: Record<JudgeFamily, string> = {
-  trend: "Trend", reversion: "Reversion", breakout: "Breakout", oscillator: "Oscillator", value: "Relative value", estimates: "Estimates", catalog: "Screener catalog",
+  trend: "Trend", reversion: "Reversion", breakout: "Breakout", oscillator: "Oscillator", value: "Relative value", estimates: "Estimates", regime: "Gates (confidence)", catalog: "Screener catalog",
 };
+/** Which voters a gate scales: every member, or one family. */
+export type GateTarget = "all" | JudgeFamily;
+export const GATE_TARGETS: GateTarget[] = ["all", "trend", "reversion", "breakout", "oscillator", "value", "estimates", "catalog"];
 
 export interface JudgeResult {
   /** Signed verdict, + = prefer the numerator leg (A over B). */
@@ -41,6 +44,11 @@ export interface JudgeDef {
   defaults: Record<string, number>;
   /** Series the judge is designed for (attached when it is added to a composite; the user can change or clear it). */
   defaultSeries?: JudgeSeries;
+  /** "gate" = a confidence modifier (composite plan C2): score().conf is g ∈ [0,1] and
+   *  multiplies the confidence of the voters it targets; it never votes (s ignored). */
+  kind?: "judge" | "gate";
+  /** Gates: the voters they scale by default. */
+  defaultGateTo?: GateTarget;
   /** Which sign the judge's natural reading implies (+1 = prefers numerator when s>0). */
   score: (x: Float64Array, p: Record<string, number>) => JudgeResult;
 }
@@ -59,6 +67,8 @@ export interface JudgeSpec {
   sign: 1 | -1;
   /** Absent = score the run's basis series. */
   series?: JudgeSeries;
+  /** Gates only: which voters this gate scales (default "all"). */
+  gateTo?: GateTarget;
 }
 
 export type Frequency = "daily" | "weekly";
@@ -451,7 +461,49 @@ const levelDiffJudge: JudgeDef = {
   },
 };
 
-export const JUDGES: JudgeDef[] = [momJudge, maTrendJudge, hhJudge, donchJudge, zRevJudge, pctRevJudge, rsiJudge, macdJudge, relZJudge, relPctJudge, revDiffJudge, levelDiffJudge];
+// ── Gates (composite plan C2): confidence modifiers on the pair series. Each
+// returns g ∈ [0,1] in `conf` (s is always 0) and is an EVEN function of x, so
+// gating never breaks antisymmetry. They scale the voters they target.
+const statGate: JudgeDef = {
+  id: "gateStat", label: "Stationarity gate", family: "regime", kind: "gate", defaultGateTo: "reversion",
+  describe: "Dickey–Fuller evidence that the pair series mean-reverts over `win` bars → ×0 at t ≥ −lo … ×1 at t ≤ −hi. Trust reversion / value judges only when the spread is stationary.",
+  defaults: { win: 504, lo: 1, hi: 3 },
+  score(x, p) {
+    const t = dfTStat(x, p.win | 0);
+    if (!Number.isFinite(t)) return { s: 0, conf: 0, why: "short history" };
+    return { s: 0, conf: clamp((-t - p.lo) / Math.max(1e-9, p.hi - p.lo), 0, 1), why: `DF t ${r2(t)}` };
+  },
+};
+const trendGate: JudgeDef = {
+  id: "gateTrend", label: "Trend regime gate", family: "regime", kind: "gate", defaultGateTo: "trend",
+  describe: "Kaufman efficiency ratio of the pair series over `win` bars (net move ÷ path length): ≤ lo → ×0 (choppy), ≥ hi → ×1 (trending). `invert` 1 trusts CHOPPY regimes instead — point that at reversion judges.",
+  defaults: { win: 126, lo: 0.1, hi: 0.4, invert: 0 },
+  score(x, p) {
+    const n = x.length, w = Math.max(10, p.win | 0);
+    if (n < w + 1) return { s: 0, conf: 0, why: "short history" };
+    let path = 0; for (let i = n - w; i < n; i++) path += Math.abs(x[i] - x[i - 1]);
+    const er = path > 0 ? Math.abs(x[n - 1] - x[n - 1 - w]) / path : 0;
+    let g = clamp((er - p.lo) / Math.max(1e-9, p.hi - p.lo), 0, 1);
+    if (p.invert) g = 1 - g;
+    return { s: 0, conf: g, why: `ER ${r2(er)}${p.invert ? " (chop)" : ""}` };
+  },
+};
+const volGate: JudgeDef = {
+  id: "gateVol", label: "Vol regime gate", family: "regime", kind: "gate", defaultGateTo: "all",
+  describe: "Recent σ of Δx (`short` bars) ÷ long-run σ (`long` bars): ≤ 1 → ×1, fading to ×0 at 1 + k. Distrust every verdict when the pair's own volatility has blown out (the hedge is unstable).",
+  defaults: { short: 21, long: 252, k: 1 },
+  score(x, p) {
+    const n = x.length;
+    if (n < Math.max(p.short | 0, p.long | 0) + 1) return { s: 0, conf: 0, why: "short history" };
+    const sS = diffStd(x, p.short | 0), sL = diffStd(x, p.long | 0);
+    if (!(sL > 0)) return { s: 0, conf: 0, why: "no σ" };
+    const ratio = sS / sL;
+    return { s: 0, conf: clamp(1 - (ratio - 1) / Math.max(1e-9, p.k), 0, 1), why: `σ${p.short}/σ${p.long} ${r2(ratio)}` };
+  },
+};
+
+export const JUDGES: JudgeDef[] = [momJudge, maTrendJudge, hhJudge, donchJudge, zRevJudge, pctRevJudge, rsiJudge, macdJudge, relZJudge, relPctJudge, revDiffJudge, levelDiffJudge, statGate, trendGate, volGate];
+export const isGateSpec = (spec: JudgeSpec, extra?: Record<string, JudgeDef>): boolean => getJudge(spec.id, extra)?.kind === "gate";
 const JUDGE_BY_ID = new Map(JUDGES.map((j) => [j.id, j]));
 
 export function getJudge(id: string, extra?: Record<string, JudgeDef>): JudgeDef | undefined {
@@ -474,10 +526,29 @@ export function scoreSeries(
    *  undefined entries fall back to `x`. */
   xBySpec?: Array<Float64Array | null | undefined>,
 ): { s: number; conf: number; parts: number[]; why: string } {
+  const defs = specs.map((sp) => getJudge(sp.id, extra));
+  // Gates (confidence modifiers, plan C2) first: each yields g ∈ [0,1] from its
+  // own series and scales the confidence of the voters it targets (every member,
+  // or one family). Gates never vote and leave a 0 in `parts`.
+  const gates: Array<{ g: number; to: GateTarget }> = []; const gateWhy: string[] = [];
+  specs.forEach((spec, k) => {
+    const def = defs[k];
+    if (!def || def.kind !== "gate") return;
+    const to = spec.gateTo ?? def.defaultGateTo ?? "all";
+    const tag = spec.series ? ` @ ${judgeSeriesKey(spec.series)}` : "";
+    const own = xBySpec?.[k];
+    if (own === null) { gates.push({ g: 0, to }); gateWhy.push(`${def.label} gate${tag} → ${to} ×0: no / too-short series`); return; }
+    const r = def.score(own ?? x, { ...def.defaults, ...(spec.params ?? {}) });
+    const g = Number.isFinite(r.conf) ? clamp(r.conf, 0, 1) : 0;
+    gates.push({ g, to });
+    gateWhy.push(`${def.label} gate${tag} → ${to} ×${r2(g)}: ${r.why}`);
+  });
+  const gateFor = (fam: JudgeFamily) => gates.reduce((acc, gt) => (gt.to === "all" || gt.to === fam ? acc * gt.g : acc), 1);
   let num = 0, wsum = 0, csum = 0, wall = 0;
   const parts: number[] = []; const whys: string[] = [];
   specs.forEach((spec, k) => {
-    const def = getJudge(spec.id, extra);
+    const def = defs[k];
+    if (def?.kind === "gate") { parts.push(0); return; }
     const w = spec.weight > 0 ? spec.weight : 0;
     wall += w;
     if (!def || w === 0) { parts.push(0); return; }
@@ -487,12 +558,12 @@ export function scoreSeries(
     const r = def.score(own ?? x, { ...def.defaults, ...(spec.params ?? {}) });
     const sv = spec.sign * (Number.isFinite(r.s) ? clamp(r.s, -1, 1) : 0);
     parts.push(sv);
-    const cv = Number.isFinite(r.conf) ? clamp(r.conf, 0, 1) : 0;
+    const cv = (Number.isFinite(r.conf) ? clamp(r.conf, 0, 1) : 0) * gateFor(def.family);
     csum += w * cv;
     num += w * cv * sv; wsum += w * cv;
     whys.push(`${def.label}${tag}${spec.sign < 0 ? " (flipped)" : ""}${cv < 1 ? ` [conf ${Math.round(cv * 100)}%]` : ""}: ${r.why}`);
   });
-  return { s: wsum > 0 ? num / wsum : 0, conf: wall > 0 ? csum / wall : 0, parts, why: whys.join("\n") };
+  return { s: wsum > 0 ? num / wsum : 0, conf: wall > 0 ? csum / wall : 0, parts, why: [...whys, ...gateWhy].join("\n") };
 }
 
 // ─── Panel / alignment ──────────────────────────────────────────────────────
@@ -995,7 +1066,7 @@ export function getPreset(id: string): JudgePreset | undefined {
 /** Stable digest of a judge configuration (FNV-1a over stable JSON). */
 export function judgeHash(specs: JudgeSpec[], freq: Frequency, basis: string, minBars: number): string {
   // `series` only enters the digest when set, so specs without one keep their historical hash.
-  const norm = specs.map((s) => ({ id: s.id, sign: s.sign, weight: s.weight, params: Object.entries(s.params ?? {}).sort(), ...(s.series ? { series: judgeSeriesKey(s.series) } : {}) }));
+  const norm = specs.map((s) => ({ id: s.id, sign: s.sign, weight: s.weight, params: Object.entries(s.params ?? {}).sort(), ...(s.series ? { series: judgeSeriesKey(s.series) } : {}), ...(s.gateTo ? { gateTo: s.gateTo } : {}) }));
   const str = JSON.stringify({ norm, freq, basis, minBars });
   let h = 0x811c9dc5;
   for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }

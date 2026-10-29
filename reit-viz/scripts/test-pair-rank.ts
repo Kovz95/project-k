@@ -6,7 +6,7 @@ import {
   monthEndIndices, scorePairsAtDates, walkForwardEval, spearman, quantileSpread, alignPanelTo,
   decomposeVerdicts, neweyWestT, pairWalkForwardEval, pickTopPairs,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, aggregateGrouped, pairIndexOf, scopeHash, pairingKey, WITHIN_CONF_MIN, isDecided, stitchValidateResults,
-  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash, getJudge, memberMatrix, memberValidate,
+  distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, judgeHash, getJudge, memberMatrix, memberValidate, isGateSpec,
 } from "../client/src/lib/pairRank";
 
 let failures = 0;
@@ -560,6 +560,42 @@ console.log("16. per-member walk-forward: kept parts → each judge's own valida
   check(stOk, "stitched within-group validation carries parts (intra = all-pairs values, cross = 0)");
   const wfMom = walkForwardEval(panel, m0, [21], "mean", 0.1, 0.5), wfRev = walkForwardEval(panel, m1, [21], "mean", 0.1, 0.5), wfAll = walkForwardEval(panel, val, [21], "mean", 0.1, 0.5);
   check((wfMom.summaries[0].meanIc ?? 0) > (wfRev.summaries[0].meanIc ?? 0) && (wfMom.summaries[0].meanIc ?? 0) > 0.1, `on drifting walks the momentum member carries the signal (IC ${(wfMom.summaries[0].meanIc ?? 0).toFixed(2)} vs reversion ${(wfRev.summaries[0].meanIc ?? 0).toFixed(2)}, composite ${(wfAll.summaries[0].meanIc ?? 0).toFixed(2)})`);
+}
+
+console.log("17. gates (C2): even confidence modifiers that never vote; family targeting");
+{
+  const T = 800; const r = rng(2024);
+  const walk = randomWalk(T, 31, 0.0004, 0.01);
+  const ar = randomWalk(T, 32, 0, 0.01, 0.08);                       // strongly mean-reverting
+  const line = new Float64Array(T); for (let t = 0; t < T; t++) line[t] = 0.001 * t;   // pure trend: ER = 1
+  const zig = new Float64Array(T); for (let t = 0; t < T; t++) zig[t] = (t % 2 ? 1 : -1) * 0.01; // pure chop: ER ≈ 0
+  const gS = getJudge("gateStat")!, gT = getJudge("gateTrend")!, gV = getJudge("gateVol")!;
+  check([gS, gT, gV].every((g) => g.kind === "gate" && g.family === "regime") && isGateSpec({ id: "gateVol", weight: 1, sign: 1 }), "3 gates registered as kind gate / family regime");
+  // Even in x: g(x) = g(−x), s = 0.
+  let even = true; for (const g of [gS, gT, gV]) for (const x of [walk, ar, line, zig]) { const a = g.score(x, g.defaults), b = g.score(x.map((v) => -v), g.defaults); if (a.s !== 0 || b.s !== 0 || Math.abs(a.conf - b.conf) > 1e-12) even = false; }
+  check(even, "every gate: s = 0 and g(x) = g(−x) exactly");
+  const sAr = gS.score(ar, gS.defaults).conf, sWalk = gS.score(walk, gS.defaults).conf;
+  check(sAr > 0.9 && sWalk < sAr - 0.3, `stationarity gate: AR(1) ×${sAr.toFixed(2)}, drifting random walk ×${sWalk.toFixed(2)} (DF reads drift as weak reversion — the gap is what matters)`);
+  const tLine = gT.score(line, gT.defaults).conf, tZig = gT.score(zig, gT.defaults).conf, tZigInv = gT.score(zig, { ...gT.defaults, invert: 1 }).conf;
+  check(tLine === 1 && tZig === 0 && tZigInv === 1, `trend gate: line ×${tLine}, chop ×${tZig}, chop inverted ×${tZigInv}`);
+  const blow = new Float64Array(T); for (let t = 0; t < T; t++) blow[t] = (t < T - 21 ? 0.005 : 0.03) * gauss(r);
+  for (let t = 1; t < T; t++) blow[t] += blow[t - 1];
+  const vCalm = gV.score(walk, gV.defaults).conf, vBlow = gV.score(blow, gV.defaults).conf;
+  check(vCalm > 0.5 && vBlow === 0, `vol gate: steady walk ×${vCalm.toFixed(2)}, blow-out ×${vBlow}`);
+  // In a composite: gates never vote (part 0), s unchanged, conf scaled; family targeting.
+  const voters = [{ id: "mom", weight: 1, sign: 1 as const }, { id: "zRev", weight: 1, sign: 1 as const, params: { gate: 0 } }];
+  const base = scoreSeries(ar, voters);
+  const withAll = scoreSeries(ar, [...voters, { id: "gateVol", weight: 1, sign: 1, gateTo: "all" }]);
+  const vg = gV.score(ar, gV.defaults).conf;
+  check(withAll.parts[2] === 0 && Math.abs(withAll.s - base.s) < 1e-12 && Math.abs(withAll.conf - base.conf * vg) < 1e-9, `gate → all: part 0, s unchanged, conf × ${vg.toFixed(2)}`);
+  const withRev = scoreSeries(ar, [...voters, { id: "gateTrend", weight: 1, sign: 1, gateTo: "reversion", params: { invert: 1 } }]);
+  const gRev = gT.score(ar, { ...gT.defaults, invert: 1 }).conf;
+  const m = getJudge("mom")!.score(ar, getJudge("mom")!.defaults), z = getJudge("zRev")!.score(ar, { ...getJudge("zRev")!.defaults, gate: 0 });
+  const cm = Math.min(1, Math.max(0, m.conf)), cz = Math.min(1, Math.max(0, z.conf)) * gRev;
+  const expS = (cm * m.s + cz * z.s) / (cm + cz), expC = (cm + cz) / 2;
+  check(Math.abs(withRev.s - expS) < 1e-9 && Math.abs(withRev.conf - expC) < 1e-9, `gate → reversion only: scales zRev's conf by ${gRev.toFixed(2)}, momentum untouched (s ${withRev.s.toFixed(3)})`);
+  check(/gate → reversion ×/.test(withRev.why), "why text names the gate, its target and its factor");
+  check(judgeHash([...voters, { id: "gateVol", weight: 1, sign: 1, gateTo: "trend" }], "daily", "close", 126) !== judgeHash([...voters, { id: "gateVol", weight: 1, sign: 1 }], "daily", "close", 126), "gateTo enters the judge hash");
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");
