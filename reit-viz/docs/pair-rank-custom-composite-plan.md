@@ -1,7 +1,7 @@
 # Pair Rank — fleshing out the Custom composite — plan
 
 _Drafted 2026-10-29. Status: **C0 SHIPPED cb6811b, prod-verified 2026-10-29** (per-judge series — §6);
-**C1 BUILT 2026-10-29** (value + estimates judges — §7); C2–C6 pending.
+**C1 SHIPPED e1374f9, prod-verified 2026-10-29** (value + estimates judges — §7); C2–C6 pending.
 Companion to `docs/pair-rank-plan.md` §4 and `docs/pair-rank-by-classification-plan.md`._
 
 ## 0. Ask (user's words)
@@ -212,6 +212,10 @@ spread abstains where a leg lacks the series); the detail breakdown lists all th
 series; **the relZ member equals a relZ-only run with P/FFO (FY1) as the run basis on all 2,556
 pairs (max |Δ| 0)**. Probe: scratchpad `verify-pair-rank-c1.mjs` (`PROD=1` read-only). tsc / vite
 build / golden tests clean.
+
+**Prod (e1374f9, deploy run 40915017734):** the same probe read-only against
+`https://45.63.20.126` (prefs / alerts / workspaces blocked) — 10/10 with identical numbers; the
+within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
 
 ## 5. Risks / decisions
 
