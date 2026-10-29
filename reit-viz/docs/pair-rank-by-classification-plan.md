@@ -2,8 +2,8 @@
 
 _Drafted 2026-10-29 (HEAD 2122df0). Status: **P0 + P1 SHIPPED 35f12ea, prod-verified 2026-10-29**
 (kernel helpers + golden test §10, page pairing mode, grouped table / matrix / calls, hashes,
-vendor-aware restore). **P2 + P3 BUILT 2026-10-29** (per-group Weekly Ranks lists + walls,
-grouped Validate, per-group nightly alert) — see §7. P4 = this doc._
+vendor-aware restore). **P2 + P3 SHIPPED 8c7f9fa, prod-verified 2026-10-29** (per-group Weekly
+Ranks lists + walls, grouped Validate, per-group nightly alert) — see §7. P4 = this doc._
 
 ## 0. Ask (user's words)
 
@@ -288,6 +288,14 @@ Probes: scratchpad `verify-pair-rank-p23.mjs` (refuses non-local bases — it wr
 walls), `run-alert-local.mjs`. Gotchas: server prefs are data-mode scoped (`<key>@factset`); the
 workspace autosave restores the tab you left on, so a probe must click `prk-tab-rank` after
 navigating back. `npx tsc -p .` clean; `npx vite build` clean; golden tests all pass.
+
+**Prod (8c7f9fa, deploy run 40889959147):** read-only subset straight against
+`https://45.63.20.126` (prefs / alerts / workspaces blocked at the network level; hand-off and
+create buttons present but never clicked) — 9/9: 14 group-header button pairs, Calls Send reads
+"(14 lists)", grouped Validate (2y) runs with the group-labelled entry and a populated table,
+alert summary describes per-group ranking. The P0/P1 probe re-ran on prod as a regression
+(`BLOCK_PREFS=1`). The nightly worker itself was exercised locally against prod data (§7 table);
+on prod it runs with the nightly job.
 
 ## 5. Risks / decisions already taken
 
