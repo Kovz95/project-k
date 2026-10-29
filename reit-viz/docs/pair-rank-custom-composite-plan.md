@@ -217,7 +217,7 @@ build / golden tests clean.
 `https://45.63.20.126` (prefs / alerts / workspaces blocked) — 10/10 with identical numbers; the
 within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
 
-## 8. Per-judge rank columns (2026-10-29, built after C1)
+## 8. Per-judge rank columns (2026-10-29, SHIPPED 1b5733f, prod-verified)
 
 **Ask:** "can you have multiple judges at once rank?" — read as: see each member's OWN ranking
 beside the composite. A run already stores every member's signed vote per pair (`parts`), so
@@ -242,6 +242,10 @@ column equals a momentum-only run's rank (ρ 1.000 over 72 names)**; toggle hidd
 single-judge composite; within mode: every judge column is 1..n_g inside each of 14 groups.
 Probe: scratchpad `verify-pair-rank-judgeranks.mjs` (`PROD=1` read-only). tsc / vite build /
 golden tests clean.
+
+**Prod (1b5733f, deploy run 40917659699):** the same probe read-only against
+`https://45.63.20.126` (prefs / alerts / workspaces blocked) — 13/13 with identical numbers; the
+within-pairing probe re-ran as a regression with `BLOCK_PREFS=1`.
 
 ## 5. Risks / decisions
 
