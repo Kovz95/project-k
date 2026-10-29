@@ -4,8 +4,8 @@ _Drafted 2026-10-29. Status: **C0 SHIPPED cb6811b, prod-verified 2026-10-29** (p
 **C1 SHIPPED e1374f9, prod-verified 2026-10-29** (value + estimates judges — §7); per-judge rank
 columns SHIPPED 1b5733f (§8); **C4 per-judge Validate SHIPPED 3149954, prod-verified 2026-10-29**
 (§9; fitted weights not built); **C2 gates SHIPPED b0ec265, prod-verified 2026-10-29** (§10); **C3 combination rules SHIPPED
-5cf5568, prod-verified 2026-10-29** (§11); **C5 events & flow BUILT 2026-10-29** (§12); **C6 composites library + self-check BUILT
-2026-10-29** (§13). Every phase of this plan is now built._
+5cf5568, prod-verified 2026-10-29** (§11); **C5 events & flow + C6 composites library / self-check SHIPPED 844e699, prod-verified
+2026-10-29** (§12–13). Every phase of this plan is now shipped._
 Companion to `docs/pair-rank-plan.md` §4 and `docs/pair-rank-by-classification-plan.md`._
 
 ## 0. Ask (user's words)
@@ -413,6 +413,11 @@ the flipped spread level. Real alert worker (`run-alert-local.mjs SERIES=2`: mom
 earnings drift + ratings momentum + vol gate): 44 hits over 14 groups, all keys / groups correct
 — the event series load inside the worker thread. tsc / vite build / golden tests clean.
 
+**Prod (844e699, deploy run 40933993007):** the same probe read-only against
+`https://45.63.20.126` (prefs / alerts / workspaces blocked) — 12/12 with identical numbers
+(earnings-history and ratings series resolve on prod); the within-pairing probe re-ran as a
+regression with `BLOCK_PREFS=1`.
+
 ## 13. Composites library + antisymmetry self-check (C6, 2026-10-29)
 
 **Library.** Server pref `reit-viz:pair-rank:composites` = `{ composites: [{ id, name, specs,
@@ -444,6 +449,10 @@ library: empty → save "Probe composite" (2 judges, series, geo rule persisted)
 → change the composite → load restores 2 judges, the series and the geo rule → same-named save
 overwrites → delete empties it. Probe: scratchpad `verify-pair-rank-c6.mjs` (`PROD=1` = self-check
 only, prefs blocked). tsc / vite build / golden tests clean.
+
+**Prod (844e699):** self-check subset read-only against `https://45.63.20.126` — 4/4 (trend
+preset ✓, clears on change, series + gate + vote ✓, catalog-signal composite reports 0 ✓); the
+library was not exercised on prod (it writes a real server pref).
 
 ## 5. Risks / decisions
 
