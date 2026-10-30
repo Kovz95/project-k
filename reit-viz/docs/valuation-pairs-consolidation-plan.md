@@ -675,3 +675,42 @@ Regressions: `verify-x3.mjs` 37/37 (its vs-ticker step now types into the picker
 blocked, non-GET `/api` calls aborted except the read-only POSTs) — **13/13**, zero page / console errors, no write
 attempted. Regressions on prod: `verify-x3.mjs` **37/37**, `verify-x4.mjs` **25/25**, `verify-x5.mjs` **13/13**,
 `verify-x7.mjs` **13/13**, `verify-x9.mjs` **12/12**.
+
+## 21. X10 — Pair Screener → Stock Screener "Cointegration" mode, and ONE moving-average engine
+
+**Why (user decisions 2026-10-30):** the last two items from the post-nav assessment.
+
+**Pair Screener fold — what the inventory showed.** The Pair Screener is *not* a subset of the Stock Screener's pairs
+mode: it runs its own client-side cointegration engine (Engle-Granger ADF p-value on OLS residuals or the raw log-ratio,
+half-life bounds, |z|, a stability check over a verify window, a walk-forward win-rate backtest with rolling / in-sample
+β, an as-of date, universe or pair-combo scope, workbook or global source). The server-side pairs mode has none of that
+(it has min-corr, max half-life, rel-multiple z band and MA state instead). So the fold is a *hosting* move, like Ratios
+into Pair Rank — the body is kept whole, not re-implemented.
+
+**Built 2026-10-30 (uncommitted).** `pages/PairsScreener.tsx` → `components/screener/PairsCointegrationScreener.tsx` (git
+rename, body verbatim; title "Pairs Cointegration Screener", templates `reit-viz:pair-screener:presets`, alert
+`pair-screener`, workspace key `pair-screener` with its results slot, every `screener-*` testid, Open-in-Pairs — all as
+before). `pages/Screener.tsx` gains a fourth mode **Cointegration** (`btn-mode-coint`, body `screener-coint`), an
+`initialMode` prop (alias entrance, declared after the workspace restore), and hides its own as-of, basket scope, universe
+toggle and run buttons in that mode so nothing is duplicated (the cointegration body carries its own). Routes:
+`/pair-screener` → `<Screener initialMode="coint" />`; `/screener` → the same page (children-form route now that it takes a
+prop). Research registry: the `pair` entry is gone and `RESEARCH_KEY_ALIASES` maps `pair` → `stock`, so saved hub
+selections resolve; the hub lists one Stock Screener entry. Palette alias "Pair Screener (Stock Screener mode)".
+
+**MA engines merged.** `lib/maSweep.ts` (MA Cross / DualMA sweeps, worker, Dashboard) carried its own SMA / EMA / HMA / WMA /
+KAMA / FRAMA / T3 / ALMA / LSMA / SLSMA next to `lib/maEngine.ts` (charts, indicators, Find Best MA). The golden test
+`scripts/test-ma-engines.ts` (run with `npx tsx`) proved them identical **before** the merge — 1,441 / 1,441 comparisons
+bit-for-bit across all 12 types × 12 periods × 6 option sets on a 900-bar walk, a flat stretch and a 25-bar series (the one
+difference was the *order* of the type list — HMA before WMA in the sweep's dropdown — which is UI order, kept). maSweep's
+functions are now re-exports of maEngine's; `computeMA(prices, period, type, opts)` delegates to `computeMaByType` (unknown
+types still fall through to FRAMA). 263 lines of duplicate math gone; the test stays as the regression guard. Note:
+`lib/comboSweep.ts` has a further private SMA (one function) — out of scope here.
+
+`tsc` + `vite build` clean. **Verified locally** (`verify-x10.mjs`, **14/14**, zero page / console errors): Stock Screener
+modes Single · Pairs · Pair Combo · Cointegration, Single default with its own controls; `/pair-screener` → Cointegration;
+the body's model / scope / stable-only / backtest residual mode + window / templates / Alert me / CSV; exactly one as-of and
+one basket-scope control in that mode and no host run buttons; a run on the Healthcare REITS basket scans all 36 = C(9,2)
+pairs (the default composite filters pass none on that basket; loosened, 36 rows), results survive a Single ↔ Cointegration
+round trip, a row's Open-in-Pairs lands on Pairs › Compare; Research hub shows Stock Screener and no Pair Screener entry;
+MA Cross lists all 12 MA types and DualMA loads. Regressions: `verify-x6.mjs` 22/22, `verify-x4.mjs` 25/25,
+`scripts/test-ma-engines.ts` 1,441/1,441. **Prod verification pending the push.**

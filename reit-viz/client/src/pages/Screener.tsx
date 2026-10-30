@@ -1,4 +1,6 @@
-import { useState, useMemo, useCallback, useRef } from "react";
+import { useState, useMemo, useCallback, useRef, useEffect } from "react";
+import { Shield as CointIcon } from "lucide-react";
+import { PairsCointegrationScreener } from "@/components/screener/PairsCointegrationScreener";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTickers, getMetricSeries, formatMetricDisplay, getTradingDates } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
@@ -738,7 +740,9 @@ interface SortState {
 // ─────────────────────────────────────────────
 // Main Screener component
 // ─────────────────────────────────────────────
-export default function Screener() {
+export type ScreenerMode = "single" | "pairs" | "pairCombo" | "coint";
+/** `initialMode`: alias entrance (/pair-screener → the Cointegration mode) — wins over the restored mode on that visit. */
+export default function Screener({ initialMode }: { initialMode?: ScreenerMode } = {}) {
   // Parsed fundamentals: "2Q26" chip after a condition's value.
   const fundPeriods = useFundamentalPeriods();
   const {
@@ -765,7 +769,7 @@ export default function Screener() {
   const [sort, setSort] = useState<SortState>({ key: "ticker", dir: "asc" });
 
   // Pairs screening state
-  const [screenMode, setScreenMode] = useState<"single" | "pairs" | "pairCombo">("single");
+  const [screenMode, setScreenMode] = useState<ScreenerMode>("single");
   // RV (relative-value) verdict filter — applied after other conditions (single mode)
   const [rvFilter, setRvFilter] = useState<"all" | "attractive" | "expensive" | "neutral">("all");
   const classTax = useClassTaxonomy();
@@ -1040,6 +1044,9 @@ export default function Screener() {
   }, [cf.setAll, cfPairs.setAll]);
 
   useWorkspaceTab("screener", serialize, restore);
+  // Alias entrance (/pair-screener): declared after the restore so it wins; re-runs per
+  // entrance (the instance survives hash navigation between this page's routes).
+  useEffect(() => { if (initialMode) setScreenMode(initialMode); }, [initialMode]);
 
   // ── Add / update / remove conditions ──
   function addCondition() {
@@ -1487,14 +1494,29 @@ export default function Screener() {
             <ArrowRightLeft size={10} />
             Pair Combo
           </button>
+          <button
+            onClick={() => setScreenMode("coint")}
+            className={`px-2.5 text-[10px] font-medium transition-colors flex items-center gap-1 ${
+              screenMode === "coint"
+                ? "bg-primary text-primary-foreground"
+                : "bg-muted/20 text-muted-foreground hover:bg-muted/40"
+            }`}
+            title="Pairs cointegration screen (the former Pair Screener): OLS-residual / log-ratio stationarity, half-life, |z|, stability and walk-forward win rate over every pair of the scope"
+            data-testid="btn-mode-coint"
+          >
+            <CointIcon size={10} />
+            Cointegration
+          </button>
         </div>
 
-        {/* As-of replay (all modes) */}
+        {/* As-of replay (single + pairs modes; the Cointegration mode carries its own) */}
+        {screenMode !== "coint" && (
         <label className="flex items-center gap-1 text-[10px] text-muted-foreground ml-1" title="As of: screen the data up to this date — single mode evaluates every condition on that day's prints (lookbacks end there), pairs modes compute every stat on the date axis cut there. Empty = latest. Nightly alerts can't take it.">
           As of
           <DateInput className="h-6 w-28 text-[11px] px-1" value={asOf} onChange={(v) => setAsOf(v || "")} data-testid="screener-asof" />
           {asOf && (<button type="button" className="hover:text-foreground" onClick={() => setAsOf("")} title="Back to latest" data-testid="screener-asof-clear">Latest</button>)}
         </label>
+        )}
 
         {/* Load screens dropdown (single mode only) */}
         {screenMode === "single" && (
@@ -1742,11 +1764,13 @@ export default function Screener() {
           apply={restore}
         />
 
-        {/* Basket scope */}
-        <BasketScopeSelect scope={basketScope} />
+        {/* Basket scope + universe filter toggle: the single / pairs modes' scope controls
+            (the Cointegration mode carries its own scope row) */}
+        {screenMode !== "coint" && <BasketScopeSelect scope={basketScope} />}
 
         {/* Universe filter toggle */}
         <button
+          hidden={screenMode === "coint"}
           onClick={() => setShowUniverseFilter(!showUniverseFilter)}
           className={`flex items-center gap-1 text-[10px] h-5 px-1.5 rounded border transition-colors ${
             isFiltered
@@ -1806,7 +1830,7 @@ export default function Screener() {
             testIdPrefix="screener-alert"
           />
           </>
-        ) : (
+        ) : screenMode === "coint" ? null : (
           <Button
             size="sm"
             className="h-7 text-xs px-3 gap-1"
@@ -1820,7 +1844,7 @@ export default function Screener() {
       </div>
 
       {/* ═══════════════ UNIVERSE FILTER BAR ═══════════════ */}
-      {showUniverseFilter && (
+      {showUniverseFilter && screenMode !== "coint" && (
         <div className="px-3 py-1.5 border-b border-border shrink-0 bg-muted/10">
           <ClassificationFilters
             filters={universeFilters}
@@ -2718,6 +2742,13 @@ export default function Screener() {
             )}
           </div>
         </>
+      )}
+
+      {/* ═══════════════ COINTEGRATION MODE (the former Pair Screener, unchanged) ═══════════════ */}
+      {screenMode === "coint" && (
+        <div className="flex-1 min-h-0 flex flex-col" data-testid="screener-coint">
+          <PairsCointegrationScreener />
+        </div>
       )}
     </div>
   );

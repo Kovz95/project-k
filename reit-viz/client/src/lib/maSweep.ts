@@ -5,7 +5,10 @@ import { computeForwardProfile, summarizeSignals, computeCompositeScore } from "
 import type { ForwardReturnProfile, ReturnBand } from "@/lib/forwardReturns";
 import { mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { yieldMain } from "@/lib/yieldMain";
-import { demaSeries, temaSeries } from "@/lib/maEngine";
+import {
+  smaSeries, emaSeries, hmaSeries, wmaSeries, kamaSeries, framaSeries, t3Series, almaSeries, lsmaSeries, slsmaSeries,
+  computeMaByType, type MaType, type MaOptions,
+} from "@/lib/maEngine";
 
 // ── Slope/Curvature signal families ──
 
@@ -338,269 +341,28 @@ export const SLOW_PERIODS = [50, 100, 200];
 export const PRICE_CROSS_PERIODS = Array.from({ length: 100 }, (_, i) => (i + 1) * 2);
 
 // ── MA computation ──
+// ONE engine: every moving average the sweep uses is lib/maEngine's (the chart /
+// indicator engine). The two implementations were proven bit-identical for all
+// 12 types × periods × option sets before the merge (scripts/test-ma-engines.ts,
+// 2026-10-30); the names below are kept for the sweep's callers.
 
-export function computeSMA(prices: number[], period: number): (number | null)[] {
-  const out: (number | null)[] = new Array(prices.length).fill(null);
-  let sum = 0;
-  for (let i = 0; i < prices.length; i++) {
-    sum += prices[i];
-    if (i >= period) sum -= prices[i - period];
-    if (i >= period - 1) out[i] = sum / period;
-  }
-  return out;
-}
+export const computeSMA = smaSeries;
+export const computeEMA = emaSeries;
+export const computeHMA = hmaSeries;
+export const computeWMA = wmaSeries;
+export const computeKAMA = kamaSeries;
+export const computeFRAMA = framaSeries;
+export const computeT3 = t3Series;
+export const computeALMA = almaSeries;
+export const linregMA = lsmaSeries;
+export const computeLSMA = lsmaSeries;
+export const computeSLSMA = slsmaSeries;
 
-export function computeEMA(prices: number[], period: number): (number | null)[] {
-  const out: (number | null)[] = new Array(prices.length).fill(null);
-  const k = 2 / (period + 1);
-  let sum = 0;
-  for (let i = 0; i < period && i < prices.length; i++) sum += prices[i];
-  if (prices.length < period) return out;
-  let ema = sum / period;
-  out[period - 1] = ema;
-  for (let i = period; i < prices.length; i++) {
-    ema = prices[i] * k + ema * (1 - k);
-    out[i] = ema;
-  }
-  return out;
-}
+export type MaOpts = MaOptions;
 
-export function computeHMA(prices: number[], period: number): (number | null)[] {
-  const half = Math.max(1, Math.floor(period / 2));
-  const sqrtP = Math.max(1, Math.floor(Math.sqrt(period)));
-  const wmaHalf = computeWMA(prices, half);
-  const wmaFull = computeWMA(prices, period);
-  const diff: (number | null)[] = new Array(prices.length).fill(null);
-  for (let i = 0; i < prices.length; i++)
-    if (wmaHalf[i] !== null && wmaFull[i] !== null) diff[i] = 2 * (wmaHalf[i] as number) - (wmaFull[i] as number);
-  const out: (number | null)[] = new Array(prices.length).fill(null);
-  const wsum = (sqrtP * (sqrtP + 1)) / 2;
-  for (let i = sqrtP - 1; i < prices.length; i++) {
-    let acc = 0;
-    let bad = false;
-    for (let j = 0; j < sqrtP; j++) {
-      const v = diff[i - j];
-      if (v === null) {
-        bad = true;
-        break;
-      }
-      acc += v * (sqrtP - j);
-    }
-    if (!bad) out[i] = acc / wsum;
-  }
-  return out;
-}
-
-export function computeWMA(prices: number[], period: number): (number | null)[] {
-  const out: (number | null)[] = new Array(prices.length).fill(null);
-  if (period < 1 || prices.length < period) return out;
-  const denom = (period * (period + 1)) / 2;
-  for (let i = period - 1; i < prices.length; i++) {
-    let acc = 0;
-    for (let j = 0; j < period; j++) acc += prices[i - j] * (period - j);
-    out[i] = acc / denom;
-  }
-  return out;
-}
-
-export function computeKAMA(prices: number[], period: number): (number | null)[] {
-  const out: (number | null)[] = new Array(prices.length).fill(null);
-  if (prices.length <= period) return out;
-  const fastSC = 0.666;
-  const slowSC = 0.0645;
-  let kama = prices[period];
-  out[period] = kama;
-  for (let i = period + 1; i < prices.length; i++) {
-    const change = Math.abs(prices[i] - prices[i - period]);
-    let vol = 0;
-    for (let j = 0; j < period; j++) vol += Math.abs(prices[i - j] - prices[i - j - 1]);
-    const er = vol !== 0 ? change / vol : 0;
-    const sc = Math.pow(er * (fastSC - slowSC) + slowSC, 2);
-    kama = kama + sc * (prices[i] - kama);
-    out[i] = kama;
-  }
-  return out;
-}
-
-export function computeFRAMA(
-  highs: number[],
-  lows: number[],
-  period: number,
-  fc = 1,
-  sc = 198
-): (number | null)[] {
-  const out: (number | null)[] = new Array(highs.length).fill(null);
-  const n = period;
-  const half = Math.floor(n / 2);
-  if (n < 2 || half < 1 || highs.length < n + half) return out;
-  const w = Math.log(2 / (sc + 1));
-  const minA = 2 / (sc + 1);
-  const hl2 = new Array(highs.length);
-  for (let i = 0; i < highs.length; i++) hl2[i] = (highs[i] + lows[i]) / 2;
-  let frama = hl2[0];
-  let prevDim: number | null = null;
-  for (let i = 0; i < highs.length; i++) {
-    let alpha: number;
-    let dim: number | null = null;
-    if (i >= n + half - 1) {
-      let h1 = -Infinity;
-      let l1 = Infinity;
-      for (let k = i - half + 1; k <= i; k++) {
-        if (highs[k] > h1) h1 = highs[k];
-        if (lows[k] < l1) l1 = lows[k];
-      }
-      let h2 = -Infinity;
-      let l2 = Infinity;
-      for (let k = i - half - n + 1; k <= i - half; k++) {
-        if (highs[k] > h2) h2 = highs[k];
-        if (lows[k] < l2) l2 = lows[k];
-      }
-      let h3 = -Infinity;
-      let l3 = Infinity;
-      for (let k = i - n + 1; k <= i; k++) {
-        if (highs[k] > h3) h3 = highs[k];
-        if (lows[k] < l3) l3 = lows[k];
-      }
-      const n1 = (h1 - l1) / half;
-      const n2 = (h2 - l2) / half;
-      const n3 = (h3 - l3) / n;
-      let d: number;
-      if (n1 > 0 && n2 > 0 && n3 > 0) {
-        d = (Math.log(n1 + n2) - Math.log(n3)) / Math.log(2);
-        prevDim = d;
-      } else d = prevDim ?? 0;
-      dim = d;
-    }
-    if (dim !== null) {
-      const e = Math.exp(w * (dim - 1));
-      const a0 = e > 1 ? 1 : e < 0.01 ? 0.01 : e;
-      const oldN = (2 - a0) / a0;
-      const a = 2 / (((sc - fc) * (oldN - 1)) / (sc - 1) + fc + 1);
-      alpha = a < minA ? minA : a > 1 ? 1 : a;
-    } else alpha = minA;
-    frama = (1 - alpha) * frama + alpha * hl2[i];
-    if (i >= n + half - 1) out[i] = frama;
-  }
-  return out;
-}
-
-export function computeT3(prices: number[], period: number, vf = 0.7): (number | null)[] {
-  const n = prices.length;
-  const out: (number | null)[] = new Array(n).fill(null);
-  if (n === 0 || period < 1) return out;
-  const k = 2 / (period + 1);
-  const ema = (arr: number[]): number[] => {
-    const r = new Array(arr.length);
-    r[0] = arr[0];
-    for (let i = 1; i < arr.length; i++) r[i] = k * arr[i] + (1 - k) * r[i - 1];
-    return r;
-  };
-  const e1 = ema(prices);
-  const e2 = ema(e1);
-  const e3 = ema(e2);
-  const e4 = ema(e3);
-  const e5 = ema(e4);
-  const e6 = ema(e5);
-  const v2 = vf * vf;
-  const v3 = v2 * vf;
-  const c1 = -v3;
-  const c2 = 3 * v2 + 3 * v3;
-  const c3 = -6 * v2 - 3 * vf - 3 * v3;
-  const c4 = 1 + 3 * vf + v3 + 3 * v2;
-  const start = Math.min(n, 3 * period);
-  for (let i = start; i < n; i++) out[i] = c1 * e6[i] + c2 * e5[i] + c3 * e4[i] + c4 * e3[i];
-  return out;
-}
-
-export function computeALMA(prices: number[], period: number, offset = 0.85, sigma = 6): (number | null)[] {
-  const n = prices.length;
-  const out: (number | null)[] = new Array(n).fill(null);
-  if (n === 0 || period < 2 || n < period) return out;
-  const m = offset * (period - 1);
-  const s = period / sigma;
-  const weights = new Array(period);
-  let wsum = 0;
-  for (let i = 0; i < period; i++) {
-    const w = Math.exp(-Math.pow(i - m, 2) / (2 * s * s));
-    weights[i] = w;
-    wsum += w;
-  }
-  if (wsum === 0) return out;
-  for (let i = period - 1; i < n; i++) {
-    let acc = 0;
-    for (let j = 0; j < period; j++) acc += weights[j] * prices[i - period + 1 + j];
-    out[i] = acc / wsum;
-  }
-  return out;
-}
-
-export function linregMA(prices: number[], period: number, offset = 0): (number | null)[] {
-  const n = prices.length;
-  const out: (number | null)[] = new Array(n).fill(null);
-  if (n === 0 || period < 2 || n < period) return out;
-  const p = period;
-  const sumX = (p * (p - 1)) / 2;
-  const sumXX = ((p - 1) * p * (2 * p - 1)) / 6;
-  const denom = p * sumXX - sumX * sumX;
-  if (denom === 0) return out;
-  for (let i = period - 1; i < n; i++) {
-    let sumY = 0;
-    let sumXY = 0;
-    let ok = true;
-    for (let j = 0; j < period; j++) {
-      const v = prices[i - period + 1 + j];
-      if (v === null || !Number.isFinite(v)) {
-        ok = false;
-        break;
-      }
-      sumY += v;
-      sumXY += j * v;
-    }
-    if (!ok) continue;
-    const slope = (p * sumXY - sumX * sumY) / denom;
-    const intercept = (sumY - slope * sumX) / p;
-    out[i] = intercept + slope * (period - 1 - offset);
-  }
-  return out;
-}
-
-export function computeLSMA(prices: number[], period: number, offset = 0): (number | null)[] {
-  return linregMA(prices, period, offset);
-}
-
-export function computeSLSMA(prices: number[], period: number, offset = 0): (number | null)[] {
-  const first = linregMA(prices, period, offset);
-  return linregMA(first as number[], period, offset);
-}
-
-export interface MaOpts {
-  highs?: number[];
-  lows?: number[];
-  framaFC?: number;
-  framaSC?: number;
-  t3VolumeFactor?: number;
-  almaOffset?: number;
-  almaSigma?: number;
-  lsmaOffset?: number;
-}
-
+/** (prices, period, type, opts) → MA series; an unknown type falls through to FRAMA, as before. */
 export function computeMA(prices: number[], period: number, type: string, opts?: MaOpts): (number | null)[] {
-  if (type === "SMA") return computeSMA(prices, period);
-  if (type === "EMA") return computeEMA(prices, period);
-  if (type === "HMA") return computeHMA(prices, period);
-  if (type === "WMA") return computeWMA(prices, period);
-  if (type === "DEMA") return demaSeries(prices, period);
-  if (type === "TEMA") return temaSeries(prices, period);
-  if (type === "KAMA") return computeKAMA(prices, period);
-  if (type === "T3") return computeT3(prices, period, opts?.t3VolumeFactor ?? 0.7);
-  if (type === "ALMA") return computeALMA(prices, period, opts?.almaOffset ?? 0.85, opts?.almaSigma ?? 6);
-  if (type === "LSMA") return computeLSMA(prices, period, opts?.lsmaOffset ?? 0);
-  if (type === "SLSMA") return computeSLSMA(prices, period, opts?.lsmaOffset ?? 0);
-  const highs = opts?.highs ?? prices;
-  const lows = opts?.lows ?? prices;
-  const fc = opts?.framaFC ?? 1;
-  const sc = opts?.framaSC ?? 198;
-  return computeFRAMA(highs, lows, period, fc, sc);
+  return computeMaByType(prices, period, ((MA_TYPES as readonly string[]).includes(type) ? type : "FRAMA") as MaType, opts);
 }
 
 export function legLabel(leg: ComboLeg): string {

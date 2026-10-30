@@ -67,7 +67,6 @@ const WeeklyRanks = lazy(() => import("@/pages/WeeklyRanks"));
 const PairRank = lazy(() => import("@/pages/PairRank"));
 const Scatter = lazy(() => import("@/pages/Scatter"));
 const Pairs = lazy(() => import("@/pages/Pairs"));
-const PairsScreener = lazy(() => import("@/pages/PairsScreener"));
 const Scanner = lazy(() => import("@/pages/Scanner"));
 const Macro = lazy(() => import("@/pages/Macro"));
 const MacroRegime = lazy(() => import("@/pages/MacroRegime"));
@@ -683,7 +682,7 @@ const PAGES = [
   { path: "/pair-rank", label: "Pair Rank" },
   { path: "/scatter", label: "XY Scatter" },
   { path: "/pairs", label: "Pairs" },
-  { path: "/pair-screener", label: "Pair Screener" },
+  { path: "/pair-screener", label: "Pair Screener (Stock Screener mode)" },
   { path: "/macro", label: "Macro" },
   { path: "/regime", label: "Regime" },
   { path: "/correlation", label: "Correlation" },
@@ -824,7 +823,8 @@ function AppShell() {
               <Route path="/scatter" component={Scatter} />
               <Route path="/pairs" component={Pairs} />
               <Route path="/pair-ratios">{() => <PairRank initialTab="ratios" />}</Route>
-              <Route path="/pair-screener" component={PairsScreener} />
+              {/* Pair Screener is the Stock Screener's Cointegration mode now (plan §21) */}
+              <Route path="/pair-screener">{() => <Screener initialMode="coint" />}</Route>
               <Route path="/scanner" component={Scanner} />
               <Route path="/macro" component={Macro} />
               <Route path="/regime" component={MacroRegime} />
@@ -868,7 +868,7 @@ function AppShell() {
               <Route path="/gap-fill" component={GapFillScreener} />
               <Route path="/fib-analysis" component={FibScreener} />
               <Route path="/liquidity-capacity" component={LiquidityCapacity} />
-              <Route path="/screener" component={Screener} />
+              <Route path="/screener">{() => <Screener />}</Route>
               <Route path="/ratings">{() => <Sentiment initialFamily="ratings" />}</Route>
               <Route path="/setups-screener" component={SetupsScreener} />
               <Route path="/pattern-screener" component={PatternScreener} />

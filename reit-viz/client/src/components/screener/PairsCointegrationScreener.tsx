@@ -1,4 +1,10 @@
-// Reconstructed from recovered-bundle/PairsScreener-BeEnKZ3a.js on 2026-06-11
+// "Cointegration" mode of the Stock Screener (docs/valuation-pairs-consolidation-plan.md §21): the
+// former /pair-screener page body, verbatim — OLS-residual / log-ratio cointegration screen over
+// every pair of the scope (ADF p-value, half-life, |z|, stability, walk-forward win rate, as-of),
+// universe or pair-combo scope, workbook or global source, class / geo / basket filters, CSV,
+// nightly alert `pair-screener`, templates, workspace key `pair-screener`, Open-in-Pairs. Hosted by
+// pages/Screener.tsx; /pair-screener aliases there. (Body reconstructed from
+// recovered-bundle/PairsScreener-BeEnKZ3a.js on 2026-06-11.)
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import * as React from "react";
 import { useUniverse } from "@/lib/universeContext";
@@ -33,7 +39,7 @@ import { AlertMeButton } from "@/components/AlertMeButton";
 import DateInput from "@/components/DateInput";
 
 
-export default function PairsScreener() {
+export function PairsCointegrationScreener() {
   const { filteredTickersList, isFiltered, totalCount, allTickers } = useUniverse();
   const [, navigateTo] = useLocation();
   const workspaceState = useWorkspaceTab as any;
@@ -607,3 +613,4 @@ function NumericField({ label, value, onChange, min, max, step = 1, testId }: {
     </label>
   );
 }
+export default PairsCointegrationScreener;

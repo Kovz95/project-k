@@ -140,10 +140,7 @@ export const RESEARCH_REGISTRY: ResearchEntry[] = [
     blurb: "Rank stocks by beta to any macro factor (10Y, 2s10s, real rates, oil, CPI, any ticker) with a market control, rolling-beta history and rising/falling regimes",
     Component: lazy(() => import("@/pages/MacroSensitivity")) },
   // ── Pairs ──
-  { key: "pair", label: "Pair Screener", route: "/pair-screener", family: "pairs", legacy: "scr",
-    verbs: { screen: "full", evaluate: "full" },
-    blurb: "Cointegration screen (ADF, half-life, z) with a real-P&L backtest gate",
-    Component: lazy(() => import("@/pages/PairsScreener")) },
+  // Pair Screener → the Stock Screener's "Cointegration" mode (plan §21); key "pair" aliases to "stock".
   { key: "pairopt", label: "Pair Opt", route: "/pair-optimizer", family: "pairs", legacy: "opt", legacyKey: "pair", runAll: true,
     verbs: { optimize: "full" },
     blurb: "Best z-score window per pair inside a classification group",
@@ -198,7 +195,7 @@ export const RESEARCH_REGISTRY: ResearchEntry[] = [
 
 export const RESEARCH_BY_KEY: ReadonlyMap<string, ResearchEntry> = new Map(RESEARCH_REGISTRY.map((e) => [e.key, e]));
 /** Retired keys → their new home (saved selections / alias routes keep working). */
-export const RESEARCH_KEY_ALIASES: Record<string, string> = { pd: "valscreen", attrscreen: "valscreen" };
+export const RESEARCH_KEY_ALIASES: Record<string, string> = { pd: "valscreen", attrscreen: "valscreen", pair: "stock" };
 export const canonicalResearchKey = (k: string): string => RESEARCH_KEY_ALIASES[k] ?? k;
 /** Keys → canonical, known, de-duplicated (order kept). */
 export function normalizeResearchKeys(keys: unknown): string[] {
