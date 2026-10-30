@@ -46,6 +46,7 @@ const SCREEN_LABEL: Record<string, string> = {
   "pd-screener": "P/D Screener",
   "setups-screener": "Setups Screener",
   "universal-screener": "Universal Screener",
+  "fundamentals-print": "Fundamental prints",
   "range-bands": "Range Optimizer",
   "auto-trendline": "Fractal Trendline BT",
   "sentiment-pairs": "Sentiment Pairs",

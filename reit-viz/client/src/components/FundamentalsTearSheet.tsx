@@ -15,7 +15,8 @@ import { ChevronDown, ChevronRight, LineChart } from "lucide-react";
 import { API_BASE } from "@/lib/queryClient";
 import { formatMetricValue, getTickerSlim, type RawTickerData } from "@/lib/dataService";
 import { useMetricCatalog, conceptRowFor } from "@/lib/metricCatalog";
-import { hasFundamentals } from "@/lib/fundamentalPeriods";
+import { hasFundamentals, useFundamentalPeriods } from "@/lib/fundamentalPeriods";
+import { AlertMeButton } from "@/components/AlertMeButton";
 import type { Cadence } from "@shared/fundamentalTransforms";
 
 interface Period { label: string; end: string; reported: string | null; stamp: string | null }
@@ -89,6 +90,7 @@ export default function FundamentalsTearSheet({ ticker, onPlot }: { ticker: stri
   const [cadence, setCadence] = useState<Cadence>("Q");
   const [consensus, setConsensus] = useState<RawTickerData | null>(null);
   const catalog = useMetricCatalog();
+  const coveredCount = Object.keys(useFundamentalPeriods() ?? {}).length;
 
   useEffect(() => {
     let cancelled = false;
@@ -187,6 +189,16 @@ export default function FundamentalsTearSheet({ ticker, onPlot }: { ticker: stri
           {latestFY ? ` · ${latestFY.label}` : ""} · FYE {MONTHS[table.fiscalYearEndMonth - 1]} · {table.order.length} rows
         </span>
         <div className="ml-auto flex items-center gap-1">
+          <AlertMeButton
+            screenId="fundamentals-print"
+            route="/data"
+            defaultName="Fundamental prints"
+            testIdPrefix="fund-print-alert"
+            getSpec={() => ({
+              spec: { scope: "all", windowDays: 7 },
+              summary: `Every company with uploaded fundamentals (${coveredCount} today, new uploads included): a hit the night a new quarter or fiscal year prints, with the headline reported numbers and their YoY.`,
+            })}
+          />
           {(["Q", "FY"] as Cadence[]).map((c) => (
             <button key={c} type="button" onClick={() => setCadence(c)} data-testid={`fund-sheet-cadence-${c}`} data-active={cadence === c ? "true" : undefined}
               className={`px-1.5 py-0.5 rounded border ${cadence === c ? "bg-primary/15 text-primary border-primary/40" : "text-muted-foreground border-border hover:text-foreground"}`}>

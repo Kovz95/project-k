@@ -17,21 +17,37 @@
 
 import { mean, stdDev, type EventBundle } from "./eventStudy";
 import { getTickerEvents, getMacroEventDates } from "./dataService";
-import { printIndices } from "./guidanceMetrics";
+import { printsOf, printsKey, conceptSignalMetric, fundMeasureUnit, FUND_MEASURE_LABELS, type FundMeasure } from "./fundamentalSignals";
+import { CONCEPT_BY_ID } from "@shared/fundamentalConcepts";
 
 export type TechnicalConditionType = "sigma" | "high52" | "low52" | "gap";
 export type CalendarEventType = "earnings" | "ex_dividend" | "CPI" | "NFP" | "FOMC" | "GDP";
 export type CalendarConditionType = CalendarEventType | "month" | "window";
-/** "fundamental" = a guidance print: the workbook's guidance-at-issuance gap
- *  (the type name is kept so saved studies keep loading). */
+/** "fundamental" = a fundamental print: the market workbook's guidance-at-
+ *  issuance gap ("Guidance") or a reported concept from the uploaded
+ *  fundamentals ("Concept": level / QoQ / YoY of e.g. FFO per share, resolved
+ *  per company through the concept map). The event is the print bar. */
 export type StudyConditionType = TechnicalConditionType | CalendarConditionType | "fundamental";
 
 /** Sparse print series a "fundamental" condition gates on. */
-export type FundConditionKind = "Guidance";
-export const FUND_CONDITION_KINDS: FundConditionKind[] = ["Guidance"];
+export type FundConditionKind = "Guidance" | "Concept";
+export const FUND_CONDITION_KINDS: FundConditionKind[] = ["Concept", "Guidance"];
 export const FUND_KIND_LABELS: Record<FundConditionKind, string> = {
+  "Concept": "Reported fundamental (uploaded)",
   "Guidance": "Guidance vs consensus @ issuance",
 };
+export type FundConditionOp = "gte" | "lte" | "any";
+
+/** The key a condition's print series is stored under in StudyMaskOpts.fundSeries
+ *  (its ordinal companion sits under printsKey(key)): the slot name for guidance,
+ *  the virtual "Reported · …" metric for a concept. */
+export function fundSeriesKey(c: Pick<StudyCondition, "fundKind" | "fundConcept" | "fundMeasure">): string {
+  return (c.fundKind ?? "Guidance") === "Guidance" ? "Guidance" : conceptSignalMetric(c.fundConcept || "ffo_ps", c.fundMeasure || "yoy");
+}
+/** The metric a Concept condition fetches (null for the guidance slot). */
+export function fundSeriesMetric(c: Pick<StudyCondition, "fundKind" | "fundConcept" | "fundMeasure">): string | null {
+  return (c.fundKind ?? "Guidance") === "Concept" ? fundSeriesKey(c) : null;
+}
 
 export type SigmaDirection = "either" | "up" | "down";
 export type SigmaBasis = "rolling" | "full";
@@ -52,12 +68,18 @@ export interface StudyCondition {
   month: number;
   /** "MM-DD" anchors for type "window": fires on the first bar at/after startMMDD each year. */
   startMMDD: string;
-  // guidance-print params (type "fundamental"): fires on issuance/revision
-  // bars where the guidance-vs-consensus gap prints a value passing the
-  // comparator. The series arrives via opts.fundSeries.
+  // fundamental-print params (type "fundamental"): fires on the PRINT bars of
+  // the series where the printed value passes the comparator ("any" = every
+  // print). Guidance: the guidance-vs-consensus gap at issuance / revision.
+  // Concept: a reported concept's level / QoQ / YoY from the uploaded
+  // fundamentals. The series arrives via opts.fundSeries (see fundSeriesKey).
   fundKind: FundConditionKind;
-  fundOp: "gte" | "lte";
+  fundOp: FundConditionOp;
   fundThreshold: number;
+  /** Concept id (shared/fundamentalConcepts) for fundKind "Concept". */
+  fundConcept: string;
+  /** What of the concept is read for fundKind "Concept". */
+  fundMeasure: FundMeasure;
   /** Backward smear: condition counts as firing at bar i if its raw mask
    *  fired in [i-withinBars, i] (i.e. up to N bars EARLIER — one-sided). */
   withinBars: number;
@@ -76,7 +98,7 @@ export function newStudyCondition(type: StudyConditionType = "sigma"): StudyCond
     sigma: 2, sigmaWindow: 60, sigmaDirection: "either", sigmaBasis: "rolling",
     gapPct: 2, gapDirection: "either",
     month: new Date().getMonth() + 1, startMMDD: "01-01",
-    fundKind: "Guidance", fundOp: "gte", fundThreshold: 0,
+    fundKind: "Concept", fundConcept: "ffo_ps", fundMeasure: "yoy", fundOp: "gte", fundThreshold: 0,
     withinBars: 0,
   };
 }
@@ -102,8 +124,16 @@ export function studyConditionLabel(c: StudyCondition): string {
   if (c.type === "month") return `Start of ${MONTH_NAMES[(c.month - 1 + 12) % 12]}${within}`;
   if (c.type === "window") return `Yearly window ${c.startMMDD}${within}`;
   if (c.type === "fundamental") {
-    const op = c.fundOp === "gte" ? "≥" : "≤";
-    return `${FUND_KIND_LABELS[c.fundKind] ?? c.fundKind} ${op} ${c.fundThreshold}${within}`;
+    const kind = c.fundKind ?? "Guidance";
+    const op = c.fundOp === "gte" ? "≥" : c.fundOp === "lte" ? "≤" : null;
+    if (kind === "Concept") {
+      const concept = c.fundConcept || "ffo_ps", measure = c.fundMeasure || "yoy";
+      const what = `${CONCEPT_BY_ID[concept]?.label ?? concept}${measure === "level" ? "" : ` ${FUND_MEASURE_LABELS[measure]}`}`;
+      const unit = fundMeasureUnit(concept, measure);
+      const unitText = unit === "%" || unit === "pts" || unit === "bps" ? unit : "";
+      return op ? `${what} ${op} ${c.fundThreshold}${unitText ? ` ${unitText}` : ""}${within}` : `${what} print${within}`;
+    }
+    return op ? `${FUND_KIND_LABELS[kind]} ${op} ${c.fundThreshold}${within}` : `${FUND_KIND_LABELS[kind]} print${within}`;
   }
   return `${CAL_LABELS[c.type as CalendarEventType] ?? c.type}${within}`;
 }
@@ -192,9 +222,10 @@ function dailyReturns(closes: (number | null)[]): (number | null)[] {
  *  move is unavailable). */
 export interface StudyMaskOpts {
   extremeWindow?: number;
-  /** Guidance print series (forward-filled onto the bundle's bars), keyed by
-   *  kind — required for type "fundamental" conditions. */
-  fundSeries?: Partial<Record<FundConditionKind, (number | null)[]>>;
+  /** Fundamental print series (forward-filled onto the bundle's bars), keyed by
+   *  fundSeriesKey(condition), each optionally with its print-ordinal companion
+   *  under printsKey(key) — required for type "fundamental" conditions. */
+  fundSeries?: Record<string, (number | null)[] | undefined>;
 }
 
 export function computeStudyMask(
@@ -282,14 +313,16 @@ export function computeStudyMask(
       if (fire) { mask[i] = true; value[i] = gap; }
     }
   } else if (cond.type === "fundamental") {
-    // Fires on print bars (value changes of the forward-filled series) that
-    // pass the comparator; the trigger value is the print itself, so the
-    // study's trigger-value column reads as the guidance gap.
-    const series = opts?.fundSeries?.[cond.fundKind];
+    // Fires on print bars (the ordinal companion's ticks, else value changes
+    // of the forward-filled series) that pass the comparator; the trigger
+    // value is the print itself, so the study's trigger-value column reads as
+    // the guidance gap / the reported value.
+    const key = fundSeriesKey(cond);
+    const series = opts?.fundSeries?.[key];
     if (series && series.length === n) {
-      for (const i of printIndices(series)) {
-        const v = series[i]!;
-        const fire = cond.fundOp === "gte" ? v >= cond.fundThreshold : v <= cond.fundThreshold;
+      const op = cond.fundOp ?? "gte";
+      for (const { idx: i, value: v } of printsOf(series, opts?.fundSeries?.[printsKey(key)])) {
+        const fire = op === "any" || (op === "gte" ? v >= cond.fundThreshold : v <= cond.fundThreshold);
         if (fire) { mask[i] = true; value[i] = v; }
       }
     }

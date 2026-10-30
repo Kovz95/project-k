@@ -475,7 +475,78 @@ loaders refuse to recurse on an unchanged or still-virtual name. Found with a CD
 **Not done in B (deliberate):** `Reported vs FY0 consensus` (the FY0 roll day vs the Q4 print day is ambiguous — needs
 the roll events); Re-rate windows in prints rather than bars (Phase F).
 
-## 9. Non-goals
+## 9. Phase C status (2026-10-30, built — see the commit for the verify results)
+
+Built with the §6 defaults. One pure kernel, `client/src/lib/fundamentalSignals.ts` (worker-safe: no DOM, fetch or
+React), feeds all three surfaces, so a signal written once works for any uploaded workbook that maps the concept.
+
+**Kernel** — a fundamental series reaches a detector as the forward-filled step on the bar axis plus a companion of
+print ORDINALS (`printsKey(metric)` = `"<metric> #prints"`, forward-filled 1, 2, 3 …). Two consecutive prints can
+carry the same value (occupancy 95.0 → 95.0), so the ordinal — not a value change — says where the prints are;
+`printsOf(values, ordinals)` falls back to value changes when the companion is missing (the guidance slot).
+`conceptSignalMetric(concept, measure, cadence)` names what a signal reads: `Reported · <label> (Q)`, `… YoY %`
+(`… YoY Δpts` for percent-unit concepts), `… QoQ %`, `… YoY Δbps`. Detectors: `detectYoySignFlip` (strict sign
+change), `detectAcceleration` (±k pts), `detectInflection` (crosses 0 after N same-sign prints), `detectPrintExtreme`
+(new N-print high / low), `detectChange` (QoQ ≥ k% / ≤ −k%), `detectLevelCross`, `detectVsInitialGuidance`
+(FY actual vs the FIRST guidance print strictly between the previous FY print and this one — REITs issue next year's
+guidance with the Q4 print, so the print ON the prior FY bar is ambiguous; the first in-year print is the unambiguous
+"initial"), `detectPrints`. `fundSignalMetrics(id, params)` lists the virtual metrics a signal reads; `detectFundSignal`
+dispatches by id.
+
+**Universal Screener** — `fundamental` family relabelled "Fundamentals"; 8 signals beside `fund.guidance_gap`
+(`fundSignal()` helper: `requires.valuation` = the union of the presets' virtual metrics, so `requiredValuationMetrics`
+loads them per company and an unmapped concept simply yields no series; concept presets are keyed by the concept id):
+
+| id | presets | fires on the print bar when… |
+|---|---|---|
+| `fund.yoy_sign_flip` | revenue, noi, ffo_ps, affo_ps, eps | `Reported · <c> (Q) YoY %` changes sign (long → positive) |
+| `fund.yoy_accel` | revenue / noi / ffo_ps / affo_ps ±2 pts, eps ±5 pts | YoY − previous YoY ≥ ±k |
+| `fund.margin_inflection` | noi_margin, ebitda_margin (N = 2) | YoY Δbps crosses 0 after N same-sign prints |
+| `fund.kpi_extreme` | occupancy, leasing_spread_cash, retention, ss_noi_growth, backlog (N = 8) | new N-print high (long) / low (short) |
+| `fund.dividend_change` | any, ≥ ±2% | `Reported · Dividend per share (Q) QoQ %` > 0 (raise) / < 0 (cut) |
+| `fund.leverage_cross` | 5.5×, 6×, 7× | `Reported · Net debt / EBITDA (Q)` falls below (long) / rises above (short) |
+| `fund.vs_guidance_mid` | FFO/share ±1%, ±3%; EPS ±1% | FY actual vs initial guidance midpoint ≥ ±k% (fires on the FY print bar) |
+| `fund.print_today` | any | every print of the first headline concept the company maps (revenue → ffo_ps → affo_ps → eps → noi → ebitda) |
+
+`universalSweep.buildSingleBundle` stores the ordinal companion next to every `Reported ·` series
+(`isReportedMetric`), so `truncateBundle` / `resampleBundle` carry it along. The existing `FUND_FREQ_FLOOR` (0.3 / yr)
+applies to the whole family. The alert adapter (`server/alerts/adapters.ts universalScreener`) loads the metric
+catalog first (the worker had none — `Reported ·` names resolve through it) and, for a reported-print firing, prefixes
+the detail with `fundamentalFiringText`: `printed 4Q24 · Revenue 484.0 · …` (period from `lib/fundamentalPeriods`,
+value from the series the detector read).
+
+**Event Lab** — condition type `fundamental` is now "Fundamental print" (`eventSources.ts`): `fundKind` "Concept"
+(default: FFO per share · YoY change · ≥ 0) | "Guidance" (the old slot, unchanged); `fundConcept`, `fundMeasure`
+(level / qoq / yoy), `fundOp` gte | lte | **any** (every print). The series is stored under
+`fundSeriesKey(cond)` (the virtual metric name, or "Guidance") with its ordinal companion under `printsKey(key)`;
+`computeStudyMask` fires on `printsOf(...)`, trigger value = the printed value. `StudyFamily.fetchFundPts` fetches each
+condition's series once (`getMetricSeries(symbol, metric, { slim: true })` — the concept resolves per company, a symbol
+without the row yields no events). Editor testids: `select-fund-kind`, `select-fund-concept`
+(`fund-concept-opt-<id>`), `select-fund-measure` (`fund-measure-opt-<m>`), `select-fund-op` (`fund-op-opt-any`),
+`input-fund-threshold` (hidden for "any"; label carries the unit). Saved studies load unchanged (`fundKind` defaults
+to "Guidance" when absent).
+
+**Alerts** — new adapter `fundamentals-print` (inbox label "Fundamental prints"), created from the Data Explorer tear
+sheet's "Alert me" (`fund-print-alert`): spec `{ scope: "all" | "list", targets?, windowDays = 7 }`; `scope: "all"`
+follows EVERY covered company live (new uploads included). A hit per company whose latest Q / FY print falls within
+the window of today's data date — label `printed 4Q24 · FY24 · reported 2025-02-07` (Q4 and FY folded when they share
+the date), direction 0, date = the print's axis date, detail = up to 5 headline reported numbers with YoY
+(`Revenue 484.0 (11.01% YoY) · FFO per share 1.64 (5.13% YoY) · …`; values come from `getMetricSeries` already in display units, so the adapters format with `formatMetricDisplay`, not `formatMetricValue`). Key = company + period, so the "only new" mode
+posts once per print.
+
+**Verify** — `npx tsx scripts/test-fundamental-signals.ts` (48 checks: ordinals / prints, metric names, every detector,
+the catalog wiring incl. `detect()` through a bundle, the Event Lab mask); `verify-fundamentals.mjs` 152 (unchanged
+paths); `verify-fundamentals-ui.mjs` section C3 (139 total, 31 new): Universal page family label + popover + a sweep on the
+fixture (print rows for AAA/BBB firing, dividend-raise rows, 5.5× leverage cross short, no sign flips), the universal
+alert created from the page and the `fundamentals-print` alert created by API → run → inbox hits (`printed 4Q24 · FY24`,
+headline detail, `printed 4Q24 · Revenue 484` ahead of the universal stats), Event Lab Study on AAA (FFO/share YoY ≥ 0
+→ 4 events, level · any → 8, Occupancy ≤ 95.5 → 3).
+
+**Not done in C (deliberate):** Pair Rank judge candidates do not admit the print signals yet (they are close-free
+and print-indexed, so nothing blocks it — a follow-up when a use case appears); the Earnings family's "fundamentals
+at this print" row is P3 (Phase D).
+
+## 10. Non-goals
 
 * No return to the removed `Fund: ` / `xl:` ingest; everything goes through the shared period tables.
 * No estimate columns in fundamentals sheets (spec rule 11) — estimates stay the market workbook's job.

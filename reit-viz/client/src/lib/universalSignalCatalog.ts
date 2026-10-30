@@ -28,6 +28,7 @@ import {
 } from "@/lib/indicators";
 import { computeFracDiff, computeRobustZScore, computeMinMaxNorm, computeRegResidual, computeRollingPercentile, computePctBandPosition, computeWinsorizedZScore, computeIqrPosition, computeRankRoc, computePersistence, computePctileDispersion, computeTDSequential, computeDeMarker, computeTDREI } from "@/lib/quantIndicators";
 import { printIndices, GUIDANCE_SLOT } from "@/lib/guidanceMetrics";
+import { detectFundSignal, fundSignalMetrics, type FundSignalId } from "@/lib/fundamentalSignals";
 import { computeResponseAnalogOnBars } from "@/lib/responseAnalog";
 import { walkForwardBreaks, type BreakKind } from "@/lib/keyTechnicals";
 import { macdCrosses, normalizeMacdSrConfig, type MacdSrConfig } from "@/lib/macdSrLevels";
@@ -117,6 +118,10 @@ export interface CatalogSignal {
     ohlc?: boolean;
     volume?: boolean;
     valuation?: string[];
+    /** The signal runs when ANY of `valuation` is present (concept presets: a
+     *  company mapping only some of the concepts still gets those presets);
+     *  default = every listed series must be present. */
+    valuationAny?: boolean;
   };
   /** Costly signals are excluded from the sweep unless explicitly enabled. */
   costly?: boolean;
@@ -1357,6 +1362,27 @@ const valuationSignals: CatalogSignal[] = [
 // fire on the bars where the forward-filled series changes value.
 // ---------------------------------------------------------------------------
 
+/** A concept preset: id = the concept (so saved screens read as "revenue"), extra params merged. */
+const fundPreset = (concept: string, label: string, params: Record<string, number | string> = {}): ParamPreset =>
+  ({ id: concept, label, params: { concept, ...params } });
+
+/** A reported-print signal: `requires.valuation` is the union of the virtual
+ *  metrics its presets read (the bundle builder loads them per company; an
+ *  unmapped concept simply yields no series), detection = the shared kernel. */
+function fundSignal(id: FundSignalId, label: string, paramPresets: ParamPreset[]): CatalogSignal {
+  const metrics = [...new Set(paramPresets.flatMap((p) => fundSignalMetrics(id, p.params)))];
+  return {
+    id,
+    family: "fundamental",
+    label,
+    mode: "single",
+    directions: ["long", "short"],
+    requires: { valuation: metrics, valuationAny: true },
+    paramPresets,
+    detect: (b, p, dir) => detectFundSignal(id, p, dir, (key) => b.valuation?.[key]),
+  };
+}
+
 const fundamentalSignals: CatalogSignal[] = [
   {
     id: "fund.guidance_gap",
@@ -1380,6 +1406,41 @@ const fundamentalSignals: CatalogSignal[] = [
       );
     },
   },
+  // ── Reported-print signals (lib/fundamentalSignals; plan Phase C / P4) ──
+  // Concept-driven: each preset names a concept id that the bundle builder
+  // resolves per company through the catalog's concept map ("Reported · …"
+  // virtual metrics), so one signal covers every uploaded workbook. The
+  // detectors fire on PRINT bars (the sweep stores a print-ordinal companion
+  // next to each series, so equal consecutive prints still count).
+  fundSignal("fund.yoy_sign_flip", "Reported YoY turns positive / negative", [
+    fundPreset("revenue", "Revenue YoY"), fundPreset("noi", "NOI YoY"), fundPreset("ffo_ps", "FFO/share YoY"),
+    fundPreset("affo_ps", "AFFO/share YoY"), fundPreset("eps", "EPS YoY"),
+  ]),
+  fundSignal("fund.yoy_accel", "Reported YoY accelerates / decelerates", [
+    fundPreset("revenue", "Revenue YoY ±2 pts", { k: 2 }), fundPreset("noi", "NOI YoY ±2 pts", { k: 2 }),
+    fundPreset("ffo_ps", "FFO/share YoY ±2 pts", { k: 2 }), fundPreset("affo_ps", "AFFO/share YoY ±2 pts", { k: 2 }),
+    fundPreset("eps", "EPS YoY ±5 pts", { k: 5 }),
+  ]),
+  fundSignal("fund.margin_inflection", "Reported margin inflects (YoY Δbps crosses 0)", [
+    fundPreset("noi_margin", "NOI margin after 2 prints", { n: 2 }), fundPreset("ebitda_margin", "EBITDA margin after 2 prints", { n: 2 }),
+  ]),
+  fundSignal("fund.kpi_extreme", "Reported KPI at a new 8-print high / low", [
+    fundPreset("occupancy", "Occupancy 8-print extreme", { n: 8 }), fundPreset("leasing_spread_cash", "Cash leasing spread 8-print extreme", { n: 8 }),
+    fundPreset("retention", "Retention 8-print extreme", { n: 8 }), fundPreset("ss_noi_growth", "Same-store NOI growth 8-print extreme", { n: 8 }),
+    fundPreset("backlog", "Backlog 8-print extreme", { n: 8 }),
+  ]),
+  fundSignal("fund.dividend_change", "Reported dividend raised / cut", [
+    { id: "any", label: "any change", params: { k: 0 } }, { id: "k2", label: "≥ ±2%", params: { k: 2 } },
+  ]),
+  fundSignal("fund.leverage_cross", "Reported net debt / EBITDA crosses a level", [
+    { id: "x55", label: "5.5×", params: { x: 5.5 } }, { id: "x6", label: "6.0×", params: { x: 6 } }, { id: "x7", label: "7.0×", params: { x: 7 } },
+  ]),
+  fundSignal("fund.vs_guidance_mid", "FY actual vs initial guidance midpoint", [
+    { id: "ffo1", label: "FFO/share ±1%", params: { concept: "ffo_ps", guidance: "guidance_ffo_ps_mid", k: 1 } },
+    { id: "ffo3", label: "FFO/share ±3%", params: { concept: "ffo_ps", guidance: "guidance_ffo_ps_mid", k: 3 } },
+    { id: "eps1", label: "EPS ±1%", params: { concept: "eps", guidance: "guidance_eps_mid", k: 1 } },
+  ]),
+  fundSignal("fund.print_today", "Reported print (any headline row)", [{ id: "any", label: "any print", params: {} }]),
 ];
 
 /** Union of valuation metric keys needed by a set of enabled signal ids. */
@@ -1543,7 +1604,8 @@ export function signalsForBundle(
     if (s.requires.valuation) {
       const v = b.valuation;
       if (!v) return false;
-      if (!s.requires.valuation.every((m) => v[m]?.some((x) => x !== null))) return false;
+      const has = (m: string) => !!v[m]?.some((x) => x !== null);
+      if (!(s.requires.valuationAny ? s.requires.valuation.some(has) : s.requires.valuation.every(has))) return false;
     }
     return true;
   });

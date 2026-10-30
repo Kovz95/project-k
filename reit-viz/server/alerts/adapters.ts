@@ -1079,16 +1079,98 @@ const setupsScreener: Adapter = async (spec) => {
 // so the spec carries a slim copy). Key = setup + signal date: each new
 // firing posts once.
 const universalScreener: Adapter = async (spec) => {
-  const eng = await import("@/lib/universalSweep");
-  const rows = await eng.refreshFiringStatus(spec.rows, spec.settings);
-  return rows.filter((r) => r.firingNow).map((r) => ({
-    key: `${r.key}|${r.lastSignalDate}`,
-    subject: r.subject,
-    label: `${arrow(r.direction === "short" ? "down" : "up")} ${r.signalLabel} ${r.paramsLabel} (${r.direction})`,
-    direction: r.direction === "short" ? -1 : 1,
-    date: r.lastSignalDate ?? undefined,
-    detail: `${r.horizon} hit ${fmt(r.hitRate * 100, 0)}% · avg ${fmt(r.avgReturn)}% · t ${fmt(r.tStat, 1)} · ${r.occurrences} times · ${r.lastSignalBarsAgo ?? "?"} bars ago`,
-  }));
+  const [eng, mc, cat, fs] = await Promise.all([import("@/lib/universalSweep"), import("@/lib/metricCatalog"), import("@/lib/universalSignalCatalog"), import("@/lib/fundamentalSignals")]);
+  // Reported-print signals read "Reported · …" names that resolve per company
+  // through the catalog's concept map — the worker must hold the catalog.
+  await mc.loadMetricCatalog().catch(() => null);
+  const hits: AlertHit[] = [];
+  for (const r of (await eng.refreshFiringStatus(spec.rows, spec.settings)).filter((x) => x.firingNow)) {
+    let detail = `${r.horizon} hit ${fmt(r.hitRate * 100, 0)}% · avg ${fmt(r.avgReturn)}% · t ${fmt(r.tStat, 1)} · ${r.occurrences} times · ${r.lastSignalBarsAgo ?? "?"} bars ago`;
+    if (fs.isFundSignalId(r.signalId)) {
+      // "printed 2Q26 · NOI margin YoY Δbps −120" ahead of the hit-rate stats
+      const preset = cat.getCatalogSignal(r.signalId)?.paramPresets.find((p) => p.id === r.presetId);
+      const t = await fundamentalFiringText(r.subject, r.signalId, preset?.params ?? {}, r.lastSignalDate ?? null).catch(() => null);
+      if (t) detail = `${t} · ${detail}`;
+    }
+    hits.push({
+      key: `${r.key}|${r.lastSignalDate}`,
+      subject: r.subject,
+      label: `${arrow(r.direction === "short" ? "down" : "up")} ${r.signalLabel} ${r.paramsLabel} (${r.direction})`,
+      direction: r.direction === "short" ? -1 : 1,
+      date: r.lastSignalDate ?? undefined,
+      detail,
+    });
+  }
+  return hits;
+};
+
+/** Short display name of a virtual reported metric: "Reported · FFO per share (Q) YoY %" → "FFO per share YoY %". */
+const reportedShort = (m: string) => m.replace(/^Reported · /, "").replace(/ \((Q|FY)\)/, "");
+
+/** "printed 2Q26 · FFO per share YoY % 4.10%" for a reported-print firing: the
+ *  fiscal period stamped on the signal bar (lib/fundamentalPeriods) and the
+ *  value(s) the detector read there. */
+async function fundamentalFiringText(ticker: string, signalId: string, params: Record<string, number | string>, date: string | null): Promise<string | null> {
+  const [fs, ds, fp] = await Promise.all([import("@/lib/fundamentalSignals"), import("@/lib/dataService"), import("@/lib/fundamentalPeriods")]);
+  const parts: string[] = [];
+  if (date) {
+    const all = await fp.loadFundamentalPeriods().catch(() => null);
+    const p = fp.periodOfPrint(all, ticker, signalId === "fund.vs_guidance_mid" ? "FY" : "Q", date);
+    if (p) parts.push(`printed ${p.label}`);
+  }
+  const metrics = fs.fundSignalMetrics(signalId, params);
+  for (const m of metrics.slice(0, signalId === "fund.print_today" ? 3 : signalId === "fund.vs_guidance_mid" ? 2 : 1)) {
+    const pts = await ds.getMetricSeries(ticker, m).catch(() => []);
+    const at = (date ? pts.filter((x) => x.time <= date) : pts).pop();
+    if (at) parts.push(`${reportedShort(m)} ${ds.formatMetricDisplay(at.value, m)}`);
+  }
+  return parts.length ? parts.join(" · ") : null;
+}
+
+// ── Fundamental prints (Data Explorer → tear sheet "Alert me") — a hit the
+// night a company's uploaded fundamentals gain a new quarter / fiscal year
+// (lib/fundamentalPeriods: the latest print within the window of today's data
+// date), with the headline reported numbers and their YoY in the detail.
+// scope "all" follows EVERY covered company, new uploads included; "list"
+// freezes the names. Key = company + period.
+const fundamentalsPrint: Adapter = async (spec) => {
+  const [fp, mc, ds, fs, fc] = await Promise.all([import("@/lib/fundamentalPeriods"), import("@/lib/metricCatalog"), import("@/lib/dataService"), import("@/lib/fundamentalSignals"), import("@shared/fundamentalConcepts")]);
+  await mc.loadMetricCatalog(true).catch(() => null);
+  fp.clearFundamentalPeriodCache();
+  const all = await fp.loadFundamentalPeriods();
+  const tickers: string[] = spec.scope === "list" ? (spec.targets ?? []).map((t: string) => String(t).toUpperCase()) : Object.keys(all);
+  const windowDays = Number(spec.windowDays) > 0 ? Number(spec.windowDays) : 7;
+  const last = await lastDataDate();
+  const fresh = (print: string) => !last || (Date.parse(last) - Date.parse(print)) / 86_400_000 <= windowDays;
+  const headline = async (t: string, cadence: "Q" | "FY", print: string): Promise<string> => {
+    const parts: string[] = [];
+    for (const c of ["revenue", "noi", "ffo_ps", "affo_ps", "eps", "dps", "noi_margin", "occupancy"]) {
+      if (!mc.conceptRowFor(t, c)) continue;
+      const lvl = fs.conceptSignalMetric(c, "level", cadence);
+      const at = (await ds.getMetricSeries(t, lvl).catch(() => [])).filter((x) => x.time <= print).pop();
+      if (!at) continue;
+      const yoyM = fs.conceptSignalMetric(c, "yoy", cadence);
+      const yoy = (await ds.getMetricSeries(t, yoyM).catch(() => [])).filter((x) => x.time <= print).pop();
+      parts.push(`${fc.CONCEPT_BY_ID[c]?.label ?? c} ${ds.formatMetricDisplay(at.value, lvl)}${yoy ? ` (${ds.formatMetricDisplay(yoy.value, yoyM)} YoY)` : ""}`);
+      if (parts.length >= 5) break;
+    }
+    return parts.join(" · ");
+  };
+  const hits: AlertHit[] = [];
+  for (const t of tickers) {
+    const q = fp.periodAsOf(all, t, "Q"), fy = fp.periodAsOf(all, t, "FY");
+    const reported = (p: { full: string }) => { const r = /reported (\S+)/.exec(p.full); return r ? ` · reported ${r[1]}` : ""; };
+    if (q && fresh(q.print)) {
+      // the Q4 and FY prints usually share a date — one hit, both periods named
+      const sameDay = fy && fy.print === q.print;
+      hits.push({ key: `${t}|Q|${q.label}`, subject: t, label: `printed ${q.label}${sameDay ? ` · ${fy.label}` : ""}${reported(q)}`, direction: 0, date: q.print, detail: (await headline(t, "Q", q.print)) || undefined });
+      if (sameDay) continue;
+    }
+    if (fy && fresh(fy.print)) {
+      hits.push({ key: `${t}|FY|${fy.label}`, subject: t, label: `printed ${fy.label}${reported(fy)}`, direction: 0, date: fy.print, detail: (await headline(t, "FY", fy.print)) || undefined });
+    }
+  }
+  return hits;
 };
 
 // ── Range Optimizer (/range-optimizer, pool / basket stock-by-stock) —
@@ -1274,6 +1356,7 @@ export const ADAPTERS: Record<string, Adapter> = {
   "auto-trendline": autoTrendline,
   "range-bands": rangeBands,
   "universal-screener": universalScreener,
+  "fundamentals-print": fundamentalsPrint,
   "setups-screener": setupsScreener,
   "pd-screener": pdScreener,
   "ratings": ratings,

@@ -553,6 +553,142 @@ try {
   check("Current stat row reads '11.01% · 4Q24'", /11\.01% · 4Q24/.test(curRow ?? ""), curRow);
   await shot("c2-explorer-transform");
 
+  // ── C3. Phase C: reported-print signals in the Universal Screener, the Event
+  // Lab "Fundamental print" condition and the two alert adapters ──────────
+  console.log("C3 Phase C — Universal Screener");
+  const FUND_IDS = ["fund.yoy_sign_flip", "fund.yoy_accel", "fund.margin_inflection", "fund.kpi_extreme", "fund.dividend_change", "fund.leverage_cross", "fund.vs_guidance_mid", "fund.print_today"];
+  // Loose qualification so the 8-quarter fixture produces rows: 1M horizon, 1 occurrence, any hit rate, tiny target,
+  // and a wide firing window (the last 4Q24 print sits ~23 bars before the fixture axis ends).
+  const uhsSettings = { families: ["fundamental"], enabledSignalIds: FUND_IDS, horizon: "1M", hitRateThreshold: 0, minOccurrences: 1, freqFloorPerYear: 0, valuationFreqFloorPerYear: 0, targetPct: 0.5, cooldown: 1, firingLookbackBars: 60, minYearsData: 1, mode: "single" };
+  await boot("#/universal-screener", { "reit-viz:universal-screener:settings": JSON.stringify(uhsSettings) });
+  await waitFor('[data-testid="universal-screener-page"]');
+  check("family button reads 'Fundamentals' (was 'Guidance')", (await text('[data-testid="uhs-family-fundamental"]'))?.includes("Fundamentals"), await text('[data-testid="uhs-family-fundamental"]'));
+  await page.click('[data-testid="uhs-signals-toggle"]');
+  await waitFor('[data-testid="uhs-signals-popover"]');
+  const popText = await text('[data-testid="uhs-signals-popover"]');
+  check("signals popover lists the 8 reported-print signals under Fundamentals", /Fundamentals/.test(popText ?? "") && /Reported YoY turns positive/.test(popText ?? "") && /Reported margin inflects/.test(popText ?? "") && /Reported dividend raised/.test(popText ?? "") && /FY actual vs initial guidance/.test(popText ?? "") && /Reported print \(any headline row\)/.test(popText ?? ""), popText?.slice(0, 400));
+  check("…with the preset counts (5 YoY-flip concepts × 2 directions)", /Reported YoY turns positive \/ negative[\s\S]*?5×2/.test(popText ?? ""));
+  await page.click('[data-testid="uhs-signals-toggle"]');
+  let uc = null;
+  for (let i = 0; i < 40 && !/^2 tickers/.test(uc ?? ""); i++) { uc = await text('[data-testid="uhs-universe-count"]'); if (!/^2 tickers/.test(uc ?? "")) await sleep(500); }
+  check("fixture universe = 2 tickers", /^2 tickers/.test(uc ?? ""), uc);
+  await page.click('[data-testid="uhs-run"]');
+  await sleep(1500);
+  // the rows table shows the CURRENT view — read the full library (the firing view hides BBB, whose last print is > 60 bars old)
+  await page.click('[data-testid="uhs-view-library"]').catch(() => {});
+  let uhsRows = [];
+  for (let i = 0; i < 120; i++) {
+    await sleep(1000);
+    const busy = /Cancel/.test((await text('[data-testid="uhs-run"]')) ?? "");
+    uhsRows = await page.$$eval('[data-testid^="uhs-row-"]', (els) => els.map((e) => e.innerText.replace(/\s+/g, " ").trim()));
+    if (!busy && i > 3) break;
+  }
+  await shot("c3-universal");
+  const printRows = uhsRows.filter((r) => /Reported print \(any headline row\)/.test(r));
+  check("sweep qualified rows for the fixture companies", uhsRows.length > 0, uhsRows.slice(0, 4));
+  check("every row is in the Fundamentals family", uhsRows.length > 0 && uhsRows.every((r) => /Fundamentals/.test(r)), uhsRows.filter((r) => !/Fundamentals/.test(r)).slice(0, 3));
+  check("'Reported print' rows for AAA and BBB, long, firing (last print within the window)", printRows.some((r) => /^AAA/.test(r) && /long/.test(r) && /ON/.test(r)) && printRows.some((r) => /^BBB/.test(r) && /long/.test(r)), printRows);
+  check("AAA's print row counts the fixture's 8 quarterly prints (occurrences 7–8: the last may lack the 1M forward window)", printRows.some((r) => /^AAA/.test(r) && / [78] /.test(r)), printRows.filter((r) => /^AAA/.test(r)));
+  check("'Reported dividend raised' rows (the fixture raises every quarter)", uhsRows.some((r) => /Reported dividend raised \/ cut any change long/.test(r)), uhsRows.filter((r) => /dividend/.test(r)).slice(0, 3));
+  // the fixture's leverage only rises (5.0 → 5.7: a SHORT cross of 5.5×) and its price only rises, so the short row can never
+  // reach a hit rate > 0 and is correctly absent; the detector itself is covered by scripts/test-fundamental-signals.ts
+  check("no long leverage-cross row (leverage never falls through a level in the fixture)", !uhsRows.some((r) => /crosses a level .* long/.test(r)), uhsRows.filter((r) => /crosses/.test(r)).slice(0, 3));
+  check("no sign-flip rows: fixture YoY never changes sign", !uhsRows.some((r) => /turns positive/.test(r)));
+  // Alert on the library in view → the nightly adapter enriches reported-print hits with the period + value
+  await page.click('[data-testid="uhs-alert"]');
+  await waitFor('[data-testid="uhs-alert-create"]');
+  // "every hit": a "new"-mode alert's first run is a silent baseline and stores nothing
+  await page.evaluate(() => { const l = [...document.querySelectorAll("label")].find((e) => /every hit/.test(e.textContent)); l?.querySelector("input")?.click(); });
+  await page.click('[data-testid="uhs-alert-create"]');
+  await sleep(1500);
+  const alertList = (await getJ("/api/alerts")).alerts ?? [];
+  const uAlert = alertList.find((a) => a.screenId === "universal-screener");
+  check("universal alert created from the page", !!uAlert, alertList.map((a) => a.screenId));
+
+  console.log("C3 Phase C — alert adapters");
+  const fpAlert = await (await fetch(B + "/api/alerts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "TEST fundamental prints", screenId: "fundamentals-print", route: "/data", presetKey: null, config: null, spec: { scope: "all", windowDays: 100000 }, mode: "every" }) })).json();
+  check("fundamentals-print alert accepted", typeof fpAlert?.alert?.id === "number", fpAlert);
+  const alertIds = [uAlert?.id, fpAlert?.alert?.id].filter((x) => typeof x === "number");
+  await fetch(B + "/api/alerts/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: alertIds }) });
+  let runState = null;
+  for (let i = 0; i < 180; i++) { await sleep(1000); runState = (await getJ("/api/alerts")).run; if (runState && !runState.running && runState.lastFinishedAt) break; }
+  check("alert run finished", !!runState && !runState.running && /alerts? ·/.test(runState.lastSummary ?? ""), runState);
+  const afterRun = (await getJ("/api/alerts")).alerts ?? [];
+  check("both alerts ran ok", alertIds.every((id) => /^ok/.test(afterRun.find((a) => a.id === id)?.lastStatus ?? "")), afterRun.map((a) => [a.screenId, a.lastStatus]));
+  const fpHits = (await getJ(`/api/alerts/hits?alertId=${fpAlert?.alert?.id}&limit=50`)).hits ?? [];
+  check("fundamentals-print: a Q and an FY hit per company (the fixture reports FY 14 days after Q4, so they are not folded)", fpHits.length === 4 && ["AAA", "BBB"].every((t) => fpHits.some((h) => h.subject === t && /^printed 4Q24 · reported 20\d\d-\d\d-\d\d$/.test(h.label)) && fpHits.some((h) => h.subject === t && /^printed FY24 · reported 20\d\d-\d\d-\d\d$/.test(h.label))), fpHits.map((h) => [h.subject, h.label]));
+  const aaaHit = fpHits.find((h) => h.subject === "AAA" && /4Q24/.test(h.label));
+  const aaaFy = fpHits.find((h) => h.subject === "AAA" && /FY24/.test(h.label));
+  check("…FY hit reads the annual rows (Revenue 1,864 · NOI margin 68.80%, percent rows NOT re-scaled) with FY YoY", /Revenue 1,864\.0 \(11\.48% YoY\)/.test(aaaFy?.detail ?? "") && /NOI margin 68\.80% \(0\.40 pts YoY\)/.test(aaaFy?.detail ?? ""), aaaFy?.detail);
+  check("…detail carries the headline reported numbers with YoY (Revenue 484 +11.01%, FFO per share 1.64, Occupancy 96.40%)", /Revenue 484/.test(aaaHit?.detail ?? "") && /11\.01% YoY/.test(aaaHit?.detail ?? "") && /FFO per share 1\.64/.test(aaaHit?.detail ?? "") && /Occupancy 96\.40%/.test(aaaHit?.detail ?? ""), aaaHit?.detail);
+  check("…date = the print's axis date, direction neutral", aaaHit?.date === "2025-02-07" && aaaHit?.direction === 0, [aaaHit?.date, aaaHit?.direction]);
+  const uHits = (await getJ(`/api/alerts/hits?alertId=${uAlert?.id}&limit=200`)).hits ?? [];
+  const uPrint = uHits.find((h) => h.subject === "AAA" && /Reported print/.test(h.label));
+  check("universal alert: AAA's print row fires (firing window) with the period and value ahead of the stats", !!uPrint && /^printed 4Q24 · Revenue 484/.test(uPrint.detail ?? "") && /1M hit/.test(uPrint.detail ?? ""), uPrint ?? uHits.slice(0, 3).map((h) => [h.subject, h.label, h.detail]));
+  const uDiv = uHits.find((h) => h.subject === "AAA" && /dividend/.test(h.label));
+  check("…dividend-raise hit reads 'printed 4Q24 · Dividend per share QoQ % 1.16%'", !!uDiv && /^printed 4Q24 · Dividend per share QoQ % 1\.1[56]%/.test(uDiv.detail ?? ""), uDiv?.detail);
+  for (const id of alertIds) await fetch(B + `/api/alerts/${id}/delete`, { method: "POST" });
+  check("test alerts deleted", ((await getJ("/api/alerts")).alerts ?? []).length === 0);
+
+  console.log("C3 Phase C — Event Lab");
+  await boot("#/event-lab");
+  await page.click('[data-testid="eventlab-family-study"]');
+  await waitFor('[data-testid="study-picker-single"]');
+  await sleep(800);
+  const pickerVal = await page.$eval('[data-testid="study-picker-single"] input', (e) => e.value);
+  if (pickerVal !== "AAA") {
+    await page.click('[data-testid="study-picker-single"] input');
+    await page.keyboard.down("Control"); await page.keyboard.press("KeyA"); await page.keyboard.up("Control");
+    await page.type('[data-testid="study-picker-single"] input', "AAA");
+    await page.keyboard.press("Enter");
+    await sleep(400);
+  }
+  check("study symbol is AAA", (await page.$eval('[data-testid="study-picker-single"] input', (e) => e.value)) === "AAA", pickerVal);
+  await page.click('[data-testid="select-condition-type"]');
+  await page.waitForSelector("[role=option]");
+  check("condition type offers 'Fundamental print' (was 'Guidance print')", await page.$$eval("[role=option]", (els) => els.some((e) => /Fundamental print/.test(e.textContent)) && !els.some((e) => /Guidance print/.test(e.textContent))));
+  await page.evaluate(() => { const o = [...document.querySelectorAll("[role=option]")].find((e) => /Fundamental print/.test(e.textContent)); o && o.click(); });
+  await waitFor('[data-testid="select-fund-kind"]');
+  check("defaults: Reported fundamental · FFO per share · YoY change · ≥ 0", /Reported fundamental/.test((await text('[data-testid="select-fund-kind"]')) ?? "") && /FFO per share/.test((await text('[data-testid="select-fund-concept"]')) ?? "") && /YoY change/.test((await text('[data-testid="select-fund-measure"]')) ?? "") && (await page.$eval('[data-testid="input-fund-threshold"]', (e) => e.value)) === "0",
+    [await text('[data-testid="select-fund-kind"]'), await text('[data-testid="select-fund-concept"]'), await text('[data-testid="select-fund-measure"]')]);
+  await page.click('[data-testid="button-run-study"]');
+  let evCount = null;
+  for (let i = 0; i < 60 && !/\d+ events/.test(evCount ?? ""); i++) { await sleep(500); evCount = await text('[data-testid="badge-event-count"]'); }
+  check("FFO/share YoY ≥ 0 → 4 events (1Q24–4Q24 prints; the fixture's FFO grows every quarter)", evCount === "4 events", evCount);
+  check("condition label names the concept", /FFO per share YoY change ≥ 0 %/.test(await page.evaluate(() => document.body.innerText)));
+  // Level · any print → every quarterly print is an event, incl. equal consecutive values
+  await page.click('[data-testid="select-fund-measure"]');
+  await page.waitForSelector('[data-testid="fund-measure-opt-level"]');
+  await page.click('[data-testid="fund-measure-opt-level"]');
+  await page.click('[data-testid="select-fund-op"]');
+  await page.waitForSelector('[data-testid="fund-op-opt-any"]');
+  await page.click('[data-testid="fund-op-opt-any"]');
+  check("threshold input hidden for 'any print'", !(await exists('[data-testid="input-fund-threshold"]')));
+  await page.click('[data-testid="button-run-study"]');
+  evCount = null;
+  for (let i = 0; i < 60 && evCount !== "8 events"; i++) { await sleep(500); evCount = await text('[data-testid="badge-event-count"]'); }
+  check("FFO/share level · any print → 8 events (every fixture quarter)", evCount === "8 events", evCount);
+  // Occupancy ≤ 95.5% (percent-unit concept: threshold in its own unit)
+  await page.click('[data-testid="select-fund-concept"]');
+  await page.waitForSelector('[data-testid="fund-concept-opt-occupancy"]');
+  await page.click('[data-testid="fund-concept-opt-occupancy"]');
+  await page.click('[data-testid="select-fund-op"]');
+  await page.waitForSelector("[role=option]");
+  await page.evaluate(() => { const o = [...document.querySelectorAll("[role=option]")].find((e) => e.textContent.trim() === "≤"); o && o.click(); });
+  await waitFor('[data-testid="input-fund-threshold"]');
+  await page.click('[data-testid="input-fund-threshold"]', { clickCount: 3 });
+  await page.type('[data-testid="input-fund-threshold"]', "95.5");
+  await page.click('[data-testid="button-run-study"]');
+  evCount = null;
+  for (let i = 0; i < 60 && evCount !== "3 events"; i++) { await sleep(500); evCount = await text('[data-testid="badge-event-count"]'); }
+  check("Occupancy ≤ 95.5 → 3 events (95.0, 95.2, 95.4)", evCount === "3 events", evCount);
+  await shot("c3-eventlab");
+  // the guidance slot is still offered
+  await page.click('[data-testid="select-fund-kind"]');
+  await page.waitForSelector("[role=option]");
+  check("series select still offers the guidance slot", await page.$$eval("[role=option]", (els) => els.some((e) => /Guidance vs consensus/.test(e.textContent))));
+  await page.keyboard.press("Escape");
+
   // ── D. Remove ─────────────────────────────────────────────────────────
   console.log("D Remove");
   await boot("#/");

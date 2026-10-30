@@ -48,11 +48,14 @@ import {
 } from "@/lib/eventStudy";
 import {
   newStudyCondition, studyConditionLabel, combineConditions, isCalendarType,
-  fetchCalendarDates, FUND_KIND_LABELS,
+  fetchCalendarDates, FUND_KIND_LABELS, FUND_CONDITION_KINDS, fundSeriesKey, fundSeriesMetric,
   type StudyCondition, type StudyConditionType, type CalendarDates,
   type FundConditionKind,
 } from "@/lib/eventSources";
 import { forwardFillOnDates, fetchGuidanceIssuePts } from "@/lib/guidanceMetrics";
+import { getMetricSeries } from "@/lib/dataService";
+import { printOrdinalsOnDates, printsKey, FUND_MEASURES, FUND_MEASURE_LABELS, fundMeasureUnit, type FundMeasure } from "@/lib/fundamentalSignals";
+import { CONCEPTS, CONCEPT_GROUPS } from "@shared/fundamentalConcepts";
 import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
@@ -105,9 +108,10 @@ function barWord(mode: StudyBarMode, n: number): string {
 }
 
 // ── Study wrapper over the shared libs ─────────────────────────────────────────
-/** Sparse guidance prints per kind — forward-filled onto the (possibly
- *  resampled) bar axis inside computeStudy, so coarse bar modes stay correct. */
-type FundPts = Partial<Record<FundConditionKind, { time: string; value: number }[]>>;
+/** Sparse fundamental prints per series key (lib/eventSources fundSeriesKey) —
+ *  forward-filled onto the (possibly resampled) bar axis inside computeStudy,
+ *  so coarse bar modes stay correct. */
+type FundPts = Record<string, { time: string; value: number }[]>;
 
 function computeStudy(
   bundle: EventBundle,
@@ -124,9 +128,14 @@ function computeStudy(
   // so conditions AND horizons are bar-denominated (a 2σ weekly move, +3
   // months forward). Calendar dates map onto the containing coarse bar.
   const b = resampleEventBundle(bundle, barMode);
+  // Each print series travels with its print-ordinal companion, so two
+  // consecutive equal prints still count as two events.
   const fundSeries = fundPts
     ? Object.fromEntries(
-        Object.entries(fundPts).map(([k, pts]) => [k, forwardFillOnDates(pts ?? [], b.dates)]),
+        Object.entries(fundPts).flatMap(([k, pts]) => [
+          [k, forwardFillOnDates(pts ?? [], b.dates)],
+          [printsKey(k), printOrdinalsOnDates(pts ?? [], b.dates)],
+        ]),
       )
     : undefined;
   const hits = combineConditions(validConds, b, combinator, calendar, {
@@ -140,16 +149,25 @@ function needsCalendar(conditions: StudyCondition[]): boolean {
   return conditions.some(c => isCalendarType(c.type));
 }
 
-/** Fetch the sparse guidance prints the conditions gate on (the workbook's
- *  guidance-at-issuance gap, resolved to the first guidance family with data;
- *  null when the study has no guidance condition or the symbol has none). */
+/** Fetch the sparse fundamental prints the conditions gate on: the market
+ *  workbook's guidance-at-issuance gap (first guidance family with data) and /
+ *  or the reported concept series ("Reported · …", resolved per company through
+ *  the concept map); null when the study has no fundamental condition. A symbol
+ *  without the series simply yields no events for that condition. */
 async function fetchFundPts(symbol: string, conditions: StudyCondition[]): Promise<FundPts | null> {
-  if (!conditions.some(c => c?.type === "fundamental")) return null;
+  const fund = conditions.filter(c => c?.type === "fundamental");
+  if (!fund.length) return null;
   const out: FundPts = {};
-  try {
-    const pts = await fetchGuidanceIssuePts(symbol);
-    if (pts && pts.length > 0) out.Guidance = pts;
-  } catch { /* symbol has no guidance series — condition yields no events */ }
+  for (const c of fund) {
+    const key = fundSeriesKey(c);
+    if (out[key]) continue;
+    try {
+      const metric = fundSeriesMetric(c);
+      const pts = metric ? await getMetricSeries(symbol, metric, { slim: true }) : await fetchGuidanceIssuePts(symbol);
+      const clean = (pts ?? []).filter(p => Number.isFinite(p.value));
+      if (clean.length > 0) out[key] = clean;
+    } catch { /* no such series for this symbol — condition yields no events */ }
+  }
   return out;
 }
 
@@ -231,7 +249,7 @@ function ConditionEditor({ cond, onChange, onRemove, canRemove }: {
             <SelectItem value="GDP">GDP</SelectItem>
             <SelectItem value="month">Start of month</SelectItem>
             <SelectItem value="window">Yearly window</SelectItem>
-            <SelectItem value="fundamental">Guidance print</SelectItem>
+            <SelectItem value="fundamental">Fundamental print</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -311,33 +329,76 @@ function ConditionEditor({ cond, onChange, onRemove, canRemove }: {
             data-testid="input-window-start" />
         </div>
       )}
-      {cond.type === "fundamental" && (
-        <>
-          <div className="flex flex-col gap-1 w-[190px]">
-            <Label className="text-xs text-muted-foreground">Series</Label>
-            <div className="h-8 flex items-center text-xs text-muted-foreground" data-testid="fund-kind-label">
-              {FUND_KIND_LABELS[(cond.fundKind ?? "Guidance") as FundConditionKind] ?? FUND_KIND_LABELS.Guidance}
+      {cond.type === "fundamental" && (() => {
+        const kind = (cond.fundKind ?? "Guidance") as FundConditionKind;
+        const concept = cond.fundConcept || "ffo_ps";
+        const measure = (cond.fundMeasure || "yoy") as FundMeasure;
+        const op = cond.fundOp ?? "gte";
+        const unit = kind === "Concept" ? fundMeasureUnit(concept, measure) : "pts";
+        const unitHint = unit === "%" ? "% change" : unit === "pts" ? "percentage points" : unit === "bps" ? "bps" : unit === "usd_m" ? "$m" : unit === "usd" ? "$" : unit === "mult" ? "×" : unit;
+        return (
+          <>
+            <div className="flex flex-col gap-1 w-[210px]">
+              <Label className="text-xs text-muted-foreground">Series</Label>
+              <Select value={kind} onValueChange={v => set("fundKind", v)}>
+                <SelectTrigger className="h-8" data-testid="select-fund-kind"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {FUND_CONDITION_KINDS.map(k => <SelectItem key={k} value={k}>{FUND_KIND_LABELS[k]}</SelectItem>)}
+                </SelectContent>
+              </Select>
             </div>
-          </div>
-          <div className="flex flex-col gap-1 w-[80px]">
-            <Label className="text-xs text-muted-foreground">Op</Label>
-            <Select value={cond.fundOp ?? "gte"} onValueChange={v => set("fundOp", v)}>
-              <SelectTrigger className="h-8" data-testid="select-fund-op"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="gte">≥</SelectItem>
-                <SelectItem value="lte">≤</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex flex-col gap-1 w-[100px]">
-            <Label className="text-xs text-muted-foreground">Threshold</Label>
-            <Input type="number" step="0.5" value={cond.fundThreshold ?? 2}
-              onChange={e => set("fundThreshold", parseFloat(e.target.value) || 0)} className="h-8"
-              data-testid="input-fund-threshold"
-              title="Percentage points of guidance vs consensus. Fires on the days the workbook's guidance is issued or revised." />
-          </div>
-        </>
-      )}
+            {kind === "Concept" && (
+              <>
+                <div className="flex flex-col gap-1 w-[190px]">
+                  <Label className="text-xs text-muted-foreground">Concept</Label>
+                  <Select value={concept} onValueChange={v => set("fundConcept", v)}>
+                    <SelectTrigger className="h-8" data-testid="select-fund-concept"><SelectValue /></SelectTrigger>
+                    <SelectContent className="max-h-[320px]">
+                      {CONCEPT_GROUPS.map(g => (
+                        <div key={g}>
+                          <div className="px-2 pt-1.5 pb-0.5 text-[10px] font-semibold text-muted-foreground">{g}</div>
+                          {CONCEPTS.filter(c => c.group === g).map(c => <SelectItem key={c.id} value={c.id} data-testid={`fund-concept-opt-${c.id}`}>{c.label}</SelectItem>)}
+                        </div>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex flex-col gap-1 w-[120px]">
+                  <Label className="text-xs text-muted-foreground">Measure</Label>
+                  <Select value={measure} onValueChange={v => set("fundMeasure", v)}>
+                    <SelectTrigger className="h-8" data-testid="select-fund-measure"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {FUND_MEASURES.map(m => <SelectItem key={m} value={m} data-testid={`fund-measure-opt-${m}`}>{FUND_MEASURE_LABELS[m]}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </>
+            )}
+            <div className="flex flex-col gap-1 w-[110px]">
+              <Label className="text-xs text-muted-foreground">Op</Label>
+              <Select value={op} onValueChange={v => set("fundOp", v)}>
+                <SelectTrigger className="h-8" data-testid="select-fund-op"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="any" data-testid="fund-op-opt-any">any print</SelectItem>
+                  <SelectItem value="gte">≥</SelectItem>
+                  <SelectItem value="lte">≤</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {op !== "any" && (
+              <div className="flex flex-col gap-1 w-[110px]">
+                <Label className="text-xs text-muted-foreground">Threshold{unitHint ? ` (${unitHint})` : ""}</Label>
+                <Input type="number" step="0.5" value={cond.fundThreshold ?? 0}
+                  onChange={e => set("fundThreshold", parseFloat(e.target.value) || 0)} className="h-8"
+                  data-testid="input-fund-threshold"
+                  title={kind === "Concept"
+                    ? "Fires on the report dates where the printed value passes this threshold. The series resolves per company through the concept map (Data Management → Fundamentals → concept mapping)."
+                    : "Percentage points of guidance vs consensus. Fires on the days the workbook's guidance is issued or revised."} />
+              </div>
+            )}
+          </>
+        );
+      })()}
       <div className="flex flex-col gap-1 w-[80px]">
         <Label className="text-xs text-muted-foreground">≤bars prior</Label>
         <Input type="number" step="1" min="0" value={cond.withinBars}

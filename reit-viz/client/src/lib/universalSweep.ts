@@ -23,6 +23,8 @@ import type { PeerGroupKey } from "@/lib/classTaxonomy";
 import { getMetricSeries } from "@/lib/dataService";
 import { maxStaleLag } from "@shared/derivedMetrics";
 import { GUIDANCE_SLOT, fetchGuidanceIssuePts } from "@/lib/guidanceMetrics";
+import { isReportedMetric } from "@/lib/metricCatalog";
+import { printOrdinalsOnDates, printsKey } from "@/lib/fundamentalSignals";
 import {
   signalsForBundle,
   requiredValuationMetrics,
@@ -257,17 +259,22 @@ async function buildSingleBundle(
           const pts = m === GUIDANCE_SLOT
             ? await fetchGuidanceIssuePts(ticker)
             : await getMetricSeries(ticker, m, { slim: true });
-          if (!pts) return [m, null] as const;
-          return [m, alignMetricToDates(pts, dates, maxStaleLag(m))] as const;
+          if (!pts) return [m, null, null] as const;
+          // Reported ("Reported · …") series are sparse prints: keep a print-
+          // ordinal companion so the print detectors place every print, even
+          // one that repeats the previous value.
+          const ords = isReportedMetric(m) ? printOrdinalsOnDates(pts, dates) : null;
+          return [m, alignMetricToDates(pts, dates, maxStaleLag(m)), ords] as const;
         } catch {
-          return [m, null] as const;
+          return [m, null, null] as const;
         }
       }),
     );
-    for (const [m, series] of fetched) {
+    for (const [m, series, ords] of fetched) {
       if (series && series.some((v) => v !== null)) {
         valuation = valuation ?? {};
         valuation[m] = series;
+        if (ords) valuation[printsKey(m)] = ords;
       }
     }
   }
