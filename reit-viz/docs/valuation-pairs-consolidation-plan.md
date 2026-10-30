@@ -173,7 +173,7 @@ answers it (named).
 | **X6** Pair Ratios → Pair Rank (added 2026-10-30 by user decision; supersedes §3 "leave alone") | Pair Rank gains a **Ratios** tab = the Pair Ratios page body on Pair Rank's scope; `/pair-ratios` alias; nav Pairs › Compare · Pair Rank | `pages/PairRatios.tsx` (body becomes `components/pairRank/PairRatiosTab.tsx`) | 1 cycle — **SHIPPED eb89f0a, prod-verified 2026-10-30 (§16)** |
 | **X7** Universe hub (added 2026-10-30 by user decision, nav follow-up) | one **Universe** tab hosting Workbook (Universe) · Global (Global Universe Explorer) · Baskets as families, pages mounted unchanged; `/global-universe`, `/baskets` aliases; nav alias highlighting for every consolidated route | nothing (shell only) | 1 cycle — **SHIPPED 4ab8c23, prod-verified 2026-10-30 (§17)** |
 | **X8** Earnings Calendar → Event Lab (added 2026-10-30 by user decision, nav follow-up) | Event Lab gains an **Earnings Calendar** family = `pages/EarningsCalendar.tsx` mounted unchanged; `/earnings-calendar` alias; Event Lab aliases light the nav entry | nothing (shell only) | 1 cycle — **SHIPPED 95954bd, prod-verified 2026-10-30 (§18)** |
-| **X9** Yield Corr → Macro Sensitivity (added 2026-10-30 by user decision, nav follow-up) | one **Sensitivity** tab under Macro hosting Sensitivity (Macro Sensitivity) · Yield Corr (YieldCorrelation, 16 views) as families, pages mounted unchanged; `/yield-correlation` alias | nothing (shell only) | 1 cycle — **BUILT 2026-10-30, locally verified (§19); not yet committed** |
+| **X9** Yield Corr → Macro Sensitivity (added 2026-10-30 by user decision, nav follow-up) | one **Sensitivity** tab under Macro hosting Sensitivity (Macro Sensitivity) · Yield Corr (YieldCorrelation, 16 views) as families, pages mounted unchanged; `/yield-correlation` alias | nothing (shell only) | 1 cycle — **SHIPPED fe60c45, prod-verified 2026-10-30 (§19)** |
 
 X1, X2 and X5 are independent of X3/X4 and deliver most of the simplification on their own. X3 is the
 big refactor the ask names; it can be stopped after X0–X2 + X5 with no loss.
@@ -622,7 +622,7 @@ Yield Corr → Macro Sensitivity; a menu home for Liquidity Capacity.
 every name by β to any FRED series or ticker; Yield Corr is the same question restricted to Treasury yields, with the
 sixteen views of the former standalone app served by `/api/yc/*`.
 
-**Built 2026-10-30 (uncommitted).** `pages/SensitivityHub.tsx` (new, ~80 lines) is the family shell: tabs **Sensitivity ·
+**Built 2026-10-30. SHIPPED fe60c45 (deploy run 41061943731), prod-verified the same day.** `pages/SensitivityHub.tsx` (new, ~80 lines) is the family shell: tabs **Sensitivity ·
 Yield Corr** (`sens-family-*`) mounting `pages/MacroSensitivity.tsx` and `pages/YieldCorrelation.tsx` **unchanged** (nothing
 ported: factor / market-control / rolling / regime / lag / CSV / alert `macro-sensitivity` on one side; KPIs, ticker
 picker, window, freshness badge and all 15 view tabs — Price Overlay … Spread TA — on the other; both workspace keys and
@@ -636,4 +636,14 @@ Sensitivity · Yield Corr; Sensitivity default with its page controls; Yield Cor
 window, freshness), all 15 view tabs, Price Overlay and Rolling Corr draw (Recharts SVG), Sector Map switches;
 `/yield-correlation` → Yield Corr; `/macro-sensitivity` afterwards keeps the family; switching back mounts Sensitivity;
 Macro dropdown = Dashboard · Rates Forward · Sensitivity · Regime and lights up on `/yield-correlation`. Regression:
-`verify-x8.mjs` 12/12. **Prod verification pending the push.**
+`verify-x8.mjs` 12/12.
+
+**Prod (fe60c45):** `verify-x9.mjs` read-only against `https://45.63.20.126` (`PROD=1`, stores blocked, `/api/yc/refresh`
+blocked, non-GET `/api` calls aborted except the read-only POSTs) — **12/12**, zero page / console errors, no write
+attempted. Regression on prod: `verify-x8.mjs` **12/12**.
+
+**Nav end state after X9:** Charts · Walls · Universe (Workbook · Global · Baskets) · Cross-Section (Ranking · Weekly
+Ranks · XY Scatter · Correlation · Heatmap · PCA) · Pairs (Compare · Pair Rank [Ratios inside]) · Macro (Dashboard ·
+Rates Forward · Sensitivity [Yield Corr inside] · Regime) · Valuation (Workbench · Re-Rate + Residence · Screener) ·
+Event Lab (+ Earnings Calendar) · Sentiment · Research · Setups · Data. Every retired route is an alias that lights its
+entry. Left from the nav review (user call): a menu home for Liquidity Capacity (palette-only today).
