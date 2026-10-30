@@ -165,7 +165,7 @@ answers it (named).
 | **X0** Shared chrome + library | move `MiniChart` & co, `PairDetailCharts`, `PairSeriesDetailOverlay`, `TickerSearchSelect` into `components/`; `lib/valuationContext.ts` with golden tests pinning the chosen convention against today's Valuation / Re-Rate / Distributions / Attribution numbers (documented deltas) | `lib/percentile.ts` (orphaned) | 1 cycle — **SHIPPED 3193111, prod-verified 2026-10-29 (§10)** |
 | **X1** Valuation → Re-Rate | Level columns (Mean / Std / Prem% / Trail), z-band quick chips, custom-day lookback, PagePresets + CSV on Re-Rate, "Valuation" template, `/valuation` alias | `pages/Valuation.tsx` | 1 cycle — **SHIPPED b91a1a1, prod-verified 2026-10-30 (§11)** |
 | **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | 2 cycles — **SHIPPED 88c87d4, prod-verified 2026-10-30 (§12)** |
-| **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles — **BUILT 2026-10-30, locally verified (§14); not yet committed** |
+| **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles — **SHIPPED 28390d0, prod-verified 2026-10-30 (§14)** |
 | **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles |
 | **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code || 1 cycle — **SHIPPED 4b69e28, prod-verified 2026-10-30 (§13)** |
 
@@ -395,7 +395,7 @@ where the headless mouse rests after the picker closes — title regexes must re
 
 ## 14. X3 build + verification record
 
-**Built 2026-10-30 (uncommitted).** `pages/Attribution.tsx` and `pages/PremiumDiscount.tsx` are gone (git sees both as
+**Built 2026-10-30. SHIPPED 28390d0 (deploy run 41033547706), prod-verified the same day.** `pages/Attribution.tsx` and `pages/PremiumDiscount.tsx` are gone (git sees both as
 renames); the Valuation Workbench is one page with six lens tabs:
 
 | File | What it is |
@@ -438,5 +438,9 @@ the P/D tab with the track record equal to the inline strip (n / median / hit), 
 subject; Compare / Side by Side / Basket / Universe Table render; `/attribution` → an Attribution lens (Single when
 leaving P/D), `/premium-discount` → P/D; nav dropdown = Valuation Workbench · Re-Rate + Residence · Attribution Screener;
 `attr-handoff` → Single on O with rolling 63d; `pd-screener-handoff` → P/D on AMT with the hand-off metric, which then
-becomes the Workbench subject. Regressions: `verify-x0.mjs` 24/24, `verify-x2.mjs` 29/29. **Prod verification pending
-the push.**
+becomes the Workbench subject. Regressions: `verify-x0.mjs` 24/24, `verify-x2.mjs` 29/29.
+
+**Prod (28390d0):** `verify-x3.mjs` read-only against `https://45.63.20.126` (`PROD=1`, stores blocked, `?kiosk=1`; the nav
+check on a non-kiosk tab) — **37/37**, same flow and same numbers as local (SPG/O P/D track record Attractive med +5.4pp ·
+hit 62% · n=300 in both the strip and the modal; hand-off metric P/AFFO FY2). Regressions on prod: `verify-x0.mjs`
+**22/22**, `verify-x2.mjs` **26/26**, `verify-x5.mjs` **13/13**. Zero page / console errors.
