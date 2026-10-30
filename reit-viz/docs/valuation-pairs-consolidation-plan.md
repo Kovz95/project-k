@@ -687,8 +687,8 @@ half-life bounds, |z|, a stability check over a verify window, a walk-forward wi
 (it has min-corr, max half-life, rel-multiple z band and MA state instead). So the fold is a *hosting* move, like Ratios
 into Pair Rank — the body is kept whole, not re-implemented.
 
-**Built 2026-10-30 (uncommitted).** `pages/PairsScreener.tsx` → `components/screener/PairsCointegrationScreener.tsx` (git
-rename, body verbatim; title "Pairs Cointegration Screener", templates `reit-viz:pair-screener:presets`, alert
+**Built 2026-10-30. SHIPPED ace6f55 + 5d6ff98 (deploy run 41081625722), prod-verified the same day.** `pages/PairsScreener.tsx`
+→ `components/screener/PairsCointegrationScreener.tsx` (git rename, body verbatim; title "Pairs Cointegration Screener", templates `reit-viz:pair-screener:presets`, alert
 `pair-screener`, workspace key `pair-screener` with its results slot, every `screener-*` testid, Open-in-Pairs — all as
 before). `pages/Screener.tsx` gains a fourth mode **Cointegration** (`btn-mode-coint`, body `screener-coint`), an
 `initialMode` prop (alias entrance, declared after the workspace restore), and hides its own as-of, basket scope, universe
@@ -713,4 +713,14 @@ one basket-scope control in that mode and no host run buttons; a run on the Heal
 pairs (the default composite filters pass none on that basket; loosened, 36 rows), results survive a Single ↔ Cointegration
 round trip, a row's Open-in-Pairs lands on Pairs › Compare; Research hub shows Stock Screener and no Pair Screener entry;
 MA Cross lists all 12 MA types and DualMA loads. Regressions: `verify-x6.mjs` 22/22, `verify-x4.mjs` 25/25,
-`scripts/test-ma-engines.ts` 1,441/1,441. **Prod verification pending the push.**
+`scripts/test-ma-engines.ts` 1,441/1,441.
+
+**Prod (5d6ff98):** the first push (ace6f55) carried only the git rename — the `git add` list named the old page path, git
+rejected the whole add (stderr was suppressed) and App.tsx on HEAD still imported the moved page, so deploy run 41081336064
+failed at the client build while prod kept serving the previous build. 5d6ff98 carries the real edits; its deploy
+succeeded. `verify-x10.mjs` read-only against `https://45.63.20.126` (`PROD=1`, stores blocked, non-GET `/api` calls
+aborted except the read-only POSTs) — **14/14**, zero page / console errors, no write attempted (36 = C(9,2) pairs scanned
+on the Healthcare basket). Regressions on prod: `verify-x6.mjs` **22/22**, `verify-x4.mjs` **25/25**.
+
+**Status after X10:** every item from the 2026-10-30 assessment is built except the optimizer-family shell, which was
+recommended against. Nav: 12 entries; Research hub: 27 entries.
