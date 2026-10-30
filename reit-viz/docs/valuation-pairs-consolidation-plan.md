@@ -647,3 +647,25 @@ Ranks · XY Scatter · Correlation · Heatmap · PCA) · Pairs (Compare · Pair 
 Rates Forward · Sensitivity [Yield Corr inside] · Regime) · Valuation (Workbench · Re-Rate + Residence · Screener) ·
 Event Lab (+ Earnings Calendar) · Sentiment · Research · Setups · Data. Every retired route is an alias that lights its
 entry. Left from the nav review (user call): a menu home for Liquidity Capacity (palette-only today).
+
+## 20. C1–C4 — the four code-level consolidations (build + verification record)
+
+**Why (user decision 2026-10-30, after the nav review):** the remaining duplication was in shared code, not in the menu.
+Four items, each a behaviour-preserving refactor with no UI loss.
+
+**Built 2026-10-30 (uncommitted).**
+
+| # | What | Before | After |
+|---|---|---|---|
+| C1 | One single-ticker picker | four kinds of control: `UnifiedTickerPicker` (21 pages), `TickerSearchSelect` (Attribution lens + Compare: pairs / basket legs), native `<select>`s on Premium ÷ Discount (target + vs-ticker), Z Optimizer and RSI Regime | the three native selects are `UnifiedTickerPicker` (search by ticker / name, classification chips, keyboard); testids kept (`select-target`, `select-peer-ticker`, `optimizer-ticker`; RSI Regime's untagged select is now `rsi-ticker`). New prop `allowYahoo` (default true): `false` on P/D, whose data is workbook-only — no "use as Yahoo symbol" row / badge, Enter takes the exact or first match, an unknown symbol reverts to the current pick. `TickerSearchSelect` stays as the pair / basket-capable picker (a different value contract — "A/B", `BASKET:<id>`); two pickers now, down from four |
+| C2 | One classification level list | seven files spelled their own level arrays | `lib/classTaxonomy.ts` exports `PEER_GROUP_KEYS` / `PeerGroupKey` / `isPeerGroupKey` (the Peers / Group / Cohort list: subindustry · industry · industryGroup · sector) next to the existing `ALL_CLASS_KEYS`; Attribution Screener tab, Macro Sensitivity, Universal Hit-Rate (+ `lib/universalSweep` type), Similar Setups and Universe read them. Option order and values unchanged |
+| C3 | One basket aggregation | `lib/attribution.ts` carried its own per-date weighted-average loop next to `lib/basketMetricSeries.basketWeightedMetricSeries` | `basketMetricSeries.weightedMemberAverage(tickers, legs, weightAt)` is the one aggregation (Σ w·v / Σ w, renormalized over the members present, kept where ≥ half the members-with-data print); basket fundamentals pass a schedule-walking `weightAt` (same per-member cursor as before), attribution passes its static weights (one set, equal-weight fallback) and keeps its own fetch + roll-adjust transform. **Numbers identical:** dev-import fingerprint before / after on Healthcare REITS (9, fmp_cap_daily) — attribution basket leg basis FFO, 4,233 dates, close Σ 293,270.875386306, est Σ 32,050.9437705036, mult Σ 43,801.5914670783; P/FFO FY2 first 14.312296204861347 / last 25.10991060520882 / Σ 69,508.227301935; FY2 FFO Growth Σ 27,889.6394073924 — byte-for-byte equal |
+| C4 | Screener-audit leftovers (E3, D1) | `lib/pairSignalAnalyzer.ts` kept a dead `analyzeTicker` copy (the live one is `lib/scannerEngine.analyzeTicker`), a null-returning async `analyzeSingleTicker` stub and an overloaded `analyzePairSignals` whose async branch returned null; the server still served `/api/ma-optimizer-presets` (GET / POST / DELETE / POST-delete) with its SQLite table and storage methods, and no client called it | the dead copy, the stub and the async overload are gone — `analyzePairSignals(pricesA, pricesB, a, b)` is one plain function over `analyzePairRaw` (Scanner, Pairs and the scanner engine call exactly that); the four routes, the three storage methods, the interface entries and the table creation are removed (an existing table on prod is left alone). `DELETE /api/screener-presets/:id` and `POST /api/cohort-backtest` were listed with D1 but are left: Ranking calls cohort-backtest and the presets routes are a family |
+
+`tsc` clean, `vite build` + server `npm run build` clean. **Verified locally** (`verify-code4.mjs`, **13/13**, zero page / console
+errors): Z Optimizer picker selects PLD, RSI Regime picker selects SPG; P/D target rejects an unknown symbol (no Yahoo row,
+keeps O) and selects AMT by typing, vs-ticker picker selects CCI and the status line reads AMT vs CCI; Universal cohort options
+and Attribution Screener peer-group options unchanged (Macro Sensitivity's select only renders with results — covered by
+`verify-x9.mjs`); Universe columns, Similar Setups, Scanner and the Pairs stats strip (pair-signal analysis) render.
+Regressions: `verify-x3.mjs` 37/37 (its vs-ticker step now types into the picker), `verify-x4.mjs` 25/25, `verify-x5.mjs`
+15/15, `verify-x7.mjs` 13/13, `verify-x9.mjs` 12/12. **Prod verification pending the push.**

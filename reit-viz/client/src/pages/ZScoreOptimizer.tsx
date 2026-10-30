@@ -1393,9 +1393,7 @@ export default function ZScoreOptimizer() {
               {mode === "single" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Ticker</label>
-                  <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary min-w-[80px]" value={selectedTicker} onChange={(e) => setSelectedTicker(e.target.value)} disabled={running} data-testid="optimizer-ticker">
-                    {tickers.map((e) => <option key={e.ticker} value={e.ticker}>{e.ticker}</option>)}
-                  </select>
+                  <UnifiedTickerPicker tickers={tickers} value={selectedTicker} onChange={setSelectedTicker} disabled={running} label="" testId="optimizer-ticker" />
                 </div>
               )}
               {frequencyUI}

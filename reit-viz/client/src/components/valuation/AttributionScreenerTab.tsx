@@ -19,7 +19,7 @@
 
 import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import type { ScreenerScope } from "@/components/valuation/screenerScope";
-import { getClassTaxonomy } from "@/lib/classTaxonomy";
+import { getClassTaxonomy, PEER_GROUP_KEYS, isPeerGroupKey, type PeerGroupKey } from "@/lib/classTaxonomy";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   ResponsiveContainer, ComposedChart, Area, Line, XAxis, YAxis, Tooltip, ReferenceLine, BarChart, Bar,
@@ -53,7 +53,7 @@ export const ATTR_HANDOFF_KEY = "reit-viz:attr-handoff";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-type GroupField = "subindustry" | "industry" | "industryGroup" | "sector";
+type GroupField = PeerGroupKey;
 type Tab = "screen" | "study";
 
 const WINDOWS = [
@@ -297,7 +297,7 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
     if (num(s.horizon) && s.horizon >= 1) setHorizon(s.horizon);
     if (ATTR_MEASURES.some((m) => m.key === s.measure)) setMeasure(s.measure);
     if (LOOKBACKS.some((l) => l.key === s.lookback)) setLookback(s.lookback);
-    if (["subindustry", "industry", "industryGroup", "sector"].includes(s.groupField)) setGroupField(s.groupField);
+    if (isPeerGroupKey(s.groupField)) setGroupField(s.groupField);
     if (s.tab === "screen" || s.tab === "study") setTab(s.tab);
     if (typeof s.screenPreset === "string") setScreenPreset(s.screenPreset);
     const c = sanitizeCond(s.cond);
@@ -644,7 +644,7 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
           <div className="flex flex-col">
             <label className={lblCls} title="Peer group for 'vs peers' fields and the vs Peers measure">Peers</label>
             <select value={groupField} onChange={(e) => setGroupField(e.target.value as GroupField)} className={`${inputCls} mt-0.5`} data-testid="ascr-group-field">
-              {(["subindustry", "industry", "industryGroup", "sector"] as const).map((k) => <option key={k} value={k}>{getClassTaxonomy().label(k)}</option>)}
+              {PEER_GROUP_KEYS.map((k) => <option key={k} value={k}>{getClassTaxonomy().label(k)}</option>)}
             </select>
           </div>
           <div className="flex-1" />

@@ -31,7 +31,7 @@ import {
   type SensFreq,
   type SensRow,
 } from "@/lib/macroSensitivity";
-import { useClassTaxonomy } from "@/lib/classLevels";
+import { useClassTaxonomy, PEER_GROUP_KEYS, isPeerGroupKey, type PeerGroupKey } from "@/lib/classLevels";
 import ClassificationFilters, {
   emptyClassFilters,
   applyClassFilters,
@@ -44,7 +44,7 @@ import ClassificationFilters, {
 
 type FactorSource = "macro" | "ticker";
 type MarketCtrl = "none" | "SPY" | "VNQ" | "custom";
-type GroupField = "subindustry" | "industry" | "industryGroup" | "sector";
+type GroupField = PeerGroupKey;
 
 interface Row extends SensRow {
   name: string;
@@ -237,7 +237,7 @@ export default function MacroSensitivity() {
     if (num(state.lag) && state.lag >= 0) setLag(state.lag);
     if (state.rollWindow === null || (num(state.rollWindow) && state.rollWindow >= 10)) setRollWindow(state.rollWindow);
     if (state.regimeWindow === null || (num(state.regimeWindow) && state.regimeWindow >= 1)) setRegimeWindow(state.regimeWindow);
-    if (["subindustry", "industry", "industryGroup", "sector"].includes(state.groupField)) setGroupField(state.groupField);
+    if (isPeerGroupKey(state.groupField)) setGroupField(state.groupField);
     if (Array.isArray(state.rows)) setResults(state.rows);
     if (Array.isArray(state.skipped)) setSkipped(state.skipped);
     if (state.runMeta && typeof state.runMeta === "object") setRunMeta(state.runMeta);
@@ -629,7 +629,7 @@ export default function MacroSensitivity() {
                   return { ...r, group: (tm?.[f] as string) || (tm ? "—" : "Off-universe") };
                 }));
               }} className={`${inputCls} py-0.5`} data-testid="msens-group-field">
-                {(["subindustry", "industry", "industryGroup", "sector"] as const).map((k) => <option key={k} value={k}>{classTax.label(k)}</option>)}
+                {PEER_GROUP_KEYS.map((k) => <option key={k} value={k}>{classTax.label(k)}</option>)}
               </select>
             </div>
             <div className="flex flex-wrap gap-1 p-2">

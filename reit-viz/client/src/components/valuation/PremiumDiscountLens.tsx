@@ -9,6 +9,7 @@ import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
 import { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } from "react";
 import * as React from "react";
 import MetricPicker, { inCategories, VALUATION_CATEGORIES } from "@/components/MetricPicker";
+import UnifiedTickerPicker from "@/components/UnifiedTickerPicker";
 import { createLucideIcon } from "@/lib/createLucideIcon";
 import { createChart, ColorType, CrosshairMode, AreaSeries, LineSeries, HistogramSeries, BarSeries } from "lightweight-charts";
 import { usePersistedState } from "@/lib/persistedState";
@@ -2198,17 +2199,8 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
           {/* Ticker */}
           <div className="flex flex-col gap-0.5">
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Ticker</label>
-            <select
-              className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[200px]"
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-              disabled={loading}
-              data-testid="select-target"
-            >
-              {tickers.map((t: any) => (
-                <option key={t.ticker} value={t.ticker}>{t.ticker} — {t.name}</option>
-              ))}
-            </select>
+            {/* Shared picker (search by ticker / name, classification chips); workbook names only. */}
+            <UnifiedTickerPicker tickers={tickers} value={target} onChange={setTarget} disabled={loading} label="" allowYahoo={false} placeholder="Search ticker or name…" testId="select-target" />
           </div>
 
           {/* Compare mode */}
@@ -2277,10 +2269,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
           ) : compareMode === "ticker" ? (
             <div className="flex flex-col gap-0.5">
               <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">vs Ticker</label>
-              <select className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[200px]" value={peerTicker} onChange={(e) => setPeerTicker(e.target.value)} disabled={loading} data-testid="select-peer-ticker">
-                {peerTicker === "" && <option value="">— select a ticker —</option>}
-                {tickers.filter((t: any) => t.ticker !== target).map((t: any) => <option key={t.ticker} value={t.ticker}>{t.ticker} — {t.name}</option>)}
-              </select>
+              <UnifiedTickerPicker tickers={tickers.filter((t: any) => t.ticker !== target)} value={peerTicker} onChange={setPeerTicker} disabled={loading} label="" allowYahoo={false} placeholder="select a ticker…" testId="select-peer-ticker" />
             </div>
           ) : compareMode === "group" ? (
             <>

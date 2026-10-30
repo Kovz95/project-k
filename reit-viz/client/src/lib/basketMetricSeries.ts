@@ -51,6 +51,40 @@ export function basketOhlcField(res: BasketOhlcResult, metric: string): TimeValu
   return out;
 }
 
+/** Per-date weighted average of member series: Σ w·v / Σ w over the members that
+ *  print that date, kept only where at least half the members-with-data print
+ *  (weights renormalize over the members present, so gaps don't deflate the
+ *  average). `weightAt(ticker, i, time)` is the member's weight on that date;
+ *  ≤ 0 / NaN means "not held". Legs are ascending by date. The ONE aggregation
+ *  behind basket fundamentals here and the attribution basket legs
+ *  (lib/attribution) — same numbers either way. */
+export function weightedMemberAverage(
+  tickers: string[],
+  legs: TimeValue[][],
+  weightAt: (ticker: string, i: number, time: string) => number,
+): TimeValue[] {
+  const withData = legs.filter((l) => l.length > 0).length;
+  if (withData === 0) return [];
+  const minCount = Math.max(1, Math.ceil(withData / 2));
+  const byDate = new Map<string, { v: number; w: number; n: number }>();
+  tickers.forEach((t, i) => {
+    for (const p of legs[i]) {
+      if (!Number.isFinite(p.value)) continue;
+      const w = weightAt(t, i, p.time);
+      if (!(w > 0)) continue;
+      const e = byDate.get(p.time) ?? { v: 0, w: 0, n: 0 };
+      e.v += w * p.value;
+      e.w += w;
+      e.n += 1;
+      byDate.set(p.time, e);
+    }
+  });
+  return [...byDate.entries()]
+    .filter(([, e]) => e.n >= minCount && e.w > 0)
+    .map(([time, e]) => ({ time, value: e.v / e.w }))
+    .sort((a, b) => a.time.localeCompare(b.time));
+}
+
 /** Weighted-average fundamental series for a basket (non-price metrics). */
 export async function basketWeightedMetricSeries(basket: Basket, metric: string): Promise<TimeValue[]> {
   if (!basket?.tickers?.length) return [];
@@ -83,30 +117,18 @@ export async function basketWeightedMetricSeries(basket: Basket, metric: string)
     const w = staticW[t];
     return Number.isFinite(w) && w! > 0 ? w! : 1 / basket.tickers.length;
   };
-  const minCount = Math.max(1, Math.ceil(withData / 2));
-  const byDate = new Map<string, { v: number; w: number; n: number }>();
-  basket.tickers.forEach((t, i) => {
-    const up = t.toUpperCase();
-    let k = 0;
-    for (const p of legs[i]) { // legs are ascending by date
-      if (!Number.isFinite(p.value)) continue;
-      let w: number;
-      if (points) {
-        while (k + 1 < points.length && points[k + 1].date <= p.time) k++;
-        w = points[k].weights[up] ?? 0;
-        if (!(w > 0)) continue; // not held on this date
-      } else w = wStatic(t);
-      const e = byDate.get(p.time) ?? { v: 0, w: 0, n: 0 };
-      e.v += w * p.value;
-      e.w += w;
-      e.n += 1;
-      byDate.set(p.time, e);
-    }
-  });
-  return [...byDate.entries()]
-    .filter(([, e]) => e.n >= minCount && e.w > 0)
-    .map(([time, e]) => ({ time, value: e.v / e.w }))
-    .sort((a, b) => a.time.localeCompare(b.time));
+  // Schedule mode: a per-member cursor walks the ascending schedule alongside the
+  // member's ascending leg (same walk as before, now inside the shared average).
+  const cursors = new Int32Array(basket.tickers.length);
+  const weightAt = points
+    ? (t: string, i: number, time: string) => {
+        let k = cursors[i];
+        while (k + 1 < points.length && points[k + 1].date <= time) k++;
+        cursors[i] = k;
+        return points[k].weights[t.toUpperCase()] ?? 0;
+      }
+    : (t: string) => wStatic(t);
+  return weightedMemberAverage(basket.tickers, legs, weightAt);
 }
 
 /** Any metric for a basket (price index or weighted fundamental average). */

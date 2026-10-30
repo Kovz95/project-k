@@ -5,7 +5,8 @@ import { wilderRSI } from "@/lib/rsi";
  * Reverse-engineered from Scanner-d2v1M_Z9.js / Pairs-Sxv9BhcH.js /
  * pairSignalAnalyzer-DF9nOwTp.js.
  *
- * Single-ticker algorithm (analyzeSingleTicker / analyzeTicker):
+ * Single-ticker algorithm (lives in lib/scannerEngine.analyzeTicker — the duplicate
+ * that used to sit here was removed 2026-10-30; the helpers below are shared):
  *  - Requires ≥ 250 days of {time, value} price data.
  *  - Computes four signals on the close series:
  *      price_z   : rolling 60-bar z-score of log(close)
@@ -507,142 +508,6 @@ export function reversionDir(signal: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Core single-ticker analysis
-// ---------------------------------------------------------------------------
-
-/**
- * Analyse predictive signals for a single ticker from its price series.
- *
- * @param prices - Array of {time: ISO date string, value: close price}
- * @param ticker - Ticker symbol (used in rationale text)
- * @returns Raw analysis result, or null if insufficient data (< 250 bars)
- */
-export function analyzeTicker(
-  prices: Array<{ time: string; value: number }>,
-  ticker: string
-): SingleSignalRawResult | null {
-  const clean = prices.filter(p => p.value > 0 && isFinite(p.value));
-  if (clean.length < 250) return null;
-
-  const vals  = clean.map(p => p.value);
-  const logVals = vals.map(v => Math.log(v));
-  const dates = clean.map(p => p.time);
-  const n = vals.length;
-  const lastIdx = n - 1;
-
-  const zScores  = rollingZScore(logVals, Z_WINDOW);
-  const ma200    = rollingMean(vals, 200);
-  const dist200  = vals.map((v, i) =>
-    ma200[i] != null && ma200[i]! > 0 ? (v - ma200[i]!) / ma200[i]! * 100 : null
-  );
-  const rsi      = computeRSI(vals, 14);
-  const pct      = computePercentile(vals);
-
-  const priceZBuckets  = computeBuckets("price_z",   zScores,  vals, ZSCORE_BINS);
-  const dist200Buckets = computeBuckets("dist_200ma", dist200,  vals, DIST200_BINS);
-  const rsiBuckets     = computeBuckets("rsi14",      rsi,      vals, RSI_BINS);
-  const pctBuckets     = computeBuckets("pct",        pct,      vals, PCT_BINS);
-
-  // Compute price-level ranges for z-score buckets
-  const curZ = zScores[lastIdx];
-  if (curZ != null) {
-    const logSlice = logVals.slice(lastIdx - Z_WINDOW + 1, lastIdx + 1);
-    const mu = logSlice.reduce((s, v) => s + v, 0) / Z_WINDOW;
-    const sigma = Math.sqrt(logSlice.reduce((s, v) => s + (v - mu) ** 2, 0) / Z_WINDOW);
-    for (const b of priceZBuckets) {
-      const lo = b.low  === -Infinity ? -3.5 : b.low;
-      const hi = b.high === Infinity  ?  3.5 : b.high;
-      b.priceLevelLow  = Math.exp(mu + lo * sigma);
-      b.priceLevelHigh = Math.exp(mu + hi * sigma);
-    }
-  }
-  // Dist-200MA price-level ranges
-  const curDist = dist200[lastIdx], curMa200 = ma200[lastIdx];
-  if (curDist != null && curMa200 != null) {
-    for (const b of dist200Buckets) {
-      const lo = b.low  === -Infinity ? -50 : b.low;
-      const hi = b.high === Infinity  ?  60 : b.high;
-      b.priceLevelLow  = curMa200 * (1 + lo / 100);
-      b.priceLevelHigh = curMa200 * (1 + hi / 100);
-    }
-  }
-  // Percentile price-level ranges (via interpolation on sorted prices)
-  const sortedVals = [...vals].sort((a, b) => a - b);
-  const interpPct = (p: number) => {
-    if (p <= 0)   return sortedVals[0];
-    if (p >= 100) return sortedVals[sortedVals.length - 1];
-    const fi = p / 100 * (sortedVals.length - 1);
-    const lo = Math.floor(fi), hi = Math.ceil(fi);
-    if (lo === hi) return sortedVals[lo];
-    return sortedVals[lo] * (1 - (fi - lo)) + sortedVals[hi] * (fi - lo);
-  };
-  for (const b of pctBuckets) {
-    b.priceLevelLow  = interpPct(b.low);
-    b.priceLevelHigh = interpPct(Math.min(b.high, 100));
-  }
-
-  const currentSignals: Array<{ signal: SignalTypeSingle; value: number | null }> = [
-    { signal: "price_z",    value: zScores[lastIdx] },
-    { signal: "dist_200ma", value: dist200[lastIdx] },
-    { signal: "rsi14",      value: rsi[lastIdx] },
-    { signal: "pct",        value: pct[lastIdx] },
-  ];
-
-  const buckets = {
-    price_z:    priceZBuckets,
-    dist_200ma: dist200Buckets,
-    rsi14:      rsiBuckets,
-    pct:        pctBuckets,
-  };
-
-  // Find best signal
-  let bestNow: SingleSignalRawResult["bestNow"] = null;
-  let bestQ = -Infinity;
-
-  for (const sig of currentSignals) {
-    if (sig.value == null) continue;
-    const allBuckets = buckets[sig.signal];
-    const b = allBuckets.find(r => sig.value! >= r.low && sig.value! < r.high);
-    if (!b || b.n < 20 || b.avg_20d == null) continue;
-    if (Math.abs(b.quality) > bestQ) {
-      bestQ = Math.abs(b.quality);
-      const expectedMove = b.avg_20d;
-      const expectedPrice = vals[lastIdx] * (1 + expectedMove / 100);
-      const dir: "long_ratio" | "short_ratio" | "neutral" =
-        expectedMove > 0.3 ? "long_ratio" : expectedMove < -0.3 ? "short_ratio" : "neutral";
-      const hr = b.hit_20d ?? 50;
-      const edgeLabel =
-        hr >= 55 ? "actionable edge" :
-        hr >= 50 ? "marginal edge" :
-        "NO edge (coin-flip or worse — do not trade)";
-      bestNow = {
-        signal: sig.signal,
-        bucket: b,
-        currentSignalValue: sig.value,
-        direction: dir,
-        expectedMove20dPct: expectedMove,
-        expectedPrice20d: expectedPrice,
-        rationale: `${signalLabel(sig.signal)} = ${signalValueFormat(sig.signal, sig.value)} sits in the "${b.label}" bucket. Historically, ${ticker} moved ${expectedMove >= 0 ? "+" : ""}${expectedMove.toFixed(2)}% on average over the next 20 trading days (n=${b.n}, hit ${hr.toFixed(0)}% reverting${reversionDir(sig.signal)}). ${edgeLabel}.`,
-      };
-    }
-  }
-
-  return {
-    ticker,
-    firstDate: dates[0],
-    lastDate:  dates[lastIdx],
-    n,
-    currentPrice: vals[lastIdx],
-    currentSignals,
-    buckets,
-    bestNow,
-    halfLifeDays: computeHalfLife(zScores),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Core pair analysis
-// ---------------------------------------------------------------------------
 
 /**
  * Analyse pair (A/B ratio) signals from two aligned price series.
@@ -847,70 +712,12 @@ function computeOLSResiduals(logA: number[], logB: number[]): number[] {
   return resid;
 }
 
-// ---------------------------------------------------------------------------
-// Synchronous overload (used by Scanner.tsx)
-// ---------------------------------------------------------------------------
-
-/**
- * Synchronous pair analysis — called as analyzePairSignals(pricesA, pricesB, tickerA, tickerB)
- * from Scanner.tsx. Returns the raw PairSignalRawResult (or null).
- *
- * This overload preserves the original async signature while also supporting
- * the direct synchronous calling convention used by the Scanner page.
- */
+/** Pair analysis on two aligned price series (Scanner, Pairs, lib/scannerEngine). */
 export function analyzePairSignals(
   pricesA: Array<{ time: string; value: number }>,
   pricesB: Array<{ time: string; value: number }>,
   tickerA: string,
-  tickerB: string
-): PairSignalRawResult | null;
-
-/**
- * Async pair analysis — original stub signature.
- * Fetches price data for two tickers and returns a flattened PairAnalysisResult.
- */
-export async function analyzePairSignals(
-  tickerA: string,
   tickerB: string,
-  options?: Record<string, any>
-): Promise<PairAnalysisResult | null>;
-
-// Implementation
-export function analyzePairSignals(
-  tickerAOrPricesA: string | Array<{ time: string; value: number }>,
-  tickerBOrPricesB: string | Array<{ time: string; value: number }>,
-  tickerAOrOpts?: string | Record<string, any>,
-  tickerB?: string
-): PairSignalRawResult | null | Promise<PairAnalysisResult | null> {
-  // Synchronous overload: (pricesA, pricesB, tickerA, tickerB)
-  if (Array.isArray(tickerAOrPricesA) && Array.isArray(tickerBOrPricesB)) {
-    return analyzePairRaw(
-      tickerAOrPricesA,
-      tickerBOrPricesB,
-      (tickerAOrOpts as string) ?? "A",
-      tickerB ?? "B"
-    );
-  }
-  // Async overload: (tickerA, tickerB, opts?)
-  // TODO: if a data-fetching layer becomes available, call it here
-  return Promise.resolve(null);
-}
-
-// ---------------------------------------------------------------------------
-// Public async functions (original stub signatures, preserved)
-// ---------------------------------------------------------------------------
-
-/**
- * Analyse signals for a single ticker.
- * Fetches price history and returns a flattened SingleAnalysisResult.
- *
- * TODO: wire up a data-fetching call when a fetch API is available.
- * For now returns null (the Scanner page uses the inline analyzeTicker instead).
- */
-export async function analyzeSingleTicker(
-  _ticker: string,
-  _options?: Record<string, any>
-): Promise<SingleAnalysisResult | null> {
-  // TODO: fetch price series for _ticker, call analyzeTicker(), flatten result
-  return null;
+): PairSignalRawResult | null {
+  return analyzePairRaw(pricesA, pricesB, tickerA, tickerB);
 }

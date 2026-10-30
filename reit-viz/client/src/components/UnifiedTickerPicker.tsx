@@ -21,6 +21,9 @@ interface UnifiedTickerPickerProps {
    *  next name can be picked right away (multi-add editors). */
   clearOnSelect?: boolean;
   testId?: string;
+  /** false: universe names only — no "use as Yahoo symbol" row / badge; Enter takes the
+   *  exact or first match (pages whose data is workbook-only, e.g. Premium ÷ Discount). */
+  allowYahoo?: boolean;
 }
 
 function UnifiedTickerPicker({
@@ -32,6 +35,7 @@ function UnifiedTickerPicker({
   placeholder = "Search ticker / name or type any Yahoo symbol…",
   clearOnSelect = false,
   testId = "input-ticker-unified",
+  allowYahoo = true,
 }: UnifiedTickerPickerProps) {
   const [inputValue, setInputValue] = useState(value || "");
   const [open, setOpen] = useState(false);
@@ -50,11 +54,15 @@ function UnifiedTickerPicker({
 
   useEffect(() => {
     function handleMouseDown(e: MouseEvent) {
-      containerRef.current && (containerRef.current.contains(e.target as Node) || setOpen(false));
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+        // universe-only pickers never show text that isn't a pick
+        if (!allowYahoo) setInputValue(value || "");
+      }
     }
     document.addEventListener("mousedown", handleMouseDown);
     return () => document.removeEventListener("mousedown", handleMouseDown);
-  }, []);
+  }, [allowYahoo, value]);
 
   // Same six-level classification chips as the Charts-tab ticker carousel
   // (auto-hidden when the caller's list carries no classification metadata).
@@ -117,8 +125,14 @@ function UnifiedTickerPicker({
         selectTicker(filteredTickers[highlightIndex].ticker);
       } else if (exact) {
         selectTicker(exact.ticker);
-      } else {
+      } else if (allowYahoo) {
         selectTicker(inputValue);
+      } else if (filteredTickers[0]) {
+        selectTicker(filteredTickers[0].ticker);
+      } else {
+        // universe-only and nothing matches: keep the current pick
+        setInputValue(value || "");
+        setOpen(false);
       }
     } else if (e.key === "Escape") {
       setOpen(false);
@@ -163,11 +177,15 @@ function UnifiedTickerPicker({
               <div className="max-h-[280px] overflow-auto">
               {filteredTickers.length === 0 ? (
                 <div className="px-2 py-1.5 text-[11px] font-mono text-muted-foreground">
-                  {"No workbook match. Press Enter to use"}{" "}
-                  <span className="text-foreground font-bold">
-                    {inputValue.trim().toUpperCase() || "—"}
-                  </span>{" "}
-                  {"as a Yahoo symbol."}
+                  {allowYahoo ? (
+                    <>
+                      {"No workbook match. Press Enter to use"}{" "}
+                      <span className="text-foreground font-bold">
+                        {inputValue.trim().toUpperCase() || "—"}
+                      </span>{" "}
+                      {"as a Yahoo symbol."}
+                    </>
+                  ) : "No match."}
                 </div>
               ) : (
                 filteredTickers.map((entry, idx) => (
@@ -196,7 +214,7 @@ function UnifiedTickerPicker({
                   </button>
                 ))
               )}
-              {inputValue.trim() &&
+              {allowYahoo && inputValue.trim() &&
                 !filteredTickers.find(
                   (t) => t.ticker.toUpperCase() === inputValue.trim().toUpperCase()
                 ) && (
@@ -221,7 +239,7 @@ function UnifiedTickerPicker({
             </div>
           )}
         </div>
-        {value && (
+        {value && allowYahoo && (
           <span
             className={`text-[9px] font-mono px-1 py-0.5 rounded shrink-0 ${isInUniverse ? "bg-blue-500/15 text-blue-600 dark:text-blue-400" : "bg-amber-500/15 text-amber-600 dark:text-amber-400"}`}
             title={isInUniverse ? "From workbook universe" : "Live from Yahoo Finance"}

@@ -8,6 +8,7 @@
 
 import { fetchMetricSeries, prefetchDenseSeries, type MetricSeriesPoint } from "./fetchMetricSeries";
 import { computeBasketWeights } from "./basketWeights";
+import { weightedMemberAverage } from "./basketMetricSeries";
 import { getTickerEvents } from "./dataService";
 
 export type BasisFamily = "FFO" | "AFFO" | "EPS" | "EPRA" | "Default";
@@ -414,9 +415,10 @@ export function parseAttributionPair(symbol: string): { a: string; b: string } |
 
 // ── Basket legs ──────────────────────────────────────────────────────────────
 // A basket leg aggregates close AND estimate as per-date weighted averages of
-// its constituents (same computeBasketWeights scheme as the price index;
-// weights renormalize over the members present at each date; a date needs at
-// least half the members-with-data). The basket multiple is DERIVED as
+// its constituents (lib/basketMetricSeries.weightedMemberAverage — the one
+// aggregation; weights from computeBasketWeights, one static set, renormalized
+// over the members present at each date; a date needs at least half the
+// members-with-data). The basket multiple is DERIVED as
 // close ÷ estimate, which keeps P = M × E exact for the aggregate — a
 // weighted average of member multiples would not.
 
@@ -439,29 +441,13 @@ async function weightedBasketSeries(
       return transform && s.length ? transform(t, s).catch(() => s) : s;
     }),
   );
-  const withData = legs.filter((l) => l.length > 0).length;
-  if (withData === 0) return [];
+  // Static weights (one set for every date; equal-weight fallback) through the
+  // shared per-date weighted average — the same aggregation Charts / Pairs use.
   const wOf = (t: string) => {
     const w = weights[t];
     return Number.isFinite(w) && w > 0 ? w : 1 / basket.tickers.length;
   };
-  const minCount = Math.max(1, Math.ceil(withData / 2));
-  const byDate = new Map<string, { v: number; w: number; n: number }>();
-  basket.tickers.forEach((t, i) => {
-    const w = wOf(t);
-    for (const p of legs[i]) {
-      if (!Number.isFinite(p.value)) continue;
-      const e = byDate.get(p.time) ?? { v: 0, w: 0, n: 0 };
-      e.v += w * p.value;
-      e.w += w;
-      e.n += 1;
-      byDate.set(p.time, e);
-    }
-  });
-  return [...byDate.entries()]
-    .filter(([, e]) => e.n >= minCount && e.w > 0)
-    .map(([time, e]) => ({ time, value: e.v / e.w }))
-    .sort((a, b) => a.time.localeCompare(b.time));
+  return weightedMemberAverage(basket.tickers, legs, (t) => wOf(t));
 }
 
 export async function loadBasketBasisAligned(

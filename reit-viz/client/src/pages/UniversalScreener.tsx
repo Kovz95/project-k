@@ -29,7 +29,7 @@ import { useValuationNow, useCrowdingNow, ValuationChip, CrowdingChip } from "@/
 import { useEarningsNow, EarningsChip } from "@/lib/earningsNow";
 import { PENDING_SCREEN_KEY } from "@/components/CommandPalette";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
-import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
+import { useClassTaxonomy, visibleClassKey, PEER_GROUP_KEYS } from "@/lib/classLevels";
 import { listedBaskets } from "@/lib/autoBaskets";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn, type ColumnFilterState } from "@/lib/columnFilters";
@@ -1065,7 +1065,7 @@ export default function UniversalScreener() {
                   Pair cohort
                   <select value={settings.pairCohortDim} onChange={(e) => set("pairCohortDim", e.target.value as SweepSettings["pairCohortDim"])}
                     className="bg-background border border-border rounded px-1 py-0.5 text-[11px]" data-testid="uhs-pair-cohort">
-                    {(["subindustry", "industry", "industryGroup", "sector", "none"] as const).map((d) => <option key={d} value={d}>{d === "none" ? "all (no cohort)" : classTax.label(d)}</option>)}
+                    {([...PEER_GROUP_KEYS, "none"] as const).map((d) => <option key={d} value={d}>{d === "none" ? "all (no cohort)" : classTax.label(d)}</option>)}
                   </select>
                 </label>
               ))}

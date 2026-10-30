@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/SimilarSetups-B0jnj8dI.js on 2026-06-11
 import React from "react";
-import { getClassTaxonomy } from "@/lib/classTaxonomy";
+import { getClassTaxonomy, ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { Loader2, AlertCircle, Sparkles } from "lucide-react";
 import { useBaskets } from "@/lib/baskets";
@@ -1517,9 +1517,7 @@ export default function SimilarSetups() {
     if (mode !== "industry") return "";
     const parts: string[] = [];
     const tax = getClassTaxonomy();
-    const dims: [keyof typeof classFilters, string][] = (
-      ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"] as const
-    ).map((k) => [k, tax.short(k)]);
+    const dims: [keyof typeof classFilters, string][] = ALL_CLASS_KEYS.map((k) => [k, tax.short(k)]);
     for (const [dim, label] of dims) {
       const s = classFilters[dim];
       if (s.size !== 0) {

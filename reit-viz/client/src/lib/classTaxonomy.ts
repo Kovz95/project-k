@@ -10,6 +10,12 @@
 
 export type ClassKey = "economy" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
 export const ALL_CLASS_KEYS: ClassKey[] = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"];
+/** The levels a "peer group" / cohort can be formed at (finest first) — the one
+ *  list behind every Peers / Group / Cohort select (Attribution Screener, Macro
+ *  Sensitivity, Universal Hit-Rate). */
+export const PEER_GROUP_KEYS = ["subindustry", "industry", "industryGroup", "sector"] as const;
+export type PeerGroupKey = typeof PEER_GROUP_KEYS[number];
+export const isPeerGroupKey = (k: unknown): k is PeerGroupKey => (PEER_GROUP_KEYS as readonly string[]).includes(k as string);
 
 const FACTSET_LABELS: Record<ClassKey, { label: string; short: string }> = {
   economy: { label: "Economy", short: "Econ" },

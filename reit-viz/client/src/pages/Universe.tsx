@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/Universe-s8lkGiqo.js on 2026-06-11
 
-import { useClassTaxonomy } from "@/lib/classLevels";
+import { useClassTaxonomy, ALL_CLASS_KEYS } from "@/lib/classLevels";
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
@@ -276,8 +276,7 @@ export default function Universe() {
       { key: "exchange", type: "cat", label: "Exchange", get: (r: any) => exchangeOf(r.ticker) || null },
       { key: "advUsd", type: "num", label: "$ ADV 90d", scale: 1e6, get: (r: any) => advMap.get(String(r.ticker).toUpperCase())?.dollarVolMM ?? null },
       { key: "advUsd30", type: "num", label: "$ ADV 30d", scale: 1e6, get: (r: any) => adv30Map.get(String(r.ticker).toUpperCase())?.advUsdMM ?? null },
-      ...(["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"] as const)
-        .filter((k) => tax.isVisible(k)).map((k) => cls(k, k)),
+      ...ALL_CLASS_KEYS.filter((k) => tax.isVisible(k)).map((k) => cls(k, k)),
     ];
   }, [nationOf, exchangeOf, advMap, adv30Map, tax]);
   const cf = useColumnFilters(universeFilterColumns, { persistKey: "universe" });
@@ -338,9 +337,8 @@ export default function Universe() {
     [filteredTickersList]
   );
 
-  const classColumns: { key: ClassificationField; label: string }[] = (
-    ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"] as ClassificationField[]
-  ).filter((k) => tax.isVisible(k)).map((k) => ({ key: k, label: tax.label(k) }));
+  const classColumns: { key: ClassificationField; label: string }[] = (ALL_CLASS_KEYS as ClassificationField[])
+    .filter((k) => tax.isVisible(k)).map((k) => ({ key: k, label: tax.label(k) }));
 
   // Called as a plain render function (not <SortableHeader/>): a component
   // declared inside the page body remounts every render, which would close the

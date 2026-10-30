@@ -108,13 +108,9 @@ for (const table of ["chart_view_templates", "custom_charts"]) {
   }
 }
 
-// MA Optimizer presets (/api/ma-optimizer-presets). The CRUD below wrapped every
-// query in try/catch and nothing ever created the table, so POST fabricated a
-// Date.now() id and the list always came back empty (same silent-failure class
-// as custom_charts above). Rows are shaped like the client's `preset` payload.
 // Chart annotations (ChartArea/ChartPane). The table was never created, so
 // createAnnotation silently returned a fabricated row and the list was always
-// empty — same silent-failure class as ma_optimizer_presets below.
+// empty — same silent-failure class as custom_charts above.
 sqlite.exec(`
   CREATE TABLE IF NOT EXISTS annotations (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -126,15 +122,6 @@ sqlite.exec(`
     updated_at TEXT    NOT NULL
   );
   CREATE INDEX IF NOT EXISTS annotations_ticker_idx ON annotations(ticker);
-`);
-
-sqlite.exec(`
-  CREATE TABLE IF NOT EXISTS ma_optimizer_presets (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    label      TEXT    NOT NULL,
-    config     TEXT    NOT NULL,
-    created_at TEXT    NOT NULL
-  );
 `);
 
 // Generic key/value preference store — server-side home for client template
@@ -168,9 +155,6 @@ export interface IStorage {
   createScreenerPreset(p: InsertScreenerPreset): ScreenerPreset;
   deleteScreenerPreset(id: number): boolean;
 
-  listMAOptimizerPresets(): any[];
-  createMAOptimizerPreset(preset: any): any;
-  deleteMAOptimizerPreset(id: number): boolean;
 
   listCustomCharts(): any[];
   getCustomChart(id: number): any | undefined;
@@ -264,23 +248,6 @@ export class DatabaseStorage implements IStorage {
   deleteChartViewTemplate(id: number): boolean {
     const result = db.delete(chartViewTemplates).where(eq(chartViewTemplates.id, id)).run();
     return result.changes > 0;
-  }
-
-  // ── MA Optimizer Presets (table created at boot, see above) ──
-  listMAOptimizerPresets(): any[] {
-    const rows = sqlite.prepare("SELECT * FROM ma_optimizer_presets ORDER BY created_at DESC").all() as any[];
-    return rows.map((r) => ({ id: r.id, label: r.label, config: r.config, createdAt: r.created_at }));
-  }
-  createMAOptimizerPreset(preset: any): any {
-    const stmt = sqlite.prepare("INSERT INTO ma_optimizer_presets (label, config, created_at) VALUES (?, ?, ?) RETURNING *");
-    const r = stmt.get(preset.label, preset.config, preset.createdAt) as any;
-    return { id: r.id, label: r.label, config: r.config, createdAt: r.created_at };
-  }
-  deleteMAOptimizerPreset(id: number): boolean {
-    try {
-      const r = sqlite.prepare("DELETE FROM ma_optimizer_presets WHERE id = ?").run(id);
-      return r.changes > 0;
-    } catch { return false; }
   }
 
   // ── Custom Charts ──

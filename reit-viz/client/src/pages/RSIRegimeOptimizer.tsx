@@ -1509,18 +1509,7 @@ export default function RSIRegimeOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Ticker
                     </label>
-                    <select
-                      className="text-xs font-mono bg-background border border-border rounded px-2 py-1 min-w-[80px]"
-                      value={selectedTicker}
-                      onChange={(e) => setSelectedTicker(e.target.value)}
-                      disabled={running}
-                    >
-                      {filteredByUniverse.map((t) => (
-                        <option key={t.ticker} value={t.ticker}>
-                          {t.ticker}
-                        </option>
-                      ))}
-                    </select>
+                    <UnifiedTickerPicker tickers={filteredByUniverse} value={selectedTicker} onChange={setSelectedTicker} disabled={running} label="" testId="rsi-ticker" />
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">

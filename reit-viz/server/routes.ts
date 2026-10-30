@@ -3242,53 +3242,6 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
-  // ── MA Optimizer Presets ──────────────────────────────────────────────
-  app.get("/api/ma-optimizer-presets", (_req, res) => {
-    try {
-      res.json(storage.listMAOptimizerPresets());
-    } catch (e: any) {
-      res.status(500).json({ error: e.message });
-    }
-  });
-
-  app.post("/api/ma-optimizer-presets", (req, res) => {
-    try {
-      const { label, config } = req.body;
-      if (!label || config === undefined) {
-        return res.status(400).json({ error: "label and config are required" });
-      }
-      const preset = storage.createMAOptimizerPreset({
-        label: String(label).slice(0, 200),
-        config: typeof config === "string" ? config : JSON.stringify(config),
-        createdAt: new Date().toISOString(),
-      });
-      res.json(preset);
-    } catch (e: any) {
-      res.status(500).json({ error: e.message });
-    }
-  });
-
-  app.delete("/api/ma-optimizer-presets/:id", (req, res) => {
-    try {
-      const ok = storage.deleteMAOptimizerPreset(Number(req.params.id));
-      if (!ok) return res.status(404).json({ error: "Preset not found" });
-      res.json({ ok: true });
-    } catch (e: any) {
-      res.status(500).json({ error: e.message });
-    }
-  });
-
-  // POST-based delete (deployment proxy blocks DELETE)
-  app.post("/api/ma-optimizer-presets/:id/delete", (req, res) => {
-    try {
-      const ok = storage.deleteMAOptimizerPreset(Number(req.params.id));
-      if (!ok) return res.status(404).json({ error: "Preset not found" });
-      res.json({ ok: true });
-    } catch (e: any) {
-      res.status(500).json({ error: e.message });
-    }
-  });
-
   // ── Custom Charts (persistent blank canvases) ──
   app.get("/api/custom-charts", (_req, res) => {
     try {
