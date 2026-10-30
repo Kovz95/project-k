@@ -344,7 +344,6 @@ function NavBar() {
       group: [
         { path: "/ranking", label: "Ranking", icon: ListOrdered },
         { path: "/weekly-ranks", label: "Weekly Ranks", icon: Trophy },
-        { path: "/pair-rank", label: "Pair Rank", icon: GitCompareArrows },
         { path: "/scatter", label: "XY Scatter", icon: ScatterChart },
         { path: "/correlation", label: "Correlation", icon: Link2 },
         { path: "/heatmap", label: "Heatmap", icon: Grid3X3 },
@@ -359,6 +358,8 @@ function NavBar() {
       group: [
         { path: "/pairs", label: "Compare", icon: ArrowRightLeft },
         { path: "/pair-ratios", label: "Ratios", icon: GitCompareArrows },
+        // The judged all-pairs scan belongs with the other pair tools (was under Cross-Section).
+        { path: "/pair-rank", label: "Pair Rank", icon: Trophy },
       ],
     },
     {
