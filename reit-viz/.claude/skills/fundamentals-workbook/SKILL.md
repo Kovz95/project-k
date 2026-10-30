@@ -40,7 +40,7 @@ Spec shape (one entry per company; `rows` is the sheet from top to bottom):
       "rows": [
         { "category": "Income Statement" },
         { "subcategory": "Revenue" },
-        { "metric": "Total revenue", "units": "$m", "source": "Company filings",
+        { "metric": "Total revenue", "units": "$m", "source": "Company filings", "concept": "revenue",
           "values": { "1Q23": 412.1, "2Q23": 418.7, "FY23": 1672.0 } },
         { "subcategory": "Margins" },
         { "metric": "NOI margin", "units": "%", "source": "Company filings",
@@ -55,7 +55,14 @@ Spec shape (one entry per company; `rows` is the sheet from top to bottom):
 
 `percentStyle` is `"points"` (68.2 in plain cells) or `"fraction"` (0.682 in
 percent-formatted cells). Periods missing from `values` stay empty, which is
-what the parser wants for "not reported".
+what the parser wants for "not reported". `concept` (optional, per metric
+row) is a cross-company concept id — `revenue`, `noi`, `ffo_ps`, `affo_ps`,
+`eps`, `dps`, `occupancy`, `net_debt`, `net_debt_ebitda`, `ss_noi_growth`,
+`leasing_spread_cash`, … (full list: reit-viz `shared/fundamentalConcepts.ts`);
+when any row has one the builder adds the `Concept` column (D) and starts the
+periods at E. Tag the headline row of each concept (the FFO/share the company
+guides to, the portfolio occupancy, the regular dividend) — one row per
+concept per company.
 
 If you must write cells directly (editing an existing file), apply the same
 rules by hand and still run the validator.
@@ -78,6 +85,12 @@ rules by hand and still run the validator.
 - Column A = metric name or header text. Column B = units. Column C = source
   (`Company filings`, `FactSet`, `Bloomberg`, `10-K`). Data from column D.
 - Row 1 = period labels from D onward (A1 `Metric`, B1 `Units`, C1 `Source`).
+- Optional **Concept column**: if any row needs a cross-company concept id,
+  put `Concept` in D1, the ids in column D of the metric rows (e.g. `ffo_ps`,
+  `occupancy`, `net_debt_ebitda`, `dps`, `ss_noi_growth`) and start the
+  periods at E. Header rows keep D empty. The ids are listed in the spec
+  section "Concept column"; the app also maps rows from their names when the
+  column is absent, so only add it when the name is ambiguous.
 - Row 2 = `Report date` in A2, then the real Excel date each period was
   reported, one per period column, none missing. The parser stamps each value
   on this date (that is when the market learned the number) and also uses the

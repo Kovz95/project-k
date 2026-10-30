@@ -199,7 +199,7 @@ export function SmallCard({ r, metric, onOpen }: { r: DistResult; metric: string
         </div>
         <span className={`font-mono text-xs ${zClass(r.z)}`}>
           {fmtC(r.current)}
-          {metric && <PeriodChip period={periodLabelFor(fundPeriods, metric)} className="ml-1" testId={`dist-period-${r.ticker}`} />}
+          {metric && <PeriodChip period={periodLabelFor(fundPeriods, metric, null, null, r.ticker)} className="ml-1" testId={`dist-period-${r.ticker}`} />}
         </span>
       </div>
       <Histogram r={r} />

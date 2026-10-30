@@ -10,6 +10,7 @@
 import { fetchTickerRaw, toSparseMetrics, type SparsePair } from "@/lib/tickerData";
 import { derivedPairs, DERIVED_SERIES_NAMES } from "@shared/derivedMetrics";
 import { isDefaultMetricName } from "@/lib/defaultEarningsMetric";
+import { isReportedMetric } from "@/lib/metricCatalog";
 
 export interface WorkbookDataResult {
   ticker: string;
@@ -114,7 +115,8 @@ export async function fetchScatterData(
   extra?: Record<string, string>,
   colorMetric?: string
 ): Promise<ScatterQueryResult> {
-  const pseudoName = [metricX, metricY, metricZ, colorMetric].find((m) => isDefaultMetricName(m));
+  // ("Reported · …" concept metrics are resolved per ticker by the server's scatter route itself.)
+  const pseudoName = [metricX, metricY, metricZ, colorMetric].find((m) => isDefaultMetricName(m) && !isReportedMetric(m ?? ""));
   if (!pseudoName) {
     return fetchScatterRaw(metricX, metricY, metricZ, asOf, extra, colorMetric);
   }

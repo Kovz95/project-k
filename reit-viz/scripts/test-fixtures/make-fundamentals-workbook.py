@@ -6,7 +6,9 @@
           fiscal 1Q24 must resolve to the quarter ending 2023-09-30
 
 Layout: A metric / B units / C source / D… 8 quarters (1Q23…4Q24), FY23, FY24,
-then a stray "FY25E" column (must be skipped with a warning). Header rows are
+then a stray "FY25E" column (must be skipped with a warning). The AAA sheet
+also carries the optional "Concept" column (D1 = "Concept", periods from E)
+tagging a few rows with cross-company concept ids; BBB has no such column. Header rows are
 category (indent 0) / sub-category (indent 1). Exercises: $m, $bn, %, % stored
 as points vs fractions (Excel "%" format), x, #, sh (m), blank unit inferred
 from the name, a missing quarter, a duplicate metric name under two
@@ -48,17 +50,27 @@ def report_dates(fye):
     return [e + dt.timedelta(days=38 if i < len(QUARTERS) else 52) for i, e in enumerate(period_ends(fye))]
 
 
-def write_sheet(wb, name, fye, fye_cell, base):
+CONCEPTS = {  # AAA only: the optional Concept column
+    "Total revenue": "revenue", "NOI margin": "noi_margin", "Net debt": "net_debt",
+    "Net debt / EBITDA": "net_debt_ebitda", "Shares outstanding": "shares_outstanding",
+    "Same-store NOI growth": "ss_noi_growth", "Rental revenue": "nonsense_tag",
+}
+
+
+def write_sheet(wb, name, fye, fye_cell, base, concepts=None):
     ws = wb.create_sheet(name)
+    first = 5 if concepts else 4  # data column (1-based): E with a Concept column, else D
     ws.cell(1, 1, "Metric"); ws.cell(1, 2, "Units"); ws.cell(1, 3, "Source")
+    if concepts:
+        ws.cell(1, 4, "Concept")
     for i, h in enumerate(HEADERS):
-        ws.cell(1, 4 + i, h)
+        ws.cell(1, first + i, h)
     if fye_cell:
         ws.cell(3, 1, "Fiscal year end"); ws.cell(3, 2, fye_cell)
     ws.cell(2, 1, "Report date")
     for i, d in enumerate(report_dates(fye)):
-        ws.cell(2, 4 + i, d)
-    ws.cell(2, 4 + len(HEADERS) - 1, None)  # no report date for the E column
+        ws.cell(2, first + i, d)
+    ws.cell(2, first + len(HEADERS) - 1, None)  # no report date for the E column
 
     r = [5]
 
@@ -70,12 +82,14 @@ def write_sheet(wb, name, fye, fye_cell, base):
 
     def metric(label, unit, source, values, pct_format=False, est=None):
         ws.cell(r[0], 1, label); ws.cell(r[0], 2, unit); ws.cell(r[0], 3, source)
+        if concepts and label in concepts:
+            ws.cell(r[0], 4, concepts[label])
         for i, v in enumerate(values):
-            c = ws.cell(r[0], 4 + i, v)
+            c = ws.cell(r[0], first + i, v)
             if pct_format and v is not None:
                 c.number_format = "0.0%"
         if est is not None:
-            ws.cell(r[0], 4 + len(HEADERS) - 1, est)
+            ws.cell(r[0], first + len(HEADERS) - 1, est)
         r[0] += 1
 
     q = list(range(8))
@@ -115,7 +129,7 @@ def main(out):
     cover = wb.active
     cover.title = "Cover"
     cover.cell(1, 1, "Fundamentals test workbook")
-    write_sheet(wb, "AAA-US", 12, "Dec", 400.0)
+    write_sheet(wb, "AAA-US", 12, "Dec", 400.0, concepts=CONCEPTS)
     write_sheet(wb, "BBB", 6, None, 120.0)
     wb.save(out)
     print("saved", out)

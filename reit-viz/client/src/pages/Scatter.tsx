@@ -1598,7 +1598,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
         const rawX = p._rawX !== undefined ? p._rawX : p.x;
         const rawY = p._rawY !== undefined ? p._rawY : p.y;
         // Parsed fundamentals: the print's period after the value ("28.86% (2Q26)").
-        const per = (m: string) => { const pl = periodLabelFor(fundPeriodsRef.current, m, null, resolvedDate || null); return pl ? ` (${pl.label})` : ""; };
+        const per = (m: string) => { const pl = periodLabelFor(fundPeriodsRef.current, m, null, resolvedDate || null, p.ticker); return pl ? ` (${pl.label})` : ""; };
         let label = `${p.ticker}: ${metricX}=${formatMetricDisplay(rawX, metricX)}${per(metricX)}, ${metricY}=${formatMetricDisplay(rawY, metricY)}${per(metricY)}`;
         if (metricZ !== "none" && p.z !== null) {
           label += `, ${metricZ}=${formatMetricDisplay(p.z, metricZ)}${per(metricZ)}`;

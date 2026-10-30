@@ -2012,7 +2012,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                         {colVis.value && (
                           <td className={`px-1 py-1 text-right font-mono tabular-nums border-l border-border/20 ${isNeg ? "text-red-400" : ""}`}>
                             {formatMetricDisplay(val, m) || "—"}
-                            {val != null && <PeriodChip period={periodLabelFor(fundPeriods, m, null, dateInput || null)} className="ml-1" testId={`rank-period-${row.ticker}-${m}`} />}
+                            {val != null && <PeriodChip period={periodLabelFor(fundPeriods, m, null, dateInput || null, row.ticker)} className="ml-1" testId={`rank-period-${row.ticker}-${m}`} />}
                           </td>
                         )}
                         {colVis.zScore && (

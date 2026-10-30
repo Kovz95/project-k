@@ -606,7 +606,7 @@ export function BasketMetricInspector({
                         <td className="px-2 py-1 text-amber-300">{row.ticker}</td>
                         <td className="px-2 py-1 text-right tabular-nums">
                           {noData ? "—" : formatMetricValue(row.value, metric) || "—"}
-                          {!noData && row.asOf && <PeriodChip period={periodLabelFor(fundPeriods, metric, row.asOf)} className="ml-1" testId={`bmi-period-${row.ticker}`} />}
+                          {!noData && row.asOf && <PeriodChip period={periodLabelFor(fundPeriods, metric, row.asOf, null, row.ticker)} className="ml-1" testId={`bmi-period-${row.ticker}`} />}
                         </td>
                         <td className="px-2 py-1 text-right text-muted-foreground text-[10px]">
                           {row.asOf ?? "—"}

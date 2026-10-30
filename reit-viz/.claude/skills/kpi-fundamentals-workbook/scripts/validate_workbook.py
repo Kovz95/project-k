@@ -33,8 +33,9 @@ def main(path):
         if not re.match(r"^[A-Za-z0-9.\-]{1,10}(-US)?$", ws.title.strip()):
             problems.append(f"{ws.title}: sheet name should be the ticker only")
 
-        # Row 1: period labels
-        labels = [(c.column, str(c.value).strip()) for c in ws[1][3:] if c.value not in (None, "")]
+        # Row 1: period labels (an optional "Concept" column in D moves them to E)
+        has_concept = str(ws.cell(1, 4).value or "").strip().lower() == "concept"
+        labels = [(c.column, str(c.value).strip()) for c in ws[1][(4 if has_concept else 3):] if c.value not in (None, "")]
         if len(labels) < 2:
             p(1, "fewer than two period labels from column D")
             continue

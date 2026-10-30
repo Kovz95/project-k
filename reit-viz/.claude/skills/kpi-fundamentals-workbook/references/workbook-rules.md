@@ -19,6 +19,12 @@ Kept in sync by hand; the parser is reit-viz/scripts/parse_fundamentals.py.
 - Column A = metric name or header text. Column B = units. Column C = source
   (`Company filings`, `FactSet`, `Bloomberg`, `10-K`). Data from column D.
 - Row 1 = period labels from D onward (A1 `Metric`, B1 `Units`, C1 `Source`).
+- Optional **Concept column**: if any row needs a cross-company concept id,
+  put `Concept` in D1, the ids in column D of the metric rows (e.g. `ffo_ps`,
+  `occupancy`, `net_debt_ebitda`, `dps`, `ss_noi_growth`) and start the
+  periods at E. Header rows keep D empty. The ids are listed in the spec
+  section "Concept column"; the app also maps rows from their names when the
+  column is absent, so only add it when the name is ambiguous.
 - Row 2 = `Report date` in A2, then the real Excel date each period was
   reported, one per period column, none missing. The parser stamps each value
   on this date (that is when the market learned the number) and also uses the

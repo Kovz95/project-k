@@ -104,7 +104,10 @@ def main(manifest_path, values_dir, out_path):
                 why = "has a Daloopa series but no values were pulled" if row.get("daloopa") else "has no Daloopa series"
                 gaps.append(f"{t}: '{name}' {why} — omitted from this sheet")
                 return
-            rows_out.append({"metric": name, "units": units, "source": row.get("source", "Daloopa"), "values": conv})
+            out_row = {"metric": name, "units": units, "source": row.get("source", "Daloopa"), "values": conv}
+            if row.get("concept"):
+                out_row["concept"] = row["concept"]  # cross-company concept id → the sheet's Concept column
+            rows_out.append(out_row)
 
         cur = ("", "")
         pending_extra = []

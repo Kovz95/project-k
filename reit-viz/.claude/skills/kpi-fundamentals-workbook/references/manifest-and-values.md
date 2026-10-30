@@ -45,6 +45,12 @@ Row keys:
 - `units` — one of `$m`, `$`, `%`, `bps`, `x`, `#`, `sh (m)`, `sq ft`, `days`,
   `years`, `months`.
 - `source` — `Daloopa` (or `Company filings via Daloopa`).
+- `concept` (optional) — cross-company concept id for the headline rows
+  (`revenue`, `noi`, `ebitda`, `ffo_ps`, `affo_ps`, `eps`, `dps`, `occupancy`,
+  `net_debt`, `net_debt_ebitda`, `ss_noi_growth`, `leasing_spread_cash`, … see
+  workbook-rules.md). Carried into the workbook's `Concept` column so reit-viz
+  lines the row up with the same concept on other companies. One row per
+  concept per company; skip it where the app's name rules would get it anyway.
 - `definition` — one line from the cheat sheet; goes nowhere in the sheet but
   keeps the pull honest.
 - `daloopa` — the Daloopa series name chosen (blank when none exists; the

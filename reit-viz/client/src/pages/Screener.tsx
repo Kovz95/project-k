@@ -2152,7 +2152,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                                   {display}
                                   {/* parsed fundamental read "now": name the print's period */}
                                   {!hasLookback && (cond.sourceType ?? "metric") === "metric" && !cond.leftIndicator && val != null && (
-                                    <PeriodChip period={periodLabelFor(fundPeriods, cond.leftMetric)} className="ml-1" testId={`screen-period-${row.ticker}-${cond.id}`} />
+                                    <PeriodChip period={periodLabelFor(fundPeriods, cond.leftMetric, null, null, row.ticker)} className="ml-1" testId={`screen-period-${row.ticker}-${cond.id}`} />
                                   )}
                                 </td>,
                                 hasLookback && (

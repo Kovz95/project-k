@@ -125,7 +125,9 @@ try {
   await boot("#/");
   await page.click('[data-testid="data-manager-btn"]');
   await waitFor('[data-testid="fundamentals-panel"]');
-  check("fundamentals card shows 'no fundamentals yet'", (await text('[data-testid="fund-status-line"]'))?.includes("no fundamentals yet"), await text('[data-testid="fund-status-line"]'));
+  let statusLine0 = null;
+  for (let i = 0; i < 20 && !/no fundamentals yet/.test(statusLine0 ?? ""); i++) { statusLine0 = await text('[data-testid="fund-status-line"]'); if (!/no fundamentals yet/.test(statusLine0 ?? "")) await sleep(300); }
+  check("fundamentals card shows 'no fundamentals yet'", /no fundamentals yet/.test(statusLine0 ?? ""), statusLine0);
   check("Data Management order: market section, its upload controls, then the uploaded-workbooks audit, then fundamentals at the bottom", await page.evaluate(() => {
     const y = (sel) => document.querySelector(sel)?.getBoundingClientRect().top ?? -1;
     return y('[data-testid="dm-section-market"]') < y('[data-testid="upload-mode-update"]') && y('[data-testid="upload-mode-update"]') < y('[data-testid="sources-toggle"]')
@@ -161,6 +163,45 @@ try {
   check("uploaded-workbooks box: both companies from fundamentals.xlsx with periods and FYE", /AAA/.test(wbText) && /BBB/.test(wbText) && (wbText.match(/fundamentals\.xlsx/g) || []).length >= 2 && /1Q23 → FY24/.test(wbText) && /Jun \(report dates\)/.test(wbText), wbText?.slice(0, 300));
   check("dropdown lists the workbook with its company count", (await page.$$eval('[data-testid="fund-workbook-select"] option', (els) => els.map((e) => e.textContent))).some((t) => /fundamentals\.xlsx — 2 companies/.test(t)), await page.$$eval('[data-testid="fund-workbook-select"] option', (els) => els.map((e) => e.textContent)));
   await shot("a2-applied");
+
+  // ── A1b. Cross-company concept editor (docs/fundamentals-integration-plan.md, Phase A) ──
+  console.log("A1b Concept editor");
+  await waitFor('[data-testid="fund-concepts"]');
+  let summary = null;
+  for (let i = 0; i < 20 && !/of \d+ concepts mapped/.test(summary ?? ""); i++) { summary = await text('[data-testid="fund-concepts-summary"]'); if (!/mapped/.test(summary ?? "")) await sleep(300); }
+  check("concept box summarises the first company's mappings", /AAA: \d+ of \d+ concepts mapped/.test(summary ?? ""), summary);
+  await page.click('[data-testid="fund-concepts-toggle"]');
+  await waitFor('[data-testid="fund-concept-select-revenue"]');
+  check("AAA revenue is mapped from the sheet column", (await page.$eval('[data-testid="fund-concept-select-revenue"]', (e) => e.value)) === "Total revenue" && (await text('[data-testid="fund-concept-source-revenue"]')) === "sheet");
+  await page.select('[data-testid="fund-concept-company"]', "BBB");
+  await sleep(400);
+  check("BBB revenue mapped by heuristics", (await page.$eval('[data-testid="fund-concept-select-revenue"]', (e) => e.value)) === "Total revenue" && (await text('[data-testid="fund-concept-source-revenue"]')) === "auto", await text('[data-testid="fund-concept-source-revenue"]'));
+  check("BBB occupancy mapped by heuristics", (await page.$eval('[data-testid="fund-concept-select-occupancy"]', (e) => e.value)) === "Occupancy");
+  await page.select('[data-testid="fund-concept-select-revenue"]', "Rental revenue");
+  let src = null;
+  const consoleLog = [];
+  const onConsole = (m) => consoleLog.push(`${m.type()}: ${m.text().slice(0, 200)}`);
+  page.on("console", onConsole);
+  for (let i = 0; i < 60 && src !== "manual"; i++) { await sleep(300); src = await text('[data-testid="fund-concept-source-revenue"]'); }
+  page.off("console", onConsole);
+  if (src !== "manual") {
+    const dbg = await page.evaluate(() => ({
+      dialogs: document.querySelectorAll("[role=dialog]").length,
+      box: document.querySelector('[data-testid="fund-concepts"]')?.innerText.slice(0, 500) ?? null,
+      select: document.querySelector('[data-testid="fund-concept-select-revenue"]')?.value ?? null,
+      row: document.querySelector('[data-testid="fund-concept-revenue"]')?.innerText ?? null,
+      url: location.href,
+    })).catch((e) => ({ evalError: String(e) }));
+    console.log("  DEBUG A1b", JSON.stringify(dbg), JSON.stringify(consoleLog.slice(-8)));
+  }
+  check("picking a row saves a manual override", src === "manual" && (await page.$eval('[data-testid="fund-concept-select-revenue"]', (e) => e.value)) === "Rental revenue", src);
+  const ccServer = await getJ("/api/fundamentals/concepts");
+  check("server map follows", ccServer.byTicker?.BBB?.revenue?.row === "Rental revenue" && ccServer.byTicker.BBB.revenue.source === "override", ccServer.byTicker?.BBB?.revenue);
+  await page.select('[data-testid="fund-concept-select-revenue"]', "");
+  src = null;
+  for (let i = 0; i < 60 && src !== "auto"; i++) { await sleep(300); src = await text('[data-testid="fund-concept-source-revenue"]'); }
+  check("clearing the pick goes back to automatic", src === "auto" && (await page.$eval('[data-testid="fund-concept-select-revenue"]', (e) => e.value)) === "Total revenue", src);
+  await shot("a2b-concepts");
 
   // ── A2. Background multi-workbook upload keeps running with the dialog closed ──
   console.log("A2 background upload");
@@ -442,6 +483,21 @@ try {
   const section = await text('[data-testid="dx-fundamentals"]');
   check("category and sub-category rows present", /Income Statement/.test(section) && /Margins/.test(section) && /Balance Sheet/.test(section));
   check("period header shows fiscal labels", /1Q23/.test(section) && /FY24/.test(section));
+  // ── C1b. Tear sheet above the period table (Phase A / P6) ──
+  await waitFor('[data-testid="fund-sheet"]');
+  const sheetHead = await text('[data-testid="fund-sheet-head"]');
+  check("tear sheet header: latest 4Q24 reported 2025-02-07, FYE Dec, 14 rows", /AAA · latest 4Q24 \(reported 2025-02-07\)/.test(sheetHead ?? "") && /FY24/.test(sheetHead ?? "") && /FYE Dec/.test(sheetHead ?? "") && /14 rows/.test(sheetHead ?? ""), sheetHead);
+  check("tear sheet is above the period table", await page.evaluate(() => (document.querySelector('[data-testid="fund-sheet"]')?.getBoundingClientRect().top ?? 1) < (document.querySelector('[data-testid="dx-fundamentals"]')?.getBoundingClientRect().top ?? 0)));
+  check("Total revenue: latest 484.0, QoQ +2.5%, YoY +11.0%", (await text('[data-testid="fund-sheet-latest-Total revenue"]')) === "484.0" && /\+2\.5%/.test((await text('[data-testid="fund-sheet-qoq-Total revenue"]')) ?? "")
+    && /\+11\.0%/.test((await text('[data-testid="fund-sheet-yoy-Total revenue"]')) ?? ""), [await text('[data-testid="fund-sheet-latest-Total revenue"]'), await text('[data-testid="fund-sheet-qoq-Total revenue"]'), await text('[data-testid="fund-sheet-yoy-Total revenue"]')]);
+  check("NOI margin: percent row, YoY in Δ points (+0.4 pts)", /68\.90%/.test((await text('[data-testid="fund-sheet-latest-NOI margin"]')) ?? "") && /\+0\.4 pts/.test((await text('[data-testid="fund-sheet-yoy-NOI margin"]')) ?? ""), [await text('[data-testid="fund-sheet-latest-NOI margin"]'), await text('[data-testid="fund-sheet-yoy-NOI margin"]')]);
+  check("Net debt YoY present (4Q24 vs 4Q23)", /%/.test((await text('[data-testid="fund-sheet-yoy-Net debt"]')) ?? ""), await text('[data-testid="fund-sheet-yoy-Net debt"]'));
+  check("concept chips on mapped rows", (await text('[data-testid="fund-sheet-concept-Total revenue"]')) === "revenue" && (await text('[data-testid="fund-sheet-concept-NOI margin"]')) === "noi_margin", [await text('[data-testid="fund-sheet-concept-Total revenue"]'), await text('[data-testid="fund-sheet-concept-NOI margin"]')]);
+  await page.click('[data-testid="fund-sheet-cadence-FY"]');
+  await sleep(300);
+  check("annual view: FY24 revenue 1,864.0, YoY +11.5%", (await text('[data-testid="fund-sheet-latest-Total revenue"]')) === "1,864.0" && /\+11\.5%/.test((await text('[data-testid="fund-sheet-yoy-Total revenue"]')) ?? ""), [await text('[data-testid="fund-sheet-latest-Total revenue"]'), await text('[data-testid="fund-sheet-yoy-Total revenue"]')]);
+  await page.click('[data-testid="fund-sheet-cadence-Q"]');
+  await shot("c1b-tearsheet");
   // the projected column is also a normal Data tab metric
   check("projected metric reachable in the main table's column list", (await page.evaluate(() => document.body.innerText)).includes("Fundamentals"));
 

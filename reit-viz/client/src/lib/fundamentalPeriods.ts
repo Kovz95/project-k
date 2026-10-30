@@ -123,15 +123,19 @@ export function periodAsOf(all: AllPeriods | null, ticker: string, cadence: Cade
 
 /** Cadence + company of a metric name when it is a parsed fundamental (or a
  *  transform of one); null otherwise. */
-export function fundamentalCadence(metric: string): { ticker: string; cadence: Cadence } | null {
+export function fundamentalCadence(metric: string, ticker?: string | null): { ticker: string; cadence: Cadence } | null {
   const info = fundamentalInfo(metric);
-  return info ? { ticker: info.entry.ticker, cadence: info.entry.cadence } : null;
+  if (!info) return null;
+  // A cross-company concept metric ("Reported · …") has no company of its own: the caller's row does.
+  const t = info.entry.ticker || (ticker ?? "");
+  return t ? { ticker: t, cadence: info.entry.cadence } : null;
 }
 
 /** Chip text for a metric's value: by the value's date when known, else the
- *  latest print at/before `asOf`. The company is the catalog entry's. */
-export function periodLabelFor(all: AllPeriods | null, metric: string, date?: string | null, asOf?: string | null): PeriodLabel | null {
-  const fc = fundamentalCadence(metric);
+ *  latest print at/before `asOf`. The company is the catalog entry's, or
+ *  `ticker` for a cross-company concept metric. */
+export function periodLabelFor(all: AllPeriods | null, metric: string, date?: string | null, asOf?: string | null, ticker?: string | null): PeriodLabel | null {
+  const fc = fundamentalCadence(metric, ticker);
   if (!fc) return null;
   return date ? periodOfPrint(all, fc.ticker, fc.cadence, date) : periodAsOf(all, fc.ticker, fc.cadence, asOf);
 }

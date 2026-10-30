@@ -7,6 +7,13 @@
 // Rules can target Ticker (per-company override), Region (ticker suffix), or
 // any classification dimension. Shared data loaders resolve the pseudo-metrics
 // per ticker at load time. Config persists in localStorage.
+//
+// The same choke points also resolve the cross-company fundamental concept
+// metrics ("Reported · FFO per share (Q)", lib/metricCatalog) — a per-ticker
+// pseudo-metric of a different kind, resolved from the server's concept map
+// instead of the Universe-tab rules. isDefaultMetricName / resolveDefaultMetricFor /
+// referencedMetricsFor cover both so every loader keeps ONE resolution path.
+import { isReportedMetric, resolveReportedMetric, reportedMetricSources } from "@/lib/metricCatalog";
 
 export interface DefaultMetricRule {
   field: string; // "ticker" | "region" | classification field
@@ -144,25 +151,28 @@ export function defaultMetricSlot(metric: string | undefined | null): DefaultSlo
   return null;
 }
 
+/** True for a per-ticker pseudo-metric: a "(Default)" slot or a "Reported · <concept>" metric. */
 export function isDefaultMetricName(metric: string | undefined | null): boolean {
-  return defaultMetricSlot(metric) !== null;
+  return defaultMetricSlot(metric) !== null || (!!metric && isReportedMetric(metric));
 }
 
 /** Every concrete metric the pseudo-metric can resolve to (for prefetching). */
 export function referencedMetricsFor(pseudoMetric: string): string[] {
   const slot = defaultMetricSlot(pseudoMetric);
-  if (!slot) return [pseudoMetric];
+  if (!slot) return isReportedMetric(pseudoMetric) ? reportedMetricSources(pseudoMetric) : [pseudoMetric];
   const cfg = getDefaultMetricConfigs()[slot];
   return [...new Set([...cfg.rules.map((r) => r.metric), cfg.fallback].filter(Boolean))];
 }
 
-/** Resolve the concrete metric for one ticker for a pseudo-metric name. */
+/** Resolve the concrete metric for one ticker for a pseudo-metric name. A
+ *  concept metric the company has no row for resolves to itself (no stored
+ *  series has that name, so the lookup is empty rather than wrong). */
 export function resolveDefaultMetricFor(
   pseudoMetric: string,
   meta: { ticker: string; [k: string]: any } | undefined
 ): string {
   const slot = defaultMetricSlot(pseudoMetric);
-  if (!slot) return pseudoMetric;
+  if (!slot) return isReportedMetric(pseudoMetric) ? (resolveReportedMetric(pseudoMetric, meta?.ticker) ?? pseudoMetric) : pseudoMetric;
   const cfg = getDefaultMetricConfigs()[slot];
   if (meta) {
     for (const r of cfg.rules) {

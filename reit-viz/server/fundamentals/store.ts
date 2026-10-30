@@ -15,6 +15,8 @@
 import fs from "fs";
 import path from "path";
 import type { Cadence } from "@shared/fundamentalTransforms";
+import type { ConceptMap } from "@shared/fundamentalConcepts";
+import { buildConceptMap } from "./concepts";
 
 export interface Period {
   label: string;
@@ -33,6 +35,8 @@ export interface MetricMeta {
   source: string;
   category: string;
   subcategory: string;
+  /** the sheet's optional `Concept` column (shared/fundamentalConcepts ids) */
+  concept?: string | null;
 }
 
 export interface PeriodTable {
@@ -68,6 +72,9 @@ export interface CatalogEntry {
   /** always 1 — kept for the client's older readers */
   tickers: number;
   order: number;
+  /** cross-company concept this row stands for (shared/fundamentalConcepts), when mapped */
+  concept?: string;
+  conceptSource?: "override" | "sheet" | "auto";
 }
 
 export interface Catalog {
@@ -76,6 +83,8 @@ export interface Catalog {
   metrics: Record<string, CatalogEntry>;
   /** per company, in sheet order */
   categories: { ticker: string; name: string; order: number; subcategories: string[] }[];
+  /** per company: concept id → the mapped row (server/fundamentals/concepts.ts) */
+  concepts?: ConceptMap;
 }
 
 export const CATALOG_VERSION = 2;
@@ -100,7 +109,7 @@ export interface SourcesFile {
   byTicker: Record<string, { workbook: string; uploadedAt: string }>;
 }
 
-export const EMPTY_CATALOG: Catalog = { version: 2, updatedAt: "", metrics: {}, categories: [] };
+export const EMPTY_CATALOG: Catalog = { version: 2, updatedAt: "", metrics: {}, categories: [], concepts: {} };
 
 export const tablesDir = (dataDir: string) => path.join(dataDir, "fundamentals");
 export const catalogFile = (dataDir: string) => path.join(dataDir, "metric-catalog.json");
@@ -218,9 +227,12 @@ export function buildCatalog(dataDir: string): Catalog {
   const metrics: Record<string, CatalogEntry> = {};
   const categories: Catalog["categories"] = [];
   let order = 0;
-  for (const t of listTables(dataDir)) {
-    const table = readTable(dataDir, t);
-    if (!table) continue;
+  const tables = listTables(dataDir).map((t) => readTable(dataDir, t)).filter((t): t is PeriodTable => !!t);
+  // Cross-company concepts: which row of each company is "the" FFO/share, occupancy, …
+  const concepts = buildConceptMap(dataDir, tables);
+  const conceptOfRow = new Map<string, { id: string; source: "override" | "sheet" | "auto" }>();
+  for (const [ticker, m] of Object.entries(concepts)) for (const [id, r] of Object.entries(m)) conceptOfRow.set(`${ticker} ${r.row}`, { id, source: r.source });
+  for (const table of tables) {
     const cats = new Map<string, { ticker: string; name: string; order: number; subcategories: string[] }>();
     for (const row of table.order) {
       const meta = table.metricMeta[row];
@@ -232,16 +244,18 @@ export function buildCatalog(dataDir: string): Catalog {
       if (meta.subcategory && !c.subcategories.includes(meta.subcategory)) c.subcategories.push(meta.subcategory);
       for (const cad of ["Q", "FY"] as Cadence[]) {
         if (!vals[cad]?.some((v) => v != null)) continue;
+        const c = conceptOfRow.get(`${table.ticker} ${row}`);
         metrics[seriesName(table.ticker, row, cad)] = {
           base: seriesBase(table.ticker, row), ticker: table.ticker, row, cadence: cad, kind: "fundamental",
           category: cat, subcategory: meta.subcategory || "", unit: meta.unit, unitLabel: meta.unitLabel, source: meta.source,
           decimals: UNIT_DECIMALS[meta.unit] ?? 2, tickers: 1, order: order++,
+          ...(c ? { concept: c.id, conceptSource: c.source } : {}),
         };
       }
     }
     categories.push(...cats.values());
   }
-  return { version: 2, updatedAt: new Date().toISOString(), metrics, categories };
+  return { version: 2, updatedAt: new Date().toISOString(), metrics, categories, concepts };
 }
 
 /** Rebuild the catalog file from the tables (after any table write). */

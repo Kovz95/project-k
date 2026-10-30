@@ -28,6 +28,7 @@ import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } f
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { parseTransformName } from "@shared/fundamentalTransforms";
+import { parseConceptMetric, resolveConceptMetricName } from "@shared/fundamentalConcepts";
 import { registerFundamentalsRoutes, ingestFundamentalsFromWorkbook, parseFundamentalsSheets, applyFundamentalsDirIfAny } from "./fundamentals/routes";
 import { projectFundamentals } from "./fundamentals/project";
 import { readCatalog, catalogFile as fundamentalsCatalogFile, type Catalog as FundamentalsCatalog } from "./fundamentals/store";
@@ -302,9 +303,19 @@ const isPercentFundamental = (base: string): boolean => activeCatalog().metrics[
 /** Display multiplier for a catalog metric or transform, or null when `metric` is neither. */
 function fundamentalDisplayMult(metric: string): number | null {
   if (parseTransformName(metric)) return 1; // "%" in percent, Δpts / Δbps in display units
+  const c = parseConceptMetric(metric); // "Reported · Occupancy (Q)": the concept's unit decides
+  if (c) return c.concept.units[0] === "pct" ? 100 : 1;
   const e = activeCatalog().metrics[metric];
   if (!e) return null;
   return e.unit === "pct" ? 100 : 1;
+}
+/** "Reported · FFO per share (Q) YoY %" → this ticker's own row ("DLR · Core FFO per share ex promote (Q) YoY %"),
+ *  through the catalog's concept map; null when the company has no row for that concept. */
+function resolveReportedMetric(ticker: string | undefined, metric: string): string | null {
+  if (!metric.startsWith("Reported · ")) return metric;
+  if (!ticker) return null;
+  const m = activeCatalog().concepts?.[ticker.toUpperCase()];
+  return resolveConceptMetricName(metric, ticker.toUpperCase(), (id) => m?.[id]?.row);
 }
 
 export async function registerRoutes(server: Server, app: Express) {
@@ -578,7 +589,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const rawData = readJSON(filePath);
       const dates = getDates();
       
-      const encoded = encodedMetric(rawData, metric);
+      const encoded = encodedMetric(rawData, metric, symbol);
       if (!encoded) {
         return res.status(404).json({ error: `Metric ${metric} not found for ${symbol}` });
       }
@@ -658,7 +669,7 @@ export async function registerRoutes(server: Server, app: Express) {
                 continue;
               }
 
-              const encoded = encodedMetric(rawData, metric);
+              const encoded = encodedMetric(rawData, metric, ticker);
               if (!encoded) {
                 tickerValues[metric] = null;
                 continue;
@@ -811,7 +822,7 @@ export async function registerRoutes(server: Server, app: Express) {
         const ticker = file.replace(".json", "");
         try {
           const rawData = readJSON(path.join(tickerDir, file));
-          const encoded = encodedMetric(rawData, metric);
+          const encoded = encodedMetric(rawData, metric, ticker);
           if (!encoded) continue;
 
           const decoded = decodeMetricToMap(encoded);
@@ -873,7 +884,7 @@ export async function registerRoutes(server: Server, app: Express) {
           try {
             const rawData = readJSON(path.join(tickerDir, file));
             for (const metric of metrics) {
-              const encoded = encodedMetric(rawData, metric);
+              const encoded = encodedMetric(rawData, metric, ticker);
               if (!encoded) continue;
               const mult = metricDisplayMult(metric);
               const decoded = decodeMetricToMap(encoded);
@@ -923,7 +934,7 @@ export async function registerRoutes(server: Server, app: Express) {
           try {
             const rawData = readJSON(path.join(tickerDir, file));
             for (const metric of metrics) {
-              const encoded = encodedMetric(rawData, metric);
+              const encoded = encodedMetric(rawData, metric, ticker);
               if (!encoded) continue;
               const decoded = decodeMetricToMap(encoded);
               const pairs = [...decoded.entries()].sort((a, b) => a[0] - b[0]);
@@ -1181,8 +1192,14 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // Stored series, or a derived picker metric (HV nD, Volume alias —
   // shared/derivedMetrics.ts) re-encoded in the same RLE shape.
-  function encodedMetric(rawData: Record<string, any>, metric: string): (number | string)[] | undefined {
+  function encodedMetric(rawData: Record<string, any>, metric: string, ticker?: string): (number | string)[] | undefined {
     metric = RENAMED_METRICS[metric] ?? metric; // saved layouts using a retired name
+    // Cross-company concept metrics resolve to the company's own row first.
+    if (metric.startsWith("Reported · ")) {
+      const r = resolveReportedMetric(ticker ?? (typeof rawData.ticker === "string" ? rawData.ticker : undefined), metric);
+      if (!r) return undefined;
+      metric = r;
+    }
     if (rawData[metric] || !isDerivedSeriesMetric(metric)) return rawData[metric];
     const pairs = derivedPairs(metric, (s) => {
       if (!rawData[s]) return undefined;
@@ -1267,7 +1284,7 @@ export async function registerRoutes(server: Server, app: Express) {
         const filePath = path.join(modeDataDir(), "tickers", `${t.ticker}.json`);
         if (!fs.existsSync(filePath)) { results.push(base); continue; }
         const rawData = readJSON(filePath);
-        const encodedM = encodedMetric(rawData, metric);
+        const encodedM = encodedMetric(rawData, metric, t.ticker);
         if (!encodedM) { results.push(base); continue; }
 
         const metricMap = decodeMetricToMap(encodedM);
@@ -1328,7 +1345,7 @@ export async function registerRoutes(server: Server, app: Express) {
         const rawData = readJSON(filePath);
 
         const getValue = (metricName: string): number | null => {
-          const encoded = encodedMetric(rawData, metricName);
+          const encoded = encodedMetric(rawData, metricName, t.ticker);
           if (!encoded) return null;
           const metricMap = decodeMetricToMap(encoded);
           return avgDays > 1
@@ -1449,7 +1466,7 @@ export async function registerRoutes(server: Server, app: Express) {
         const filePath = path.join(modeDataDir(), "tickers", `${ticker.toUpperCase()}.json`);
         if (!fs.existsSync(filePath)) throw new Error(`Ticker ${ticker} not found`);
         const rawData = readJSON(filePath);
-        const encoded = encodedMetric(rawData, metric);
+        const encoded = encodedMetric(rawData, metric, ticker);
         if (!encoded) throw new Error(`Metric ${metric} not found for ${ticker}`);
         const map = new Map<string, number>();
         let idx = 0;
@@ -6047,7 +6064,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const targetRaw = readTickerRaw(ticker);
       // encodedMetric: stored series OR a computed-on-read one (Sales LTM YoY%,
       // HV nD… — shared/derivedMetrics), so derived growth/valuation picks load.
-      const targetEnc = targetRaw ? encodedMetric(targetRaw, metric) : undefined;
+      const targetEnc = targetRaw ? encodedMetric(targetRaw, metric, ticker) : undefined;
       const targetSeries: (number | null)[] = targetEnc
         ? metricToFullArray(targetEnc, n)
         : new Array(n).fill(null);
@@ -6057,7 +6074,7 @@ export async function registerRoutes(server: Server, app: Express) {
       for (const peer of peers) {
         if (peer === ticker) continue;
         const raw = readTickerRaw(peer);
-        const enc = raw ? encodedMetric(raw, metric) : undefined;
+        const enc = raw ? encodedMetric(raw, metric, peer) : undefined;
         if (!enc) continue;
         const map = decodeMetricToMap(enc);
         for (const [idx, val] of map.entries()) {

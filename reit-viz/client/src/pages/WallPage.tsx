@@ -230,7 +230,7 @@ export default function WallPage() {
               const lastPt = [...pts].reverse().find((p) => p.value != null && Number.isFinite(p.value));
               if (lastPt) {
                 try {
-                  lastPeriod = periodLabelFor(await loadFundamentalPeriods(), metric, String(lastPt.time))?.label;
+                  lastPeriod = periodLabelFor(await loadFundamentalPeriods(), metric, String(lastPt.time), null, tk)?.label;
                 } catch { /* no period table */ }
               }
             }

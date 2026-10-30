@@ -11,6 +11,8 @@
  *   GET    /api/fundamentals/status         store summary + per-mode projection state
  *   GET    /api/fundamentals/periods        every company's periods + the axis date each print sits on
  *   GET    /api/fundamentals/:ticker        the period table
+ *   GET    /api/fundamentals/concepts       vocabulary + every company's concept → row map + overrides
+ *   PUT    /api/fundamentals/concepts       { ticker, row, concept: id | null | "auto" } → override, catalog rebuilt
  *
  * The store is shared by Bloomberg and FactSet (a fundamentals workbook is
  * vendor-neutral): one upload projects onto both modes' daily axes, and a
@@ -24,7 +26,9 @@ import path from "path";
 import { beginDataWrite, withDataWrite } from "../dataWriteLock";
 import { modeDataDir, sharedDataDir, getActiveMode, DATA_MODES, type DataMode } from "../dataMode";
 import { runFundamentalsParser } from "./parse";
-import { applyParsedFundamentals, wipeFundamentals, readCatalog, readTable, listTables, fundamentalsStatus, migrateModeFundamentalsToShared, ensureCatalogVersion } from "./store";
+import { applyParsedFundamentals, wipeFundamentals, readCatalog, readTable, listTables, fundamentalsStatus, migrateModeFundamentalsToShared, ensureCatalogVersion, writeCatalog } from "./store";
+import { readConceptOverrides, writeConceptOverride } from "./concepts";
+import { CONCEPTS, isConceptId } from "@shared/fundamentalConcepts";
 import { projectFundamentals, readProjectionManifest, stampedPeriods, type ProjectionStats, type StampedPeriod } from "./project";
 
 export interface FundamentalsRouteDeps {
@@ -174,6 +178,17 @@ export function registerFundamentalsRoutes(app: Express, deps: FundamentalsRoute
     }
   } catch (e: any) {
     console.warn(`[fundamentals] catalog migration failed: ${e?.message ?? e}`);
+  }
+  // A catalog written before the concept map existed: rebuild it once (no
+  // re-projection needed — concept metrics resolve at read time).
+  try {
+    if (listTables(sharedDataDir()).length && !readCatalog(sharedDataDir()).concepts) {
+      writeCatalog(sharedDataDir());
+      deps.invalidate();
+      console.log("[fundamentals] catalog rebuilt with the cross-company concept map");
+    }
+  } catch (e: any) {
+    console.warn(`[fundamentals] concept map build failed: ${e?.message ?? e}`);
   }
 
   app.post("/api/data/fundamentals/preview", deps.uploadSingle("workbook"), async (req: any, res) => {
@@ -429,6 +444,37 @@ export function registerFundamentalsRoutes(app: Express, deps: FundamentalsRoute
       periodsMemo = { key, body: { dataMode: mode, shared: true, tickers } };
     }
     res.json(periodsMemo.body);
+  });
+
+  // Cross-company concepts: the vocabulary, every company's concept → row map
+  // (with where each mapping came from) and the saved overrides.
+  app.get("/api/fundamentals/concepts", (_req, res) => {
+    const catalog = readCatalog(sharedDataDir());
+    res.json({ shared: true, vocabulary: CONCEPTS, byTicker: catalog.concepts ?? {}, overrides: readConceptOverrides(sharedDataDir()).overrides });
+  });
+  // Map one row by hand: { ticker, row, concept } where concept is an id (claim
+  // it), null (never map this row) or "auto" (drop the override). Rebuilds the
+  // catalog; nothing is re-projected.
+  app.put("/api/fundamentals/concepts", express.json(), async (req, res) => {
+    const ticker = String(req.body?.ticker ?? "").toUpperCase();
+    const row = String(req.body?.row ?? "");
+    const concept = req.body?.concept;
+    if (!ticker || !row) return res.status(400).json({ error: "ticker and row are required" });
+    if (!(concept === null || concept === "auto" || isConceptId(concept))) return res.status(400).json({ error: `unknown concept '${concept}'` });
+    const table = readTable(sharedDataDir(), ticker);
+    if (!table) return res.status(404).json({ error: `No fundamentals for ${ticker}` });
+    if (!table.metricMeta[row]) return res.status(404).json({ error: `${ticker} has no row '${row}'` });
+    try {
+      // No data-write lock: this touches only the overrides file and the
+      // catalog (both written atomically via tmp + rename), never the ticker
+      // files — and the lock would queue behind every in-flight scan request.
+      writeConceptOverride(sharedDataDir(), ticker, row, concept === "auto" ? undefined : concept);
+      const catalog = writeCatalog(sharedDataDir());
+      deps.invalidate();
+      res.json({ ok: true, byTicker: catalog.concepts ?? {}, overrides: readConceptOverrides(sharedDataDir()).overrides });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message ?? String(e) });
+    }
   });
 
   app.get("/api/fundamentals/:ticker", (req, res) => {

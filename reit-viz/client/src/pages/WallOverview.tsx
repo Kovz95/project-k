@@ -279,7 +279,7 @@ function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric,
         {metricBadge && <span className="px-1 rounded bg-amber-500/15 text-amber-300 shrink-0" title="Overrides the wall's metric" data-testid={`wall-thumb-metric-${tk}`}>{metricBadge}</span>}
         <span className="text-muted-foreground truncate min-w-0">{name}</span>
         <span className="ml-auto font-mono text-foreground/80" title={stale ? `Stale — last print ${series![series!.length - 1].time}` : undefined}>{stale ? "—" : fmt(spark?.last)}</span>
-        {!stale && !isRatio && series?.length ? <PeriodChip period={periodLabelFor(fundPeriods, tileMetric, String(series[series.length - 1].time))} testId={`wall-thumb-period-${tk}`} /> : null}
+        {!stale && !isRatio && series?.length ? <PeriodChip period={periodLabelFor(fundPeriods, tileMetric, String(series[series.length - 1].time), null, tk)} testId={`wall-thumb-period-${tk}`} /> : null}
         {chg != null && <span className={`font-mono ${tone}`}>{chg >= 0 ? "+" : ""}{(chg * 100).toFixed(1)}%</span>}
         {page != null && (
           <button

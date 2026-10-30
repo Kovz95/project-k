@@ -14,7 +14,7 @@ import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
 import { makeSlimLoader } from "@/lib/slimBatch";
 import { derivedPairs, derivedSeriesSources, isHVMetric, DERIVED_SERIES_NAMES, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { parseFundamentalName, parseTransformName, transformVariants, companionSeriesName } from "@shared/fundamentalTransforms";
-import { fundamentalInfo, catalogIsPercent, loadMetricCatalog, clearMetricCatalog } from "@/lib/metricCatalog";
+import { fundamentalInfo, catalogIsPercent, loadMetricCatalog, clearMetricCatalog, reportedMetricNames, resolveReportedMetric, isReportedMetric } from "@/lib/metricCatalog";
 import { SI_DELTA_NAMES, SI_DELTA_REPORTS, siDeltaAt, siDeltaSeries } from "@shared/siDelta";
 
 // ---- Types ----
@@ -96,7 +96,7 @@ export interface PairsData {
 
 // ---- Raw data type: each metric is an array of [dateIndex, value] pairs ----
 type RawMetricData = [number, number][];
-type RawTickerData = Record<string, RawMetricData>;
+export type RawTickerData = Record<string, RawMetricData>;
 
 // ---- Caching ----
 let tickersCache: TickerMeta[] | null = null;
@@ -648,6 +648,16 @@ export async function getTickerRaw(symbol: string): Promise<RawTickerData> {
     for (const slot of DEFAULT_SLOT_KEYS) {
       const pseudo = DEFAULT_METRIC_SLOTS[slot].pseudo;
       const tuples = raw[resolveDefaultMetricFor(pseudo, meta)];
+      if (tuples) {
+        out = out ?? copyRaw(raw);
+        out[pseudo] = tuples;
+      }
+    }
+    // Cross-company concept metrics ("Reported · Occupancy (Q)") alias this
+    // company's own row the same way.
+    for (const pseudo of reportedMetricNames()) {
+      const resolved = resolveReportedMetric(pseudo, key);
+      const tuples = resolved ? raw[resolved] : undefined;
       if (tuples) {
         out = out ?? copyRaw(raw);
         out[pseudo] = tuples;
@@ -1735,7 +1745,9 @@ export async function getMultiMetricForAllTickers(
 ): Promise<(ClassifiedBase & { values: Record<string, number | null> })[]> {
   // Default pseudo-metrics: fetch every metric the rules reference, then pick
   // the resolved one per ticker (rows carry the classification meta needed).
-  const pseudoMetrics = metrics.filter((m) => isDefaultMetricName(m));
+  // "Reported · …" concept metrics are NOT expanded: the server resolves them
+  // per ticker itself (encodedMetric), so one request covers every company.
+  const pseudoMetrics = metrics.filter((m) => isDefaultMetricName(m) && !isReportedMetric(m));
   if (pseudoMetrics.length > 0) {
     const expanded = [
       ...new Set([
@@ -2177,7 +2189,8 @@ export async function getMetricTrailingForTickers(
       for (const [t, v] of res) out[t] = v;
     }
   };
-  if (isDefaultMetricName(metric) || SI_DELTA_DEFS[metric] || GUIDANCE_ISSUE_DEFS[metric] || isClientSeriesMetric(metric)) { await perTicker(tickers); return out; }
+  // (concept metrics go to the batch route: the server resolves them per ticker)
+  if ((isDefaultMetricName(metric) && !isReportedMetric(metric)) || SI_DELTA_DEFS[metric] || GUIDANCE_ISSUE_DEFS[metric] || isClientSeriesMetric(metric)) { await perTicker(tickers); return out; }
   const rows = await getMetricTrailingAllTickers(metric, trailingDays);
   const byTicker = new Map(rows.map((r) => [r.ticker, r.values]));
   const missing: string[] = [];
@@ -2200,7 +2213,8 @@ export async function getMetricTrailingAllTickers(
 
   // Default pseudo-metrics resolve per ticker, which the server batch cannot
   // do — fan out one batch call per referenced metric and stitch per ticker.
-  if (isDefaultMetricName(metric)) {
+  // ("Reported · …" concept metrics skip this: the batch route resolves them.)
+  if (isDefaultMetricName(metric) && !isReportedMetric(metric)) {
     const referenced = referencedMetricsFor(metric);
     const perMetric = await Promise.all(referenced.map((m) => getMetricTrailingAllTickers(m, trailingDays)));
     const byMetric = new Map(referenced.map((m, i) => [m, new Map(perMetric[i].map((r) => [r.ticker, r]))]));

@@ -90,6 +90,11 @@ def main():
         check("duplicate name keyed by sub-category", "Margins – Other" in v and m["Margins – Other"]["subcategory"] == "Margins" and res["duplicates"][0]["key"] == "Margins – Other", res["duplicates"])
         check("duplicate % in points → fraction", abs(v["Margins – Other"]["Q"][0] - 0.01) < 1e-9, v["Margins – Other"]["Q"][0])
         check("sheet row order kept", a["order"][:4] == ["Total revenue", "Rental revenue", "Other", "NOI margin"], a["order"][:4])
+        # Optional Concept column (AAA has it, BBB doesn't): tags land in metricMeta.concept as-is
+        check("Concept column: tags carried per row", m["Total revenue"].get("concept") == "revenue" and m["NOI margin"].get("concept") == "noi_margin"
+              and m["Same-store NOI growth"].get("concept") == "ss_noi_growth" and m["Rental revenue"].get("concept") == "nonsense_tag", {k: v.get("concept") for k, v in m.items()})
+        check("Concept column: untagged rows have none", m["Occupancy"].get("concept") is None and all(v.get("concept") is None for v in b["metricMeta"].values()))
+        check("Concept column: values still parse from column E", v["Total revenue"]["Q"][0] == 400.0 and len(a["periods"]["Q"]) == 8)
 
         # Catalog
         with open(os.path.join(out, "metric-catalog.json"), encoding="utf-8") as f:

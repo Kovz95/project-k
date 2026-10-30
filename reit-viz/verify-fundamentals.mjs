@@ -237,6 +237,43 @@ try {
   const bbbComp = (await getJ("/api/ticker/BBB?m=__fiscal_period_end (Q)")).json.metrics["__fiscal_period_end (Q)"];
   check("BBB companion carries the calendar end 20230930 for fiscal 1Q24", bbbComp[dates.indexOf("2023-11-07")] === 20230930, bbbComp[dates.indexOf("2023-11-07")]);
 
+  // ── Cross-company concepts (docs/fundamentals-integration-plan.md, Phase A) ──
+  const put = async (p, body) => { const r = await fetch(B + p, { method: "PUT", headers: J, body: JSON.stringify(body) }); return { status: r.status, json: await r.json().catch(() => null) }; };
+  const cc = (await getJ("/api/fundamentals/concepts")).json;
+  check("concepts endpoint: vocabulary + per-company map", Array.isArray(cc?.vocabulary) && cc.vocabulary.length > 30 && cc.byTicker?.AAA && cc.byTicker?.BBB, Object.keys(cc?.byTicker ?? {}));
+  check("AAA: the sheet's Concept column maps rows (source 'sheet')", cc.byTicker.AAA.revenue?.row === "Total revenue" && cc.byTicker.AAA.revenue.source === "sheet"
+    && cc.byTicker.AAA.noi_margin?.row === "NOI margin" && cc.byTicker.AAA.net_debt_ebitda?.source === "sheet" && cc.byTicker.AAA.ss_noi_growth?.source === "sheet", cc.byTicker.AAA);
+  check("AAA: an unknown tag is ignored (heuristics still map the row)", cc.byTicker.AAA.rental_revenue?.row === "Rental revenue" && cc.byTicker.AAA.rental_revenue.source === "auto", cc.byTicker.AAA.rental_revenue);
+  check("BBB: heuristics map revenue / NOI margin / occupancy / net debt / leverage / SS NOI growth (source 'auto')",
+    cc.byTicker.BBB.revenue?.row === "Total revenue" && cc.byTicker.BBB.noi_margin?.row === "NOI margin" && cc.byTicker.BBB.occupancy?.row === "Occupancy"
+    && cc.byTicker.BBB.net_debt?.row === "Net debt" && cc.byTicker.BBB.net_debt_ebitda?.row === "Net debt / EBITDA" && cc.byTicker.BBB.ss_noi_growth?.row === "Same-store NOI growth"
+    && cc.byTicker.BBB.shares_outstanding?.row === "Shares outstanding" && cc.byTicker.BBB.revenue.source === "auto", cc.byTicker.BBB);
+  check("catalog entries carry the concept", cat1.metrics["BBB · NOI margin (Q)"]?.concept === "noi_margin" && cat1.metrics["AAA · Total revenue (FY)"]?.concept === "revenue" && cat1.concepts?.AAA?.revenue?.row === "Total revenue", cat1.metrics["BBB · NOI margin (Q)"]);
+  // the virtual metric resolves per company through the catalog map (server encodedMetric)
+  const repA = (await series("AAA", "Reported · Revenue (Q)")).json, repB = (await series("BBB", "Reported · Revenue (Q)")).json;
+  check("'Reported · Revenue (Q)' resolves to each company's own row", JSON.stringify(repA) === JSON.stringify(rev) && repB.length === 7 && near(at(repB, "2023-11-07"), 134.4), [repA?.length, repB?.length]);
+  const repT = (await series("AAA", "Reported · NOI margin (Q) YoY Δbps")).json;
+  const ownT = (await series("AAA", "AAA · NOI margin (Q) YoY Δbps")).json;
+  check("a transform of the virtual metric equals the row's own transform", JSON.stringify(repT) === JSON.stringify(ownT) && repT.length === 4, repT?.slice(0, 2));
+  check("an unmapped concept 404s (no company has WALT)", (await series("AAA", "Reported · WALT (Q)")).status === 404);
+  const btRep = (await post("/api/batch-trailing", { metric: "Reported · NOI margin (Q)", trailingDays: 1260 }));
+  check("batch-trailing resolves the virtual metric per ticker and scales pct ×100", near(btRep.json?.data?.AAA?.current, 68.9) && near(btRep.json?.data?.BBB?.current, 68.9), [btRep.json?.data?.AAA?.current, btRep.json?.data?.BBB?.current]);
+  // manual override: BBB revenue → Rental revenue, then back to auto; exclude a row
+  const ov1 = await put("/api/fundamentals/concepts", { ticker: "BBB", row: "Rental revenue", concept: "revenue" });
+  check("override: BBB revenue → Rental revenue (source 'override')", ov1.status === 200 && ov1.json?.byTicker?.BBB?.revenue?.row === "Rental revenue" && ov1.json.byTicker.BBB.revenue.source === "override", ov1.json?.byTicker?.BBB?.revenue);
+  const repB2 = (await series("BBB", "Reported · Revenue (Q)")).json;
+  check("…and the virtual metric follows (Rental revenue row = 121.0)", near(at(repB2, "2023-11-07"), 121.0, 1e-6), at(repB2, "2023-11-07"));
+  check("override file written", fs.existsSync(path.join(DATA, "fundamentals-concepts.json")) && readJ(path.join(DATA, "fundamentals-concepts.json")).overrides["BBB · Rental revenue"] === "revenue");
+  const ov2 = await put("/api/fundamentals/concepts", { ticker: "BBB", row: "Rental revenue", concept: "auto" });
+  check("override cleared → heuristics again (Total revenue)", ov2.json?.byTicker?.BBB?.revenue?.row === "Total revenue" && ov2.json.byTicker.BBB.revenue.source === "auto", ov2.json?.byTicker?.BBB?.revenue);
+  const ov3 = await put("/api/fundamentals/concepts", { ticker: "BBB", row: "Total revenue", concept: null });
+  check("excluding the row (null) leaves the concept unmapped for BBB", ov3.json?.byTicker?.BBB?.revenue === undefined, ov3.json?.byTicker?.BBB?.revenue);
+  check("…AAA unaffected", ov3.json?.byTicker?.AAA?.revenue?.row === "Total revenue");
+  check("bad concept id refused", (await put("/api/fundamentals/concepts", { ticker: "BBB", row: "Total revenue", concept: "nope" })).status === 400);
+  check("unknown row refused", (await put("/api/fundamentals/concepts", { ticker: "BBB", row: "No such row", concept: "revenue" })).status === 404);
+  await put("/api/fundamentals/concepts", { ticker: "BBB", row: "Total revenue", concept: "auto" });
+  check("restored", (await getJ("/api/fundamentals/concepts")).json.byTicker.BBB.revenue?.row === "Total revenue");
+
   // transforms
   const yoy = (await series("AAA", "AAA · Total revenue (Q) YoY %")).json;
   check("YoY % 1Q24 vs 1Q23 = 12.0", near(at(yoy, "2024-05-08"), 12.0), at(yoy, "2024-05-08"));
@@ -338,6 +375,7 @@ try {
   check("catalog empty after wipe", Object.keys((await getJ("/api/metric-catalog")).json.metrics).length === 0);
   check("transform 404 after wipe", (await series("AAA", "AAA · Total revenue (Q) YoY %")).status === 404);
   check("shared store removed", !fs.existsSync(path.join(DATA, "fundamentals")) && !fs.existsSync(path.join(DATA, "metric-catalog.json")));
+  check("concepts endpoint empty after wipe", Object.keys((await getJ("/api/fundamentals/concepts")).json.byTicker).length === 0);
 
   // bad input
   const bad = await preview(WB_FS, "factset");

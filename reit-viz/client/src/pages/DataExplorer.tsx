@@ -15,6 +15,7 @@ import MetricPicker from "@/components/MetricPicker";
 import { isFreshAt } from "@shared/derivedMetrics";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import FundamentalsTable from "@/components/FundamentalsTable";
+import FundamentalsTearSheet from "@/components/FundamentalsTearSheet";
 import { fundamentalInfo, useShowTransforms } from "@/lib/metricCatalog";
 import { transformVariants } from "@shared/fundamentalTransforms";
 import { useFundamentalPeriods, periodLabelFor, type PeriodLabel } from "@/lib/fundamentalPeriods";
@@ -883,8 +884,8 @@ export default function DataExplorer() {
   const allPeriods = useFundamentalPeriods();
   const latestPeriodOf = useCallback((m: string, idx: number): PeriodLabel | null => {
     if (!allPeriods || idx < 0 || !dates[idx]) return null;
-    return periodLabelFor(allPeriods, m, dates[idx]);
-  }, [allPeriods, dates]);
+    return periodLabelFor(allPeriods, m, dates[idx], null, activeTicker);
+  }, [allPeriods, dates, activeTicker]);
 
   // Short label for the active window, shown on the Stats row and in tooltips
   // (e.g. "1Y", "All", or a custom "18M" / "3Y").
@@ -1791,7 +1792,15 @@ export default function DataExplorer() {
         )}
       </div>
 
-      {/* Parsed fundamentals of this ticker, as the workbook had them (period table) */}
+      {/* Parsed fundamentals of this ticker: the tear sheet (latest / QoQ / YoY / 2Y / history), then the period table as the workbook had it */}
+      <FundamentalsTearSheet
+        ticker={activeTicker}
+        onPlot={(metric) => {
+          // same hand-off Heatmap / Re-Rate use: Charts picks the pair up on load
+          try { sessionStorage.setItem("reit-viz:rerate-to-charts", JSON.stringify({ ticker: activeTicker, metricKey: metric, lookbackDays: 1260 })); } catch {}
+          window.location.hash = "#/";
+        }}
+      />
       <FundamentalsTable ticker={activeTicker} />
 
       {/* Table */}

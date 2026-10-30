@@ -50,14 +50,20 @@ def build(spec, out):
         if not ticker:
             fail("every company needs a ticker")
         ws = wb.create_sheet(ticker[:31])
+        # Optional "Concept" column (D) when any row carries a cross-company concept id;
+        # the periods then start at E. The parser reads D1 to know.
+        has_concepts = any(r.get("concept") for r in comp.get("rows") or [] if "metric" in r)
+        first = 5 if has_concepts else 4
         ws.cell(1, 1, "Metric"); ws.cell(1, 2, "Units"); ws.cell(1, 3, "Source")
+        if has_concepts:
+            ws.cell(1, 4, "Concept")
         for i, p in enumerate(periods):
-            ws.cell(1, 4 + i, p).font = Font(bold=True)
+            ws.cell(1, first + i, p).font = Font(bold=True)
         ws.cell(2, 1, "Report date")
         rd = comp.get("reportDates") or {}
         for i, p in enumerate(periods):
             if p in rd and rd[p]:
-                c = ws.cell(2, 4 + i, parse_date(rd[p]))
+                c = ws.cell(2, first + i, parse_date(rd[p]))
                 c.number_format = "yyyy-mm-dd"
         fye = comp.get("fiscalYearEnd", "Dec")
         if isinstance(fye, int):
@@ -91,6 +97,8 @@ def build(spec, out):
                 ws.cell(r, 1, name)
                 ws.cell(r, 2, units)
                 ws.cell(r, 3, row.get("source", ""))
+                if has_concepts and row.get("concept"):
+                    ws.cell(r, 4, str(row["concept"]).strip().lower().replace(" ", "_"))
                 for i, p in enumerate(periods):
                     v = vals.get(p)
                     if v is None or v == "":
@@ -103,7 +111,7 @@ def build(spec, out):
                             v = -float(s) if neg else float(s)
                         except ValueError:
                             fail(f"{ticker} / {name} / {p}: value '{v}' is not a number")
-                    c = ws.cell(r, 4 + i, v)
+                    c = ws.cell(r, first + i, v)
                     if units == "%" and pct_style == "fraction":
                         c.number_format = "0.0%"
             else:
@@ -112,7 +120,9 @@ def build(spec, out):
         ws.column_dimensions["A"].width = 34
         ws.column_dimensions["B"].width = 8
         ws.column_dimensions["C"].width = 18
-        ws.freeze_panes = "D5"
+        if has_concepts:
+            ws.column_dimensions["D"].width = 16
+        ws.freeze_panes = "E5" if has_concepts else "D5"
     if not wb.sheetnames:
         fail("no companies in spec")
     wb.save(out)

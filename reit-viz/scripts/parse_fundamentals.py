@@ -17,6 +17,8 @@ Sheet layout (user's template):
 
     col A  metric names, plus header rows (category / sub-category)
     col B  units            col C  source            col D…  one period per column
+    (optional: when D1 says "Concept", column D tags rows with a cross-company
+    concept id — shared/fundamentalConcepts.ts — and the periods start at E)
     row h  period labels: quarters first, then fiscal years ("QQQQ QQQQ YY");
            every column is classified on its own, so any order still parses.
 
@@ -551,6 +553,9 @@ def parse_sheet(sheet, events, warnings):
             parsed_cols[c]["cadence"] = "Q" if med < 100 else "FY"
             parsed_cols[c]["isDate"] = True
 
+    # Optional "Concept" column right after Source (the header cell says so).
+    concept_col = FIRST_DATA_COL if text(cell(rows, header_row, FIRST_DATA_COL)).lower() == "concept" else None
+
     # Report-date row (optional).
     reported_by_col, report_row = {}, -1
     for r in range(header_row + 1, len(rows)):
@@ -663,6 +668,7 @@ def parse_sheet(sheet, events, warnings):
         seen_names[key] = True
         unit, scale, unit_label, inferred = unit_from_text(cell(rows, r, 1), name)
         source = text(cell(rows, r, 2))
+        concept = re.sub(r"[\s\-]+", "_", text(cell(rows, r, concept_col)).lower()) if concept_col is not None else ""
         raw_q = [clean_numeric(cell(rows, r, p["col"])) for p in periods["Q"]]
         raw_fy = [clean_numeric(cell(rows, r, p["col"])) for p in periods["FY"]]
         # Percent rows → fractions. Excel "%"-formatted cells already hold
@@ -681,7 +687,8 @@ def parse_sheet(sheet, events, warnings):
         conv = lambda v: None if v is None else round_store(v * factor)
         values[key] = {"Q": [conv(v) for v in raw_q], "FY": [conv(v) for v in raw_fy]}
         units[key] = {"unit": unit, "unitLabel": unit_label, "unitInferred": inferred, "source": source,
-                      "category": category, "subcategory": subcategory, "pctPoints": pct_points}
+                      "category": category, "subcategory": subcategory, "pctPoints": pct_points,
+                      "concept": concept or None}
         tree.append((category, subcategory, key))
 
     if not values:
@@ -830,7 +837,7 @@ def parse_workbook(path, output_dir=None, want_tree=False):
         os.makedirs(fdir, exist_ok=True)
         for rec in records:
             out = {k: v for k, v in rec.items() if k not in ("units", "layout", "duplicates")}
-            out["metricMeta"] = {k: {kk: vv for kk, vv in u.items() if kk in ("unit", "unitLabel", "source", "category", "subcategory")}
+            out["metricMeta"] = {k: {kk: vv for kk, vv in u.items() if kk in ("unit", "unitLabel", "source", "category", "subcategory", "concept")}
                                  for k, u in rec["units"].items()}
             with open(os.path.join(fdir, f"{rec['ticker']}.json"), "w", encoding="utf-8") as f:
                 json.dump(out, f)

@@ -14,6 +14,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getTickers, getTickersCacheSync } from "@/lib/dataService";
 import { DERIVED_METRICS } from "@/lib/metricCategories";
+import { reportedMetricNames, useMetricCatalogVersion } from "@/lib/metricCatalog";
 
 /** Union of the former page-local curated lists (Pairs, Ranking, Screener,
  *  Scatter, Valuation, FactorBacktest, BasketMetricInspector,
@@ -50,7 +51,8 @@ export const CURATED_BASE_METRICS: readonly string[] = [
 /** Structural ticker shape: both TickerMeta flavours (dataService / @shared/schema) fit. */
 type HasMetrics = { metrics?: readonly string[] | null };
 export function metricUniverseFrom(tickers: readonly HasMetrics[] | null | undefined, extra?: readonly string[]): string[] {
-  const s = new Set<string>([...CURATED_BASE_METRICS, ...DERIVED_METRICS, ...(extra ?? [])]);
+  // + the cross-company concept metrics the loaded fundamentals back ("Reported · FFO per share (Q)")
+  const s = new Set<string>([...CURATED_BASE_METRICS, ...DERIVED_METRICS, ...reportedMetricNames(), ...(extra ?? [])]);
   for (const t of tickers ?? []) for (const m of t.metrics || []) s.add(m);
   return [...s];
 }
@@ -64,6 +66,7 @@ export function useMetricUniverse(extra?: readonly string[]): string[] {
   const { data } = useQuery({ queryKey: ["/clf-tickers"], queryFn: getTickers, staleTime: 5 * 60_000 });
   const tickers = data ?? getTickersCacheSync();
   const extraKey = extra ? extra.join("\u0001") : "";
+  const catalogVersion = useMetricCatalogVersion(); // concept metrics appear once the catalog loads
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => metricUniverseFrom(tickers, extra), [tickers, extraKey]);
+  return useMemo(() => metricUniverseFrom(tickers, extra), [tickers, extraKey, catalogVersion]);
 }

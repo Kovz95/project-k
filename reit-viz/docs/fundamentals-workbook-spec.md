@@ -29,7 +29,30 @@ will be parsed by an automated tool. Follow every rule below exactly.
 5. Column B = units for that metric (see Units below).
 6. Column C = source of the data (free text, e.g. `Company filings`,
    `FactSet`, `Bloomberg`, `10-K`).
-7. Data starts in column D. One period per column.
+7. Data starts in column D. One period per column (unless the optional
+   Concept column is present — see below — in which case data starts in E).
+
+### Concept column (optional)
+
+7a. A sheet MAY carry a fourth fixed column, **D = Concept**, when cell D1
+    says exactly `Concept`. The period columns then start at **E**. Each
+    metric row may hold one cross-company concept id in column D (snake_case,
+    e.g. `ffo_ps`, `occupancy`, `net_debt_ebitda`) saying what the row IS, so
+    the app can line it up with the same concept on other companies
+    ("Reported · FFO per share (Q)"). Leave the cell empty for rows that are
+    not one of the concepts. Header rows keep column D empty too.
+    Without the column the app maps rows from their names (and a manual
+    override exists in Data Management), so the column is never required.
+    Ids: revenue, rental_revenue, noi, cash_noi, ss_noi_growth, ebitda,
+    net_income, noi_margin, ebitda_margin, ga_pct_revenue, ffo, affo, ffo_ps,
+    affo_ps, eps, dps, payout, shares_diluted, shares_outstanding, net_debt,
+    total_debt, cash, net_debt_ebitda, interest_coverage, wtd_interest_rate,
+    occupancy, walt, leasing_spread_cash, leasing_spread_gaap, retention,
+    churn, backlog, capex_recurring, capex_development, capex_total,
+    acquisitions, dispositions, guidance_ffo_ps_low / _high / _mid,
+    guidance_eps_low / _high / _mid, guidance_revenue_mid, guidance_ebitda_mid
+    (the full list with units lives in `shared/fundamentalConcepts.ts`).
+    One row per concept per company; a second row with the same id is ignored.
 
 ### Period header row
 

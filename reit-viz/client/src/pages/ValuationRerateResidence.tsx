@@ -938,7 +938,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
     const vk = valKey(meta, m);
     return (
       <>
-        <td onClick={onCell} className={`${cls} border-l border-border/60`}>{fmtVal(rr?.m0 ?? res?.m0, vk)}{vk && <PeriodChip period={periodLabelFor(fundPeriods, vk)} className="ml-1" testId={`rerate-period-${meta.ticker}-${vk}`} />}</td>
+        <td onClick={onCell} className={`${cls} border-l border-border/60`}>{fmtVal(rr?.m0 ?? res?.m0, vk)}{vk && <PeriodChip period={periodLabelFor(fundPeriods, vk, null, null, meta.ticker)} className="ml-1" testId={`rerate-period-${meta.ticker}-${vk}`} />}</td>
         <td onClick={onCell} className={`${cls} ${richColor(rich)}`}>{fmtPct(rich)}</td>
         <td onClick={onCell} className={`${cls} text-muted-foreground`}>{fmtZ(rr?.nowZ)}</td>
         {showLevel && (

@@ -619,7 +619,7 @@ export default function Heatmap() {
             {cellText}
             {displayMode === "raw" && v != null && (
               <PeriodChip
-                period={periodLabelFor(fundPeriods, col.metric, null, asOfOffset > 0 && axisDates?.length ? axisDates[Math.max(0, axisDates.length - 1 - asOfOffset)] : null)}
+                period={periodLabelFor(fundPeriods, col.metric, null, asOfOffset > 0 && axisDates?.length ? axisDates[Math.max(0, axisDates.length - 1 - asOfOffset)] : null, r.ticker)}
                 className="ml-1"
                 testId={`heatmap-period-${r.ticker}-${col.key}`}
               />
