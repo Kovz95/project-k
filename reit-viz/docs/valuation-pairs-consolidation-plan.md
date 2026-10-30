@@ -172,6 +172,7 @@ answers it (named).
 | **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code || 1 cycle — **SHIPPED 4b69e28, prod-verified 2026-10-30 (§13)** |
 | **X6** Pair Ratios → Pair Rank (added 2026-10-30 by user decision; supersedes §3 "leave alone") | Pair Rank gains a **Ratios** tab = the Pair Ratios page body on Pair Rank's scope; `/pair-ratios` alias; nav Pairs › Compare · Pair Rank | `pages/PairRatios.tsx` (body becomes `components/pairRank/PairRatiosTab.tsx`) | 1 cycle — **SHIPPED eb89f0a, prod-verified 2026-10-30 (§16)** |
 | **X7** Universe hub (added 2026-10-30 by user decision, nav follow-up) | one **Universe** tab hosting Workbook (Universe) · Global (Global Universe Explorer) · Baskets as families, pages mounted unchanged; `/global-universe`, `/baskets` aliases; nav alias highlighting for every consolidated route | nothing (shell only) | 1 cycle — **SHIPPED 4ab8c23, prod-verified 2026-10-30 (§17)** |
+| **X8** Earnings Calendar → Event Lab (added 2026-10-30 by user decision, nav follow-up) | Event Lab gains an **Earnings Calendar** family = `pages/EarningsCalendar.tsx` mounted unchanged; `/earnings-calendar` alias; Event Lab aliases light the nav entry | nothing (shell only) | 1 cycle — **BUILT 2026-10-30, locally verified (§18); not yet committed** |
 
 X1, X2 and X5 are independent of X3/X4 and deliver most of the simplification on their own. X3 is the
 big refactor the ask names; it can be stopped after X0–X2 + X5 with no loss.
@@ -583,3 +584,24 @@ Regressions on prod: `verify-x4.mjs` **25/25**, `verify-x6.mjs` **22/22**.
 Pairs (Compare · Pair Rank) · Macro · Valuation (Workbench · Re-Rate + Residence · Screener) · Event Lab · Sentiment ·
 Research · Setups · Data. Still on the table (assessed 2026-10-30, user call): Earnings Cal → Event Lab; Yield Corr → Macro
 Sensitivity; a menu home for Liquidity Capacity.
+
+## 18. X8 — Earnings Calendar → Event Lab (build + verification record)
+
+**Why (user decision 2026-10-30, nav follow-up):** the calendar is the upcoming prints; Event Lab's Earnings family is what
+happened after past prints — one subject, and Event Lab is already a family shell.
+
+**Built 2026-10-30 (uncommitted).** `pages/eventlab/EventLab.tsx`: family `calendar` ("Earnings Calendar", fifth tab after
+Earnings) lazily mounting `pages/EarningsCalendar.tsx` **unchanged** (month grid, prev / next, the six-level classification
++ country / exchange filters, find-a-company with suggestions and the next-print readout, workspace key `earnings-calendar`,
+`earncal-*` testids — nothing ported). `App.tsx`: `/earnings-calendar` → `<EventLab initialFamily="calendar" />`; the top-level
+"Earnings Cal" entry is gone; palette alias "Earnings Calendar (Event Lab tab)"; `NAV_ALIASES` gains `/event-lab` →
+`/earnings-calendar`, `/performance`, `/price-action`, `/sigma-move`, `/earnings-reaction` (those four Event Lab aliases
+never lit the nav before either). Alias semantics are the shell's: the family re-pins when the route prop changes
+(`/sigma-move` → `/earnings-calendar`), not on a same-route re-entry.
+
+`tsc` + `vite build` clean. **Verified locally** (`verify-x8.mjs`, **12/12**, zero page / console errors): five families
+Performance · Event Study · Sigma · Earnings · Earnings Calendar; `/earnings-calendar` → the calendar family with the month
+grid (October 2026 → November 2026 → back), 8 classification / geo filters, find "PLD" → suggestion → Enter → "PLD:
+2027-01-20 (pre-market) — in 82d"; the Earnings (reaction) family still mounts; `/sigma-move` → Sigma and then
+`/earnings-calendar` → calendar on the same instance; top nav has no Earnings Cal entry and Event Lab lights up on the
+alias. Regression: `verify-x7.mjs` 13/13. **Prod verification pending the push.**

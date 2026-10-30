@@ -80,7 +80,6 @@ const Correlation = lazy(() => import("@/pages/Correlation"));
 const ValuationRerateResidence = lazy(() => import("@/pages/ValuationRerateResidence"));
 const Heatmap = lazy(() => import("@/pages/Heatmap"));
 const EventLab = lazy(() => import("@/pages/eventlab/EventLab"));
-const EarningsCalendar = lazy(() => import("@/pages/EarningsCalendar"));
 const Sentiment = lazy(() => import("@/pages/Sentiment"));
 const Screener = lazy(() => import("@/pages/Screener"));
 // /research hosts every screener + optimizer; /screeners, /optimizers and
@@ -332,7 +331,6 @@ function NavBar() {
     { path: "/walls", label: "Walls", icon: Grid3X3 },
     // Universe hosts Workbook · Global · Baskets (/global-universe and /baskets alias to its tabs)
     { path: "/universe", label: "Universe", icon: Globe },
-    { path: "/earnings-calendar", label: "Earnings Cal", icon: Globe },
     {
       path: "__cross_section_group",
       label: "Cross-Section",
@@ -652,6 +650,7 @@ const NAV_ALIASES: Record<string, string[]> = {
   "/valuation-workbench": ["/attribution", "/premium-discount"],
   "/val-rerate": ["/valuation", "/distributions", "/val-residence"],
   "/valuation-screener": ["/attribution-screener", "/pd-screener"],
+  "/event-lab": ["/earnings-calendar", "/performance", "/price-action", "/sigma-move", "/earnings-reaction"],
 };
 const navActive = (loc: string, path: string): boolean =>
   loc === path || (path !== "/" && loc.startsWith(path)) || (NAV_ALIASES[path] ?? []).some((a) => loc === a || loc.startsWith(a));
@@ -687,7 +686,7 @@ const PAGES = [
   { path: "/correlation", label: "Correlation" },
   { path: "/performance", label: "Performance" },
   { path: "/event-lab", label: "Event Lab" },
-  { path: "/earnings-calendar", label: "Earnings Calendar" },
+  { path: "/earnings-calendar", label: "Earnings Calendar (Event Lab tab)" },
   { path: "/sentiment", label: "Sentiment" },
   { path: "/short-interest", label: "Short Interest" },
   { path: "/pair-ratios", label: "Pair Ratios (Pair Rank tab)" },
@@ -851,7 +850,8 @@ function AppShell() {
                   NUM_NAV digits, and palette entries keep working). */}
               <Route path="/event-lab">{() => <EventLab />}</Route>
               <Route path="/performance">{() => <EventLab initialFamily="performance" />}</Route>
-              <Route path="/earnings-calendar" component={EarningsCalendar} />
+              {/* Earnings Calendar is an Event Lab family now (docs/valuation-pairs-consolidation-plan.md X8) */}
+              <Route path="/earnings-calendar">{() => <EventLab initialFamily="calendar" />}</Route>
               <Route path="/sentiment">{() => <Sentiment />}</Route>
               <Route path="/short-interest">{() => <Sentiment initialFamily="si" />}</Route>
               <Route path="/research">{() => <Research />}</Route>
