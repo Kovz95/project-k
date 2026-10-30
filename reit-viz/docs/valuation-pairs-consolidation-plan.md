@@ -653,7 +653,7 @@ entry. Left from the nav review (user call): a menu home for Liquidity Capacity 
 **Why (user decision 2026-10-30, after the nav review):** the remaining duplication was in shared code, not in the menu.
 Four items, each a behaviour-preserving refactor with no UI loss.
 
-**Built 2026-10-30 (uncommitted).**
+**Built 2026-10-30. SHIPPED 1e0e4c8 (deploy run 41072520718), prod-verified the same day.**
 
 | # | What | Before | After |
 |---|---|---|---|
@@ -668,4 +668,10 @@ keeps O) and selects AMT by typing, vs-ticker picker selects CCI and the status 
 and Attribution Screener peer-group options unchanged (Macro Sensitivity's select only renders with results — covered by
 `verify-x9.mjs`); Universe columns, Similar Setups, Scanner and the Pairs stats strip (pair-signal analysis) render.
 Regressions: `verify-x3.mjs` 37/37 (its vs-ticker step now types into the picker), `verify-x4.mjs` 25/25, `verify-x5.mjs`
-15/15, `verify-x7.mjs` 13/13, `verify-x9.mjs` 12/12. **Prod verification pending the push.**
+15/15, `verify-x7.mjs` 13/13, `verify-x9.mjs` 12/12.
+
+**Prod (1e0e4c8):** the full deploy (server + client) succeeded; `/api/source-health` 200 and the removed
+`/api/ma-optimizer-presets` answers 404. `verify-code4.mjs` read-only against `https://45.63.20.126` (`PROD=1`, stores
+blocked, non-GET `/api` calls aborted except the read-only POSTs) — **13/13**, zero page / console errors, no write
+attempted. Regressions on prod: `verify-x3.mjs` **37/37**, `verify-x4.mjs` **25/25**, `verify-x5.mjs` **13/13**,
+`verify-x7.mjs` **13/13**, `verify-x9.mjs` **12/12**.
