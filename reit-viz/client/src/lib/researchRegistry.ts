@@ -178,14 +178,12 @@ export const RESEARCH_REGISTRY: ResearchEntry[] = [
     verbs: { screen: "full" },
     blurb: "Condition builder over metrics / indicators / derived pair series; single, pairs, pair-combo",
     Component: lazy(() => import("@/pages/Screener")) },
-  { key: "pd", label: "P/D Screener", route: "/pd-screener", family: "fundamental", legacy: "scr",
-    verbs: { screen: "full" },
-    blurb: "Peer-relative premium/discount adjusted for growth",
-    Component: lazy(() => import("@/pages/PremiumDiscountScreener")) },
-  { key: "attrscreen", label: "Attribution Screener", route: "/attribution-screener", family: "fundamental", legacy: "scr",
+  // Attribution Screener + P/D Screener → one Valuation Screener with two tabs under one
+  // scope (docs/valuation-pairs-consolidation-plan.md X4); the old keys resolve via RESEARCH_KEY_ALIASES.
+  { key: "valscreen", label: "Valuation Screener", route: "/valuation-screener", family: "fundamental", legacy: "scr",
     verbs: { screen: "full", evaluate: "full" },
-    blurb: "Screen by re-rating vs estimate revisions (own-history + peer-relative), and event-study what happened after any attribution setup",
-    Component: lazy(() => import("@/pages/AttributionScreener")) },
+    blurb: "Attribution tab: screen by re-rating vs estimate revisions (own-history + peer-relative) and event-study what happened after any setup; Premium ÷ Discount tab: peer-relative premium/discount adjusted for growth",
+    Component: lazy(() => import("@/pages/ValuationScreener")) },
   // ── Analogs ──
   { key: "setups", label: "Setups Screener", route: "/setups-screener", family: "analogs", legacy: "scr",
     verbs: { screen: "full", optimize: "partial", evaluate: "full" },
@@ -199,6 +197,19 @@ export const RESEARCH_REGISTRY: ResearchEntry[] = [
 ];
 
 export const RESEARCH_BY_KEY: ReadonlyMap<string, ResearchEntry> = new Map(RESEARCH_REGISTRY.map((e) => [e.key, e]));
+/** Retired keys → their new home (saved selections / alias routes keep working). */
+export const RESEARCH_KEY_ALIASES: Record<string, string> = { pd: "valscreen", attrscreen: "valscreen" };
+export const canonicalResearchKey = (k: string): string => RESEARCH_KEY_ALIASES[k] ?? k;
+/** Keys → canonical, known, de-duplicated (order kept). */
+export function normalizeResearchKeys(keys: unknown): string[] {
+  const out: string[] = [];
+  for (const k of Array.isArray(keys) ? keys : []) {
+    if (typeof k !== "string") continue;
+    const c = canonicalResearchKey(k);
+    if (RESEARCH_BY_KEY.has(c) && !out.includes(c)) out.push(c);
+  }
+  return out;
+}
 
 export function entriesForFamily(family: ResearchFamilyKey): ResearchEntry[] {
   return RESEARCH_REGISTRY.filter((e) => e.family === family);
@@ -210,6 +221,7 @@ export function entryHasVerb(e: ResearchEntry, verb: ResearchVerb | "all"): bool
 
 /** Old hub key → registry key, per former hub. */
 export function migrateLegacyKey(hub: "scr" | "opt", oldKey: string): string | null {
-  const hit = RESEARCH_REGISTRY.find((e) => e.legacy === hub && (e.legacyKey ?? e.key) === oldKey);
+  const hit = RESEARCH_REGISTRY.find((e) => e.legacy === hub && (e.legacyKey ?? e.key) === oldKey)
+    ?? RESEARCH_REGISTRY.find((e) => e.key === RESEARCH_KEY_ALIASES[oldKey]);
   return hit ? hit.key : null;
 }

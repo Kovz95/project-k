@@ -166,7 +166,7 @@ answers it (named).
 | **X1** Valuation → Re-Rate | Level columns (Mean / Std / Prem% / Trail), z-band quick chips, custom-day lookback, PagePresets + CSV on Re-Rate, "Valuation" template, `/valuation` alias | `pages/Valuation.tsx` | 1 cycle — **SHIPPED b91a1a1, prod-verified 2026-10-30 (§11)** |
 | **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | 2 cycles — **SHIPPED 88c87d4, prod-verified 2026-10-30 (§12)** |
 | **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles — **SHIPPED 28390d0, prod-verified 2026-10-30 (§14)** |
-| **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles |
+| **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles — **BUILT 2026-10-30, locally verified (§15); not yet committed** |
 | **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code || 1 cycle — **SHIPPED 4b69e28, prod-verified 2026-10-30 (§13)** |
 
 X1, X2 and X5 are independent of X3/X4 and deliver most of the simplification on their own. X3 is the
@@ -444,3 +444,40 @@ becomes the Workbench subject. Regressions: `verify-x0.mjs` 24/24, `verify-x2.mj
 check on a non-kiosk tab) — **37/37**, same flow and same numbers as local (SPG/O P/D track record Attractive med +5.4pp ·
 hit 62% · n=300 in both the strip and the modal; hand-off metric P/AFFO FY2). Regressions on prod: `verify-x0.mjs`
 **22/22**, `verify-x2.mjs` **26/26**, `verify-x5.mjs` **13/13**. Zero page / console errors.
+
+## 15. X4 build + verification record
+
+**Built 2026-10-30 (uncommitted).** `pages/AttributionScreener.tsx` and `pages/PremiumDiscountScreener.tsx` are gone (git
+sees both as renames); the Valuation Screener is one page with two tabs under **one scope**:
+
+| File | What it is |
+|---|---|
+| `pages/ValuationScreener.tsx` (129 lines) | the shell: tabs **Attribution** / **Premium ÷ Discount** (`vscr-tab-*`), the one scope row (`vscr-scope`: classification cascade, search, manual names, country / exchange, basket scope `basket-scope-select`, `vscr-count`), tab bodies mounted on first visit and kept mounted (hidden) afterwards so results and in-flight runs survive switches; workspace key `valuation-screener` (tab + scope) |
+| `components/valuation/screenerScope.ts` | the `ScreenerScope` contract both tabs read (all / universe-narrowed / filtered pool, filter state + setters, geo, basket scope) |
+| `components/valuation/AttributionScreenerTab.tsx` (1,309) | the former Attribution Screener body verbatim minus its scope row; config, Screen / Study, quick screens, event study, templates (`reit-viz:attr-screener:presets`), Alert me (`attribution-screener`), workspace keys, `reit-viz:attr-handoff` and every `ascr-*` testid unchanged |
+| `components/valuation/PremiumDiscountScreenerTab.tsx` (519) | the former P/D Screener body minus its Universe picker and classification row; metrics / peers-by / σ band / verdict chips / table / Workbench link / CSV, templates (`reit-viz:pd-screener:presets`), Alert me (`pd-screener`), result persistence and `pd-*` testids unchanged |
+| `lib/researchRegistry.ts`, `pages/Research.tsx` | one entry `valscreen` ("Valuation Screener", screen + evaluate) replaces `pd` + `attrscreen`; `RESEARCH_KEY_ALIASES` + `normalizeResearchKeys` map the old keys in saved hub selections and the legacy-hub migration |
+| `App.tsx` | `/valuation-screener` (nav "Valuation Screener" replaces "Attribution Screener"); `/attribution-screener` → Attribution tab, `/pd-screener` → P/D tab (it no longer opens the Research hub); palette keeps both aliases |
+
+*One scope.* The Attribution tab's `Load · N names` and the P/D tab's `Universe: N tickers` count the same pool;
+narrowing it (filters, search, manual names, geo, basket) narrows both screens and their nightly-alert specs. The P/D
+screener's Universe picker (workbook / basket / classification) is replaced — on purpose, as §3/§4 say — by that scope,
+which is strictly more (basket scope + the 6-level cascade + geo + search); its empty-scope messages now say so. Snapshot
+precedence: each tab still restores its own scope fields from its old workspace key (so an older saved workspace seeds the
+scope), then the shell's `valuation-screener` snapshot restores last and wins when it exists.
+
+**Deliberate differences from §3/§4 (nothing lost):** basis / period / horizon stay on the Attribution tab (the P/D tab
+has no equivalents — it is a metric pair + σ band), FY roll-adjust is already app-wide; both templates stores and both
+alert screen ids are untouched (two Templates / Alert-me buttons, one per tab). The hub mounts the whole page as one
+section (`all-scr-section-valscreen`), so a hub user who had only "P/D Screener" open now sees the Valuation Screener on
+its Attribution tab and clicks over.
+
+`tsc` + `vite build` clean. **Verified locally** (`verify-x4.mjs`, **25/25**, zero page / console errors): title + two
+tabs; Attribution tab default with `attr-screener-page`; one scope row, no per-tab scope rows; Load counts the scope
+(72); P/D tab mounts (metrics, Run, templates, Alert me), universe = the same 72, no Universe picker; Attribution stays
+mounted while hidden; search "PLD" narrows both to 1; P/D screen → 1 row, Attribution Load → 1 row; both result sets
+survive tab switches; "Attr →" opens the Workbench Attribution lens on PLD; P/D results persist across the round trip;
+the P/D row link opens the Workbench P/D lens; `/attribution-screener` → Attribution tab, `/pd-screener` → P/D tab;
+Research hub lists one `valscreen` entry (pd / attrscreen gone) and mounts the page; nav Valuation dropdown = Valuation
+Workbench · Re-Rate + Residence · Valuation Screener. Regression: `verify-x3.mjs` 37/37. **Prod verification pending
+the push.**

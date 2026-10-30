@@ -27,6 +27,7 @@ import { OptimizerRunProvider, useOptimizerRunTrigger } from "@/lib/optimizerRun
 import { clearResearchOrigin, markResearchOrigin, RESEARCH_ROUTE } from "@/lib/researchReturn";
 import {
   RESEARCH_BY_KEY,
+  normalizeResearchKeys,
   RESEARCH_FAMILIES,
   RESEARCH_REGISTRY,
   RESEARCH_VERBS,
@@ -124,7 +125,7 @@ export interface ResearchProps {
 
 export default function Research({ initialKeys, initialVerb, initialFamily, pageTestId }: ResearchProps = {}) {
   const [, navigate] = useLocation();
-  const [selected, setSelected] = useState<string[]>(() => (initialKeys ?? []).filter((k) => RESEARCH_BY_KEY.has(k)));
+  const [selected, setSelected] = useState<string[]>(() => normalizeResearchKeys(initialKeys ?? []));
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [verb, setVerb] = useState<VerbFilter>(initialVerb ?? "all");
   const routeFamily = initialFamily && RESEARCH_FAMILIES.some((f) => f.key === initialFamily) ? initialFamily : undefined;
@@ -150,7 +151,7 @@ export default function Research({ initialKeys, initialVerb, initialFamily, page
     if (initialVerb != null && initialVerb !== verb) setVerb(initialVerb);
     if (routeFamily != null && routeFamily !== familyFilter) setFamilyFilter(routeFamily);
     if (initialKeys?.length) {
-      const add = initialKeys.filter((k) => RESEARCH_BY_KEY.has(k) && !selected.includes(k));
+      const add = normalizeResearchKeys(initialKeys).filter((k) => !selected.includes(k));
       if (add.length) setSelected((prev) => [...prev, ...add]);
     }
   }
@@ -161,7 +162,7 @@ export default function Research({ initialKeys, initialVerb, initialFamily, page
   );
   const hydrate = useCallback((s: any) => {
     if (Array.isArray(s?.selected)) {
-      const restored = s.selected.filter((k: string) => RESEARCH_BY_KEY.has(k));
+      const restored = normalizeResearchKeys(s.selected);
       setSelected((prev) => [...restored, ...prev.filter((k) => !restored.includes(k))]);
     }
     if (s?.collapsed && typeof s.collapsed === "object") setCollapsed(s.collapsed);
@@ -180,9 +181,9 @@ export default function Research({ initialKeys, initialVerb, initialFamily, page
   const restoreResearchWs = useCallback((s: any) => {
     if (!s) return;
     if (Array.isArray(s.selected)) {
-      const restored = s.selected.filter((k: any) => typeof k === "string" && RESEARCH_BY_KEY.has(k));
+      const restored = normalizeResearchKeys(s.selected);
       // The alias route's own entries (e.g. /pd-screener → "pd") stay open.
-      const routeKeys = (lastInitialRef.current.initialKeys ?? []).filter((k) => RESEARCH_BY_KEY.has(k) && !restored.includes(k));
+      const routeKeys = normalizeResearchKeys(lastInitialRef.current.initialKeys ?? []).filter((k) => !restored.includes(k));
       setSelected([...restored, ...routeKeys]);
     }
     if (s.collapsed && typeof s.collapsed === "object" && !Array.isArray(s.collapsed)) setCollapsed(s.collapsed);

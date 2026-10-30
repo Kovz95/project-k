@@ -1,3 +1,7 @@
+// Attribution tab of the Valuation Screener (docs/valuation-pairs-consolidation-plan.md X4):
+// the former pages/AttributionScreener.tsx body, verbatim except that the scope row
+// (classification / search / manual / geo / basket) is the shell's shared scope.
+// Alert screen id, templates store, workspace key, hand-off key and testids unchanged.
 // Attribution Screener: screen the whole scope by what drove each stock's move
 // (multiple re-rating vs estimate revisions), and study how stocks traded
 // after an attribution condition triggered.
@@ -14,13 +18,14 @@
 // lib/attributionScreen.ts).
 
 import { useBasisFamilies } from "@/lib/useBasisFamilies";
+import type { ScreenerScope } from "@/components/valuation/screenerScope";
 import { getClassTaxonomy } from "@/lib/classTaxonomy";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   ResponsiveContainer, ComposedChart, Area, Line, XAxis, YAxis, Tooltip, ReferenceLine, BarChart, Bar,
 } from "recharts";
 import { CartesianGrid } from "recharts";
-import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
+import { type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { loadBasisAligned, attributionChartMetrics, BASIS_FAMILIES, BASIS_PERIODS, type AlignedData, type BasisMode, type BasisPeriod } from "@/lib/attribution";
 import { ATTR_STATES, ATTR_STATE_LABELS, type AttrState } from "@/lib/attributionBacktest";
 import {
@@ -34,10 +39,7 @@ import { navigateToTicker } from "@/lib/navigateToTicker";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
-import { useUniverse } from "@/lib/universeContext";
-import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { PagePresets } from "@/components/PagePresets";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -218,26 +220,12 @@ const screenSortValue = (r: ScreenRow, key: string): number | string | null => {
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
-export default function AttributionScreener() {
-  const { universeTickers } = useUniverse();
-  const [allTickers, setAllTickers] = useState<TickerMeta[]>([]);
-  useEffect(() => { fetchWorkbookTickers().then(setAllTickers).catch(() => {}); }, []);
-
-  // ── Scope
-  const [classFilters, setClassFilters] = useState<ClassFilters>(emptyClassFilters);
-  const [search, setSearch] = useState("");
-  const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
-  const universeNarrowed = useMemo(
-    () => (universeTickers ? allTickers.filter((t) => universeTickers.has(t.ticker)) : allTickers),
-    [allTickers, universeTickers],
-  );
-  const geo = useGeoFilter(universeNarrowed, "ascr-geo");
-  const basketScope = useBasketScope("reit-viz:basket-scope:attr-screener");
-  const filteredPool = useMemo(
-    () => geo.filterByGeo(applyClassFilters(universeNarrowed as any[], classFilters, search, manualTickers))
-      .filter((t: TickerMeta) => basketScope.inScope(t.ticker)),
-    [universeNarrowed, classFilters, search, manualTickers, geo.filterByGeo, basketScope.members],
-  );
+/** Attribution tab of the Valuation Screener — the former Attribution Screener page
+ *  body; the scope row now lives in the shell (shared with the P/D tab). */
+export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
+  // ── Scope (shared; owned by pages/ValuationScreener). Snapshots / presets still
+  // carry classFilters / search / manual names and restore them into the shared scope.
+  const { allTickers, filteredPool, classFilters, setClassFilters, search, setSearch, manualTickers, setManualTickers, geo, basketScope } = scope;
   const targets = useMemo(() => filteredPool.map((t: TickerMeta) => t.ticker), [filteredPool]);
   const metaByTicker = useMemo(() => new Map(allTickers.map((t) => [t.ticker, t])), [allTickers]);
 
@@ -559,7 +547,7 @@ export default function AttributionScreener() {
         {/* Title */}
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h1 className="text-base font-bold">Attribution Screener</h1>
+            <h2 className="text-xs font-bold" data-testid="ascr-tab-title">Attribution</h2>
             <p className="text-[10px] text-muted-foreground max-w-4xl">
               Splits each stock's move over the window into the change in its multiple (re-rating) and the change in its
               estimate (revisions): Total = Mult + Est, in log %. <b>Screen</b> ranks the scope on that split today, and
@@ -595,23 +583,6 @@ export default function AttributionScreener() {
             getConfig={configState}
             testIdPrefix="ascr-alert"
           />
-        </div>
-
-        {/* Scope */}
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <ClassificationFilters
-            filters={classFilters}
-            onFiltersChange={setClassFilters}
-            search={search}
-            onSearchChange={setSearch}
-            manualTickers={manualTickers}
-            onManualTickersChange={setManualTickers}
-            filteredCount={filteredPool.length}
-            totalCount={universeNarrowed.length}
-            testIdPrefix="ascr"
-            extraFilters={geo.geoFilterUI}
-          />
-          <BasketScopeSelect scope={basketScope} />
         </div>
 
         {/* Config */}

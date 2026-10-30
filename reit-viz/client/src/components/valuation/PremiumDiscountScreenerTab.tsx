@@ -1,19 +1,18 @@
+// Premium ÷ Discount tab of the Valuation Screener (docs/valuation-pairs-consolidation-plan.md X4):
+// the former pages/PremiumDiscountScreener.tsx body. Its own Universe picker and
+// classification row are replaced by the shell's shared scope; alert screen id,
+// templates store, workspace keys, result persistence and testids unchanged.
 // Reconstructed from recovered-bundle/PremiumDiscountScreener-D60ZbT1-.js on 2026-06-11
-import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
-import { listedBaskets } from "@/lib/autoBaskets";
+import { getClassTaxonomy } from "@/lib/classTaxonomy";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 
-import { useBaskets } from "@/lib/useBaskets";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
-import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { availableDefaultPseudoMetrics } from "@/lib/defaultEarningsMetric";
 import { useUniverseDefaults } from "@/lib/universeDefaults";
-import { fetchPeerRelative } from "@/lib/fetchPeerRelative";
-import { fetchGlobalDatesList } from "@/lib/fetchGlobalDatesList";
-import { computePeerDelta } from "@/lib/computePeerDelta";
-import { metricMultiplier, metricDecimals, fixedNoNegZero } from "@/lib/dataService";
+import type { ScreenerScope } from "@/components/valuation/screenerScope";
 
+import { metricDecimals, fixedNoNegZero } from "@/lib/dataService";
 /** Growth differential Δg / growth gap (percentage points after the ×gMult
  *  scaling below): signed, the growth metric's decimals, "pp". */
 function fmtDeltaG(v: number, growthMetric: string): string {
@@ -21,7 +20,6 @@ function fmtDeltaG(v: number, growthMetric: string): string {
   const s = fixedNoNegZero(v, metricDecimals(growthMetric));
   return `${parseFloat(s) > 0 ? "+" : ""}${s}pp`;
 }
-import { computePairDelta } from "@/lib/rvVerdict";
 import { CLASSIFICATION_KEYS } from "@/lib/classificationKeys";
 import ClassificationFilters, {
   emptyClassFilters,
@@ -30,18 +28,16 @@ import ClassificationFilters, {
   deserializeClassFilters,
   type ClassFilters,
 } from "@/components/ClassificationFilters";
-import { useGeoFilter } from "@/lib/useGeoFilter";
 import { Filter, ChevronUp, ChevronDown, X, Loader2, Search, ExternalLink } from "lucide-react";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { P as PlayIcon } from "@/lib/play";
 import { PagePresets } from "@/components/PagePresets";
-import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { useColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { isFreshTime } from "@/lib/freshness";
 
-import { VALUATION_METRICS, GROWTH_METRICS, CLASSIFICATION_LABELS, PD_NAN_FIELDS, revivePdRow, PD_COLUMNS, pdScreenRow } from "@/lib/pdScreenEngine";
+import { VALUATION_METRICS, GROWTH_METRICS, CLASSIFICATION_LABELS, revivePdRow, PD_COLUMNS, pdScreenRow } from "@/lib/pdScreenEngine";
 import MetricPicker, { inCategories, VALUATION_CATEGORIES } from "@/components/MetricPicker";
 
 const PDS_LABELS: Record<string, string> = Object.fromEntries([...VALUATION_METRICS, ...GROWTH_METRICS].map((m) => [m.id, m.label]));
@@ -72,15 +68,14 @@ function VerdictBadge({ verdict }: { verdict: string }) {
   );
 }
 
-export default function PremiumDiscountScreener() {
+/** Premium ÷ Discount tab of the Valuation Screener — the former P/D Screener page
+ *  body. Its Universe picker (workbook / basket / classification) is the shell's
+ *  shared scope now (classification cascade + search + manual + geo + basket). */
+export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) {
   const { available, valuationMetric, growthMetric } = useUniverseDefaults();
-  const [allTickers, setAllTickers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const { baskets } = useBaskets();
-  const [universeMode, setUniverseMode] = useState<"workbook" | "basket" | "classification">("workbook");
-  const [selectedBasket, setSelectedBasket] = useState("");
-  const [classKey, setClassKey] = useState("subindustry");
-  const [classValue, setClassValue] = useState("");
+  // ── Scope (shared; owned by pages/ValuationScreener)
+  const { allTickers, filteredPool, classFilters, setClassFilters, search: classSearch, setSearch: setClassSearch, manualTickers, setManualTickers, geo } = scope;
+  const loading = !scope.loaded;
   const [peerDimension, setPeerDimension] = useState("subindustry");
   const [valuationMetricSel, setValuationMetricSel] = useState(valuationMetric);
   const [growthMetricSel, setGrowthMetricSel] = useState(growthMetric);
@@ -112,26 +107,10 @@ export default function PremiumDiscountScreener() {
   }, []);
   useWorkspaceState("pd-screener", serializeState, hydrateState, { resultFields: ["results"] });
 
-  // ── 6-level classification + Country/Exchange filters (narrow the pool before
-  // the screen runs, same pattern as Ranking). classFilters persist to
-  // localStorage; the geo filter persists via its own storage key.
-  const [classFilters, setClassFilters] = useState<ClassFilters>(() => {
-    try {
-      const s = localStorage.getItem("pdscreener-class-filters-v1");
-      if (s) return deserializeClassFilters(JSON.parse(s));
-    } catch {}
-    return emptyClassFilters();
-  });
-  useEffect(() => {
-    try { localStorage.setItem("pdscreener-class-filters-v1", JSON.stringify(serializeClassFilters(classFilters))); } catch {}
-  }, [classFilters]);
-  const [classSearch, setClassSearch] = useState("");
-  const [manualTickers, setManualTickers] = useState<Set<string>>(new Set());
-  const geo = useGeoFilter(allTickers, "pdscreener-geo");
 
   // ── Saved workspace: settings only (screen results stay in useWorkspaceState).
   const serializeWorkspace = useCallback(() => ({
-    universeMode, selectedBasket, classKey, classValue, peerDimension,
+    peerDimension,
     valuationMetricSel, growthMetricSel, sigmaFactor, verdictFilter, searchText, sortState,
     classFilters: serializeClassFilters(classFilters),
     classSearch,
@@ -139,13 +118,9 @@ export default function PremiumDiscountScreener() {
     geoNations: [...geo.state.nations],
     geoExchanges: [...geo.state.exchanges],
     colFilters: cf.filters,
-  }), [universeMode, selectedBasket, classKey, classValue, peerDimension, valuationMetricSel, growthMetricSel, sigmaFactor, verdictFilter, searchText, sortState, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
+  }), [peerDimension, valuationMetricSel, growthMetricSel, sigmaFactor, verdictFilter, searchText, sortState, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
-    if (s.universeMode === "workbook" || s.universeMode === "basket" || s.universeMode === "classification") setUniverseMode(s.universeMode);
-    if (typeof s.selectedBasket === "string") setSelectedBasket(s.selectedBasket);
-    if (typeof s.classKey === "string") setClassKey(s.classKey);
-    if (typeof s.classValue === "string") setClassValue(s.classValue);
     if (typeof s.peerDimension === "string") setPeerDimension(s.peerDimension);
     if (typeof s.valuationMetricSel === "string") { valLockedRef.current = true; setValuationMetricSel(s.valuationMetricSel); }
     if (typeof s.growthMetricSel === "string") { growthLockedRef.current = true; setGrowthMetricSel(s.growthMetricSel); }
@@ -162,35 +137,12 @@ export default function PremiumDiscountScreener() {
   }, [geo.setNations, geo.setExchanges, cf.setAll]);
   useWorkspaceTab("pd-screener", serializeWorkspace, restoreWorkspace);
 
-  const clfActive = useMemo(
-    () =>
-      Object.values(classFilters).some((s) => s.size > 0) ||
-      classSearch !== "" ||
-      manualTickers.size > 0 ||
-      geo.hasActiveGeo,
-    [classFilters, classSearch, manualTickers, geo.hasActiveGeo],
-  );
-
-  const filteredPool = useMemo(
-    () => geo.filterByGeo(applyClassFilters(allTickers, classFilters, classSearch, manualTickers)),
-    [allTickers, classFilters, classSearch, manualTickers, geo.filterByGeo],
-  );
-
   useEffect(() => {
     if (available.size !== 0) {
       if (!valLockedRef.current && !available.has(valuationMetricSel)) setValuationMetricSel(valuationMetric);
       if (!growthLockedRef.current && !available.has(growthMetricSel)) setGrowthMetricSel(growthMetric);
     }
   }, [available, valuationMetric, growthMetric, valuationMetricSel, growthMetricSel]);
-
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    fetchWorkbookTickers().then((tickers: any[]) => {
-      if (active) { setAllTickers(tickers); setLoading(false); }
-    }).catch(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
 
   // Growth-slot default pseudo-metrics — fetchPeerRelative resolves them per
   // target ticker before hitting the server; availability-probed so a
@@ -200,28 +152,14 @@ export default function PremiumDiscountScreener() {
     [allTickers],
   );
 
-  const universeTickers = useMemo(() => {
-    if (universeMode === "workbook") return filteredPool.map(t => t.ticker);
-    if (universeMode === "basket") {
-      const basket = baskets.find(b => b.id === selectedBasket);
-      if (!basket) return [];
-      // Active classification/geo filters also narrow basket screens.
-      if (!clfActive) return basket.tickers;
-      const allowed = new Set(filteredPool.map(t => String(t.ticker).toUpperCase()));
-      return basket.tickers.filter(t => allowed.has(String(t).toUpperCase()));
-    }
-    return classValue ? filteredPool.filter(t => t[classKey] === classValue).map(t => t.ticker) : [];
-  }, [universeMode, selectedBasket, baskets, classKey, classValue, filteredPool, clfActive]);
 
-  const classValues = useMemo(() => {
-    const s = new Set<string>();
-    for (const t of allTickers) { const v = t[classKey]; if (v) s.add(v); }
-    return Array.from(s).sort();
-  }, [allTickers, classKey]);
+  // The screen runs on the shared scope (basket scope included).
+  const universeTickers = useMemo(() => filteredPool.map((t: any) => t.ticker as string), [filteredPool]);
+
 
   async function runScreen() {
     if (universeTickers.length === 0) {
-      setErrorMsg("Universe is empty — pick a basket or classification value.");
+      setErrorMsg("Scope is empty — widen the classification / basket scope above.");
       return;
     }
     cancelRef.current = false;
@@ -314,22 +252,18 @@ export default function PremiumDiscountScreener() {
         <div className="px-3 py-2 flex items-center gap-3 flex-wrap text-[11px]">
           <div className="flex items-center gap-1.5 font-semibold text-foreground">
             <Filter className="w-3.5 h-3.5 text-amber-400" />
-            P/D Screener
+            <span data-testid="pds-tab-title">Premium ÷ Discount</span>
           </div>
           <PagePresets
             storageKey="reit-viz:pd-screener:presets"
             capture={() => ({
-              universeMode, selectedBasket, classKey, classValue, peerDimension,
+              peerDimension,
               valuationMetricSel, growthMetricSel, sigmaFactor, verdictFilter,
               classFilters: serializeClassFilters(classFilters),
               manualTickers: [...manualTickers],
               colFilters: cf.filters,
             })}
             apply={(cfg) => {
-              if (cfg?.universeMode === "workbook" || cfg?.universeMode === "basket" || cfg?.universeMode === "classification") setUniverseMode(cfg.universeMode);
-              if (typeof cfg?.selectedBasket === "string") setSelectedBasket(cfg.selectedBasket);
-              if (typeof cfg?.classKey === "string") setClassKey(cfg.classKey);
-              if (typeof cfg?.classValue === "string") setClassValue(cfg.classValue);
               if (typeof cfg?.peerDimension === "string") setPeerDimension(cfg.peerDimension);
               if (typeof cfg?.valuationMetricSel === "string") { valLockedRef.current = true; setValuationMetricSel(cfg.valuationMetricSel); }
               if (typeof cfg?.growthMetricSel === "string") { growthLockedRef.current = true; setGrowthMetricSel(cfg.growthMetricSel); }
@@ -341,43 +275,6 @@ export default function PremiumDiscountScreener() {
             }}
             testIdPrefix="pdscreener-presets"
           />
-          <div className="h-5 w-px bg-border" />
-          <span className="text-muted-foreground">Universe</span>
-          <Select value={universeMode} onValueChange={v => setUniverseMode(v as any)}>
-            <SelectTrigger className="h-7 w-auto min-w-[170px] text-[11px]"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="workbook">Entire workbook</SelectItem>
-              <SelectItem value="basket">Basket…</SelectItem>
-              <SelectItem value="classification">Classification…</SelectItem>
-            </SelectContent>
-          </Select>
-          {universeMode === "basket" && (
-            <Select value={selectedBasket} onValueChange={setSelectedBasket}>
-              <SelectTrigger className="h-7 w-auto min-w-[210px] text-[11px]"><SelectValue placeholder="Pick basket…" /></SelectTrigger>
-              <SelectContent>
-                {baskets.length === 0
-                  ? <SelectItem value="__empty" disabled>No baskets saved yet</SelectItem>
-                  : listedBaskets(baskets, selectedBasket).map(b => <SelectItem key={b.id} value={b.id}>{b.name} ({b.tickers.length})</SelectItem>)
-                }
-              </SelectContent>
-            </Select>
-          )}
-          {universeMode === "classification" && (
-            <>
-              <Select value={classKey} onValueChange={k => { setClassKey(k); setClassValue(""); }}>
-                <SelectTrigger className="h-7 w-auto min-w-[165px] text-[11px]"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {CLASSIFICATION_KEYS.filter((k: string) => getClassTaxonomy().isVisible(k)).map((k: string) => <SelectItem key={k} value={k}>{CLASSIFICATION_LABELS[k]}</SelectItem>)}
-                </SelectContent>
-              </Select>
-              <Select value={classValue} onValueChange={setClassValue}>
-                <SelectTrigger className="h-7 w-auto min-w-[265px] text-[11px]"><SelectValue placeholder={`Pick ${CLASSIFICATION_LABELS[classKey]}…`} /></SelectTrigger>
-                <SelectContent>
-                  {classValues.map(v => <SelectItem key={v} value={v}>{v}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </>
-          )}
           <div className="h-5 w-px bg-border" />
           <span className="text-muted-foreground">Valuation</span>
           {/* Searchable (All | Market | Fundamentals): the curated lists stay
@@ -431,7 +328,7 @@ export default function PremiumDiscountScreener() {
             presetKey="reit-viz:pd-screener:presets"
             defaultName={`P/D · ${valuationMetricSel} vs ${growthMetricSel} · ${verdictFilter === "all" ? "Attractive/Expensive" : verdictFilter}`}
             getSpec={() => {
-              if (universeTickers.length === 0) return { error: "Universe is empty — pick a basket or classification value." };
+              if (universeTickers.length === 0) return { error: "Scope is empty — widen the classification / basket scope above." };
               const byT = new Map(allTickers.map((t: any) => [t.ticker, t]));
               return {
                 spec: {
@@ -444,28 +341,13 @@ export default function PremiumDiscountScreener() {
               };
             }}
             getConfig={() => ({
-              universeMode, selectedBasket, classKey, classValue, peerDimension,
+              peerDimension,
               valuationMetricSel, growthMetricSel, sigmaFactor, verdictFilter,
               classFilters: serializeClassFilters(classFilters),
               manualTickers: [...manualTickers],
               colFilters: cf.filters,
             })}
             testIdPrefix="pd-alert"
-          />
-        </div>
-        {/* Classification + Country/Exchange pool filters */}
-        <div className="px-3 pb-1.5 flex items-center gap-1.5 flex-wrap">
-          <ClassificationFilters
-            filters={classFilters}
-            onFiltersChange={setClassFilters}
-            search={classSearch}
-            onSearchChange={setClassSearch}
-            manualTickers={manualTickers}
-            onManualTickersChange={setManualTickers}
-            filteredCount={filteredPool.length}
-            totalCount={allTickers.length}
-            testIdPrefix="pdscr"
-            extraFilters={geo.geoFilterUI}
           />
         </div>
         <div className="px-3 pb-2 flex items-center gap-3 text-[10px] text-muted-foreground">
@@ -477,7 +359,7 @@ export default function PremiumDiscountScreener() {
             tickers
             {universeTickers.length === 0 && (
               <span className="ml-2 text-rose-400">
-                {universeMode === "basket" ? "— pick a basket above" : universeMode === "classification" ? `— pick a ${CLASSIFICATION_LABELS[classKey]}` : "— workbook is empty"}
+                — widen the scope above
               </span>
             )}
           </span>
@@ -544,7 +426,7 @@ export default function PremiumDiscountScreener() {
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground text-sm gap-2">
             <Filter className="w-10 h-10 opacity-30" />
             <div>
-              Pick a universe and metrics above, then click{" "}
+              Pick a scope and metrics above, then click{" "}
               <span className="text-foreground font-medium">Run screen</span>.
             </div>
             <div className="text-[10px] opacity-70 max-w-md text-center">

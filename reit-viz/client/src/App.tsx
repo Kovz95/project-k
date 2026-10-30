@@ -75,7 +75,8 @@ const MacroRegime = lazy(() => import("@/pages/MacroRegime"));
 const RatesForward = lazy(() => import("@/pages/RatesForward"));
 const YieldCorrelation = lazy(() => import("@/pages/YieldCorrelation"));
 const MacroSensitivity = lazy(() => import("@/pages/MacroSensitivity"));
-const AttributionScreener = lazy(() => import("@/pages/AttributionScreener"));
+// Attribution Screener + P/D Screener are tabs of the Valuation Screener (docs/valuation-pairs-consolidation-plan.md X4)
+const ValuationScreener = lazy(() => import("@/pages/ValuationScreener"));
 const Correlation = lazy(() => import("@/pages/Correlation"));
 const ValuationRerateResidence = lazy(() => import("@/pages/ValuationRerateResidence"));
 const Heatmap = lazy(() => import("@/pages/Heatmap"));
@@ -87,8 +88,6 @@ const Screener = lazy(() => import("@/pages/Screener"));
 // /research hosts every screener + optimizer; /screeners, /optimizers and
 // /pd-screener are alias entrances (docs/screeners-optimizers-merge-plan.md).
 const Research = lazy(() => import("@/pages/Research"));
-// Stable identity: Research re-applies initialKeys when the prop identity changes.
-const PD_SCREENER_KEYS = ["pd"];
 const researchVerbOf = (v?: string) => (v === "screen" || v === "optimize" || v === "evaluate" ? v : undefined);
 const GapFillScreener = lazy(() => import("@/pages/GapFillScreener"));
 const FibScreener = lazy(() => import("@/pages/FibScreener"));
@@ -382,7 +381,7 @@ function NavBar() {
       group: [
         { path: "/valuation-workbench", label: "Valuation Workbench", icon: Activity },
         { path: "/val-rerate", label: "Re-Rate + Residence", icon: Percent },
-        { path: "/attribution-screener", label: "Attribution Screener", icon: Activity },
+        { path: "/valuation-screener", label: "Valuation Screener", icon: Activity },
       ],
     },
     { path: "/event-lab", label: "Event Lab", icon: Activity, universeControlled: true },
@@ -715,9 +714,10 @@ const PAGES = [
   { path: "/earnings-reaction", label: "Earnings Reaction" },
   { path: "/valuation-workbench", label: "Valuation Workbench" },
   { path: "/attribution", label: "Attribution (Workbench lens)" },
-  { path: "/attribution-screener", label: "Attribution Screener" },
+  { path: "/valuation-screener", label: "Valuation Screener" },
+  { path: "/attribution-screener", label: "Attribution Screener (Valuation Screener tab)" },
   { path: "/premium-discount", label: "Premium / Discount (Workbench lens)" },
-  { path: "/pd-screener", label: "P/D Screener" },
+  { path: "/pd-screener", label: "P/D Screener (Valuation Screener tab)" },
   { path: "/pattern-screener", label: "Pattern Screener" },
   { path: "/val-rerate", label: "Valuation Re-Rate + Residence" },
   { path: "/setups", label: "Setups" },
@@ -827,9 +827,8 @@ function AppShell() {
               <Route path="/valuation">{() => <ValuationRerateResidence initialTemplate="valuation" />}</Route>
               {/* Premium / Discount is a lens of the Valuation Workbench now (docs/valuation-pairs-consolidation-plan.md X3) */}
               <Route path="/premium-discount">{() => <ValuationWorkbench initialLens="pd" />}</Route>
-              {/* P/D Screener lives inside the Screeners hub (same component);
-                  the old standalone route aliases there. */}
-              <Route path="/pd-screener">{() => <Research initialKeys={PD_SCREENER_KEYS} pageTestId="all-screeners-page" />}</Route>
+              {/* P/D Screener is the Premium ÷ Discount tab of the Valuation Screener (X4) */}
+              <Route path="/pd-screener">{() => <ValuationScreener initialTab="pd" />}</Route>
               {/* Distributions is Re-Rate's View control now (docs/valuation-pairs-consolidation-plan.md X2);
                   the old route opens Re-Rate on the Small-multiples view. */}
               <Route path="/distributions">{() => <ValuationRerateResidence initialTemplate="distributions" />}</Route>
@@ -883,7 +882,8 @@ function AppShell() {
               <Route path="/earnings-reaction">{() => <EventLab initialFamily="earnings" initialTicker={new URLSearchParams(window.location.search).get("ticker") ?? undefined} />}</Route>
               <Route path="/valuation-workbench">{() => <ValuationWorkbench />}</Route>
               <Route path="/attribution">{() => <ValuationWorkbench initialLens="attribution" />}</Route>
-              <Route path="/attribution-screener" component={AttributionScreener} />
+              <Route path="/valuation-screener">{() => <ValuationScreener />}</Route>
+              <Route path="/attribution-screener">{() => <ValuationScreener initialTab="attribution" />}</Route>
               <Route path="/setups">{() => <Setups />}</Route>
               <Route path="/similar-setups">{() => <Setups initialFamily="similar" />}</Route>
               <Route path="/mtf-setups">{() => <Setups initialFamily="mtf" />}</Route>
