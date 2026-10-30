@@ -4,8 +4,6 @@ import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getMultiMetricForAllTickers, getMetricTrailing, getMetricTrailingForTickers, formatMetricDisplay, formatMetricValue, metricDecimals, getRevisionMomentumAll, getTickersCacheSync, getTickers, getMetricSeries } from "@/lib/dataService";
-import { ratioSeries, unorderedPairs } from "@/lib/pairValuation";
-import { navigateToPairs } from "@/lib/navigateToPairs";
 import {
   WINDOW_OPTIONS,
   BASIS_FAMILIES,
@@ -21,7 +19,7 @@ import { groupMetricsByCategory, isMetricUnavailable } from "@/lib/metricCategor
 import { useMetricUniverse } from "@/lib/metricUniverse";
 import MetricPicker from "@/components/MetricPicker";
 import RankingValidate from "@/components/ranking/RankingValidate";
-import type { RevisionData, ClassifiedBase, TimeValue } from "@/lib/dataService";
+import type { RevisionData, ClassifiedBase } from "@/lib/dataService";
 import ClassificationFilters, {
   emptyClassFilters,
   applyClassFilters,
@@ -33,7 +31,7 @@ import { useGeoFilter } from "@/lib/useGeoFilter";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useUniverse } from "@/lib/universeContext";
-import { PAIR_METRIC_DIRS, resolveDir, computeZScores, crossSectionalZ, compositeZAt } from "@/lib/rankingEngine";
+import { resolveDir, computeZScores, crossSectionalZ, compositeZAt } from "@/lib/rankingEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
@@ -63,11 +61,9 @@ import {
   Group,
   ChevronDown,
   ChevronRight,
-  ChevronLeft,
 } from "lucide-react";
 import { LayoutGrid as WallIcon } from "lucide-react";
 import { createWallFromTickers } from "@/lib/walls";
-import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import { historyContext } from "@/lib/valuationContext";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import {
@@ -226,26 +222,11 @@ const CLASS_LEVELS = [
 
 type ClassLevelKey = typeof CLASS_LEVELS[number]["key"];
 
-// ── Pairs ranking mode ──
-// In "pairs" mode the ranked entities are A/B pairs; the composite scorer runs
-// over this fixed vocabulary of ratio-derived metrics instead of fundamentals.
-const PAIR_METRICS: string[] = ["Ratio Z", "Mom 3M", "Mom 6M", "Ratio %ile"];
-
 // Column-filter key → metric for the raw "Value" columns (the only ones in a
 // metric's display units; z / pctile columns are unitless). Lets saved filters
 // be rescaled when a metric's display units change (lib/unitMigrations).
 const rankFilterMetricOf = (key: string): string | null =>
   key.startsWith("sub:val::") ? key.slice("sub:val::".length) : null;
-// Default composite signs for the pair metrics, per the Weights contract (− = "lower
-// z is better"): a cheap A-vs-B has a LOW ratio z / %ile, and rising ratio momentum
-// is good. Applied as defaults rather than seeded on click so a restored workspace
-// (or one saved after Weights → Reset) scores identically to a fresh Pairs click.
-
-// Cap on how many legs form pairs (n² growth). 25 legs → up to 300 pairs.
-const PAIR_LEG_CAP = 25;
-// Minimum ratio-series length required to score a pair.
-const PAIR_MIN_POINTS = 60;
-
 // Column types that can be toggled on/off per metric
 interface ColumnVisibility {
   value: boolean;
@@ -649,7 +630,6 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
     setShowSaveInput(false);
   };
 
-  const [rankMode, setRankMode] = useState<"tickers" | "pairs">("tickers");
   const [tab, setTab] = useState<RankingTab>(initialTab);
   const [sortCol, setSortCol] = useState<string>("compositeZ");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
@@ -710,8 +690,6 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
 
   // Pairs-mode in-page detail (row click): selected pair + indicator
   // selections (persisted; chart keys pr-ratio / pr-z).
-  const [pairDetail, setPairDetail] = useState<{ a: string; b: string } | null>(null);
-  const [pairDetailIndicators, setPairDetailIndicators] = useState<Record<string, ActiveIndicators>>({});
 
   // Per-column filters. Keys = the sort keys used by handleSort / the comparator, so
   // filters line up with the dynamic per-metric columns (filters on hidden columns are
@@ -719,7 +697,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
   // getters read it through a ref refreshed every render (filteredRows depends on both).
   const cfLateDataRef = useRef<{ rev: Map<string, RevisionData>; attr: Record<string, AttributionRow> }>({ rev: new Map(), attr: {} });
   const rankFilterColumns = useMemo((): FilterColumn<CompositeRow>[] => {
-    const ms = rankMode === "pairs" ? PAIR_METRICS : metrics;
+    const ms = metrics;
     const cols: FilterColumn<CompositeRow>[] = [
       { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
       { key: "name", type: "text", label: "Name", get: (r) => r.name },
@@ -753,11 +731,10 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
       );
     }
     return cols;
-  }, [rankMode, metrics, colVis, showRevisions, showAttribution]);
+  }, [metrics, colVis, showRevisions, showAttribution]);
   const cf = useColumnFilters(rankFilterColumns, { persistKey: "ranking", metricOf: rankFilterMetricOf });
 
   const serializeRanking = useCallback(() => ({
-    rankMode,
     tab,
     metrics,
     sortCol,
@@ -779,12 +756,10 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
     groupBy,
     metricWeights,
     metricDirections,
-    pairDetailIndicators,
     colFilters: cf.filters,
-  }), [rankMode, tab, metrics, sortCol, sortDir, classFilters, manualTickers, avgDays, customDays, dateInput, sparklineLookback, showRevisions, revMetric, showAttribution, attrWindow, attrBasis, attrPeriod, memTemplates, colVis, groupBy, metricWeights, metricDirections, pairDetailIndicators, cf.filters]);
+  }), [tab, metrics, sortCol, sortDir, classFilters, manualTickers, avgDays, customDays, dateInput, sparklineLookback, showRevisions, revMetric, showAttribution, attrWindow, attrBasis, attrPeriod, memTemplates, colVis, groupBy, metricWeights, metricDirections, cf.filters]);
 
   const restoreRanking = useCallback((state: any) => {
-    if (state.rankMode !== undefined) setRankMode(state.rankMode);
     // An alias entrance (/factor-backtest, /relative-strength, /ranker) asks for
     // the Validate tab explicitly; otherwise the workspace's last tab wins.
     if (initialTab === "table" && (state.tab === "table" || state.tab === "validate")) setTab(state.tab);
@@ -808,7 +783,6 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
     if (state.groupBy !== undefined) setGroupBy(state.groupBy);
     if (state.metricWeights !== undefined) setMetricWeights(state.metricWeights);
     if (state.metricDirections !== undefined) setMetricDirections(state.metricDirections);
-    if (state.pairDetailIndicators !== undefined) setPairDetailIndicators(state.pairDetailIndicators);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
   }, [cf.setAll, initialTab]);
 
@@ -857,7 +831,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
     },
     // Pair rows are keyed "A/B", so nothing here is ever read in pairs mode — and the
     // serial crawl over the whole universe competes with the leg-close fetches.
-    enabled: rankMode !== "pairs" && rawRows.length > 0 && metrics.length > 0,
+    enabled: rawRows.length > 0 && metrics.length > 0,
   });
 
   // Fetch attribution (Δln(P) = Δln(multiple) + Δln(estimate)) per ticker over the
@@ -895,125 +869,9 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
     enabled: showAttribution && !!attrTickerSig,
   });
 
-  // ─── Pairs mode ───────────────────────────────────────────────────────────
-  // The active metric vocabulary: fundamentals in "tickers" mode, the fixed
-  // ratio-derived set in "pairs" mode. Identical reference in tickers mode so
-  // the composite pipeline behaves byte-for-byte the same.
-  const activeMetrics = rankMode === "pairs" ? PAIR_METRICS : metrics;
 
-  // Leg set for pairs, built from the CURRENT scope (universe ∩ basket ∩ class
-  // filters), alphabetical, capped to PAIR_LEG_CAP so pair count stays bounded.
-  const pairLegInfo = useMemo(() => {
-    if (rankMode !== "pairs") return { legs: [] as string[], total: 0 };
-    const metas = tickersMetaAll || getTickersCacheSync() || [];
-    let cand = metas.filter((m) => {
-      if (universeTickers && !universeTickers.has(m.ticker)) return false;
-      if (basketScope.members && !basketScope.inScope(m.ticker)) return false;
-      return true;
-    });
-    cand = applyClassFilters(cand as any, classFilters, "", new Set<string>());
-    const legs = [...new Set(cand.map((m) => m.ticker))].sort();
-    return { legs: legs.slice(0, PAIR_LEG_CAP), total: legs.length };
-  }, [rankMode, tickersMetaAll, universeTickers, basketScope.members, classFilters]);
-  const pairLegs = pairLegInfo.legs;
-
-  // Per-leg close series (bounded concurrency), only while in pairs mode.
-  const { data: pairCloses, isLoading: pairClosesLoading } = useQuery({
-    queryKey: ["ranking-pair-closes", pairLegs.join(",")],
-    queryFn: async () => {
-      const map = new Map<string, TimeValue[]>();
-      const CONCURRENCY = 8;
-      let idx = 0;
-      async function worker() {
-        for (;;) {
-          const i = idx++;
-          if (i >= pairLegs.length) return;
-          const leg = pairLegs[i];
-          try { map.set(leg, await getMetricSeries(leg, "close")); } catch { /* skip leg */ }
-        }
-      }
-      await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
-      return map;
-    },
-    enabled: rankMode === "pairs" && pairLegs.length > 0,
-  });
-
-  // Synthetic rawRows-shaped array: one row per A/B pair, with the ratio-derived
-  // metric values. Fed into the exact same composite scorer as ticker rows.
-  const pairRawRows = useMemo(() => {
-    if (rankMode !== "pairs" || !pairCloses) return [] as any[];
-    const metaByTicker = new Map(
-      (tickersMetaAll || getTickersCacheSync() || []).map((m) => [m.ticker, m]),
-    );
-    const rows: any[] = [];
-    for (const [a, b] of unorderedPairs(pairLegs)) {
-      const ca = pairCloses.get(a);
-      const cb = pairCloses.get(b);
-      if (!ca || !cb) continue;
-      const r = ratioSeries(ca, cb);
-      if (r.length < PAIR_MIN_POINTS) continue;
-      const vals = r.map((p) => p.value);
-      const n = vals.length;
-      const cur = vals[n - 1];
-      // Same own-history convention (lib/valuationContext): sample σ, strictly-below / (n−1).
-      const h = historyContext(vals, cur);
-      const ratioZ = h && Number.isFinite(h.z) ? h.z : 0;
-      const mom3 = n > 63 ? (cur / vals[n - 1 - 63] - 1) * 100 : null;
-      const mom6 = n > 126 ? (cur / vals[n - 1 - 126] - 1) * 100 : null;
-      const pctile = h ? h.pct : 50;
-      const ma = metaByTicker.get(a);
-      rows.push({
-        ticker: `${a}/${b}`,
-        name: `${a} / ${b}`,
-        economy: ma?.economy ?? "",
-        sector: ma?.sector ?? "",
-        subsector: ma?.subsector ?? "",
-        industryGroup: ma?.industryGroup ?? "",
-        industry: ma?.industry ?? "",
-        subindustry: ma?.subindustry ?? "",
-        values: { "Ratio Z": ratioZ, "Mom 3M": mom3, "Mom 6M": mom6, "Ratio %ile": pctile },
-      });
-    }
-    return rows;
-  }, [rankMode, pairLegs, pairCloses, tickersMetaAll]);
-
-  // Pairs-mode detail series: ratio (from the already-cached leg closes) +
-  // EXPANDING z with SAMPLE σ (n−1) — the same convention as the table's
-  // Ratio Z (full-history window), so the z chart's last value equals the
-  // row's Ratio Z. Warm-up (< PAIR_MIN_POINTS obs) renders as whitespace.
-  const pairDetailData = useMemo(() => {
-    if (!pairDetail || !pairCloses) return null;
-    const ca = pairCloses.get(pairDetail.a);
-    const cb = pairCloses.get(pairDetail.b);
-    if (!ca || !cb) return null;
-    const r = ratioSeries(ca, cb);
-    if (r.length < PAIR_MIN_POINTS) return { ratio: [] as TimeValue[], z: [] as { time: string; value: number | null }[], lastZ: null as number | null };
-    const n = r.length;
-    const pre = new Float64Array(n + 1);
-    const pre2 = new Float64Array(n + 1);
-    for (let i = 0; i < n; i++) {
-      pre[i + 1] = pre[i] + r[i].value;
-      pre2[i + 1] = pre2[i] + r[i].value * r[i].value;
-    }
-    const z = r.map((pt, i) => {
-      const cnt = i + 1;
-      if (cnt < PAIR_MIN_POINTS) return { time: pt.time, value: null as number | null };
-      const mean = pre[i + 1] / cnt;
-      // Sample variance (n−1), matching pairRawRows' ratioZ.
-      const variance = Math.max(0, (pre2[i + 1] - cnt * mean * mean) / (cnt - 1));
-      const std = Math.sqrt(variance);
-      if (!(std > 0)) return { time: pt.time, value: null as number | null };
-      return { time: pt.time, value: (pt.value - mean) / std };
-    });
-    let lastZ: number | null = null;
-    for (let i = z.length - 1; i >= 0; i--) {
-      if (z[i].value != null) { lastZ = z[i].value; break; }
-    }
-    return { ratio: r, z, lastZ };
-  }, [pairDetail, pairCloses]);
-
-  // The rawRows actually consumed by the composite pipeline below.
-  const effectiveRawRows = rankMode === "pairs" ? pairRawRows : rawRows;
+  const activeMetrics = metrics;
+  const effectiveRawRows = rawRows;
 
   // Build composite rows with Z-scores, percentiles (all classification levels), sparklines
   const compositeRows = useMemo(() => {
@@ -1121,23 +979,12 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
     let filtered = compositeRows.filter((r) =>
       activeMetrics.some((m) => r.values[m] !== null)
     );
-    if (rankMode === "pairs") {
-      // Pair rows are synthetic — universe/class/geo scoping is already baked
-      // into the leg set, so only honor the text search (matches "A" or "B").
-      if (search) {
-        const q = search.toLowerCase();
-        filtered = filtered.filter(
-          (r) => r.ticker.toLowerCase().includes(q) || r.name.toLowerCase().includes(q),
-        );
-      }
-    } else {
-      if (universeTickers) filtered = filtered.filter(r => universeTickers.has(r.ticker));
-      if (basketScope.members) filtered = filtered.filter(r => basketScope.inScope(r.ticker));
-      filtered = applyClassFilters(filtered, classFilters, search, manualTickers);
-      filtered = geo.filterByGeo(filtered);
-    }
+    if (universeTickers) filtered = filtered.filter(r => universeTickers.has(r.ticker));
+    if (basketScope.members) filtered = filtered.filter(r => basketScope.inScope(r.ticker));
+    filtered = applyClassFilters(filtered, classFilters, search, manualTickers);
+    filtered = geo.filterByGeo(filtered);
     return filtered;
-  }, [compositeRows, search, classFilters, manualTickers, activeMetrics, rankMode, universeTickers, basketScope.members, geo.filterByGeo]);
+  }, [compositeRows, search, classFilters, manualTickers, activeMetrics, universeTickers, basketScope.members, geo.filterByGeo]);
 
   cfLateDataRef.current = { rev: revisionMap, attr: attributionMap };
   const filteredRows = useMemo(
@@ -1505,49 +1352,16 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
 
         <div className="h-5 w-px bg-border" />
 
-        <div className="inline-flex items-center rounded border border-border overflow-hidden" title="Rank single tickers, or A/B pairs scored on their price-ratio dislocation & momentum">
-          <button
-            className={`h-6 px-2 text-[11px] font-medium ${rankMode === "tickers" ? "bg-primary text-primary-foreground" : "bg-transparent text-muted-foreground hover:text-foreground"}`}
-            onClick={() => {
-              setRankMode("tickers");
-              // Pair-only sort columns don't exist on ticker rows; leaving one selected
-              // makes every sort key equal and silently unsorts the table.
-              setSortCol("compositeZ");
-              setSortDir("asc");
-            }}
-            data-testid="rank-mode-tickers"
-          >
-            Tickers
-          </button>
-          <button
-            className={`h-6 px-2 text-[11px] font-medium ${rankMode === "pairs" ? "bg-purple-600 text-white" : "bg-transparent text-muted-foreground hover:text-foreground"}`}
-            onClick={() => {
-              setRankMode("pairs");
-              setSortCol("compositeZ");
-              // Composite Z = Σ(sign·z·w)/Σw with the signs already encoding "better",
-              // so the most attractive pair has the HIGHEST composite → sort descending.
-              // (Default signs live in PAIR_METRIC_DIRS, not seeded here, so a restored
-              // workspace ranks the same way.)
-              setSortDir("desc");
-            }}
-            data-testid="rank-mode-pairs"
-          >
-            Pairs
-          </button>
-        </div>
-
-        <div className="h-5 w-px bg-border" />
-
-        <span className="text-xs font-semibold text-muted-foreground">{rankMode === "pairs" ? "Pair Metrics" : "Metrics"}</span>
+        <span className="text-xs font-semibold text-muted-foreground">Metrics</span>
         <div className="flex items-center gap-1 flex-wrap">
           {activeMetrics.map((m) => (
             <span
               key={m}
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono ${rankMode === "pairs" ? "bg-purple-500/10 text-purple-400" : "bg-primary/10 text-primary"}`}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-primary/10 text-primary"
               data-testid={`rank-metric-chip-${m}`}
             >
               {m}
-              {rankMode !== "pairs" && metrics.length > 1 && (
+              {metrics.length > 1 && (
                 <button onClick={() => removeMetric(m)} className="hover:text-destructive" data-testid={`rank-metric-remove-${m}`}>
                   <X className="w-3 h-3" />
                 </button>
@@ -1555,7 +1369,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             </span>
           ))}
           <div className="flex items-center gap-0.5">
-            {rankMode !== "pairs" && (
+            {(
             <React.Fragment>
             {/* Searchable (All | Market | Fundamentals) — picking adds the
                 column straight away; already-ranked metrics are hidden. */}
@@ -1955,7 +1769,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             <Download className="w-3 h-3" />
             CSV
           </Button>
-          {rankMode !== "pairs" && (
+          {(
             <Button
               variant="outline" size="sm" className="h-6 gap-1 text-[11px]"
               disabled={!sorted.length}
@@ -1968,7 +1782,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             </Button>
           )}
           {/* Cohort backtest takes real tickers; "A/B" pair ids are rejected by the endpoint. */}
-          {!isDeployed && rankMode !== "pairs" && (
+          {!isDeployed && (
             <div className="flex items-center gap-1">
               <span className="text-[10px] text-muted-foreground">Top</span>
               <Input
@@ -1995,30 +1809,9 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
         </ClassificationFilters>
       </div>
 
-      {/* Pairs-mode scope note */}
-      {rankMode === "pairs" && (
-        <div className="px-3 py-1 border-b border-border/50 bg-purple-500/5 text-[10px] text-purple-300/90 flex items-center gap-2" data-testid="pairs-note">
-          <span className="font-semibold text-purple-400">Pairs</span>
-          {pairLegInfo.total > PAIR_LEG_CAP ? (
-            <span>Pairs from first {PAIR_LEG_CAP} legs of scope ({pairLegInfo.total} in scope) — narrow via basket/filters.</span>
-          ) : (
-            <span>
-              {pairLegs.length} leg{pairLegs.length === 1 ? "" : "s"} in scope → up to{" "}
-              {(pairLegs.length * (pairLegs.length - 1)) / 2} pair
-              {(pairLegs.length * (pairLegs.length - 1)) / 2 === 1 ? "" : "s"}. Set a basket scope to focus.
-            </span>
-          )}
-          <span className="text-purple-300/60">
-            Highest Composite Z first; default signs reward a low ratio z/%ile and rising ratio
-            momentum, so a strong-momentum pair can outrank a cheaper one — flip signs via Weights.
-            Country/Exchange and Date don't apply to pairs.
-          </span>
-        </div>
-      )}
-
       <div className="flex-shrink-0 flex items-center gap-2 px-3 py-1 border-b border-border bg-card/60">
         <ColumnFilterBar cf={cf} shown={filteredRows.length} total={baseRows.length} className="flex-1 min-w-0" />
-        {rankMode === "tickers" && (
+        {(
           <AlertMeButton
             screenId="ranking"
             route="/ranking"
@@ -2046,16 +1839,15 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             dirs={metricDirections}
             groupOf={groupOf}
             levels={visibleLevelsOf(CLASS_LEVELS)}
-            pairsMode={rankMode === "pairs"}
-            loading={rankMode === "pairs" ? pairClosesLoading : isLoading}
+            loading={isLoading}
             onApply={applyFitted}
           />
         </div>
       ) : (
       <div className="flex-1 overflow-auto">
-        {(rankMode === "pairs" ? pairClosesLoading : isLoading) ? (
+        {isLoading ? (
           <div className="flex items-center justify-center h-64 text-muted-foreground text-sm">
-            {rankMode === "pairs" ? "Computing pairs…" : "Loading..."}
+            Loading...
           </div>
         ) : (
           <table className="w-full text-[11px]" data-testid="rank-table">
@@ -2186,17 +1978,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
               {(() => {
                 const totalCols = 4 + activeMetrics.length * countVisibleCols(colVis) + (activeMetrics.length > 1 ? 1 : 0) + (showRevisions ? 5 : 0) + (showAttribution ? 5 : 0);
                 const renderRow = (row: CompositeRow, rank: number) => {
-                const isPair = row.ticker.includes("/");
-                const openRow = () => {
-                  if (isPair) {
-                    // In-page ratio+z detail (indicators); "Open in Pairs"
-                    // inside keeps the deep-dive hand-off.
-                    const [la, lb] = row.ticker.split("/");
-                    setPairDetail({ a: la, b: lb });
-                  } else {
-                    navigateToChart(row.ticker);
-                  }
-                };
+                const openRow = () => navigateToChart(row.ticker);
                 return (
                 <tr
                   key={row.ticker}
@@ -2208,7 +1990,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                   <td className="px-2 py-1 text-muted-foreground font-mono tabular-nums">{rank}</td>
                   <td className="px-2 py-1 font-mono font-bold">
                     <button
-                      className={`hover:underline inline-flex items-center gap-0.5 ${isPair ? "text-purple-400 hover:text-purple-300" : "text-primary hover:text-primary/80"}`}
+                      className="hover:underline inline-flex items-center gap-0.5 text-primary hover:text-primary/80"
                       onClick={(e) => { e.stopPropagation(); openRow(); }}
                     >
                       {row.ticker}
@@ -2446,64 +2228,6 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
         </DialogContent>
       </Dialog>
 
-      {/* Pairs-mode in-page detail — same chart stack (full indicator suite)
-          as the other pair surfaces; "Open in Pairs" keeps the deep-dive. */}
-      {rankMode === "pairs" && pairDetail && (
-        <div className="fixed inset-0 z-50 bg-background flex flex-col" data-testid="rank-pair-detail">
-          <div className="flex items-center gap-3 px-3 py-2 border-b border-border flex-shrink-0">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 text-[11px] gap-1"
-              onClick={() => setPairDetail(null)}
-              data-testid="rank-pair-detail-back"
-            >
-              <ChevronLeft className="w-3 h-3" /> Back
-            </Button>
-            <div className="text-sm font-bold font-mono text-purple-400">{pairDetail.a} / {pairDetail.b}</div>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 text-[11px] gap-1"
-              onClick={() => navigateToPairs(pairDetail.a, pairDetail.b)}
-              title={`Open ${pairDetail.a} / ${pairDetail.b} in the Pairs deep-dive`}
-              data-testid="rank-pair-detail-open-pairs"
-            >
-              <ExternalLink className="w-3 h-3" /> Open in Pairs
-            </Button>
-            <div className="flex items-center gap-2 ml-auto font-mono text-[10px]">
-              {pairDetailData?.ratio.length ? (
-                <span className="border border-border/30 rounded px-2 py-1">
-                  <span className="text-muted-foreground">Ratio </span>
-                  <span className="font-bold">{pairDetailData.ratio[pairDetailData.ratio.length - 1].value.toFixed(4)}</span>
-                </span>
-              ) : null}
-              {pairDetailData?.lastZ != null && (
-                <span className="border border-border/30 rounded px-2 py-1">
-                  <span className="text-muted-foreground">Ratio Z </span>
-                  <span className={`font-bold ${pairDetailData.lastZ >= 0 ? "text-red-400" : "text-emerald-400"}`}>
-                    {pairDetailData.lastZ.toFixed(2)}
-                  </span>
-                </span>
-              )}
-            </div>
-          </div>
-          {pairDetailData && pairDetailData.ratio.length > 0 ? (
-            <PairDetailCharts
-              ratioSeries={pairDetailData.ratio}
-              zScoreSeries={pairDetailData.z}
-              ratioTitle={`Ratio: ${pairDetail.a} / ${pairDetail.b} — Price (${pairDetailData.ratio.length} pts)`}
-              zScoreTitle="Ratio Z (expanding full-history window, sample σ — matches table)"
-              indicatorsMap={pairDetailIndicators}
-              onChangeIndicatorsMap={setPairDetailIndicators}
-            />
-          ) : (
-            <div className="flex items-center justify-center flex-1 text-muted-foreground text-sm">
-              {pairDetailData ? "Insufficient overlapping history for this pair." : "Loading…"}
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }

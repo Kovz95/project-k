@@ -1,10 +1,13 @@
 import MetricPicker from "@/components/MetricPicker";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { loadBasisAlignedAny, buildRollingPath } from "@/lib/attribution";
+import { computePremiumDiff } from "@/lib/premiumDiscount";
+import { useUniverseDefaults } from "@/lib/universeDefaults";
 import { PairReturnDistTile } from "@/components/pairs/PairReturnDist";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useRouterState, PAIRS_HANDOFF_EVENT, pairsHandoffPending, takePairsHandoff, type PairsHandoff } from "@/lib/navigateToPairs";
 import { useQuery } from "@tanstack/react-query";
-import { getTickers, getPairsData, formatMetricValue } from "@/lib/dataService";
+import { getTickers, getPairsData, getMetricSeries, formatMetricValue } from "@/lib/dataService";
 import { LineStyle } from "lightweight-charts";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { Select } from "@/components/ui/select";
@@ -104,6 +107,10 @@ const CHART_DEFS: { id: string; label: string; group: string }[] = [
   { id: "olsScatter", label: "OLS Scatter", group: "Stats" },
   { id: "residence", label: "% Residence Days", group: "Stats" },
   { id: "returnDist", label: "Return Distribution", group: "Stats" },
+  // Valuation lens (plan X5): the Attribution pair mode's decomposition and the
+  // Premium / Discount ticker mode's premium vs growth, as Compare charts.
+  { id: "attribution", label: "Ratio Attribution", group: "Valuation" },
+  { id: "premiumGrowth", label: "Premium vs Growth", group: "Valuation" },
   { id: "signalAnalyzer", label: "Predictive Signals", group: "Stats" },
 ];
 
@@ -1441,6 +1448,52 @@ export default function Pairs() {
     try { return computeRollingBetaAdjSpread(alignSeries(pairsData.priceA as any, pairsData.priceB as any), betaLookback) as DataPoint[]; } catch { return [] as DataPoint[]; }
   }, [pairsData, betaLookback]);
 
+  // ── Valuation lens charts (plan X5) ──────────────────────────────────────
+  // "attribution": the Attribution page's pair decomposition (lib/attribution —
+  // ratio ΔlnP = ΔlnM + ΔlnE on the auto basis, FY2) as a trailing-1Y rolling
+  // split; "premiumGrowth": the Premium / Discount ticker mode's A-vs-B premium
+  // (%) and growth differential (pp, right scale) on the universe's default
+  // valuation / growth metrics (lib/premiumDiscount). Loaded only while shown.
+  const { valuationMetric: pgValMetric, growthMetric: pgGrowthMetric } = useUniverseDefaults();
+  const wantAttribution = visibleChartIds.has("attribution");
+  const wantPremiumGrowth = visibleChartIds.has("premiumGrowth");
+  const legsOk = !!tickerA && !!tickerB && tickerA !== tickerB;
+  const { data: attrData } = useQuery({
+    queryKey: ["pairs-attribution", tickerA, tickerB],
+    enabled: wantAttribution && legsOk,
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      const res = await loadBasisAlignedAny(`${tickerA}/${tickerB}`, "auto", "FY2", undefined, (id) => baskets.find((b) => b.id === id) as any);
+      if (!res) return null;
+      const path = buildRollingPath(res.aligned, 0, 252);
+      return {
+        basis: res.basis,
+        mult: path.map((p) => ({ time: p.date, value: p.mult })),
+        est: path.map((p) => ({ time: p.date, value: p.est })),
+      };
+    },
+  });
+  const { data: pgData } = useQuery({
+    queryKey: ["pairs-premium-growth", tickerA, tickerB, pgValMetric, pgGrowthMetric],
+    enabled: wantPremiumGrowth && legsOk,
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      const leg = async (t: string, m: string): Promise<{ time: string; value: number }[]> => {
+        if (isBasketTicker(t)) {
+          const b = baskets.find((x) => x.id === extractBasketId(t));
+          return b ? getBasketMetricSeries(b, m).catch(() => []) : [];
+        }
+        return getMetricSeries(t, m, { slim: true }).catch(() => []);
+      };
+      const [aVal, bVal, aG, bG] = await Promise.all([leg(tickerA, pgValMetric), leg(tickerB, pgValMetric), leg(tickerA, pgGrowthMetric), leg(tickerB, pgGrowthMetric)]);
+      const finite = (xs: any[]) => (xs as { time: string; value: number }[]).filter((p) => p && Number.isFinite(p.value));
+      return {
+        premium: finite(computePremiumDiff(aVal, bVal, "pct") as any[]),
+        growth: finite(computePremiumDiff(aG, bG, "abs") as any[]),
+      };
+    },
+  });
+
   const chartConfigs = useMemo(() => {
     if (!pairsData || pairsData.ratio.length === 0) return [];
     return [
@@ -1470,6 +1523,28 @@ export default function Pairs() {
         height: ratioH,
         refLines: [{ value: 0, color: "rgba(255,255,255,0.2)", style: LineStyle.Dashed }],
       },
+      ...(wantAttribution && attrData ? [{
+        id: "attribution",
+        data: attrData.mult,
+        secondaryData: attrData.est,
+        title: `Ratio Attribution — trailing 1Y Δln(${dispA}/${dispB}): multiple (blue) vs estimates (orange) · ${attrData.basis} FY2, log-%`,
+        secondaryLabel: "multiple (blue) · estimates (orange)",
+        color: "#38bdf8",
+        secondaryColor: "#fbbf24",
+        height: zH,
+        refLines: [{ value: 0, color: "rgba(255,255,255,0.15)", style: LineStyle.Dashed }],
+      }] : []),
+      ...(wantPremiumGrowth && pgData ? [{
+        id: "premiumGrowth",
+        data: pgData.premium,
+        secondaryData: pgData.growth,
+        title: `Premium vs Growth — ${dispA} vs ${dispB}: ${pgValMetric} premium % (blue) · ${pgGrowthMetric} diff pp (orange, right)`,
+        secondaryLabel: "premium % (blue) · growth diff pp (orange)",
+        color: "#38bdf8",
+        secondaryColor: "#fbbf24",
+        height: zH,
+        refLines: [{ value: 0, color: "rgba(255,255,255,0.15)", style: LineStyle.Dashed }],
+      }] : []),
       {
         id: "zscore",
         data: pairsData.zScore,
@@ -1569,7 +1644,7 @@ export default function Pairs() {
         ],
       },
     ];
-  }, [pairsData, dispA, dispB, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, egBetaMode, rollingBetaAdjSpread]);
+  }, [attrData, pgData, wantAttribution, wantPremiumGrowth, pgValMetric, pgGrowthMetric, pairsData, dispA, dispB, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, egBetaMode, rollingBetaAdjSpread]);
 
   return (
     <div className="flex flex-col h-full bg-background" data-testid="pairs-page">
@@ -1867,7 +1942,7 @@ export default function Pairs() {
               </div>
             </div>
             <div className="py-1">
-              {["Core", "Z-Scores", "Stats"].map(group => (
+              {["Core", "Z-Scores", "Stats", "Valuation"].map(group => (
                 <div key={group}>
                   <div className="px-3 pt-1.5 pb-0.5 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">{group}</div>
                   {CHART_DEFS.filter(d => d.group === group).map(def => (

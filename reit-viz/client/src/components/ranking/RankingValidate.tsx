@@ -27,7 +27,6 @@ export interface RankingValidateProps {
   /** Classification value of a name at a level key (for within-level scope). */
   groupOf: (ticker: string, levelKey: string) => string | undefined;
   levels: ReadonlyArray<{ key: string; label: string; fullLabel: string }>;
-  pairsMode: boolean;
   /** The Table's metric data is still loading (its scope is not known yet). */
   loading?: boolean;
   /** Apply a fitted proposal to the Table's Weights. */
@@ -47,7 +46,7 @@ const tcls = (t: number | null | undefined) => (Math.abs(t ?? 0) >= 2 ? "font-se
 
 interface RunMeta { n: number; dropped: number; scopeLabel: string; ms: number; metrics: string[]; weights: number[]; dirs: Array<1 | -1> }
 
-export default function RankingValidate({ tickers, metrics, weights, dirs, groupOf, levels, pairsMode, loading = false, onApply }: RankingValidateProps) {
+export default function RankingValidate({ tickers, metrics, weights, dirs, groupOf, levels, loading = false, onApply }: RankingValidateProps) {
   const [cfg, setCfg] = useLocalStorage<ValCfg>("reit-viz:ranking:validate-v1", DEFAULT_VAL_CFG);
   const c: ValCfg = { ...DEFAULT_VAL_CFG, ...(cfg ?? {}) };
   const patch = (p: Partial<ValCfg>) => setCfg({ ...c, ...p });
@@ -66,7 +65,6 @@ export default function RankingValidate({ tickers, metrics, weights, dirs, group
   const stale = !!meta && (meta.metrics.join("|") !== metrics.join("|") || meta.weights.join(",") !== weightsArr.join(",") || meta.dirs.join(",") !== dirsArr.join(","));
 
   const run = useCallback(async () => {
-    if (pairsMode) { setNote("Pairs are validated on Pair Rank › Validate."); return; }
     if (metrics.length === 0) { setNote("Pick at least one metric."); return; }
     if (tickers.length < DEFAULT_RV_CFG.minNames) { setNote(`Need at least ${DEFAULT_RV_CFG.minNames} names in scope.`); return; }
     setBusy(true); cancelRef.current = false; setNote(null); setResult(null); setMeta(null);
@@ -123,7 +121,7 @@ export default function RankingValidate({ tickers, metrics, weights, dirs, group
     } catch (e: any) {
       setNote(e?.message ?? String(e));
     } finally { setBusy(false); setProgress(null); }
-  }, [pairsMode, metrics, tickers, weightsArr, dirsArr, c.alpha, c.tsWindow, c.every, c.years, c.nBuckets, c.hitThreshold, c.lambda, scopeLevel, groupOf]);
+  }, [metrics, tickers, weightsArr, dirsArr, c.alpha, c.tsWindow, c.every, c.years, c.nBuckets, c.hitThreshold, c.lambda, scopeLevel, groupOf]);
 
   // Clear a stale note when the composite changes.
   useEffect(() => { if (note && !busy && !result) setNote(null); /* eslint-disable-line react-hooks/exhaustive-deps */ }, [metrics.join("|")]);
@@ -174,7 +172,7 @@ export default function RankingValidate({ tickers, metrics, weights, dirs, group
         {busy ? (
           <Button size="sm" variant="destructive" className="h-6 px-2 text-[11px] gap-1" onClick={() => { cancelRef.current = true; }} data-testid="rk-val-cancel"><Square className="w-3 h-3" /> Cancel</Button>
         ) : (
-          <Button size="sm" className="h-6 px-3 text-[11px] gap-1" onClick={() => void run()} disabled={pairsMode || metrics.length === 0 || loading} data-testid="rk-val-run" title={loading ? "Waiting for the Table's data (it defines the scope)" : undefined}><Play className="w-3 h-3" /> Run validation</Button>
+          <Button size="sm" className="h-6 px-3 text-[11px] gap-1" onClick={() => void run()} disabled={metrics.length === 0 || loading} data-testid="rk-val-run" title={loading ? "Waiting for the Table's data (it defines the scope)" : undefined}><Play className="w-3 h-3" /> Run validation</Button>
         )}
         {loading && !busy && <span className="text-muted-foreground flex items-center gap-1" data-testid="rk-val-loading"><Loader2 className="w-3 h-3 animate-spin" /> loading the Table's data…</span>}
         {progress && <span className="text-muted-foreground flex items-center gap-1" data-testid="rk-val-progress"><Loader2 className="w-3 h-3 animate-spin" /> {progress}</span>}
@@ -183,8 +181,7 @@ export default function RankingValidate({ tickers, metrics, weights, dirs, group
       </div>
 
       <div className="flex-1 overflow-auto p-3 space-y-3 text-[11px]">
-        {pairsMode && <div className="text-muted-foreground" data-testid="rk-val-pairs-note">Pairs mode ranks A/B pairs; their validation (judges, walk-forward, per-member) lives on <a className="underline" href="#/pair-rank">Pair Rank › Validate</a>.</div>}
-        {!result && !busy && !pairsMode && (
+        {!result && !busy && (
           <div className="text-muted-foreground max-w-[820px] space-y-1" data-testid="rk-val-empty">
             <div>No validation yet. Run it to see whether the Table's composite ({metrics.length ? metrics.join(" + ") : "no metrics"}) has ranked forward returns on these {tickers.length} names: IC and top-minus-bottom bucket spread per horizon, each member alone, and a walk-forward fitted proposal for the weights and signs.</div>
             <div>Sign convention: higher composite = better (the Weights contract and the nightly alert). A composite that puts multiples on <span className="font-mono">+</span> will read a negative IC — that is the information; the fit proposes the flips.</div>

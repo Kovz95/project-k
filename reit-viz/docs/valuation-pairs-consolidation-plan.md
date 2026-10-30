@@ -163,11 +163,11 @@ answers it (named).
 | Phase | Scope | Deletes | Est. |
 |---|---|---|---|
 | **X0** Shared chrome + library | move `MiniChart` & co, `PairDetailCharts`, `PairSeriesDetailOverlay`, `TickerSearchSelect` into `components/`; `lib/valuationContext.ts` with golden tests pinning the chosen convention against today's Valuation / Re-Rate / Distributions / Attribution numbers (documented deltas) | `lib/percentile.ts` (orphaned) | 1 cycle — **SHIPPED 3193111, prod-verified 2026-10-29 (§10)** |
-| **X1** Valuation → Re-Rate | Level columns (Mean / Std / Prem% / Trail), z-band quick chips, custom-day lookback, PagePresets + CSV on Re-Rate, "Valuation" template, `/valuation` alias | `pages/Valuation.tsx` | | 1 cycle — **SHIPPED b91a1a1, prod-verified 2026-10-30 (§11)** |
-| **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | | 2 cycles — **SHIPPED 88c87d4, prod-verified 2026-10-30 (§12)** |
+| **X1** Valuation → Re-Rate | Level columns (Mean / Std / Prem% / Trail), z-band quick chips, custom-day lookback, PagePresets + CSV on Re-Rate, "Valuation" template, `/valuation` alias | `pages/Valuation.tsx` | 1 cycle — **SHIPPED b91a1a1, prod-verified 2026-10-30 (§11)** |
+| **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | 2 cycles — **SHIPPED 88c87d4, prod-verified 2026-10-30 (§12)** |
 | **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles |
 | **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles |
-| **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code | 1 cycle |
+| **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code || 1 cycle — **BUILT 2026-10-30, locally verified (§13); not yet committed** |
 
 X1, X2 and X5 are independent of X3/X4 and deliver most of the simplification on their own. X3 is the
 big refactor the ask names; it can be stopped after X0–X2 + X5 with no loss.
@@ -355,4 +355,32 @@ in the same tab); Pairs chart picker lists Return Distribution → tile ESS/MAA 
 145.56 / −2.65% / −4.94%, 72 cards, returns card Ann.σ = the Tails column, Overlay / Box / Peers + sub-ind, peers CSV,
 modal tails, `/distributions` alias after a prior Re-Rate visit, Pairs Return Distribution tile ESS/MAA n 4,232 → 1Y
 n 250. Regressions on prod: `verify-x0.mjs` **22/22**, `verify-x1.mjs` **27/27**. Zero page / console errors.
+
+## 13. X5 build + verification record
+
+**Built 2026-10-30 (uncommitted).**
+
+*Pairs › Compare — the valuation lens as charts* (both off by default, in a new **Valuation** group of the chart
+picker; loaded only while shown):
+
+| Chart id | What it is | Source |
+|---|---|---|
+| `attribution` "Ratio Attribution" | the Attribution page's pair mode as a trailing-1Y rolling split: multiple contribution (blue) vs estimates contribution (orange) of Δln(A/B), log-%, zero line; title names the auto basis (e.g. FFO FY2) | `lib/attribution` `loadBasisAlignedAny("A/B", "auto", "FY2")` + `buildRollingPath(…, 252)` — basket legs resolve through the page's baskets |
+| `premiumGrowth` "Premium vs Growth" | the Premium / Discount ticker mode's A-vs-B premium (%, blue) and growth differential (pp, orange, right scale) on the universe's default valuation / growth metrics | `lib/premiumDiscount` `computePremiumDiff(·, "pct" / "abs")` on `getMetricSeries` (basket legs via `getBasketMetricSeries`) |
+
+*Ranking › Pairs mode retired* (−326 lines): the Tickers / Pairs toggle, `PAIR_METRICS` (Ratio Z / Mom 3M / Mom 6M /
+Ratio %ile), the 25-leg cap, the pairs note, the in-page pair detail overlay, the pairs branches of the scope
+filter / Validate / Wall / alert / loading states, `RankingValidate`'s `pairsMode` prop + note, and
+`lib/rankingEngine`'s `PAIR_METRIC_DIRS` (`resolveDir` is now "explicit −1, else +1"; the nightly Ranking alert
+is unaffected — tickers only). Where it went: Pair Ratios (z + 30/90-day change on any scope) and Pair Rank
+(judges, within-group, validated). Workspaces saved in pairs mode restore as tickers mode.
+
+`tsc` + `vite build` clean. **Verified locally** (read-only proxy → prod data, `verify-x5.mjs`, **15/15**, zero page /
+console errors): Ranking has no mode toggle / pairs note, 72 ticker rows with composite z and no A/B rows, Wall /
+Alert me / metric picker intact, Validate › Run enabled with no pairs note; Pairs chart picker lists the two
+Valuation charts, toggling them adds two canvases with the expected titles ("… · FFO FY2", "P/FFO FY2 premium % ·
+FY2 FFO Growth diff pp"); ground truth: `loadBasisAlignedAny("ESS/MAA")` → basis FFO = the chart's, 3,981 rolling
+points, total − (mult + est) = 2.5e-4 log-% (the data's P ≈ M × E rounding), `computePremiumDiff` 4,233 points;
+both charts off in a fresh tab; Pair Ratios and Pair Rank load. Regressions: `verify-ranking-validate.mjs` **43/43**
+(its pairs-mode section removed), `verify-x0.mjs` 24/24, `verify-x2.mjs` 29/29. **Prod verification pending the push.**
 

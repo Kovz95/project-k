@@ -2,21 +2,11 @@
 // metric's cross-sectional z), moved out of pages/Ranking.tsx so the page and
 // its nightly alert (server/alerts/adapters.ts) score identically.
 
-// Default composite signs for the pair metrics, per the Weights contract (− = "lower
-// z is better"): a cheap A-vs-B has a LOW ratio z / %ile, and rising ratio momentum
-// is good. Applied as defaults rather than seeded on click so a restored workspace
-// (or one saved after Weights → Reset) scores identically to a fresh Pairs click.
-export const PAIR_METRIC_DIRS: Record<string, number> = {
-  "Ratio Z": -1,
-  "Ratio %ile": -1,
-  "Mom 3M": 1,
-  "Mom 6M": 1,
-};
-
-/** Composite sign for a metric: explicit user choice, else the pair default, else +1. */
+/** Composite sign for a metric: explicit user choice (−1 = "lower is better"), else +1.
+ *  (The pair-metric defaults went with Ranking's pairs mode — plan X5; Pair Rank
+ *  judges pairs now.) */
 export function resolveDir(metric: string, dirs: Record<string, number>): 1 | -1 {
-  const d = dirs[metric] !== undefined ? dirs[metric] : PAIR_METRIC_DIRS[metric];
-  return d === -1 ? -1 : 1;
+  return dirs[metric] === -1 ? -1 : 1;
 }
 
 export function computeZScores(values: (number | null)[]): (number | null)[] {
