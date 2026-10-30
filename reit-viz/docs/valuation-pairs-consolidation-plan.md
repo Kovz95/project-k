@@ -1,7 +1,8 @@
 # Valuation + Pairs dropdowns — consolidation around Attribution — plan
 
-_Drafted 2026-10-29. Status: **COMPLETE 2026-10-30 — all phases shipped and prod-verified** (X0 3193111, X1 b91a1a1,
-X2 88c87d4, X5 4b69e28, X3 28390d0, X4 d14baae; records in §10–§15). Companions:
+_Drafted 2026-10-29. Status: **X0–X5 COMPLETE 2026-10-30, shipped and prod-verified** (X0 3193111, X1 b91a1a1,
+X2 88c87d4, X5 4b69e28, X3 28390d0, X4 d14baae; records in §10–§15); **X6 (Pair Ratios → Pair Rank, added by user
+decision) built 2026-10-30, §16**. Companions:
 `docs/ranking-validate-consolidation-plan.md`, `docs/dividend-spread-embed-plan.md` (the same move,
 smaller)._
 
@@ -169,6 +170,7 @@ answers it (named).
 | **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles — **SHIPPED 28390d0, prod-verified 2026-10-30 (§14)** |
 | **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles — **SHIPPED d14baae, prod-verified 2026-10-30 (§15)** |
 | **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code || 1 cycle — **SHIPPED 4b69e28, prod-verified 2026-10-30 (§13)** |
+| **X6** Pair Ratios → Pair Rank (added 2026-10-30 by user decision; supersedes §3 "leave alone") | Pair Rank gains a **Ratios** tab = the Pair Ratios page body on Pair Rank's scope; `/pair-ratios` alias; nav Pairs › Compare · Pair Rank | `pages/PairRatios.tsx` (body becomes `components/pairRank/PairRatiosTab.tsx`) | 1 cycle — **BUILT 2026-10-30, locally verified (§16); not yet committed** |
 
 X1, X2 and X5 are independent of X3/X4 and deliver most of the simplification on their own. X3 is the
 big refactor the ask names; it can be stopped after X0–X2 + X5 with no loss.
@@ -491,3 +493,47 @@ hub entry `valscreen`; nav). Regressions on prod: `verify-x3.mjs` **37/37**, `ve
 **Nav end state reached (§3):** Valuation › Valuation Workbench · Re-Rate + Residence · Valuation Screener; Pairs ›
 Compare · Ratios. Eight Valuation entries became three; `/valuation`, `/distributions`, `/premium-discount`,
 `/attribution`, `/attribution-screener`, `/pd-screener` all stay routable as aliases.
+
+## 16. X6 — Pair Ratios → Pair Rank "Ratios" tab (build + verification record)
+
+**Why (user decision 2026-10-30):** after X0–X5 the Pairs menu held Compare and Ratios while Pair Rank sat under
+Cross-Section. Pair Rank moved into the Pairs menu (2fe2200); then the two all-pairs scans were folded: Ratios is the
+fast log-ratio-z scan on one metric, Pair Rank the judged scan on the same scope — one page, two tabs. This supersedes
+§3's "leave Pair Ratios alone". Nav end state: **Pairs › Compare · Pair Rank** (Ratios lives inside Pair Rank).
+
+**Built 2026-10-30 (uncommitted).** `pages/PairRatios.tsx` (1,311 lines) → `components/pairRank/PairRatiosTab.tsx`
+(git sees a rename, 51-line diff); `pages/PairRank.tsx` gains tab `ratios` (`prk-tab-ratios`, second after Ranking),
+`initialTab` prop (alias entrance, declared after the workspace restore); `App.tsx`: `/pair-ratios` → `<PairRank
+initialTab="ratios" />`, nav Ratios entry removed, palette alias kept. The tab needs no run — it reads Pair Rank's scope.
+
+**Feature ledger (every Pair Ratios feature → where it is now):**
+
+| Pair Ratios feature | After |
+|---|---|
+| Ratio metric picker (any metric, curated labels) · lookback 60d / 120d / 1Y / 2Y / All · z threshold ±1…±3σ | kept — Ratios tab sidebar (`ratio-metric`, `ratio-lookback`, `ratio-z-thresh`) |
+| Sort by \|z\| / name / \|30d\| / \|90d\| + header click-sort (persisted) | kept (`ratio-sort`, SortHeader) |
+| Show All (n) / Extreme (n) · six value filters (z, ratio, 30d, 90d, mean, std) + Reset · Summary (total, above/below) · Export CSV | kept |
+| Search ("AMT", "AMT/SBAC", "PLD REXR", basket-by-name) with the `/` hotkey + Esc | kept (`pair-search`) |
+| Basket legs popover (filter, "only pairs with a basket leg", clear; name ÷ basket and basket ÷ basket; amber legs) | kept (`ratio-basket-legs*`) |
+| Per-column header filters (persist key `pair-ratios`) · 100-row pagination | kept |
+| Row: ratio, z (log), mean, std, 30d / 90d change, z sparkline (`pair-spark-i`) | kept |
+| Detail view: `PairDetailCharts` (ratio + rolling log-z, ±2σ, indicator suite, selections persisted), stat chips, Back, grid toggle | kept (`pair-detail-btn-i`, `pair-detail-back`) |
+| Open in Pairs (router-state hand-off to Compare on the metric) · row click → Charts (`reit-viz:pair-to-charts`) | kept (`open-in-pairs`, row click) |
+| Data path: one `/api/batch-series` for the metric (per-ticker fallback), basket legs via `getBasketMetricSeries`, freshness rule (`isFreshAt`), placeholder rows while legs load | kept verbatim |
+| Workspace: session slot `pair-ratios` (universe signature, `searchQuery` as a result field) + saved-workspace key `pair-ratios` | kept (the snapshot's `basketId` field is no longer written — the scope is Pair Rank's) |
+| Scope: global universe + its own basket-scope control (`reit-viz:basket-scope:pair-ratios`) | **replaced** by Pair Rank's scope — universe ∩ Pair Rank's basket scope ∩ classification chips, + added − removed legs (`legsAll`, uncapped; the 120-leg cap applies only to Pair Rank runs). Strictly more (class chips, leg edits). The one behaviour change: a basket scope chosen on the old Ratios page is not carried over — pick it on Pair Rank's control. Pairing mode is not applied (Ratios always lists every pair of the scope, as before). |
+| Sidebar "N tickers (filtered / all)" | now "N legs · Pair Rank scope" (`ratio-scope-count`) |
+| Route `/pair-ratios` · nav Pairs › Ratios · palette "Pair Ratios" | alias to the tab · entry removed · "Pair Ratios (Pair Rank tab)" |
+
+Untouched: Pair Rank's own tabs and engine (its rank-columns probe passes unchanged), Pairs › Compare, pair walls
+(`lib/wallPairs`), Heatmap's pair matrix, Re-Rate's pinned pairs.
+
+`tsc` + `vite build` clean. **Verified locally** (`verify-x6.mjs`, **22/22**, zero page / console errors): tabs Ranking ·
+Ratios · Pair Matrix · Logic Check · Calls · Validate; `/pair-ratios` → Ratios tab; 72 legs → 2,556 pairs = C(72,2) and
+the Ratios leg count equals Pair Rank's scope count; sidebar controls, All/Extreme, six value filters, summary, CSV; rows
+with sparkline + detail button, default \|z\| sort; no basket-scope control inside the tab; search "PLD" → 71 rows all
+with PLD; Extreme → \|z\| ≥ 2 only; detail view (Back, Open in Pairs, indicators) → Compare on CCI/MPT; basket legs
+popover lists 39 baskets, one leg adds 72 pairs (2,556 → 2,628), basket-only rows, clear restores; Pair Rank's basket
+scope "Healthcare REITS" narrows the tab to 9 legs / 36 pairs; row click opens Charts and consumes the hand-off key; nav
+Pairs = Compare · Pair Rank. Regressions: `verify-x5.mjs` 15/15, `verify-pair-rank-rankcols.mjs` 19/19. **Prod
+verification pending the push.**

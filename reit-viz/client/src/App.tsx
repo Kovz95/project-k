@@ -83,7 +83,6 @@ const Heatmap = lazy(() => import("@/pages/Heatmap"));
 const EventLab = lazy(() => import("@/pages/eventlab/EventLab"));
 const EarningsCalendar = lazy(() => import("@/pages/EarningsCalendar"));
 const Sentiment = lazy(() => import("@/pages/Sentiment"));
-const PairRatios = lazy(() => import("@/pages/PairRatios"));
 const Screener = lazy(() => import("@/pages/Screener"));
 // /research hosts every screener + optimizer; /screeners, /optimizers and
 // /pd-screener are alias entrances (docs/screeners-optimizers-merge-plan.md).
@@ -357,7 +356,7 @@ function NavBar() {
       universeControlled: true,
       group: [
         { path: "/pairs", label: "Compare", icon: ArrowRightLeft },
-        { path: "/pair-ratios", label: "Ratios", icon: GitCompareArrows },
+        // Ratios is Pair Rank's "Ratios" tab now (docs/valuation-pairs-consolidation-plan.md X6); /pair-ratios aliases there.
         // The judged all-pairs scan belongs with the other pair tools (was under Cross-Section).
         { path: "/pair-rank", label: "Pair Rank", icon: Trophy },
       ],
@@ -684,7 +683,7 @@ const PAGES = [
   { path: "/earnings-calendar", label: "Earnings Calendar" },
   { path: "/sentiment", label: "Sentiment" },
   { path: "/short-interest", label: "Short Interest" },
-  { path: "/pair-ratios", label: "Pair Ratios" },
+  { path: "/pair-ratios", label: "Pair Ratios (Pair Rank tab)" },
   { path: "/screeners", label: "All Screeners" },
   { path: "/universal-screener", label: "Universal Hit-Rate Screener" },
   { path: "/scanner", label: "Scanner" },
@@ -807,14 +806,14 @@ function AppShell() {
               <Route path="/relative-strength">{() => <Ranking initialTab="validate" />}</Route>
               <Route path="/ranker">{() => <Ranking initialTab="validate" />}</Route>
               <Route path="/weekly-ranks" component={WeeklyRanks} />
-              <Route path="/pair-rank" component={PairRank} />
+              <Route path="/pair-rank">{() => <PairRank />}</Route>
               <Route path="/walls" component={Walls} />
               <Route path="/alerts" component={Alerts} />
               <Route path="/wall/:wallId/overview" component={WallOverview} />
               <Route path="/wall/:wallId/:page" component={WallPage} />
               <Route path="/scatter" component={Scatter} />
               <Route path="/pairs" component={Pairs} />
-              <Route path="/pair-ratios" component={PairRatios} />
+              <Route path="/pair-ratios">{() => <PairRank initialTab="ratios" />}</Route>
               <Route path="/pair-screener" component={PairsScreener} />
               <Route path="/scanner" component={Scanner} />
               <Route path="/macro" component={Macro} />

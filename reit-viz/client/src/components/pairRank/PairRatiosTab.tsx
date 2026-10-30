@@ -1,6 +1,11 @@
-// Reconstructed from recovered-bundle/PairRatios-B1PiWPRS.js on 2026-06-11
+// "Ratios" tab of Pair Rank (docs/valuation-pairs-consolidation-plan.md X6): the former
+// /pair-ratios page body, verbatim — every pair of the scope ranked by the log-ratio z of
+// one metric, with lookback / threshold / sort / value + column filters / search / basket
+// legs / sparklines / detail charts / Open in Pairs / Charts hand-off / CSV. The only change:
+// the scope is Pair Rank's legs (its class filters, basket scope and leg edits) instead of
+// this page's own universe + basket-scope control. Workspace keys and testids unchanged.
+// (Body reconstructed from recovered-bundle/PairRatios-B1PiWPRS.js on 2026-06-11.)
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
-import { useAppContext } from "@/lib/appContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useRouterState } from "@/lib/navigateToPairs";
@@ -21,7 +26,6 @@ import { useUniverseSignature } from "@/lib/universeSignature";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
-import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 
 import type { ActiveIndicators } from "@/components/ChartPane";
@@ -328,7 +332,7 @@ function PairSparkline({ pair }: { pair: RatioPair }) {
 // ---------------------------------------------------------------------------
 // Main PairRatios page
 // ---------------------------------------------------------------------------
-export default function PairRatios() {
+export function PairRatiosTab({ legs }: { legs: string[] }) {
   const [metric, setMetric] = useState("close");
   const [lookback, setLookback] = useState("252");
   const [zThreshold, setZThreshold] = useState(2);
@@ -368,15 +372,6 @@ export default function PairRatios() {
     setVfMean(emptyFilter());
     setVfStd(emptyFilter());
   };
-
-  const {
-    universeTickers,
-    isFiltered,
-    filteredTickersList,
-    allTickers,
-    filteredCount,
-    totalCount,
-  } = useAppContext();
 
   const metricLabel = useCallback((v: string) => METRIC_LABELS[v] ?? v, []);
 
@@ -477,33 +472,25 @@ export default function PairRatios() {
     [navigate]
   );
 
-  const basketScope = useBasketScope("reit-viz:basket-scope:pair-ratios");
-
-  // Saved-workspace snapshot: the page settings above + basket scope and
-  // header click-sort (selectedPair carries full series — left out).
+  // Saved-workspace snapshot: the tab settings above + header click-sort
+  // (selectedPair carries full series — left out; the scope is Pair Rank's).
   const serializeWorkspace = useCallback(() => ({
     ...getState(),
-    basketId: basketScope.basketId,
     headerSortKey: headerSort.sortKey,
     headerSortDir: headerSort.sortDir,
-  }), [getState, basketScope.basketId, headerSort.sortKey, headerSort.sortDir]);
+  }), [getState, headerSort.sortKey, headerSort.sortDir]);
   const restoreWorkspace = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
     restoreState(state);
-    if (typeof state.basketId === "string") basketScope.setBasketId(state.basketId);
     if (typeof state.headerSortKey === "string") {
       headerSort.setSort(state.headerSortKey, state.headerSortDir === "asc" ? "asc" : "desc");
     }
-  }, [restoreState, basketScope.setBasketId, headerSort.setSort]);
+  }, [restoreState, headerSort.setSort]);
   useWorkspaceTab("pair-ratios", serializeWorkspace, restoreWorkspace);
+  // Pair Rank's legs (universe ∩ basket scope ∩ class filters, + added − removed; uncapped).
   const tickerList = useMemo(
-    () =>
-      ((isFiltered ? filteredTickersList : allTickers) as { ticker: string }[])
-        .filter((t) => t.ticker !== "TEST" && t.ticker !== "TST2")
-        .filter((t) => basketScope.inScope(t.ticker))
-        .map((t) => t.ticker)
-        .sort(),
-    [isFiltered, filteredTickersList, allTickers, basketScope.members, basketScope.inScope]
+    () => legs.filter((t) => t !== "TEST" && t !== "TST2").slice().sort(),
+    [legs]
   );
 
   const { baskets } = useBaskets();
@@ -887,8 +874,8 @@ export default function PairRatios() {
       <div className="w-[240px] border-r border-border bg-card flex flex-col flex-shrink-0 overflow-y-auto">
         <div className="px-3 py-2 border-b border-border">
           <div className="text-xs font-bold tracking-tight">Pair Ratios</div>
-          <div className="text-[10px] text-muted-foreground mt-0.5">
-            {isFiltered ? `${filteredCount} tickers (filtered)` : `${totalCount} tickers (all)`}
+          <div className="text-[10px] text-muted-foreground mt-0.5" data-testid="ratio-scope-count">
+            {tickerList.length} legs · Pair Rank scope
           </div>
         </div>
         <div className="p-3 space-y-3 flex-1">
@@ -1075,7 +1062,7 @@ export default function PairRatios() {
           </div>
         ) : tickerList.length < 2 ? (
           <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
-            Apply a Universe filter with at least 2 tickers to see pair ratios
+            Pair Rank's scope needs at least 2 legs to show pair ratios
           </div>
         ) : (
           <div className="flex-1 flex flex-col overflow-hidden min-h-0">
@@ -1175,8 +1162,6 @@ export default function PairRatios() {
                     )}
                   </PopoverContent>
                 </Popover>
-                {/* Basket scope — restricts the pair universe to a basket's members */}
-                <BasketScopeSelect scope={basketScope} className="h-6 w-[150px] text-[10px] font-mono" />
               </div>
             </div>
             {/* Table */}
