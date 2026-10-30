@@ -1,6 +1,7 @@
 # Valuation + Pairs dropdowns — consolidation around Attribution — plan
 
-_Drafted 2026-10-29. Status: **plan only — nothing built**. Companions:
+_Drafted 2026-10-29. Status: **COMPLETE 2026-10-30 — all phases shipped and prod-verified** (X0 3193111, X1 b91a1a1,
+X2 88c87d4, X5 4b69e28, X3 28390d0, X4 d14baae; records in §10–§15). Companions:
 `docs/ranking-validate-consolidation-plan.md`, `docs/dividend-spread-embed-plan.md` (the same move,
 smaller)._
 
@@ -166,7 +167,7 @@ answers it (named).
 | **X1** Valuation → Re-Rate | Level columns (Mean / Std / Prem% / Trail), z-band quick chips, custom-day lookback, PagePresets + CSV on Re-Rate, "Valuation" template, `/valuation` alias | `pages/Valuation.tsx` | 1 cycle — **SHIPPED b91a1a1, prod-verified 2026-10-30 (§11)** |
 | **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | 2 cycles — **SHIPPED 88c87d4, prod-verified 2026-10-30 (§12)** |
 | **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles — **SHIPPED 28390d0, prod-verified 2026-10-30 (§14)** |
-| **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles — **BUILT 2026-10-30, locally verified (§15); not yet committed** |
+| **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles — **SHIPPED d14baae, prod-verified 2026-10-30 (§15)** |
 | **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code || 1 cycle — **SHIPPED 4b69e28, prod-verified 2026-10-30 (§13)** |
 
 X1, X2 and X5 are independent of X3/X4 and deliver most of the simplification on their own. X3 is the
@@ -447,7 +448,7 @@ hit 62% · n=300 in both the strip and the modal; hand-off metric P/AFFO FY2). R
 
 ## 15. X4 build + verification record
 
-**Built 2026-10-30 (uncommitted).** `pages/AttributionScreener.tsx` and `pages/PremiumDiscountScreener.tsx` are gone (git
+**Built 2026-10-30. SHIPPED d14baae (deploy run 41038179628), prod-verified the same day.** `pages/AttributionScreener.tsx` and `pages/PremiumDiscountScreener.tsx` are gone (git
 sees both as renames); the Valuation Screener is one page with two tabs under **one scope**:
 
 | File | What it is |
@@ -479,5 +480,14 @@ mounted while hidden; search "PLD" narrows both to 1; P/D screen → 1 row, Attr
 survive tab switches; "Attr →" opens the Workbench Attribution lens on PLD; P/D results persist across the round trip;
 the P/D row link opens the Workbench P/D lens; `/attribution-screener` → Attribution tab, `/pd-screener` → P/D tab;
 Research hub lists one `valscreen` entry (pd / attrscreen gone) and mounts the page; nav Valuation dropdown = Valuation
-Workbench · Re-Rate + Residence · Valuation Screener. Regression: `verify-x3.mjs` 37/37. **Prod verification pending
-the push.**
+Workbench · Re-Rate + Residence · Valuation Screener. Regression: `verify-x3.mjs` 37/37.
+
+**Prod (d14baae):** `verify-x4.mjs` read-only against `https://45.63.20.126` (`PROD=1`, stores blocked, `?kiosk=1`; nav on
+a non-kiosk tab; Alert-me never clicked) — **25/25**, same flow as local (72 in scope → PLD narrows both tabs to 1; both
+screens run; results survive tab switches and the Workbench round trip; both hand-offs land on the right lens; aliases;
+hub entry `valscreen`; nav). Regressions on prod: `verify-x3.mjs` **37/37**, `verify-x2.mjs` **26/26**, `verify-x5.mjs`
+**13/13**. Zero page / console errors.
+
+**Nav end state reached (§3):** Valuation › Valuation Workbench · Re-Rate + Residence · Valuation Screener; Pairs ›
+Compare · Ratios. Eight Valuation entries became three; `/valuation`, `/distributions`, `/premium-discount`,
+`/attribution`, `/attribution-screener`, `/pd-screener` all stay routable as aliases.
