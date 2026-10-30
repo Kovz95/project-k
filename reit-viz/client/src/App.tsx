@@ -60,9 +60,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 // ─── Lazy page imports ───────────────────────────────────────────────────────
 
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
-const Universe = lazy(() => import("@/pages/Universe"));
-const GlobalUniverseExplorer = lazy(() => import("@/pages/GlobalUniverseExplorer"));
-const Baskets = lazy(() => import("@/pages/Baskets"));
+// Universe / Global Universe / Baskets are families of one Universe tab (docs/valuation-pairs-consolidation-plan.md X7)
+const UniverseHub = lazy(() => import("@/pages/UniverseHub"));
 const Ranking = lazy(() => import("@/pages/Ranking"));
 const WeeklyRanks = lazy(() => import("@/pages/WeeklyRanks"));
 const PairRank = lazy(() => import("@/pages/PairRank"));
@@ -331,10 +330,9 @@ function NavBar() {
   const links: NavLink[] = [
     { path: "/", label: "Charts", icon: BarChart3 },
     { path: "/walls", label: "Walls", icon: Grid3X3 },
+    // Universe hosts Workbook · Global · Baskets (/global-universe and /baskets alias to its tabs)
     { path: "/universe", label: "Universe", icon: Globe },
-    { path: "/global-universe", label: "Global Universe", icon: Globe },
     { path: "/earnings-calendar", label: "Earnings Cal", icon: Globe },
-    { path: "/baskets", label: "Baskets", icon: Grid3X3 },
     {
       path: "__cross_section_group",
       label: "Cross-Section",
@@ -403,9 +401,7 @@ function NavBar() {
           {links.map(({ path, label, icon: Icon, universeControlled, group }) => {
             const isUniverse = path === "/universe";
             if (group) {
-              const groupActive = group.some(
-                (g) => location === g.path || location.startsWith(g.path)
-              );
+              const groupActive = group.some((g) => navActive(location, g.path));
               const isOpen = openGroup === path;
               return (
                 <div key={path} className="relative" data-nav-dropdown>
@@ -442,8 +438,7 @@ function NavBar() {
                         className="z-[1000] bg-card border border-border rounded shadow-lg min-w-[160px] py-1"
                       >
                         {group.map((g) => {
-                          const itemActive =
-                            location === g.path || location.startsWith(g.path);
+                          const itemActive = navActive(location, g.path);
                           const GIcon = g.icon;
                           return (
                             <Link key={g.path} href={g.path}>
@@ -468,7 +463,7 @@ function NavBar() {
                 </div>
               );
             }
-            const isActive = location === path || (path !== "/" && location.startsWith(path));
+            const isActive = navActive(location, path);
             const active = path === "/" ? location === "/" : isActive;
             return (
               <Link key={path} href={path}>
@@ -649,6 +644,18 @@ function StatusBar({ onOpenPalette }: { onOpenPalette?: () => void }) {
   );
 }
 
+// Alias routes that should light up a nav entry (the consolidated tabs keep
+// their old routes as entrances): entry path → the routes that land on it.
+const NAV_ALIASES: Record<string, string[]> = {
+  "/universe": ["/global-universe", "/baskets"],
+  "/pair-rank": ["/pair-ratios"],
+  "/valuation-workbench": ["/attribution", "/premium-discount"],
+  "/val-rerate": ["/valuation", "/distributions", "/val-residence"],
+  "/valuation-screener": ["/attribution-screener", "/pd-screener"],
+};
+const navActive = (loc: string, path: string): boolean =>
+  loc === path || (path !== "/" && loc.startsWith(path)) || (NAV_ALIASES[path] ?? []).some((a) => loc === a || loc.startsWith(a));
+
 // ─── Command-palette / shortcuts orchestration ─────────────────────────────────
 // Digit (1-9) navigation targets (bundle JYe).
 const NUM_NAV = [
@@ -728,7 +735,8 @@ const PAGES = [
   { path: "/rates-forward", label: "Rates Forward" },
   { path: "/yield-correlation", label: "Yield Corr" },
   { path: "/macro-sensitivity", label: "Macro Sensitivity" },
-  { path: "/baskets", label: "Baskets" },
+  { path: "/baskets", label: "Baskets (Universe tab)" },
+  { path: "/global-universe", label: "Global Universe (Universe tab)" },
   { path: "/data", label: "Data" },
 ];
 
@@ -795,9 +803,9 @@ function AppShell() {
           <Suspense fallback={<div className="flex items-center justify-center h-full gap-2 text-xs text-muted-foreground"><Loader2 className="w-3.5 h-3.5 animate-spin" />Loading page…</div>}>
           <Switch>
               <Route path="/" component={Dashboard} />
-              <Route path="/universe" component={Universe} />
-              <Route path="/global-universe" component={GlobalUniverseExplorer} />
-              <Route path="/baskets" component={Baskets} />
+              <Route path="/universe">{() => <UniverseHub />}</Route>
+              <Route path="/global-universe">{() => <UniverseHub initialFamily="global" />}</Route>
+              <Route path="/baskets">{() => <UniverseHub initialFamily="baskets" />}</Route>
               <Route path="/ranking">{() => <Ranking />}</Route>
               {/* Factor Backtest, Relative Strength Engine and Ridge Ranker were folded
                   into Ranking › Validate (docs/ranking-validate-consolidation-plan.md);

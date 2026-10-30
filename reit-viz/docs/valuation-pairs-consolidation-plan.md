@@ -171,6 +171,7 @@ answers it (named).
 | **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles — **SHIPPED d14baae, prod-verified 2026-10-30 (§15)** |
 | **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code || 1 cycle — **SHIPPED 4b69e28, prod-verified 2026-10-30 (§13)** |
 | **X6** Pair Ratios → Pair Rank (added 2026-10-30 by user decision; supersedes §3 "leave alone") | Pair Rank gains a **Ratios** tab = the Pair Ratios page body on Pair Rank's scope; `/pair-ratios` alias; nav Pairs › Compare · Pair Rank | `pages/PairRatios.tsx` (body becomes `components/pairRank/PairRatiosTab.tsx`) | 1 cycle — **SHIPPED eb89f0a, prod-verified 2026-10-30 (§16)** |
+| **X7** Universe hub (added 2026-10-30 by user decision, nav follow-up) | one **Universe** tab hosting Workbook (Universe) · Global (Global Universe Explorer) · Baskets as families, pages mounted unchanged; `/global-universe`, `/baskets` aliases; nav alias highlighting for every consolidated route | nothing (shell only) | 1 cycle — **BUILT 2026-10-30, locally verified (§17); not yet committed** |
 
 X1, X2 and X5 are independent of X3/X4 and deliver most of the simplification on their own. X3 is the
 big refactor the ask names; it can be stopped after X0–X2 + X5 with no loss.
@@ -545,3 +546,30 @@ console errors.
 
 **Final nav end state:** Valuation › Valuation Workbench · Re-Rate + Residence · Valuation Screener; Pairs › Compare ·
 Pair Rank (Ratios inside). Ten entries became five; every old route stays routable as an alias.
+
+## 17. X7 — Universe hub (build + verification record)
+
+**Why (user decision 2026-10-30, nav follow-up after X6):** Universe, Global Universe and Baskets were three top-level
+entries answering one question — what is in scope. Global is the Bloomberg-wide list the workbook universe is cut from;
+baskets are named subsets of either.
+
+**Built 2026-10-30 (uncommitted).** `pages/UniverseHub.tsx` (new, ~80 lines) is the Sentiment / Setups family shell:
+tabs **Workbook · Global · Baskets** (`universe-family-*`) mounting `pages/Universe.tsx`, `pages/GlobalUniverseExplorer.tsx`
+and `pages/Baskets.tsx` **unchanged** (no ports, no parity risk — every control, filter, exclusion, export, basket editor
+and manager, workspace key and testid is as before). Workspace key `universe-hub` = `{family}`; alias visits are pinned
+(the render-time prop sync + `getCachedState` re-push, copied from Setups). Routes: `/universe` → hub (restored family),
+`/global-universe` → Global, `/baskets` → Baskets; nav: one **Universe** entry (its special universe-controlled styling
+kept — the path is unchanged); palette keeps both aliases labelled "(Universe tab)". The hub's family switch happens
+in-page, so the three pages' data (global list ~9,400 rows, basket library) is fetched only when its family is shown.
+
+**Also in this cycle — nav alias highlighting:** `NAV_ALIASES` + `navActive()` in `App.tsx` light up the right entry for
+every consolidated route (`/global-universe`, `/baskets` → Universe; `/pair-ratios` → Pair Rank; `/attribution`,
+`/premium-discount` → Valuation Workbench; `/valuation`, `/distributions`, `/val-residence` → Re-Rate + Residence;
+`/attribution-screener`, `/pd-screener` → Valuation Screener). Before this, an alias entrance left the nav unlit.
+
+`tsc` + `vite build` clean. **Verified locally** (`verify-x7.mjs`, **13/13**, zero page / console errors): tabs Workbook ·
+Global · Baskets; Workbook default = the Universe page (basket select, ADV filter); Global = the explorer (export, reset,
+200 rows); Baskets = the Baskets page (manager, workbook / global search source, one "Saved baskets (N)" header);
+`/global-universe` → Global; hash navigation `/global-universe` → `/baskets` switches family on the same instance;
+`/universe` afterwards keeps the current family; top nav shows Universe only and it lights up on `/baskets`; the Pairs group
+lights up on `/pair-ratios`. Regression: `verify-x4.mjs` 25/25 (basket scope + nav). **Prod verification pending the push.**
