@@ -5,7 +5,8 @@
  * sides resolve the same names to the same numbers.
  */
 
-import { parseTransformName, isTransformName, companionSeriesName, computeTransform } from "./fundamentalTransforms";
+import { parseTransformName, isTransformName, companionSeriesName, computeTransform, computeTTM, ttmName, type Cadence } from "./fundamentalTransforms";
+import { conceptMetricName, CONCEPT_BY_ID } from "./fundamentalConcepts";
 
 /** Realized (historical) volatility: annualized stdev of daily log returns of
  *  `close` over a trailing window of N trading days, in PERCENT (25 = 25%). */
@@ -53,7 +54,7 @@ export function isHVMetric(metric: string): boolean {
 /** True when `metric` is resolved by derivedPairs() rather than stored. */
 export function isDerivedSeriesMetric(metric: string): boolean {
   return metric in HV_WINDOWS || metric in METRIC_ALIASES || metric in RATIO_METRICS || metric in YOY_METRICS
-    || isTransformName(metric);
+    || isTransformName(metric) || parseScopedReportedName(metric) !== null;
 }
 
 // ── Freshness (docs/series-availability-plan.md) ──
@@ -65,8 +66,12 @@ export function isDerivedSeriesMetric(metric: string): boolean {
 export function maxStaleLag(metric: string): number {
   // Parsed fundamentals ("<row> (Q)" / "(FY)") and their transforms print
   // once a quarter or once a year: an 18-month window keeps an annual series
-  // current between prints.
-  return /guidance|@Issue/i.test(metric) || /\((Q|FY)\)( |$)/.test(metric) ? 378 : 63;
+  // current between prints. The reported × market ratios inherit it (their
+  // sparse legs print quarterly; the daily ones are never stale anyway).
+  if (/guidance|@Issue/i.test(metric) || /\((Q|FY)\)( |$)/.test(metric)) return 378;
+  const scoped = parseScopedReportedName(metric);
+  if (scoped || metric in REPORTED_RATIOS) return 378;
+  return 63;
 }
 
 /** True when a value stamped at `valueIdx` is still current at `targetIdx`. */
@@ -87,8 +92,17 @@ export const RENAMED_METRICS: Record<string, string> = {
   "SI Δ 1W": "SI Δ Last Report", // now counted in exchange reports (shared/siDelta.ts)
 };
 
-/** Stored series `metric` is computed from, or null when it isn't derived here. */
-export function derivedSeriesSources(metric: string): string[] | null {
+/** Stored series `metric` is computed from, or null when it isn't derived here.
+ *  A scoped reported ratio ("P / Reported FFO (TTM) @ DLR") needs the concept
+ *  map to name its legs: pass `conceptRow`; without it the legs are unknown
+ *  (null → treated as not derived). */
+export function derivedSeriesSources(metric: string, conceptRow?: (ticker: string, id: string) => string | null | undefined): string[] | null {
+  const scoped = parseScopedReportedName(metric);
+  if (scoped) {
+    if (!conceptRow) return null;
+    const legs = [reportedLegName(scoped.def.num, scoped.ticker, conceptRow), reportedLegName(scoped.def.den, scoped.ticker, conceptRow)];
+    return legs.every((l): l is string => !!l) ? legs : null;
+  }
   if (metric in HV_WINDOWS) return ["close"];
   // Client-built event series (reit-viz/client/src/lib/eventSeries.ts): the name's prints on its closes.
   if (metric === "Earnings drift (decayed)") return ["close"];
@@ -103,12 +117,92 @@ export function derivedSeriesSources(metric: string): string[] | null {
   return null;
 }
 
+/** ratioPairs with the denominator optionally scaled (annualising a quarterly flow). */
+function ratioPairsScaled(num: [number, number][], den: [number, number][], def: ReportedRatioDef): [number, number][] {
+  const d = def.scaleDen && def.scaleDen !== 1 ? den.map(([i, v]) => [i, v * def.scaleDen!] as [number, number]) : den;
+  return ratioPairs(num, d, !!def.minus1, !!def.invert);
+}
+
 /** True when `metric` is backed: stored (per `has`) or derived from series that
  *  are all stored. For availability checks over a set of stored metric names. */
 export function isMetricBacked(metric: string, has: (stored: string) => boolean): boolean {
   if (has(metric)) return true;
   const src = derivedSeriesSources(metric);
   return !!src && src.every(has);
+}
+
+// ── Reported × market (docs/fundamentals-integration-plan.md, Phase B / P2) ──
+// Cross-company metrics that join a company's REPORTED fundamentals (through
+// the concept map, shared/fundamentalConcepts) with its market series. The
+// picker name is the virtual, company-free form ("P / Reported FFO (TTM)");
+// it resolves per ticker to the SCOPED form "<name> @ <TICKER>", which
+// derivedPairs computes from the ticker's own rows (legs resolved through
+// opts.conceptRow). Decimal outputs (yield, payout, growth) follow the stored
+// growth/payout convention; the name rules scale them ×100 for display.
+export interface ReportedLeg {
+  /** a stored market series ("close", "Enterprise Value", "FFO FY1") */
+  stored?: string;
+  /** a concept row of the company, optionally its TTM sum */
+  concept?: string;
+  cadence?: Cadence;
+  ttm?: boolean;
+}
+export interface ReportedRatioDef {
+  num: ReportedLeg;
+  den: ReportedLeg;
+  /** num ÷ den − 1 */
+  minus1?: boolean;
+  /** den ÷ num (yields: per-share flow ÷ price, iterated on price dates) */
+  invert?: boolean;
+  /** multiply den by this before dividing (annualise a quarterly flow: ×4) */
+  scaleDen?: number;
+  label: string;
+}
+export const REPORTED_RATIOS: Record<string, ReportedRatioDef> = {
+  "P / Reported FFO (TTM)":   { num: { stored: "close" }, den: { concept: "ffo_ps", cadence: "Q", ttm: true }, label: "Price ÷ trailing-twelve-month reported FFO per share" },
+  "P / Reported AFFO (TTM)":  { num: { stored: "close" }, den: { concept: "affo_ps", cadence: "Q", ttm: true }, label: "Price ÷ trailing-twelve-month reported AFFO per share" },
+  "P / Reported EPS (TTM)":   { num: { stored: "close" }, den: { concept: "eps", cadence: "Q", ttm: true }, label: "Price ÷ trailing-twelve-month reported EPS" },
+  "EV / Reported EBITDA (TTM)": { num: { stored: "Enterprise Value" }, den: { concept: "ebitda", cadence: "Q", ttm: true }, label: "Enterprise value ÷ trailing-twelve-month reported EBITDA" },
+  "Reported Dividend Yield":  { num: { stored: "close" }, den: { concept: "dps", cadence: "Q", ttm: true }, invert: true, label: "Trailing-twelve-month dividends per share ÷ price" },
+  "Reported Payout (AFFO)":   { num: { concept: "dps", cadence: "Q", ttm: true }, den: { concept: "affo_ps", cadence: "Q", ttm: true }, label: "TTM dividends per share ÷ TTM reported AFFO per share" },
+  "Reported Payout (FFO)":    { num: { concept: "dps", cadence: "Q", ttm: true }, den: { concept: "ffo_ps", cadence: "Q", ttm: true }, label: "TTM dividends per share ÷ TTM reported FFO per share" },
+  "Net debt / Reported EBITDA (annualised)": { num: { concept: "net_debt", cadence: "Q" }, den: { concept: "ebitda", cadence: "Q" }, scaleDen: 4, label: "Reported net debt ÷ (latest quarter's reported EBITDA × 4)" },
+  "Implied FY1 growth vs reported FFO":  { num: { stored: "FFO FY1" }, den: { concept: "ffo_ps", cadence: "FY" }, minus1: true, label: "FY1 consensus FFO/share ÷ latest reported fiscal-year FFO/share − 1" },
+  "Implied FY1 growth vs reported AFFO": { num: { stored: "AFFO FY1" }, den: { concept: "affo_ps", cadence: "FY" }, minus1: true, label: "FY1 consensus AFFO/share ÷ latest reported fiscal-year AFFO/share − 1" },
+  "Implied FY1 growth vs reported EPS":  { num: { stored: "EPS FY1" }, den: { concept: "eps", cadence: "FY" }, minus1: true, label: "FY1 consensus EPS ÷ latest reported fiscal-year EPS − 1" },
+};
+export const REPORTED_RATIO_NAMES = Object.keys(REPORTED_RATIOS);
+export const isReportedRatioName = (name: string): boolean => name in REPORTED_RATIOS;
+
+const SCOPED_RE = /^(.*) @ ([A-Z0-9.\-]+)$/;
+/** "<virtual ratio> @ <TICKER>" → its parts, else null. */
+export function parseScopedReportedName(name: string): { ratio: string; def: ReportedRatioDef; ticker: string } | null {
+  const m = SCOPED_RE.exec(name);
+  if (!m || !(m[1] in REPORTED_RATIOS)) return null;
+  return { ratio: m[1], def: REPORTED_RATIOS[m[1]], ticker: m[2] };
+}
+export const scopedReportedName = (ratio: string, ticker: string): string => `${ratio} @ ${ticker}`;
+
+/** The concept ids a ratio needs mapped for a company. */
+export function reportedRatioConcepts(def: ReportedRatioDef): string[] {
+  return [def.num, def.den].map((l) => l.concept).filter((c): c is string => !!c);
+}
+
+/** A leg's series name for one company (null when the concept isn't mapped). */
+export function reportedLegName(leg: ReportedLeg, ticker: string, conceptRow: (ticker: string, id: string) => string | null | undefined): string | null {
+  if (leg.stored) return leg.stored;
+  const row = leg.concept ? conceptRow(ticker, leg.concept) : null;
+  if (!row) return null;
+  const base = `${ticker} · ${row} (${leg.cadence ?? "Q"})`;
+  return leg.ttm ? ttmName(base) : base;
+}
+
+/** The virtual concept metric a leg reads ("Reported · FFO per share (Q) TTM") — for labels / Charts hand-offs. */
+export function reportedLegVirtualName(leg: ReportedLeg): string | null {
+  if (leg.stored) return leg.stored;
+  if (!leg.concept || !CONCEPT_BY_ID[leg.concept]) return null;
+  const base = conceptMetricName(leg.concept, leg.cadence ?? "Q");
+  return leg.ttm ? ttmName(base) : base;
 }
 
 export const DERIVED_SERIES_NAMES = [
@@ -181,15 +275,30 @@ export function derivedPairs(
   // Fundamental transforms need to know whether the base row is a percent
   // (fraction-stored) so Δpts comes out in percentage points. Callers with a
   // metric catalog pass the lookup; without it Δpts is in raw stored units.
-  opts?: { isPercentUnit?: (base: string) => boolean },
+  // Scoped reported ratios need the concept map (conceptRow) to name their
+  // legs, and `get` must resolve derived names too (a TTM leg).
+  opts?: { isPercentUnit?: (base: string) => boolean; conceptRow?: (ticker: string, id: string) => string | null | undefined },
 ): [number, number][] | undefined {
   const alias = METRIC_ALIASES[metric];
   if (alias) return get(alias);
+  const scoped = parseScopedReportedName(metric);
+  if (scoped) {
+    if (!opts?.conceptRow) return undefined;
+    const n = reportedLegName(scoped.def.num, scoped.ticker, opts.conceptRow), d = reportedLegName(scoped.def.den, scoped.ticker, opts.conceptRow);
+    if (!n || !d) return undefined;
+    const num = get(n), den = get(d);
+    if (!num?.length || !den?.length) return undefined;
+    const r = ratioPairsScaled(num, den, scoped.def);
+    return r.length ? r : undefined;
+  }
   const t = parseTransformName(metric);
   if (t) {
     const base = get(t.base), period = get(companionSeriesName(t.cadence));
     if (!base?.length || !period?.length) return undefined;
-    const r = computeTransform(base, period, t.comparator, t.output, !!opts?.isPercentUnit?.(t.base));
+    const series = t.ttm ? computeTTM(base, period) : base;
+    if (!series.length) return undefined;
+    if (!t.comparator || !t.output) return series; // the plain TTM sum
+    const r = computeTransform(series, period, t.comparator, t.output, !!opts?.isPercentUnit?.(t.base));
     return r.length ? r : undefined;
   }
   const window = HV_WINDOWS[metric];

@@ -29,6 +29,7 @@ import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { parseTransformName } from "@shared/fundamentalTransforms";
 import { parseConceptMetric, resolveConceptMetricName } from "@shared/fundamentalConcepts";
+import { isReportedRatioName, scopedReportedName, reportedRatioConcepts, REPORTED_RATIOS } from "@shared/derivedMetrics";
 import { registerFundamentalsRoutes, ingestFundamentalsFromWorkbook, parseFundamentalsSheets, applyFundamentalsDirIfAny } from "./fundamentals/routes";
 import { projectFundamentals } from "./fundamentals/project";
 import { readCatalog, catalogFile as fundamentalsCatalogFile, type Catalog as FundamentalsCatalog } from "./fundamentals/store";
@@ -302,20 +303,32 @@ function activeCatalog(): FundamentalsCatalog {
 const isPercentFundamental = (base: string): boolean => activeCatalog().metrics[base]?.unit === "pct";
 /** Display multiplier for a catalog metric or transform, or null when `metric` is neither. */
 function fundamentalDisplayMult(metric: string): number | null {
-  if (parseTransformName(metric)) return 1; // "%" in percent, Δpts / Δbps in display units
+  const t = parseTransformName(metric);
+  if (t) {
+    // "%" in percent, Δpts / Δbps in display units; the plain TTM sum keeps the base's unit
+    if (t.comparator) return 1;
+    return fundamentalDisplayMult(t.base) ?? 1;
+  }
   const c = parseConceptMetric(metric); // "Reported · Occupancy (Q)": the concept's unit decides
   if (c) return c.concept.units[0] === "pct" ? 100 : 1;
   const e = activeCatalog().metrics[metric];
   if (!e) return null;
   return e.unit === "pct" ? 100 : 1;
 }
-/** "Reported · FFO per share (Q) YoY %" → this ticker's own row ("DLR · Core FFO per share ex promote (Q) YoY %"),
- *  through the catalog's concept map; null when the company has no row for that concept. */
+const conceptRowOf = (ticker: string, id: string): string | undefined => activeCatalog().concepts?.[ticker.toUpperCase()]?.[id]?.row;
+/** Per-company resolution of the cross-company virtual names:
+ *   "Reported · FFO per share (Q) YoY %" → "DLR · Core FFO per share ex promote (Q) YoY %"
+ *   "P / Reported FFO (TTM)"             → "P / Reported FFO (TTM) @ DLR" (when every concept leg is mapped)
+ *  through the catalog's concept map; null when the company lacks a row. */
 function resolveReportedMetric(ticker: string | undefined, metric: string): string | null {
+  if (isReportedRatioName(metric)) {
+    if (!ticker) return null;
+    const T = ticker.toUpperCase();
+    return reportedRatioConcepts(REPORTED_RATIOS[metric]).every((id) => !!conceptRowOf(T, id)) ? scopedReportedName(metric, T) : null;
+  }
   if (!metric.startsWith("Reported · ")) return metric;
   if (!ticker) return null;
-  const m = activeCatalog().concepts?.[ticker.toUpperCase()];
-  return resolveConceptMetricName(metric, ticker.toUpperCase(), (id) => m?.[id]?.row);
+  return resolveConceptMetricName(metric, ticker.toUpperCase(), (id) => conceptRowOf(ticker, id));
 }
 
 export async function registerRoutes(server: Server, app: Express) {
@@ -1192,19 +1205,23 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // Stored series, or a derived picker metric (HV nD, Volume alias —
   // shared/derivedMetrics.ts) re-encoded in the same RLE shape.
-  function encodedMetric(rawData: Record<string, any>, metric: string, ticker?: string): (number | string)[] | undefined {
+  function encodedMetric(rawData: Record<string, any>, metric: string, ticker?: string, depth = 0): (number | string)[] | undefined {
     metric = RENAMED_METRICS[metric] ?? metric; // saved layouts using a retired name
-    // Cross-company concept metrics resolve to the company's own row first.
-    if (metric.startsWith("Reported · ")) {
-      const r = resolveReportedMetric(ticker ?? (typeof rawData.ticker === "string" ? rawData.ticker : undefined), metric);
+    const t = ticker ?? (typeof rawData.ticker === "string" ? rawData.ticker : undefined);
+    // Cross-company virtual names (concept metrics, reported × market ratios) resolve to the company's own first.
+    if (metric.startsWith("Reported · ") || isReportedRatioName(metric)) {
+      const r = resolveReportedMetric(t, metric);
       if (!r) return undefined;
       metric = r;
     }
     if (rawData[metric] || !isDerivedSeriesMetric(metric)) return rawData[metric];
+    if (depth > 4) return undefined;
+    // Legs may themselves be derived (a TTM sum, a concept row): resolve recursively.
     const pairs = derivedPairs(metric, (s) => {
-      if (!rawData[s]) return undefined;
-      return [...decodeMetricToMap(rawData[s]).entries()].sort((a, b) => a[0] - b[0]);
-    }, { isPercentUnit: isPercentFundamental });
+      const enc = encodedMetric(rawData, s, t, depth + 1);
+      if (!enc) return undefined;
+      return [...decodeMetricToMap(enc).entries()].sort((a, b) => a[0] - b[0]);
+    }, { isPercentUnit: isPercentFundamental, conceptRow: conceptRowOf });
     if (!pairs) return undefined;
     const enc: (number | string)[] = [];
     let next = 0;

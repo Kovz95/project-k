@@ -9,14 +9,17 @@
 import { fetchMetricSeries, prefetchDenseSeries, type MetricSeriesPoint } from "./fetchMetricSeries";
 import { computeBasketWeights } from "./basketWeights";
 import { weightedMemberAverage } from "./basketMetricSeries";
-import { getTickerEvents } from "./dataService";
+import { getTickerEvents, getMetricSeries } from "./dataService";
 
 export type BasisFamily = "FFO" | "AFFO" | "EPS" | "EPRA" | "Default";
-export type BasisPeriod = "FY0" | "FY1" | "FY2" | "LTM";
+/** FY0 / FY1 / FY2 / LTM = consensus vintages from the market workbook; ACT = the company's REPORTED trailing-twelve-month
+ *  per-share figure from the parsed fundamentals (docs/fundamentals-integration-plan.md, Phase B / P8), a step series that
+ *  moves only at prints — so Δln(E) is the print and Δln(M) everything between prints. */
+export type BasisPeriod = "FY0" | "FY1" | "FY2" | "LTM" | "ACT";
 export type BasisMode = "auto" | BasisFamily;
 
 export const BASIS_FAMILIES: BasisFamily[] = ["FFO", "AFFO", "EPS", "EPRA", "Default"];
-export const BASIS_PERIODS: BasisPeriod[] = ["FY0", "FY1", "FY2", "LTM"];
+export const BASIS_PERIODS: BasisPeriod[] = ["FY0", "FY1", "FY2", "LTM", "ACT"];
 
 export interface BasisDef {
   // Stored multiple series to try, in order. FY1 multiples are stored under
@@ -55,16 +58,17 @@ export interface AttributionRow {
 // loadBasisAligned skips it. Missing stored multiples are derived close ÷
 // estimate, which keeps the identity exact.
 const MULTIPLE_NAMES: Record<BasisFamily, Record<BasisPeriod, string[]>> = {
-  FFO:  { FY0: ["P/FFO (FY0)"],  FY1: ["P/FFO (FY1)"], FY2: ["P/FFO FY2"],  LTM: ["P/FFO LTM"] },
-  AFFO: { FY0: ["P/AFFO (FY0)"], FY1: ["P/AFFO (FY1)"], FY2: ["P/AFFO FY2"], LTM: ["P/AFFO LTM"] },
+  // ACT: no stored multiple — derived close ÷ reported TTM, which keeps the identity exact.
+  FFO:  { FY0: ["P/FFO (FY0)"],  FY1: ["P/FFO (FY1)"], FY2: ["P/FFO FY2"],  LTM: ["P/FFO LTM"], ACT: [] },
+  AFFO: { FY0: ["P/AFFO (FY0)"], FY1: ["P/AFFO (FY1)"], FY2: ["P/AFFO FY2"], LTM: ["P/AFFO LTM"], ACT: [] },
   // EPS: deliberately NO stored multiple. The stored P/E series are Bloomberg's
   // pe_ratio() (Bloomberg-ADJUSTED EPS), which is not price ÷ the "EPS …"
   // (is_eps) series used as the estimate leg — the split left an unexplained
   // residual (O 1Y: −16% on LTM). Deriving close ÷ EPS keeps it exact; the P/E
   // series stay Bloomberg's everywhere else (user decision, 2026-10-07).
-  EPS:  { FY0: [], FY1: [], FY2: [], LTM: [] },
-  EPRA: { FY0: [], FY1: [], FY2: [], LTM: [] },
-  Default: { FY0: [], FY1: [], FY2: [], LTM: [] },
+  EPS:  { FY0: [], FY1: [], FY2: [], LTM: [], ACT: [] },
+  EPRA: { FY0: [], FY1: [], FY2: [], LTM: [], ACT: [] },
+  Default: { FY0: [], FY1: [], FY2: [], LTM: [], ACT: [] },
 };
 
 /** Stored workbook series behind a basis (for the Charts research view):
@@ -76,22 +80,40 @@ export function attributionChartMetrics(family: BasisFamily, period: BasisPeriod
 }
 
 const ESTIMATE_NAMES: Record<BasisFamily, Record<BasisPeriod, string>> = {
-  FFO:  { FY0: "FFO FY0",  FY1: "FFO FY1",  FY2: "FFO FY2",  LTM: "FFO LTM" },
-  AFFO: { FY0: "AFFO FY0", FY1: "AFFO FY1", FY2: "AFFO FY2", LTM: "AFFO LTM" },
-  EPS:  { FY0: "EPS FY0",  FY1: "EPS FY1",  FY2: "EPS FY2",  LTM: "EPS LTM" },
+  // ACT = the reported trailing-twelve-month per-share figure, resolved per company through the concept map
+  // (lib/metricCatalog): "Reported · FFO per share (Q) TTM" → "DLR · Core FFO per share ex promote (Q) TTM".
+  FFO:  { FY0: "FFO FY0",  FY1: "FFO FY1",  FY2: "FFO FY2",  LTM: "FFO LTM",  ACT: "Reported · FFO per share (Q) TTM" },
+  AFFO: { FY0: "AFFO FY0", FY1: "AFFO FY1", FY2: "AFFO FY2", LTM: "AFFO LTM", ACT: "Reported · AFFO per share (Q) TTM" },
+  EPS:  { FY0: "EPS FY0",  FY1: "EPS FY1",  FY2: "EPS FY2",  LTM: "EPS LTM",  ACT: "Reported · EPS (Q) TTM" },
   EPRA: {
     FY0: "EPRA Earnings per share (FY0)",
     FY1: "EPRA Earnings per share (consensus FY1)",
     FY2: "EPRA Earnings per share (consensus FY2)",
     LTM: "", // no LTM EPRA series in the workbook
+    ACT: "",
   },
   Default: {
     FY0: "", // no FY0/LTM slots in the default-metric config
     FY1: "EPS FY1 (Default)",
     FY2: "EPS (Default)",
     LTM: "",
+    ACT: "",
   },
 };
+
+/** Carry a sparse (print) series forward onto the price dates, up to `maxGapBars` bars (≈ 18 months of
+ *  trading days — one missed annual print), so the ACT estimate is a step series aligned with close. */
+function forwardFillOnto(sparse: MetricSeriesPoint[], onto: MetricSeriesPoint[], maxGapBars = 378): MetricSeriesPoint[] {
+  if (!sparse.length) return [];
+  const out: MetricSeriesPoint[] = [];
+  let j = 0, last: number | null = null, lastAt = -1;
+  for (let i = 0; i < onto.length; i++) {
+    const t = onto[i].time;
+    while (j < sparse.length && sparse[j].time <= t) { last = sparse[j].value; lastAt = i; j++; }
+    if (last !== null && i - lastAt <= maxGapBars) out.push({ time: t, value: last });
+  }
+  return out;
+}
 
 const FAMILY_PREFIX: Record<BasisFamily, string> = {
   FFO: "P/FFO", AFFO: "P/AFFO", EPS: "P/E", EPRA: "P/EPRA", Default: "P/Default",
@@ -357,12 +379,13 @@ export async function loadBasisAligned(
   const families: BasisFamily[] = mode === "auto" ? ["FFO", "EPRA", "EPS"] : [mode];
   // One slim record for every series the loop below may read (close, each
   // family's estimate + multiples + FY1/FY2 roll legs), not one per call.
+  const isAct = period === "ACT";
   {
     const names = ["close"];
     for (const f of families) {
       const d = getBasisDef(f, period);
-      if (d.estimate) names.push(d.estimate, ...d.multiples);
-      if (rollAdjust && ESTIMATE_NAMES[f].FY1 && ESTIMATE_NAMES[f].FY2) names.push(ESTIMATE_NAMES[f].FY1!, ESTIMATE_NAMES[f].FY2!);
+      if (d.estimate && !isAct) names.push(d.estimate, ...d.multiples);
+      if (rollAdjust && !isAct && ESTIMATE_NAMES[f].FY1 && ESTIMATE_NAMES[f].FY2) names.push(ESTIMATE_NAMES[f].FY1!, ESTIMATE_NAMES[f].FY2!);
     }
     await prefetchDenseSeries(ticker, names);
   }
@@ -371,7 +394,17 @@ export async function loadBasisAligned(
   for (const family of families) {
     const def = getBasisDef(family, period);
     if (!def.estimate) continue; // combination has no source data
-    const estSeries = await fetchMetricSeries(ticker, def.estimate, opts);
+    let estSeries: MetricSeriesPoint[];
+    if (isAct) {
+      // Reported TTM: a sparse print series computed client-side from the parsed
+      // fundamentals (dataService resolves the concept + TTM), carried forward
+      // onto the price dates as a step.
+      const prints = await getMetricSeries(ticker, def.estimate).catch(() => [] as { time: string; value: number }[]);
+      const inRange = prints.filter((p) => (!opts?.end || p.time <= opts.end) && Number.isFinite(p.value));
+      estSeries = forwardFillOnto(inRange, closeSeries);
+    } else {
+      estSeries = await fetchMetricSeries(ticker, def.estimate, opts);
+    }
     if (!estSeries.length) continue;
     let multSeries: MetricSeriesPoint[] = [];
     for (const name of def.multiples) {
@@ -391,7 +424,7 @@ export async function loadBasisAligned(
     if (!multSeries.length) continue;
     let aligned = alignData(closeSeries, multSeries, estSeries);
     if (aligned.dates.length < 2) continue;
-    if (rollAdjust) {
+    if (rollAdjust && !isAct) { // a reported series has no fiscal-year roll
       const info = await fyRollInfo(ticker, family, period, opts).catch(() => null);
       if (info) aligned = applyRollAdjust(aligned, info);
     }

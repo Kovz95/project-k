@@ -100,8 +100,8 @@ def main():
         with open(os.path.join(out, "metric-catalog.json"), encoding="utf-8") as f:
             cat = json.load(f)
         mets = cat["metrics"]
-        check("catalog: per-company (Q)/(FY) entries, 2 companies × 14 rows × 2", "AAA · Total revenue (Q)" in mets and "AAA · Total revenue (FY)" in mets
-              and "BBB · Total revenue (Q)" in mets and "Total revenue (Q)" not in mets and len(mets) == 56, len(mets))
+        check("catalog: per-company (Q)/(FY) entries, 2 companies × 17 rows × 2", "AAA · Total revenue (Q)" in mets and "AAA · Total revenue (FY)" in mets
+              and "BBB · Total revenue (Q)" in mets and "Total revenue (Q)" not in mets and len(mets) == 68, len(mets))
         e = mets["AAA · NOI margin (Q)"]
         check("catalog entry fields", e["base"] == "AAA · NOI margin" and e["ticker"] == "AAA" and e["row"] == "NOI margin" and e["cadence"] == "Q"
               and e["kind"] == "fundamental" and e["unit"] == "pct" and e["category"] == "Income Statement" and e["subcategory"] == "Margins"

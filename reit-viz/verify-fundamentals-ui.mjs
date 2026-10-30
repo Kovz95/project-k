@@ -154,10 +154,10 @@ try {
   await waitFor('[data-testid="fund-result"]', 60000);
   await sleep(1500);
   const res = await text('[data-testid="fund-result"]');
-  check("apply result: 2 names, 28 series, projected into FactSet, Bloomberg waiting", /Applied 2 names/.test(res) && /56 series/.test(res) && /FactSet: \d+ series \/ \d+ points onto 2 names/.test(res) && /Bloomberg: .*2 waiting/.test(res), res);
-  check("status line updates", /2 names · 56 series/.test((await text('[data-testid="fund-status-line"]')) ?? ""), await text('[data-testid="fund-status-line"]'));
+  check("apply result: 2 names, 34 series, projected into FactSet, Bloomberg waiting", /Applied 2 names/.test(res) && /68 series/.test(res) && /FactSet: \d+ series \/ \d+ points onto 2 names/.test(res) && /Bloomberg: .*2 waiting/.test(res), res);
+  check("status line updates", /2 names · 68 series/.test((await text('[data-testid="fund-status-line"]')) ?? ""), await text('[data-testid="fund-status-line"]'));
   check("still in factset (no reload needed)", (await getJ("/api/data-mode")).active === "factset");
-  check("server catalog has 56 series", Object.keys((await getJ("/api/metric-catalog")).metrics).length === 56);
+  check("server catalog has 68 series", Object.keys((await getJ("/api/metric-catalog")).metrics).length === 68);
   check("show-transforms setting checkbox present and off", (await page.$eval('[data-testid="fund-show-transforms"]', (e) => e.checked)) === false);
   const wbText = await text('[data-testid="fund-workbooks"]');
   check("uploaded-workbooks box: both companies from fundamentals.xlsx with periods and FYE", /AAA/.test(wbText) && /BBB/.test(wbText) && (wbText.match(/fundamentals\.xlsx/g) || []).length >= 2 && /1Q23 → FY24/.test(wbText) && /Jun \(report dates\)/.test(wbText), wbText?.slice(0, 300));
@@ -224,7 +224,7 @@ try {
   await page.click('[data-testid="data-manager-btn"]');
   await waitFor('[data-testid="fundamentals-panel"]');
   await sleep(1000);
-  check("status line: 2 names · 56 series", /2 names · 56 series/.test((await text('[data-testid="fund-status-line"]')) ?? ""), await text('[data-testid="fund-status-line"]'));
+  check("status line: 2 names · 68 series", /2 names · 68 series/.test((await text('[data-testid="fund-status-line"]')) ?? ""), await text('[data-testid="fund-status-line"]'));
   check("job box lists each workbook's outcome, the market file as skipped", (await page.$$('[data-testid^="fund-job-file-"]')).length === 3 && (await page.$eval('[data-testid="fund-job-file-2"]', (e) => e.getAttribute("data-file-status"))) === "empty" && /FYE AAA Dec, BBB Jun/.test((await text('[data-testid="fund-job-file-0"]')) ?? ""), await text('[data-testid="fund-job-files"]'));
   const opts = await page.$$eval('[data-testid="fund-workbook-select"] option', (els) => els.map((e) => e.value));
   check("uploaded-workbooks dropdown lists both fundamentals workbooks, not the market one", opts.includes("fundamentals.xlsx") && opts.includes("fundamentals-v2.xlsx") && !opts.includes("factset.xlsx"), opts);
@@ -304,6 +304,15 @@ try {
   await page.click('[data-testid="metric-transform-AAA · Total revenue (Q)"]');
   await waitFor('[data-testid="transform-picker"]');
   check("ƒ popover defaults to YoY % for a $m base", (await text('[data-testid="transform-name"]')) === "AAA · Total revenue (Q) YoY %", await text('[data-testid="transform-name"]'));
+  // Phase B: the TTM basis (flow rows only) and its names
+  check("ƒ popover offers the TTM basis for a flow row", await page.$eval('[data-testid="transform-basis-ttm"]', (e) => !e.disabled));
+  await page.click('[data-testid="transform-basis-ttm"]');
+  await page.click('[data-testid="transform-comp-none"]');
+  check("TTM sum name", (await text('[data-testid="transform-name"]')) === "AAA · Total revenue (Q) TTM", await text('[data-testid="transform-name"]'));
+  await page.click('[data-testid="transform-comp-YoY"]');
+  check("TTM YoY % name", (await text('[data-testid="transform-name"]')) === "AAA · Total revenue (Q) TTM YoY %", await text('[data-testid="transform-name"]'));
+  await page.click('[data-testid="transform-basis-print"]');
+  check("back to the print basis", (await text('[data-testid="transform-name"]')) === "AAA · Total revenue (Q) YoY %", await text('[data-testid="transform-name"]'));
   await page.click('[data-testid="transform-comp-QoQ"]');
   check("picking QoQ renames the preview", (await text('[data-testid="transform-name"]')) === "AAA · Total revenue (Q) QoQ %");
   await page.click('[data-testid="transform-comp-YoY"]');
@@ -395,7 +404,7 @@ try {
     .filter((i) => !i.startsWith("metric-transform-") && !i.startsWith("metric-cat-") && !i.startsWith("metric-search") && !i.startsWith("metric-family-"));
   const at2 = (n) => ids.indexOf(`metric-AAA · ${n}`);
   check("variants listed right after their base, in variant order", at2("Total revenue (Q)") >= 0 && at2("Total revenue (Q) QoQ %") === at2("Total revenue (Q)") + 1
-    && at2("Total revenue (Q) 2Y Δbps") === at2("Total revenue (Q)") + 9 && at2("Total revenue (FY)") === at2("Total revenue (Q)") + 10
+    && at2("Total revenue (Q) 2Y Δbps") === at2("Total revenue (Q)") + 9 && at2("Total revenue (Q) TTM") === at2("Total revenue (Q)") + 10 && at2("Total revenue (Q) TTM YoY %") === at2("Total revenue (Q)") + 11 && at2("Total revenue (FY)") === at2("Total revenue (Q)") + 12
     && at2("Total revenue (FY) YoY %") === at2("Total revenue (FY)") + 1 && at2("Rental revenue (Q)") === at2("Total revenue (FY)") + 7, ids.filter((i) => i.includes("AAA · Total revenue")));
   check("no QoQ variant on an annual base", at2("Total revenue (FY) YoY %") >= 0 && at2("Total revenue (FY) QoQ %") < 0);
   check("variants carry no ƒ trailer of their own", !(await exists('[data-testid="metric-transform-AAA · Total revenue (Q) YoY %"]')));
@@ -473,7 +482,7 @@ try {
   await sleep(1000);
   await shot("c1-explorer");
   const head = await text('[data-testid="dx-fundamentals"]');
-  check("fundamentals section header: 14 metrics, 8 quarters + 2 years, FYE Dec (cell)", /14 metrics/.test(head) && /8 quarters \+ 2 years/.test(head) && /FYE Dec \(cell\)/.test(head), head?.slice(0, 160));
+  check("fundamentals section header: 17 metrics, 8 quarters + 2 years, FYE Dec (cell)", /17 metrics/.test(head) && /8 quarters \+ 2 years/.test(head) && /FYE Dec \(cell\)/.test(head), head?.slice(0, 160));
   const noiRow = await text('[data-testid="dx-fund-row-NOI margin"]');
   check("NOI margin row formats as percent from the catalog (68.20%)", /68\.20%/.test(noiRow ?? ""), noiRow);
   const revRow = await text('[data-testid="dx-fund-row-Total revenue"]');
@@ -486,7 +495,7 @@ try {
   // ── C1b. Tear sheet above the period table (Phase A / P6) ──
   await waitFor('[data-testid="fund-sheet"]');
   const sheetHead = await text('[data-testid="fund-sheet-head"]');
-  check("tear sheet header: latest 4Q24 reported 2025-02-07, FYE Dec, 14 rows", /AAA · latest 4Q24 \(reported 2025-02-07\)/.test(sheetHead ?? "") && /FY24/.test(sheetHead ?? "") && /FYE Dec/.test(sheetHead ?? "") && /14 rows/.test(sheetHead ?? ""), sheetHead);
+  check("tear sheet header: latest 4Q24 reported 2025-02-07, FYE Dec, 17 rows", /AAA · latest 4Q24 \(reported 2025-02-07\)/.test(sheetHead ?? "") && /FY24/.test(sheetHead ?? "") && /FYE Dec/.test(sheetHead ?? "") && /17 rows/.test(sheetHead ?? ""), sheetHead);
   check("tear sheet is above the period table", await page.evaluate(() => (document.querySelector('[data-testid="fund-sheet"]')?.getBoundingClientRect().top ?? 1) < (document.querySelector('[data-testid="dx-fundamentals"]')?.getBoundingClientRect().top ?? 0)));
   check("Total revenue: latest 484.0, QoQ +2.5%, YoY +11.0%", (await text('[data-testid="fund-sheet-latest-Total revenue"]')) === "484.0" && /\+2\.5%/.test((await text('[data-testid="fund-sheet-qoq-Total revenue"]')) ?? "")
     && /\+11\.0%/.test((await text('[data-testid="fund-sheet-yoy-Total revenue"]')) ?? ""), [await text('[data-testid="fund-sheet-latest-Total revenue"]'), await text('[data-testid="fund-sheet-qoq-Total revenue"]'), await text('[data-testid="fund-sheet-yoy-Total revenue"]')]);
@@ -513,6 +522,10 @@ try {
   await sleep(600);
   const pickerText = await page.evaluate(() => document.body.innerText);
   check("Data Explorer column picker lists the transform variants under the catalog group", /Total revenue \(Q\) YoY %/.test(pickerText) && /Income Statement › Revenue/i.test(pickerText));
+  await page.type('[data-testid="data-column-search"]', "(Q) TTM");
+  await sleep(500);
+  const ttmText = await page.evaluate(() => document.body.innerText);
+  check("…and the TTM variants only for flow rows (Total revenue yes, NOI margin no)", /Total revenue \(Q\) TTM\b/.test(ttmText) && /Adjusted EBITDA \(Q\) TTM\b/.test(ttmText) && !/NOI margin \(Q\) TTM/.test(ttmText) && !/Net debt \(Q\) TTM/.test(ttmText), ttmText.match(/[^\n]*\(Q\) TTM[^\n]*/g)?.slice(0, 6));
   await page.keyboard.press("Escape");
   await sleep(400);
   // the table is column-virtualised: narrow it to the new column first

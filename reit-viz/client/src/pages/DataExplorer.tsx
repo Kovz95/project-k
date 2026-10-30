@@ -16,8 +16,8 @@ import { isFreshAt } from "@shared/derivedMetrics";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import FundamentalsTable from "@/components/FundamentalsTable";
 import FundamentalsTearSheet from "@/components/FundamentalsTearSheet";
-import { fundamentalInfo, useShowTransforms } from "@/lib/metricCatalog";
-import { transformVariants } from "@shared/fundamentalTransforms";
+import { fundamentalInfo, useShowTransforms, ttmEligible } from "@/lib/metricCatalog";
+import { transformVariants, parseTransformName } from "@shared/fundamentalTransforms";
 import { useFundamentalPeriods, periodLabelFor, type PeriodLabel } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
@@ -585,7 +585,12 @@ export default function DataExplorer() {
   const allMetrics = useMemo(() => {
     const keys = Object.keys(rawData);
     if (showTransforms) {
-      for (const k of [...keys]) if (fundamentalInfo(k)?.kind === "fundamental") keys.push(...transformVariants(k));
+      // TTM variants only for flow rows (same rule as the shared pickers, lib/metricCatalog ttmEligible)
+      for (const k of [...keys]) {
+        if (fundamentalInfo(k)?.kind !== "fundamental") continue;
+        const ttmOk = ttmEligible(k);
+        keys.push(...transformVariants(k).filter((v) => ttmOk || !parseTransformName(v)?.ttm));
+      }
     }
     return keys.sort((a, b) => a.localeCompare(b));
   }, [rawData, showTransforms]);
@@ -1495,6 +1500,7 @@ export default function DataExplorer() {
                 placeholder={groupFilter ? `Search ${groupFilter}...` : "Search columns..."}
                 value={columnSearch}
                 onChange={(e) => setColumnSearch(e.target.value)}
+                data-testid="data-column-search"
                 className="h-7 text-xs flex-1"
               />
               <button

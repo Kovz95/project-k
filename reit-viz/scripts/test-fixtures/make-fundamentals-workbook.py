@@ -107,6 +107,14 @@ def write_sheet(wb, name, fye, fye_cell, base, concepts=None):
     # percent as FRACTIONS with Excel % format: stays 0.95
     metric("Occupancy", "%", "Company filings", [0.95 + 0.002 * i for i in q] + [0.953, 0.961], pct_format=True)
     metric("Other", "%", "Company filings", [1.0 + 0.1 * i for i in q] + [1.2, 1.6])  # duplicate name
+    # Flow rows for the TTM operator and the reported × market ratios (Phase B):
+    # per-share FFO / dividends ($) and an EBITDA total ($m); FY = sum of the quarters.
+    ffo_q = [round(1.50 + 0.02 * i, 2) for i in q]
+    metric("Core FFO per share", "$", "Company filings", ffo_q + [round(sum(ffo_q[0:4]), 2), round(sum(ffo_q[4:8]), 2)])
+    dps_q = [round(0.80 + 0.01 * i, 2) for i in q]
+    metric("Dividends declared per share", "$", "Company filings", dps_q + [round(sum(dps_q[0:4]), 2), round(sum(dps_q[4:8]), 2)])
+    ebitda_q = [round(base * 0.6 * (1 + 0.03 * i), 1) for i in q]
+    metric("Adjusted EBITDA", "$m", "Company filings", ebitda_q + [round(sum(ebitda_q[0:4]), 1), round(sum(ebitda_q[4:8]), 1)])
     header("BALANCE SHEET", 0)
     nd = [round(base * 4 + 10 * i, 1) for i in q] + [round(base * 4 + 30, 1), round(base * 4 + 70, 1)]
     nd[2] = None  # missing quarter 3Q23

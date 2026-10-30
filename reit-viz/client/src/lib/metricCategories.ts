@@ -10,8 +10,9 @@
  */
 
 import { isMetricBackedInUniverse } from "@/lib/dataService";
-import { fundamentalInfo, catalogCategoryLabel, catalogGroupOrder, getShowTransforms } from "@/lib/metricCatalog";
-import { transformVariants } from "@shared/fundamentalTransforms";
+import { fundamentalInfo, catalogCategoryLabel, catalogGroupOrder, getShowTransforms, ttmEligible } from "@/lib/metricCatalog";
+import { transformVariants, parseTransformName } from "@shared/fundamentalTransforms";
+import { REPORTED_RATIO_NAMES } from "@shared/derivedMetrics";
 
 // Display order of categories. Anything a rule emits that isn't here (shouldn't
 // happen) is appended after, before "Other".
@@ -59,6 +60,10 @@ export const DERIVED_METRICS = [
   "FFO Guidance @Issue vs Cons%", "AFFO Guidance @Issue vs Cons%",
   "EBITDA Guidance @Issue vs Cons%", "EPS Guidance @Issue vs Cons%",
   "Sales Guidance @Issue vs Cons%",
+  // Reported × market (shared/derivedMetrics REPORTED_RATIOS): P / reported FFO (TTM), reported yield / payout,
+  // EV / reported EBITDA, implied FY1 growth — resolved per company through the concept map; hidden until a
+  // company maps the legs (isMetricBackedInUniverse).
+  ...REPORTED_RATIO_NAMES,
 ];
 
 // A metric no loaded ticker backs (no stored rows, no derivable sources — e.g.
@@ -100,7 +105,7 @@ const RULES: Array<[string, (m: string) => boolean]> = [
   ["Valuation", (m) =>
     /^p\s*\/|^ev\s*\/|^fcf\s*\/|\/ev\b|^p\/(b|fcf|ffo|affo|e|s)\b|peg|implied cap|^enterprise value$/i.test(m)],
   ["Yields", (m) => /yield/i.test(m)],
-  ["Dividends", (m) => /dividend/i.test(m)],
+  ["Dividends", (m) => /dividend|payout/i.test(m)],
   ["Insurance", (m) => /combined ratio|loss ratio|expense ratio|premium|embedded value|solvency/i.test(m)],
   // Profitability and book value apply to every company, not just banks.
   ["Returns & Book Value", (m) => /tangible book|return on (equity|assets|tangible)|\brot(c)?e\b/i.test(m)],
@@ -155,7 +160,12 @@ function withTransformVariants(metrics: string[]): string[] {
   const seen = new Set(metrics);
   for (const m of metrics) {
     if (fundamentalInfo(m)?.kind !== "fundamental") continue;
-    for (const v of transformVariants(m)) if (!seen.has(v)) { seen.add(v); out.push(v); }
+    const ttmOk = ttmEligible(m);
+    for (const v of transformVariants(m)) {
+      if (seen.has(v)) continue;
+      if (!ttmOk && parseTransformName(v)?.ttm) continue; // TTM only for flow rows
+      seen.add(v); out.push(v);
+    }
   }
   return out;
 }

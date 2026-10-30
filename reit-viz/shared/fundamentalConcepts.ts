@@ -95,6 +95,14 @@ export const CONCEPTS: ConceptDef[] = [
 ];
 
 export const CONCEPT_BY_ID: Record<string, ConceptDef> = Object.fromEntries(CONCEPTS.map((c) => [c.id, c]));
+
+/** Concepts that are FLOWS over the period (summable into a trailing twelve months); levels, ratios and
+ *  percentages are not. Drives which rows get the TTM operator in pickers. */
+export const FLOW_CONCEPTS = new Set<string>([
+  "revenue", "rental_revenue", "noi", "cash_noi", "ebitda", "net_income", "ffo", "affo", "ffo_ps", "affo_ps", "eps", "dps",
+  "capex_recurring", "capex_development", "capex_total", "acquisitions", "dispositions",
+]);
+export const isFlowConcept = (id: string | null | undefined): boolean => !!id && FLOW_CONCEPTS.has(id);
 const CONCEPT_BY_LABEL: Record<string, ConceptDef> = Object.fromEntries(CONCEPTS.map((c) => [c.label, c]));
 export const CONCEPT_GROUPS: string[] = [...new Set(CONCEPTS.map((c) => c.group))];
 

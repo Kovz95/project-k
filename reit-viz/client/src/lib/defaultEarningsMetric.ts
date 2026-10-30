@@ -164,15 +164,21 @@ export function referencedMetricsFor(pseudoMetric: string): string[] {
   return [...new Set([...cfg.rules.map((r) => r.metric), cfg.fallback].filter(Boolean))];
 }
 
+/** Name a virtual metric resolves to when the company has no row for it: NOT a
+ *  pseudo-metric itself (so no loader recurses on it), not stored, not derived,
+ *  not a "__" companion (so it never counts as backed) — every lookup is empty. */
+export const UNMAPPED_PREFIX = "(unmapped) ";
+export const isUnmappedMetricName = (name: string): boolean => name.startsWith(UNMAPPED_PREFIX);
+
 /** Resolve the concrete metric for one ticker for a pseudo-metric name. A
- *  concept metric the company has no row for resolves to itself (no stored
- *  series has that name, so the lookup is empty rather than wrong). */
+ *  virtual metric the company can't resolve returns the "(unmapped) …"
+ *  sentinel, never the pseudo name itself (that recursed forever). */
 export function resolveDefaultMetricFor(
   pseudoMetric: string,
   meta: { ticker: string; [k: string]: any } | undefined
 ): string {
   const slot = defaultMetricSlot(pseudoMetric);
-  if (!slot) return isReportedMetric(pseudoMetric) ? (resolveReportedMetric(pseudoMetric, meta?.ticker) ?? pseudoMetric) : pseudoMetric;
+  if (!slot) return isReportedMetric(pseudoMetric) ? (resolveReportedMetric(pseudoMetric, meta?.ticker) ?? UNMAPPED_PREFIX + pseudoMetric) : pseudoMetric;
   const cfg = getDefaultMetricConfigs()[slot];
   if (meta) {
     for (const r of cfg.rules) {

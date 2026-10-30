@@ -12,9 +12,9 @@ import type { ClassificationField } from "@/lib/reclassificationOverrides";
 import { parseMultipleMetric } from "@/lib/tickerData";
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
 import { makeSlimLoader } from "@/lib/slimBatch";
-import { derivedPairs, derivedSeriesSources, isHVMetric, DERIVED_SERIES_NAMES, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
+import { derivedPairs, derivedSeriesSources, isDerivedSeriesMetric, isHVMetric, DERIVED_SERIES_NAMES, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { parseFundamentalName, parseTransformName, transformVariants, companionSeriesName } from "@shared/fundamentalTransforms";
-import { fundamentalInfo, catalogIsPercent, loadMetricCatalog, clearMetricCatalog, reportedMetricNames, resolveReportedMetric, isReportedMetric } from "@/lib/metricCatalog";
+import { fundamentalInfo, catalogIsPercent, loadMetricCatalog, clearMetricCatalog, reportedMetricNames, resolveReportedMetric, isReportedMetric, conceptRowFor } from "@/lib/metricCatalog";
 import { SI_DELTA_NAMES, SI_DELTA_REPORTS, siDeltaAt, siDeltaSeries } from "@shared/siDelta";
 
 // ---- Types ----
@@ -178,6 +178,11 @@ function lazyRaw(c: CompactTicker): RawTickerData {
   // Derived picker metrics (HV nD, Volume alias — shared/derivedMetrics.ts):
   // NON-enumerable so key listings and spreads don't build them; any
   // `raw[metric]` read resolves them like a stored series.
+  // `get` reads any own property of the view — stored keys AND the derived
+  // getters below — so a derived name can be built from another derived one
+  // (a TTM sum feeding a YoY, a reported ratio reading a TTM leg).
+  const derivedOpts = { isPercentUnit: catalogIsPercent, conceptRow: conceptRowFor };
+  const getAny = (s: string): RawMetricData | undefined => (s in out ? out[s] : undefined);
   const defineDerived = (m: string) => {
     let built = false;
     let t: RawMetricData | undefined;
@@ -185,7 +190,7 @@ function lazyRaw(c: CompactTicker): RawTickerData {
       enumerable: false,
       configurable: true,
       get() {
-        if (!built) { t = derivedPairs(m, (s) => (s in c ? out[s] : undefined), { isPercentUnit: catalogIsPercent }); built = true; }
+        if (!built) { t = derivedPairs(m, getAny, derivedOpts); built = true; }
         return t;
       },
       set(this: RawTickerData, val: RawMetricData) {
@@ -654,10 +659,14 @@ export async function getTickerRaw(symbol: string): Promise<RawTickerData> {
       }
     }
     // Cross-company concept metrics ("Reported · Occupancy (Q)") alias this
-    // company's own row the same way.
+    // company's own row the same way; the reported × market ratios ("P /
+    // Reported FFO (TTM)") are computed from their resolved legs.
     for (const pseudo of reportedMetricNames()) {
       const resolved = resolveReportedMetric(pseudo, key);
-      const tuples = resolved ? raw[resolved] : undefined;
+      if (!resolved) continue;
+      const tuples = raw[resolved] ?? (isDerivedSeriesMetric(resolved)
+        ? derivedPairs(resolved, (s) => raw[s], { isPercentUnit: catalogIsPercent, conceptRow: conceptRowFor })
+        : undefined);
       if (tuples) {
         out = out ?? copyRaw(raw);
         out[pseudo] = tuples;
@@ -927,7 +936,11 @@ export async function getMetricSeries(symbol: string, metric: string, opts?: { s
   // Default pseudo-metrics: resolve per ticker via the Universe-tab rules.
   if (isDefaultMetricName(metric)) {
     const metas = await getTickers();
-    return getMetricSeries(symbol, resolveDefaultMetricFor(metric, metas.find((t) => t.ticker === symbol)), opts);
+    const resolved = resolveDefaultMetricFor(metric, metas.find((t) => t.ticker === symbol));
+    // A virtual metric the company can't resolve (no row for the concept)
+    // comes back as a non-pseudo sentinel; never recurse on the same name.
+    if (resolved === metric || isDefaultMetricName(resolved)) return [];
+    return getMetricSeries(symbol, resolved, opts);
   }
   // Client-derived event series (earnings drift): built from the name's prints +
   // closes in lib/eventSeries (dynamic import — that module reaches back here).
@@ -974,10 +987,15 @@ function metricSeriesFromRaw(rawData: RawTickerData, metric: string, dates: stri
       .map(([idx, val]) => ({ time: dates[idx], value: val }));
   }
 
-  if (!rawData[metric]) return [];
+  // A derived name the view has no getter for (a company-scoped reported
+  // ratio "P / Reported FFO (TTM) @ DLR", a TTM variant not in the standard
+  // list): build it from the record's own series.
+  const pairs = rawData[metric] ?? (isDerivedSeriesMetric(metric)
+    ? derivedPairs(metric, (s) => rawData[s], { isPercentUnit: catalogIsPercent, conceptRow: conceptRowFor })
+    : undefined);
+  if (!pairs) return [];
 
   const mult = metricMultiplier(metric);
-  const pairs = rawData[metric];
   const data: TimeValue[] = [];
   for (const [idx, val] of pairs) {
     if (idx < dates.length) {
@@ -1948,7 +1966,7 @@ export function derivedSources(metric: string, meta?: TickerMeta): string[] | nu
   if (g) return [g.guidance, (g.vsCons ?? g.cons)!];
   const r = COMPUTED_RATIO_METRICS[metric];
   if (r) return [r.num, r.den];
-  return derivedSeriesSources(metric);
+  return derivedSeriesSources(metric, conceptRowFor);
 }
 
 let backedMemo: { src: TickerMeta[]; sets: Set<string>[]; res: Map<string, boolean> } | null = null;
@@ -1961,12 +1979,13 @@ function metricSets(): Set<string>[] | null {
   return backedMemo.sets;
 }
 
-function isBackedIn(set: Set<string>, meta: TickerMeta, metric: string): boolean {
+function isBackedIn(set: Set<string>, meta: TickerMeta, metric: string, depth = 0): boolean {
   if (set.has(canonicalMetric(metric))) return true;
   const src = derivedSources(metric, meta);
   // "__…" companions are written next to every projected fundamental but are
-  // kept out of tickers.json metrics[] (never a picker entry).
-  return !!src && src.every((s) => s.startsWith("__") || set.has(s));
+  // kept out of tickers.json metrics[] (never a picker entry). A source may be
+  // derived itself (a reported ratio's TTM leg): recurse a few levels.
+  return !!src && src.every((s) => s.startsWith("__") || set.has(s) || (depth < 3 && s !== metric && isBackedIn(set, meta, s, depth + 1)));
 }
 
 /** True when this ticker stores `metric` or every series it derives from. */
@@ -2122,7 +2141,9 @@ export async function getMetricTrailing(
   metric = canonicalMetric(metric);
   if (isDefaultMetricName(metric)) {
     const metas = await getTickers();
-    return getMetricTrailing(symbol, resolveDefaultMetricFor(metric, metas.find((t) => t.ticker === symbol)), trailingDays);
+    const resolved = resolveDefaultMetricFor(metric, metas.find((t) => t.ticker === symbol));
+    if (resolved === metric || isDefaultMetricName(resolved)) return []; // unresolvable virtual metric: never recurse
+    return getMetricTrailing(symbol, resolved, trailingDays);
   }
   if (isClientSeriesMetric(metric)) {
     const series = await getMetricSeries(symbol, metric);

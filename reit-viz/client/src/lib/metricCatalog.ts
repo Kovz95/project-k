@@ -16,7 +16,8 @@
 import { useSyncExternalStore } from "react";
 import { API_BASE } from "@/lib/queryClient";
 import { parseTransformName, parseFundamentalName, type TransformOutput, type Cadence } from "@shared/fundamentalTransforms";
-import { CONCEPTS, CONCEPT_BY_ID, conceptMetricName, parseConceptMetric, resolveConceptMetricName, type ConceptMap, type ConceptDef } from "@shared/fundamentalConcepts";
+import { CONCEPTS, CONCEPT_BY_ID, conceptMetricName, parseConceptMetric, resolveConceptMetricName, isFlowConcept, type ConceptMap, type ConceptDef } from "@shared/fundamentalConcepts";
+import { REPORTED_RATIOS, REPORTED_RATIO_NAMES, isReportedRatioName, scopedReportedName, reportedRatioConcepts } from "@shared/derivedMetrics";
 
 /** One entry per company × row × cadence: the series is "<TICKER> · <row> (Q|FY)",
  *  so the same row name on two companies is two series with their own
@@ -116,15 +117,41 @@ export function conceptRowFor(ticker: string, conceptId: string): string | null 
   return catalog?.concepts?.[ticker.toUpperCase()]?.[conceptId]?.row ?? null;
 }
 
-/** "Reported · FFO per share (Q) YoY %" for DLR → "DLR · Core FFO per share ex promote (Q) YoY %"; null when
- *  the name isn't a concept metric or the company has no row for it. */
+/** "Reported · FFO per share (Q) YoY %" for DLR → "DLR · Core FFO per share ex promote (Q) YoY %", and a reported × market
+ *  ratio ("P / Reported FFO (TTM)") → its company-scoped form "P / Reported FFO (TTM) @ DLR" when every concept leg is
+ *  mapped; null when the name isn't virtual or the company has no row for it. */
 export function resolveReportedMetric(name: string, ticker: string | undefined | null): string | null {
-  if (!ticker || !name.startsWith("Reported · ")) return null;
+  if (!ticker) return null;
   const t = ticker.toUpperCase();
+  if (isReportedRatioName(name)) {
+    return reportedRatioConcepts(REPORTED_RATIOS[name]).every((id) => !!conceptRowFor(t, id)) ? scopedReportedName(name, t) : null;
+  }
+  if (!name.startsWith("Reported · ")) return null;
   return resolveConceptMetricName(name, t, (id) => catalog?.concepts?.[t]?.[id]?.row);
 }
 
-export const isReportedMetric = (name: string): boolean => name.startsWith("Reported · ") && parseConceptMetric(name) !== null;
+/** A per-company VIRTUAL metric the server and the client resolve alike: a concept metric or a reported × market ratio. */
+export const isReportedMetric = (name: string): boolean => (name.startsWith("Reported · ") && parseConceptMetric(name) !== null) || isReportedRatioName(name);
+
+/** Companies that map every concept leg of a reported ratio. */
+export function reportedRatioTickers(name: string): string[] {
+  const def = REPORTED_RATIOS[name];
+  if (!def || !catalog?.concepts) return [];
+  const ids = reportedRatioConcepts(def);
+  return Object.keys(catalog.concepts).filter((t) => ids.every((id) => !!conceptRowFor(t, id)));
+}
+
+/** TTM (trailing-twelve-month sum) makes sense for FLOW rows only: a mapped flow concept, or an unmapped
+ *  dollar-total row that isn't a balance-sheet level by name / category. */
+export function ttmEligible(base: string): boolean {
+  const p = parseConceptMetric(base);
+  if (p) return p.cadence === "Q" && isFlowConcept(p.concept.id);
+  const e = catalog?.metrics[base];
+  if (!e || e.cadence !== "Q") return false;
+  if (e.concept) return isFlowConcept(e.concept);
+  if (e.unit !== "usd_m") return false;
+  return !/debt|asset|cash( and|$| &)|equity|backlog|capacity|outstanding|balance|book value|nav\b|liabilit|borrowing|undrawn|availab/i.test(`${e.row} ${e.category} ${e.subcategory}`);
+}
 
 /** Companies that map a concept (and have the cadence's series). */
 export function conceptTickers(conceptId: string, cadence?: Cadence): string[] {
@@ -139,18 +166,21 @@ export function conceptTickers(conceptId: string, cadence?: Cadence): string[] {
   return out;
 }
 
-/** Every virtual concept metric at least one company backs ("Reported · <label> (Q|FY)"), vocabulary order. */
+/** Every virtual metric at least one company backs: concept metrics ("Reported · <label> (Q|FY)", vocabulary
+ *  order) then the reported × market ratios whose concept legs some company maps. */
 export function reportedMetricNames(): string[] {
   if (!catalog?.concepts) return [];
   const out: string[] = [];
   for (const c of CONCEPTS) {
     for (const cad of ["Q", "FY"] as Cadence[]) if (conceptTickers(c.id, cad).length) out.push(conceptMetricName(c.id, cad));
   }
+  for (const r of REPORTED_RATIO_NAMES) if (reportedRatioTickers(r).length) out.push(r);
   return out;
 }
 
-/** Every stored series a virtual concept metric can resolve to (prefetch / batch fan-out). */
+/** Every per-company series a virtual metric can resolve to (prefetch / batch fan-out). */
 export function reportedMetricSources(name: string): string[] {
+  if (isReportedRatioName(name)) return reportedRatioTickers(name).map((t) => scopedReportedName(name, t));
   const p = parseConceptMetric(name);
   if (!p || !catalog?.concepts) return [];
   const out: string[] = [];
@@ -234,6 +264,8 @@ export function fundamentalInfo(name: string): FundamentalInfo | null {
     const entry = catalog.metrics[t.base] ?? conceptEntry(t.base);
     if (!entry) return null;
     const pctBase = entry.unit === "pct";
+    // the plain TTM sum keeps the base's unit and formatting
+    if (!t.output) return { kind: "transform", base: t.base, entry, isPercent: pctBase, multiplier: pctBase ? 100 : 1, suffix: pctBase ? "%" : entry.unit === "bps" ? " bps" : "", decimals: entry.decimals };
     if (t.output === "%") return { kind: "transform", base: t.base, entry, output: "%", isPercent: true, multiplier: 1, suffix: "%", decimals: 2 };
     if (t.output === "Δbps") return { kind: "transform", base: t.base, entry, output: "Δbps", isPercent: false, multiplier: 1, suffix: " bps", decimals: 0 };
     return { kind: "transform", base: t.base, entry, output: "Δpts", isPercent: false, multiplier: 1, suffix: pctBase ? " pts" : "", decimals: pctBase ? 2 : entry.decimals };

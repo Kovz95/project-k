@@ -14,6 +14,11 @@
  * server:
  *     "<base> (Q|FY) <QoQ|YoY|2Y> <%|Δpts|Δbps>"
  *     e.g. "Revenue (Q) YoY %", "NOI margin (Q) YoY Δbps", "Net debt (FY) 2Y Δpts"
+ * plus the trailing-twelve-month operator on quarterly FLOW rows
+ * (docs/fundamentals-integration-plan.md, Phase B):
+ *     "<base> (Q) TTM"                         sum of the 4 prints whose period
+ *                                              ends span exactly 12 months
+ *     "<base> (Q) TTM <QoQ|YoY|2Y> <%|Δpts|Δbps>"   a comparator on that sum
  */
 
 export type Cadence = "Q" | "FY";
@@ -27,7 +32,8 @@ export const COMPANION_PREFIX = "__fiscal_period_end";
 export const companionSeriesName = (cadence: Cadence): string => `${COMPANION_PREFIX} (${cadence})`;
 
 const CADENCE_RE = /^(.*) \((Q|FY)\)$/;
-const TRANSFORM_RE = /^(.*) \((Q|FY)\) (QoQ|YoY|2Y) (%|Δpts|Δbps)$/;
+const TRANSFORM_RE = /^(.*) \((Q|FY)\)( TTM)?(?: (QoQ|YoY|2Y) (%|Δpts|Δbps))?$/;
+export const TTM_SUFFIX = " TTM";
 
 /** Months back for each comparator (the same for Q and FY series). */
 export const COMPARATOR_MONTHS: Record<Comparator, number> = { QoQ: 3, YoY: 12, "2Y": 24 };
@@ -38,8 +44,11 @@ export interface ParsedTransform {
   /** base name without the cadence suffix, e.g. "Revenue" */
   root: string;
   cadence: Cadence;
-  comparator: Comparator;
-  output: TransformOutput;
+  /** true when the series is the trailing-twelve-month sum of the base (quarterly only) */
+  ttm: boolean;
+  /** null for the plain TTM sum ("<base> (Q) TTM") */
+  comparator: Comparator | null;
+  output: TransformOutput | null;
 }
 
 /** "<root> (Q|FY)" → { root, cadence } for a stored fundamental name, else null. */
@@ -52,14 +61,20 @@ export function parseTransformName(name: string): ParsedTransform | null {
   const m = TRANSFORM_RE.exec(name);
   if (!m) return null;
   const cadence = m[2] as Cadence;
-  const comparator = m[3] as Comparator;
+  const ttm = !!m[3];
+  const comparator = (m[4] as Comparator | undefined) ?? null;
+  if (!ttm && !comparator) return null; // the plain base is not a transform
+  if (ttm && cadence !== "Q") return null; // TTM sums quarters
   if (cadence === "FY" && comparator === "QoQ") return null; // not offered on annual series
-  return { base: `${m[1]} (${cadence})`, root: m[1], cadence, comparator, output: m[4] as TransformOutput };
+  return { base: `${m[1]} (${cadence})`, root: m[1], cadence, ttm, comparator, output: (m[5] as TransformOutput | undefined) ?? null };
 }
 
-export function transformName(base: string, comparator: Comparator, output: TransformOutput): string {
-  return `${base} ${comparator} ${output}`;
+export function transformName(base: string, comparator: Comparator, output: TransformOutput, ttm = false): string {
+  return `${base}${ttm ? TTM_SUFFIX : ""} ${comparator} ${output}`;
 }
+
+/** "<base> (Q)" → "<base> (Q) TTM" */
+export const ttmName = (base: string): string => `${base}${TTM_SUFFIX}`;
 
 export const isTransformName = (name: string): boolean => parseTransformName(name) !== null;
 
@@ -70,6 +85,45 @@ export function transformVariants(base: string): string[] {
   const comps = p.cadence === "Q" ? COMPARATORS : COMPARATORS.filter((c) => c !== "QoQ");
   const out: string[] = [];
   for (const c of comps) for (const o of TRANSFORM_OUTPUTS) out.push(transformName(base, c, o));
+  if (p.cadence === "Q") out.push(...ttmVariants(base));
+  return out;
+}
+
+/** The TTM variants of a quarterly base: the sum itself and its YoY % (pickers
+ *  offer them only for flow rows — lib/metricCatalog ttmEligible — but the
+ *  names resolve for any quarterly base). */
+export function ttmVariants(base: string): string[] {
+  const p = parseFundamentalName(base);
+  if (!p || p.cadence !== "Q") return [];
+  return [ttmName(base), transformName(base, "YoY", "%", true)];
+}
+
+/**
+ * Trailing-twelve-month sum: at each print whose period ends at E, the sum of
+ * the prints ending at E, E−3m, E−6m and E−9m (found through the companion);
+ * a missing quarter gives no value rather than a 3-quarter sum.
+ */
+export function computeTTM(basePairs: [number, number][], periodPairs: [number, number][]): [number, number][] {
+  const endAtIdx = new Map<number, number>();
+  for (const [idx, end] of periodPairs) endAtIdx.set(idx, end);
+  const valueByEnd = new Map<number, number>();
+  const prints: { idx: number; end: number }[] = [];
+  for (const [idx, value] of basePairs) {
+    const end = endAtIdx.get(idx);
+    if (end === undefined || !Number.isFinite(value)) continue;
+    valueByEnd.set(end, value);
+    prints.push({ idx, end });
+  }
+  const out: [number, number][] = [];
+  for (const p of prints) {
+    let sum = 0, ok = true;
+    for (const back of [0, 3, 6, 9]) {
+      const v = valueByEnd.get(shiftPeriodEnd(p.end, back));
+      if (v === undefined) { ok = false; break; }
+      sum += v;
+    }
+    if (ok) out.push([p.idx, sum]);
+  }
   return out;
 }
 

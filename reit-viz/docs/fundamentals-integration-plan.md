@@ -414,7 +414,68 @@ screener/optimizer registry; QuickAnalyze is conditional stats — neither fits)
 parity, 404 on an unmapped concept, batch-trailing scaling, override / clear / exclude round-trip, bad input);
 `node verify-fundamentals-ui.mjs` (+ A1b concept editor, C1b tear sheet).
 
-## 8. Non-goals
+## 8. Phase B status (2026-10-30, built — see the commit for the verify results)
+
+Built with the §6 defaults (TTM = sum of the 4 prints whose period ends span exactly 12 months, null on a gap).
+
+**TTM operator** — `shared/fundamentalTransforms.ts` grammar gained `"<base> (Q) TTM"` and
+`"<base> (Q) TTM <QoQ|YoY|2Y> <%|Δpts|Δbps>"` (`ParsedTransform.ttm`, `comparator`/`output` nullable for the plain sum;
+`computeTTM` through the period-end companion; `ttmVariants`). `derivedPairs` computes the sum first, then any comparator
+on it. Pickers list the TTM variants only for FLOW rows (`metricCatalog.ttmEligible`: a mapped flow concept —
+`FLOW_CONCEPTS` in `shared/fundamentalConcepts` — or an unmapped $m row that isn't a balance-sheet level by name /
+category); the names resolve for any quarterly base. Charts ƒ popover (`TransformPicker`): Print | TTM basis, "Sum" or
+a comparator (`transform-basis-*`, `transform-comp-none`). Display: the plain TTM keeps the base's unit; a TTM % is a
+percent.
+
+**Reported × market ratios** — `shared/derivedMetrics.ts REPORTED_RATIOS` (virtual, company-free names; legs are a
+stored market series or a concept row, optionally TTM):
+
+| Metric | Formula |
+|---|---|
+| `P / Reported FFO (TTM)`, `P / Reported AFFO (TTM)`, `P / Reported EPS (TTM)` | close ÷ TTM(per-share concept) — daily, the TTM carried forward |
+| `EV / Reported EBITDA (TTM)` | `Enterprise Value` ÷ TTM(ebitda) |
+| `Reported Dividend Yield` | TTM(dps) ÷ close (decimal) |
+| `Reported Payout (AFFO)`, `Reported Payout (FFO)` | TTM(dps) ÷ TTM(affo_ps / ffo_ps), at prints (decimal) |
+| `Net debt / Reported EBITDA (annualised)` | net_debt ÷ (latest-quarter ebitda × 4), at prints |
+| `Implied FY1 growth vs reported FFO / AFFO / EPS` | `FFO FY1` ÷ latest reported FY per-share − 1 (decimal, daily) |
+
+Resolution: the virtual name → per company the SCOPED form `"<name> @ <TICKER>"` (only when every concept leg is
+mapped), which `derivedPairs` computes from the ticker's own rows through `opts.conceptRow`; `get` is recursive on
+both sides (server `encodedMetric(raw, metric, ticker, depth)`, client lazyRaw `getAny` + the `metricSeriesFromRaw`
+fallback), so a TTM leg or a concept row resolves inside a ratio. Client: `isReportedMetric` / `resolveReportedMetric` /
+`reportedMetricNames` / `reportedMetricSources` cover the ratios, so every "(Default)" choke point handles them;
+`isBackedIn` recurses three levels; `derivedSeriesSources(metric, conceptRow)`; `maxStaleLag` 378 for the ratio
+names; `DERIVED_METRICS` lists them (hidden until a company backs the legs); categories by the name rules (P/ and EV/ →
+Valuation, Yield → Yields, Payout → Dividends, growth → Growth, Net debt → REIT / NAV & Leverage).
+
+**Attribution ACT basis** — `lib/attribution.ts` `BasisPeriod` gains `"ACT"`: estimate = `Reported · FFO per share (Q) TTM`
+(AFFO / EPS likewise; EPRA and Default have none), no stored multiple (derived close ÷ estimate keeps the identity exact),
+the sparse TTM prints are carried forward onto the price dates (`forwardFillOnto`, ≤ 378 bars) via dataService's
+`getMetricSeries` (the slim ticker route serves stored keys only), and the fiscal-year roll adjustment is skipped
+(a reported series has no roll). Every `BASIS_PERIODS` dropdown (Attribution lens, picker panel, Correlation, Ranking
+attribution columns) shows ACT automatically. Re-rate / Residence and Valuation pick up `P / Reported FFO (TTM)` through
+the shared picker.
+
+**Fixture** — the fundamentals fixture gained three flow rows per sheet under Income Statement › Margins (`Core FFO per
+share` $, `Dividends declared per share` $, `Adjusted EBITDA` $m; FY = sum of quarters): 17 rows / 68 series per
+company pair; every hard-coded 14 / 56 in the suites moved with it.
+
+**Verify:** parser check 45/45; `verify-fundamentals.mjs` (+13: TTM sums = FY totals, TTM YoY, virtual TTM on the June
+FYE name, concept map picks the new rows, P / Reported FFO daily from the first TTM print and = close ÷ 6.44, payout at
+prints, annualised leverage, 404s for a missing concept or market leg, batch-trailing ×100 and batch-metrics);
+`verify-fundamentals-ui.mjs` (+5: ƒ popover TTM basis / names, column picker lists TTM only for flow rows).
+
+**Bug found and fixed while verifying B (latent since A):** `resolveDefaultMetricFor` returned a virtual name
+ITSELF when the company had no row for the concept, and `getMetricSeries` / `getMetricTrailing` recurse on the
+resolved name → an infinite async loop that pinned the Charts page's main thread for any ticker without fundamentals
+(this is what the Phase A prod probe saw as "the Charts page is busy for minutes"). Unresolvable virtual metrics now
+resolve to the `"(unmapped) …"` sentinel (not a pseudo-metric, not stored, not derived, not a `__` companion) and both
+loaders refuse to recurse on an unchanged or still-virtual name. Found with a CDP `Debugger.pause` on the hung page.
+
+**Not done in B (deliberate):** `Reported vs FY0 consensus` (the FY0 roll day vs the Q4 print day is ambiguous — needs
+the roll events); Re-rate windows in prints rather than bars (Phase F).
+
+## 9. Non-goals
 
 * No return to the removed `Fund: ` / `xl:` ingest; everything goes through the shared period tables.
 * No estimate columns in fundamentals sheets (spec rule 11) — estimates stay the market workbook's job.
