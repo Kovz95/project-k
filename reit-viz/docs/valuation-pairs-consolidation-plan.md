@@ -167,7 +167,7 @@ answers it (named).
 | **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | 2 cycles — **SHIPPED 88c87d4, prod-verified 2026-10-30 (§12)** |
 | **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles |
 | **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles |
-| **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code || 1 cycle — **BUILT 2026-10-30, locally verified (§13); not yet committed** |
+| **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code || 1 cycle — **SHIPPED 4b69e28, prod-verified 2026-10-30 (§13)** |
 
 X1, X2 and X5 are independent of X3/X4 and deliver most of the simplification on their own. X3 is the
 big refactor the ask names; it can be stopped after X0–X2 + X5 with no loss.
@@ -358,7 +358,7 @@ n 250. Regressions on prod: `verify-x0.mjs` **22/22**, `verify-x1.mjs` **27/27**
 
 ## 13. X5 build + verification record
 
-**Built 2026-10-30 (uncommitted).**
+**Built 2026-10-30. SHIPPED 4b69e28 (deploy run 41026934919), prod-verified the same day.**
 
 *Pairs › Compare — the valuation lens as charts* (both off by default, in a new **Valuation** group of the chart
 picker; loaded only while shown):
@@ -382,5 +382,14 @@ Valuation charts, toggling them adds two canvases with the expected titles ("…
 FY2 FFO Growth diff pp"); ground truth: `loadBasisAlignedAny("ESS/MAA")` → basis FFO = the chart's, 3,981 rolling
 points, total − (mult + est) = 2.5e-4 log-% (the data's P ≈ M × E rounding), `computePremiumDiff` 4,233 points;
 both charts off in a fresh tab; Pair Ratios and Pair Rank load. Regressions: `verify-ranking-validate.mjs` **43/43**
-(its pairs-mode section removed), `verify-x0.mjs` 24/24, `verify-x2.mjs` 29/29. **Prod verification pending the push.**
+(its pairs-mode section removed), `verify-x0.mjs` 24/24, `verify-x2.mjs` 29/29.
+
+**Prod (4b69e28):** `verify-x5.mjs` read-only against `https://45.63.20.126` (`PROD=1`, stores blocked, `?kiosk=1`)
+— **13/13** (the two dev-import ground truths are local-only): Ranking 72 ticker rows / no mode toggle / Validate Run
+enabled, picker lists both Valuation charts, both render with the same titles (basis FFO FY2; P/FFO FY2 / FY2 FFO
+Growth), both queries hold 3,981 rolling and 4,233 premium points (read off the React Query cache), off by default,
+Pair Ratios + Pair Rank load. Regressions on prod: `verify-ranking-validate.mjs` **43/43**, `verify-x0.mjs` **22/22**,
+`verify-x2.mjs` **26/26**. Zero page / console errors. Probe gotcha found here (no app bug): MiniChart tile headers
+are CSS-uppercased, so `innerText` only carries a mixed-case title inside a tile's *hover readout*, which depends on
+where the headless mouse rests after the picker closes — title regexes must read `textContent`.
 
