@@ -163,7 +163,7 @@ answers it (named).
 | Phase | Scope | Deletes | Est. |
 |---|---|---|---|
 | **X0** Shared chrome + library | move `MiniChart` & co, `PairDetailCharts`, `PairSeriesDetailOverlay`, `TickerSearchSelect` into `components/`; `lib/valuationContext.ts` with golden tests pinning the chosen convention against today's Valuation / Re-Rate / Distributions / Attribution numbers (documented deltas) | `lib/percentile.ts` (orphaned) | 1 cycle — **SHIPPED 3193111, prod-verified 2026-10-29 (§10)** |
-| **X1** Valuation → Re-Rate | Level columns (Mean / Std / Prem% / Trail), z-band quick chips, custom-day lookback, PagePresets + CSV on Re-Rate, "Valuation" template, `/valuation` alias | `pages/Valuation.tsx` | | 1 cycle — **BUILT 2026-10-30, locally verified (§11); not yet committed** |
+| **X1** Valuation → Re-Rate | Level columns (Mean / Std / Prem% / Trail), z-band quick chips, custom-day lookback, PagePresets + CSV on Re-Rate, "Valuation" template, `/valuation` alias | `pages/Valuation.tsx` | | 1 cycle — **SHIPPED b91a1a1, prod-verified 2026-10-30 (§11)** |
 | **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | 2 cycles |
 | **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles |
 | **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles |
@@ -278,7 +278,7 @@ waits for the cell. Ranking regression `verify-div-spread.mjs` 14/14 on prod. Ze
 
 ## 11. X1 build + verification record
 
-**Built 2026-10-30 (uncommitted).** `pages/Valuation.tsx` (830 lines) deleted; Re-Rate + Residence absorbs it:
+**Built 2026-10-30. SHIPPED b91a1a1 (deploy run 40980225063), prod-verified the same day.** `pages/Valuation.tsx` (830 lines) deleted; Re-Rate + Residence absorbs it:
 
 | Valuation feature | Where it lives now |
 |---|---|
@@ -306,5 +306,8 @@ Rich 11 chips = rows with z ≤ −1 / ≥ +1, ≤ −1σ band keeps exactly tho
 control; Valuation view = Level only, sorted z ascending (−2.60 ≤ −2.34 ≤ …); group by Subindustry → 15
 headers with avg z + rich; `/valuation` → Re-Rate on the Valuation view, no nav link; pair input + Alert me
 intact. X0 regression `verify-x0.mjs` (Valuation section re-pointed at the alias) **27/27**.
-**Prod verification pending the push.**
+**Prod (b91a1a1):** `verify-x1.mjs` read-only against `https://45.63.20.126` (`PROD=1`, stores blocked, `?kiosk=1`)
+— **27/27** (the two dev-import ground truths are local-only) with identical numbers: APLE Level cells 9.09 /
+1.04 / 99% / +27.2%, Cheap 14 / Rich 11, CSV with the Level columns and 72 rows, 15 group headers, `/valuation`
+alias on the Valuation view, no nav link. X0 regression `verify-x0.mjs` **25/25** on prod. Zero page / console errors.
 
