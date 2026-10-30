@@ -72,8 +72,8 @@ const Scanner = lazy(() => import("@/pages/Scanner"));
 const Macro = lazy(() => import("@/pages/Macro"));
 const MacroRegime = lazy(() => import("@/pages/MacroRegime"));
 const RatesForward = lazy(() => import("@/pages/RatesForward"));
-const YieldCorrelation = lazy(() => import("@/pages/YieldCorrelation"));
-const MacroSensitivity = lazy(() => import("@/pages/MacroSensitivity"));
+// Macro Sensitivity + Yield Corr are families of one Sensitivity tab (docs/valuation-pairs-consolidation-plan.md X9)
+const SensitivityHub = lazy(() => import("@/pages/SensitivityHub"));
 // Attribution Screener + P/D Screener are tabs of the Valuation Screener (docs/valuation-pairs-consolidation-plan.md X4)
 const ValuationScreener = lazy(() => import("@/pages/ValuationScreener"));
 const Correlation = lazy(() => import("@/pages/Correlation"));
@@ -364,7 +364,7 @@ function NavBar() {
       group: [
         { path: "/macro", label: "Dashboard", icon: TrendingUp },
         { path: "/rates-forward", label: "Rates Forward", icon: TrendingUp },
-        { path: "/yield-correlation", label: "Yield Corr", icon: Link2 },
+        // Sensitivity hosts Sensitivity · Yield Corr (/yield-correlation aliases to its tab)
         { path: "/macro-sensitivity", label: "Sensitivity", icon: Gauge },
         { path: "/regime", label: "Regime", icon: Layers },
       ],
@@ -651,6 +651,7 @@ const NAV_ALIASES: Record<string, string[]> = {
   "/val-rerate": ["/valuation", "/distributions", "/val-residence"],
   "/valuation-screener": ["/attribution-screener", "/pd-screener"],
   "/event-lab": ["/earnings-calendar", "/performance", "/price-action", "/sigma-move", "/earnings-reaction"],
+  "/macro-sensitivity": ["/yield-correlation"],
 };
 const navActive = (loc: string, path: string): boolean =>
   loc === path || (path !== "/" && loc.startsWith(path)) || (NAV_ALIASES[path] ?? []).some((a) => loc === a || loc.startsWith(a));
@@ -732,7 +733,7 @@ const PAGES = [
   { path: "/ma-slope", label: "MA Slope Inflections" },
   { path: "/setups-screener", label: "Setups Screener" },
   { path: "/rates-forward", label: "Rates Forward" },
-  { path: "/yield-correlation", label: "Yield Corr" },
+  { path: "/yield-correlation", label: "Yield Corr (Sensitivity tab)" },
   { path: "/macro-sensitivity", label: "Macro Sensitivity" },
   { path: "/baskets", label: "Baskets (Universe tab)" },
   { path: "/global-universe", label: "Global Universe (Universe tab)" },
@@ -826,8 +827,8 @@ function AppShell() {
               <Route path="/macro" component={Macro} />
               <Route path="/regime" component={MacroRegime} />
               <Route path="/rates-forward" component={RatesForward} />
-              <Route path="/yield-correlation" component={YieldCorrelation} />
-              <Route path="/macro-sensitivity" component={MacroSensitivity} />
+              <Route path="/yield-correlation">{() => <SensitivityHub initialFamily="yields" />}</Route>
+              <Route path="/macro-sensitivity">{() => <SensitivityHub />}</Route>
               <Route path="/correlation" component={Correlation} />
               {/* Valuation is Re-Rate's "Level" view now (docs/valuation-pairs-consolidation-plan.md X1);
                   the old route opens Re-Rate on that template. */}

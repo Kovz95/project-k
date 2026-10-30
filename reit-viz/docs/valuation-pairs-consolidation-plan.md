@@ -173,6 +173,7 @@ answers it (named).
 | **X6** Pair Ratios → Pair Rank (added 2026-10-30 by user decision; supersedes §3 "leave alone") | Pair Rank gains a **Ratios** tab = the Pair Ratios page body on Pair Rank's scope; `/pair-ratios` alias; nav Pairs › Compare · Pair Rank | `pages/PairRatios.tsx` (body becomes `components/pairRank/PairRatiosTab.tsx`) | 1 cycle — **SHIPPED eb89f0a, prod-verified 2026-10-30 (§16)** |
 | **X7** Universe hub (added 2026-10-30 by user decision, nav follow-up) | one **Universe** tab hosting Workbook (Universe) · Global (Global Universe Explorer) · Baskets as families, pages mounted unchanged; `/global-universe`, `/baskets` aliases; nav alias highlighting for every consolidated route | nothing (shell only) | 1 cycle — **SHIPPED 4ab8c23, prod-verified 2026-10-30 (§17)** |
 | **X8** Earnings Calendar → Event Lab (added 2026-10-30 by user decision, nav follow-up) | Event Lab gains an **Earnings Calendar** family = `pages/EarningsCalendar.tsx` mounted unchanged; `/earnings-calendar` alias; Event Lab aliases light the nav entry | nothing (shell only) | 1 cycle — **SHIPPED 95954bd, prod-verified 2026-10-30 (§18)** |
+| **X9** Yield Corr → Macro Sensitivity (added 2026-10-30 by user decision, nav follow-up) | one **Sensitivity** tab under Macro hosting Sensitivity (Macro Sensitivity) · Yield Corr (YieldCorrelation, 16 views) as families, pages mounted unchanged; `/yield-correlation` alias | nothing (shell only) | 1 cycle — **BUILT 2026-10-30, locally verified (§19); not yet committed** |
 
 X1, X2 and X5 are independent of X3/X4 and deliver most of the simplification on their own. X3 is the
 big refactor the ask names; it can be stopped after X0–X2 + X5 with no loss.
@@ -614,3 +615,25 @@ console errors, no write attempted; PLD's next print 2027-01-20 (pre-market) mat
 **Nav end state after X8:** Charts · Walls · Universe · Cross-Section · Pairs · Macro · Valuation · Event Lab · Sentiment ·
 Research · Setups · Data — twelve entries, down from sixteen at the start of the day. Still on the table (user call):
 Yield Corr → Macro Sensitivity; a menu home for Liquidity Capacity.
+
+## 19. X9 — Yield Corr → Macro Sensitivity (build + verification record)
+
+**Why (user decision 2026-10-30, nav follow-up):** both pages ask "how do names relate to macro series". Sensitivity ranks
+every name by β to any FRED series or ticker; Yield Corr is the same question restricted to Treasury yields, with the
+sixteen views of the former standalone app served by `/api/yc/*`.
+
+**Built 2026-10-30 (uncommitted).** `pages/SensitivityHub.tsx` (new, ~80 lines) is the family shell: tabs **Sensitivity ·
+Yield Corr** (`sens-family-*`) mounting `pages/MacroSensitivity.tsx` and `pages/YieldCorrelation.tsx` **unchanged** (nothing
+ported: factor / market-control / rolling / regime / lag / CSV / alert `macro-sensitivity` on one side; KPIs, ticker
+picker, window, freshness badge and all 15 view tabs — Price Overlay … Spread TA — on the other; both workspace keys and
+every testid as before). Workspace key `sensitivity-hub` = `{family}`; alias visits pinned. Routes: `/macro-sensitivity` →
+hub (restored family), `/yield-correlation` → Yield Corr; the Macro dropdown's "Yield Corr" entry is gone; palette alias
+"Yield Corr (Sensitivity tab)"; `NAV_ALIASES` lights Macro › Sensitivity on the alias. The Research registry entry
+`macrosens` still mounts the Macro Sensitivity page directly (unchanged).
+
+`tsc` + `vite build` clean. **Verified locally** (`verify-x9.mjs`, **12/12**, zero page / console errors): families
+Sensitivity · Yield Corr; Sensitivity default with its page controls; Yield Corr family shows the native page (KPIs, ticker,
+window, freshness), all 15 view tabs, Price Overlay and Rolling Corr draw (Recharts SVG), Sector Map switches;
+`/yield-correlation` → Yield Corr; `/macro-sensitivity` afterwards keeps the family; switching back mounts Sensitivity;
+Macro dropdown = Dashboard · Rates Forward · Sensitivity · Regime and lights up on `/yield-correlation`. Regression:
+`verify-x8.mjs` 12/12. **Prod verification pending the push.**
