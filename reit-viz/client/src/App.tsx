@@ -77,7 +77,6 @@ const YieldCorrelation = lazy(() => import("@/pages/YieldCorrelation"));
 const MacroSensitivity = lazy(() => import("@/pages/MacroSensitivity"));
 const AttributionScreener = lazy(() => import("@/pages/AttributionScreener"));
 const Correlation = lazy(() => import("@/pages/Correlation"));
-const PremiumDiscount = lazy(() => import("@/pages/PremiumDiscount"));
 const ValuationRerateResidence = lazy(() => import("@/pages/ValuationRerateResidence"));
 const Heatmap = lazy(() => import("@/pages/Heatmap"));
 const EventLab = lazy(() => import("@/pages/eventlab/EventLab"));
@@ -109,7 +108,8 @@ const DualMAOptimizer = lazy(() => import("@/pages/DualMAOptimizer"));
 const TVAOptimizer = lazy(() => import("@/pages/TVAOptimizer"));
 const LevelsAndTrendlines = lazy(() => import("@/pages/LevelsAndTrendlines"));
 const AutoTrendlineBacktest = lazy(() => import("@/pages/AutoTrendlineBacktest"));
-const Attribution = lazy(() => import("@/pages/Attribution"));
+// Attribution + Premium / Discount are lenses of the Valuation Workbench (docs/valuation-pairs-consolidation-plan.md X3)
+const ValuationWorkbench = lazy(() => import("@/pages/ValuationWorkbench"));
 const Setups = lazy(() => import("@/pages/Setups"));
 const SetupsScreener = lazy(() => import("@/pages/SetupsScreener"));
 const PatternScreener = lazy(() => import("@/pages/PatternScreener"));
@@ -380,9 +380,8 @@ function NavBar() {
       icon: Gauge,
       universeControlled: true,
       group: [
-        { path: "/premium-discount", label: "Premium / Discount", icon: Percent },
+        { path: "/valuation-workbench", label: "Valuation Workbench", icon: Activity },
         { path: "/val-rerate", label: "Re-Rate + Residence", icon: Percent },
-        { path: "/attribution", label: "Attribution", icon: Activity },
         { path: "/attribution-screener", label: "Attribution Screener", icon: Activity },
       ],
     },
@@ -714,9 +713,10 @@ const PAGES = [
   { path: "/price-action", label: "Price Action" },
   { path: "/sigma-move", label: "Sigma Snapshot" },
   { path: "/earnings-reaction", label: "Earnings Reaction" },
-  { path: "/attribution", label: "Attribution" },
+  { path: "/valuation-workbench", label: "Valuation Workbench" },
+  { path: "/attribution", label: "Attribution (Workbench lens)" },
   { path: "/attribution-screener", label: "Attribution Screener" },
-  { path: "/premium-discount", label: "Premium / Discount" },
+  { path: "/premium-discount", label: "Premium / Discount (Workbench lens)" },
   { path: "/pd-screener", label: "P/D Screener" },
   { path: "/pattern-screener", label: "Pattern Screener" },
   { path: "/val-rerate", label: "Valuation Re-Rate + Residence" },
@@ -825,7 +825,8 @@ function AppShell() {
               {/* Valuation is Re-Rate's "Level" view now (docs/valuation-pairs-consolidation-plan.md X1);
                   the old route opens Re-Rate on that template. */}
               <Route path="/valuation">{() => <ValuationRerateResidence initialTemplate="valuation" />}</Route>
-              <Route path="/premium-discount" component={PremiumDiscount} />
+              {/* Premium / Discount is a lens of the Valuation Workbench now (docs/valuation-pairs-consolidation-plan.md X3) */}
+              <Route path="/premium-discount">{() => <ValuationWorkbench initialLens="pd" />}</Route>
               {/* P/D Screener lives inside the Screeners hub (same component);
                   the old standalone route aliases there. */}
               <Route path="/pd-screener">{() => <Research initialKeys={PD_SCREENER_KEYS} pageTestId="all-screeners-page" />}</Route>
@@ -880,7 +881,8 @@ function AppShell() {
               <Route path="/price-action">{() => <EventLab initialFamily="study" />}</Route>
               <Route path="/sigma-move">{() => <EventLab initialFamily="sigma" />}</Route>
               <Route path="/earnings-reaction">{() => <EventLab initialFamily="earnings" initialTicker={new URLSearchParams(window.location.search).get("ticker") ?? undefined} />}</Route>
-              <Route path="/attribution" component={Attribution} />
+              <Route path="/valuation-workbench">{() => <ValuationWorkbench />}</Route>
+              <Route path="/attribution">{() => <ValuationWorkbench initialLens="attribution" />}</Route>
               <Route path="/attribution-screener" component={AttributionScreener} />
               <Route path="/setups">{() => <Setups />}</Route>
               <Route path="/similar-setups">{() => <Setups initialFamily="similar" />}</Route>

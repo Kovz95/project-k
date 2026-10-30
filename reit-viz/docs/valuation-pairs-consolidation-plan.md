@@ -165,7 +165,7 @@ answers it (named).
 | **X0** Shared chrome + library | move `MiniChart` & co, `PairDetailCharts`, `PairSeriesDetailOverlay`, `TickerSearchSelect` into `components/`; `lib/valuationContext.ts` with golden tests pinning the chosen convention against today's Valuation / Re-Rate / Distributions / Attribution numbers (documented deltas) | `lib/percentile.ts` (orphaned) | 1 cycle — **SHIPPED 3193111, prod-verified 2026-10-29 (§10)** |
 | **X1** Valuation → Re-Rate | Level columns (Mean / Std / Prem% / Trail), z-band quick chips, custom-day lookback, PagePresets + CSV on Re-Rate, "Valuation" template, `/valuation` alias | `pages/Valuation.tsx` | 1 cycle — **SHIPPED b91a1a1, prod-verified 2026-10-30 (§11)** |
 | **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | 2 cycles — **SHIPPED 88c87d4, prod-verified 2026-10-30 (§12)** |
-| **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles |
+| **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles — **BUILT 2026-10-30, locally verified (§14); not yet committed** |
 | **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles |
 | **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code || 1 cycle — **SHIPPED 4b69e28, prod-verified 2026-10-30 (§13)** |
 
@@ -393,3 +393,50 @@ Pair Ratios + Pair Rank load. Regressions on prod: `verify-ranking-validate.mjs`
 are CSS-uppercased, so `innerText` only carries a mixed-case title inside a tile's *hover readout*, which depends on
 where the headless mouse rests after the picker closes — title regexes must read `textContent`.
 
+## 14. X3 build + verification record
+
+**Built 2026-10-30 (uncommitted).** `pages/Attribution.tsx` and `pages/PremiumDiscount.tsx` are gone (git sees both as
+renames); the Valuation Workbench is one page with six lens tabs:
+
+| File | What it is |
+|---|---|
+| `pages/ValuationWorkbench.tsx` (937 lines) | the shell — the former Attribution page component: one subject (`activeTicker`: ticker, `A/B` pair or basket), lens tabs **Attribution** (Single) / **Premium ÷ Discount** / **Compare** / **Side by Side** / **Basket** / **Universe Table** (`attr-mode-*`, new `attr-mode-pd`), the shared valuation-context strip, the "Match basis" button, the combined backtest modal, alias handling (`initialLens`) |
+| `components/valuation/AttributionLens.tsx` (1,472) | the former page body verbatim — Cumulative / Rolling / Share / Multiple-level charts, `SinglePanel`, `RunsPanel`, `TablePanel`, `deriveAttributionView`, heights / autosize events, run + table column defs — now exported |
+| `components/valuation/PremiumDiscountLens.tsx` (3,321) | the former Premium / Discount page body as `PremiumDiscountLens` (props `subject`, `onSubjectChange`, `valMetricRequest`, `onTrackRecord`, `handoffSeq`) + `PdTrackRecordPanel` (modal tab); every control, chart, stat card, verdict panel, Similar Setups, scatter, detail overlay, CSV, Charts hand-off, templates store, workspace key, `pd-screener-handoff` and testid unchanged |
+| `components/AttributionBacktestModal.tsx` | `extraTabs` / `initialTab` (title "Verdict Backtests" with a tab row `attr-bt-tabs`; `aligned` may be null) |
+| `App.tsx` | `/valuation-workbench` (nav "Valuation Workbench" replaces the Premium / Discount and Attribution entries); `/attribution` → `initialLens="attribution"`, `/premium-discount` → `initialLens="pd"`; palette keeps both aliases labelled "(Workbench lens)" |
+
+*One subject.* The P/D lens's target follows the Workbench subject; an `A/B` pair opens it in Ticker mode vs B; a
+target picked inside the P/D lens flows back out. Rule: a plain subject stays plain even when P/D compares vs a ticker
+(the pair is only reported back while the subject came in as a pair); basket subjects are ignored by P/D. Screener
+hand-offs (`reit-viz:attr-handoff`, `pd-screener-handoff`) win over the subject and the workspace restore on that
+entrance. *One valuation-context block:* `vwb-valuation-strip` (Attribution's `multipleContext` for the subject) sits in
+the header on the P/D lens; Single keeps the full strip in its own header. *Match basis* (`vwb-match-basis`) sets the P/D
+valuation metric to `P/<basis> <period>` (first metric the universe has). *One modal:* Backtest opens "Verdict
+Backtests" on the current lens's tab — tab 1 the unchanged attribution-state backtest, tab 2 (`pd-bt-*`) the P/D RV
+verdict + walk-forward track record reported up by the lens (the same numbers as its inline `rv-backtest` strip).
+
+**Deliberate differences from §3/§4 (nothing saved is lost):** templates are *not* merged — the Attribution lenses keep
+`reit-viz:attribution:presets` (button hidden on the P/D lens) and the P/D lens keeps `reit-viz:premium-discount:presets`;
+workspace tab keys are unchanged (`attribution` now also carries the lens via `mode`, `premium-discount` the P/D state), so
+old snapshots restore as before and no import step exists. The P/D lens keeps its own subject / compare-to / metric row
+rather than a fully shared header; the shared header holds the lens tabs, the strip, Match basis and Backtest, and the
+Attribution-only Basis / Est / Window / Freq / CSV controls hide on the P/D lens (which has its own CSV / Charts /
+Earnings / Indicators). Also fixed on the way: the P/D band select displayed "Ultra Tight" for the default 0.20σ
+(`String(0.2)` matched no option value) — now `toFixed(2)`.
+
+**Gotcha (routing):** the Workbench instance survives hash navigation between `/valuation-workbench`, `/attribution` and
+`/premium-discount` (wouter's Switch keeps the same component type), so the alias effect and both hand-off readers key
+off `initialLens` / a `pdEntrances` counter instead of mount, and the Match-basis request is cleared after one use (a
+later lens mount must not re-apply it over a hand-off).
+
+`tsc` + `vite build` clean. **Verified locally** (`verify-x3.mjs`, **37/37**, zero page / console errors): title + six
+tabs; Single charts; SPG picked on Attribution → P/D target SPG, P/D templates shown / attribution templates hidden,
+attribution-only controls hidden, valuation strip present, RV verdict computed, P/D charts; Match basis FFO FY2 → P/FFO
+FY2; P/D compare vs O leaves the subject SPG; pair SPG/O → P/D Ticker mode SPG vs O and back; backtest modal opens on
+the P/D tab with the track record equal to the inline strip (n / median / hit), Attribution tab renders for the same
+subject; Compare / Side by Side / Basket / Universe Table render; `/attribution` → an Attribution lens (Single when
+leaving P/D), `/premium-discount` → P/D; nav dropdown = Valuation Workbench · Re-Rate + Residence · Attribution Screener;
+`attr-handoff` → Single on O with rolling 63d; `pd-screener-handoff` → P/D on AMT with the hand-off metric, which then
+becomes the Workbench subject. Regressions: `verify-x0.mjs` 24/24, `verify-x2.mjs` 29/29. **Prod verification pending
+the push.**

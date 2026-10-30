@@ -2,7 +2,7 @@
 // symbol's trailing est-vs-multiple decomposition, plus a LONG/SHORT/no-edge
 // verdict for today's state. Pure client math over the page's already-loaded
 // AlignedData (see lib/attributionBacktest.ts for the walk-forward notes).
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { X, FlaskConical, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +15,10 @@ import {
 const fmtSigned = (v: number, dp = 2) => `${v >= 0 ? "+" : ""}${v.toFixed(dp)}`;
 
 interface Props {
-  aligned: AlignedData;
+  aligned: AlignedData | null;
+  /** Extra tabs (the Valuation Workbench adds the P/D verdict track record). */
+  extraTabs?: { id: string; label: string; content: ReactNode }[];
+  initialTab?: string;
   symbolLabel: string;
   basisLabel: string;
   rollingDays: number;
@@ -23,7 +26,8 @@ interface Props {
   onClose: () => void;
 }
 
-export default function AttributionBacktestModal({ aligned, symbolLabel, basisLabel, rollingDays, freqUnit, onClose }: Props) {
+export default function AttributionBacktestModal({ aligned, symbolLabel, basisLabel, rollingDays, freqUnit, onClose, extraTabs, initialTab }: Props) {
+  const [tab, setTab] = useState<string>(() => (initialTab && extraTabs?.some((t) => t.id === initialTab) ? initialTab : "attribution"));
   const unit = freqUnit === "week" ? "w" : freqUnit === "month" ? "mo" : "d";
   const [params, setParams] = useState<AttrBtParams>(() => ({
     ...DEFAULT_ATTR_BT,
@@ -36,6 +40,7 @@ export default function AttributionBacktestModal({ aligned, symbolLabel, basisLa
   }));
 
   const result = useMemo(() => {
+    if (!aligned) return null;
     try { return runAttributionVerdictBacktest(aligned, params); } catch { return null; }
   }, [aligned, params]);
 
@@ -94,10 +99,18 @@ export default function AttributionBacktestModal({ aligned, symbolLabel, basisLa
       <div className="w-[min(900px,94vw)] max-h-[86vh] overflow-auto bg-card border border-border rounded-md shadow-2xl p-3 space-y-3" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 flex-wrap">
           <FlaskConical className="w-4 h-4 text-primary" />
-          <span className="text-sm font-bold">Attribution Verdict Backtest — {symbolLabel}</span>
+          <span className="text-sm font-bold">{extraTabs?.length ? "Verdict Backtests" : "Attribution Verdict Backtest"} — {symbolLabel}</span>
           <span className="text-[10px] text-muted-foreground">{basisLabel}</span>
+          {!!extraTabs?.length && (
+            <div className="flex items-center gap-0.5 border border-border rounded ml-2" data-testid="attr-bt-tabs">
+              {[{ id: "attribution", label: "Attribution states" }, ...extraTabs].map((t) => (
+                <button key={t.id} onClick={() => setTab(t.id)} className={`px-2 py-0.5 text-[10px] ${tab === t.id ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`} data-testid={`attr-bt-tab-${t.id}`}>{t.label}</button>
+              ))}
+            </div>
+          )}
           <Button variant="ghost" size="sm" className="h-6 w-6 p-0 ml-auto" onClick={onClose} data-testid="attr-bt-close"><X className="w-3.5 h-3.5" /></Button>
         </div>
+        {tab !== "attribution" ? (extraTabs?.find((t) => t.id === tab)?.content ?? null) : (<>
 
         <div className="flex items-center gap-3 flex-wrap">
           {num(`window (${unit})`, "rollingDays", { min: 2 })}
@@ -226,6 +239,7 @@ export default function AttributionBacktestModal({ aligned, symbolLabel, basisLa
             </p>
           </>
         )}
+        </>)}
       </div>
     </div>
   );

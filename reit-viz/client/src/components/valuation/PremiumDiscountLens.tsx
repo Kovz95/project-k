@@ -1,4 +1,9 @@
-// Reconstructed from recovered-bundle/PremiumDiscount-CTjk2iA0.js on 2026-06-12
+// Premium ÷ Discount lens of the Valuation Workbench (docs/valuation-pairs-consolidation-plan.md X3):
+// the former Premium / Discount page body, hosted by pages/ValuationWorkbench.tsx. The
+// Workbench subject (ticker or A/B pair) flows in as the target (a pair opens Ticker mode
+// vs B); target changes made here flow back out. Workspace tab key, templates store,
+// hand-off keys and every testid are unchanged.
+// (Body reconstructed from recovered-bundle/PremiumDiscount-CTjk2iA0.js on 2026-06-12.)
 import { syncChartsByTime } from "@/lib/chartView";
 import { getClassTaxonomy, taxonomyLabelMap } from "@/lib/classTaxonomy";
 import { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } from "react";
@@ -47,6 +52,7 @@ import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
 import { getInstances, setInstances } from "@/lib/indicatorInstances";
 import { useLocation } from "wouter";
+import { parseAttributionPair } from "@/lib/attribution";
 const XIcon = X;
 import { useUniverseDefaults } from "@/lib/universeDefaults";
 import { useUniverse } from "@/lib/universeContext";
@@ -197,7 +203,26 @@ function parsePeriodFilter(str: string): ((date: string) => boolean) | null {
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────
-export default function PremiumDiscount() {
+/** What the lens reports up for the Workbench's combined backtest modal. */
+export interface PdTrackRecord {
+  subject: string; comparison: string; valMetric: string; growthMetric: string; band: number;
+  label: string; rationale: string;
+  backtest: { attractive: PdBtStat | null; neutral: PdBtStat | null; expensive: PdBtStat | null; horizonDays: number; stepDays: number } | null;
+}
+export interface PdBtStat { n: number; median: number; hitRate: number }
+
+interface PremiumDiscountLensProps {
+  /** Workbench subject: a ticker, an "A/B" pair (→ Ticker mode vs B) or a basket (ignored). */
+  subject?: string;
+  onSubjectChange?: (subject: string) => void;
+  /** One-shot request to set the valuation metric (first available of `metrics`). */
+  valMetricRequest?: { metrics: string[]; seq: number } | null;
+  onTrackRecord?: (t: PdTrackRecord | null) => void;
+  /** Bumped by the Workbench on each /premium-discount entrance: re-read the screener hand-off key. */
+  handoffSeq?: number;
+}
+
+export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRequest, onTrackRecord, handoffSeq = 0 }: PremiumDiscountLensProps) {
   const [tickers, setTickers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [target, setTarget] = useState("");
@@ -386,20 +411,60 @@ export default function PremiumDiscount() {
     resultFields: ["target", "peerTicker", "peerValueOverride", "basketId", "groupABasketId", "groupBBasketId"],
   });
 
-  // Screener handoff
+  // Screener handoff (wins over the Workbench subject on this mount — see the bridge below)
+  const handoffSeenRef = useRef(false);
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem("pd-screener-handoff");
       if (!raw) return;
       sessionStorage.removeItem("pd-screener-handoff");
       const data = JSON.parse(raw);
-      if (typeof data.ticker === "string" && data.ticker) setTarget(data.ticker);
+      if (typeof data.ticker === "string" && data.ticker) { setTarget(data.ticker); handoffSeenRef.current = true; }
       if (typeof data.valMetric === "string" && data.valMetric) setValMetric(data.valMetric);
       if (typeof data.growthMetric === "string" && data.growthMetric) setGrowthMetric(data.growthMetric);
       if (typeof data.dimension === "string" && data.dimension) setDimension(data.dimension);
       stateRestoredRef.current = true;
     } catch {}
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handoffSeq]);
+
+  // ── Workbench subject bridge ──
+  // In: the Workbench subject → this lens's target; an "A/B" pair opens Ticker
+  // mode vs B; basket subjects are ignored. Declared after the workspace restore
+  // and the screener hand-off so those win on mount; a subject picked on another
+  // lens afterwards wins over the restored target.
+  const pairSubjectRef = useRef(false);
+  useEffect(() => {
+    if (handoffSeenRef.current) { handoffSeenRef.current = false; return; }
+    if (!subject) return;
+    const plain = (s: string) => !!s && !s.startsWith("BASKET:");
+    const pair = parseAttributionPair(subject);
+    if (pair) {
+      if (!plain(pair.a) || !plain(pair.b)) return;
+      pairSubjectRef.current = true;
+      setTarget(pair.a); setCompareMode("ticker"); setPeerTicker(pair.b);
+      stateRestoredRef.current = true;
+    } else if (plain(subject)) {
+      pairSubjectRef.current = false;
+      setTarget(subject);
+      stateRestoredRef.current = true;
+    }
+  }, [subject]);
+  // Out: the target — or "A/B" while a pair subject is still compared vs a ticker.
+  useEffect(() => {
+    if (!onSubjectChange || !target) return;
+    const derived = pairSubjectRef.current && compareMode === "ticker" && peerTicker ? `${target}/${peerTicker}` : target;
+    if (derived !== subject) onSubjectChange(derived);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target, compareMode, peerTicker]);
+  // "Match basis" from the Workbench header: first metric this universe has.
+  useEffect(() => {
+    if (!valMetricRequest) return;
+    const avail = availableMetricsRef.current;
+    const m = valMetricRequest.metrics.find((x) => x && (avail.size === 0 || avail.has(x)));
+    if (m) { valMetricOverrideRef.current = true; setValMetric(m); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [valMetricRequest?.seq]);
 
   // ── Chart refs ────────────────────────────────────────────────────────────
   const premiumContainerRef = useRef<HTMLDivElement>(null);
@@ -2109,8 +2174,16 @@ export default function PremiumDiscount() {
     navigate("/");
   };
 
+  // Workbench bridge: the verdict + its walk-forward track record for the
+  // combined backtest modal (same numbers as the inline strip below).
+  const comparisonLabel = compareMode === "peer" ? `peer median · ${peerLabel || "—"}` : compareMode === "ticker" ? `vs ${peerTicker || "—"}` : compareMode === "basket" ? `basket ${basketLabel}` : `${groupALabel} vs ${groupBLabel}`;
+  useEffect(() => {
+    if (!onTrackRecord || !target) return;
+    onTrackRecord({ subject: target, comparison: comparisonLabel, valMetric, growthMetric, band: rvBand, label: rvVerdictAnalysis.label, rationale: rvVerdictAnalysis.rationale, backtest: rvBacktest });
+  }, [onTrackRecord, target, comparisonLabel, valMetric, growthMetric, rvBand, rvVerdictAnalysis, rvBacktest]);
+
   return (
-    <div className="flex flex-col h-full bg-background overflow-hidden">
+    <div className="flex flex-col h-full bg-background overflow-hidden" data-testid="pd-lens">
       {/* ── Header ── */}
       <div className="border-b border-border bg-card px-4 py-2.5 flex-shrink-0">
         <div className="flex items-end gap-3 flex-wrap">
@@ -2452,7 +2525,8 @@ export default function PremiumDiscount() {
               <span className="text-[10px] font-mono text-muted-foreground" data-testid="rv-verdict-rationale">{rv.rationale}</span>
               <div className="ml-auto flex items-center gap-2">
                 <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Band</label>
-                <select data-testid="rv-band-select" value={String(rvBand)} onChange={(e) => setRvBand(parseFloat(e.target.value))} className="h-6 text-[11px] font-mono bg-background border border-border rounded px-1.5">
+                {/* value formatted to the option spelling: String(0.2) = "0.2" matched no option, so the select showed "Ultra Tight" */}
+                <select data-testid="rv-band-select" value={rvBand.toFixed(2)} onChange={(e) => setRvBand(parseFloat(e.target.value))} className="h-6 text-[11px] font-mono bg-background border border-border rounded px-1.5">
                   <option value="0.05">Ultra Tight (0.05σ)</option>
                   <option value="0.10">Very Tight (0.10σ)</option>
                   <option value="0.20">Tight (0.20σ)</option>
@@ -3184,6 +3258,68 @@ function SimilarStatsCard({ label, stats }: SimilarStatsCardProps) {
         <span>p25 {fmt(stats.p25)}</span>
         <span>p75 {fmt(stats.p75)}</span>
       </div>
+    </div>
+  );
+}
+
+/** Second tab of the Workbench's backtest modal: the P/D lens's RV verdict and
+ *  its walk-forward track record (reported up by PremiumDiscountLens). */
+export function PdTrackRecordPanel({ track, onOpenLens }: { track: PdTrackRecord | null; onOpenLens: () => void }) {
+  if (!track) {
+    return (
+      <div className="text-xs text-muted-foreground py-6 text-center" data-testid="pd-bt-empty">
+        No Premium ÷ Discount verdict yet —{" "}
+        <button className="underline hover:text-foreground" onClick={onOpenLens} data-testid="pd-bt-open-lens">open the lens</button>
+        {" "}to compute it for this subject.
+      </div>
+    );
+  }
+  const fmtPP = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}pp`;
+  const bt = track.backtest;
+  const rows = [
+    ["Attractive", bt?.attractive ?? null, "text-emerald-300", "hit (fwd > 0)"],
+    ["Neutral", bt?.neutral ?? null, "text-amber-300/90", "positive"],
+    ["Expensive", bt?.expensive ?? null, "text-rose-300", "hit (fwd < 0)"],
+  ] as const;
+  return (
+    <div className="space-y-2 text-[11px] font-mono" data-testid="pd-bt-panel">
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-[10px] text-amber-300 uppercase tracking-wider">RV Verdict</span>
+        <span className="font-bold" data-testid="pd-bt-label">{track.label}</span>
+        <span className="text-muted-foreground">{track.rationale}</span>
+      </div>
+      <div className="text-[10px] text-muted-foreground" data-testid="pd-bt-subject">
+        {track.subject} · {track.comparison} · {track.valMetric} vs {track.growthMetric} · band {track.band}σ
+      </div>
+      {bt ? (
+        <table className="w-full text-[10px]" data-testid="pd-bt-table">
+          <thead>
+            <tr className="text-muted-foreground border-b border-border">
+              <th className="text-left px-2 py-1">Verdict</th>
+              <th className="text-right px-1 py-1">n</th>
+              <th className="text-right px-2 py-1">median fwd 1Y rel return</th>
+              <th className="text-right px-2 py-1">hit rate</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([lbl, s, cls, hitWord]) => (
+              <tr key={lbl} className={`border-b border-border/30 ${s ? "" : "opacity-40"}`} data-testid={`pd-bt-${lbl.toLowerCase()}`}>
+                <td className={`px-2 py-1 font-semibold ${cls}`}>{lbl}</td>
+                <td className="px-1 py-1 text-right text-muted-foreground">{s ? s.n : "—"}</td>
+                <td className="px-2 py-1 text-right">{s ? <span className={s.median >= 0 ? "text-emerald-400" : "text-rose-400"}>{fmtPP(s.median)}</span> : <span className="text-muted-foreground">too few samples</span>}</td>
+                <td className="px-2 py-1 text-right text-muted-foreground">{s ? `${s.hitRate.toFixed(0)}% ${hitWord}` : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <div className="text-muted-foreground">Insufficient history for a track record (needs ~120 paired premium/growth points and 300 aligned closes).</div>
+      )}
+      <p className="text-[9px] text-muted-foreground">
+        Forward 1Y (252bd) relative return vs the comparison. The verdict is recomputed walk-forward from prior-only data,
+        sampled every 5bd — the same numbers as the lens's "Verdict track record" strip. Verdicts are LONG-biased by drift;
+        read the hit rate against the Neutral row.
+      </p>
     </div>
   );
 }
