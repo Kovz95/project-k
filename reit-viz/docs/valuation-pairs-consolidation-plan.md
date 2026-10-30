@@ -163,7 +163,7 @@ answers it (named).
 | Phase | Scope | Deletes | Est. |
 |---|---|---|---|
 | **X0** Shared chrome + library | move `MiniChart` & co, `PairDetailCharts`, `PairSeriesDetailOverlay`, `TickerSearchSelect` into `components/`; `lib/valuationContext.ts` with golden tests pinning the chosen convention against today's Valuation / Re-Rate / Distributions / Attribution numbers (documented deltas) | `lib/percentile.ts` (orphaned) | 1 cycle — **SHIPPED 3193111, prod-verified 2026-10-29 (§10)** |
-| **X1** Valuation → Re-Rate | Level columns (Mean / Std / Prem% / Trail), z-band quick chips, custom-day lookback, PagePresets + CSV on Re-Rate, "Valuation" template, `/valuation` alias | `pages/Valuation.tsx` | 1 cycle |
+| **X1** Valuation → Re-Rate | Level columns (Mean / Std / Prem% / Trail), z-band quick chips, custom-day lookback, PagePresets + CSV on Re-Rate, "Valuation" template, `/valuation` alias | `pages/Valuation.tsx` | | 1 cycle — **BUILT 2026-10-30, locally verified (§11); not yet committed** |
 | **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | 2 cycles |
 | **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles |
 | **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles |
@@ -275,4 +275,36 @@ GLPI z −2.60 / 2% / mean 12.17 / −24.1%; MPT Hist % 0%; APLE Re-Rate rich 99
 +3.92 100th; P/D 33% / −0.53; all shared-component surfaces rendering 14 / 14 / 7 / 14 canvases. One
 probe-side gotcha: Ranking's Hist % / Trail columns land after the value rows (trailing batch), so the probe
 waits for the cell. Ranking regression `verify-div-spread.mjs` 14/14 on prod. Zero page / console errors.
+
+## 11. X1 build + verification record
+
+**Built 2026-10-30 (uncommitted).** `pages/Valuation.tsx` (830 lines) deleted; Re-Rate + Residence absorbs it:
+
+| Valuation feature | Where it lives now |
+|---|---|
+| Current / Mean / Std / Z / Pctile / Prem-Disc % / Trail sparkline | Re-Rate **Level** column family (Columns › Level, `vrr-cols-level`, off by default so the page looks as before): Mean · Std · Pctile (raw own-history percentile; Rich% stays the orientation-aware one) · Prem% · Trail (`components/valuation/HistorySparkline.tsx`, the page's canvas sparkline moved verbatim). Sortable + column-filterable like every Re-Rate column. |
+| Lookback 1/2/3/5/7/10Y / All + custom days | `LOOKBACKS` gains 2Y (500) / 7Y (1750) / 10Y (2500) + a **Custom…** entry with a days input (`vrr-lookback`, `vrr-lookback-days`); `lookbackLabel()` renders "900d" |
+| Cheap / Fair / Rich chips + z-band presets + free min/max | z-band row (`vrr-zband-*`, `vrr-chip-cheap/fair/rich`, `vrr-median-z`) that **writes the sort metric's z column filter** (so it shows in / clears from the filter bar); orientation-aware — for a yield the low-z side is Rich |
+| group by level + avg z per group | Re-Rate grouping; group headers now show avg z + avg Rich% of the sort metric (`vrr-group-avg-*`) |
+| class / search / manual / geo / basket scope | Re-Rate already had them |
+| CSV | `vrr-export` — every visible (column × metric) through the column-filter getters, `rerate_<metrics>.csv` |
+| "Valuation" template + `/valuation` | `vrr-template-valuation` button ("Valuation view": one metric, Level only, trailing, sorted by z ascending) + `initialTemplate="valuation"` prop; `/valuation` is an alias route; nav + palette entries removed; PagePresets ("Templates", `reit-viz:vrr:presets`) added for user templates |
+| row → Charts | Re-Rate's chart button / modal "Chart" |
+
+Known differences, deliberate: Re-Rate needs 6 finite points per name (Valuation accepted 4 for parsed
+fundamentals on a 1Y window); the "Fair" band is inclusive (−1 ≤ z ≤ 1) where Valuation's was strict;
+workspaces saved with the old `valuation` tab key open the alias (Re-Rate's own state). `/val-rerate` and
+`/val-residence` routes switched to the children form (the page now takes a prop).
+
+`tsc` + `vite build` clean. **Verified locally** (read-only proxy → prod data, `verify-x1.mjs`, **29/29**,
+zero page / console errors): Level off by default → toggle adds the five columns after z; APLE P/FFO FY2
+5Y Mean 9.09 · Std 1.04 · Pctile 99% · Prem +27.2% = `historyContext` on the trailing 1,260 points
+(mean 9.088, σ 1.039, z 2.381, pct 99.3, prem 27.22 — the retired page's numbers) and z = (Now − Mean)/Std
+from the displayed cells; lookback list 1/2/3/5/7/10Y/Max/Custom, custom 900 → "900d" and back; Cheap 14 /
+Rich 11 chips = rows with z ≤ −1 / ≥ +1, ≤ −1σ band keeps exactly those 14 and appears in the filter bar as
+`z: <=-1`, chip click-through + All clear; CSV downloaded with the Level columns and 72 rows; Templates
+control; Valuation view = Level only, sorted z ascending (−2.60 ≤ −2.34 ≤ …); group by Subindustry → 15
+headers with avg z + rich; `/valuation` → Re-Rate on the Valuation view, no nav link; pair input + Alert me
+intact. X0 regression `verify-x0.mjs` (Valuation section re-pointed at the alias) **27/27**.
+**Prod verification pending the push.**
 

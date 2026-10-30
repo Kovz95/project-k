@@ -108,13 +108,19 @@ export function buildRerateMetrics(availableKeys: string[]): RerateMetric[] {
   return out;
 }
 
-/** Lookback presets in trailing trading days (~250/yr). */
+/** Lookback presets in trailing trading days (~250/yr). The page also takes a
+ *  custom day count (the retired Valuation page's "Custom…"). */
 export const LOOKBACKS: { label: string; days: number }[] = [
   { label: "1Y", days: 250 },
+  { label: "2Y", days: 500 },
   { label: "3Y", days: 750 },
   { label: "5Y", days: 1260 },
+  { label: "7Y", days: 1750 },
+  { label: "10Y", days: 2500 },
   { label: "Max", days: 100000 },
 ];
+/** "5Y" for a preset, "900d" for a custom day count. */
+export const lookbackLabel = (days: number): string => LOOKBACKS.find((l) => l.days === days)?.label ?? `${days}d`;
 
 /** Pro-forma multiple after an X% PRICE move (fundamental held constant). */
 export function proFormaMultiple(m0: number, pctMove: number, dir: MultipleDir): number {

@@ -77,7 +77,6 @@ const YieldCorrelation = lazy(() => import("@/pages/YieldCorrelation"));
 const MacroSensitivity = lazy(() => import("@/pages/MacroSensitivity"));
 const AttributionScreener = lazy(() => import("@/pages/AttributionScreener"));
 const Correlation = lazy(() => import("@/pages/Correlation"));
-const Valuation = lazy(() => import("@/pages/Valuation"));
 const PremiumDiscount = lazy(() => import("@/pages/PremiumDiscount"));
 const Distributions = lazy(() => import("@/pages/Distributions"));
 const ValuationRerateResidence = lazy(() => import("@/pages/ValuationRerateResidence"));
@@ -382,7 +381,6 @@ function NavBar() {
       icon: Gauge,
       universeControlled: true,
       group: [
-        { path: "/valuation", label: "Valuation", icon: Gauge },
         { path: "/premium-discount", label: "Premium / Discount", icon: Percent },
         { path: "/distributions", label: "Distributions", icon: BarChart3 },
         { path: "/val-rerate", label: "Re-Rate + Residence", icon: Percent },
@@ -684,7 +682,6 @@ const PAGES = [
   { path: "/macro", label: "Macro" },
   { path: "/regime", label: "Regime" },
   { path: "/correlation", label: "Correlation" },
-  { path: "/valuation", label: "Valuation" },
   { path: "/performance", label: "Performance" },
   { path: "/event-lab", label: "Event Lab" },
   { path: "/earnings-calendar", label: "Earnings Calendar" },
@@ -828,15 +825,17 @@ function AppShell() {
               <Route path="/yield-correlation" component={YieldCorrelation} />
               <Route path="/macro-sensitivity" component={MacroSensitivity} />
               <Route path="/correlation" component={Correlation} />
-              <Route path="/valuation" component={Valuation} />
+              {/* Valuation is Re-Rate's "Level" view now (docs/valuation-pairs-consolidation-plan.md X1);
+                  the old route opens Re-Rate on that template. */}
+              <Route path="/valuation">{() => <ValuationRerateResidence initialTemplate="valuation" />}</Route>
               <Route path="/premium-discount" component={PremiumDiscount} />
               {/* P/D Screener lives inside the Screeners hub (same component);
                   the old standalone route aliases there. */}
               <Route path="/pd-screener">{() => <Research initialKeys={PD_SCREENER_KEYS} pageTestId="all-screeners-page" />}</Route>
               <Route path="/distributions" component={Distributions} />
-              <Route path="/val-rerate" component={ValuationRerateResidence} />
+              <Route path="/val-rerate">{() => <ValuationRerateResidence />}</Route>
               {/* Old Residence bookmarks land on the merged page */}
-              <Route path="/val-residence" component={ValuationRerateResidence} />
+              <Route path="/val-residence">{() => <ValuationRerateResidence />}</Route>
               {/* Dividend Spread is a metric now (Dividend Yield − 10Y / 2Y Treasury,
                   docs/dividend-spread-embed-plan.md); the old route opens Ranking on that template. */}
               <Route path="/spread">{() => <Ranking initialTemplate="Dividend Spread" />}</Route>

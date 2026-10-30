@@ -5,8 +5,13 @@
 // much time it has actually LIVED at each level (occupancy bands, tail visits,
 // and the forward return that followed). Everything is oriented to "richness":
 // 100 = most expensive vs own history, 0 = cheapest, regardless of the metric.
+//
+// Phase X1 (docs/valuation-pairs-consolidation-plan.md): the retired
+// /valuation page lives here as the "Level" column family (Mean / Std / Pctile /
+// Prem% / Trail), the z-band quick chips, the 2Y/7Y/10Y + custom lookbacks,
+// CSV, templates and the "Valuation" view (`/valuation` opens it).
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
-import { useState, useMemo, useCallback, Fragment } from "react";
+import { useState, useMemo, useCallback, useEffect, Fragment } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
@@ -34,11 +39,13 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
-import { ArrowUp, ArrowDown, ArrowUpDown, Info, LineChart, X, ChevronLeft } from "lucide-react";
+import { ArrowUp, ArrowDown, ArrowUpDown, Info, LineChart, X, ChevronLeft, Download } from "lucide-react";
 import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
+import { HistorySparkline } from "@/components/valuation/HistorySparkline";
+import { PagePresets } from "@/components/PagePresets";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import {
-  LOOKBACKS, getRerateMetric, buildRerateRow, computeCriticalLevels, impliedMoveToMultiple,
+  LOOKBACKS, lookbackLabel, getRerateMetric, buildRerateRow, computeCriticalLevels, impliedMoveToMultiple,
   type RerateRow, type RerateMetric, type CriticalLevel, type CriticalLevels,
 } from "@/lib/valuationRerate";
 import { computeAllMAs } from "@/lib/maUtils";
@@ -100,6 +107,38 @@ const moveColor = (v: number | undefined) =>
   v === undefined || !Number.isFinite(v) ? "text-muted-foreground" : v > 0 ? "text-emerald-400" : v < 0 ? "text-red-400" : "text-muted-foreground";
 const retColor = moveColor;
 
+// Level family (the retired Valuation page): % premium / discount of the
+// current value vs the lookback mean.
+const premOf = (rr: RerateRow | null): number =>
+  rr && rr.stats.mean !== 0 ? ((rr.m0 - rr.stats.mean) / rr.stats.mean) * 100 : NaN;
+
+/** z-band quick filter (bounds inclusive; null = open) — written into the
+ *  per-column filter of the sort metric's z column. */
+interface ZBand { zMin: number | null; zMax: number | null }
+const Z_BANDS: { key: string; label: string; zMin: number | null; zMax: number | null }[] = [
+  { key: "all", label: "All", zMin: null, zMax: null },
+  { key: "le-2", label: "≤ −2σ", zMin: null, zMax: -2 },
+  { key: "-2to-1", label: "−2 to −1σ", zMin: -2, zMax: -1 },
+  { key: "le-1", label: "≤ −1σ", zMin: null, zMax: -1 },
+  { key: "fair", label: "−1 to +1σ", zMin: -1, zMax: 1 },
+  { key: "ge1", label: "≥ +1σ", zMin: 1, zMax: null },
+  { key: "1to2", label: "+1 to +2σ", zMin: 1, zMax: 2 },
+  { key: "ge2", label: "≥ +2σ", zMin: 2, zMax: null },
+];
+const zBandExpr = (b: ZBand): string | undefined =>
+  b.zMin !== null && b.zMax !== null ? `${b.zMin}..${b.zMax}` : b.zMin !== null ? `>=${b.zMin}` : b.zMax !== null ? `<=${b.zMax}` : undefined;
+const parseZBand = (expr: unknown): ZBand => {
+  const s = typeof expr === "string" ? expr.replace(/\s+/g, "") : "";
+  let m = s.match(/^(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)$/);
+  if (m) return { zMin: parseFloat(m[1]), zMax: parseFloat(m[2]) };
+  m = s.match(/^>=(-?\d+(?:\.\d+)?)$/);
+  if (m) return { zMin: parseFloat(m[1]), zMax: null };
+  m = s.match(/^<=(-?\d+(?:\.\d+)?)$/);
+  if (m) return { zMin: null, zMax: parseFloat(m[1]) };
+  return { zMin: null, zMax: null };
+};
+const sameBand = (a: ZBand, b: ZBand) => a.zMin === b.zMin && a.zMax === b.zMax;
+
 const rrOf = (rr: RerateRow | null): number =>
   rr && Math.abs(rr.toCheap) > 0 && Number.isFinite(rr.toRich) ? rr.toRich / Math.abs(rr.toCheap) : NaN;
 
@@ -129,13 +168,15 @@ type SortCol =
   | "ticker"
   // core (level + pro-forma)
   | "m0" | "rich" | "z" | "proForma" | "pfRich" | "seen"
+  // level family (Valuation): own-history mean / σ / raw percentile / premium
+  | "mean" | "std" | "pctile" | "prem"
   // re-rate room
   | "toMedian" | "toRich" | "toCheap" | "rr"
   // residence
   | "richPctTime" | "cheapPctTime" | "richCount" | "cheapCount" | "fwdRich" | "fwdCheap" | "edge";
 const FWD_COLS = new Set<SortCol>(["fwdRich", "fwdCheap", "edge"]);
 
-export default function ValuationRerateResidence() {
+export default function ValuationRerateResidence({ initialTemplate }: { initialTemplate?: "valuation" } = {}) {
   // Parsed fundamentals: "2Q26" chip after the Now value.
   const fundPeriods = useFundamentalPeriods();
   const [, setLocation] = useLocation();
@@ -157,6 +198,7 @@ export default function ValuationRerateResidence() {
   const [lookbackDays, setLookbackDays] = usePersistedState("reit-viz:vrr:lookbackDays", 1260);
   const [basis, setBasis] = usePersistedState<PctBasis>("reit-viz:vrr:basis", "trailing");
   const [horizon, setHorizon] = usePersistedState("reit-viz:vrr:horizon", 63);
+  const [showLevel, setShowLevel] = usePersistedState("reit-viz:vrr:showLevel", false);
   const [showRerate, setShowRerate] = usePersistedState("reit-viz:vrr:showRerate", true);
   const [showResidence, setShowResidence] = usePersistedState("reit-viz:vrr:showResidence", true);
   const [groupBy, setGroupBy] = usePersistedState<GroupLevel>("reit-viz:vrr:groupBy", "none");
@@ -251,11 +293,25 @@ export default function ValuationRerateResidence() {
     return null;
   }, [detail]);
 
-  // At least one section stays on.
-  const toggleSection = (which: "rerate" | "residence") => {
-    if (which === "rerate") setShowRerate(showRerate && showResidence ? false : true);
-    else setShowResidence(showResidence && showRerate ? false : true);
+  // At least one column family stays on.
+  const toggleSection = (which: "level" | "rerate" | "residence") => {
+    const next = { level: showLevel, rerate: showRerate, residence: showResidence };
+    next[which] = !next[which];
+    if (!next.level && !next.rerate && !next.residence) return;
+    setShowLevel(next.level); setShowRerate(next.rerate); setShowResidence(next.residence);
   };
+
+  // The retired /valuation page as a view: one metric, Level columns only,
+  // trailing history, sorted by z ascending (cheapest first).
+  const applyValuationTemplate = useCallback(() => {
+    setPairMode(false);
+    setShowLevel(true); setShowRerate(false); setShowResidence(false);
+    setBasis("trailing"); setLevelMode("percent");
+    setSortCol("z"); setSortMetric(null); setSortDir("asc");
+    setMetricKeys((keys) => (keys.length > 1 ? [keys[0]] : keys));
+  }, [setPairMode, setShowLevel, setShowRerate, setShowResidence, setBasis, setLevelMode, setMetricKeys]);
+  // Alias entrance (/valuation): applied after the workspace's mount-time restore.
+  useEffect(() => { if (initialTemplate === "valuation") applyValuationTemplate(); }, [initialTemplate, applyValuationTemplate]);
 
   const setMetrics = (keys: string[]) => setMetricKeys(keys.length ? keys : metricKeys);
   const removeMetric = (key: string) =>
@@ -467,6 +523,10 @@ export default function ValuationRerateResidence() {
       case "m0": v = c.rr?.m0 ?? c.res?.m0 ?? NaN; break;
       case "rich": v = cellRich(c, m); break;
       case "z": v = c.rr?.nowZ ?? NaN; break;
+      case "mean": v = c.rr?.stats.mean ?? NaN; break;
+      case "std": v = c.rr?.stats.std ?? NaN; break;
+      case "pctile": v = c.rr?.nowPctile ?? NaN; break;
+      case "prem": v = premOf(c.rr); break;
       case "proForma": v = indicatorMode ? (indSortOk(c) ? (c.rr?.proForma ?? NaN) : NaN) : criticalMode ? (c.rr?.critical?.support?.move ?? NaN) : (c.rr?.proForma ?? NaN); break;
       case "pfRich": v = indicatorMode ? (indSortOk(c) ? cellPfRich(c, m) : NaN) : criticalMode ? (c.rr?.critical?.resistance?.move ?? NaN) : cellPfRich(c, m); break;
       case "seen": v = indicatorMode ? (indSortOk(c) ? (c.indAnchor?.move ?? NaN) : NaN) : criticalMode ? critRatio(c.rr) : (c.res?.proFormaFreqRicher ?? NaN); break;
@@ -500,7 +560,9 @@ export default function ValuationRerateResidence() {
         ? [["proForma", "↓Supp"], ["pfRich", "↑Res"], ["seen", "S↔R"]]
         : [["proForma", `@${fmtMove(pctMove)}`], ["pfRich", "PF Rich%"], ["seen", "Seen%"]];
     const cols: [SortCol, string][] = [
-      ["m0", "Now"], ["rich", "Rich%"], ["z", "z"], ...anchorCols,
+      ["m0", "Now"], ["rich", "Rich%"], ["z", "z"],
+      ...(showLevel ? [["mean", "Mean"], ["std", "Std"], ["pctile", "Pctile"], ["prem", "Prem%"]] as [SortCol, string][] : []),
+      ...anchorCols,
       ...(showRerate ? [["toMedian", "→Med"], ["toRich", "↑Rich"], ["toCheap", "↓Cheap"], ["rr", "R:R"]] as [SortCol, string][] : []),
       ...(showResidence ? [["richPctTime", "≥90%"], ["cheapPctTime", "≤10%"], ["richCount", "Runs≥90"], ["cheapCount", "Runs≤10"],
         ["fwdRich", "Fwd@90"], ["fwdCheap", "Fwd@10"], ["edge", "Edge"]] as [SortCol, string][] : []),
@@ -516,20 +578,27 @@ export default function ValuationRerateResidence() {
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [metrics, pairRatioMetric, pairMode, levelMode, indLabel, pctMove, showRerate, showResidence, horizon, indBasis]);
+  }, [metrics, pairRatioMetric, pairMode, levelMode, indLabel, pctMove, showLevel, showRerate, showResidence, horizon, indBasis]);
   const cf = useColumnFilters(filterColumns, { persistKey: "val-rerate-residence" });
+
+  // z-band quick filter = the sort metric's z column filter (so it shows in the
+  // filter bar and clears from there too).
+  const zKey = `z:${effSortMetric}`;
+  const zBand = useMemo(() => parseZBand(cf.filters[zKey]), [cf.filters, zKey]);
+  const zBandOn = zBand.zMin !== null || zBand.zMax !== null;
+  const setZBand = (b: ZBand) => cf.setFilter(zKey, zBandExpr(b));
 
   // ── Workspace save/restore ──
   const serializeVrr = useCallback(() => ({
     metricKeys, pctMove, levelMode, indMaType, indMaPeriod, indBasis, lookbackDays, basis, horizon,
-    showRerate, showResidence, groupBy, search, pairMode, pairBasis, customPairs, classFilters,
+    showLevel, showRerate, showResidence, groupBy, search, pairMode, pairBasis, customPairs, classFilters,
     sortCol, sortMetric, sortDir, detailIndicators,
     basketId: basketScope.basketId,
     geoNations: [...geo.state.nations],
     geoExchanges: [...geo.state.exchanges],
     colFilters: cf.filters,
   }), [metricKeys, pctMove, levelMode, indMaType, indMaPeriod, indBasis, lookbackDays, basis, horizon,
-    showRerate, showResidence, groupBy, search, pairMode, pairBasis, customPairs, classFilters,
+    showLevel, showRerate, showResidence, groupBy, search, pairMode, pairBasis, customPairs, classFilters,
     sortCol, sortMetric, sortDir, detailIndicators, basketScope.basketId, geo.state.nations, geo.state.exchanges, cf.filters]);
   const restoreVrr = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
@@ -543,6 +612,7 @@ export default function ValuationRerateResidence() {
     if (num(s.lookbackDays)) setLookbackDays(s.lookbackDays);
     if (typeof s.basis === "string") setBasis(s.basis);
     if (num(s.horizon)) setHorizon(s.horizon);
+    if (typeof s.showLevel === "boolean") setShowLevel(s.showLevel);
     if (typeof s.showRerate === "boolean") setShowRerate(s.showRerate);
     if (typeof s.showResidence === "boolean") setShowResidence(s.showResidence);
     if (typeof s.groupBy === "string") setGroupBy(s.groupBy);
@@ -560,7 +630,7 @@ export default function ValuationRerateResidence() {
     if (Array.isArray(s.geoExchanges)) geo.setExchanges(new Set(s.geoExchanges));
     if (s.colFilters !== undefined) cf.setAll(s.colFilters);
   }, [setMetricKeys, setPctMove, setLevelMode, setIndMaType, setIndMaPeriod, setIndBasis, setLookbackDays, setBasis,
-    setHorizon, setShowRerate, setShowResidence, setGroupBy, setPairMode, setPairBasis, setCustomPairs, setClassFilters,
+    setHorizon, setShowLevel, setShowRerate, setShowResidence, setGroupBy, setPairMode, setPairBasis, setCustomPairs, setClassFilters,
     setDetailIndicators, basketScope.setBasketId, geo.setNations, geo.setExchanges, cf.setAll]);
   useWorkspaceTab("val-rerate", serializeVrr, restoreVrr);
   useAlertApply("page:val-rerate", restoreVrr);
@@ -594,6 +664,24 @@ export default function ValuationRerateResidence() {
     return r;
   }, [baseRows, cf.apply, sortCol, effSortMetric, sortDir, horizon]);
 
+  // Cheap / Fair / Rich counts on the in-scope rows (before the column
+  // filters, so the chips stay stable while a band is applied), orientation-
+  // aware: for a yield a LOW z is the rich side.
+  const sortMetricDef = effMetrics[effMetricKeys.indexOf(effSortMetric)] ?? effMetrics[0];
+  const zSummary = useMemo(() => {
+    const zs = baseRows.map((r) => r.byMetric[effSortMetric]?.rr?.nowZ).filter((z): z is number => typeof z === "number" && Number.isFinite(z));
+    if (!zs.length) return null;
+    const low = zs.filter((z) => z <= -1).length, high = zs.filter((z) => z >= 1).length;
+    const lowIsCheap = sortMetricDef?.lowIsCheap ?? true;
+    const sorted = [...zs].sort((a, b) => a - b);
+    return {
+      cheap: lowIsCheap ? low : high, rich: lowIsCheap ? high : low, fair: zs.length - low - high,
+      cheapBand: lowIsCheap ? { zMin: null, zMax: -1 } : { zMin: 1, zMax: null },
+      richBand: lowIsCheap ? { zMin: 1, zMax: null } : { zMin: null, zMax: -1 },
+      medianZ: sorted[Math.floor(sorted.length / 2)], n: zs.length,
+    };
+  }, [baseRows, effSortMetric, sortMetricDef]);
+
   const grouped = useMemo(() => {
     if (groupBy === "none") return null;
     const map = new Map<string, MultiRow[]>();
@@ -621,7 +709,7 @@ export default function ValuationRerateResidence() {
   );
 
   const hLabel = HORIZONS.find((h) => h.days === horizon)?.label ?? "";
-  const colsPerMetric = 6 + (showRerate ? 4 : 0) + (showResidence ? 8 : 0);
+  const colsPerMetric = 6 + (showLevel ? 5 : 0) + (showRerate ? 4 : 0) + (showResidence ? 8 : 0);
   const totalCols = 2 + effMetrics.length * colsPerMetric;
 
   const metricHeaderCells = (m: RerateMetric) => (
@@ -630,6 +718,16 @@ export default function ValuationRerateResidence() {
       {Th({ col: "m0", label: "Now", title: "Current value", metricKey: m.key, sep: true })}
       {Th({ col: "rich", label: "Rich%", title: "Richness percentile vs own history (100 = most expensive, 0 = cheapest; orientation-aware)", metricKey: m.key })}
       {Th({ col: "z", label: "z", title: "Current z-score vs history", metricKey: m.key })}
+      {/* Level family (the retired Valuation page) */}
+      {showLevel && (
+        <>
+          {Th({ col: "mean", label: "Mean", title: "Mean of the lookback history", metricKey: m.key, sep: true })}
+          {Th({ col: "std", label: "Std", title: "Sample standard deviation of the lookback history", metricKey: m.key })}
+          {Th({ col: "pctile", label: "Pctile", title: "Raw percentile of the current value in its history (0 = lowest reading, 100 = highest; Rich% is the orientation-aware version)", metricKey: m.key })}
+          {Th({ col: "prem", label: "Prem%", title: "Premium / discount of the current value vs the lookback mean", metricKey: m.key })}
+          <th className="px-2 py-1 text-center" title="Trail: the lookback history with its mean and ±1σ band">Trail</th>
+        </>
+      )}
       {indicatorMode ? (
         <>
           {Th({ col: "proForma", label: `@${indLabel}`, title: `Pro-forma value when ${indBasis === "price" ? "PRICE" : "the multiple"} reaches its ${indLabel}`, metricKey: m.key })}
@@ -682,6 +780,25 @@ export default function ValuationRerateResidence() {
     setLocation("/");
   };
 
+  // CSV of the visible table: every shown (column × metric) through the same
+  // getters the column filters use.
+  const exportCsv = () => {
+    const q = (s: string) => `"${String(s ?? "").replace(/"/g, '""')}"`;
+    const numCols = filterColumns.filter((c) => c.key !== "ticker");
+    const headers = [pairMode ? "Pair" : "Ticker", "Name", "Sector", "Subindustry", ...numCols.map((c) => c.label)];
+    const lines = visible.map((r) => [
+      r.meta.ticker, q(r.meta.name), q(r.meta.sector), q(r.meta.subindustry),
+      ...numCols.map((c) => { const v = c.get(r); return typeof v === "number" && Number.isFinite(v) ? String(+v.toFixed(4)) : ""; }),
+    ].join(","));
+    const blob = new Blob([[headers.join(","), ...lines].join("\n")], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `rerate_${effMetricKeys.join("_").replace(/[^a-zA-Z0-9_]/g, "_")}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const STICKY0 = "sticky left-0 bg-card z-10";
   const STICKY1 = "sticky left-7 bg-card z-10";
   const lowMark = <span className="text-[8px] align-super text-amber-400/70">*</span>;
@@ -713,6 +830,15 @@ export default function ValuationRerateResidence() {
         <td onClick={onCell} className={`${cls} border-l border-border/60`}>{fmtVal(rr?.m0 ?? res?.m0, vk)}{vk && <PeriodChip period={periodLabelFor(fundPeriods, vk)} className="ml-1" testId={`rerate-period-${meta.ticker}-${vk}`} />}</td>
         <td onClick={onCell} className={`${cls} ${richColor(rich)}`}>{fmtPct(rich)}</td>
         <td onClick={onCell} className={`${cls} text-muted-foreground`}>{fmtZ(rr?.nowZ)}</td>
+        {showLevel && (
+          <>
+            <td onClick={onCell} className={`${cls} border-l border-border/60 text-muted-foreground`}>{fmtVal(rr?.stats.mean, vk)}</td>
+            <td onClick={onCell} className={`${cls} text-muted-foreground/60`}>{fmtVal(rr?.stats.std, vk)}</td>
+            <td onClick={onCell} className={`${cls} ${richColor(rr ? richOf(rr.nowPctile, m.lowIsCheap) : undefined)}`}>{rr ? `${fmtPct(rr.nowPctile)}%` : "—"}</td>
+            <td onClick={onCell} className={`${cls} ${rr ? (m.lowIsCheap ? premOf(rr) < -10 : premOf(rr) > 10) ? "text-emerald-400" : (m.lowIsCheap ? premOf(rr) > 10 : premOf(rr) < -10) ? "text-red-400" : "text-muted-foreground" : ""}`}>{Number.isFinite(premOf(rr)) ? `${premOf(rr) > 0 ? "+" : ""}${premOf(rr).toFixed(1)}%` : "—"}</td>
+            <td onClick={onCell} className="px-1 py-1 cursor-pointer"><HistorySparkline values={c.trailing?.filter(Number.isFinite) ?? []} mean={rr?.stats.mean ?? null} std={rr?.stats.std ?? null} current={rr?.m0 ?? null} /></td>
+          </>
+        )}
         {indicatorMode ? (
           <>
             <td onClick={onCell} className={cls} title={indOk ? `${indLabel} @ ${fmtVal(c.indAnchor!.level, vk && (indBasis === "price" ? "close" : vk))} · ${fmtMove(c.indAnchor!.move)} away (${indBasis} basis)` : c.indAnchor ? `${indLabel} reached, but the multiple is undefined on this scale (history touches zero)` : `no ${indLabel} (insufficient history)`}>{indOk ? fmtVal(rr?.proForma, vk) : "—"}</td>
@@ -841,6 +967,11 @@ export default function ValuationRerateResidence() {
         <div>
           <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-0.5">Columns</div>
           <div className="flex rounded border border-border/40 overflow-hidden h-7">
+            <button type="button" onClick={() => toggleSection("level")} data-testid="vrr-cols-level"
+              title="Own-history level: Mean / Std / Pctile / Prem% / Trail (the retired Valuation page)"
+              className={`px-2.5 text-xs font-medium ${showLevel ? "bg-sky-500/20 text-sky-200" : "text-muted-foreground hover:bg-accent"}`}>
+              Level
+            </button>
             <button type="button" onClick={() => toggleSection("rerate")} data-testid="vrr-cols-rerate"
               title="Implied re-rate moves: →Med / ↑Rich / ↓Cheap / R:R"
               className={`px-2.5 text-xs font-medium ${showRerate ? "bg-sky-500/20 text-sky-200" : "text-muted-foreground hover:bg-accent"}`}>
@@ -927,12 +1058,19 @@ export default function ValuationRerateResidence() {
         </div>
         <div className={basis === "trailing" ? "" : "opacity-40 pointer-events-none"}>
           <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-0.5">History</div>
-          <Select value={String(lookbackDays)} onValueChange={(v) => setLookbackDays(Number(v))}>
-            <SelectTrigger className="h-7 w-20 text-xs"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {LOOKBACKS.map((l) => <SelectItem key={l.days} value={String(l.days)} className="text-xs">{l.label}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          <div className="flex items-center gap-1">
+            <Select value={LOOKBACKS.some((l) => l.days === lookbackDays) ? String(lookbackDays) : "custom"} onValueChange={(v) => { if (v === "custom") setLookbackDays(1000); else setLookbackDays(Number(v)); }}>
+              <SelectTrigger className="h-7 w-20 text-xs" data-testid="vrr-lookback"><SelectValue>{lookbackLabel(lookbackDays)}</SelectValue></SelectTrigger>
+              <SelectContent>
+                {LOOKBACKS.map((l) => <SelectItem key={l.days} value={String(l.days)} className="text-xs">{l.label}</SelectItem>)}
+                <SelectItem value="custom" className="text-xs">Custom…</SelectItem>
+              </SelectContent>
+            </Select>
+            {!LOOKBACKS.some((l) => l.days === lookbackDays) && (
+              <Input type="number" className="h-7 w-[70px] text-xs font-mono px-1.5" value={lookbackDays} min={20} max={10000} placeholder="days"
+                onChange={(e) => { const n = parseInt(e.target.value); if (n >= 20) setLookbackDays(n); }} data-testid="vrr-lookback-days" />
+            )}
+          </div>
         </div>
         <div>
           <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-0.5">Fwd horizon</div>
@@ -997,7 +1135,8 @@ export default function ValuationRerateResidence() {
       <div className="px-3 py-1.5 text-[11px] text-muted-foreground border-b border-border flex items-start gap-1.5">
         <Info className="w-3 h-3 mt-0.5 flex-shrink-0" />
         <span>
-          <b>Rich%</b> = richness vs the stock's own {basis === "trailing" ? `trailing ${LOOKBACKS.find((l) => l.days === lookbackDays)?.label}` : "expanding"} history (100 = most expensive, 0 = cheapest; orientation-aware, so yields invert).
+          <b>Rich%</b> = richness vs the stock's own {basis === "trailing" ? `trailing ${lookbackLabel(lookbackDays)}` : "expanding"} history (100 = most expensive, 0 = cheapest; orientation-aware, so yields invert).
+          {showLevel && <> <b>Mean / Std / Pctile / Prem%</b> = the lookback mean and σ, the raw percentile of today's value and its % premium to the mean; <b>Trail</b> = the history with the ±1σ band.</>}
           {" "}<b>@{fmtMove(pctMove)}</b> = pro-forma level after the move (a price move for valuation multiples), <b>Seen%</b> = how much of history was at least that rich (<b>ATH</b> = never).
           {showRerate && <> <b>→Med / ↑Rich / ↓Cheap</b> = implied % move to re-rate to that historical anchor — upside/downside room.</>}
           {showResidence && <> <b>≥90 / ≤10</b> = share of history in the rich/cheap tail; <b>Fwd@90 / Fwd@10</b> = median {hLabel} forward return from those tails; <b>Edge</b> = rich-tail return − baseline; <b>Occ.</b> = time per richness band. Dimmed (*) = fewer than {MIN_TAIL_N} tail days.</>}
@@ -1007,8 +1146,58 @@ export default function ValuationRerateResidence() {
       </div>
 
       {/* Table */}
+      {/* z-band quick filter (the retired Valuation page's chips) on the sort metric's z column */}
+      <div className="flex-shrink-0 flex items-center gap-1.5 px-3 py-1 border-b border-border/50 flex-wrap" data-testid="vrr-zband">
+        <span className="text-[10px] uppercase tracking-wider text-muted-foreground" title={`Show only rows whose ${sortMetricDef?.label ?? ""} z-score (vs own ${basis === "trailing" ? lookbackLabel(lookbackDays) : "expanding"} history) falls in this band`}>z band</span>
+        <div className="flex rounded overflow-hidden border border-border/60 h-6">
+          {Z_BANDS.map((b) => {
+            const on = sameBand(zBand, b);
+            return (
+              <button key={b.key} type="button" onClick={() => setZBand({ zMin: b.zMin, zMax: b.zMax })}
+                className={`px-1.5 text-[10px] font-medium transition-colors ${on ? "bg-primary text-primary-foreground" : "bg-muted/20 text-muted-foreground hover:bg-muted/40"}`}
+                data-testid={`vrr-zband-${b.key}`}>{b.label}</button>
+            );
+          })}
+        </div>
+        <Input type="number" step={0.1} value={zBand.zMin ?? ""} placeholder="min" title="Minimum z (blank = open)" data-testid="vrr-zband-min"
+          onChange={(e) => { const v = parseFloat(e.target.value); setZBand({ ...zBand, zMin: Number.isFinite(v) ? v : null }); }}
+          className="h-6 w-[52px] text-[11px] font-mono px-1 text-center" />
+        <span className="text-[10px] text-muted-foreground">to</span>
+        <Input type="number" step={0.1} value={zBand.zMax ?? ""} placeholder="max" title="Maximum z (blank = open)" data-testid="vrr-zband-max"
+          onChange={(e) => { const v = parseFloat(e.target.value); setZBand({ ...zBand, zMax: Number.isFinite(v) ? v : null }); }}
+          className="h-6 w-[52px] text-[11px] font-mono px-1 text-center" />
+        {zBandOn && <span className="text-[10px] text-primary font-mono" data-testid="vrr-zband-summary">{visible.length} of {baseRows.length}</span>}
+        {zSummary && (
+          <div className="flex items-center gap-2 ml-auto">
+            {([
+              { key: "cheap", label: "Cheap", count: zSummary.cheap, band: zSummary.cheapBand, cls: "bg-green-500/10 text-green-400" },
+              { key: "fair", label: "Fair", count: zSummary.fair, band: { zMin: -1, zMax: 1 }, cls: "bg-muted text-muted-foreground" },
+              { key: "rich", label: "Rich", count: zSummary.rich, band: zSummary.richBand, cls: "bg-red-500/10 text-red-400" },
+            ] as const).map((c) => {
+              const on = sameBand(zBand, c.band);
+              return (
+                <button key={c.key} type="button" onClick={() => setZBand(on ? { zMin: null, zMax: null } : { ...c.band })}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors ${c.cls} ${on ? "ring-1 ring-current" : "hover:brightness-125"}`}
+                  title={`${c.label}: ${zBandExpr(c.band) ?? ""} on ${sortMetricDef?.label ?? ""} z (orientation-aware) — click to show only these${on ? " (click again to clear)" : ""}`}
+                  data-testid={`vrr-chip-${c.key}`}>{c.label}: {c.count}</button>
+              );
+            })}
+            <span className="text-[10px] text-muted-foreground/60 font-mono" data-testid="vrr-median-z">Med z: {zSummary.medianZ.toFixed(2)}</span>
+          </div>
+        )}
+      </div>
       <div className="flex-shrink-0 flex items-center gap-2 px-3 py-1 border-b border-border">
         <ColumnFilterBar cf={cf} shown={visible.length} total={baseRows.length} className="flex-1 min-w-0" />
+        <button type="button" onClick={applyValuationTemplate} data-testid="vrr-template-valuation"
+          title="The retired Valuation page as a view: one metric, Level columns only, trailing history, cheapest (lowest z) first"
+          className="h-6 px-2 rounded text-[10px] border border-border text-muted-foreground hover:text-foreground hover:bg-card/80">
+          Valuation view
+        </button>
+        <PagePresets storageKey="reit-viz:vrr:presets" label="Templates" testIdPrefix="vrr-presets" capture={() => serializeVrr()} apply={(c) => restoreVrr(c)} />
+        <button type="button" onClick={exportCsv} data-testid="vrr-export"
+          className="h-6 px-2 rounded text-[10px] border border-border text-muted-foreground hover:text-foreground hover:bg-card/80 inline-flex items-center gap-1">
+          <Download className="w-3 h-3" /> CSV
+        </button>
         {!pairMode && (
           <AlertMeButton
             screenId="val-rerate"
@@ -1062,6 +1251,14 @@ export default function ValuationRerateResidence() {
                   <td colSpan={totalCols} className={`px-2 py-1 text-left text-[11px] font-semibold text-foreground/80 uppercase tracking-wider ${STICKY0}`}>
                     <span className="inline-block w-3">{grpCollapse.isCollapsed(name) ? "▸" : "▾"}</span>
                     {name}<span className="text-muted-foreground font-normal normal-case"> · {gr.length}</span>
+                    {(() => {
+                      const zs = gr.map((r) => r.byMetric[effSortMetric]?.rr?.nowZ).filter((z): z is number => typeof z === "number" && Number.isFinite(z));
+                      const rs = gr.map((r) => cellRich(r.byMetric[effSortMetric], sortMetricDef)).filter((x) => Number.isFinite(x));
+                      if (!zs.length) return null;
+                      const avgZ = zs.reduce((a, b) => a + b, 0) / zs.length;
+                      const avgR = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : NaN;
+                      return <span className="text-muted-foreground font-normal normal-case font-mono" data-testid={`vrr-group-avg-${name}`}> · avg z {fmtZ(avgZ)} · rich {fmtPct(avgR)}</span>;
+                    })()}
                   </td>
                 </tr>
                 {!grpCollapse.isCollapsed(name) && gr.map(renderRow)}
@@ -1084,7 +1281,7 @@ export default function ValuationRerateResidence() {
                 <div>
                   <div className="text-sm font-semibold">{detail.meta.ticker} <span className="text-muted-foreground font-normal">· {detail.meta.name}</span></div>
                   <div className="text-[11px] text-muted-foreground mt-0.5">
-                    {m.label}{detail.meta.legA && !pairMode ? <span className="text-purple-300/80"> (A/B ratio · fwd = price ratio)</span> : null} · {basis === "trailing" ? `trailing ${LOOKBACKS.find((l) => l.days === lookbackDays)?.label}` : "expanding history"}{res ? ` · ${res.n.toLocaleString()} obs` : ""}
+                    {m.label}{detail.meta.legA && !pairMode ? <span className="text-purple-300/80"> (A/B ratio · fwd = price ratio)</span> : null} · {basis === "trailing" ? `trailing ${lookbackLabel(lookbackDays)}` : "expanding history"}{res ? ` · ${res.n.toLocaleString()} obs` : ""}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1240,7 +1437,7 @@ export default function ValuationRerateResidence() {
             </button>
             <div className="text-sm font-bold font-mono text-purple-300">{detail.meta.legA} / {detail.meta.legB}</div>
             <span className="text-xs text-muted-foreground">
-              {pairMode && pairBasis === "price" ? "Price ratio" : `${detail.metric.label} ratio`} · {basis === "trailing" ? `trailing ${LOOKBACKS.find((l) => l.days === lookbackDays)?.label}` : "expanding history"}
+              {pairMode && pairBasis === "price" ? "Price ratio" : `${detail.metric.label} ratio`} · {basis === "trailing" ? `trailing ${lookbackLabel(lookbackDays)}` : "expanding history"}
             </span>
             <button
               onClick={() => navigateToPairs(detail.meta.legA!, detail.meta.legB!)}
@@ -1276,7 +1473,7 @@ export default function ValuationRerateResidence() {
                 ratioSeries={detailChartData.ratio}
                 zScoreSeries={detailChartData.z}
                 ratioTitle={`${pairMode && pairBasis === "price" ? "Price" : detail.metric.label} ratio: ${detail.meta.legA} / ${detail.meta.legB} (${detailChartData.ratio.length} pts)`}
-                zScoreTitle={`Z-Score (${basis === "expanding" ? "expanding history" : `rolling ${LOOKBACKS.find((l) => l.days === lookbackDays)?.label} window`})`}
+                zScoreTitle={`Z-Score (${basis === "expanding" ? "expanding history" : `rolling ${lookbackLabel(lookbackDays)} window`})`}
                 indicatorsMap={detailIndicators}
                 onChangeIndicatorsMap={setDetailIndicators}
               />
