@@ -343,6 +343,8 @@ function NavBar() {
         { path: "/correlation", label: "Correlation", icon: Link2 },
         { path: "/heatmap", label: "Heatmap", icon: Grid3X3 },
         { path: "/pca", label: "PCA", icon: ScatterChart },
+        // ADV buckets per name (was palette-only — nav review 2026-10-30)
+        { path: "/liquidity-capacity", label: "Liquidity Capacity", icon: BarChart2 },
       ],
     },
     {
