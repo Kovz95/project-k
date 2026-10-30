@@ -164,7 +164,7 @@ answers it (named).
 |---|---|---|---|
 | **X0** Shared chrome + library | move `MiniChart` & co, `PairDetailCharts`, `PairSeriesDetailOverlay`, `TickerSearchSelect` into `components/`; `lib/valuationContext.ts` with golden tests pinning the chosen convention against today's Valuation / Re-Rate / Distributions / Attribution numbers (documented deltas) | `lib/percentile.ts` (orphaned) | 1 cycle — **SHIPPED 3193111, prod-verified 2026-10-29 (§10)** |
 | **X1** Valuation → Re-Rate | Level columns (Mean / Std / Prem% / Trail), z-band quick chips, custom-day lookback, PagePresets + CSV on Re-Rate, "Valuation" template, `/valuation` alias | `pages/Valuation.tsx` | | 1 cycle — **SHIPPED b91a1a1, prod-verified 2026-10-30 (§11)** |
-| **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | | 2 cycles — **BUILT 2026-10-30, locally verified (§12); not yet committed** |
+| **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | | 2 cycles — **SHIPPED 88c87d4, prod-verified 2026-10-30 (§12)** |
 | **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles |
 | **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles |
 | **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code | 1 cycle |
@@ -313,7 +313,7 @@ alias on the Valuation view, no nav link. X0 regression `verify-x0.mjs` **25/25*
 
 ## 12. X2 build + verification record
 
-**Built 2026-10-30 (uncommitted).** `pages/Distributions.tsx` (1,660 lines) deleted. The renderers and their
+**Built 2026-10-30. SHIPPED 88c87d4 (deploy run 40986852632), prod-verified the same day.** `pages/Distributions.tsx` (1,660 lines) deleted. The renderers and their
 stats moved verbatim into `components/valuation/DistributionViews.tsx` (`computeDistStats`, `computeReturns`,
 `computeLevelDist` / `computeReturnDist`, `SmallMultiplesView`, `OverlayView`, `BoxView`, `PeerView` + `buildPeerData`,
 `LongsShorts`, `RegimeStrip`, `ReturnDistCard`); Re-Rate + Residence hosts them over the series it already loads
@@ -350,5 +350,9 @@ density curves + 18 / 18 shortlist; Box 72 rows; Peers now cross-section, Sub-in
 in the same tab); Pairs chart picker lists Return Distribution → tile ESS/MAA n 4,232, 1Y → n 250 =
 `computeReturnDist` on the pair's close ratio (Ann.σ equal). Regressions: `verify-x0.mjs` **24/24**,
 `verify-x1.mjs` **29/29** (both now exercise the aliases after a prior Re-Rate visit).
-**Prod verification pending the push.**
+**Prod (88c87d4):** `verify-x2.mjs` read-only against `https://45.63.20.126` (`PROD=1`, stores blocked, `?kiosk=1`)
+— **26/26** (the three dev-import ground truths are local-only) with identical numbers: APLE Tails 37.66% / −6.76 /
+145.56 / −2.65% / −4.94%, 72 cards, returns card Ann.σ = the Tails column, Overlay / Box / Peers + sub-ind, peers CSV,
+modal tails, `/distributions` alias after a prior Re-Rate visit, Pairs Return Distribution tile ESS/MAA n 4,232 → 1Y
+n 250. Regressions on prod: `verify-x0.mjs` **22/22**, `verify-x1.mjs` **27/27**. Zero page / console errors.
 
