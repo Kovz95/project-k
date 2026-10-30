@@ -172,7 +172,7 @@ answers it (named).
 | **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code || 1 cycle — **SHIPPED 4b69e28, prod-verified 2026-10-30 (§13)** |
 | **X6** Pair Ratios → Pair Rank (added 2026-10-30 by user decision; supersedes §3 "leave alone") | Pair Rank gains a **Ratios** tab = the Pair Ratios page body on Pair Rank's scope; `/pair-ratios` alias; nav Pairs › Compare · Pair Rank | `pages/PairRatios.tsx` (body becomes `components/pairRank/PairRatiosTab.tsx`) | 1 cycle — **SHIPPED eb89f0a, prod-verified 2026-10-30 (§16)** |
 | **X7** Universe hub (added 2026-10-30 by user decision, nav follow-up) | one **Universe** tab hosting Workbook (Universe) · Global (Global Universe Explorer) · Baskets as families, pages mounted unchanged; `/global-universe`, `/baskets` aliases; nav alias highlighting for every consolidated route | nothing (shell only) | 1 cycle — **SHIPPED 4ab8c23, prod-verified 2026-10-30 (§17)** |
-| **X8** Earnings Calendar → Event Lab (added 2026-10-30 by user decision, nav follow-up) | Event Lab gains an **Earnings Calendar** family = `pages/EarningsCalendar.tsx` mounted unchanged; `/earnings-calendar` alias; Event Lab aliases light the nav entry | nothing (shell only) | 1 cycle — **BUILT 2026-10-30, locally verified (§18); not yet committed** |
+| **X8** Earnings Calendar → Event Lab (added 2026-10-30 by user decision, nav follow-up) | Event Lab gains an **Earnings Calendar** family = `pages/EarningsCalendar.tsx` mounted unchanged; `/earnings-calendar` alias; Event Lab aliases light the nav entry | nothing (shell only) | 1 cycle — **SHIPPED 95954bd, prod-verified 2026-10-30 (§18)** |
 
 X1, X2 and X5 are independent of X3/X4 and deliver most of the simplification on their own. X3 is the
 big refactor the ask names; it can be stopped after X0–X2 + X5 with no loss.
@@ -590,7 +590,7 @@ Sensitivity; a menu home for Liquidity Capacity.
 **Why (user decision 2026-10-30, nav follow-up):** the calendar is the upcoming prints; Event Lab's Earnings family is what
 happened after past prints — one subject, and Event Lab is already a family shell.
 
-**Built 2026-10-30 (uncommitted).** `pages/eventlab/EventLab.tsx`: family `calendar` ("Earnings Calendar", fifth tab after
+**Built 2026-10-30. SHIPPED 95954bd (deploy run 41058820963), prod-verified the same day.** `pages/eventlab/EventLab.tsx`: family `calendar` ("Earnings Calendar", fifth tab after
 Earnings) lazily mounting `pages/EarningsCalendar.tsx` **unchanged** (month grid, prev / next, the six-level classification
 + country / exchange filters, find-a-company with suggestions and the next-print readout, workspace key `earnings-calendar`,
 `earncal-*` testids — nothing ported). `App.tsx`: `/earnings-calendar` → `<EventLab initialFamily="calendar" />`; the top-level
@@ -604,4 +604,13 @@ Performance · Event Study · Sigma · Earnings · Earnings Calendar; `/earnings
 grid (October 2026 → November 2026 → back), 8 classification / geo filters, find "PLD" → suggestion → Enter → "PLD:
 2027-01-20 (pre-market) — in 82d"; the Earnings (reaction) family still mounts; `/sigma-move` → Sigma and then
 `/earnings-calendar` → calendar on the same instance; top nav has no Earnings Cal entry and Event Lab lights up on the
-alias. Regression: `verify-x7.mjs` 13/13. **Prod verification pending the push.**
+alias. Regression: `verify-x7.mjs` 13/13.
+
+**Prod (95954bd):** `verify-x8.mjs` read-only against `https://45.63.20.126` (`PROD=1`, stores blocked, non-GET `/api`
+calls aborted except the read-only POSTs — now also `quotes/live`, which the Sigma family uses) — **12/12**, zero page /
+console errors, no write attempted; PLD's next print 2027-01-20 (pre-market) matches local. Regression on prod:
+`verify-x7.mjs` **13/13**.
+
+**Nav end state after X8:** Charts · Walls · Universe · Cross-Section · Pairs · Macro · Valuation · Event Lab · Sentiment ·
+Research · Setups · Data — twelve entries, down from sixteen at the start of the day. Still on the table (user call):
+Yield Corr → Macro Sensitivity; a menu home for Liquidity Capacity.
