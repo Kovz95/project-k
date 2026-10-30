@@ -1,5 +1,6 @@
 import MetricPicker from "@/components/MetricPicker";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { PairReturnDistTile } from "@/components/pairs/PairReturnDist";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useRouterState, PAIRS_HANDOFF_EVENT, pairsHandoffPending, takePairsHandoff, type PairsHandoff } from "@/lib/navigateToPairs";
 import { useQuery } from "@tanstack/react-query";
@@ -102,6 +103,7 @@ const CHART_DEFS: { id: string; label: string; group: string }[] = [
   { id: "rollingR2", label: "Rolling R²", group: "Stats" },
   { id: "olsScatter", label: "OLS Scatter", group: "Stats" },
   { id: "residence", label: "% Residence Days", group: "Stats" },
+  { id: "returnDist", label: "Return Distribution", group: "Stats" },
   { id: "signalAnalyzer", label: "Predictive Signals", group: "Stats" },
 ];
 
@@ -2065,10 +2067,11 @@ export default function Pairs() {
           const showOlsScatter = visibleChartIds.has("olsScatter") && (maximizedChart === null || maximizedChart === "olsScatter");
           const showResidence = visibleChartIds.has("residence") && (maximizedChart === null || maximizedChart === "residence");
           const showSignalAnalyzer = visibleChartIds.has("signalAnalyzer") && (maximizedChart === null || maximizedChart === "signalAnalyzer");
+          const showReturnDist = visibleChartIds.has("returnDist") && (maximizedChart === null || maximizedChart === "returnDist");
           const visibleExtraOlsZ = extraOlsZPlots.filter(
             (row) => maximizedChart === null || maximizedChart === `olsResidZ_extra_${row.id}`,
           );
-          const totalItems = visibleCharts.length + (showOlsScatter ? 1 : 0) + (showResidence ? 1 : 0) + (showSignalAnalyzer ? 1 : 0) + visibleExtraOlsZ.length;
+          const totalItems = visibleCharts.length + (showOlsScatter ? 1 : 0) + (showResidence ? 1 : 0) + (showSignalAnalyzer ? 1 : 0) + (showReturnDist ? 1 : 0) + visibleExtraOlsZ.length;
           // In maximized mode, fill the entire container
           // Otherwise use a scrollable grid with minimum chart heights
           const containerStyle: React.CSSProperties = isMaxMode
@@ -2164,6 +2167,16 @@ export default function Pairs() {
                       metricA={metricA}
                       metricB={metricB}
                       isMaximized={maximizedChart === "signalAnalyzer"}
+                      onMaximize={setMaximizedChart}
+                    />
+                  )}
+                  {/* Return distribution of the ratio's daily log-returns (the retired Distributions page's pair card) */}
+                  {pairsData && showReturnDist && (
+                    <PairReturnDistTile
+                      ratio={pairsData.ratio}
+                      tickerA={dispA}
+                      tickerB={dispB}
+                      isMaximized={maximizedChart === "returnDist"}
                       onMaximize={setMaximizedChart}
                     />
                   )}

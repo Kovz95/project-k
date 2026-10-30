@@ -78,7 +78,6 @@ const MacroSensitivity = lazy(() => import("@/pages/MacroSensitivity"));
 const AttributionScreener = lazy(() => import("@/pages/AttributionScreener"));
 const Correlation = lazy(() => import("@/pages/Correlation"));
 const PremiumDiscount = lazy(() => import("@/pages/PremiumDiscount"));
-const Distributions = lazy(() => import("@/pages/Distributions"));
 const ValuationRerateResidence = lazy(() => import("@/pages/ValuationRerateResidence"));
 const Heatmap = lazy(() => import("@/pages/Heatmap"));
 const EventLab = lazy(() => import("@/pages/eventlab/EventLab"));
@@ -382,7 +381,6 @@ function NavBar() {
       universeControlled: true,
       group: [
         { path: "/premium-discount", label: "Premium / Discount", icon: Percent },
-        { path: "/distributions", label: "Distributions", icon: BarChart3 },
         { path: "/val-rerate", label: "Re-Rate + Residence", icon: Percent },
         { path: "/attribution", label: "Attribution", icon: Activity },
         { path: "/attribution-screener", label: "Attribution Screener", icon: Activity },
@@ -721,7 +719,6 @@ const PAGES = [
   { path: "/premium-discount", label: "Premium / Discount" },
   { path: "/pd-screener", label: "P/D Screener" },
   { path: "/pattern-screener", label: "Pattern Screener" },
-  { path: "/distributions", label: "Distributions" },
   { path: "/val-rerate", label: "Valuation Re-Rate + Residence" },
   { path: "/setups", label: "Setups" },
   { path: "/similar-setups", label: "Similar Setups" },
@@ -832,7 +829,9 @@ function AppShell() {
               {/* P/D Screener lives inside the Screeners hub (same component);
                   the old standalone route aliases there. */}
               <Route path="/pd-screener">{() => <Research initialKeys={PD_SCREENER_KEYS} pageTestId="all-screeners-page" />}</Route>
-              <Route path="/distributions" component={Distributions} />
+              {/* Distributions is Re-Rate's View control now (docs/valuation-pairs-consolidation-plan.md X2);
+                  the old route opens Re-Rate on the Small-multiples view. */}
+              <Route path="/distributions">{() => <ValuationRerateResidence initialTemplate="distributions" />}</Route>
               <Route path="/val-rerate">{() => <ValuationRerateResidence />}</Route>
               {/* Old Residence bookmarks land on the merged page */}
               <Route path="/val-residence">{() => <ValuationRerateResidence />}</Route>

@@ -164,7 +164,7 @@ answers it (named).
 |---|---|---|---|
 | **X0** Shared chrome + library | move `MiniChart` & co, `PairDetailCharts`, `PairSeriesDetailOverlay`, `TickerSearchSelect` into `components/`; `lib/valuationContext.ts` with golden tests pinning the chosen convention against today's Valuation / Re-Rate / Distributions / Attribution numbers (documented deltas) | `lib/percentile.ts` (orphaned) | 1 cycle — **SHIPPED 3193111, prod-verified 2026-10-29 (§10)** |
 | **X1** Valuation → Re-Rate | Level columns (Mean / Std / Prem% / Trail), z-band quick chips, custom-day lookback, PagePresets + CSV on Re-Rate, "Valuation" template, `/valuation` alias | `pages/Valuation.tsx` | | 1 cycle — **SHIPPED b91a1a1, prod-verified 2026-10-30 (§11)** |
-| **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | 2 cycles |
+| **X2** Distributions → Re-Rate + Pairs | View control + the four renderers, Returns basis + Tails family, breadth strip, Peers-now view, shortlist; Pairs `returnDist` chart; `/distributions` alias | `pages/Distributions.tsx` | | 2 cycles — **BUILT 2026-10-30, locally verified (§12); not yet committed** |
 | **X3** Valuation Workbench | `pages/ValuationWorkbench.tsx` shell: shared header + subject/comparison state, lens tabs hosting `AttributionLens` (today's Single + modes) and `PremiumDiscountLens` (today's page body), one valuation-context block, combined backtest modal, template + workspace migration; `/attribution` and `/premium-discount` aliases | `pages/Attribution.tsx`, `pages/PremiumDiscount.tsx` (their bodies become the lens components) | 3 cycles |
 | **X4** Valuation Screener | `pages/ValuationScreener.tsx` with the two existing screener bodies as tabs under shared scope controls; registry keys repointed; `/attribution-screener`, `/pd-screener` aliases | `pages/AttributionScreener.tsx`, `pages/PremiumDiscountScreener.tsx` (bodies become tab components) | 1–2 cycles |
 | **X5** Pairs lens charts + Ranking pairs retirement | `attribution` / `premiumGrowth` chart ids on Compare; remove Ranking's pairs mode (+ its leg cap, pair detail, pairs-note); `rank-mode-pairs` deep links → Pair Ratios | Ranking pairs-mode code | 1 cycle |
@@ -310,4 +310,45 @@ intact. X0 regression `verify-x0.mjs` (Valuation section re-pointed at the alias
 — **27/27** (the two dev-import ground truths are local-only) with identical numbers: APLE Level cells 9.09 /
 1.04 / 99% / +27.2%, Cheap 14 / Rich 11, CSV with the Level columns and 72 rows, 15 group headers, `/valuation`
 alias on the Valuation view, no nav link. X0 regression `verify-x0.mjs` **25/25** on prod. Zero page / console errors.
+
+## 12. X2 build + verification record
+
+**Built 2026-10-30 (uncommitted).** `pages/Distributions.tsx` (1,660 lines) deleted. The renderers and their
+stats moved verbatim into `components/valuation/DistributionViews.tsx` (`computeDistStats`, `computeReturns`,
+`computeLevelDist` / `computeReturnDist`, `SmallMultiplesView`, `OverlayView`, `BoxView`, `PeerView` + `buildPeerData`,
+`LongsShorts`, `RegimeStrip`, `ReturnDistCard`); Re-Rate + Residence hosts them over the series it already loads
+per cell, and Pairs › Compare hosts the pair card:
+
+| Distributions feature | Where it lives now |
+|---|---|
+| Metric mode · Own-hist · Small multiples / Overlay / Box, bins, sort row | Re-Rate **View** control (`vrr-view-table/small/overlay/box/peers`) of the **sort metric** over the rows in scope (filters + column sort apply; Re-Rate's column sort replaces the page's sort row); Bins slider (`vrr-bins`) |
+| Returns basis + tail stats | Re-Rate **Dist. basis** Level / Returns (`vrr-dist-basis-*`) for the views + a **Tails** column family (Columns › Tails, `vrr-cols-tails`: Ann.σ / Skew / ExKurt / VaR5 / CVaR5 of each cell's daily log-returns over the lookback — sortable, filterable, in the CSV) + a tails block in the detail modal (`vrr-detail-tails`) |
+| Peers-now cross-section + sub-industry z + shortlist | View › Peers now + Peer group All / Sub-ind (`vrr-peer-group-*`); z / percentile on the shared convention (sample σ, strictly-below / (n−1)); peers CSV (`rerate_peers_<metric>.csv`) |
+| Breadth regime strip | above the view (Level basis) — own-history or vs-peers (`dist-breadth`); in Table view the X1 Cheap / Fair / Rich chips carry the same counts |
+| LongsShorts shortlist | Overlay + Peers views (`dist-shortlist-long/short`) |
+| Universe All / Basket / Class (own picker) | **replaced** by Re-Rate's global universe + basket scope + class cascade + geo (the "ignore the universe filter" behaviour is dropped on purpose) |
+| window 1/3/5Y/All (calendar) | **merged** into Re-Rate's trading-day lookbacks (1/2/3/5/7/10Y/Max + custom) and Trailing / Expanding basis |
+| CSV (own-history / peers) | Re-Rate CSV (table columns incl. Level + Tails; peers export in the Peers view) |
+| Templates | Re-Rate PagePresets (X1); the view / bins / basis / peer group are in the workspace + preset state |
+| Pair Ratio mode: pinned pairs, return-distribution cards, Yahoo fallback, cross-calendar flag, detail overlay | Pairs › Compare chart **Return Distribution** (`returnDist`, off by default; `components/pairs/PairReturnDist.tsx`): histogram + μ / Ann.σ / z / pct + tails of the A/B close ratio's daily log-returns, 1Y / 3Y / 5Y / All window + bins, maximize; Pairs already resolves off-universe legs (Yahoo) and the tile keeps the cross-calendar flag (`isCrossCalendar`). Re-Rate's pinned pair rows get the Tails columns + modal tails on the ratio they are judged on; their detail overlay (X0) is the same chart stack |
+| click-to-Charts with rerate overlay | Re-Rate's `openInCharts` from every card / shortlist / peer tick |
+
+Deliberate differences: the views run over Re-Rate's rows (so names Re-Rate drops — stale prints, < 6 points —
+are not plotted); the calendar-year windows became trading-day lookbacks; Distributions' own universe picker is
+gone (global scope). **Bug found and fixed on the way:** the alias templates (`/valuation`, `/distributions`)
+were declared before `useWorkspaceTab`, so a Re-Rate tab visited earlier in the session restored its own view
+after the template ran — the effect now runs last; both probes exercise the alias in a tab that already visited
+Re-Rate.
+
+`tsc` + `vite build` clean. **Verified locally** (read-only proxy → prod data, `verify-x2.mjs`, **29/29**, zero page /
+console errors): Tails off by default → toggle adds the five columns; APLE P/FFO FY2 5Y Ann.σ 37.66% · skew −6.76
+· exKurt 145.56 · VaR5 −2.65% · CVaR5 −4.94% = `computeTailStats(computeReturns(trailing))` exactly; Small
+multiples: 72 cards, breadth strip, card z 2.38 = table z, card pct = library percentile, 30 → 50 bins via the
+slider; Returns basis cards show Ann.σ / skew / exKurt / VaR5 / CVaR5 with Ann.σ = the Tails column; Overlay 72
+density curves + 18 / 18 shortlist; Box 72 rows; Peers now cross-section, Sub-ind grouping marks ·grp, peers CSV
+72 rows; Table restores; detail modal tails; `/distributions` → Small-multiples view (after a prior Re-Rate visit
+in the same tab); Pairs chart picker lists Return Distribution → tile ESS/MAA n 4,232, 1Y → n 250 =
+`computeReturnDist` on the pair's close ratio (Ann.σ equal). Regressions: `verify-x0.mjs` **24/24**,
+`verify-x1.mjs` **29/29** (both now exercise the aliases after a prior Re-Rate visit).
+**Prod verification pending the push.**
 
