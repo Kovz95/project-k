@@ -33,6 +33,10 @@ export interface FyWalk {
   fyEnd: number;
   prints: GuidancePrint[];
   initial: GuidancePrint;
+  /** the initial IS the year's issuance (the prior Q4 print); false when the data starts mid-year and the
+   *  "initial" is merely the first print on file — the actual-vs-initial series skips such years, as a
+   *  sheet's own "vs initial guidance" row does */
+  initialIsTrue: boolean;
   latest: GuidancePrint;
   /** midpoint moves between consecutive prints */
   raises: number;
@@ -86,7 +90,7 @@ export function buildGuidanceWalk(prints: GuidancePrint[], actuals: FyActual[], 
     const initial = ps[0], latest = ps[ps.length - 1];
     const actual = actualByEnd.get(fyEnd) ?? null;
     out.push({
-      fyEnd, prints: ps, initial, latest, raises, cuts,
+      fyEnd, prints: ps, initial, initialIsTrue: initial.periodEnd === shiftPeriodEnd(fyEnd, 12), latest, raises, cuts,
       midVsInitial: pct(latest.mid, initial.mid),
       actual,
       actualVsInitial: actual ? pct(actual.value, initial.mid) : null,
@@ -103,10 +107,11 @@ export function midVsInitialPairs(prints: GuidancePrint[], fyeMonth: number): [n
   return out.sort((a, b) => a[0] - b[0]);
 }
 
-/** [idx of the FY actual print, actual ÷ initial midpoint − 1] for every fiscal year with both. */
+/** [idx of the FY actual print, actual ÷ initial midpoint − 1] for every fiscal year with both and a TRUE initial
+ *  (its prior-Q4 print on file). */
 export function actualVsInitialPairs(prints: GuidancePrint[], actuals: FyActual[], fyeMonth: number): [number, number][] {
   const out: [number, number][] = [];
-  for (const w of buildGuidanceWalk(prints, actuals, fyeMonth)) if (w.actual && w.actualVsInitial != null) out.push([w.actual.idx, w.actualVsInitial]);
+  for (const w of buildGuidanceWalk(prints, actuals, fyeMonth)) if (w.initialIsTrue && w.actual && w.actualVsInitial != null) out.push([w.actual.idx, w.actualVsInitial]);
   return out.sort((a, b) => a[0] - b[0]);
 }
 

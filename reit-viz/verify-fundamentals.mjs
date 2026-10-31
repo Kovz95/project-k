@@ -305,7 +305,7 @@ try {
   const ccD = (await getJ("/api/fundamentals/concepts")).json;
   check("guidance bounds mapped by the heuristics (AAA + BBB)", ccD?.byTicker?.AAA?.guidance_ffo_ps_low?.row === "Core FFO per share guidance, low" && ccD?.byTicker?.AAA?.guidance_ffo_ps_high?.row === "Core FFO per share guidance, high" && ccD?.byTicker?.BBB?.guidance_ffo_ps_high?.row === "Core FFO per share guidance, high", ccD?.byTicker?.AAA);
   const avi = (await series("AAA", "Reported FFO/share actual vs initial guidance %")).json;
-  check("Reported FFO/share actual vs initial guidance %: on the FY prints — FY23 6.12/6.10−1, FY24 6.44/6.40−1 (decimals)", Array.isArray(avi) && avi.length === 2 && avi[0].time === "2024-02-21" && near(avi[0].value, 6.12 / 6.1 - 1, 1e-9) && avi[1].time === "2025-02-21" && near(avi[1].value, 6.44 / 6.4 - 1, 1e-9), avi);
+  check("Reported FFO/share actual vs initial guidance %: on the FY24 print only — 6.44/6.40−1 (decimal); FY23 has no 4Q22 print on file, so no true initial", Array.isArray(avi) && avi.length === 1 && avi[0].time === "2025-02-21" && near(avi[0].value, 6.44 / 6.4 - 1, 1e-9), avi);
   const mvi = (await series("AAA", "Reported FFO/share guidance vs initial %")).json;
   check("Reported FFO/share guidance vs initial %: 8 prints, 0 at each initial (1Q23, 4Q23, 4Q24), +1.5625% at 3Q24", Array.isArray(mvi) && mvi.length === 8 && near(at(mvi, "2023-05-08"), 0) && near(at(mvi, "2024-02-07"), 0) && near(at(mvi, "2024-11-07"), 6.5 / 6.4 - 1, 1e-9) && near(at(mvi, "2025-02-07"), 0), mvi);
   const rz = (await series("AAA", "Reported FFO/share guidance raises YTD")).json;

@@ -163,13 +163,13 @@ export default function GuidanceFamily({ initialTicker }: { initialTicker?: stri
                     return (
                       <tr key={w.fyEnd} className="border-b border-border/40" data-testid={`guidance-fy-${fyLabel(w.fyEnd)}`}>
                         <td className="py-1 pr-2 font-semibold">{fyLabel(w.fyEnd)}</td>
-                        <td className="py-1 pr-2">{range(w.initial)} <span className="text-muted-foreground">@ {rowLabel(w.initial)}</span></td>
+                        <td className="py-1 pr-2">{range(w.initial)} <span className="text-muted-foreground">@ {rowLabel(w.initial)}{w.initialIsTrue ? "" : " (first in-data print)"}</span></td>
                         <td className="py-1 pr-2">{w.prints.length > 1 ? <>{range(w.latest)} <span className="text-muted-foreground">@ {rowLabel(w.latest)}</span></> : <span className="text-muted-foreground">—</span>}</td>
                         <td className={`py-1 pr-2 ${signCls(w.midVsInitial)}`} data-testid={`guidance-fy-${fyLabel(w.fyEnd)}-midvsinitial`}>{pctText(w.midVsInitial)}</td>
                         <td className="py-1 pr-2"><span className="text-green-400">{w.raises}</span> / <span className="text-red-400">{w.cuts}</span></td>
                         <td className="py-1 pr-2">{fmt(street)}</td>
                         <td className="py-1 pr-2 font-semibold" data-testid={`guidance-fy-${fyLabel(w.fyEnd)}-actual`}>{w.actual ? fmt(w.actual.value) : <span className="text-muted-foreground">pending</span>}</td>
-                        <td className={`py-1 pr-2 font-semibold ${signCls(w.actualVsInitial)}`} data-testid={`guidance-fy-${fyLabel(w.fyEnd)}-vsinitial`}>{pctText(w.actualVsInitial)}</td>
+                        <td className={`py-1 pr-2 font-semibold ${signCls(w.actualVsInitial)}`} data-testid={`guidance-fy-${fyLabel(w.fyEnd)}-vsinitial`} title={w.initialIsTrue ? undefined : "vs the first print on file, not the year's issuance (the prior Q4 print is not in the sheet) — not part of the 'actual vs initial guidance' metric"}>{pctText(w.actualVsInitial)}{w.initialIsTrue || w.actualVsInitial == null ? "" : " †"}</td>
                         <td className={`py-1 pr-2 ${signCls(w.actualVsLatest)}`}>{pctText(w.actualVsLatest)}</td>
                         <td className={`py-1 pr-2 ${signCls(w.actual && street ? w.actual.value / Math.abs(street) - 1 : null)}`}>{w.actual && street ? pctText(w.actual.value / Math.abs(street) - 1) : "—"}</td>
                       </tr>
@@ -177,7 +177,7 @@ export default function GuidanceFamily({ initialTicker }: { initialTicker?: stri
                   })}
                 </tbody>
               </table>
-              <div className="mt-1 text-[10px] text-muted-foreground">A year's initial guide is the print issued with the prior fourth quarter; later prints are its updates. The same numbers feed the metrics "Reported {loaded.family.key} guidance vs initial %", "… actual vs initial guidance %"{REPORTED_GUIDANCE[`Reported ${loaded.family.key} guidance raises YTD`] ? ', "… guidance raises YTD"' : ""} in every picker, and the Universal signal "FY actual vs initial guidance midpoint".</div>
+              <div className="mt-1 text-[10px] text-muted-foreground">A year's initial guide is the print issued with the prior fourth quarter; later prints are its updates († = the sheet starts mid-year, so the "initial" is only the first print on file). The same numbers feed the metrics "Reported {loaded.family.key} guidance vs initial %", "… actual vs initial guidance %"{REPORTED_GUIDANCE[`Reported ${loaded.family.key} guidance raises YTD`] ? ', "… guidance raises YTD"' : ""} in every picker, and the Universal signal "FY actual vs initial guidance midpoint".</div>
             </div>
           )}
           {loaded && !loaded.rows.length && <div className="text-xs text-muted-foreground" data-testid="guidance-none">No guidance prints for {loaded.ticker} on this metric.</div>}

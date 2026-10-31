@@ -702,7 +702,8 @@ try {
   check("FY24 row: initial 6.30 – 6.50 (mid 6.40) @ 4Q23, latest 6.40 – 6.60 (mid 6.50) @ 3Q24, 2 raises / 0 cuts", /6\.30 – 6\.50 \(mid 6\.40\) @ 4Q23/.test(fy24 ?? "") && /6\.40 – 6\.60 \(mid 6\.50\) @ 3Q24/.test(fy24 ?? "") && /2 \/ 0/.test(fy24 ?? ""), fy24);
   check("FY24: mid vs initial +1.6%, actual 6.44, actual vs initial +0.6%", (await text('[data-testid="guidance-fy-FY24-midvsinitial"]')) === "+1.6%" && (await text('[data-testid="guidance-fy-FY24-actual"]')) === "6.44" && (await text('[data-testid="guidance-fy-FY24-vsinitial"]')) === "+0.6%", [await text('[data-testid="guidance-fy-FY24-midvsinitial"]'), await text('[data-testid="guidance-fy-FY24-actual"]'), await text('[data-testid="guidance-fy-FY24-vsinitial"]')]);
   check("FY25 (initial only, issued with 4Q24): actual pending", /pending/.test((await text('[data-testid="guidance-fy-FY25-actual"]')) ?? ""));
-  check("FY23 (no 4Q22 print in the sheet): initial = the 1Q23 print, actual vs initial +0.3%", /@ 1Q23/.test((await text('[data-testid="guidance-fy-FY23"]')) ?? "") && (await text('[data-testid="guidance-fy-FY23-vsinitial"]')) === "+0.3%", await text('[data-testid="guidance-fy-FY23"]'));
+  check("FY23 (no 4Q22 print in the sheet): initial = the 1Q23 print flagged 'first in-data print', actual vs initial +0.3% †", /@ 1Q23 \(first in-data print\)/.test((await text('[data-testid="guidance-fy-FY23"]')) ?? "") && (await text('[data-testid="guidance-fy-FY23-vsinitial"]')) === "+0.3% †", await text('[data-testid="guidance-fy-FY23"]'));
+  check("FY24's initial is a true issuance (no flag)", !/first in-data print/.test((await text('[data-testid="guidance-fy-FY24"]')) ?? "") && (await text('[data-testid="guidance-fy-FY24-vsinitial"]')) === "+0.6%");
   check("chart rendered", await exists('[data-testid="guidance-chart"] svg'));
   await shot("c4-guidance");
   // BBB: June fiscal year — the Jun-quarter (4Q) print carries next year's guide

@@ -41,7 +41,7 @@ console.log("2. DLR-like walk (verified against the sheet's own 'vs initial guid
   const walk = buildGuidanceWalk(prints, actuals, 12);
   check(eq(walk.map((w) => w.fyEnd), [20231231, 20241231, 20251231, 20261231]), "four fiscal years (FY26 has only its initial)", walk.map((w) => w.fyEnd));
   const fy = (end: number) => walk.find((w) => w.fyEnd === end)!;
-  check(fy(20231231).initial.idx === 10 && fy(20231231).prints.length === 4 && fy(20231231).cuts === 1 && fy(20231231).raises === 0, "FY23: initial = the 4Q22 print, 4 prints, one cut");
+  check(fy(20231231).initial.idx === 10 && fy(20231231).initialIsTrue && fy(20231231).prints.length === 4 && fy(20231231).cuts === 1 && fy(20231231).raises === 0, "FY23: initial = the 4Q22 print (a true initial), 4 prints, one cut");
   check(near(fy(20231231).actualVsInitial, 6.5866 / 6.70 - 1) && Math.round(fy(20231231).actualVsInitial! * 1e4) / 1e4 === -0.0169, "FY23 actual vs initial −1.69% (sheet row: −0.0169)");
   check(Math.round(fy(20241231).actualVsInitial! * 1e4) / 1e4 === 0.006 && fy(20241231).raises === 1, "FY24 actual vs initial +0.60% (sheet row: 0.006), one raise");
   check(Math.round(fy(20251231).actualVsInitial! * 1e4) / 1e4 === 0.0483 && fy(20251231).raises === 3 && near(fy(20251231).midVsInitial, 7.275 / 7.05 - 1), "FY25 actual vs initial +4.83% (sheet row: 0.0483), three raises, latest mid +3.2% vs initial");
@@ -82,7 +82,9 @@ console.log("4. derived metrics through derivedPairs");
   const scopedA = `Reported FFO/share actual vs initial guidance % @ ${T}`;
   check(isDerivedSeriesMetric(scopedA) && !!parseScopedReportedName(scopedA)?.guidance && maxStaleLag(scopedA) === 378, "the scoped name is derived, parses as a guidance name, 378-bar stale window");
   const avi = derivedPairs(scopedA, get, opts)!;
-  check(eq(avi.map(([i, v]) => [i, Math.round(v * 1e6) / 1e6]), [[42, Math.round((6.12 / 6.1 - 1) * 1e6) / 1e6], [82, Math.round((6.44 / 6.4 - 1) * 1e6) / 1e6]]), "actual vs initial: FY23 vs the first in-data print (6.10), FY24 vs the 4Q23 print (6.40)", avi);
+  check(avi.length === 1 && avi[0][0] === 82 && near(avi[0][1], 6.44 / 6.4 - 1), "actual vs initial: FY24 only (vs the 4Q23 print 6.40) — FY23 has no 4Q22 print on file, so its 'initial' is not a true issuance and the series skips it, like a sheet's own row", avi);
+  const walkD = buildGuidanceWalk(guidancePrintsFrom((i) => new Map(store[companionSeriesName("Q")]).get(i), null, store["AAA · Core FFO per share guidance, low (Q)"], store["AAA · Core FFO per share guidance, high (Q)"]), [{ idx: 42, periodEnd: 20231231, value: 6.12 }, { idx: 82, periodEnd: 20241231, value: 6.44 }], 12);
+  check(walkD.find((w) => w.fyEnd === 20231231)?.initialIsTrue === false && near(walkD.find((w) => w.fyEnd === 20231231)?.actualVsInitial, 6.12 / 6.1 - 1) && walkD.find((w) => w.fyEnd === 20241231)?.initialIsTrue === true, "…the walk itself still carries FY23 (flagged initialIsTrue = false, +0.33% vs the first print) for the table");
   const mvi = derivedPairs(`Reported FFO/share guidance vs initial % @ ${T}`, get, opts)!;
   const want = [[10, 0], [20, 6.15 / 6.1 - 1], [30, 6.15 / 6.1 - 1], [40, 0], [50, 6.45 / 6.4 - 1], [60, 6.45 / 6.4 - 1], [70, 6.5 / 6.4 - 1], [80, 0]];
   check(mvi.length === want.length && mvi.every(([i, v], k) => i === want[k][0] && near(v, want[k][1], 1e-9)), "guidance vs initial walks within each fiscal year and resets at the Q4 print", mvi);
@@ -94,7 +96,7 @@ console.log("4. derived metrics through derivedPairs");
   const storeJ = { ...store, [companionSeriesName("FY")]: [[42, 20230630], [82, 20240630]] as [number, number][], "AAA · Core FFO per share (FY)": [[42, 6.12], [82, 6.44]] as [number, number][] };
   const aviJ = derivedPairs(scopedA, (s) => storeJ[s], opts)!;
   // June FYE: Q ends Mar-23 (→FY23 Jun-23), Jun-23 (→FY24), Sep-23/Dec-23/Mar-24 (FY24), Jun-24 (→FY25) …
-  check(eq(aviJ.map(([i]) => i), [42, 82]) && near(aviJ[0][1], 6.12 / 6.1 - 1) && near(aviJ[1][1], 6.44 / 6.15 - 1), "June FYE read from the FY companion: FY23 initial = the Mar-23 print (mid 6.10), FY24 initial = the Jun-23 print (mid 6.15)", aviJ);
+  check(eq(aviJ.map(([i]) => i), [82]) && near(aviJ[0][1], 6.44 / 6.15 - 1), "June FYE read from the FY companion: FY24 initial = the Jun-23 print (mid 6.15, a true initial); FY23's Mar-23 print is not an issuance → skipped", aviJ);
 }
 
 console.log("5. vocabulary + Universal wiring");

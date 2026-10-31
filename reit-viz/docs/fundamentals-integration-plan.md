@@ -558,7 +558,9 @@ is its prior-Q4 print; ADC's "(current year)" rows follow the same convention. `
 `targetFiscalYearEnd(periodEnd, fyeMonth)` = the fiscal year containing period end + 3 months, `buildGuidanceWalk`
 (per fiscal year: initial / latest print, raises / cuts, mid vs initial, actual vs initial / latest),
 `midVsInitialPairs` / `actualVsInitialPairs` / `raisesYtdPairs`, `guidancePrintsFrom` (midpoint row, else the low/high
-average). The Universal `fund.vs_guidance_mid` now reads the shared series (one definition app-wide) instead of its
+average). A year whose prior-Q4 print is not on file (the sheet starts mid-year) has no TRUE initial (`FyWalk.initialIsTrue`):
+the table shows it flagged (†, "first in-data print") but the actual-vs-initial series skips it, exactly as DLR's own
+row does (the prod probe reproduces that row on its four fiscal years to 1e-5). The Universal `fund.vs_guidance_mid` now reads the shared series (one definition app-wide) instead of its
 own "first in-year print" rule.
 
 **Vocabulary** — `guidance_affo_ps_low/high/mid`, `guidance_revenue_low/high`, `guidance_ebitda_low/high` (+ rules);
@@ -599,8 +601,8 @@ to the concept-backed metrics, the +Nd bars select hides; the alert adapter pass
 **Verify** — `npx tsx scripts/test-guidance-walk.ts` (fiscal-year mapping, the DLR walk vs the sheet's own row, prints
 from bounds, derived pairs through `derivedPairs` incl. a June FYE, vocabulary, Universal wiring); the fixture gained
 "Core FFO per share guidance, low / high" rows (72 catalog series — counts bumped in both suites and the parser check);
-`verify-fundamentals.mjs` 158 (+7: concept mapping, actual vs initial on the FY prints, guidance vs initial, raises YTD, an
-unmapped family 404s, batch-trailing ×100); `verify-fundamentals-ui.mjs` 153 (section C4, +14: Guidance family on AAA and BBB
+`verify-fundamentals.mjs` 160 (+9: concept mapping, the stale-vocabulary boot rebuild, actual vs initial on the FY prints, guidance vs initial, raises YTD, an
+unmapped family 404s, batch-trailing ×100); `verify-fundamentals-ui.mjs` 154 (section C4, +15: Guidance family on AAA and BBB
 incl. the June-FYE initial, the reported-surprise engine run in the real client through Vite's module graph —
 4Q24 1.64 vs 1.56 → +5.13% yoy — and the Earnings basis select).
 
