@@ -69,6 +69,6 @@ Scatter templates, the print signals) line up without manual mapping.
 
 | Sub-industry | Universe names | Built | Notes |
 |---|---|---|---|
-| Data Center | DLR, EQIX | EQIX (2026-10-31, `out/data-center/EQIX.xlsx`, upload pending) | DLR uploaded earlier by hand. Daloopa has no worldwide cabinets-billing total, no net debt / leverage, no EPS series for EQIX |
-| Land / Timber | RYN, WY | RYN (2026-10-31, `out/timber/RYN.xlsx`, upload pending) | WY uploaded earlier by hand. Daloopa's RYN guidance series are not the annual outlook; no CAD per share, no net debt |
+| Data Center | DLR, EQIX | EQIX (built + uploaded to prod 2026-10-31) | DLR uploaded earlier by hand. Daloopa has no worldwide cabinets-billing total, no net debt / leverage, no EPS series for EQIX |
+| Land / Timber | RYN, WY | RYN (built + uploaded to prod 2026-10-31) | WY uploaded earlier by hand. Daloopa's RYN guidance series are not the annual outlook; no CAD per share, no net debt |
 | Net Lease | ADC + 13 | — | ADC uploaded earlier by hand; 13 names ≈ 6,000 Daloopa datapoints — run when the allowance permits |

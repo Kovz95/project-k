@@ -388,7 +388,23 @@ export async function registerRoutes(server: Server, app: Express) {
   {
     const pe = await import("./priceExtension");
     pe.initPriceExtension(
-      { dataDir: (mode) => modeDataDir(mode), invalidate: () => { datesCache = null; } },
+      {
+        dataDir: (mode) => modeDataDir(mode),
+        invalidate: () => { datesCache = null; },
+        // Re-stamp the uploaded fundamentals onto the extended axis when the last
+        // projection ran on the stripped one (an upload's own projection always
+        // does): prints dated after the workbook's last date land in the series.
+        afterExtend: async (dir, appliedAt) => {
+          const { readProjectionManifest, projectFundamentals } = await import("./fundamentals/project");
+          const { listTables } = await import("./fundamentals/store");
+          if (!listTables(sharedDataDir()).length) return;
+          const m = readProjectionManifest(dir);
+          if (m.updatedAt && m.updatedAt >= appliedAt) return;
+          const st = await projectFundamentals(dir, sharedDataDir());
+          datesCache = null; scanCache.clear(); catalogCache = null;
+          console.log(`[price-extension] fundamentals re-projected onto the extended axis: ${st.seriesWritten} series / ${st.points} points onto ${st.tickersProjected} names (${st.skippedFuture} prints still past the axis)`);
+        },
+      },
       process.env.NODE_ENV === "production" || process.env.PRICE_EXTEND === "1",
     );
     app.get("/api/price-extension", (_req, res) => res.json(pe.readExtensionState(modeDataDir())));

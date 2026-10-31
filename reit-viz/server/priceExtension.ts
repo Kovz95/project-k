@@ -119,6 +119,13 @@ export interface PriceExtensionOpts {
   dataDir: (mode?: DataMode) => string;
   /** Called after dates.json changes (routes.ts datesCache = null). */
   invalidate: () => void;
+  /** Called under the write lock once the extension is on disk (and on a run
+   *  that found it already intact), with the extension's appliedAt: the
+   *  fundamentals projection re-stamps prints that fall inside the extension
+   *  window. Every other data write strips the extension first, so a
+   *  projection run by an upload only sees the bare workbook axis — without
+   *  this hook a print dated after the workbook's last date never lands. */
+  afterExtend?: (dir: string, appliedAt: string) => Promise<void>;
 }
 
 let opts: PriceExtensionOpts | null = null;
@@ -245,6 +252,8 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
     if (intact && st.yahooSig && st.yahooSig === yahooSignature(yahoo, st.workbookLastDate!)) {
       const message = `up to date through ${st.extendedThrough} (no new Yahoo bars)`;
       writeState(dir, { ...st, lastRun: { at: new Date().toISOString(), ok: true, message } });
+      // a projection that ran on the stripped axis since this extension was applied is re-done on the extended one
+      if (opts!.afterExtend && st.appliedAt) await withDataWrite(`${LABEL}:project`, () => opts!.afterExtend!(dir, st.appliedAt!));
       return message;
     }
   }
@@ -379,12 +388,14 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
     writeAtomic(datesFile(dir), JSON.stringify(total));
     opts!.invalidate();
     const msg = `extended ${plans.length} tickers ${ext[0]} → ${ext[ext.length - 1]} (${ext.length} days); skipped ${Object.keys(skipped).length}`;
+    const appliedAt = new Date().toISOString();
     writeState(dir, {
       yahooSig: yahooSignature(yahoo, wbLast),
       state: "extended", workbookLen: n, workbookLastDate: wbLast, totalLen: total.length, extendedThrough: ext[ext.length - 1],
-      appliedAt: new Date().toISOString(), extended: plans.length, skipped, autoExcluded, lastRun: { at: new Date().toISOString(), ok: true, message: msg },
+      appliedAt, extended: plans.length, skipped, autoExcluded, lastRun: { at: appliedAt, ok: true, message: msg },
     });
     console.log(`[price-extension] ${msg}`);
+    if (opts!.afterExtend) await opts!.afterExtend(dir, appliedAt);
     return msg;
   });
 }

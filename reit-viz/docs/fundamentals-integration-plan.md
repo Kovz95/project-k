@@ -709,6 +709,14 @@ that need a dense series hide print series in their pickers: `MetricPicker dense
 parser, health, wipe), `node verify-fundamentals-ui.mjs --port=5395 --vite=5212` (section C6: revisions toggle,
 .xlsx link, Series Health block, dense pickers, Hist % on prints), prod read-only probe.
 
+**Projection vs the price extension (found uploading EQIX / RYN to prod, 2026-10-31):** every data write strips the
+Yahoo price extension first (`onBeforeDataWrite`), so an upload's own `projectFundamentals` only ever sees the bare
+workbook axis and a print dated after the workbook's last date is "skippedFuture" — then the extension comes back 45 s
+later without re-projecting, so ADC's and EQIX's 3Q26 prints (Oct 20 / Oct 28, workbook axis ending Oct 19) were
+missing from every series. `PriceExtensionOpts.afterExtend(dir, appliedAt)` now re-runs the projection under the
+extension's own write label (no strip) after each extend, and on an "already intact" run whenever the projection
+manifest is older than the extension's `appliedAt`. The periods endpoint re-memoizes per projection run.
+
 **Left for later:** a `fund.restated` Universal signal on the revision log; print-count window selectors in the
 Ranking / Re-rate UIs (the engines take `nPrints`, the pages still pass their day windows, which for a print series
 already means "last N prints" since the trailing fetch returns stored points).
