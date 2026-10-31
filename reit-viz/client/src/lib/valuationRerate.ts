@@ -8,7 +8,7 @@
 // surfaces relative return potential for long/short.
 
 import { detectSRLevels } from "@/lib/srLevels";
-import { quantile, distStats, percentileRank, zScore, type DistStats } from "@/lib/valuationContext";
+import { quantile, distStats, percentileRank, zScore, type DistStats, ownHistorySample } from "@/lib/valuationContext";
 import { canonicalMetric } from "@/lib/dataService";
 import type { SRLevel } from "@/lib/srLevels";
 
@@ -270,8 +270,11 @@ export function buildRerateRow(
   metric: RerateMetric,
   opts?: { critical?: boolean },
 ): RerateRow | null {
-  const finite = trailing.filter((x) => Number.isFinite(x));
-  if (finite.length < 6) return null;
+  // A print series (parsed fundamentals / reported ratios) is judged on its
+  // prints — at least 4 (plan P11); a daily multiple keeps the 6-bar gate.
+  const own = ownHistorySample(metric.key, trailing, 6);
+  if (!own.enough) return null;
+  const finite = own.sample;
   const m0 = finite[finite.length - 1];
   if (!Number.isFinite(m0) || m0 === 0) return null;
   const stats = distStats(finite);

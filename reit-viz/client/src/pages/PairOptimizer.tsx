@@ -499,6 +499,7 @@ export default function PairOptimizer() {
               onChange={setSelectedMetric}
               extraMetrics={availableMetrics}
               frontGroups={pairOptCommon}
+              dense
               disabled={showLoading}
               testId="pair-opt-metric"
               triggerClassName="h-7 text-xs font-mono min-w-[140px]"

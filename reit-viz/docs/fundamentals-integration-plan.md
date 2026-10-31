@@ -672,6 +672,47 @@ templates, pair ratio + basket average on carried prints in the real client), pr
 **Left for later:** Validate on print dates only (P11, Phase F); a "has fundamentals" chip in the classification
 chip row (the picker badge and the universe toggle cover the need).
 
+## 13. Phase F status (2026-10-31, built — see the commit for the verify results)
+
+**P10 ops**
+* **Restatement history** — `applyParsedFundamentals` diffs the existing table against the merged one
+  (`store.diffTables`: a cell counts only when BOTH old and new are non-null and differ; a filled-in blank or a new
+  period is not a revision) and appends `{row, cadence, period, end, old, new, uploadedAt, workbook}` lines to
+  `data/fundamentals-history/<T>.jsonl` (`appendRevisions` / `readRevisions`; wiped with the store). `ApplyResult.revised`
+  reports the count. `GET /api/fundamentals/:ticker/revisions`. `FundamentalsTable` has a "Revisions" toggle
+  (`dx-fundamentals-revisions`, persisted): revised cells are underlined amber, hover = old → new on date (workbook);
+  cells carry `dx-fund-cell-<row>-<period>` / `data-revised`.
+* **Series Health › Uploaded fundamentals** — `GET /api/fundamentals/health` (`server/fundamentals/health.ts`,
+  memoized per store write + day): per company the last period / print / age, FMP's last and next earnings dates
+  (same cached history the projection uses), **behind** (an earnings date later than the last print + 3 days: a
+  quarter was reported that the sheet lacks), **stale** (last period end > 190 days ago), rows blank in the latest
+  quarter after a value in the four before. The panel counts behind + stale into its issue total.
+* **Backup** — `sharedDataDir()` is `data/`, which the deploy's backup tars (minus yahoo-cache); the log line now
+  states how many company tables and revision logs the backup carries.
+* **Export** — `GET /api/fundamentals/:ticker.xlsx` (registered before `/:ticker`) runs `scripts/export_fundamentals.py`
+  on the stored table: the parser's own layout (category / sub-category by indent, report-date row, FYE cell, Concept
+  column when any row is tagged, percent rows as fractions with a % format, units as the canonical label of the STORED
+  unit so a "$bn" sheet comes back in $m), verified `parse(export(table)) == table` in the API suite. The Data Explorer
+  table has the ".xlsx" link next to CSV.
+
+**P11 sparse-series guardrails** (`lib/valuationContext`): `isPrintSeries(metric)` (= the shared `isPrintSeriesMetric`,
+`maxStaleLag ≥ 378`), `printSample(values, nPrints?)` (a forward-filled step collapses to its value changes),
+`MIN_PRINTS = 4`, `PRINT_WINDOWS = {short 8, mid 12, long 20}`, `ownHistorySample(metric, values, minBars, nPrints?)`
+= the prints with the ≥ 4 gate for a print series, the bars with the caller's gate otherwise. Applied in Ranking
+Hist % / Hist Z (was > 5 bars), Re-rate rows (`buildRerateRow`, was ≥ 6), the Attribution multiple strip on the ACT
+basis (was ≥ 20 bars of the carried TTM), Distributions level view. Daily metrics are untouched to the bit. Engines
+that need a dense series hide print series in their pickers: `MetricPicker dense` (Pair / Z-score optimizers, PCA) and
+`dense="transforms"` (Correlation — keeps YoY / QoQ / 2Y forms, which make sense at print dates).
+
+**Verify:** `npx tsx scripts/test-print-sample.ts` (printSample / ownHistorySample / diffTables / companyHealth),
+`node verify-fundamentals.mjs --port=5392` (revision log after the v2 merge, export round trip through the real
+parser, health, wipe), `node verify-fundamentals-ui.mjs --port=5395 --vite=5212` (section C6: revisions toggle,
+.xlsx link, Series Health block, dense pickers, Hist % on prints), prod read-only probe.
+
+**Left for later:** a `fund.restated` Universal signal on the revision log; print-count window selectors in the
+Ranking / Re-rate UIs (the engines take `nPrints`, the pages still pass their day windows, which for a print series
+already means "last N prints" since the trailing fetch returns stored points).
+
 ## 11. Non-goals
 
 * No return to the removed `Fund: ` / `xl:` ingest; everything goes through the shared period tables.

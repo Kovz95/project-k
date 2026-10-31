@@ -104,6 +104,9 @@ jobs:
             if tar -czf "$VDIR/backups/reit-viz-$TS.tar.gz" \
               --exclude='./backups' --exclude='data/yahoo-cache' dist scripts package.json package-lock.json data.db* data 2>/dev/null; then
               echo "Backed up to $VDIR/backups/reit-viz-$TS.tar.gz ($(du -h "$VDIR/backups/reit-viz-$TS.tar.gz" | cut -f1), code + data)"
+              # Uploaded fundamentals live under data/ (shared store: data/fundamentals/*.json, metric-catalog.json,
+              # fundamentals-sources.json, fundamentals-history/) — say what the backup carries so a lost upload shows here.
+              echo "  fundamentals in backup: $(ls data/fundamentals/*.json 2>/dev/null | wc -l) company table(s), $(ls data/fundamentals-history/*.jsonl 2>/dev/null | wc -l) revision log(s)"
             else
               # Code-only fallback: the data is NOT in this backup — say so loudly
               # (it used to print the same "Backed up" line as a full backup).

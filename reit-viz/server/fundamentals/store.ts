@@ -286,6 +286,8 @@ export interface ApplyOptions {
 }
 
 export interface ApplyResult {
+  /** cells whose stored value a merge overwrote (recorded in the revision history) */
+  revised?: number;
   tickers: string[];
   metrics: number;
   mergeMode: "merge" | "replace";
@@ -296,6 +298,55 @@ export interface ApplyResult {
  * Bring a parser output directory (fundamentals/<T>.json + metric-catalog.json)
  * into the mode folder. Caller holds the data-write lock.
  */
+// ── Revision history (plan P10) ─────────────────────────────────────────────
+// A merge overwrites a period's value in place; the old value is appended to
+// data/fundamentals-history/<T>.jsonl so a restated number stays visible
+// (FundamentalsTable "Revisions") and a `fund.restated` signal can exist later.
+export interface Revision {
+  row: string;
+  cadence: Cadence;
+  /** period label ("2Q24") and calendar end */
+  period: string;
+  end: string;
+  old: number;
+  new: number;
+  uploadedAt: string;
+  workbook: string;
+}
+const historyDir = (dataDir: string) => path.join(dataDir, "fundamentals-history");
+const historyFile = (dataDir: string, ticker: string) => path.join(historyDir(dataDir), `${ticker.toUpperCase()}.jsonl`);
+
+/** Cells whose stored value changes when `incoming` is merged over `existing` (nulls never count). */
+export function diffTables(existing: PeriodTable, merged: PeriodTable): Omit<Revision, "uploadedAt" | "workbook">[] {
+  const out: Omit<Revision, "uploadedAt" | "workbook">[] = [];
+  for (const cad of ["Q", "FY"] as Cadence[]) {
+    const exIdx = new Map(existing.periods[cad].map((p, i) => [p.end, i]));
+    merged.periods[cad].forEach((p, i) => {
+      for (const row of merged.order) {
+        const nv = merged.values[row]?.[cad]?.[i];
+        const e = exIdx.get(p.end);
+        const ov = e === undefined ? null : existing.values[row]?.[cad]?.[e];
+        if (ov == null || nv == null || ov === nv) continue;
+        out.push({ row, cadence: cad, period: p.label, end: p.end, old: ov, new: nv });
+      }
+    });
+  }
+  return out;
+}
+
+export function appendRevisions(dataDir: string, ticker: string, revs: Revision[]): void {
+  if (!revs.length) return;
+  fs.mkdirSync(historyDir(dataDir), { recursive: true });
+  fs.appendFileSync(historyFile(dataDir, ticker), revs.map((r) => JSON.stringify(r)).join("\n") + "\n");
+}
+
+/** Every recorded revision of a company, oldest first (empty when none). */
+export function readRevisions(dataDir: string, ticker: string): Revision[] {
+  const f = historyFile(dataDir, ticker);
+  if (!fs.existsSync(f)) return [];
+  return fs.readFileSync(f, "utf8").split("\n").filter((l) => l.trim()).map((l) => { try { return JSON.parse(l) as Revision; } catch { return null; } }).filter((r): r is Revision => !!r);
+}
+
 export function applyParsedFundamentals(dataDir: string, parsedDir: string, opts: ApplyOptions): ApplyResult {
   const parsedTables = tablesDir(parsedDir);
   const names = fs.existsSync(parsedTables) ? fs.readdirSync(parsedTables).filter((f) => f.endsWith(".json")) : [];
@@ -308,6 +359,8 @@ export function applyParsedFundamentals(dataDir: string, parsedDir: string, opts
 
   const overridden: string[] = [];
   const tickers: string[] = [];
+  const ts = new Date().toISOString();
+  let revised = 0;
   for (const f of names) {
     let incoming = readJSON<PeriodTable | null>(path.join(parsedTables, f), null);
     if (!incoming?.ticker) continue;
@@ -325,7 +378,13 @@ export function applyParsedFundamentals(dataDir: string, parsedDir: string, opts
         && existing.fiscalYearEndMonth !== incoming.fiscalYearEndMonth) {
       incoming = applyFyeOverride(incoming, existing.fiscalYearEndMonth);
     }
-    writeTable(dataDir, existing ? mergeTables(existing, incoming) : incoming);
+    const merged = existing ? mergeTables(existing, incoming) : incoming;
+    if (existing) {
+      const revs = diffTables(existing, merged).map((r) => ({ ...r, uploadedAt: ts, workbook: opts.workbook }));
+      appendRevisions(dataDir, incoming.ticker, revs);
+      revised += revs.length;
+    }
+    writeTable(dataDir, merged);
     tickers.push(incoming.ticker);
   }
 
@@ -334,7 +393,6 @@ export function applyParsedFundamentals(dataDir: string, parsedDir: string, opts
   const catalog = writeCatalog(dataDir);
 
   const sources = opts.mergeMode === "replace" ? { uploads: [], byTicker: {} } : readSources(dataDir);
-  const ts = new Date().toISOString();
   const tables = tickers.map((t) => readTable(dataDir, t)!).filter(Boolean);
   const allPeriods = tables.flatMap((t) => [...t.periods.Q, ...t.periods.FY]).sort((a, b) => a.end.localeCompare(b.end));
   const uploadedSeries = Object.values(catalog.metrics).filter((e) => tickers.includes(e.ticker)).length;
@@ -347,7 +405,7 @@ export function applyParsedFundamentals(dataDir: string, parsedDir: string, opts
   for (const t of tickers) sources.byTicker[t] = { workbook: opts.workbook, uploadedAt: ts };
   writeJSON(sourcesFile(dataDir), sources, true);
 
-  return { tickers, metrics: Object.keys(catalog.metrics).length, mergeMode: opts.mergeMode, overridden };
+  return { tickers, metrics: Object.keys(catalog.metrics).length, mergeMode: opts.mergeMode, overridden, revised };
 }
 
 /**
@@ -382,6 +440,7 @@ export function migrateModeFundamentalsToShared(sharedDir: string, modeDirs: str
 /** Remove every stored fundamental (tables, catalog, upload log). Caller holds the lock. */
 export function wipeFundamentals(dataDir: string): void {
   fs.rmSync(tablesDir(dataDir), { recursive: true, force: true });
+  fs.rmSync(historyDir(dataDir), { recursive: true, force: true });
   for (const f of [catalogFile(dataDir), sourcesFile(dataDir)]) {
     try { fs.unlinkSync(f); } catch { /* absent */ }
   }

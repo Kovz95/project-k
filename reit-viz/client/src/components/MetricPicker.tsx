@@ -21,6 +21,7 @@
 // Test ids: trigger = `testId`; panel `${testId}-panel`; search
 // `${testId}-search`; tabs `${testId}-family-${key}`; category headers
 // `${testId}-cat-${category}`; rows `${testId}-opt-${metric}`.
+import { isPrintSeriesMetric } from "@shared/derivedMetrics";
 import { useCallback, useMemo, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Command, CommandInput, CommandList, CommandItem } from "@/components/ui/command";
@@ -55,6 +56,10 @@ export interface MetricPickerListProps {
   frontGroups?: readonly MetricGroup[];
   /** Narrow by category / metric (page subsets). */
   include?: (metric: string, category: string) => boolean;
+  /** Engines that need a DENSE daily series (MA optimizers, correlation on levels, PCA) hide the print series
+   *  (parsed fundamentals, reported ratios, guidance). "transforms" keeps their YoY / QoQ forms, which make sense
+   *  at print dates (a Correlation driver scan on `Reported · … YoY %`). */
+  dense?: boolean | "transforms";
   /** Offer only metrics these names have current data for (pairs "A/B" ok). */
   symbols?: readonly (string | null | undefined)[];
   coverageMode?: "all" | "any";
@@ -119,7 +124,13 @@ function useMetricPickerModel(p: MetricPickerListProps & { keep?: string | null;
   const flatKey = flat ? flat.join("\u0001") : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const baseGroups = useMemo<MetricGroup[]>(() => (p.groups ? [...p.groups] : groupMetricsByCategory([...(flat ?? [])])), [p.groups, flatKey, catalogVersion, showTransforms]);
-  const include = p.include, exclude = p.exclude;
+  const dense = p.dense;
+  const include = useMemo(() => {
+    if (!dense) return p.include;
+    const keep = (m: string) => !isPrintSeriesMetric(m) || (dense === "transforms" && /\b(YoY|QoQ|2Y)\b/.test(m));
+    return (m: string, c: string) => keep(m) && (!p.include || p.include(m, c));
+  }, [dense, p.include]);
+  const exclude = p.exclude;
   // Front-group metrics are pinned above the list, so they leave the
   // category groups (no duplicate rows / test ids).
   const frontKey = p.frontGroups ? p.frontGroups.flatMap((g) => g.metrics).join("\u0001") : "";

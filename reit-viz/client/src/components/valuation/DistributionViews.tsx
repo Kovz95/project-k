@@ -13,7 +13,7 @@ import { useMemo, useState } from "react";
 import { formatMetricDisplay } from "@/lib/dataService";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
-import { quantile, distStats, percentileRank, zScore, computeTailStats, type TailStats } from "@/lib/valuationContext";
+import { quantile, distStats, percentileRank, zScore, computeTailStats, type TailStats, ownHistorySample } from "@/lib/valuationContext";
 
 export interface DistResult {
   ticker: string;
@@ -94,7 +94,10 @@ export function computeReturnDist(label: string, values: number[], bins: number)
 
 /** Distribution of a series' level with the 1–99 % histogram clip. */
 export function computeLevelDist(label: string, values: number[], current: number, bins: number): DistResult | null {
-  if (values.length < 5 || !Number.isFinite(current)) return null;
+  // A print series is distributed over its prints (≥ 4), not its bars (plan P11).
+  const own = ownHistorySample(label, values, 5);
+  if (!own.enough || !Number.isFinite(current)) return null;
+  values = own.sample;
   const sv = [...values].sort((a, b) => a - b);
   return computeDistStats(label, values, current, bins, [quantile(sv, 0.01), quantile(sv, 0.99)]);
 }

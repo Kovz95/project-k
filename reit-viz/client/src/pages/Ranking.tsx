@@ -64,7 +64,7 @@ import {
 } from "lucide-react";
 import { LayoutGrid as WallIcon } from "lucide-react";
 import { createWallFromTickers } from "@/lib/walls";
-import { historyContext } from "@/lib/valuationContext";
+import { historyContext, ownHistorySample } from "@/lib/valuationContext";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import {
   DropdownMenu,
@@ -949,11 +949,14 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
         // Historical percentile + historical z-score
         const trailing = sparklineMap[r.ticker]?.[metric] || [];
         sparkData[metric] = trailing;
-        if (val !== null && trailing.length > 5) {
+        // A print series (parsed fundamentals) is judged on its PRINTS — at
+        // least 4 of them (plan P11); a daily metric keeps the > 5 bars gate.
+        const own = ownHistorySample(metric, trailing, 6);
+        if (val !== null && own.enough) {
           // Own-history convention shared app-wide (lib/valuationContext):
           // sample σ, percentile = strictly-below / (n−1) — what this page
           // always used, so nothing moves here.
-          const h = historyContext(trailing, val);
+          const h = historyContext(own.sample, val);
           histPctileMap[metric] = h ? h.pct : null;
           histZScoreMap[metric] = h && Number.isFinite(h.z) ? h.z : 0;
         } else {

@@ -1314,6 +1314,7 @@ export default function ZScoreOptimizer() {
                   onChange={setSelectedMetric}
                   extraMetrics={defaultMetricOptions}
                   frontGroups={ZSCORE_COMMON}
+                  dense
                   disabled={running}
                   testId="optimizer-metric"
                   triggerClassName="h-7 text-xs font-mono min-w-[140px]"

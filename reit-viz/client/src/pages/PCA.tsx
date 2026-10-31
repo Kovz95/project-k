@@ -1062,6 +1062,7 @@ export default function PCA() {
             selected={selectedMetrics}
             onChangeMany={setSelectedMetrics}
             metrics={availableMetrics}
+            dense
             testId="pca-metrics"
             placeholder="Pick metrics…"
             triggerClassName="h-6 text-[10px] font-mono"

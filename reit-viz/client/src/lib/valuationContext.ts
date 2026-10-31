@@ -1,3 +1,4 @@
+import { isPrintSeriesMetric } from "@shared/derivedMetrics";
 // ONE own-history convention for "where does this value sit vs its own
 // history" (docs/valuation-pairs-consolidation-plan.md §3 move 6, phase X0).
 // Before X0 the same question was answered five ways (Valuation, Re-Rate,
@@ -148,4 +149,42 @@ export function computeTailStats(returns: number[]): TailStats {
   const cvar5 = cnt > 0 ? sum / cnt : var5;
   const annVol = sd * Math.sqrt(252);
   return { skew, exKurt, var5, cvar5, annVol };
+}
+
+// ── Print series (parsed fundamentals) in own-history stats (plan P11) ──────
+// A fundamental prints once a quarter / year: its history is a handful of
+// PRINTS, not bars. Every own-history view (Ranking Hist %, Re-rate, the
+// Attribution strip, Distributions) samples the prints — a forward-filled
+// daily array collapses to its value changes — and needs at least MIN_PRINTS
+// of them, instead of the bar-count gates the daily metrics use.
+export const MIN_PRINTS = 4;
+/** Print-count windows that replace day windows for a print series (short / mid / long ≈ 2 / 3 / 5 years of quarters). */
+export const PRINT_WINDOWS = { short: 8, mid: 12, long: 20 } as const;
+
+/** True for parsed fundamentals, their transforms, the reported × market ratios and guidance (shared rule). */
+export const isPrintSeries = (metric: string | null | undefined): boolean => !!metric && isPrintSeriesMetric(metric);
+
+/** The distinct prints in a series: consecutive equal values (a forward-filled
+ *  step) count once; non-finite values are skipped. `nPrints` keeps the last n. */
+export function printSample(values: readonly number[], nPrints?: number): number[] {
+  const out: number[] = [];
+  let prev: number | null = null;
+  for (const v of values) {
+    if (!Number.isFinite(v)) continue;
+    if (prev === null || v !== prev) out.push(v);
+    prev = v;
+  }
+  return nPrints != null && nPrints > 0 && out.length > nPrints ? out.slice(-nPrints) : out;
+}
+
+/** The history a metric's own-history stats should run on: the prints for a
+ *  print series (gate MIN_PRINTS), the bars as given for a daily series (gate
+ *  `minBars`, the caller's own rule). */
+export function ownHistorySample(metric: string | null | undefined, values: readonly number[], minBars: number, nPrints?: number): { sample: number[]; enough: boolean; prints: boolean } {
+  if (isPrintSeries(metric)) {
+    const sample = printSample(values, nPrints);
+    return { sample, enough: sample.length >= MIN_PRINTS, prints: true };
+  }
+  const sample = values.filter((x) => Number.isFinite(x));
+  return { sample, enough: sample.length >= minBars, prints: false };
 }

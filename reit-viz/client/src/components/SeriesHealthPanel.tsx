@@ -32,9 +32,18 @@ interface SourceHealth {
   earnings: { cacheAgeHours: number; upcoming: number } | null;
 }
 
+/** GET /api/fundamentals/health — uploaded fundamentals vs the companies' reporting (plan P10). */
+interface FundHealth {
+  checkedAt: string;
+  companies: { ticker: string; lastPeriod: string | null; lastPrint: string | null; ageDays: number | null; lastEarnings: string | null; nextEarnings: string | null; behind: boolean; stale: boolean; rowsMissingLatest: string[]; quarters: number; years: number }[];
+  behind: string[];
+  stale: string[];
+}
+
 export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown }) {
   const [open, setOpen] = useState(false);
   const [audit, setAudit] = useState<SeriesAudit | null>(null);
+  const [fund, setFund] = useState<FundHealth | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sources, setSources] = useState<SourceHealth | null>(null);
@@ -58,6 +67,10 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
         const pe = await (await apiRequest("GET", "/api/price-extension")).json();
         setAutoExcluded(pe?.autoExcluded && typeof pe.autoExcluded === "object" ? pe.autoExcluded : {});
       } catch { /* none */ }
+      try {
+        const fh = await (await apiRequest("GET", "/api/fundamentals/health")).json();
+        setFund(fh && Array.isArray(fh.companies) ? (fh as FundHealth) : null);
+      } catch { /* older server */ }
     } catch (e: any) {
       setError(e?.message ?? "Series audit failed");
     } finally {
@@ -79,7 +92,8 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
   // doesn't carry it) — so the all-clear can show once the real issues are gone.
   const excluded = useExcludedTickers("workbook");
   const isExcluded = (t: string) => excluded.has(t.toUpperCase());
-  const issues = audit ? audit.staleTickers.filter((t) => !isExcluded(t.ticker)).length + calendarDue.length : 0;
+  const fundIssues = fund ? fund.behind.length + fund.stale.length : 0;
+  const issues = (audit ? audit.staleTickers.filter((t) => !isExcluded(t.ticker)).length + calendarDue.length : 0) + fundIssues;
 
   return (
     <div className="rounded-md border border-border" data-testid="series-health">
@@ -211,6 +225,37 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                       Earnings calendar (FMP): {sources.earnings.upcoming} upcoming for your names · fetched {sources.earnings.cacheAgeHours}h ago
                     </div>
                   )}
+                </div>
+              )}
+
+              {fund && fund.companies.length > 0 && (
+                <div data-testid="series-health-fund" data-behind={fund.behind.length} data-stale={fund.stale.length}>
+                  <div className="font-medium">Uploaded fundamentals ({fund.companies.length} compan{fund.companies.length === 1 ? "y" : "ies"})</div>
+                  <div className={fund.behind.length ? "text-amber-400" : "text-muted-foreground"} data-testid="series-health-fund-behind">
+                    {fund.behind.length === 0
+                      ? "Every sheet carries the latest quarter the company has reported (FMP earnings dates)."
+                      : <>Behind the company's reporting: {fund.behind.map((t) => { const c = fund.companies.find((x) => x.ticker === t)!; return `${t} (sheet ends ${c.lastPeriod}${c.lastPrint ? `, printed ${c.lastPrint}` : ""}; reported again ${c.lastEarnings})`; }).join(" · ")} — upload the new quarter.</>}
+                  </div>
+                  {fund.stale.length > 0 && (
+                    <div className="text-amber-400" data-testid="series-health-fund-stale">
+                      Last period more than two quarters old: {fund.stale.map((t) => { const c = fund.companies.find((x) => x.ticker === t)!; return `${t} (${c.lastPeriod})`; }).join(", ")}
+                    </div>
+                  )}
+                  {fund.companies.some((c) => c.rowsMissingLatest.length > 0) && (
+                    <details>
+                      <summary className="cursor-pointer text-muted-foreground">Rows blank in the latest quarter ({fund.companies.filter((c) => c.rowsMissingLatest.length).length} compan{fund.companies.filter((c) => c.rowsMissingLatest.length).length === 1 ? "y" : "ies"})</summary>
+                      <div className="mt-1 space-y-0.5">
+                        {fund.companies.filter((c) => c.rowsMissingLatest.length).map((c) => (
+                          <div key={c.ticker} className="text-[11px]" data-testid={`series-health-fund-missing-${c.ticker}`}>
+                            <span className="font-mono">{c.ticker}</span> <span className="text-muted-foreground">{c.lastPeriod}: {c.rowsMissingLatest.join(", ")}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                  <div className="text-muted-foreground text-[11px]">
+                    {fund.companies.map((c) => `${c.ticker} ${c.lastPeriod ?? "—"}${c.nextEarnings ? ` · next print ${c.nextEarnings}` : ""}`).join(" · ")}
+                  </div>
                 </div>
               )}
 

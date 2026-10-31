@@ -26,7 +26,9 @@ import path from "path";
 import { beginDataWrite, withDataWrite } from "../dataWriteLock";
 import { modeDataDir, sharedDataDir, getActiveMode, DATA_MODES, type DataMode } from "../dataMode";
 import { runFundamentalsParser } from "./parse";
-import { applyParsedFundamentals, wipeFundamentals, readCatalog, readTable, listTables, fundamentalsStatus, migrateModeFundamentalsToShared, ensureCatalogVersion, writeCatalog } from "./store";
+import { applyParsedFundamentals, wipeFundamentals, readCatalog, readTable, listTables, fundamentalsStatus, migrateModeFundamentalsToShared, ensureCatalogVersion, writeCatalog, readRevisions, readSources } from "./store";
+import { fundamentalsHealth } from "./health";
+import { exportFundamentalsWorkbook } from "./exportWorkbook";
 import { readConceptOverrides, writeConceptOverride } from "./concepts";
 import { CONCEPTS, isConceptId, CONCEPT_VOCABULARY_STAMP } from "@shared/fundamentalConcepts";
 import { projectFundamentals, readProjectionManifest, stampedPeriods, type ProjectionStats, type StampedPeriod } from "./project";
@@ -478,6 +480,45 @@ export function registerFundamentalsRoutes(app: Express, deps: FundamentalsRoute
     } catch (e: any) {
       res.status(500).json({ error: e?.message ?? String(e) });
     }
+  });
+
+  // Fundamentals health (plan P10, Series Health): per company the last print
+  // vs FMP's earnings dates (a quarter reported but not uploaded = "behind"),
+  // companies whose last period is more than a quarter old, rows blank in the
+  // latest period. Memoized per (store write, day) — the earnings lookups hit
+  // the FMP cache.
+  let healthMemo: { key: string; body: any } | null = null;
+  app.get("/api/fundamentals/health", async (_req, res) => {
+    try {
+      const key = `${readSources(sharedDataDir()).uploads[0]?.uploadedAt ?? ""}|${new Date().toISOString().slice(0, 10)}`;
+      if (!healthMemo || healthMemo.key !== key) healthMemo = { key, body: await fundamentalsHealth(sharedDataDir()) };
+      res.json(healthMemo.body);
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message ?? String(e) });
+    }
+  });
+
+  // Workbook-shaped export so a sheet can be fixed and re-uploaded (plan P10).
+  // Registered before /:ticker — a bare param would swallow "DLR.xlsx".
+  app.get("/api/fundamentals/:ticker.xlsx", async (req, res) => {
+    const ticker = String(req.params.ticker).toUpperCase();
+    const table = readTable(sharedDataDir(), ticker);
+    if (!table) return res.status(404).json({ error: `No fundamentals for ${ticker}` });
+    try {
+      const file = await exportFundamentalsWorkbook(table);
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      res.setHeader("Content-Disposition", `attachment; filename="${ticker}-fundamentals.xlsx"`);
+      res.sendFile(file, () => { try { fs.rmSync(path.dirname(file), { recursive: true, force: true }); } catch { /* temp */ } });
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message ?? String(e) });
+    }
+  });
+
+  // Revision history: cells a merge overwrote, oldest first.
+  app.get("/api/fundamentals/:ticker/revisions", (req, res) => {
+    const ticker = String(req.params.ticker).toUpperCase();
+    if (!readTable(sharedDataDir(), ticker)) return res.status(404).json({ error: `No fundamentals for ${ticker}` });
+    res.json({ ticker, revisions: readRevisions(sharedDataDir(), ticker) });
   });
 
   app.get("/api/fundamentals/:ticker", (req, res) => {

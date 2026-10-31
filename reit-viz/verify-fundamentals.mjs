@@ -378,6 +378,30 @@ try {
   check("catalog still 72 series after merge", Object.keys((await getJ("/api/metric-catalog")).json.metrics).length === 72);
   check("upload log has 2 entries", (await getJ("/api/fundamentals/status")).json.lastUpload?.workbook === "fundamentals-v2.xlsx");
 
+  // ── Phase F (plan §13): revision history, workbook export round trip, health ──
+  const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  check("apply reports the overwritten cell count (1)", ap2.json?.revised === 1, ap2.json);
+  const revs = (await getJ("/api/fundamentals/AAA/revisions")).json;
+  check("revision history: AAA Total revenue 1Q24 448 → 999 by fundamentals-v2.xlsx", revs?.revisions?.length === 1 && revs.revisions[0].row === "Total revenue" && revs.revisions[0].period === "1Q24" && revs.revisions[0].cadence === "Q" && revs.revisions[0].old === 448 && revs.revisions[0].new === 999 && revs.revisions[0].workbook === "fundamentals-v2.xlsx" && /^\d{4}-\d{2}-\d{2}T/.test(revs.revisions[0].uploadedAt ?? ""), revs);
+  check("BBB (untouched by the merge) has no revisions; an unknown ticker 404s", (await getJ("/api/fundamentals/BBB/revisions")).json?.revisions?.length === 0 && (await getJ("/api/fundamentals/ZZZ/revisions")).status === 404);
+  check("revision log file lives under the shared store (data/fundamentals-history/AAA.jsonl)", fs.existsSync(path.join(DATA, "fundamentals-history", "AAA.jsonl")));
+  // export → parse → the same table (values, periods, report dates, concept tags, units)
+  const xr = await fetch(`${B}/api/fundamentals/AAA.xlsx`);
+  const xbuf = Buffer.from(await xr.arrayBuffer());
+  check("GET /api/fundamentals/AAA.xlsx returns a workbook", xr.status === 200 && /spreadsheetml/.test(xr.headers.get("content-type") ?? "") && xbuf.length > 4000 && xbuf[0] === 0x50 && xbuf[1] === 0x4b, [xr.status, xr.headers.get("content-type"), xbuf.length]);
+  const XDIR = path.join(SCRATCH, "export-roundtrip"); fs.mkdirSync(XDIR, { recursive: true });
+  const XFILE = path.join(XDIR, "AAA-export.xlsx"); fs.writeFileSync(XFILE, xbuf);
+  execFileSync("python3", [path.join(REPO, "scripts", "parse_fundamentals.py"), XFILE, XDIR], { env: PYENV, stdio: ["ignore", "ignore", "inherit"] });
+  const stored = (await getJ("/api/fundamentals/AAA")).json;
+  const reparsed = readJ(path.join(XDIR, "fundamentals", "AAA.json"));
+  const sameValues = stored.order.every((row) => ["Q", "FY"].every((cad) => (stored.values[row]?.[cad] ?? []).every((v, i) => (v == null && (reparsed.values[row]?.[cad]?.[i] ?? null) == null) || near(v, reparsed.values[row]?.[cad]?.[i], 1e-9))));
+  check("export round trip: every value, period, report date, unit and concept tag re-parses identically (incl. the revised 999 and the percent rows)", reparsed?.ticker === "AAA" && sameValues && eq(stored.order, reparsed.order) && eq(stored.periods.Q.map((p) => [p.label, p.end, p.reported]), reparsed.periods.Q.map((p) => [p.label, p.end, p.reported])) && eq(stored.periods.FY.map((p) => p.label), reparsed.periods.FY.map((p) => p.label)) && stored.order.every((row) => stored.metricMeta[row].unit === reparsed.metricMeta[row].unit && (stored.metricMeta[row].concept ?? null) === (reparsed.metricMeta[row].concept ?? null) && stored.metricMeta[row].category === reparsed.metricMeta[row].category && stored.metricMeta[row].subcategory === reparsed.metricMeta[row].subcategory) && reparsed.fiscalYearEndMonth === 12 && reparsed.fyeSource === "cell", { sameValues, order: eq(stored.order, reparsed.order), q: stored.periods.Q.length, rq: reparsed?.periods?.Q?.length, metaDiff: stored.order.filter((row) => stored.metricMeta[row].unit !== reparsed.metricMeta[row]?.unit || (stored.metricMeta[row].concept ?? null) !== (reparsed.metricMeta[row]?.concept ?? null)) });
+  check("export 404s for an unknown ticker", (await fetch(`${B}/api/fundamentals/ZZZ.xlsx`)).status === 404);
+  const fh = (await getJ("/api/fundamentals/health")).json;
+  const fhA = fh?.companies?.find((c) => c.ticker === "AAA");
+  check("fundamentals health: both companies, AAA last FY24 (printed 2025-02-21, 14 days after 4Q24 in the fixture), stale by age (the fixture ends in 2024), not 'behind' (no FMP key here)", fh?.companies?.length === 2 && fhA?.lastPeriod === "FY24" && fhA?.lastPrint === "2025-02-21" && fhA?.stale === true && fhA?.behind === false && fh.stale.includes("AAA") && fh.behind.length === 0 && typeof fhA?.ageDays === "number", fh);
+  check("…no row is blank in AAA's latest quarter (Net debt's gap is 3Q23, not the latest period)", Array.isArray(fhA?.rowsMissingLatest) && fhA.rowsMissingLatest.length === 0, fhA?.rowsMissingLatest);
+
   // FYE override at apply time
   const pv3 = await preview(WB_FUND, "factset");
   const ap3 = await apply(pv3.json, "merge", "factset", { fyeOverrides: { AAA: 3 } });
@@ -414,6 +438,7 @@ try {
   check("bloomberg's projection stripped too", !("AAA · Total revenue (Q)" in tickerFile("bloomberg", "AAA")));
   check("catalog empty after wipe", Object.keys((await getJ("/api/metric-catalog")).json.metrics).length === 0);
   check("transform 404 after wipe", (await series("AAA", "AAA · Total revenue (Q) YoY %")).status === 404);
+  check("revision history wiped with the store", !fs.existsSync(path.join(DATA, "fundamentals-history")) && (await getJ("/api/fundamentals/AAA/revisions")).status === 404);
   check("shared store removed", !fs.existsSync(path.join(DATA, "fundamentals")) && !fs.existsSync(path.join(DATA, "metric-catalog.json")));
   check("concepts endpoint empty after wipe", Object.keys((await getJ("/api/fundamentals/concepts")).json.byTicker).length === 0);
 

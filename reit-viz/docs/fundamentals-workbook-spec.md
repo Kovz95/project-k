@@ -11,6 +11,12 @@ without manual fixes.
 You are producing an Excel workbook of reported historical fundamentals that
 will be parsed by an automated tool. Follow every rule below exactly.
 
+To fix a sheet that is already uploaded, download it back in this exact layout
+from the Data Explorer (".xlsx" next to the fundamentals table, or
+`GET /api/fundamentals/<TICKER>.xlsx`), edit, and re-upload in merge mode;
+every cell the merge overwrites is kept in the revision history
+(Data Explorer › Revisions).
+
 ### Workbook and sheets
 
 1. One sheet per company. The sheet name is the ticker, for example `WELL`

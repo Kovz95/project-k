@@ -4,7 +4,7 @@
 // components/AttributionCompare.tsx.
 import type { AlignedData, BasisPeriod } from "@/lib/attribution";
 import { fixedNoNegZero, formatMetricValue, metricDecimals } from "@/lib/dataService";
-import { historyContext } from "@/lib/valuationContext";
+import { historyContext, printSample, MIN_PRINTS } from "@/lib/valuationContext";
 
 export type AttrFreq = "daily" | "weekly" | "monthly";
 
@@ -35,8 +35,13 @@ export function multipleContext(view: AlignedData | null, startIdx: number, freq
   if (!view || view.multiple.length < 20) return null;
   const n = view.multiple.length;
   const look = Math.min(n, CONTEXT_YEARS * barsPerYear(freq));
-  const vals = view.multiple.slice(n - look).filter((v) => Number.isFinite(v) && v > 0);
-  if (vals.length < 20) return null;
+  const window = view.multiple.slice(n - look).filter((v) => Number.isFinite(v) && v > 0);
+  // The ACT basis is the reported TTM carried forward bar by bar: its history
+  // is the PRINTS (value changes), at least 4 of them (plan P11). Estimate
+  // bases move daily and keep the 20-bar gate.
+  const act = / ACT$/.test(name);
+  const vals = act ? printSample(window) : window;
+  if (vals.length < (act ? MIN_PRINTS : 20)) return null;
   const now = view.multiple[n - 1];
   // One own-history convention app-wide (lib/valuationContext, phase X0):
   // sample σ, percentile = strictly-below / (n−1). Before X0 this strip used

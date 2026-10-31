@@ -840,6 +840,74 @@ try {
   check("Pairs metric presets include the reported A/B templates", pairTpl.length === 4, pairTpl);
   await page.keyboard.press("Escape");
 
+  // ── C6. Phase F — revisions, export, health, print windows (docs/fundamentals-integration-plan.md §13) ──
+  console.log("C6 Phase F — revisions + export on the Data Explorer");
+  await boot("#/data");
+  await page.click('[data-testid="data-ticker-picker"]');
+  await waitFor('[data-testid="data-ticker-AAA"]');
+  await page.click('[data-testid="data-ticker-AAA"]');
+  await waitFor('[data-testid="dx-fundamentals-revisions"]');
+  let revBtn = null;
+  for (let i = 0; i < 30 && (await page.$eval('[data-testid="dx-fundamentals-revisions"]', (e) => e.dataset.count)) === "0"; i++) await sleep(300);
+  revBtn = await text('[data-testid="dx-fundamentals-revisions"]');
+  check("revisions button counts the cell the v2 workbook overwrote (1 revision)", /1 revision$/.test(revBtn ?? "") && (await page.$eval('[data-testid="dx-fundamentals-revisions"]', (e) => e.dataset.count)) === "1", revBtn);
+  if ((await page.$eval('[data-testid="dx-fundamentals-revisions"]', (e) => e.dataset.on)) !== "1") await page.click('[data-testid="dx-fundamentals-revisions"]');
+  await sleep(300);
+  const revCell = await page.$eval('[data-testid="dx-fund-cell-Total revenue-1Q24"]', (e) => ({ revised: e.dataset.revised, title: e.title, text: e.innerText.trim() }));
+  check("with the toggle on, AAA Total revenue 1Q24 is underlined and hovers old → new (448.0 → 999.0, fundamentals-v2.xlsx)", revCell.revised === "1" && /448\.0 → 999\.0 on \d{4}-\d{2}-\d{2} \(fundamentals-v2\.xlsx\)/.test(revCell.title) && revCell.text === "999.0", revCell);
+  check("an untouched cell is not marked", (await page.$eval('[data-testid="dx-fund-cell-Total revenue-2Q24"]', (e) => e.dataset.revised ?? null)) === null);
+  await page.click('[data-testid="dx-fundamentals-revisions"]');
+  await sleep(200);
+  check("toggle off hides the marks", (await page.$eval('[data-testid="dx-fund-cell-Total revenue-1Q24"]', (e) => e.dataset.revised ?? null)) === null);
+  const xlsxHref = await page.$eval('[data-testid="dx-fundamentals-xlsx"]', (e) => e.getAttribute("href"));
+  check(".xlsx link points at the export route", /\/api\/fundamentals\/AAA\.xlsx$/.test(xlsxHref ?? ""), xlsxHref);
+  const xhead = await fetch(`${B}${xlsxHref}`);
+  check("…and the route serves a workbook", xhead.status === 200 && /spreadsheetml/.test(xhead.headers.get("content-type") ?? ""), [xhead.status, xhead.headers.get("content-type")]);
+  await shot("c6-revisions");
+
+  console.log("C6 Phase F — Series Health fundamentals block");
+  await boot("#/");
+  await page.click('[data-testid="data-manager-btn"]');
+  await waitFor('[data-testid="series-health-toggle"]');
+  await page.click('[data-testid="series-health-toggle"]');
+  await waitFor('[data-testid="series-health-fund"]', 60000);
+  const fundBlock = await text('[data-testid="series-health-fund"]');
+  check("Series Health lists the uploaded fundamentals: 2 companies, both stale by age (the fixture ends in 4Q24), none behind (no FMP key here)", /Uploaded fundamentals \(2 companies\)/.test(fundBlock ?? "") && /Last period more than two quarters old: AAA \(FY24\), BBB/.test(fundBlock ?? "") && /Every sheet carries the latest quarter/.test(fundBlock ?? "") && (await page.$eval('[data-testid="series-health-fund"]', (e) => e.dataset.stale)) === "2", fundBlock?.slice(0, 300));
+  await shot("c6-health");
+
+  console.log("C6 Phase F — dense-engine pickers hide print series");
+  await boot("#/z-optimizer");
+  await waitFor('[data-testid="optimizer-metric"]');
+  await page.click('[data-testid="optimizer-metric"]');
+  await waitFor('[data-testid="optimizer-metric-panel"]');
+  await page.type('[data-testid="optimizer-metric-search"]', "revenue");
+  await sleep(400);
+  const zOpts = await page.$$eval('[data-testid^="optimizer-metric-opt-"]', (els) => els.map((e) => e.getAttribute("data-testid").slice("optimizer-metric-opt-".length)));
+  check("Z-score optimizer's picker lists no parsed-fundamental rows (dense engine)", zOpts.length >= 0 && !zOpts.some((m) => /\((Q|FY)\)/.test(m) || /^Reported · /.test(m)), zOpts.slice(0, 6));
+  await page.keyboard.press("Escape");
+  await boot("#/correlation");
+  await waitFor('[data-testid="correlation-page"]');
+  const corrPickerOk = await page.evaluate(async () => {
+    // the universal picker only mounts in its mode; the rule itself is checked through the shared picker model
+    const vc = await import("/src/lib/valuationContext.ts").catch(() => null);
+    return !!vc && vc.isPrintSeries("AAA · Total revenue (Q)") && vc.isPrintSeries("AAA · Total revenue (Q) YoY %") && !vc.isPrintSeries("close");
+  });
+  check("the picker's dense rule reads the shared print-series predicate (levels and transforms are print series; 'transforms' mode keeps YoY / QoQ)", corrPickerOk);
+
+  console.log("C6 Phase F — own-history stats on prints (Ranking Hist %)");
+  await boot("#/ranking");
+  await waitFor('[data-testid="ranking-page"]');
+  const own = await page.evaluate(async () => {
+    const vc = await import("/src/lib/valuationContext.ts");
+    const ds = await import("/src/lib/dataService.ts");
+    const pts = await ds.getMetricSeries("AAA", "AAA · NOI margin (Q)", { slim: true });
+    const vals = pts.map((p) => p.value);
+    const s = vc.ownHistorySample("AAA · NOI margin (Q)", vals, 6);
+    const h = vc.historyContext(s.sample, vals[vals.length - 1]);
+    return { n: vals.length, prints: s.prints, sampleN: s.sample.length, enough: s.enough, pct: h?.pct ?? null };
+  });
+  check("NOI margin's own history is its 8 quarterly prints (rising → latest at the 100th percentile)", own.prints && own.sampleN === 8 && own.enough && own.pct === 100, own);
+
   // ── D. Remove ─────────────────────────────────────────────────────────
   console.log("D Remove");
   await boot("#/");
