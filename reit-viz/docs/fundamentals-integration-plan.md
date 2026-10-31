@@ -655,8 +655,10 @@ the unified derived API, so any future upload joins the templates without config
   report dates → assemble → build → validate → `--check`: parse + `concept-check.ts`, the concept map the app would
   build). The kpi skill's SKILL.md points at it ("Batch mode").
 * **Data runs (2026-10-31):** EQIX (Data Center) and RYN (Land / Timber) pulled from Daloopa (~900 datapoints),
-  built, parsed (26 / 21 rows), concept-checked (EQIX 21 concepts incl. the three guidance families; RYN 8) and
-  uploaded to prod in merge mode → the Data Center and Timber sub-industries are fully covered. Daloopa gaps recorded
+  built, parsed (26 / 21 rows) and concept-checked (EQIX 21 concepts incl. the three guidance families; RYN 8):
+  `scripts/fundamentals-batch/out/{data-center/EQIX,timber/RYN}.xlsx` (rebuild with `build-batch.py`). Uploading
+  them (Data Management › Upload fundamentals workbooks, merge mode) completes the Data Center and Timber
+  sub-industries; the upload is a prod data write and is done by hand, not by the probe. Daloopa gaps recorded
   in the values files: no worldwide cabinets-billing total, no net debt / leverage and no EPS series for EQIX; no
   CAD per share, no net debt and no usable annual guidance for RYN (its "Guidance | Adjusted EBITDA" series is not
   the outlook). The 13 remaining NNN names (≈ 6,000 datapoints) are left for a run when the Daloopa allowance
