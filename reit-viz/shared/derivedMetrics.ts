@@ -7,6 +7,7 @@
 
 import { parseTransformName, isTransformName, companionSeriesName, computeTransform, computeTTM, ttmName, type Cadence } from "./fundamentalTransforms";
 import { conceptMetricName, CONCEPT_BY_ID } from "./fundamentalConcepts";
+import { guidancePrintsFrom, midVsInitialPairs, actualVsInitialPairs, raisesYtdPairs } from "./guidanceWalk";
 
 /** Realized (historical) volatility: annualized stdev of daily log returns of
  *  `close` over a trailing window of N trading days, in PERCENT (25 = 25%). */
@@ -70,7 +71,7 @@ export function maxStaleLag(metric: string): number {
   // sparse legs print quarterly; the daily ones are never stale anyway).
   if (/guidance|@Issue/i.test(metric) || /\((Q|FY)\)( |$)/.test(metric)) return 378;
   const scoped = parseScopedReportedName(metric);
-  if (scoped || metric in REPORTED_RATIOS) return 378;
+  if (scoped || metric in REPORTED_RATIOS || metric in REPORTED_GUIDANCE) return 378;
   return 63;
 }
 
@@ -100,7 +101,12 @@ export function derivedSeriesSources(metric: string, conceptRow?: (ticker: strin
   const scoped = parseScopedReportedName(metric);
   if (scoped) {
     if (!conceptRow) return null;
-    const legs = [reportedLegName(scoped.def.num, scoped.ticker, conceptRow), reportedLegName(scoped.def.den, scoped.ticker, conceptRow)];
+    if (scoped.guidance) {
+      const src = guidanceSourceNames(scoped.guidance, scoped.ticker, conceptRow);
+      const guided = !!src.mid || (!!src.low && !!src.high);
+      return guided && (scoped.guidance.kind !== "actualVsInitial" || !!src.actual) ? src.all : null;
+    }
+    const legs = [reportedLegName(scoped.def!.num, scoped.ticker, conceptRow), reportedLegName(scoped.def!.den, scoped.ticker, conceptRow)];
     return legs.every((l): l is string => !!l) ? legs : null;
   }
   if (metric in HV_WINDOWS) return ["close"];
@@ -174,18 +180,105 @@ export const REPORTED_RATIOS: Record<string, ReportedRatioDef> = {
 export const REPORTED_RATIO_NAMES = Object.keys(REPORTED_RATIOS);
 export const isReportedRatioName = (name: string): boolean => name in REPORTED_RATIOS;
 
+// ── Guidance walk (plan Phase D / P5; shared/guidanceWalk) ──
+// Per-company series from the "guidance as issued" rows: how far the current
+// midpoint has walked from the year's initial guide, how the eventual FY
+// actual landed against the initial guide, and how many raises the year has
+// seen. Virtual names resolve to the scoped form like the ratios; decimals
+// (the name rules scale "… %" names ×100 for display).
+export type ReportedGuidanceKind = "midVsInitial" | "actualVsInitial" | "raisesYtd";
+export interface ReportedGuidanceDef {
+  kind: ReportedGuidanceKind;
+  /** the FY actual's concept (actualVsInitial) */
+  actual: string;
+  mid: string;
+  low: string;
+  high: string;
+  label: string;
+}
+const guidanceFamily = (name: string, actual: string, g: string, kinds: ReportedGuidanceKind[] = ["midVsInitial", "actualVsInitial", "raisesYtd"]): Record<string, ReportedGuidanceDef> => {
+  const base = { actual, mid: `guidance_${g}_mid`, low: `guidance_${g}_low`, high: `guidance_${g}_high` };
+  const out: Record<string, ReportedGuidanceDef> = {};
+  if (kinds.includes("midVsInitial")) out[`Reported ${name} guidance vs initial %`] = { ...base, kind: "midVsInitial", label: `Current ${name} guidance midpoint ÷ the fiscal year's initial midpoint (issued with the prior Q4 print) − 1` };
+  if (kinds.includes("actualVsInitial")) out[`Reported ${name} actual vs initial guidance %`] = { ...base, kind: "actualVsInitial", label: `Reported fiscal-year ${name} ÷ the year's initial guidance midpoint − 1 (on the FY print)` };
+  if (kinds.includes("raisesYtd")) out[`Reported ${name} guidance raises YTD`] = { ...base, kind: "raisesYtd", label: `Midpoint raises since the fiscal year's initial ${name} guidance` };
+  return out;
+};
+export const REPORTED_GUIDANCE: Record<string, ReportedGuidanceDef> = {
+  ...guidanceFamily("FFO/share", "ffo_ps", "ffo_ps"),
+  ...guidanceFamily("AFFO/share", "affo_ps", "affo_ps"),
+  ...guidanceFamily("EPS", "eps", "eps"),
+  ...guidanceFamily("Revenue", "revenue", "revenue", ["midVsInitial", "actualVsInitial"]),
+  ...guidanceFamily("EBITDA", "ebitda", "ebitda", ["midVsInitial", "actualVsInitial"]),
+};
+export const REPORTED_GUIDANCE_NAMES = Object.keys(REPORTED_GUIDANCE);
+/** The guidance names whose values are decimals shown as percents. */
+export const REPORTED_GUIDANCE_PCT_NAMES = REPORTED_GUIDANCE_NAMES.filter((n) => REPORTED_GUIDANCE[n].kind !== "raisesYtd");
+export const isReportedGuidanceName = (name: string): boolean => name in REPORTED_GUIDANCE;
+
+/** Every company-free virtual derived name (ratios + guidance walk). */
+export const REPORTED_DERIVED_NAMES = [...REPORTED_RATIO_NAMES, ...REPORTED_GUIDANCE_NAMES];
+export const isReportedDerivedName = (name: string): boolean => isReportedRatioName(name) || isReportedGuidanceName(name);
+
+/** True when a company maps what a virtual derived name needs: every concept
+ *  leg of a ratio; for the guidance walk the midpoint row OR both bounds, plus
+ *  the FY actual's concept for "actual vs initial". */
+export function reportedDerivedMapped(name: string, has: (conceptId: string) => boolean): boolean {
+  const r = REPORTED_RATIOS[name];
+  if (r) return reportedRatioConcepts(r).every(has);
+  const g = REPORTED_GUIDANCE[name];
+  if (!g) return false;
+  const guide = has(g.mid) || (has(g.low) && has(g.high));
+  return guide && (g.kind !== "actualVsInitial" || has(g.actual));
+}
+
 const SCOPED_RE = /^(.*) @ ([A-Z0-9.\-]+)$/;
-/** "<virtual ratio> @ <TICKER>" → its parts, else null. */
-export function parseScopedReportedName(name: string): { ratio: string; def: ReportedRatioDef; ticker: string } | null {
+/** "<virtual name> @ <TICKER>" → its parts, else null (`def` for a ratio, `guidance` for a guidance-walk name). */
+export function parseScopedReportedName(name: string): { ratio: string; def?: ReportedRatioDef; guidance?: ReportedGuidanceDef; ticker: string } | null {
   const m = SCOPED_RE.exec(name);
-  if (!m || !(m[1] in REPORTED_RATIOS)) return null;
-  return { ratio: m[1], def: REPORTED_RATIOS[m[1]], ticker: m[2] };
+  if (!m) return null;
+  if (m[1] in REPORTED_RATIOS) return { ratio: m[1], def: REPORTED_RATIOS[m[1]], ticker: m[2] };
+  if (m[1] in REPORTED_GUIDANCE) return { ratio: m[1], guidance: REPORTED_GUIDANCE[m[1]], ticker: m[2] };
+  return null;
 }
 export const scopedReportedName = (ratio: string, ticker: string): string => `${ratio} @ ${ticker}`;
 
 /** The concept ids a ratio needs mapped for a company. */
 export function reportedRatioConcepts(def: ReportedRatioDef): string[] {
   return [def.num, def.den].map((l) => l.concept).filter((c): c is string => !!c);
+}
+
+/** The company's stored series a guidance-walk name reads (those it maps): the
+ *  guidance rows, the FY actual row (actualVsInitial) and both period companions. */
+export function guidanceSourceNames(def: ReportedGuidanceDef, ticker: string, conceptRow: (ticker: string, id: string) => string | null | undefined): { mid: string | null; low: string | null; high: string | null; actual: string | null; all: string[] } {
+  const row = (id: string, cadence: Cadence) => { const r = conceptRow(ticker, id); return r ? `${ticker} · ${r} (${cadence})` : null; };
+  const mid = row(def.mid, "Q"), low = row(def.low, "Q"), high = row(def.high, "Q");
+  const actual = def.kind === "actualVsInitial" ? row(def.actual, "FY") : null;
+  const all = [mid, low, high, actual].filter((s): s is string => !!s);
+  all.push(companionSeriesName("Q"), companionSeriesName("FY"));
+  return { mid, low, high, actual, all };
+}
+
+/** Pairs of a scoped guidance-walk name from the company's series (`get` = sorted [idx, value] pairs or undefined). */
+function guidancePairs(def: ReportedGuidanceDef, ticker: string, get: (stored: string) => [number, number][] | undefined, conceptRow: (ticker: string, id: string) => string | null | undefined): [number, number][] | undefined {
+  const src = guidanceSourceNames(def, ticker, conceptRow);
+  const periodQ = get(companionSeriesName("Q"));
+  if (!periodQ?.length) return undefined;
+  const endAt = new Map(periodQ);
+  const mid = src.mid ? get(src.mid) : undefined, low = src.low ? get(src.low) : undefined, high = src.high ? get(src.high) : undefined;
+  if (!mid?.length && !(low?.length && high?.length)) return undefined;
+  const periodFY = get(companionSeriesName("FY")) ?? [];
+  // fiscal-year end month from the FY companion (calendar year when the sheet has no annual prints)
+  const fyeMonth = periodFY.length ? Math.floor((periodFY[0][1] % 10000) / 100) : 12;
+  const prints = guidancePrintsFrom((i) => endAt.get(i), mid, low, high);
+  if (!prints.length) return undefined;
+  if (def.kind === "midVsInitial") return midVsInitialPairs(prints, fyeMonth);
+  if (def.kind === "raisesYtd") return raisesYtdPairs(prints, fyeMonth);
+  const actualSeries = src.actual ? get(src.actual) : undefined;
+  if (!actualSeries?.length) return undefined;
+  const fyEndAt = new Map(periodFY);
+  const actuals = actualSeries.map(([idx, value]) => ({ idx, periodEnd: fyEndAt.get(idx), value })).filter((a): a is { idx: number; periodEnd: number; value: number } => a.periodEnd !== undefined);
+  return actualVsInitialPairs(prints, actuals, fyeMonth);
 }
 
 /** A leg's series name for one company (null when the concept isn't mapped). */
@@ -284,11 +377,15 @@ export function derivedPairs(
   const scoped = parseScopedReportedName(metric);
   if (scoped) {
     if (!opts?.conceptRow) return undefined;
-    const n = reportedLegName(scoped.def.num, scoped.ticker, opts.conceptRow), d = reportedLegName(scoped.def.den, scoped.ticker, opts.conceptRow);
+    if (scoped.guidance) {
+      const g = guidancePairs(scoped.guidance, scoped.ticker, get, opts.conceptRow);
+      return g?.length ? g : undefined;
+    }
+    const n = reportedLegName(scoped.def!.num, scoped.ticker, opts.conceptRow), d = reportedLegName(scoped.def!.den, scoped.ticker, opts.conceptRow);
     if (!n || !d) return undefined;
     const num = get(n), den = get(d);
     if (!num?.length || !den?.length) return undefined;
-    const r = ratioPairsScaled(num, den, scoped.def);
+    const r = ratioPairsScaled(num, den, scoped.def!);
     return r.length ? r : undefined;
   }
   const t = parseTransformName(metric);

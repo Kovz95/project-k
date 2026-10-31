@@ -41,7 +41,7 @@ console.log("2. metric names");
   check(conceptSignalMetric("dps", "qoq") === "Reported · Dividend per share (Q) QoQ %", "dividend change reads QoQ %");
   check(conceptSignalMetric("ffo_ps", "level", "FY") === "Reported · FFO per share (FY)", "FY cadence");
   check(fundMeasureUnit("noi_margin", "yoy") === "pts" && fundMeasureUnit("revenue", "yoy") === "%" && fundMeasureUnit("net_debt_ebitda", "level") === "mult", "measure units");
-  check(eq(fundSignalMetrics("fund.vs_guidance_mid", { concept: "ffo_ps", guidance: "guidance_ffo_ps_mid" }), ["Reported · FFO per share (FY)", "Reported · FFO/share guidance midpoint (Q)"]), "vs-guidance reads the FY actual and the quarterly guidance midpoint");
+  check(eq(fundSignalMetrics("fund.vs_guidance_mid", { family: "FFO/share", k: 1 }), ["Reported FFO/share actual vs initial guidance %"]), "vs-guidance reads the shared guidance-walk series (Phase D: one definition app-wide)");
   check(fundSignalMetrics("fund.print_today", {}).length === 6 && fundSignalMetrics("fund.print_today", {})[0] === "Reported · Revenue (Q)", "print_today lists the headline concepts, revenue first");
 }
 

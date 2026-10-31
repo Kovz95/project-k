@@ -651,7 +651,7 @@ const NAV_ALIASES: Record<string, string[]> = {
   "/valuation-workbench": ["/attribution", "/premium-discount"],
   "/val-rerate": ["/valuation", "/distributions", "/val-residence"],
   "/valuation-screener": ["/attribution-screener", "/pd-screener"],
-  "/event-lab": ["/earnings-calendar", "/performance", "/price-action", "/sigma-move", "/earnings-reaction"],
+  "/event-lab": ["/earnings-calendar", "/performance", "/price-action", "/sigma-move", "/earnings-reaction", "/guidance-walk"],
   "/macro-sensitivity": ["/yield-correlation"],
 };
 const navActive = (loc: string, path: string): boolean =>
@@ -720,6 +720,7 @@ const PAGES = [
   { path: "/price-action", label: "Price Action" },
   { path: "/sigma-move", label: "Sigma Snapshot" },
   { path: "/earnings-reaction", label: "Earnings Reaction" },
+  { path: "/guidance-walk", label: "Guidance Walk" },
   { path: "/valuation-workbench", label: "Valuation Workbench" },
   { path: "/attribution", label: "Attribution (Workbench lens)" },
   { path: "/valuation-screener", label: "Valuation Screener" },
@@ -891,6 +892,7 @@ function AppShell() {
               <Route path="/price-action">{() => <EventLab initialFamily="study" />}</Route>
               <Route path="/sigma-move">{() => <EventLab initialFamily="sigma" />}</Route>
               <Route path="/earnings-reaction">{() => <EventLab initialFamily="earnings" initialTicker={new URLSearchParams(window.location.search).get("ticker") ?? undefined} />}</Route>
+              <Route path="/guidance-walk">{() => <EventLab initialFamily="guidance" initialTicker={new URLSearchParams(window.location.search).get("ticker") ?? undefined} />}</Route>
               <Route path="/valuation-workbench">{() => <ValuationWorkbench />}</Route>
               <Route path="/attribution">{() => <ValuationWorkbench initialLens="attribution" />}</Route>
               <Route path="/valuation-screener">{() => <ValuationScreener />}</Route>

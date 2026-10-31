@@ -1436,9 +1436,10 @@ const fundamentalSignals: CatalogSignal[] = [
     { id: "x55", label: "5.5×", params: { x: 5.5 } }, { id: "x6", label: "6.0×", params: { x: 6 } }, { id: "x7", label: "7.0×", params: { x: 7 } },
   ]),
   fundSignal("fund.vs_guidance_mid", "FY actual vs initial guidance midpoint", [
-    { id: "ffo1", label: "FFO/share ±1%", params: { concept: "ffo_ps", guidance: "guidance_ffo_ps_mid", k: 1 } },
-    { id: "ffo3", label: "FFO/share ±3%", params: { concept: "ffo_ps", guidance: "guidance_ffo_ps_mid", k: 3 } },
-    { id: "eps1", label: "EPS ±1%", params: { concept: "eps", guidance: "guidance_eps_mid", k: 1 } },
+    { id: "ffo1", label: "FFO/share ±1%", params: { family: "FFO/share", k: 1 } },
+    { id: "ffo3", label: "FFO/share ±3%", params: { family: "FFO/share", k: 3 } },
+    { id: "affo1", label: "AFFO/share ±1%", params: { family: "AFFO/share", k: 1 } },
+    { id: "eps1", label: "EPS ±1%", params: { family: "EPS", k: 1 } },
   ]),
   fundSignal("fund.print_today", "Reported print (any headline row)", [{ id: "any", label: "any print", params: {} }]),
 ];

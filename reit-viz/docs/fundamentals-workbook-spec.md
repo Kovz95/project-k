@@ -50,8 +50,13 @@ will be parsed by an automated tool. Follow every rule below exactly.
     occupancy, walt, leasing_spread_cash, leasing_spread_gaap, retention,
     churn, backlog, capex_recurring, capex_development, capex_total,
     acquisitions, dispositions, guidance_ffo_ps_low / _high / _mid,
-    guidance_eps_low / _high / _mid, guidance_revenue_mid, guidance_ebitda_mid
+    guidance_affo_ps_low / _high / _mid, guidance_eps_low / _high / _mid,
+    guidance_revenue_low / _high / _mid, guidance_ebitda_low / _high / _mid
     (the full list with units lives in `shared/fundamentalConcepts.ts`).
+    Guidance rows hold the outlook AS ISSUED with that quarter's results, so
+    the value in a Q4 column is the NEXT fiscal year's guidance (the app's
+    guidance walk reads it that way: a year's initial guide = its prior Q4
+    print, and "actual vs initial guidance" compares the FY actual with it).
     One row per concept per company; a second row with the same id is ignored.
 
 ### Period header row

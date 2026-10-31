@@ -90,7 +90,14 @@ export const CONCEPTS: ConceptDef[] = [
   { id: "guidance_eps_low", label: "EPS guidance low", group: "Guidance", units: ["usd"], kind: "guidance" },
   { id: "guidance_eps_high", label: "EPS guidance high", group: "Guidance", units: ["usd"], kind: "guidance" },
   { id: "guidance_eps_mid", label: "EPS guidance midpoint", group: "Guidance", units: ["usd"], kind: "guidance" },
+  { id: "guidance_affo_ps_low", label: "AFFO/share guidance low", group: "Guidance", units: ["usd"], kind: "guidance" },
+  { id: "guidance_affo_ps_high", label: "AFFO/share guidance high", group: "Guidance", units: ["usd"], kind: "guidance" },
+  { id: "guidance_affo_ps_mid", label: "AFFO/share guidance midpoint", group: "Guidance", units: ["usd"], kind: "guidance" },
+  { id: "guidance_revenue_low", label: "Revenue guidance low", group: "Guidance", units: ["usd_m"], kind: "guidance" },
+  { id: "guidance_revenue_high", label: "Revenue guidance high", group: "Guidance", units: ["usd_m"], kind: "guidance" },
   { id: "guidance_revenue_mid", label: "Revenue guidance midpoint", group: "Guidance", units: ["usd_m"], kind: "guidance" },
+  { id: "guidance_ebitda_low", label: "EBITDA guidance low", group: "Guidance", units: ["usd_m"], kind: "guidance" },
+  { id: "guidance_ebitda_high", label: "EBITDA guidance high", group: "Guidance", units: ["usd_m"], kind: "guidance" },
   { id: "guidance_ebitda_mid", label: "EBITDA guidance midpoint", group: "Guidance", units: ["usd_m"], kind: "guidance" },
 ];
 
@@ -179,6 +186,7 @@ const guidance = (what: RegExp, notWhat: RegExp | undefined, id: string, bound: 
 });
 const FFO_PS = /\b(core |normalized |nareit )?ffo\b.*(per share|\/ ?share|\/ ?sh\b|\bps\b)|(per share|\/ ?share).*\bffo\b|\bffops\b/;
 const EPS_RE = /\beps\b|earnings per share|net income per share|net earnings per share/;
+const AFFO_PS = /\b(affo|fad|cad)\b.*(per share|\/ ?share|\/ ?sh\b|\bps\b)|(per share|\/ ?share).*\b(affo|fad)\b/;
 
 const RULES: Rule[] = [
   // guidance as issued (three conditions: guidance + subject + bound)
@@ -188,7 +196,14 @@ const RULES: Rule[] = [
   guidance(EPS_RE, undefined, "guidance_eps_low", /\blow\b|\bbottom\b|\bmin/),
   guidance(EPS_RE, undefined, "guidance_eps_high", /\bhigh\b|\btop\b|\bmax/),
   guidance(EPS_RE, undefined, "guidance_eps_mid", /mid|midpoint/),
+  guidance(AFFO_PS, undefined, "guidance_affo_ps_low", /\blow\b|\bbottom\b|\bmin/),
+  guidance(AFFO_PS, undefined, "guidance_affo_ps_high", /\bhigh\b|\btop\b|\bmax/),
+  guidance(AFFO_PS, undefined, "guidance_affo_ps_mid", /mid|midpoint/),
+  guidance(/revenue|net sales|\bsales\b/, /rental|per /, "guidance_revenue_low", /\blow\b|\bbottom\b|\bmin/),
+  guidance(/revenue|net sales|\bsales\b/, /rental|per /, "guidance_revenue_high", /\bhigh\b|\btop\b|\bmax/),
   guidance(/revenue|net sales|\bsales\b/, /rental|per /, "guidance_revenue_mid", /mid|midpoint/),
+  guidance(/\bebitda(re)?\b/, /margin|net debt|per /, "guidance_ebitda_low", /\blow\b|\bbottom\b|\bmin/),
+  guidance(/\bebitda(re)?\b/, /margin|net debt|per /, "guidance_ebitda_high", /\bhigh\b|\btop\b|\bmax/),
   guidance(/\bebitda(re)?\b/, /margin|net debt|per /, "guidance_ebitda_mid", /mid|midpoint/),
   // growth concepts (claim their rows before the level exclusions apply)
   { id: "ss_noi_growth", test: /(same[- ]?(store|capital|property|center|community|site)|\bss\b|\bsp\b).*(noi|net operating income).*(growth|y\/y|yoy|change)|(noi|net operating income).*(same[- ]?(store|capital|property)).*(growth|y\/y|yoy)/,

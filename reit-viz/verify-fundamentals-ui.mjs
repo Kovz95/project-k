@@ -154,10 +154,10 @@ try {
   await waitFor('[data-testid="fund-result"]', 60000);
   await sleep(1500);
   const res = await text('[data-testid="fund-result"]');
-  check("apply result: 2 names, 34 series, projected into FactSet, Bloomberg waiting", /Applied 2 names/.test(res) && /68 series/.test(res) && /FactSet: \d+ series \/ \d+ points onto 2 names/.test(res) && /Bloomberg: .*2 waiting/.test(res), res);
-  check("status line updates", /2 names · 68 series/.test((await text('[data-testid="fund-status-line"]')) ?? ""), await text('[data-testid="fund-status-line"]'));
+  check("apply result: 2 names, 34 series, projected into FactSet, Bloomberg waiting", /Applied 2 names/.test(res) && /72 series/.test(res) && /FactSet: \d+ series \/ \d+ points onto 2 names/.test(res) && /Bloomberg: .*2 waiting/.test(res), res);
+  check("status line updates", /2 names · 72 series/.test((await text('[data-testid="fund-status-line"]')) ?? ""), await text('[data-testid="fund-status-line"]'));
   check("still in factset (no reload needed)", (await getJ("/api/data-mode")).active === "factset");
-  check("server catalog has 68 series", Object.keys((await getJ("/api/metric-catalog")).metrics).length === 68);
+  check("server catalog has 72 series", Object.keys((await getJ("/api/metric-catalog")).metrics).length === 72);
   check("show-transforms setting checkbox present and off", (await page.$eval('[data-testid="fund-show-transforms"]', (e) => e.checked)) === false);
   const wbText = await text('[data-testid="fund-workbooks"]');
   check("uploaded-workbooks box: both companies from fundamentals.xlsx with periods and FYE", /AAA/.test(wbText) && /BBB/.test(wbText) && (wbText.match(/fundamentals\.xlsx/g) || []).length >= 2 && /1Q23 → FY24/.test(wbText) && /Jun \(report dates\)/.test(wbText), wbText?.slice(0, 300));
@@ -224,7 +224,7 @@ try {
   await page.click('[data-testid="data-manager-btn"]');
   await waitFor('[data-testid="fundamentals-panel"]');
   await sleep(1000);
-  check("status line: 2 names · 68 series", /2 names · 68 series/.test((await text('[data-testid="fund-status-line"]')) ?? ""), await text('[data-testid="fund-status-line"]'));
+  check("status line: 2 names · 72 series", /2 names · 72 series/.test((await text('[data-testid="fund-status-line"]')) ?? ""), await text('[data-testid="fund-status-line"]'));
   check("job box lists each workbook's outcome, the market file as skipped", (await page.$$('[data-testid^="fund-job-file-"]')).length === 3 && (await page.$eval('[data-testid="fund-job-file-2"]', (e) => e.getAttribute("data-file-status"))) === "empty" && /FYE AAA Dec, BBB Jun/.test((await text('[data-testid="fund-job-file-0"]')) ?? ""), await text('[data-testid="fund-job-files"]'));
   const opts = await page.$$eval('[data-testid="fund-workbook-select"] option', (els) => els.map((e) => e.value));
   check("uploaded-workbooks dropdown lists both fundamentals workbooks, not the market one", opts.includes("fundamentals.xlsx") && opts.includes("fundamentals-v2.xlsx") && !opts.includes("factset.xlsx"), opts);
@@ -482,7 +482,7 @@ try {
   await sleep(1000);
   await shot("c1-explorer");
   const head = await text('[data-testid="dx-fundamentals"]');
-  check("fundamentals section header: 17 metrics, 8 quarters + 2 years, FYE Dec (cell)", /17 metrics/.test(head) && /8 quarters \+ 2 years/.test(head) && /FYE Dec \(cell\)/.test(head), head?.slice(0, 160));
+  check("fundamentals section header: 19 metrics, 8 quarters + 2 years, FYE Dec (cell)", /19 metrics/.test(head) && /8 quarters \+ 2 years/.test(head) && /FYE Dec \(cell\)/.test(head), head?.slice(0, 160));
   const noiRow = await text('[data-testid="dx-fund-row-NOI margin"]');
   check("NOI margin row formats as percent from the catalog (68.20%)", /68\.20%/.test(noiRow ?? ""), noiRow);
   const revRow = await text('[data-testid="dx-fund-row-Total revenue"]');
@@ -495,7 +495,7 @@ try {
   // ── C1b. Tear sheet above the period table (Phase A / P6) ──
   await waitFor('[data-testid="fund-sheet"]');
   const sheetHead = await text('[data-testid="fund-sheet-head"]');
-  check("tear sheet header: latest 4Q24 reported 2025-02-07, FYE Dec, 17 rows", /AAA · latest 4Q24 \(reported 2025-02-07\)/.test(sheetHead ?? "") && /FY24/.test(sheetHead ?? "") && /FYE Dec/.test(sheetHead ?? "") && /17 rows/.test(sheetHead ?? ""), sheetHead);
+  check("tear sheet header: latest 4Q24 reported 2025-02-07, FYE Dec, 19 rows", /AAA · latest 4Q24 \(reported 2025-02-07\)/.test(sheetHead ?? "") && /FY24/.test(sheetHead ?? "") && /FYE Dec/.test(sheetHead ?? "") && /19 rows/.test(sheetHead ?? ""), sheetHead);
   check("tear sheet is above the period table", await page.evaluate(() => (document.querySelector('[data-testid="fund-sheet"]')?.getBoundingClientRect().top ?? 1) < (document.querySelector('[data-testid="dx-fundamentals"]')?.getBoundingClientRect().top ?? 0)));
   check("Total revenue: latest 484.0, QoQ +2.5%, YoY +11.0%", (await text('[data-testid="fund-sheet-latest-Total revenue"]')) === "484.0" && /\+2\.5%/.test((await text('[data-testid="fund-sheet-qoq-Total revenue"]')) ?? "")
     && /\+11\.0%/.test((await text('[data-testid="fund-sheet-yoy-Total revenue"]')) ?? ""), [await text('[data-testid="fund-sheet-latest-Total revenue"]'), await text('[data-testid="fund-sheet-qoq-Total revenue"]'), await text('[data-testid="fund-sheet-yoy-Total revenue"]')]);
@@ -688,6 +688,53 @@ try {
   await page.waitForSelector("[role=option]");
   check("series select still offers the guidance slot", await page.$$eval("[role=option]", (els) => els.some((e) => /Guidance vs consensus/.test(e.textContent))));
   await page.keyboard.press("Escape");
+
+  // ── C4. Phase D: the Guidance family (guidance walk) and the reported surprise basis ──
+  console.log("C4 Phase D — Guidance walk");
+  await page.click('[data-testid="eventlab-family-guidance"]');
+  await waitFor('[data-testid="guidance-walk-page"]');
+  await waitFor('[data-testid="guidance-table"]', 60000);
+  await sleep(500);
+  check("company select lists the two fixture companies (both carry guidance rows)", (await page.$$eval('[data-testid="guidance-company"] option', (els) => els.map((e) => e.value))).join(",") === "AAA,BBB", await page.$$eval('[data-testid="guidance-company"] option', (els) => els.map((e) => e.value)));
+  check("guided metric = FFO / share (the only family with rows)", (await page.$$eval('[data-testid="guidance-family"] option', (els) => els.map((e) => e.textContent))).join(",") === "FFO / share");
+  check("source line: 8 guidance prints, 2 fiscal years with an actual, FYE 12", /8 guidance prints · 2 fiscal years with an actual · FYE month 12/.test((await text('[data-testid="guidance-source"]')) ?? ""), await text('[data-testid="guidance-source"]'));
+  const fy24 = await text('[data-testid="guidance-fy-FY24"]');
+  check("FY24 row: initial 6.30 – 6.50 (mid 6.40) @ 4Q23, latest 6.40 – 6.60 (mid 6.50) @ 3Q24, 2 raises / 0 cuts", /6\.30 – 6\.50 \(mid 6\.40\) @ 4Q23/.test(fy24 ?? "") && /6\.40 – 6\.60 \(mid 6\.50\) @ 3Q24/.test(fy24 ?? "") && /2 \/ 0/.test(fy24 ?? ""), fy24);
+  check("FY24: mid vs initial +1.6%, actual 6.44, actual vs initial +0.6%", (await text('[data-testid="guidance-fy-FY24-midvsinitial"]')) === "+1.6%" && (await text('[data-testid="guidance-fy-FY24-actual"]')) === "6.44" && (await text('[data-testid="guidance-fy-FY24-vsinitial"]')) === "+0.6%", [await text('[data-testid="guidance-fy-FY24-midvsinitial"]'), await text('[data-testid="guidance-fy-FY24-actual"]'), await text('[data-testid="guidance-fy-FY24-vsinitial"]')]);
+  check("FY25 (initial only, issued with 4Q24): actual pending", /pending/.test((await text('[data-testid="guidance-fy-FY25-actual"]')) ?? ""));
+  check("FY23 (no 4Q22 print in the sheet): initial = the 1Q23 print, actual vs initial +0.3%", /@ 1Q23/.test((await text('[data-testid="guidance-fy-FY23"]')) ?? "") && (await text('[data-testid="guidance-fy-FY23-vsinitial"]')) === "+0.3%", await text('[data-testid="guidance-fy-FY23"]'));
+  check("chart rendered", await exists('[data-testid="guidance-chart"] svg'));
+  await shot("c4-guidance");
+  // BBB: June fiscal year — the Jun-quarter (4Q) print carries next year's guide
+  await page.select('[data-testid="guidance-company"]', "BBB");
+  await waitFor('[data-testid="guidance-fy-FY24"]', 30000);
+  await sleep(300);
+  check("BBB (June FYE): FY24 initial issued @ 4Q23 (Jun-23 quarter), actual vs initial +0.6%", /@ 4Q23/.test((await text('[data-testid="guidance-fy-FY24"]')) ?? "") && (await text('[data-testid="guidance-fy-FY24-vsinitial"]')) === "+0.6%" && /FYE month 6/.test((await text('[data-testid="guidance-source"]')) ?? ""), [await text('[data-testid="guidance-fy-FY24"]'), await text('[data-testid="guidance-source"]')]);
+
+  console.log("C4 Phase D — reported surprise basis (engine in the real client)");
+  // The fixture has no earnings dates, so the Earnings family shows no prints; exercise the engine itself through
+  // Vite's module graph: AAA's 4Q24 print (2025-02-07) Core FFO/share 1.64 vs 4Q23 1.56 → +5.13% on the YoY stand-in
+  // (no next-quarter / FY consensus in the fixture), EPS unmapped → unavailable.
+  const rep = await page.evaluate(async () => {
+    const er = await import("/src/lib/earningsReaction.ts");
+    const ds = await import("/src/lib/dataService.ts");
+    const dates = await ds.getDates();
+    const r = dates.indexOf("2025-02-07");
+    const ffo = await er.loadReportedSurprise("AAA", er.surpriseMetricDef("FFO"), dates, []);
+    const auto = await er.loadReportedSurprise("AAA", er.surpriseMetricDef("auto"), dates, []);
+    const eps = await er.loadReportedSurprise("AAA", er.surpriseMetricDef("EPS"), dates, []);
+    return { r, ffo: { available: ffo.available, concept: ffo.concept, s: ffo.lookup("2025-02-07", r), first: ffo.lookup("2023-05-08", dates.indexOf("2023-05-08")) }, auto: { concept: auto.concept, s: auto.lookup("2025-02-06", r - 1) }, eps: { available: eps.available }, key: er.surpriseKey({ basis: "reported", metric: "FFO", bars: 3 }), label: er.surpriseLabel({ basis: "reported", metric: "auto", bars: 3 }) };
+  });
+  check("reported basis on AAA FFO: available, 4Q24 print = 1.64 vs 1.56 a year earlier → +5.13% (kind yoy)", rep.ffo.available && rep.ffo.concept === "ffo_ps" && rep.ffo.s?.kind === "yoy" && Math.abs(rep.ffo.s.pct - (1.64 / 1.56 - 1) * 100) < 1e-6 && rep.ffo.s.actual === 1.64 && rep.ffo.s.base === 1.56, rep.ffo);
+  check("…the first print has no prior-year quarter → null", rep.ffo.first === null, rep.ffo.first);
+  check("'auto' picks FFO/share for a company that maps it; a report date a day before the print still finds it (6-day window)", rep.auto.concept === "ffo_ps" && rep.auto.s?.kind === "yoy", rep.auto);
+  check("EPS (unmapped) → unavailable; key / label", rep.eps.available === false && rep.key === "rep|FFO" && rep.label === "Reported Default vs Street", rep);
+  // the Earnings family offers the basis + the reported metric list
+  await page.click('[data-testid="eventlab-family-earnings"]');
+  await waitFor('[data-testid="earnings-surprise-basis"]');
+  await page.select('[data-testid="earnings-surprise-basis"]', "reported");
+  await sleep(300);
+  check("Earnings family: 'Reported actual vs Street' basis selectable, metric list = the concept-backed metrics, no bars select", (await page.$eval('[data-testid="earnings-surprise-basis"]', (e) => e.value)) === "reported" && (await page.$$eval('[data-testid="earnings-surprise-metric"] option', (els) => els.map((e) => e.value))).join(",") === "auto,FFO,AFFO,EPS,Sales,EBITDA,DPS" && !(await exists('[data-testid="earnings-surprise-bars"]')), await page.$$eval('[data-testid="earnings-surprise-metric"] option', (els) => els.map((e) => e.value)));
 
   // ── D. Remove ─────────────────────────────────────────────────────────
   console.log("D Remove");

@@ -129,6 +129,13 @@ def write_sheet(wb, name, fye, fye_cell, base, concepts=None):
     metric("Pending metric", "$m", "Company filings", [None] * 10)
     metric("Same-store NOI growth", "", "Company filings", [0.03 + 0.001 * i for i in q] + [0.032, 0.036], pct_format=True)
     metric("Leverage", "bps", "Company filings", [150 + 5 * i for i in q] + [160, 180])
+    # Guidance as issued with each quarter's results (Phase D guidance walk): the Q4 column carries NEXT year's
+    # guidance. FY23 (first three prints only) 6.00-6.20 → 6.05-6.25 → flat; FY24 initial (4Q23) 6.30-6.50, raised at 1Q24
+    # and 3Q24; FY25 initial (4Q24) 6.70-6.90. FY actual Core FFO/share = 6.12 (FY23) / 6.44 (FY24).
+    header("GUIDANCE", 0)
+    g_low = [6.00, 6.05, 6.05, 6.30, 6.35, 6.35, 6.40, 6.70]
+    metric("Core FFO per share guidance, low", "$", "Company filings", g_low + [None, None])
+    metric("Core FFO per share guidance, high", "$", "Company filings", [round(v + 0.20, 2) for v in g_low] + [None, None])
     return ws
 
 

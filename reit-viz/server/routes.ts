@@ -29,7 +29,7 @@ import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { parseTransformName } from "@shared/fundamentalTransforms";
 import { parseConceptMetric, resolveConceptMetricName } from "@shared/fundamentalConcepts";
-import { isReportedRatioName, scopedReportedName, reportedRatioConcepts, REPORTED_RATIOS } from "@shared/derivedMetrics";
+import { isReportedDerivedName, scopedReportedName, reportedDerivedMapped } from "@shared/derivedMetrics";
 import { registerFundamentalsRoutes, ingestFundamentalsFromWorkbook, parseFundamentalsSheets, applyFundamentalsDirIfAny } from "./fundamentals/routes";
 import { projectFundamentals } from "./fundamentals/project";
 import { readCatalog, catalogFile as fundamentalsCatalogFile, type Catalog as FundamentalsCatalog } from "./fundamentals/store";
@@ -321,10 +321,10 @@ const conceptRowOf = (ticker: string, id: string): string | undefined => activeC
  *   "P / Reported FFO (TTM)"             → "P / Reported FFO (TTM) @ DLR" (when every concept leg is mapped)
  *  through the catalog's concept map; null when the company lacks a row. */
 function resolveReportedMetric(ticker: string | undefined, metric: string): string | null {
-  if (isReportedRatioName(metric)) {
+  if (isReportedDerivedName(metric)) {
     if (!ticker) return null;
     const T = ticker.toUpperCase();
-    return reportedRatioConcepts(REPORTED_RATIOS[metric]).every((id) => !!conceptRowOf(T, id)) ? scopedReportedName(metric, T) : null;
+    return reportedDerivedMapped(metric, (id) => !!conceptRowOf(T, id)) ? scopedReportedName(metric, T) : null;
   }
   if (!metric.startsWith("Reported · ")) return metric;
   if (!ticker) return null;
@@ -803,6 +803,7 @@ export async function registerRoutes(server: Server, app: Express) {
       || metric === "Sales LTM YoY%"
       || /^FCF\/P\b/.test(metric)
       || metric.startsWith("Guidance vs consensus - ")
+      || / vs initial( guidance)? %/.test(metric) // guidance walk (shared/derivedMetrics REPORTED_GUIDANCE), decimal
       ? 100 : 1;
   }
 
@@ -1209,7 +1210,7 @@ export async function registerRoutes(server: Server, app: Express) {
     metric = RENAMED_METRICS[metric] ?? metric; // saved layouts using a retired name
     const t = ticker ?? (typeof rawData.ticker === "string" ? rawData.ticker : undefined);
     // Cross-company virtual names (concept metrics, reported × market ratios) resolve to the company's own first.
-    if (metric.startsWith("Reported · ") || isReportedRatioName(metric)) {
+    if (metric.startsWith("Reported · ") || isReportedDerivedName(metric)) {
       const r = resolveReportedMetric(t, metric);
       if (!r) return undefined;
       metric = r;

@@ -17,7 +17,7 @@ import { useSyncExternalStore } from "react";
 import { API_BASE } from "@/lib/queryClient";
 import { parseTransformName, parseFundamentalName, type TransformOutput, type Cadence } from "@shared/fundamentalTransforms";
 import { CONCEPTS, CONCEPT_BY_ID, conceptMetricName, parseConceptMetric, resolveConceptMetricName, isFlowConcept, type ConceptMap, type ConceptDef } from "@shared/fundamentalConcepts";
-import { REPORTED_RATIOS, REPORTED_RATIO_NAMES, isReportedRatioName, scopedReportedName, reportedRatioConcepts } from "@shared/derivedMetrics";
+import { REPORTED_DERIVED_NAMES, isReportedDerivedName, reportedDerivedMapped, scopedReportedName } from "@shared/derivedMetrics";
 
 /** One entry per company × row × cadence: the series is "<TICKER> · <row> (Q|FY)",
  *  so the same row name on two companies is two series with their own
@@ -123,22 +123,19 @@ export function conceptRowFor(ticker: string, conceptId: string): string | null 
 export function resolveReportedMetric(name: string, ticker: string | undefined | null): string | null {
   if (!ticker) return null;
   const t = ticker.toUpperCase();
-  if (isReportedRatioName(name)) {
-    return reportedRatioConcepts(REPORTED_RATIOS[name]).every((id) => !!conceptRowFor(t, id)) ? scopedReportedName(name, t) : null;
-  }
+  if (isReportedDerivedName(name)) return reportedDerivedMapped(name, (id) => !!conceptRowFor(t, id)) ? scopedReportedName(name, t) : null;
   if (!name.startsWith("Reported · ")) return null;
   return resolveConceptMetricName(name, t, (id) => catalog?.concepts?.[t]?.[id]?.row);
 }
 
-/** A per-company VIRTUAL metric the server and the client resolve alike: a concept metric or a reported × market ratio. */
-export const isReportedMetric = (name: string): boolean => (name.startsWith("Reported · ") && parseConceptMetric(name) !== null) || isReportedRatioName(name);
+/** A per-company VIRTUAL metric the server and the client resolve alike: a concept metric, a reported × market
+ *  ratio or a guidance-walk series. */
+export const isReportedMetric = (name: string): boolean => (name.startsWith("Reported · ") && parseConceptMetric(name) !== null) || isReportedDerivedName(name);
 
-/** Companies that map every concept leg of a reported ratio. */
+/** Companies that map what a virtual derived name needs (every ratio leg; the guidance rows + FY actual). */
 export function reportedRatioTickers(name: string): string[] {
-  const def = REPORTED_RATIOS[name];
-  if (!def || !catalog?.concepts) return [];
-  const ids = reportedRatioConcepts(def);
-  return Object.keys(catalog.concepts).filter((t) => ids.every((id) => !!conceptRowFor(t, id)));
+  if (!isReportedDerivedName(name) || !catalog?.concepts) return [];
+  return Object.keys(catalog.concepts).filter((t) => reportedDerivedMapped(name, (id) => !!conceptRowFor(t, id)));
 }
 
 /** TTM (trailing-twelve-month sum) makes sense for FLOW rows only: a mapped flow concept, or an unmapped
@@ -174,13 +171,13 @@ export function reportedMetricNames(): string[] {
   for (const c of CONCEPTS) {
     for (const cad of ["Q", "FY"] as Cadence[]) if (conceptTickers(c.id, cad).length) out.push(conceptMetricName(c.id, cad));
   }
-  for (const r of REPORTED_RATIO_NAMES) if (reportedRatioTickers(r).length) out.push(r);
+  for (const r of REPORTED_DERIVED_NAMES) if (reportedRatioTickers(r).length) out.push(r);
   return out;
 }
 
 /** Every per-company series a virtual metric can resolve to (prefetch / batch fan-out). */
 export function reportedMetricSources(name: string): string[] {
-  if (isReportedRatioName(name)) return reportedRatioTickers(name).map((t) => scopedReportedName(name, t));
+  if (isReportedDerivedName(name)) return reportedRatioTickers(name).map((t) => scopedReportedName(name, t));
   const p = parseConceptMetric(name);
   if (!p || !catalog?.concepts) return [];
   const out: string[] = [];

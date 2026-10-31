@@ -229,7 +229,9 @@ export function fundSignalMetrics(id: string, params: Record<string, number | st
     case "fund.kpi_extreme": return [conceptSignalMetric(c, "level")];
     case "fund.dividend_change": return [conceptSignalMetric("dps", "qoq")];
     case "fund.leverage_cross": return [conceptSignalMetric("net_debt_ebitda", "level")];
-    case "fund.vs_guidance_mid": return [conceptSignalMetric(c, "level", "FY"), conceptSignalMetric(String(params.guidance ?? ""), "level")];
+    // the shared guidance-walk series (shared/derivedMetrics REPORTED_GUIDANCE): FY actual ÷ the year's initial
+    // guidance midpoint − 1, printed on the FY bar, in percent after the display rules
+    case "fund.vs_guidance_mid": return [`Reported ${String(params.family ?? "FFO/share")} actual vs initial guidance %`];
     case "fund.print_today": return HEADLINE_CONCEPTS.map((h) => conceptSignalMetric(h, "level"));
     default: return [];
   }
@@ -253,7 +255,7 @@ export function detectFundSignal(
     case "fund.kpi_extreme": return detectPrintExtreme(prints(metrics[0]), Number(params.n ?? 8), dir);
     case "fund.dividend_change": return detectChange(prints(metrics[0]), Number(params.k ?? 0), dir);
     case "fund.leverage_cross": return detectLevelCross(prints(metrics[0]), Number(params.x ?? 6), dir);
-    case "fund.vs_guidance_mid": return detectVsInitialGuidance(prints(metrics[0]), prints(metrics[1]), Number(params.k ?? 1), dir);
+    case "fund.vs_guidance_mid": return detectChange(prints(metrics[0]), Number(params.k ?? 1), dir);
     case "fund.print_today": {
       // the first headline concept the company maps decides where its prints are
       for (const m of metrics) { const p = prints(m); if (p.length) return detectPrints(p); }

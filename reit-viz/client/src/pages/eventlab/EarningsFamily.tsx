@@ -33,7 +33,7 @@ import { navigateToTicker } from "@/lib/navigateToTicker";
 import { apiRequest } from "@/lib/queryClient";
 import { Play, Loader2, LineChart as LineChartIcon } from "lucide-react";
 import {
-  EARNINGS_HORIZONS, RUNUP_WINDOWS, SURPRISE_METRICS, SURPRISE_BARS, DEFAULT_SURPRISE, surpriseKey, surpriseLabel, loadPrintEvents, matchPrints, summarizePrints, verdictFor, reactionBand, VERDICT_LABEL,
+  EARNINGS_HORIZONS, RUNUP_WINDOWS, SURPRISE_METRICS, REPORTED_SURPRISE_METRICS, REPORTED_SURPRISE_KIND_LABEL, SURPRISE_BARS, DEFAULT_SURPRISE, surpriseKey, surpriseLabel, loadPrintEvents, matchPrints, summarizePrints, verdictFor, reactionBand, VERDICT_LABEL,
   type SurpriseBasis, type SurpriseConfig,
   type LoadedPrints, type PrintEvent, type MatchFilter, type RunUpBars, type Verdict,
 } from "@/lib/earningsReaction";
@@ -128,7 +128,7 @@ interface ScreenRow {
   ticker: string; name: string; group: string;
   reportDate: string; timing: string; reactionDate: string;
   reactionRet: number; gapRet: number | null; runUp10: number | null; driftSoFar: number | null; barsSince: number;
-  surprisePct: number | null; surpriseBars: number | null;
+  surprisePct: number | null; surpriseBars: number | null; surpriseKind?: string | null;
   n: number; pooled: boolean; median: number | null; pUp: number | null; edge: number | null; verdict: Verdict;
   upcoming?: boolean; nextPrintDate?: string | null;
 }
@@ -357,7 +357,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
         const base = sum.baselinePrints.find((x) => x.horizon === settings.primaryH);
         const d = driftSoFar(e, L);
         out.push({ ticker: t.ticker, name, group, reportDate: e.reportDate, timing: e.timing + (e.timingInferred ? "*" : ""), reactionDate: e.reactionDate, reactionRet: e.reactionRet, gapRet: e.gapRet, runUp10: e.runUp[10], driftSoFar: d?.ret ?? null, barsSince,
-          surprisePct: e.surprisePct, surpriseBars: e.surpriseBars, n: s?.count ?? 0, pooled: pool.length > 0, median: s?.median ?? null, pUp: s?.pUp ?? null,
+          surprisePct: e.surprisePct, surpriseBars: e.surpriseBars, surpriseKind: e.surpriseKind ?? null, n: s?.count ?? 0, pooled: pool.length > 0, median: s?.median ?? null, pUp: s?.pUp ?? null,
           edge: s && base && Number.isFinite(s.median) && Number.isFinite(base.median) ? s.median - base.median : null, verdict: verdictFor(e.reactionRet, s, settings.minN) });
       }
       setRows(out);
@@ -454,17 +454,19 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
           <input type="number" min={3} className={inputCls} value={settings.minN} onChange={(e) => set("minN", Math.max(3, Number(e.target.value) || 10))} data-testid="earnings-minn" /></div>
         <div className="flex flex-col"><span className={lbl} title={settings.surpriseBasis === "revision"
             ? "Surprise = the Street's FY1 consensus for this metric N trading days after the reaction bar vs. the bar before it (Bloomberg / FactSet workbook consensus, chain-linked across the fiscal-year roll). The workbooks carry no quarterly actuals, so this revision stands in for actual-vs-consensus."
-            : "Surprise = FMP's GAAP EPS actual vs. estimate (a weak REIT signal)."}>Surprise</span>
+            : settings.surpriseBasis === "reported"
+              ? "Surprise = the quarter's REPORTED value from the uploaded fundamentals (the metric's concept, mapped per company in Data Management) vs the Street the bar before the print: the next-quarter consensus when the workbook carries one (EPS / Revenue / EBITDA); else, on the Q4 print, the reported fiscal year vs the FY consensus; else the same quarter a year earlier (a YoY stand-in — the cell's tooltip says which)."
+              : "Surprise = FMP's GAAP EPS actual vs. estimate (a weak REIT signal)."}>Surprise</span>
           <span className="flex items-center gap-1">
-            <select className={selectCls} value={settings.surpriseBasis} onChange={(e) => set("surpriseBasis", e.target.value as SurpriseBasis)} data-testid="earnings-surprise-basis" title="Where the surprise comes from">
-              <option value="revision">Street revision (workbook consensus)</option><option value="fmp">EPS beat (FMP GAAP)</option></select>
+            <select className={selectCls} value={settings.surpriseBasis} onChange={(e) => { const b = e.target.value as SurpriseBasis; setSettings((s) => ({ ...s, surpriseBasis: b, surpriseMetric: b === "reported" && !REPORTED_SURPRISE_METRICS.some((m) => m.key === s.surpriseMetric) ? "auto" : s.surpriseMetric })); }} data-testid="earnings-surprise-basis" title="Where the surprise comes from">
+              <option value="revision">Street revision (workbook consensus)</option><option value="reported">Reported actual vs Street (uploaded fundamentals)</option><option value="fmp">EPS beat (FMP GAAP)</option></select>
+            {settings.surpriseBasis !== "fmp" && (
+              <select className={selectCls} value={settings.surpriseMetric} onChange={(e) => set("surpriseMetric", e.target.value)} data-testid="earnings-surprise-metric" title={settings.surpriseBasis === "reported" ? "Reported metric (its concept in the uploaded fundamentals)" : "Consensus metric"}>
+                {(settings.surpriseBasis === "reported" ? REPORTED_SURPRISE_METRICS : SURPRISE_METRICS).map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}</select>
+            )}
             {settings.surpriseBasis === "revision" && (
-              <>
-                <select className={selectCls} value={settings.surpriseMetric} onChange={(e) => set("surpriseMetric", e.target.value)} data-testid="earnings-surprise-metric" title="Consensus metric">
-                  {SURPRISE_METRICS.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}</select>
-                <select className={selectCls} value={settings.surpriseBars} onChange={(e) => set("surpriseBars", Number(e.target.value))} data-testid="earnings-surprise-bars" title="Trading days after the reaction bar the revision is measured over">
-                  {SURPRISE_BARS.map((b) => <option key={b} value={b}>+{b}d</option>)}</select>
-              </>
+              <select className={selectCls} value={settings.surpriseBars} onChange={(e) => set("surpriseBars", Number(e.target.value))} data-testid="earnings-surprise-bars" title="Trading days after the reaction bar the revision is measured over">
+                {SURPRISE_BARS.map((b) => <option key={b} value={b}>+{b}d</option>)}</select>
             )}
             <select className={selectCls} value={settings.surprise} onChange={(e) => set("surprise", e.target.value as Surprise)} data-testid="earnings-surprise" title="Only prints with this surprise sign (Any = no surprise filter)">
               <option value="any">Any sign</option><option value="beat">{settings.surpriseBasis === "revision" ? "Raised" : "Beat"}</option><option value="miss">{settings.surpriseBasis === "revision" ? "Cut" : "Miss"}</option></select>
@@ -515,7 +517,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
                   ) : (
                     <>
                       <span>Print <b>{current.e.reportDate}</b> ({current.e.timing}{current.e.timingInferred ? "*" : ""}) → reaction <b>{current.e.reactionDate}</b> <b className={signCls(current.e.reactionRet)}>{pct(current.e.reactionRet)}</b></span>
-                      <span className="text-muted-foreground" data-testid="earnings-current-surprise" title={current.e.surprisePre != null ? `consensus ${num(current.e.surprisePre, 3)} → ${num(current.e.surprisePost, 3)}` : undefined}>gap {pct(current.e.gapRet)} · run-up 10d {pct(current.e.runUp[10])} · {surpriseLabel(loaded.surprise)} <b className={signCls(current.e.surprisePct)}>{pct(current.e.surprisePct, 1)}</b>{current.e.surpriseBars != null && current.e.surpriseBars < loaded.surprise.bars && loaded.surprise.basis === "revision" ? ` (${current.e.surpriseBars}d so far)` : ""}{current.e.surprisePct == null && loaded.surprise.basis === "revision" && loaded.surprise.available && loaded.surprise.consensusTo && current.e.reactionDate > loaded.surprise.consensusTo ? ` (consensus known to ${loaded.surprise.consensusTo} — refresh the workbook)` : ""}</span>
+                      <span className="text-muted-foreground" data-testid="earnings-current-surprise" title={current.e.surprisePre != null ? (loaded.surprise.basis === "reported" ? `reported ${num(current.e.surprisePost, 3)} vs Street ${num(current.e.surprisePre, 3)}${current.e.surpriseKind ? ` (${REPORTED_SURPRISE_KIND_LABEL[current.e.surpriseKind]})` : ""}` : `consensus ${num(current.e.surprisePre, 3)} → ${num(current.e.surprisePost, 3)}`) : undefined}>gap {pct(current.e.gapRet)} · run-up 10d {pct(current.e.runUp[10])} · {surpriseLabel(loaded.surprise)} <b className={signCls(current.e.surprisePct)}>{pct(current.e.surprisePct, 1)}</b>{current.e.surpriseKind ? <span className="ml-1 text-[9px]" data-testid="earnings-current-surprise-kind">({REPORTED_SURPRISE_KIND_LABEL[current.e.surpriseKind]})</span> : null}{current.e.surpriseBars != null && current.e.surpriseBars < loaded.surprise.bars && loaded.surprise.basis === "revision" ? ` (${current.e.surpriseBars}d so far)` : ""}{current.e.surprisePct == null && loaded.surprise.basis === "revision" && loaded.surprise.available && loaded.surprise.consensusTo && current.e.reactionDate > loaded.surprise.consensusTo ? ` (consensus known to ${loaded.surprise.consensusTo} — refresh the workbook)` : ""}</span>
                       {curDrift && <span className="text-muted-foreground">since: <b className={signCls(curDrift.ret)}>{pct(curDrift.ret)}</b> over {curDrift.bars} bars</span>}
                       {selectedPrint && <button type="button" className="text-[10px] underline text-muted-foreground" onClick={() => setSelectedPrint(null)} data-testid="earnings-back-latest">back to latest print</button>}
                     </>
@@ -594,7 +596,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
                           <td className="py-1 pr-2 font-semibold"><button type="button" className="hover:underline text-primary" onClick={(ev) => { ev.stopPropagation(); chartPrint(e); }} title="Open in Charts with this print marked">{e.ticker}</button></td>
                           <td className="py-1 pr-2">{e.reportDate}</td><td className="py-1 pr-2 text-muted-foreground">{e.timing}{e.timingInferred ? "*" : ""}</td>
                           <td className={`py-1 pr-2 font-semibold ${signCls(e.reactionRet)}`}>{pct(e.reactionRet)}</td><td className={`py-1 pr-2 ${signCls(e.gapRet)}`}>{pct(e.gapRet)}</td>
-                          <td className={`py-1 pr-2 ${signCls(e.runUp[10])}`}>{pct(e.runUp[10])}</td><td className={`py-1 pr-2 ${signCls(e.surprisePct)}`} title={sLabel}>{pct(e.surprisePct, 1)}</td>
+                          <td className={`py-1 pr-2 ${signCls(e.runUp[10])}`}>{pct(e.runUp[10])}</td><td className={`py-1 pr-2 ${signCls(e.surprisePct)}`} title={e.surpriseKind ? `${sLabel} — ${REPORTED_SURPRISE_KIND_LABEL[e.surpriseKind]} (${num(e.surprisePost, 3)} vs ${num(e.surprisePre, 3)})` : sLabel}>{pct(e.surprisePct, 1)}</td>
                           {HORIZON_CHOICES.map((h) => <td key={h} className={`py-1 pr-2 ${signCls(e.fwd[h])} ${h === settings.primaryH ? "font-semibold" : ""}`}>{pct(e.fwd[h])}</td>)}
                         </tr>
                       ))}
@@ -661,7 +663,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
                     <td className="py-1 px-2">{r.reportDate}</td><td className="py-1 px-2 text-muted-foreground">{r.timing}</td>
                     <td className={`py-1 px-2 font-semibold ${signCls(r.reactionRet)}`}>{Number.isFinite(r.reactionRet) ? pct(r.reactionRet) : "—"}</td><td className={`py-1 px-2 ${signCls(r.gapRet)}`}>{pct(r.gapRet)}</td>
                     <td className={`py-1 px-2 ${signCls(r.runUp10)}`}>{pct(r.runUp10)}</td><td className={`py-1 px-2 ${signCls(r.driftSoFar)}`}>{r.driftSoFar == null ? "—" : `${pct(r.driftSoFar)} (${r.barsSince}b)`}</td>
-                    <td className={`py-1 px-2 ${signCls(r.surprisePct)}`} title={sLabel}>{pct(r.surprisePct, 1)}{r.surpriseBars != null && settings.surpriseBasis === "revision" && r.surpriseBars < settings.surpriseBars ? <span className="ml-1 text-[9px] text-muted-foreground">{r.surpriseBars}d</span> : null}</td>
+                    <td className={`py-1 px-2 ${signCls(r.surprisePct)}`} title={r.surpriseKind ? `${sLabel} — ${REPORTED_SURPRISE_KIND_LABEL[r.surpriseKind as keyof typeof REPORTED_SURPRISE_KIND_LABEL]}` : sLabel}>{pct(r.surprisePct, 1)}{r.surpriseBars != null && settings.surpriseBasis === "revision" && r.surpriseBars < settings.surpriseBars ? <span className="ml-1 text-[9px] text-muted-foreground">{r.surpriseBars}d</span> : null}</td>
                     <td className="py-1 px-2">{r.n}{r.pooled ? <span className="ml-1 text-[9px] text-muted-foreground" title="Pooled with peers">pool</span> : null}</td>
                     <td className={`py-1 px-2 font-semibold ${signCls(r.median)}`}>{pct(r.median)}</td><td className="py-1 px-2">{hit(r.pUp)}</td><td className={`py-1 px-2 ${signCls(r.edge)}`}>{r.edge == null ? "—" : `${r.edge > 0 ? "+" : ""}${r.edge.toFixed(2)} pp`}</td>
                     <td className="py-1 px-2"><span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${verdictCls(r.verdict)}`}>{VERDICT_LABEL[r.verdict]}</span></td>

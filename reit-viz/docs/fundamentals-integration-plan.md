@@ -544,9 +544,69 @@ headline detail, `printed 4Q24 · Revenue 484` ahead of the universal stats), Ev
 
 **Not done in C (deliberate):** Pair Rank judge candidates do not admit the print signals yet (they are close-free
 and print-indexed, so nothing blocks it — a follow-up when a use case appears); the Earnings family's "fundamentals
-at this print" row is P3 (Phase D).
+at this print" row is P3 (Phase D — see §10 for what D shipped).
 
-## 10. Non-goals
+## 10. Phase D status (2026-10-31, built — see the commit for the verify results)
+
+Built with the §6 defaults (REIT surprise without an NQ FFO consensus = FY actual vs FY consensus on the Q4 print,
+YoY intra-year).
+
+**Guidance convention (data-verified, now in the spec):** a guidance row holds the outlook AS ISSUED with that
+quarter's results, so the value in a Q4 column is the NEXT fiscal year's guidance. DLR's own "Core FFO per share vs
+initial guidance (FY)" row (−2.21 / −1.69 / +0.60 / +4.83%) reproduces to the basis point when a year's initial guide
+is its prior-Q4 print; ADC's "(current year)" rows follow the same convention. `shared/guidanceWalk.ts` encodes it:
+`targetFiscalYearEnd(periodEnd, fyeMonth)` = the fiscal year containing period end + 3 months, `buildGuidanceWalk`
+(per fiscal year: initial / latest print, raises / cuts, mid vs initial, actual vs initial / latest),
+`midVsInitialPairs` / `actualVsInitialPairs` / `raisesYtdPairs`, `guidancePrintsFrom` (midpoint row, else the low/high
+average). The Universal `fund.vs_guidance_mid` now reads the shared series (one definition app-wide) instead of its
+own "first in-year print" rule.
+
+**Vocabulary** — `guidance_affo_ps_low/high/mid`, `guidance_revenue_low/high`, `guidance_ebitda_low/high` (+ rules);
+ADC's AFFO/share guidance rows map at once. Spec rule 7a lists the ids and the Q4 convention.
+
+**Derived metrics (P5)** — `shared/derivedMetrics.ts REPORTED_GUIDANCE` (13 virtual names resolved per company to
+"<name> @ <TICKER>" like the ratios): `Reported <F> guidance vs initial %`, `Reported <F> actual vs initial guidance %`
+for F ∈ FFO/share, AFFO/share, EPS, Revenue, EBITDA, and `Reported <F> guidance raises YTD` for the three per-share
+families. Decimals; the `/ vs initial( guidance)? %/` name rule scales them ×100 (also in the scoped form). Unified API
+for every consumer: `REPORTED_DERIVED_NAMES`, `isReportedDerivedName`, `reportedDerivedMapped(name, has)` (ratio: every
+leg; guidance: midpoint OR both bounds, + the FY actual's concept for actual-vs-initial), `parseScopedReportedName`
+(`def` for a ratio, `guidance` for a walk name), `guidanceSourceNames`. Server `encodedMetric`, client
+`resolveReportedMetric` / `reportedRatioTickers` / `reportedMetricNames` / `metricCategories` all switched to it, so the
+names appear under Guidance in every picker, Ranking, Screener, Scatter, Heatmap and the alert worker.
+
+**Event Lab "Guidance" family (P5 view)** — `pages/eventlab/GuidanceFamily.tsx` (`/guidance-walk` alias; tab
+`eventlab-family-guidance`): company (any covered company with guidance rows) × guided metric (the families it maps);
+recharts: low–high band + midpoint (step) at every issuance, the Street's FY1 at those prints, FY actuals as diamonds;
+per-fiscal-year table: initial guide @ period, latest guide @ period, mid vs initial, raises / cuts, Street at issuance
+(FY1 30 calendar days after the initial print — after the roll that follows a Q4 print), actual, actual vs initial /
+latest / Street. Testids `guidance-company`, `guidance-family`, `guidance-source`, `guidance-table`,
+`guidance-fy-<FY>` (+ `-midvsinitial`, `-actual`, `-vsinitial`), `guidance-chart`.
+
+**True earnings surprise (P3)** — `lib/earningsReaction.ts SurpriseBasis` gains `"reported"`: the quarter's reported
+value (the metric's concept, resolved per company; `auto` = FFO/share when mapped, else EPS) vs the Street the bar
+before the print, in this order — the workbook's next-quarter consensus when it has one (EPS / Sales / EBITDA:
+`SurpriseMetricDef.nq`), else on a print that also carries the FY actual the reported fiscal year vs the FY consensus
+(FY1 before that year's `fy_roll`, FY0 after it), else the same quarter a year earlier (`ReportedSurpriseKind`
+nq | fy | yoy on the event, shown in the cell tooltip and beside the current print). `loadReportedSurprise(ticker, def,
+dates, knownRolls)` builds the lookup; `PrintInputs.reported`; `surpriseKey` = `rep|<metric>`; label "Reported <metric>
+vs Street". Earnings family: basis option "Reported actual vs Street (uploaded fundamentals)", the metric list narrows
+to the concept-backed metrics, the +Nd bars select hides; the alert adapter passes `surpriseCfg` through unchanged, so
+"Beat / Miss" screens and alerts on the reported basis need no new code.
+
+**Verify** — `npx tsx scripts/test-guidance-walk.ts` (fiscal-year mapping, the DLR walk vs the sheet's own row, prints
+from bounds, derived pairs through `derivedPairs` incl. a June FYE, vocabulary, Universal wiring); the fixture gained
+"Core FFO per share guidance, low / high" rows (72 catalog series — counts bumped in both suites and the parser check);
+`verify-fundamentals.mjs` 158 (+7: concept mapping, actual vs initial on the FY prints, guidance vs initial, raises YTD, an
+unmapped family 404s, batch-trailing ×100); `verify-fundamentals-ui.mjs` 153 (section C4, +14: Guidance family on AAA and BBB
+incl. the June-FYE initial, the reported-surprise engine run in the real client through Vite's module graph —
+4Q24 1.64 vs 1.56 → +5.13% yoy — and the Earnings basis select).
+
+**Not done in D (deliberate):** the Earnings family's "fundamentals at this print" row (the headline reported numbers
+beside the reaction) — the tear sheet and the fundamentals-print alert already show them; a `Guidance` Charts preset
+(the Event Lab family covers the view); an NQ FFO/AFFO consensus row in the market workbook (ask FactSet / Bloomberg —
+until then REIT per-share surprises fall to the FY and YoY stand-ins, which the UI labels).
+
+## 11. Non-goals
 
 * No return to the removed `Fund: ` / `xl:` ingest; everything goes through the shared period tables.
 * No estimate columns in fundamentals sheets (spec rule 11) — estimates stay the market workbook's job.

@@ -12,7 +12,7 @@
 import { isMetricBackedInUniverse } from "@/lib/dataService";
 import { fundamentalInfo, catalogCategoryLabel, catalogGroupOrder, getShowTransforms, ttmEligible } from "@/lib/metricCatalog";
 import { transformVariants, parseTransformName } from "@shared/fundamentalTransforms";
-import { REPORTED_RATIO_NAMES } from "@shared/derivedMetrics";
+import { REPORTED_DERIVED_NAMES } from "@shared/derivedMetrics";
 
 // Display order of categories. Anything a rule emits that isn't here (shouldn't
 // happen) is appended after, before "Other".
@@ -63,7 +63,8 @@ export const DERIVED_METRICS = [
   // Reported × market (shared/derivedMetrics REPORTED_RATIOS): P / reported FFO (TTM), reported yield / payout,
   // EV / reported EBITDA, implied FY1 growth — resolved per company through the concept map; hidden until a
   // company maps the legs (isMetricBackedInUniverse).
-  ...REPORTED_RATIO_NAMES,
+  // …and the guidance-walk series (REPORTED_GUIDANCE): guidance vs initial, actual vs initial guidance, raises YTD.
+  ...REPORTED_DERIVED_NAMES,
 ];
 
 // A metric no loaded ticker backs (no stored rows, no derivable sources — e.g.

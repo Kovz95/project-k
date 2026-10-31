@@ -14,7 +14,11 @@
 
 import { computeHorizonStats, type HorizonStats } from "@/lib/eventStudy";
 import { fetchDailyAnySymbol } from "@/lib/mtfData";
-import { getTickerEvents } from "@/lib/dataService";
+import { getTickerEvents, getMetricSeries } from "@/lib/dataService";
+import { loadMetricCatalog, conceptRowFor } from "@/lib/metricCatalog";
+import { loadFundamentalPeriods, periodOfPrint, type AllPeriods } from "@/lib/fundamentalPeriods";
+import { conceptMetricName } from "@shared/fundamentalConcepts";
+import { shiftPeriodEnd } from "@shared/fundamentalTransforms";
 import { API_BASE } from "@/lib/queryClient";
 import { fetchMetricSeries, type MetricSeriesPoint } from "@/lib/fetchMetricSeries";
 import { detectFyRolls, fyRollsFromDates, type RollInfo } from "@/lib/attribution";
@@ -29,39 +33,61 @@ export const EARNINGS_HORIZONS = [1, 3, 5, 7, 10, 14, 20, 30, 60] as const;
 // chain-linked across the fiscal-year roll (a Q4 print rolls FY1 to the next
 // year the same day — the comparison is always the same fiscal year, so the
 // FY1→FY2 growth spread never reads as a "raise"). "fmp" keeps FMP's GAAP EPS
-// actual-vs-estimate beat as the basis.
-export type SurpriseBasis = "revision" | "fmp";
+// actual-vs-estimate beat as the basis. "reported" (plan Phase D / P3) is the
+// TRUE surprise from the uploaded fundamentals: the quarter's reported value
+// (the metric's concept, resolved per company through the concept map) vs
+// the Street the bar before the print — the next-quarter consensus when the
+// workbook carries one (EPS / Sales / EBITDA), else, on the Q4 print, the
+// reported FISCAL YEAR vs the FY consensus the bar before, else the same
+// quarter a year earlier (a YoY stand-in; `surpriseKind` says which).
+export type SurpriseBasis = "revision" | "fmp" | "reported";
+export type ReportedSurpriseKind = "nq" | "fy" | "yoy";
+export const REPORTED_SURPRISE_KIND_LABEL: Record<ReportedSurpriseKind, string> = {
+  nq: "vs next-quarter consensus", fy: "FY actual vs FY consensus", yoy: "vs same quarter last year",
+};
 export const SURPRISE_BARS = [1, 3, 5, 10] as const;
-export interface SurpriseMetricDef { key: string; label: string; fy1: string; fy2: string }
+export interface SurpriseMetricDef {
+  key: string; label: string; fy1: string; fy2: string;
+  /** reported basis: the concept of the uploaded fundamentals ("auto" = FFO/share when mapped, else EPS) */
+  concept?: string;
+  /** reported basis: the workbook's next-quarter consensus series, when one exists */
+  nq?: string;
+  /** reported basis: the workbook's FY0 series (the just-ended year after the roll) */
+  fy0?: string;
+}
 /** Every consensus pair the workbooks carry (a name without the series → null surprise). */
 export const SURPRISE_METRICS: SurpriseMetricDef[] = [
-  { key: "auto", label: "Company default (FFO for REITs, else EPS)", fy1: "EPS FY1 (Default)", fy2: "EPS (Default)" },
-  { key: "FFO", label: "FFO / share", fy1: "FFO FY1", fy2: "FFO FY2" },
-  { key: "AFFO", label: "AFFO / share", fy1: "AFFO FY1", fy2: "AFFO FY2" },
-  { key: "EPS", label: "EPS", fy1: "EPS FY1", fy2: "EPS FY2" },
+  { key: "auto", label: "Company default (FFO for REITs, else EPS)", fy1: "EPS FY1 (Default)", fy2: "EPS (Default)", concept: "auto" },
+  { key: "FFO", label: "FFO / share", fy1: "FFO FY1", fy2: "FFO FY2", concept: "ffo_ps", fy0: "FFO FY0" },
+  { key: "AFFO", label: "AFFO / share", fy1: "AFFO FY1", fy2: "AFFO FY2", concept: "affo_ps", fy0: "AFFO FY0" },
+  { key: "EPS", label: "EPS", fy1: "EPS FY1", fy2: "EPS FY2", concept: "eps", nq: "EPS (consensus NQ)", fy0: "EPS FY0" },
   { key: "EPRA", label: "EPRA EPS", fy1: "EPRA Earnings per share (consensus FY1)", fy2: "EPRA Earnings per share (consensus FY2)" },
-  { key: "Sales", label: "Revenue", fy1: "Sales FY1", fy2: "Sales FY2" },
-  { key: "EBITDA", label: "EBITDA", fy1: "EBITDA FY1", fy2: "EBITDA FY2" },
+  { key: "Sales", label: "Revenue", fy1: "Sales FY1", fy2: "Sales FY2", concept: "revenue", nq: "Sales (consensus NQ)", fy0: "Sales (FY0)" },
+  { key: "EBITDA", label: "EBITDA", fy1: "EBITDA FY1", fy2: "EBITDA FY2", concept: "ebitda", nq: "EBITDA (consensus NQ)", fy0: "EBITDA (FY0)" },
   { key: "OpInc", label: "Operating income", fy1: "Operating Income (consensus FY1)", fy2: "Operating Income (consensus FY2)" },
   { key: "FCF", label: "Free cash flow", fy1: "Free cash flow (consensus FY1)", fy2: "Free cash flow (consensus FY2)" },
-  { key: "DPS", label: "Dividend / share", fy1: "Dividend per share (consensus FY1)", fy2: "Dividend per share (consensus FY2)" },
+  { key: "DPS", label: "Dividend / share", fy1: "Dividend per share (consensus FY1)", fy2: "Dividend per share (consensus FY2)", concept: "dps" },
   { key: "NAV", label: "NAV / share", fy1: "NAV per share (consensus FY1)", fy2: "NAV per share (consensus FY2)" },
   { key: "BV", label: "Book value", fy1: "Book value (consensus FY1)", fy2: "Book value (consensus FY2)" },
 ];
+/** The metrics the reported basis can read (those with a fundamentals concept). */
+export const REPORTED_SURPRISE_METRICS = SURPRISE_METRICS.filter((m) => !!m.concept);
 export interface SurpriseConfig { basis: SurpriseBasis; metric: string; bars: number }
 export const DEFAULT_SURPRISE: SurpriseConfig = { basis: "revision", metric: "FFO", bars: 3 };
 export const surpriseMetricDef = (key: string): SurpriseMetricDef | undefined => SURPRISE_METRICS.find((m) => m.key === key);
 /** Cache / spec key of a surprise config. */
 export const surpriseKey = (c?: SurpriseConfig | null): string => {
   const s = { ...DEFAULT_SURPRISE, ...(c ?? {}) };
-  return s.basis === "fmp" ? "fmp" : `rev|${s.metric}|${s.bars}`;
+  return s.basis === "fmp" ? "fmp" : s.basis === "reported" ? `rep|${s.metric}` : `rev|${s.metric}|${s.bars}`;
 };
 /** Short label for table headers / alert text. */
 export function surpriseLabel(c?: SurpriseConfig | null): string {
   const s = { ...DEFAULT_SURPRISE, ...(c ?? {}) };
   if (s.basis === "fmp") return "EPS beat (FMP)";
   const d = surpriseMetricDef(s.metric);
-  return `${d ? (d.key === "auto" ? "Default" : d.label) : s.metric} FY1 revision +${s.bars}d`;
+  const name = d ? (d.key === "auto" ? "Default" : d.label) : s.metric;
+  if (s.basis === "reported") return `Reported ${name} vs Street`;
+  return `${name} FY1 revision +${s.bars}d`;
 }
 export const RUNUP_WINDOWS = [5, 10, 20] as const;
 export type RunUpBars = (typeof RUNUP_WINDOWS)[number];
@@ -103,9 +129,12 @@ export interface PrintEvent {
   /** Revision basis: bars after the reaction bar actually measured (< the
    *  config when the consensus series ends first — a print a day or two old). */
   surpriseBars: number | null;
-  /** Revision basis: the consensus before / after (roll-adjusted). */
+  /** Revision basis: the consensus before / after (roll-adjusted). Reported
+   *  basis: the Street figure the print was measured against / the reported value. */
   surprisePre: number | null;
   surprisePost: number | null;
+  /** Reported basis: which Street figure was available for this print. */
+  surpriseKind?: ReportedSurpriseKind | null;
 }
 
 export interface PrintInputs {
@@ -123,7 +152,11 @@ export interface PrintInputs {
   consensus?: { values: Array<number | null>; bars: number } | null;
   /** Which basis fills `surprisePct` (default: revision when `consensus` is given, else FMP). */
   surpriseBasis?: SurpriseBasis;
+  /** Reported basis: the surprise of the print reported on `reportDate` whose reaction bar is `r` (null = unknown). */
+  reported?: ((reportDate: string, r: number) => ReportedSurprise | null) | null;
 }
+
+export interface ReportedSurprise { pct: number; kind: ReportedSurpriseKind; actual: number; base: number }
 
 export interface MatchFilter {
   /** Reaction-day return band, % (inclusive). */
@@ -230,8 +263,13 @@ export function buildPrintEvents(input: PrintInputs): PrintEvent[] {
     // Street revision: consensus on the bar before the reaction bar → the bar
     // `bars` after it (or the last bar the series has, flagged by surpriseBars).
     let surprisePct: number | null = null, surpriseBars: number | null = null, surprisePre: number | null = null, surprisePost: number | null = null;
+    let surpriseKind: ReportedSurpriseKind | null = null;
     const basis: SurpriseBasis = input.surpriseBasis ?? (input.consensus ? "revision" : "fmp");
     if (basis === "fmp") surprisePct = epsSurprisePct;
+    else if (basis === "reported") {
+      const s = input.reported?.(p.date, r) ?? null;
+      if (s) { surprisePct = s.pct; surpriseKind = s.kind; surprisePre = s.base; surprisePost = s.actual; }
+    }
     else if (input.consensus && input.consensus.values.length === n) {
       const cv = input.consensus.values;
       const pre = cv[r - 1];
@@ -247,10 +285,76 @@ export function buildPrintEvents(input: PrintInputs): PrintEvent[] {
       reactionRet, gapRet: Number.isFinite(gapRet) ? gapRet : null, runUp, fwd, path,
       epsSurprisePct, revSurprisePct: sp(p.revenueActual, p.revenueEstimated),
       epsActual: p.epsActual ?? null, epsEstimated: p.epsEstimated ?? null,
-      surprisePct, surpriseBars, surprisePre, surprisePost,
+      surprisePct, surpriseBars, surprisePre, surprisePost, surpriseKind,
     });
   }
   return out;
+}
+
+// ── Reported surprise (plan Phase D / P3) ────────────────────────────────────
+const shiftDays = (d: string, days: number): string => new Date(Date.parse(d) + days * 86400000).toISOString().slice(0, 10);
+const yyyymmdd = (iso: string): number => Number(iso.slice(0, 10).replace(/-/g, ""));
+
+/** "YYYY-MM-DD" period end of a labelled period (from the periods feed). */
+function periodEndOf(all: AllPeriods | null, ticker: string, cadence: "Q" | "FY", label: string): string | null {
+  return all?.[ticker.toUpperCase()]?.[cadence].find((p) => p.label === label)?.end ?? null;
+}
+
+/** The uploaded fundamentals' view of each print: the metric's concept (per
+ *  company through the concept map) at the print, against the Street the bar
+ *  before — next-quarter consensus → FY consensus on the Q4 print (FY1 before
+ *  that year's roll, FY0 after it) → the same quarter a year earlier. */
+export async function loadReportedSurprise(ticker: string, def: SurpriseMetricDef, dates: string[], knownRolls: string[]): Promise<{ available: boolean; concept: string | null; lookup: (reportDate: string, r: number) => ReportedSurprise | null }> {
+  const none = { available: false, concept: null, lookup: () => null };
+  const t = ticker.toUpperCase();
+  await loadMetricCatalog().catch(() => null);
+  const concept = def.concept === "auto" ? (conceptRowFor(t, "ffo_ps") ? "ffo_ps" : "eps") : def.concept;
+  if (!concept || !conceptRowFor(t, concept)) return none;
+  const fam = def.key === "auto" ? SURPRISE_METRICS.find((m) => m.concept === concept) ?? def : def;
+  const [qPts, fyPts, periods, nqS, fy1S, fy0S] = await Promise.all([
+    getMetricSeries(t, conceptMetricName(concept, "Q")).catch(() => [] as MetricSeriesPoint[]),
+    getMetricSeries(t, conceptMetricName(concept, "FY")).catch(() => [] as MetricSeriesPoint[]),
+    loadFundamentalPeriods().catch(() => null),
+    fam.nq ? fetchMetricSeries(t, fam.nq).catch(() => [] as MetricSeriesPoint[]) : Promise.resolve([] as MetricSeriesPoint[]),
+    fetchMetricSeries(t, fam.fy1).catch(() => [] as MetricSeriesPoint[]),
+    fam.fy0 ? fetchMetricSeries(t, fam.fy0).catch(() => [] as MetricSeriesPoint[]) : Promise.resolve([] as MetricSeriesPoint[]),
+  ]);
+  if (!qPts.length) return none;
+  const nq = nqS.length ? alignConsensus(dates, nqS) : null;
+  const fy1 = fy1S.length ? alignConsensus(dates, fy1S) : null;
+  const fy0 = fy0S.length ? alignConsensus(dates, fy0S) : null;
+  const inWindow = (pts: MetricSeriesPoint[], reportDate: string) => pts.find((x) => x.time.slice(0, 10) >= reportDate && x.time.slice(0, 10) <= shiftDays(reportDate, 6)) ?? null;
+  const pct = (a: number, b: number | null | undefined): number | null => (b != null && Number.isFinite(b) && Math.abs(b) > 1e-9 && Number.isFinite(a) ? (a / Math.abs(b) - 1) * 100 : null);
+  const qByEnd = new Map<number, number>();
+  for (const x of qPts) {
+    const p = periodOfPrint(periods, t, "Q", x.time);
+    const end = p ? periodEndOf(periods, t, "Q", p.label) : null;
+    if (end) qByEnd.set(yyyymmdd(end), x.value);
+  }
+  const lookup = (reportDate: string, r: number): ReportedSurprise | null => {
+    const q = inWindow(qPts, reportDate);
+    if (!q || r < 1) return null;
+    const actual = q.value;
+    if (nq) { const s = pct(actual, nq[r - 1]); if (s != null) return { pct: s, kind: "nq", actual, base: nq[r - 1]! }; }
+    const fy = inWindow(fyPts, reportDate);
+    if (fy) {
+      const label = periodOfPrint(periods, t, "FY", fy.time)?.label;
+      const end = label ? periodEndOf(periods, t, "FY", label) : null;
+      const roll = end ? knownRolls.find((d) => d > end) : undefined;
+      const base = roll && reportDate >= roll && fy0 ? fy0[r - 1] : fy1?.[r - 1];
+      const s = pct(fy.value, base);
+      if (s != null) return { pct: s, kind: "fy", actual: fy.value, base: base! };
+    }
+    const qp = periodOfPrint(periods, t, "Q", q.time);
+    const qEnd = qp ? periodEndOf(periods, t, "Q", qp.label) : null;
+    if (qEnd) {
+      const prior = qByEnd.get(shiftPeriodEnd(yyyymmdd(qEnd), 12));
+      const s = pct(actual, prior);
+      if (s != null) return { pct: s, kind: "yoy", actual, base: prior! };
+    }
+    return null;
+  };
+  return { available: true, concept, lookup };
 }
 
 export function matchPrints(events: PrintEvent[], f: MatchFilter): PrintEvent[] {
@@ -442,6 +546,7 @@ export async function loadPrintEvents(ticker: string, opts?: { asOf?: string; ho
   const t = ticker.toUpperCase();
   const sc: SurpriseConfig = { ...DEFAULT_SURPRISE, ...(opts?.surprise ?? {}) };
   const sDef = sc.basis === "revision" ? surpriseMetricDef(sc.metric) : undefined;
+  const rDef = sc.basis === "reported" ? surpriseMetricDef(sc.metric) ?? surpriseMetricDef("auto")! : undefined;
   const [daily, ev, fmp] = await Promise.all([
     fetchDailyAnySymbol(t).catch(() => null),
     getTickerEvents(t).catch(() => ({} as Record<string, any>)),
@@ -490,11 +595,12 @@ export async function loadPrintEvents(ticker: string, opts?: { asOf?: string; ho
   const asOfCut = opts?.asOf ?? "9999-12-31";
   const printsInRange = prints.filter((p) => p.date <= asOfCut);
   const consensus = sc.basis === "revision" && consSeries.length ? { values: alignConsensus(dates, consSeries), bars: sc.bars } : null;
-  const events = buildPrintEvents({ ticker: t, dates, closes, rawCloses: daily.closes.slice(0, n), opens: daily.opens.slice(0, n), prints: printsInRange, horizons: opts?.horizons, consensus, surpriseBasis: sc.basis });
+  const reported = rDef ? await loadReportedSurprise(t, rDef, dates, knownRolls).catch(() => null) : null;
+  const events = buildPrintEvents({ ticker: t, dates, closes, rawCloses: daily.closes.slice(0, n), opens: daily.opens.slice(0, n), prints: printsInRange, horizons: opts?.horizons, consensus, surpriseBasis: sc.basis, reported: reported?.lookup ?? null });
   const seriesEnd = dates[dates.length - 1];
   const past = printsInRange.map((p) => p.date).filter((d) => d <= seriesEnd).sort();
   const future = prints.map((p) => p.date).filter((d) => d > seriesEnd).sort();
-  return { ticker: t, dates, closes, events, lastPrintDate: past.length ? past[past.length - 1] : null, nextPrintDate: future[0] ?? null, source: { workbookDates: wb.length, fmpRows: fmp.length, timed }, surprise: { ...sc, available: sc.basis === "fmp" ? fmp.length > 0 : consSeries.length > 0, consensusTo: consSeries.length ? consSeries[consSeries.length - 1].time.slice(0, 10) : null } };
+  return { ticker: t, dates, closes, events, lastPrintDate: past.length ? past[past.length - 1] : null, nextPrintDate: future[0] ?? null, source: { workbookDates: wb.length, fmpRows: fmp.length, timed }, surprise: { ...sc, available: sc.basis === "fmp" ? fmp.length > 0 : sc.basis === "reported" ? !!reported?.available : consSeries.length > 0, consensusTo: consSeries.length ? consSeries[consSeries.length - 1].time.slice(0, 10) : null } };
 }
 
 function shift(iso: string, days: number): string {

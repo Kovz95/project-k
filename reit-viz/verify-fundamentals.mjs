@@ -182,7 +182,7 @@ try {
   // apply (merge into an empty store)
   const ap = await apply(pv.json, "merge", "factset");
   check("apply ok", ap.status === 200 && ap.json?.ok === true, ap.json?.error ?? ap.status);
-  check("apply reports 2 tickers / 68 catalog series (per company)", ap.json.tickers.length === 2 && ap.json.metrics === 68, ap.json);
+  check("apply reports 2 tickers / 72 catalog series (per company)", ap.json.tickers.length === 2 && ap.json.metrics === 72, ap.json);
   check("projection: 2 tickers, stamped by the report-date row", ap.json.projection.tickersProjected === 2 && ap.json.projection.stampedBy.row > 0 && ap.json.projection.stampedBy.lag === 0, ap.json.projection);
   check("projection: BBB's pre-2023 periods skipped as pre-history", ap.json.projection.skippedPreHistory > 0, ap.json.projection);
   check("temp dir removed after apply", !fs.existsSync(pv.json.tempPath));
@@ -195,12 +195,12 @@ try {
 
   // store + catalog
   const st1 = (await getJ("/api/fundamentals/status")).json;
-  check("status after apply (shared + per-mode projection)", st1.shared === true && st1.tickers === 2 && st1.metrics === 68 && st1.projectedTickers === 2
+  check("status after apply (shared + per-mode projection)", st1.shared === true && st1.tickers === 2 && st1.metrics === 72 && st1.projectedTickers === 2
     && st1.modes?.factset?.projectedTickers === 2 && st1.modes?.bloomberg?.projectedTickers === 2 && st1.modes?.bloomberg?.waitingForMarketData?.length === 0
     && st1.lastUpload?.workbook === "fundamentals.xlsx" && st1.fiscalYearEnds?.BBB?.month === 6, st1);
   const cat1 = (await getJ("/api/metric-catalog")).json;
   check("catalog entry fields", cat1.metrics["AAA · NOI margin (Q)"]?.unit === "pct" && cat1.metrics["AAA · NOI margin (Q)"].category === "Income Statement" && cat1.metrics["AAA · NOI margin (Q)"].subcategory === "Margins" && cat1.metrics["AAA · NOI margin (Q)"].tickers === 1, cat1.metrics["AAA · NOI margin (Q)"]);
-  check("catalog categories per company", cat1.categories.map((c) => `${c.ticker}:${c.name}`).join("|") === "AAA:Income Statement|AAA:Balance Sheet|BBB:Income Statement|BBB:Balance Sheet", cat1.categories);
+  check("catalog categories per company", cat1.categories.map((c) => `${c.ticker}:${c.name}`).join("|") === "AAA:Income Statement|AAA:Balance Sheet|AAA:Guidance|BBB:Income Statement|BBB:Balance Sheet|BBB:Guidance", cat1.categories);
   const tbl = (await getJ("/api/fundamentals/BBB")).json;
   check("period table served (BBB fiscal 1Q24 ends 2023-09-30)", tbl.periods?.Q?.find((p) => p.label === "1Q24")?.end === "2023-09-30", tbl.periods?.Q?.slice(0, 2));
   // every company's periods with the axis date of each print (the chip source)
@@ -299,6 +299,21 @@ try {
   const btM = await post("/api/batch-metrics", { metrics: ["P / Reported FFO (TTM)", "Reported · Revenue (Q) TTM"], dateIdx: dates.length - 1 });
   check("batch-metrics resolves the ratios and the TTM concept metric per ticker (raw units)", near(btM.json?.data?.AAA?.["P / Reported FFO (TTM)"], closeA[closeA.length - 1].value / 6.44, 1e-6) && near(btM.json?.data?.AAA?.["Reported · Revenue (Q) TTM"], 1864) && near(btM.json?.data?.BBB?.["Reported · Revenue (Q) TTM"], 120 * (1.12 + 1.15 + 1.18 + 1.21), 1e-6), btM.json?.data?.AAA ?? btM.json);
 
+  // ── Phase D: guidance walk (docs/fundamentals-integration-plan.md §10) — the fixture's "Core FFO per share
+  // guidance, low / high" rows: FY24 initial = the 4Q23 print 6.30–6.50 (mid 6.40), raised at 1Q24 and 3Q24
+  // (latest 6.40–6.60, mid 6.50), FY24 actual 6.44; FY23 has no 4Q22 print so its initial is the 1Q23 print (mid 6.10)
+  const ccD = (await getJ("/api/fundamentals/concepts")).json;
+  check("guidance bounds mapped by the heuristics (AAA + BBB)", ccD?.byTicker?.AAA?.guidance_ffo_ps_low?.row === "Core FFO per share guidance, low" && ccD?.byTicker?.AAA?.guidance_ffo_ps_high?.row === "Core FFO per share guidance, high" && ccD?.byTicker?.BBB?.guidance_ffo_ps_high?.row === "Core FFO per share guidance, high", ccD?.byTicker?.AAA);
+  const avi = (await series("AAA", "Reported FFO/share actual vs initial guidance %")).json;
+  check("Reported FFO/share actual vs initial guidance %: on the FY prints — FY23 6.12/6.10−1, FY24 6.44/6.40−1 (decimals)", Array.isArray(avi) && avi.length === 2 && avi[0].time === "2024-02-21" && near(avi[0].value, 6.12 / 6.1 - 1, 1e-9) && avi[1].time === "2025-02-21" && near(avi[1].value, 6.44 / 6.4 - 1, 1e-9), avi);
+  const mvi = (await series("AAA", "Reported FFO/share guidance vs initial %")).json;
+  check("Reported FFO/share guidance vs initial %: 8 prints, 0 at each initial (1Q23, 4Q23, 4Q24), +1.5625% at 3Q24", Array.isArray(mvi) && mvi.length === 8 && near(at(mvi, "2023-05-08"), 0) && near(at(mvi, "2024-02-07"), 0) && near(at(mvi, "2024-11-07"), 6.5 / 6.4 - 1, 1e-9) && near(at(mvi, "2025-02-07"), 0), mvi);
+  const rz = (await series("AAA", "Reported FFO/share guidance raises YTD")).json;
+  check("Reported FFO/share guidance raises YTD: 2 by 3Q24, back to 0 at the 4Q24 (FY25 initial) print", Array.isArray(rz) && at(rz, "2024-11-07") === 2 && at(rz, "2024-08-07") === 1 && at(rz, "2025-02-07") === 0, rz);
+  check("an unmapped family 404s (no EPS guidance rows)", (await series("AAA", "Reported EPS actual vs initial guidance %")).status === 404);
+  const btG = await post("/api/batch-trailing", { metric: "Reported FFO/share actual vs initial guidance %", trailingDays: 1260 });
+  check("batch-trailing: actual vs initial per ticker, ×100 for display (AAA FY24 +0.625%)", near(btG.json?.data?.AAA?.current, (6.44 / 6.4 - 1) * 100, 1e-6) && typeof btG.json?.data?.BBB?.current === "number", [btG.json?.data?.AAA?.current, btG.json?.data?.BBB?.current]);
+
   // transforms
   const yoy = (await series("AAA", "AAA · Total revenue (Q) YoY %")).json;
   check("YoY % 1Q24 vs 1Q23 = 12.0", near(at(yoy, "2024-05-08"), 12.0), at(yoy, "2024-05-08"));
@@ -360,7 +375,7 @@ try {
   check("second workbook merged", ap2.status === 200 && ap2.json.ok, ap2.json?.error);
   const rev2 = (await series("AAA", "AAA · Total revenue (Q)")).json;
   check("merge overwrote 1Q24 only (999), 2Q24 intact (460)", at(rev2, "2024-05-08") === 999 && at(rev2, "2024-08-07") === 460 && rev2.length === 8, rev2);
-  check("catalog still 68 series after merge", Object.keys((await getJ("/api/metric-catalog")).json.metrics).length === 68);
+  check("catalog still 72 series after merge", Object.keys((await getJ("/api/metric-catalog")).json.metrics).length === 72);
   check("upload log has 2 entries", (await getJ("/api/fundamentals/status")).json.lastUpload?.workbook === "fundamentals-v2.xlsx");
 
   // FYE override at apply time
@@ -378,7 +393,7 @@ try {
   check("preview reports waiting names per mode (none in either)", pv5.json.waitingByMode?.factset?.length === 0 && pv5.json.waitingByMode?.bloomberg?.length === 0, pv5.json.waitingByMode);
   try { fs.rmSync(pv5.json.tempPath, { recursive: true, force: true }); } catch { /* ignore */ }
   await post("/api/data-mode", { mode: "bloomberg" });
-  check("catalog is the same in bloomberg mode (68 series)", Object.keys((await getJ("/api/metric-catalog")).json.metrics).length === 68);
+  check("catalog is the same in bloomberg mode (72 series)", Object.keys((await getJ("/api/metric-catalog")).json.metrics).length === 72);
   const stB = (await getJ("/api/fundamentals/status")).json;
   check("bloomberg status: 2 tables, 2 projected, 0 waiting", stB.tickers === 2 && stB.projectedTickers === 2 && stB.waitingForMarketData.length === 0, stB);
   check("period table served in bloomberg mode too", (await getJ("/api/fundamentals/AAA")).json?.ticker === "AAA");
@@ -414,9 +429,9 @@ try {
   // 1. Replace market upload of the mixed file → fundamentals merged automatically
   const mj = await marketUpload(WB_MIXED, "replace", "factset");
   check("mixed workbook: market Replace completes", mj.status === "complete", mj.error);
-  check("mixed workbook: job result reports the fundamentals merged (2 names, 68 series)", mj.result?.fundamentals?.tickers?.length === 2 && mj.result?.fundamentals?.metrics === 68, mj.result?.fundamentals);
+  check("mixed workbook: job result reports the fundamentals merged (2 names, 72 series)", mj.result?.fundamentals?.tickers?.length === 2 && mj.result?.fundamentals?.metrics === 72, mj.result?.fundamentals);
   const stM = (await getJ("/api/fundamentals/status")).json;
-  check("mixed workbook: store populated by the market upload", stM.tickers === 2 && stM.metrics === 68 && stM.lastUpload?.workbook === "mixed.xlsx", stM.lastUpload);
+  check("mixed workbook: store populated by the market upload", stM.tickers === 2 && stM.metrics === 72 && stM.lastUpload?.workbook === "mixed.xlsx", stM.lastUpload);
   const aaaM = tickerFile("factset", "AAA");
   check("mixed workbook: market data AND fundamentals in the ticker file", "close" in aaaM && "AAA · Total revenue (Q)" in aaaM && "__fiscal_period_end (Q)" in aaaM, Object.keys(aaaM).length);
   check("mixed workbook: market tickers intact (2)", tickersMeta("factset").length === 2);
@@ -464,11 +479,11 @@ try {
     for (let i = 0; i < 600; i++) { jb = (await getJ(`/api/data/fundamentals/job/${jid}`)).json; if (jb.status === "complete" || jb.status === "error") break; await sleep(500); }
     check("job completes", jb?.status === "complete", jb?.error ?? jb?.status);
     check("per-workbook results: two applied, the market workbook skipped as empty", jb.results?.length === 3 && jb.results[0].status === "ok" && jb.results[1].status === "ok" && jb.results[2].status === "empty" && /No company sheets/.test(jb.results[2].error ?? ""), jb.results?.map((r) => [r.workbookName, r.status, r.error]));
-    check("job reports the union of names and the catalog size", jb.tickers?.length === 2 && jb.metrics === 68 && jb.current === 3, { tickers: jb.tickers, metrics: jb.metrics, current: jb.current });
+    check("job reports the union of names and the catalog size", jb.tickers?.length === 2 && jb.metrics === 72 && jb.current === 3, { tickers: jb.tickers, metrics: jb.metrics, current: jb.current });
     check("FYE used per company recorded (BBB = Jun from the cell)", jb.results[0].fye?.BBB?.month === 6 && jb.results[0].fye?.AAA?.month === 12, jb.results[0].fye);
     check("projection stats for both modes on the job", jb.projectionByMode?.factset?.tickersProjected === 2 && jb.projectionByMode?.bloomberg != null, jb.projectionByMode);
     const stJ = (await getJ("/api/fundamentals/status")).json;
-    check("store: 2 names / 68 series, both modes projected", stJ.tickers === 2 && stJ.metrics === 68 && stJ.modes?.factset?.projectedTickers === 2, stJ.modes);
+    check("store: 2 names / 72 series, both modes projected", stJ.tickers === 2 && stJ.metrics === 72 && stJ.modes?.factset?.projectedTickers === 2, stJ.modes);
     check("first workbook replaced, second merged (upload log: replace then merge)", stJ.uploads?.length === 2 && stJ.uploads.some((u) => u.workbook === "fundamentals.xlsx" && u.mergeMode === "replace") && stJ.uploads.some((u) => u.workbook === "fundamentals-v2.xlsx" && u.mergeMode === "merge"), stJ.uploads);
     const revJ = (await series("AAA", "AAA · Total revenue (Q)")).json;
     check("second workbook's change landed (1Q24 = 999), rest intact (2Q24 = 460)", at(revJ, "2024-05-08") === 999 && at(revJ, "2024-08-07") === 460 && revJ.length === 8, revJ);

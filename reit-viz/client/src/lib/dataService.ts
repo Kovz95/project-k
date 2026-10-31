@@ -359,7 +359,8 @@ function isDecimalPercentMetric(metric: string): boolean {
     || metric === "Bull%"
     || metric === "Bear%"
     || /^FCF\/P\b/.test(metric) // FCF yield, stored decimal (0.042 = 4.2%)
-    || metric.startsWith("Guidance vs consensus - "); // guidance gap, stored decimal
+    || metric.startsWith("Guidance vs consensus - ") // guidance gap, stored decimal
+    || / vs initial( guidance)? %/.test(metric); // guidance walk (shared/derivedMetrics REPORTED_GUIDANCE), decimal; also its "@ TICKER" form
 }
 
 /**

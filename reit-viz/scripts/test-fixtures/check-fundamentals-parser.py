@@ -100,8 +100,9 @@ def main():
         with open(os.path.join(out, "metric-catalog.json"), encoding="utf-8") as f:
             cat = json.load(f)
         mets = cat["metrics"]
-        check("catalog: per-company (Q)/(FY) entries, 2 companies × 17 rows × 2", "AAA · Total revenue (Q)" in mets and "AAA · Total revenue (FY)" in mets
-              and "BBB · Total revenue (Q)" in mets and "Total revenue (Q)" not in mets and len(mets) == 68, len(mets))
+        check("catalog: per-company (Q)/(FY) entries, 2 companies × (17 rows × 2 + 2 Q-only guidance rows)", "AAA · Total revenue (Q)" in mets and "AAA · Total revenue (FY)" in mets
+              and "BBB · Total revenue (Q)" in mets and "Total revenue (Q)" not in mets and "AAA · Core FFO per share guidance, low (Q)" in mets
+              and "AAA · Core FFO per share guidance, low (FY)" not in mets and len(mets) == 72, len(mets))
         e = mets["AAA · NOI margin (Q)"]
         check("catalog entry fields", e["base"] == "AAA · NOI margin" and e["ticker"] == "AAA" and e["row"] == "NOI margin" and e["cadence"] == "Q"
               and e["kind"] == "fundamental" and e["unit"] == "pct" and e["category"] == "Income Statement" and e["subcategory"] == "Margins"
@@ -109,7 +110,7 @@ def main():
         check("catalog order follows the sheet, company by company", mets["AAA · Total revenue (Q)"]["order"] < mets["AAA · NOI margin (Q)"]["order"]
               < mets["AAA · Net debt (Q)"]["order"] < mets["BBB · Total revenue (Q)"]["order"])
         check("catalog categories per company", [(c["ticker"], c["name"]) for c in cat["categories"]]
-              == [("AAA", "Income Statement"), ("AAA", "Balance Sheet"), ("BBB", "Income Statement"), ("BBB", "Balance Sheet")]
+              == [("AAA", "Income Statement"), ("AAA", "Balance Sheet"), ("AAA", "Guidance"), ("BBB", "Income Statement"), ("BBB", "Balance Sheet"), ("BBB", "Guidance")]
               and cat["categories"][0]["subcategories"] == ["Revenue", "Margins"] and cat["categories"][1]["subcategories"] == ["Operating"], cat["categories"])
         check("no unit conflicts (companies never merge)", res["conflicts"] == [])
         check("result catalog == file catalog", res["catalog"]["metrics"] == mets)
