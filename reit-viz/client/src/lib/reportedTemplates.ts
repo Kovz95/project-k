@@ -15,6 +15,10 @@ import { conceptSignalMetric } from "@/lib/fundamentalSignals";
 const level = (concept: string) => conceptMetricName(concept, "Q");
 /** Trailing-twelve-month YoY of a quarterly flow concept ("… (Q) TTM YoY %"). */
 const ttmYoy = (concept: string) => transformName(level(concept), "YoY", "%", true);
+/** Acceleration of that TTM growth rate: "… (Q) TTM YoY % ΔQoQ" (pts; + = accelerating). */
+const ttmYoyAccel = (concept: string) => transformName(level(concept), "YoY", "%", true, "ΔQoQ");
+/** Acceleration of a percent-unit concept that is already a growth rate (SS NOI growth): its QoQ change in pts. */
+const levelAccel = (concept: string) => transformName(level(concept), "QoQ", "Δpts");
 
 export const REPORTED_LEVERAGE = "Net debt / Reported EBITDA (annualised)";
 export const REPORTED_PAYOUT_AFFO = "Reported Payout (AFFO)";
@@ -34,6 +38,7 @@ export const REPORTED_KPI_COLUMNS: ReportedKpiColumn[] = [
   { metric: level("leasing_spread_cash"), short: "Cash leasing spread", lowerIsGreen: false },
   { metric: conceptSignalMetric("ffo_ps", "yoy"), short: "FFO/sh YoY", lowerIsGreen: false },
   { metric: ttmYoy("affo_ps"), short: "AFFO/sh TTM YoY", lowerIsGreen: false },
+  { metric: ttmYoyAccel("ffo_ps"), short: "FFO/sh accel", lowerIsGreen: false },
   { metric: level("net_debt_ebitda"), short: "Net debt / EBITDA", lowerIsGreen: true },
 ];
 
@@ -58,6 +63,18 @@ export const REPORTED_RANKING_TEMPLATE: ReportedRankingTemplate = {
   },
 };
 
+/** Ranking "Reported acceleration" (docs/fundamental-drivers-plan.md Phase 0): is the growth rate
+ *  itself rising or rolling over? ΔQoQ of the TTM YoY growth of the per-share cash metrics and
+ *  revenue, plus the QoQ change of same-store NOI growth (already a rate). Higher = accelerating. */
+export const REPORTED_ACCEL_RANKING_TEMPLATE: ReportedRankingTemplate = {
+  metrics: [ttmYoyAccel("ffo_ps"), ttmYoyAccel("affo_ps"), ttmYoyAccel("revenue"), levelAccel("ss_noi_growth"), ttmYoy("ffo_ps"), level("ss_noi_growth")],
+  metricDirections: {},
+  metricWeights: {
+    [ttmYoyAccel("ffo_ps")]: 2, [ttmYoyAccel("affo_ps")]: 2, [ttmYoyAccel("revenue")]: 1, [levelAccel("ss_noi_growth")]: 1.5,
+    [ttmYoy("ffo_ps")]: 0.5, [level("ss_noi_growth")]: 0.5,
+  },
+};
+
 /** Pairs templates: A/B of the same reported concept (occupancy gap, margin spread, reported multiple vs multiple). */
 export const REPORTED_PAIR_TEMPLATES: { label: string; metricA: string; metricB: string }[] = [
   { label: "Reported occupancy / occupancy", metricA: level("occupancy"), metricB: level("occupancy") },
@@ -71,6 +88,7 @@ export const REPORTED_SCATTER_PRESETS: { label: string; x: string; y: string; z?
   { label: "Reported FFO growth vs P/FFO", x: "P/FFO FY2", y: ttmYoy("ffo_ps") },
   { label: "Reported AFFO growth vs P/AFFO", x: "P/AFFO FY2", y: ttmYoy("affo_ps") },
   { label: "Reported SS NOI growth vs P/FFO", x: "P/FFO FY2", y: level("ss_noi_growth") },
+  { label: "Reported FFO acceleration vs P/FFO", x: "P/FFO FY2", y: ttmYoyAccel("ffo_ps") },
   { label: "Reported leverage vs P/FFO", x: REPORTED_LEVERAGE, y: "P/FFO FY2" },
   { label: "Reported occupancy vs implied cap rate", x: level("occupancy"), y: "Implied Cap Rate" },
 ];

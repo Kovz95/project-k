@@ -318,6 +318,11 @@ try {
   const yoy = (await series("AAA", "AAA · Total revenue (Q) YoY %")).json;
   check("YoY % 1Q24 vs 1Q23 = 12.0", near(at(yoy, "2024-05-08"), 12.0), at(yoy, "2024-05-08"));
   check("YoY % 4Q24 vs 4Q23 = 11.0092", near(at(yoy, "2025-02-07"), (484 / 436 - 1) * 100), at(yoy, "2025-02-07"));
+  // Phase 0 (docs/fundamental-drivers-plan.md): the second-order acceleration series
+  const accel = (await series("AAA", "AAA · Total revenue (Q) YoY % ΔQoQ")).json;
+  check("YoY % ΔQoQ has one fewer print than YoY % and its last value = last YoY − previous YoY (pts)", Array.isArray(accel) && accel.length === yoy.length - 1 && near(accel[accel.length - 1].value, yoy[yoy.length - 1].value - yoy[yoy.length - 2].value, 1e-9), { accel, yoy });
+  const accelFy = (await series("AAA", "AAA · Total revenue (FY) YoY % ΔYoY")).json;
+  check("FY YoY % ΔYoY has no value with a single FY growth print (an empty derived series answers 'not found', like any empty transform)", (Array.isArray(accelFy) && accelFy.length === 0) || /not found/i.test(accelFy?.error ?? ""), accelFy);
   check("YoY has 4 points (no comparator for 2023 quarters)", yoy.length === 4, yoy.length);
   const qoq = (await series("AAA", "AAA · Total revenue (Q) QoQ %")).json;
   check("QoQ % 2Q23 vs 1Q23 = 3.0", near(at(qoq, "2023-08-07"), 3.0) && qoq.length === 7, [at(qoq, "2023-08-07"), qoq.length]);

@@ -4,7 +4,7 @@
 // basket average or a pair join, and the print-series predicate is the shared
 // freshness rule.
 // Run: npx tsx scripts/test-reported-templates.ts
-import { REPORTED_KPI_COLUMNS, REPORTED_RANKING_TEMPLATE, REPORTED_SCATTER_PRESETS, REPORTED_PAIR_TEMPLATES } from "../client/src/lib/reportedTemplates";
+import { REPORTED_KPI_COLUMNS, REPORTED_RANKING_TEMPLATE, REPORTED_ACCEL_RANKING_TEMPLATE, REPORTED_SCATTER_PRESETS, REPORTED_PAIR_TEMPLATES } from "../client/src/lib/reportedTemplates";
 import { carryLegsForward, weightedMemberAverage, PRINT_CARRY_DAYS } from "../client/src/lib/basketMetricSeries";
 import { isPrintSeriesMetric, isReportedDerivedName } from "../shared/derivedMetrics";
 import { parseConceptMetric } from "../shared/fundamentalConcepts";
@@ -18,14 +18,18 @@ const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const isVirtual = (m: string) => (m.startsWith("Reported · ") && parseConceptMetric(m) !== null) || isReportedDerivedName(m);
 const reportedIn = (ms: string[]) => ms.filter(isVirtual);
 const kpi = REPORTED_KPI_COLUMNS.map((c) => c.metric);
-check(kpi.length === 6 && reportedIn(kpi).length === 6, "Heatmap 'Reported KPIs': 6 columns, every one a cross-company reported name", kpi);
+check(kpi.length === 7 && reportedIn(kpi).length === 7, "Heatmap 'Reported KPIs': 7 columns, every one a cross-company reported name", kpi);
+check(kpi.includes("Reported · FFO per share (Q) TTM YoY % ΔQoQ"), "…including the FFO/share TTM growth ACCELERATION column (Phase 0)", kpi);
 check(kpi.includes("Reported · Same-store NOI growth (Q)") && kpi.includes("Reported · Occupancy (Q)") && kpi.includes("Reported · FFO per share (Q) YoY %") && kpi.includes("Reported · AFFO per share (Q) TTM YoY %") && kpi.includes("Reported · Net debt / EBITDA (Q)"), "…spelled exactly like the catalog's virtual names", kpi);
 check(REPORTED_KPI_COLUMNS.find((c) => /Net debt/.test(c.metric))?.lowerIsGreen === true && REPORTED_KPI_COLUMNS.filter((c) => c.lowerIsGreen).length === 1, "…only leverage is lower-is-green");
 const rk = REPORTED_RANKING_TEMPLATE;
 check(rk.metrics.length === 7 && reportedIn(rk.metrics).length === 7, "Ranking 'Reported growth & quality': 7 reported metrics", rk.metrics);
 check(eq(Object.keys(rk.metricDirections).sort(), ["Net debt / Reported EBITDA (annualised)", "Reported Payout (AFFO)"]) && Object.values(rk.metricDirections).every((d) => d === -1), "…leverage and payout rank lower-is-better", rk.metricDirections);
 check(Object.keys(rk.metricWeights).length === 7 && rk.metrics.every((m) => rk.metricWeights[m] > 0) && rk.metricWeights["Reported · FFO per share (Q) TTM YoY %"] === 2, "…every metric weighted, growth heaviest", rk.metricWeights);
-check(REPORTED_SCATTER_PRESETS.length === 5 && REPORTED_SCATTER_PRESETS.every((p) => isVirtual(p.x) || isVirtual(p.y)), "Scatter: 5 presets, each with a reported axis", REPORTED_SCATTER_PRESETS.map((p) => p.label));
+check(REPORTED_SCATTER_PRESETS.length === 6 && REPORTED_SCATTER_PRESETS.every((p) => isVirtual(p.x) || isVirtual(p.y)), "Scatter: 6 presets, each with a reported axis", REPORTED_SCATTER_PRESETS.map((p) => p.label));
+const ak = REPORTED_ACCEL_RANKING_TEMPLATE;
+check(ak.metrics.length === 6 && reportedIn(ak.metrics).length === 6 && ak.metrics.filter((m) => parseTransformName(m)?.second).length === 3, "Ranking 'Reported acceleration': 6 reported metrics, 3 of them second-order (ΔQoQ) transforms", ak.metrics);
+check(ak.metrics.includes("Reported · Same-store NOI growth (Q) QoQ Δpts") && ak.metricWeights["Reported · FFO per share (Q) TTM YoY % ΔQoQ"] === 2 && Object.keys(ak.metricDirections).length === 0, "…SS NOI growth accelerates via QoQ Δpts (already a rate); FFO accel weighted heaviest; every metric higher-is-better", ak);
 check(REPORTED_PAIR_TEMPLATES.length === 4 && REPORTED_PAIR_TEMPLATES.every((p) => isVirtual(p.metricA) && p.metricA === p.metricB), "Pairs: 4 same-concept A/B templates", REPORTED_PAIR_TEMPLATES.map((p) => p.label));
 const ttm = parseTransformName("Reported · AFFO per share (Q) TTM YoY %");
 check(!!ttm && ttm.ttm === true && ttm.comparator === "YoY", "the TTM YoY template name parses as a TTM transform", ttm);

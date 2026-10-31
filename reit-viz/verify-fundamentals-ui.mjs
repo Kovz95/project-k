@@ -311,6 +311,14 @@ try {
   check("TTM sum name", (await text('[data-testid="transform-name"]')) === "AAA · Total revenue (Q) TTM", await text('[data-testid="transform-name"]'));
   await page.click('[data-testid="transform-comp-YoY"]');
   check("TTM YoY % name", (await text('[data-testid="transform-name"]')) === "AAA · Total revenue (Q) TTM YoY %", await text('[data-testid="transform-name"]'));
+  // Phase 0 (docs/fundamental-drivers-plan.md): the second-order "acceleration" chip
+  check("ƒ popover offers the ΔQoQ acceleration on a YoY rate", await page.$eval('[data-testid="transform-order-2"]', (e) => !e.disabled));
+  await page.click('[data-testid="transform-order-2"]');
+  check("TTM YoY % ΔQoQ name", (await text('[data-testid="transform-name"]')) === "AAA · Total revenue (Q) TTM YoY % ΔQoQ", await text('[data-testid="transform-name"]'));
+  await page.click('[data-testid="transform-comp-2Y"]');
+  check("…and disables it on the 2-year cumulative (name drops the token)", (await page.$eval('[data-testid="transform-order-2"]', (e) => e.disabled)) && !/ΔQoQ/.test((await text('[data-testid="transform-name"]')) ?? ""), await text('[data-testid="transform-name"]'));
+  await page.click('[data-testid="transform-comp-YoY"]');
+  await page.click('[data-testid="transform-order-1"]');
   await page.click('[data-testid="transform-basis-print"]');
   check("back to the print basis", (await text('[data-testid="transform-name"]')) === "AAA · Total revenue (Q) YoY %", await text('[data-testid="transform-name"]'));
   await page.click('[data-testid="transform-comp-QoQ"]');
@@ -404,8 +412,10 @@ try {
     .filter((i) => !i.startsWith("metric-transform-") && !i.startsWith("metric-cat-") && !i.startsWith("metric-search") && !i.startsWith("metric-family-"));
   const at2 = (n) => ids.indexOf(`metric-AAA · ${n}`);
   check("variants listed right after their base, in variant order", at2("Total revenue (Q)") >= 0 && at2("Total revenue (Q) QoQ %") === at2("Total revenue (Q)") + 1
-    && at2("Total revenue (Q) 2Y Δbps") === at2("Total revenue (Q)") + 9 && at2("Total revenue (Q) TTM") === at2("Total revenue (Q)") + 10 && at2("Total revenue (Q) TTM YoY %") === at2("Total revenue (Q)") + 11 && at2("Total revenue (FY)") === at2("Total revenue (Q)") + 12
-    && at2("Total revenue (FY) YoY %") === at2("Total revenue (FY)") + 1 && at2("Rental revenue (Q)") === at2("Total revenue (FY)") + 7, ids.filter((i) => i.includes("AAA · Total revenue")));
+    && at2("Total revenue (Q) 2Y Δbps") === at2("Total revenue (Q)") + 9 && at2("Total revenue (Q) TTM") === at2("Total revenue (Q)") + 10 && at2("Total revenue (Q) TTM YoY %") === at2("Total revenue (Q)") + 11
+    // Phase 0 accelerations follow the first-order variants: QoQ ×3, YoY ×3, TTM YoY (7) — never 2Y
+    && at2("Total revenue (Q) YoY % ΔQoQ") === at2("Total revenue (Q)") + 15 && at2("Total revenue (Q) TTM YoY % ΔQoQ") === at2("Total revenue (Q)") + 18 && at2("Total revenue (FY)") === at2("Total revenue (Q)") + 19
+    && at2("Total revenue (FY) YoY %") === at2("Total revenue (FY)") + 1 && at2("Total revenue (FY) YoY % ΔYoY") === at2("Total revenue (FY)") + 7 && at2("Rental revenue (Q)") === at2("Total revenue (FY)") + 10, ids.filter((i) => i.includes("AAA · Total revenue")));
   check("no QoQ variant on an annual base", at2("Total revenue (FY) YoY %") >= 0 && at2("Total revenue (FY) QoQ %") < 0);
   check("variants carry no ƒ trailer of their own", !(await exists('[data-testid="metric-transform-AAA · Total revenue (Q) YoY %"]')));
   await page.click('[data-testid="metric-AAA · NOI margin (Q) YoY Δbps"]');
@@ -790,7 +800,7 @@ try {
   await page.click('[data-testid="heatmap-presets-builtin-reported-kpis"]');
   await sleep(2500);
   const repCols = await page.$$eval('[data-testid^="heatmap-sort-x:Reported"]', (els) => els.map((e) => e.getAttribute("data-testid").slice("heatmap-sort-x:".length)));
-  check("'Reported KPIs' template adds the reported columns the fixture backs (SS NOI growth, occupancy, FFO/sh YoY, net debt / EBITDA) and drops the unbacked ones (leasing spread, AFFO)", repCols.length === 4 && repCols.includes("Reported · Same-store NOI growth (Q)") && repCols.includes("Reported · Occupancy (Q)") && repCols.includes("Reported · FFO per share (Q) YoY %") && repCols.includes("Reported · Net debt / EBITDA (Q)"), repCols);
+  check("'Reported KPIs' template adds the reported columns the fixture backs (SS NOI growth, occupancy, FFO/sh YoY, FFO/sh accel, net debt / EBITDA) and drops the unbacked ones (leasing spread, AFFO)", repCols.length === 5 && repCols.includes("Reported · Same-store NOI growth (Q)") && repCols.includes("Reported · Occupancy (Q)") && repCols.includes("Reported · FFO per share (Q) YoY %") && repCols.includes("Reported · FFO per share (Q) TTM YoY % ΔQoQ") && repCols.includes("Reported · Net debt / EBITDA (Q)"), repCols);
   let rowAAA = null;
   for (let i = 0; i < 30 && !/\dQ\d\d/.test(rowAAA ?? ""); i++) { rowAAA = await text('[data-testid="heatmap-row-AAA"]'); if (!/\dQ\d\d/.test(rowAAA ?? "")) await sleep(500); }
   check("AAA's row shows reported values with period chips", /\dQ\d\d/.test(rowAAA ?? ""), rowAAA?.slice(0, 200));
@@ -913,6 +923,35 @@ try {
     return { n: vals.length, prints: s.prints, sampleN: s.sample.length, enough: s.enough, pct: h?.pct ?? null };
   });
   check("NOI margin's own history is its 8 quarterly prints (rising → latest at the 100th percentile)", own.prints && own.sampleN === 8 && own.enough && own.pct === 100, own);
+
+  // ── C7. Fundamental drivers (docs/fundamental-drivers-plan.md) ────────────
+  // The fixture has no earnings dates, so the family must report the skip
+  // reason instead of a table; the kernel itself is covered by
+  // scripts/test-fundamental-drivers.ts and the prod probe.
+  console.log("C7 Drivers — Event Lab family + acceleration template");
+  await boot("#/fundamental-drivers");
+  await waitFor('[data-testid="drivers-root"]');
+  check("alias route lands on the Drivers family", await page.$eval('[data-testid="eventlab-family-drivers"]', (e) => e.className.includes("text-primary")));
+  let dErr = null;
+  for (let i = 0; i < 60 && !dErr; i++) { dErr = await text('[data-testid="drivers-error"]'); if (!dErr) await sleep(500); }
+  check("the first covered fixture name auto-runs and reports 'no earnings prints' (the skip path)", /AAA|BBB/.test(dErr ?? "") && /no earnings prints/.test(dErr ?? ""), dErr);
+  await page.click('[data-testid="drivers-view-group"]');
+  await sleep(400);
+  check("group view counts the covered names in scope", /^2 covered of /.test((await text('[data-testid="drivers-scope-count"]')) ?? ""), await text('[data-testid="drivers-scope-count"]'));
+  const dk = await page.evaluate(async () => {
+    const fd = await import("/src/lib/fundamentalDrivers.ts");
+    const mk = (t, beta) => ({ ticker: t, headline: "ffo_ps", concepts: { occupancy: { id: "occupancy", label: "Occupancy", group: "Operating" } }, prints: Array.from({ length: 12 }, (_, i) => { const z = Math.sin(i * 1.7) * 1.3; return { reportDate: `20${20 + Math.floor(i / 4)}-0${(i % 4) * 3 + 1}-15`, reactionDate: "", period: "", y: { react: beta * z, gap: null, d5: null, d20: null, d60: null }, yExcess: { react: null, gap: null, d5: null, d20: null, d60: null }, x: { occupancy: { yoy: 90 + 5 * z } } }; }) });
+    const res = fd.computeDrivers({ tickers: [mk("AAA", 1), mk("BBB", 1)], benchmark: null, skipped: [] }, { measure: "yoy", pooled: true });
+    return res.rows.map((r) => [r.concept, r.names, r.n, +r.r2.toFixed(3)]);
+  });
+  check("kernel runs in the real client bundle (pooled, 2 names, perfect fit)", dk.length === 1 && dk[0][1] === 2 && dk[0][2] === 24 && dk[0][3] === 1, dk);
+  await shot("c7-drivers");
+  await boot("#/ranking");
+  await waitFor('[data-testid="ranking-page"]');
+  await page.click('[data-testid="template-dropdown"]');
+  await waitFor('[data-testid="template-reported-acceleration"]');
+  check("Ranking offers the 'Reported acceleration' template", await exists('[data-testid="template-reported-acceleration"]'));
+  await page.keyboard.press("Escape");
 
   // ── D. Remove ─────────────────────────────────────────────────────────
   console.log("D Remove");

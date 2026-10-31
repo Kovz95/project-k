@@ -17,7 +17,7 @@
  * once works for any uploaded workbook that maps the concept.
  */
 import { CONCEPT_BY_ID, conceptMetricName } from "@shared/fundamentalConcepts";
-import { transformName, type Cadence } from "@shared/fundamentalTransforms";
+import { transformName, SECOND_ORDER_OF, type Cadence } from "@shared/fundamentalTransforms";
 
 /** Suffix of the bundle key that carries a series' print ordinals. */
 export const PRINT_ORDINAL_SUFFIX = " #prints";
@@ -72,26 +72,30 @@ export function printsOf(values: (number | null)[] | undefined, ordinals?: (numb
 // ── metric names ─────────────────────────────────────────────────────────────
 
 /** What a signal reads of a concept: the print itself, or its period-over-period change. */
-export type FundMeasure = "level" | "qoq" | "yoy" | "yoy_bps";
-export const FUND_MEASURES: FundMeasure[] = ["level", "qoq", "yoy"];
-export const FUND_MEASURE_LABELS: Record<FundMeasure, string> = { level: "Level", qoq: "QoQ change", yoy: "YoY change", yoy_bps: "YoY Δbps" };
+export type FundMeasure = "level" | "qoq" | "yoy" | "yoy_bps" | "yoy_accel";
+export const FUND_MEASURES: FundMeasure[] = ["level", "qoq", "yoy", "yoy_accel"];
+export const FUND_MEASURE_LABELS: Record<FundMeasure, string> = { level: "Level", qoq: "QoQ change", yoy: "YoY change", yoy_bps: "YoY Δbps", yoy_accel: "YoY acceleration" };
 
 /** Unit of a measure's values for a concept: "%" for a percentage change,
- *  "pts" for the change of a percent-unit concept, "bps", or the concept's unit. */
+ *  "pts" for the change of a percent-unit concept (and for any acceleration),
+ *  "bps", or the concept's unit. */
 export function fundMeasureUnit(concept: string, measure: FundMeasure): string {
   const def = CONCEPT_BY_ID[concept];
   if (measure === "yoy_bps") return "bps";
+  if (measure === "yoy_accel") return "pts";
   if (measure === "level") return def?.units[0] ?? "";
   return def?.units.includes("pct") ? "pts" : "%";
 }
 
 /** The virtual metric a signal reads: "Reported · <label> (Q)" or its transform
- *  ("… (Q) YoY %" / "… (Q) YoY Δpts" for percent-unit concepts / "… (Q) QoQ %"). */
+ *  ("… (Q) YoY %" / "… (Q) YoY Δpts" for percent-unit concepts / "… (Q) QoQ %" /
+ *  "… (Q) YoY % ΔQoQ" = the YoY rate's change vs the prior quarter, in pts). */
 export function conceptSignalMetric(concept: string, measure: FundMeasure, cadence: Cadence = "Q"): string {
   const base = conceptMetricName(concept, cadence);
   if (measure === "level") return base;
   if (measure === "yoy_bps") return transformName(base, "YoY", "Δbps");
   const pct = !!CONCEPT_BY_ID[concept]?.units.includes("pct");
+  if (measure === "yoy_accel") return transformName(base, "YoY", pct ? "Δpts" : "%", false, SECOND_ORDER_OF[cadence]);
   return transformName(base, measure === "qoq" ? "QoQ" : "YoY", pct ? "Δpts" : "%");
 }
 

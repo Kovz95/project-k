@@ -40,6 +40,8 @@ console.log("2. metric names");
   check(conceptSignalMetric("noi_margin", "yoy_bps") === "Reported · NOI margin (Q) YoY Δbps", "margin inflection reads Δbps");
   check(conceptSignalMetric("dps", "qoq") === "Reported · Dividend per share (Q) QoQ %", "dividend change reads QoQ %");
   check(conceptSignalMetric("ffo_ps", "level", "FY") === "Reported · FFO per share (FY)", "FY cadence");
+  check(conceptSignalMetric("revenue", "yoy_accel") === "Reported · Revenue (Q) YoY % ΔQoQ" && conceptSignalMetric("occupancy", "yoy_accel") === "Reported · Occupancy (Q) YoY Δpts ΔQoQ" && conceptSignalMetric("ffo_ps", "yoy_accel", "FY") === "Reported · FFO per share (FY) YoY % ΔYoY", "YoY acceleration reads the second-order transform (ΔQoQ on Q, ΔYoY on FY)");
+  check(fundMeasureUnit("revenue", "yoy_accel") === "pts" && fundMeasureUnit("occupancy", "yoy_accel") === "pts", "acceleration is always in points");
   check(fundMeasureUnit("noi_margin", "yoy") === "pts" && fundMeasureUnit("revenue", "yoy") === "%" && fundMeasureUnit("net_debt_ebitda", "level") === "mult", "measure units");
   check(eq(fundSignalMetrics("fund.vs_guidance_mid", { family: "FFO/share", k: 1 }), ["Reported FFO/share actual vs initial guidance %"]), "vs-guidance reads the shared guidance-walk series (Phase D: one definition app-wide)");
   check(fundSignalMetrics("fund.print_today", {}).length === 6 && fundSignalMetrics("fund.print_today", {})[0] === "Reported · Revenue (Q)", "print_today lists the headline concepts, revenue first");

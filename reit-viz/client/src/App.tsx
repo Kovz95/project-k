@@ -651,7 +651,7 @@ const NAV_ALIASES: Record<string, string[]> = {
   "/valuation-workbench": ["/attribution", "/premium-discount"],
   "/val-rerate": ["/valuation", "/distributions", "/val-residence"],
   "/valuation-screener": ["/attribution-screener", "/pd-screener"],
-  "/event-lab": ["/earnings-calendar", "/performance", "/price-action", "/sigma-move", "/earnings-reaction", "/guidance-walk"],
+  "/event-lab": ["/earnings-calendar", "/performance", "/price-action", "/sigma-move", "/earnings-reaction", "/guidance-walk", "/fundamental-drivers"],
   "/macro-sensitivity": ["/yield-correlation"],
 };
 const navActive = (loc: string, path: string): boolean =>
@@ -721,6 +721,7 @@ const PAGES = [
   { path: "/sigma-move", label: "Sigma Snapshot" },
   { path: "/earnings-reaction", label: "Earnings Reaction" },
   { path: "/guidance-walk", label: "Guidance Walk" },
+  { path: "/fundamental-drivers", label: "Fundamental Drivers" },
   { path: "/valuation-workbench", label: "Valuation Workbench" },
   { path: "/attribution", label: "Attribution (Workbench lens)" },
   { path: "/valuation-screener", label: "Valuation Screener" },
@@ -893,6 +894,7 @@ function AppShell() {
               <Route path="/sigma-move">{() => <EventLab initialFamily="sigma" />}</Route>
               <Route path="/earnings-reaction">{() => <EventLab initialFamily="earnings" initialTicker={new URLSearchParams(window.location.search).get("ticker") ?? undefined} />}</Route>
               <Route path="/guidance-walk">{() => <EventLab initialFamily="guidance" initialTicker={new URLSearchParams(window.location.search).get("ticker") ?? undefined} />}</Route>
+              <Route path="/fundamental-drivers">{() => <EventLab initialFamily="drivers" initialTicker={new URLSearchParams(window.location.search).get("ticker") ?? undefined} />}</Route>
               <Route path="/valuation-workbench">{() => <ValuationWorkbench />}</Route>
               <Route path="/attribution">{() => <ValuationWorkbench initialLens="attribution" />}</Route>
               <Route path="/valuation-screener">{() => <ValuationScreener />}</Route>

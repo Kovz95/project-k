@@ -5,7 +5,7 @@
  * sides resolve the same names to the same numbers.
  */
 
-import { parseTransformName, isTransformName, companionSeriesName, computeTransform, computeTTM, ttmName, type Cadence } from "./fundamentalTransforms";
+import { parseTransformName, isTransformName, companionSeriesName, computeTransform, computeTTM, computeSecondOrder, SECOND_ORDER_MONTHS, ttmName, type Cadence } from "./fundamentalTransforms";
 import { conceptMetricName, CONCEPT_BY_ID } from "./fundamentalConcepts";
 import { guidancePrintsFrom, midVsInitialPairs, actualVsInitialPairs, raisesYtdPairs } from "./guidanceWalk";
 
@@ -400,7 +400,9 @@ export function derivedPairs(
     const series = t.ttm ? computeTTM(base, period) : base;
     if (!series.length) return undefined;
     if (!t.comparator || !t.output) return series; // the plain TTM sum
-    const r = computeTransform(series, period, t.comparator, t.output, !!opts?.isPercentUnit?.(t.base));
+    let r = computeTransform(series, period, t.comparator, t.output, !!opts?.isPercentUnit?.(t.base));
+    // acceleration: the growth rate's change vs the prior period of the cadence (plan Phase 0)
+    if (t.second) r = computeSecondOrder(r, period, SECOND_ORDER_MONTHS[t.second]);
     return r.length ? r : undefined;
   }
   const window = HV_WINDOWS[metric];

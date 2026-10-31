@@ -19,11 +19,20 @@
  *     "<base> (Q) TTM"                         sum of the 4 prints whose period
  *                                              ends span exactly 12 months
  *     "<base> (Q) TTM <QoQ|YoY|2Y> <%|Δpts|Δbps>"   a comparator on that sum
+ * and the SECOND-ORDER token (docs/fundamental-drivers-plan.md, Phase 0) —
+ * acceleration / deceleration of a growth rate:
+ *     "<base> (Q)[ TTM] <QoQ|YoY> <%|Δpts|Δbps> ΔQoQ"   this print's transform minus the
+ *                                              prior QUARTER's (period end 3 months earlier)
+ *     "<base> (FY) YoY <%|Δpts|Δbps> ΔYoY"     minus the prior YEAR's
+ * in points of the first-order output (pts for % / Δpts, bps for Δbps):
+ *     "Revenue (Q) YoY % ΔQoQ" = 8 when YoY went 5 % → 13 %.
  */
 
 export type Cadence = "Q" | "FY";
 export type Comparator = "QoQ" | "YoY" | "2Y";
 export type TransformOutput = "%" | "Δpts" | "Δbps";
+/** Second-order token: the change of the first-order transform vs the prior period of the cadence. */
+export type SecondOrder = "ΔQoQ" | "ΔYoY";
 
 export const COMPARATORS: Comparator[] = ["QoQ", "YoY", "2Y"];
 export const TRANSFORM_OUTPUTS: TransformOutput[] = ["%", "Δpts", "Δbps"];
@@ -32,11 +41,14 @@ export const COMPANION_PREFIX = "__fiscal_period_end";
 export const companionSeriesName = (cadence: Cadence): string => `${COMPANION_PREFIX} (${cadence})`;
 
 const CADENCE_RE = /^(.*) \((Q|FY)\)$/;
-const TRANSFORM_RE = /^(.*) \((Q|FY)\)( TTM)?(?: (QoQ|YoY|2Y) (%|Δpts|Δbps))?$/;
+const TRANSFORM_RE = /^(.*) \((Q|FY)\)( TTM)?(?: (QoQ|YoY|2Y) (%|Δpts|Δbps))?( ΔQoQ| ΔYoY)?$/;
 export const TTM_SUFFIX = " TTM";
 
 /** Months back for each comparator (the same for Q and FY series). */
 export const COMPARATOR_MONTHS: Record<Comparator, number> = { QoQ: 3, YoY: 12, "2Y": 24 };
+/** The second-order token of a cadence and the months it looks back. */
+export const SECOND_ORDER_OF: Record<Cadence, SecondOrder> = { Q: "ΔQoQ", FY: "ΔYoY" };
+export const SECOND_ORDER_MONTHS: Record<SecondOrder, number> = { "ΔQoQ": 3, "ΔYoY": 12 };
 
 export interface ParsedTransform {
   /** stored base series, e.g. "Revenue (Q)" */
@@ -49,6 +61,8 @@ export interface ParsedTransform {
   /** null for the plain TTM sum ("<base> (Q) TTM") */
   comparator: Comparator | null;
   output: TransformOutput | null;
+  /** the acceleration token, when the name carries one (needs a comparator) */
+  second: SecondOrder | null;
 }
 
 /** "<root> (Q|FY)" → { root, cadence } for a stored fundamental name, else null. */
@@ -63,14 +77,24 @@ export function parseTransformName(name: string): ParsedTransform | null {
   const cadence = m[2] as Cadence;
   const ttm = !!m[3];
   const comparator = (m[4] as Comparator | undefined) ?? null;
+  const second = (m[6]?.trim() as SecondOrder | undefined) ?? null;
   if (!ttm && !comparator) return null; // the plain base is not a transform
   if (ttm && cadence !== "Q") return null; // TTM sums quarters
   if (cadence === "FY" && comparator === "QoQ") return null; // not offered on annual series
-  return { base: `${m[1]} (${cadence})`, root: m[1], cadence, ttm, comparator, output: (m[5] as TransformOutput | undefined) ?? null };
+  if (second && (!comparator || second !== SECOND_ORDER_OF[cadence])) return null; // acceleration needs a growth rate, in the cadence's own step
+  return { base: `${m[1]} (${cadence})`, root: m[1], cadence, ttm, comparator, output: (m[5] as TransformOutput | undefined) ?? null, second };
 }
 
-export function transformName(base: string, comparator: Comparator, output: TransformOutput, ttm = false): string {
-  return `${base}${ttm ? TTM_SUFFIX : ""} ${comparator} ${output}`;
+export function transformName(base: string, comparator: Comparator, output: TransformOutput, ttm = false, second: SecondOrder | null = null): string {
+  return `${base}${ttm ? TTM_SUFFIX : ""} ${comparator} ${output}${second ? ` ${second}` : ""}`;
+}
+
+/** The acceleration of a first-order transform name ("… YoY %" → "… YoY % ΔQoQ"); null when
+ *  `name` is not a first-order transform with a comparator (or already second-order). */
+export function secondOrderName(name: string): string | null {
+  const t = parseTransformName(name);
+  if (!t || !t.comparator || !t.output || t.second) return null;
+  return transformName(t.base, t.comparator, t.output, t.ttm, SECOND_ORDER_OF[t.cadence]);
 }
 
 /** "<base> (Q)" → "<base> (Q) TTM" */
@@ -78,7 +102,9 @@ export const ttmName = (base: string): string => `${base}${TTM_SUFFIX}`;
 
 export const isTransformName = (name: string): boolean => parseTransformName(name) !== null;
 
-/** All transform variants offered for a stored base (QoQ only on quarterly). */
+/** All transform variants offered for a stored base (QoQ only on quarterly): the
+ *  first-order comparators × outputs, the TTM variants, then the acceleration
+ *  (second-order) of every QoQ / YoY variant — a 2Y acceleration is noise. */
 export function transformVariants(base: string): string[] {
   const p = parseFundamentalName(base);
   if (!p) return [];
@@ -86,6 +112,10 @@ export function transformVariants(base: string): string[] {
   const out: string[] = [];
   for (const c of comps) for (const o of TRANSFORM_OUTPUTS) out.push(transformName(base, c, o));
   if (p.cadence === "Q") out.push(...ttmVariants(base));
+  for (const v of [...out]) {
+    const t = parseTransformName(v);
+    if (t?.comparator && t.comparator !== "2Y") out.push(secondOrderName(v)!);
+  }
   return out;
 }
 
@@ -123,6 +153,34 @@ export function computeTTM(basePairs: [number, number][], periodPairs: [number, 
       sum += v;
     }
     if (ok) out.push([p.idx, sum]);
+  }
+  return out;
+}
+
+/**
+ * Second-order transform: at each print of a first-order series (values in
+ * percent / pts / bps as `computeTransform` emits them), the value minus the
+ * first-order value at the print whose period end is `months` earlier (found
+ * through the companion). A missing prior print yields no value — a
+ * deceleration is never faked across a gap. Output unit = points of the input.
+ */
+export function computeSecondOrder(firstPairs: [number, number][], periodPairs: [number, number][], months: number): [number, number][] {
+  const endAtIdx = new Map<number, number>();
+  for (const [idx, end] of periodPairs) endAtIdx.set(idx, end);
+  const valueByEnd = new Map<number, number>();
+  const prints: { idx: number; value: number; end: number }[] = [];
+  for (const [idx, value] of firstPairs) {
+    const end = endAtIdx.get(idx);
+    if (end === undefined || !Number.isFinite(value)) continue;
+    valueByEnd.set(end, value);
+    prints.push({ idx, value, end });
+  }
+  const out: [number, number][] = [];
+  for (const p of prints) {
+    const b = valueByEnd.get(shiftPeriodEnd(p.end, months));
+    if (b === undefined) continue;
+    const v = p.value - b;
+    if (Number.isFinite(v)) out.push([p.idx, v]);
   }
   return out;
 }

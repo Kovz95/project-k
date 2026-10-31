@@ -9,7 +9,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { fundamentalInfo, ttmEligible } from "@/lib/metricCatalog";
 import {
-  COMPARATORS, TRANSFORM_OUTPUTS, parseFundamentalName, parseTransformName, transformName, ttmName,
+  COMPARATORS, TRANSFORM_OUTPUTS, SECOND_ORDER_OF, parseFundamentalName, parseTransformName, transformName, ttmName,
   type Comparator, type TransformOutput,
 } from "@shared/fundamentalTransforms";
 
@@ -39,12 +39,16 @@ export default function TransformPicker({ metric, onApply, onRemove, applyLabel 
   const [comp, setComp] = useState<Comparator | "none">(current ? (current.comparator ?? "none") : "YoY");
   const [out, setOut] = useState<TransformOutput>(current?.output ?? defaultOut);
   const [basis, setBasis] = useState<Basis>(current?.ttm ? "ttm" : "print");
+  // second order: the growth rate's change vs the prior period (acceleration)
+  const [accel, setAccel] = useState<boolean>(!!current?.second);
   const comps = useMemo(() => (parsed?.cadence === "FY" ? COMPARATORS.filter((c) => c !== "QoQ") : COMPARATORS), [parsed?.cadence]);
   const ttmOk = useMemo(() => ttmEligible(base), [base]);
   if (!parsed) return null;
   const ttm = basis === "ttm" && ttmOk;
   const effComp: Comparator | "none" = comp === "none" && !ttm ? "YoY" : comp;
-  const name = effComp === "none" ? ttmName(base) : transformName(base, effComp, out, ttm);
+  const accelOk = effComp === "QoQ" || effComp === "YoY";
+  const second = accel && accelOk ? SECOND_ORDER_OF[parsed.cadence] : null;
+  const name = effComp === "none" ? ttmName(base) : transformName(base, effComp, out, ttm, second);
   const chip = (active: boolean, disabled = false) =>
     `px-2 py-0.5 rounded border text-[11px] ${disabled ? "opacity-40 cursor-not-allowed border-border text-muted-foreground" : active ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground hover:bg-accent"}`;
   return (
@@ -78,6 +82,15 @@ export default function TransformPicker({ metric, onApply, onRemove, applyLabel 
               {OUT_LABEL[o]}
             </button>
           ))}
+        </div>
+      )}
+      {effComp !== "none" && (
+        <div className="flex gap-1 items-center">
+          <button type="button" className={chip(!second)} onClick={() => setAccel(false)} data-testid={`${testPrefix}-order-1`} title="the growth rate itself">Rate</button>
+          <button type="button" className={chip(!!second, !accelOk)} disabled={!accelOk} onClick={() => setAccel(true)} data-testid={`${testPrefix}-order-2`}
+            title={accelOk ? `acceleration: this print's ${effComp} rate minus the prior ${parsed.cadence === "Q" ? "quarter" : "year"}'s, in points (positive = accelerating)` : "acceleration applies to QoQ / YoY rates, not the 2-year cumulative"}>
+            {SECOND_ORDER_OF[parsed.cadence]} accel
+          </button>
         </div>
       )}
       <div className="font-mono text-[11px] text-foreground truncate" title={name} data-testid={`${testPrefix}-name`}>{name}</div>

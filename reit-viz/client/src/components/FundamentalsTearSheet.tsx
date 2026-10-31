@@ -11,7 +11,7 @@
  * the sheet never disagrees with the grid below it.
  */
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, LineChart } from "lucide-react";
+import { ChevronDown, ChevronRight, LineChart, Gauge } from "lucide-react";
 import { API_BASE } from "@/lib/queryClient";
 import { formatMetricValue, getTickerSlim, type RawTickerData } from "@/lib/dataService";
 import { useMetricCatalog, conceptRowFor } from "@/lib/metricCatalog";
@@ -189,6 +189,15 @@ export default function FundamentalsTearSheet({ ticker, onPlot }: { ticker: stri
           {latestFY ? ` · ${latestFY.label}` : ""} · FYE {MONTHS[table.fiscalYearEndMonth - 1]} · {table.order.length} rows
         </span>
         <div className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            className="flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground hover:bg-accent"
+            title="Which reported KPIs explain this name's print reactions (Event Lab › Drivers)"
+            onClick={() => { try { sessionStorage.setItem("reit-viz:drivers-ticker", table.ticker); } catch {} window.location.hash = "#/fundamental-drivers"; }}
+            data-testid="fund-sheet-drivers"
+          >
+            <Gauge className="w-3 h-3" /> Drivers
+          </button>
           <AlertMeButton
             screenId="fundamentals-print"
             route="/data"

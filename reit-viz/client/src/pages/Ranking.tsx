@@ -84,7 +84,7 @@ import {
 import { apiRequest, API_BASE } from "@/lib/queryClient";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
-import { REPORTED_RANKING_TEMPLATE } from "@/lib/reportedTemplates";
+import { REPORTED_RANKING_TEMPLATE, REPORTED_ACCEL_RANKING_TEMPLATE } from "@/lib/reportedTemplates";
 
 // ── Ranking Templates ──
 interface RankingTemplate {
@@ -128,6 +128,14 @@ const RANKING_TEMPLATES: RankingTemplate[] = [
     metrics: REPORTED_RANKING_TEMPLATE.metrics,
     metricDirections: REPORTED_RANKING_TEMPLATE.metricDirections,
     metricWeights: REPORTED_RANKING_TEMPLATE.metricWeights,
+  },
+  // Second-derivative read: is the reported growth rate accelerating or rolling over
+  // (docs/fundamental-drivers-plan.md Phase 0).
+  {
+    label: "Reported acceleration",
+    metrics: REPORTED_ACCEL_RANKING_TEMPLATE.metrics,
+    metricDirections: REPORTED_ACCEL_RANKING_TEMPLATE.metricDirections,
+    metricWeights: REPORTED_ACCEL_RANKING_TEMPLATE.metricWeights,
   },
   {
     label: "Rel Value",

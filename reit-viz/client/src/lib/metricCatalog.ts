@@ -263,6 +263,8 @@ export function fundamentalInfo(name: string): FundamentalInfo | null {
     const pctBase = entry.unit === "pct";
     // the plain TTM sum keeps the base's unit and formatting
     if (!t.output) return { kind: "transform", base: t.base, entry, isPercent: pctBase, multiplier: pctBase ? 100 : 1, suffix: pctBase ? "%" : entry.unit === "bps" ? " bps" : "", decimals: entry.decimals };
+    // acceleration: points of the first-order output (never a percentage of anything)
+    if (t.second) return { kind: "transform", base: t.base, entry, output: t.output, isPercent: false, multiplier: 1, suffix: t.output === "Δbps" ? " bps" : " pts", decimals: 2 };
     if (t.output === "%") return { kind: "transform", base: t.base, entry, output: "%", isPercent: true, multiplier: 1, suffix: "%", decimals: 2 };
     if (t.output === "Δbps") return { kind: "transform", base: t.base, entry, output: "Δbps", isPercent: false, multiplier: 1, suffix: " bps", decimals: 0 };
     return { kind: "transform", base: t.base, entry, output: "Δpts", isPercent: false, multiplier: 1, suffix: pctBase ? " pts" : "", decimals: pctBase ? 2 : entry.decimals };
