@@ -431,6 +431,17 @@ try {
   check("transform resolves in bloomberg mode (1Q24 = 12.0)", near(at(yoyB, "2024-05-08"), 12.0), yoyB);
   const bbBps = (await series("AAA", "AAA · NOI margin (Q) YoY Δbps")).json;
   check("catalog units apply in bloomberg mode (Δbps = 40)", near(at(bbBps, "2024-05-08"), 40, 1e-6), at(bbBps, "2024-05-08"));
+  // The newer families (integration plan Phases A–F, drivers plan) resolve in bloomberg mode too — the same
+  // market fixture sits in both modes, so every value must equal its factset-mode twin read earlier.
+  const perB = (await getJ("/api/fundamentals/periods")).json;
+  check("periods served per mode: dataMode bloomberg, same stamped periods as factset", perB?.dataMode === "bloomberg" && JSON.stringify(perB.tickers) === JSON.stringify(per.tickers), perB?.dataMode);
+  check("Reported · Revenue (Q) resolves in bloomberg mode (= factset)", JSON.stringify((await series("AAA", "Reported · Revenue (Q)")).json) === JSON.stringify(repA));
+  check("P / Reported FFO (TTM) resolves in bloomberg mode (= factset)", JSON.stringify((await series("AAA", "P / Reported FFO (TTM)")).json) === JSON.stringify(pffo));
+  check("guidance walk resolves in bloomberg mode (actual vs initial = factset)", JSON.stringify((await series("AAA", "Reported FFO/share actual vs initial guidance %")).json) === JSON.stringify(avi));
+  check("acceleration (YoY % ΔQoQ) resolves in bloomberg mode (= factset)", JSON.stringify((await series("AAA", "AAA · Total revenue (Q) YoY % ΔQoQ")).json) === JSON.stringify(accel));
+  const btMB = await post("/api/batch-metrics", { metrics: ["P / Reported FFO (TTM)", "Reported · Revenue (Q) TTM"], dateIdx: dates.length - 1 });
+  check("batch-metrics resolves the reported ratios in bloomberg mode", near(btMB.json?.data?.AAA?.["P / Reported FFO (TTM)"], closeA[closeA.length - 1].value / 6.44, 1e-6) && near(btMB.json?.data?.AAA?.["Reported · Revenue (Q) TTM"], 1864), btMB.json?.data?.AAA ?? btMB.json);
+  check("health, revisions and concepts answer in bloomberg mode (shared store)", (await getJ("/api/fundamentals/health")).json?.companies?.length === 2 && Array.isArray((await getJ("/api/fundamentals/AAA/revisions")).json?.revisions) && (await getJ("/api/fundamentals/concepts")).json?.byTicker?.AAA?.revenue?.row === "Total revenue");
   await post("/api/data-mode", { mode: "factset" });
   check("factset still projected", "AAA · Total revenue (Q)" in tickerFile("factset", "AAA"));
 
