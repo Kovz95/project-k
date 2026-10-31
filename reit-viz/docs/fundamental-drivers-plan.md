@@ -1,6 +1,9 @@
 # Fundamental drivers plan — "which reported KPI moves this stock, and which way?"
 
-Status: PLANNED 2026-10-31, nothing built. Companion to `docs/fundamentals-integration-plan.md`
+Status: SHIPPED 2026-10-31 — commit c0b10c6, deploy run 41210148693 success, prod verified read-only
+(scratchpad `prod-drivers-probe.mjs` 12/12: DLR ΔQoQ series via the API, EQIX Drivers table with FFO/share YoY
+on top at t 4.35, group view pools the 5 covered names, Ranking "Reported acceleration" present, no workspace
+row leaked). §9 records what was built and how it was verified. Companion to `docs/fundamentals-integration-plan.md`
 (phases A–F, all shipped): this plan adds a second-derivative transform to the fundamentals grammar
 (Phase 0) and a new Event Lab family that ranks a company's reported KPIs by how much of the print
 reaction they explain (Phases 1–3).
