@@ -28,7 +28,7 @@ import { modeDataDir, sharedDataDir, getActiveMode, DATA_MODES, type DataMode } 
 import { runFundamentalsParser } from "./parse";
 import { applyParsedFundamentals, wipeFundamentals, readCatalog, readTable, listTables, fundamentalsStatus, migrateModeFundamentalsToShared, ensureCatalogVersion, writeCatalog } from "./store";
 import { readConceptOverrides, writeConceptOverride } from "./concepts";
-import { CONCEPTS, isConceptId } from "@shared/fundamentalConcepts";
+import { CONCEPTS, isConceptId, CONCEPT_VOCABULARY_STAMP } from "@shared/fundamentalConcepts";
 import { projectFundamentals, readProjectionManifest, stampedPeriods, type ProjectionStats, type StampedPeriod } from "./project";
 
 export interface FundamentalsRouteDeps {
@@ -179,13 +179,16 @@ export function registerFundamentalsRoutes(app: Express, deps: FundamentalsRoute
   } catch (e: any) {
     console.warn(`[fundamentals] catalog migration failed: ${e?.message ?? e}`);
   }
-  // A catalog written before the concept map existed: rebuild it once (no
-  // re-projection needed — concept metrics resolve at read time).
+  // A catalog written before the concept map existed, or with an older concept
+  // vocabulary / heuristics (shared/fundamentalConcepts CONCEPT_VOCABULARY_STAMP):
+  // rebuild it once so new concepts map the existing uploads without a re-apply
+  // (no re-projection needed — concept metrics resolve at read time).
   try {
-    if (listTables(sharedDataDir()).length && !readCatalog(sharedDataDir()).concepts) {
+    const cat0 = listTables(sharedDataDir()).length ? readCatalog(sharedDataDir()) : null;
+    if (cat0 && (!cat0.concepts || cat0.conceptVocabulary !== CONCEPT_VOCABULARY_STAMP)) {
       writeCatalog(sharedDataDir());
       deps.invalidate();
-      console.log("[fundamentals] catalog rebuilt with the cross-company concept map");
+      console.log(`[fundamentals] catalog rebuilt with the ${cat0.concepts ? "updated" : "cross-company"} concept map`);
     }
   } catch (e: any) {
     console.warn(`[fundamentals] concept map build failed: ${e?.message ?? e}`);

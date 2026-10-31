@@ -563,6 +563,9 @@ own "first in-year print" rule.
 
 **Vocabulary** — `guidance_affo_ps_low/high/mid`, `guidance_revenue_low/high`, `guidance_ebitda_low/high` (+ rules);
 ADC's AFFO/share guidance rows map at once. Spec rule 7a lists the ids and the Q4 convention.
+`CONCEPT_VOCABULARY_STAMP` (ids + a heuristics fingerprint) is written into the catalog; the server rebuilds the concept
+map at boot when the stamp differs, so a vocabulary / rule change maps the existing uploads without a re-apply (the first
+prod probe caught exactly this: ADC's AFFO guidance stayed unmapped until the deploy that added the stamp).
 
 **Derived metrics (P5)** — `shared/derivedMetrics.ts REPORTED_GUIDANCE` (13 virtual names resolved per company to
 "<name> @ <TICKER>" like the ratios): `Reported <F> guidance vs initial %`, `Reported <F> actual vs initial guidance %`

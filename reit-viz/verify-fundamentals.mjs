@@ -505,6 +505,14 @@ try {
   const pv6 = await preview(WB_FUND, "factset");
   await apply(pv6.json, "replace", "factset");
   await stopServer();
+  // a catalog built with an OLDER concept vocabulary (a stale stamp, a concept missing from the map) must be rebuilt
+  // at boot so new concepts / rules map the existing uploads without a re-apply (Phase D)
+  const catPath = path.join(DATA, "metric-catalog.json");
+  const staleCat = JSON.parse(fs.readFileSync(catPath, "utf8"));
+  check("catalog carries the vocabulary stamp", typeof staleCat.conceptVocabulary === "string" && /guidance_affo_ps_low/.test(staleCat.conceptVocabulary) && /rules:/.test(staleCat.conceptVocabulary));
+  staleCat.conceptVocabulary = "older-vocabulary";
+  delete staleCat.concepts.AAA.guidance_ffo_ps_low;
+  fs.writeFileSync(catPath, JSON.stringify(staleCat));
   // simulate a store left under a mode folder by the first build: it must be moved into data/ on boot
   fs.mkdirSync(path.join(modeDir("bloomberg"), "fundamentals"), { recursive: true });
   const legacy = JSON.parse(fs.readFileSync(path.join(DATA, "fundamentals", "AAA.json"), "utf8"));
@@ -514,6 +522,8 @@ try {
   const stR = (await getJ("/api/fundamentals/status")).json;
   check("fundamentals persist across a restart and are visible from both modes", stR.tickers === 3 && stR.modes?.factset?.projectedTickers === 2 && stR.modes?.bloomberg?.projectedTickers === 2, stR);
   check("legacy per-mode store migrated into the shared folder on boot", fs.existsSync(path.join(DATA, "fundamentals", "ZZZ.json")) && !fs.existsSync(path.join(modeDir("bloomberg"), "fundamentals")));
+  const rebuilt = (await getJ("/api/metric-catalog")).json;
+  check("a catalog stamped with an older vocabulary is rebuilt at boot: the stamp is current and the dropped concept is back", !/older-vocabulary/.test(rebuilt?.conceptVocabulary ?? "older-vocabulary") && rebuilt?.concepts?.AAA?.guidance_ffo_ps_low?.row === "Core FFO per share guidance, low", [rebuilt?.conceptVocabulary?.slice(0, 40), rebuilt?.concepts?.AAA?.guidance_ffo_ps_low]);
 } catch (e) {
   fail++;
   failures.push(`suite crashed: ${e?.stack ?? e}`);

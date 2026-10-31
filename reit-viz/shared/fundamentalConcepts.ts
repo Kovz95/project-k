@@ -323,3 +323,7 @@ export function resolveConceptMap(
   }
   return out;
 }
+
+/** Fingerprint of the vocabulary + heuristics. The server stamps the catalog with it and rebuilds the concept map
+ *  at boot when it changes (a new concept or rule must map existing uploads without a re-apply). */
+export const CONCEPT_VOCABULARY_STAMP = `${CONCEPTS.map((c) => c.id).join(",")}|rules:${RULES.map((r) => `${r.id}:${r.test.source.length}${r.what ? "+" + r.what.source.length : ""}${r.bound ? "+" + r.bound.source.length : ""}`).join(";")}`;

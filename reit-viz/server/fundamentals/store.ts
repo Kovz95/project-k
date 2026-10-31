@@ -15,7 +15,7 @@
 import fs from "fs";
 import path from "path";
 import type { Cadence } from "@shared/fundamentalTransforms";
-import type { ConceptMap } from "@shared/fundamentalConcepts";
+import { CONCEPT_VOCABULARY_STAMP, type ConceptMap } from "@shared/fundamentalConcepts";
 import { buildConceptMap } from "./concepts";
 
 export interface Period {
@@ -85,6 +85,8 @@ export interface Catalog {
   categories: { ticker: string; name: string; order: number; subcategories: string[] }[];
   /** per company: concept id → the mapped row (server/fundamentals/concepts.ts) */
   concepts?: ConceptMap;
+  /** shared/fundamentalConcepts CONCEPT_VOCABULARY_STAMP the concept map was built with */
+  conceptVocabulary?: string;
 }
 
 export const CATALOG_VERSION = 2;
@@ -255,7 +257,7 @@ export function buildCatalog(dataDir: string): Catalog {
     }
     categories.push(...cats.values());
   }
-  return { version: 2, updatedAt: new Date().toISOString(), metrics, categories, concepts };
+  return { version: 2, updatedAt: new Date().toISOString(), metrics, categories, concepts, conceptVocabulary: CONCEPT_VOCABULARY_STAMP };
 }
 
 /** Rebuild the catalog file from the tables (after any table write). */
